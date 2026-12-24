@@ -1,6 +1,5 @@
 /** What a person does to an internal job, and to the models that deal with images. */
 
-import type { BilingualCopy } from '../../lib/copy'
 import { stepBody, type Change } from './changes'
 import type { Edit } from './edit'
 import { orderNamed, seatName, type ModelJob, type ModelSettings, type ModelStep, type SeatName } from './model-types'
@@ -20,8 +19,7 @@ function following(settings: ModelSettings, job: ModelJob): ModelJob {
   return { ...job, followsDefault: order !== undefined, steps: order?.steps ?? [], lacks: null, answersNow: null, resumesAt: null }
 }
 
-interface JobEdit {
-  readonly says: BilingualCopy
+interface JobEdit extends Pick<Edit, 'says' | 'deed'> {
   readonly draw: (job: ModelJob, settings: ModelSettings) => ModelJob
   readonly change: Change
 }
@@ -34,6 +32,9 @@ function jobEdit(name: string, setting: JobSetting): JobEdit {
         says: setting.enabled
           ? { ko: `「${job.ko}」 작업을 켰습니다.`, en: `Turned on “${job.en}”.` }
           : { ko: `「${job.ko}」 작업을 껐습니다.`, en: `Turned off “${job.en}”.` },
+        deed: setting.enabled
+          ? { ko: `「${job.ko}」 작업을 켠 것`, en: `turning on “${job.en}”` }
+          : { ko: `「${job.ko}」 작업을 끈 것`, en: `turning off “${job.en}”` },
         draw: (before) => ({ ...before, enabled: setting.enabled }),
         change: { change: 'set_job', job: name, enabled: setting.enabled },
       }
@@ -43,6 +44,9 @@ function jobEdit(name: string, setting: JobSetting): JobEdit {
         says: tokens === null
           ? { ko: `「${job.ko}」 작업의 답 길이를 모델에 맡겼습니다.`, en: `“${job.en}” leaves the length of its answers to the model.` }
           : { ko: `「${job.ko}」 작업의 답을 ${tokenWords(tokens)} 토큰까지로 정했습니다.`, en: `Answers of “${job.en}” now stop at ${tokenWords(tokens)} tokens.` },
+        deed: tokens === null
+          ? { ko: `「${job.ko}」 작업의 답 길이를 모델에 맡긴 것`, en: `leaving the length of the answers of “${job.en}” to the model` }
+          : { ko: `「${job.ko}」 작업의 답을 ${tokenWords(tokens)} 토큰까지로 정한 것`, en: `stopping the answers of “${job.en}” at ${tokenWords(tokens)} tokens` },
         // A job that runs only with a limit goes by the default order as soon as it has one.
         draw: (before, settings) => {
           const after = { ...before, maxOutputTokens: tokens }
@@ -54,6 +58,7 @@ function jobEdit(name: string, setting: JobSetting): JobEdit {
     case 'follow':
       return {
         says: { ko: `「${job.ko}」 작업이 이제 「${setting.order}」 순서를 따릅니다.`, en: `“${job.en}” now follows the default order.` },
+        deed: { ko: `「${job.ko}」 작업이 기본 순서를 따르게 한 것`, en: `having “${job.en}” follow the default order` },
         draw: (before, settings) => following(settings, before),
         change: { change: 'set_job', job: name, steps: null },
       }
@@ -61,11 +66,12 @@ function jobEdit(name: string, setting: JobSetting): JobEdit {
 }
 
 export function setJob(name: string, setting: JobSetting): Edit {
-  const { says, draw, change } = jobEdit(name, setting)
+  const { says, deed, draw, change } = jobEdit(name, setting)
   return {
     target: { kind: 'job', job: name },
     title: chainWords({ kind: 'job', name }),
     says,
+    deed,
     draw: (settings) => settings.jobs.some((job) => job.name === name)
       ? { ...settings, jobs: settings.jobs.map((job) => (job.name === name ? draw(job, settings) : job)) }
       : null,
@@ -84,6 +90,9 @@ export function setSeat(seat: SeatName, was: StepDraft | null, draft: StepDraft 
     says: draft
       ? { ko: `「${what.ko}」 모델을 ${modelWords(draft).ko} 모델로 정했습니다.`, en: `“${what.en}” now uses ${modelWords(draft).en}.` }
       : { ko: `「${what.ko}」 모델을 비웠습니다.`, en: `“${what.en}” has no model any more.` },
+    deed: draft
+      ? { ko: `「${what.ko}」 모델을 ${modelWords(draft).ko} 모델로 정한 것`, en: `choosing ${modelWords(draft).en} for “${what.en}”` }
+      : { ko: `「${what.ko}」 모델을 비운 것`, en: `leaving “${what.en}” without a model` },
     draw: (settings) => {
       const media = settings.media.find((entry) => seatName(entry.seat) === seat)
       const now = media?.step ? draftOf(settings, media.step) : null

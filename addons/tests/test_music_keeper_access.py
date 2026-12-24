@@ -2,14 +2,17 @@ from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 from pathlib import Path
 import sqlite3
+import sys
 import tempfile
+from unittest.mock import patch
 import unittest
 
 
 MODULE = Path(__file__).resolve().parents[1] / "music-studio" / "keeper_access.py"
 spec = importlib.util.spec_from_file_location("music_keeper_access", MODULE)
 access = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(access)
+with patch.object(sys, "path", [str(MODULE.parent), *sys.path]):
+    spec.loader.exec_module(access)
 
 
 class MusicKeeperAccessTest(unittest.TestCase):

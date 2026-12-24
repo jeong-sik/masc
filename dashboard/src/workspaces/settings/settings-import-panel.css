@@ -6,8 +6,7 @@
   overflow-wrap: anywhere;
 }
 
-.set-import-wrap p,
-.set-import-plan h3 {
+.set-import-wrap p {
   margin: 0;
 }
 
@@ -39,10 +38,5 @@
 
 .set-import-change {
   color: var(--fg-3);
-  font-size: var(--fs-12);
-}
-
-.set-import-warning {
-  color: var(--warn);
   font-size: var(--fs-12);
 }

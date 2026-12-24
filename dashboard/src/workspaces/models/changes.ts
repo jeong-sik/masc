@@ -5,6 +5,7 @@
  */
 
 import { accountsInOrder, type ModelOrder, type ModelService, type ModelStep, type SeatName } from './model-types'
+import type { PlaceIn } from './parts'
 
 /** A key that is left out is not set. */
 export interface StepBody {
@@ -24,6 +25,12 @@ export interface ReplacementBody {
   readonly thinking?: boolean | null
   readonly request?: null
 }
+
+/** A step by where it stands, the way a refusal names it. */
+export type PlaceBody =
+  | { readonly order: string; readonly step: number }
+  | { readonly job: string; readonly step: number }
+  | { readonly seat: SeatName }
 
 export type ServiceStartName = 'first' | 'by_keeper'
 
@@ -51,8 +58,8 @@ export type Change =
   /** `steps: null` lets the job go by the default order, and `max_output_tokens: null` takes its limit away. */
   | { readonly change: 'set_job'; readonly job: string; readonly steps?: readonly StepBody[] | null; readonly enabled?: boolean; readonly max_output_tokens?: number | null }
   | { readonly change: 'set_media'; readonly seat: SeatName; readonly step: StepBody | null }
-  /** With `with_steps` the steps only this account answers go too. Without it each of them is a refusal. */
-  | { readonly change: 'disconnect_account'; readonly account: string; readonly with_steps: boolean }
+  /** `with_steps` are the steps somebody agreed to lose with it. Unless just those would go, nothing does, and the refusal names them all. */
+  | { readonly change: 'disconnect_account'; readonly account: string; readonly with_steps: readonly PlaceBody[] }
 
 /** A step as a write sends it. The request values go back as they came, whether or not a person can edit them here. */
 export function stepBody(step: ModelStep): StepBody {
@@ -67,6 +74,20 @@ export function stepBody(step: ModelStep): StepBody {
     }),
   }
 }
+
+function placeBody(at: PlaceIn): PlaceBody {
+  switch (at.kind) {
+    case 'order':
+      return { order: at.name, step: at.step }
+    case 'job':
+      return { job: at.name, step: at.step }
+    case 'seat':
+      return { seat: at.seat }
+  }
+}
+
+export const disconnect = (account: string, places: readonly { readonly in: PlaceIn }[]): Change =>
+  ({ change: 'disconnect_account', account, with_steps: places.map((place) => placeBody(place.in)) })
 
 export function setOrder(order: ModelOrder): Change {
   return { change: 'set_order', order: order.name, steps: order.steps.map(stepBody), max_context: order.contextLimit ?? null }

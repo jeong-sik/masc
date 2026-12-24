@@ -434,7 +434,7 @@ let[@warning "-32"] test_content_chunk ?(finish_reason = None) content =
 let%test "minimax-m3 declares inline reasoning without losing its reasoning stream" =
   (* Both halves matter. The declaration is worthless if it does not reach the
      capability record, and folding it into [reasoning_streaming_format] would
-     displace [Delta_reasoning_details] and cost the model the reasoning it
+     displace [Delta_reasoning_field_and_details] and cost the model the reasoning it
      already streams correctly. *)
   match Capabilities.for_model_id "minimax-m3" with
   | None -> false

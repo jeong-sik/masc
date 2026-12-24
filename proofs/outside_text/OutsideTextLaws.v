@@ -885,7 +885,7 @@ Section Model.
   (** ** Who answers *)
 
   (** A Slack account whose standing could not be looked up: its workspace is
-      missing, or the accounts were not read. It may be a guest's. *)
+      missing, or the accounts were not read. It may match any row. *)
   Definition unread_account (fact : S -> S -> account_fact P) (pr : principal P)
       (i : identity P S) : bool :=
     negb (same_as fact pr i) &&
@@ -900,13 +900,13 @@ Section Model.
     | Web_domain _ | Addon_output _ _ | Workspace | Unknown_writer => false
     end.
 
-  (** A guest's words, an account that could not be read, and rows or a
-      record that could not be read leave the question to a person. *)
+  (** An account that could not be read, and rows or a record that could not
+      be read leave the question to a person. *)
   Definition needs_person (rules : rules_state K) (record : record_state P S)
       (fact : S -> S -> account_fact P) (pr : principal P) : bool :=
     match rules, record with
     | Rules_read _, Recorded ids =>
-        mem_standing (standings fact pr ids) Guest || existsb (unread_account fact pr) ids
+        existsb (unread_account fact pr) ids
     | Rules_read _, Unrecorded => true
     | Rules_unread, Recorded _ => true
     | Rules_unread, Unrecorded => true
@@ -926,8 +926,8 @@ Section Model.
     | Rules_unread, Unrecorded => false
     end.
 
-  (** [judge_on] is the operator's choice: the approval mode lets the judge
-      model answer. *)
+  (** [judge_on] says that the judge model may answer in this turn: the
+      operator's approval mode lets it, and no guest opened the turn. *)
   Definition answered_by (judge_on : bool) (k : K) (rules : rules_state K)
       (record : record_state P S) (fact : S -> S -> account_fact P)
       (pr : principal P) (e : effect_kind) : answerer :=
@@ -995,39 +995,39 @@ Section Model.
     reflexivity.
   Qed.
 
-  (** L18. A question asked in a session that holds a guest's words is
-      answered by a person, whatever the operator's mode. *)
-  Theorem a_guest_is_left_to_a_person :
-    forall j k rules ids fact pr e,
-      In Guest (standings fact pr ids) ->
-      decide k rules (Recorded ids) fact pr e = Ask ->
-      answered_by j k rules (Recorded ids) fact pr e = Asks_person.
+  (** L18. Every question of a turn the judge may not answer in, such as one
+      a guest opened, is answered by a person. *)
+  Theorem a_turn_closed_to_the_judge_is_left_to_a_person :
+    forall k rules record fact pr e,
+      decide k rules record fact pr e = Ask ->
+      answered_by false k rules record fact pr e = Asks_person.
   Proof.
-    intros j k rules ids fact pr e Hg Ha. unfold answered_by. rewrite Ha.
-    destruct (unread_account_asks k rules (Recorded ids) fact pr e); [reflexivity|].
-    destruct rules as [rs|]; simpl; [|reflexivity].
-    apply mem_standing_In in Hg. rewrite Hg. reflexivity.
+    intros k rules record fact pr e Ha. unfold answered_by. rewrite Ha.
+    destruct (unread_account_asks k rules record fact pr e); [reflexivity|].
+    destruct (needs_person rules record fact pr); reflexivity.
   Qed.
 
-  (** L18. The judge answers only where the operator lets it, the rows, the
-      record and every account were read, and no guest wrote in the session. *)
-  Theorem the_judge_needs_readable_state :
+  (** L18. The judge answers exactly the questions of a turn it may answer in
+      whose rows, record and accounts were all read. Whose words the session
+      holds, a guest's or a stranger's, does not change who answers. *)
+  Theorem the_judge_answers_exactly_readable_state :
     forall j k rules record fact pr e,
-      answered_by j k rules record fact pr e = Asks_judge ->
-      j = true /\
-      exists rs ids, rules = Rules_read rs /\ record = Recorded ids /\
-        ~ In Guest (standings fact pr ids) /\
-        existsb (unread_account fact pr) ids = false.
+      answered_by j k rules record fact pr e = Asks_judge
+      <-> j = true /\ decide k rules record fact pr e = Ask /\
+          exists rs ids, rules = Rules_read rs /\ record = Recorded ids /\
+            existsb (unread_account fact pr) ids = false.
   Proof.
-    intros j k rules record fact pr e H. unfold answered_by in H.
-    destruct (unread_account_asks k rules record fact pr e); [discriminate H|].
-    destruct (decide k rules record fact pr e); [discriminate H|].
-    destruct (needs_person rules record fact pr) eqn:En; [discriminate H|].
-    destruct j; [|discriminate H]. split; [reflexivity|].
-    destruct rules as [rs|], record as [ids|]; simpl in En; try discriminate En.
-    apply orb_false_iff in En. destruct En as [Eg Eu].
-    exists rs, ids. split; [reflexivity|]. split; [reflexivity|]. split; [|exact Eu].
-    intro Hg. apply mem_standing_In in Hg. rewrite Hg in Eg. discriminate Eg.
+    intros j k rules record fact pr e. split.
+    - intro H. unfold answered_by in H.
+      destruct (unread_account_asks k rules record fact pr e); [discriminate H|].
+      destruct (decide k rules record fact pr e); [discriminate H|].
+      destruct (needs_person rules record fact pr) eqn:En; [discriminate H|].
+      destruct j; [|discriminate H]. split; [reflexivity|]. split; [reflexivity|].
+      destruct rules as [rs|], record as [ids|]; simpl in En; try discriminate En.
+      exists rs, ids. split; [reflexivity|]. split; [reflexivity | exact En].
+    - intros [Hj [Ha [rs [ids [Hr [Hi Eu]]]]]]. subst j rules record.
+      unfold answered_by. rewrite Ha. unfold unread_account_asks, needs_person.
+      rewrite Eu, andb_false_l, andb_false_r. reflexivity.
   Qed.
 
   (** L18. A writer that enters after the question was put can only make the
@@ -1052,10 +1052,7 @@ Section Model.
       destruct (needs_person rules (Recorded ids) fact pr) eqn:En.
       + assert (needs_person rules (Recorded ids') fact pr = true) as ->; [|exact I].
         destruct rules as [rs|]; simpl in *; [|reflexivity].
-        apply orb_true_iff in En. apply orb_true_iff. destruct En as [Eg | Ea].
-        * left. apply mem_standing_In in Eg. apply mem_standing_In.
-          apply (standings_incl fact pr ids ids' Hi). exact Eg.
-        * right. exact (unread_account_incl fact pr ids ids' Hi Ea).
+        exact (unread_account_incl fact pr ids ids' Hi En).
       + destruct (needs_person rules (Recorded ids') fact pr), j; exact I.
   Qed.
 
@@ -1358,7 +1355,7 @@ Section Model.
       by (unfold decide; rewrite standings_of_asking_writers; reflexivity).
     split; [exact Hd|]. intro judge_on.
     unfold answered_by. rewrite Hd. unfold unread_account_asks, needs_person.
-    rewrite standings_of_asking_writers, unread_among_asking_writers. reflexivity.
+    rewrite unread_among_asking_writers. reflexivity.
   Qed.
 
   (** L19. A manager's words in the record change neither: they ask nothing

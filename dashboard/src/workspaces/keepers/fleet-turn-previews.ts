@@ -6,7 +6,7 @@ import type { KeeperActiveTurn, KeeperRosterItem } from './types'
 // tab follows those frames for its one Keeper. This keeps them for every
 // Keeper, so the header and the roster say what a turn is doing now and not
 // what it was doing when the snapshot was read. The TUI holds its fleet the
-// same way (`Fleet_store.observe_turn_preview`).
+// same way (`Fleet_turns.observe_turn_preview`).
 
 /** The previews received for each Keeper's turns, by Keeper name. */
 export type FleetTurnPreviews = ReadonlyMap<string, readonly ReceivedTurnPreview[]>

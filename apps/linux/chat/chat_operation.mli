@@ -157,7 +157,7 @@ val retry_delays_ms : int list
 (** The waits before trying again: the first after progress or after one try
     that brought nothing, then one step further for each more such try in a
     row, the last one repeating. The same steps as the TUI reattach
-    (lib/masc_tui/app/cmd_executor.ml [chat_reattach_backoff_s]). The TUI
+    (lib/masc_tui/app/cmd_streams.ml [chat_reattach_backoff_s]). The TUI
     stops after the fifth; the app keeps the last step, because a person is
     looking at the message. *)
 

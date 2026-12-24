@@ -229,7 +229,7 @@ atom 하나는 메시지 하나 이상이다. 그래서 보낸 atom 790개는 �
 | demotion `demote_before`(`keeper_model_input_demotion.mli:150-160`), occurrence `(message_index, block_index)`(`keeper_model_input_demotion.ml:526-636`) | atom, 받은 목록 안 번호 | 메모리 | `demote_before` 는 ledger 와 함께 S3c2a. occurrence 는 한 목록 안이라 그대로 둔다 |
 | `Keeper_request_start.t.sends_from`. Librarian `closed_messages` 와 견준다(`keeper_request_start.ml:135-139`) | 받은 목록 안 메시지 번호 | 메모리 | S3c2b. `Runtime_model_input_tail_window.sends_from` 이 목록 첫 메시지 번호를 더한다 |
 | official client 의 `first_atom`·`own_first_atom`·`refused_first_atom`·`end_atom`(`keeper_official_client_host.mli:480-537`), ACP 가 request start 에서 구하는 `first_atom`(`keeper_acp_runtime.ml`의 `ledger_request`) | atom | 메모리 | 바꾸지 않는다. 한 요청을 만드는 동안만 산다. ACP 는 S3c2b 부터 request start 를 `atom_at_or_after` 로 읽는다 |
-| 범위를 고르기 전 원천 이력 전체에 거는 용량 자르기(`keeper_official_client_host.ml:1060`). `grid_cuts` 가 후보를, `quantized_drop` 이 첫 맞는 후보를 고른다(`runtime_model_input_tail_window.ml:551, 572`) | 메시지 번호 | 메모리 | S3c2c. 격자를 고정되지 않은 메시지 번호로 센다(`project_with_drop_from ~first_message`) |
+| 범위를 고르기 전 원천 이력 전체에 거는 용량 자르기(`keeper_official_client_host.ml:1060`). 증명에서 뽑은 `Tail_window_laws.cut` 이 자리를 고른다(`proofs/tail_window`) | 메시지 번호 | 메모리 | S3c2c. 격자를 고정되지 않은 메시지 번호로 센다(`project_with_drop_from ~first_message`) |
 | compaction anchor 이름 `Leading k`, `In_turn {turn; ordinal}`(`keeper_compaction_atom.mli:17-29`)과 그 생산자 `advance`(`keeper_compaction_atom.ml:440-460`) | 목록 앞부터 센 순번 | 디스크 compaction 기록 | 이름은 그대로 둔다. 생산자는 S3d, 꼬리 읽기는 S3f |
 
 #### compaction anchor
@@ -300,7 +300,7 @@ anchor 는 위치가 아니라 이름이다(RFC-compaction-anchor-names-a-turn-a
 - head 에 pinned 색인을 두지 않는다. 그 색인은 purge 와 clear 가 같이 맞춰야 하는 두 번째 정본이 된다.
 - 요청마다 앞에 붙는 pinned 행은 `openings` 와 용량 격자가 다르게 센다(S3d2 에서 찾음, S3d 전부터 그렇다).
   - Codex 와 Claude Code 는 task reference 를 이력 앞에 붙인다(`keeper_codex_runtime.ml:1271`, `keeper_claude_code_runtime.ml:1194`).
-  - 격자는 고정되지 않은 메시지만 센다(`grid_cuts`). `openings` 는 모든 자리를 센다.
+  - 격자는 고정되지 않은 메시지만 센다(`atoms_to_cut`). `openings` 는 모든 자리를 센다.
   - 그래서 그 목록에서 `openings` 가 주는 메시지 번호는 저장된 번호보다 하나 크다. digest 없이 저장된 개수(Librarian 닫힌 메시지, 턴 로그)를 atom 으로 바꾸면 한 atom 앞에서 열 수 있다. seed 와 ledger 는 여는 메시지 digest 를 보므로 어긋나면 버려진다. `sends_from` 은 0번 atom 에서 시작하지 않을 때 하나 크게 적힌다.
   - `openings` 가 세는 법은 그대로 둔다(S3e). task reference 는 Resume 에만 붙고, Resume 은 보낼 범위를 고르지 않는다. 그래서 이 목록의 번호로 저장된 이력을 읽는 곳이 없다.
 
@@ -386,6 +386,7 @@ Keeper_turn_history.t =
 - 보는 자리는 넷이다: turn log 마지막 unit 의 끝, Memory 가 읽은 닫힌 메시지 수(commit log 의 마지막 줄. 열린 작업자는 그 줄을 들고 있고, 서버가 막 켜져 아직 열리지 않았으면 디스크에서 읽는다), 가장 새 응답 기록의 front(빈 이력이면 메시지 0), 그 trace 의 runtime 마다 크기 ledger 가 적은 가장 앞 메시지. ledger 는 front 만이 아니라 `read_end` 와 `measured_end_atom` 까지 본다. 창을 붙잡는 동안 ledger 의 front 가 앞 턴에 머물러도 꼬리가 그것을 담는다.
 - 가장 앞선 자리의 메시지 하나 앞까지 읽는다. 전체에서처럼 모든 자리 앞에 이력이 있어야 한다. 마지막 닫힌 turn 이 꼬리에 들어서 hydrate 가 맞출 행도 생긴다.
 - 그 번호를 용량 격자의 줄로 내린다. 줄 간격은 runtime 마다 다를 수 있으니(`tail-window-messages`) 모든 runtime 의 간격으로 내려 가장 앞선 줄을 쓴다. 그러면 위 네 자리보다 앞선 격자 후보가 꼬리에 있어서 g 를 따로 적지 않아도 자르는 자리가 전체와 같다.
+- 가장 앞선 자리가 atom 안에 떨어지면 읽은 뒤에 한 번 더 앞에서 읽는다(`Keeper_history_reach.further_back`). 한 호출의 결과 둘 사이에서 끝난 턴의 끝이 그렇다. 이력의 끝도 가장 새 atom 안으로 본다. 다음 메시지가 그 atom 에 붙을 수 있기 때문이다. 요청은 그 atom 을 연 메시지에서 시작하는데, 그 메시지가 고른 줄보다 앞이면 atom 이 꼬리의 격자 후보에서 빠진다. 그래서 여는 메시지 앞의 줄까지 읽는다. 이렇게 읽으면 그 자리와 용량으로 자른 자리 가운데 더 뒤의 것이 전체에서와 같은 atom 임을 `proofs/tail_window` 가 증명한다.
 - 거절된 시작점은 읽는 길이를 묶지 않는다. 요청은 그 뒤에서 열리므로, 꼬리가 그것을 지나 시작해도 놓을 것이 없다.
 - 자리를 읽지 못하면 전체를 읽는다: turn log 가 비었거나 읽히지 않을 때, 마지막 unit 이 다른 trace 일 때, Memory commit log 가 읽히지 않을 때, turn 기록을 어디까지 거슬러 읽을지 turn log 가 주지 못할 때다.
 - pending bridged turn 의 닫힌 개수는 따로 읽지 않는다. 그 turn 이 base 앞에서 닫혔으면 bridge 가 `Whole_history_required` 를 낸다. 드문 일이고, 읽는 곳을 하나 더 두지 않아도 답이 맞다.

@@ -59,3 +59,25 @@ it('does not say that nobody answers a Keeper that calls something outside the o
 it('names those of the spare order too when nobody answers, with the ones that take too little context', () => {
   expect(passedOver(null)).toEqual(['resting', 'unfit', 'turned off', 'later', 'spare unfit', 'spare narrow'])
 })
+
+it('says that a turn goes on to the spare order only where the server does, whether anybody there can answer, and not once its turn is told', () => {
+  const said = (goesOnToSpare: boolean, ...nextAfter: ModelKeeper['nextAfter']) => {
+    const settings = makeSettings({
+      spareOrder: 'last-resort',
+      orders: [
+        makeOrder('main', [makeStep('codex', 'called', { calls: [on] }), makeStep('codex', 'later', { calls: [on] })], { goesOnToSpare }),
+        makeOrder('last-resort', [makeStep('codex', 'spare', { calls: [on] })]),
+      ],
+      keepers: [makeKeeper('planner', 'main', { next: { order: 'main', step: 0, account: 'a' }, nextAfter })],
+    })
+    const { container, unmount } = render(html`<${ModelsContext.Provider} value=${makeView(settings)}><${KeeperReason} name="planner" /><//>`)
+    const text = container.textContent ?? ''
+    unmount()
+    return text
+  }
+  const later = { order: 'main', step: 1, account: 'a' }
+  const spare = { order: 'last-resort', step: 0, account: 'a' }
+  const [resting, ready] = [said(true, later), said(true, later, spare)]
+  expect(resting).not.toBe(ready)
+  expect([said(false, later), resting, ready, said(true), said(true, spare)].map((text) => text.split('「last-resort」').length - 1)).toEqual([0, 1, 1, 1, 1])
+})

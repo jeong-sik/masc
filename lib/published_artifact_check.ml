@@ -9,8 +9,7 @@ type t =
 open Result.Syntax
 
 let fields allowed json =
-  Json_decode_fields.Typed.exact_object_fields ~context:"published artifact check" ~allowed json
-  |> Result.map_error Json_decode_fields.decode_error_to_string
+  Json_decode_fields.object_fields ~context:"published artifact check" ~required:[] ~optional:allowed json
 
 let required name fields = match List.assoc_opt name fields with
   | Some (`String value) when String.trim value <> "" && String.is_valid_utf_8 value -> Ok value

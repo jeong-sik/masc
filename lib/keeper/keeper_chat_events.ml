@@ -350,7 +350,9 @@ let map_content ~public_errors ~redact_text = function
   | Native_tool_progress (tool, progress) ->
       Native_tool_progress (tool, Runtime_native_tools.redact_progress redact_text progress)
   | Tool_approval_requested event ->
-      Tool_approval_requested {event with args=redact_text event.args;
+      let args = Approval_text_mask.redact_arguments ~redact_text event.args in
+      let redact_text = Approval_text_mask.redact ~redact_text in
+      Tool_approval_requested {event with args;
         question=redact_text event.question; because=redact_text event.because}
   | Link_block event -> Link_block {url=redact_text event.url; title=redact_text event.title;
       description=Option.map redact_text event.description; image=Option.map redact_text event.image}

@@ -14,6 +14,8 @@ from unittest.mock import patch
 from stdio_fixture import run_stdio
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import exact_worker
+from lane_worker_wire import WIDEST_HOST_ID
+from protocol import encode_output, reply
 
 ADDONS = Path(__file__).resolve().parents[1]
 SERVER = ADDONS / "candle-appraiser" / "server.py"
@@ -64,6 +66,85 @@ def deliver(request_id, result):
 
 
 class CandleWorker(unittest.TestCase):
+    def test_only_versioned_requests_can_create_work(self):
+        with tempfile.TemporaryDirectory() as directory:
+            submit_one = submit(request("unadmitted"))
+            calls = [
+                {"id": 1, **submit_one},
+                {"jsonrpc": "1.0", "id": 2, **submit_one},
+                {"jsonrpc": "2.0", "id": 3, "method": []},
+                {"jsonrpc": "2.0", **submit_one},
+                {"jsonrpc": "2.0", "id": 4, "result": {}},
+                {"jsonrpc": "2.0", "id": 5, **listing()},
+                {"jsonrpc": "2.0", "id": 6, "method": "ping"},
+            ]
+            completed = run_stdio([sys.executable, str(SERVER), "--state", directory],
+                                  input="".join(json.dumps(call) + "\n" for call in calls))
+            rows = [json.loads(line) for line in completed.stdout.splitlines()]
+            self.assertEqual([row["id"] for row in rows], [1, 2, 3, 5, 6])
+            self.assertEqual([row["error"]["code"] for row in rows[:3]], [-32600] * 3)
+            self.assertEqual(rows[3]["result"]["structuredContent"]["requests"], [])
+            self.assertEqual(rows[4]["result"], {})
+            self.assertEqual(list((Path(directory) / "candle-appraiser").iterdir()), [])
+
+    def framed(self, root, limit, messages):
+        # Run the installed entry point with an isolated resource declaration.
+        (root / "lane.toml").write_text(
+            f'revision = "fixture"\n[resources]\nmax_reply_bytes = {limit}\n', encoding="utf-8")
+        program = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv.pop(1)); "
+                   "import server; server.serve(Path(sys.argv.pop(1)), server.CONTRACT)")
+        completed = run_stdio([sys.executable, "-B", "-c", program, str(SERVER.parent),
+                               str(root), "--state", str(root)],
+                              input="".join(json.dumps(item) + "\n" for item in messages))
+        lines = completed.stdout.encode("utf-8").splitlines(keepends=True)
+        for line in lines:
+            self.assertTrue(line.endswith(b"\n"))
+            self.assertLessEqual(len(line), limit)
+        return [json.loads(line) for line in lines]
+
+    def test_result_must_fit_the_id_on_this_call_before_storage(self):
+        intent = request("wire")
+        call = submit(intent)
+        pending = exact_worker.tool_result({"request_id": "wire", "state": "pending"})
+        rpc_id = '"한\\' * 70
+        capacity = len((encode_output(
+            {"jsonrpc": "2.0", "id": rpc_id, "result": pending}) + "\n").encode("utf-8"))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            refused, visible = self.framed(root, capacity - 1, [
+                {"jsonrpc": "2.0", "id": rpc_id, **call},
+                {"jsonrpc": "2.0", "id": 2, **listing()},
+            ])
+            self.assertEqual(refused["id"], rpc_id)
+            self.assertTrue(refused["result"]["isError"])
+            self.assertEqual(visible["result"]["structuredContent"]["requests"], [])
+            [admitted] = self.framed(root, capacity, [{"jsonrpc": "2.0", "id": rpc_id, **call}])
+            self.assertEqual(admitted["result"], pending)
+
+    def test_unreturnable_id_stops_without_executing_a_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            attempt = {"jsonrpc": "2.0", "id": "한" * 512, **submit(request())}
+            self.assertEqual(self.framed(root, 512, [attempt]), [])
+            [visible] = self.framed(root, 512, [{"jsonrpc": "2.0", "id": 2, **listing()}])
+            self.assertEqual(visible["result"]["structuredContent"]["requests"], [])
+
+    def test_error_frames_retain_the_rpc_id_and_allow_the_next_call(self):
+        rpc_id = '"한' * 20
+        compact = {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": ""}}
+        capacity = len((encode_output(compact) + "\n").encode("utf-8"))
+        with tempfile.TemporaryDirectory() as directory:
+            replies = self.framed(Path(directory), capacity, [
+                {"jsonrpc": "2.0", "id": rpc_id, "method": "unknown"},
+                {"jsonrpc": "2.0", "id": rpc_id, "method": []},
+                {"jsonrpc": "2.0", "id": rpc_id, **submit(request("too-narrow"))},
+                {"jsonrpc": "2.0", "id": 3, "method": "ping"},
+            ])
+            self.assertEqual(replies, [compact, {**compact, "error": {"code": -32600, "message": ""}},
+                                       {**compact, "error": {"code": -32603, "message": ""}},
+                                       {"jsonrpc": "2.0", "id": 3, "result": {}}])
+            self.assertEqual(list((Path(directory) / "candle-appraiser").iterdir()), [])
+
     def run_worker(self, state: Path, operations):
         rpc = [{"method": "initialize", "params": {"capabilities": {}}}, *operations]
         lines = [json.dumps({"jsonrpc": "2.0", "id": i, **entry}, ensure_ascii=False)
@@ -118,6 +199,25 @@ class CandleWorker(unittest.TestCase):
             self.assertEqual(self.output(result[2])["requests"][0]["messages"][0]["text"], original["prompt"])
             self.assertTrue(result[4]["isError"])
             self.assertEqual(self.output(result[5])["result"], answer)
+
+    def test_terminal_replay_preserves_json_types_after_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            def answer(values):
+                return {"status": "answered", "slot": "slot-1",
+                        "output": {"score": {"weights": values, "label": "A"}}}
+            initial = answer([True, False, 1])
+            self.run_worker(state, [submit(request()), deliver("grade-1", initial)])
+            replay = {**initial, "output": {"score": {"label": "A", "weights": [True, False, 1.0]}}}
+            bad = ([1, False, 1], [True, 0, 1], [True, False, True], [False, True, 1])
+            replies = self.run_worker(state, [deliver("grade-1", replay),
+                *(deliver("grade-1", answer(values)) for values in bad), read("grade-1")])
+            self.assertEqual(self.output(replies[0]), {"accepted": True})
+            for reply, values in zip(replies[1:-1], bad, strict=True):
+                with self.subTest(values=values):
+                    self.assertTrue(reply["isError"])
+            stored = self.output(replies[-1])["result"]
+            self.assertEqual(exact_worker.canonical(stored), exact_worker.canonical(initial))
 
     def test_equal_relation_titles_keep_distinct_task_intents_out_of_model_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -191,6 +291,31 @@ class CandleWorker(unittest.TestCase):
             with self.assertRaises(module.InvalidInput):
                 worker.host_requests({})
 
+    def test_listing_at_the_widest_host_id_decides_admission(self):
+        spec = importlib.util.spec_from_file_location("candle", SERVER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        item = request("edge")
+        page = {"requests": [module.host_request(item)]}
+        capacity = len(reply(WIDEST_HOST_ID, exact_worker.tool_result(page)))
+        for limit in (capacity - 1, capacity):
+            with self.subTest(limit=limit), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                [submitted] = self.framed(root, limit, [{"jsonrpc": "2.0", "id": 1, **submit(item)}])
+                listing_reply, retained = self.framed(root, limit, [
+                    {"jsonrpc": "2.0", "id": WIDEST_HOST_ID, **listing()},
+                    {"jsonrpc": "2.0", "id": 3, **read("edge")},
+                ])
+                status = submitted["result"]["structuredContent"]
+                self.assertEqual(status, retained["result"]["structuredContent"])
+                expected = page if limit == capacity else {"requests": []}
+                self.assertFalse(listing_reply["result"]["isError"])
+                self.assertEqual(listing_reply["result"]["structuredContent"], expected)
+                if limit == capacity:
+                    self.assertEqual(status["state"], "pending")
+                else:
+                    self.assertEqual(status["result"], exact_worker.REQUEST_BODY_REFUSED)
+
     def test_a_frame_one_intent_fills_admits_the_next_and_lists_each_on_its_own_page(self):
         spec = importlib.util.spec_from_file_location("candle_appraiser_paged", SERVER)
         module = importlib.util.module_from_spec(spec)
@@ -199,9 +324,8 @@ class CandleWorker(unittest.TestCase):
             worker = exact_worker.Worker(Path(directory), 4194304, module.CONTRACT)
             first, second = sorted((request("one"), request("two")), key=lambda x: x["request_id"])
             page = lambda *originals: {"requests": [worker.host_request(x) for x in originals]}
-            envelope = {"jsonrpc": "2.0", "id": 2 ** 53, "result": exact_worker.tool_result(page(first))}
             # Both ids have one length, so this frame holds either intent alone and never both.
-            worker.max_reply_bytes = len((exact_worker.encode_output(envelope) + "\n").encode("utf-8"))
+            worker.max_reply_bytes = len(reply(WIDEST_HOST_ID, exact_worker.tool_result(page(first))))
             self.assertFalse(worker.fits(page(first, second)))
             for original in (second, first):
                 admitted = worker.invoke({"kind": "submit", "request": original}, {"kind": "operator"})
@@ -213,6 +337,64 @@ class CandleWorker(unittest.TestCase):
             self.assertEqual(reopened.host_requests({}), page(first))
             reopened.host_result({"request_id": first["request_id"], "result": {"status": "outcome_unknown"}})
             self.assertEqual(reopened.host_requests({}), page(second))
+
+    def test_listing_packs_the_actual_id_with_exact_utf8_boundaries(self):
+        spec = importlib.util.spec_from_file_location("candle", SERVER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        items = [request("a"), request("b"), request("c")]
+        for index, item in enumerate(items):
+            item["prompt"] += '"한\\\n' * (index + 1)
+        expected = [module.host_request(item) for item in items]
+        pair = exact_worker.tool_result({"requests": expected[:2]})
+        for rpc_id in (1, '"한\\' * 17):
+            capacity = len(reply(rpc_id, pair))
+            for limit in (capacity - 1, capacity):
+                with self.subTest(rpc_id=rpc_id, limit=limit), tempfile.TemporaryDirectory() as directory:
+                    messages = [{"jsonrpc": "2.0", "id": n, **submit(item)}
+                                for n, item in enumerate(reversed(items))]
+                    messages.append({"jsonrpc": "2.0", "id": rpc_id, **listing()})
+                    rows = self.framed(Path(directory), limit, messages)
+                    count = 2 if limit == capacity else 1
+                    self.assertEqual(rows[-1]["result"],
+                                     exact_worker.tool_result({"requests": expected[:count]}))
+
+    def test_refusal_must_be_readable_on_a_future_host_id(self):
+        item = request("refusal")
+        answer = exact_worker.tool_result({"request_id": item["request_id"], "state": "finished",
+                                           "result": exact_worker.REQUEST_BODY_REFUSED})
+        capacity = len(reply(WIDEST_HOST_ID, answer))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            [attempt] = self.framed(root, capacity - 1, [
+                {"jsonrpc": "2.0", "id": 1, **submit(item)}])
+            [readback] = self.framed(root, capacity, [
+                {"jsonrpc": "2.0", "id": WIDEST_HOST_ID, **read(item["request_id"])}])
+            self.assertEqual(readback["result"]["structuredContent"]["state"], "absent")
+            self.assertTrue(attempt["result"]["isError"])
+            [accepted] = self.framed(root, capacity, [
+                {"jsonrpc": "2.0", "id": 1, **submit(item)}])
+            self.assertEqual(accepted["result"], answer)
+
+    def test_listing_after_an_arbitrary_cursor_tracks_new_and_finished_requests(self):
+        spec = importlib.util.spec_from_file_location("candle", SERVER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as directory:
+            worker = exact_worker.Worker(Path(directory), 65536, module.CONTRACT)
+            def add(key):
+                worker.invoke({"kind": "submit", "request": request(key)}, {"kind": "operator"})
+            def keys(after):
+                return [row["request_id"] for row in worker.host_requests({"after": after})["requests"]]
+            for key in ("한", "a", "c"):
+                add(key)
+            self.assertEqual(keys("b"), ["c", "한"])
+            add("b")
+            self.assertEqual(keys("a"), ["b", "c", "한"])
+            worker.host_result({"request_id": "b", "result": {"status": "outcome_unknown"}})
+            self.assertEqual(keys("a"), ["c", "한"])
+            self.assertEqual(keys("한"), [])
+            self.assertEqual(keys("b"), ["c", "한"])
 
     def test_missing_store_is_an_error_instead_of_absent_or_an_empty_listing(self):
         spec = importlib.util.spec_from_file_location("candle_appraiser_missing_store", SERVER)

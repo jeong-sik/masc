@@ -1,8 +1,7 @@
 (** [Otel_metric_store_core] must not absorb [Eio.Cancel.Cancelled] (#37349).
 
-    Metric calls reach the store from fibers a turn can cancel: the keeper
-    lifecycle listener bumps [metric_keeper_lifecycle_malformed] on a payload it
-    could not decode, and turn teardown bumps counters while unwinding. Until
+    Metric calls reach the store from fibers a turn can cancel: turn teardown
+    bumps counters while unwinding. Until
     #37349 the store's [best_effort] wrapper caught every exception, so a
     [Cancelled] raised under it would have become a warning line and the caller
     would have carried on.

@@ -21,7 +21,7 @@ type attempt = {
   target : Reply.target;
   operation_id : string;
   sent : sent;
-  workspace : Wire_work.expected_workspace;
+  workspace : Wire_common.expected_workspace;
   phase : phase;
 }
 
@@ -40,7 +40,7 @@ type held_back =
 
 type form = {
   form_target : Reply.target;
-  form_workspace : Wire_work.expected_workspace;
+  form_workspace : Wire_common.expected_workspace;
   held : file list;
 }
 
@@ -342,7 +342,7 @@ let target_of_form (kind : Nav.inline_action_kind) =
         { keeper; chat_id;
           origin = { guild_id; channel_id; original_message_id = message_id } }
       in
-      let workspace : Wire_work.expected_workspace =
+      let workspace : Wire_common.expected_workspace =
         { base_path = workspace_base_path; masc_root = workspace_masc_root }
       in
       Some (target, workspace)

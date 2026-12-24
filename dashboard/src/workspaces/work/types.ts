@@ -1022,6 +1022,8 @@ export interface GatePendingItem {
   readonly requestedAt: number | null
   /** Null when the row's phase is missing or not a current variant. */
   readonly phase: ApprovalQueuePhase | null
+  /** The server's word that no judge will answer this row. */
+  readonly waitsForPerson: boolean
   readonly disposition: KeeperSummaryAttemptDisposition | null
   readonly inputHash?: string | null
   readonly exactAttempt?: KeeperExactAttemptState | null

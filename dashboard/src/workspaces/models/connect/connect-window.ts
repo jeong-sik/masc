@@ -23,15 +23,15 @@ function OpenWindow({ service, account }: Opening) {
   const session = useConnectSession(service === null ? null : serviceRow({ service }), account)
   const search = useRef<HTMLInputElement>(null)
   const titleId = useId()
-  const goesToOrder = useRef(false)
+  const goesToOrder = useRef<string | null>(null)
   // Leaving the screen closes it, so it does not wait there for the next visit.
   useEffect(() => () => {
     closeConnect()
     // The dialog has to be done with the focus first.
-    queueMicrotask(() => (goesToOrder.current ? goToOrder() : focusHome()))
+    queueMicrotask(() => (goesToOrder.current === null ? focusHome() : goToOrder(goesToOrder.current)))
   }, [])
-  const showOrder = () => {
-    goesToOrder.current = true
+  const showOrder = (order: string) => {
+    goesToOrder.current = order
     closeConnect()
   }
   // On a touch screen the focus would raise the keyboard over the list.

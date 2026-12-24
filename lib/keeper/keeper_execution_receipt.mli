@@ -442,4 +442,3 @@ val observe_latest : Workspace.config -> string -> latest_observation
     they answer from one row. A store the strict read refuses is
     [Receipt_store_unreadable]. *)
 val read_latest_receipt : Workspace.config -> string -> latest_receipt_reading
-val latest_json_by_keeper : Workspace.config -> string list -> (string * Yojson.Safe.t) list

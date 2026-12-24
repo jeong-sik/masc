@@ -45,7 +45,7 @@ Dashboard의 **New TOML / Edit TOML**과 Keeper의 선언 편집 도구도 같�
 ### 서버가 가진 패키지
 
 `package = "candle-appraiser"`처럼 이름을 적으면 서버 빌드가 함께 가진 패키지를 쓴다.
-이름은 일곱이다.
+이름은 여덟이다.
 
 | 이름 | 실행 방식 | 싣는 파일 |
 |---|---|---|
@@ -55,6 +55,7 @@ Dashboard의 **New TOML / Edit TOML**과 Keeper의 선언 편집 도구도 같�
 | `camera` | `host_process`, `masc-addon-worker camera` | `addons/camera/lane.toml` |
 | `operator-quiz` | `host_process`, `masc-addon-worker operator-quiz` | `addons/operator-quiz/lane.toml`과 `schemas/` 아래 `.json` 파일 |
 | `signal-triggers` | `host_process`, `masc-addon-worker signal-triggers` | `addons/signal-triggers/lane.toml` |
+| `trpg-table` | `host_process`, `masc-addon-worker trpg-table` | `addons/trpg-table/lane.toml`과 `schemas/` 아래 `.json`, `skills/` 아래 `.md` 파일 |
 
 서버는 이름을 `<base-path>/.masc/packages/<이름>-<revision>-<digest>/` 폴더로 바꿔 읽는다.
 `<revision>`은 그 서버 빌드가 가진 manifest의 값이다.
@@ -64,7 +65,7 @@ Dashboard의 **New TOML / Edit TOML**과 Keeper의 선언 편집 도구도 같�
 
 `masc carried-addon-setup --base-path <base-path>`가 그 폴더를 쓴다. 컨테이너 패키지는 manifest가 적은
 Docker 이미지도 만든다. `scripts/install-local-build.sh`는 설치 끝에 이 명령을 부른다.
-`--declared`를 주면 workspace의 선언이 `package`로 부르는 package와 `masc-addon-worker`가 도는 네 package를
+`--declared`를 주면 workspace의 선언이 `package`로 부르는 package와 `masc-addon-worker`가 도는 다섯 package를
 설치한다. 선언은 서버와 같은 규칙으로 읽고, 폴더가 아직 없어도 이름은 센다. 릴리스 설치(`scripts/install.sh`)는
 설치마다 이렇게 부른다.
 
@@ -82,16 +83,16 @@ Docker 이미지도 만든다. `scripts/install-local-build.sh`는 설치 끝에
 등록 파일을 두지 않은 워크스페이스는 기존 패키지 설치만 수행한다.
 
 - 폴더가 없을 때만 쓴다. 이미 있는 폴더는 다시 쓰지 않는다. 파일이 다른 폴더는 그 파일 이름을 적어 알린다.
-- 이미지는 `Dockerfile`과 공용 모듈 `exact_worker.py`·`protocol.py`로 만든다. package 자기 파일은 이미지에
+- 이미지는 `Dockerfile`과 공용 모듈 `exact_worker.py`·`protocol.py`와 호스트가 생성한 `lane_worker_wire.py`로 만든다. package 자기 파일은 이미지에
   넣지 않고 worker가 폴더를 `/addon`으로 마운트해 읽는다.
-- 이미지에 위 세 파일의 digest를 label `masc.lane.carried.digest`로 붙인다. 같은 label의 이미지가 있으면
+- 이미지에 빌드 입력 전체의 digest를 label `masc.lane.carried.digest`로 붙인다. 같은 label의 이미지가 있으면
   다시 만들지 않는다.
 - Docker가 없거나 빌드가 실패하면 그 package만 실패로 알리고 나머지는 계속한다. 선언은 쓰지 않는다.
 - DOS·MSX `host_process` 패키지는 `--host-packages`를 줄 때만 쓴다. `scripts/install-local-build.sh`는 DOS·MSX
   worker를 masc 옆에 깐 실행에서만 이 옵션을 준다. 옵션이 없으면 이름만 한 줄 적고 건너뛴다.
   worker를 깔지 않은 설치가 새 패키지를 옛 worker와 짝짓지 않게 하려는 것이다.
-- `webhook`·`camera`·`operator-quiz`·`signal-triggers`는 옵션 없이 쓴다. 이 넷을 도는 `masc-addon-worker`는 설치마다 같은 빌드에서 masc 옆에 깔린다.
-- 이 넷은 `--declared`에서도 선언이 없어도 쓴다. 그래서 대시보드에서 처음 만든 webhook·신호 모듈도 폴더를 찾는다.
+- `webhook`·`camera`·`operator-quiz`·`signal-triggers`·`trpg-table`은 옵션 없이 쓴다. 이 다섯을 도는 `masc-addon-worker`는 설치마다 같은 빌드에서 masc 옆에 깔린다.
+- 이 다섯은 `--declared`에서도 선언이 없어도 쓴다. 그래서 대시보드에서 처음 만든 webhook·신호 모듈도 폴더를 찾는다.
 
 - 폴더가 없으면 패키지가 설치되지 않았다고 거절한다.
 - 파일이 빠졌거나, 더 있거나, 바이트가 다르면 그 파일 이름을 적어 거절한다.

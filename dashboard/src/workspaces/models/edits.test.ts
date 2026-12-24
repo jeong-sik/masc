@@ -1,12 +1,13 @@
 import { expect, it } from 'vitest'
 import { glm, makeAccount, makeExample, makeJob, makeOffer, makeOrder, makeService, makeSettings, makeStep, opus, sol } from '../../test-support/model-settings'
 import { moveAccount } from './account-edits'
+import { writtenOf } from './also-changed'
 import { addSteps, moveStep, putStep, removeSteps, stepAt, type StepAt } from './chain-edits'
 import { setJob, setSeat } from './job-edits'
 import { stepsOf, type ModelStep } from './model-types'
 import { placesOfModel } from './parts'
 import { mergedBy, replaceModel } from './replace-edit'
-import { ALL_EFFORTS, alsoChanged, draftOf, isUnfinished, usesTools, withAdded, withDraft, withModel } from './step-draft'
+import { ALL_EFFORTS, alsoChanged, draftOf, isUnfinished, usesTools, withAdded, withDraft, withModel, type StepDraft } from './step-draft'
 import { assignKeepers } from './who-uses-edits'
 
 const MAIN = { kind: 'order', name: 'main' } as const
@@ -195,6 +196,16 @@ it('finds what else changes when a person describes a model, and nothing while t
   const described = { ...draft, described: { window: 100_000, tools: true } }
   expect(alsoChanged(settings, draft, MAIN)).toEqual([])
   expect(alsoChanged(settings, described, MAIN)).toEqual([{ kind: 'order', name: 'review' }, { kind: 'job', name: 'notes' }])
+})
+
+it('names what a save writes down of a model, and nothing that is so already', () => {
+  const settings = makeExample({ services: [makeService('router', [makeAccount('r', 0)], { kind: 'API', offers: [makeOffer('old', { window: 200_000, efforts: null, described: true })] })] })
+  const old = { service: 'router', model: 'old' }
+  const written = (over: Partial<StepDraft>) => writtenOf(settings, addSteps(MAIN, [{ ...withModel(settings, null, old), ...over }]), old)
+  expect(written({})).toEqual([])
+  expect(written({ described: { window: 128_000, tools: true } })).toEqual(['size'])
+  expect(written({ described: { window: 200_000, tools: false } })).toEqual(['tools'])
+  expect(written({ effort: 'high' })).toEqual(['efforts'])
 })
 
 it('counts the steps that become one when a model is replaced', () => {

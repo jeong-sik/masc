@@ -11,21 +11,6 @@ type operation =
 
 open Result.Syntax
 
-let object_fields = function
-  | `Assoc fields -> Ok fields
-  | _ -> Error "operation must be a JSON object"
-;;
-
-let exact_keys ~kind ~keys fields =
-  match
-    ( List.find_opt (fun (key, _) -> not (List.mem key keys)) fields
-    , List.find_opt (fun key -> not (List.mem_assoc key fields)) keys )
-  with
-  | Some (key, _), _ -> Error (Printf.sprintf "%s has an unknown key %S" kind key)
-  | None, Some key -> Error (Printf.sprintf "%s is missing %S" kind key)
-  | None, None -> Ok ()
-;;
-
 let string_field ~kind key fields =
   match List.assoc_opt key fields with
   | Some (`String text) -> Ok text
@@ -34,34 +19,40 @@ let string_field ~kind key fields =
 ;;
 
 let operation_of_yojson json =
-  let* fields = object_fields json in
+  let* fields =
+    match json with
+    | `Assoc fields -> Ok fields
+    | _ -> Error "operation must be a JSON object"
+  in
   let* kind = string_field ~kind:"operation" "kind" fields in
-  let rest = List.remove_assoc "kind" fields in
+  let closed keys =
+    Json_decode_fields.object_members ~context:kind ~required:("kind" :: keys) fields
+  in
   match kind with
   | "set_settings" ->
-    let* () = exact_keys ~kind ~keys:[ "enabled" ] rest in
+    let* () = closed [ "enabled" ] in
     let* enabled =
-      match List.assoc_opt "enabled" rest with
+      match List.assoc_opt "enabled" fields with
       | Some (`Bool value) -> Ok value
       | _ -> Error "set_settings.enabled must be a boolean"
     in
     Ok (Set_settings { Fusion_config_writer.enabled })
   | "upsert_preset" ->
-    let* () = exact_keys ~kind ~keys:[ "preset" ] rest in
+    let* () = closed [ "preset" ] in
     let* preset =
-      match List.assoc_opt "preset" rest with
+      match List.assoc_opt "preset" fields with
       | Some preset -> Fusion_config_json.preset_of_yojson preset
       | None -> Error "upsert_preset is missing \"preset\""
     in
     Ok (Upsert_preset preset)
   | "delete_preset" ->
-    let* () = exact_keys ~kind ~keys:[ "name" ] rest in
-    let* name = string_field ~kind "name" rest in
+    let* () = closed [ "name" ] in
+    let* name = string_field ~kind "name" fields in
     Ok (Delete_preset name)
   | "rename_preset" ->
-    let* () = exact_keys ~kind ~keys:[ "from"; "to" ] rest in
-    let* from = string_field ~kind "from" rest in
-    let* target = string_field ~kind "to" rest in
+    let* () = closed [ "from"; "to" ] in
+    let* from = string_field ~kind "from" fields in
+    let* target = string_field ~kind "to" fields in
     Ok (Rename_preset { from; target })
   | other -> Error (Printf.sprintf "unknown operation kind %S" other)
 ;;

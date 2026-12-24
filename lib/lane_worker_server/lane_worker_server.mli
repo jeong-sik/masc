@@ -10,11 +10,13 @@ val bounded :
 
 module Make (T : Mcp_protocol.Transport.S) : sig
   val run :
-    name:string -> version:string -> max_reply_bytes:int ->
+    ?before_read:(unit -> unit) -> name:string -> version:string -> max_reply_bytes:int ->
     tools:Mcp_protocol.Mcp_types.tool list ->
     (?id:Mcp_protocol.Jsonrpc.id -> string -> Yojson.Safe.t option -> Mcp_protocol.Mcp_types.tool_result) ->
     transport:T.t -> unit
   (** Answers one message at a time until the transport closes. An exception of
       the answer becomes an error result that names it. If even an empty error
-      cannot carry a request's id, the server closes before it calls anything. *)
+      cannot carry a request's id, the server closes before it calls anything.
+      [before_read] runs before each wait for a message, so after the answer to
+      the one before it is written. *)
 end

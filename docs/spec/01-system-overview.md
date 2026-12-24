@@ -86,7 +86,7 @@ MASC가 명시적으로 **하지 않는 것**:
 
 ## 5. Library Structure
 
-MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부 sub-library들(`masc_types`, `masc_workspace`, `masc_keeper`, `masc_server`, `masc_dashboard`, `masc_board`, `masc_runtime` 등), 그리고 인-리포지토리 패키지 `packages/agent_core`로 구성된다.
+MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부 sub-library들(`masc_types`, `masc_workspace`, `masc_server`, `masc_dashboard`, `masc_board`, `masc_runtime` 등), 그리고 인-리포지토리 패키지 `packages/agent_core`로 구성된다.
 
 ### 주요 기능별 디렉토리
 
@@ -128,7 +128,7 @@ MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부
 | `masc_candle_grant` | `masc-candle-grant` | `bin/masc_candle_grant.ml` | Goal 밖에서 Keeper에게 Candle을 선물하는 운영자 CLI. 원장에 한 줄을 더하고 영수증을 출력한다. |
 | `masc_native_addon_launcher` | `masc-native-addon-launcher` | `bin/masc_native_addon_launcher.ml` | native Add-on worker를 인스턴스 ID와 비공개 slot 디렉터리를 잡고 실행하는 런처. |
 | `masc_browser_addon_worker` | `masc-browser-addon-worker` | `bin/masc_browser_addon_worker.ml` | Browser Lane Add-on worker. 한 번에 browser 출처 하나만 맡는다. |
-| `masc_addon_worker` | `masc-addon-worker` | `bin/masc_addon_worker.ml` | 서버가 싣는 OCaml Lane Add-on worker. 첫 인자로 패키지를 고른다(`webhook`, `camera`, `operator-quiz`, `signal-triggers`). |
+| `masc_addon_worker` | `masc-addon-worker` | `bin/masc_addon_worker.ml` | 서버가 싣는 OCaml Lane Add-on worker. 첫 인자로 패키지를 고른다(`webhook`, `camera`, `operator-quiz`, `signal-triggers`, `trpg-table`). |
 
 내부용 실행 파일 (`public_name` 없음, 빌드 산출물로 직접 실행):
 
@@ -164,9 +164,9 @@ MASC의 현재 canonical front door는 3가지다.
 
 운영 상태를 읽고 개입 포인트를 파악하는 read-mostly 경로.
 
-- **대상**: dashboard monitoring, operator digest/action, project snapshot
+- **대상**: dashboard monitoring, operator digest/action
 - **핵심 코드**: `lib/dashboard/`, `lib/server/server_dashboard_http*.ml`, `dashboard/`, `lib/operator/`
-- **핵심 surface**: `/api/v1/dashboard/*`, `/api/v1/operator*`, `/api/v1/activity/*`
+- **핵심 surface**: `/api/v1/dashboard/*`, `/api/v1/operator/{digest,action,confirm}`, `/api/v1/activity/*`
 - **설명**: write-heavy orchestration을 새 front door로 약속하지 않고, 운영자가 현재 runtime truth를 읽고 제한된 개입을 하는 surface다.
 
 ## 8. External Integrations

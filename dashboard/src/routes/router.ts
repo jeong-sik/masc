@@ -176,12 +176,12 @@ export const OBSERVABILITY_SUBROUTES: readonly SubrouteMeta[] = Object.freeze([
   { id: 'quotas', label: '한도 · 실행', labelCopy: NAV_L2_SEGMENT_COPY.quotas, path: ROUTE.runtimeQuotas, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'efficiency', label: '비용 · 캐시', labelCopy: NAV_L2_SEGMENT_COPY.efficiency, path: ROUTE.runtimeEfficiency, access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
   { id: 'model-lanes', label: '모델 라우팅', labelCopy: NAV_L2_SEGMENT_COPY['model-lanes'], path: ROUTE.runtimeLanes, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
-  { id: 'tools', label: '도구 · 연동', labelCopy: NAV_L2_SEGMENT_COPY.tools, path: ROUTE.runtimeTools, access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
-  { id: 'prompts', label: '프롬프트', labelCopy: NAV_L2_SEGMENT_COPY.prompts, path: ROUTE.runtimePrompts, access: 'member', defaultProvenance: 'SYNCED' },
+  { id: 'tools', label: '도구', labelCopy: NAV_L2_SEGMENT_COPY.tools, path: ROUTE.runtimeTools, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+  { id: 'prompts', label: '공유 프롬프트', labelCopy: NAV_L2_SEGMENT_COPY.prompts, path: ROUTE.runtimePrompts, access: 'member', defaultProvenance: 'SYNCED' },
   { id: 'config', label: '설정 원문', labelCopy: NAV_L2_SEGMENT_COPY.config, path: ROUTE.runtimeConfig, access: 'admin', defaultProvenance: 'SYNCED' },
-  { id: 'sandboxes', label: '샌드박스', labelCopy: NAV_L2_SEGMENT_COPY.sandboxes, path: ROUTE.infraSandboxes, access: 'admin', defaultProvenance: 'SYNCED' },
+  { id: 'sandboxes', label: '샌드박스 · 디스크', labelCopy: NAV_L2_SEGMENT_COPY.sandboxes, path: ROUTE.infraSandboxes, access: 'admin', defaultProvenance: 'SYNCED' },
   { id: 'repos', label: '저장소', labelCopy: NAV_L2_SEGMENT_COPY.repos, path: ROUTE.infraRepos, access: 'member', defaultProvenance: 'SNAPSHOT' },
-  { id: 'logs', label: '활동 로그', labelCopy: NAV_L2_SEGMENT_COPY.logs, path: ROUTE.infraLogs, access: 'admin', defaultProvenance: 'LIVE SSE' },
+  { id: 'logs', label: '로그', labelCopy: NAV_L2_SEGMENT_COPY.logs, path: ROUTE.infraLogs, access: 'admin', defaultProvenance: 'LIVE SSE' },
 ])
 
 /** Per-subroute RBAC & provenance SSOT for Account (independent of grouped L1 tabs). */
@@ -194,7 +194,7 @@ export const ACCOUNT_SUBROUTES: readonly SubrouteMeta[] = Object.freeze([
   { id: 'permission-sets', label: '권한 묶음', labelCopy: NAV_L2_SEGMENT_COPY['permission-sets'], path: ROUTE.accountPermissionSets, access: 'admin', defaultProvenance: 'SYNCED' },
   { id: 'invites', label: '초대', labelCopy: NAV_L2_SEGMENT_COPY.invites, path: ROUTE.accountInvites, access: 'admin', defaultProvenance: 'SYNCED' },
   { id: 'allowlist', label: '허용 목록', labelCopy: NAV_L2_SEGMENT_COPY.allowlist, path: ROUTE.accountAllowlist, access: 'admin', defaultProvenance: 'SYNCED' },
-  { id: 'changes', label: '활동 기록', labelCopy: NAV_L2_SEGMENT_COPY.changes, path: ROUTE.accountChanges, access: 'admin', defaultProvenance: 'SYNCED' },
+  { id: 'changes', label: '접근 변경', labelCopy: NAV_L2_SEGMENT_COPY.changes, path: ROUTE.accountChanges, access: 'admin', defaultProvenance: 'SYNCED' },
 ])
 
 export function isSubtabActive(tab: L1SubTab, subroute: string): boolean {
@@ -386,12 +386,12 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'obs-quotas', workspace: 'observability', subroute: 'quotas', path: ROUTE.runtimeQuotas, label: 'Quotas · 사용량과 한도', keywords: ['provider', 'quota', 'rate limit', '429', '프로바이더', '할당량', 'codex', 'claude', 'antigravity', 'glm', 'kimi', '한도', '제공자'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'obs-efficiency', workspace: 'observability', subroute: 'efficiency', path: ROUTE.runtimeEfficiency, label: 'Efficiency · 비용과 캐시', keywords: ['cache', 'cost', 'spend', 'velocity', '캐시', '효율', 'prompt', 'token', '토큰', '비용'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
   { id: 'obs-model-lanes', workspace: 'observability', subroute: 'model-lanes', path: ROUTE.runtimeLanes, label: 'Model Routing · 페일오버', keywords: ['lane', 'model lane', 'routing', 'failover', 'exact', 'model', '모델 레인', 'provider', '라우팅', '레인', '모델', '장애 조치'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
-  { id: 'obs-tools', workspace: 'observability', subroute: 'tools', path: ROUTE.runtimeTools, label: 'Tools · 도구와 연동', keywords: ['tool', 'skill', 'connector', 'discord', 'slack', '도구', 'mcp', 'oauth', 'skills', 'connectors', '스킬', '커넥터'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
+  { id: 'obs-tools', workspace: 'observability', subroute: 'tools', path: ROUTE.runtimeTools, label: 'Tools · 도구와 스킬', keywords: ['tool', 'skill', '도구', 'mcp', 'skills', '스킬', '호출', '실패율'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'obs-prompts', workspace: 'observability', subroute: 'prompts', path: ROUTE.runtimePrompts, label: 'Prompts', keywords: ['prompt', 'world', 'worldview', 'preset', 'override', '프롬프트', '세계관', '프리셋', '공유'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'obs-config', workspace: 'observability', subroute: 'config', path: ROUTE.runtimeConfig, label: 'Config · 런타임 편집', keywords: ['provider', 'model', 'config', 'toml', '런타임', '설정', '실시간', 'parameters', 'runtime.toml', '실시간 파라미터'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'obs-sandboxes', workspace: 'observability', subroute: 'sandboxes', path: ROUTE.infraSandboxes, label: 'Sandboxes', keywords: ['sandbox', 'microvm', 'ssh', 'docker', '샌드박스'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'obs-repos', workspace: 'observability', subroute: 'repos', path: ROUTE.infraRepos, label: 'Repos', keywords: ['repo', 'git', 'diff', '저장소', 'repositories', '24h'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SNAPSHOT' },
-  { id: 'obs-logs', workspace: 'observability', subroute: 'logs', path: ROUTE.infraLogs, label: 'Logs', keywords: ['log', 'logs', 'stream', '로그', 'live', 'sse'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
+  { id: 'obs-logs', workspace: 'observability', subroute: 'logs', path: ROUTE.infraLogs, label: 'Logs', keywords: ['log', 'logs', 'stream', '로그', 'live', 'sse', 'activity', '서버 로그', '활동 기록'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
   { id: 'settings', workspace: 'settings', subroute: 'runtime', path: ROUTE.settings, label: '워크스페이스 설정', keywords: ['setting', 'config', 'toml', 'schema', '설정', 'diff', 'runtime.toml', 'patch'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   SETTINGS_CONNECTORS,
   { id: 'shared-storage', workspace: 'settings', subroute: 'storage', path: ROUTE.sharedStorage, label: '공유 폴더', keywords: ['storage', 'shared folders', 'dropbox', 'google drive', 'icloud', '공유', '폴더', '드라이브', '저장소'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
@@ -403,7 +403,7 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'account-permission-sets', workspace: 'account', subroute: 'permission-sets', path: ROUTE.accountPermissionSets, label: '권한 묶음', keywords: ['account', 'permission', 'permission set', 'boundary', 'rbac', '권한 묶음', 'permission sets'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-invites', workspace: 'account', subroute: 'invites', path: ROUTE.accountInvites, label: '초대', keywords: ['account', 'invite', '초대', 'invitation'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-allowlist', workspace: 'account', subroute: 'allowlist', path: ROUTE.accountAllowlist, label: '로그인 허용 목록', keywords: ['account', 'allowlist', 'google', 'github', '허용 목록', 'sign-in'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
-  { id: 'account-changes', workspace: 'account', subroute: 'changes', path: ROUTE.accountChanges, label: '활동 기록', keywords: ['account', 'changes', 'activity', 'audit', 'log', '활동 기록', '변경', 'access'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+  { id: 'account-changes', workspace: 'account', subroute: 'changes', path: ROUTE.accountChanges, label: '접근 변경', keywords: ['account', 'changes', 'audit', '접근 변경', '변경', 'access'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
 ])
 
 /**

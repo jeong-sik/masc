@@ -117,17 +117,19 @@ export const NAV_SUBTAB_COPY = Object.freeze({
   'account-members': { ko: '접근 관리', en: 'Access Control' },
 } as const satisfies Record<string, BilingualCopy>)
 
-/** L2 `<SegmentedControl>` labels inside Observability & Account grouped tabs. */
+/** L2 `<SegmentedControl>` labels inside Observability & Account grouped tabs.
+ *  A screen's own title is the name on the menu entry that opens it, so the
+ *  screens read it from here and from {@link NAV_SUBTAB_COPY}. */
 export const NAV_L2_SEGMENT_COPY = Object.freeze({
   quotas: { ko: '한도 · 실행', en: 'Limits & Live' },
   efficiency: { ko: '비용 · 캐시', en: 'Cost & Cache' },
   'model-lanes': { ko: '모델 라우팅', en: 'Model Routing' },
-  tools: { ko: '도구 · 연동', en: 'Tools & Integrations' },
-  prompts: { ko: '프롬프트', en: 'Prompts' },
+  tools: { ko: '도구', en: 'Tools' },
+  prompts: { ko: '공유 프롬프트', en: 'Shared Prompts' },
   config: { ko: '설정 원문', en: 'Runtime Config' },
-  sandboxes: { ko: '샌드박스', en: 'Sandboxes' },
+  sandboxes: { ko: '샌드박스 · 디스크', en: 'Sandboxes & Disk' },
   repos: { ko: '저장소', en: 'Repos' },
-  logs: { ko: '활동 로그', en: 'Activity Logs' },
+  logs: { ko: '로그', en: 'Logs' },
   profile: { ko: '프로필 · 화면', en: 'Profile & UI' },
   pats: { ko: '액세스 토큰', en: 'Access Tokens' },
   providers: { ko: '모델 계정', en: 'Model Accounts' },
@@ -136,7 +138,7 @@ export const NAV_L2_SEGMENT_COPY = Object.freeze({
   'permission-sets': { ko: '권한 묶음', en: 'Permission Sets' },
   invites: { ko: '초대', en: 'Invites' },
   allowlist: { ko: '허용 목록', en: 'Allowlist' },
-  changes: { ko: '활동 기록', en: 'Activity Log' },
+  changes: { ko: '접근 변경', en: 'Access Changes' },
 } as const satisfies Record<string, BilingualCopy>)
 
 /** Grouped Keeper Detail L1 tabs (7→5). */

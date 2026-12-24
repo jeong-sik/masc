@@ -3,6 +3,6 @@
 
 export * from './types/core'
 export * from './types/gate'
-export * from './types/dashboard-execution'
+export * from './types/keeper-group'
 export * from './types/operator-action'
 export * from './types/goal-store-unavailable'

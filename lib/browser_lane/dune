@@ -4,6 +4,6 @@
  (name browser_lane)
  (public_name masc.browser_lane)
  (libraries eio yojson uuidm unix uri masc.fs_compat fresh_file_write masc.masc_random_id masc.monotonic_deadline masc.time_compat
-  masc.watched_work masc.resource_requirement)
+  masc.watched_work masc.resource_requirement masc.json_field)
  (preprocess
   (pps ppx_enumerate)))

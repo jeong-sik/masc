@@ -179,14 +179,9 @@ let to_json = function
         @ unknown_fields)
 
 let shape detail = Error (Invalid_shape detail)
-let object_fields required optional = function
-  | `Assoc fields ->
-      let names=List.map fst fields in
-      if List.length names<>List.length (List.sort_uniq String.compare names)
-         || List.exists (fun name -> not (List.mem name (required @ optional))) names
-         || List.exists (fun name -> not (List.mem_assoc name fields)) required
-      then shape "missing, unknown or duplicate object field" else Ok fields
-  | _ -> shape "expected object"
+let object_fields required optional json =
+  Json_decode_fields.object_fields ~context:"object" ~required ~optional json
+  |> Result.map_error (fun detail -> Invalid_shape detail)
 let string = function `String value -> Ok value | _ -> shape "expected string"
 let nonempty json = let* value=string json in if value="" then shape "empty identity" else Ok value
 let store_id json =

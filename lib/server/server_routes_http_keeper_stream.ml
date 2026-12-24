@@ -833,7 +833,7 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
                rehydrate (restored :: acc) rest
              ) else (
                (* Before the attachment store, Discord images used their
-                  platform ID plus a retained Tool_blob. No other type can
+                  platform ID plus a retained tool blob. No other type can
                   be satisfied from this legacy representation. *)
                let* reference =
                  match Tool_output.decode_from_agent_core file.data with
@@ -2192,7 +2192,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
         ~registry:(Keeper_tool_approval_registry.shared ())
         ~late_approvals:(Keeper_late_approval.shared ())
         ~publish:(fun event -> push_worker_event (Stream_chat_event event))
-        ~redact_text
+        ~redact_text:(Keeper_secret_redaction.redact_approval_text redaction)
         ~clock
         ~base_path
         ~keeper_name:payload.name

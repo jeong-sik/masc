@@ -66,11 +66,6 @@ let text name fields =
   | Some (`String value) when String.trim value <> "" -> Ok value
   | Some _ | None -> Error ("Board evidence requires " ^ name)
 
-let exact_fields expected fields =
-  if List.sort String.compare (List.map fst fields) = List.sort String.compare expected
-  then Ok ()
-  else Error "Board evidence fields are missing, duplicated or unknown"
-
 let canonical parse print value =
   match parse value with
   | Ok id when String.equal (print id) value -> Ok value
@@ -91,8 +86,12 @@ let of_yojson = function
       let* post_id = post_id raw_post in
       (match kind with
        | "comment_added" ->
-         let* () = exact_fields
-             [ "schema"; "kind"; "post_id"; "comment_id"; "parent_id"; "author" ] fields in
+         let* () =
+           Json_decode_fields.object_members
+             ~context:"Board evidence"
+             ~required:[ "schema"; "kind"; "post_id"; "comment_id"; "parent_id"; "author" ]
+             fields
+         in
          let* raw_comment = text "comment_id" fields in
          let* id = comment_id raw_comment in
          let* raw_author = text "author" fields in
@@ -105,9 +104,14 @@ let of_yojson = function
          in
          Ok (Comment_added { post_id; comment_id = id; parent_id; author })
        | "reaction_changed" ->
-         let* () = exact_fields
-             [ "schema"; "kind"; "post_id"; "target_type"; "target_id"
-             ; "user_id"; "emoji"; "reacted" ] fields in
+         let* () =
+           Json_decode_fields.object_members
+             ~context:"Board evidence"
+             ~required:
+               [ "schema"; "kind"; "post_id"; "target_type"; "target_id"
+               ; "user_id"; "emoji"; "reacted" ]
+             fields
+         in
          let* raw_type = text "target_type" fields in
          let* target_type =
            match Board.reaction_target_type_of_string_opt raw_type with

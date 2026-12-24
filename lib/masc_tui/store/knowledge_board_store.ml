@@ -1,0 +1,709 @@
+open Masc_tui_core
+open Masc_tui_protocol
+
+type succession_group = {
+  chain_root_id : string option;
+  lead : Wire_board.board_post;
+  members : Wire_board.board_post list;
+  chain_count : int;
+  unique_keepers : int;
+}
+
+let unique_strings xs =
+  let seen = Hashtbl.create 16 in
+  List.filter
+    (fun s ->
+      if Hashtbl.mem seen s then false
+      else begin
+        Hashtbl.add seen s ();
+        true
+      end)
+    xs
+
+let group_succession_chains (posts : Wire_board.board_post list) :
+    succession_group list =
+  let order = ref [] in
+  let tbl : (string, Wire_board.board_post list) Hashtbl.t =
+    Hashtbl.create (Int.max 16 (List.length posts))
+  in
+  List.iter
+    (fun (p : Wire_board.board_post) ->
+      let key =
+        match p.succession_chain_root_id with
+        | Some root when not (String.equal (String.trim root) "") ->
+            "chain:" ^ root
+        | Some _ | None -> "post:" ^ p.id
+      in
+      match Hashtbl.find_opt tbl key with
+      | None ->
+          order := key :: !order;
+          Hashtbl.add tbl key [ p ]
+      | Some prev -> Hashtbl.replace tbl key (p :: prev))
+    posts;
+  List.rev !order
+  |> List.filter_map (fun key ->
+         match Hashtbl.find_opt tbl key with
+         | None | Some [] -> None
+         | Some [ single ] ->
+             let chain_count =
+               match single.chain_depth with
+               | Some d when d > 1 -> d
+               | Some _ | None -> 1
+             in
+             Some
+               {
+                 chain_root_id = single.succession_chain_root_id;
+                 lead = single;
+                 members = [ single ];
+                 chain_count;
+                 unique_keepers = 1;
+               }
+         | Some rev_members ->
+             let members = List.rev rev_members in
+             let first = List.hd members in
+             let lead =
+               List.fold_left
+                 (fun (best : Wire_board.board_post)
+                      (cur : Wire_board.board_post) ->
+                   let best_d =
+                     match best.chain_depth with Some d -> d | None -> 0
+                   in
+                   let cur_d =
+                     match cur.chain_depth with Some d -> d | None -> 0
+                   in
+                   if cur_d > best_d then cur
+                   else if
+                     Int.equal cur_d best_d
+                     && cur.created_at_unix > best.created_at_unix
+                   then cur
+                   else best)
+                 first members
+             in
+             let declared_depth =
+               List.fold_left
+                 (fun acc (p : Wire_board.board_post) ->
+                   match p.chain_depth with Some d -> Int.max acc d | None -> acc)
+                 1 members
+             in
+             let chain_count = Int.max (List.length members) declared_depth in
+             let unique_keepers =
+               members
+               |> List.map (fun (p : Wire_board.board_post) -> p.author)
+               |> unique_strings |> List.length
+             in
+             Some
+               {
+                 chain_root_id = lead.succession_chain_root_id;
+                 lead;
+                 members;
+                 chain_count;
+                 unique_keepers;
+               })
+
+let is_succession_chain_expanded ~root_id t =
+  Knowledge_state.String_set.mem root_id t.Knowledge_state.expanded_succession_chains
+
+let filtered_posts t =
+  let posts =
+    match Observed.to_option t.Knowledge_state.board with Some f -> f.posts | None -> []
+  in
+  let signal_filtered =
+    if t.Knowledge_state.board_signal_only then
+      List.filter (fun (p : Wire_board.board_post) -> p.is_signal) posts
+    else posts
+  in
+  let q = String.trim t.Knowledge_state.filter_query in
+  if String.equal q "" then signal_filtered
+  else
+    List.filter
+      (fun (p : Wire_board.board_post) ->
+        Knowledge_state.contains_ci ~needle:q p.title
+        || Knowledge_state.contains_ci ~needle:q p.author
+        || Knowledge_state.contains_ci ~needle:q p.body)
+      signal_filtered
+
+let is_group_expanded t (grp : succession_group) =
+  match grp.chain_root_id with
+  | Some root_id when not (String.equal (String.trim root_id) "") ->
+      is_succession_chain_expanded ~root_id t && List.length grp.members > 1
+  | Some _ | None -> false
+
+(* The heading row and the row of the post at [selected_index]. An open chain
+   puts a heading above its posts; a folded one is a single row. *)
+let board_row t ~selected_index =
+  let rec walk vis_row item_idx = function
+    | [] -> (selected_index, selected_index)
+    | (grp : succession_group) :: rest ->
+        if is_group_expanded t grp then
+          let n = List.length grp.members in
+          if selected_index < item_idx + n then
+            let offset = selected_index - item_idx in
+            let row = vis_row + 1 + offset in
+            ((if offset = 0 then vis_row else row), row)
+          else walk (vis_row + 1 + n) (item_idx + n) rest
+        else if selected_index <= item_idx then (vis_row, vis_row)
+        else walk (vis_row + 1) (item_idx + 1) rest
+  in
+  walk 0 0 (group_succession_chains (filtered_posts t))
+
+let board_display_posts t =
+  let groups = group_succession_chains (filtered_posts t) in
+  List.concat_map
+    (fun (grp : succession_group) ->
+      if is_group_expanded t grp then grp.members else [ grp.lead ])
+    groups
+
+let selected_post t =
+  let ps = board_display_posts t in
+  List.nth_opt ps (Knowledge_state.clamp_index (List.length ps) t.Knowledge_state.selected_index)
+
+(* A jump to a post the feed does not list leaves the list selection where it
+   was and records the post as [active_thread_target]. That target, not the
+   list selection, is what the Board detail shows until the list selection
+   moves to another row (which clears the target) or a feed that lists the
+   post arrives ([apply_board] then selects its row). *)
+let uncached_thread_target t =
+  match t.Knowledge_state.active_thread_target with
+  | Some post_id ->
+      if
+        List.exists
+          (fun (p : Wire_board.board_post) -> String.equal p.id post_id)
+          (board_display_posts t)
+      then None
+      else Some post_id
+  | None -> None
+
+let board_detail_post_id t =
+  match uncached_thread_target t with
+  | Some post_id -> Some post_id
+  | None ->
+      Option.map (fun (p : Wire_board.board_post) -> p.id) (selected_post t)
+
+let board_detail_post t =
+  match uncached_thread_target t with
+  | Some post_id -> (
+      match Observed.to_option t.Knowledge_state.active_thread with
+      | Some (tp, _) when String.equal tp.Wire_board.id post_id -> Some tp
+      | Some _ | None -> None)
+  | None -> selected_post t
+
+type board_space_effect =
+  | Board_space_toggle_chain of string
+  | Board_space_toggle_signal_only
+
+let selected_post_expandable_chain_root t =
+  match selected_post t with
+  | Some { Wire_board.succession_chain_root_id = Some root_id; _ } ->
+      let has_multi =
+        List.exists
+          (fun (grp : succession_group) ->
+            Option.equal String.equal grp.chain_root_id (Some root_id)
+            && List.length grp.members > 1)
+          (group_succession_chains (filtered_posts t))
+      in
+      if has_multi then Some root_id else None
+  | Some { Wire_board.succession_chain_root_id = None; _ } | None -> None
+
+let board_space_effect t =
+  match selected_post_expandable_chain_root t with
+  | Some root_id -> Board_space_toggle_chain root_id
+  | None -> Board_space_toggle_signal_only
+
+let index_of_post_id id (posts : Wire_board.board_post list) =
+  let rec find i = function
+    | [] -> None
+    | (p : Wire_board.board_post) :: rest ->
+        if String.equal p.id id then Some i else find (i + 1) rest
+  in
+  find 0 posts
+
+let index_of_chain_root root_id (posts : Wire_board.board_post list) =
+  let rec find i = function
+    | [] -> None
+    | (p : Wire_board.board_post) :: rest -> (
+        match p.succession_chain_root_id with
+        | Some r when String.equal r root_id -> Some i
+        | Some _ | None -> find (i + 1) rest)
+  in
+  find 0 posts
+
+let toggle_signal_only t =
+  {
+    t with
+    Knowledge_state.board_signal_only = not t.Knowledge_state.board_signal_only;
+    board = Observed.invalidate t.Knowledge_state.board;
+    armed_vote = None;
+    selected_index = 0;
+    scroll_offset = 0;
+  }
+
+let set_board_sort board_sort_by t =
+  {
+    t with
+    board_sort_by;
+    Knowledge_state.board = Observed.invalidate t.Knowledge_state.board;
+    Knowledge_state.armed_vote = None;
+    Knowledge_state.selected_index = 0;
+    Knowledge_state.scroll_offset = 0;
+  }
+
+let cycle_board_sort t =
+  set_board_sort (Wire_board.next_board_sort t.Knowledge_state.board_sort_by) t
+
+let set_board_hearth board_hearth t =
+  {
+    t with
+    board_hearth;
+    Knowledge_state.board = Observed.invalidate t.Knowledge_state.board;
+    Knowledge_state.armed_vote = None;
+    Knowledge_state.selected_index = 0;
+    Knowledge_state.scroll_offset = 0;
+  }
+
+let cycle_board_hearth t =
+  let names =
+    match Observed.to_option t.Knowledge_state.board_hearths with
+    | Some hs when hs <> [] ->
+        List.map (fun (h : Wire_board.board_hearth_entry) -> h.name) hs
+    | Some _ | None -> (
+        match Observed.to_option t.Knowledge_state.board with
+        | Some f ->
+            f.posts
+            |> List.filter_map (fun (p : Wire_board.board_post) -> p.hearth)
+            |> List.filter (fun s -> not (String.equal (String.trim s) ""))
+            |> unique_strings
+        | None -> [])
+  in
+  let options = None :: List.map Option.some names in
+  let rec find_next = function
+    | [] -> None
+    | [ _ ] -> None
+    | cur :: next :: rest ->
+        if Option.equal String.equal cur t.Knowledge_state.board_hearth then next
+        else find_next (next :: rest)
+  in
+  set_board_hearth (find_next options) t
+
+let max_comment_depth = 4
+
+let order_comments_threaded (comments : Wire_board.board_comment list) :
+    Knowledge_state.threaded_comment list =
+  let by_id : (string, Wire_board.board_comment) Hashtbl.t =
+    Hashtbl.create (max 8 (List.length comments))
+  in
+  List.iter
+    (fun (c : Wire_board.board_comment) -> Hashtbl.replace by_id c.id c)
+    comments;
+  let cmp_comment (a : Wire_board.board_comment)
+      (b : Wire_board.board_comment) =
+    let tc = Float.compare a.created_at_unix b.created_at_unix in
+    if tc <> 0 then tc else String.compare a.id b.id
+  in
+  let children_tbl : (string, Wire_board.board_comment list) Hashtbl.t =
+    Hashtbl.create (max 8 (List.length comments))
+  in
+  let roots = ref [] in
+  List.iter
+    (fun (c : Wire_board.board_comment) ->
+      match c.parent_id with
+      | Some pid when Hashtbl.mem by_id pid && not (String.equal pid c.id) ->
+          let prev =
+            match Hashtbl.find_opt children_tbl pid with
+            | Some xs -> xs
+            | None -> []
+          in
+          Hashtbl.replace children_tbl pid (c :: prev)
+      | Some _ | None -> roots := c :: !roots)
+    comments;
+  let visited = Hashtbl.create (max 8 (List.length comments)) in
+  let out = ref [] in
+  let rec emit ~depth (c : Wire_board.board_comment) =
+    if not (Hashtbl.mem visited c.id) then begin
+      Hashtbl.add visited c.id ();
+      let d = min max_comment_depth depth in
+      out := { Knowledge_state.comment = c; depth = d; is_reply = depth > 0 } :: !out;
+      let kids =
+        match Hashtbl.find_opt children_tbl c.id with
+        | Some xs -> List.sort cmp_comment xs
+        | None -> []
+      in
+      List.iter (emit ~depth:(depth + 1)) kids
+    end
+  in
+  List.iter (emit ~depth:0) (List.sort cmp_comment !roots);
+  (* Any remaining comments belonged to a parent_id cycle: promote safely. *)
+  List.iter
+    (fun (c : Wire_board.board_comment) ->
+      if not (Hashtbl.mem visited c.id) then emit ~depth:0 c)
+    (List.sort cmp_comment comments);
+  List.rev !out
+
+let thread_comments ~post_id t =
+  match Observed.to_option t.Knowledge_state.active_thread with
+  | Some (post, comments) when String.equal post.id post_id ->
+      order_comments_threaded comments
+  | Some _ | None -> []
+
+let comment_index selected comments =
+  match selected with
+  | None -> Some 0
+  | Some id ->
+      List.find_index (fun tc -> String.equal tc.Knowledge_state.comment.id id) comments
+
+let selected_thread_comment_at ~post_id t =
+  match t.Knowledge_state.thread_view with
+  | Knowledge_state.Thread_post -> None
+  | Knowledge_state.Thread_comments ->
+      let comments = thread_comments ~post_id t in
+      Option.bind (comment_index t.Knowledge_state.thread_selected_comment comments) (fun i ->
+          Option.map (fun comment -> (i, comment)) (List.nth_opt comments i))
+
+let selected_thread_comment ~post_id t =
+  Option.map snd (selected_thread_comment_at ~post_id t)
+
+let thread_comment_id ~post_id t =
+  match t.Knowledge_state.thread_selected_comment with
+  | Some _ as id -> id
+  | None ->
+      Option.map (fun tc -> tc.Knowledge_state.comment.id)
+        (List.nth_opt (thread_comments ~post_id t) 0)
+
+let reset_thread_view t =
+  {
+    t with
+    Knowledge_state.thread_view = Knowledge_state.Thread_post;
+    thread_selected_comment = None;
+    thread_comment_scroll = 0;
+  }
+
+let toggle_thread_view t =
+  let thread_view =
+    match t.Knowledge_state.thread_view with
+    | Knowledge_state.Thread_post -> Knowledge_state.Thread_comments
+    | Knowledge_state.Thread_comments -> Knowledge_state.Thread_post
+  in
+  { t with thread_view; Knowledge_state.armed_vote = None }
+
+let step_thread_comment ~post_id ~delta t =
+  let comments = thread_comments ~post_id t in
+  let next = { t with Knowledge_state.thread_view = Knowledge_state.Thread_comments; armed_vote = None } in
+  if List.is_empty comments then next
+  else
+    let last = List.length comments - 1 in
+    let index =
+      match t.Knowledge_state.thread_view, t.Knowledge_state.thread_selected_comment with
+      | Knowledge_state.Thread_post, None -> if delta < 0 then last else 0
+      | (Knowledge_state.Thread_post | Knowledge_state.Thread_comments), (Some _ | None) ->
+          Option.value (comment_index t.Knowledge_state.thread_selected_comment comments) ~default:0
+          + delta
+    in
+    let thread_selected_comment =
+      Option.map (fun tc -> tc.Knowledge_state.comment.id)
+        (List.nth_opt comments (Int.max 0 (Int.min last index)))
+    in
+    let thread_comment_scroll =
+      if Option.equal String.equal thread_selected_comment (thread_comment_id ~post_id t)
+      then t.Knowledge_state.thread_comment_scroll
+      else 0
+    in
+    { next with Knowledge_state.thread_selected_comment; thread_comment_scroll }
+
+let restore_thread_comment ~post_id ~previous current =
+  let thread_selected_comment =
+    if not (Option.equal String.equal previous.Knowledge_state.active_thread_target (Some post_id))
+    then None
+    else
+      match thread_comment_id ~post_id previous with
+      | Some id
+        when List.exists (fun tc -> String.equal tc.Knowledge_state.comment.id id)
+               (thread_comments ~post_id current) ->
+          Some id
+      | Some _ | None -> None
+  in
+  let thread_comment_scroll =
+    if Option.is_some thread_selected_comment then previous.Knowledge_state.thread_comment_scroll
+    else 0
+  in
+  { current with Knowledge_state.thread_selected_comment; thread_comment_scroll }
+
+let equal_vote_dir a b =
+  match a, b with
+  | `Up, `Up | `Down, `Down -> true
+  | `Up, `Down | `Down, `Up -> false
+
+let press_vote ~target ~dir t =
+  match t.Knowledge_state.armed_vote with
+  | Some (prev_target, prev_dir)
+    when Knowledge_state.equal_vote_target prev_target target && equal_vote_dir prev_dir dir ->
+      `Confirmed { t with Knowledge_state.armed_vote = None }
+  | Some _ | None -> `Armed { t with Knowledge_state.armed_vote = Some (target, dir) }
+
+let clear_armed_vote t =
+  match t.Knowledge_state.armed_vote with None -> t | Some _ -> { t with Knowledge_state.armed_vote = None }
+
+let toggle_succession_chain ~root_id t =
+  let prev_post = selected_post t in
+  let expanded_succession_chains =
+    if Knowledge_state.String_set.mem root_id t.Knowledge_state.expanded_succession_chains then
+      Knowledge_state.String_set.remove root_id t.Knowledge_state.expanded_succession_chains
+    else Knowledge_state.String_set.add root_id t.Knowledge_state.expanded_succession_chains
+  in
+  let next = { t with Knowledge_state.expanded_succession_chains } in
+  let display = board_display_posts next in
+  let len = List.length display in
+  let selected_index =
+    match prev_post with
+    | None -> Knowledge_state.clamp_index len next.Knowledge_state.selected_index
+    | Some p -> (
+        match index_of_post_id p.id display with
+        | Some idx -> idx
+        | None -> (
+            let fallback_root =
+              match p.succession_chain_root_id with
+              | Some r -> Some r
+              | None -> Some root_id
+            in
+            match Option.bind fallback_root (fun r -> index_of_chain_root r display) with
+            | Some idx -> idx
+            | None -> Knowledge_state.clamp_index len next.Knowledge_state.selected_index))
+  in
+  let header_row, vis_row = board_row next ~selected_index in
+  let scroll_offset =
+    Knowledge_state.adjust_grouped_scroll ~scroll:next.Knowledge_state.scroll_offset ~header_row vis_row
+  in
+  { next with Knowledge_state.selected_index; scroll_offset }
+
+let apply_board ~observed_at feed t =
+  (* Keep the row the reader was on. An uncached jump target comes first, so a
+     feed that now lists it selects its row and the detail keeps showing it;
+     the list selection is the fallback. *)
+  let prev_ids =
+    if Nav.equal_knowledge_tab t.Knowledge_state.active_tab Nav.Knowledge_board then
+      List.filter_map Fun.id
+        [
+          uncached_thread_target t;
+          Option.map (fun (p : Wire_board.board_post) -> p.id) (selected_post t);
+        ]
+    else []
+  in
+  let next =
+    { t with Knowledge_state.board = Observed.settle (Observed.answer ~observed_at feed) t.Knowledge_state.board }
+  in
+  if not (Nav.equal_knowledge_tab next.Knowledge_state.active_tab Nav.Knowledge_board) then next
+  else
+    let display = board_display_posts next in
+    let len = List.length display in
+    let selected_index =
+      match List.find_map (fun id -> index_of_post_id id display) prev_ids with
+      | Some idx -> idx
+      | None -> Knowledge_state.clamp_index len next.Knowledge_state.selected_index
+    in
+    let header_row, vis_row = board_row next ~selected_index in
+    let scroll_offset =
+      Knowledge_state.adjust_grouped_scroll ~scroll:next.Knowledge_state.scroll_offset ~header_row vis_row
+    in
+    { next with Knowledge_state.selected_index; scroll_offset }
+
+let apply_board_hearths ~observed_at hearths t =
+  {
+    t with
+    Knowledge_state.board_hearths =
+      Observed.settle (Observed.answer ~observed_at hearths) t.Knowledge_state.board_hearths;
+  }
+
+let apply_thread ~observed_at (((p : Wire_board.board_post), _) as thread) t =
+  let board_thread_meta =
+    match t.Knowledge_state.board_thread_meta with
+    | Some tm when String.equal tm.post_id p.Wire_board.id -> Some tm
+    | Some _ | None -> None
+  in
+  {
+    t with
+    Knowledge_state.active_thread = Observed.settle (Observed.answer ~observed_at thread) t.Knowledge_state.active_thread;
+    active_thread_target = Some p.Wire_board.id;
+    board_thread_meta;
+    thread_selected_comment = None;
+    armed_vote = None;
+  }
+
+let mark_thread_loading ?(force = false) ~post_id ~read t =
+  let keep_existing =
+    (not force)
+    &&
+    match t.Knowledge_state.active_thread with
+    | Observed.Value { data = tp, _; _ } -> String.equal tp.id post_id
+    | Observed.Failed { retryable = false; _ } ->
+        Option.equal String.equal t.Knowledge_state.active_thread_target (Some post_id)
+    | Observed.Loading _ ->
+        Option.equal String.equal t.Knowledge_state.active_thread_target (Some post_id)
+    | Observed.Absent
+    | Observed.Unreported
+    | Observed.Failed { retryable = true; _ } ->
+        false
+  in
+  if keep_existing then t
+  else
+    let same_thread =
+      Option.equal String.equal t.Knowledge_state.active_thread_target (Some post_id)
+    in
+    {
+      t with
+      (* Another thread's answer, a failure worth retrying, or a forced
+         re-read: the thread starts from no answer, as before. *)
+      Knowledge_state.active_thread = Observed.reserve read Observed.unreported;
+      active_thread_target = Some post_id;
+      board_thread_meta =
+        (if same_thread then t.Knowledge_state.board_thread_meta else None);
+      thread_selected_comment =
+        (if same_thread then thread_comment_id ~post_id t else None);
+      thread_comment_scroll = (if same_thread then t.Knowledge_state.thread_comment_scroll else 0);
+      armed_vote = None;
+    }
+
+(* The slot holds the read of the thread it targets. A failure for another
+   thread starts from no answer. *)
+let mark_thread_failed ?target ~at ~reason ~retryable t =
+  let active_thread =
+    Knowledge_state.settle_failed ~reason ~retryable ~at
+      (if Option.equal String.equal t.Knowledge_state.active_thread_target target then t.Knowledge_state.active_thread
+       else Observed.unreported)
+  in
+  (* The thread is read again after a retryable failure, including one a
+     notice made retryable, so the comment cursor stays for that answer. *)
+  let read_again =
+    match active_thread with
+    | Observed.Failed failure -> failure.retryable
+    | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported -> false
+  in
+  let thread_selected_comment =
+    match target with
+    | Some post_id when read_again && Option.equal String.equal t.Knowledge_state.active_thread_target target ->
+        thread_comment_id ~post_id t
+    | Some _ | None -> None
+  in
+  {
+    t with
+    active_thread;
+    Knowledge_state.active_thread_target = target;
+    Knowledge_state.board_thread_meta = None;
+    thread_selected_comment;
+    Knowledge_state.thread_comment_scroll =
+      (if Option.is_some thread_selected_comment then t.Knowledge_state.thread_comment_scroll else 0);
+    Knowledge_state.armed_vote = None;
+  }
+
+let select_post_by_id ~read ~post_id t =
+  let base0 = Knowledge_state.set_tab_raw Nav.Knowledge_board t in
+  let base1 =
+    match Observed.to_option base0.Knowledge_state.board with
+    | Some feed -> (
+        match
+          List.find_opt
+            (fun (p : Wire_board.board_post) -> String.equal p.id post_id)
+            feed.posts
+        with
+        | Some p -> (
+            let expanded_succession_chains =
+              match p.succession_chain_root_id with
+              | Some root -> Knowledge_state.String_set.add root base0.Knowledge_state.expanded_succession_chains
+              | None -> base0.Knowledge_state.expanded_succession_chains
+            in
+            let with_chain = { base0 with Knowledge_state.expanded_succession_chains } in
+            match index_of_post_id post_id (board_display_posts with_chain) with
+            | Some _ -> with_chain
+            | None ->
+                let cleared_filter = { with_chain with Knowledge_state.filter_query = "" } in
+                match
+                  index_of_post_id post_id (board_display_posts cleared_filter)
+                with
+                | Some _ -> cleared_filter
+                | None ->
+                    let cleared_hearth =
+                      { cleared_filter with Knowledge_state.board_hearth = None }
+                    in
+                    match
+                      index_of_post_id post_id
+                        (board_display_posts cleared_hearth)
+                    with
+                    | Some _ -> cleared_hearth
+                    | None -> { cleared_hearth with Knowledge_state.board_signal_only = false })
+        | None -> base0)
+    | None -> base0
+  in
+  let selected_index =
+    match index_of_post_id post_id (board_display_posts base1) with
+    | Some idx -> idx
+    | None -> base1.Knowledge_state.selected_index
+  in
+  let header_row, vis_row = board_row base1 ~selected_index in
+  let scroll_offset =
+    Knowledge_state.adjust_grouped_scroll ~scroll:base1.Knowledge_state.scroll_offset ~header_row vis_row
+  in
+  { base1 with Knowledge_state.selected_index; scroll_offset }
+  |> reset_thread_view
+  |> mark_thread_loading ~post_id ~read
+
+let hottest_signal_threads t =
+  match Observed.to_option t.Knowledge_state.board with
+  | None -> []
+  | Some feed ->
+      feed.posts
+      |> List.filter (fun (p : Wire_board.board_post) -> p.is_signal)
+      |> List.sort
+           (fun (a : Wire_board.board_post) (b : Wire_board.board_post)
+            ->
+             let sa = (a.comment_count * 3) + a.score in
+             let sb = (b.comment_count * 3) + b.score in
+             if sb <> sa then Int.compare sb sa
+             else Float.compare b.created_at_unix a.created_at_unix)
+
+let selected_pulse_thread t =
+  let ts = hottest_signal_threads t in
+  List.nth_opt ts (Knowledge_state.clamp_index (List.length ts) t.Knowledge_state.pulse_thread_index)
+
+let move_pulse_thread ?viewport_rows:_ ~delta t =
+  let len = List.length (hottest_signal_threads t) in
+  let pulse_thread_index = Knowledge_state.clamp_index len (t.Knowledge_state.pulse_thread_index + delta) in
+  { t with Knowledge_state.pulse_thread_index }
+
+let apply_board_feed_meta meta t = { t with Knowledge_state.board_feed_meta = Some meta }
+
+let apply_board_thread_meta meta t = { t with Knowledge_state.board_thread_meta = Some meta }
+
+let post_extras_for ~post_id t =
+  match t.Knowledge_state.board_thread_meta with
+  | Some tm when String.equal tm.post_id post_id && Option.is_some tm.post_extras
+    ->
+      tm.post_extras
+  | Some _ | None -> (
+      match t.Knowledge_state.board_feed_meta with
+      | Some fm -> List.assoc_opt post_id fm.post_extras
+      | None -> None)
+
+let comment_audience_for ~post_id ~comment_id t =
+  match t.Knowledge_state.board_thread_meta with
+  | Some tm when String.equal tm.post_id post_id ->
+      List.assoc_opt comment_id tm.comment_audiences
+  | Some _ | None -> None
+
+let active_comment_page_for ~post_id t =
+  match t.Knowledge_state.board_thread_meta with
+  | Some tm when String.equal tm.post_id post_id -> tm.comment_page
+  | Some _ | None -> None
+
+let wrapped_comment_lines_count ~theme ~width ?max_body_lines
+    (threaded : Knowledge_state.threaded_comment list) =
+  List.fold_left
+    (fun acc (tc : Knowledge_state.threaded_comment) ->
+      let wrap_w = Int.max 8 (width - (tc.Knowledge_state.depth * 2)) in
+      let n_raw =
+        List.length
+          (Masc_tui_ui.Markdown.render_lines ~width:wrap_w ~theme
+             tc.Knowledge_state.comment.body)
+      in
+      let body_n =
+        let base = Int.max 1 n_raw in
+        match max_body_lines with Some cap -> Int.min cap base | None -> base
+      in
+      acc + 1 + body_n)
+    0 threaded

@@ -9,19 +9,17 @@ import { useModels } from './models-view'
 import { outlookOf, stepState, toneOf, UNKNOWN } from './standing-words'
 import { modelManner, say } from './words'
 
-/** A dot for each account. Where only some of them can answer, the line beside the dots does not tell, so it is said to those who cannot see them. */
+/** A dot for each account. Where only some of them can answer, the line beside the dots does not tell, so they say it themselves. */
 function AccountDots({ step }: { readonly step: ModelStep }) {
   if (step.refusal || step.calls.length === 0) return null
   const tones = step.calls.map((call) => toneOf(call.enabled, call.standing))
   const ready = tones.filter((tone) => tone === 'ok').length
+  const words = say(`계정 ${tones.length}개 가운데 ${ready}개가 지금 답할 수 있습니다.`, `${ready} of its ${tones.length} accounts can answer now.`)
   return html`
-    <span className="mdl-dots" aria-hidden="true">
+    <span className="mdl-dots" aria-hidden="true" title=${ready > 0 && tones.length > 1 ? words : undefined}>
       ${step.calls.map(({ account }, index) => html`<span key=${account} className="mdl-dot" data-tone=${tones[index]} />`)}
     </span>
-    ${ready > 0 && ready < tones.length && html`<span className="sr-only">${say(
-      `계정 ${tones.length}개 가운데 ${ready}개가 지금 답할 수 있습니다.`,
-      `${ready} of its ${tones.length} accounts can answer now.`,
-    )}</span>`}
+    ${ready > 0 && ready < tones.length && html`<span className="sr-only">${words}</span>`}
   `
 }
 
@@ -99,7 +97,7 @@ export function StepChip({ step, place, answering, isOpen, onOpen, register }: S
   const line = (): string => {
     switch (outlook) {
       case 'answers':
-        return say('지금 답합니다', 'Answering now')
+        return `${serviceLine(serviceNamed(shown, step.service), step)} · ${say('지금 답합니다', 'Answering now')}`
       case 'retried':
         return say('지난번에 답하지 못했지만 다시 불러 봅니다', 'No answer last time, tried again')
       case 'unknown':

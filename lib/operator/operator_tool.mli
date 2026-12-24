@@ -78,7 +78,7 @@ val schemas : Masc_domain.tool_schema list
 val remote_tool_names : string list
 (** Names of {!remote_schemas}, which the Operator_remote profile gates on.
     Derived from the same function that builds those schemas, so the two cannot
-    disagree; which tools are remote is decided in [Operator_tool.remote_schema]
+    disagree; which tools are remote is decided by the [remote] field of each tool's definition
     and is exhaustive over [Tool_name.Operator_name]. *)
 
 val force_link : unit

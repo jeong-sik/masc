@@ -486,10 +486,9 @@ let test_a_refused_server_is_not_named_in_the_audit () =
       (list (list string))
       "the audit says that it was a server of their own"
       [ [ "own-server" ] ]
-      (Audit_log.read_entries_matching
-         ~keep:(fun (row : Audit_log.audit_entry) -> row.action = Audit_log.RuntimeConfigWrite)
-         (Workspace.default_config base_path)
-       |> List.map (fun (row : Audit_log.audit_entry) -> texts "accounts" row.details));
+      (Masc_test_deps.Audit_rows.read (Workspace.default_config base_path)
+       |> List.filter (Masc_test_deps.Audit_rows.has_action Audit_log.RuntimeConfigWrite)
+       |> List.map (fun (row : Masc_test_deps.Audit_rows.row) -> texts "accounts" row.details));
     check (list string) "and no file of the workspace holds what was typed" []
       (holding secret base_path))
 ;;
@@ -567,11 +566,10 @@ let test_a_login_nothing_uses_is_removed () =
       (list (pair string bool))
       "the audit says which login went"
       [ {|{"client":"claude","account_id":"one"}|}, true ]
-      (Audit_log.read_entries_matching
-         ~keep:(fun (row : Audit_log.audit_entry) ->
-           row.action = Audit_log.Custom "account_home_removed")
-         (Workspace.default_config base_path)
-       |> List.map (fun (row : Audit_log.audit_entry) ->
+      (Masc_test_deps.Audit_rows.read (Workspace.default_config base_path)
+       |> List.filter
+            (Masc_test_deps.Audit_rows.has_action (Audit_log.Custom "account_home_removed"))
+       |> List.map (fun (row : Masc_test_deps.Audit_rows.row) ->
          Yojson.Safe.to_string row.details, row.outcome = Audit_log.Success));
     check string "the settings are as they were" file (on_disk ());
     check int "nor can it go twice" 404 (fst (removing_a_login route "one")))

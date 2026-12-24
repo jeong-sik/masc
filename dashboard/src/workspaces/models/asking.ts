@@ -5,9 +5,10 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
+import type { BilingualCopy } from '../../lib/copy'
 import { stepBody } from './changes'
 import { checkSteps, type CheckedStep, type CheckEnd, type StepAnswer } from './connect/check-steps'
-import type { ModelOrder } from './model-types'
+import { serviceNamed, type ModelAccount, type ModelOrder, type ModelSettings } from './model-types'
 import { say } from './words'
 
 export interface Asked {
@@ -34,10 +35,30 @@ export const isAsking = ({ asked }: Asking): boolean => asked !== null && asked.
 export const stepsToAsk = ({ name, steps }: ModelOrder): readonly CheckedStep[] =>
   steps.flatMap((step, at): readonly CheckedStep[] => (step.refusal ? [] : [{ body: stepBody(step), place: { kind: 'order', name, step: at } }]))
 
+/** What a question uses up of whoever pays for the account. A computer of one's own asks for nothing. */
+function usedUpWords(billings: readonly ModelAccount['billing'][]): BilingualCopy | null {
+  const paid = billings.filter((billing) => billing !== 'LOCAL')
+  if (paid.length === 0) return null
+  if (paid.every((billing) => billing === 'SUBSCRIPTION')) return { ko: '한도를 조금 씁니다', en: 'uses a little of the allowance' }
+  if (paid.every((billing) => billing === 'API_KEY')) return { ko: '요금이 조금 듭니다', en: 'costs a little' }
+  return { ko: '한도나 요금을 조금 씁니다', en: 'uses a little of the allowance or costs a little' }
+}
+
 /** Said before models are asked, since that is not for nothing. */
-export const costWords = (count: number): string => (count === 1
-  ? say('모델을 한 번 부르므로 한도를 조금 씁니다', 'Calls the model once, which uses a little of the allowance')
-  : say(`모델 ${count}개를 한 번씩 부르므로 한도를 조금 씁니다`, `Calls each of the ${count} models once, which uses a little of the allowance`))
+export function costWords(count: number, billings: readonly ModelAccount['billing'][]): string {
+  const calls: BilingualCopy = count === 1
+    ? { ko: '모델을 한 번', en: 'Calls the model once' }
+    : { ko: `모델 ${count}개를 한 번씩`, en: `Calls each of the ${count} models once` }
+  const uses = usedUpWords(billings)
+  return uses === null
+    ? say(`${calls.ko} 부릅니다`, calls.en)
+    : say(`${calls.ko} 부르므로 ${uses.ko}`, `${calls.en}, which ${uses.en}`)
+}
+
+/** How the accounts are paid for that can answer when an order is asked. */
+export const billingsOf = (settings: ModelSettings, { steps }: ModelOrder): readonly ModelAccount['billing'][] =>
+  steps.flatMap((step) => (step.refusal ? [] : step.calls.filter(({ enabled }) => enabled).flatMap(({ account }) =>
+    serviceNamed(settings, step.service)?.accounts.find(({ name }) => name === account)?.billing ?? [])))
 
 /** Once nobody waits any more. With no answer there is nothing left to say. */
 const ended = (now: Asked, end: CheckEnd): Asked | null => (end.kind === 'stopped' && now.answers.size === 0 ? null : { ...now, end })

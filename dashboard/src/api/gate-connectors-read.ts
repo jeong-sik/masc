@@ -2,11 +2,9 @@
  * Shared Relay GraphQL readers for `Query.gateConnectors` and
  * `Query.gateConnectorNames`.
  *
- * Keeps Settings -> Connectors (`connectors-shared.ts`), Runtime -> Tools
- * (`tools-tab.ts`), and the Discord binding target picker
- * (`connector-bindings.ts`) on a single typed GraphQL boundary with
- * exhaustive enum/union decoding, zero bare `id` selections on non-`Node`
- * objects, and cursor-pagination validation.
+ * Settings -> Connectors reads both through `connectors-shared.ts`. Every
+ * enum and union is decoded exhaustively, no bare `id` is selected on a
+ * non-`Node` object, and the cursor of each page is checked.
  */
 
 import { graphql } from 'relay-runtime'
@@ -44,7 +42,6 @@ import type {
   GateConnectorBindings,
   GateConnectorGateway,
   GateConnectorRow,
-  GateConnectorsResponse,
   GateConnectorTarget,
   GatewayState,
   IMessageStatus,
@@ -93,7 +90,6 @@ export const gateConnectorsReadQuery = graphql`
         state
         botTokenPresent
         triggerPolicy
-        lastReadyAt
         directory {
           phase
           botUserName
@@ -486,7 +482,6 @@ function decodeGateway(
     gateway_state: state.value,
     bot_token_present: gateway.botTokenPresent ?? null,
     trigger_policy: triggerPolicy,
-    last_ready_at: gateway.lastReadyAt ?? '',
     directory,
     slackApps,
   })
@@ -696,13 +691,6 @@ export async function fetchGateConnectorsGql(
   )
   if (!res.ok) return res
   return decodeRelayGateConnectors(res.value.gateConnectors)
-}
-
-export async function fetchGateConnectorsResponseGql(
-  options: FetchRelayQueryOptions = {},
-): Promise<Result<GateConnectorsResponse, ApiError>> {
-  const res = await fetchGateConnectorsGql(options)
-  return res.ok ? ok({ connectors: res.value }) : res
 }
 
 function toGraphqlNameScope(scope: GateConnectorNameScopeWire): GateConnectorNameScope {

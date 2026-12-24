@@ -1011,7 +1011,7 @@ let delete_file_entry ~base_path ~keeper_name ~scope ~container_path =
 ;;
 
 let private_tmp_dir ~base_path =
-  let dir = Filename.concat (Common.masc_dir_from_base_path ~base_path) "tmp" in
+  let dir = Config_dir_resolver.tmp_dir ~base_path in
   ensure_dir dir;
   if not (Sys.is_directory dir)
   then

@@ -259,17 +259,6 @@ let to_json t =
 
 let sha256 t = Agent_core_sha256.(digest_string (Yojson.Safe.to_string (to_json t)) |> to_hex)
 
-(* Duplicate keys survive parsing as repeated pairs, so comparing the sorted
-   key list with the expected one refuses them along with unknown and missing
-   fields. After this check [List.assoc] finds every expected field. *)
-let exact_fields ~what names = function
-  | `Assoc fields
-    when List.equal String.equal
-           (List.sort String.compare (List.map fst fields))
-           (List.sort String.compare names) -> Ok fields
-  | `Assoc _ -> Error (what ^ " has unknown, missing or repeated fields")
-  | _ -> Error (what ^ " must be an object")
-
 let nonblank ~what = function
   | `String value when String.trim value <> "" -> Ok value
   | _ -> Error (what ^ " must be a nonblank string")
@@ -291,15 +280,27 @@ let decode_disposition json =
   in
   match kind with
   | Some (`String "claim") ->
-    let* fields = exact_fields ~what:"claim disposition" ["kind"; "claim_id"] json in
+    let* fields =
+      Json_decode_fields.object_fields
+        ~context:"claim disposition"
+        ~required:["kind"; "claim_id"]
+        json in
     let* claim_id = nonblank ~what:"claim_id" (List.assoc "claim_id" fields) in
     Ok (Claim_member claim_id)
   | Some (`String "conflict") ->
-    let* fields = exact_fields ~what:"conflict disposition" ["kind"; "conflict_id"] json in
+    let* fields =
+      Json_decode_fields.object_fields
+        ~context:"conflict disposition"
+        ~required:["kind"; "conflict_id"]
+        json in
     let* conflict_id = nonblank ~what:"conflict_id" (List.assoc "conflict_id" fields) in
     Ok (Conflict_member conflict_id)
   | Some (`String "excluded") ->
-    let* fields = exact_fields ~what:"excluded disposition" ["kind"; "reason"] json in
+    let* fields =
+      Json_decode_fields.object_fields
+        ~context:"excluded disposition"
+        ~required:["kind"; "reason"]
+        json in
     let* reason = nonblank ~what:"reason" (List.assoc "reason" fields) in
     Ok (Excluded reason)
   | _ -> Error "disposition kind must be claim, conflict or excluded"
@@ -313,13 +314,18 @@ let decode_fact_ref_fields ~extra json =
     match store with
     | Some (`String name) when String.equal name ordinary_store_name ->
       let* fields =
-        exact_fields ~what:"ordinary fact" (["keeper_id"; "store"; "claim_sha256"] @ extra) json
+        Json_decode_fields.object_fields
+          ~context:"ordinary fact"
+          ~required:(["keeper_id"; "store"; "claim_sha256"] @ extra)
+          json
       in
       Ok (fields, fun ~keeper_id ~claim_sha256 -> Ok (Ordinary { keeper_id; claim_sha256 }))
     | Some (`String name) when String.equal name source_bound_store_name ->
       let* fields =
-        exact_fields ~what:"source-bound fact"
-          (["keeper_id"; "store"; "path"; "claim_sha256"] @ extra) json
+        Json_decode_fields.object_fields
+          ~context:"source-bound fact"
+          ~required:(["keeper_id"; "store"; "path"; "claim_sha256"] @ extra)
+          json
       in
       Ok (fields, fun ~keeper_id ~claim_sha256 ->
         let* path = nonblank ~what:"path" (List.assoc "path" fields) in
@@ -341,7 +347,11 @@ let decode_fact json =
   Ok (fact, disposition)
 
 let decode_entry ~what ~id_field ~text_field json =
-  let* fields = exact_fields ~what [id_field; text_field] json in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:what
+      ~required:[id_field; text_field]
+      json in
   let* id = nonblank ~what:id_field (List.assoc id_field fields) in
   let* text = nonblank ~what:text_field (List.assoc text_field fields) in
   Ok (id, text)
@@ -379,7 +389,11 @@ let check_references t =
   unnamed ~what:"conflict" named_conflicts t.conflicts
 
 let of_json json =
-  let* fields = exact_fields ~what:"ledger" ["schema"; "claims"; "conflicts"; "facts"] json in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"ledger"
+      ~required:["schema"; "claims"; "conflicts"; "facts"]
+      json in
   let* () =
     match List.assoc "schema" fields with
     | `String value when String.equal value schema -> Ok ()

@@ -24,6 +24,7 @@ export interface LogRowFixture {
   readonly source?: string
   readonly module?: string
   readonly keeperName?: string
+  readonly turnId?: number
   readonly message?: string
   /** The text of the details JSON exactly as the server sends it. */
   readonly detailsJson?: string
@@ -39,6 +40,7 @@ export function logsReadData(rows: readonly LogRowFixture[]): { dashboardLogs: {
         source: row.source ?? 'structured',
         module: row.module ?? '',
         keeperName: row.keeperName ?? 'system',
+        turnId: row.turnId ?? null,
         message: row.message ?? '',
         detailsJson: row.detailsJson ?? '{}',
       })),
@@ -58,6 +60,7 @@ export function logsReadFromLegacy(legacy: { readonly entries: readonly Record<s
         source: text(row.source),
         module: text(row.module),
         keeperName: text(row.keeper_name),
+        turnId: typeof row.turn_id === 'number' ? row.turn_id : undefined,
         message: text(row.message),
         detailsJson: row.details === undefined ? undefined : JSON.stringify(row.details),
       })),

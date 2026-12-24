@@ -160,6 +160,34 @@ val authorize_retained_read
     single-user [access] gate. The supplied access is host-owned; no request
     field can set it. No stored bytes are changed. *)
 
+type retained_image_error =
+  | Image_instance_unavailable
+      (** No instance of that id, one whose record cannot be read, or one this
+          caller may not read. They are not told apart. *)
+  | Image_observation_uncommitted of { committed : int }
+      (** [seq] is outside 1 through [committed]. *)
+  | Image_not_in_observation
+      (** No row of that observation names the picture as evidence. *)
+  | Image_missing  (** The row names it; the store holds no file for it. *)
+  | Image_too_large
+  | Image_unreadable of string
+
+val read_retained_image
+  :  ?keeper_caller:Keeper_access.caller
+  -> config:Workspace.config
+  -> access:Lane_addon_sources.access
+  -> instance_id:string
+  -> seq:int
+  -> max_bytes:int
+  -> Lane_addon_types.evidence
+  -> (string, retained_image_error) result
+(** The bytes of one picture ({!Lane_addon_store.png_blob_reference_of_uri})
+    that a row of observation [seq], past ones included, names as evidence.
+    [access] must read the instance as it does for [Slice], and
+    {!authorize_retained_read} must admit [?keeper_caller]. Under
+    [Multi_account_zone] an omitted [?keeper_caller] reads only [Shared]
+    instances. [max_bytes] bounds the picture. *)
+
 val installation_keeper_owner
   :  config:Workspace.config
   -> installation_id:string

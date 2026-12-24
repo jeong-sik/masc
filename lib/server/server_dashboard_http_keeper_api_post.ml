@@ -646,12 +646,6 @@ let handle_keeper_checkpoints_post state req reqd body_str =
     | Yojson.Json_error e ->
         respond_error ~ok:false reqd (Printf.sprintf "invalid json: %s" e)
 
-let refresh_keeper_execution_surfaces =
-  Server_dashboard_http_keeper_api_lifecycle_post.refresh_keeper_execution_surfaces
-
-let invalidate_keeper_execution_surfaces =
-  Server_dashboard_http_keeper_api_lifecycle_post.invalidate_keeper_execution_surfaces
-
 (* Accepts a string or an explicit null, unlike the plain string fields, which
    refuse the clear. Null is how an operator detaches the endpoint when moving
    off remote_ssh; omitting the field instead carries the keeper TOML's value
@@ -907,16 +901,9 @@ let context_shrink_of_patch ~(meta : Keeper_meta_contract.keeper_meta)
      | Some old_v when new_v < old_v -> Some (string_of_int old_v, new_v)
      | Some _ -> None)
 
-let invalidate_config_surfaces ~(config : Workspace.config) ~name runtime_event =
+let invalidate_config_surfaces ~(config : Workspace.config) ~name =
   Dashboard_cache.invalidate (keeper_config_cache_key config name);
-  invalidate_keeper_composite_cache ~base_path:config.base_path ~name;
-  match runtime_event with
-  | Some event ->
-      (* See #37175: only the lifecycle listener acts on a partial refresh. *)
-      ignore
-        (refresh_keeper_execution_surfaces ~config ~name event
-          : Server_dashboard_http_keeper_api_lifecycle_post.surface_refresh)
-  | None -> invalidate_keeper_execution_surfaces ~config ()
+  invalidate_keeper_composite_cache ~base_path:config.base_path ~name
 
 (* The [runtime_sync] value on config POST refusals. A successful POST
    answers with {!Keeper_turn_up_update.runtime_sync_to_wire} instead, so
@@ -1085,23 +1072,9 @@ let handle_keeper_config_post ~sw ~clock state agent_name req reqd body_str =
                            with
                            | Keeper_turn_up_update.Runtime_synced
                                { result; runtime_sync } ->
-                             (match runtime_sync with
-                              | Keeper_turn_up_update.Lane_restarted ->
-                                invalidate_config_surfaces
-                                  ~config
-                                  ~name
-                                  (Some
-                                     (Keeper_lifecycle_events.Custom_event
-                                        { verb = Keeper_lifecycle_events.Restarted
-                                        ; phase =
-                                            Some Keeper_state_machine.Running
-                                        }))
-                              | Keeper_turn_up_update.Deferred_until_turn_end _ ->
-                                (* The lane kept running; nothing restarted,
-                                   so no lifecycle event is published. *)
-                                invalidate_config_surfaces ~config ~name None);
+                             invalidate_config_surfaces ~config ~name;
                              let (_st, json) =
-                               Dashboard_http_keeper.keeper_config_json config
+                               Dashboard_http_keeper_snapshot.keeper_config_json config
                                  name
                              in
                              let sync_field =
@@ -1130,7 +1103,7 @@ let handle_keeper_config_post ~sw ~clock state agent_name req reqd body_str =
                                   "dashboard keeper config runtime sync failed keeper=%s: %s"
                                   name
                                   detail;
-                                invalidate_config_surfaces ~config ~name None
+                                invalidate_config_surfaces ~config ~name
                               | Keeper_turn_up_update.Profile_resolution_refused _
                               | Keeper_turn_up_update.Group_refused _
                               | Keeper_turn_up_update.Shutdown_preflight_failed _
@@ -1495,7 +1468,6 @@ let handle_keeper_directive_post ~sw ~clock state _agent_name req reqd body_str 
               ])
            reqd
        | Ok success ->
-         invalidate_keeper_execution_surfaces ~config ();
          let response = resume_result_json ~name success in
          (match success.projection with
           | Applied _ ->
@@ -1549,18 +1521,6 @@ let handle_keeper_directive_post ~sw ~clock state _agent_name req reqd body_str 
           Keeper_keepalive.process_directive ~base_path:config.base_path
             ~agent_name:resolved_agent_name
             directive;
-          (match plain_directive with
-           | Plain_pause ->
-             (* See #37175: only the lifecycle listener acts on a partial refresh. *)
-             ignore
-               (refresh_keeper_execution_surfaces
-                  ~config
-                  ~name
-                  (Keeper_lifecycle_events.Phase_event
-                     Keeper_state_machine.Paused)
-                 : Server_dashboard_http_keeper_api_lifecycle_post.surface_refresh)
-           | Plain_wakeup ->
-             invalidate_keeper_execution_surfaces ~config ());
           Http.Response.json_value ~compress:true ~request:req
             (`Assoc
                [ "ok", `Bool true

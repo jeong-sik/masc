@@ -5,10 +5,10 @@
     [lib/masc_tui/protocol/board_posts_graphql/board_posts_graphql.atd] and
     [lib/masc_tui/protocol/board_post_graphql/board_post_graphql.atd]
     against the live [Masc.Graphql_api.handle_query] and decodes the server's
-    answers through [Wire_knowledge.decode_board_feed],
-    [Wire_knowledge.decode_board_feed_meta],
-    [Wire_knowledge.decode_board_thread], and
-    [Wire_knowledge.decode_board_thread_meta]. *)
+    answers through [Wire_board.decode_board_feed],
+    [Wire_board.decode_board_feed_meta],
+    [Wire_board.decode_board_thread], and
+    [Wire_board.decode_board_thread_meta]. *)
 
 module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
@@ -17,7 +17,7 @@ module Board_dispatch = Masc.Board_dispatch
 module Board_access = Masc_board_handlers.Board_access
 module Clock = Masc_tui_core.Clock
 module Observed = Masc_tui_core.Observed
-module Wire_knowledge = Masc_tui_protocol.Wire_knowledge
+module Wire_board = Masc_tui_protocol.Wire_board
 module Wire_attachment = Masc_tui_protocol.Wire_attachment
 module Posts_query = Masc_tui_protocol.Board_posts_graphql_query
 module Post_query = Masc_tui_protocol.Board_post_graphql_query
@@ -152,11 +152,11 @@ let test_paths_and_get_budget () =
   Alcotest.(check string) "post operation_name" "TuiBoardPostQuery"
     Post_query.operation_name;
   let feed_full =
-    Wire_knowledge.board_list_path ~sort_by:"discussed" ~hearth:"ops"
+    Wire_board.board_list_path ~sort_by:"discussed" ~hearth:"ops"
       ~signal_only:true ~limit:50 ~offset:10 ()
   in
   let post_full =
-    Wire_knowledge.board_post_path
+    Wire_board.board_post_path
       ~post_id:"p-0123456789abcdef0123456789abcdef" ~comment_offset:0
       ~comment_limit:100 ()
   in
@@ -171,7 +171,7 @@ let test_paths_and_get_budget () =
     ];
   let open Yojson.Safe.Util in
   let clamped_feed =
-    Wire_knowledge.board_list_path ~sort_by:"unknown-sort" ~hearth:"   "
+    Wire_board.board_list_path ~sort_by:"unknown-sort" ~hearth:"   "
       ~signal_only:false ~limit:0 ~offset:(-5) ()
   in
   let v = vars_of_path clamped_feed in
@@ -186,7 +186,7 @@ let test_paths_and_get_budget () =
   Alcotest.(check int) "offset clamped to >= 0" 0
     (v |> member "offset" |> to_int);
   let clamped_post =
-    Wire_knowledge.board_post_path ~post_id:"p-1" ~comment_offset:(-3)
+    Wire_board.board_post_path ~post_id:"p-1" ~comment_offset:(-3)
       ~comment_limit:0 ()
   in
   let pv = vars_of_path clamped_post in
@@ -247,17 +247,17 @@ let test_live_board_posts_roundtrip () =
     Board_access.Workspace_member { actor_id = "charlie"; owned_keeper_ids = [] }
   in
   let path =
-    Wire_knowledge.board_list_path ~sort_by:"recent" ~hearth:"ops"
+    Wire_board.board_list_path ~sort_by:"recent" ~hearth:"ops"
       ~signal_only:true ~limit:10 ~offset:0 ()
   in
   let json = ask_path ~config ~board_reader:charlie_reader path in
   let feed =
     expect_ok "decode_board_feed"
-      (Wire_knowledge.decode_board_feed ~observed_at json)
+      (Wire_board.decode_board_feed ~observed_at json)
   in
   let meta =
     expect_ok "decode_board_feed_meta"
-      (Wire_knowledge.decode_board_feed_meta json)
+      (Wire_board.decode_board_feed_meta json)
   in
   Alcotest.(check string) "sort_by" "recent" feed.sort_by;
   Alcotest.(check bool) "signal_only" true feed.signal_only;
@@ -265,14 +265,14 @@ let test_live_board_posts_roundtrip () =
     feed.count;
   Alcotest.(check bool) "Direct post hidden from outsider" false
     (List.exists
-       (fun (p : Wire_knowledge.board_post) -> String.equal p.id p_dm)
+       (fun (p : Wire_board.board_post) -> String.equal p.id p_dm)
        feed.posts);
   Alcotest.(check bool) "filtered_out_count >= 1" true
     (meta.filtered_out_count >= 1);
   let find_post id =
     match
       List.find_opt
-        (fun (p : Wire_knowledge.board_post) -> String.equal p.id id)
+        (fun (p : Wire_board.board_post) -> String.equal p.id id)
         feed.posts
     with
     | Some p -> p
@@ -287,7 +287,7 @@ let test_live_board_posts_roundtrip () =
     next_post.succession_chain_root_id;
   Alcotest.(check (option int)) "next chain depth" (Some 1) next_post.chain_depth;
   Alcotest.(check bool) "root post_kind is Human_post" true
-    (root_post.post_kind = Some Wire_knowledge.Human_post);
+    (root_post.post_kind = Some Wire_board.Human_post);
   Alcotest.(check bool) "root author_karma observed" true
     (Option.is_some (Observed.to_option root_post.author_karma));
   Alcotest.(check int) "root attachment decoded" 1
@@ -337,16 +337,16 @@ let test_live_board_post_roundtrip_and_unions () =
    | Ok (_ : int) -> ()
    | Error err -> Alcotest.fail (Board.show_board_error err));
   let path_page0 =
-    Wire_knowledge.board_post_path ~post_id ~comment_offset:0 ~comment_limit:1 ()
+    Wire_board.board_post_path ~post_id ~comment_offset:0 ~comment_limit:1 ()
   in
   let json0 = ask_path ~config ~board_reader:operator path_page0 in
   let post, comments =
     expect_ok "decode_board_thread"
-      (Wire_knowledge.decode_board_thread ~observed_at json0)
+      (Wire_board.decode_board_thread ~observed_at json0)
   in
   let meta =
     expect_ok "decode_board_thread_meta"
-      (Wire_knowledge.decode_board_thread_meta json0)
+      (Wire_board.decode_board_thread_meta json0)
   in
   Alcotest.(check string) "post id" post_id post.id;
   Alcotest.(check (option int)) "standalone boardPost chain_depth is None" None
@@ -369,12 +369,12 @@ let test_live_board_post_roundtrip_and_unions () =
   Alcotest.(check (option string)) "first comment broadcast audience"
     (Some "@all") (List.assoc_opt c1 meta.comment_audiences);
   let path_page1 =
-    Wire_knowledge.board_post_path ~post_id ~comment_offset:1 ~comment_limit:1 ()
+    Wire_board.board_post_path ~post_id ~comment_offset:1 ~comment_limit:1 ()
   in
   let json1 = ask_path ~config ~board_reader:operator path_page1 in
   let _, comments1 =
     expect_ok "decode_board_thread page 1"
-      (Wire_knowledge.decode_board_thread ~observed_at json1)
+      (Wire_board.decode_board_thread ~observed_at json1)
   in
   let second_comment = List.hd comments1 in
   Alcotest.(check string) "second comment id" c2 second_comment.id;
@@ -384,30 +384,30 @@ let test_live_board_post_roundtrip_and_unions () =
   (* Live BoardPostNotFound *)
   let missing_json =
     ask_path ~config ~board_reader:operator
-      (Wire_knowledge.board_post_path ~post_id:"p-does-not-exist" ())
+      (Wire_board.board_post_path ~post_id:"p-does-not-exist" ())
   in
   ignore
     (expect_err "missing post thread"
-       (Wire_knowledge.decode_board_thread ~observed_at missing_json)
+       (Wire_board.decode_board_thread ~observed_at missing_json)
       : string);
   ignore
     (expect_err "missing post thread meta"
-       (Wire_knowledge.decode_board_thread_meta missing_json)
+       (Wire_board.decode_board_thread_meta missing_json)
       : string);
 
   (* Live BoardPostInvalidPage *)
   let invalid_page_json =
     ask_path ~config ~board_reader:operator
-      (Wire_knowledge.board_post_path ~post_id ~comment_offset:99
+      (Wire_board.board_post_path ~post_id ~comment_offset:99
          ~comment_limit:10 ())
   in
   ignore
     (expect_err "out-of-range comment page thread"
-       (Wire_knowledge.decode_board_thread ~observed_at invalid_page_json)
+       (Wire_board.decode_board_thread ~observed_at invalid_page_json)
       : string);
   ignore
     (expect_err "out-of-range comment page meta"
-       (Wire_knowledge.decode_board_thread_meta invalid_page_json)
+       (Wire_board.decode_board_thread_meta invalid_page_json)
       : string)
 
 let test_unreadable_and_error_envelopes_fail_closed () =
@@ -416,19 +416,19 @@ let test_unreadable_and_error_envelopes_fail_closed () =
   in
   ignore
     (expect_err "errors envelope -> decode_board_feed"
-       (Wire_knowledge.decode_board_feed ~observed_at graphql_err)
+       (Wire_board.decode_board_feed ~observed_at graphql_err)
       : string);
   ignore
     (expect_err "errors envelope -> decode_board_feed_meta"
-       (Wire_knowledge.decode_board_feed_meta graphql_err)
+       (Wire_board.decode_board_feed_meta graphql_err)
       : string);
   ignore
     (expect_err "errors envelope -> decode_board_thread"
-       (Wire_knowledge.decode_board_thread ~observed_at graphql_err)
+       (Wire_board.decode_board_thread ~observed_at graphql_err)
       : string);
   ignore
     (expect_err "errors envelope -> decode_board_thread_meta"
-       (Wire_knowledge.decode_board_thread_meta graphql_err)
+       (Wire_board.decode_board_thread_meta graphql_err)
       : string);
   let unavailable =
     Yojson.Safe.from_string
@@ -436,11 +436,11 @@ let test_unreadable_and_error_envelopes_fail_closed () =
   in
   ignore
     (expect_err "BoardPostUnavailable -> decode_board_thread"
-       (Wire_knowledge.decode_board_thread ~observed_at unavailable)
+       (Wire_board.decode_board_thread ~observed_at unavailable)
       : string);
   ignore
     (expect_err "BoardPostUnavailable -> decode_board_thread_meta"
-       (Wire_knowledge.decode_board_thread_meta unavailable)
+       (Wire_board.decode_board_thread_meta unavailable)
       : string);
   let blank_post_id_feed =
     Yojson.Safe.from_string
@@ -448,7 +448,7 @@ let test_unreadable_and_error_envelopes_fail_closed () =
   in
   ignore
     (expect_err "blank postId -> decode_board_feed"
-       (Wire_knowledge.decode_board_feed ~observed_at blank_post_id_feed)
+       (Wire_board.decode_board_feed ~observed_at blank_post_id_feed)
       : string);
   let bad_kind_feed =
     Yojson.Safe.from_string
@@ -456,7 +456,7 @@ let test_unreadable_and_error_envelopes_fail_closed () =
   in
   ignore
     (expect_err "unknown postKind -> decode_board_feed"
-       (Wire_knowledge.decode_board_feed ~observed_at bad_kind_feed)
+       (Wire_board.decode_board_feed ~observed_at bad_kind_feed)
       : string)
 
 let () =

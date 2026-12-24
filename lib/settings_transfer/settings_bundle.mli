@@ -1,5 +1,5 @@
 (** The settings file that moves from one server to another
-    (RFC a-servers-settings-move-in-one-file-and-arrive-switched-off, 3).
+    (RFC a-servers-settings-move-in-one-file, 3).
 
     A value of {!t} proves the envelope: known items, document names that stay
     inside their folder, no name twice, and content that matches its digest.

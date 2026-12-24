@@ -307,7 +307,7 @@ let decode_key_register_response json =
   Ok { provider_account_id; kind }
 
 let checked_key_entry ~provider_account_id ~fields json =
-  let* () = require_exact_object_fields "key account" ("provider_account_id" :: fields) json in
+  let* _ = object_fields ~context:"key account" ~required:("provider_account_id" :: fields) json in
   let* id = required_nonblank_string json "provider_account_id" in
   if String.equal (String.trim provider_account_id) id then Ok id
   else Error "key account reply belongs to another account"

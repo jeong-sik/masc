@@ -24,13 +24,6 @@ module KeeperBootstrap : sig
   (** [MASC_KEEPER_AUTONOMOUS_ENABLED], then [[autonomous] enabled]. The
       default is in the runtime.toml this build carries
       ({!Shipped_runtime_toml}). *)
-
-  val keeper_listener_retry_interval_sec_env : string
-  val keeper_listener_retry_interval_sec_toml_key : string
-
-  val keeper_listener_retry_interval_sec : unit -> float
-  (** At least 0.05 seconds. The default is in the runtime.toml this build
-      carries ({!Shipped_runtime_toml}). *)
 end
 (** {1 Keeper reactive turns} *)
 

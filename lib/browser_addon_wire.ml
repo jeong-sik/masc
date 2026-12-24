@@ -3,9 +3,6 @@ let command_tool_name = "browser_command"
 open Result.Syntax
 let string value = `String value
 let nullable f = Option.fold ~none:`Null ~some:f
-let exact expected = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields)=List.sort String.compare expected -> Ok fields
-  | _ -> Error ("expected exactly: " ^ String.concat ", " expected)
 let required fields key = Option.to_result ~none:("missing " ^ key) (List.assoc_opt key fields)
 let text = function `String value when String.trim value<>"" -> Ok value | _ -> Error "expected nonblank text"
 let text_field fields key = let* value = required fields key in text value
@@ -21,21 +18,16 @@ let tab value = let* value = integer value in if value>=0 then Ok value else Err
 let optional parse = function `Null -> Ok None | value -> parse value |> Result.map Option.some
 let optional_field fields key parse = match List.assoc_opt key fields with None -> Ok None | Some value -> parse value |> Result.map Option.some
 let optional_tab fields = optional_field fields "tabId" tab
-let object_fields allowed = function
-  | `Assoc fields when List.for_all (fun (name,_) -> List.mem name allowed) fields
-      && List.length fields=List.length (List.sort_uniq String.compare (List.map fst fields)) -> Ok fields
-  | _ -> Error "unknown or duplicate command field"
 let list parse = function
   | `List values -> List.fold_left (fun result value -> let* values = result in let* value = parse value in Ok (value::values)) (Ok []) values |> Result.map List.rev
   | _ -> Error "expected array"
 let route_to_json = function
   | B.Live_route client -> `Assoc ["lane",string "live";"clientId",nullable (fun id -> string (B.client_id_to_string id)) client]
 let route_of_json value =
-  let* fields = object_fields ["lane";"clientId"] value in
+  let* fields = Json_decode_fields.object_fields ~context:"browser route" ~required:["lane";"clientId"] value in
   let* lane = text_field fields "lane" in
-  match lane,fields with
-  | "live",_ ->
-      let* _ = exact ["lane";"clientId"] value in
+  match lane with
+  | "live" ->
       let* client = required fields "clientId" in
       let* client = optional (fun value -> let* text = text value in B.client_id_of_string text) client in
       Ok (B.Live_route client)
@@ -45,7 +37,8 @@ let client_to_json (client : B.client_info) = `Assoc [
   "version",string client.version;"engineVersion",string client.engine_version;
   "transport",string (B.live_transport_to_string client.transport);"space",B.client_space_to_json client.space]
 let client_of_json value =
-  let* fields = exact ["clientId";"browser";"version";"engineVersion";"transport";"space"] value in
+  let* fields = Json_decode_fields.object_fields ~context:"browser client"
+    ~required:["clientId";"browser";"version";"engineVersion";"transport";"space"] value in
   let* raw = text_field fields "clientId" in let* client_id = B.client_id_of_string raw in
   let* raw = text_field fields "browser" in let* browser = B.browser_of_string raw in
   let* raw = text_field fields "transport" in let* transport = B.live_transport_of_string raw in
@@ -58,15 +51,15 @@ let client_of_json value =
 let route_fields route = match route_to_json route with `Assoc fields ->
   List.filter (fun (_,value) -> value<>`Null) fields | _ -> []
 let verb_of_json ~route value =
-  let* envelope = exact ["verb";"args"] value in
+  let* envelope = Json_decode_fields.object_fields ~context:"browser command" ~required:["verb";"args"] value in
   let* name = text_field envelope "verb" in let* args = required envelope "args" in
-  let fields allowed = object_fields allowed args in
+  let fields ?(optional=[]) names = Json_decode_fields.object_fields ~context:"command arguments" ~required:names ~optional args in
   let one_tab make = let* fields = fields ["tabId"] in
     let* value = required fields "tabId" in let* tab_id = tab value in Ok (make tab_id) in
   match name with
-  | "tabs.list" -> let* _ = exact [] args in Ok B.Tabs_list
+  | "tabs.list" -> let* _ = fields [] in Ok B.Tabs_list
   | "page.read" ->
-      let* fields = fields ["tabId";"maxChars";"includeHtml"] in
+      let* fields = fields ~optional:["tabId";"maxChars";"includeHtml"] [] in
       let* tab_id = optional_tab fields in
       let* max_chars = optional_field fields "maxChars" integer in
       let* _ = Browser_page_script.text_cap max_chars in
@@ -80,16 +73,16 @@ let verb_of_json ~route value =
   | "page.network" -> one_tab (fun tab_id -> B.Page_network {tab_id})
   | "page.console" -> one_tab (fun tab_id -> B.Page_console {tab_id})
   | "page.capture" ->
-      let* fields=fields ["tabId";"options"] in
+      let* fields=fields ~optional:["options"] ["tabId"] in
       let* value=required fields "tabId" in let* tab_id=tab value in
       let* options=B.Capture.of_optional_json (List.assoc_opt "options" fields) in
       Ok (B.Page_capture {tab_id;options})
   | "page.elements" ->
-      let* fields = fields ["tabId";"within";"selector"] in let* tab_id = optional_tab fields in
+      let* fields = fields ~optional:["tabId";"within";"selector"] [] in let* tab_id = optional_tab fields in
       let* filter = Browser_page_script.elements_filter_of_json (fun key -> List.assoc_opt key fields) in
       Ok (B.Page_elements {tab_id;filter})
   | "page.scene" ->
-      let* fields = fields ["tabId";"maxChars";"view";"scope"] in
+      let* fields = fields ~optional:["scope"] ["tabId";"maxChars";"view"] in
       let* raw = required fields "tabId" in let* tab_id = tab raw in
       let* raw = required fields "maxChars" in let* max_chars = integer raw in
       let* _ = Browser_page_script.text_cap (Some max_chars) in
@@ -98,7 +91,7 @@ let verb_of_json ~route value =
       let* scope = optional_field fields "scope" Browser_scene.scope_of_json in
       Ok (B.Page_scene {tab_id;max_chars;view;scope})
   | "page.snapshot" ->
-      let* fields = fields ["tabId";"maxChars";"scope";"root"] in
+      let* fields = fields ~optional:["root"] ["tabId";"maxChars";"scope"] in
       let* raw = required fields "tabId" in let* tab_id = tab raw in
       let* raw = required fields "maxChars" in let* max_chars = integer raw in
       let* _ = Browser_page_script.text_cap (Some max_chars) in
@@ -111,10 +104,10 @@ let verb_of_json ~route value =
       let* _ = Browser_page_script.text_cap (Some workflow.max_chars) in
       Ok (B.Page_native_workflow workflow)
   | "page.interact" ->
-      let* fields = object_fields Browser_interaction.wire_fields args in
+      let* fields = fields ~optional:Browser_interaction.wire_fields [] in
       let* request = Browser_interaction.parse (`Assoc (route_fields route @ fields)) in
       Ok (B.Page_interact {tab_id=request.tab_id;expected_url=request.expected_url;action=request.action})
-  | "page.goto" -> let* fields = fields ["url";"tabId"] in let* url = text_field fields "url" in
+  | "page.goto" -> let* fields = fields ~optional:["tabId"] ["url"] in let* url = text_field fields "url" in
       let* tab_id = optional_tab fields in Ok (B.Page_goto {url;tab_id})
   | "page.act" ->
       (* The shared action parser owns each method's closed fields. Command
@@ -178,9 +171,10 @@ let to_json request =
         "command",B.verb_json verb;"actor",nullable string actor;"timeout_sec",`Float timeout_sec;"only_if_idle",`Bool only_if_idle] in
   `Assoc (("incarnation",string request.incarnation)::fields)
 let of_json value =
-  let* fields = object_fields ["incarnation";"operation";"receipt";"client";"window_sec";"clientId";"id";"payload";"route";"command";"actor";"timeout_sec";"only_if_idle"] value in
+  let* fields = Json_decode_fields.object_fields ~context:"worker request" ~required:["incarnation";"operation"]
+    ~optional:["receipt";"client";"window_sec";"clientId";"id";"payload";"route";"command";"actor";"timeout_sec";"only_if_idle"] value in
   let* incarnation = text_field fields "incarnation" in let* name = text_field fields "operation" in
-  let exact keys = exact ("incarnation"::"operation"::keys) value |> Result.map (fun _ -> ()) in
+  let exact keys = Json_decode_fields.object_members ~context:"worker request" ~required:("incarnation"::"operation"::keys) fields in
   let client_id () = let* text = text_field fields "clientId" in B.client_id_of_string text in
   let* command = match name with
     | "snapshot" -> let* () = exact [] in Ok Snapshot
@@ -239,9 +233,10 @@ let selection_error_to_json error =
         "capability", string (B.live_capability_to_wire capability)] in
   `Assoc (("error", string (B.selection_error_code error)) :: details)
 let selection_error_of_json value =
-  let* fields = object_fields ["error";"lane";"clientId";"clients";"transport";"capability"] value in
+  let* fields = Json_decode_fields.object_fields ~context:"selection error" ~required:["error"]
+    ~optional:["lane";"clientId";"clients";"transport";"capability"] value in
   let* code = text_field fields "error" in
-  let exact keys = exact ("error"::keys) value |> Result.map (fun _ -> ()) in
+  let exact keys = Json_decode_fields.object_members ~context:"selection error" ~required:("error"::keys) fields in
   let id () = let* raw = text_field fields "clientId" in B.client_id_of_string raw in
   match B.selection_case_of_code code with
   | None -> Error "unknown browser selection error"
@@ -270,9 +265,9 @@ let answer_to_json = function
       | B.Rejected_before_effect message -> "rejected_before_effect", ["message",string message] in
       `Assoc (("status",string status)::fields)
 let answer_of_json value =
-  let* fields = object_fields ["status";"error";"payload";"message"] value in
+  let* fields = Json_decode_fields.object_fields ~context:"browser answer" ~required:["status"] ~optional:["error";"payload";"message"] value in
   let* status = text_field fields "status" in
-  let exact keys = exact ("status"::keys) value |> Result.map (fun _ -> ()) in
+  let exact keys = Json_decode_fields.object_members ~context:"browser answer" ~required:("status"::keys) fields in
   match status with
   | "selection_error" -> let* () = exact ["error"] in let* raw = required fields "error" in
       let* error = selection_error_of_json raw in Ok (Error error)
@@ -299,15 +294,16 @@ let reply_to_json = function
   | Service_refusal {message;disposition} -> `Assoc ["reply",string "refusal";"message",string message;
       "effect",string (match disposition with Not_started -> "not_started" | Outcome_unknown -> "unknown")]
 let reply_of_json value =
-  let* fields = object_fields ["reply";"snapshot";"value";"command";"state_id";"answer";"message";"effect"] value in
+  let* fields = Json_decode_fields.object_fields ~context:"service reply" ~required:["reply"]
+    ~optional:["snapshot";"value";"command";"state_id";"answer";"message";"effect"] value in
   let* name = text_field fields "reply" in
-  let reply_keys keys = exact ("reply"::keys) value |> Result.map (fun _ -> ()) in
+  let reply_keys keys = Json_decode_fields.object_members ~context:"service reply" ~required:("reply"::keys) fields in
   match name with
   | "snapshot" -> let* () = reply_keys ["snapshot"] in let* snapshot = required fields "snapshot" in Ok (Snapshot_result snapshot)
   | "download" -> let* ()=reply_keys ["value"] in let* value=required fields "value" in
       let* claim=Browser_addon_downloads.claim_of_json value in Ok (Download_reply claim)
   | "poll" -> let* () = reply_keys ["command";"state_id"] in let* raw = required fields "command" in
-      let* command = optional (fun raw -> let* fields = exact ["id";"command"] raw in
+      let* command = optional (fun raw -> let* fields = Json_decode_fields.object_fields ~context:"poll command" ~required:["id";"command"] raw in
         let* id = text_field fields "id" in let* verb_json = required fields "command" in
         Ok {B.id;verb_json}) raw in
       let* state_id = text_field fields "state_id" in Ok (Poll_result {command;state_id})

@@ -1019,6 +1019,8 @@ let test_older_legacy_decision () =
   write_completed_decision config name 90 ~ts:1_700_000_000.;
   append (effect_receipt ~trace ~turn:7 ~ended_at:"2026-06-01T00:00:07Z"
     ~reason:"terminal_effect_failed" ~code:"success");
+  check_effect_turn ~turn:7 ~code:"success" (observe ());
+  write_completed_decision config name 90 ~ts:1e18;
   check_effect_turn ~turn:7 ~code:"success" (observe ())
 ;;
 
@@ -2056,7 +2058,8 @@ let test_current_decision_events () =
         [ "event", `String "turn"; "outcome", `String wire
         ; "ts_unix", `Float 1_700_000_000.5; "trace_id", `String "trace"; "turn_id", `Int 7 ]
       in
-      let event = Option.get (Masc.Keeper_runtime_trust_timeline.decision_timeline_event row) in
+      let event = Option.get
+        (Masc.Keeper_runtime_trust_timeline.decision_timeline_event ~observed_at_unix:1_700_000_100. row) in
       let open Yojson.Safe.Util in
       Alcotest.(check string) wire expected_severity (member "severity" event |> to_string);
       Alcotest.(check int) "Keeper turn" 7 (member "keeper_turn_id" event |> to_int))
@@ -2065,19 +2068,65 @@ let test_current_decision_events () =
 
 let test_decision_event_requires_writer_evidence () =
   let module Timeline = Masc.Keeper_runtime_trust_timeline in
+  let observed_at_unix = 1_700_000_100. in
+  let kept label event =
+    let open Yojson.Safe.Util in
+    Alcotest.(check (float 0.)) (label ^ " is dated by the observation") observed_at_unix
+      (member "ts_unix" event |> to_float);
+    Alcotest.(check bool) (label ^ " is only an observation") true
+      (member "observation_only" event |> to_bool);
+    Alcotest.(check bool) (label ^ " says its time was unreadable") true
+      (String.ends_with ~suffix:"recorded time unreadable" (member "summary" event |> to_string))
+  in
+  kept "a pending approval"
+    (Timeline.live_pending_approval_timeline_event ~observed_at_unix
+       (`Assoc [ "requested_at", `Float 1e18 ]));
+  kept "an approval audit row"
+    (Option.get (Timeline.approval_event_timeline_event ~observed_at_unix
+       (`Assoc [ "event", `String "pending"; "ts", `Float 1e18 ])));
+  kept "a transition"
+    (Timeline.transition_timeline_event ~observed_at_unix
+       (`Assoc [ "wall_clock_at_decision", `Int max_int ]));
   let event = "event", `String "turn" and turn = "turn_id", `Int 3 in
   let outcome = "outcome", `String (Keeper_decision_outcome.to_string Success) in
   let at = "ts_unix", `Float 1_700_000_000. and old = "wall_clock", `Float 1_700_000_000. in
+  let decision fields = Timeline.decision_timeline_event ~observed_at_unix (`Assoc fields) in
+  List.iter (fun clock -> kept "a decision" (Option.get (decision (event :: outcome :: turn :: clock))))
+    [ [old]; ["ts_unix", `Float 1e18]; ["ts_unix", `Int max_int]; [at; at] ];
   List.iter (fun fields ->
-    Alcotest.(check bool) "no inferred outcome" true
-      (Option.is_none (Timeline.decision_timeline_event (`Assoc fields))))
+    Alcotest.(check bool) "no inferred outcome" true (Option.is_none (decision fields)))
     [ [old; "turn_verdict", `String "run"; turn]
-    ; [event; outcome; turn; old]
-    ; [event; outcome; turn; at; at]
     ; [event; outcome; at; turn; turn]
     ; [event; outcome; at; turn; outcome]
     ; ["event", `String "tool_call"; outcome; turn; at]
     ; [event; "outcome", `String "unmapped"; turn; at] ]
+;;
+
+let test_impossible_approval_clocks_stay_visible () =
+  let name = "impossible-approval-clocks" in
+  with_turn_sources name @@ fun config _ _ _ ->
+  let audit =
+    Dated_jsonl.open_store
+      Dated_jsonl.Store.(at (root_of_base_path ~base_path:config.base_path) Root.Audit_approvals)
+  in
+  Dated_jsonl.append audit
+    (`Assoc [ "event", `String "pending"; "ts", `Float 1e18; "keeper", `String name; "tool", `String "work" ]);
+  let request =
+    `Assoc [ "id", `String "a"; "requested_at", `Float 1e18
+           ; "keeper_name", `String name; "tool_name", `String "work" ]
+  in
+  let meta = make_meta name in
+  let full = K.For_testing.snapshot_json_inner_with_pending_reader ~config ~meta
+      ~read_pending:(fun ~base_path:_ -> Ok [ request ])
+  in
+  let open Yojson.Safe.Util in
+  let kinds = full |> member "causal_timeline" |> to_list |> List.map (fun e -> member "kind" e |> to_string) in
+  List.iter (fun kind -> Alcotest.(check bool) (kind ^ " stays on the timeline") true (List.mem kind kinds))
+    [ "approval_pending_live"; "approval_requested" ];
+  List.iter (fun json ->
+    Alcotest.(check bool) "an impossible audit time is not shown as a date" true
+      (json |> member "approval" |> member "latest_event_at" = `Null))
+    [ K.summary_json ~config ~meta; full ]
 ;;
 
 let test_terminal_event_wins_equal_times () =
@@ -3191,118 +3240,6 @@ let test_a_damaged_receipt_disposition_relays_nothing () =
          (Yojson.Safe.Util.to_string reason))
 ;;
 
-(* The dashboard's per-Keeper trust object writes the receipt's operator
-   disposition as the trust snapshot parsed it. With no receipt, or with a
-   receipt whose kind the receipt module does not write, both fields are
-   null. A whole pair is relayed as the snapshot relays it. *)
-let test_dashboard_trust_relays_the_snapshot_operator_disposition () =
-  Eio_main.run
-  @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  init_runtime_default_for_tests ();
-  let base_dir = temp_dir () in
-  Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
-    (fun () ->
-       Masc_test_deps.with_workspace base_dir
-       @@ fun () ->
-       let config = Masc.Workspace.default_config base_dir in
-       let keeper_name = "dashboard-trust-operator-disposition" in
-       let meta = make_meta keeper_name in
-       let receipt_store =
-         Masc.Keeper_types_support.keeper_execution_receipt_store config keeper_name
-       in
-       let append ~ended_at disposition_fields =
-         Dated_jsonl.append
-           receipt_store
-           (`Assoc
-               ([ "ended_at", `String ended_at
-                ; "terminal_reason_code", `String "success"
-                ; "completion_contract_result", `String "not_dispatched"
-                ]
-                @ disposition_fields))
-       in
-       let operator_fields json =
-         let open Yojson.Safe.Util in
-         member "operator_disposition" json, member "operator_disposition_reason" json
-       in
-       let dashboard_and_snapshot () =
-         ( operator_fields (Dashboard_http_keeper_trust.keeper_trust_json config meta)
-         , operator_fields (K.summary_json ~config ~meta) )
-       in
-       let entry =
-         Masc.Keeper_registry.For_testing.register
-           ~base_path:config.base_path meta.name meta
-       in
-       Fun.protect
-         ~finally:(fun () -> ignore (Masc.Keeper_registry.unregister_exact entry))
-         (fun () ->
-            let dashboard, snapshot = dashboard_and_snapshot () in
-            Alcotest.(check bool)
-              "no receipt: no operator disposition"
-              true
-              (dashboard = (`Null, `Null));
-            Alcotest.(check bool) "no receipt: same as the snapshot" true (dashboard = snapshot);
-            Alcotest.(check bool)
-              "no receipt: the full row with its receipt says the same"
-              true
-              (operator_fields
-                 (Dashboard_http_keeper_trust.keeper_trust_json
-                    ~include_receipt:true
-                    config
-                    meta)
-               = (`Null, `Null));
-            append
-              ~ended_at:"2026-06-01T00:00:00Z"
-              [ "operator_disposition", `String "blocked_runtime"
-              ; "operator_disposition_reason", `String "runtime_blocked"
-              ];
-            let dashboard, snapshot = dashboard_and_snapshot () in
-            Alcotest.(check bool)
-              "an unknown kind is not relayed"
-              true
-              (dashboard = (`Null, `Null));
-            Alcotest.(check bool) "unknown kind: same as the snapshot" true (dashboard = snapshot);
-            append
-              ~ended_at:"2026-06-01T00:01:00Z"
-              [ "operator_disposition", `String "effect_review_required"
-              ; "operator_disposition_reason", `String "provider_attempt_effect_fenced"
-              ];
-            let dashboard, snapshot = dashboard_and_snapshot () in
-            Alcotest.(check bool)
-              "a whole pair is relayed"
-              true
-              (dashboard
-               = (`String "effect_review_required", `String "provider_attempt_effect_fenced"));
-            Alcotest.(check bool) "whole pair: same as the snapshot" true (dashboard = snapshot)))
-;;
-
-(* The row shown when a Keeper's dashboard row could not be built read no
-   receipt, so it reports no operator disposition. *)
-let test_degraded_dashboard_trust_reports_no_operator_disposition () =
-  let trust =
-    Dashboard_http_keeper_trust.degraded_keeper_trust_json ~error:"worker raised"
-  in
-  let open Yojson.Safe.Util in
-  Alcotest.(check bool)
-    "no operator disposition"
-    true
-    (member "operator_disposition" trust = `Null);
-  Alcotest.(check bool)
-    "no operator disposition reason"
-    true
-    (member "operator_disposition_reason" trust = `Null);
-  Alcotest.(check string)
-    "a worker exception is the reason"
-    "keeper_dashboard_worker_exception"
-    (member "disposition_reason" trust |> to_string);
-  Alcotest.(check string)
-    "the caught error is the attention reason"
-    "worker raised"
-    (member "attention_reason" trust |> to_string);
-  Alcotest.(check bool) "a person looks at it" true (member "needs_attention" trust |> to_bool)
-;;
-
 let test_model_observability_uses_runtime_trust_selected_model () =
   let runtime_trust =
     `Assoc
@@ -3917,6 +3854,8 @@ let () =
         ; Alcotest.test_case "composite requires effect inspection" `Quick test_composite_effect
         ; Alcotest.test_case "action on equal timestamps" `Quick test_terminal_event_wins_equal_times
         ; Alcotest.test_case "same-second approval requests" `Quick test_parallel_approval_events
+        ; Alcotest.test_case "approvals with impossible clocks stay visible" `Quick
+            test_impossible_approval_clocks_stay_visible
         ; Alcotest.test_case "direct turn completion and fractional tool times" `Quick test_tool_then_receipt
         ; Alcotest.test_case "turn boundary at equal timestamps" `Quick (test_calls_tie_across_turns 0.)
         ; Alcotest.test_case "turn boundary at equal subsecond timestamps" `Quick (test_calls_tie_across_turns 0.125)
@@ -3937,14 +3876,6 @@ let () =
             test_trust_relays_only_a_shown_receipt_operator_disposition
         ; Alcotest.test_case "a damaged receipt disposition relays nothing" `Quick
             test_a_damaged_receipt_disposition_relays_nothing
-        ; Alcotest.test_case
-            "dashboard trust relays the snapshot's operator disposition"
-            `Quick
-            test_dashboard_trust_relays_the_snapshot_operator_disposition
-        ; Alcotest.test_case
-            "degraded dashboard trust reports no operator disposition"
-            `Quick
-            test_degraded_dashboard_trust_reports_no_operator_disposition
         ] )
     ; ( "decision_log_read_drops"
       , [ Alcotest.test_case

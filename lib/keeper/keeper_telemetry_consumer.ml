@@ -5,8 +5,7 @@
     an OTel counter for dashboard visibility.
 
     Payloads are intentionally not persisted here: the same bus is fully
-    persisted by {!Keeper_event_bridge} into [.masc/agent-core-events/], the
-    store {!Telemetry_unified} reads.
+    persisted by {!Keeper_event_bridge} into [.masc/agent-core-events/].
 
     MASC deliberately does not deserialize provider/model-bearing AGENT_CORE
     telemetry; concrete runtime identity belongs to AGENT_CORE.

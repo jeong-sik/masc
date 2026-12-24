@@ -24,7 +24,7 @@ type decision_audit_entry = {
 
 type verification_read_failure = {
   failure : Observed.failure;
-  coverage : Wire_work.verification_coverage option;
+  coverage : Wire_verification.verification_coverage option;
 }
 
 type task_status_filter =
@@ -96,35 +96,35 @@ type scene_result = {
 type t = {
   active_tab : Nav.work_tab;
   inbox_subview : inbox_subview;
-  planning : Wire_work.planning_snapshot Observed.t;
-  planning_goals : Wire_work.goal list Observed.t;
-  backlog_counts : Wire_work.task_backlog_counts option;
-  verifications : Wire_work.verification_snapshot Observed.t;
+  planning : Wire_planning.planning_snapshot Observed.t;
+  planning_goals : Wire_goals.goal list Observed.t;
+  backlog_counts : Wire_planning.task_backlog_counts option;
+  verifications : Wire_verification.verification_snapshot Observed.t;
   verification_failure : verification_read_failure option;
-  harness_health : Wire_work.harness_health Observed.t;
+  harness_health : Wire_verification.harness_health Observed.t;
   harness_read : unit Observed.t;
   harness_selected_index : int option;
   harness_scroll_offset : int;
   verification_evidence :
-    (string * Wire_work.verification_evidence_bundle) Observed.t;
+    (string * Wire_verification.verification_evidence_bundle) Observed.t;
   verification_evidence_auth_denied : bool;
-  verification_summary : Wire_work.verification_summary Observed.t;
-  verification_rocq : Wire_work.verification_rocq Observed.t;
+  verification_summary : Wire_verification.verification_summary Observed.t;
+  verification_rocq : Wire_verification.verification_rocq Observed.t;
   verification_rocq_generation : int;
   verification_dive_tab : verification_dive_tab;
-  schedules : (Wire_work.schedule_row list * string option) Observed.t;
-  schedule_query : Wire_work.schedule_page_query;
+  schedules : (Wire_schedules.schedule_row list * string option) Observed.t;
+  schedule_query : Wire_schedules.schedule_page_query;
   schedule_previous : string option list;
-  schedule_page : Wire_work.schedule_page Observed.t;
+  schedule_page : Wire_schedules.schedule_page Observed.t;
   schedule_history_generation : int;
-  schedule_history : (Wire_work.schedule_history_query * Wire_work.schedule_row * Wire_work.schedule_history Observed.t) option;
-  asks : Wire_work.ask_row list Observed.t;
-  tool_approvals : Wire_work.held_tool_approval list Observed.t;
-  gate_pending : Wire_work.gate_pending list Observed.t;
-  gate_snapshot : Wire_work.gate_snapshot Observed.t;
-  tool_approval_modes : Wire_work.tool_approval_modes_snapshot Observed.t;
+  schedule_history : (Wire_schedules.schedule_history_query * Wire_schedules.schedule_row * Wire_schedules.schedule_history Observed.t) option;
+  asks : Wire_approvals.ask_row list Observed.t;
+  tool_approvals : Wire_approvals.held_tool_approval list Observed.t;
+  gate_pending : Wire_gate.gate_pending list Observed.t;
+  gate_snapshot : Wire_gate.gate_snapshot Observed.t;
+  tool_approval_modes : Wire_gate.tool_approval_modes_snapshot Observed.t;
   tool_approval_modes_absent : bool;
-  late_approval_attempts : Wire_work.late_approval_attempt list Observed.t;
+  late_approval_attempts : Wire_gate.late_approval_attempt list Observed.t;
   late_approval_absent : bool;
   late_approval_auth_denied : bool;
   recent_decisions_24h : decision_audit_entry list;
@@ -137,7 +137,7 @@ type t = {
   scene_generation : int;
   memory_scene : (Wire_wardrobe.scene_request * scene_result) option;
   wardrobe_scene : Keeper_portrait_scene.t option;
-  candle_ledger : Wire_work.candle_ledger Observed.t;
+  candle_ledger : Wire_candle.candle_ledger Observed.t;
   selected_index : int;
   scroll_offset : int;
   rule_selected_index : int;
@@ -249,11 +249,11 @@ let filtered_harness_verdicts t =
       if String.equal q "" then hh.recent_verdicts
       else
         List.filter
-          (fun (v : Wire_work.harness_verdict_row) ->
+          (fun (v : Wire_verification.harness_verdict_row) ->
             contains_ci ~needle:q v.task_id
             || contains_ci ~needle:q v.task_title
             || contains_ci ~needle:q v.agent_name
-            || contains_ci ~needle:q (Wire_work.harness_verdict_label v)
+            || contains_ci ~needle:q (Wire_verification.harness_verdict_label v)
             || contains_ci ~needle:q v.gate)
           hh.recent_verdicts
 
@@ -266,7 +266,7 @@ let preserve_harness_selection previous next =
   | Some previous_index, Some selected ->
       let harness_selected_index =
         List.find_index
-          (fun (v : Wire_work.harness_verdict_row) ->
+          (fun (v : Wire_verification.harness_verdict_row) ->
             String.equal v.task_id selected.task_id
             && Float.equal v.timestamp selected.timestamp
             && String.equal v.notes_hash selected.notes_hash)
@@ -318,13 +318,13 @@ let apply_backlog_counts counts t =
   { t with backlog_counts = Some counts }
 
 let apply_verifications
-    ?(coverage = { Wire_work.backlog_issue = None; awaiting_unresolved_total = None;
+    ?(coverage = { Wire_verification.backlog_issue = None; awaiting_unresolved_total = None;
                    unreadable_total = None; truncated = false })
     ~observed_at requests t =
   { t with
     verifications =
       Observed.settle
-        (Observed.answer ~observed_at { Wire_work.requests; coverage })
+        (Observed.answer ~observed_at { Wire_verification.requests; coverage })
         t.verifications;
     verification_failure = None;
   }
@@ -538,18 +538,18 @@ let effective_task_counts t =
           let done_total = ref 0 in
           let cancelled = ref 0 in
           List.iter
-            (fun (task : Wire_work.task) ->
+            (fun (task : Wire_tasks.task) ->
               match task.status with
-              | Wire_work.Todo -> incr todo
-              | Wire_work.Claimed _ -> incr claimed
-              | Wire_work.InProgress _ -> incr in_progress
-              | Wire_work.AwaitingVerification _ -> incr awaiting_verification
-              | Wire_work.Done _ -> incr done_total
-              | Wire_work.Cancelled _ -> incr cancelled)
+              | Wire_tasks.Todo -> incr todo
+              | Wire_tasks.Claimed _ -> incr claimed
+              | Wire_tasks.InProgress _ -> incr in_progress
+              | Wire_tasks.AwaitingVerification _ -> incr awaiting_verification
+              | Wire_tasks.Done _ -> incr done_total
+              | Wire_tasks.Cancelled _ -> incr cancelled)
             p.tasks;
           Some
             {
-              Wire_work.todo = !todo;
+              Wire_planning.todo = !todo;
               claimed = !claimed;
               in_progress = !in_progress;
               awaiting_verification = !awaiting_verification;
@@ -560,30 +560,30 @@ let effective_task_counts t =
 type verification_evidence_row =
   | Required_artifact of string
   | Submitted_reference of string
-  | Submission_issue of Wire_work.submission_gap
+  | Submission_issue of Wire_verification.submission_gap
   | Projection_issue of string
 
-let verification_evidence_rows (request : Wire_work.verification_request) =
+let verification_evidence_rows (request : Wire_verification.verification_request) =
   let required = List.map (fun name -> Required_artifact name) request.required_artifacts in
   let submitted =
     match request.submitted_evidence with
-    | Wire_work.Submitted refs -> List.map (fun ref_ -> Submitted_reference ref_) refs
+    | Wire_verification.Submitted refs -> List.map (fun ref_ -> Submitted_reference ref_) refs
     | Submission_gap gap -> [ Submission_issue gap ]
   in
   required @ submitted @
-    (Wire_work.other_evidence_error request
+    (Wire_verification.other_evidence_error request
      |> Option.map (fun error -> Projection_issue error) |> Option.to_list)
 
 let submission_gap_text ~lang gap =
   let message =
     match gap with
-    | Wire_work.Submission_unavailable reason ->
+    | Wire_verification.Submission_unavailable reason ->
         Say.make ~ko:("제출 증거 확인 불가: " ^ reason)
           ~en:("Submitted evidence unavailable: " ^ reason)
   in
   Say.resolve lang message
 
-let verification_diff_text ~lang (v : Wire_work.verification_request) =
+let verification_diff_text ~lang (v : Wire_verification.verification_request) =
   let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
   let expected_lines =
     let c =
@@ -603,14 +603,14 @@ let verification_diff_text ~lang (v : Wire_work.verification_request) =
   let observed_lines =
     let ev =
       match v.submitted_evidence with
-      | Wire_work.Submitted [] ->
+      | Wire_verification.Submitted [] ->
           [ say ~ko:"제출된 증거: 없음" ~en:"Submitted evidence: none" ]
       | Submitted lines ->
           List.map (fun s -> say ~ko:("증거: " ^ s) ~en:("Evidence: " ^ s)) lines
       | Submission_gap gap -> [ submission_gap_text ~lang gap ]
     in
     let err =
-      match Wire_work.other_evidence_error v with
+      match Wire_verification.other_evidence_error v with
       | Some e ->
           [
             say ~ko:("증거 투영 오류: " ^ e)
@@ -646,7 +646,7 @@ let no_verifications =
 let count_verification_outcomes requests =
   List.fold_left
     (fun counts request ->
-      match Wire_work.verification_outcome request with
+      match Wire_verification.verification_outcome request with
       | Verification_passed -> { counts with passed = counts.passed + 1 }
       | Verification_rejected -> { counts with rejected = counts.rejected + 1 }
       | Verification_pending -> { counts with pending = counts.pending + 1 }
@@ -681,7 +681,7 @@ let record_decision ~at_unix ~kind ~target_id ~keeper ~summary t =
 let goals_read t =
   match t.planning_goals with
   | Observed.Unreported ->
-      Observed.map (fun (snapshot : Wire_work.planning_snapshot) -> snapshot.goals)
+      Observed.map (fun (snapshot : Wire_planning.planning_snapshot) -> snapshot.goals)
         t.planning
   | (Observed.Value _ | Observed.Loading _ | Observed.Absent
     | Observed.Failed _) as read -> read
@@ -759,9 +759,9 @@ let verification_read_notices t =
     | Some coverage ->
         let recovery =
           match coverage.backlog_issue with
-          | Some (Wire_work.Backlog_recovered _) ->
+          | Some (Wire_verification.Backlog_recovered _) ->
               Some (Say.make ~ko:"복구본 · 읽기 전용" ~en:"Recovered · read-only")
-          | Some (Wire_work.Backlog_unreadable _) | None -> None
+          | Some (Wire_verification.Backlog_unreadable _) | None -> None
         in
         let counts = List.filter_map Fun.id
           [ count coverage.awaiting_unresolved_total ~ko:"대기 누락 %d" ~en:"%d awaiting missing";
@@ -784,10 +784,10 @@ let asks_list t =
 
 let open_asks t =
   List.filter
-    (fun (a : Wire_work.ask_row) ->
+    (fun (a : Wire_approvals.ask_row) ->
       match a.resolution with
-      | Wire_work.Ask_open -> true
-      | Wire_work.Ask_answered _ | Wire_work.Ask_withdrawn _ -> false)
+      | Wire_approvals.Ask_open -> true
+      | Wire_approvals.Ask_answered _ | Wire_approvals.Ask_withdrawn _ -> false)
     (asks_list t)
 
 let tool_approvals_list t =
@@ -798,23 +798,23 @@ let gate_pending_list t =
 
 let unlinked_task_count t =
   List.fold_left
-    (fun acc (task : Wire_work.task) ->
+    (fun acc (task : Wire_tasks.task) ->
       match task.goal_link with
-      | Wire_work.Unlinked -> acc + 1
-      | Wire_work.Linked _ -> acc)
+      | Wire_tasks.Unlinked -> acc + 1
+      | Wire_tasks.Linked _ -> acc)
     0 (tasks t)
 
 let select_awaiting_confirmation_goals =
   List.filter
-    (fun (g : Wire_work.goal) ->
+    (fun (g : Wire_goals.goal) ->
       match g.phase with
-      | Wire_work.Awaiting_confirmation -> true
-      | Wire_work.Executing
-      | Wire_work.Verifying
-      | Wire_work.Completed
-      | Wire_work.Dropped
-      | Wire_work.Paused _
-      | Wire_work.Blocked _ ->
+      | Wire_goals.Awaiting_confirmation -> true
+      | Wire_goals.Executing
+      | Wire_goals.Verifying
+      | Wire_goals.Completed
+      | Wire_goals.Dropped
+      | Wire_goals.Paused _
+      | Wire_goals.Blocked _ ->
           false)
 
 let awaiting_confirmation_goals t = select_awaiting_confirmation_goals (goals t)
@@ -823,27 +823,27 @@ let default_viewport_rows = Store_scroll.default_viewport_rows
 let adjust_scroll = Store_scroll.adjust_scroll
 
 let task_is_active = function
-  | Wire_work.Claimed _ | Wire_work.InProgress _
-  | Wire_work.AwaitingVerification _ ->
+  | Wire_tasks.Claimed _ | Wire_tasks.InProgress _
+  | Wire_tasks.AwaitingVerification _ ->
       true
-  | Wire_work.Todo | Wire_work.Done _ | Wire_work.Cancelled _ -> false
+  | Wire_tasks.Todo | Wire_tasks.Done _ | Wire_tasks.Cancelled _ -> false
 
 let task_is_done = function
-  | Wire_work.Done _ -> true
-  | Wire_work.Todo
-  | Wire_work.Claimed _
-  | Wire_work.InProgress _
-  | Wire_work.AwaitingVerification _
-  | Wire_work.Cancelled _ ->
+  | Wire_tasks.Done _ -> true
+  | Wire_tasks.Todo
+  | Wire_tasks.Claimed _
+  | Wire_tasks.InProgress _
+  | Wire_tasks.AwaitingVerification _
+  | Wire_tasks.Cancelled _ ->
       false
 
 let task_is_awaiting_verification = function
-  | Wire_work.AwaitingVerification _ -> true
-  | Wire_work.Todo
-  | Wire_work.Claimed _
-  | Wire_work.InProgress _
-  | Wire_work.Done _
-  | Wire_work.Cancelled _ ->
+  | Wire_tasks.AwaitingVerification _ -> true
+  | Wire_tasks.Todo
+  | Wire_tasks.Claimed _
+  | Wire_tasks.InProgress _
+  | Wire_tasks.Done _
+  | Wire_tasks.Cancelled _ ->
       false
 
 (* The instant a Task's state began. A Task sent back by a rejection is
@@ -852,20 +852,20 @@ let task_is_awaiting_verification = function
    that is when it came to wait on its producer again. Otherwise it is the
    instant the status carries. Todo carries none and reads as the creation,
    also after a release has put the Task back. *)
-let task_state_since (tk : Wire_work.task) =
+let task_state_since (tk : Wire_tasks.task) =
   match tk.unanswered_rejection with
-  | Some { Wire_work.committed_at; delivery = _ } -> Some committed_at
+  | Some { Wire_tasks.committed_at; delivery = _ } -> Some committed_at
   | None -> (
       match tk.status with
-      | Wire_work.Todo -> tk.created_at
-      | Wire_work.Claimed { claimed_at; assignee = _ } -> Some claimed_at
-      | Wire_work.InProgress { started_at; assignee = _ } -> Some started_at
-      | Wire_work.AwaitingVerification
+      | Wire_tasks.Todo -> tk.created_at
+      | Wire_tasks.Claimed { claimed_at; assignee = _ } -> Some claimed_at
+      | Wire_tasks.InProgress { started_at; assignee = _ } -> Some started_at
+      | Wire_tasks.AwaitingVerification
           { submitted_at; assignee = _; started_at = _; verification_id = _ } ->
           Some submitted_at
-      | Wire_work.Done { completed_at; assignee = _; notes = _ } ->
+      | Wire_tasks.Done { completed_at; assignee = _; notes = _ } ->
           Some completed_at
-      | Wire_work.Cancelled { cancelled_at; cancelled_by = _; reason = _ } ->
+      | Wire_tasks.Cancelled { cancelled_at; cancelled_by = _; reason = _ } ->
           Some cancelled_at)
 
 (* An instant at or before the epoch is no instant here: the age cell draws
@@ -896,79 +896,79 @@ let longest_in_state_first tasks =
     (List.stable_sort (fun (a, _) (b, _) -> Float.compare a b) timed)
   @ untimed
 
-let goal_matches_phase filter (g : Wire_work.goal) =
+let goal_matches_phase filter (g : Wire_goals.goal) =
   match filter with
   | Goal_filter_all -> true
   | Goal_filter_active -> (
       match g.phase with
-      | Wire_work.Executing -> true
-      | Wire_work.Verifying
-      | Wire_work.Awaiting_confirmation
-      | Wire_work.Paused _
-      | Wire_work.Blocked _
-      | Wire_work.Completed
-      | Wire_work.Dropped ->
+      | Wire_goals.Executing -> true
+      | Wire_goals.Verifying
+      | Wire_goals.Awaiting_confirmation
+      | Wire_goals.Paused _
+      | Wire_goals.Blocked _
+      | Wire_goals.Completed
+      | Wire_goals.Dropped ->
           false)
   | Goal_filter_verifying -> (
       match g.phase with
-      | Wire_work.Verifying | Wire_work.Awaiting_confirmation -> true
-      | Wire_work.Executing
-      | Wire_work.Paused _
-      | Wire_work.Blocked _
-      | Wire_work.Completed
-      | Wire_work.Dropped ->
+      | Wire_goals.Verifying | Wire_goals.Awaiting_confirmation -> true
+      | Wire_goals.Executing
+      | Wire_goals.Paused _
+      | Wire_goals.Blocked _
+      | Wire_goals.Completed
+      | Wire_goals.Dropped ->
           false)
   | Goal_filter_held -> (
       match g.phase with
-      | Wire_work.Paused _ | Wire_work.Blocked _ -> true
-      | Wire_work.Executing
-      | Wire_work.Verifying
-      | Wire_work.Awaiting_confirmation
-      | Wire_work.Completed
-      | Wire_work.Dropped ->
+      | Wire_goals.Paused _ | Wire_goals.Blocked _ -> true
+      | Wire_goals.Executing
+      | Wire_goals.Verifying
+      | Wire_goals.Awaiting_confirmation
+      | Wire_goals.Completed
+      | Wire_goals.Dropped ->
           false)
   | Goal_filter_closed -> (
       match g.phase with
-      | Wire_work.Completed | Wire_work.Dropped -> true
-      | Wire_work.Executing
-      | Wire_work.Verifying
-      | Wire_work.Awaiting_confirmation
-      | Wire_work.Paused _
-      | Wire_work.Blocked _ ->
+      | Wire_goals.Completed | Wire_goals.Dropped -> true
+      | Wire_goals.Executing
+      | Wire_goals.Verifying
+      | Wire_goals.Awaiting_confirmation
+      | Wire_goals.Paused _
+      | Wire_goals.Blocked _ ->
           false)
 
 let goal_phase_rank = function
-  | Wire_work.Awaiting_confirmation -> 0
-  | Wire_work.Verifying -> 1
-  | Wire_work.Executing -> 2
-  | Wire_work.Blocked _ -> 3
-  | Wire_work.Paused _ -> 4
-  | Wire_work.Completed -> 5
-  | Wire_work.Dropped -> 6
+  | Wire_goals.Awaiting_confirmation -> 0
+  | Wire_goals.Verifying -> 1
+  | Wire_goals.Executing -> 2
+  | Wire_goals.Blocked _ -> 3
+  | Wire_goals.Paused _ -> 4
+  | Wire_goals.Completed -> 5
+  | Wire_goals.Dropped -> 6
 
 let goal_linked_tasks ~goal_id t =
   List.filter
-    (fun (tk : Wire_work.task) ->
+    (fun (tk : Wire_tasks.task) ->
       match tk.goal_link with
-      | Wire_work.Linked gid -> String.equal gid goal_id
-      | Wire_work.Unlinked -> false)
+      | Wire_tasks.Linked gid -> String.equal gid goal_id
+      | Wire_tasks.Unlinked -> false)
     (tasks t)
 
 let goal_linked_verifications ~goal_id t =
   let linked_ids =
-    List.map (fun (tk : Wire_work.task) -> tk.id) (goal_linked_tasks ~goal_id t)
+    List.map (fun (tk : Wire_tasks.task) -> tk.id) (goal_linked_tasks ~goal_id t)
   in
   List.filter
-    (fun (v : Wire_work.verification_request) ->
+    (fun (v : Wire_verification.verification_request) ->
       List.exists (String.equal v.task_id) linked_ids)
     (verifications_list t)
 
-let task_completion_counts (linked : Wire_work.task list) =
+let task_completion_counts (linked : Wire_tasks.task list) =
   match linked with
   | _ :: _ ->
       let done_count =
         List.fold_left
-          (fun count (task : Wire_work.task) ->
+          (fun count (task : Wire_tasks.task) ->
             if task_is_done task.status then count + 1 else count)
           0 linked
       in
@@ -981,7 +981,7 @@ let linked_task_completion t linked =
   | Observed.Value { freshness = Observed.Stale; _ } | Observed.Failed _ | Observed.Loading _
   | Observed.Unreported | Observed.Absent -> None
 
-let goal_recency_key (g : Wire_work.goal) =
+let goal_recency_key (g : Wire_goals.goal) =
   match g.updated_at with
   | Some ts when not (String.equal (String.trim ts) "") -> ts
   | Some _ | None -> (
@@ -1003,7 +1003,7 @@ let filtered_goals t =
     then all_goals
     else
       List.filter
-        (fun (g : Wire_work.goal) ->
+        (fun (g : Wire_goals.goal) ->
           goal_matches_phase t.goal_phase_filter g
           && (String.equal q ""
              || contains_ci ~needle:q g.title
@@ -1015,17 +1015,17 @@ let filtered_goals t =
   | Goal_sort_default -> matched
   | Goal_sort_phase ->
       List.stable_sort
-        (fun (a : Wire_work.goal) (b : Wire_work.goal) ->
+        (fun (a : Wire_goals.goal) (b : Wire_goals.goal) ->
           let c = Int.compare (goal_phase_rank a.phase) (goal_phase_rank b.phase) in
           if c <> 0 then c else Int.compare a.priority b.priority)
         matched
   | Goal_sort_progress ->
       let counts : (string, int ref * int ref) Hashtbl.t = Hashtbl.create 16 in
       List.iter
-        (fun (tk : Wire_work.task) ->
+        (fun (tk : Wire_tasks.task) ->
           match tk.goal_link with
-          | Wire_work.Unlinked -> ()
-          | Wire_work.Linked gid ->
+          | Wire_tasks.Unlinked -> ()
+          | Wire_tasks.Linked gid ->
               let d = if task_is_done tk.status then 1 else 0 in
               (match Hashtbl.find_opt counts gid with
               | Some (done_r, tot_r) ->
@@ -1034,7 +1034,7 @@ let filtered_goals t =
               | None -> Hashtbl.add counts gid (ref d, ref 1)))
         (tasks t);
       matched
-      |> List.map (fun (goal : Wire_work.goal) ->
+      |> List.map (fun (goal : Wire_goals.goal) ->
              let score =
                match Hashtbl.find_opt counts goal.id with
                | Some (done_r, tot_r) when !tot_r > 0 ->
@@ -1043,35 +1043,35 @@ let filtered_goals t =
              in
              goal, score)
       |> List.stable_sort
-           (fun ((a : Wire_work.goal), score_a) ((b : Wire_work.goal), score_b) ->
+           (fun ((a : Wire_goals.goal), score_a) ((b : Wire_goals.goal), score_b) ->
              let c = Option.compare Float.compare score_b score_a in
              if c <> 0 then c else Int.compare a.priority b.priority)
       |> List.map fst
   | Goal_sort_recent ->
       List.stable_sort
-        (fun (a : Wire_work.goal) (b : Wire_work.goal) ->
+        (fun (a : Wire_goals.goal) (b : Wire_goals.goal) ->
           let c = String.compare (goal_recency_key b) (goal_recency_key a) in
           if c <> 0 then c else String.compare b.id a.id)
         matched
 
-let task_matches_status filter (tk : Wire_work.task) =
+let task_matches_status filter (tk : Wire_tasks.task) =
   match filter with
   | Status_all -> true
   | Status_active -> task_is_active tk.status
   | Status_awaiting_verification -> task_is_awaiting_verification tk.status
   | Status_todo -> (
       match tk.status with
-      | Wire_work.Todo -> true
-      | Wire_work.Claimed _
-      | Wire_work.InProgress _
-      | Wire_work.AwaitingVerification _
-      | Wire_work.Done _
-      | Wire_work.Cancelled _ ->
+      | Wire_tasks.Todo -> true
+      | Wire_tasks.Claimed _
+      | Wire_tasks.InProgress _
+      | Wire_tasks.AwaitingVerification _
+      | Wire_tasks.Done _
+      | Wire_tasks.Cancelled _ ->
           false)
   | Status_unlinked -> (
       match tk.goal_link with
-      | Wire_work.Unlinked -> true
-      | Wire_work.Linked _ -> false)
+      | Wire_tasks.Unlinked -> true
+      | Wire_tasks.Linked _ -> false)
   | Status_done -> task_is_done tk.status
 
 let task_filter t =
@@ -1080,7 +1080,7 @@ let task_filter t =
   | Status_all when String.equal q "" -> None
   | (Status_all | Status_active | Status_awaiting_verification | Status_todo
     | Status_unlinked | Status_done) as status ->
-      Some (fun (task : Wire_work.task) ->
+      Some (fun (task : Wire_tasks.task) ->
         task_matches_status status task
         && (String.equal q "" || contains_ci ~needle:q task.title || contains_ci ~needle:q task.id))
 
@@ -1107,7 +1107,7 @@ let filtered_verifications t =
   if String.equal q "" then all
   else
     List.filter
-      (fun (v : Wire_work.verification_request) ->
+      (fun (v : Wire_verification.verification_request) ->
         contains_ci ~needle:q v.task_title
         || contains_ci ~needle:q v.task_id
         || contains_ci ~needle:q v.request_id
@@ -1123,7 +1123,7 @@ let schedule_rows t =
       schedules_list t
   | Observed.Unreported | Observed.Absent | Observed.Loading _ | Observed.Failed _ -> []
 
-let change_schedule_page (query : Wire_work.schedule_page_query) previous t =
+let change_schedule_page (query : Wire_schedules.schedule_page_query) previous t =
   { t with
     schedule_query = { query with generation = t.schedule_query.generation + 1 };
     schedule_previous = previous;
@@ -1151,9 +1151,9 @@ let step_schedule_page direction t =
       | [] -> None
       | cursor :: rest -> Some (change_schedule_page { t.schedule_query with cursor } rest t))
 
-let start_schedule_history ~read (row : Wire_work.schedule_row) t =
+let start_schedule_history ~read (row : Wire_schedules.schedule_row) t =
   let generation = t.schedule_history_generation + 1 in
-  let query : Wire_work.schedule_history_query =
+  let query : Wire_schedules.schedule_history_query =
     { schedule_id = row.schedule_id; instance_id = row.schedule_instance_id; generation }
   in
   { t with
@@ -1161,7 +1161,7 @@ let start_schedule_history ~read (row : Wire_work.schedule_row) t =
     schedule_history = Some (query, row, Observed.reserve (read query) Observed.unreported);
     detail_scroll_offset = 0 }
 
-let schedule_history_for (row : Wire_work.schedule_row) t =
+let schedule_history_for (row : Wire_schedules.schedule_row) t =
   match t.schedule_history with
   | Some (query, _, view)
     when String.equal row.schedule_id query.schedule_id
@@ -1180,7 +1180,7 @@ let filtered_schedules t =
   if String.equal q_low "" then all
   else
     List.filter
-      (fun (s : Wire_work.schedule_row) ->
+      (fun (s : Wire_schedules.schedule_row) ->
         contains_ci ~needle:q_low s.schedule_id
         || contains_ci ~needle:q_low s.source
         || contains_ci ~needle:q_low s.recurrence_summary
@@ -1206,33 +1206,33 @@ let filtered_candle_balances t =
   if String.equal q "" then all
   else
     List.filter
-      (fun (b : Wire_work.candle_balance_row) ->
+      (fun (b : Wire_candle.candle_balance_row) ->
         contains_ci ~needle:q b.keeper
         || List.exists (fun item -> contains_ci ~needle:q item) b.owned_items)
       all
 
 let pulse_active_goals t =
   goals t
-  |> List.filter (fun (g : Wire_work.goal) ->
+  |> List.filter (fun (g : Wire_goals.goal) ->
          match g.phase with
-         | Wire_work.Awaiting_confirmation
-         | Wire_work.Verifying
-         | Wire_work.Executing ->
+         | Wire_goals.Awaiting_confirmation
+         | Wire_goals.Verifying
+         | Wire_goals.Executing ->
              true
-         | Wire_work.Completed
-         | Wire_work.Dropped
-         | Wire_work.Paused _
-         | Wire_work.Blocked _ ->
+         | Wire_goals.Completed
+         | Wire_goals.Dropped
+         | Wire_goals.Paused _
+         | Wire_goals.Blocked _ ->
              false)
-  |> List.sort (fun (a : Wire_work.goal) (b : Wire_work.goal) ->
+  |> List.sort (fun (a : Wire_goals.goal) (b : Wire_goals.goal) ->
          let rank = function
-           | Wire_work.Awaiting_confirmation -> 0
-           | Wire_work.Verifying -> 1
-           | Wire_work.Executing -> 2
-           | Wire_work.Blocked _ -> 3
-           | Wire_work.Paused _ -> 4
-           | Wire_work.Completed -> 5
-           | Wire_work.Dropped -> 6
+           | Wire_goals.Awaiting_confirmation -> 0
+           | Wire_goals.Verifying -> 1
+           | Wire_goals.Executing -> 2
+           | Wire_goals.Blocked _ -> 3
+           | Wire_goals.Paused _ -> 4
+           | Wire_goals.Completed -> 5
+           | Wire_goals.Dropped -> 6
          in
          let c = Int.compare (rank a.phase) (rank b.phase) in
          if c <> 0 then c else Int.compare a.priority b.priority)
@@ -1258,7 +1258,7 @@ let preserve_pipeline_selection previous next =
     | Some goal ->
         let index =
           List.find_index
-            (fun (candidate : Wire_work.goal) -> String.equal candidate.id goal.id)
+            (fun (candidate : Wire_goals.goal) -> String.equal candidate.id goal.id)
             (filtered_goals next)
         in
         match index with
@@ -1294,7 +1294,7 @@ let preserve_task_selection previous next =
     match selected_task previous with
     | None -> next
     | Some task -> (
-        let same (candidate : Wire_work.task) = String.equal candidate.id task.id in
+        let same (candidate : Wire_tasks.task) = String.equal candidate.id task.id in
         match selected_task next with
         | Some at_cursor when same at_cursor -> next
         | Some _ | None -> (
@@ -1342,7 +1342,7 @@ let apply_planning_tasks ~observed_at planning t =
   |> preserve_pipeline_selection t
   |> preserve_task_selection t
 
-let apply_planning ~observed_at (planning : Wire_work.planning_snapshot) t =
+let apply_planning ~observed_at (planning : Wire_planning.planning_snapshot) t =
   { t with
     planning_goals =
       Observed.settle (Observed.answer ~observed_at planning.goals) t.planning_goals;
@@ -1518,7 +1518,7 @@ let move_selection ?(pane_index = 0) ?(has_linked_card = true) ?viewport_rows
                   if String.equal q "" then snap.rules
                   else
                     List.filter
-                      (fun (r : Wire_work.gate_rule) ->
+                      (fun (r : Wire_gate.gate_rule) ->
                         contains_ci ~needle:q r.id
                         || contains_ci ~needle:q r.keeper_name
                         || contains_ci ~needle:q r.tool_name
@@ -1548,7 +1548,7 @@ let move_selection ?(pane_index = 0) ?(has_linked_card = true) ?viewport_rows
                   if String.equal q "" then snap.recent_resolved
                   else
                     List.filter
-                      (fun (r : Wire_work.gate_resolved_row) ->
+                      (fun (r : Wire_gate.gate_resolved_row) ->
                         contains_ci ~needle:q r.id
                         || contains_ci ~needle:q r.keeper
                         || contains_ci ~needle:q r.tool
@@ -1778,7 +1778,7 @@ let select_goal_by_id ~goal_id t =
   let find_idx gs =
     let rec loop i = function
       | [] -> None
-      | (g : Wire_work.goal) :: rest ->
+      | (g : Wire_goals.goal) :: rest ->
           if String.equal g.id goal_id then Some i else loop (i + 1) rest
     in
     loop 0 gs
@@ -1806,7 +1806,7 @@ let select_task_by_id ~task_id t =
   let find_idx ts =
     let rec loop i = function
       | [] -> None
-      | (tk : Wire_work.task) :: rest ->
+      | (tk : Wire_tasks.task) :: rest ->
           if String.equal tk.id task_id then Some i else loop (i + 1) rest
     in
     loop 0 ts
@@ -1857,9 +1857,9 @@ let move_goal_dive_verif ~goal_id ?viewport_rows ~delta t =
     in
     { t with goal_dive_verif_index; goal_dive_verif_scroll }
 
-let verification_for_task ~(task : Wire_work.task) t =
+let verification_for_task ~(task : Wire_tasks.task) t =
   List.find_opt
-    (fun (v : Wire_work.verification_request) ->
+    (fun (v : Wire_verification.verification_request) ->
       String.equal v.task_id task.id
       && match task.status with
          | AwaitingVerification { verification_id; _ } ->
@@ -2083,7 +2083,7 @@ let cycle_inbox_subview t =
   in
   set_inbox_subview next t
 
-let apply_gate_snapshot ~observed_at (snap : Wire_work.gate_snapshot) t =
+let apply_gate_snapshot ~observed_at (snap : Wire_gate.gate_snapshot) t =
   let snap =
     match snap.recent_resolved_error, Observed.to_option t.gate_snapshot with
     | Some _, Some last ->
@@ -2113,7 +2113,7 @@ let apply_gate_snapshot ~observed_at (snap : Wire_work.gate_snapshot) t =
     else
       List.length
         (List.filter
-           (fun (r : Wire_work.gate_rule) ->
+           (fun (r : Wire_gate.gate_rule) ->
              contains_ci ~needle:q r.id
              || contains_ci ~needle:q r.keeper_name
              || contains_ci ~needle:q r.tool_name
@@ -2125,7 +2125,7 @@ let apply_gate_snapshot ~observed_at (snap : Wire_work.gate_snapshot) t =
     else
       List.length
         (List.filter
-           (fun (r : Wire_work.gate_resolved_row) ->
+           (fun (r : Wire_gate.gate_resolved_row) ->
              contains_ci ~needle:q r.id
              || contains_ci ~needle:q r.keeper
              || contains_ci ~needle:q r.tool
@@ -2178,7 +2178,7 @@ let filtered_gate_rules t =
   if String.equal q "" then all
   else
     List.filter
-      (fun (r : Wire_work.gate_rule) ->
+      (fun (r : Wire_gate.gate_rule) ->
         contains_ci ~needle:q r.id
         || contains_ci ~needle:q r.keeper_name
         || contains_ci ~needle:q r.tool_name
@@ -2200,7 +2200,7 @@ let filtered_gate_resolved t =
   if String.equal q "" then all
   else
     List.filter
-      (fun (r : Wire_work.gate_resolved_row) ->
+      (fun (r : Wire_gate.gate_resolved_row) ->
         contains_ci ~needle:q r.id
         || contains_ci ~needle:q r.keeper
         || contains_ci ~needle:q r.tool
@@ -2217,7 +2217,7 @@ let retry_meta_for_id ~id t =
   | None -> None
   | Some snap ->
       List.find_opt
-        (fun (m : Wire_work.gate_retry_meta) -> String.equal m.id id)
+        (fun (m : Wire_gate.gate_retry_meta) -> String.equal m.id id)
         snap.retry_meta
 
 let hitl_status t =

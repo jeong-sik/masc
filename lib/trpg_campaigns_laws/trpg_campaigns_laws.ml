@@ -76,13 +76,6 @@ let step t r =
      | Play -> None
      | Picture -> Some (Over (n, e)))
 
-(** val next : state -> request -> state **)
-
-let next t r =
-  match step t r with
-  | Some t' -> t'
-  | None -> t
-
 (** val number : state -> int **)
 
 let number = function

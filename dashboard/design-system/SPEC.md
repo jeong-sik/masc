@@ -99,7 +99,7 @@
 
 | 카테고리 | 토큰 | 값 | 규칙 |
 |----------|------|----|------|
-| **4px Spacing Scale** | `--sp-0` .. `--sp-6`, `--grid-unit` | `2px, 4px, 8px, 12px, 16px, 24px, 32px`, `8px` | 레이아웃 CSS에서 오프그리드 px 리터럴(`1,2,3,5,6,10px`) 금지 (`source.test.ts` 강제) |
+| **4px Spacing Scale** | `--sp-0` .. `--sp-6`, `--grid-unit` | `2px, 4px, 8px, 12px, 16px, 24px, 32px`, `8px` | 레이아웃 CSS에서 오프그리드 px 리터럴(`1,2,3,5,6,10px`) 금지 |
 | **Control Heights** | `--ctrl-h-sm`, `--ctrl-h-md`, `--ctrl-h-lg` | `26px`, `32px`, `40px` | density 배율(`--density-scale`) 적용 시에도 최소 `26px` 이상 유지 |
 | **Motion** | `--t-fast`, `--t-med`, `--t-slow`, `--enter-duration`, `--enter-easing`, `--ease`, `--ease-out`, `--ease-in`, `--ease-inout` | `120ms`, `200ms`, `320ms`, `var(--t-fast)`, `var(--ease-out)` | `prefers-reduced-motion: reduce` 및 `:root[data-reduce-motion="on"]` 시 즉시 해제 |
 | **Scroll Shadows** | `--scroll-shadow` | Dark `oklch(0 0 0 / 0.36)`, Light `oklch(0.200 0.010 70 / 0.14)` | `.ap-scroll-shadow` / `.ap-scroll-shadow-x` 에지 오버플로 암시 |
@@ -209,7 +209,7 @@ Home과 End는 처음과 끝으로 이동한다. Enter 또는 Space를 누를 �
 3. `pnpm --dir dashboard tokens:build`를 실행해 2개 artifact를 생성한다:
    - `dashboard/src/styles/tokens.generated.css` (`:root` + theme override + Tailwind v4 `@theme inline`)
    - `dashboard/design-system/tokens/build/tokens.json` (DTCG 2025.10)
-4. `pnpm --dir dashboard exec vitest run design-system/tokens/source.test.ts`로 raw hex 0건, 중복 0건, 오프그리드 spacing 0건을 검증한다.
+4. `pnpm --dir dashboard exec vitest run design-system/tokens/source.test.ts`로 토큰 이름이 겹치지 않는지 확인한다.
 
 ### 6.2 Hardcoded color / off-grid spacing 금지
 
@@ -261,14 +261,16 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 
 **그룹 L1 탭 및 L2 세그먼트 (`Observability` 10→4, `Account` 9→2, `Keeper Detail` 7→5)**
 
+화면 제목(`h1`)과 브라우저 탭 제목은 그 화면을 여는 메뉴 이름과 같다. 화면은 이름을 따로 적지 않고 `lib/copy.ts`의 메뉴 이름을 읽는다. Keeper 화면의 제목은 그 Keeper의 이름이다. `src/routes/screen-title.test.ts`가 화면마다 견준다.
+
 | 영역 | L1 그룹 (`ko` / `en`) | L2 세그먼트 (`ko` / `en`) | 기본 권한 |
 |------|------------------------|---------------------------|-----------|
 | `Observability` | `Pulse` / `Pulse` | — | `member` |
 | `Observability` | `사용량 · 한도` / `Usage & Quotas` | `한도 · 실행` / `Limits & Live`, `비용 · 캐시` / `Cost & Cache` | `member` |
-| `Observability` | `런타임` / `Runtime` | `모델 라우팅` / `Model Routing`, `도구 · 연동` / `Tools & Integrations`, `프롬프트` / `Prompts`, `설정 원문` / `Runtime Config` (`admin`) | `member` |
-| `Observability` | `인프라` / `Infra` | `샌드박스` / `Sandboxes` (`admin`), `저장소` / `Repos` (`member`), `활동 로그` / `Activity Logs` (`admin`) | `member` (비관리자는 `저장소` 진입) |
+| `Observability` | `런타임` / `Runtime` | `모델 라우팅` / `Model Routing`, `도구` / `Tools`, `공유 프롬프트` / `Shared Prompts`, `설정 원문` / `Runtime Config` (`admin`) | `member` |
+| `Observability` | `인프라` / `Infra` | `샌드박스 · 디스크` / `Sandboxes & Disk` (`admin`), `저장소` / `Repos` (`member`), `로그` / `Logs` (`admin`) | `member` (비관리자는 `저장소` 진입) |
 | `Account` | `내 계정` / `My Account` | `프로필 · 화면` / `Profile & UI` (`public`), `액세스 토큰` / `Access Tokens` (`member`), `모델 계정` / `Model Accounts` (`member`), `Slack` / `Slack` (`public`) | `public` |
-| `Account` | `접근 관리` / `Access Control` | `구성원` / `Members`, `권한 묶음` / `Permission Sets`, `초대` / `Invites`, `허용 목록` / `Allowlist`, `활동 기록` / `Activity Log` | `admin` |
+| `Account` | `접근 관리` / `Access Control` | `구성원` / `Members`, `권한 묶음` / `Permission Sets`, `초대` / `Invites`, `허용 목록` / `Allowlist`, `접근 변경` / `Access Changes` | `admin` |
 | `Keeper Detail` | `대화` / `Chat` | — | `member` |
 | `Keeper Detail` | `기억` / `Memory` | — | `member` |
 | `Keeper Detail` | `작업공간` / `Workspace` | `작업 · 샌드박스` / `Work & Sandbox`, `파일` / `Files` | `member` |

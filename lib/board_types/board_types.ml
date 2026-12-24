@@ -12,7 +12,7 @@
     - Switch.on_release for cleanup (not Fun.protect)
     - Structured concurrency
 
-    @since 0.5.0 - Replaces social.ml with hardened implementation
+    @since 0.5.0
 *)
 
 (** {1 Error Types - No Silent Failures} *)
@@ -51,8 +51,8 @@ let board_error_of_read_error = function
 
 (** {1 Safe ID Module - Parse Don't Validate} *)
 
-(* Shared regex for alphanumeric ID validation (Post_id, Board_id, Sub_board_id).
-   Single [Re.compile] DFA build instead of 3 identical copies. [Comment_id]
+(* Shared regex for alphanumeric ID validation (Post_id, Sub_board_id).
+   One [Re.compile] DFA build for both. [Comment_id]
    is stricter: it accepts only the shape its own [generate] mints. *)
 let alphanumeric_id_re = Re.Pcre.re {|^[a-zA-Z0-9_-]+$|} |> Re.compile
 

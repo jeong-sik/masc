@@ -79,7 +79,7 @@ import {
   type VerificationRequestItem,
 } from './types'
 import { ROUTE, entityPath } from '../../routes/paths'
-import { TASK_STATUS_COPY } from '../../lib/copy'
+import { TASK_STATUS_COPY, NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import {
   GOAL_READS,
   goalListKey,
@@ -907,9 +907,9 @@ export function GoalsTab(props: GoalsTabProps) {
 
   const masterPane = html`
     <div className="wk-pane-col">
-      ${mobile ? html`<h2 className="sr-only">Goals (${goalCount})</h2>` : html`
+      ${mobile ? html`<h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.goals)} (${goalCount})</h1>` : html`
         <div className="wk-pane-head">
-          <h2 className="wk-pane-title">Goals <span className="wk-chip-count">(${goalCount})</span></h2>
+          <h1 className="wk-pane-title">${resolveCopy(NAV_SUBTAB_COPY.goals)} <span className="wk-chip-count">(${goalCount})</span></h1>
           ${syncSlot}
           <div className="wk-actions">${headButtons}</div>
         </div>

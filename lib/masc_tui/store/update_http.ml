@@ -35,7 +35,7 @@ let api_error_code_is target = function
 let handle_ma_own_provider_forbidden ~now ~source ~context ~toast err
     (m : Model.t) =
   let detail =
-    Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
+    Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)
   in
   let summary =
     Say.concat ~sep:": " [ context; Msg.http_error_summary err ]
@@ -58,7 +58,7 @@ let handle_ma_own_provider_forbidden ~now ~source ~context ~toast err
 let handle_ma_own_keeper_forbidden ~now ~source ~context ~toast err
     (m : Model.t) =
   let detail =
-    Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
+    Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)
   in
   let summary =
     Say.concat ~sep:": " [ context; Msg.http_error_summary err ]
@@ -81,7 +81,7 @@ let handle_ma_own_keeper_forbidden ~now ~source ~context ~toast err
 
 let confirm_pending_txs_from_history ~now ~keeper
     (page : Wire_fleet.chat_history_page) drafts =
-  let open Fleet_store in
+  let open Fleet_state in
   let inputs, terminals =
     List.fold_left
       (fun (inputs, terminals) (row : Wire_fleet.chat_message) ->
@@ -115,13 +115,13 @@ let release_keeper_interrupt ~now ~keeper ~target (m : Model.t) =
   | `Turn_token interrupt_token ->
       {
         m with
-        fleet = Fleet_store.clear_turn_interrupting ~keeper ~interrupt_token m.fleet;
+        fleet = Fleet_turn_interrupts.clear_turn_interrupting ~keeper ~interrupt_token m.fleet;
       }
   | `Operation_id operation_id ->
       {
         m with
         fleet =
-          Fleet_store.set_operation_interrupting ~keeper ~operation_id
+          Fleet_turn_interrupts.set_operation_interrupting ~keeper ~operation_id
             ~interrupting:false m.fleet;
         drafts =
           Drafts.set_operation_interrupting ~now ~keeper ~operation_id
@@ -351,11 +351,11 @@ let apply_http_reply ~now (m : Model.t) reply =
   in
   let expected_keeper_observer = match m.server_identity.observer_instance_id with
     | Some _ as owner -> owner
-    | None -> Fleet_store.roster_observer_instance_id m.fleet
+    | None -> Fleet_roster.roster_observer_instance_id m.fleet
   in
-  let roster_updated (fleet : Fleet_store.t) =
+  let roster_updated (fleet : Fleet_state.t) =
     let runtime =
-      Runtime_store.sync_keeper_companies (Fleet_store.keepers_list fleet) m.runtime
+      Runtime_store.sync_keeper_companies (Fleet_state.keepers_list fleet) m.runtime
     in
     let drafts =
       match m.drafts.active_keeper, fleet.selected_keeper with
@@ -383,7 +383,7 @@ let apply_http_reply ~now (m : Model.t) reply =
     (* A roster change can mean a finished turn, which leaves the Context
        tab's turn records stale; the drawer opens over any view. *)
     let cmds =
-      if Fleet_store.roster_refresh_required fleet then
+      if Fleet_roster.roster_refresh_required fleet then
         [Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_keepers_roster }]
       else if
         Nav.equal_workspace next.nav.workspace Nav.Keepers
@@ -584,7 +584,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                       ~ko:(Printf.sprintf "%s 검증 완료 (%s)" provider_account_id resp.runtime_id)
                       ~en:(Printf.sprintf "Verified %s (%s)" provider_account_id resp.runtime_id) )
               | Check.Refused { code; message } ->
-                  let reason = Chat_transcript.scrub_secrets_in_text message |> Text_util.sanitize_single_line in
+                  let reason = Chat_secrets.scrub_secrets_in_text message |> Text_util.sanitize_single_line in
                   let code = Check.code_name code in
                   ( Model.Toast_warning
                   , Say.make
@@ -957,7 +957,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       if not matches_selection then (m, [])
       else if Observed.is_value m.personal_keepers.keepers then
         let detail =
-          Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
+          Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)
         in
         let summary =
           Say.concat ~sep:": "
@@ -1132,7 +1132,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_auth_keeper_turn
       { keeper_id; message = _; result = Error (Msg.Http_error { status = 403; _ } as err) } ->
       let detail =
-        Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
+        Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)
       in
       let personal_keepers =
         Personal_keepers_store.finish_turn_error ~keeper_id ~reason:detail
@@ -1179,7 +1179,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       let detail =
         if conversation_changed then Say.resolve m.lang conflict_notice
-        else Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
+        else Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)
       in
       let should_reload_conv =
         Option.equal String.equal
@@ -1466,14 +1466,14 @@ let apply_http_reply ~now (m : Model.t) reply =
         match shell.generated_at_unix with
         | Some ts when ts > m.freshness.last_wall_unix ->
             ( { m.freshness with last_wall_unix = ts }
-            , Fleet_store.set_wall_unix ts m.fleet )
+            , Fleet_roster.set_wall_unix ts m.fleet )
         | Some _ | None -> (m.freshness, m.fleet)
       in
       let m1 =
         {
           m with
           freshness;
-          fleet = Fleet_store.apply_shell ~observed_at:now shell fleet0;
+          fleet = Fleet_roster.apply_shell ~observed_at:now shell fleet0;
         }
         |> Model.sync_effective_scorecard ~now
       in
@@ -1482,25 +1482,25 @@ let apply_http_reply ~now (m : Model.t) reply =
       read_err_reply
         ~fail:
           (fun { settle_failed_read } ->
-            (on_fleet (fun (x : Fleet_store.t) ->
+            (on_fleet (fun (x : Fleet_state.t) ->
                { x with shell = settle_failed_read x.shell })))
         ~source:Health.Source_client_http ~ko:"대시보드 셸 조회"
         ~en:"Dashboard shell fetch" err
   | Msg.Reply_keepers_roster { started_at; _ }
-      when not (Fleet_store.current_roster_read ~started_at m.fleet) -> (m, [])
+      when not (Fleet_roster.current_roster_read ~started_at m.fleet) -> (m, [])
   | Msg.Reply_keepers_roster { started_at; result = Ok (roster, extras, observer_instance_id) } ->
       (match expected_keeper_observer, observer_instance_id with
        | Some previous, Some observed when not (String.equal previous observed) ->
            handle_workspace_mismatch ~now ~expected:expected_keeper_observer ~observed:observer_instance_id
              ~message:"Keeper roster workspace changed" m
        | None, (Some _ | None) | Some _, (Some _ | None) ->
-           let replace_turns = Fleet_store.turns_owner_changed ~observer_instance_id m.fleet in
+           let replace_turns = Fleet_turns.turns_owner_changed ~observer_instance_id m.fleet in
            let fleet =
-             if replace_turns then Fleet_store.clear_turns_scope ~since:now m.fleet
+             if replace_turns then Fleet_turns.clear_turns_scope ~since:now m.fleet
              else m.fleet
            in
            let next, cmds = roster_updated
-             (Fleet_store.observe_roster ~observer_instance_id ~started_at
+             (Fleet_roster.observe_roster ~observer_instance_id ~started_at
                 ~observed_at:now roster extras fleet) in
            if replace_turns then
              next, Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_keeper_turns } :: cmds
@@ -1509,29 +1509,29 @@ let apply_http_reply ~now (m : Model.t) reply =
       read_err_reply
         ~fail:
           (fun { settle_failed_read } ->
-            (on_fleet (fun (x : Fleet_store.t) ->
+            (on_fleet (fun (x : Fleet_state.t) ->
                { x with keepers = settle_failed_read x.keepers })))
         ~source:Health.Source_client_http ~ko:"키퍼 목록 조회"
         ~en:"Keepers roster fetch" err
   | Msg.Reply_keeper_row { observer_instance_id; _ }
       when not (Option.equal String.equal (Some observer_instance_id)
-                  (Fleet_store.roster_observer_instance_id m.fleet))
+                  (Fleet_roster.roster_observer_instance_id m.fleet))
            || Option.exists (fun current -> not (String.equal observer_instance_id current))
                 m.server_identity.observer_instance_id -> (m, [])
   | Msg.Reply_keeper_row { keeper; started_at; _ }
-      when not (Fleet_store.current_keeper_row_read ~keeper ~started_at m.fleet) -> (m, [])
+      when not (Fleet_roster.current_keeper_row_read ~keeper ~started_at m.fleet) -> (m, [])
   | Msg.Reply_keeper_row { keeper; started_at; result = Ok row; _ } ->
-      roster_updated (Fleet_store.observe_keeper_row ~keeper ~started_at row m.fleet)
+      roster_updated (Fleet_roster.observe_keeper_row ~keeper ~started_at row m.fleet)
   | Msg.Reply_keeper_row { started_at; result = Error err; _ } ->
       let next, cmds = err_reply
-        ~fail:(on_fleet (Fleet_store.require_roster_read ~since:started_at))
+        ~fail:(on_fleet (Fleet_roster.require_roster_read ~since:started_at))
         ~source:Health.Source_client_http ~ko:"키퍼 행 조회" ~en:"Keeper row fetch" err in
       (match err with
        | Msg.Workspace_mismatch _ -> (next, cmds)
        | Msg.Http_error _ | Msg.Decode_error _ | Msg.Transport _ ->
            (next, Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_keepers_roster } :: cmds))
   | Msg.Reply_keeper_turns { started_at; _ }
-      when not (Fleet_store.current_turns_scope ~started_at m.fleet) -> (m, [])
+      when not (Fleet_turns.current_turns_scope ~started_at m.fleet) -> (m, [])
   | Msg.Reply_keeper_turns { result = Ok (rows, observer_instance_id); _ } ->
       let expected =
         match expected_keeper_observer with
@@ -1546,12 +1546,12 @@ let apply_http_reply ~now (m : Model.t) reply =
            (* The Owner slot may be idle while this client's operation still has
               unread chunks. Its stream and journal settle the exact request. *)
            continue_turn_refresh
-             ({ m with fleet = Fleet_store.apply_turns ?observer_instance_id ~observed_at:now rows m.fleet }, []))
+             ({ m with fleet = Fleet_turns.apply_turns ?observer_instance_id ~observed_at:now rows m.fleet }, []))
   | Msg.Reply_keeper_turns { result = Error err; _ } ->
       read_err_reply
         ~fail:
           (fun { settle_failed_read } ->
-            (on_fleet (fun (x : Fleet_store.t) ->
+            (on_fleet (fun (x : Fleet_state.t) ->
                { x with
                  turns = settle_failed_read x.turns;
                  turns_background_refresh = false;
@@ -1564,10 +1564,10 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( {
           m with
           fleet =
-            Fleet_store.set_turn_records ~keeper
+            Fleet_transcript_view.set_turn_records ~keeper
               (Observed.settle
                  (Observed.answer ~observed_at:now records)
-                 (Fleet_store.turn_records_for ~keeper m.fleet))
+                 (Fleet_transcript_view.turn_records_for ~keeper m.fleet))
               m.fleet;
         }
       , [] )
@@ -1575,14 +1575,14 @@ let apply_http_reply ~now (m : Model.t) reply =
       read_err_reply
         ~fail:
           (fun { settle_failed_read } ->
-            (on_fleet (fun (x : Fleet_store.t) ->
-               Fleet_store.set_turn_records ~keeper
-                 (settle_failed_read (Fleet_store.turn_records_for ~keeper x))
+            (on_fleet (fun (x : Fleet_state.t) ->
+               Fleet_transcript_view.set_turn_records ~keeper
+                 (settle_failed_read (Fleet_transcript_view.turn_records_for ~keeper x))
                  x)))
         ~source:(Health.Source_keeper keeper) ~ko:"턴 기록 조회"
         ~en:"Turn records fetch" err
   | Msg.Reply_chat_queue { keeper; requested_at; operations; running_batch; result } ->
-      let prior = Fleet_store.chat_queue_for ~keeper m.fleet in
+      let prior = Fleet_chat_stream.chat_queue_for ~keeper m.fleet in
       let previous = match prior.read with
         | Observed.Loading { since_ns; _ } -> Some since_ns
         | Observed.Value { observed_at; _ } -> Some observed_at
@@ -1592,7 +1592,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       then (m, [])
       else
         let store ~operations ~running_batch read drafts =
-          { m with drafts; fleet = Fleet_store.set_chat_queue ~keeper { operations; running_batch; read } m.fleet }
+          { m with drafts; fleet = Fleet_chat_stream.set_chat_queue ~keeper { operations; running_batch; read } m.fleet }
         in
         let store_received read =
           (* A later inventory can positively identify a submission whose exact
@@ -1602,10 +1602,10 @@ let apply_http_reply ~now (m : Model.t) reply =
             | [] -> m.drafts
             | _ :: _ ->
                 let recorded = List.fold_left (fun ids (operation : Wire_fleet.chat_operation) ->
-                  Fleet_store.String_set.add (Keeper_chat_operation.Operation_id.to_string operation.id) ids)
-                  Fleet_store.String_set.empty operations in
+                  Fleet_state.String_set.add (Keeper_chat_operation.Operation_id.to_string operation.id) ids)
+                  Fleet_state.String_set.empty operations in
                 Drafts.recover_queued_operations ~now ~requested_at ~keeper
-                  ~is_queued:(fun id -> Fleet_store.String_set.mem id recorded) m.drafts in
+                  ~is_queued:(fun id -> Fleet_state.String_set.mem id recorded) m.drafts in
           store ~operations ~running_batch read drafts in
         (match result with
          | None ->
@@ -1616,7 +1616,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                Observed.read ~epoch:m.epoch ~since_ns:requested_at
                  ~deadline_ns:next_page.deadline_ns
              in
-             (store_received (Observed.extend read (Fleet_store.queue_read_slot prior)), [])
+             (store_received (Observed.extend read (Fleet_chat_stream.queue_read_slot prior)), [])
          | Some (Ok ()) ->
              ( store_received (Observed.settle (Observed.answer ~observed_at:requested_at ()) prior.read),
                [] )
@@ -1626,7 +1626,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                  (Observed.answer_failed
                     (Msg.read_failure ~request:(Say.make ~ko:"채팅 대기열 조회" ~en:"Chat queue fetch")
                        ~at:requested_at err))
-                 (Fleet_store.queue_read_slot prior)
+                 (Fleet_chat_stream.queue_read_slot prior)
              in
              let next =
                match err with
@@ -1676,7 +1676,7 @@ let apply_http_reply ~now (m : Model.t) reply =
         ~context:(Say.make ~ko:"대화 요청 상태 조회" ~en:"Chat operation read") err m
   | Msg.Reply_chat_history { keeper; result = Ok page } ->
       let fleet =
-        Fleet_store.apply_chat_history ~observed_at:now ~keeper page m.fleet
+        Fleet_chat_stream.apply_chat_history ~observed_at:now ~keeper page m.fleet
       in
       let drafts =
         confirm_pending_txs_from_history ~now ~keeper page m.drafts
@@ -1692,11 +1692,11 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_chat_history { keeper; result = Error err } ->
       let request = Say.make ~ko:"대화 이력 조회" ~en:"Chat history fetch" in
       let failure = Msg.read_failure ~request ~at:now err in
-      let fleet = Fleet_store.mark_chat_history_failed ~keeper ~failure m.fleet in
+      let fleet = Fleet_transcript_view.mark_chat_history_failed ~keeper ~failure m.fleet in
       record_http_incident ~now ~source:(Health.Source_keeper keeper)
         ~context:request err { m with fleet }
   | Msg.Reply_chat_operation_events { keeper; operation_id; from; result } -> (
-      let slot = Fleet_store.cut_reply_for ~keeper ~operation_id m.fleet in
+      let slot = Fleet_transcript_view.cut_reply_for ~keeper ~operation_id m.fleet in
       (* A page counts only as the answer to the page the slot waits for. A
          second request for the same page, sent before the first answered,
          must not append its text again. *)
@@ -1707,7 +1707,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       let set_slot obs (m : Model.t) =
         if answers_slot then
-          on_fleet (Fleet_store.set_cut_reply ~keeper ~operation_id obs) m
+          on_fleet (Fleet_transcript_view.set_cut_reply ~keeper ~operation_id obs) m
         else m
       in
       match result with
@@ -2241,19 +2241,19 @@ let apply_http_reply ~now (m : Model.t) reply =
             ~source:(Health.Source_keeper keeper) ~ko:"프롬프트 턴 비교 조회"
             ~en:"Prompt turn diff fetch" err)
   | Msg.Reply_keeper_turn_transcript { keeper; turn_ref; result = Ok tr } ->
-      let transcript = if tr.found then Knowledge_store.Turn_read tr else Turn_absent in
-      let knowledge = Knowledge_store.settle_reading_turn ~keeper ~turn_ref transcript m.knowledge in
+      let transcript = if tr.found then Knowledge_state.Turn_read tr else Turn_absent in
+      let knowledge = Knowledge_memory_reading.settle_reading_turn ~keeper ~turn_ref transcript m.knowledge in
       ({m with knowledge; keeper_context =
         Keeper_context_store.apply_turn_transcript ~observed_at:now ~keeper ~turn_ref tr m.keeper_context}, [])
   | Msg.Reply_keeper_turn_transcript { keeper; turn_ref; result = Error err } ->
       (match err with
        | Msg.Http_error { status = 404; _ } ->
-           let knowledge = Knowledge_store.settle_reading_turn ~keeper ~turn_ref Turn_absent m.knowledge in
+           let knowledge = Knowledge_memory_reading.settle_reading_turn ~keeper ~turn_ref Turn_absent m.knowledge in
            ({m with knowledge; keeper_context =
              Keeper_context_store.mark_turn_transcript_absent ~keeper ~turn_ref m.keeper_context}, [])
        | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ ->
            read_err_reply ~fail:(fun {settle_failed_read} m ->
-             let knowledge = Knowledge_store.settle_reading_turn ~keeper ~turn_ref
+             let knowledge = Knowledge_memory_reading.settle_reading_turn ~keeper ~turn_ref
                (Turn_failed (Msg.http_error_detail err)) m.knowledge in
              let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
              let keeper_context =
@@ -2397,14 +2397,14 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_keeper_operator_note_saved { keeper; modal_submission_id; result } ->
       apply_operator_note_save ~now ~keeper ~modal_submission_id result m
   | Msg.Reply_keeper_run_next { keeper; result; _ } ->
-      let queue = Fleet_store.chat_queue_for ~keeper m.fleet in
+      let queue = Fleet_chat_stream.chat_queue_for ~keeper m.fleet in
       let refresh_req = Cmd.Get_chat_queue { keeper } in
       let read =
         Observed.supersede (Cmd.read_of_get ~epoch:m.epoch ~now refresh_req)
-          (Fleet_store.queue_read_slot queue)
+          (Fleet_chat_stream.queue_read_slot queue)
       in
       let queue = { queue with read } in
-      let fleet = Fleet_store.set_chat_queue ~keeper queue m.fleet in
+      let fleet = Fleet_chat_stream.set_chat_queue ~keeper queue m.fleet in
       let refresh = Cmd.Http_get { epoch = m.epoch; req = refresh_req } in
       let next = { m with fleet } in
       (match result with
@@ -3371,9 +3371,9 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       let knowledge =
         match
-          Option.bind prefs.board_sort Wire_knowledge.board_sort_of_string
+          Option.bind prefs.board_sort Wire_board.board_sort_of_string
         with
-        | Some sort_by -> Knowledge_store.set_board_sort sort_by m.knowledge
+        | Some sort_by -> Knowledge_board_store.set_board_sort sort_by m.knowledge
         | None -> m.knowledge
       in
       ({ m with config; lang; theme_preset; knowledge }, [])
@@ -3458,7 +3458,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_action_ack { label; ack_scope; for_modal; result } ->
       Update_action_ack.apply ~now ~label ~ack_scope ~for_modal result m
   | Msg.Reply_mcp_action_refused { modal; reason } ->
-      let detail = Chat_transcript.scrub_secrets_in_text reason |> Text_util.sanitize_single_line in
+      let detail = Chat_secrets.scrub_secrets_in_text reason |> Text_util.sanitize_single_line in
       let short = Masc_tui_term.Grapheme.truncate_to_width ~max_width:200 ~ellipsis:"..." detail in
       let summary = Say.make ~ko:("요청 거절: " ^ short) ~en:("Request refused: " ^ short) in
       let inline_modal = Option.map (fun (current : Model.inline_modal_state) ->
@@ -3588,7 +3588,7 @@ let apply_http_reply ~now (m : Model.t) reply =
         ( {
             m with
             knowledge =
-              Knowledge_store.apply_memory_health_keeper ~observed_at:now ~keeper
+              Knowledge_memory_store.apply_memory_health_keeper ~observed_at:now ~keeper
                 row m.knowledge;
           }
         , [] )
@@ -3623,7 +3623,7 @@ let apply_http_reply ~now (m : Model.t) reply =
           {
             m with
             knowledge =
-              Knowledge_store.mark_memory_health_keeper_failed ~at:now
+              Knowledge_memory_store.mark_memory_health_keeper_failed ~at:now
                 ?active_keeper ~keeper ~reason:(Msg.http_error_detail err)
                 ~retryable m.knowledge;
           }
@@ -3643,7 +3643,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( {
           m with
           knowledge =
-            Knowledge_store.apply_workspace_memory_ledger ~observed_at:now ledger
+            Knowledge_memory_store.apply_workspace_memory_ledger ~observed_at:now ledger
               m.knowledge;
         }
       , [] )
@@ -3653,7 +3653,7 @@ let apply_http_reply ~now (m : Model.t) reply =
           ( {
               m with
               knowledge =
-                Knowledge_store.mark_workspace_memory_ledger_failed ~at:now
+                Knowledge_memory_store.mark_workspace_memory_ledger_failed ~at:now
                   ~reason:(Msg.http_error_detail err) ~retryable:false
                   ~auth_denied:true m.knowledge;
             }
@@ -3664,7 +3664,7 @@ let apply_http_reply ~now (m : Model.t) reply =
             {
               m with
               knowledge =
-                Knowledge_store.mark_workspace_memory_ledger_failed ~at:now
+                Knowledge_memory_store.mark_workspace_memory_ledger_failed ~at:now
                   ~reason:(Msg.http_error_detail err) ~retryable:true
                   ~auth_denied:false m.knowledge;
             }
@@ -3683,7 +3683,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( {
           m with
           knowledge =
-            Knowledge_store.apply_workspace_memory_context ~observed_at:now ctx
+            Knowledge_memory_store.apply_workspace_memory_context ~observed_at:now ctx
               m.knowledge;
         }
       , [] )
@@ -3693,7 +3693,7 @@ let apply_http_reply ~now (m : Model.t) reply =
           ( {
               m with
               knowledge =
-                Knowledge_store.mark_workspace_memory_context_failed ~at:now
+                Knowledge_memory_store.mark_workspace_memory_context_failed ~at:now
                   ~reason:(Msg.http_error_detail err) ~retryable:false
                   ~auth_denied:true m.knowledge;
             }
@@ -3704,7 +3704,7 @@ let apply_http_reply ~now (m : Model.t) reply =
             {
               m with
               knowledge =
-                Knowledge_store.mark_workspace_memory_context_failed ~at:now
+                Knowledge_memory_store.mark_workspace_memory_context_failed ~at:now
                   ~reason:(Msg.http_error_detail err) ~retryable:true
                   ~auth_denied:false m.knowledge;
             }
@@ -3734,7 +3734,7 @@ let apply_http_reply ~now (m : Model.t) reply =
         ( {
             m with
             knowledge =
-              Knowledge_store.apply_keeper_memory_journal ~observed_at:now
+              Knowledge_memory_store.apply_keeper_memory_journal ~observed_at:now
                 ~keeper journal m.knowledge;
           }
         , [] )
@@ -3761,14 +3761,14 @@ let apply_http_reply ~now (m : Model.t) reply =
       | Msg.Http_error { status = 401 | 403; _ } ->
           let knowledge =
             if matches_keeper then
-              Knowledge_store.mark_keeper_memory_journal_failed ~at:now
+              Knowledge_memory_store.mark_keeper_memory_journal_failed ~at:now
                 ?active_keeper ~keeper ~reason:(Msg.http_error_detail err)
                 ~retryable:false ~auth_denied:true m.knowledge
             else
               {
                 m.knowledge with
                 keeper_memory_journal_auth_denied =
-                  Knowledge_store.String_set.add keeper
+                  Knowledge_state.String_set.add keeper
                     m.knowledge.keeper_memory_journal_auth_denied;
               }
           in
@@ -3780,7 +3780,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               {
                 m with
                 knowledge =
-                  Knowledge_store.mark_keeper_memory_journal_failed ~at:now
+                  Knowledge_memory_store.mark_keeper_memory_journal_failed ~at:now
                     ?active_keeper ~keeper ~reason:(Msg.http_error_detail err)
                     ~retryable:true ~auth_denied:false m.knowledge;
               }
@@ -3861,7 +3861,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_oauth_attempt_status { keeper; provider; attempt_id; result } ->
       let ks = Keeper_context_store.get_keeper ~keeper m.keeper_context in
       (match ks.oauth_pending_login with
-      | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_exchange ex; reads }
+      | Some { Keeper_context_store.login = Wire_keeper_oauth.Oauth_login_exchange ex; reads }
         when String.equal ex.provider provider && String.equal ex.attempt_id attempt_id ->
           let stop = Keeper_context_store.set_oauth_pending_login ~keeper None in
           (match result with
@@ -3869,7 +3869,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               let settled = Keeper_context_store.is_oauth_attempt_settled status.kind in
               let changed =
                 not (Option.fold ~none:false
-                       ~some:(fun (prev : Wire_keeper_context.oauth_attempt_status) ->
+                       ~some:(fun (prev : Wire_keeper_oauth.oauth_attempt_status) ->
                          String.equal prev.kind status.kind)
                        ks.oauth_attempt_status)
               in
@@ -3896,13 +3896,13 @@ let apply_http_reply ~now (m : Model.t) reply =
               in
               let cmds =
                 match
-                  Wire_keeper_context.classify_oauth_attempt_kind status.kind
+                  Wire_keeper_oauth.classify_oauth_attempt_kind status.kind
                 with
-                | Wire_keeper_context.Oauth_completed ->
+                | Wire_keeper_oauth.Oauth_completed ->
                     [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_oauth_attached_tools { keeper } } ]
-                | Wire_keeper_context.Oauth_active
-                | Wire_keeper_context.Oauth_settled_other
-                | Wire_keeper_context.Oauth_other _ ->
+                | Wire_keeper_oauth.Oauth_active
+                | Wire_keeper_oauth.Oauth_settled_other
+                | Wire_keeper_oauth.Oauth_other _ ->
                     []
               in
               (next, cmds)
@@ -3933,7 +3933,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                   ~source:Health.Source_client_http ~ko:"OAuth 로그인 상태 확인"
                   ~en:"OAuth attempt status" err in
                 (Model.with_toast ~now ~level:Model.Toast_warning (Msg.http_error_summary err) next, cmds))
-      | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_exchange _ | Oauth_login_direct _; _ }
+      | Some { Keeper_context_store.login = Wire_keeper_oauth.Oauth_login_exchange _ | Oauth_login_direct _; _ }
       | None ->
           (m, []))
   | Msg.Reply_oauth_mutation { keeper; label; result = Ok () } ->
@@ -3970,15 +3970,15 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       let keeper_context =
         match res with
-        | Wire_keeper_context.Oauth_login_exchange { expires_in = Some after_s; _ } ->
+        | Wire_keeper_oauth.Oauth_login_exchange { expires_in = Some after_s; _ } ->
             Keeper_context_store.arm_oauth_window_end ~now ~keeper ~after_s keeper_context
-        | Wire_keeper_context.Oauth_login_exchange { expires_in = None; _ }
-        | Wire_keeper_context.Oauth_login_direct _ -> keeper_context
+        | Wire_keeper_oauth.Oauth_login_exchange { expires_in = None; _ }
+        | Wire_keeper_oauth.Oauth_login_direct _ -> keeper_context
       in
       let m1 = { m with keeper_context } in
       let toast, extra =
         match res with
-        | Wire_keeper_context.Oauth_login_exchange
+        | Wire_keeper_oauth.Oauth_login_exchange
             { authorize_url; provider_label; provider; attempt_id; _ } ->
             let open_cmds =
               if String.equal (String.trim authorize_url) "" then []
@@ -3998,7 +3998,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                   (provider_label
                    ^ " opening browser auth · the result is read when it changes ([y] copy · [L] check now)")
             , open_cmds @ Rbac_policy.filter_cmds m.auth_session [ read_cmd ] )
-        | Wire_keeper_context.Oauth_login_direct { provider_label; message; _ } ->
+        | Wire_keeper_oauth.Oauth_login_direct { provider_label; message; _ } ->
             ( Say.make
                 ~ko:(provider_label ^ ": " ^ message)
                 ~en:(provider_label ^ ": " ^ message)
@@ -4364,7 +4364,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                   mcp_tools_list =
                     settle_failed
                       ~reason:
-                        (Chat_transcript.scrub_secrets_in_text
+                        (Chat_secrets.scrub_secrets_in_text
                            (Msg.http_error_detail err))
                       ~retryable:false x.mcp_tools_list;
                 })
@@ -4400,7 +4400,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                 match res.content_texts with
                 | first :: _ -> first
                 | [] -> "tool returned isError=true"))
-            |> Chat_transcript.scrub_secrets_in_text
+            |> Chat_secrets.scrub_secrets_in_text
           in
           ( Model.Toast_error
           , Say.make
@@ -4421,7 +4421,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       else Update_nav.open_inspector next insp
   | Msg.Reply_mcp_tools_call { rpc_id; tool_name; result = Error err } ->
       let clean_err =
-        Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
+        Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)
       in
       let owns_modal = mcp_call_owns_modal ~rpc_id m in
       let inline_modal =
@@ -4718,7 +4718,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       if not matches_selected then (m, [])
       else
         let clean_err =
-          Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
+          Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)
         in
         match err with
         | Msg.Http_error { status = 401 | 403; _ } ->
@@ -4858,7 +4858,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       if not matches_dive then (m, [])
       else
         let clean_err =
-          Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
+          Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)
         in
         match err with
         | Msg.Http_error { status = 401 | 403 | 404; _ } ->
@@ -4969,14 +4969,14 @@ let apply_http_reply ~now (m : Model.t) reply =
               in
               let error =
                 match proof.state with
-                | Wire_work.Proof_proven | Wire_work.Human_confirmed -> None
-                | ( Wire_work.Proof_pending
-                  | Wire_work.Proof_no_record
-                  | Wire_work.Proof_state_other _ ) as state ->
+                | Wire_goals.Proof_proven | Wire_goals.Human_confirmed -> None
+                | ( Wire_goals.Proof_pending
+                  | Wire_goals.Proof_no_record
+                  | Wire_goals.Proof_state_other _ ) as state ->
                     Some
                       (Printf.sprintf
                          "서버 검증 상태가 %s 입니다. 수동 입력으로 확인하세요."
-                         (Wire_work.goal_confirmation_proof_state_to_string state))
+                         (Wire_goals.goal_confirmation_proof_state_to_string state))
               in
               let modal = { modal with fields; error } in
               ({ m with inline_modal = Some modal }, []))
@@ -5046,7 +5046,7 @@ let apply_http_reply ~now (m : Model.t) reply =
         else
           let detail =
             match res.runtime_validation with
-            | Some r -> " — " ^ Chat_transcript.scrub_secrets_in_text r
+            | Some r -> " — " ^ Chat_secrets.scrub_secrets_in_text r
             | None -> ""
           in
           ( Model.Toast_warning
@@ -5189,7 +5189,7 @@ let apply_http_reply ~now (m : Model.t) reply =
         ~ko:(Say.resolve Say.Lang_ko label) ~en:(Say.resolve Say.Lang_en label) err
   | Msg.Reply_lane_addon_operator { instance_id; mode_label; result = Ok json } ->
       let raw_s =
-        Chat_transcript.scrub_secrets_in_text (Yojson.Safe.to_string json)
+        Chat_secrets.scrub_secrets_in_text (Yojson.Safe.to_string json)
       in
       let preview =
         Masc_tui_term.Grapheme.truncate_to_width ~max_width:120 raw_s

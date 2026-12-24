@@ -54,7 +54,7 @@ let () =
   (* One place keeps the chat history rows of the keepers whose chat was
      drawn last. Nothing clears it: an entry is used only while the layout
      and the messages it was built from are still equal. *)
-  let history_rows = Keeper_dive.History_rows.create () in
+  let history_rows = Keeper_history_rows.History_rows.create () in
   let exit_code =
     match Cli_args.parse_and_dispatch () with
     | Cli_args.Exit code -> code

@@ -1,11 +1,12 @@
 // The Lane worker shares the installed editor's storage and CAS writer.
 // Its compact projection is also the boundary for musical source bytes.
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const [companion, root] = process.argv.slice(2)
+const [companion, root, projection] = process.argv.slice(2)
 const load = module => import(pathToFileURL(join(companion, module)))
 const { studioCommand, savedArrangementRevision } = await load('studio-command.mjs')
 const { neutralSound, newPartSound, trackSounds } = await load('studio-performance.mjs')
@@ -13,34 +14,40 @@ const { musicTime } = await load('studio-tui-layout.mjs')
 const { instrumentName } = await load('studio-web/instruments.mjs')
 const { editOverlaps } = await load('studio-web/note-edits.mjs')
 const run = request => studioCommand(root, request)
-const pageSize = 20
-// Notes are short, and a few bars of a riff hold more than twenty.
-const notePageSize = 100
+const { rows_per_page: pageSize, notes_per_page: notePageSize, name_characters: nameLength,
+  max_reply_bytes: limit } = JSON.parse(projection)
 const drumChannel = 9
 function display(value) {
   const characters = Array.from(value.toWellFormed())
-  return characters.length > 192 ? characters.slice(0, 192).join('') + '…' : characters.join('')
+  return characters.length > nameLength ? characters.slice(0, nameLength).join('') + '…' : characters.join('')
 }
+// A projection can be sent directly, split into bounded lines when it
+// does not fit, or scanned once for every selectable row before a write.
+const rows = Symbol('projected rows')
+const fitsLine = line => Buffer.byteLength(line) + 1 <= limit
 function page(items, offset, describe, size = pageSize) {
-  // An action receipt includes the page in both its result and observation.
-  // Fit a page below a quarter of the manifest's 256 KiB frame so non-ASCII
-  // JSON, metadata and the outer MCP envelope also have room.
-  const result = []
-  let bytes = 0
-  for (const item of items.slice(offset, offset + size)) {
-    const value = describe(item)
-    const length = Buffer.byteLength(JSON.stringify(value))
-    if (length > 60 * 1024) throw new Error('An identifier is too large for a Lane receipt. Open this project in Studio.')
-    if (bytes + length > 60 * 1024) break
-    result.push(value)
-    bytes += length
+  const values = items.slice(offset, offset + size).map(describe)
+  const next = offset + values.length
+  return { total: items.length, offset, next_offset: next < items.length ? next : null, items: values,
+    *[rows]() {
+      yield* values
+      for (let i = next; i < items.length; i++) yield describe(items[i])
+    } }
+}
+// The last of the events, which are in tick order, at or before a tick. A scan
+// before a write asks this for every change while other writers wait.
+function inForce(events, tick) {
+  let left = 0, right = events.length
+  while (left < right) {
+    const mid = Math.floor((left + right) / 2)
+    if (events[mid].tick <= tick) left = mid + 1
+    else right = mid
   }
-  const next = offset + result.length
-  return { total: items.length, offset, next_offset: next < items.length ? next : null, items: result }
+  return events[left - 1]
 }
 function timingAt(doc, tick) {
-  const { bpm } = doc.tempos.findLast(event => event.tick <= tick)
-  const { numerator, denominator } = doc.meters.findLast(event => event.tick <= tick)
+  const { bpm } = inForce(doc.tempos, tick)
+  const { numerator, denominator } = inForce(doc.meters, tick)
   return { tempo_bpm: bpm, meter: { numerator, denominator } }
 }
 const fileSound = track => ({ ...neutralSound, program: track.program ?? 0 })
@@ -81,7 +88,7 @@ function timingIn(doc, start, end, offset = 0) {
     for (const { tick } of events) if (start < tick && tick < end) changes.add(tick)
   }
   return page([...changes].sort((a, b) => a - b), offset, tick => ({
-    tick, ...timingAt(doc, tick), meter_start_tick: doc.meters.findLast(meter => meter.tick <= tick).tick,
+    tick, ...timingAt(doc, tick), meter_start_tick: inForce(doc.meters, tick).tick,
   }))
 }
 function rangeTiming(doc, action) {
@@ -98,9 +105,10 @@ function readNotes(doc, action) {
   const selected = track.notes.filter(note => note.tick < end && (note.tick >= start || note.tick + note.duration > start))
   const ordered = selected.toSorted((a, b) => a.tick - b.tick || a.pitch - b.pitch)
   // The bar and beat are for the musician's words, "the last beat of bar 5".
-  const notes = page(ordered, action.offset ?? 0, ({ tick, duration, pitch, velocity, channel }) => ({
-    bar: at(tick).bar, beat: Number(at(tick).beat.toFixed(3)), tick, duration, pitch, velocity, channel: channel ?? track.channel,
-  }), notePageSize)
+  const notes = page(ordered, action.offset ?? 0, ({ tick, duration, pitch, velocity, channel }) => {
+    const { bar, beat } = at(tick)
+    return { bar, beat: Number(beat.toFixed(3)), tick, duration, pitch, velocity, channel: channel ?? track.channel }
+  }, notePageSize)
   return { id: doc.id, revision: doc.revision, part_id: track.id, ppq: doc.ppq,
     ...(action.kind === 'arrangement_source' ? rangeTiming(doc, action) : { timing: timingIn(doc, start, end, action.timing_offset) }), notes }
 }
@@ -232,6 +240,36 @@ function removalDraft(doc, { part_id: id }) {
   return { save: { parts: doc.parts.filter(other => other !== part) }, changes: true, receipt: { part_id: id, removed: part.notes.length } }
 }
 const drafts = { edit_notes: rangeDraft, edit_track: trackDraft, remove_part: removalDraft }
+// Only the writer can prove that a save was rejected before publication.
+// Once it returns, even local rendering of the receipt can fail.
+function uncertainSave() {
+  return { status: 'outcome_unknown',
+    result: { code: 'unavailable', message: 'Read the project before retrying this save.' } }
+}
+
+async function publish(request, describe) {
+  let saved
+  try {
+    saved = await run(request)
+  } catch (error) {
+    // A companion can throw any JS value. Read only the writer's own
+    // data property, never an inherited or throwing accessor.
+    try {
+      if (Object.getOwnPropertyDescriptor(error, 'studioSaveDisposition')?.value !== 'rejected') {
+        return uncertainSave()
+      }
+    } catch {
+      return uncertainSave()
+    }
+    throw error
+  }
+  try {
+    return { status: 'confirmed', result: describe(saved) }
+  } catch {
+    return uncertainSave()
+  }
+}
+
 async function dispatch(action) {
   try {
     if (action.kind === 'count' || action.kind === 'list') {
@@ -240,7 +278,7 @@ async function dispatch(action) {
       const result = page(projects, action.offset ?? 0, ({ id, title, kind }) => ({ id, title: display(title), kind }))
       return { status: 'confirmed', result }
     }
-    if (action.kind === 'create') return { status: 'confirmed', result: project(await run({ op: 'new', title: action.title })) }
+    if (action.kind === 'create') return await publish({ op: 'new', title: action.title }, project)
     const id = action.project_id
     if (action.kind === 'apply_phrase') {
       const receipt = await savedArrangementRevision(root, id, action.revision, action.draft_part_id)
@@ -264,7 +302,7 @@ async function dispatch(action) {
       if (doc.kind !== 'audio') throw new Error('Choose an audio project')
       const audioEdit = { startFrame: action.start_frame, endFrame: action.end_frame,
         gainDb: action.gain_db, fadeInFrames: action.fade_in_frames, fadeOutFrames: action.fade_out_frames }
-      return { status: 'confirmed', result: project(await run({ op: 'save', id, revision: action.revision, audioEdit })) }
+      return await publish({ op: 'save', id, revision: action.revision, audioEdit }, project)
     }
     if (doc.kind === 'audio') throw new Error('MIDI notes require a MIDI track')
     if (action.kind === 'arrangement_source' && doc.id.startsWith('native-')) throw new Error('Save as a Studio project to arrange a native MIDI source')
@@ -273,8 +311,8 @@ async function dispatch(action) {
     if (Object.hasOwn(drafts, action.kind)) {
       const { save, changes, receipt } = drafts[action.kind](doc, action)
       if (!changes) return { status: 'confirmed', result: { id, revision: doc.revision, ...receipt } }
-      const { revision } = await run({ ...save, op: 'save', id, revision: action.revision })
-      return { status: 'confirmed', result: { id, revision, ...receipt } }
+      return await publish({ ...save, op: 'save', id, revision: action.revision },
+        ({ revision }) => ({ id, revision, ...receipt }))
     }
     if (!['add_note', 'add_phrase', 'validate_phrase', 'apply_phrase'].includes(action.kind)) throw new Error('Unknown Studio action')
     const { save, partId, count } = phraseDraft(doc, action)
@@ -282,30 +320,71 @@ async function dispatch(action) {
       const { channel } = (await run({ ...save, op: 'open' })).parts.find(part => part.id === partId)
       return { status: 'confirmed', result: { channel } }
     }
-    const saved = await run(save)
-    const result = action.kind === 'add_note' ? project(saved)
-      : { id, revision: saved.revision, part_id: partId, added_notes: count }
-    return { status: 'confirmed', result }
+    return await publish(save, action.kind === 'add_note' ? project
+      : ({ revision }) => ({ id, revision, part_id: partId, added_notes: count }))
   } catch (error) {
     // A surviving companion can finish a previous attempt between our receipt
     // read and CAS. Resolve that conflict against the permanent successor.
     if (action.kind === 'apply_phrase' && error.studioCode === 'conflict') {
       try {
         const revision = await savedArrangementRevision(root, action.project_id, action.revision, action.draft_part_id)
-        if (revision) return { status: 'confirmed', result: { revision } }
+        // A moved head alone cannot identify which editor committed.
+        return revision ? { status: 'confirmed', result: { revision } } : uncertainSave()
       } catch (receiptError) {
-        if (receiptError.studioCode !== 'conflict') {
-          return { status: 'outcome_unknown', result: { code: 'unavailable', message: 'Arrangement save receipt unavailable' } }
-        }
+        if (receiptError?.studioCode !== 'conflict') return uncertainSave()
       }
     }
     const code = error.studioCode ?? (error.code === 'ENOENT' ? 'missing' : error.code ? 'unavailable' : 'invalid')
-    // A filesystem failure can occur after publication, which the writer knows.
-    // Do not replay that write or report it as a pre-effect refusal.
-    const status = error.studioSaveDisposition === 'unconfirmed' ? 'outcome_unknown' : 'failed_before_effect'
-    return { status, result: { code, message: error.code ? 'Could not access the Music Studio project' : display(error.message) } }
+    return { status: 'failed_before_effect',
+      result: { code, message: error.code ? 'Could not access the Music Studio project' : display(error.message) } }
   }
 }
+async function send(line) {
+  // A single oversized item cannot fit the public reply either. The
+  // worker treats a lost write answer as uncertain and closes this stream.
+  if (!fitsLine(line)) throw new Error('Studio row exceeds the Lane frame')
+  if (!process.stdout.write(line + '\n')) await once(process.stdout, 'drain')
+}
+
+async function respond(answer, scan) {
+  if (!scan) {
+    const direct = JSON.stringify(answer)
+    if (fitsLine(direct)) return send(direct)
+  }
+  // Internal stream only. Replace each item array with its length, then
+  // write that many JSON lines in field order. Never reopen a revision
+  // to fetch later pages of a selection.
+  const streams = []
+  const header = JSON.stringify(answer, (_key, value) => {
+    if (typeof value?.[rows] !== 'function') return value
+    if (scan) {
+      // A preflight has to prove that every selectable item can travel.
+      streams.push(value[rows]())
+      return { ...value, items: Math.max(0, value.total - value.offset) }
+    }
+    // A read can deliver its prefix. Stop before the first unsendable
+    // row and leave the cursor on that row, never beyond it.
+    const at = value.items.findIndex(item => !fitsLine(JSON.stringify(item)))
+    if (at === 0) throw new Error('The requested Studio item cannot fit this frame')
+    const prefix = at < 0 ? value.items : value.items.slice(0, at)
+    streams.push(prefix)
+    return { ...value, items: prefix.length, next_offset: at < 0 ? value.next_offset : value.offset + at }
+  })
+  await send(header)
+  for (const stream of streams) {
+    for (const item of stream) await send(JSON.stringify(item))
+  }
+}
+
 for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
-  process.stdout.write(JSON.stringify(await dispatch(JSON.parse(line))) + '\n')
+  const action = JSON.parse(line)
+  const answer = await dispatch(action)
+  try {
+    await respond(answer, action.kind === 'arrangement_source' && action.check_windows === true)
+  } catch {
+    // An interrupted stream cannot be reused for the next request.
+    // Do not wait for another request on the open stdin pipe. The
+    // worker is waiting for this response before it can close the pipe.
+    process.exit(1)
+  }
 }

@@ -155,7 +155,7 @@ let append_runtime_manifest ~config ~keeper_name ~trace_id
 
 (* Teardown runs in its own cancellation context.
 
-   [Keeper_run_tools.cleanup] reaches [Keeper_turn_sandbox_runtime.cleanup],
+   The [cleanup] of [Keeper_run_tools_hooks] reaches [Keeper_turn_sandbox_runtime.cleanup],
    which removes the turn's sandbox container with `docker rm -f` through
    [Process_eio]. An Eio call made under an already-cancelled context raises
    [Cancelled] before spawning anything, so without this protection the

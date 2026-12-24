@@ -45,9 +45,7 @@ import { fetchLaneAddonsRelay } from './lane-addons-relay'
 import { queriesSelecting } from '../../test-support/relay-query-fields'
 import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
-  gqlGateConnectorNamesEnvelope,
   gqlGateConnectorsEnvelope,
-  isGateConnectorNamesRead,
   isGateConnectorsRead,
 } from '../../test-support/gate-connectors-graphql'
 import { addonView } from '../lanes/addon-route'
@@ -55,7 +53,7 @@ import { RuntimeWorkspace, type WorkspaceInspectPayload } from './index'
 import { blue, browserRack } from './addon-browser.test-fixture'
 import { ProviderAccountsTab } from '../account/provider-accounts-tab'
 import { HostProvidersPanel } from '../settings/host-providers-panel'
-import { aggregateModelBuckets, cacheBucketCoverageLabel, matchesModelWindow, modelCostCoverage, pairedCacheCoverage } from './efficiency-model'
+import { aggregateModelBuckets, cacheBucketCoverageLabel, matchesModelWindow, pairedCacheCoverage, reportedCost } from './efficiency-model'
 import {
   formatLocalReleaseTime,
   formatReleaseSummary,
@@ -133,18 +131,6 @@ function emptyKeeperEfficiencyGql(): Response {
   return jsonResponse({
     data: {
       keeperEfficiency: {
-        month: '2026-11',
-        generatedAt: 1_700_003_600,
-        daysCovered: 0,
-        fleet: {
-          turnsTotal: 0,
-          callsPerTurn: 0,
-          toolSPerTurn: 0,
-          outputTokensPerTurn: 0,
-          inputTokensPerTurn: 0,
-          costUsdPerTurn: 0,
-          costComplete: true,
-        },
         keepers: [],
       },
     },
@@ -363,7 +349,7 @@ describe('Runtime Efficiency coverage aggregation', () => {
     expect(coverage).toEqual({ hitPct: 90, reportedSamples: 1, expectedSamples: 20 })
   })
 
-  it('combines paired bucket tokens and exposes partial cache coverage', () => {
+  it('adds up what the models of one hour reported, though one of them reported nothing', () => {
     const aggregate = aggregateModelBuckets({ models: [
       model(),
       model({ model_id: 'lane-b', buckets: [bucket({ cached_input: null, total_cost_usd: null })] }),
@@ -371,13 +357,19 @@ describe('Runtime Efficiency coverage aggregation', () => {
     expect(aggregate).toEqual([{
       ts: 100,
       entries: 20,
-      costUsd: null,
-      costCoverage: 'partial',
+      costUsd: 1,
+      costShort: true,
       cacheHitPct: 50,
       cacheReportedSamples: 1,
       cacheExpectedSamples: 20,
       cacheSource: 'paired',
     }])
+  })
+
+  it('leaves an hour without a cost when no model reported one', () => {
+    expect(aggregateModelBuckets({ models: [
+      model({ buckets: [bucket({ total_cost_usd: null })] }),
+    ] } as never)[0]?.costUsd).toBeNull()
   })
 
   it('weights paired bucket cache rates by input tokens, not requests', () => {
@@ -419,7 +411,7 @@ describe('Runtime Efficiency coverage aggregation', () => {
       ] }),
     ] } as never)
     expect(buckets.map((row) => row.cacheSource)).toEqual(['paired', 'unreported'])
-    expect(cacheBucketCoverageLabel(buckets)).toBe('paired 보고가 있는 구간 내 1/10 샘플')
+    expect(cacheBucketCoverageLabel(buckets)).toBe('샘플 1/10')
   })
 
   it('preserves explicit zero bucket cost and single-model paired cache rate', () => {
@@ -433,7 +425,7 @@ describe('Runtime Efficiency coverage aggregation', () => {
       ts: 100,
       entries: 10,
       costUsd: 0,
-      costCoverage: 'reported',
+      costShort: false,
       cacheHitPct: 25,
       cacheReportedSamples: 1,
       cacheExpectedSamples: 10,
@@ -441,34 +433,26 @@ describe('Runtime Efficiency coverage aggregation', () => {
     }])
   })
 
-  it('keeps explicit zero cost without claiming wire-level completeness', () => {
-    expect(modelCostCoverage([model({ total_cost_usd: 0 })] as never)).toEqual({
-      reportedUsd: 0,
-      reportedSuccessModels: 1,
-      successModels: 1,
-      unknownSuccessModels: 0,
-      hasReported: true,
-    })
-    expect(modelCostCoverage([model({ total_cost_usd: 0 }), model({ model_id: 'lane-b', total_cost_usd: null })] as never)).toEqual({
-      reportedUsd: 0,
-      reportedSuccessModels: 1,
-      successModels: 2,
-      unknownSuccessModels: 0,
-      hasReported: true,
-    })
+  it('totals the same buckets the chart draws, so the total is the sum of the line', () => {
+    // The server gives 'paid-b' no total, because its second hour has an answer without a cost.
+    const buckets = aggregateModelBuckets({ models: [
+      model({ model_id: 'paid-a', total_cost_usd: 2, buckets: [bucket(), bucket({ ts_start: 200 })] }),
+      model({ model_id: 'paid-b', total_cost_usd: null, buckets: [
+        bucket({ total_cost_usd: 5 }),
+        bucket({ ts_start: 200, total_cost_usd: null }),
+      ] }),
+    ] } as never)
+    expect(buckets.map((row) => [row.costUsd, row.costShort])).toEqual([[6, false], [1, true]])
+    expect(reportedCost(buckets)).toEqual({ usd: 7, shortBuckets: 1 })
   })
 
-  it('excludes error-only models and preserves unknown success scope', () => {
-    expect(modelCostCoverage([
-      model({ model_id: 'error-only', success_count: 0, total_cost_usd: 0.5 }),
-      model({ model_id: 'old-wire', success_count: null, total_cost_usd: 0.25 }),
-    ] as never)).toEqual({
-      reportedUsd: 0,
-      reportedSuccessModels: 0,
-      successModels: 0,
-      unknownSuccessModels: 1,
-      hasReported: false,
-    })
+  it('keeps a reported zero apart from no report, and does not wait for the cost of a failed call', () => {
+    const only = (over: Record<string, unknown>) =>
+      reportedCost(aggregateModelBuckets({ models: [model({ buckets: [bucket(over)] })] } as never))
+    expect(only({ total_cost_usd: 0 })).toEqual({ usd: 0, shortBuckets: 0 })
+    expect(only({ total_cost_usd: null })).toEqual({ usd: null, shortBuckets: 1 })
+    expect(only({ total_cost_usd: null, success_count: 0, error_count: 10 })).toEqual({ usd: null, shortBuckets: 0 })
+    expect(only({ total_cost_usd: 0.5, success_count: 0, error_count: 10 })).toEqual({ usd: 0.5, shortBuckets: 0 })
   })
 })
 
@@ -1151,18 +1135,22 @@ describe('workspaces/runtime', () => {
     const snapshots = () => workerUrls.filter(url => graphqlOperation(url) === 'RuntimeToolSeriesQuery')
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute=${other} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => expect(activeViewStreamKey.value).toBe(`runtime-${other}`))
+    // Only Tools reads the tool series: once when it opens, once for a new window.
     expect(snapshots()).toHaveLength(1)
 
     setTimeWindow('7d')
-    await vi.waitFor(() => expect(snapshots()).toHaveLength(2))
+    if (other === 'tools') await vi.waitFor(() => expect(snapshots()).toHaveLength(2))
     await vi.waitFor(() => {
       expect(activeViewStreamKey.value).toBeNull()
     })
+    expect(snapshots()).toHaveLength(other === 'tools' ? 2 : 1)
   })
 
-  it('enforces 2+1 SSE discipline on 4-panel Efficiency: live SSE ONLY on 24h, snapshot on 7d/30d, clamps keeper-costs?window=1440', async () => {
+  it('enforces 2+1 SSE discipline on 비용 · 캐시: live SSE ONLY on 24h, snapshot on 7d/30d, clamps keeper-costs?window=1440', async () => {
     const sseCalls: { url: string; instanceHeader: string | undefined }[] = []
     const keeperCostWindows: unknown[] = []
+    const operations = new Set<string | null>()
+    authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes('/stream')) {
@@ -1172,6 +1160,7 @@ describe('workspaces/runtime', () => {
       }
       const relay = parseGraphqlRequest(url, init)
       const operation = relay?.op ?? null
+      operations.add(operation)
       if (operation === 'EfficiencyTabKeeperCostsQuery') {
         keeperCostWindows.push(relay?.vars.windowMinutes)
       }
@@ -1219,42 +1208,6 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (isProviderUsageHistoryGqlUrl(url)) {
-        return jsonResponse(providerUsageHistoryFromLegacy({ days: 1, generated_at: 1_700_003_600, sampling: 'latest_provider_report_per_utc_day', unreadable_reports: 0, reported_no_windows: [], points: [] }))
-      }
-      if (operation === 'RuntimeToolSeriesQuery') {
-        return jsonResponse(toolSeriesGqlBody(relay?.vars, 10, 1))
-      }
-      if (operation === 'DashboardExactLaneRunsPageQuery') {
-        return jsonResponse({
-          data: {
-            laneRunsPage: {
-              generatedAt: '2026-11-24T00:00:00Z',
-              count: 1,
-              total: 1,
-              hasMore: false,
-              nextCursor: null,
-              runs: [{
-                runId: 'r1',
-                runKind: 'TASK_VERIFICATION',
-                lane: 'verifier_exact',
-                subjectId: 'task-1',
-                actor: 'sangsu',
-                startedAt: 1_700_000_000,
-                cursor: 'c1',
-                status: 'APPROVED',
-                failure: null,
-                elapsedSeconds: 2,
-                selectedSlot: null,
-                completionOrigin: null,
-                usage: null,
-                persistenceFailure: null,
-                slotObservations: null,
-              }],
-            },
-          },
-        })
-      }
       if (operation === 'EfficiencyTabKeeperCostsQuery') {
         return jsonResponse({
           data: {
@@ -1281,19 +1234,7 @@ describe('workspaces/runtime', () => {
         return jsonResponse({
           data: {
             keeperEfficiency: {
-              month: '2026-11',
-              generatedAt: 1_700_003_600,
-              daysCovered: 10,
               keepers: [],
-              fleet: {
-                turnsTotal: 5,
-                callsPerTurn: 2,
-                toolSPerTurn: 1.2,
-                outputTokensPerTurn: 240,
-                inputTokensPerTurn: 1000,
-                costUsdPerTurn: 0,
-                costComplete: true,
-              },
             },
           },
         })
@@ -1306,6 +1247,14 @@ describe('workspaces/runtime', () => {
       { container },
     )
     await flushUi(30)
+
+    // An Admin could read account limits, tool errors and lane runs: other screens show them.
+    expect([...operations].sort()).toEqual([
+      'EfficiencyTabCacheStatsQuery',
+      'EfficiencyTabKeeperCostsQuery',
+      'EfficiencyTabKeeperEfficiencyQuery',
+      'EfficiencyTabModelsMetricsQuery',
+    ])
 
     // Before observer x-masc-sse-instance-id arrives: zero premature 400 stream fetches
     expect(sseCalls).toHaveLength(0)
@@ -1321,13 +1270,13 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector('.uplot-grid-2x2')).not.toBeNull()
     expect(container.textContent).toContain('code-reviewer-sister')
     expect(container.textContent).toContain('미보고')
-    expect(container.querySelector('[data-testid="efficiency-cache-coverage"]')?.textContent).toContain('23/23 샘플')
+    expect(container.querySelector('[data-testid="efficiency-cache-coverage"]')?.textContent).toContain('샘플 23/23')
 
     // Switch to 7d -> MUST release view-scoped SSE stream, stay snapshot-only, and NEVER request keeper-costs > 1440
     setTimeWindow('7d')
     await vi.waitFor(() => {
       expect(activeViewStreamKey.value).toBeNull()
-      expect(container.querySelector('[data-testid="efficiency-stream-badge"]')?.textContent).toContain('SNAPSHOT (7d)')
+      expect(container.querySelector('[data-testid="efficiency-stream-badge"]')?.textContent).toContain('마지막으로 읽은 값 (7d)')
     })
     expect(sseCalls).toHaveLength(1)
     expect(keeperCostWindows.length).toBeGreaterThan(0)
@@ -1536,39 +1485,57 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    const badge = () => container.querySelector('[data-testid="tools-stream-badge"]')?.textContent
-    const expectReading = async (source: string, count: number) => {
+    const badge = () => container.querySelector('[data-testid="tools-stream-badge"]')
+    const expectReading = async (source: 'stream' | 'last read', count: number) => {
       await vi.waitFor(() => {
-        expect(badge()).toContain(source)
+        expect(badge()?.getAttribute('data-live')).toBe(source === 'stream' ? 'true' : 'false')
         expect(container.textContent).toContain(`총 ${count}회`)
       })
     }
     await vi.waitFor(() => expect(senders).toHaveLength(1))
-    await expectReading('SNAPSHOT', 3)
+    await expectReading('last read', 3)
     const first = senders[0]!
     first(toolSeriesStreamBody(offset, 5, 30))
-    await expectReading('LIVE', 5)
+    await expectReading('stream', 5)
     first(toolSeriesStreamBody(offset, 2, 20))
     await flushUi(0)
-    await expectReading('LIVE', 5)
+    await expectReading('stream', 5)
     first(toolSeriesStreamBody(offset + 60, 9, 40))
-    await expectReading('SNAPSHOT', 5)
+    await expectReading('last read', 5)
     first(toolSeriesStreamBody(offset, 6, 50))
-    await expectReading('LIVE', 6)
+    await expectReading('stream', 6)
     first({ buckets: [] })
-    await expectReading('SNAPSHOT', 6)
+    await expectReading('last read', 6)
     first(toolSeriesStreamBody(offset, 7, 60))
-    await expectReading('LIVE', 7)
+    await expectReading('stream', 7)
     setObserverSseInstanceId('test-next')
     await vi.waitFor(() => expect(senders).toHaveLength(2))
-    await expectReading('SNAPSHOT', 7)
+    await expectReading('last read', 7)
     senders[1]!(toolSeriesStreamBody(offset, 1, 1))
     await flushUi(0)
-    await expectReading('SNAPSHOT', 7)
+    await expectReading('last read', 7)
     senders[1]!(toolSeriesStreamBody(offset, 8, 65))
-    await expectReading('LIVE', 8)
+    await expectReading('stream', 8)
     releaseAllViewStreams()
-    await expectReading('SNAPSHOT', 8)
+    await expectReading('last read', 8)
+  })
+
+  it("reads the chart again when the viewer's clock moves to another UTC offset", async () => {
+    const offsets: unknown[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const relay = parseGraphqlRequest(String(input), init)
+      if (relay?.op !== 'RuntimeToolSeriesQuery') return jsonResponse({})
+      offsets.push(relay.vars?.utcOffsetMin)
+      return jsonResponse(toolSeriesGqlBody(relay.vars, 3, 0, 0, 90))
+    }) as typeof fetch
+    const clock = vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(-540)
+    const screen = () => html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`
+    const view = render(screen(), { container })
+    await vi.waitFor(() => expect(offsets).toEqual([540]))
+    clock.mockReturnValue(-480)
+    view.rerender(screen())
+    await vi.waitFor(() => expect(offsets).toEqual([540, 480]))
+    await vi.waitFor(() => expect(runtimeToolSeries('24h', 480).current.peek().kind).toBe('value'))
   })
 
   it('clears the shared Tools and Efficiency reading on a denied stream reconnect', async () => {
@@ -1646,10 +1613,15 @@ describe('workspaces/runtime', () => {
       html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${inspect} />`,
       { container },
     )
-    await vi.waitFor(() => {
-      expect(activeViewStreamKey.value).toBe('runtime-tools')
-      expect(container.textContent).toContain('masc_board_post')
-    })
+    await vi.waitFor(() => expect(activeViewStreamKey.value).toBe('runtime-tools'))
+    fireEvent.click(await vi.waitFor(() => {
+      const tab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent?.trim() === '도구 목록')
+      expect(tab).toBeDefined()
+      return tab!
+    }))
+    await vi.waitFor(() => expect(container.textContent).toContain('masc_board_post'))
+    // Only the calls section draws the chart, so only it holds the stream.
+    expect(activeViewStreamKey.value).toBeNull()
     const search = container.querySelector<HTMLInputElement>('input[aria-label="도구 검색"]')!
     fireEvent.input(search, { target: { value: 'board_write_handler' } })
     const button = container.querySelector<HTMLButtonElement>('button[aria-label="masc_board_post 관측과 설명"]')!
@@ -1688,331 +1660,10 @@ describe('workspaces/runtime', () => {
         instanceHeader: 'inst-tools.42',
       },
     ])
-  })
 
-  it('unbinds a connector channel only from the keeper shown on its row', async () => {
-    const unbinds: unknown[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (url.startsWith('/api/v1/gate/connector/unbind') && init?.method === 'POST') {
-        unbinds.push(JSON.parse(String(init.body)))
-        return jsonResponse({ error: 'binding changed' }, 409)
-      }
-      if (isGateConnectorsRead(url)) {
-        return jsonResponse(
-          gqlGateConnectorsEnvelope([{
-            connector_id: 'discord', display_name: 'Discord', channel: 'discord',
-            status: 'connected', connected: true, error: '', binding_store_read_ok: true, enabled: true,
-            configured_bindings: [{ channel_id: '900000000000000002', keeper_name: 'lane_a' }],
-          }]),
-        )
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-
-    render(
-      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      { container },
-    )
-    const button = (label: string) => Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === label,
-    ) as HTMLButtonElement
-    await vi.waitFor(() => expect(button('Gate 커넥터')).toBeTruthy())
-    button('Gate 커넥터').click()
-    await vi.waitFor(() => expect(button('Unbind')).toBeTruthy())
-    button('Unbind').click()
-
-    await vi.waitFor(() => expect(unbinds).toEqual([
-      { channel_id: '900000000000000002', keeper_name: 'lane_a' },
-    ]))
-    await vi.waitFor(() => expect(container.textContent).toContain('바인딩 해제 실패'))
-  })
-
-  it('reads the connectors again on the connector notice, and not on a Gate queue notice', async () => {
-    const listeners = new Set<observer.ObserverListener>()
-    const spy = vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
-      listeners.add(listener)
-      return () => { listeners.delete(listener) }
-    })
-    const notice = (topic: string) => {
-      const data = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic, scope: ['workspace'] }
-      for (const listener of [...listeners]) listener({ id: null, event: 'message', data, raw: JSON.stringify(data) })
-    }
-    let connectorReads = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (isGateConnectorsRead(url)) {
-        connectorReads += 1
-        return jsonResponse(
-          gqlGateConnectorsEnvelope([{
-            connector_id: 'discord', display_name: 'Discord', channel: 'discord',
-            status: 'connected', connected: true, error: '', binding_store_read_ok: true, enabled: true,
-            configured_bindings: [],
-          }]),
-        )
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-    const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 600)) })
-
-    try {
-      render(
-        html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-        { container },
-      )
-      const button = (label: string) => Array.from(container.querySelectorAll('button')).find(
-        (b) => b.textContent?.trim() === label,
-      ) as HTMLButtonElement
-      await vi.waitFor(() => expect(button('Gate 커넥터')).toBeTruthy())
-      button('Gate 커넥터').click()
-      await vi.waitFor(() => expect(connectorReads).toBeGreaterThan(0))
-      await settle()
-      const before = connectorReads
-
-      notice('gate_queue')
-      await settle()
-      expect(connectorReads).toBe(before)
-
-      notice('gate_connector')
-      await vi.waitFor(() => expect(connectorReads).toBe(before + 1))
-      await settle()
-      expect(connectorReads).toBe(before + 1)
-    } finally {
-      spy.mockRestore()
-    }
-  })
-
-  it('offers binding rows and a bind button only to connectors that keep rows, never to Slack', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (isGateConnectorsRead(url)) {
-        return jsonResponse(
-          gqlGateConnectorsEnvelope([
-            {
-              connector_id: 'slack', display_name: 'Slack', channel: 'slack',
-              status: 'connected', connected: true, error: '', enabled: true,
-              config_state: { state: 'enabled' }, gateway_state: 'connected', trigger_policy: 'mention_or_thread',
-              slack_apps: {
-                apps: [{
-                  keeper_name: 'luna', phase: 'open', connected: true, gateway_state: 'connected',
-                  bot_user_id: 'ULUNA', bot_name: null, workspace_id: 'T1', workspace_name: null,
-                  error: null, granted_scopes: null,
-                }],
-                stray_files: [],
-                folder_error: null,
-              },
-            },
-            {
-              connector_id: 'telegram', display_name: 'Telegram', channel: 'telegram',
-              status: 'connected', connected: true, error: '', binding_store_read_ok: true, enabled: true,
-              configured_bindings: [{ channel_id: '-100', keeper_name: 'luna' }],
-            },
-            {
-              connector_id: 'imessage', display_name: 'iMessage', channel: 'imessage',
-              status: 'offline', connected: true, error: 'chat database unreadable', enabled: true,
-              binding_store_read_ok: true, configured_bindings: [],
-              poll_state: 'polling', reply_mode: 'self-chat', chat_db_readable: false, cursor_rowid: 1,
-            },
-          ]),
-        )
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-
-    render(
-      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      { container },
-    )
-    const connectors = await vi.waitFor(() => {
-      const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Gate 커넥터')
-      expect(button).toBeDefined()
-      return button!
-    })
-    await act(() => connectors.click())
-    const card = (name: string) => Array.from(container.querySelectorAll('article'))
-      .find((article) => article.querySelector('h3')?.textContent?.startsWith(name))
-    await vi.waitFor(() => {
-      expect(card('Slack')).toBeDefined()
-      expect(card('Telegram')).toBeDefined()
-    })
-    // iMessage is polling but its chat database cannot be read.
-    expect(card('iMessage')?.querySelector('[data-connection="unavailable"]')?.getAttribute('data-tone')).toBe('warn')
-    expect(card('Slack')?.querySelector('[data-connection="connected"]')?.getAttribute('data-tone')).toBe('ok')
-    const buttons = (name: string) => Array.from(card(name)?.querySelectorAll('button') ?? []).map((b) => b.textContent?.trim())
-    const bindingButtons = (name: string) => buttons(name).filter((label) => label === 'Unbind' || label?.includes('바인딩'))
-    expect(bindingButtons('Telegram')).toEqual(['Unbind', '+ 채널 바인딩'])
-    expect(bindingButtons('Slack')).toEqual([])
-    expect(card('Slack')?.querySelectorAll('[data-testid="slack-app-row"]')).toHaveLength(1)
-  })
-
-  it('aborts the outstanding target page when the binding scope changes', async () => {
-    const nameReads: Array<{ readonly connector: string; readonly scope: string; readonly afterId: string | null }> = []
-    let finishChannelPage = () => {}
-    const channelPage = new Promise<void>((resolve) => { finishChannelPage = resolve })
-    let channelSignal: AbortSignal | null | undefined
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (isGateConnectorNamesRead(url)) {
-        const req = parseGraphqlRequest(input, init)
-        const connector = String(req?.vars.connector ?? '')
-        const scope = String(req?.vars.scope ?? '')
-        const after = typeof req?.vars.afterId === 'string' ? req.vars.afterId : null
-        nameReads.push({ connector, scope, afterId: after })
-        if (after !== null) {
-          channelSignal = init?.signal
-          await channelPage
-        }
-        const id = scope === 'SERVER' ? '2002' : after === null ? '1001' : '1002'
-        return jsonResponse(
-          gqlGateConnectorNamesEnvelope({
-            connectorId: 'discord',
-            scope,
-            afterId: after,
-            hasMore: scope === 'CHANNEL' && after === null,
-            nextAfterId: id,
-            mappings: [{ id, name: `luna ${scope.toLowerCase()}` }],
-          }),
-        )
-      }
-      if (isGateConnectorsRead(url)) {
-        return jsonResponse(
-          gqlGateConnectorsEnvelope([{
-            connector_id: 'discord', display_name: 'Discord', channel: 'discord',
-            status: 'connected', connected: true, error: '', binding_store_read_ok: true, enabled: true,
-            configured_bindings: [], configured_targets: [],
-          }]),
-        )
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-
-    render(
-      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      { container },
-    )
-    const findButton = (label: string) => vi.waitFor(() => {
-      const button = Array.from(container.querySelectorAll('button')).find(
-        (b) => b.textContent?.trim() === label,
-      )
-      expect(button).toBeDefined()
-      return button!
-    })
-    const connectors = await findButton('Gate 커넥터')
-    await act(() => connectors.click())
-    const bind = await findButton('+ 채널·서버 바인딩')
-    const selectServer = () => act(() => {
-      const field = container.querySelector<HTMLSelectElement>('select[aria-label="바인딩 대상 종류"]')!
-      field.value = 'server'
-      field.dispatchEvent(new Event('change', { bubbles: true }))
-    })
-    const serverOption = () => container.querySelector('select[aria-label="서버 선택"] option[value="2002"]')
-
-    await act(() => bind.click())
-    const channelPicker = await vi.waitFor(() => {
-      const picker = container.querySelector<HTMLSelectElement>('select[aria-label="채널 선택"]')
-      expect(picker?.querySelector('option[value="1001"]')).not.toBeNull()
-      expect(picker).not.toBeNull()
-      return picker!
-    })
-    await act(() => {
-      channelPicker.value = '1001'
-      channelPicker.dispatchEvent(new Event('change', { bubbles: true }))
-    })
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="채널 ID"]')?.value).toBe('1001')
-    expect(nameReads).toEqual([{ connector: 'discord', scope: 'CHANNEL', afterId: null }])
-    const more = await findButton('채널 더 불러오기')
-    await act(() => more.click())
-    await vi.waitFor(() => expect(channelSignal).toBeDefined())
-    await selectServer()
-    await vi.waitFor(() => expect(serverOption()).not.toBeNull())
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="서버 ID"]')?.value).toBe('')
-    expect(channelSignal?.aborted).toBe(true)
-    await act(() => finishChannelPage())
-    expect(container.querySelector('option[value="1002"]')).toBeNull()
-    expect(nameReads).toEqual([
-      { connector: 'discord', scope: 'CHANNEL', afterId: null },
-      { connector: 'discord', scope: 'CHANNEL', afterId: '1001' },
-      { connector: 'discord', scope: 'SERVER', afterId: null },
-    ])
-  })
-
-  it('keeps available connector targets and the manual ID while a later page is retried', async () => {
-    const nameReads: Array<string | null> = []
-    const cursor = 'channel/id & one'
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (isGateConnectorNamesRead(url)) {
-        const req = parseGraphqlRequest(input, init)
-        expect(req?.vars.connector).toBe('discord')
-        expect(req?.vars.scope).toBe('CHANNEL')
-        expect(req?.vars.limit ?? null).toBeNull()
-        const after = typeof req?.vars.afterId === 'string' ? req.vars.afterId : null
-        nameReads.push(after)
-        if (nameReads.length === 2) return jsonResponse({ error: 'directory unavailable' }, 503)
-        const id = after === null ? cursor : nameReads.length === 4 ? '0 earlier id' : 'next channel'
-        const loops = nameReads.length === 3
-        return jsonResponse(
-          gqlGateConnectorNamesEnvelope({
-            connectorId: 'discord',
-            scope: 'CHANNEL',
-            afterId: after,
-            hasMore: after === null || loops,
-            nextAfterId: loops ? cursor : id,
-            mappings: [{ id, name: after === null ? 'first choice' : 'second choice' }],
-          }),
-        )
-      }
-      if (isGateConnectorsRead(url)) {
-        return jsonResponse(
-          gqlGateConnectorsEnvelope([{
-            connector_id: 'discord', display_name: 'Discord', channel: 'discord',
-            status: 'connected', connected: true, error: '', binding_store_read_ok: true, enabled: true,
-            configured_bindings: [], configured_targets: [],
-          }]),
-        )
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-
-    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    const click = async (label: string) => {
-      const button = await vi.waitFor(() => {
-        const found = Array.from(container.querySelectorAll('button')).find((item) => item.textContent?.trim() === label)
-        expect(found).toBeDefined()
-        return found!
-      })
-      await act(() => button.click())
-    }
-    const picker = () => container.querySelector<HTMLSelectElement>('select[aria-label="채널 선택"]')!
-    const options = () => Array.from(picker()?.options ?? [], (item) => item.value)
-    const manualId = () => container.querySelector<HTMLInputElement>('input[aria-label="채널 ID"]')!
-    await click('Gate 커넥터')
-    await click('+ 채널·서버 바인딩')
-    await vi.waitFor(() => expect(options()).toEqual(['', cursor]))
-    await act(() => {
-      manualId().value = 'manually-entered'
-      manualId().dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await click('채널 더 불러오기')
-    await vi.waitFor(() => expect(container.textContent).toContain('채널 목록을 읽지 못했습니다.'))
-    expect(options()).toEqual(['', cursor])
-    expect(manualId().value).toBe('manually-entered')
-    await click('채널 다시 불러오기')
-    await vi.waitFor(() => expect(container.textContent).toContain('대상 목록의 다음 페이지를 확인할 수 없습니다.'))
-    expect(options()).toEqual(['', cursor])
-    await click('채널 다시 불러오기')
-    await vi.waitFor(() => expect(container.textContent).toContain('대상 목록의 ID 순서가 올바르지 않습니다.'))
-    expect(manualId().value).toBe('manually-entered')
-    await act(() => {
-      picker().value = cursor
-      picker().dispatchEvent(new Event('change', { bubbles: true }))
-    })
-    await click('채널 다시 불러오기')
-    await vi.waitFor(() => expect(options()).toEqual(['', cursor, 'next channel']))
-    expect(picker().value).toBe(cursor)
-    expect(manualId().value).toBe(cursor)
-    expect(nameReads).toEqual([null, cursor, cursor, cursor, cursor])
-    expect([...container.querySelectorAll('button')].some((item) => item.textContent?.trim() === '채널 더 불러오기')).toBe(false)
+    fireEvent.click([...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent?.trim() === '호출')!)
+    await vi.waitFor(() => expect(activeViewStreamKey.value).toBe('runtime-tools'))
+    await vi.waitFor(() => expect(toolStreamCalls).toHaveLength(2))
   })
 
   it('reconciles a pending runtime param write after tabs change and the workspace view remounts', async () => {
@@ -4951,12 +4602,11 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    // 1. Efficiency tab skips /api/v1/dashboard/exact-lane-runs
+    // 1. The cost tab opens for a Worker and reads no exact lane runs
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(30)
-    expect(container.querySelector('[data-testid="efficiency-exact-pass-kpi"]')?.textContent).toContain('관리자 전용')
+    expect(requests.some(({ operation }) => operation === 'EfficiencyTabKeeperCostsQuery')).toBe(true)
     expect(requests.some(({ url, operation }) => url.includes('/api/v1/dashboard/exact-lane-runs') || operation === 'DashboardExactLaneRunsPageQuery')).toBe(false)
-    expect(container.textContent).toContain('운영자 계정 한도는 admin 만 봅니다')
 
     // 2. Lanes tab skips exact-lane-runs & runtime/config/raw, and shows admin-locked states (also tolerating empty {} probe payload)
     render(null, { container })
@@ -5125,7 +4775,7 @@ describe('workspaces/runtime', () => {
         return jsonResponse({ data: { keeperCosts: { generatedAt: 1_700_003_600, windowMinutes: 1440, keepers: {} } } })
       }
       if (operation === 'EfficiencyTabKeeperEfficiencyQuery') {
-        return jsonResponse({ data: { keeperEfficiency: { month: '2026-11', generatedAt: 0, daysCovered: 0, fleet: null, keepers: 'bad' } } })
+        return jsonResponse({ data: { keeperEfficiency: { keepers: 'bad' } } })
       }
       if (operation === 'LanesTabRuntimeProbeQuery') {
         return jsonResponse({
@@ -5192,10 +4842,16 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => {
       expect(container.textContent).toContain('모델 지표 조회 실패')
       expect(container.textContent).toContain('Keeper 비용 조회 실패')
-      expect(container.textContent).toContain('도구 시계열 조회 실패')
     })
     expect(container.textContent).toContain('Keeper 비용을 읽지 못했습니다.')
     expect(container.textContent).not.toContain('기록된 Keeper 비용 데이터가 없습니다.')
+
+    render(null, { container })
+    resourceCache.clearAll()
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('시간별 호출을 읽지 못했습니다')
+    })
 
     render(null, { container })
     resourceCache.clearAll()
@@ -5215,96 +4871,6 @@ describe('workspaces/runtime', () => {
     // (host-providers-panel.test.ts); Quotas renders no inventory section.
     expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).toBeNull()
     expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).toBeNull()
-  })
-
-  it('stops EfficiencyTab observer refreshes from fetching exact-lane-runs after in-place Admin demotion', async () => {
-    vi.useFakeTimers()
-    try {
-      const observerListeners = new Set<(frame: observer.ObserverFrame) => void>()
-      const spy = vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
-        observerListeners.add(listener)
-        return () => {
-          observerListeners.delete(listener)
-        }
-      })
-      const emitObserverFrame = (frame: observer.ObserverFrame) => {
-        for (const listener of observerListeners) listener(frame)
-      }
-
-      authSession.value = makeSignedInSession({
-        accountId: 'acct-demoted',
-        email: 'ops@example.com',
-        displayName: 'Ops',
-        role: 'admin',
-        csrfToken: 'csrf-admin',
-      })
-
-      const exactRunCalls: string[] = []
-      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input)
-        const relay = parseGraphqlRequest(url, init)
-        const operation = relay?.op ?? null
-        if (operation === 'DashboardExactLaneRunsPageQuery') {
-          exactRunCalls.push(url)
-          return jsonResponse({
-            data: {
-              laneRunsPage: {
-                generatedAt: '2026-11-24T00:00:00Z',
-                count: 0,
-                total: 0,
-                hasMore: false,
-                nextCursor: null,
-                runs: [],
-              },
-            },
-          })
-        }
-        if (isProviderUsageHistoryGqlUrl(url)) {
-        return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'disabled' }))
-        }
-        if (operation === 'EfficiencyTabModelsMetricsQuery') {
-          return emptyModelsMetricsGql(relay?.vars)
-        }
-        if (operation === 'RuntimeToolSeriesQuery') {
-          return jsonResponse(toolSeriesGqlBody(relay?.vars))
-        }
-        if (operation === 'EfficiencyTabKeeperCostsQuery') {
-          return emptyQuotasKeeperCostsGql()
-        }
-        if (operation === 'EfficiencyTabKeeperEfficiencyQuery') {
-          return emptyKeeperEfficiencyGql()
-        }
-        return jsonResponse({})
-      }) as typeof fetch
-
-      await act(async () => {
-        render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-        await vi.advanceTimersByTimeAsync(150)
-      })
-      expect(exactRunCalls).toHaveLength(1)
-
-      // Schedule a pending debounce timer while still admin, then demote in-place without epoch bump
-      emitObserverFrame({ id: '1', event: 'exact_lane_runs', data: { topic: 'exact_lane_runs' }, raw: '{}' })
-      authSession.value = makeSignedInSession({
-        accountId: 'acct-demoted',
-        email: 'ops@example.com',
-        displayName: 'Ops',
-        role: 'worker',
-        csrfToken: 'csrf-worker',
-      })
-      await vi.advanceTimersByTimeAsync(700)
-      expect(exactRunCalls).toHaveLength(1)
-
-      // Fire another observer frame after demotion and verify zero exact-lane-runs fetch
-      emitObserverFrame({ id: '2', event: 'exact_lane_runs', data: { topic: 'exact_lane_runs' }, raw: '{}' })
-      await vi.advanceTimersByTimeAsync(700)
-      expect(exactRunCalls).toHaveLength(1)
-      expect(container.querySelector('[data-testid="efficiency-exact-pass-kpi"]')?.textContent).toContain('관리자 전용')
-
-      spy.mockRestore()
-    } finally {
-      vi.useRealTimers()
-    }
   })
 
   it('rejects malformed null elements in /api/v1/lane-addons instances and browser clients with explicit alert', async () => {
@@ -5568,7 +5134,7 @@ describe('workspaces/runtime', () => {
       expect(container.querySelector('[data-testid="host-api-key-connect-openai"]')).not.toBeNull()
     })
 
-    // 2. Worker: Quotas skips CanAdmin setup/inventory & raw config; Tools locks Skills editor, Gate Connector bind/unbind (D4), & OAuth mutations; Addons locks Attach/Detach & Ask-Answer (D4); Efficiency skips exact-lane-runs
+    // 2. Worker: Quotas skips CanAdmin setup/inventory & raw config; Tools locks Skills editor; Addons locks Attach/Detach & Ask-Answer (D4); Efficiency skips exact-lane-runs
     requests.length = 0
     render(null, { container })
     resourceCache.clearAll()
@@ -5607,7 +5173,7 @@ describe('workspaces/runtime', () => {
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const skillsTab = await vi.waitFor(() => {
       const btn = [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
-        .find((b) => b.textContent?.includes('Skills'))
+        .find((b) => b.textContent?.trim() === '스킬')
       expect(btn).toBeDefined()
       return btn!
     })
@@ -5615,26 +5181,6 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="tools-skills-admin-locked"]')).not.toBeNull()
     })
-
-    const connectorsTab = [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
-      .find((b) => b.textContent?.includes('Gate 커넥터'))!
-    connectorsTab.click()
-    await vi.waitFor(() => {
-      expect(requests.some(({ url }) => isGateConnectorsRead(url))).toBe(true)
-      expect(requests.some(({ url }) => url.includes('/api/v1/gate/connectors'))).toBe(false)
-      expect(connectorsTab.getAttribute('aria-selected')).toBe('true')
-    })
-    const connBtns = [...container.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? '')
-    expect(connBtns.some((t) => t.includes('바인딩') || t.includes('해제'))).toBe(false)
-
-    const oauthTab = [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
-      .find((b) => b.textContent?.includes('Keeper OAuth'))!
-    oauthTab.click()
-    await vi.waitFor(() => {
-      expect(requests.some(({ url }) => url.includes('/api/v1/keepers/oauth/attached-tools'))).toBe(true)
-      expect(container.querySelector('[data-testid="tools-oauth-admin-locked"]')).not.toBeNull()
-    })
-    expect(container.textContent).not.toContain('연결 해제')
 
     render(null, { container })
     resourceCache.clearAll()
@@ -5744,6 +5290,11 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    fireEvent.click(await vi.waitFor(() => {
+      const tab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent?.trim() === '도구 목록')
+      expect(tab).toBeDefined()
+      return tab!
+    }))
     await vi.waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('도구 카탈로그 조회 실패')
     })
@@ -5919,12 +5470,12 @@ describe('workspaces/runtime', () => {
     return jsonResponse({})
   }) as typeof fetch
 
-  it.each(['quotas', 'efficiency'] as const)(
-    'shows a 403 to an Admin session on %s as a failed read with its error while the role re-check keeps Admin',
-    async (subroute) => {
+  it(
+    'shows a 403 to an Admin session on quotas as a failed read with its error while the role re-check keeps Admin',
+    async () => {
       const seen: string[] = []
       globalThis.fetch = refusedAccountsFetch('admin', seen)
-      render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute=${subroute} entityTab=${subroute === 'quotas' ? 'limits' : undefined} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" entityTab="limits" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await vi.waitFor(() => {
         expect(container.textContent).toContain(ACCOUNTS_REFUSAL)
         expect(seen.some((u) => u.startsWith('/api/v1/auth/whoami'))).toBe(true)
@@ -5933,35 +5484,27 @@ describe('workspaces/runtime', () => {
       expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'admin' })
       expect(container.textContent).not.toContain(OPERATOR_ACCOUNTS_ADMIN_ONLY)
       expect(container.querySelector('[data-testid="quota-accounts-admin-only"]')).toBeNull()
-      if (subroute === 'quotas') {
-        const alerts = [...container.querySelectorAll('[role="alert"]')].map((el) => el.textContent ?? '')
-        expect(alerts.some((text) => text.includes(ACCOUNTS_REFUSAL))).toBe(true)
-      }
+      const alerts = [...container.querySelectorAll('[role="alert"]')].map((el) => el.textContent ?? '')
+      expect(alerts.some((text) => text.includes(ACCOUNTS_REFUSAL))).toBe(true)
     },
   )
 
-  it.each(['quotas', 'efficiency'] as const)(
-    'shows no refusal on %s when the role re-check after a 403 finds the session lost Admin',
-    async (subroute) => {
+  it(
+    'shows no refusal on quotas when the role re-check after a 403 finds the session lost Admin',
+    async () => {
       const seen: string[] = []
       globalThis.fetch = refusedAccountsFetch('worker', seen)
-      render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute=${subroute} entityTab=${subroute === 'quotas' ? 'limits' : undefined} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" entityTab="limits" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await vi.waitFor(() => {
         expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'worker' })
-        if (subroute === 'quotas') {
-          // A member has the now tab alone, so the limits tab gives way to now.
-          expect(container.querySelector('[data-testid="quotas-view-now"]')).not.toBeNull()
-        } else {
-          expect(container.textContent).toContain(OPERATOR_ACCOUNTS_ADMIN_ONLY)
-        }
+        // A member has the now tab alone, so the limits tab gives way to now.
+        expect(container.querySelector('[data-testid="quotas-view-now"]')).not.toBeNull()
       })
       expect(seen.some((u) => isRuntimeAccountsGqlUrl(u) || isProviderUsageHistoryGqlUrl(u)))
         .toBe(true)
       expect(container.textContent).not.toContain(ACCOUNTS_REFUSAL)
-      if (subroute === 'quotas') {
-        expect(container.querySelector('[data-testid="quotas-view-limits"]')).toBeNull()
-        expect(container.querySelector('[aria-label="Quotas 탭"]')).toBeNull()
-      }
+      expect(container.querySelector('[data-testid="quotas-view-limits"]')).toBeNull()
+      expect(container.querySelector('[aria-label="Quotas 탭"]')).toBeNull()
     },
   )
 
@@ -6889,7 +6432,7 @@ describe('workspaces/runtime', () => {
       })
       expect(gqlCallCount).toBe(1)
 
-      fireEvent.click(findTab('Tools 카탈로그'))
+      fireEvent.click(findTab('도구 목록'))
       await waitFor(() => {
         expect(container.querySelector('[data-testid="mcp-clients-body"]')).toBeNull()
       })
@@ -6905,7 +6448,7 @@ describe('workspaces/runtime', () => {
       expect(gqlCallCount).toBe(1)
 
       // Reopened after it: the answer is read again.
-      fireEvent.click(findTab('Tools 카탈로그'))
+      fireEvent.click(findTab('도구 목록'))
       clock.advance(2)
       fireEvent.click(findTab('MCP 클라이언트'))
       await waitFor(() => {
@@ -7141,7 +6684,7 @@ describe('workspaces/runtime', () => {
       Array.from(container.querySelectorAll('button[role="tab"]'))
         .find((b) => b.textContent?.includes(label)) as HTMLButtonElement
     const reopen = () => {
-      fireEvent.click(findTab('Tools 카탈로그'))
+      fireEvent.click(findTab('도구 목록'))
       fireEvent.click(findTab('MCP 클라이언트'))
     }
     // The read has ended and what the section made of its answer has been done.
@@ -7583,9 +7126,7 @@ describe('workspaces/runtime', () => {
       expect(container.textContent).toContain('cache-read-1')
     })
 
-    // Topics the tab watches for its other panels start no cache statistics read.
-    emitTopic('provider_usage')
-    emitTopic('tool_metrics')
+    // A topic the tab watches for its costs starts no cache statistics read.
     emitTopic('keeper_turns')
     await new Promise((r) => setTimeout(r, 750))
     expect(gqlCallCount).toBe(1)

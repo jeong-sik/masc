@@ -212,24 +212,9 @@ let to_yojson { origin; sections; left_out } : Yojson.Safe.t =
 
 let malformed detail = Error (Invalid_envelope detail)
 
-let object_fields ~where ~keys (json : Yojson.Safe.t) =
-  match json with
-  | `Assoc fields ->
-    let rec check seen = function
-      | [] ->
-        (match List.find_opt (fun key -> not (Names.mem key seen)) keys with
-         | Some key -> malformed (Printf.sprintf "%s: field %S is missing" where key)
-         | None -> Ok fields)
-      | (key, _) :: rest ->
-        if not (List.mem key keys)
-        then malformed (Printf.sprintf "%s: unknown field %S" where key)
-        else if Names.mem key seen
-        then malformed (Printf.sprintf "%s: field %S is written twice" where key)
-        else check (Names.add key seen) rest
-    in
-    check Names.empty fields
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-    malformed (where ^ ": expected an object")
+let envelope_fields ~context ~required json =
+  Json_decode_fields.object_fields ~context ~required json
+  |> Result.map_error (fun detail -> Invalid_envelope detail)
 ;;
 
 let field ~where fields key =
@@ -256,7 +241,7 @@ let list_field ~where fields key =
 
 let document_of_yojson item json =
   let where = Item.to_string item in
-  let* fields = object_fields ~where ~keys:[ "name"; "content"; "sha256" ] json in
+  let* fields = envelope_fields ~context:where ~required:[ "name"; "content"; "sha256" ] json in
   let* name = string_field ~where fields "name" in
   let* content = string_field ~where fields "content" in
   let* sha256 = string_field ~where fields "sha256" in
@@ -265,7 +250,7 @@ let document_of_yojson item json =
 
 let section_of_yojson json =
   let where = "items" in
-  let* fields = object_fields ~where ~keys:[ "item"; "documents" ] json in
+  let* fields = envelope_fields ~context:where ~required:[ "item"; "documents" ] json in
   let* name = string_field ~where fields "item" in
   match Item.of_string name with
   | None -> Error (Unknown_item name)
@@ -277,7 +262,7 @@ let section_of_yojson json =
 
 let left_out_of_yojson json =
   let where = "left_out" in
-  let* fields = object_fields ~where ~keys:[ "path"; "reason" ] json in
+  let* fields = envelope_fields ~context:where ~required:[ "path"; "reason" ] json in
   let* path = string_field ~where fields "path" in
   let* reason = string_field ~where fields "reason" in
   match reason_of_string reason with
@@ -304,10 +289,12 @@ let of_yojson json =
   let* () = version_of_yojson json in
   let where = "settings file" in
   let* fields =
-    object_fields ~where ~keys:[ "schema_version"; "origin"; "items"; "left_out" ] json
+    envelope_fields ~context:where ~required:[ "schema_version"; "origin"; "items"; "left_out" ] json
   in
   let* origin = field ~where fields "origin" in
-  let* origin = object_fields ~where:"origin" ~keys:[ "masc_version"; "base_path"; "config_root" ] origin in
+  let* origin =
+    envelope_fields ~context:"origin" ~required:[ "masc_version"; "base_path"; "config_root" ] origin
+  in
   let* masc_version = string_field ~where:"origin" origin "masc_version" in
   let* base_path = string_field ~where:"origin" origin "base_path" in
   let* config_root = string_field ~where:"origin" origin "config_root" in

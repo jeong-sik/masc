@@ -23,6 +23,7 @@ import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { html } from '../../lib/html'
+import { NAV_ACCESS_COPY, resolveCopy } from '../../lib/copy'
 import { causeOf, continuingSubjects, postTime, readSeen, threadsOf, writeSeen, type FeedTurn } from './connector-feed-model'
 import { CauseLine, CauseWords, Line, Strip, subjectName, Subjects } from './connector-feed-parts'
 import { FeedPost } from './connector-feed-post'
@@ -218,7 +219,7 @@ function Frame({ personal, picked, pressed, onPress, nameOf, controls, notice, r
 }) {
   return html`
     <div className="cf-bar" ref=${bar}>
-      <h2>커넥터 타임라인</h2>
+      <h1>${resolveCopy(NAV_ACCESS_COPY.connectorTimeline)}</h1>
       ${newsLine}
       <div className="cf-controls">
         ${controls}

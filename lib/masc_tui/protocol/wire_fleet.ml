@@ -84,7 +84,7 @@ let keeper_lifecycle_path ~keeper = function
       Printf.sprintf "/api/v1/keepers/%s/reset" (percent_encode keeper)
 
 let encode_ws_pair (base_path, masc_root) =
-  Wire_work.encode_expected_workspace { Wire_work.base_path; masc_root }
+  Wire_common.encode_expected_workspace { Wire_common.base_path; masc_root }
 
 let encode_keeper_lifecycle_body ?expected_workspace = function
   | Keeper_boot | Keeper_shutdown | Keeper_reset -> `Assoc []
@@ -3752,7 +3752,7 @@ let decode_model_content_activity value =
         let* _ = required_nonblank_string value "provider_message_id" in
         Ok ("provider_message_id" :: fields)
   in
-  let* () = require_exact_object_fields "model content activity" fields value in
+  let* _ = object_fields ~context:"model content activity" ~required:fields value in
   let* content_generation = required_nonnegative_int_field value "generation" in
   let* stream_scope = required_nonnegative_int_field value "stream_scope" in
   let* block_index = required_nonnegative_int_field value "block_index" in

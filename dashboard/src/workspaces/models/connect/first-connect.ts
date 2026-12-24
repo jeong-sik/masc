@@ -21,11 +21,14 @@ export function FirstConnect({ canConnect, onBegin, onClose }: {
   /** `null` while there is nothing else to show. */
   readonly onClose: (() => void) | null
 }) {
-  const goesToOrder = useRef(false)
+  const goesToOrder = useRef<string | null>(null)
   // What takes its place has the focus first, as after any other way to close it.
-  useEffect(() => () => { if (goesToOrder.current) queueMicrotask(goToOrder) }, [])
-  const showOrder = onClose && (() => {
-    goesToOrder.current = true
+  useEffect(() => () => {
+    const order = goesToOrder.current
+    if (order !== null) queueMicrotask(() => goToOrder(order))
+  }, [])
+  const showOrder = onClose && ((order: string) => {
+    goesToOrder.current = order
     onClose()
   })
   return html`

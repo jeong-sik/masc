@@ -958,11 +958,6 @@ let cause_to_yojson = function
 
 let to_yojson { cause } = `Assoc [ "cause", cause_to_yojson cause ]
 
-let exact_fields expected fields =
-  let sort = List.sort String.compare in
-  List.equal String.equal (sort expected) (sort (List.map fst fields))
-;;
-
 let field_error kind name = Error (Printf.sprintf "%s field %S has the wrong shape" kind name)
 
 let string_field kind fields name =
@@ -985,15 +980,9 @@ let labelled kind name to_value fields =
 ;;
 
 let require kind expected fields body =
-  if exact_fields ("kind" :: expected) fields
-  then body ()
-  else
-    Error
-      (Printf.sprintf
-         "%s fields must be exactly [%s], got [%s]"
-         kind
-         (String.concat "," (List.sort String.compare ("kind" :: expected)))
-         (String.concat "," (List.sort String.compare (List.map fst fields))))
+  Result.bind
+    (Json_decode_fields.object_members ~context:kind ~required:("kind" :: expected) fields)
+    body
 ;;
 
 let detail_only kind fields build =
@@ -1224,18 +1213,8 @@ let cause_of_yojson (json : Yojson.Safe.t) =
 ;;
 
 let of_yojson (json : Yojson.Safe.t) =
-  match json with
-  | `Assoc fields ->
-    if not (exact_fields [ "cause" ] fields)
-    then
-      Error
-        (Printf.sprintf
-           "request failure fields must be exactly [cause], got [%s]"
-           (String.concat "," (List.sort String.compare (List.map fst fields))))
-    else (
-      match List.assoc_opt "cause" fields with
-      | Some cause -> Result.map (fun cause -> { cause }) (cause_of_yojson cause)
-      | None -> Error "request failure has no \"cause\"")
-  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
-    Error "request failure is not an object"
+  Result.bind
+    (Json_decode_fields.object_fields ~context:"request failure" ~required:[ "cause" ] json)
+    (fun fields ->
+       Result.map (fun cause -> { cause }) (cause_of_yojson (List.assoc "cause" fields)))
 ;;

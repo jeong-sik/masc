@@ -306,7 +306,9 @@ let serve_fixture_agent ~root ~token ~guest listener =
   loop ()
 
 (* Started before [run -d] reports the guest: the socket listens by then,
-   and the agent is detached from the step that booted it. A socket file
+   and the agent is detached from the step that booted it. The server kills
+   what is left of the call's process group once the call ends, so the call
+   waits until the agent has left that group. A socket file
    already at the path fails the bind, as it stops [container run]. *)
 let start_fixture_agent ~root row =
   match published_host_sockets row with
@@ -318,17 +320,26 @@ let start_fixture_agent ~root row =
     Unix.listen listener fixture_agent_backlog;
     let token = Printf.sprintf "%d:%.9f" (Unix.getpid ()) (Unix.gettimeofday ()) in
     write (fixture_agent_lease root) token;
+    let detached_r, detached_w = Unix.pipe ~cloexec:true () in
     (match Unix.fork () with
      | 0 ->
+       Unix.close detached_r;
        ignore (Unix.setsid ());
        Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
        let null = Unix.openfile "/dev/null" [Unix.O_RDWR] 0 in
        List.iter (fun fd -> Unix.dup2 ~cloexec:false null fd) [Unix.stdin; Unix.stdout; Unix.stderr];
        Unix.close null;
+       ignore (Unix.write_substring detached_w "d" 0 1);
+       Unix.close detached_w;
        (match serve_fixture_agent ~root ~token ~guest listener with
         | () -> Unix._exit 0
         | exception _ -> Unix._exit 3)
-     | _ -> Unix.close listener)
+     | _ ->
+       Unix.close listener;
+       Unix.close detached_w;
+       let detached = Unix.read detached_r (Bytes.create 1) 0 1 in
+       Unix.close detached_r;
+       if detached = 0 then fail "the fixture guest agent ended before it was detached")
   | _ :: _ :: _ -> fail "the fixture guest publishes more than its agent socket"
 
 let retire_fixture_agent ~root row =

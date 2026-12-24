@@ -1,30 +1,8 @@
-(** Keeper listener retry configuration and autoboot warmup behavior. *)
+(** Autoboot warmup behavior. *)
 
 open Alcotest
 
-module KB = Env_config_keeper.KeeperBootstrap
 module Boot = Server_bootstrap_loops.For_testing
-
-let approx = float 0.001
-
-(* As the server holds a runtime.toml value: the loader declares the name
-   file-owned and stores the value, so the stored value alone feeds the
-   reader. *)
-let with_file_value name value f =
-  Config_boot_overrides.reset_for_tests ();
-  Config_boot_overrides.declare_file_owned [ name ];
-  Config_boot_overrides.set_typed name (Config_boot_overrides.Float value);
-  Fun.protect ~finally:Config_boot_overrides.reset_for_tests f
-
-let test_file_value_reaches_listener_retry () =
-  with_file_value KB.keeper_listener_retry_interval_sec_env 0.5 (fun () ->
-    check approx "the file's listener retry reaches the reader" 0.5
-      (KB.keeper_listener_retry_interval_sec ()))
-
-let test_polling_floor () =
-  with_file_value KB.keeper_listener_retry_interval_sec_env 0.001 (fun () ->
-    check approx "the listener retry keeps its 0.05 s floor" 0.05
-      (KB.keeper_listener_retry_interval_sec ()))
 
 let test_autoboot_warmup_jitter_is_bounded_not_linear () =
   let names =
@@ -217,13 +195,6 @@ let test_autoboot_fleet_spread_stays_order_independent () =
 let () =
   run "env_config_keeper_bootstrap_intervals"
     [
-      ( "listener retry",
-        [
-          test_case "a file value reaches the reader" `Quick
-            test_file_value_reaches_listener_retry;
-          test_case ">= 0.05s floor on listener retry interval" `Quick
-            test_polling_floor;
-        ] );
       ( "autoboot warmup fairness",
         [
           test_case "jitter bounded, not linear by boot order" `Quick

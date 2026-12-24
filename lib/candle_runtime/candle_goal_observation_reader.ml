@@ -11,9 +11,3 @@ let project ~config ~ledger ~goal_id =
     | Ok view -> Observed (Candle_goal_observation.project ~goal_id (Candle_ledger.goal_events view ~goal_id)) in
   Candle_goal_observation.{ configuration; ledger }
 ;;
-
-let read ~base_path ~goal_id =
-  let config = Candle_config.load ~base_path in
-  let ledger = Candle_ledger.read ~base_path in
-  project ~config ~ledger ~goal_id
-;;

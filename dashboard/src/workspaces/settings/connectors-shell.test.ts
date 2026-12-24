@@ -120,7 +120,6 @@ const SAMPLE_CONNECTORS = [
     gateway_state: 'connected',
     bot_token_present: true,
     trigger_policy: 'mention_or_thread',
-    last_ready_at: '2026-12-13T10:00:00Z',
     bot_user_name: 'masc-bot',
     guild_count: 2,
     directory_state: 'complete',

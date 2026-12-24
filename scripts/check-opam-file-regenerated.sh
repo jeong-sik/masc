@@ -9,10 +9,8 @@
 # dune-project. #36410 edited dune-project's `(ocaml ...)` constraint without
 # regenerating masc.opam, so the PR's stated purpose (letting the 5.5.0 lane
 # build) never reached the file opam actually reads, and the drift passed
-# every gate silently. The existing guards compare masc.opam against the
-# sandbox image (check-sandbox-ocaml-version.sh) and the version truth
-# (check-version-truth.sh); none of them compares the generated file with
-# its source. This closes that third gap at PR time.
+# every gate silently. check-version-truth.sh compares masc.opam against the
+# version truth, not against its source.
 #
 # Where it runs: this check needs the OCaml switch (`dune build masc.opam`
 # regenerates the file), so it is wired as a step in the "dune build @check"

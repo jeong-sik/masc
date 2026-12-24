@@ -330,8 +330,9 @@ let check_reviewer review reviewer =
       ~record reviewer)
 ;;
 
-(* The judge's answer holds only while the judge may still give it: a guest
-   who wrote since, or a mode now set to Manual, leaves the call to a person. *)
+(* The judge's answer holds only while the judge may still give it: a mode now
+   set to Manual, or an account that can no longer be read, leaves the call to
+   a person. *)
 let check_judge review =
   still_asked review (fun turn ~record ~facts ->
     match answerer_of turn ~rules:(rules turn) ~writers:record ~facts review.target.kind with

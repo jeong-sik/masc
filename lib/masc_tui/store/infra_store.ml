@@ -506,7 +506,7 @@ let select_rows ?index all_entries t =
 
 let inventory_view inventory = select_rows ~index:inventory.by_keeper inventory.rows
 
-let sandbox_view ~(fleet : Fleet_store.t) t =
+let sandbox_view ~(fleet : Fleet_state.t) t =
   match t.sandboxes with
   | Observed.Value { data; _ } -> inventory_view data t
   | Observed.Absent ->
@@ -515,7 +515,7 @@ let sandbox_view ~(fleet : Fleet_store.t) t =
         | Observed.Value { data; freshness = Observed.Fresh; _ } ->
             List.filter_map
               (fun (k : Wire_fleet.keeper_summary) ->
-                match Fleet_store.sandbox_profile_of ~keeper:k.name fleet with
+                match Fleet_roster.sandbox_profile_of ~keeper:k.name fleet with
                 | Some (Wire_fleet.Profile_microvm | Profile_docker | Profile_remote_ssh as profile) ->
                     Some (Declared { keeper = k.name; profile })
                 | None | Some (Profile_other _) -> None)
@@ -659,7 +659,7 @@ let sync_sandbox_roster ~previous ~fleet t =
   | Observed.Value _ | Observed.Loading _ | Observed.Unreported | Observed.Failed _ -> t, false
   | Observed.Absent ->
       let changed keeper =
-        Fleet_store.sandbox_profile_of ~keeper previous <> Fleet_store.sandbox_profile_of ~keeper fleet
+        Fleet_roster.sandbox_profile_of ~keeper previous <> Fleet_roster.sandbox_profile_of ~keeper fleet
       in
       (* A changed declaration is a reason to re-read. Only the new
          observation can establish the actual backend. *)

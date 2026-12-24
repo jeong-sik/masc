@@ -88,7 +88,7 @@ A declaration that pins the package with `manifest_path` builds the image from
 the repository root instead:
 
 ```sh
-docker build -f addons/candle-appraiser/Dockerfile -t masc-lane-candle-appraiser:0.1.8 addons
+docker build -f addons/candle-appraiser/Dockerfile -t masc-lane-candle-appraiser:0.1.9 addons
 ```
 
 Select this revision with the server stopped (see
@@ -102,11 +102,12 @@ The host mounts the package at `/addon` and its installation-owned persistent
 state at `/state`, using the existing container/engine ownership contract.
 Provider keys do not belong in this container.
 
-The package now shares `addons/exact_worker.py` with the Workspace Curator
-worker. The image includes that module beside `protocol.py`; the 0.1.1 image is
-required when mounting this package source. Pending and terminal records retain
-the original `candle-appraiser` directory, version and request digests. This
-refactor does not change who may submit judgments or settle payouts.
+The image carries `exact_worker.py`, `protocol.py` and `lane_worker_wire.py`.
+The OCaml host supplies its widest request ID through the generated module.
+Admission measures the complete listing frame for that ID, including the
+UTF-8 encoding and newline. The worker also checks that this caller's reply
+will fit before committing a change. Existing pending and terminal records
+keep their directory, version and request digests.
 
 Focused subprocess checks use scripted host results, not real provider answers:
 

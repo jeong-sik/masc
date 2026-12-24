@@ -277,6 +277,14 @@ let jsonl_append_only_successor previous current =
           && current.Unix.st_ctime = previous.Unix.st_ctime))
 ;;
 
+let jsonl_appended_since path ~prior current =
+  jsonl_append_only_successor prior current
+  || (prior.Unix.st_dev = current.Unix.st_dev
+      && prior.Unix.st_ino = current.Unix.st_ino
+      && prior.Unix.st_size = current.Unix.st_size
+      && jsonl_append_only_successor prior (lstat_between_appends path))
+;;
+
 let fold_appended_lines_from_chunks ~verify ~read_chunk ~from ~init ~f =
   let line_buf = Buffer.create 256 in
   let acc = ref init in

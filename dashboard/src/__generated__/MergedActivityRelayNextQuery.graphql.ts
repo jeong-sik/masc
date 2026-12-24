@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<76844a1ec775637f04ed8f943a438eee>>
+ * @generated SignedSource<<46c07f7ffd46cc66973c9858148befd7>>
  * @relayHash eae34c5f816af13c45dd6fdc9226fa06
  * @lightSyntaxTransform
  */
@@ -12,7 +12,7 @@
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
-export type MergedActivitySource = "CONNECTOR" | "FORK_WALK" | "HITL" | "PATCHBAY_ADDON" | "SYSTEM_LOG" | "%future added value";
+export type MergedActivitySource = "CONNECTOR" | "FORK_WALK" | "HITL" | "PATCHBAY_ADDON" | "%future added value";
 export type MergedActivityRelayNextQuery$variables = {
   after?: string | null | undefined;
   first: number;

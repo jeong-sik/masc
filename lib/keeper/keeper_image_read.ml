@@ -1,16 +1,46 @@
 module Store = Multimodal.Vision_artifact_store
 
-type source = Path of string | Artifact of Store.handle
+type lane_image =
+  { instance_id : string
+  ; seq : int
+  ; reference : Lane_addon_types.evidence
+  }
+
+type source = Path of string | Artifact of Store.handle | Lane_image of lane_image
 
 open Result.Syntax
 
+(* All three or none: a hash without its instance and observation would open
+   the Lane store past the instance's read visibility. *)
+let lane_image_of_fields fields =
+  match List.sort (fun (a, _) (b, _) -> String.compare a b) fields with
+  | [ ("evidence_uri", `String uri); ("instance_id", `String instance_id); ("seq", `Int seq) ]
+    when String.trim instance_id <> "" && seq > 0 ->
+      (match Lane_addon_store.png_blob_reference_of_uri (String.trim uri) with
+       | Some reference ->
+         Ok (Lane_image { instance_id = String.trim instance_id; seq; reference })
+       | None ->
+         Error
+           "evidence_uri must be lane-png:<64 lowercase hex>, as a lane row's evidence \
+            names a picture. Other lane evidence is not an image.")
+  | _ ->
+      Error
+        "A lane image needs exactly instance_id, seq (a positive integer) and evidence_uri, \
+         with no path or artifact."
+
 let source_of_args = function
+  | `Assoc fields
+    when List.exists (fun (name, _) -> List.mem name Keeper_image_source.lane_fields) fields ->
+      lane_image_of_fields fields
   | `Assoc [ ("path", `String path) ] when String.trim path <> "" -> Ok (Path path)
   | `Assoc [ ("artifact", `String handle) ] when String.trim handle <> "" ->
       Ok (Artifact (Store.of_string (String.trim handle)))
   | `Assoc [ ("attachment_id", `String handle) ] when String.trim handle <> "" ->
       Ok (Artifact (Store.of_string (String.trim handle)))
-  | _ -> Error "Provide exactly one non-empty string: path or artifact (att_<sha256> or 64-hex hash)."
+  | _ ->
+      Error
+        "Provide exactly one non-empty string, path or artifact (att_<sha256> or 64-hex hash), \
+         or a lane image's instance_id, seq and evidence_uri together."
 
 let load_error (kind, code) detail =
   Keeper_blob_lookup_failure.failure_class kind, code, detail
@@ -80,6 +110,10 @@ let absent_cause_note = function
     "cause: not determined from the attachment store (it holds metadata this \
      Keeper could still read, or reading it failed)."
 
+let lane_image_hint =
+  "If this sha256 is a lane row's lane-png:<sha256> evidence, pass that URI as evidence_uri \
+   with the row's instance_id and seq instead of artifact."
+
 (* An artifact handle names an attachment of this Keeper first. A handle the
    attachment store does not hold for this Keeper is then looked up in the
    Agent Core media store, where the history keeps its images: an image handle
@@ -92,9 +126,12 @@ let load_artifact ~config ~(meta : Keeper_meta_contract.keeper_meta) handle =
       (load_error
          (Keeper_blob_lookup_failure.Malformed_sha256, "invalid_artifact")
          (Printf.sprintf
-            "%s (%s)"
+            "%s (%s)%s"
             (Store.load_error_to_string (Store.Malformed_handle raw))
-            reason))
+            reason
+            (match Lane_addon_store.png_blob_reference_of_uri raw with
+             | Some _ -> ". " ^ lane_image_hint
+             | None -> "")))
   | Ok sha256 ->
     let base_path = config.Workspace.base_path in
     (match
@@ -126,9 +163,9 @@ let load_artifact ~config ~(meta : Keeper_meta_contract.keeper_meta) handle =
                    sha256 is a lane observation's receipt.output_sha256, it \
                    digests the whole observation, not its image: pass the \
                    attachment_id that a screen tool result named as stored \
-                   media instead."
+                   media instead. %s"
                   (Store.load_error_to_string missing) sha256
-                  (absent_cause_note cause)))
+                  (absent_cause_note cause) lane_image_hint))
         | Error (Tool_blob_store.Too_large _ as error) ->
           Error
             ( Tool_result.Policy_rejection
@@ -144,6 +181,49 @@ let load_artifact ~config ~(meta : Keeper_meta_contract.keeper_meta) handle =
           Error
             (load_error (Keeper_blob_lookup_failure.Unreadable, "artifact_load_failed")
                (Tool_blob_store.fetch_error_to_string error))))
+
+let load_lane_image ~config ~(meta : Keeper_meta_contract.keeper_meta)
+    { instance_id; seq; reference } =
+  Lane_addon_runtime.read_retained_image
+    ~keeper_caller:(Keeper_access.caller_of_keeper_turn meta.name)
+    ~config
+    ~access:(Lane_addon_sources.Keeper meta.name)
+    ~instance_id
+    ~seq
+    ~max_bytes:(Keeper_vision_tool.max_image_bytes ())
+    reference
+  |> Result.map_error (function
+    | Lane_addon_runtime.Image_instance_unavailable ->
+      ( Tool_result.Workflow_rejection
+      , "lane_instance_unavailable"
+      , "Lane instance is unavailable to this caller" )
+    | Lane_addon_runtime.Image_observation_uncommitted { committed } ->
+      ( Tool_result.Workflow_rejection
+      , "lane_observation_not_found"
+      , Printf.sprintf
+          "This lane instance has committed observations 1 through %d; seq %d is not one of them."
+          committed seq )
+    | Lane_addon_runtime.Image_not_in_observation ->
+      ( Tool_result.Workflow_rejection
+      , "lane_image_not_in_observation"
+      , Printf.sprintf
+          "No row of observation %d names %s as evidence. Take seq from the id of the row that \
+           carries it: <instance_id>/<seq>/<row>."
+          seq reference.Lane_addon_types.uri )
+    | Lane_addon_runtime.Image_missing ->
+      load_error
+        (Keeper_blob_lookup_failure.Absent, "lane_image_missing")
+        (Printf.sprintf
+           "Observation %d names %s, but the Lane store no longer holds its file."
+           seq reference.Lane_addon_types.uri)
+    | Lane_addon_runtime.Image_too_large ->
+      ( Tool_result.Policy_rejection
+      , "image_too_large"
+      , Printf.sprintf
+          "The lane image exceeds the %d-byte image limit."
+          (Keeper_vision_tool.max_image_bytes ()) )
+    | Lane_addon_runtime.Image_unreadable detail ->
+      load_error (Keeper_blob_lookup_failure.Unreadable, "lane_image_read_failed") detail)
 
 let handle ?turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_meta)
     ~args () =
@@ -170,6 +250,7 @@ let handle ?turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_me
                  | Keeper_sandbox_read_backend.Read_failed detail ->
                    Tool_result.Runtime_failure, "sandbox_image_read_failed", detail)
         | Artifact handle -> load_artifact ~config ~meta handle
+        | Lane_image image -> load_lane_image ~config ~meta image
       in
       let prepared =
         let* bytes = bytes in
@@ -207,17 +288,25 @@ let handle ?turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_me
              @ (match dimensions with
                 | Some (width, height) -> ["width", `Int width; "height", `Int height]
                 | None -> [])
-             @ match source with Path path -> [ "source_path", `String path ] | Artifact _ -> [])
+             @ match source with
+               | Path path -> [ "source_path", `String path ]
+               | Artifact _ -> []
+               | Lane_image { instance_id; seq; reference } ->
+                 [ "instance_id", `String instance_id
+                 ; "seq", `Int seq
+                 ; "evidence_uri", `String reference.Lane_addon_types.uri ])
           in
           Tool_result.make_ok ~tool_name:"keeper_image_read" ~start_time
             ~data ~content_blocks:
               [ Llm_provider.Types.Text (Yojson.Safe.to_string data)
               ; Llm_provider.Types.image_block ~media_type ~source:(Llm_provider.Types.Base64 (Base64.encode_exn bytes)) ] ()
           |> Keeper_tool_execution.of_tool_result
-          (* A sandbox file becomes an attachment here; an artifact or
-             attachment was already one, so the call only quotes it. *)
+          (* A sandbox file or a lane image becomes an attachment here; an
+             artifact or attachment was already one, so the call only quotes it. *)
           |> Keeper_tool_execution.with_made_attachments
-               (match source with Path _ -> [ stored.attachment ] | Artifact _ -> [])
+               (match source with
+                | Path _ | Lane_image _ -> [ stored.attachment ]
+                | Artifact _ -> [])
 
 let admission_hook ~accepts_image_input = function
   | Agent_core.Hooks.PreToolUse { tool_name = "keeper_image_read"; _ }

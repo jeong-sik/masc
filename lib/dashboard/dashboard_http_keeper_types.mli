@@ -1,10 +1,4 @@
-(** Dashboard_http_keeper_types — pure helpers extracted from
-    Dashboard_http_keeper (2327 LoC godfile).
-
-    Holds small JSON builders. State-touching dashboard renderers
-    remain in Dashboard_http_keeper. Re-included by that module so
-    existing callers continue to use [Dashboard_http_keeper.<helper>]
-    unchanged. *)
+(** Small JSON builders the Keeper configuration snapshot renders with. *)
 
 val live_keeper_runtime_id_result :
   string -> (string, [ `Unresolved of string ]) result
@@ -23,29 +17,5 @@ val tokens_per_sec_json :
 val last_latency_ms_json : int -> Yojson.Safe.t
 (** Pure: latency JSON value; [`Null] when input is non-positive. *)
 
-(** {1 Internal Yojson / freshness helpers}
-
-    Used by dashboard renderers and execution-trust health computations. *)
-
-val terminal_reason_code_of_decision_json :
-  Yojson.Safe.t -> string option
-(** The code of the decision row's typed [terminal_reason] object
-    ({!Keeper_turn_terminal.of_json}); [None] when the row has no such
-    object or it does not decode. *)
-
-val execution_trust_source : string
-val execution_trust_producer : string
-val execution_trust_dashboard_surface : string
-val execution_trust_freshness_slo_s : float
-val execution_trust_refresh_interval_s : float
-
-val max_ts_opt : float option -> float -> float option
-
-val latest_receipt_ts_of_keeper_rows :
-  Yojson.Safe.t list -> float option
-
-(** {1 Internal metric / list / decision helpers} *)
-
-val nonempty_string_opt : string -> string option
 val decision_tail_max_bytes : int
 (** Maximum bytes one dashboard read takes from a Keeper's active decision log. *)

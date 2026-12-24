@@ -49,19 +49,6 @@ let to_string = function
   | Purged -> "purged"
   | Admission_denied -> "admission_denied"
 
-(* Inverse of [to_string] over the closed custom-event sum. Strings outside the
-   vocabulary (phase-derived names, legacy/operator strings, garbage) map to
-   [None] so callers parse-then-exhaustive-match instead of reverse-classifying
-   the variant by raw string literals. *)
-let event_of_string = function
-  | "started" -> Some Started
-  | "reconciled" -> Some Reconciled
-  | "restarted" -> Some Restarted
-  | "supervisor_cleaned" -> Some Supervisor_cleaned
-  | "purged" -> Some Purged
-  | "admission_denied" -> Some Admission_denied
-  | _ -> None
-
 let all_custom_events : t list =
   [ Started; Reconciled; Restarted; Supervisor_cleaned; Purged; Admission_denied ]
 
@@ -103,16 +90,3 @@ let lifecycle_event_to_string = function
 let lifecycle_event_phase = function
   | Custom_event { phase; _ } -> phase
   | Phase_event p -> Some p
-
-let lifecycle_event_of_wire ~event ~phase =
-  match event_of_string event, phase with
-  | Some verb, None -> Some (Custom_event { verb; phase = None })
-  | Some verb, Some phase ->
-    Option.map
-      (fun phase -> Custom_event { verb; phase = Some phase })
-      (Keeper_state_machine.phase_of_string phase)
-  | None, Some phase when String.equal event phase ->
-    Option.map
-      (fun phase -> Phase_event phase)
-      (Keeper_state_machine.phase_of_string phase)
-  | None, None | None, Some _ -> None

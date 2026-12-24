@@ -11,8 +11,8 @@ open Result.Syntax
 let request_of_body body =
   let* fields = Server_json_object_body.fields body in
   let request = `Assoc fields in
-  let* () =
-    Fields.require_exact_object_fields "the request" [ "expected_revision"; "changes" ] request
+  let* _ =
+    Fields.object_fields ~context:"the request" ~required:[ "expected_revision"; "changes" ] request
   in
   let* revision = Fields.required_nonempty_string_field request "expected_revision" in
   let* changes = Fields.required_member request "changes" in

@@ -2927,6 +2927,10 @@ let validate_exact_slot_body_deadline_change ~config_path ~validated =
   | added -> Error (Exact_slot_body_deadlines_absent added)
 ;;
 
+type key_files =
+  | Are_here
+  | May_follow
+
 (* A file on disk that cannot be read or parsed calls no account. *)
 let account_faults_on_disk ~config_path () =
   match load_file_result config_path with
@@ -2945,11 +2949,21 @@ let account_faults_on_disk ~config_path () =
 (* An account at fault that the file on disk calls already is not this save's
    fault: the server goes past it before the save as after it. One the save
    turns on, or puts into an order for the first time, is. *)
-let validate_account_change ~config_path ~validated:((loaded : materialized_config), _, _) =
+let validate_account_change
+    ~config_path
+    ~key_files
+    ~validated:((loaded : materialized_config), _, _)
+  =
+  let is_refused ({ fault; provider = _; called = _ } : Runtime_account_admission.at_fault) =
+    match key_files, fault with
+    | May_follow, Unread (Key_file Runtime_api_key_file.Key_missing) -> false
+    | May_follow, (Unread (Key_file (Runtime_api_key_file.Key_unreadable _) | Home_config _) | Address _)
+    | Are_here, (Unread _ | Address _) -> true
+  in
   match
     Runtime_account_admission.added
       ~on_disk:(account_faults_on_disk ~config_path)
-      loaded.account_faults
+      (List.filter is_refused loaded.account_faults)
   with
   | [] -> Ok ()
   | _ :: _ as added ->
@@ -3013,13 +3027,13 @@ let validate_table_redefinition_change ~config_path ~called content =
             (String.concat "; " (List.map Toml_table_redefinition.to_string added))))
 ;;
 
-let validate_save_text ~config_path ?(called = config_path) ?order_names content =
+let validate_save_text ~config_path ?(called = config_path) ?order_names ?(key_files = Are_here) content =
   let* () = Keeper_runtime_config.validate_turn_timeouts content in
   let* validated = parse_and_validate_config_text ~config_path ~called ?order_names content in
   let* () = validate_table_redefinition_change ~config_path ~called content in
   let* () =
     (let* () = validate_name_change ~config_path ~validated in
-     let* () = validate_account_change ~config_path ~validated in
+     let* () = validate_account_change ~config_path ~key_files ~validated in
      validate_exact_slot_body_deadline_change ~config_path ~validated)
     |> Result.map_error (to_diagnostic_text ~config_path:called)
   in
@@ -3642,6 +3656,7 @@ let commit_config_text_locked_attempt
     ?(replace_file = Fs_compat.save_file_atomic_strict_staged)
     ?called
     ?order_names
+    ?key_files
     ~runtime_config_path:path
     content
   =
@@ -3654,7 +3669,7 @@ let commit_config_text_locked_attempt
   let* () = check_catalog () in
   let observation = config_observation ~path content in
   let* (loaded : materialized_config), exact_output_lanes, startup_degradation =
-    validate_save_text ~config_path:path ?called ?order_names content
+    validate_save_text ~config_path:path ?called ?order_names ?key_files content
     |> Result.map_error (fun detail -> Config_commit_refused detail)
   in
   let previous_view = exact_output_report_view () in
@@ -3774,6 +3789,7 @@ let commit_checked_text_locked
     ?replace_file
     ?called
     ?order_names
+    ?key_files
     ~runtime_config_path
     content
   =
@@ -3787,6 +3803,7 @@ let commit_checked_text_locked
         ?replace_file
         ?called
         ?order_names
+        ?key_files
         ~runtime_config_path
         content)
 ;;
@@ -3795,8 +3812,8 @@ let commit_config_text_locked ?replace_file ~runtime_config_path content =
   commit_checked_text_locked ?replace_file ~runtime_config_path content
 ;;
 
-let commit_runtime_config_text ?catalog ?replace_file ~path content =
-  commit_checked_text_locked ?catalog ?replace_file ~runtime_config_path:path content
+let commit_runtime_config_text ?catalog ?replace_file ?key_files ~path content =
+  commit_checked_text_locked ?catalog ?replace_file ?key_files ~runtime_config_path:path content
   |> Result.map_error (function
       | Config_commit_refused detail -> detail
       | Config_commit_write_failed failure -> Fs_compat.atomic_replace_failure_to_string failure)
@@ -3823,7 +3840,13 @@ let save_config_text ?runtime_config_path content =
     content
 ;;
 
-let save_config_text_if_current ?runtime_config_path ~expected_source_path ~expected_source_revision content =
+let save_config_text_if_current
+    ?runtime_config_path
+    ?key_files
+    ~expected_source_path
+    ~expected_source_revision
+    content
+  =
   let failed detail = Config_edit_failed detail in
   let* () =
     if String_util.is_lowercase_sha256_hex expected_source_revision then Ok ()
@@ -3846,7 +3869,7 @@ let save_config_text_if_current ?runtime_config_path ~expected_source_path ~expe
             Keeper_config_journal.require_resolved ~runtime_config_path:path
             |> Result.map_error failed
           in
-          commit_runtime_config_text ~path content |> Result.map_error failed)
+          commit_runtime_config_text ?key_files ~path content |> Result.map_error failed)
     |> Result.map_error failed
   in
   match locked.value with
@@ -3904,10 +3927,10 @@ let edit_config_text_if_changed ?runtime_config_path edit =
   | `Committed receipt -> Ok (Config_text_committed (attach_lock_warnings locked.warnings receipt))
 ;;
 
-let prepare_config_text ?runtime_config_path ?called ?order_names content =
+let prepare_config_text ?runtime_config_path ?called ?order_names ?key_files content =
   let* path = runtime_config_path_result ?runtime_config_path () in
   let* (loaded : materialized_config), exact_output_lanes, _ =
-    validate_save_text ~config_path:path ?called ?order_names content
+    validate_save_text ~config_path:path ?called ?order_names ?key_files content
   in
   let* plan =
     plan_exact_output_commit
@@ -3919,8 +3942,9 @@ let prepare_config_text ?runtime_config_path ?called ?order_names content =
   Ok (loaded, exact_output_lanes, plan)
 ;;
 
-let validate_config_text ?runtime_config_path ?called content =
-  prepare_config_text ?runtime_config_path ?called content |> Result.map (fun _ -> ())
+let validate_config_text ?runtime_config_path ?called ?key_files content =
+  prepare_config_text ?runtime_config_path ?called ?key_files content
+  |> Result.map (fun _ -> ())
 ;;
 
 (* What the file says and the running registry does not follow. *)

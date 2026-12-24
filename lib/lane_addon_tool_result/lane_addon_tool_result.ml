@@ -1,14 +1,18 @@
 let key = "io.github.jeong-sik/masc.lane.failure"
 
+let field class_ disposition =
+  key, `Assoc [
+    "class", `String (Tool_result.tool_failure_class_to_string class_);
+    "effect", `String (Tool_result.failure_effect_disposition_to_string disposition)]
+
+let of_failure class_ disposition = `Assoc [field class_ disposition]
+
 let metadata result =
   let fields = match Tool_result.metadata result with
     | Some (`Assoc fields) -> List.filter (fun (name, _) -> name <> key) fields
     | None | Some _ -> [] in
   let fields = match result with
-    | Tool_result.Failed failure ->
-        (key, `Assoc [
-          "class", `String (Tool_result.tool_failure_class_to_string failure.class_);
-          "effect", `String (Tool_result.failure_effect_disposition_to_string failure.effect_disposition)]) :: fields
+    | Tool_result.Failed failure -> field failure.class_ failure.effect_disposition :: fields
     | Completed _ | Deferred _ -> fields in
   match fields with [] -> None | _ -> Some (`Assoc fields)
 

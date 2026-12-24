@@ -124,7 +124,6 @@ export function gqlGateConnectorFromRest(raw: Record<string, unknown>): Record<s
       state: mapEnumUpper(raw.gateway_state, 'DISCONNECTED'),
       botTokenPresent: keepsRows ? raw.bot_token_present === true : null,
       triggerPolicy: typeof raw.trigger_policy === 'string' ? raw.trigger_policy : 'mention_or_thread',
-      lastReadyAt: keepsRows ? nonBlankOrNull(raw.last_ready_at) : null,
       directory,
       slackApps,
     }

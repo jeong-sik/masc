@@ -68,7 +68,7 @@ A 를 택해요. 거부가 오류의 타입에 있고, 클라이언트가 읽는
 
 **TUI**
 
-- 변환 자리는 `Cmd_executor.fetch_and_decode_get_with_endpoint` 예요. latch 가 있는 GraphQL 읽기 5개가 모두 `fetch_and_decode_get` 으로 이 함수를 지나요. `decode_raw_json` 은 REST 와 같이 써서 맞지 않아요. 요청 경로가 GraphQL 경로(`/graphql?query=`)이면 디코더에 넘기기 전에 응답의 `errors` 를 읽어요. `fetch_planning_graphql` 처럼 따로 가져오는 읽기에 latch 가 생기면 같은 변환을 불러요.
+- 변환 자리는 `Executor_http.fetch_and_decode_get_with_endpoint` 예요. latch 가 있는 GraphQL 읽기 5개가 모두 `fetch_and_decode_get` 으로 이 함수를 지나요. `decode_raw_json` 은 REST 와 같이 써서 맞지 않아요. 요청 경로가 GraphQL 경로(`/graphql?query=`)이면 디코더에 넘기기 전에 응답의 `errors` 를 읽어요. `fetch_planning_graphql` 처럼 따로 가져오는 읽기에 latch 가 생기면 같은 변환을 불러요.
 - `errors[].extensions.code` 가 하나라도 `FORBIDDEN` 이면 그 읽기는 `Msg.Http_error { status = 403; body = <그 오류의 message>; api_error = None }` 이에요. 오류가 여럿이어도 같고, `data` 가 일부 있어도 버려요. TUI 의 GraphQL 읽기는 요청마다 루트 필드가 하나라서(`query_root` 가 필드 하나) 버려서 잃는 필드가 없어요.
 - 거부 latch 와 안내는 지금 코드 그대로 닿아요. 읽기마다 분기를 고치지 않아요.
 - `FORBIDDEN` 이 없으면 지금처럼 디코더가 `errors` 를 `Decode_error` 로 돌려줘요.

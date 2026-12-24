@@ -238,7 +238,7 @@ type export_result =
   | Export_generation_changed of Artifact_draft.target
   | Export_refused of Document_renderer.refusal
   | Export_unavailable of Document_renderer.unavailable
-  | Export_store_unavailable of string
+  | Export_store_unavailable of store_unavailable
 
 val export_draft :
   ?runner:Document_renderer.runner ->

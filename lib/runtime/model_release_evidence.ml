@@ -111,13 +111,6 @@ type entry =
 
 type t = entry list
 
-let object_fields expected = function
-  | `Assoc fields
-    when List.sort String.compare (List.map fst fields)
-         = List.sort String.compare expected -> Ok fields
-  | _ -> Error "unexpected or duplicate release evidence fields"
-;;
-
 let text fields name =
   match List.assoc_opt name fields with
   | Some (`String value) when String.trim value = value && value <> "" -> Ok value
@@ -128,7 +121,10 @@ let release_of_json = function
   | `Assoc [ ("status", `String "unknown") ] -> Ok Unknown
   | json ->
     let* fields =
-      object_fields [ "status"; "released_on"; "kind"; "source_url"; "checked_on" ] json
+      Json_decode_fields.object_fields
+        ~context:"release"
+        ~required:[ "status"; "released_on"; "kind"; "source_url"; "checked_on" ]
+        json
     in
     let* status = text fields "status" in
     if status <> "official_release"
@@ -161,7 +157,12 @@ let release_of_json = function
 ;;
 
 let of_json json =
-  let* fields = object_fields [ "schema"; "models" ] json in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"release evidence"
+      ~required:[ "schema"; "models" ]
+      json
+  in
   let* schema = text fields "schema" in
   if schema <> "masc.model_release_evidence.v1"
   then Error "unknown release evidence schema"
@@ -171,7 +172,12 @@ let of_json json =
       List.fold_left
         (fun acc row ->
            let* entries = acc in
-           let* fields = object_fields [ "publisher"; "model_id"; "release" ] row in
+           let* fields =
+             Json_decode_fields.object_fields
+               ~context:"model entry"
+               ~required:[ "publisher"; "model_id"; "release" ]
+               row
+           in
            let* publisher = text fields "publisher" in
            let* model_id = text fields "model_id" in
            let* release = release_of_json (List.assoc "release" fields) in

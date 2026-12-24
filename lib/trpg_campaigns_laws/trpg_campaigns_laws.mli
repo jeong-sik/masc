@@ -35,8 +35,6 @@ type request =
 
 val step : state -> request -> state option
 
-val next : state -> request -> state
-
 val number : state -> int
 
 val next_number : state -> int

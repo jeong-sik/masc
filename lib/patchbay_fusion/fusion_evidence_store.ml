@@ -51,32 +51,9 @@ let validate_run_id run_id =
 
 let as_assoc ~context (json : Yojson.Safe.t) =
   match json with
-  | `Assoc fields ->
-    let rec check_dups seen = function
-      | [] -> Ok fields
-      | (k, _) :: rest ->
-        if List.mem k seen
-        then Error (Printf.sprintf "%s: duplicate JSON key %S" context k)
-        else check_dups (k :: seen) rest
-    in
-    check_dups [] fields
+  | `Assoc fields -> Ok fields
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     Error (Printf.sprintf "%s: expected JSON object" context)
-
-let check_allowed_keys ~context ~allowed_keys fields =
-  let rec loop = function
-    | [] -> Ok ()
-    | (k, _) :: rest ->
-      if List.mem k allowed_keys
-      then loop rest
-      else Error (Printf.sprintf "%s: unexpected JSON key %S" context k)
-  in
-  loop fields
-
-let decode_closed_object ~context ~allowed_keys json =
-  let* fields = as_assoc ~context json in
-  let* () = check_allowed_keys ~context ~allowed_keys fields in
-  Ok fields
 
 let req_field ~context fields key =
   match List.assoc_opt key fields with
@@ -131,9 +108,9 @@ let fusion_delivery_target_of_yojson json =
   match kind with
   | "patchbay_signal_target" ->
     let* () =
-      check_allowed_keys
+      Json_decode_fields.object_members
         ~context
-        ~allowed_keys:[ "kind"; "patch_id"; "cable_id" ]
+        ~required:[ "kind"; "patch_id"; "cable_id" ]
         fields
     in
     let* patch_id = req_non_blank_string ~context fields "patch_id" in
@@ -255,7 +232,7 @@ let degrade_reason_of_yojson json =
   match kind with
   | "gate_denied" ->
     let* () =
-      check_allowed_keys ~context ~allowed_keys:[ "kind"; "reason" ] fields
+      Json_decode_fields.object_members ~context ~required:[ "kind"; "reason" ] fields
     in
     let* raw = req_field ~context fields "reason" in
     let* r =
@@ -266,7 +243,7 @@ let degrade_reason_of_yojson json =
     Ok (Gate_denied r)
   | "panel_quorum_skipped" ->
     let* () =
-      check_allowed_keys ~context ~allowed_keys:[ "kind"; "reason" ] fields
+      Json_decode_fields.object_members ~context ~required:[ "kind"; "reason" ] fields
     in
     let* raw = req_field ~context fields "reason" in
     let* r =
@@ -277,7 +254,7 @@ let degrade_reason_of_yojson json =
     Ok (Panel_quorum_skipped r)
   | "judge_failed_terminal" ->
     let* () =
-      check_allowed_keys ~context ~allowed_keys:[ "kind"; "reason" ] fields
+      Json_decode_fields.object_members ~context ~required:[ "kind"; "reason" ] fields
     in
     let* raw = req_field ~context fields "reason" in
     let* r =
@@ -287,14 +264,14 @@ let degrade_reason_of_yojson json =
     in
     Ok (Judge_failed_terminal r)
   | "invalid_seat_graph" ->
-    let* () = check_allowed_keys ~context ~allowed_keys:["kind"; "detail"] fields in
+    let* () = Json_decode_fields.object_members ~context ~required:["kind"; "detail"] fields in
     let* detail = req_non_blank_string ~context fields "detail" in
     Ok (Invalid_seat_graph detail)
   | "ref_resolution_failed" ->
     let* () =
-      check_allowed_keys
+      Json_decode_fields.object_members
         ~context
-        ~allowed_keys:[ "kind"; "ref_kind"; "ref_id"; "detail" ]
+        ~required:[ "kind"; "ref_kind"; "ref_id"; "detail" ]
         fields
     in
     let* ref_kind = req_non_blank_string ~context fields "ref_kind" in
@@ -302,7 +279,7 @@ let degrade_reason_of_yojson json =
     let* detail = req_non_blank_string ~context fields "detail" in
     Ok (Ref_resolution_failed { ref_kind; ref_id; detail })
   | "interrupted_unknown_outcome" ->
-    let* () = check_allowed_keys ~context ~allowed_keys:[ "kind" ] fields in
+    let* () = Json_decode_fields.object_members ~context ~required:[ "kind" ] fields in
     Ok Interrupted_unknown_outcome
   | other -> Error (Printf.sprintf "%s: unknown kind %S" context other)
 
@@ -341,7 +318,7 @@ let terminal_body_of_yojson json =
   match kind with
   | "settled_evidence" ->
     let* () =
-      check_allowed_keys ~context ~allowed_keys:[ "kind"; "evidence" ] fields
+      Json_decode_fields.object_members ~context ~required:[ "kind"; "evidence" ] fields
     in
     let* raw = req_field ~context fields "evidence" in
     let* ev =
@@ -352,7 +329,7 @@ let terminal_body_of_yojson json =
     Ok (Settled_evidence ev)
   | "degraded_terminal" ->
     let* () =
-      check_allowed_keys ~context ~allowed_keys:[ "kind"; "reason" ] fields
+      Json_decode_fields.object_members ~context ~required:[ "kind"; "reason" ] fields
     in
     let* raw = req_field ~context fields "reason" in
     let* reason = degrade_reason_of_yojson raw in
@@ -390,9 +367,9 @@ let terminal_record_to_yojson (record : terminal_record) =
 let terminal_record_of_yojson json =
   let context = "terminal_record" in
   let* fields =
-    decode_closed_object
+    Json_decode_fields.object_fields
       ~context
-      ~allowed_keys:[ "schema_version"; "run_id"; "preset"; "target"; "body" ]
+      ~required:[ "schema_version"; "run_id"; "preset"; "target"; "body" ]
       json
   in
   let* version = req_int ~context fields "schema_version" in

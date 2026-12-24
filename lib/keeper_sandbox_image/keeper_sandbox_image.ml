@@ -5,8 +5,8 @@
    that never had a checkout. It is also why the recipe carries no COPY:
    `docker build -` reads it on stdin with no context. *)
 
-(* What a Keeper turn needs from any image, read off the argv it is run as
-   (keeper_sandbox_docker.ml): `<image> bash -l -s` with the tool script on
+(* What a Keeper turn needs from any image, read off the argv it is run as:
+   `<image> bash -l -s` with the tool script on
    stdin, `--user <host uid>:<gid>`, a read-only rootfs plus one tmpfs, and
    --cap-drop=ALL. So bash has to be here, ripgrep has to be here because Grep
    refuses without it, and git has to be here because a Keeper that cannot read

@@ -6,14 +6,14 @@ let min_graphic_cols = 12
 let min_graphic_rows = 4
 
 let lineage_kind_of_wire = function
-  | Wire_knowledge.Activity_created -> Memory_lineage.Created
-  | Wire_knowledge.Activity_reobserved -> Memory_lineage.Reobserved
-  | Wire_knowledge.Activity_revised -> Memory_lineage.Revised
-  | Wire_knowledge.Activity_absorbed -> Memory_lineage.Absorbed
-  | Wire_knowledge.Activity_retracted -> Memory_lineage.Retracted
-  | Wire_knowledge.Activity_removed -> Memory_lineage.Removed
-  | Wire_knowledge.Activity_invalidated -> Memory_lineage.Invalidated
-  | Wire_knowledge.Activity_relation_unavailable ->
+  | Wire_keeper_memory.Activity_created -> Memory_lineage.Created
+  | Wire_keeper_memory.Activity_reobserved -> Memory_lineage.Reobserved
+  | Wire_keeper_memory.Activity_revised -> Memory_lineage.Revised
+  | Wire_keeper_memory.Activity_absorbed -> Memory_lineage.Absorbed
+  | Wire_keeper_memory.Activity_retracted -> Memory_lineage.Retracted
+  | Wire_keeper_memory.Activity_removed -> Memory_lineage.Removed
+  | Wire_keeper_memory.Activity_invalidated -> Memory_lineage.Invalidated
+  | Wire_keeper_memory.Activity_relation_unavailable ->
       Memory_lineage.Relation_unavailable
 
 let nonblank_opt = function
@@ -21,24 +21,24 @@ let nonblank_opt = function
   | Some _ | None -> None
 
 let ordinary_claims_table ~keeper
-    (facts_opt : Wire_knowledge.keeper_memory_facts option) =
+    (facts_opt : Wire_keeper_memory.keeper_memory_facts option) =
   let tbl : (string, string) Hashtbl.t = Hashtbl.create 32 in
   (match facts_opt with
   | Some mf when String.equal mf.keeper keeper -> (
       match mf.ordinary with
-      | Wire_knowledge.Memory_store_present ord ->
+      | Wire_keeper_memory.Memory_store_present ord ->
           List.iter
-            (fun (f : Wire_knowledge.keeper_ordinary_fact) ->
+            (fun (f : Wire_keeper_memory.keeper_ordinary_fact) ->
               if not (String.equal (String.trim f.claim) "") then
                 Hashtbl.replace tbl f.memory_id f.claim)
             ord.facts
-      | Wire_knowledge.Memory_store_absent
-      | Wire_knowledge.Memory_store_read_error _ ->
+      | Wire_keeper_memory.Memory_store_absent
+      | Wire_keeper_memory.Memory_store_read_error _ ->
           ())
   | Some _ | None -> ());
   tbl
 
-let convert_fact claims_tbl (f : Wire_knowledge.memory_activity_fact) :
+let convert_fact claims_tbl (f : Wire_keeper_memory.memory_activity_fact) :
     Memory_lineage.fact =
   let claim =
     match nonblank_opt f.claim with
@@ -47,7 +47,7 @@ let convert_fact claims_tbl (f : Wire_knowledge.memory_activity_fact) :
   in
   { Memory_lineage.memory_id = f.memory_id; claim }
 
-let convert_event claims_tbl (ev : Wire_knowledge.memory_activity_event) :
+let convert_event claims_tbl (ev : Wire_keeper_memory.memory_activity_event) :
     Memory_lineage.event =
   {
     Memory_lineage.identity = ev.identity;
@@ -59,8 +59,8 @@ let convert_event claims_tbl (ev : Wire_knowledge.memory_activity_event) :
     reason = ev.reason;
   }
 
-let chart_of_activity ~keeper ~(activity : Wire_knowledge.keeper_memory_activity)
-    ~facts ~(selected : Wire_knowledge.memory_activity_event) =
+let chart_of_activity ~keeper ~(activity : Wire_keeper_memory.keeper_memory_activity)
+    ~facts ~(selected : Wire_keeper_memory.memory_activity_event) =
   if not (String.equal activity.keeper keeper) then None
   else
     let claims_tbl = ordinary_claims_table ~keeper facts in
@@ -75,27 +75,27 @@ let chart_of_activity ~keeper ~(activity : Wire_knowledge.keeper_memory_activity
     Memory_lineage.select ~event_id:selected.identity lineage_activity
 
 let fact_basis_of_wire = function
-  | Wire_knowledge.Basis_observed -> Memory_lineage.Basis_observed
-  | Wire_knowledge.Basis_observed_board { post_id; comment_id } ->
+  | Wire_keeper_memory.Basis_observed -> Memory_lineage.Basis_observed
+  | Wire_keeper_memory.Basis_observed_board { post_id; comment_id } ->
       Memory_lineage.Basis_observed_board { post_id; comment_id }
-  | Wire_knowledge.Basis_derived refs ->
+  | Wire_keeper_memory.Basis_derived refs ->
       Memory_lineage.Basis_derived
         (List.map
-           (fun (r : Wire_knowledge.memory_derivation_ref) ->
+           (fun (r : Wire_keeper_memory.memory_derivation_ref) ->
              { Memory_lineage.rule_id = r.rule_id; premise_ids = r.premise_ids })
            refs)
 
 let retrieved_count_of_wire = function
-  | Wire_knowledge.Never_retrieved -> 0
-  | Wire_knowledge.Retrieved { count; _ } -> count
+  | Wire_keeper_memory.Never_retrieved -> 0
+  | Wire_keeper_memory.Retrieved { count; _ } -> count
 
-let category_fact_of_wire (f : Wire_knowledge.keeper_ordinary_fact) :
+let category_fact_of_wire (f : Wire_keeper_memory.keeper_ordinary_fact) :
     Memory_lineage.category_fact =
   {
     Memory_lineage.memory_id = f.memory_id;
     claim = f.claim;
-    category = Wire_knowledge.memory_fact_category_to_string f.category;
-    origin = Wire_knowledge.memory_fact_origin_to_string f.origin;
+    category = Wire_keeper_memory.memory_fact_category_to_string f.category;
+    origin = Wire_keeper_memory.memory_fact_origin_to_string f.origin;
     first_seen = f.first_seen_unix;
     last_seen = f.last_seen_unix;
     retrieved_count = retrieved_count_of_wire f.events.retrieval;
@@ -105,7 +105,7 @@ let category_fact_of_wire (f : Wire_knowledge.keeper_ordinary_fact) :
   }
 
 let support_invalidation_of_wire
-    (inv : Wire_knowledge.keeper_support_invalidation) :
+    (inv : Wire_keeper_memory.keeper_support_invalidation) :
     Memory_lineage.support_invalidation =
   {
     Memory_lineage.memory_id = inv.memory_id;
@@ -114,18 +114,18 @@ let support_invalidation_of_wire
   }
 
 let pending_molt_for ~keeper
-    (internals : Wire_knowledge.memory_os_internals option) =
+    (internals : Wire_keeper_memory_journal.memory_os_internals option) =
   match internals with
   | Some i when String.equal i.keeper keeper ->
       i.librarian_molt.pending_molt_categories
   | Some _ | None -> []
 
-let category_graph_of_facts ~keeper ~(facts : Wire_knowledge.keeper_memory_facts)
+let category_graph_of_facts ~keeper ~(facts : Wire_keeper_memory.keeper_memory_facts)
     ?internals ?focus_id () =
   if not (String.equal facts.keeper keeper) then None
   else
     match facts.ordinary with
-    | Wire_knowledge.Memory_store_present ord when ord.facts <> [] ->
+    | Wire_keeper_memory.Memory_store_present ord when ord.facts <> [] ->
         let pending_molt_categories = pending_molt_for ~keeper internals in
         let invalidations =
           List.map support_invalidation_of_wire ord.support_invalidations
@@ -134,28 +134,28 @@ let category_graph_of_facts ~keeper ~(facts : Wire_knowledge.keeper_memory_facts
         Some
           (Memory_lineage.build_category_graph ~keeper ~revision:ord.revision
              ?focus_id ~pending_molt_categories ~invalidations cat_facts)
-    | Wire_knowledge.Memory_store_present _
-    | Wire_knowledge.Memory_store_absent
-    | Wire_knowledge.Memory_store_read_error _ ->
+    | Wire_keeper_memory.Memory_store_present _
+    | Wire_keeper_memory.Memory_store_absent
+    | Wire_keeper_memory.Memory_store_read_error _ ->
         None
 
 let ordinary_fact_categories ~keeper
-    (facts_opt : Wire_knowledge.keeper_memory_facts option) =
+    (facts_opt : Wire_keeper_memory.keeper_memory_facts option) =
   match facts_opt with
   | Some mf when String.equal mf.keeper keeper -> (
       match mf.ordinary with
-      | Wire_knowledge.Memory_store_present ord ->
+      | Wire_keeper_memory.Memory_store_present ord ->
           List.map
-            (fun (f : Wire_knowledge.keeper_ordinary_fact) ->
-              (f.memory_id, Wire_knowledge.memory_fact_category_to_string f.category))
+            (fun (f : Wire_keeper_memory.keeper_ordinary_fact) ->
+              (f.memory_id, Wire_keeper_memory.memory_fact_category_to_string f.category))
             ord.facts
-      | Wire_knowledge.Memory_store_absent
-      | Wire_knowledge.Memory_store_read_error _ ->
+      | Wire_keeper_memory.Memory_store_absent
+      | Wire_keeper_memory.Memory_store_read_error _ ->
           [])
   | Some _ | None -> []
 
 let lineage_activity_of_wire ~keeper ~facts
-    (activity : Wire_knowledge.keeper_memory_activity) : Memory_lineage.activity
+    (activity : Wire_keeper_memory.keeper_memory_activity) : Memory_lineage.activity
     =
   let claims_tbl = ordinary_claims_table ~keeper facts in
   {
@@ -166,7 +166,7 @@ let lineage_activity_of_wire ~keeper ~facts
   }
 
 let merge_pipeline_of_activity ~keeper
-    ~(activity : Wire_knowledge.keeper_memory_activity) ?facts
+    ~(activity : Wire_keeper_memory.keeper_memory_activity) ?facts
     ?selected_event_id () =
   if (not (String.equal activity.keeper keeper)) || activity.events = [] then
     None
@@ -178,16 +178,16 @@ let merge_pipeline_of_activity ~keeper
          ~fact_categories lineage_act)
 
 let merge_metrics_of_keeper ~keeper ~kind
-    ~(facts : Wire_knowledge.keeper_memory_facts option)
-    ~(activity : Wire_knowledge.keeper_memory_activity option) =
+    ~(facts : Wire_keeper_memory.keeper_memory_facts option)
+    ~(activity : Wire_keeper_memory.keeper_memory_activity option) =
   let cat_facts =
     match facts with
     | Some mf when String.equal mf.keeper keeper -> (
         match mf.ordinary with
-        | Wire_knowledge.Memory_store_present ord ->
+        | Wire_keeper_memory.Memory_store_present ord ->
             List.map category_fact_of_wire ord.facts
-        | Wire_knowledge.Memory_store_absent
-        | Wire_knowledge.Memory_store_read_error _ ->
+        | Wire_keeper_memory.Memory_store_absent
+        | Wire_keeper_memory.Memory_store_read_error _ ->
             [])
     | Some _ | None -> []
   in
@@ -204,16 +204,16 @@ let merge_metrics_of_keeper ~keeper ~kind
          ~activity:lineage_act)
 
 let world_edge_kind_of_wire = function
-  | Wire_knowledge.World_edge_supersedes -> Memory_lineage.World_supersedes
-  | Wire_knowledge.World_edge_refines -> Memory_lineage.World_refines
-  | Wire_knowledge.World_edge_contradicts -> Memory_lineage.World_contradicts
+  | Wire_world_memory.World_edge_supersedes -> Memory_lineage.World_supersedes
+  | Wire_world_memory.World_edge_refines -> Memory_lineage.World_refines
+  | Wire_world_memory.World_edge_contradicts -> Memory_lineage.World_contradicts
 
-let world_graph_of_world_memory (wm : Wire_knowledge.world_memory) =
+let world_graph_of_world_memory (wm : Wire_world_memory.world_memory) =
   if wm.claims = [] then None
   else
     let claims =
       List.map
-        (fun (c : Wire_knowledge.world_claim) : Memory_lineage.world_claim_node ->
+        (fun (c : Wire_world_memory.world_claim) : Memory_lineage.world_claim_node ->
           let stage =
             match Memory_lineage.world_claim_stage_of_string c.stage with
             | Some s -> s
@@ -232,7 +232,7 @@ let world_graph_of_world_memory (wm : Wire_knowledge.world_memory) =
     in
     let edges =
       List.map
-        (fun (e : Wire_knowledge.world_memory_edge) :
+        (fun (e : Wire_world_memory.world_memory_edge) :
              Memory_lineage.world_graph_edge ->
           {
             Memory_lineage.from_id = e.from_fact_id;
@@ -245,19 +245,19 @@ let world_graph_of_world_memory (wm : Wire_knowledge.world_memory) =
     Some (Memory_lineage.build_world_graph ~claims ~edges)
 
 let category_buckets_of_facts ~keeper
-    ~(facts : Wire_knowledge.keeper_memory_facts) ?internals () =
+    ~(facts : Wire_keeper_memory.keeper_memory_facts) ?internals () =
   if not (String.equal facts.keeper keeper) then []
   else
     match facts.ordinary with
-    | Wire_knowledge.Memory_store_present ord ->
+    | Wire_keeper_memory.Memory_store_present ord ->
         let norm s = String.lowercase_ascii (String.trim s) in
         let pending_norm =
           List.map norm (pending_molt_for ~keeper internals)
         in
         let tbl : (string, int * int) Hashtbl.t = Hashtbl.create 8 in
         List.iter
-          (fun (f : Wire_knowledge.keeper_ordinary_fact) ->
-            let raw = Wire_knowledge.memory_fact_category_to_string f.category in
+          (fun (f : Wire_keeper_memory.keeper_ordinary_fact) ->
+            let raw = Wire_keeper_memory.memory_fact_category_to_string f.category in
             let cat =
               if String.equal (String.trim raw) "" then "fact" else raw
             in
@@ -268,9 +268,9 @@ let category_buckets_of_facts ~keeper
             in
             let next =
               match f.basis with
-              | Wire_knowledge.Basis_derived _ -> (obs, drv + 1)
-              | Wire_knowledge.Basis_observed
-              | Wire_knowledge.Basis_observed_board _ ->
+              | Wire_keeper_memory.Basis_derived _ -> (obs, drv + 1)
+              | Wire_keeper_memory.Basis_observed
+              | Wire_keeper_memory.Basis_observed_board _ ->
                   (obs + 1, drv)
             in
             Hashtbl.replace tbl cat next)
@@ -288,31 +288,31 @@ let category_buckets_of_facts ~keeper
                in
                if tot_cmp <> 0 then tot_cmp
                else String.compare a.category b.category)
-    | Wire_knowledge.Memory_store_absent
-    | Wire_knowledge.Memory_store_read_error _ ->
+    | Wire_keeper_memory.Memory_store_absent
+    | Wire_keeper_memory.Memory_store_read_error _ ->
         []
 
-let merge_counts_of_activity (activity : Wire_knowledge.keeper_memory_activity)
+let merge_counts_of_activity (activity : Wire_keeper_memory.keeper_memory_activity)
     : Memory_charts.merge_activity_counts =
   List.fold_left
     (fun (acc : Memory_charts.merge_activity_counts)
-         (ev : Wire_knowledge.memory_activity_event) ->
+         (ev : Wire_keeper_memory.memory_activity_event) ->
       match ev.kind with
-      | Wire_knowledge.Activity_created ->
+      | Wire_keeper_memory.Activity_created ->
           { acc with created = acc.created + 1 }
-      | Wire_knowledge.Activity_reobserved ->
+      | Wire_keeper_memory.Activity_reobserved ->
           { acc with reobserved = acc.reobserved + 1 }
-      | Wire_knowledge.Activity_revised ->
+      | Wire_keeper_memory.Activity_revised ->
           { acc with revised = acc.revised + 1 }
-      | Wire_knowledge.Activity_absorbed ->
+      | Wire_keeper_memory.Activity_absorbed ->
           { acc with absorbed = acc.absorbed + 1 }
-      | Wire_knowledge.Activity_retracted ->
+      | Wire_keeper_memory.Activity_retracted ->
           { acc with retracted = acc.retracted + 1 }
-      | Wire_knowledge.Activity_removed ->
+      | Wire_keeper_memory.Activity_removed ->
           { acc with removed = acc.removed + 1 }
-      | Wire_knowledge.Activity_invalidated ->
+      | Wire_keeper_memory.Activity_invalidated ->
           { acc with invalidated = acc.invalidated + 1 }
-      | Wire_knowledge.Activity_relation_unavailable ->
+      | Wire_keeper_memory.Activity_relation_unavailable ->
           { acc with unconfirmed = acc.unconfirmed + 1 })
     {
       Memory_charts.created = 0;
@@ -327,7 +327,7 @@ let merge_counts_of_activity (activity : Wire_knowledge.keeper_memory_activity)
     activity.events
 
 let merge_velocity_of_activity
-    (activity : Wire_knowledge.keeper_memory_activity) :
+    (activity : Wire_keeper_memory.keeper_memory_activity) :
     Memory_flow.merge_velocity_input =
   let by_rev : (int, float * int * int) Hashtbl.t = Hashtbl.create 16 in
   let min_ts = ref None in
@@ -349,7 +349,7 @@ let merge_velocity_of_activity
     | Some prev -> if rev > prev then max_rev := Some rev
   in
   List.iter
-    (fun (ev : Wire_knowledge.memory_activity_event) ->
+    (fun (ev : Wire_keeper_memory.memory_activity_event) ->
       if Memory_instant.known ev.recorded_at_unix then begin
         update_bounds ~rev:ev.revision ev.recorded_at_unix;
         let prev_ts, prev_cons, prev_rem =
@@ -360,15 +360,15 @@ let merge_velocity_of_activity
         let ts = Float.min prev_ts ev.recorded_at_unix in
         let cons, rem =
           match ev.kind with
-          | Wire_knowledge.Activity_revised | Wire_knowledge.Activity_absorbed ->
+          | Wire_keeper_memory.Activity_revised | Wire_keeper_memory.Activity_absorbed ->
               (prev_cons + 1, prev_rem)
-          | Wire_knowledge.Activity_retracted
-          | Wire_knowledge.Activity_removed
-          | Wire_knowledge.Activity_invalidated ->
+          | Wire_keeper_memory.Activity_retracted
+          | Wire_keeper_memory.Activity_removed
+          | Wire_keeper_memory.Activity_invalidated ->
               (prev_cons, prev_rem + 1)
-          | Wire_knowledge.Activity_created
-          | Wire_knowledge.Activity_reobserved
-          | Wire_knowledge.Activity_relation_unavailable ->
+          | Wire_keeper_memory.Activity_created
+          | Wire_keeper_memory.Activity_reobserved
+          | Wire_keeper_memory.Activity_relation_unavailable ->
               (prev_cons, prev_rem)
         in
         Hashtbl.replace by_rev ev.revision (ts, cons, rem)
@@ -398,20 +398,20 @@ let merge_velocity_of_activity
     window;
   }
 
-let event_references_fact ~memory_id (ev : Wire_knowledge.memory_activity_event)
+let event_references_fact ~memory_id (ev : Wire_keeper_memory.memory_activity_event)
     =
   let has_id xs =
     List.exists
-      (fun (f : Wire_knowledge.memory_activity_fact) ->
+      (fun (f : Wire_keeper_memory.memory_activity_fact) ->
         String.equal f.memory_id memory_id)
       xs
   in
   has_id ev.after || has_id ev.before
 
 let find_latest_event_for_fact ~memory_id
-    (activity : Wire_knowledge.keeper_memory_activity) =
-  let better (best : Wire_knowledge.memory_activity_event)
-      (cur : Wire_knowledge.memory_activity_event) =
+    (activity : Wire_keeper_memory.keeper_memory_activity) =
+  let better (best : Wire_keeper_memory.memory_activity_event)
+      (cur : Wire_keeper_memory.memory_activity_event) =
     let tc = Option.compare Float.compare
         (Memory_instant.observed cur.recorded_at_unix)
         (Memory_instant.observed best.recorded_at_unix) in
@@ -434,13 +434,13 @@ let mermaid_source ?tz_offset_sec ~ko ?now ~kind chart =
   match chart with
   | Memory_lineage.Single_lineage lineage -> (
       match kind with
-      | Knowledge_store.Diagram_pele_card ->
+      | Knowledge_state.Diagram_pele_card ->
           Memory_lineage.transition_mermaid ?tz_offset_sec ~ko ?now lineage
-      | Knowledge_store.Diagram_formation_tree
-      | Knowledge_store.Diagram_category_graph
-      | Knowledge_store.Diagram_merge_pipeline
-      | Knowledge_store.Diagram_merge_metrics
-      | Knowledge_store.Diagram_world_graph ->
+      | Knowledge_state.Diagram_formation_tree
+      | Knowledge_state.Diagram_category_graph
+      | Knowledge_state.Diagram_merge_pipeline
+      | Knowledge_state.Diagram_merge_metrics
+      | Knowledge_state.Diagram_world_graph ->
           Memory_lineage.mermaid ?tz_offset_sec ~ko ?now lineage)
   | Memory_lineage.Category_graph _
   | Memory_lineage.Merge_pipeline _
@@ -474,7 +474,7 @@ let render_mermaid_fallback ?tz_offset_sec ~ko ?now ~max_width ~kind chart =
   match Mermaid.render_adaptive ~cols src with
   | Ok rows -> (rows, None)
   | Error failure ->
-      let raw_lines = Knowledge_store.wrap_lines ~max_width:cols src in
+      let raw_lines = Knowledge_memory_reading.wrap_lines ~max_width:cols src in
       (raw_lines, Some (mermaid_failure_note ~ko failure))
 
 let render_tree_lines ?tz_offset_sec ~ko ?now ?keeper_name ~max_width chart =
@@ -489,18 +489,18 @@ let copy_source_of_chart ?tz_offset_sec ~ko ?now ?keeper_name ~max_width ~kind
     |> String.concat "\n"
   in
   match mode with
-  | Knowledge_store.Diagram_mode_tree -> tree_text ()
-  | Knowledge_store.Diagram_mode_mermaid ->
+  | Knowledge_state.Diagram_mode_tree -> tree_text ()
+  | Knowledge_state.Diagram_mode_mermaid ->
       mermaid_source ?tz_offset_sec ~ko ?now ~kind chart
-  | Knowledge_store.Diagram_mode_auto -> (
+  | Knowledge_state.Diagram_mode_auto -> (
       match kind with
-      | Knowledge_store.Diagram_pele_card ->
+      | Knowledge_state.Diagram_pele_card ->
           mermaid_source ?tz_offset_sec ~ko ?now ~kind chart
-      | Knowledge_store.Diagram_formation_tree
-      | Knowledge_store.Diagram_category_graph
-      | Knowledge_store.Diagram_merge_pipeline
-      | Knowledge_store.Diagram_merge_metrics
-      | Knowledge_store.Diagram_world_graph ->
+      | Knowledge_state.Diagram_formation_tree
+      | Knowledge_state.Diagram_category_graph
+      | Knowledge_state.Diagram_merge_pipeline
+      | Knowledge_state.Diagram_merge_metrics
+      | Knowledge_state.Diagram_world_graph ->
           tree_text ())
 
 (* --- Single-SSOT Screen Geometry (matches Chrome + Knowledge + Keepers) --- *)
@@ -550,8 +550,8 @@ let chrome_body_rect (m : Model.t) =
                 | Some name -> name
                 | None -> Drafts.target_keeper_key sized_model.drafts)
           in
-          let phase = Chat_transcript.live_chat_phase ~model:sized_model ~keeper in
-          let pending_tx = Chat_transcript.composer_pending_tx_of_phase phase in
+          let phase = Chat_live_phase.live_chat_phase ~model:sized_model ~keeper in
+          let pending_tx = Chat_live_phase.composer_pending_tx_of_phase phase in
           let comp_st : Composer.state =
             {
               target_keeper = keeper;
@@ -660,7 +660,7 @@ let active_memory_scope_rect (m : Model.t) =
                        compact widths (< 104 cols) and wide panes share the
                        exact same geometry and never drop [.] / [Ctrl+O]. *)
                     let has_keeper =
-                      Option.is_some (Fleet_store.find_keeper ~name m.fleet)
+                      Option.is_some (Fleet_state.find_keeper ~name m.fleet)
                     in
                     let content =
                       keeper_memory_content_of_tabs_body ~model:m ~name
@@ -710,35 +710,35 @@ let active_memory_keeper (m : Model.t) =
 let active_diagram (m : Model.t) =
   match active_memory_scope_rect m, m.knowledge.memory_diagram with
   | Some (keeper_opt, _), Some d
-    when Knowledge_store.memory_diagram_matches_scope ~keeper_opt d ->
+    when Knowledge_memory_store.memory_diagram_matches_scope ~keeper_opt d ->
       Some d
   | (Some _ | None), (Some _ | None) -> None
 
 let can_render_png_in_rect ~(content_rect : Rect.t)
-    (d : Knowledge_store.memory_diagram_state) =
-  if not (Knowledge_store.equal_memory_diagram_mode d.mode Diagram_mode_auto)
+    (d : Knowledge_state.memory_diagram_state) =
+  if not (Knowledge_state.equal_memory_diagram_mode d.mode Diagram_mode_auto)
   then false
   else
-    match Knowledge_store.memory_diagram_rendered d with
-    | Some (Knowledge_store.Diagram_pele_png _) ->
+    match Knowledge_memory_store.memory_diagram_rendered d with
+    | Some (Knowledge_state.Diagram_pele_png _) ->
         let _, after_hdr = Rect.split_v content_rect ~top_h:1 in
         after_hdr.w >= min_graphic_cols && after_hdr.h >= min_graphic_rows
-    | Some (Knowledge_store.Diagram_text _) | None -> false
+    | Some (Knowledge_state.Diagram_text _) | None -> false
 
 let diagram_body_rect ~(content_rect : Rect.t)
-    (d : Knowledge_store.memory_diagram_state) =
+    (d : Knowledge_state.memory_diagram_state) =
   if Rect.is_empty content_rect then (Rect.empty, false)
   else
     let _, after_hdr = Rect.split_v content_rect ~top_h:1 in
     if Rect.is_empty after_hdr then (Rect.empty, false)
     else
       let has_note =
-        match Knowledge_store.memory_diagram_rendered d with
-        | Some (Knowledge_store.Diagram_text { note = Some n; _ })
+        match Knowledge_memory_store.memory_diagram_rendered d with
+        | Some (Knowledge_state.Diagram_text { note = Some n; _ })
           when not (String.equal (String.trim n) "") ->
             after_hdr.h >= 2
-        | Some (Knowledge_store.Diagram_text _) -> false
-        | Some (Knowledge_store.Diagram_pele_png _) ->
+        | Some (Knowledge_state.Diagram_text _) -> false
+        | Some (Knowledge_state.Diagram_pele_png _) ->
             (not (can_render_png_in_rect ~content_rect d)) && after_hdr.h >= 2
         | None -> false
       in
@@ -750,7 +750,7 @@ let diagram_body_rect ~(content_rect : Rect.t)
 let active_diagram_body_rect (m : Model.t) =
   match active_memory_scope_rect m, m.knowledge.memory_diagram with
   | Some (keeper_opt, content_rect), Some d
-    when Knowledge_store.memory_diagram_matches_scope ~keeper_opt d ->
+    when Knowledge_memory_store.memory_diagram_matches_scope ~keeper_opt d ->
       let body, _ = diagram_body_rect ~content_rect d in
       if Rect.is_empty body then None else Some body
   | (Some _ | None), (Some _ | None) -> None

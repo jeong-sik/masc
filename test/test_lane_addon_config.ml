@@ -714,8 +714,8 @@ let unreadable_worker_defers_reconciliation () = with_directory (fun root packag
   ignore (only_declaration (snapshot ())))
 
 let carried_packages_are_complete_manifests () = with_directory (fun _root packages _directory ->
-  check (list string) "every carried image copies the same two shared modules"
-    ["exact_worker.py"; "protocol.py"]
+  check (list string) "the image carries the worker, wire contract and MCP transport"
+    ["exact_worker.py"; "lane_worker_wire.py"; "protocol.py"]
     (List.map (fun (file : Lane_addon_carried.file) -> file.path) Lane_addon_carried.shared_files);
   List.iter (fun id ->
       let name = Lane_addon_carried.name id in
@@ -743,7 +743,7 @@ let carried_packages_are_complete_manifests () = with_directory (fun _root packa
                    check string (name ^ " is the host variant of the package its manifest declares")
                      (package.id ^ "-host") name
                | Lane_addon_carried.Webhook | Lane_addon_carried.Camera | Lane_addon_carried.Operator_quiz
-               | Lane_addon_carried.Signal_triggers ->
+               | Lane_addon_carried.Signal_triggers | Lane_addon_carried.Trpg_table ->
                    check string (name ^ " declares its own id") name package.id
                | Lane_addon_carried.Candle_appraiser -> failf "%s: expected a container package" name);
               (* Every install puts masc-addon-worker beside masc, so only the
@@ -1724,10 +1724,10 @@ visibilities = ["public"]
   let grant fields = declaration ("timezone = \"Asia/Seoul\"\n\n[[binding.records]]\n" ^ fields) in
   grant "source_id = \"notes\"\nkind = \"board\"\n";
   check_refusal "a Board grant without visibilities is refused" path
-    "binding.records: visibilities requires a non-empty array";
+    "binding.records: record grant fields mismatch (missing=[visibilities])";
   grant "source_id = \"wiki\"\nkind = \"wiki\"\npaths = [\"docs/\"]\n";
   check_refusal "a wiki grant with paths is refused" path
-    "binding.records: a record grant has no key paths";
+    "binding.records: record grant fields mismatch (unknown=[paths])";
   grant "source_id = \"board\"\nkind = \"wiki\"\n";
   check_refusal "a second grant under a granted source_id is refused" path
     "binding.records: records names the same source_id twice")

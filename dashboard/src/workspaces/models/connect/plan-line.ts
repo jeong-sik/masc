@@ -3,7 +3,8 @@
 import { useState, type SyntheticEvent } from 'react'
 import { resolveCopy, type BilingualCopy } from '../../../lib/copy'
 import { html } from '../../../lib/html'
-import type { ModelSettings } from '../model-types'
+import { ContextDropLine, dropWith, type ContextDrop } from '../context-drop'
+import { orderNamed, type ModelSettings } from '../model-types'
 import { effortWords, say } from '../words'
 import { Press, showWhole } from './connect-parts'
 import { FIRST_ORDER, planWords, type CallPlan, type Picked, type Placeable } from './connect-plan'
@@ -65,6 +66,14 @@ function PlanChoice({ settings, placeable, plan, picked, onPick }: PlanLineProps
   `
 }
 
+/** What the order loses of its context. A service comes into the settings with its first account, so until then only its offers say how large its models are. */
+function dropFor(settings: ModelSettings, { offers }: Placeable, plan: CallPlan): ContextDrop | null {
+  if (plan.kind !== 'join') return null
+  const order = orderNamed(settings, plan.order)
+  const size = offers.find(({ model }) => model === plan.first.model)?.window
+  return order && typeof size === 'number' ? dropWith(settings, order, [size]) : null
+}
+
 export interface PlanLineProps {
   readonly settings: ModelSettings
   readonly placeable: Placeable
@@ -77,11 +86,12 @@ export interface PlanLineProps {
 }
 
 export function PlanLine(props: PlanLineProps) {
-  const { placeable, plan, turn } = props
+  const { settings, placeable, plan, turn } = props
   const [isChoosing, setChoosing] = useState(false)
   // That of `untouched` is the same for every service, and the window says it once.
   const says = [plan.kind === 'untouched' ? null : planWords(plan), turn].filter((words) => words !== null)
   if (says.length === 0) return null
+  const drop = dropFor(settings, placeable, plan)
   const canChoose = plan.kind !== 'called' && plan.kind !== 'untouched' && placeable.suggested !== null
   return html`
     <div className="mdl-plan">
@@ -89,6 +99,7 @@ export function PlanLine(props: PlanLineProps) {
         ${says.map((words) => resolveCopy(words)).join(' ')}
         ${canChoose && !isChoosing && html`${' '}<${Press} look="quiet" label=${say('넣을 곳과 모델 바꾸기', 'Change where it goes, and the model')} onPress=${() => setChoosing(true)}>${say('바꾸기', 'Change')}<//>`}
       </p>
+      ${drop && html`<${ContextDropLine} drop=${drop} />`}
       ${canChoose && isChoosing && html`<${PlanChoice} ...${props} />`}
     </div>
   `

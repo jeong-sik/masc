@@ -28,7 +28,7 @@ let warn_ignored_config_root_full_catalogs
     if Option.is_some (existing_file path)
     then
       Log.Misc.warn
-        "model_catalog: ignoring retired config-root full catalog %s; the AGENT_CORE embedded catalog is the only place a provider or model fact is written"
+        "model_catalog: ignoring retired config-root full catalog %s; only the catalog built into AGENT_CORE is read"
         path)
 
 (* A config-load failure (runtime.toml) must not be reported
@@ -718,7 +718,6 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
       threshold.value
       (source_to_string threshold.source));
   Keeper_task_owner_backend.install_hooks ();
-  Server_dashboard_http_execution_surfaces.install_task_mutation_cache_invalidation ();
   Server_dashboard_http.install_goal_projection_observer ();
   Server_gate_connector_broadcast.install ~sw;
   External_activity_capture.install ~sw;
@@ -1646,7 +1645,6 @@ let claim_and_start_keeper_persistence
       ~access
       ~sw
       ~clock
-      ~mono_clock
       ~net
       ~proc_mgr
       state
@@ -1711,7 +1709,6 @@ let claim_and_start_keeper_persistence
       ~claimed_persistence
       ~sw
       ~clock
-      ~mono_clock
       ~net
       ~proc_mgr
       state
@@ -1996,7 +1993,6 @@ let activate_owner_state
       ?(boot_stage = fun _ -> ())
       ~sw
       ~clock
-      ~mono_clock
       ~net
       ~proc_mgr
       (initialized : initialized_owner_state)
@@ -2066,7 +2062,6 @@ let activate_owner_state
     ~access:initialized.access
     ~sw
     ~clock
-    ~mono_clock
     ~net
     ~proc_mgr
     state;
@@ -2188,7 +2183,41 @@ let boot_stage_recorder () =
     record ()
 ;;
 
-let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
+(* The first read of a Task's history builds the page index ([Task.history])
+   and the events index ([masc_task_history]) from the whole journal, hundreds
+   of megabytes in a long-lived workspace. Building both at boot keeps that
+   wait away from the person who asks first. *)
+let warm_task_history config =
+  let started = Time_compat.now () in
+  let read () =
+    let page = Task.History_page.read ~config ~task_id:"__prewarm__" ~max_events:1 () in
+    ignore
+      (Task.Tool.task_history_events_json config ~task_id:"__prewarm__" ~limit:1
+       : Yojson.Safe.t);
+    page
+  in
+  match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ read with
+  | Ok _ ->
+    Log.Server.info "task history indexes built in %.0fms"
+      ((Time_compat.now () -. started) *. 1000.0)
+  | Error error ->
+    let detail =
+      match error with
+      | Task.History_page.Invalid_request -> "invalid history request"
+      | Invalid_cursor -> "invalid history cursor"
+      | Source_changed -> "the history changed while it was read"
+      | Invalid_event { file; offset } ->
+        Printf.sprintf "invalid history event file=%S offset=%d" file offset
+      | Invalid_layout { entry } -> Printf.sprintf "invalid history layout entry=%S" entry
+      | Source_unavailable -> "the history is unavailable"
+    in
+    Log.Server.warn "task history indexes were not built: %s" detail
+  | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+  | exception exn ->
+    Log.Server.warn "task history indexes were not built: %s" (Printexc.to_string exn)
+;;
+
+let run_auxiliary_startup ~sw ~clock ~net ~env ~access ~boot_stage
     ~ready_notification ~startup_banner state =
   let failures =
     Server_auxiliary_startup.run_all Server_auxiliary_startup.global
@@ -2228,8 +2257,6 @@ let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
               , fun walk -> Keeper_board_attention_partition.heap_root (fun value -> walk (Some value)) )
             ; ( "activity_graph_caches"
               , fun walk -> Activity_graph.heap_root (fun value -> walk (Some value)) )
-            ; ( "telemetry_trajectory_summaries"
-              , fun walk -> Telemetry_unified.heap_root (fun value -> walk (Some value)) )
             ])
       ; owner_lanes = (fun () ->
           boot_stage "post_ready_lanes.begin";
@@ -2252,42 +2279,9 @@ let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
           Server_telegram_in_process_gateway.start ~sw ~env ~state;
           boot_stage "telegram_gateway.end")
       ; startup_banner
-      ; execution_refresh = (fun () ->
-          Server_dashboard_http.start_execution_refresh_loop ~state ~sw ~clock ~net ~mono_clock)
-      ; transport_health_refresh = (fun () ->
-          Server_dashboard_http.start_transport_health_refresh_loop ~state ~sw ~clock)
-      ; execution_trust_refresh = (fun () ->
-          Server_dashboard_http.start_execution_trust_refresh_loop ~state ~sw ~clock)
-      ; operator_snapshot_refresh = (fun () ->
-          Server_dashboard_http.start_operator_snapshot_refresh_loop ~state ~sw ~clock ~mono_clock)
-      ; operator_digest_refresh = (fun () ->
-          Server_dashboard_http.start_operator_digest_refresh_loop ~state ~sw ~clock ~mono_clock)
-      ; shell_prewarm = (fun () ->
-          Atomic.set Server_dashboard_http.shell_warming true;
-          Eio.Fiber.fork ~sw (fun () ->
-            Eio.Switch.run ~name:"dashboard-shell-prewarm" @@ fun _ ->
-            let outer_timeout_sec =
-              Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_sec ()
-            in
-            try
-               match
-                 Watched_work.run
-                   ~watcher:(fun () ->
-                     Eio.Time.sleep clock outer_timeout_sec;
-                     Error `Timeout)
-                   (fun () ->
-                      Server_dashboard_http.warm_dashboard_surfaces state;
-                      Ok ())
-               with
-               | Ok () -> ()
-               | Error `Timeout ->
-                 Log.Dashboard.warn "dashboard surfaces pre-warm timed out (%.1fs)"
-                   outer_timeout_sec
-             with
-             | Eio.Cancel.Cancelled _ as e -> raise e
-             | exn ->
-                 Log.Dashboard.warn "dashboard surfaces pre-warm failed: %s"
-                 (Printexc.to_string exn)))
+      ; task_history_prewarm = (fun () ->
+          let config = Mcp_server.workspace_config state in
+          Eio.Fiber.fork ~sw (fun () -> warm_task_history config))
       }
   in
   match failures with
@@ -2328,7 +2322,7 @@ let start_engine ~sw ~runtime_sw ~env ?input_base_path ~accept_store_quarantine 
           ~accept_store_quarantine ~clock ~mono_clock ~net ~domain_mgr ~proc_mgr ~fs ()
       in
       let activated =
-        activate_owner_state ~boot_stage ~sw ~clock ~mono_clock ~net ~proc_mgr initialized
+        activate_owner_state ~boot_stage ~sw ~clock ~net ~proc_mgr initialized
       in
       boot_stage "owner_publication.begin";
       publish_server_state activated.state;
@@ -2346,7 +2340,6 @@ let start_engine ~sw ~runtime_sw ~env ?input_base_path ~accept_store_quarantine 
       run_auxiliary_startup
         ~sw
         ~clock
-        ~mono_clock
         ~net
         ~env
         ~access

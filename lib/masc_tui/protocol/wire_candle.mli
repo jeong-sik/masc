@@ -1,0 +1,117 @@
+(** Candle ledger wire codecs. *)
+
+val candle_ledger_path : ?limit:int -> unit -> string
+
+(** {1 Fleet Candle Ledger (GraphQL [Query.candleLedger])} *)
+
+type candle_ledger_state =
+  | Ledger_present
+  | Ledger_missing
+  | Ledger_unavailable of string
+
+type candle_allocation = {
+  keeper : string;
+  amount_milli : int;
+  weight : int;
+}
+
+type candle_event_kind =
+  | Candle_paid of {
+      goal_id : string;
+      total_milli : int;
+      allocations : candle_allocation list;
+    }
+  | Candle_purchased of { keeper : string; item : string; amount_milli : int; equipped : bool }
+  | Candle_granted of { keeper : string; amount_milli : int; reason : string }
+  | Candle_gifted of {
+      from_keeper : string;
+      to_keeper : string;
+      amount_milli : int;
+      reason : string;
+    }
+  | Candle_gifted_item of {
+      from_keeper : string;
+      to_keeper : string;
+      item : string;
+    }
+  | Candle_equipped of { keeper : string; slot : string; choice : string }
+  | Candle_half_life_set of {
+      mode : string;
+      half_life_hours : int option;
+      half_life_sec : float option;
+    }
+  | Candle_snapshot of {
+      goal_id : string;
+      title : string;
+      linked_task_count : int;
+    }
+  | Candle_payout_owed of { goal_id : string }
+  | Candle_candidates of {
+      goal_id : string;
+      observation : string;
+      candidate_task_count : int;
+      candidate_keeper_count : int;
+    }
+  | Candle_candidates_fenced of {
+      goal_id : string;
+      observation : string;
+      candidate_task_count : int;
+      candidate_keeper_count : int;
+    }
+  | Candle_window_held of { goal_id : string; task_count : int }
+  | Candle_window_released of { goal_id : string }
+  | Candle_unattributed of {
+      goal_id : string;
+      reason : string;
+      observation : string;
+      diagnostic_hint : string option;
+    }
+  | Candle_payout_failed of { goal_id : string; due_date : string }
+
+type candle_event = {
+  seq : int;
+  at_unix : float;
+  kind : candle_event_kind;
+}
+
+type candle_balance_row = {
+  keeper : string;
+  balance_milli : int;
+  decayed_milli : string;
+  last_event_unix : float option;
+  owned_items : string list;
+}
+
+type candle_diagnostics = {
+  unattributed_count : int;
+  backlog_fenced_count : int;
+  zero_linked_tasks_goals : int;
+  held_windows_count : int;
+}
+
+type candle_ledger = {
+  ledger_state : candle_ledger_state;
+  total_events : int;
+  balance_error : string option;
+  policy_configuration : string;
+  pricing_mode : string;
+  disabled_reason : string option;
+  half_life_sec : float option;
+  issued_milli : string;
+  burned_milli : string;
+  circulating_milli : string;
+  total_supply_milli : string;
+  active_keepers : int;
+  diagnostics : candle_diagnostics;
+  balances : candle_balance_row list;
+  recent_events : candle_event list;
+}
+
+type candle_ledger_read =
+  | Candle_ledger_ready of candle_ledger
+  | Candle_ledger_unavailable of { reason : string }
+
+val decode_candle_ledger_read :
+  Yojson.Safe.t -> (candle_ledger_read, string) result
+
+val decode_candle_ledger : Yojson.Safe.t -> (candle_ledger, string) result

@@ -130,7 +130,7 @@ function writeChain(settings: ModelSettings, chain: ChainRef): readonly Change[]
 
 function chainEdit(
   chain: ChainRef,
-  says: BilingualCopy,
+  { says, deed }: Pick<Edit, 'says' | 'deed'>,
   change: (steps: Steps, settings: ModelSettings) => Steps | null,
   drafts: readonly StepDraft[] = [],
 ): Edit {
@@ -139,6 +139,7 @@ function chainEdit(
     also: offersSaid(drafts),
     title: chainWords(chain),
     says,
+    deed,
     draw: (settings) => {
       const described = drawDescribed(settings, drafts)
       return drawSteps(described, chain, (steps) => change(steps, described))
@@ -152,7 +153,10 @@ export function moveStep(chain: ChainRef, at: StepAt, step: ModelStep, to: numbe
   const model = modelWords(step)
   return chainEdit(
     chain,
-    { ko: `${where.ko}에서 ${model.ko} 모델을 ${to + 1}번으로 옮겼습니다.`, en: `Moved ${model.en} to number ${to + 1} in ${where.en}.` },
+    {
+      says: { ko: `${where.ko}에서 ${model.ko} 모델을 ${to + 1}번으로 옮겼습니다.`, en: `Moved ${model.en} to number ${to + 1} in ${where.en}.` },
+      deed: { ko: `${where.ko}에서 ${model.ko} 모델을 ${to + 1}번으로 옮긴 것`, en: `moving ${model.en} to number ${to + 1} in ${where.en}` },
+    },
     (steps) => {
       const from = locate(steps, at)
       if (from === -1) return null
@@ -168,7 +172,10 @@ export function putStep(chain: ChainRef, at: StepAt, was: StepDraft, draft: Step
   const model = modelWords(draft)
   return chainEdit(
     chain,
-    { ko: `${where.ko}의 ${at.index + 1}번을 ${model.ko} 모델로 저장했습니다.`, en: `Saved number ${at.index + 1} of ${where.en} as ${model.en}.` },
+    {
+      says: { ko: `${where.ko}의 ${at.index + 1}번을 ${model.ko} 모델로 저장했습니다.`, en: `Saved number ${at.index + 1} of ${where.en} as ${model.en}.` },
+      deed: { ko: `${where.ko}의 ${at.index + 1}번을 ${model.ko} 모델로 저장한 것`, en: `saving number ${at.index + 1} of ${where.en} as ${model.en}` },
+    },
     (steps, settings) => {
       const index = locate(steps, at)
       return index === -1
@@ -187,12 +194,21 @@ function modelsWords(steps: readonly Parameters<typeof modelWords>[0][]): Biling
     : { ko: `모델 ${steps.length}개를`, en: `${steps.length} models` }
 }
 
+function addingWords(chain: ChainRef, added: readonly Parameters<typeof modelWords>[0][]): BilingualCopy {
+  const where = chainWords(chain)
+  const what = modelsWords(added)
+  return { ko: `${where.ko}에 ${what.ko} 더한 것`, en: `adding ${what.en} to ${where.en}` }
+}
+
 export function addSteps(chain: ChainRef, drafts: readonly StepDraft[]): Edit {
   const where = chainWords(chain)
   const what = modelsWords(drafts)
   return chainEdit(
     chain,
-    { ko: `${where.ko}에 ${what.ko} 더했습니다.`, en: `Added ${what.en} to ${where.en}.` },
+    {
+      says: { ko: `${where.ko}에 ${what.ko} 더했습니다.`, en: `Added ${what.en} to ${where.en}.` },
+      deed: addingWords(chain, drafts),
+    },
     (steps, settings) => [...steps, ...drafts.map((draft) => drawStep(settings, draft))],
     drafts,
   )
@@ -203,7 +219,10 @@ export function removeSteps(chain: ChainRef, out: readonly { readonly at: StepAt
   const what = modelsWords(out.map(({ step }) => step))
   return chainEdit(
     chain,
-    { ko: `${where.ko}에서 ${what.ko} 뺐습니다.`, en: `Removed ${what.en} from ${where.en}.` },
+    {
+      says: { ko: `${where.ko}에서 ${what.ko} 뺐습니다.`, en: `Removed ${what.en} from ${where.en}.` },
+      deed: { ko: `${where.ko}에서 ${what.ko} 뺀 것`, en: `removing ${what.en} from ${where.en}` },
+    },
     (steps) => {
       const gone = out.map(({ at }) => locate(steps, at))
       return gone.every((index) => index === -1) ? null : steps.filter((_, index) => !gone.includes(index))
@@ -238,8 +257,17 @@ export function withoutWrong({ edit, why }: Unsaved, stored: ModelSettings): { r
   const left = draw(stored)
   const written = [chainTarget(chain)]
   if (!left || holdSame(heldBy(written, left), heldBy(written, stored))) return null
+  const had = stepsOf(stored, chain)
   const where = chainWords(chain)
   const what = modelsWords(out.map(({ step }) => step))
   const says = { ko: `${where.ko}에서 ${what.ko} 빼고 저장했습니다.`, en: `Saved ${where.en} without ${what.en}.` }
-  return { count: out.length, edit: { ...edit, says, draw } }
+  const were = new Set(stepKeys(had ?? []))
+  const newIn = (list: Steps) => stepKeys(list).flatMap((key, index) => (were.has(key) ? [] : [index]))
+  const leftSteps = stepsOf(left, chain) ?? []
+  const added = newIn(leftSteps).flatMap((index) => leftSteps[index] ?? [])
+  // An order that was made is made without them too. Of a list there was, all is done when only steps it had before are out.
+  const deed = had === null || !newIn(steps).some((index) => wrong.has(index)) ? edit.deed
+    : added.length > 0 ? addingWords(chain, added)
+    : { ko: `${where.ko}에서 ${what.ko} 빼고 저장한 것`, en: `saving ${where.en} without ${what.en}` }
+  return { count: out.length, edit: { ...edit, says, deed, draw } }
 }

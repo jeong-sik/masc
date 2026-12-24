@@ -12,7 +12,7 @@ val snapshot_read :
   ?include_summary_fields:bool ->
   ?lightweight_summary:bool ->
   audience:Dashboard_projection_read.audience ->
-  'a context -> Dashboard_projection_cache.snapshot_read
+  'a context -> Operator_control_snapshot.snapshot_read
 
 val snapshot_json :
   ?read_policy:Dashboard_projection_read.t ->

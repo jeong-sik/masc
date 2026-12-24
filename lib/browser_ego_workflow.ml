@@ -405,10 +405,6 @@ type outcome =
       native_error : native_error option; pages : pages option;
       refused_before_press : Release.resolution option }
 open Result.Syntax
-let object_fields allowed = function
-  | `Assoc fields when List.for_all (fun (key,_) -> List.mem key allowed) fields
-      && List.length fields=List.length (List.sort_uniq String.compare (List.map fst fields)) -> Ok fields
-  | _ -> Error "invalid native workflow receipt fields"
 let get key fields = Option.to_result ~none:("workflow receipt lacks " ^ key) (List.assoc_opt key fields)
 let text key fields = let* value=get key fields in match value with `String text -> Ok text
   | _ -> Error ("workflow receipt has invalid " ^ key)
@@ -431,7 +427,8 @@ let optional_bool key fields = match List.assoc_opt key fields with
   | Some (`Bool value) -> Ok (Some value)
   | Some _ -> Error ("invalid native " ^ key ^ " observation")
 let native_dialog value =
-  let* fields=object_fields ["type";"message";"defaultPrompt";"url";"frameId";"hasBrowserHandler"] value in
+  let* fields=Json_decode_fields.object_fields ~context:"native dialog" ~required:["type";"message"]
+    ~optional:["defaultPrompt";"url";"frameId";"hasBrowserHandler"] value in
   let* kind=text "type" fields in
   let* kind=Option.to_result ~none:"invalid native dialog type" (Browser_surface.dialog_kind_of_wire kind) in
   let* message=text "message" fields in
@@ -441,7 +438,7 @@ let native_dialog value =
   Ok {kind;message;default_prompt;url;frame_id;has_browser_handler}
 let native_error fields = match List.assoc_opt "eventError" fields,List.assoc_opt "nativeError" fields with
   | Some value,None ->
-    let* fields=object_fields ["name";"code";"timeoutMs"] value in
+    let* fields=Json_decode_fields.object_fields ~context:"popup event error" ~required:[] ~optional:["name";"code";"timeoutMs"] value in
     let* name=optional_text "name" fields in let* code=optional_text "code" fields in
     let* timeout_ms=match List.assoc_opt "timeoutMs" fields with
       | None -> Ok None | Some _ -> timeout_ms fields |> Result.map Option.some in
@@ -454,19 +451,21 @@ let native_error fields = match List.assoc_opt "eventError" fields,List.assoc_op
       | _ -> Error "native error is not an object" in
     match code with
     | "EGO_PAGE_DIALOG_OPENED" ->
-    let* fields=object_fields ["code";"method";"sessionId";"dialog"] value in
+    let* fields=Json_decode_fields.object_fields ~context:"native error" ~required:["code";"method";"sessionId";"dialog"] value in
     let* method_=text "method" fields in let* session_id=text "sessionId" fields in
     let* value=get "dialog" fields in let* dialog=native_dialog value in
     Ok (Some (Page_dialog_opened {method_;session_id;dialog}))
     | "EGO_PAGE_EVALUATION_TIMED_OUT" ->
-    let* fields=object_fields ["code";"timeoutMs";"executionStopped";"mayHaveLateEffects";"pageResponsive"] value in
+    let* fields=Json_decode_fields.object_fields ~context:"native error"
+      ~required:["code";"timeoutMs";"executionStopped";"mayHaveLateEffects";"pageResponsive"] value in
     let* timeout_ms=timeout_ms fields in
     let* execution_stopped=bool "executionStopped" fields in
     let* may_have_late_effects=bool "mayHaveLateEffects" fields in
     let* page_responsive=bool "pageResponsive" fields in
     Ok (Some (Evaluation_timed_out {timeout_ms;execution_stopped;may_have_late_effects;page_responsive}))
     | "EGO_NAVIGATION_TIMEOUT" ->
-    let* fields=object_fields ["code";"timeoutMs";"committed";"url";"readyState";"waitUntil"] value in
+    let* fields=Json_decode_fields.object_fields ~context:"native error" ~required:["code";"timeoutMs";"committed";"waitUntil"]
+      ~optional:["url";"readyState"] value in
     let* timeout_ms=timeout_ms fields in let* committed=bool "committed" fields in
     let* url=optional_text "url" fields in let* ready_state=optional_text "readyState" fields in
     let* requested=text "waitUntil" fields in
@@ -482,7 +481,8 @@ let validate_native_error value =
   | Some _ -> Ok value
   | None -> Error "missing native SDK diagnostic"
 let saved_fetch_receipt filename value =
-  let* fields=object_fields ["ok";"status";"statusText";"url";"headers";"downloadId";"suggestedFilename";"source"] value in
+  let* fields=Json_decode_fields.object_fields ~context:"saved fetch receipt"
+    ~required:["ok";"status";"statusText";"url";"headers";"downloadId";"suggestedFilename";"source"] value in
   let* _=bool "ok" fields in let* _=integer "status" fields in
   let* _=text "statusText" fields in let* _=text "url" fields in
   let* headers=get "headers" fields in
@@ -504,9 +504,9 @@ let observation_receipt (step:Browser_lane.Native_workflow.step) value =
     | Events -> (match value with `List _ -> true | _ -> false)
     | Wait_for_timeout _ -> value=`Null
     | Cancel_download id ->
-      (match object_fields ["downloadId";"source";"cancelReturned"] value with
+      (match Json_decode_fields.object_fields ~context:"download cancel receipt" ~required:["downloadId";"source";"cancelReturned"] value with
        | Error _ -> false
-       | Ok fields -> List.length fields=3 && List.assoc_opt "downloadId" fields=Some (`String id)
+       | Ok fields -> List.assoc_opt "downloadId" fields=Some (`String id)
            && List.assoc_opt "source" fields=Some (`String "native_download")
            && List.assoc_opt "cancelReturned" fields=Some (`Bool true))
     | Click _|Click_and_wait_for_popup _|Double_click _|Hover _|Drag_and_drop _|Mouse_click _|Mouse_move _|Mouse_wheel _
@@ -515,7 +515,7 @@ let observation_receipt (step:Browser_lane.Native_workflow.step) value =
     | Evaluate _|Wait_for_function _|Fetch _ -> true in
   if valid then Ok () else Error ("invalid native " ^ W.method_name step.action ^ " observation receipt")
 let page_identity_of_json value =
-  let* fields=object_fields ["spaceId";"label";"targetId";"openedBy"] value in
+  let* fields=Json_decode_fields.object_fields ~context:"workflow Page" ~required:["spaceId";"label";"targetId";"openedBy"] value in
   let* space_id=integer "spaceId" fields in
   let* page=Browser_surface.ego_page_of_json (`Assoc (List.remove_assoc "spaceId" fields)) in
   match page.label with
@@ -556,7 +556,7 @@ let pages_of_json (request:Browser_lane.Native_workflow.t) ~windows ~count field
   | Some value ->
     let* ()=if List.exists popup_step request.steps || List.exists raw_step request.steps then Ok ()
       else Error "workflow declared unrequested Page identities" in
-    let* fields=object_fields ["source";"current";"transitions"] value in
+    let* fields=Json_decode_fields.object_fields ~context:"workflow pages" ~required:["source";"current";"transitions"] value in
     let page key=let* value=get key fields in page_identity_of_json value in
     let* source=page "source" in let* current=page "current" in
     let* ()=match windows with
@@ -567,7 +567,7 @@ let pages_of_json (request:Browser_lane.Native_workflow.t) ~windows ~count field
     let rec decode previous active acc = function
       | [] -> if active=current then Ok (List.rev acc) else Error "workflow current Page disagrees with its transitions"
       | value::rest ->
-        let* fields=object_fields ["index";"source";"popup";"selected"] value in
+        let* fields=Json_decode_fields.object_fields ~context:"workflow transition" ~required:["index";"source";"popup";"selected"] value in
         let* index=integer "index" fields in let* selected=bool "selected" fields in
         let* raw=get "source" fields in let* observed=page_identity_of_json raw in
         let* raw=get "popup" fields in let* popup=page_identity_of_json raw in
@@ -587,7 +587,7 @@ let pending_action (request:Browser_lane.Native_workflow.t) ~count fields =
   match List.assoc_opt "pendingAction" fields with
   | None -> Ok None
   | Some value ->
-    let* fields=object_fields ["index";"method";"receipt"] value in
+    let* fields=Json_decode_fields.object_fields ~context:"pending popup trigger" ~required:["index";"method";"receipt"] value in
     let* index=integer "index" fields in let* method_=text "method" fields in
     let* receipt=get "receipt" fields in
     if index=count && method_="clickAndWaitForPopup" && popup_at request index
@@ -596,7 +596,9 @@ let pending_action (request:Browser_lane.Native_workflow.t) ~count fields =
 let receipts_do_not_show reason =
   "workflow reports a released input that its receipts do not show: " ^ Release.describe reason
 let decode ~windows (request : Browser_lane.Native_workflow.t) receipt =
-  let* fields=object_fields ["completed";"effectStarted";"completedEffect";"inputReleased";"failure";"urlBefore";"url";"title";"snapshot";"truncated";"chars";"pages";"pendingAction"] receipt in
+  let* fields=Json_decode_fields.object_fields ~context:"workflow receipt"
+    ~required:["completed";"effectStarted";"completedEffect";"inputReleased";"failure"]
+    ~optional:["urlBefore";"url";"title";"snapshot";"truncated";"chars";"pages";"pendingAction"] receipt in
   let* started=bool "effectStarted" fields in let* completed_effect=bool "completedEffect" fields in
   let* input_released=bool "inputReleased" fields in
   let* ()=if input_released || (started && List.exists (fun (step : Browser_lane.Native_workflow.step) ->
@@ -621,7 +623,8 @@ let decode ~windows (request : Browser_lane.Native_workflow.t) receipt =
     | [] -> Ok (index,has_effect,List.rev answers,List.rev projected,cleanup_pending,steps)
     | value::rest ->
       let* ()=if cleanup_pending then Error "workflow continued after unconfirmed native cleanup" else Ok () in
-      let* row=object_fields ["index";"method";"receipt";"nativeInputWindow"] value in
+      let* row=Json_decode_fields.object_fields ~context:"workflow step receipt" ~required:["index";"method";"receipt"]
+        ~optional:["nativeInputWindow"] value in
       let* observed=integer "index" row in let* method_=text "method" row in let* receipt=get "receipt" row in
       let* expected=method_at index in
       if observed<>index || method_<>expected then Error "workflow completed steps do not match the request"
@@ -668,7 +671,8 @@ let decode ~windows (request : Browser_lane.Native_workflow.t) receipt =
     let* ()=if truncated=(chars>request.max_chars) then Ok () else Error "workflow snapshot cut flags disagree" in
     Ok (Completed {reply=public_receipt `Null; input;pages})
   | `Assoc _ ->
-    let* failed=object_fields ["index";"method";"message";"dialog";"nativeError";"eventError";"nativeInputWindow";"thrown"] failure in
+    let* failed=Json_decode_fields.object_fields ~context:"workflow failure" ~required:["index";"method";"message"]
+      ~optional:["dialog";"nativeError";"eventError";"nativeInputWindow";"thrown"] failure in
     let* index=integer "index" failed in let* method_=text "method" failed in let* message=text "message" failed in
     let* ()=if cleanup_pending=(method_="nativeCleanup") then Ok () else Error "workflow native cleanup failure disagrees with progress" in
     let* ()=if not cleanup_pending || (pending=None &&

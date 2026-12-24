@@ -19,12 +19,6 @@ let refusal_response refusal =
 let refusal ?fields code message =
   refusal_response (Server_refusal.make ?fields code message)
 
-let json_error ~status ~code ?(extra = []) message =
-  { status
-  ; json =
-      `Assoc (("error", `String message) :: ("code", `String code) :: extra)
-  }
-
 let draft_unavailable =
   refusal Server_refusal.Code.(Draft Draft_unavailable)
     Draft.storage_unavailable_message
@@ -46,8 +40,7 @@ let max_safe_int =
   else Int64.to_int 9_007_199_254_740_991L
 
 let exact_fields allowed json =
-  Json_decode_fields.Typed.exact_object_fields ~context:"draft request" ~allowed json
-  |> Result.map_error Json_decode_fields.decode_error_to_string
+  Json_decode_fields.object_fields ~context:"draft request" ~required:[] ~optional:allowed json
 
 let opt_nonblank key fields =
   match List.assoc_opt key fields with
@@ -225,9 +218,10 @@ let open_draft ?is_keeper ~config ~actor ~body () =
   | Ok json ->
     let parsed =
       let* _fields =
-        Json_decode_fields.Typed.exact_object_fields
+        Json_decode_fields.Typed.object_fields
           ~context:"draft open request"
-          ~allowed:[ "artifact_id"; "revision" ]
+          ~required:[]
+          ~optional:[ "artifact_id"; "revision" ]
           json
       in
       let* artifact_id =
@@ -339,9 +333,10 @@ let discuss ?is_keeper ~config ~actor ~artifact_id ~body () =
       let is_keeper = resolve_is_keeper ?is_keeper config in
       let parsed =
         let* _fields =
-          Json_decode_fields.Typed.exact_object_fields
+          Json_decode_fields.Typed.object_fields
             ~context:"draft discussion request"
-            ~allowed:[ "target"; "request" ]
+            ~required:[]
+            ~optional:[ "target"; "request" ]
             json
         in
         let* target_json =
@@ -436,9 +431,10 @@ let publish ~config ~actor ~artifact_id ~body =
     | Ok json ->
       let parsed =
         let* fields =
-          Json_decode_fields.Typed.exact_object_fields
+          Json_decode_fields.Typed.object_fields
             ~context:"draft publish request"
-            ~allowed:
+            ~required:[]
+            ~optional:
               [ "target"
               ; "draft_revision"
               ; "title"
@@ -541,46 +537,20 @@ let publish ~config ~actor ~artifact_id ~body =
          | Store.Publish_artifact_error err -> artifact_error_response err
          | Store.Publish_unavailable err -> store_unavailable_response err)
 
-let transfer_storage_unavailable =
-  json_error ~status:`Service_unavailable ~code:"draft_unavailable"
-    "Shared draft storage is unavailable."
-
-let transfer_store_unavailable : Store.store_unavailable -> response = function
-  | Store.Journal_undecodable _ ->
-    json_error ~status:`Service_unavailable
-      ~code:
-        (Server_refusal.Code.to_string
-           Server_refusal.Code.(Draft Draft_journal_undecodable))
-      Draft.journal_undecodable_message
-  | Store.Fs_read _ | Store.Journal_admission _ | Store.Journal_tx _
-  | Store.Attachment_read _ | Store.Store_io _ -> transfer_storage_unavailable
-
-let transfer_artifact_error_response error =
-  let json, status =
-    Server_routes_http_routes_published_artifacts.public_error_response error
-  in
-  { status; json }
-
-let transfer_open_error_response = function
-  | Store.Open_unavailable err -> transfer_store_unavailable err
-  | Store.Open_artifact_error error -> transfer_artifact_error_response error
-  | ( Store.Open_invalid _ | Store.Html_publication | Store.Open_publication_moved _
-    | Store.Unsupported_markdown _ | Store.Open_parse_error _
-    | Store.Open_commit_uncertain ) as error -> open_error_response error
-
-let renderer_refusal_response refusal =
+let renderer_refusal_response reason =
   let public, message =
-    match refusal with
+    match reason with
     | Document_renderer.Corrupt _ ->
       let message = "document conversion failed" in
       Document_renderer.Corrupt { evidence = message }, message
     | Document_renderer.Empty_document ->
-      refusal, "document produced no exportable content"
+      reason, "document produced no exportable content"
     | Document_renderer.Output_too_large { bytes } ->
-      refusal, Printf.sprintf "document renderer output exceeded limit (%d bytes)" bytes
+      reason, Printf.sprintf "document renderer output exceeded limit (%d bytes)" bytes
   in
-  json_error ~status:(`Code 422) ~code:"document_refused"
-    ~extra:[ "refusal", Document_renderer.refusal_to_json public ] message
+  refusal
+    ~fields:[ "refusal", Document_renderer.refusal_to_json public ]
+    Server_refusal.Code.(Draft Document_refused) message
 
 let renderer_unavailable_response unavailable =
   let open Document_renderer in
@@ -605,16 +575,19 @@ let renderer_unavailable_response unavailable =
   in
   let code, recovery =
     match public with
-    | Image_missing -> "image_missing", [ "setup_command", `String "masc document-renderer-setup" ]
+    | Image_missing ->
+      ( Server_refusal.Code.Image_missing
+      , [ "setup_command", `String "masc document-renderer-setup" ] )
     | Engine_unreachable _ | Spawn_failed _ | Timed_out | Output_invalid _ | Cancelled ->
-      "renderer_unavailable", []
+      Server_refusal.Code.Renderer_unavailable, []
   in
-  json_error ~status:`Service_unavailable ~code
-    ~extra:(("unavailable", unavailable_to_json public) :: recovery) message
+  refusal
+    ~fields:(("unavailable", unavailable_to_json public) :: recovery)
+    (Server_refusal.Code.Draft code) message
 
 let export_draft ?runner ~config ~actor ~artifact_id ~body () =
   if not (Published_artifact.valid_id artifact_id) then
-    json_error ~status:`Bad_request ~code:"invalid_draft_export"
+    refusal Server_refusal.Code.(Draft Invalid_draft_export)
       Published_artifact.invalid_id_message
   else
     match parse_json_with_workspace ~config ~body with
@@ -656,7 +629,7 @@ let export_draft ?runner ~config ~actor ~artifact_id ~body () =
       in
       (match parsed with
        | Error msg ->
-         json_error ~status:`Bad_request ~code:"invalid_draft_export" msg
+         refusal Server_refusal.Code.(Draft Invalid_draft_export) msg
        | Ok (format, expected_generation, draft_revision) ->
          (* Runs directly on the Eio request fiber because Document_renderer
             uses Eio synchronization and Process_eio subprocess execution. *)
@@ -677,26 +650,27 @@ let export_draft ?runner ~config ~actor ~artifact_id ~body () =
                  ]
            }
          | Store.No_table ->
-           json_error ~status:(`Code 422) ~code:"no_table"
+           refusal Server_refusal.Code.(Draft No_table)
              "draft contains no tables to export as xlsx"
          | Store.Unsupported_hwpx_export { reason } ->
-           json_error ~status:(`Code 422) ~code:"unsupported_hwpx_export" reason
+           refusal Server_refusal.Code.(Draft Unsupported_hwpx_export) reason
          | Store.Export_invalid msg ->
-           json_error ~status:`Bad_request ~code:"invalid_draft_export" msg
+           refusal Server_refusal.Code.(Draft Invalid_draft_export) msg
          | Store.Export_missing ->
-           json_error ~status:`Not_found ~code:"draft_not_found"
+           refusal Server_refusal.Code.(Draft Draft_not_found)
              "shared draft not found"
          | Store.Export_generation_changed current_target ->
-           json_error ~status:`Conflict ~code:"draft_generation_changed"
-             ~extra:
+           refusal
+             ~fields:
                [ "status", `String "generation_changed"
                ; "target", Draft.target_to_json current_target
                ]
+             Server_refusal.Code.(Draft Draft_generation_changed)
              "shared draft generation changed; reopen the document"
          | Store.Export_refused refusal -> renderer_refusal_response refusal
          | Store.Export_unavailable unavailable ->
            renderer_unavailable_response unavailable
-         | Store.Export_store_unavailable _ -> transfer_storage_unavailable)
+         | Store.Export_store_unavailable err -> store_unavailable_response err)
 
 (* --- Document import normalization & route ------------------------------- *)
 
@@ -938,10 +912,10 @@ let link_update_fields key = function
   | Published_artifact.Set value -> [ key, `String value ]
 
 let pdf_error_response err =
-  let refused = json_error ~status:(`Code 422) ~code:"document_refused" in
+  let refused = refusal Server_refusal.Code.(Draft Document_refused) in
   match err with
   | Verification_pdf_inspection.Dependency_unavailable _ ->
-    json_error ~status:`Service_unavailable ~code:"renderer_unavailable"
+    refusal Server_refusal.Code.(Draft Renderer_unavailable)
       "PDF tools are unavailable; run masc prerequisite-actions pdf-tools"
   | Verification_pdf_inspection.Command_failed _ -> refused "PDF inspection failed"
   | Verification_pdf_inspection.Invalid_output _ -> refused "PDF inspection produced invalid output"
@@ -989,30 +963,30 @@ let import_draft
     in
     (match parsed with
      | Error msg ->
-       json_error ~status:`Bad_request ~code:"invalid_draft_import" msg
+       refusal Server_refusal.Code.(Draft Invalid_draft_import) msg
      | Ok (attachment_id, title_opt, summary_opt, task_id, goal_id) ->
        let base_path = config.Workspace.base_path in
        let store = Attachment_store.create ~base_path in
        let loaded =
          Systhread_host.run ~label:"artifact-draft-import-attachment" (fun () ->
            match Attachment_store.get_meta store ~id:attachment_id with
-           | Error _ -> Error transfer_storage_unavailable
+           | Error _ -> Error draft_unavailable
            | Ok None ->
              Error
-               (json_error ~status:`Not_found ~code:"attachment_not_found"
+               (refusal Server_refusal.Code.(Draft Attachment_not_found)
                   "attachment not found")
            | Ok (Some meta) ->
              (match meta.Attachment_store.retention with
               | Attachment_store.Ephemeral _ ->
                 Error
-                  (json_error ~status:`Not_found ~code:"attachment_not_found"
+                  (refusal Server_refusal.Code.(Draft Attachment_not_found)
                      "attachment not found")
               | Attachment_store.Durable ->
                 (match Attachment_store.get_bytes store ~id:attachment_id with
-                 | Error _ -> Error transfer_storage_unavailable
+                 | Error _ -> Error draft_unavailable
                  | Ok None ->
                    Error
-                     (json_error ~status:`Not_found ~code:"attachment_not_found"
+                     (refusal Server_refusal.Code.(Draft Attachment_not_found)
                         "attachment not found")
                  | Ok (Some bytes) -> Ok (meta, bytes))))
        in
@@ -1021,10 +995,10 @@ let import_draft
         | Ok (meta, bytes) ->
           (match Media_format.detect bytes with
            | Media_format.Encrypted _ ->
-             json_error ~status:(`Code 422) ~code:"unsupported_import_format"
+             refusal Server_refusal.Code.(Draft Unsupported_import_format)
                "encrypted documents cannot be imported into a draft"
            | Media_format.Unknown _ ->
-             json_error ~status:(`Code 422) ~code:"unsupported_import_format"
+             refusal Server_refusal.Code.(Draft Unsupported_import_format)
                "attachment is not a supported document format for draft import"
            | Media_format.Document doc_fmt ->
              (* Text extraction runs directly on the Eio request fiber. *)
@@ -1041,7 +1015,7 @@ let import_draft
                     (match non_empty with
                      | [] ->
                        Error
-                         (json_error ~status:(`Code 422) ~code:"empty_document"
+                         (refusal Server_refusal.Code.(Draft Empty_document)
                             "document contains no extractable text")
                      | [ (_, single) ] -> Ok single
                      | many ->
@@ -1067,8 +1041,7 @@ let import_draft
                   | Ok (text_md, _sha, _renderer) -> Ok text_md
                   | Error Document_renderer.Pdf_uses_builtin_reader ->
                     Error
-                      (json_error ~status:(`Code 422)
-                         ~code:"unsupported_import_format"
+                      (refusal Server_refusal.Code.(Draft Unsupported_import_format)
                          "PDF text uses builtin reader")
                   | Error (Document_renderer.Text_refused refusal) ->
                     Error (renderer_refusal_response refusal)
@@ -1081,13 +1054,13 @@ let import_draft
                 let is_keeper = resolve_is_keeper ?is_keeper config in
                 (match normalize_imported_markdown ~is_keeper raw_text with
                  | Error `Empty ->
-                   json_error ~status:(`Code 422) ~code:"empty_document"
+                   refusal Server_refusal.Code.(Draft Empty_document)
                      "document contains no extractable text"
                  | Error `Invalid_utf8 ->
-                   json_error ~status:(`Code 422) ~code:"document_refused"
+                   refusal Server_refusal.Code.(Draft Document_refused)
                      "extracted document text is not valid UTF-8"
                  | Error (`Unrenderable msg) ->
-                   json_error ~status:(`Code 422) ~code:"document_refused"
+                   refusal Server_refusal.Code.(Draft Document_refused)
                      ("extracted document text cannot be represented as a markdown draft: " ^ msg)
                  | Ok normalized_md ->
                    let title =
@@ -1121,7 +1094,7 @@ let import_draft
                    in
                    (match Published_artifact.request_of_json pub_json with
                     | Error msg ->
-                      json_error ~status:`Bad_request ~code:"invalid_draft_import" msg
+                      refusal Server_refusal.Code.(Draft Invalid_draft_import) msg
                     | Ok pub_req ->
                       let created =
                         Systhread_host.run ~label:"artifact-draft-import-publish" (fun () ->
@@ -1129,14 +1102,14 @@ let import_draft
                             Published_artifact_store.publish ~base_path
                               ~author:actor pub_req
                           with
-                          | Error err -> Error (transfer_artifact_error_response err)
+                          | Error err -> Error (artifact_error_response err)
                           | Ok (art, pub_rev) ->
                             (match
                                Store.open_draft ~is_keeper ~base_path ~actor
                                  ~artifact_id:art.id ~revision:pub_rev.revision ()
                              with
                              | Error err ->
-                               let base_resp = transfer_open_error_response err in
+                               let base_resp = open_error_response err in
                                let extra =
                                  [ "artifact_id", `String art.id
                                  ; "revision", `Int pub_rev.revision

@@ -173,7 +173,8 @@ let test_activity_and_turn () =
     check_activity "a tool call advances time without a Keeper ID" (Some (4_102_444_860., None)) (read ());
     check string "the call also filled the turn" "kept: turn 7" (kept config);
     List.iter (append config)
-      [ `Assoc [ "event", `String "tool_exec"; "ts_unix", `String "not a clock" ]
+      [ `Assoc [ "event", `String "tool_exec"; "ts_unix", `Float 1e18 ]
+      ; `Assoc [ "event", `String "tool_exec"; "ts_unix", `String "not a clock" ]
       ; `Assoc [ "event", `String "tool_exec"; "ts_unix", `Int 5; "ts_unix", `Int 7 ]
       ; `Assoc [ "event", `String "tool_exec"; "event", `String "turn"; "ts_unix", `Int 9 ]
       ; `Assoc [ "event", `String "memory_search"; "turn_id", `Int 89; "ts_unix", `Int 10 ]
@@ -207,7 +208,10 @@ let test_untimed_turn () =
     append config (`Assoc [ "turn_id", `Int 11; "ts_unix", `Int 200 ]);
     append config (row 12);
     activity "the previous time keeps its original turn" (Some (200., Some 11)) (last ());
-    with_max_bytes "1" (fun () -> append config (row 13));
+    append config (`Assoc [ "turn_id", `Int 13; "ts_unix", `Int max_int ]);
+    check string "the latest decision survives its invalid clock" "turn 13" (shown config);
+    activity "an invalid clock cannot erase or retag activity" (Some (200., Some 11)) (last ());
+    with_max_bytes "1" (fun () -> append config (row 14));
     activity "rotation discards the previous activity" None (last ()))
 ;;
 

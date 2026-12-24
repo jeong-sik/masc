@@ -20,6 +20,8 @@ val fold_appended_lines :
 
 val jsonl_append_only_successor : Unix.stats -> Unix.stats -> bool
 
+val jsonl_appended_since : string -> prior:Unix.stats -> Unix.stats -> bool
+
 type 'a appended_read =
   | Append_missing
   | Append_changed

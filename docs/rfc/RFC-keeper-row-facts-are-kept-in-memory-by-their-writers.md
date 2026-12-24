@@ -5,7 +5,7 @@ status: Draft
 created: 2026-11-17
 updated: 2026-12-04
 author: vincent + claude
-related: ["0477", "0474", "0204", "http-transport-runs-on-its-own-domain-and-each-route-names-where-it-runs", "one-snapshot-build-per-source-revision"]
+related: ["0477", "0474", "0204", "http-transport-runs-on-its-own-domain-and-each-route-names-where-it-runs"]
 ---
 
 # RFC — Keeper 행이 보여 주는 사실은 쓰는 곳이 메모리에도 고친다
@@ -82,7 +82,7 @@ related: ["0477", "0474", "0204", "http-transport-runs-on-its-own-domain-and-eac
 | MCP 도구 `masc_operator_snapshot` | Reuse | 아니다. `snapshot_json` 을 바로 부른다(`operator_tool.ml:275`) | 도구 호출 |
 | `GET /api/v1/dashboard/briefing/sections` | Reuse | 그렇다 | 요청 |
 
-지금 코드에서 snapshot 을 짓는 루프와 요청 경로는 `RFC-one-snapshot-build-per-source-revision.md` §3 에 적었다.
+지금은 snapshot 을 짓는 루프가 없다. MCP 도구 `masc_operator_snapshot` 이 불릴 때 한 번 짓는다. 위 표와 아래 설명은 루프가 돌던 2026-12-04 코드의 것이다.
 
 루프는 정해진 주기로 돌지 않는다. 처음 한 번 읽은 뒤에는 바뀐 것이 오거나, 지난 읽기가 돌려준 기한이 되면 읽는다(`proactive_refresh.mli:90-92`, `:108-125`). 간격은 바뀐 것 때문에 읽는 두 번 사이의 최소 시간이다(`:37-41`). Keeper 가 바쁘면 바뀐 것이 늘 와서 간격마다 한 번씩 돈다. 보는 사람이 없어도 돈다.
 
@@ -513,7 +513,7 @@ L2 는 W 에 기댄다. 규칙 11 없이 칸을 두면 실패한 쓰기 하나�
 ## 6. 고르지 않은 길
 
 1. **TTL 을 늘린다.** Current 는 10초 안의 커밋도 봐야 한다. TTL 은 그 커밋을 숨긴다.
-2. **루프 둘을 하나로 합친다.** 일은 줄지만 행 하나가 여전히 파일을 읽는다. gate/keepers 요청 경로는 그대로다. 이 RFC 는 행 하나가 읽는 파일을 없애는 것을 먼저 골랐다. 12-02 의 행 비용 측정과 빌드 수를 줄이는 제안은 `RFC-one-snapshot-build-per-source-revision.md` 에 있다.
+2. **루프 둘을 하나로 합친다.** 일은 줄지만 행 하나가 여전히 파일을 읽는다. gate/keepers 요청 경로는 그대로다. 이 RFC 는 행 하나가 읽는 파일을 없애는 것을 먼저 골랐다. 그 뒤 루프는 모두 없어졌다.
 3. **보는 사람이 있을 때만 루프를 돌린다.** 볼 때 비용이 그대로 돌아오고, 요청이 루프를 기다린다.
 4. **읽는 쪽 증분 캐시를 더 만든다.** 읽을 때마다 목록과 stat 이 남는다. 서버 밖에서 쓰는 파일에는 맞는 모양이다. 여기 저장소들은 쓰는 곳이 모두 서버 안이다.
 5. **SQLite 로 옮긴다.** 저장소 모양을 바꾸는 하드컷이다. 읽기는 여전히 부른 fiber 를 막는다.

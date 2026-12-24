@@ -105,19 +105,7 @@ type timeline_call =
   ; at : float
   }
 
-let unique_time key json =
-  match Keeper_row_facts.unique_member key json with
-  | Some (`Float ts) when Float.is_finite ts -> Some ts
-  | Some (`Int ts) -> Some (float_of_int ts)
-  | Some (`Float _ | `Null | `Assoc _ | `Bool _ | `List _ | `Intlit _ | `String _)
-  | None -> None
-;;
-
-let tool_time json =
-  match unique_time "ts" json with
-  | Some ts when Keeper_memory_time.displayable ts -> Some ts
-  | Some _ | None -> None
-;;
+let tool_time = Keeper_row_facts.unique_time "ts"
 
 let timeline_call json =
   match tool_time json, json_string_opt_member "tool" json with
@@ -147,36 +135,41 @@ let timeline_call json =
   | Some _, None -> Error "tool call has no name"
 ;;
 
-let live_pending_approval_timeline_event json =
-  match json_float_opt_member "requested_at" json with
-  | None -> None
-  | Some ts_unix ->
-      let tool_name =
-        json_string_opt_member "tool_name" json |> Option.value ~default:"tool"
-      in
-      let approval_id =
-        json_string_opt_member "id" json |> Option.value ~default:"unknown"
-      in
-      let task_id = json_string_opt_member "task_id" json in
-      let summary =
-        Printf.sprintf
-          "operator decision requested · id=%s · Keeper lane remains available"
-          approval_id
-      in
-      Some
-        (timeline_event_json
-           ?task_id
-           ~ts_unix ~kind:"approval_pending_live"
-           ~title:(Printf.sprintf "Operator Decision Pending · %s" tool_name)
-           ~summary
-           ~severity:"warn"
-           ~observation_only:true
-           ~next_human_action:"resolve_approval"
-           ())
+(* A row with no readable time still happened. Date its event by this
+   observation and say so in the summary, rather than leave it out. *)
+let dated ~observed_at_unix ~summary = function
+  | Some ts_unix -> ts_unix, false, summary
+  | None -> observed_at_unix, true, summary ^ " · recorded time unreadable"
+;;
 
-let approval_event_timeline_event json =
-  match json_float_opt_member "ts" json, json_string_opt_member "event" json with
-  | Some ts_unix, Some event ->
+let live_pending_approval_timeline_event ~observed_at_unix json =
+  let tool_name =
+    json_string_opt_member "tool_name" json |> Option.value ~default:"tool"
+  in
+  let approval_id =
+    json_string_opt_member "id" json |> Option.value ~default:"unknown"
+  in
+  let ts_unix, _, summary =
+    dated ~observed_at_unix
+      ~summary:
+        (Printf.sprintf
+           "operator decision requested · id=%s · Keeper lane remains available"
+           approval_id)
+      (Keeper_row_facts.unique_time "requested_at" json)
+  in
+  timeline_event_json
+    ?task_id:(json_string_opt_member "task_id" json)
+    ~ts_unix ~kind:"approval_pending_live"
+    ~title:(Printf.sprintf "Operator Decision Pending · %s" tool_name)
+    ~summary
+    ~severity:"warn"
+    ~observation_only:true
+    ~next_human_action:"resolve_approval"
+    ()
+
+let approval_event_timeline_event ~observed_at_unix json =
+  match json_string_opt_member "event" json with
+  | Some event ->
       let tool_name =
         json_string_opt_member "tool" json |> Option.value ~default:"tool"
       in
@@ -293,91 +286,94 @@ let approval_event_timeline_event json =
               None,
               "warn" )
       in
+      let ts_unix, observation_only, summary =
+        dated ~observed_at_unix ~summary (Keeper_row_facts.unique_time "ts" json)
+      in
       Some
         (timeline_event_json
            ?keeper_turn_id:(keeper_turn_id_of_json json)
            ?task_id:(json_string_opt_member "task_id" json)
            ~goal_ids:(goal_ids_of_json json)
-           ?next_human_action
+           ?next_human_action ~observation_only
            ~ts_unix ~kind ~title ~summary ~severity ())
-  | _ -> None
+  | None -> None
 
 let decision_time json =
-  match unique_time "ts_unix" json with
+  match Keeper_row_facts.unique_time "ts_unix" json with
   | Some ts when ts > 0. -> Some ts
   | Some _ | None -> None
 ;;
 
 let receipt_time json =
-  match Keeper_row_facts.unique_member "ended_at" json with
-  | Some (`String at) ->
-    (match Masc_domain.parse_iso8601_opt at with
-     | Some ts when Float.is_finite ts && ts > 0. -> Some ts
-     | Some _ | None -> None)
-  | None | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) -> None
+  match Keeper_row_facts.receipt_end json with
+  | Some (ts, _) when ts > 0. -> Some ts
+  | Some _ | None -> None
 ;;
 
-let decision_timeline_event ?next_human_action json =
+let decision_timeline_event ?next_human_action ~observed_at_unix json =
   let field key = Keeper_row_facts.unique_member key json in
-  (* A current turn writer emits all four fields. An auxiliary row or an
+  (* A current turn writer emits these three fields. An auxiliary row or an
      unknown outcome cannot supply a new timeline event. *)
-  match field "event", field "outcome", decision_time json, Keeper_row_facts.turn_number "turn_id" json with
-  | Some (`String "turn"), Some (`String wire), Some ts_unix, Some keeper_turn_id ->
+  match field "event", field "outcome", Keeper_row_facts.turn_number "turn_id" json with
+  | Some (`String "turn"), Some (`String wire), Some keeper_turn_id ->
     Option.map (fun outcome ->
+      let ts_unix, observation_only, summary =
+        dated ~observed_at_unix
+          ~summary:("turn outcome=" ^ Keeper_decision_outcome.to_string outcome)
+          (decision_time json)
+      in
       timeline_event_json ~ts_unix ~kind:"decision"
         ?trace_id:(Keeper_row_facts.trace_id json) ~keeper_turn_id
-        ?next_human_action ~title:"Turn Outcome"
-        ~summary:("turn outcome=" ^ Keeper_decision_outcome.to_string outcome)
-        ~severity:(severity_of_outcome outcome) ())
+        ?next_human_action ~observation_only ~title:"Turn Outcome"
+        ~summary ~severity:(severity_of_outcome outcome) ())
       (Keeper_decision_outcome.of_string wire)
   | _ -> None
 ;;
 
-let transition_timeline_event json =
-  match json_float_opt_member "wall_clock_at_decision" json with
-  | None -> None
-  | Some ts_unix ->
-      let prev_phase =
-        json |> json_member "prev_phase"
-        |> json_string_opt_value
-      in
-      let new_phase =
-        json |> json_member "new_phase"
-        |> json_string_opt_value
-      in
-      let selected_event =
-        json |> json_member "selected_event"
-      in
-      let event_type =
-        (match json_string_opt_member "event_type" json with
-         | Some _ as value -> value
-         | None -> json_string_opt_member "type" selected_event)
-        |> Option.value ~default:"transition"
-      in
-      let prev_phase = Option.value ~default:"unknown" prev_phase in
-      let new_phase = Option.value ~default:"unknown" new_phase in
-      let transition_outcome =
-        match
-          Option.bind
-            (json_string_opt_member "transition_outcome" json)
-            Keeper_transition_audit.transition_outcome_of_string
-        with
-        | Some outcome ->
-          Keeper_transition_audit.transition_outcome_to_string outcome
-        | None -> "unknown"
-      in
-      let summary =
-        Printf.sprintf
-          "%s -> %s via %s; outcome=%s"
-          prev_phase
-          new_phase
-          event_type
-          transition_outcome
-      in
-      Some
-        (timeline_event_json ~ts_unix ~kind:"transition"
-           ~title:(Printf.sprintf "Transition · %s" event_type)
-           ~summary ~severity:"info" ())
+let transition_timeline_event ~observed_at_unix json =
+  let prev_phase =
+    json |> json_member "prev_phase"
+    |> json_string_opt_value
+  in
+  let new_phase =
+    json |> json_member "new_phase"
+    |> json_string_opt_value
+  in
+  let selected_event =
+    json |> json_member "selected_event"
+  in
+  let event_type =
+    (match json_string_opt_member "event_type" json with
+     | Some _ as value -> value
+     | None -> json_string_opt_member "type" selected_event)
+    |> Option.value ~default:"transition"
+  in
+  let prev_phase = Option.value ~default:"unknown" prev_phase in
+  let new_phase = Option.value ~default:"unknown" new_phase in
+  let transition_outcome =
+    match
+      Option.bind
+        (json_string_opt_member "transition_outcome" json)
+        Keeper_transition_audit.transition_outcome_of_string
+    with
+    | Some outcome ->
+      Keeper_transition_audit.transition_outcome_to_string outcome
+    | None -> "unknown"
+  in
+  let ts_unix, observation_only, summary =
+    dated ~observed_at_unix
+      ~summary:
+        (Printf.sprintf
+           "%s -> %s via %s; outcome=%s"
+           prev_phase
+           new_phase
+           event_type
+           transition_outcome)
+      (Keeper_row_facts.unique_time "wall_clock_at_decision" json)
+  in
+  timeline_event_json ~ts_unix ~kind:"transition" ~observation_only
+    ~title:(Printf.sprintf "Transition · %s" event_type)
+    ~summary ~severity:"info" ()
 
 let receipt_timeline_event ?next_human_action receipt =
   match receipt_time receipt with

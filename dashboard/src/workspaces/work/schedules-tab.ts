@@ -15,6 +15,7 @@ import { useLateRead } from '../../core/late-read'
 import { markViewSynced } from '../../core/observer'
 import { resourceCache, type FetchReason } from '../../core/resource-cache'
 import { html } from '../../lib/html'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { routedScheduleScope, schedulesRoute, type ScheduleViewScope } from '../../routes/work-tasks-view'
@@ -328,9 +329,9 @@ function ScheduleLedger({ scope, link, onNavigate }: {
 
   const masterPane = html`
     <div className="wk-pane-col">
-      ${mobile ? html`<h2 className="sr-only">예약</h2>` : html`
+      ${mobile ? html`<h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.schedules)}</h1>` : html`
         <div className="wk-pane-head">
-          <h2 className="wk-pane-title"><${ShellIcon} name="layers" size=${17} />예약</h2>
+          <h1 className="wk-pane-title"><${ShellIcon} name="layers" size=${17} />${resolveCopy(NAV_SUBTAB_COPY.schedules)}</h1>
           ${syncSlot}
           <div className="wk-actions">${headButtons}</div>
         </div>

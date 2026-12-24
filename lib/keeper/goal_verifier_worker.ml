@@ -78,13 +78,11 @@ let serialized_subject ~store ~goal_id ~request_id work =
 let text key fields = Json_util.require_field_string ~surface:scope key fields
 let field key fields = match List.assoc_opt key fields with
   | Some value -> Ok value | None -> Error (scope ^ "." ^ key ^ " is required")
-let object_fields allowed = function
-  | `Assoc fields -> let* () = Json_util.reject_unknown_fields ~surface:scope ~allowed fields in Ok fields
-  | _ -> Error (scope ^ " must be an object")
+let closed_object = Json_decode_fields.object_fields ~context:scope
 let run_json (run : run_identity) =
   `Assoc ["run_id", `String run.run_id; "started_at", `Float run.started_at]
 let run_of_json json =
-  let* fields = object_fields ["run_id"; "started_at"] json in
+  let* fields = closed_object ~required:["run_id"; "started_at"] json in
   let* run_id = text "run_id" fields in
   let* started_at = Json_util.require_field_float ~surface:scope "started_at" fields in
   if Float.is_finite started_at then Ok {run_id; started_at}
@@ -101,7 +99,7 @@ let grant_json = function
 let grant_of_json = function
   | `Null -> Ok None
   | json ->
-    let* fields = object_fields ["parent_digest"; "requested_by"] json in
+    let* fields = closed_object ~required:["parent_digest"; "requested_by"] json in
     let* parent_digest = text "parent_digest" fields in
     let* requested_by = text "requested_by" fields in
     if String_util.is_lowercase_sha256_hex parent_digest then Ok (Some {parent_digest; requested_by})
@@ -111,7 +109,7 @@ let request_json original run explicit_retry =
     "original", V.to_json original; "run", run_json run; "explicit_retry", grant_json explicit_retry]
 
 let request_of_json json =
-  let* fields = object_fields ["schema"; "original"; "run"; "explicit_retry"] json in
+  let* fields = closed_object ~required:["schema"; "original"; "run"; "explicit_retry"] json in
   let* version = text "schema" fields in
   let* original_json = field "original" fields in
   let* original = V.of_json original_json in
@@ -155,7 +153,9 @@ let summary original run =
 let validate_record ~installation_id ~package_id (record : Owner.retained) =
   let* original, run, explicit_retry = decode (request_of_json record.request) in
   let* expected_key = decode (original_key original) in
-  let* fields = decode (object_fields ["schema"; "original_digest"; "run"] record.summary) in
+  let* fields =
+    decode (closed_object ~required:["schema"; "original_digest"; "run"] record.summary)
+  in
   let* summary_run = decode (field "run" fields) in
   let* summary_run = decode (run_of_json summary_run) in
   let* expected_summary = decode (summary original run) in
@@ -364,7 +364,11 @@ let tools_of_json = function
   | _ -> Error "Goal verifier receipt tools must be a list"
 
 let receipt_of_json retained json =
-  let* fields = object_fields ["schema"; "original_digest"; "run"; "result"; "tools"; "elapsed_s"] json in
+  let* fields =
+    closed_object
+      ~required:["schema"; "original_digest"; "run"; "result"; "tools"; "elapsed_s"]
+      json
+  in
   let* version = text "schema" fields in
   let* digest = text "original_digest" fields in
   let* expected_digest = V.digest retained.original in
@@ -394,7 +398,7 @@ let goal_admission_result (result : AR.review_result) =
 
 let refusal_receipt retained (refusal : View.reviewer_refusal) =
   let evidence = refusal.evidence in
-  let* fields = object_fields ["schema"; "receipt"; "disposition"] evidence in
+  let* fields = closed_object ~required:["schema"; "receipt"; "disposition"] evidence in
   let* version = text "schema" fields in
   let* receipt_json = field "receipt" fields in
   let* receipt = receipt_of_json retained receipt_json in
@@ -484,7 +488,13 @@ let observed_receipt retained =
       let* receipt, _ = decode (refusal_receipt retained {evidence}) in Ok (Some receipt)
     | View.Dispatch_pending (Some (View.Outcome_unknown (`Assoc fields)))
         when List.assoc_opt "schema" fields = Some (`String "goal_verifier_unknown/v1") ->
-      let* _ = decode (object_fields ["schema"; "receipt"; "observations"] (`Assoc fields)) in
+      let* _ =
+        decode
+          (closed_object
+             ~required:["schema"; "receipt"]
+             ~optional:["observations"]
+             (`Assoc fields))
+      in
       let* encoded = decode (field "receipt" fields) in
       Result.map Option.some (decode (receipt_of_json retained encoded))
     | View.Captured | View.Dispatch_pending None
@@ -514,11 +524,19 @@ let tool_observations retained =
     | View.Dispatch_pending (Some (View.Outcome_unknown evidence)) ->
       (match evidence with
        | `Assoc fields when List.assoc_opt "schema" fields = Some (`String "goal_verifier_unknown/v1") ->
-         let* fields = decode (object_fields ["schema"; "receipt"; "observations"] evidence) in
+         let* fields =
+           decode (closed_object ~required:["schema"; "receipt"] ~optional:["observations"] evidence)
+         in
          let* encoded = decode (field "receipt" fields) in
          let* receipt = decode (receipt_of_json retained encoded) in Ok receipt.tools
        | `Assoc _ ->
-         let* fields = decode (object_fields ["cause"; "run"; "tools"; "observations"] evidence) in
+         let* fields =
+           decode
+             (closed_object
+                ~required:["cause"; "run"; "tools"]
+                ~optional:["observations"]
+                evidence)
+         in
          let* cause = decode (text "cause" fields) in
          let* _ = decode (interruption_of_label cause) in
          let* encoded_run = decode (field "run" fields) in
@@ -580,7 +598,14 @@ let record_observer ~store ~retained event =
 
 let retryable_refusal retained evidence =
   let* receipt, disposition = decode (refusal_receipt retained evidence) in
-  let* fields = decode (object_fields ["schema"; "certainty"; "observations"; "result"] disposition) in
+  (* A disposition of a review that reached no model carries no [certainty]. *)
+  let* fields =
+    decode
+      (closed_object
+         ~required:["result"]
+         ~optional:["schema"; "certainty"; "observations"]
+         disposition)
+  in
   let* result = decode (field "result" fields) in
   let* () = if Yojson.Safe.equal result
       (Verifier_review_owner.result_to_json (goal_admission_result receipt.result))

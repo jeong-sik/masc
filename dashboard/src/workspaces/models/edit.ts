@@ -8,7 +8,7 @@
 import type { BilingualCopy } from '../../lib/copy'
 import type { Change } from './changes'
 import type { ModelSettings } from './model-types'
-import type { Part, Target } from './parts'
+import { heldBy, holdSame, type Part, type Target } from './parts'
 
 export interface Edit {
   readonly target: Target
@@ -16,6 +16,8 @@ export interface Edit {
   readonly also?: readonly Part[]
   /** What the line at the foot of the screen says once it is saved. */
   readonly says: BilingualCopy
+  /** The same as something done, for the line that says it was taken back: by then the sentence above is not so any more. */
+  readonly deed: BilingualCopy
   /** What it is about, for the line that says it was not saved. */
   readonly title: BilingualCopy
   /** What is said when it cannot be drawn, unless that is because what it changes is gone. */
@@ -32,6 +34,13 @@ export interface Edit {
 
 /** Every part an edit writes, its target first. */
 export const partsOf = ({ target, also = [] }: Edit): readonly Part[] => [target, ...also]
+
+/** Whether the settings have it already. */
+export function isHeldBy(settings: ModelSettings, edit: Edit): boolean {
+  const drawn = edit.draw(settings)
+  const parts = partsOf(edit)
+  return drawn !== null && holdSame(heldBy(parts, drawn), heldBy(parts, settings))
+}
 
 /** An edit with another one on top, saved as one. It is spoken of as the first. */
 export function joined(edit: Edit, more: Edit): Edit {

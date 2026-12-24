@@ -11,9 +11,7 @@ let input_preview_of_json (json : Yojson.Safe.t) =
      serialized form would chop a [masc:blob ...] marker mid-field and
      leave sha256/bytes/mime malformed so the approval-queue viewer
      cannot round-trip the preview. *)
-  let json = Observability_redact.preview_json_strings ~max_len:200 json in
-  let raw = Yojson.Safe.to_string json in
-  Observability_redact.redact_preview ~max_len:200 raw
+  Observability_redact.approval_preview_of_json ~max_len:200 json
 ;;
 
 (* The audit witness keeps the stored route. The dashboard and SSE show

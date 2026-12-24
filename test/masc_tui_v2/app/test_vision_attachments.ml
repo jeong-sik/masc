@@ -448,7 +448,7 @@ let test_wire_chat_journal_media_events () =
             mime_type
       | _ -> fail "expected Audio_block")
 
-(* --- 4. Wire_knowledge: Board attachments decode & create payload --- *)
+(* --- 4. Board attachments decode & create payload --- *)
 
 let test_wire_knowledge_board_attachments () =
   let json =
@@ -534,7 +534,7 @@ let test_wire_knowledge_board_attachments () =
          }|}
          sample_att_id sample_att_id sample_att_id sample_att_id)
   in
-  (match Wire_knowledge.decode_board_thread ~observed_at:t0 json with
+  (match Wire_board.decode_board_thread ~observed_at:t0 json with
   | Error err -> fail ("decode_board_thread failed: " ^ err)
   | Ok (post, comments) ->
       check int "post has 1 attachment" 1 (List.length post.attachments);
@@ -545,7 +545,7 @@ let test_wire_knowledge_board_attachments () =
       check string "comment attachment mime" "application/pdf"
         (List.hd (List.hd comments).attachments).mime_type);
   let create_json =
-    Wire_knowledge.encode_board_create ~title:"T" ~body:"B"
+    Wire_board.encode_board_create ~title:"T" ~body:"B"
       ~attachment_ids:[ sample_att_id ] ()
   in
   let open Yojson.Safe.Util in
@@ -1013,7 +1013,7 @@ let test_compose_paste_and_inspector_flow () =
   let m_streaming =
     {
       m1 with
-      fleet = Fleet_store.start_chat_stream ~keeper ~request_id:"req-1" m1.fleet;
+      fleet = Fleet_chat_stream.start_chat_stream ~keeper ~request_id:"req-1" m1.fleet;
     }
   in
   let m_sse, _ =
@@ -1036,7 +1036,7 @@ let test_compose_paste_and_inspector_flow () =
                };
          })
   in
-  let collected = Chat_transcript.collect_chat_images ~model:m_sse ~keeper in
+  let collected = Chat_media.collect_chat_images ~model:m_sse ~keeper in
   check int "collect_chat_images finds live streamed attachment" 1
     (List.length collected);
   let m_insp, insp_cmds =
@@ -1103,7 +1103,7 @@ let test_board_attachment_image_placement () =
   in
 
   (* Board preview renders raster attachment image placement *)
-  let post : Wire_knowledge.board_post =
+  let post : Wire_board.board_post =
     {
       id = "p-att";
       title = "Visual Report";
@@ -1132,9 +1132,9 @@ let test_board_attachment_image_placement () =
       knowledge =
         m0.knowledge
         |> Knowledge_store.set_tab Nav.Knowledge_board
-        |> Knowledge_store.apply_board ~observed_at:t0
+        |> Knowledge_board_store.apply_board ~observed_at:t0
              {
-               Wire_knowledge.posts = [ post ];
+               Wire_board.posts = [ post ];
                count = 1;
                sort_by = "recent";
                signal_only = false;
@@ -1175,7 +1175,7 @@ let fleet_with_alpha_and_beta () =
   in
   match Wire_fleet.decode_keepers_roster ~observed_at:t0 json with
   | Error err -> fail ("decode_keepers_roster failed: " ^ err)
-  | Ok roster -> Fleet_store.apply_keepers ~observed_at:t0 roster.keepers Fleet_store.empty
+  | Ok roster -> Fleet_roster.apply_keepers ~observed_at:t0 roster.keepers Fleet_state.empty
 
 let type_and_enter (m : Model.t) text =
   let m0 = { m with drafts = Drafts.set_focus true m.drafts } in
@@ -1993,7 +1993,7 @@ let test_rich_media_pele_alphatex_and_playback () =
     }
   in
   let vid_rows =
-    Chat_transcript.retained_image_rows ~theme:Theme.default ~lang:Say.Lang_en
+    Chat_media.retained_image_rows ~theme:Theme.default ~lang:Say.Lang_en
       ~width:80 ~height:6 [ vid_img ]
   in
   let has_poster_path =
@@ -2073,7 +2073,7 @@ let test_rich_media_pele_alphatex_and_playback () =
       }
       ("/keeper " ^ keeper)
   in
-  let playable = Chat_transcript.collect_chat_playable_media ~model:m_chat ~keeper in
+  let playable = Chat_media.collect_chat_playable_media ~model:m_chat ~keeper in
   check int "collect_chat_playable_media finds all 3 media items" 3
     (List.length playable);
   let _, play_cmds = submit_line m_chat "/play" in
@@ -2644,7 +2644,7 @@ let test_9format_document_preview_and_slash_page () =
   in
   (* Default page 1 preview slots for DOCX attachment. *)
   let rows_p1 =
-    Chat_transcript.retained_image_rows ~theme:Theme.default ~lang:Say.Lang_en
+    Chat_media.retained_image_rows ~theme:Theme.default ~lang:Say.Lang_en
       ~width:80 ~height:6 [ docx_img ]
   in
   let p1_paths = page_paths_of_rows rows_p1 in
@@ -2653,12 +2653,12 @@ let test_9format_document_preview_and_slash_page () =
     (List.for_all (String.equal (docx_url ^ "/pages/1")) p1_paths);
   (* Switching active page to 3 updates preview slots to /pages/3. *)
   let fleet_p3 =
-    Fleet_store.set_document_page ~url:docx_url ~page:3 Fleet_store.empty
+    Fleet_transcript_view.set_document_page ~url:docx_url ~page:3 Fleet_state.empty
   in
-  check int "Fleet_store.document_page_for returns 3" 3
-    (Fleet_store.document_page_for ~url:docx_url fleet_p3);
+  check int "Fleet_transcript_view.document_page_for returns 3" 3
+    (Fleet_transcript_view.document_page_for ~url:docx_url fleet_p3);
   let rows_p3 =
-    Chat_transcript.retained_image_rows ~theme:Theme.default ~lang:Say.Lang_en
+    Chat_media.retained_image_rows ~theme:Theme.default ~lang:Say.Lang_en
       ~width:80 ~height:6 ~document_pages:fleet_p3.document_pages [ docx_img ]
   in
   let p3_paths = page_paths_of_rows rows_p3 in
@@ -2668,7 +2668,7 @@ let test_9format_document_preview_and_slash_page () =
   (* Standalone Markdown embed deduplicates against retained_image_rows. *)
   let md_content = "Review:\n\n![spec.docx](" ^ docx_url ^ ")" in
   let embeds, remaining =
-    Chat_transcript.document_embeds_for_message ~lang:Say.Lang_en ~height:6
+    Chat_media.document_embeds_for_message ~lang:Say.Lang_en ~height:6
       ~document_pages:fleet_p3.document_pages ~content:md_content
       [ docx_img; hwpx_img ]
   in
@@ -2680,7 +2680,7 @@ let test_9format_document_preview_and_slash_page () =
   List.iter
     (fun (label, content, imgs, height) ->
       let e, r =
-        Chat_transcript.document_embeds_for_message ~lang:Say.Lang_en ~height
+        Chat_media.document_embeds_for_message ~lang:Say.Lang_en ~height
           ~document_pages:fleet_p3.document_pages ~content imgs
       in
       check int (label ^ ": 0 embeds") 0 (List.length e);
@@ -2717,7 +2717,7 @@ let test_9format_document_preview_and_slash_page () =
     }
   in
   let media_rows =
-    Chat_transcript.retained_image_rows ~theme:Theme.default ~lang:Say.Lang_en
+    Chat_media.retained_image_rows ~theme:Theme.default ~lang:Say.Lang_en
       ~width:80 ~height:6 [ media_pdf_img ]
   in
   check int "/api/v1/media/<tok> PDF stays a single chip row" 1
@@ -2725,8 +2725,8 @@ let test_9format_document_preview_and_slash_page () =
   check int "/api/v1/media/<tok> PDF attaches 0 page image_parts" 0
     (List.length (page_paths_of_rows media_rows));
   let media_embeds, media_rem =
-    Chat_transcript.document_embeds_for_message ~lang:Say.Lang_en ~height:6
-      ~document_pages:Fleet_store.String_map.empty
+    Chat_media.document_embeds_for_message ~lang:Say.Lang_en ~height:6
+      ~document_pages:Fleet_state.String_map.empty
       ~content:"![legacy.pdf](/api/v1/media/tok_flat_pdf_123)" [ media_pdf_img ]
   in
   check int "/api/v1/media/<tok> PDF produces 0 Embed_document entries" 0
@@ -2782,22 +2782,22 @@ let test_9format_document_preview_and_slash_page () =
       }
       ("/keeper " ^ keeper)
   in
-  let docs = Chat_transcript.collect_chat_documents ~model:m_chat ~keeper in
+  let docs = Chat_media.collect_chat_documents ~model:m_chat ~keeper in
   check int "collect_chat_documents finds both documents" 2 (List.length docs);
   (* /page 3 targets latest document (docx_img). *)
   let m2, cmds2 = submit_line m_chat "/page 3" in
   check int "/page 3 emits no extra network cmd" 0
     (List.length (Cmd.flatten cmds2));
   check int "/page 3 updates latest doc (docx) to page 3" 3
-    (Fleet_store.document_page_for ~url:docx_url m2.fleet);
+    (Fleet_transcript_view.document_page_for ~url:docx_url m2.fleet);
   check int "/page 3 leaves other doc (hwpx) at page 1" 1
-    (Fleet_store.document_page_for ~url:hwpx_url m2.fleet);
+    (Fleet_transcript_view.document_page_for ~url:hwpx_url m2.fleet);
   (* /page 2 plan.hwpx targets hwpx_img explicitly by filename. *)
   let m4, _ = submit_line m2 "/page 2 plan.hwpx" in
   check int "/page 2 plan.hwpx updates hwpx to page 2" 2
-    (Fleet_store.document_page_for ~url:hwpx_url m4.fleet);
+    (Fleet_transcript_view.document_page_for ~url:hwpx_url m4.fleet);
   check int "docx remains at page 3" 3
-    (Fleet_store.document_page_for ~url:docx_url m4.fleet);
+    (Fleet_transcript_view.document_page_for ~url:docx_url m4.fleet);
   (* Role_tool messages do not render msg.content via markdown embeds, so standalone
      image syntax in tool content must still keep the document preview in remaining_media. *)
   let make_tool_model retained =
@@ -2827,7 +2827,7 @@ let test_9format_document_preview_and_slash_page () =
   let m_tool_empty = make_tool_model [] in
   let m_tool_doc = make_tool_model [ docx_img ] in
   let expected_doc_h =
-    Chat_transcript.retained_image_height ~model:m_tool_doc ~keeper ~width:80
+    Chat_media.retained_image_height ~model:m_tool_doc ~keeper ~width:80
   in
   let rows_empty =
     Chat_transcript.count_transcript_rows ~model:m_tool_empty ~keeper ~width:80
@@ -2859,7 +2859,7 @@ let test_html_artifact_workspace_images_and_graphics () =
         </body></html>|}
       att_path hex_b hex_a
   in
-  let art_entry : Wire_knowledge.artifact_entry =
+  let art_entry : Wire_artifacts.artifact_entry =
     {
       id = "artifact-0123456789abcdef0123456789abcdef";
       revision = 2;
@@ -2875,7 +2875,7 @@ let test_html_artifact_workspace_images_and_graphics () =
         };
     }
   in
-  let rev_summary : Wire_knowledge.artifact_revision_summary =
+  let rev_summary : Wire_artifacts.artifact_revision_summary =
     {
       revision = 2;
       title = "Telemetry Report";
@@ -2891,7 +2891,7 @@ let test_html_artifact_workspace_images_and_graphics () =
       goal_id = None;
     }
   in
-  let detail : Wire_knowledge.published_artifact_detail =
+  let detail : Wire_artifacts.published_artifact_detail =
     {
       artifact = art_entry;
       content = html_body;
@@ -2910,8 +2910,8 @@ let test_html_artifact_workspace_images_and_graphics () =
       knowledge =
         m0.knowledge
         |> Knowledge_store.set_tab Nav.Knowledge_artifacts
-        |> Knowledge_store.apply_artifacts ~observed_at:t0 [ art_entry ]
-        |> Knowledge_store.apply_artifact_detail ~observed_at:t0 detail;
+        |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 [ art_entry ]
+        |> Knowledge_documents_store.apply_artifact_detail ~observed_at:t0 detail;
     }
   in
   let render_artifact model =
@@ -2945,7 +2945,7 @@ let test_html_artifact_workspace_images_and_graphics () =
   let m_raw =
     {
       m_html with
-      knowledge = Knowledge_store.toggle_artifact_view_mode m_html.knowledge;
+      knowledge = Knowledge_documents_store.toggle_artifact_view_mode m_html.knowledge;
     }
   in
   check int "Raw_source mode registers 0 image placements" 0
@@ -3112,7 +3112,7 @@ let () =
             test_wire_fleet_bidirectional_media;
           test_case "Wire_chat_journal preserves all 4 media events" `Quick
             test_wire_chat_journal_media_events;
-          test_case "Wire_knowledge board post & comment attachments" `Quick
+          test_case "Board post & comment attachments" `Quick
             test_wire_knowledge_board_attachments;
           test_case "Wire_runtime derived caps & media_failover purge" `Quick
             test_runtime_caps_and_media_failover_purge;

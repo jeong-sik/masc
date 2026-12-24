@@ -26,8 +26,7 @@ type command =
       }
 
 let exact_fields allowed json =
-  Json_decode_fields.Typed.exact_object_fields ~context:"keeper_artifact_draft arguments" ~allowed json
-  |> Result.map_error Json_decode_fields.decode_error_to_string
+  Json_decode_fields.object_fields ~context:"keeper_artifact_draft arguments" ~required:[] ~optional:allowed json
 
 let safe_int ~min key fields =
   match List.assoc_opt key fields with

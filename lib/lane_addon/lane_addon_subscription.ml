@@ -250,7 +250,7 @@ let judge_sub_keeper ~caller ~scope raw_keeper =
        Keeper_access.judge_named_keeper
          ~caller
          ~scope
-         ~allow_unregistered_for_admin:false
+         ~allow_unregistered_for_admin:true
          ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
      with
      | Keeper_access.Allowed -> Ok ()

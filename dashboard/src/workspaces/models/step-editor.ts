@@ -9,13 +9,16 @@ import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
+import { AlsoChanged } from './also-changed'
+import { ContextDrops } from './context-drop'
+import { isHeldBy, type Edit } from './edit'
 import { ModelPicker } from './model-picker'
 import { useOf, type Caller } from './model-types'
 import { useModels } from './models-view'
 import { FormNote } from './save-note'
 import { Fields, SaveButton, useSaving, type Save } from './saving'
 import { alsoChanged, isUnfinished, withAdded, withDraft, withKnownTools, withModel, type ModelRef, type StepDraft } from './step-draft'
-import { AlsoChanged, StepFields } from './step-fields'
+import { StepFields } from './step-fields'
 import { useInSight } from './use-in-sight'
 import { leftBehindWords, modelWords, say } from './words'
 
@@ -39,7 +42,9 @@ export interface StepEditorProps {
   readonly acts?: (save: Save) => ReactNode
   /** `false` while what stands around the steps, such as a name, cannot be saved. */
   readonly isReady?: boolean
-  readonly onSave: (drafts: readonly StepDraft[], save: Save) => void
+  /** The change that saving the drafts makes. What it does to an order is said before. */
+  readonly edit: (drafts: readonly StepDraft[]) => Edit | null
+  readonly onSave: (edit: Edit, save: Save) => void
   readonly onClose: () => void
 }
 
@@ -89,7 +94,8 @@ export function StepEditor(props: StepEditorProps) {
   const { many, from = 0, isReady = true } = props
   const { stored } = useModels()
   const saving = useSaving()
-  const [drafts, setDrafts] = useState(props.first)
+  const [begun] = useState(props.first)
+  const [drafts, setDrafts] = useState(begun)
   const [at, setAt] = useState(0)
   const draft = drafts[at]
   /** The drafts as they would be saved. */
@@ -116,6 +122,10 @@ export function StepEditor(props: StepEditorProps) {
   })
   const change = saving.field((next: StepDraft) => setDrafts(withDraft(drafts, at, next)))
   const canSave = isReady && drafts.length > 0 && unfinished.length === 0
+  const edit = drafts.length > 0 ? props.edit(ready) : null
+  // What moves a step, or takes it out, is saved with the press: there is nothing to save or to cancel while the settings
+  // have what is chosen. What a person has begun to say of a model is not in it until all of it is said.
+  const isUntouched = !many && (drafts === begun || unfinished.length === 0) && (edit === null || isHeldBy(stored, edit))
   const reach = readyDraft && props.reach(at, alsoChanged(stored, readyDraft, props.caller).length > 0)
   const leftBehind = many ? [] : props.first.flatMap((entry) => (draft && entry.service !== draft.service ? entry.request : []))
 
@@ -124,7 +134,7 @@ export function StepEditor(props: StepEditorProps) {
       ref=${form} className="mdl-editor" aria-label=${props.label} data-testid="models-step-editor"
       onSubmit=${(event: SyntheticEvent) => {
         event.preventDefault()
-        if (canSave) props.onSave(ready, saving.save)
+        if (canSave && edit) props.onSave(edit, saving.save)
       }}
       onKeyDown=${(event: KeyboardEvent) => {
         if (event.key !== 'Escape' || !isUnmodifiedKeyDown(event)) return
@@ -149,14 +159,15 @@ export function StepEditor(props: StepEditorProps) {
             ${leftBehind.length > 0 && html`<p className="mdl-hint">${leftBehindWords(leftBehind)}</p>`}
             ${props.foot}
           <//>
-          ${readyDraft && html`<${AlsoChanged} draft=${readyDraft} here=${props.caller} />`}
+          ${readyDraft && html`<${AlsoChanged} edit=${edit} model=${readyDraft} here=${props.caller} />`}
+          <${ContextDrops} edit=${edit} />
           ${reach && html`<p className="mdl-reach">${reach}</p>`}
           <${FormNote} saving=${saving} />
           <div className="mdl-editor-acts">
             ${props.acts?.(saving.save)}
             <span className="mdl-acts-end">
-              <button type="button" className="btn-ghost" onClick=${props.onClose}>${say('취소', 'Cancel')}</button>
-              <${SaveButton} saving=${saving} label=${props.saveLabel} canSave=${canSave} />
+              <button type="button" className="btn-ghost" onClick=${props.onClose}>${isUntouched ? say('닫기', 'Close') : say('취소', 'Cancel')}</button>
+              ${!isUntouched && html`<${SaveButton} saving=${saving} label=${props.saveLabel} canSave=${canSave} />`}
             </span>
           </div>
         </div>

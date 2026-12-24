@@ -3,7 +3,7 @@
 import { PopoverMenu, type PopoverMenuItem } from '../../components/primitives/popover-menu'
 import { html } from '../../lib/html'
 import { ShellIcon } from '../../shell/icons'
-import { costWords, isAsking, stepsToAsk, type Asking } from './asking'
+import { billingsOf, costWords, isAsking, stepsToAsk, type Asking } from './asking'
 import type { Edit } from './edit'
 import { InlineField, useOpener } from './inline-field'
 import { followersOf, keepersOf, orderNamed, type ModelOrder, type ModelSettings } from './model-types'
@@ -34,7 +34,7 @@ export function OrderMenu({ order, asking, onRename, onRemove }: {
   const steps = saved ? stepsToAsk(saved) : []
   const items: readonly PopoverMenuItem[] = [
     ...(steps.length === 0 ? [] : [{
-      id: 'ask', label: say('불러 보기', 'Try it'), description: costWords(steps.length), disabled: isAsking(asking), onSelect: () => asking.ask(steps),
+      id: 'ask', label: say('불러 보기', 'Try it'), description: costWords(steps.length, saved ? billingsOf(stored, saved) : []), disabled: isAsking(asking), onSelect: () => asking.ask(steps),
     }]),
     { id: 'rename', label: say('이름 바꾸기', 'Rename'), separatorBefore: steps.length > 0, onSelect: onRename },
     ...(isEverybodys ? [] : [{

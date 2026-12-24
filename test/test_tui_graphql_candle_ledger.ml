@@ -1,12 +1,12 @@
 (** End-to-end TUI GraphQL contract test for [Query.candleLedger].
 
     Exercises the exact percent-encoded [GET /graphql?query=...] URLs built by
-    [Wire_work.candle_ledger_path] against live [Masc.Graphql_api.handle_query]
+    [Wire_candle.candle_ledger_path] against live [Masc.Graphql_api.handle_query]
     and decodes the server's JSON responses through the TUI ATD decoder
-    ([Wire_work.decode_candle_ledger_read] and [Wire_work.decode_candle_ledger]). *)
+    ([Wire_candle.decode_candle_ledger_read] and [Wire_candle.decode_candle_ledger]). *)
 
 open Masc
-module Wire_work = Masc_tui_protocol.Wire_work
+module Wire_candle = Masc_tui_protocol.Wire_candle
 module Candle_query = Masc_tui_protocol.Candle_ledger_graphql_query
 
 let ok_or_fail label = function
@@ -129,14 +129,14 @@ let test_candle_ledger_live_roundtrip () =
   (* 1. Missing ledger -> Candle_ledger_ready with Ledger_missing (Worker CanReadState) *)
   let missing_json =
     exec_get_path ~config ~caller:(worker_caller ())
-      (Wire_work.candle_ledger_path ~limit:50 ())
+      (Wire_candle.candle_ledger_path ~limit:50 ())
   in
   let missing_ledger =
     ok_or_fail "decode missing candle ledger"
-      (Wire_work.decode_candle_ledger missing_json)
+      (Wire_candle.decode_candle_ledger missing_json)
   in
   Alcotest.(check bool) "ledger_state is Ledger_missing" true
-    (missing_ledger.ledger_state = Wire_work.Ledger_missing);
+    (missing_ledger.ledger_state = Wire_candle.Ledger_missing);
   Alcotest.(check int) "total_events is 0" 0 missing_ledger.total_events;
   Alcotest.(check string) "policy off" "off" missing_ledger.policy_configuration;
   Alcotest.(check (option (float 0.001))) "half_life_sec none" None
@@ -227,14 +227,14 @@ let test_candle_ledger_live_roundtrip () =
     ];
   let present_json =
     exec_get_path ~config ~caller:(worker_caller ())
-      (Wire_work.candle_ledger_path ~limit:50 ())
+      (Wire_candle.candle_ledger_path ~limit:50 ())
   in
   let ledger =
     ok_or_fail "decode populated candle ledger"
-      (Wire_work.decode_candle_ledger present_json)
+      (Wire_candle.decode_candle_ledger present_json)
   in
   Alcotest.(check bool) "ledger_state is Ledger_present" true
-    (ledger.ledger_state = Wire_work.Ledger_present);
+    (ledger.ledger_state = Wire_candle.Ledger_present);
   Alcotest.(check int) "total_events" 8 ledger.total_events;
   Alcotest.(check string) "policy enabled" "enabled" ledger.policy_configuration;
   Alcotest.(check string) "issued_milli preserves 64-bit"
@@ -244,7 +244,7 @@ let test_candle_ledger_live_roundtrip () =
   Alcotest.(check int) "diagnostics zero_linked_tasks_goals" 1
     ledger.diagnostics.zero_linked_tasks_goals;
   let alpha =
-    match List.find_opt (fun (b : Wire_work.candle_balance_row) -> b.keeper = "alpha") ledger.balances with
+    match List.find_opt (fun (b : Wire_candle.candle_balance_row) -> b.keeper = "alpha") ledger.balances with
     | Some row -> row
     | None -> Alcotest.fail "expected alpha balance row"
   in
@@ -253,14 +253,14 @@ let test_candle_ledger_live_roundtrip () =
   Alcotest.(check (list string)) "alpha owned_items" [ item_id ]
     alpha.owned_items;
   Alcotest.(check int) "recent_events count" 8 (List.length ledger.recent_events);
-  (* 3. Limit clamping via Wire_work.candle_ledger_path ~limit:2 *)
+  (* 3. Limit clamping via Wire_candle.candle_ledger_path ~limit:2 *)
   let limited_json =
     exec_get_path ~config ~caller:(worker_caller ())
-      (Wire_work.candle_ledger_path ~limit:2 ())
+      (Wire_candle.candle_ledger_path ~limit:2 ())
   in
   let limited_ledger =
     ok_or_fail "decode limited candle ledger"
-      (Wire_work.decode_candle_ledger limited_json)
+      (Wire_candle.decode_candle_ledger limited_json)
   in
   Alcotest.(check int) "limit=2 caps recent_events" 2
     (List.length limited_ledger.recent_events);
@@ -268,34 +268,34 @@ let test_candle_ledger_live_roundtrip () =
   write_file (Candle_ledger.path ~base_path) "{not-valid-json\n";
   let corrupt_json =
     exec_get_path ~config ~caller:(worker_caller ())
-      (Wire_work.candle_ledger_path ())
+      (Wire_candle.candle_ledger_path ())
   in
   (match
      ok_or_fail "decode corrupt candle ledger read"
-       (Wire_work.decode_candle_ledger_read corrupt_json)
+       (Wire_candle.decode_candle_ledger_read corrupt_json)
    with
-   | Wire_work.Candle_ledger_unavailable { reason } ->
+   | Wire_candle.Candle_ledger_unavailable { reason } ->
        Alcotest.(check bool) "corrupt reason non-empty" true
          (String.length reason > 0)
-   | Wire_work.Candle_ledger_ready _ ->
+   | Wire_candle.Candle_ledger_ready _ ->
        Alcotest.fail "expected Candle_ledger_unavailable");
   ignore
     (expect_err "decode_candle_ledger fails closed on unavailable"
-       (Wire_work.decode_candle_ledger corrupt_json));
+       (Wire_candle.decode_candle_ledger corrupt_json));
   (* 5. Player denied CanReadState -> GraphQL error *)
   let denied_json =
     exec_get_path ~config ~caller:(player_caller ())
-      (Wire_work.candle_ledger_path ~limit:50 ())
+      (Wire_candle.candle_ledger_path ~limit:50 ())
   in
   ignore
     (expect_err "Player denied Query.candleLedger"
-       (Wire_work.decode_candle_ledger_read denied_json))
+       (Wire_candle.decode_candle_ledger_read denied_json))
 
 let test_operation_name_no_bare_id_and_url_budget () =
   Alcotest.(check string) "candleLedger op name" "TuiCandleLedgerQuery"
     Candle_query.operation_name;
-  let p_none = Wire_work.candle_ledger_path () in
-  let p_50 = Wire_work.candle_ledger_path ~limit:50 () in
+  let p_none = Wire_candle.candle_ledger_path () in
+  let p_50 = Wire_candle.candle_ledger_path ~limit:50 () in
   Alcotest.(check bool) "GET URL (limit=None) <= 7500B" true
     (String.length p_none <= 7500);
   Alcotest.(check bool) "GET URL (limit=50) <= 7500B" true

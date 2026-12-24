@@ -21,11 +21,6 @@ let output_schema =
           "required", `List [`String "decisions"];
           "additionalProperties", `Bool false]
 
-let exact_fields what expected = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields)
-                       = List.sort String.compare expected -> Ok fields
-  | _ -> Error (what ^ " has unknown, missing, or repeated fields")
-
 let field_text fields name =
   match List.assoc_opt name fields with
   | Some (`String value) when String.trim value <> "" -> Ok value
@@ -37,7 +32,11 @@ let local_map pairs =
   List.fold_left (fun map (local, value) -> String_map.add local value map) String_map.empty pairs
 
 let decode ~batch json =
-  let* fields = exact_fields "workspace curator output" ["decisions"] json in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"workspace curator output"
+      ~required:["decisions"]
+      json in
   let* rows = match List.assoc "decisions" fields with
     | `List rows -> Ok rows
     | _ -> Error "workspace curator decisions must be an array" in
@@ -46,8 +45,11 @@ let decode ~batch json =
   let claims = local_map (Request.claim_ids batch) in
   let conflicts = local_map (Request.conflict_ids batch) in
   let parse row =
-    let* fields = exact_fields "workspace curator decision"
-        ["fact_id"; "kind"; "value"] row in
+    let* fields =
+      Json_decode_fields.object_fields
+        ~context:"workspace curator decision"
+        ~required:["fact_id"; "kind"; "value"]
+        row in
     let* id = field_text fields "fact_id" in
     let* kind = field_text fields "kind" in
     let* value = field_text fields "value" in

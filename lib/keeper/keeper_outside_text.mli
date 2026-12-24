@@ -35,8 +35,9 @@ val check :
 
 val answerer : review -> Outside_text_laws.answerer
 (** Who may answer. [Asks_judge] when the Gate mode lets the Auto Judge
-    review, no guest wrote in the session and every Slack account in it could
-    be read, else [Asks_person].
+    review, no guest opened the turn and every Slack account in the session
+    could be read, else [Asks_person]. Text a guest wrote earlier does not
+    change who answers.
     [No_question] marks a question ordinary policy asked, which a person
     answers. *)
 

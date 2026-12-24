@@ -116,12 +116,24 @@ let grid_quanta () =
 
 let from = function
   | Whole_history _ -> 0
+  | Back_to { message; place = _ } -> Tail_window_laws.reach_back (grid_quanta ()) message
+;;
+
+(* A place counts messages, and a request starts at the atom that holds the
+   place's message. At the end of the history that is the newest atom: the
+   next message may answer its tool call and join it. *)
+let further_back t ~first_message messages =
+  match t with
+  | Whole_history _ -> None
   | Back_to { message; place = _ } ->
-    let before = message - 1 in
-    List.fold_left
-      (fun line quantum -> Int.min line (Window.grid_line_at_or_below ~quantum before))
-      before
-      (grid_quanta ())
+    let openings = Window.openings_from ~first_message messages in
+    (match Window.atom_at_or_after openings ~message with
+     | Window.Before_list | Window.Past_list -> None
+     | Window.Position atom ->
+       let first_atom = Int.min atom (Window.openings_atom_count openings - 1) in
+       let opened = Window.sends_from openings ~first_atom in
+       let from = Tail_window_laws.reach_back (grid_quanta ()) opened in
+       if from < first_message then Some from else None)
 ;;
 
 let place_to_string = function

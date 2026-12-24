@@ -1,5 +1,5 @@
 (** Read the settings an operator ticked into one {!Settings_bundle}
-    (RFC a-servers-settings-move-in-one-file-and-arrive-switched-off, 2-3).
+    (RFC a-servers-settings-move-in-one-file, 2-3).
 
     Reads only. The group lock, then the runtime.toml lock, then the prompt
     override scope are held while groups, runtime.toml, prompt overrides and

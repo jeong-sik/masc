@@ -81,10 +81,6 @@ let kind_to_string = function
 ;;
 
 let invalid = Error "invalid event queue quarantine intent"
-let object_fields keys = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = List.sort String.compare keys -> Ok fields
-  | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> invalid
-;;
 let field fields name = List.assoc name fields
 let string = function
   | `String s -> Ok s
@@ -107,7 +103,10 @@ let identity_to_json i =
           "payload", (match i.payload with None -> `Null | Some s -> `String s)]
 ;;
 let identity_of_json json =
-  let* fs = object_fields ["device";"inode";"kind";"payload"] json in
+  let* fs =
+    Json_decode_fields.object_fields ~context:"queue quarantine identity"
+      ~required:["device";"inode";"kind";"payload"] json
+  in
   let* device = integer (field fs "device") in
   let* inode = integer (field fs "inode") in
   let* kind = kind_of_json (field fs "kind") in
@@ -134,7 +133,10 @@ let entry_to_json = function
 let entry_of_json source = function
   | `Null -> Ok Absent
   | (`Assoc _ | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as json ->
-    let* fs = object_fields ["destination";"identity"] json in
+    let* fs =
+      Json_decode_fields.object_fields ~context:"queue quarantine entry"
+        ~required:["destination";"identity"] json
+    in
     let* destination = string (field fs "destination") in
     let* identity = identity_of_json (field fs "identity") in
     if valid_destination source destination then Ok (Present {destination; identity}) else invalid
@@ -146,7 +148,10 @@ let to_json ~snapshot ~wal t =
           "snapshot", entry_to_json t.snapshot_entry; "wal", entry_to_json t.wal_entry]
 ;;
 let of_json ~snapshot ~wal json =
-  let* fs = object_fields ["schema";"snapshot_path";"wal_path";"rejected";"snapshot";"wal"] json in
+  let* fs =
+    Json_decode_fields.object_fields ~context:"queue quarantine intent"
+      ~required:["schema";"snapshot_path";"wal_path";"rejected";"snapshot";"wal"] json
+  in
   let* schema = string (field fs "schema") in
   let* snapshot_path = string (field fs "snapshot_path") in
   let* wal_path = string (field fs "wal_path") in

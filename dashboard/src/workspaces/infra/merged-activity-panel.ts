@@ -1,6 +1,6 @@
 /**
- * Unified Total Connector & Merged Activity Log panel backed by Relay
- * `Query.mergedActivityConnection`.
+ * Logs > 활동 기록: connector messages, webhook receipts, Fork/Walk runs and
+ * settled approvals in one time order, from `Query.mergedActivityConnection`.
  */
 
 import { useEffect, useState, type SyntheticEvent } from 'react'
@@ -23,28 +23,25 @@ import {
 type SourceFilter = ActivityFilter['source']
 type Entry = ActivityConnection['edges'][number]['node']
 
-const SOURCE: Readonly<Record<ActivitySource, { readonly tab: string; readonly label: string }>> = {
-  CONNECTOR: { tab: '커넥터 종합', label: '커넥터' },
-  FORK_WALK: { tab: '키퍼·갈래 (Fork·Walk)', label: 'Fork·Walk' },
-  PATCHBAY_ADDON: { tab: '패치베이·애드온', label: '패치베이·애드온' },
-  HITL: { tab: '승인·질문 (HITL)', label: 'HITL' },
-  SYSTEM_LOG: { tab: '시스템 로그', label: '시스템' },
+const SOURCE: Readonly<Record<ActivitySource, string>> = {
+  CONNECTOR: '커넥터',
+  PATCHBAY_ADDON: '웹훅',
+  FORK_WALK: 'Fork·Walk',
+  HITL: '승인',
 }
 
-const SOURCE_TABS: readonly SourceFilter[] = ['ALL', ...Object.keys(SOURCE) as ActivitySource[]]
+const SOURCE_FILTERS: readonly SourceFilter[] = ['ALL', ...Object.keys(SOURCE) as ActivitySource[]]
 
 function sourceLabel(source: Entry['source']): string {
   return source !== '%future added value' && Object.hasOwn(SOURCE, source)
-    ? SOURCE[source].label
+    ? SOURCE[source]
     : `알 수 없는 출처 (${source})`
 }
 
 function severityColor(severity: Entry['severity']): string {
   switch (severity) {
-    case 'ERROR': return 'var(--err-fg)'
     case 'WARN': return 'var(--warn-fg)'
     case 'INFO': return 'var(--info-fg)'
-    case 'DEBUG': return 'var(--fg-3)'
     default: return 'inherit'
   }
 }
@@ -59,16 +56,14 @@ function ActivityDetail({ fieldsJson }: Pick<Entry, 'fieldsJson'>) {
 }
 
 function describeDegradedSource(raw: string): string {
-  if (raw === 'system_log:admin_required') return '시스템 로그 (관리자 권한 필요)'
-  if (raw === 'fork_walk:authz_state_unavailable') return 'Fork·Walk (권한 상태 확인 불가로 제외)'
-  if (raw === 'fork_walk:admin_required') return 'Fork·Walk (운영자 권한 필요)'
-  if (raw === 'external_activity:unavailable') return '커넥터·패치베이 원장을 읽을 수 없음'
-  if (raw === 'external_activity:authz_state_unavailable') return '권한 상태를 확인할 수 없어 커넥터 행이 제외됨'
-  if (raw === 'external_activity:window_truncated') return '커넥터·패치베이 최근 100건 창만 표시됨'
-  if (raw === 'hitl_settlements:unavailable') return 'HITL 승인 정산 이력을 읽을 수 없음'
-  if (raw === 'hitl_settlements:window_truncated') return 'HITL 정산 최근 100건 창만 표시됨'
-  if (raw === 'fork_walk:window_truncated') return 'Fork·Walk Keeper별 최근 20건 창만 표시됨'
-  if (raw === 'system_log:window_truncated') return '시스템 로그 최근 200건 창만 표시됨'
+  if (raw === 'fork_walk:authz_state_unavailable') return '권한 상태를 확인할 수 없어 Fork·Walk를 뺐습니다'
+  if (raw === 'fork_walk:admin_required') return 'Fork·Walk는 운영자만 볼 수 있습니다'
+  if (raw === 'external_activity:unavailable') return '커넥터·웹훅 기록을 읽지 못했습니다'
+  if (raw === 'external_activity:authz_state_unavailable') return '권한 상태를 확인할 수 없어 커넥터 기록을 뺐습니다'
+  if (raw === 'external_activity:window_truncated') return '커넥터·웹훅은 최근 100건까지 보입니다'
+  if (raw === 'hitl_settlements:unavailable') return '승인 기록을 읽지 못했습니다'
+  if (raw === 'hitl_settlements:window_truncated') return '승인은 최근 100건까지 보입니다'
+  if (raw === 'fork_walk:window_truncated') return 'Fork·Walk는 Keeper마다 최근 20건까지 보입니다'
   return raw
 }
 
@@ -101,13 +96,12 @@ export function MergedActivityPanel() {
 
   return html`
     <section
-      className="wka-card"
       data-testid="merged-activity-panel"
-      aria-label="통합 활동 원장"
+      aria-label="활동 기록"
       style=${{ display: 'grid', gap: 'var(--sp-3)', minWidth: 0 }}
     >
-      <div role="group" aria-label="통합 활동 출처 필터" style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
-        ${SOURCE_TABS.map((id) => {
+      <div role="group" aria-label="활동 종류" style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
+        ${SOURCE_FILTERS.map((id) => {
           const count = countFor(id)
           const selected = sourceFilter === id
           return html`
@@ -119,7 +113,7 @@ export function MergedActivityPanel() {
               className=${selected ? 'btn-primary btn-compact' : 'btn-ghost btn-compact'}
               onClick=${() => setSourceFilter(id)}
             >
-              ${id === 'ALL' ? '전체 통합' : SOURCE[id].tab}${count !== null ? ` (${count})` : ''}
+              ${id === 'ALL' ? '전체' : SOURCE[id]}${count !== null ? ` (${count})` : ''}
             </button>
           `
         })}
@@ -131,22 +125,24 @@ export function MergedActivityPanel() {
       >
         <input
           type="search"
+          className="ap-input"
           aria-label="Keeper 필터"
           placeholder="Keeper 이름 (선택)"
           value=${keeperDraft}
           onInput=${(e: SyntheticEvent) => setKeeperDraft((e.target as HTMLInputElement).value)}
-          style=${{ flex: '0 1 180px', minWidth: '140px', padding: 'var(--sp-1) var(--sp-2)', fontSize: 'var(--fs-12)' }}
+          style=${{ flex: '0 1 180px' }}
         />
         <input
           type="search"
-          aria-label="통합 활동 검색"
-          placeholder="제목 · 상관관계 ID · 필드 검색"
+          className="ap-input"
+          aria-label="활동 기록 검색"
+          placeholder="제목, ID, 세부 내용 검색"
           value=${searchDraft}
           onInput=${(e: SyntheticEvent) => setSearchDraft((e.target as HTMLInputElement).value)}
-          style=${{ flex: '1 1 240px', minWidth: '180px', padding: 'var(--sp-1) var(--sp-2)', fontSize: 'var(--fs-12)' }}
+          style=${{ flex: '1 1 240px' }}
         />
-        <button type="submit" className="btn-ghost btn-compact">적용</button>
-        <button type="button" className="btn-ghost btn-compact" onClick=${() => {
+        <button type="submit" className="btn-ghost">찾기</button>
+        <button type="button" className="btn-ghost" onClick=${() => {
           if (sourceFilter === 'ALL') setUnfilteredCounts(null)
           reload(n => n + 1)
         }}>
@@ -171,7 +167,7 @@ interface CountsSink {
 
 function ActivityError({ message }: { readonly message: string }) {
   return html`<div className="ap-error" role="alert" data-testid="merged-activity-error">
-    통합 활동 원장 조회 실패 · ${message}
+    활동 기록을 읽지 못했습니다: ${message}
   </div>`
 }
 
@@ -182,7 +178,7 @@ function ActivityRead({ filter, ...counts }: CountsSink & { readonly filter: Act
   useEffect(() => { if (denied) onCounts(null) }, [denied, onCounts])
   switch (read.kind) {
     case 'loading':
-      return html`<div role="status"><${InlineSpinner} /> 통합 활동 원장을 불러오는 중…</div>`
+      return html`<div role="status"><${InlineSpinner} /> 활동 기록을 불러오는 중…</div>`
     case 'failed':
       return html`<${ActivityError} message=${read.error.message} />`
     case 'ready':
@@ -208,12 +204,11 @@ function ActivityRows({ queryRef, countsKey, onCounts }: CountsSink & {
     })
   }, [connection, countsKey, onCounts])
 
-  if (!connection) return html`<${ActivityError} message=${error?.message ?? '통합 활동 응답 형식을 확인할 수 없습니다.'} />`
+  if (!connection) return html`<${ActivityError} message=${error?.message ?? '서버 응답을 읽을 수 없습니다.'} />`
   return html`
     <div style=${{ display: 'grid', gap: 'var(--sp-2)', minWidth: 0 }}>
       <div className="tnum" style=${{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 'var(--sp-2)', fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
-        <strong>화면에 ${connection.edges.length}건</strong>
-        <span>최근 조회 범위에서 ${connection.totalLoaded}건 일치</span>
+        <span>${connection.edges.length < connection.totalLoaded ? `${connection.totalLoaded}건 가운데 최근 ${connection.edges.length}건` : `${connection.edges.length}건`}</span>
         <span style=${{ marginInlineStart: 'auto' }}>${formatUnixTs(connection.generatedAt)} 기준</span>
       </div>
       ${connection.degradedSources.length > 0 && html`
@@ -225,7 +220,7 @@ function ActivityRows({ queryRef, countsKey, onCounts }: CountsSink & {
       ${error !== null && html`<${ActivityError} message=${error.message} />`}
 
       ${connection.edges.length === 0
-          ? html`<div className="dtable-absent" data-testid="merged-activity-empty">조건에 맞는 통합 활동 기록이 없습니다.</div>`
+          ? html`<div className="dtable-absent" data-testid="merged-activity-empty">조건에 맞는 활동 기록이 없습니다.</div>`
           : html`
             <ol style=${{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 'var(--sp-1)' }} data-testid="merged-activity-list">
               ${connection.edges.map(({ node: item }) => {

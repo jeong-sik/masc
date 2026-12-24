@@ -17,7 +17,13 @@ type operator_keepers =
       (** Every credential that holds [CanReadState] reads an Operator Keeper,
           raw content included: a secret inside a tool result reaches all of
           them. Sending a turn and stopping stay with Admin sessions. *)
-[@@deriving show, eq]
+[@@deriving show, eq, enumerate]
+
+val operator_keepers_path : string
+(** ["keeper_readers.operator_keepers"]. *)
+
+val spelling : operator_keepers -> string
+(** The text runtime.toml holds: ["admins"], ["everyone"]. *)
 
 val parse : Otoml.t -> (operator_keepers, string) result
 (** [keeper_readers.operator_keepers] of a runtime.toml document; the value of

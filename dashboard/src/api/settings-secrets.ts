@@ -1,6 +1,6 @@
 /**
- * The second file of a move between servers: secret values, sealed by the
- * server under a passphrase. This client never sees a value.
+ * The secret values of a move between servers, sealed by the server under a
+ * passphrase. This client never sees a value.
  */
 
 import { apiMutate, apiReadOnce } from '../core/transport'
@@ -31,6 +31,7 @@ export interface SecretRow {
   readonly group: SecretGroup
   readonly name: string
   readonly standing: SecretStanding
+  /** The server reads it when it starts. */
   readonly restartRequired: boolean
 }
 

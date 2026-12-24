@@ -23,7 +23,7 @@ type captured_window = {
 type index = captured_window option
 
 let index ~keeper window = function
-  | Some (page : Wire_keeper_context.prompt_capture_index)
+  | Some (page : Wire_prompt_capture.prompt_capture_index)
     when String.equal keeper page.pci_keeper && page.pci_entries <> [] ->
       let size = limit window in
       let by_memory = Hashtbl.create size and by_ref = Hashtbl.create size in
@@ -38,7 +38,7 @@ let index ~keeper window = function
       let rec collect position = function
         | [] -> ()
         | _ when position = size -> ()
-        | (entry : Wire_keeper_context.prompt_index_entry) :: rest ->
+        | (entry : Wire_prompt_capture.prompt_index_entry) :: rest ->
             collect (position + 1) rest;
             let input = { turn_ref = entry.pie_turn_ref; number = entry.pie_absolute_turn;
                           at_unix = entry.pie_captured_at_unix; included = true; searches = 0 } in
@@ -62,7 +62,7 @@ let rec combine inputs searches =
       else
         { searched.input with included = false; searches = count } :: combine inputs rest_searches
 
-let of_fact index (fact : Wire_knowledge.keeper_ordinary_fact) =
+let of_fact index (fact : Wire_keeper_memory.keeper_ordinary_fact) =
   match index with
   | None -> []
   | Some { by_memory; by_ref } ->
@@ -70,7 +70,7 @@ let of_fact index (fact : Wire_knowledge.keeper_ordinary_fact) =
       match fact.events.search_turns with
       | [] -> combine inputs []
       | rows ->
-          let add_search found (row : Wire_knowledge.memory_search_turn) =
+          let add_search found (row : Wire_keeper_memory.memory_search_turn) =
             match Hashtbl.find_opt by_ref (Ids.Turn_ref.to_string row.search_turn_ref) with
             | None -> found
             | Some turns -> List.fold_left (fun acc turn ->
@@ -80,5 +80,5 @@ let of_fact index (fact : Wire_knowledge.keeper_ordinary_fact) =
           combine inputs (Positions.bindings searches)
 
 let measured_searches = function
-  | Some (Wire_knowledge.Search_available | Wire_knowledge.Search_partial) -> true
-  | Some (Wire_knowledge.Search_absent | Wire_knowledge.Search_unavailable) | None -> false
+  | Some (Wire_keeper_memory.Search_available | Wire_keeper_memory.Search_partial) -> true
+  | Some (Wire_keeper_memory.Search_absent | Wire_keeper_memory.Search_unavailable) | None -> false

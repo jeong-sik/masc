@@ -183,14 +183,9 @@ let save_file_unix (path : string) (content : string) : unit =
 (* Per-path Cross_context_mutex registry. Ordinary appends use the
    path's cached [Fd_cache] descriptor.
 
-   Background: prior [Append_fd_cache] LRU cached an [out_channel]
-   per path and reused it across calls. Cache lookup was mutex-
-   protected, but the OCaml-runtime [out_channel] buffer state is
-   not domain-safe — two domains writing through the same cached
-   channel corrupted records mid-line (observed 2026-05-17:
-   utf-8 multibyte tears across trajectories/, keepers/*/reaction-
-   ledger/, plus "}{"-concat in agent-core-events/ — total 243 live
-   malformed lines).
+   The cache holds a descriptor, not an [out_channel]: the OCaml runtime's
+   [out_channel] buffer is not domain-safe, and two domains writing through
+   one channel tear records mid-line (observed 2026-05-17).
 
    [append_lines] and [append_jsonl] share this registry and cache.
    Per-path granularity lets appends to different files run concurrently. *)
@@ -406,12 +401,21 @@ let load_lines_rev_locked_with ~before_read path =
       loop []))
 ;;
 
+let lstat_between_appends_probe = Atomic.make None
+
 let lstat_between_appends path =
+  Option.iter (fun notify -> notify path) (Atomic.get lstat_between_appends_probe);
   plain_read_under_mutex ~label:"fs-compat-lstat-between-appends" path (fun () -> Unix.lstat path)
 ;;
 
 let load_file_locked path = load_file_locked_with ~before_read:ignore path
 let load_lines_rev_locked path = load_lines_rev_locked_with ~before_read:ignore path
+
+module Lstat_between_appends_for_testing = struct
+  let with_before_lock notify f =
+    let previous = Atomic.exchange lstat_between_appends_probe (Some notify) in
+    Fun.protect ~finally:(fun () -> Atomic.set lstat_between_appends_probe previous) f
+end
 
 module Locked_read_for_testing = struct
   let load_file = load_file_locked_with

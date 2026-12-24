@@ -684,6 +684,66 @@ let test_provider_model_and_binding_numbers_carry_their_unit () =
       (unit_of "p.m.price-output"))
 ;;
 
+(* The screen picks an editor from what the schema says a field holds. The
+   registry names the credentials, so a count of tokens and the path of a
+   program show their values; text the parser takes from a fixed list comes
+   as that list; a row left unset has no default rather than words for one. *)
+let test_a_setting_says_what_it_holds () =
+  with_temp_workspace (fun config ->
+    let base_path = config.Workspace.base_path in
+    let check ~toml expected =
+      write_file_raw (Filename.concat base_path ".masc/config/runtime.toml") toml;
+      let schema =
+        Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
+        |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
+      in
+      let open Yojson.Safe.Util in
+      let fields =
+        schema |> member "data" |> member "categories" |> to_list
+        |> List.concat_map (fun category -> category |> member "fields" |> to_list)
+      in
+      List.iter
+        (fun (full_key, name, value) ->
+           Alcotest.(check (option string))
+             (full_key ^ " " ^ name)
+             (Some value)
+             (List.find_opt
+                (fun field -> String.equal (field |> member "full_key" |> to_string) full_key)
+                fields
+              |> Option.map (fun field -> field |> member name |> Yojson.Safe.to_string)))
+        expected
+    in
+    check
+      ~toml:
+        "[vision]\n\
+         max_output_tokens = 8192\n\
+         [one_password]\n\
+         op = \"/opt/op\"\n\
+         [keeper_readers]\n\
+         operator_keepers = \"admins\"\n\
+         [skills]\n\
+         available-list = \"names\"\n"
+      [ "vision.max_output_tokens", "secret", "false"
+      ; "vision.max_output_tokens", "type", {|"integer"|}
+      ; "vision.max_output_tokens", "current_value", "8192"
+      ; "one_password.op", "secret", "false"
+      ; "one_password.op", "current_value", {|"/opt/op"|}
+      ; "BRAVE_SEARCH_API_KEY", "secret", "true"
+      ; "keeper_readers.operator_keepers", "type", {|"enum"|}
+      ; "keeper_readers.operator_keepers", "enum_values", {|["admins","everyone"]|}
+      ; "skills.available-list", "type", {|"enum"|}
+      ; "skills.available-list", "enum_values", {|["names","names-and-descriptions"]|}
+      ; "transport.http_base_url", "default_value", "null"
+      ; "sandbox.microvm_dns", "default_value", "null"
+      ];
+    (* A choice would show another option in place of text outside the list. *)
+    check
+      ~toml:"[skills]\navailable-list = \"names_and_descriptions\"\n"
+      [ "skills.available-list", "type", {|"string"|}
+      ; "skills.available-list", "current_value", {|"names_and_descriptions"|}
+      ])
+;;
+
 (* A numeric row's default reaches the settings screen as a number, so the
    screen can mark it. A phrase in its place, such as "(failsafe 600)", would
    travel as text and leave the number unmarked; "(none)" reads as no default. *)
@@ -1348,6 +1408,10 @@ let () =
             "a connector turned off differs from the shipped default"
             `Quick
             test_a_connector_turned_off_differs_from_the_shipped_default
+        ; Alcotest.test_case
+            "a setting says what it holds"
+            `Quick
+            test_a_setting_says_what_it_holds
         ; Alcotest.test_case
             "every numeric registry default is a number or none"
             `Quick

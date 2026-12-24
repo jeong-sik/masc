@@ -116,8 +116,6 @@
   (re_export masc.otel_spans)
   (re_export masc.otel_metric_store)
   (re_export masc.telemetry_coverage_gap)
-  (re_export masc.telemetry_unified)
-  (re_export masc.telemetry_unified_source)
   (re_export masc.types_boundary)
   (re_export masc.voice_bridge_core)
   (re_export masc.voice_config)
@@ -141,8 +139,6 @@
   (re_export masc.host_config)
   ;; Dashboard_eval_feed leaf module sub-library.
   (re_export masc.dashboard_eval_feed)
-  ;; Tool_call_quality_benchmark family sub-library.
-  (re_export masc.tool_call_quality_benchmark)
   (re_export masc.keeper_runtime)
   (re_export masc.keeper_chat_delivery_identity)
   (re_export masc.keeper_operation_identity)

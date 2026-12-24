@@ -419,17 +419,11 @@ val project_with_drop_from
     before it, and takes the preamble as {!project_from_atom} says. The
     quantized grid counts unpinned messages from message 0 of the whole
     history, so a list that starts later and the whole history it ends offer
-    the same cuts from the list's first grid line on.
+    the same cuts from the list's first grid line on. The rule is extracted
+    from [proofs/tail_window].
     A list whose first message is off the grid does not offer its atom 0: it
     is cut back to its first grid candidate even when it fits whole, so
     [dropped_atoms] cannot tell whether an earlier cut would have fit. *)
-
-val grid_line_at_or_below : quantum:int -> int -> int
-(** [grid_line_at_or_below ~quantum message] is the last line of the grid of
-    [quantum] messages at or before message number [message]. A tail that
-    starts there or earlier offers every cut the whole history offers from
-    that line on, so a position at or past [message] is placed against the
-    lane's own cut as the whole history places it. *)
 
 val project_with_drop
   :  ?allow_empty_history:bool
@@ -509,9 +503,8 @@ val project_from_atom
 
 val preamble_message : Agent_core.Types.message
 (** The constant User message the cut prepends when the first kept atom
-    cannot open a conversation. Exported so the replayed-result-age eval
-    seeds the same opening a carried range gets (RFC
-    replayed-tool-results-carry-their-time §6.1). *)
+    cannot open a conversation. Exported so the tests name the same message
+    the cut prepends. *)
 
 val is_synthetic_preamble : Agent_core.Types.message -> bool
 (** Whether a message is the constant preamble the cut prepends when the

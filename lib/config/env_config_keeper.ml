@@ -26,29 +26,6 @@ module KeeperBootstrap = struct
   (** [MASC_KEEPER_AUTONOMOUS_ENABLED]: the global switch for automatic
       Keeper startup and spontaneous (autonomous/proactive) turns. *)
   let enabled () = get_bool ~default:(Shipped_runtime_toml.bool enabled_toml_key) enabled_env
-
-  let keeper_listener_retry_interval_sec_env =
-    "MASC_KEEPER_BOOTSTRAP_LISTENER_RETRY_INTERVAL_SEC"
-  ;;
-
-  let keeper_listener_retry_interval_sec_toml_key =
-    "bootstrap.listener_retry_interval_sec"
-  ;;
-
-  (** Polling interval (seconds) for the keeper-lifecycle listener
-      retry loop in [server_bootstrap_loops.ml]. After a listener
-      iteration raises (non-cancellation) the loop sleeps for this
-      interval before retrying — keeping the spinning under control
-      when an upstream subsystem is briefly down. At least 0.05. The
-      default is in the runtime.toml this build carries, under
-      [[bootstrap]]. *)
-  let keeper_listener_retry_interval_sec () =
-    Float.max
-      0.05
-      (get_float
-         ~default:(Shipped_runtime_toml.float keeper_listener_retry_interval_sec_toml_key)
-         keeper_listener_retry_interval_sec_env)
-  ;;
 end
 
 (** {1 Keeper Reactive Configuration} *)

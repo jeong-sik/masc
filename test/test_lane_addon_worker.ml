@@ -2241,6 +2241,7 @@ let test_sampling_receipt_requires_durable_journal () = with_fixture (fun _env _
     ~budget ~sync_file ~sync_parent store ~instance_id ~request_id in
   let rejected label = function
     | Error (Store.Read_failed _) -> ()
+    | Error (Store.Read_missing detail) -> fail (label ^ ": " ^ detail)
     | Error Store.Read_limit_exceeded -> fail (label ^ ": unexpected byte limit")
     | Ok _ -> fail (label ^ ": visible terminal authorized without durable verification") in
   let budget = Store.read_budget ~max_bytes:(String.length bytes) in

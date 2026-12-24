@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { fakeLineServer } from '../../../test-support/model-line'
 import { makeAccount, makeKeeper, makeOrder, makeService, makeSettings, makeStep } from '../../../test-support/model-settings'
 import type { ModelSettings, ModelStep } from '../model-types'
+import { placesOnlyOf } from '../only-steps'
 import { createSaveLine } from '../save-line'
 import type { CheckEnd } from './check-steps'
 import type { connectAccount } from './connect-account'
@@ -14,7 +15,6 @@ const ROW = 'service/glm'
 const FIRST = { model: 'glm-5.4', effort: 'high' }
 const BY_KEY = { connecting: { service: 'glm', with: { key: KEY } }, plan: { kind: 'called', orders: ['main'] }, first: null } as const
 const BEGIN = { ...BY_KEY, plan: { kind: 'begin', first: FIRST }, first: FIRST } as const
-const NOTHING = { orders: [], jobs: [], seats: [] }
 const DONE = { kind: 'done', value: { account: 'glm-2', warnings: [] } } as const
 
 const glm = (...accounts: string[]): ModelStep =>
@@ -76,7 +76,7 @@ it('keeps a pasted key in the request alone, whatever comes back', async () => {
   await flow.connect(ROW, BY_KEY)
   await flow.replaceKey(ROW, 'glm-2', KEY)
   settings.saves(BEFORE)
-  await flow.takeBack(ROW, NOTHING)
+  await flow.takeBack(ROW, [])
 
   expect(sent().map(([, connecting]) => connecting)).toEqual([BY_KEY.connecting, BY_KEY.connecting, BY_KEY.connecting])
   expect(row()).toEqual({ phase: { kind: 'idle' }, account: null, outcome: { kind: 'taken_back', warnings: [] }, finishedLogin: null })
@@ -234,17 +234,17 @@ it('takes the step out with the account only when it was put in here', async () 
 
   await flow.connect(ROW, leftOut)
   settings.saves(having('r3', [], [codex]))
-  await flow.takeBack(ROW, NOTHING)
+  await flow.takeBack(ROW, [])
   await flow.connect(ROW, leftOut)
   settings.saves(having('r4', ['glm-2'], [codex, glm('glm-2')]))
   await flow.place(ROW, { kind: 'join', order: 'main', first: FIRST })
   settings.saves(having('r5', [], [codex]))
-  await flow.takeBack(ROW, NOTHING)
+  await flow.takeBack(ROW, placesOnlyOf(settings.now, 'glm-2'))
 
   expect(settings.sent.map(({ changes }) => changes)).toEqual([
-    [{ change: 'disconnect_account', account: 'glm-2', with_steps: false }],
+    [{ change: 'disconnect_account', account: 'glm-2', with_steps: [] }],
     [{ change: 'set_order', order: 'main', steps: [{ service: 'codex', model: 'sol' }, { service: 'glm', model: 'glm-5.4', effort: 'high' }], max_context: null }],
-    [{ change: 'disconnect_account', account: 'glm-2', with_steps: true }],
+    [{ change: 'disconnect_account', account: 'glm-2', with_steps: [{ order: 'main', step: 1 }] }],
   ])
 })
 
@@ -260,10 +260,32 @@ it.each(['connect', 'place'] as const)('takes the step out that %s put in, where
     await flow.place(ROW, join)
   }
   settings.saves(having('r4', ['glm-1'], [codex]))
-  await flow.takeBack(ROW, NOTHING)
+  await flow.takeBack(ROW, [])
 
   expect(settings.sent.at(-1)?.changes).toEqual([
     { change: 'set_order', order: 'main', steps: [{ service: 'codex', model: 'sol' }], max_context: null },
-    { change: 'disconnect_account', account: 'glm-2', with_steps: false },
+    { change: 'disconnect_account', account: 'glm-2', with_steps: [] },
+  ])
+})
+
+it('shows what the server says goes, by where it stands on the screen, and takes just that once it is agreed to', async () => {
+  const codex = makeStep('codex', 'sol', { calls: [{ account: 'codex-1', enabled: true, standing: null }] })
+  const other = makeStep('glm', 'glm-air', { ownAccounts: ['glm-2'] })
+  const both = ['glm-1', 'glm-2']
+  const { settings, flow, row } = start(having('r1', ['glm-1'], [codex]), [connects(() => settings, having('r2', both, [codex, glm(...both)]))])
+  await flow.connect(ROW, { ...BY_KEY, plan: { kind: 'join', order: 'main', first: FIRST } })
+  // Another account answers the step that was put in, so that one goes first, and what somebody added after it moves up.
+  settings.held.value = settings.now = having('r3', both, [codex, glm(...both), other])
+  settings.next(() => ({ kind: 'refused', refusals: [{ code: 'nobody_answers', place: { kind: 'order', name: 'main', step: 1 } }] }))
+  await flow.takeBack(ROW, [])
+
+  const outcome = row()?.outcome
+  const lost = outcome?.kind === 'undone' ? outcome.lost : undefined
+  expect(lost).toEqual({ on: 'r3', places: [{ in: { kind: 'order', name: 'main', step: 2 }, step: other }] })
+  settings.saves(having('r4', ['glm-1'], [codex]))
+  await flow.takeBack(ROW, lost?.places ?? [])
+  expect(settings.sent.at(-1)?.changes).toEqual([
+    { change: 'set_order', order: 'main', steps: [{ service: 'codex', model: 'sol' }, { service: 'glm', model: 'glm-air', accounts: ['glm-2'] }], max_context: null },
+    { change: 'disconnect_account', account: 'glm-2', with_steps: [{ order: 'main', step: 1 }] },
   ])
 })

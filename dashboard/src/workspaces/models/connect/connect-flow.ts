@@ -8,19 +8,20 @@
 
 import { signal, type ReadonlySignal } from '@preact/signals-react'
 import type { ModelSettings } from '../model-types'
+import type { ModelPlace } from '../parts'
 import type { Refusal } from '../refusals'
 import type { LineServer } from '../save'
 import type { SaveLine, UndrawnAnswer } from '../save-line'
 import type { checkSteps, StepAnswer } from './check-steps'
 import { newSince, type connectAccount, type Connected, type Connecting } from './connect-account'
-import { placing, putFor, toSend, type Callers, type PlacePlan, type Put } from './connect-plan'
+import { placing, putFor, toSend, type PlacePlan, type Put } from './connect-plan'
 import { isOfTheLogin, type ConnectRefusal } from './connect-refusals'
 import { afterEvent, STARTING, type Sent } from './login-view'
 import type { replaceKey } from './replace-key'
 import { IDLE, questionOf, type Act, type Check, type RowAccount, type RowOutcome, type RowState, type ToConnect, type Undone } from './row-state'
 import type { LoginInput, sayTo, signIn, SignInEnd, SignInFor } from './sign-in'
 import { serviceOfAccount, stepToAsk } from './step-to-ask'
-import { takingOut } from './take-out'
+import { namedInstead, takingOut } from './take-out'
 
 export interface FlowServer extends Pick<LineServer, 'stored' | 'save'> {
   /** What every change of the screen goes out on. Once something was saved on it, the settings have been read again. */
@@ -62,8 +63,8 @@ export interface ConnectFlow {
   replaceKey(row: string, account: string, key: string): Promise<void>
   /** Puts a model of the account into an order. */
   place(row: string, plan: PlacePlan): Promise<void>
-  /** Takes the account out again, with the step it was put in by. `agreed` is what else the person knows to go with it. */
-  takeBack(row: string, agreed: Callers): Promise<void>
+  /** Takes the account out again. `agreed` are the steps that go with it, as the person has them on the screen. */
+  takeBack(row: string, agreed: readonly ModelPlace[]): Promise<void>
   /** Whether the account that came while no answer did is the one that was connected. */
   settle(row: string, isMine: boolean): Promise<void>
   /** Ends what a closed window no longer waits for. A connection that is on its way is still made. */
@@ -185,7 +186,7 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
     return account?.name === name ? account : { name, connected: null, put: null, first: null, check: ASKING }
   }
 
-  async function disconnect(settings: ModelSettings, { name, put }: RowAccount, agreed: Callers): Promise<UndrawnAnswer<readonly string[], Refusal>> {
+  async function disconnect(settings: ModelSettings, { name, put }: RowAccount, agreed: readonly ModelPlace[]): Promise<UndrawnAnswer<readonly string[], Refusal>> {
     const answer = await server.save(settings.revision, takingOut(settings, name, put, agreed))
     switch (answer.kind) {
       case 'saved':
@@ -272,11 +273,19 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
       const { account } = stateOf(row)
       if (!account) return
       const attempt = begin(row, { phase: { kind: 'busy', act: 'take_back' } })
+      const tried: ModelSettings[] = []
       const done = await server.line.sendUndrawn(
-        (settings) => disconnect(settings, account, agreed),
+        (settings) => {
+          tried.push(settings)
+          return disconnect(settings, account, agreed)
+        },
         (now) => (serviceOfAccount(now, account.name) ? null : []),
       )
-      if (done.kind !== 'done') return fail(row, attempt, 'take_back', done)
+      if (done.kind !== 'done') {
+        const sentOn = tried.at(-1)
+        const lost = done.kind === 'refused' && sentOn ? namedInstead(sentOn, account.name, account.put, done.refusals) : undefined
+        return tell(row, attempt, { kind: 'undone', act: 'take_back', why: done, ...(lost && { lost }) })
+      }
       attempt.put({ phase: IDLE.phase, account: null, outcome: { kind: 'taken_back', warnings: done.value } })
       if (!isClosed) onChanged(row)
     },

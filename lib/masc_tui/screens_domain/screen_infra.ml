@@ -72,7 +72,7 @@ let log_level_badge = function
   | Wire_infra.Log_debug -> ("DBG", Theme.Status_historical)
 
 let keeper_company_of ~(model : Model.t) keeper =
-  match Fleet_store.find_keeper ~name:keeper model.fleet with
+  match Fleet_state.find_keeper ~name:keeper model.fleet with
   | Some k when not (String.equal (String.trim k.company) "") -> k.company
   | Some _ | None ->
       Option.value ~default:"ungrouped"
@@ -2870,9 +2870,9 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
         if not (Rect.is_empty content) then begin
           let y = ref content.y and bot = Rect.bottom content in
           let msg_lines =
-            Chat_transcript.wrap_plain_lines
+            Chat_tool_output.wrap_plain_lines
               ~width:(Int.max 1 (content.w - 2))
-              (Chat_transcript.scrub_secrets_in_text e.message)
+              (Chat_secrets.scrub_secrets_in_text e.message)
           in
           let msg_n = List.length msg_lines in
           let tree_lines =
@@ -3000,15 +3000,15 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
         in
         if not (Rect.is_empty content) then begin
           let sum_lines =
-            Chat_transcript.wrap_plain_lines ~width:(Int.max 1 (content.w - 2))
-              (Chat_transcript.scrub_secrets_in_text ev.summary)
+            Chat_tool_output.wrap_plain_lines ~width:(Int.max 1 (content.w - 2))
+              (Chat_secrets.scrub_secrets_in_text ev.summary)
           in
           let detail_lines =
             match ev.detail with
             | Some d when not (String.equal (String.trim d) "") ->
-                Chat_transcript.wrap_plain_lines
+                Chat_tool_output.wrap_plain_lines
                   ~width:(Int.max 1 (content.w - 2))
-                  (Chat_transcript.scrub_secrets_in_text d)
+                  (Chat_secrets.scrub_secrets_in_text d)
             | Some _ | None -> []
           in
           let all_rows =
@@ -3410,9 +3410,9 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                          ~since:since_ns)
                   in
                   let spinner =
-                    if Chat_transcript.reduce_motion model then Glyph.Live_working
+                    if Chat_live_phase.reduce_motion model then Glyph.Live_working
                     else
-                      let fps = Chat_transcript.animation_frames_per_second in
+                      let fps = Chat_live_phase.animation_frames_per_second in
                       Glyph.Live_working_frame
                         (Int.of_float (mod_float elapsed 1. *. float fps))
                   in

@@ -58,14 +58,6 @@ let to_json t =
     ]
 ;;
 
-let exact_keys ~what expected fields =
-  let keys = List.map fst fields in
-  if List.length keys = List.length (List.sort_uniq String.compare keys)
-     && List.sort String.compare keys = List.sort String.compare expected
-  then Ok ()
-  else Error (Printf.sprintf "%s has an unexpected field set" what)
-;;
-
 let field ~what key fields =
   match List.assoc_opt key fields with
   | Some value -> Ok value
@@ -77,7 +69,12 @@ let field ~what key fields =
 let pair_of_json ~what = function
   | `Null -> Ok None
   | `Assoc fields ->
-    let* () = exact_keys ~what [ "before"; "after" ] fields in
+    let* () =
+      Json_decode_fields.object_members
+        ~context:what
+        ~required:[ "before"; "after" ]
+        fields
+    in
     let* before = field ~what "before" fields in
     let* after = field ~what "after" fields in
     (match before, after with
@@ -94,7 +91,12 @@ let pair_of_json ~what = function
 let of_json = function
   | `Assoc fields ->
     let what = "verifier review authority change" in
-    let* () = exact_keys ~what [ "schema"; "authority"; "output_contract" ] fields in
+    let* () =
+      Json_decode_fields.object_members
+        ~context:what
+        ~required:[ "schema"; "authority"; "output_contract" ]
+        fields
+    in
     let* () =
       match field ~what "schema" fields with
       | Ok (`String name) when String.equal name schema -> Ok ()

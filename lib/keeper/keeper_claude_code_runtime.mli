@@ -272,7 +272,10 @@ val run :
     ({!Keeper_client_tool_outbox.carrier_message}), the history and the goal.
     The retained results are a System message kept out of the file: Claude Code
     never compacts its system prompt, so there they would take the same part of
-    the window after every compaction.
+    the window after every compaction. On a start and on a resume the file holds
+    {!Keeper_client_tool_outbox.standing_notice} instead, which still says
+    that results of earlier calls were waiting once a compaction has summarised
+    them.
 
     A {!Keeper_request_source.Sessionless} input always starts, as
     [Runtime_claude_code.Start_unsaved]: the client saves no transcript of
@@ -285,18 +288,6 @@ val run :
     failure records a recovery, as on every run, and the next
     [Keeper_history] input starts a new session. A [Keeper_history] input
     starts as [Start] and resumes the settled session. *)
-
-(** [project_messages ~started_at messages] splits a Start's messages the way
-    its first prompt carries them: each System message as encoded text for the
-    system prompt file, every other role as one
-    {!Keeper_official_client_context_codec.to_json} entry of the history, both
-    in order and both rendered as a session seeded at [started_at]. Exposed so
-    the replayed-result-age eval renders history through the same projection
-    (RFC replayed-tool-results-carry-their-time §6.1). *)
-val project_messages :
-  started_at:float ->
-  Agent_core.Types.message list ->
-  (string list * Yojson.Safe.t list, 'e) result
 
 (** [initial_turn_prompt ~session_started_at ~history ~goal] is the envelope a
     Start sends after the composed start context: [goal] alone when [history]

@@ -19,7 +19,7 @@ let bounded ?id ~max_reply_bytes result =
   if fits result then result else if fits oversized then oversized else empty_error
 
 module Make (T : Mcp_protocol.Transport.S) = struct
-  let run ~name ~version ~max_reply_bytes ~tools answer ~transport =
+  let run ?(before_read = Fun.id) ~name ~version ~max_reply_bytes ~tools answer ~transport =
     (* Generic_server reads and dispatches one message at a time. The
        tool context omits the JSON-RPC id. Keep it local to this server
        invocation and replace it on every read, including notifications. *)
@@ -27,6 +27,7 @@ module Make (T : Mcp_protocol.Transport.S) = struct
     let module Framed = struct
       include T
       let read transport =
+        before_read ();
         match T.read transport with
         | Some (Ok (Mcp_protocol.Jsonrpc.Request request)) as message ->
             request_id := Some request.id;

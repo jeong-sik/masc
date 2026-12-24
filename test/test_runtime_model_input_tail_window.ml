@@ -1256,7 +1256,7 @@ let test_a_tail_from_the_line_before_a_place_opens_where_the_whole_history_does 
   in
   List.iter
     (fun place ->
-       let line = Window.grid_line_at_or_below ~quantum:grid_window (Int.max 0 (place - 1)) in
+       let line = Tail_window_laws.reach_back [ grid_window ] place in
        List.filter (fun first_message -> first_message <= line) openers
        |> List.iter (fun first_message ->
          for whole_messages = 1 to List.length grid_history do

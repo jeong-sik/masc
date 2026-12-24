@@ -183,12 +183,6 @@
   padding-inline-start: 1.25em;
 }
 
-.wk-caption-inline {
-  margin-left: var(--sp-2);
-  font-size: var(--fs-12);
-  color: var(--fg-3);
-}
-
 .wk-stack-1 {
   display: flex;
   flex-direction: column;

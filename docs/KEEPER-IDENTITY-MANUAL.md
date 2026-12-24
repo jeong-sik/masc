@@ -128,7 +128,7 @@ but deletes that Keeper's tokens too.
 
 ## Figma and other remote MCP clients
 
-In Keeper settings or Tools → Keeper OAuth, open **Figma → 지원 클라이언트 설정**.
+In Keeper settings, open **Figma → 지원 클라이언트 설정**.
 Pick a [client supported by Figma](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/)
 and copy its configuration. For other remote services use **다른 앱에서 MCP 설정**.
 

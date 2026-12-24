@@ -119,13 +119,18 @@ val default_display : setting -> string
 val unset_display : string
 (** Canonical rendering of an optional setting left unset (["(none)"]). *)
 
+val derived_display : string
+(** Rendering of a setting that, left unset, the server works out from other
+    settings (["(derived)"]). *)
+
 val provider_default_display : string
 (** Rendering of a setting left unset so the selected runtime keeps its
     provider default (the thinking request). *)
 
 val is_unset_display : string -> bool
 (** [true] only when a registry display value is blank or equals one of the
-    canonical unset markers ({!unset_display}, {!provider_default_display}). *)
+    canonical unset markers ({!unset_display}, {!derived_display},
+    {!provider_default_display}). *)
 
 val display_file_float : float -> string
 (** Render a file-backed float with enough digits to recover the same value.

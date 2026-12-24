@@ -74,7 +74,7 @@ import { orderTasksForChip, TaskRejectionBadge, TaskStateAge } from './task-stat
 import { ROUTE, connectorTimelinePath, entityPath } from '../../routes/paths'
 import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
-import { TASK_STATUS_COPY } from '../../lib/copy'
+import { TASK_STATUS_COPY, NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 
 interface TaskReadOwner {
   readonly epoch: number
@@ -858,9 +858,9 @@ export function TasksTab(props: TasksTabProps) {
 
   const masterPane = html`
     <div className="wk-pane-col">
-      ${mobile ? html`<h2 className="sr-only">Tasks</h2>` : html`
+      ${mobile ? html`<h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.tasks)}</h1>` : html`
         <div className="wk-pane-head">
-          <h2 className="wk-pane-title">Tasks</h2>
+          <h1 className="wk-pane-title">${resolveCopy(NAV_SUBTAB_COPY.tasks)}</h1>
           ${syncSlot}
           <div className="wk-actions">${headButtons}</div>
         </div>

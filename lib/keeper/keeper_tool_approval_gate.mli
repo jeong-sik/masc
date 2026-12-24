@@ -29,6 +29,9 @@ type t =
   ; identity_tool_index : Keeper_identity_tool_index.t
       (** Empty at stream creation; agent setup copies the gate with the exact
           admitted offering before dispatch. Retained gates are unaffected. *)
+  ; redact_text : string -> string
+      (** The redaction given to {!create}. {!attach} words its own question
+          and needs it there too. *)
   }
 
 type origin =
@@ -63,9 +66,12 @@ val create :
     index has exactly the same lifetime, so another turn cannot overwrite the
     plan this gate judges.
 
-    [redact_text] is the turn's secret redaction, applied to the arguments,
+    [redact_text] is the turn's secret redaction for a text a person approves
+    ({!Keeper_secret_redaction.redact_approval_text}: the one for logs hides what
+    runs behind a secret), applied to each string of the arguments and to the
     question and reason of every [Tool_approval_requested] before it is
-    published: the bus feeds the canonical journal, so what is
+    published, and to the call's argument before the question shortens it:
+    the bus feeds the canonical journal, so what is
     published is what is kept. The wait registered for the same ask carries
     the same three redacted texts, so {!Keeper_tool_approval_registry.pending}
     lists what the event was published with.

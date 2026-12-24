@@ -100,32 +100,9 @@ let with_configured_preset (invocation : patchbay_fusion_invocation) selected =
 
 let as_assoc ~context (json : Yojson.Safe.t) =
   match json with
-  | `Assoc fields ->
-    let rec check_dups seen = function
-      | [] -> Ok fields
-      | (k, _) :: rest ->
-        if List.mem k seen
-        then Error (Printf.sprintf "%s: duplicate JSON key %S" context k)
-        else check_dups (k :: seen) rest
-    in
-    check_dups [] fields
+  | `Assoc fields -> Ok fields
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     Error (Printf.sprintf "%s: expected JSON object" context)
-
-let check_allowed_keys ~context ~allowed_keys fields =
-  let rec loop = function
-    | [] -> Ok ()
-    | (k, _) :: rest ->
-      if List.mem k allowed_keys
-      then loop rest
-      else Error (Printf.sprintf "%s: unexpected JSON key %S" context k)
-  in
-  loop fields
-
-let decode_closed_object ~context ~allowed_keys json =
-  let* fields = as_assoc ~context json in
-  let* () = check_allowed_keys ~context ~allowed_keys fields in
-  Ok fields
 
 let req_field ~context fields key =
   match List.assoc_opt key fields with
@@ -231,13 +208,13 @@ let receipt_phase_of_yojson json =
   let* state = req_string ~context fields "state" in
   match state with
   | "dispatched" ->
-    let* () = check_allowed_keys ~context ~allowed_keys:[ "state" ] fields in
+    let* () = Json_decode_fields.object_members ~context ~required:[ "state" ] fields in
     Ok Dispatched
   | "terminal_pending_emit" ->
     let* () =
-      check_allowed_keys
+      Json_decode_fields.object_members
         ~context
-        ~allowed_keys:
+        ~required:
           [ "state"; "port"; "evidence_revision_digest"; "ended_at" ]
         fields
     in
@@ -250,9 +227,9 @@ let receipt_phase_of_yojson json =
     Ok (Terminal_pending_emit { port; evidence_revision_digest; ended_at })
   | "emitted" ->
     let* () =
-      check_allowed_keys
+      Json_decode_fields.object_members
         ~context
-        ~allowed_keys:[ "state"; "port"; "evidence_revision_digest" ]
+        ~required:[ "state"; "port"; "evidence_revision_digest" ]
         fields
     in
     let* port_s = req_string ~context fields "port" in
@@ -297,9 +274,9 @@ let receipt_to_yojson (r : receipt) =
 let receipt_of_yojson json =
   let context = "fusion_receipt" in
   let* fields =
-    decode_closed_object
+    Json_decode_fields.object_fields
       ~context
-      ~allowed_keys:
+      ~required:
         [ "schema_version"
         ; "request_id"
         ; "patch_id"

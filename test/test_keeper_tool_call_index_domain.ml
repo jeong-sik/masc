@@ -361,6 +361,84 @@ let row keeper ts fields =
 
 let tool name = ("tool", `String name)
 
+let test_ledger_refusal_preserves_index problem () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let id = "execution_id", `String "same" in
+  let valid = row "alpha" 100. [id; tool "mail"] in
+  let path = write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl" [valid] in
+  let window () =
+    Keeper_tool_call_index.rows_between ~store ~from:0. ~until:200. ~limit:5 ()
+    |> Result.map (fun w -> List.length w.Keeper_tool_call_index.entries)
+  in
+  let addressed () =
+    Keeper_tool_call_index.addressed_rows ~store ~codebase:"project" ~limit:10 ~offset:0 ()
+  in
+  Alcotest.(check int) "warm the index" 1 (require_ok "warm" (window ()));
+  let db = Keeper_tool_call_index.database_path ~ledger_dir in
+  In_channel.with_open_bin db @@ fun held ->
+  let bad =
+    match problem with
+    | `Identity -> row "alpha" 101. ["tool_observation", `Assoc []]
+    | `Metadata -> row "alpha" 101. ["execution_id", `String "other"; "tool_observation", `Assoc []]
+    | `Ambiguous -> row "alpha" 101. [id; tool "mail"]
+  in
+  Out_channel.with_open_gen [Open_append; Open_binary] 0 path (fun oc ->
+    output_string oc (row "alpha" 100.5 [tool "mail"]); output_char oc '\n';
+    output_string oc bad; output_char oc '\n');
+  for _ = 1 to 2 do
+    Alcotest.(check bool) "the ledger still refuses this lookup" true (Result.is_error (addressed ()));
+    Alcotest.(check (option int)) "keep the original index"
+      (Some (Unix.fstat (Unix.descr_of_in_channel held)).st_ino)
+      (if Sys.file_exists db then Some (Unix.stat db).st_ino else None)
+  done;
+  (match problem with
+   | `Identity ->
+     Unix.truncate path ((Unix.stat path).st_size - String.length bad - 1);
+     Alcotest.(check int) "retry indexes the preceding good row once" 2 (require_ok "repair" (window ()));
+     Alcotest.(check int) "no invalid metadata remains" 0 (List.length (require_ok "read" (addressed ())))
+   | `Metadata | `Ambiguous ->
+     Alcotest.(check int) "the general ledger remains readable" 3 (require_ok "read" (window ())))
+
+let test_directory_error_preserves_index () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let path = write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl" [row "alpha" 100. []] in
+  let read () = Keeper_tool_call_index.recent_rows ~store ~keeper_name:"alpha" ~n:2 () in
+  let before = require_ok "read the month" (read ()) in
+  let db = Keeper_tool_call_index.database_path ~ledger_dir in
+  In_channel.with_open_bin db @@ fun held ->
+  let month = Filename.dirname path in
+  let saved = month ^ ".saved" in
+  Unix.rename month saved;
+  Out_channel.with_open_bin month ignore;
+  Alcotest.(check bool) "unlistable month fails closed" true (Result.is_error (read ()));
+  Sys.remove month;
+  Unix.rename saved month;
+  Alcotest.(check bool) "all rows return after directory repair" true (before = require_ok "retry" (read ()));
+  Alcotest.(check int) "listing errors do not invalidate SQLite"
+    (Unix.fstat (Unix.descr_of_in_channel held)).st_ino (Unix.stat db).st_ino
+
+let test_source_does_not_imply_execution () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let source = "answer_source_ids", `List [`String "input"] in
+  let (_ : string) = write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl"
+      [row "alpha" 100. [source]; row "alpha" 101. [source; "execution_id", `String "done"]] in
+  let batch =
+    Keeper_tool_call_index.rows_after ~store ~keeper_name:"alpha"
+      ~after:Keeper_tool_call_index.empty_frontier
+      ~project:(fun json -> Some Yojson.Safe.Util.(json |> member "execution_id" |> to_string_option))
+    |> require_ok "read every row in append order"
+  in
+  Alcotest.(check (list (option string))) "descending offsets with nullable identities"
+    [Some "done"; None] (List.map (fun item -> item.Keeper_tool_call_index.value) batch.rows);
+  let rows =
+    Keeper_tool_call_index.fold_by_answer_source ~store ~keeper_name:"alpha"
+      ~source_id:"input" ~init:[]
+      ~f:(fun acc json -> Ok (Yojson.Safe.Util.(json |> member "execution_id" |> to_string_option) :: acc))
+    |> require_ok "read every answer input"
+  in
+  Alcotest.(check (list (option string))) "preserve the missing identity"
+    [Some "done"; None] rows
+
 let test_projection_error_preserves_index phase () =
   with_temp_ledger @@ fun ~ledger_dir ~store ->
   let (_ : string) = write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl"
@@ -526,6 +604,16 @@ let () =
             test_rows_between_reads_a_window;
           Alcotest.test_case "rows_between on an empty ledger names no oldest row" `Quick
             test_rows_between_on_an_empty_ledger;
+          Alcotest.test_case "an invalid observation identity preserves the index" `Quick
+            (test_ledger_refusal_preserves_index `Identity);
+          Alcotest.test_case "invalid metadata refuses only addressed reads" `Quick
+            (test_ledger_refusal_preserves_index `Metadata);
+          Alcotest.test_case "ambiguous execution refuses only addressed reads" `Quick
+            (test_ledger_refusal_preserves_index `Ambiguous);
+          Alcotest.test_case "a broken month directory preserves the index" `Quick
+            test_directory_error_preserves_index;
+          Alcotest.test_case "source inputs need no execution identity" `Quick
+            test_source_does_not_imply_execution;
           Alcotest.test_case "an initializer error does not rebuild a healthy index" `Quick
             (test_projection_error_preserves_index `Start);
           Alcotest.test_case "a selector error does not rebuild a healthy index" `Quick

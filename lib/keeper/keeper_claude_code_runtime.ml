@@ -54,7 +54,9 @@ let initial_turn_prompt ~session_started_at ~history ~goal =
    Code compacts the conversation and never the system prompt, so results that
    fill most of the window are still there after each compaction, and the
    client ends the turn as "Autocompact is thrashing". They are also tool data,
-   which does not belong with the instructions. *)
+   which does not belong with the instructions. What must outlast a compaction,
+   that results of earlier calls were waiting, stays in the system prompt as
+   {!Keeper_client_tool_outbox.standing_notice}. *)
 let prompt_after_retained_results ~retained_message prompt =
   match retained_message with
   | None -> prompt
@@ -1366,6 +1368,14 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        ([prompt_after_retained_results]), not in the system prompt file. *)
     let* system_messages, history = project_messages ~started_at prepared.messages in
     let retained_message = Keeper_client_tool_outbox.carrier_message retained_carrier in
+    let retained_notice =
+      match Keeper_client_tool_outbox.standing_notice retained_carrier with
+      | Ok notice -> notice
+      | Error detail ->
+        Log.Keeper.warn ~keeper_name
+          "the system prompt goes without the notice on retained results: %s" detail;
+        None
+    in
     let prepared = {prepared with Host.messages = prepared.messages
       @ Option.to_list retained_message} in
     let snapshot_messages =
@@ -1445,6 +1455,9 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
           | Agent_core.Types.Assistant
           | Agent_core.Types.Tool -> None)
     in
+    (* On a resume the notice takes effect if this turn compacts: the client
+       reads this file again then. *)
+    let system_file_messages = system_file_messages @ Option.to_list retained_notice in
     (* [None] means "masc named no system prompt, take the client's built-in
        one" since #33072 stopped passing [--system-prompt ""]. The probe and
        fusion callers build [None] directly and do not pass through this

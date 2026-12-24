@@ -8,4 +8,4 @@
 (library
  (name goal_measure)
  (public_name masc.goal_measure)
- (libraries yojson))
+ (libraries masc.json_field yojson))

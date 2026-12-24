@@ -54,7 +54,7 @@
   min-width: 0;
 }
 
-:where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls .ct-title h2,
+:where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls .ct-title h1,
 :where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls .ct-count,
 :where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls .ct-waiting {
   order: 1;

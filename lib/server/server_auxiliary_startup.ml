@@ -8,12 +8,7 @@ type component =
   | Imessage_gateway
   | Telegram_gateway
   | Startup_banner
-  | Execution_refresh
-  | Transport_health_refresh
-  | Execution_trust_refresh
-  | Operator_snapshot_refresh
-  | Operator_digest_refresh
-  | Shell_prewarm
+  | Task_history_prewarm
 
 type starts =
   { ready_notification : unit -> unit
@@ -25,12 +20,7 @@ type starts =
   ; imessage_gateway : unit -> unit
   ; telegram_gateway : unit -> unit
   ; startup_banner : unit -> unit
-  ; execution_refresh : unit -> unit
-  ; transport_health_refresh : unit -> unit
-  ; execution_trust_refresh : unit -> unit
-  ; operator_snapshot_refresh : unit -> unit
-  ; operator_digest_refresh : unit -> unit
-  ; shell_prewarm : unit -> unit
+  ; task_history_prewarm : unit -> unit
   }
 
 type failure =
@@ -52,12 +42,7 @@ module Components = Map.Make (struct
     | Imessage_gateway -> 6
     | Telegram_gateway -> 7
     | Startup_banner -> 8
-    | Execution_refresh -> 9
-    | Transport_health_refresh -> 10
-    | Execution_trust_refresh -> 11
-    | Operator_snapshot_refresh -> 12
-    | Operator_digest_refresh -> 13
-    | Shell_prewarm -> 14
+    | Task_history_prewarm -> 9
   let compare a b = Int.compare (component_rank a) (component_rank b)
 end)
 
@@ -75,12 +60,7 @@ let component_name = function
   | Imessage_gateway -> "imessage_gateway"
   | Telegram_gateway -> "telegram_gateway"
   | Startup_banner -> "startup_banner"
-  | Execution_refresh -> "execution_refresh"
-  | Transport_health_refresh -> "transport_health_refresh"
-  | Execution_trust_refresh -> "execution_trust_refresh"
-  | Operator_snapshot_refresh -> "operator_snapshot_refresh"
-  | Operator_digest_refresh -> "operator_digest_refresh"
-  | Shell_prewarm -> "shell_prewarm"
+  | Task_history_prewarm -> "task_history_prewarm"
 
 let bindings starts =
   [ Ready_notification, starts.ready_notification
@@ -92,12 +72,7 @@ let bindings starts =
   ; Imessage_gateway, starts.imessage_gateway
   ; Telegram_gateway, starts.telegram_gateway
   ; Startup_banner, starts.startup_banner
-  ; Execution_refresh, starts.execution_refresh
-  ; Transport_health_refresh, starts.transport_health_refresh
-  ; Execution_trust_refresh, starts.execution_trust_refresh
-  ; Operator_snapshot_refresh, starts.operator_snapshot_refresh
-  ; Operator_digest_refresh, starts.operator_digest_refresh
-  ; Shell_prewarm, starts.shell_prewarm
+  ; Task_history_prewarm, starts.task_history_prewarm
   ]
 
 let components starts = List.map fst (bindings starts)

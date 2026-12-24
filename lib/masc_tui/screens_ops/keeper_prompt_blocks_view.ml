@@ -47,25 +47,25 @@ type block_change_kind =
 (* How the selected turn's block stands against the active comparison turn
    (live server prompt-diff when loaded, otherwise turn-record diff_vs_prev). *)
 let change_kind ~(st : Keeper_context_store.keeper_state)
-    (entry : Wire_keeper_context.turn_record_entry)
+    (entry : Wire_turn_records.turn_record_entry)
     (block : Turn_record.prompt_block) =
   match Keeper_context_store.prompt_diff_for_selected_turn st with
   | Some diff -> (
       let found =
         List.find_opt
           (function
-            | Wire_keeper_context.Block_diff_added { id; _ }
-            | Wire_keeper_context.Block_diff_removed { id; _ }
-            | Wire_keeper_context.Block_diff_changed { id; _ }
-            | Wire_keeper_context.Block_diff_unchanged { id; _ } ->
+            | Wire_prompt_capture.Block_diff_added { id; _ }
+            | Wire_prompt_capture.Block_diff_removed { id; _ }
+            | Wire_prompt_capture.Block_diff_changed { id; _ }
+            | Wire_prompt_capture.Block_diff_unchanged { id; _ } ->
                 Prompt_block_id.equal id block.block)
           diff.pd_blocks
       in
       match found with
-      | Some (Wire_keeper_context.Block_diff_added _) -> Change_added
-      | Some (Wire_keeper_context.Block_diff_removed _) -> Change_removed
-      | Some (Wire_keeper_context.Block_diff_changed _) -> Change_modified
-      | Some (Wire_keeper_context.Block_diff_unchanged _) | None -> Change_none)
+      | Some (Wire_prompt_capture.Block_diff_added _) -> Change_added
+      | Some (Wire_prompt_capture.Block_diff_removed _) -> Change_removed
+      | Some (Wire_prompt_capture.Block_diff_changed _) -> Change_modified
+      | Some (Wire_prompt_capture.Block_diff_unchanged _) | None -> Change_none)
   | None -> (
       if Option.is_some st.compare_turn_ref then Change_none
       else
@@ -108,14 +108,14 @@ let is_recalled_memory_block = function
 let destination_label ~(st : Keeper_context_store.keeper_state)
     (block : Turn_record.prompt_block) =
   let label_of = function
-    | Wire_keeper_context.Dest_system_prompt -> "sys"
-    | Wire_keeper_context.Dest_extra_context -> "ctx"
+    | Wire_prompt_capture.Dest_system_prompt -> "sys"
+    | Wire_prompt_capture.Dest_extra_context -> "ctx"
   in
   match Keeper_context_store.prompt_capture_for_selected_turn st with
   | Some capture -> (
       match
         List.find_opt
-          (fun (b : Wire_keeper_context.prompt_captured_block) ->
+          (fun (b : Wire_prompt_capture.prompt_captured_block) ->
             Prompt_block_id.equal b.pcb_id block.block)
           capture.pc_blocks
       with
@@ -126,7 +126,7 @@ let destination_label ~(st : Keeper_context_store.keeper_state)
       | Some idx -> (
           match
             List.find_opt
-              (fun (b : Wire_keeper_context.prompt_index_block) ->
+              (fun (b : Wire_prompt_capture.prompt_index_block) ->
                 Prompt_block_id.equal b.pib_id block.block)
               idx.pie_blocks
           with
@@ -267,7 +267,7 @@ let draw_right_pane grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
     Rect.make ~x:rect.x ~y:(rect.y + 1) ~w:rect.w ~h:(Int.max 0 (rect.h - 1))
   in
   let say_lines ~ko ~en =
-    Chat_transcript.wrap_plain_lines ~width:body_r.w
+    Chat_tool_output.wrap_plain_lines ~width:body_r.w
       (Ops_common.say model ~ko ~en)
     |> List.iteri (fun i line ->
            if i < body_r.h then
@@ -396,7 +396,7 @@ let draw_right_pane grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                     block_opt
                 in
                 let rows =
-                  Chat_transcript.prompt_diff_rows ~width:body_r.w ~lang:model.lang
+                  Chat_secrets.prompt_diff_rows ~width:body_r.w ~lang:model.lang
                     ~selected_block diff
                 in
                 let vis_h = Int.max 1 body_r.h in

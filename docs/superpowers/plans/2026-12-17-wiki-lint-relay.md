@@ -98,7 +98,7 @@
 - Test: `test/masc_tui_v2/protocol_net/test_protocol_net.ml`
 
 **Interfaces:**
-- `Wire_knowledge.wiki_lint_kind_is_informational` is true for `Unsupported_link` and `Orphan_unconfirmed`.
+- `Wire_wiki.wiki_lint_kind_is_informational` is true for `Unsupported_link` and `Orphan_unconfirmed`.
 - `wiki_lint_tally.informational` counts those findings; duplicate-title candidates stay in their existing field and are informational in the header decision.
 
 - [ ] **Step 1: Extend the tally test** with unsupported/orphan-unconfirmed counts and assert `informational` while confirmed broken/other counts remain separate.

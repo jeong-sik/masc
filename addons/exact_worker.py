@@ -8,20 +8,24 @@ single worker writer/installation lifetime. Unknown outcomes are never relisted.
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_right
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
+from operator import itemgetter
 import os
 from pathlib import Path
 import stat
-import sys
 import time
 import tomllib
 from typing import Callable
 import uuid
 
-from protocol import INPUT_SCHEMA, InvalidInput, OUTPUT_SCHEMA, encode_output, object_value, reply_id
+from lane_worker_wire import WIDEST_HOST_ID
+from protocol import (INPUT_SCHEMA, OUTPUT_SCHEMA, Frame, InvalidInput, list_item_bytes,
+                      object_value, reply, serve_tools)
 
 TEXT = {"type": "string", "minLength": 1}
 OBJECT = {"type": "object", "properties": {}, "additionalProperties": True}
@@ -121,8 +125,35 @@ def decode(raw: str):
         raise InvalidInput(f"non-finite JSON number {value}")
     try:
         return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid_constant)
+    except (json.JSONDecodeError, InvalidInput):
+        raise
     except RecursionError as error:
         raise InvalidInput("Exact request JSON nesting is not supported") from error
+    except ValueError as error:
+        raise InvalidInput("JSON value exceeds the decoder limits") from error
+
+
+def same_result(left: dict, right: dict) -> bool:
+    """Match the host's JSON equality, including nested booleans and numbers."""
+    pending = [(left, right)]
+    while pending:
+        a, b = pending.pop()
+        if a is b:
+            continue
+        if isinstance(a, bool) or isinstance(b, bool):
+            # Both booleans are singletons. Python also equates True to 1.
+            return False
+        if isinstance(a, dict) and isinstance(b, dict):
+            if a.keys() != b.keys():
+                return False
+            pending.extend((value, b[key]) for key, value in a.items())
+        elif isinstance(a, list) and isinstance(b, list):
+            if len(a) != len(b):
+                return False
+            pending.extend(zip(a, b))
+        elif a != b:
+            return False
+    return True
 
 
 def final_of_json(raw) -> dict:
@@ -183,6 +214,7 @@ class Store:
         # record fails only that call. Added records and changes to finished
         # records otherwise become visible at the next inventory after restart.
         self.index: dict[str, Retained] | None = None
+        self._pending: list[tuple[str, str]] | None = None
         # A first request ACK requires both its directory entry and the new
         # store entry in the installation state root to survive a crash.
         self.sync_directory(self.directory)
@@ -275,8 +307,8 @@ class Store:
         record = self.read_path(name, directory_fd)
         return Retained(record_id(record), record["result"] is None)
 
-    def inventory(self) -> list[tuple[str, Retained]]:
-        """Every record's file name, request id and state, in name order.
+    def _records(self) -> dict[str, Retained]:
+        """Checked identities and states by file name.
 
         The first call after the worker starts reads and checks each record,
         one at a time, so it holds one request body instead of the whole store.
@@ -298,16 +330,25 @@ class Store:
             self.index = index
         else:
             self.check_directory()
-        return sorted(self.index.items())
+        return self.index
 
-    def pending_after(self, after: str | None) -> list[tuple[str, str]]:
+    def inventory(self) -> list[tuple[str, Retained]]:
+        """Observation order is by file name, independent of listing order."""
+        return sorted(self._records().items())
+
+    def pending_after(self, after: str | None) -> Iterator[tuple[str, str]]:
         """The pending records as (request id, file name) in rising request id
         order: all of them, or only those whose id is above [after]. Python
         orders strings by code point, which is the byte order of their UTF-8
         form, the order the host checks. [after] is only compared, so it does
         not have to name a record."""
-        return sorted((retained.request_id, name) for name, retained in self.inventory()
-                      if retained.pending and (after is None or retained.request_id > after))
+        records = self._records()
+        if self._pending is None:
+            self._pending = sorted((record.request_id, name) for name, record in records.items()
+                                   if record.pending)
+        pending = self._pending
+        start = 0 if after is None else bisect_right(pending, after, key=itemgetter(0))
+        return (pending[i] for i in range(start, len(pending)))
 
     def pending_record(self, name: str, directory_fd: int) -> dict:
         """One pending record, read and checked again. A pending record that is
@@ -339,6 +380,7 @@ class Store:
                     os.fsync(directory_fd)
                     if self.index is not None:
                         self.index[name] = Retained(record_id(record), record["result"] is None)
+                        self._pending = None
                 finally:
                     if temporary is not None:
                         os.unlink(temporary, dir_fd=directory_fd)
@@ -354,8 +396,7 @@ class Worker:
         self.max_reply_bytes = max_reply_bytes
 
     def fits(self, result: dict) -> bool:
-        envelope = {"jsonrpc": "2.0", "id": 2 ** 53, "result": tool_result(result)}
-        return len((encode_output(envelope) + "\n").encode("utf-8")) <= self.max_reply_bytes
+        return Frame(WIDEST_HOST_ID, self.max_reply_bytes).fits(tool_result(result))
 
     def retained_tool(self, record: dict) -> str:
         if "request" in record:
@@ -375,7 +416,20 @@ class Worker:
             return {"request_id": request_id, "state": "pending"}
         return {"request_id": request_id, "state": "finished", "result": record["result"]}
 
-    def invoke(self, args, caller: dict, *, tool_name: str | None = None) -> dict:
+    def commit(self, record: dict, frame: Frame | None, *, answer: dict | None = None) -> dict:
+        # A durable result must remain readable after the caller changes.
+        status = self.status(record_id(record), record)
+        if not self.fits(status):
+            raise InvalidInput("Exact result exceeds the declared worker reply frame")
+        if answer is None:
+            answer = status
+        # Confirm that this reply is deliverable before publishing a change.
+        if frame is not None and not frame.fits(tool_result(answer)):
+            raise InvalidInput("Exact acknowledgement exceeds the declared worker reply frame")
+        self.store.write(record)
+        return answer
+
+    def invoke(self, args, caller: dict, *, tool_name: str | None = None, frame: Frame | None = None) -> dict:
         tool_name = self.contract.tool_name if tool_name is None else tool_name
         text(tool_name, "tool")
         if tool_name not in self.contract.exported_names():
@@ -418,11 +472,9 @@ class Worker:
                     # body: a read after a lost reply gives this answer, not
                     # absent.
                     refused = self.terminal_record(request_id, request_digest, {**REQUEST_BODY_REFUSED}, tool_name)
-                    self.store.write(refused)
-                    return self.status(request_id, refused)
+                    return self.commit(refused, frame)
                 accepted = {"version": 2, "request": request, "digest": request_digest, "result": None}
-                self.store.write(accepted)
-                return self.status(request_id, accepted)
+                return self.commit(accepted, frame)
             case "refuse_body":
                 exact(caller, {"kind"}, "host admission")
                 if caller["kind"] != "operator":
@@ -449,10 +501,7 @@ class Worker:
                 if request_bytes <= self.max_reply_bytes:
                     raise InvalidInput("Exact request body is not larger than the declared reply frame")
                 refused = self.terminal_record(request_id, request_digest, {**REQUEST_BODY_REFUSED}, tool_name)
-                if not self.fits(self.status(request_id, refused)):
-                    raise InvalidInput("Exact refusal identity exceeds the declared worker reply frame")
-                self.store.write(refused)
-                return self.status(request_id, refused)
+                return self.commit(refused, frame)
             case "read":
                 exact(args, {"kind", "request_id"}, "read")
                 request_id = text(args["request_id"], "request_id")
@@ -467,14 +516,14 @@ class Worker:
     def host_request(self, request: dict) -> dict:
         return self.contract.host_request(request)
 
-    def host_requests(self, args) -> dict:
+    def host_requests(self, args, *, frame: Frame | None = None) -> dict:
         """One page of the pending requests, in rising request id order.
 
         Without arguments the page starts at the lowest pending id. With
         `after` it starts at the first id above that value; the host passes
         the last id of the page before. A page carries as many requests as one
-        reply holds in the declared frame and nothing beside them, so a page
-        of one request is the reply admission measured. An empty page ends the
+        reply holds with this caller's ID. Admission budgets for the widest
+        host ID to guarantee progress. An empty page ends the
         listing. A first request that no page can carry is an error, so the
         listing never passes over a pending request."""
         args = object_value(args, "host listing")
@@ -483,31 +532,27 @@ class Worker:
         after = args.get("after")
         if "after" in args and (not isinstance(after, str) or not after):
             raise InvalidInput("host listing after must be a non-empty string")
+        rpc_id = WIDEST_HOST_ID if frame is None else frame.rpc_id
+        limit = self.max_reply_bytes if frame is None or frame.limit is None else min(frame.limit, self.max_reply_bytes)
+        requests = []
+        page = {"requests": requests}
+        # The text of this tool result is constant. Only the requests array
+        # grows. Measure its envelope once and each new item exactly once.
+        room = limit - len(reply(rpc_id, tool_result(page)))
         pending = self.store.pending_after(after)
-        # A reply is longer than the request bodies it carries, so reading
-        # stops at the first record whose body no longer fits the frame beside
-        # the ones already read. One page's bodies and that record are the most
-        # this call holds.
-        requests, room = [], self.max_reply_bytes
         with self.store.open_directory() as directory_fd:
-            for _, name in pending:
+            for request_id, name in pending:
                 request = self.host_request(self.store.pending_record(name, directory_fd)["request"])
-                room -= len(encode_output(request).encode("utf-8"))
+                room -= list_item_bytes(request, first=not requests)
                 if room < 0:
+                    if not requests:
+                        raise InvalidInput(f"pending Exact request {request_id!r} (record {name!r}) does not fit "
+                                           "a listing page in the current declared reply frame")
                     break
                 requests.append(request)
-        # The longest run of those requests whose actual reply fits.
-        for count in range(len(requests), 0, -1):
-            page = {"requests": requests[:count]}
-            if self.fits(page):
-                return page
-        if pending:
-            request_id, name = pending[0]
-            raise InvalidInput(f"pending Exact request {request_id!r} (record {name!r}) does not fit "
-                               "a listing page in the current declared reply frame")
-        return {"requests": []}
+        return page
 
-    def host_result(self, args) -> dict:
+    def host_result(self, args, *, frame: Frame | None = None) -> dict:
         args = exact(args, {"request_id", "result"}, "host result arguments")
         request_id = text(args["request_id"], "request_id")
         record = self.store.read(request_id)
@@ -515,14 +560,11 @@ class Worker:
             raise InvalidInput("no original Exact request owns this result")
         result = final_of_json(args["result"])
         if record["result"] is not None:
-            if record["result"] != result:
+            if not same_result(record["result"], result):
                 raise InvalidInput("a different terminal result already belongs to this request")
             return {"accepted": True}
-        if not self.fits(self.status(request_id, {**record, "result": result})):
-            raise InvalidInput("Exact result exceeds the declared worker reply frame")
         terminal = self.terminal_record(request_id, record["digest"], result, self.retained_tool(record))
-        self.store.write(terminal)
-        return {"accepted": True}
+        return self.commit(terminal, frame, answer={"accepted": True})
 
     def observe(self, args) -> dict:
         exact(args, {"binding", "sources"}, "observation")
@@ -568,53 +610,26 @@ def serve(here: Path, contract: Contract) -> None:
     options = parser.parse_args()
     manifest = tomllib.loads((here / "lane.toml").read_text(encoding="utf-8"))
     worker = Worker(options.state, manifest["resources"]["max_reply_bytes"], contract)
-    for line in sys.stdin.buffer:
-        request_id = None
+
+    def dispatch(params: dict, frame: Frame) -> dict:
+        name, args = params.get("name"), params.get("arguments")
         try:
-            rpc = object_value(decode(line.decode("utf-8")), "JSON-RPC")
-            request_id = reply_id(rpc.get("id"))
-            if "id" not in rpc or "method" not in rpc:
-                continue
-            params = object_value(rpc.get("params", {}), "params")
-            match rpc["method"]:
-                case "initialize":
-                    result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                              "serverInfo": {"name": "masc-" + contract.package_id, "version": manifest["revision"]}}
-                case "ping":
-                    result = {}
-                case "tools/list":
-                    result = {"tools": tools(contract)}
-                case "tools/call":
-                    name, args = params.get("name"), params.get("arguments")
-                    try:
-                        match name:
-                            case "lane_observe": output = worker.observe(args)
-                            case "lane_host_requests": output = worker.host_requests(args)
-                            case "lane_host_result": output = worker.host_result(args)
-                            case "lane_call":
-                                envelope = exact(args, {"tool", "arguments", "caller"}, "host call")
-                                text(envelope["tool"], "tool")
-                                if envelope["tool"] not in contract.exported_names():
-                                    raise InvalidInput("unknown exported Exact tool")
-                                output = worker.invoke(envelope["arguments"], object_value(envelope["caller"], "caller"),
-                                                       tool_name=envelope["tool"])
-                            case _:
-                                raise InvalidInput("use the admitted caller envelope for exported tools")
-                        result = tool_result(output)
-                    except (InvalidInput, OSError, UnicodeError, json.JSONDecodeError, ValueError) as error:
-                        result = {"content": [{"type": "text", "text": str(error)}], "isError": True}
+            match name:
+                case "lane_observe":
+                    output = worker.observe(args)
+                case "lane_host_requests":
+                    output = worker.host_requests(args, frame=frame)
+                case "lane_host_result":
+                    output = worker.host_result(args, frame=frame)
+                case "lane_call":
+                    envelope = exact(args, {"tool", "arguments", "caller"}, "host call")
+                    output = worker.invoke(envelope["arguments"], object_value(envelope["caller"], "caller"),
+                                           tool_name=text(envelope["tool"], "tool"), frame=frame)
                 case _:
-                    print(encode_output({"jsonrpc": "2.0", "id": request_id,
-                                         "error": {"code": -32601, "message": "Method not found"}}), flush=True)
-                    continue
-            encoded = encode_output({"jsonrpc": "2.0", "id": request_id, "result": result})
-            if len((encoded + "\n").encode("utf-8")) > worker.max_reply_bytes:
-                encoded = encode_output({"jsonrpc": "2.0", "id": request_id,
-                                         "result": {"content": [{"type": "text", "text": "worker reply exceeds declared frame"}],
-                                                    "isError": True}})
-        except (InvalidInput, ValueError, UnicodeError) as error:
-            encoded = encode_output({"jsonrpc": "2.0", "id": request_id,
-                                     "error": {"code": -32602, "message": str(error)}})
-        print(encoded, flush=True)
+                    raise InvalidInput("use the admitted caller envelope for exported tools")
+            return tool_result(output)
+        except (OSError, ValueError) as error:
+            return {"content": [{"type": "text", "text": str(error)}], "isError": True}
 
-
+    serve_tools("masc-" + contract.package_id, manifest["revision"], tools(contract), dispatch,
+                max_reply_bytes=worker.max_reply_bytes, decode=decode)

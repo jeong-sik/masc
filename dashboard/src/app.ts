@@ -59,6 +59,7 @@ import {
   type ResolvedRoute,
   type RouteGuardDecision,
 } from './routes/router'
+import { screenName } from './routes/screen-name'
 import { entryPreloader, getWorkspaceComponent, preloadWorkspace, WorkspaceLoadError } from './workspaces/registry'
 import { WorkspaceLoading } from './workspaces/workspace-loading'
 import { ShellIcon } from './shell/icons'
@@ -695,6 +696,7 @@ export function App(): ReactElement {
   // A phone dives into one Keeper the way a message thread opens: the
   // Keeper's own bar (with its way back) replaces the top bar and the tabs.
   const dive = mobile && isKeeperDetail(route)
+  const name = screenName(route)
   const paletteMounted = commandPaletteMounted.value
   const helpMounted = shortcutHelpMounted.value
   const [windowFocused, setWindowFocused] = useState<boolean>(readWindowFocused)
@@ -713,6 +715,8 @@ export function App(): ReactElement {
       document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [])
+
+  useEffect(() => { document.title = `${name} · MASC` }, [name])
 
   // Capability-gated bootstrap: `/health` -> `AuthSession` -> `startObserverStream()`
   useEffect(() => {

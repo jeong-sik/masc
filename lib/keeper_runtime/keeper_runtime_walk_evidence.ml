@@ -116,10 +116,11 @@ let object_fields = function
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     Error "runtime walk evidence must be an object"
 
-let exact_fields expected fields =
-  if List.equal String.equal (List.sort String.compare expected)
-      (List.sort String.compare (List.map fst fields))
-  then Ok () else Error "runtime walk evidence fields are missing, extra or duplicated"
+let exact_members =
+  Json_decode_fields.object_members ~context:"runtime walk evidence"
+
+let exact_object =
+  Json_decode_fields.object_fields ~context:"runtime walk evidence"
 
 let string_field key fields = match List.assoc_opt key fields with
   | Some (`String value) -> Ok value
@@ -136,24 +137,23 @@ let fault_of_json json =
   let* kind=string_field "kind" fields in
   match kind with
   | "binding" ->
-    let* ()=exact_fields ["kind";"fact"] fields in
+    let* ()=exact_members ~required:["kind";"fact"] fields in
     let* fact=string_field "fact" fields in
     (match binding_of_string fact with
      | Some fact -> Ok (Fault.Binding fact)
      | None -> Error "unknown runtime walk candidate binding fact")
   | "unattributed" ->
-    let* ()=exact_fields ["kind"] fields in Ok Fault.Unattributed
+    let* ()=exact_members ~required:["kind"] fields in Ok Fault.Unattributed
   | "unknown_after_dispatch" ->
-    let* ()=exact_fields ["kind"] fields in Ok Fault.Unknown_after_dispatch
+    let* ()=exact_members ~required:["kind"] fields in Ok Fault.Unknown_after_dispatch
   | "local_admission" ->
-    let* ()=exact_fields ["kind"] fields in Ok Fault.Local_admission
+    let* ()=exact_members ~required:["kind"] fields in Ok Fault.Local_admission
   | "not_sent" ->
-    let* ()=exact_fields ["kind"] fields in Ok Fault.Not_sent
+    let* ()=exact_members ~required:["kind"] fields in Ok Fault.Not_sent
   | _ -> Error "unknown runtime walk candidate fault kind"
 
 let failure_of_json json =
-  let* fields=object_fields json in
-  let* ()=exact_fields ["attempt";"runtime_id";"dispatch";"failure";"api_candidate_fault"] fields in
+  let* fields=exact_object ~required:["attempt";"runtime_id";"dispatch";"failure";"api_candidate_fault"] json in
   let* attempt=ordinal fields in
   let* runtime_id=string_field "runtime_id" fields in
   let* dispatch=string_field "dispatch" fields in
@@ -169,8 +169,7 @@ let failure_of_json json =
   Ok {attempt;runtime_id;dispatch;failure;api_candidate_fault}
 
 let held_of_json json =
-  let* fields=object_fields json in
-  let* ()=exact_fields ["runtime_id";"until"] fields in
+  let* fields=exact_object ~required:["runtime_id";"until"] json in
   let* runtime_id=string_field "runtime_id" fields in
   match List.assoc "until" fields with
   | `Float until when Float.is_finite until -> Ok {runtime_id;until}
@@ -191,12 +190,12 @@ let terminal_of_json ~summaries json =
   let* kind=string_field "kind" fields in
   match kind with
   | "not_observed" ->
-    let* ()=exact_fields ["kind"] fields in Ok Terminal_not_observed
+    let* ()=exact_members ~required:["kind"] fields in Ok Terminal_not_observed
   | "candidate" ->
     let keys = ["kind";"runtime_id";"attempt";"failure";"held"] in
     let keys = if summaries then "summary" :: keys else keys in
     let checked = List.assoc_opt "checked_waits" fields in
-    let* () = exact_fields (if Option.is_some checked then "checked_waits" :: keys else keys) fields in
+    let* () = exact_members ~required:(if Option.is_some checked then "checked_waits" :: keys else keys) fields in
     let* runtime_id=string_field "runtime_id" fields in
     let* attempt=ordinal fields in
     let* failure=Keeper_request_failure.of_yojson (List.assoc "failure" fields) in
@@ -216,8 +215,7 @@ let terminal_of_json ~summaries json =
   | _ -> Error "unknown runtime walk terminal kind"
 
 let decode_with ~failure_decoder ~terminal_decoder json =
-  let* fields=object_fields json in
-  let* ()=exact_fields ["failures";"terminal"] fields in
+  let* fields=exact_object ~required:["failures";"terminal"] json in
   let* failures=match List.assoc "failures" fields with
     | `List values ->
       let rec read acc = function
@@ -232,8 +230,7 @@ let decode_with ~failure_decoder ~terminal_decoder json =
 let of_yojson = decode_with ~failure_decoder:failure_of_json ~terminal_decoder:(terminal_of_json ~summaries:false)
 
 let with_summary ~fields:expected ~decode ~summary json =
-  let* fields=object_fields json in
-  let* ()=exact_fields ("summary"::expected) fields in
+  let* fields=exact_object ~required:("summary"::expected) json in
   let* observed_summary=string_field "summary" fields in
   let* value=decode (`Assoc (List.remove_assoc "summary" fields)) in
   if String.equal observed_summary (summary value) then Ok value

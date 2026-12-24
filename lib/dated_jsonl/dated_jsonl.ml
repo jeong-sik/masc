@@ -668,20 +668,10 @@ let same_file_identity left right =
   left.Unix.st_dev = right.Unix.st_dev && left.Unix.st_ino = right.Unix.st_ino
 ;;
 
-(* Whether [current], the later look at [path], is [prior] with rows
-   appended. A new time on an unchanged length is either an edit in place or
-   an append caught before its length was published. Only then is the file
-   inspected again, between appends: the append has its length by that time
-   and the edit still does not. The caller must not hold the append mutex. *)
 let appended_since ?(source = Direct) path ~prior current =
-  if Fs_compat.jsonl_append_only_successor prior current then Ok true
-  else if same_file_identity prior current
-          && prior.Unix.st_size = current.Unix.st_size
-  then
-    match Fs_compat.lstat_between_appends path with
-    | settled -> Ok (Fs_compat.jsonl_append_only_successor prior settled)
-    | exception Unix.Unix_error (error, _, _) -> Error (path_error source Inspect path error)
-  else Ok false
+  match Fs_compat.jsonl_appended_since path ~prior current with
+  | appended -> Ok appended
+  | exception Unix.Unix_error (error, _, _) -> Error (path_error source Inspect path error)
 ;;
 
 let open_checked_input source path =
@@ -2218,10 +2208,9 @@ let reset_count_cache_for_testing () =
 
 (* The count cache above lives in process memory, so every restart re-counted
    every retained line of every dated store. Measured 2026-08-29: masc
-   bootstrapped 24 times that day, and 23 of the 28 telemetry_summary
-   "heavy refresh" warnings landed within five minutes of a bootstrap, the
-   worst at 225.70s and 5,704MB against tool_calls 1.1GB +
-   agent-core-events 935MB + trajectories 654MB.
+   bootstrapped 24 times that day, and the first counts after a bootstrap
+   read up to 5,704MB in 225.70s: tool_calls 1.1GB + agent-core-events 935MB
+   + trajectories 654MB.
 
    Store the observation that supplied each count. After restart, a path with
    the same device and inode may already name a recycled inode. A restored

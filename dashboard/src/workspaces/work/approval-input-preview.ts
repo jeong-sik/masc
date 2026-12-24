@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { useMemo, useState, type ReactElement } from 'react'
+import { useMemo, useState, type ReactElement, type ReactNode } from 'react'
 import { findNodeAtLocation, getNodeValue, parseTree, visit, type ParseError } from 'jsonc-parser'
 import { isSecretJsonKey, isSecretJsonValue } from '../../components/primitives/structured-payload'
 
@@ -181,18 +181,22 @@ function maskedApprovalInput(source: string): string {
   return parts.length ? parts.join('') + source.slice(start) : source
 }
 
-export function ApprovalInputPreview({ source, label, testId, formatMasked }: {
+export function ApprovalInputPreview({ source, label, testId, formatMasked, drawRaw }: {
   readonly source: string
   readonly label: string
   readonly testId: string
   /** Optional display of the masked bytes. Revealing always shows the original. */
   readonly formatMasked?: (masked: string) => ReactElement | null
+  /** Optional drawing of the raw text, masked or revealed. Without it the characters stand as they are. */
+  readonly drawRaw?: (text: string) => ReactNode
 }) {
   const masked = useMemo(() => maskedApprovalInput(source), [source])
   const [revealedSource, setRevealedSource] = useState<string | null>(null)
   const revealed = revealedSource === source
   const formatted = useMemo(() => formatMasked?.(masked), [formatMasked, masked])
-  const raw = html`<pre className="wk-code-preview">${revealed ? source : masked}</pre>`
+  const rawText = revealed ? source : masked
+  const drawn = useMemo(() => (drawRaw ? drawRaw(rawText) : rawText), [drawRaw, rawText])
+  const raw = html`<pre className="wk-code-preview">${drawn}</pre>`
   return html`
     <section aria-label=${label} data-testid=${testId}>
       <span className="kp-block-sublabel">${label}</span>

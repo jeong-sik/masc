@@ -9,9 +9,8 @@ type direct_call_authority =
 
 (** A resolved caller name tagged with the origin decided at mint time.
 
-    Replaces the [Client_name_kind] string classifier: the
-    auth-fallback gate matches this closed sum totally instead of
-    re-probing the name with [String.starts_with ~prefix:"agent-"]. *)
+    The auth-fallback gate matches this closed sum totally instead of
+    probing the name with [String.starts_with ~prefix:"agent-"]. *)
 type minted_name =
   | Stable of string             (** Caller supplied [_agent_name]; stable identity. *)
   | Ephemeral of string          (** System-minted (own fallback / [`System_fallback] identity / cached ephemeral). *)

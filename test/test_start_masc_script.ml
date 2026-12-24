@@ -53,7 +53,7 @@ let with_temp_dir prefix f =
 let scrubbed_env_names =
     [
       "MASC_KEEPER_AUTONOMOUS_ENABLED";
-      "MASC_PORT";
+      "MASC_HTTP_PORT";
       "MASC_HOST";
     ]
 

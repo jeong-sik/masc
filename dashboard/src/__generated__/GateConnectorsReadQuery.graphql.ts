@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<67fe9c27802c07c321459ba1fc2f3551>>
- * @relayHash f9a0a90a26fa84fd2aa952d51e4042f7
+ * @generated SignedSource<<74a3fc4891b8abf79e3e5022dea1e8dc>>
+ * @relayHash e249c91039a9ae02ad283b15943f7b21
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 93f41a851d2f737915b218b25daa2dc79b642bf96d2ff129c1adb53c09c3ecbd
+// @relayRequestID 70640a9c8088e8ef98540719a6edc7531aaaaa4a2b305e0f1d44e8afd5b2cbdd
 
 import { ConcreteRequest } from 'relay-runtime';
 export type GateConnectorBindingShape = "CHANNEL_ONLY" | "STANCED_TARGETS" | "%future added value";
@@ -68,7 +68,6 @@ export type GateConnectorsReadQuery$data = {
         readonly phase: GateConnectorDirectoryPhase;
       } | null | undefined;
       readonly enabled: boolean;
-      readonly lastReadyAt: string | null | undefined;
       readonly slackApps: {
         readonly apps: ReadonlyArray<{
           readonly botName: string | null | undefined;
@@ -346,13 +345,6 @@ v9 = [
           {
             "alias": null,
             "args": null,
-            "kind": "ScalarField",
-            "name": "lastReadyAt",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
             "concreteType": "GateConnectorDirectory",
             "kind": "LinkedField",
             "name": "directory",
@@ -585,16 +577,16 @@ return {
     "selections": (v9/*:: as any*/)
   },
   "params": {
-    "cacheID": "f9a0a90a26fa84fd2aa952d51e4042f7",
-    "id": "93f41a851d2f737915b218b25daa2dc79b642bf96d2ff129c1adb53c09c3ecbd",
+    "cacheID": "e249c91039a9ae02ad283b15943f7b21",
+    "id": "70640a9c8088e8ef98540719a6edc7531aaaaa4a2b305e0f1d44e8afd5b2cbdd",
     "metadata": {},
     "name": "GateConnectorsReadQuery",
     "operationKind": "query",
-    "text": "query GateConnectorsReadQuery {\n  gateConnectors {\n    connectorId\n    displayName\n    channel\n    connection\n    enabled\n    configState {\n      state\n      reason\n    }\n    error\n    botTokenPresent\n    credentialSource\n    bindingShape\n    bindings {\n      __typename\n      ... on GateConnectorBindingsRead {\n        targets {\n          kind\n          targetId: id\n          keeperName\n          stance {\n            trigger\n            unmentioned\n          }\n        }\n      }\n      ... on GateConnectorBindingsUnreadable {\n        reason\n      }\n    }\n    gateway {\n      enabled\n      state\n      botTokenPresent\n      triggerPolicy\n      lastReadyAt\n      directory {\n        phase\n        botUserName\n        guildCount\n        authenticationFailed\n        permissionDenied\n        errors\n      }\n      slackApps {\n        apps {\n          keeperName\n          phase\n          connected\n          gatewayState\n          botUserId\n          botName\n          workspaceId\n          workspaceName\n          error\n          grantedScopes\n        }\n        strayFiles\n        folderError\n      }\n    }\n    imessageConfig {\n      replyMode\n      pollIntervalSec\n      chatDbPath\n      selfChatGuid\n      selfChatGuidConfigured\n      cursorPath\n    }\n    imessage {\n      pollState\n      replyMode\n      selfChatGuid\n      cursorRowid\n      chatDbReadable\n    }\n  }\n}\n"
+    "text": "query GateConnectorsReadQuery {\n  gateConnectors {\n    connectorId\n    displayName\n    channel\n    connection\n    enabled\n    configState {\n      state\n      reason\n    }\n    error\n    botTokenPresent\n    credentialSource\n    bindingShape\n    bindings {\n      __typename\n      ... on GateConnectorBindingsRead {\n        targets {\n          kind\n          targetId: id\n          keeperName\n          stance {\n            trigger\n            unmentioned\n          }\n        }\n      }\n      ... on GateConnectorBindingsUnreadable {\n        reason\n      }\n    }\n    gateway {\n      enabled\n      state\n      botTokenPresent\n      triggerPolicy\n      directory {\n        phase\n        botUserName\n        guildCount\n        authenticationFailed\n        permissionDenied\n        errors\n      }\n      slackApps {\n        apps {\n          keeperName\n          phase\n          connected\n          gatewayState\n          botUserId\n          botName\n          workspaceId\n          workspaceName\n          error\n          grantedScopes\n        }\n        strayFiles\n        folderError\n      }\n    }\n    imessageConfig {\n      replyMode\n      pollIntervalSec\n      chatDbPath\n      selfChatGuid\n      selfChatGuidConfigured\n      cursorPath\n    }\n    imessage {\n      pollState\n      replyMode\n      selfChatGuid\n      cursorRowid\n      chatDbReadable\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "0328ff6a08bda20d8cfe9a6a64236412";
+(node as any).hash = "a3c9e565367a2b5b2f86b01fd73843e1";
 
 export default node;

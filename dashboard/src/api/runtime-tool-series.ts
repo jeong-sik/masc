@@ -56,7 +56,7 @@ function project(
 
 const observedAt = (sample: ToolMetricsSeriesPayload) => sample.generated_at
 
-// Both tabs read the same snapshot. Only this cache retains the answer,
+// Everyone who asks for a window shares one snapshot. Only this cache retains the answer,
 // joins outstanding reads and retires them on a session change.
 export function runtimeToolSeries(win: TimeWindow, utcOffsetMin: number) {
   const request = toolSeriesWindow(win, utcOffsetMin)

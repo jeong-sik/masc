@@ -59,10 +59,10 @@ let request_json { provider_account_id; model; effort; thinking } =
 
 let request_of_json json =
   let open Json_decode_fields in
-  let* () =
-    require_exact_object_fields
-      "account check"
-      [ "provider_account_id"; "model"; "effort"; "thinking" ]
+  let* _ =
+    object_fields
+      ~context:"account check"
+      ~required:[ "provider_account_id"; "model"; "effort"; "thinking" ]
       json
   in
   let* provider_account_id = required_string_field json "provider_account_id" in
@@ -74,7 +74,7 @@ let request_of_json json =
 
 let of_json json =
   let open Json_decode_fields in
-  let* () = require_exact_object_fields "account check" ["verification"; "runtime"] json in
+  let* _ = object_fields ~context:"account check" ~required:["verification"; "runtime"] json in
   let* verification = required_member json "verification" in
   let* report = Wire.member_of_json verification in
   let* runtime = required_member json "runtime" in
@@ -83,7 +83,7 @@ let of_json json =
     | Some { code; message; detail = _ }, `Null -> Ok (Refused { code; message })
     | Some _, _ -> Error "a failed account check cannot record a runtime"
     | None, runtime ->
-      let* () = require_exact_object_fields "recorded runtime" ["runtime_id"; "record"] runtime in
+      let* _ = object_fields ~context:"recorded runtime" ~required:["runtime_id"; "record"] runtime in
       let* id = required_string_field runtime "runtime_id" in
       let* name = required_string_field runtime "record" in
       if not (String.equal id report.runtime_id)

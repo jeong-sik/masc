@@ -41,6 +41,41 @@ find "$M/" -name playground -prune -o -type l -exec ls -ld {} +
 마운트할 수 있을 때만 진행합니다. 그럴 수 없으면 0.88.0에 머뭅니다. `.masc`가 아니라
 작업 공간 폴더(`BASE`)가 링크인 것은 괜찮습니다.
 
+**작업 공간의 실제 경로와 서버를 켜는 사용자는 바꾸지 않습니다.** 서버를 처음 켤 때 계정
+기록이 `~/.config/masc/`(`XDG_CONFIG_HOME`을 쓰면 그 아래 `masc/`)에 생기고, 서버는
+작업 공간의 실제 경로로 그 기록을 찾습니다. 작업 공간을 다른 폴더나 다른 컴퓨터로 옮기면
+`AuthorizationUncertain`으로 시작하지 않습니다. 옛 자리에 링크를 남겨도 같습니다.
+0.88.0과 0.89.0이 같고, 4단계의 검사는 이것을 알려 주지 않습니다. 원래 경로로 되돌리면
+다시 시작합니다. 디스크만 바꾸려면 [같은 경로에서 디스크 바꾸기](#같은-경로에서-디스크-바꾸기)를
+따릅니다.
+
+**`.masc`의 실제 경로가 바뀌면 Candle 감정, DOS, MSX Add-on은 빈 상태로 시작합니다.**
+이 Add-on들은 상태를 컨테이너 볼륨에 두고, 서버는 `.masc/lane-addons`의 실제 경로로 그
+볼륨을 찾습니다. 링크인 `.masc`를 실제 폴더나 마운트로 바꾸면 이 경로가 달라집니다. 옛
+볼륨은 지워지지 않지만 서버가 찾지 못합니다. 바꿔야 한다면 Docker에서는 먼저 볼륨의
+주인을 봅니다.
+
+```sh
+# [준비-볼륨]
+(cd "$M/lane-addons" && echo "이 작업 공간: $(pwd -P)")
+if names="$(docker volume ls -q --filter name=masc-lane-state-)"; then
+  printf '%s\n' "$names" | while IFS= read -r v; do
+    [ -z "$v" ] || docker volume inspect --format '{{index .Labels "masc.lane.state.owner"}}' "$v" ||
+      echo "읽지 못했습니다: $v"
+  done
+  echo '== 끝'
+else
+  echo '읽지 못했습니다'
+fi
+```
+
+첫 줄은 이 작업 공간의 경로입니다. 그 아래에는 볼륨마다 실제 경로, 설치 `id`, 패키지
+이름이 나옵니다. `== 끝`만 나오면 볼륨이 없는 것이고, 「읽지 못했습니다」가 나오면
+확인하지 못한 것입니다. `lane-addons` 폴더가 없다는 오류는 Lane Add-on을 쓴 적이 없다는
+뜻입니다. 첫 줄과 경로가 같은 볼륨이 있고 그 상태가 필요하면 경로를 바꾸지
+말고 0.88.0에 머뭅니다. Apple container에서는 볼륨 이름이 달라 이 방법으로 볼 수
+없습니다.
+
 새 검사 도구는 설치하지 않고 따로 받습니다. 지금 설치된 0.88.0 도구는 옛 기록을
 정상으로 읽으므로 이 검사에 쓸 수 없습니다. `PLATFORM`은 `linux-x64`,
 `linux-arm64`, `macos-arm64` 가운데 하나입니다.
@@ -67,13 +102,15 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 
 ## 1. 옛 서버가 도는 동안
 
-**서버: 0.88.0이 도는 중.** 이 단계의 명령은 읽기만 합니다.
+**서버: 0.88.0이 도는 중.** 이 단계의 명령은 읽기만 합니다. [찾기-4]만 임시 폴더를
+만들었다가 지웁니다.
 
 ### 설치 전에 운영자가 확인할 것
 
-지금 올릴지를 정하는 세 가지입니다. 첫 번째는 모든 계정을 다시 만들어야 할 수 있고,
-나머지 둘은 masc 밖에서 쓰던 앱이나 감시가 멈출 수 있습니다. 고칠 사람과 시간이
-필요할 수 있으니 가장 먼저 봅니다. 셋 다 해당하지 않으면 1-1로 갑니다.
+지금 올릴지를 정하는 네 가지입니다. 첫 번째는 모든 계정을 다시 만들어야 할 수 있고,
+다음 둘은 masc 밖에서 쓰던 앱이나 감시가 멈출 수 있습니다. 마지막은 `.masc`를 네트워크
+드라이브나 공유 폴더에 둔 곳만 봅니다. 고칠 사람과 시간이 필요할 수 있으니 가장 먼저
+봅니다. 넷 다 해당하지 않으면 1-1로 갑니다.
 
 #### 0.88.0에서 계정에 연결한 모델
 
@@ -187,6 +224,123 @@ grep -rnE '/api/v1/gate/(health|status|connectors|connector/names|events|keeper-
   `POST /api/v1/keepers/<이름>/fusion`(#61853),
   `GET /api/v1/runtime/sessions/official-client`와
   `POST /api/v1/runtime/sessions/official-client/resolve`(#61981).
+
+#### 네트워크 드라이브나 공유 폴더에 둔 `.masc`
+
+`.masc`나 그 안의 링크가 가리키는 폴더가 네트워크 드라이브(NFS, SMB)나 가상 머신의
+공유 폴더에 있으면 확인합니다. 이 컴퓨터의 디스크에 있으면 건너뜁니다. 0.89.0은 메시지를
+저장할 때 「같은 이름이 있으면 덮어쓰지 않는 이름 바꾸기」를 쓰고, 이것이 안 되는 곳에서는
+저장이 오류로 끝납니다. 파일 잠금도 되어야 합니다 (#61616, #61618, #61801).
+
+이 블록은 폴더 안에 `masc-fs-check-`로 시작하는 임시 폴더를 만들었다가 지웁니다. 다른
+파일은 건드리지 않습니다. 링크가 가리키는 폴더는 `CHECK`를 그 경로로 바꿔 한 번 더
+실행합니다.
+
+```sh
+# [찾기-4]
+CHECK="$M"
+python3 - "$CHECK" <<'PY'
+import ctypes, errno, fcntl, os, shutil, struct, sys, tempfile
+
+libc = ctypes.CDLL(None, use_errno=True)
+
+
+def rename_new(old, new):
+    old, new = os.fsencode(old), os.fsencode(new)
+    if sys.platform == "darwin":
+        failed = libc.renamex_np(old, new, 4)
+    else:
+        failed = libc.renameat2(-100, old, -100, new, 1)
+    return ctypes.get_errno() if failed else 0
+
+
+def lock_record(f):
+    if sys.platform != "darwin":
+        fcntl.fcntl(f, 37, struct.pack("hhqqi4x", fcntl.F_WRLCK, 0, 0, 0, 0))
+
+
+if not sys.argv[1]:
+    sys.exit("확인하지 못했습니다: CHECK가 비어 있습니다. [준비-1]부터 실행하세요")
+top = tempfile.mkdtemp(prefix="masc-fs-check-", dir=sys.argv[1])
+try:
+    one, two, new = (os.path.join(top, name) for name in ("one", "two", "new"))
+    for path in (one, two):
+        with open(path, "w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with open(path, "w") as f:
+            lock_record(f)
+    inode = os.stat(one).st_ino
+    taken = rename_new(one, two)
+    if taken == 0:
+        sys.exit("쓸 수 없습니다: 덮어쓰지 않는 이름 바꾸기 (덮어썼습니다)")
+    free = rename_new(one, new)
+    if taken != errno.EEXIST or free:
+        sys.exit("쓸 수 없습니다: 덮어쓰지 않는 이름 바꾸기 (%s)" % os.strerror(free or taken))
+    if os.stat(new).st_ino != inode:
+        sys.exit("쓸 수 없습니다: 이름을 바꾸면 파일 번호가 달라집니다")
+    print("쓸 수 있습니다:", sys.argv[1])
+    if sys.platform == "darwin":
+        print("저장 잠금은 확인하지 못했습니다 (macOS)")
+except OSError as error:
+    sys.exit("쓸 수 없습니다: %s" % error)
+finally:
+    shutil.rmtree(top)
+PY
+```
+
+`쓸 수 있습니다`가 나오면 넘어갑니다. macOS에서는 이 블록이 서버가 저장할 때 쓰는 잠금을
+확인하지 못합니다. 그 잠금이 안 되는 곳이면 0.89.0의 저장이 오류로 끝나니, 되도록 이
+컴퓨터의 디스크로 옮긴 뒤 올립니다. `쓸 수 없습니다`가 나오면 `.masc`나 그 폴더를 이
+컴퓨터의 디스크로 옮길 수 있을 때만 올립니다. 그럴 수 없으면 0.88.0에 머뭅니다. 다른
+오류가 나오면 확인하지 못한 것이니, 되는 것으로 보지 않습니다.
+
+#### 같은 경로에서 디스크 바꾸기
+
+[찾기-4]를 통과했으면 1-1로 갑니다. 옮겨야 하면 0.88.0을 쓰는 동안 이 절을 먼저 끝냅니다.
+작업 공간은 그 자리에 두고 `.masc`의 내용만 이 컴퓨터의 디스크로 옮깁니다.
+
+1. `.masc`가 링크이면 [준비-볼륨]을 확인합니다. 그다음 [멈추기-1]로 서버를 멈춥니다.
+2. 내용을 새 폴더로 복사합니다. `NEW`는 이 컴퓨터의 디스크에 있고 아직 없는 경로입니다.
+
+   ```sh
+   # [옮기기-1]
+   NEW=/path/on/this/computer/masc-data
+   if [ -e "$M.before-move" ] || [ -L "$M.before-move" ]; then
+     echo "이미 있습니다: $M.before-move"
+   else
+     (umask 077 && mkdir "$NEW") && cp -Rp "$M/." "$NEW/" &&
+     mv "$M" "$M.before-move" && mkdir -m 700 "$M" && echo '복사했습니다'
+   fi
+   ```
+
+   `복사했습니다`가 나와야 합니다. 원래 것은 `.masc.before-move`로 남습니다. 복사하다
+   멈췄으면 `.masc`는 그대로이니 `NEW`를 새 경로로 바꿔 다시 실행합니다. 「이미
+   있습니다」가 나오는데 `.masc`가 없으면 복사를 마친 뒤에 멈춘 것입니다. `NEW`는 그대로
+   두고 `mkdir -m 700 "$M"`을 실행한 뒤 3번으로 갑니다.
+
+   `.masc` 자체가 마운트 지점이면 이름을 바꿀 수 없어 `mv`에서 멈춥니다. `mv`의 오류만
+   나왔다면 복사는 끝난 것입니다. `NEW`는 그대로 두고 원래 마운트를 푼 뒤 3번으로 갑니다.
+   원래 마운트가 `/etc/fstab` 같은 곳에 적혀 있으면, 컴퓨터를 다시 켤 때 돌아오지 않게 그
+   설정도 끕니다.
+3. 빈 `.masc`에 새 폴더를 마운트합니다. Linux에서는 `sudo mount --bind "$NEW" "$M"`입니다.
+   컴퓨터를 다시 켜도 서버보다 먼저 마운트되게 해 둡니다. 작업 공간이 이미 이 컴퓨터의
+   디스크에 있고 `.masc`만 링크였다면 마운트하지 않고 `rmdir "$M" && mv "$NEW" "$M"`으로
+   제자리에 둡니다. 링크로 잇지는 않습니다. 0.89.0으로 올릴 수 없습니다.
+4. [찾기-4]를 다시 실행하고, **0.88.0을 켜서 시작하는지 봅니다.** 시작하면 1-1로 갑니다.
+   그때부터 `.masc.before-move`는 옛 기록이므로 다시 쓰지 않습니다. 시작하지 않으면
+   서버를 멈추고 아래처럼 되돌린 뒤 0.88.0에 머뭅니다. 3번에서 새 폴더를 자동으로
+   마운트하게 했다면 그 설정부터 지웁니다. 남겨 두면 컴퓨터를 다시 켤 때 옛 복사본이
+   `.masc`를 가립니다.
+   - `.masc`가 원래 마운트 지점이었다면 새 마운트를 풀고 원래 것을 다시 마운트합니다.
+     꺼 둔 마운트 설정도 되돌립니다. `.masc.before-move`가 없으니 아래 두 명령은 실행하지
+     않습니다.
+   - 원래 링크나 폴더였고 새로 마운트했다면 마운트를 풀고
+     `rmdir "$M" && mv "$M.before-move" "$M"`을 실행합니다.
+   - 마운트하지 않고 제자리에 뒀다면 `mv "$M" "$NEW" && mv "$M.before-move" "$M"`을
+     실행합니다. 복사본은 `NEW`로 돌아갑니다.
+
+같은 경로에 복사본을 놓으면 0.88.0이 시작하는 것은 확인했습니다. 마운트한 상태로는
+시험하지 못했으니 4번을 건너뛰지 마세요.
 
 ### 1-1. 새로 시작하지 않을 일
 
@@ -450,9 +604,51 @@ fi
 
 나온 숫자는 백업된 파일 수입니다. 0이거나 오류가 있으면 진행하지 않습니다.
 
-백업에는 자격 증명이 들어 있습니다. 공유 폴더에 두지 마세요. 계정 서버를 쓴다면
-`.masc` 밖에 있는 외부 저장소 파일도 **같은 시점에** 복사합니다. 되돌아가려면 이
-백업들이 모두 있어야 합니다.
+`.masc` 밖에 있는 계정 저장소도 **지금 함께** 복사합니다. 계정 서버를 따로 설정하지
+않았어도 서버를 처음 켤 때 생깁니다. 서버를 켜는 사용자로 실행합니다.
+
+```sh
+# [백업-4]
+python3 - "$BASE" "${BACKUP%.tar}-accounts.jsonl" <<'PY'
+import hashlib, json, os, sys
+
+base, copy = os.path.realpath(sys.argv[1]), sys.argv[2]
+if not os.path.exists(os.path.join(base, ".masc/auth/authz.jsonl")):
+    sys.exit("계정 기록이 없습니다: 복사할 것이 없습니다")
+home = os.environ.get("XDG_CONFIG_HOME", "")
+home = home if os.path.isabs(home) else os.path.expanduser("~/.config")
+name = "authz-install-%s.json" % hashlib.sha256(os.fsencode(base)).hexdigest()[:16]
+record = os.path.join(home, "masc", name)
+
+
+def save(path, data):
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+        f.write(data)
+
+
+try:
+    with open(record, "rb") as f:
+        found = f.read()
+    store = json.loads(found)["external_store"]
+    with open(store, "rb") as f:
+        save(copy, f.read())
+    save(copy + ".record", found)
+    save(copy + ".paths", os.fsencode("%s\n%s\n" % (store, record)))
+except (OSError, ValueError, KeyError) as error:
+    sys.exit("복사하지 못했습니다: %s" % error)
+print("복사했습니다: %s" % store)
+PY
+```
+
+`복사했습니다`가 나와야 합니다. 「계정 기록이 없습니다」가 나오면 넘어갑니다. 「복사하지
+못했습니다」가 나오면 서버를 켜는 사용자와 `XDG_CONFIG_HOME`이 맞는지 보고 다시
+실행합니다.
+
+[백업-1]과 [백업-4]는 전에 만든 백업을 덮어씁니다. 아래에서 기록을 고쳤거나 0.89.0을 켰다면,
+되돌리기를 끝내기 전에는 다시 실행하지 않습니다. 0.88.0의 백업이 없어집니다.
+
+백업에는 자격 증명이 들어 있습니다. 공유 폴더에 두지 마세요. 되돌아가려면 이 백업들이
+모두 있어야 하고, 백업한 때와 같은 경로와 같은 사용자여야 합니다.
 
 아래 고치기 명령은 이 함수를 씁니다. 새 내용이 다 써진 뒤에만 원본을 바꾸고, 원본이
 링크면 링크는 두고 가리키는 파일을 바꿉니다.
@@ -734,7 +930,7 @@ find -L "$M/lane-addons/declaration-owners" -type f -exec rm {} +
 **잃는 것:** 모든 계정, 초대, 권한입니다. 되살릴 방법은 2-1의 백업으로 0.88.0에
 돌아가는 것뿐입니다.
 
-`$M/auth/authz.jsonl`과 외부 저장소를 지우고, 0.89.0을 설치한 뒤 `masc auth
+`$M/auth/authz.jsonl`과 외부 저장소([백업-4]에 나온 경로)를 지우고, 0.89.0을 설치한 뒤 `masc auth
 bootstrap`으로 계정을 다시 만들고 사람들을 다시 초대합니다. 일부 행만 지우면 기록이
 이어지지 않아 읽히지 않습니다 (#62065).
 **`validate-stores`는 이 파일을 읽지 않습니다.**
@@ -836,6 +1032,28 @@ MASC_DEPLOYMENT_PREFLIGHT_HELPER="$NEW" "$GATE" --base-path "$BASE"
 curl -fsSL -o "$TOOLS/install.sh" "$URL/install.sh"
 bash "$TOOLS/install.sh" --version "$TAG" --base-path "$BASE" --force --no-wizard
 ```
+
+Candle 감정 애드온을 쓴다면 서버를 시작하기 전에 `masc-lane-candle-appraiser:0.1.9`
+이미지가 있어야 합니다 (#62147).
+
+- 선언에 `package = "candle-appraiser"`라고 적었으면 위 설치가 이미지를 만듭니다. 설치
+  끝에 `a carried Add-on package`로 시작하는 경고가 나왔으면 원인을 풀고 방금 설치한
+  `masc`로 `masc carried-addon-setup --declared --base-path "$BASE"`를 실행합니다.
+  `--prefix`를 줬다면 `PATH`의 `masc`가 옛 버전일 수 있습니다.
+- `manifest_path`로 패키지를 지정했으면 그 `lane.toml`의 `image`를 봅니다. `0.1.9`이면
+  서버를 시작하기 전에 아래처럼 직접 만듭니다. 다른 버전이면 서버가 그 이미지를 쓰므로
+  `0.1.9`를 만들어도 쓰이지 않습니다. 옛 버전이 0.89.0에서 도는지는 확인하지 못했습니다.
+  `0.1.9`로 바꾸려면 `manifest_path` 줄을 `package = "candle-appraiser"`로 바꾸고 바로 위의
+  `carried-addon-setup`을 실행합니다. 설치 `id`는 바꾸지 않습니다. 바꾸면 빈 상태로
+  시작합니다. `0.1.8`보다 옛 버전이면 바꾸기 전에
+  [옛 기록을 다루는 방법](EXACT-WORKER-STATE-HARD-CUT.md)을 먼저 봅니다.
+
+  ```sh
+  # [설치-2]
+  git clone --depth 1 --branch "$TAG" https://github.com/jeong-sik/masc "$TOOLS/masc-src" &&
+  docker build -f "$TOOLS/masc-src/addons/candle-appraiser/Dockerfile" \
+    -t masc-lane-candle-appraiser:0.1.9 "$TOOLS/masc-src/addons"
+  ```
 
 ## 5. 시작한 뒤
 
@@ -1039,8 +1257,45 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
    마운트 지점은 이름을 바꿀 수 없어 `mv`에서 멈춥니다. 그때는 그 안의 내용을 다른
    폴더로 옮기고 같은 `tar` 명령으로 풉니다. 손으로 다 풀었으면
    `$BASE/masc-0.88.0-backup-restoring.txt`를 지웁니다.
-2. 계정 서버를 쓴다면 외부 저장소 파일도 같은 시점의 것으로 되돌립니다. 하나만 되돌리면
-   계정 서버가 시작하지 않습니다.
+2. [백업-4]에서 복사한 계정 저장소도 되돌립니다. 백업한 뒤에 권한이나 자격 증명을 바꿨다면
+   `.masc`만 되돌려서는 서버가 시작하지 않습니다. [백업-4]에서 「계정 기록이 없습니다」가
+   나왔다면 건너뜁니다.
+
+   ```sh
+   # [되돌리기-계정]
+   (
+     set -e
+     ACCOUNTS="${BACKUP%.tar}-accounts.jsonl"
+     check() {
+       if [ -e "$1.masc-0.89.0" ] && [ -e "$2" ] &&
+          ! cmp -s "$2" "$1" && ! cmp -s "$2" "$1.masc-0.89.0"; then
+         echo "이미 있습니다: $1.masc-0.89.0" >&2; exit 1
+       fi
+     }
+     put() {
+       if [ -e "$2" ] && [ ! -e "$1.masc-0.89.0" ]; then
+         cp -p "$2" "$1.masc-0.89.0.new"
+         mv "$1.masc-0.89.0.new" "$1.masc-0.89.0"
+       fi
+       cp -p "$1" "$2.masc-new"
+       mv "$2.masc-new" "$2"
+     }
+     { IFS= read -r STORE; IFS= read -r RECORD; } < "$ACCOUNTS.paths"
+     check "$ACCOUNTS" "$STORE"
+     check "$ACCOUNTS.record" "$RECORD"
+     put "$ACCOUNTS" "$STORE"
+     put "$ACCOUNTS.record" "$RECORD"
+     echo "되돌렸습니다: $STORE"
+   )
+   ```
+
+   `되돌렸습니다`가 나와야 합니다. 지금 저장소는 백업 옆에 이름 끝에 `.masc-0.89.0`을 붙여
+   남깁니다. 중간에 멈췄으면 그대로 다시 실행합니다.
+
+   「이미 있습니다」가 나오면 전에 되돌릴 때 남긴 파일이 있다는 뜻이고, 이번에는 아무것도
+   바꾸지 않았습니다. 백업 옆에서 이름이 `-accounts.jsonl.masc-0.89.0`과
+   `-accounts.jsonl.record.masc-0.89.0`으로 끝나는 두 파일을 겹치지 않는 다른 이름으로
+   옮기고 다시 실행합니다.
 3. 0.89.0을 설치했다면 0.88.0을 다시 설치합니다. 처음 설치할 때와 같은 `--prefix`를
    씁니다. `--force`는 실행 파일을 바꾸고 작업 공간의 설정은 그대로 둡니다.
 
@@ -1053,7 +1308,24 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
    masc --version
    ```
 
-   `0.88.0`이 나오면 평소처럼 서버를 시작합니다.
+   `0.88.0`이 나와야 합니다.
+4. **백업한 뒤에 폐기한 자격 증명과 바꾼 권한은 백업한 때의 상태로 돌아가 있습니다.**
+   폐기하거나 거둔 것이 없으면 건너뜁니다. 서비스 자격 증명은 서버를 켜기 전에 0.88.0으로
+   다시 폐기합니다. `<ID>`는 목록의 첫 칸입니다.
+
+   ```sh
+   # [되돌리기-폐기]
+   masc auth service-credential list --base-path "$BASE"
+   masc auth service-credential revoke --base-path "$BASE" --credential '<ID>'
+   ```
+
+   나머지는 서버를 켠 뒤 바로 합니다. 개인 토큰(PAT)은 토큰의 주인만 대시보드에서 폐기할 수
+   있습니다. 다른 사람의 토큰은 그 사람에게 폐기를 부탁하거나, 관리자가 그 멤버를 막습니다.
+   막는 것은 폐기가 아닙니다. 막은 것을 풀면 토큰도 다시 쓸 수 있으니, 풀면 바로 주인이
+   폐기하게 합니다. 멤버의 역할을 바꾸거나 막거나 지우는 일은 관리자가 대시보드의
+   Account → Members에서 합니다. 허용 목록은 [계정 서버 설정](account-server-setup.md)의
+   방법으로 거둡니다.
+5. 평소처럼 서버를 시작합니다.
 
 백업 없이 0.88.0으로 돌아가면 손님 턴이 있던 Keeper의 턴 목록(#61430), 손님 길 패치
 (#61590), 끊긴 검토의 거절(#61678), 등록이 담긴 Slack 경로와 늦은 승인(#61720,

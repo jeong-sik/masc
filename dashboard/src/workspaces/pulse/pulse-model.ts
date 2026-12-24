@@ -1,5 +1,5 @@
 import { compareKeeperGroupNames } from '../../lib/keeper-group'
-import type { DashboardShellGroup } from '../../types/dashboard-execution'
+import type { DashboardShellGroup } from '../../types/keeper-group'
 import type { KeeperGroupName } from '../../lib/keeper-group'
 /**
  * Pure Pulse domain models, compact human formatters,

@@ -1440,7 +1440,16 @@ SHA-256 of the image bytes (or `att_<sha256>`): the value a Keeper
 image/screenshot tool returned, or the SHA-256 that an image handle in the
 conversation names. The tool looks for the bytes in this Keeper's image store
 first, then in the history media store, where the conversation keeps its
-images. A digest neither store holds reads nothing. The tool uses
+images. A digest neither store holds reads nothing.
+
+A lane row can name a picture as `lane-png:<sha256>` evidence that neither store
+holds. Read it with `instance_id`, `seq` (the number in the row id
+`<instance_id>/<seq>/<row>`) and `evidence_uri` together. The instance must be
+one this Keeper can already read with `masc_lane_slice`, and that observation
+must name the picture. A successful read keeps the picture as an attachment
+that any Keeper knowing its SHA-256 can read.
+
+The tool uses
 the same path boundary as `Read`, verifies stored hashes and applies the existing
 image size and media-type limits. A successful read retains a rotating browser
 frame so its handle remains readable.
@@ -1563,16 +1572,23 @@ A very large candidate can omit metadata while retaining its ID and
 revision; read that publication to inspect it.
 
 `action: "published"` reads an artifact's latest published source and revision
-history. `action: "open"` joins its shared draft, including edits by other
-Keepers. Compare the draft's `base_revision` with the latest publication
-before publishing its contents; a draft can remain based on an older revision.
-After publishing an exact draft snapshot, use `action: "checkpoint"` with its
-`target`, observed `expected_sequence` and the returned publication `revision`.
-The checkpoint advances the draft base only while its content, sequence and
-format match that latest publication. `already_current` means the observed draft
-base already names the publication, not that this call committed the checkpoint.
-A conflict or uncertain result calls for reading both records again; it never
-discards intervening edits.
+history. `action: "open"` joins the shared draft of a Markdown publication,
+including one another author published; an HTML publication has no shared draft.
+An existing draft can be older than the latest publication: compare its
+`base_publication` with the latest revision before editing, because `publish`
+answers `publication_moved` when they differ.
+
+`read` returns the draft's blocks. `edit` changes them and takes `expected`, the
+draft revision you last observed. Edits others made to other blocks, or to other
+lines of the same block, are merged. An overlapping edit returns a conflict:
+resolve it, then send a new `edit` with `expected` set to the returned
+`current_rev` and a fresh `request` id. `discuss` comments on a block, and
+`@<Keeper>` in a comment sends that Keeper a message.
+
+`action: "publish"` with `target` and `draft_revision` publishes that draft as
+the artifact's next revision and moves the draft's `base_publication` to it. If
+the result is `base_uncertain`, send the same call again: it records the base and
+does not publish the revision twice.
 Choose whether a candidate is the same document from the work context, not its
 title alone. Workspace discovery does not enable the separate external-sharing
 switch or make private HTTP reads public.

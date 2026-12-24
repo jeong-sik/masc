@@ -217,12 +217,17 @@ describe('ToolsTab keyboard & filter UX', () => {
     vi.restoreAllMocks()
   })
 
+  const openCatalog = () => fireEvent.click(
+    [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent?.trim() === '도구 목록')!,
+  )
+
   it('supports 3-step Escape (clear query -> reset boundary -> blur), ignores IME composition, and shows live match count when filtered', async () => {
     installFetchMock()
     render(
       html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
+    openCatalog()
     await waitFor(() => {
       expect(container.textContent).toContain('alpha_tool')
       expect(container.textContent).toContain('beta_tool')
@@ -282,6 +287,7 @@ describe('ToolsTab keyboard & filter UX', () => {
       html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${onInspect} />`,
       { container },
     )
+    openCatalog()
     await waitFor(() => {
       expect(container.textContent).toContain('gamma_tool')
     })
@@ -384,7 +390,7 @@ describe('ToolsTab keyboard & filter UX', () => {
       { container },
     )
     const skillsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
-      .find((b) => b.textContent?.includes('Skills (SKILL.md)'))!
+      .find((b) => b.textContent?.trim() === '스킬')!
     fireEvent.click(skillsTab)
 
     await waitFor(() => {

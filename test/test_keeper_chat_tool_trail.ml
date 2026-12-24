@@ -5,7 +5,7 @@
 module Trail = Masc.Keeper_chat_tool_trail
 module Events = Masc.Keeper_chat_events
 
-let subject ~name ~args = Trail.tool_subject ~name ~args
+let subject ~name ~args = Trail.tool_subject ~redact_text:Fun.id ~name ~args
 
 let check_subject description ~args expected =
   Alcotest.(check (option string)) description expected (subject ~name:"Tool" ~args)
@@ -272,6 +272,17 @@ let test_interleaved_fragments_and_replacements () =
   check "├ Read    lib/final.ml\n└ Execute pwd"
 ;;
 
+let test_a_shortened_row_keeps_no_password () =
+  let t = Trail.create () in
+  Trail.on_event t (tool_start "c1" "Execute");
+  Trail.on_event t
+    (tool_args "c1"
+       {|{"command":"cd /srv/work && git clone --depth 1 https://deploy:fixture-pw@github.com/example-org/service.git"}|});
+  Alcotest.(check (option string)) "the URL is redacted before the row is cut"
+    (Some "└ Execute …/example-org/service.git")
+    (Trail.render t)
+;;
+
 let test_admission_keeps_occurrence_correlation () =
   let t = Trail.create () in
   let occurrence =
@@ -353,7 +364,7 @@ let check_digest description ~result expected =
   Alcotest.(check (option string))
     description
     expected
-    (Trail.tool_result_digest ~result)
+    (Trail.tool_result_digest ~redact_text:Fun.id ~result)
 ;;
 
 (* The envelopes measured on one keeper's newest hundred calls. Written out
@@ -404,7 +415,7 @@ let test_digest_of_an_empty_result_is_absent () =
 (* Long results are cut to the same width a subject is, so one row cannot
    push the ones under it off the screen. *)
 let test_digest_is_bounded () =
-  match Trail.tool_result_digest ~result:(String.make 4000 'x') with
+  match Trail.tool_result_digest ~redact_text:Fun.id ~result:(String.make 4000 'x') with
   | None -> Alcotest.fail "a long result should still name itself"
   | Some digest ->
       Alcotest.(check bool)
@@ -463,6 +474,8 @@ let () =
         ; Alcotest.test_case "order and branch" `Quick test_rows_keep_call_order_and_branch
         ; Alcotest.test_case "cap becomes a count" `Quick test_rows_past_the_cap_become_a_count
         ; Alcotest.test_case "no arguments" `Quick test_call_without_arguments_still_gets_a_row
+        ; Alcotest.test_case "a cut row keeps no password" `Quick
+            test_a_shortened_row_keeps_no_password
         ] )
     ]
 ;;

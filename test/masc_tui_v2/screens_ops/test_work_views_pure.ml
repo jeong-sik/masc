@@ -1,7 +1,7 @@
 (* Pure deterministic tests for the [2] Work tab's Goals·Verdicts layer in
-   {!Work_views}: the goal pipeline stepper, the rejection diff, the dive
-   JSON split, the evidence-to-required matcher and the goal/task JSON
-   projections. No session state and no I/O — the same inputs always
+   {!Work_goal_zoomed_view}, {!Work_verification_parts} and {!Work_json_card}:
+   the goal pipeline stepper, the rejection diff, the dive JSON split, the
+   evidence-to-required matcher and the goal/task JSON projections. No session state and no I/O — the same inputs always
    produce the same rows. *)
 
 open Masc_tui_core
@@ -39,19 +39,19 @@ let row_text (r : Diff.numbered) =
 (* --- Fixtures --- *)
 
 let request =
-  { Wire_work.request_id = "req-1"
+  { Wire_verification.request_id = "req-1"
   ; task_id = "task-1"
   ; task_title = "memo 키 규칙 수리"
   ; submitted_by = "ocaml-dev"
   ; created_at_unix = None
   ; completion_contract = [ "표적 시험 초록" ]
   ; required_artifacts = [ "artifact:patch" ]
-  ; submitted_evidence = Wire_work.Submitted [ "artifact:patch" ]
+  ; submitted_evidence = Wire_verification.Submitted [ "artifact:patch" ]
   ; evidence_projection_error = None
   ; review_observation = None }
 
-let goal ?(verdict = Wire_work.Criterion_pending) ?(phase = Wire_work.Executing) () =
-  { Wire_work.id = "goal-1795158933041"
+let goal ?(verdict = Wire_goals.Criterion_pending) ?(phase = Wire_goals.Executing) () =
+  { Wire_goals.id = "goal-1795158933041"
   ; title = "TUI 고도화"
   ; phase
   ; priority = 1
@@ -66,8 +66,8 @@ let goal ?(verdict = Wire_work.Criterion_pending) ?(phase = Wire_work.Executing)
   ; updated_at = None
   ; linked_task_count = Observed.absent }
 
-let task ?(status = Wire_work.Todo) ?(goal_link = Wire_work.Unlinked) () =
-  { Wire_work.id = "task-4168"
+let task ?(status = Wire_tasks.Todo) ?(goal_link = Wire_tasks.Unlinked) () =
+  { Wire_tasks.id = "task-4168"
   ; title = "memo 키 규칙 수리"
   ; description = Some "후속 수리"
   ; priority = 3
@@ -86,13 +86,13 @@ let stepper_run ~w ~h phase =
   let theme = theme_of model in
   let grid = Cell_grid.create ~cols:80 ~rows:8 in
   let rect = Rect.make ~x:0 ~y:0 ~w ~h in
-  (Work_views.draw_goal_pipeline_stepper grid ~rect ~theme ~model phase, grid)
+  (Work_goal_zoomed_view.draw_goal_pipeline_stepper grid ~rect ~theme ~model phase, grid)
 
 (* --- Goal pipeline stepper --- *)
 
 let goal_pipeline_cases =
   let empty_rect_paints_nothing () =
-    let rows, _grid = stepper_run ~w:0 ~h:3 Wire_work.Executing in
+    let rows, _grid = stepper_run ~w:0 ~h:3 Wire_goals.Executing in
     Alcotest.(check int) "no rows for an empty rect" 0 rows
   in
   let plain_phase_paints_one_row () =
@@ -100,24 +100,24 @@ let goal_pipeline_cases =
       (fun phase ->
         let rows, _grid = stepper_run ~w:80 ~h:3 phase in
         Alcotest.(check int) "one stage row" 1 rows)
-      [ Wire_work.Executing
-      ; Wire_work.Verifying
-      ; Wire_work.Awaiting_confirmation
-      ; Wire_work.Completed ]
+      [ Wire_goals.Executing
+      ; Wire_goals.Verifying
+      ; Wire_goals.Awaiting_confirmation
+      ; Wire_goals.Completed ]
   in
   let held_phases_paint_the_hold_note () =
     let rows, _grid =
-      stepper_run ~w:80 ~h:3 (Wire_work.Blocked Wire_work.Resume_executing) in
+      stepper_run ~w:80 ~h:3 (Wire_goals.Blocked Wire_goals.Resume_executing) in
     Alcotest.(check int) "two rows with a hold note" 2 rows;
     let paused_rows, _paused_grid =
-      stepper_run ~w:80 ~h:3 (Wire_work.Paused Wire_work.Resume_verifying) in
+      stepper_run ~w:80 ~h:3 (Wire_goals.Paused Wire_goals.Resume_verifying) in
     Alcotest.(check int) "paused paints two rows" 2 paused_rows;
-    let dropped_rows, _dropped_grid = stepper_run ~w:80 ~h:3 Wire_work.Dropped in
+    let dropped_rows, _dropped_grid = stepper_run ~w:80 ~h:3 Wire_goals.Dropped in
     Alcotest.(check int) "dropped paints two rows" 2 dropped_rows
   in
   let a_hold_note_needs_a_second_row () =
     let rows, _grid =
-      stepper_run ~w:80 ~h:1 (Wire_work.Blocked Wire_work.Resume_executing) in
+      stepper_run ~w:80 ~h:1 (Wire_goals.Blocked Wire_goals.Resume_executing) in
     Alcotest.(check int) "no hold note without a second row" 1 rows
   in
   [ Alcotest.test_case "an empty rect paints nothing" `Quick empty_rect_paints_nothing
@@ -131,7 +131,7 @@ let goal_pipeline_cases =
 (* --- Rejection diff rows --- *)
 
 let rejection_cases =
-  let rows_of ~model req = Work_views.build_rejection_diff_rows ~model req in
+  let rows_of ~model req = Work_verification_parts.build_rejection_diff_rows ~model req in
   let has_row rows row =
     List.exists (fun (r : Diff.numbered) -> Diff.equal_numbered r row) rows
   in
@@ -157,7 +157,7 @@ let rejection_cases =
   let empty_evidence_and_gap_are_added () =
     let req =
       { request with
-        submitted_evidence = Wire_work.Submitted []
+        submitted_evidence = Wire_verification.Submitted []
       ; evidence_projection_error = Some "artifact missing" }
     in
     let rows = rows_of ~model:model_en req in
@@ -178,7 +178,7 @@ let rejection_cases =
       { request with
         review_observation =
           Some
-            { Wire_work.state = Wire_work.Review_approved
+            { Wire_verification.state = Wire_verification.Review_approved
             ; detail = "   "
             ; actor = "code-reviewer-brother" } }
     in
@@ -193,7 +193,7 @@ let rejection_cases =
       { request with
         review_observation =
           Some
-            { Wire_work.state = Wire_work.Review_rejected
+            { Wire_verification.state = Wire_verification.Review_rejected
             ; detail = "source ok at head f15f545023"
             ; actor = "code-reviewer-brother" } }
     in
@@ -220,14 +220,14 @@ let dive_split_cases =
   let raw_json_off_keeps_the_whole_dive () =
     let model = with_raw_json false model_en in
     let rect = Rect.make ~x:3 ~y:2 ~w:100 ~h:10 in
-    let main, json_pane = Work_views.split_dive_with_json ~model rect in
+    let main, json_pane = Work_json_card.split_dive_with_json ~model rect in
     Alcotest.(check int) "the main pane keeps the dive width" 100 main.w;
     Alcotest.(check bool) "the json pane is closed" true (Rect.is_empty json_pane)
   in
   let wide_dive_splits_into_two_panes () =
     let model = with_raw_json true model_en in
     let rect = Rect.make ~x:3 ~y:2 ~w:100 ~h:10 in
-    let main, json_pane = Work_views.split_dive_with_json ~model rect in
+    let main, json_pane = Work_json_card.split_dive_with_json ~model rect in
     Alcotest.(check bool) "the main pane is the wider one" true (main.w > json_pane.w);
     Alcotest.(check bool) "the json pane is open" false (Rect.is_empty json_pane);
     Alcotest.(check int) "the panes share the height" main.h json_pane.h;
@@ -237,11 +237,11 @@ let dive_split_cases =
   let eighty_eight_columns_decide_the_split () =
     let model = with_raw_json true model_en in
     let l88, r88 =
-      Work_views.split_dive_with_json ~model (Rect.make ~x:0 ~y:0 ~w:88 ~h:4) in
+      Work_json_card.split_dive_with_json ~model (Rect.make ~x:0 ~y:0 ~w:88 ~h:4) in
     Alcotest.(check bool) "88 columns still split" false (Rect.is_empty r88);
     Alcotest.(check bool) "88 columns keep a main pane" true (l88.w > 0);
     let l87, r87 =
-      Work_views.split_dive_with_json ~model (Rect.make ~x:0 ~y:0 ~w:87 ~h:4) in
+      Work_json_card.split_dive_with_json ~model (Rect.make ~x:0 ~y:0 ~w:87 ~h:4) in
     Alcotest.(check int) "87 columns collapse the main pane" 0 l87.w;
     Alcotest.(check int) "the json pane takes the whole narrow dive" 87 r87.w
   in
@@ -257,7 +257,7 @@ let dive_split_cases =
 let evidence_cases =
   let submitted = [ "artifact:report.txt (unreadable: missing)"; "note: expected artifact:report.txt" ] in
   let req = { request with required_artifacts = [ "artifact:report.txt" ];
-                           submitted_evidence = Wire_work.Submitted submitted } in
+                           submitted_evidence = Wire_verification.Submitted submitted } in
   [ Alcotest.test_case "references never imply a verified artifact" `Quick (fun () ->
         let open Work_store in
         Alcotest.(check bool) "required name and both references retain their roles" true
@@ -265,7 +265,7 @@ let evidence_cases =
              Required_artifact "artifact:report.txt" ::
              List.map (fun text -> Submitted_reference text) submitted))
   ; Alcotest.test_case "a newer pending request cannot reuse its previous submission" `Quick (fun () ->
-        let status = Wire_work.AwaitingVerification
+        let status = Wire_tasks.AwaitingVerification
           { assignee = "composer"; started_at = ""; submitted_at = ""; verification_id = "second" } in
         let task = task ~status () in
         let early = { req with task_id = task.id; request_id = "first" } in
@@ -274,7 +274,7 @@ let evidence_cases =
         let lookup rows =
           Work_store.apply_verifications ~observed_at:(Clock.Mono.of_ns 1L) rows Work_store.empty
           |> Work_store.verification_for_task ~task
-          |> Option.map (fun (r : Wire_work.verification_request) -> r.request_id)
+          |> Option.map (fun (r : Wire_verification.verification_request) -> r.request_id)
         in
         Alcotest.(check (option string)) "old and foreign submissions excluded" None
           (lookup [early; foreign]);
@@ -293,7 +293,7 @@ let json_cases =
           (Printf.sprintf "field %s is not a string: %s" k (Yojson.Safe.to_string other))
   in
   let goal_json_projects_the_layer_fields () =
-    let json = Work_views.json_of_goal (goal ()) in
+    let json = Work_json_card.json_of_goal (goal ()) in
     Alcotest.(check string) "the phase string" "executing" (str_field json "phase");
     Alcotest.(check string) "the measure" "6 stacked PRs" (str_field json "measure");
     Alcotest.(check string) "the criterion revision" "d29e0181"
@@ -304,7 +304,7 @@ let json_cases =
      | `Null -> ()
      | other -> Alcotest.fail ("due_date should be null: " ^ Yojson.Safe.to_string other));
     let invalid =
-      Work_views.json_of_goal (goal ~verdict:(Wire_work.Criterion_invalid "rev-broke") ())
+      Work_json_card.json_of_goal (goal ~verdict:(Wire_goals.Criterion_invalid "rev-broke") ())
     in
     (match member "criterion_verdict" invalid with
      | `Assoc [ ("invalid", `String r) ] ->
@@ -312,8 +312,8 @@ let json_cases =
      | other ->
          Alcotest.fail ("unexpected invalid criterion json: " ^ Yojson.Safe.to_string other));
     let unavailable =
-      Work_views.json_of_goal
-        (goal ~verdict:(Wire_work.Criterion_unavailable "no artifact") ())
+      Work_json_card.json_of_goal
+        (goal ~verdict:(Wire_goals.Criterion_unavailable "no artifact") ())
     in
     (match member "criterion_verdict" unavailable with
      | `Assoc [ ("unavailable", `String r) ] ->
@@ -324,30 +324,30 @@ let json_cases =
   in
   let task_json_projects_every_status () =
     let statuses =
-      [ (Wire_work.Todo, "Todo")
-      ; (Wire_work.Claimed { assignee = "k"; claimed_at = "t" }, "Claimed")
-      ; (Wire_work.InProgress { assignee = "k"; started_at = "t" }, "InProgress")
-      ; (Wire_work.AwaitingVerification
+      [ (Wire_tasks.Todo, "Todo")
+      ; (Wire_tasks.Claimed { assignee = "k"; claimed_at = "t" }, "Claimed")
+      ; (Wire_tasks.InProgress { assignee = "k"; started_at = "t" }, "InProgress")
+      ; (Wire_tasks.AwaitingVerification
            { assignee = "k"; started_at = "t"; submitted_at = "t"; verification_id = "vrf-1" },
          "AwaitingVerification")
-      ; (Wire_work.Done { assignee = "k"; completed_at = "t"; notes = None }, "Done")
-      ; (Wire_work.Cancelled { cancelled_by = "k"; cancelled_at = "t"; reason = None },
+      ; (Wire_tasks.Done { assignee = "k"; completed_at = "t"; notes = None }, "Done")
+      ; (Wire_tasks.Cancelled { cancelled_by = "k"; cancelled_at = "t"; reason = None },
          "Cancelled") ]
     in
     List.iter
       (fun (status, name) ->
-        let json = Work_views.json_of_task (task ~status ()) in
+        let json = Work_json_card.json_of_task (task ~status ()) in
         Alcotest.(check string) ("state: " ^ name) name
           (str_field (member "status" json) "state"))
       statuses;
     let linked =
-      Work_views.json_of_task
+      Work_json_card.json_of_task
         (task
            ~status:
-             (Wire_work.Done
+             (Wire_tasks.Done
                 { assignee = "ocaml-dev"; completed_at = "2026-11-29T12:00:00Z";
                   notes = Some "12 tests" })
-           ~goal_link:(Wire_work.Linked "goal-1795158933041") ())
+           ~goal_link:(Wire_tasks.Linked "goal-1795158933041") ())
     in
     (match member "goal_id" linked with
      | `String gid ->
@@ -356,7 +356,7 @@ let json_cases =
          Alcotest.fail ("goal_id should be a string: " ^ Yojson.Safe.to_string other));
     Alcotest.(check string) "the completion notes are projected" "12 tests"
       (str_field (member "status" linked) "notes");
-    let unlinked = Work_views.json_of_task (task ()) in
+    let unlinked = Work_json_card.json_of_task (task ()) in
     (match member "goal_id" unlinked with
      | `Null -> ()
      | other ->
@@ -380,14 +380,14 @@ let task_badge_cases =
   let in_progress =
     task
       ~status:
-        (Wire_work.InProgress
+        (Wire_tasks.InProgress
            { assignee = "sample-keeper"; started_at = "2026-12-01T00:00:00Z" })
       ()
   in
   let rejected delivery =
     { in_progress with
-      Wire_work.unanswered_rejection =
-        Some { Wire_work.committed_at = "2026-12-01T06:00:00Z"; delivery }
+      Wire_tasks.unanswered_rejection =
+        Some { Wire_tasks.committed_at = "2026-12-01T06:00:00Z"; delivery }
     }
   in
   let a_task_in_progress_is_active () =
@@ -399,7 +399,7 @@ let task_badge_cases =
       (fun delivery ->
         Alcotest.(check bool) "an unanswered rejection" true
           (tone (rejected delivery) = Theme.Status_critical))
-      [ Wire_work.Delivered; Wire_work.Awaiting_delivery ]
+      [ Wire_tasks.Delivered; Wire_tasks.Awaiting_delivery ]
   in
   [ Alcotest.test_case "a Task in progress is badged as active" `Quick
       a_task_in_progress_is_active

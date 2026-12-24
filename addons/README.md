@@ -33,12 +33,12 @@ selects the package with `id`, `run_id`, `manifest_path` and `[binding]`.
 The masc server carries one Exact worker package (`candle-appraiser`),
 the host variants of the DOS and MSX machines
 (`dos-machine-host`, `msx-machine-host`), `webhook`, `camera`,
-`operator-quiz` and `signal-triggers`. A declaration
+`operator-quiz`, `signal-triggers` and `trpg-table`. A declaration
 selects one of them with `package = "<name>"` instead of `manifest_path`,
 and `masc carried-addon-setup` writes its folder and builds the image of a
 container package. It writes the DOS and MSX packages only with
 `--host-packages`, which an install passes when it put their workers beside
-masc. `webhook`, `camera`, `operator-quiz` and `signal-triggers` run on
+masc. `webhook`, `camera`, `operator-quiz`, `signal-triggers` and `trpg-table` run on
 `masc-addon-worker`, which every install puts beside masc, so they are
 written without the flag
 ([TOML installation](../docs/guides/lane-addon-toml.md)).

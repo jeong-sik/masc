@@ -2,7 +2,7 @@ open Result.Syntax
 
 type id =
   | Candle_appraiser | Dos_machine_host | Msx_machine_host | Webhook | Camera | Operator_quiz
-  | Signal_triggers
+  | Signal_triggers | Trpg_table
 [@@deriving enumerate]
 
 let all = all_of_id
@@ -31,6 +31,7 @@ let embedded id =
   | Camera -> Embedded_camera.(bundle "camera" Standard file_list read)
   | Operator_quiz -> Embedded_operator_quiz.(bundle "operator-quiz" Standard file_list read)
   | Signal_triggers -> Embedded_signal_triggers.(bundle "signal-triggers" Standard file_list read)
+  | Trpg_table -> Embedded_trpg_table.(bundle "trpg-table" Standard file_list read)
 
 let shared_files = files_of Embedded_exact_worker_shared.file_list Embedded_exact_worker_shared.read
 

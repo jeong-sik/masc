@@ -92,7 +92,7 @@ type oauth_reads = {
 (** A login in progress and its read schedule. The schedule lives in the
     login, so a Keeper without a login has none. *)
 type oauth_pending_login = {
-  login : Wire_keeper_context.oauth_login_result;
+  login : Wire_keeper_oauth.oauth_login_result;
   reads : oauth_reads;
 }
 
@@ -107,74 +107,74 @@ type identity_row =
 type keeper_state = {
   trace_section : trace_section;
   runtime_trace_scroll_offset : int;
-  turn_records : Wire_keeper_context.turn_records_page Observed.t;
+  turn_records : Wire_turn_records.turn_records_page Observed.t;
   selected_turn_idx : int;
   subtab : context_subtab;
-  provider_input : (string * Wire_keeper_context.provider_input_manifest) Observed.t;
+  provider_input : (string * Wire_turn_records.provider_input_manifest) Observed.t;
   provider_input_auth_denied : bool;
   absent_provider_input_ref : string option;
   selected_part_idx : int;
   part_content :
-    (string * int * Wire_keeper_context.provider_input_part_content) Observed.t;
+    (string * int * Wire_turn_records.provider_input_part_content) Observed.t;
   cache_outcome : (string * Keeper_cache_outcome_reading.reading) Observed.t;
   absent_cache_outcome_ref : string option;
-  next_request : Wire_keeper_context.next_request_forecast Observed.t;
+  next_request : Wire_turn_forecast.next_request_forecast Observed.t;
   next_request_absent : bool;
-  prompt_captures : Wire_keeper_context.prompt_capture_index Observed.t;
+  prompt_captures : Wire_prompt_capture.prompt_capture_index Observed.t;
   prompt_captures_absent : bool;
   prompt_capture_auth_denied : bool;
-  prompt_capture : (string * Wire_keeper_context.prompt_capture) Observed.t;
+  prompt_capture : (string * Wire_prompt_capture.prompt_capture) Observed.t;
   absent_prompt_capture_ref : string option;
   compare_turn_ref : string option;
       (** Explicit base [turn_ref] for diffing against [selected_turn_ref].
           [None] selects the immediately preceding captured turn. *)
   prompt_diff :
-    (string * string * Wire_keeper_context.prompt_diff) Observed.t;
+    (string * string * Wire_prompt_capture.prompt_diff) Observed.t;
   absent_prompt_diff_pair : (string * string) option;
   prompt_blocks_mode : prompt_blocks_mode;
   selected_block_idx : int;
-  turn_transcript : (string * Wire_keeper_context.turn_transcript) Observed.t;
+  turn_transcript : (string * Wire_turn_records.turn_transcript) Observed.t;
   absent_transcript_ref : string option;
-  call_evidence : (string * Wire_keeper_context.tool_call_entry list) Observed.t;
+  call_evidence : (string * Wire_keeper_tool_calls.tool_call_entry list) Observed.t;
   call_evidence_auth_denied : bool;
   absent_call_evidence_ref : string option;
-  turn_flow : (string * Wire_keeper_context.turn_flow) Observed.t;
+  turn_flow : (string * Wire_turn_records.turn_flow) Observed.t;
   absent_turn_flow_ref : string option;
   flow_generation : int;
   flow_cursor : string option;
-  newer_flow_pages : (string option * (string * Wire_keeper_context.turn_flow) Observed.t) list;
-  checkpoints : Wire_keeper_context.keeper_checkpoints_inventory Observed.t;
+  newer_flow_pages : (string option * (string * Wire_turn_records.turn_flow) Observed.t) list;
+  checkpoints : Wire_keeper_checkpoints.keeper_checkpoints_inventory Observed.t;
   checkpoints_auth_denied : bool;
   checkpoints_absent : bool;
-  last_purge_preview : Wire_keeper_context.checkpoint_purge_result option;
-  operator_note : Wire_keeper_context.keeper_operator_note Observed.t;
+  last_purge_preview : Wire_keeper_checkpoints.checkpoint_purge_result option;
+  operator_note : Wire_keeper_control.keeper_operator_note Observed.t;
   operator_note_absent : bool;
   operator_note_read_after : Clock.Mono.t;
   operator_note_writes : operator_note_writes;
   scroll_offset : int;
-  tool_stats : Wire_keeper_context.keeper_tool_stats Observed.t;
+  tool_stats : Wire_keeper_tool_calls.keeper_tool_stats Observed.t;
   tool_stats_absent : bool;
-  tool_calls : Wire_keeper_context.keeper_tool_calls_page Observed.t;
+  tool_calls : Wire_keeper_tool_calls.keeper_tool_calls_page Observed.t;
   tool_calls_auth_denied : bool;
   tool_calls_absent : bool;
   selected_call_idx : int;
   call_scroll_offset : int;
   call_detail_scroll_offset : int;
-  tool_result : (string * Wire_keeper_context.tool_result_response) Observed.t;
-  tool_results : Wire_keeper_context.tool_result_response Observed.t String_map.t;
+  tool_result : (string * Wire_keeper_tool_calls.tool_result_response) Observed.t;
+  tool_results : Wire_keeper_tool_calls.tool_result_response Observed.t String_map.t;
   tool_result_cache_order : string list;
   tool_result_inflight : String_set.t;
   tool_result_page_errors : tool_result_page_error String_map.t;
   tool_result_auth_denied : bool;
-  metrics : Wire_keeper_context.keeper_metrics_snapshot Observed.t;
-  sandbox_logs : Wire_keeper_context.keeper_sandbox_logs Observed.t;
+  metrics : Wire_keeper_metrics.keeper_metrics_snapshot Observed.t;
+  sandbox_logs : Wire_keeper_metrics.keeper_sandbox_logs Observed.t;
   logs_subview : logs_subview;
   logs_scroll_offset : int;
-  oauth_attached : Wire_keeper_context.oauth_attached_tools_snapshot Observed.t;
+  oauth_attached : Wire_keeper_oauth.oauth_attached_tools_snapshot Observed.t;
   oauth_auth_denied : bool;
   oauth_pending_login : oauth_pending_login option;
-  oauth_attempt_status : Wire_keeper_context.oauth_attempt_status option;
-  github_identity : Wire_keeper_context.github_identity_observation Observed.t;
+  oauth_attempt_status : Wire_keeper_oauth.oauth_attempt_status option;
+  github_identity : Wire_keeper_oauth.github_identity_observation Observed.t;
   github_auth_denied : bool;
   github_login : github_login_session;
   identity_selected : identity_row option;  (** [None]: the first row. *)
@@ -183,7 +183,7 @@ type keeper_state = {
 
 type t = {
   by_keeper : keeper_state String_map.t;
-  oauth_providers : Wire_keeper_context.oauth_providers_snapshot Observed.t;
+  oauth_providers : Wire_keeper_oauth.oauth_providers_snapshot Observed.t;
 }
 
 val empty : t
@@ -206,22 +206,22 @@ val equal_prompt_blocks_mode : prompt_blocks_mode -> prompt_blocks_mode -> bool
 val prompt_blocks_mode_label : prompt_blocks_mode -> Say.t
 
 val selected_turn_entry :
-  keeper_state -> Wire_keeper_context.turn_record_entry option
+  keeper_state -> Wire_turn_records.turn_record_entry option
 
 val selected_turn_ref : keeper_state -> string option
 val selected_turn_capture_indexed :
-  keeper_state -> Wire_keeper_context.prompt_index_entry option
+  keeper_state -> Wire_prompt_capture.prompt_index_entry option
 val prompt_capture_for_selected_turn :
-  keeper_state -> Wire_keeper_context.prompt_capture option
+  keeper_state -> Wire_prompt_capture.prompt_capture option
 val compare_turn_candidates : keeper_state -> string list
 (** Captured base [turn_ref]s strictly older than [selected_turn_ref],
     newest first. Empty when the selected turn is not in the capture index or
     has no older captured turn. *)
 val effective_compare_turn_ref : keeper_state -> string option
 val prompt_diff_for_selected_turn :
-  keeper_state -> Wire_keeper_context.prompt_diff option
+  keeper_state -> Wire_prompt_capture.prompt_diff option
 val selected_provider_part :
-  keeper_state -> Wire_keeper_context.provider_input_part option
+  keeper_state -> Wire_turn_records.provider_input_part option
 
 val selected_prompt_block : keeper_state -> Turn_record.prompt_block option
 (** The selected block of the selected turn's record, in assembly order. *)
@@ -239,7 +239,7 @@ type block_text =
       (** The capture has no block with this id. *)
 
 val block_text_in_capture :
-  Wire_keeper_context.prompt_capture ->
+  Wire_prompt_capture.prompt_capture ->
   Turn_record.t ->
   Turn_record.prompt_block ->
   block_text
@@ -248,7 +248,7 @@ val block_text_in_capture :
 val prompt_diff_lines :
   lang:Say.lang ->
   selected_block:Prompt_block_id.t option ->
-  Wire_keeper_context.prompt_diff ->
+  Wire_prompt_capture.prompt_diff ->
   (prompt_diff_line_tone * string * string) list
 (** Logical diff lines as [(tone, line_number_gutter, text)]. *)
 
@@ -267,33 +267,33 @@ val prompt_block_text_rect : Rect.t -> block_text -> Rect.t
     title, and below the note that marks a rewritten copy. *)
 
 val selected_tool_call :
-  keeper_state -> Wire_keeper_context.tool_call_entry option
+  keeper_state -> Wire_keeper_tool_calls.tool_call_entry option
 
 val provider_input_for_selected_turn :
-  keeper_state -> Wire_keeper_context.provider_input_manifest option
+  keeper_state -> Wire_turn_records.provider_input_manifest option
 
 val part_content_for_selected :
-  keeper_state -> Wire_keeper_context.provider_input_part_content option
+  keeper_state -> Wire_turn_records.provider_input_part_content option
 
 val cache_outcome_for_selected_turn :
   keeper_state -> Keeper_cache_outcome_reading.reading option
 
 val transcript_for_selected_turn :
-  keeper_state -> Wire_keeper_context.turn_transcript option
+  keeper_state -> Wire_turn_records.turn_transcript option
 
 val call_evidence_for_selected_turn :
-  keeper_state -> Wire_keeper_context.tool_call_entry list option
+  keeper_state -> Wire_keeper_tool_calls.tool_call_entry list option
 
 val turn_flow_for_selected_turn :
-  keeper_state -> Wire_keeper_context.turn_flow option
+  keeper_state -> Wire_turn_records.turn_flow option
 
 val tool_result_for_selected_call :
-  keeper_state -> Wire_keeper_context.tool_result_response option
+  keeper_state -> Wire_keeper_tool_calls.tool_result_response option
 
 val tool_result_for_execution :
   execution_id:string ->
   keeper_state ->
-  Wire_keeper_context.tool_result_response Observed.t
+  Wire_keeper_tool_calls.tool_result_response Observed.t
 (** Look up the per-keeper cached [/tool-result] observation for
     [execution_id]. It is [Observed.unreported] until the first answer
     lands, in flight or not; {!is_tool_result_inflight} says whether a fetch
@@ -335,7 +335,7 @@ val move_call_detail_scroll : keeper:string -> ?max_scroll:int -> delta:int -> t
 val apply_turn_records :
   observed_at:Clock.Mono.t ->
   keeper:string ->
-  Wire_keeper_context.turn_records_page ->
+  Wire_turn_records.turn_records_page ->
   t ->
   t
 
@@ -343,7 +343,7 @@ val apply_provider_input :
   observed_at:Clock.Mono.t ->
   keeper:string ->
   turn_ref:string ->
-  Wire_keeper_context.provider_input_manifest ->
+  Wire_turn_records.provider_input_manifest ->
   t ->
   t
 
@@ -408,7 +408,7 @@ val apply_provider_input_part :
   keeper:string ->
   turn_ref:string ->
   index:int ->
-  Wire_keeper_context.provider_input_part_content ->
+  Wire_turn_records.provider_input_part_content ->
   t ->
   t
 
@@ -423,14 +423,14 @@ val apply_cache_outcome :
 val apply_next_request :
   observed_at:Clock.Mono.t ->
   keeper:string ->
-  Wire_keeper_context.next_request_forecast ->
+  Wire_turn_forecast.next_request_forecast ->
   t ->
   t
 
 val apply_prompt_captures :
   observed_at:Clock.Mono.t ->
   keeper:string ->
-  Wire_keeper_context.prompt_capture_index ->
+  Wire_prompt_capture.prompt_capture_index ->
   t ->
   t
 
@@ -438,7 +438,7 @@ val apply_prompt_capture :
   observed_at:Clock.Mono.t ->
   keeper:string ->
   turn_ref:string ->
-  Wire_keeper_context.prompt_capture ->
+  Wire_prompt_capture.prompt_capture ->
   t ->
   t
 
@@ -447,7 +447,7 @@ val apply_prompt_diff :
   keeper:string ->
   from_ref:string ->
   to_ref:string ->
-  Wire_keeper_context.prompt_diff ->
+  Wire_prompt_capture.prompt_diff ->
   t ->
   t
 
@@ -455,7 +455,7 @@ val apply_turn_transcript :
   observed_at:Clock.Mono.t ->
   keeper:string ->
   turn_ref:string ->
-  Wire_keeper_context.turn_transcript ->
+  Wire_turn_records.turn_transcript ->
   t ->
   t
 
@@ -463,7 +463,7 @@ val apply_call_evidence :
   observed_at:Clock.Mono.t ->
   keeper:string ->
   turn_ref:string ->
-  Wire_keeper_context.tool_call_entry list ->
+  Wire_keeper_tool_calls.tool_call_entry list ->
   t ->
   t
 
@@ -473,14 +473,14 @@ val mark_call_evidence_denied :
 val apply_tool_stats :
   observed_at:Clock.Mono.t ->
   keeper:string ->
-  Wire_keeper_context.keeper_tool_stats ->
+  Wire_keeper_tool_calls.keeper_tool_stats ->
   t ->
   t
 
 val apply_tool_calls :
   observed_at:Clock.Mono.t ->
   keeper:string ->
-  Wire_keeper_context.keeper_tool_calls_page ->
+  Wire_keeper_tool_calls.keeper_tool_calls_page ->
   t ->
   t
 
@@ -518,7 +518,7 @@ val apply_tool_result :
   observed_at:Clock.Mono.t ->
   keeper:string ->
   execution_id:string ->
-  Wire_keeper_context.tool_result_response ->
+  Wire_keeper_tool_calls.tool_result_response ->
   t ->
   t
 
@@ -535,7 +535,7 @@ val apply_turn_flow :
   observed_at:Clock.Mono.t ->
   keeper:string ->
   turn_ref:string ->
-  Wire_keeper_context.turn_flow ->
+  Wire_turn_records.turn_flow ->
   t ->
   t
 
@@ -553,7 +553,7 @@ val mark_turn_flow_failed :
 val apply_checkpoints :
   observed_at:Clock.Mono.t ->
   keeper:string ->
-  Wire_keeper_context.keeper_checkpoints_inventory ->
+  Wire_keeper_checkpoints.keeper_checkpoints_inventory ->
   t ->
   t
 
@@ -570,7 +570,7 @@ val flow_estimated_rows : keeper_state -> int
 val apply_purge_result :
   observed_at:Clock.Mono.t ->
   keeper:string ->
-  Wire_keeper_context.checkpoint_purge_result ->
+  Wire_keeper_checkpoints.checkpoint_purge_result ->
   t ->
   t
 
@@ -584,7 +584,7 @@ val apply_operator_note :
   observed_at:Clock.Mono.t ->
   requested_at:Clock.Mono.t ->
   keeper:string ->
-  Wire_keeper_context.keeper_operator_note ->
+  Wire_keeper_control.keeper_operator_note ->
   t ->
   t
 
@@ -600,7 +600,7 @@ val move_logs_scroll : keeper:string -> ?max_scroll:int -> delta:int -> t -> t
 val apply_metrics :
   observed_at:Clock.Mono.t ->
   keeper:string ->
-  Wire_keeper_context.keeper_metrics_snapshot ->
+  Wire_keeper_metrics.keeper_metrics_snapshot ->
   t ->
   t
 val mark_metrics_failed :
@@ -608,27 +608,27 @@ val mark_metrics_failed :
 val apply_sandbox_logs :
   observed_at:Clock.Mono.t ->
   keeper:string ->
-  Wire_keeper_context.keeper_sandbox_logs ->
+  Wire_keeper_metrics.keeper_sandbox_logs ->
   t ->
   t
 val mark_sandbox_logs_failed :
   at:Clock.Mono.t -> keeper:string -> reason:string -> retryable:bool -> t -> t
 val apply_oauth_providers :
   observed_at:Clock.Mono.t ->
-  Wire_keeper_context.oauth_providers_snapshot ->
+  Wire_keeper_oauth.oauth_providers_snapshot ->
   t ->
   t
 val apply_oauth_attached_tools :
   observed_at:Clock.Mono.t ->
   keeper:string ->
-  Wire_keeper_context.oauth_attached_tools_snapshot ->
+  Wire_keeper_oauth.oauth_attached_tools_snapshot ->
   t ->
   t
 val mark_oauth_denied : at:Clock.Mono.t -> keeper:string -> reason:string -> t -> t
 val set_oauth_pending_login :
-  keeper:string -> Wire_keeper_context.oauth_login_result option -> t -> t
+  keeper:string -> Wire_keeper_oauth.oauth_login_result option -> t -> t
 val set_oauth_attempt_status :
-  keeper:string -> Wire_keeper_context.oauth_attempt_status option -> t -> t
+  keeper:string -> Wire_keeper_oauth.oauth_attempt_status option -> t -> t
 (** Record a read that answered. It ends the run of failed reads and the
     retry; the window's end stays. *)
 val is_oauth_attempt_settled : string -> bool
@@ -657,7 +657,7 @@ val next_oauth_read_deadline_ns : t -> int64 option
 val apply_github_identity :
   observed_at:Clock.Mono.t ->
   keeper:string ->
-  Wire_keeper_context.github_identity_observation ->
+  Wire_keeper_oauth.github_identity_observation ->
   t ->
   t
 val mark_github_denied : at:Clock.Mono.t -> keeper:string -> reason:string -> t -> t

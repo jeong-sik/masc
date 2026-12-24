@@ -2,9 +2,7 @@
 
    The /api/v1/setup/* routes: the inventory, the account emails, account
    login, account removal and the credential. Server_routes_http_routes_dashboard.add_routes
-   registers this group in the middle of its own pipeline. The dashboard
-   builder's helper module is Server_routes_http_routes_dashboard_setup, a
-   different module. *)
+   registers this group in the middle of its own pipeline. *)
 
 open Server_runtime_config_editor
 

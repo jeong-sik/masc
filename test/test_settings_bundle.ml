@@ -33,17 +33,7 @@ let test_items () =
         (Item.to_string item)
         true
         (Item.of_string (Item.to_string item) = Some item))
-    Item.all;
-  Alcotest.(check (list string))
-    "nothing that can act without a switch starts ticked"
-    []
-    (List.filter_map
-       (fun item ->
-         match Item.round item with
-         | Item.After_keepers_start when Item.selected_by_default item ->
-           Some (Item.to_string item)
-         | Item.After_keepers_start | Item.First -> None)
-       Item.all)
+    Item.all
 ;;
 
 let test_round_trip () =

@@ -10,6 +10,7 @@
  */
 
 import { html } from '../../lib/html'
+import { NAV_L2_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { isDismissEscape } from '../../lib/keyboard'
 import { listNavDelta as sharedListNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
@@ -289,7 +290,7 @@ export function ReposTab(props: WorkspaceViewProps) {
 
   const title = html`
     <div>
-      <h1>저장소</h1>
+      <h1>${resolveCopy(NAV_L2_SEGMENT_COPY.repos)}</h1>
     </div>
   `
 

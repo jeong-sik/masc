@@ -35,6 +35,7 @@ import { decodeSourcePayload } from '../../components/common/source-payload'
 import { KeeperWaitingStrip } from './keeper-waiting-strip'
 import { isWaitingUnavailable } from './turn-context'
 import { KeeperChatQueueStrip } from './keeper-chat-queue-strip'
+import { KeeperChatApprovals, parseApprovalCommand, type KeeperChatApprovalsHandle } from './keeper-chat-approvals'
 import { VoiceInput } from '../../components/common/voice-input'
 import { KeeperSourcePayload } from './keeper-code-outline'
 import { keeperChatDraftScope, useKeeperChatDraft, type KeeperChatDraft } from './keeper-chat-draft'
@@ -894,6 +895,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const chatListRef = useRef<HTMLDivElement>(null)
   const chatFeedRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
+  const approvalsRef = useRef<KeeperChatApprovalsHandle>(null)
   useLayoutEffect(() => {
     if (composer.focusOnOpen && composerRef.current) {
       composer.focusOnOpen = false
@@ -2770,6 +2772,14 @@ function KeeperChatView(props: KeeperChatTabProps) {
       return
     }
 
+    // `/승인` and `/거절 [이유]` answer the approval card above the composer. They never reach the Keeper as a message.
+    const approvalCommand = parseApprovalCommand(trimmed)
+    if (approvalCommand !== null) {
+      const used = await approvalsRef.current?.run(approvalCommand)
+      if (used) setDraft((current) => (current === submittedText ? '' : current))
+      return
+    }
+
     const targetKeeper = keeper.name
     const startEpoch = currentSessionEpoch()
     const operationId = `op-${randomUuid()}`
@@ -4495,6 +4505,12 @@ function KeeperChatView(props: KeeperChatTabProps) {
           pickerRef=${openAttachmentPickerRef}
           onError=${(message: string) => setHistoryError(message)}
         >
+          <${KeeperChatApprovals}
+            key=${`approvals:${discordEpoch}:${keeper.name}`}
+            keeperName=${keeper.name}
+            draft=${draft}
+            handleRef=${approvalsRef}
+          />
           ${hasTurnObservation && html`
             <div className="kp-turn-progress">
               <div className="kp-turn-progress-active" data-tone=${liveTurnTone} data-live=${turnLive ? 'true' : 'false'}>

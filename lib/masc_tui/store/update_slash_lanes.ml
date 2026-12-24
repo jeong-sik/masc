@@ -252,7 +252,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
               m
           , [] )
       | exception Yojson.Json_error msg ->
-          let clean = Chat_transcript.scrub_secrets_in_text msg in
+          let clean = Chat_secrets.scrub_secrets_in_text msg in
           ( Model.with_toast ~now ~level:Model.Toast_error
               (Say.make ~ko:("binding JSON 오류: " ^ clean)
                  ~en:("binding JSON error: " ^ clean))
@@ -321,7 +321,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
               m
           , [] )
       | exception Yojson.Json_error msg ->
-          let clean = Chat_transcript.scrub_secrets_in_text msg in
+          let clean = Chat_secrets.scrub_secrets_in_text msg in
           ( Model.with_toast ~now ~level:Model.Toast_error
               (Say.make ~ko:("action JSON 오류: " ^ clean)
                  ~en:("action JSON error: " ^ clean))
@@ -402,7 +402,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
   | Slash.Addon_ask_answer { declaration_id; ask_id; answers_json } -> (
       let decoded =
         match Yojson.Safe.from_string answers_json with
-        | json -> Wire_work.decode_ask_answers json
+        | json -> Wire_approvals.decode_ask_answers json
         | exception Yojson.Json_error error -> Error error
       in
       match decoded with
@@ -421,7 +421,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
                 };
             ] )
       | Error msg ->
-          let clean = Chat_transcript.scrub_secrets_in_text msg in
+          let clean = Chat_secrets.scrub_secrets_in_text msg in
           ( Model.with_toast ~now ~level:Model.Toast_error
               (Say.make ~ko:("answers JSON 오류: " ^ clean)
                  ~en:("answers JSON error: " ^ clean))
@@ -487,7 +487,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
               m
           , [] )
       | exception Yojson.Json_error msg ->
-          let clean = Chat_transcript.scrub_secrets_in_text msg in
+          let clean = Chat_secrets.scrub_secrets_in_text msg in
           ( Model.with_toast ~now ~level:Model.Toast_error
               (Say.make ~ko:("operator JSON 오류: " ^ clean)
                  ~en:("operator JSON error: " ^ clean))
@@ -656,7 +656,7 @@ let browser ~now (m : Model.t) (act : Slash.browser_action) =
               m
           , [] )
       | exception Yojson.Json_error msg ->
-          let clean = Chat_transcript.scrub_secrets_in_text msg in
+          let clean = Chat_secrets.scrub_secrets_in_text msg in
           ( Model.with_toast ~now ~level:Model.Toast_error
               (Say.make ~ko:("/browser command JSON 오류: " ^ clean)
                  ~en:("/browser command JSON error: " ^ clean))

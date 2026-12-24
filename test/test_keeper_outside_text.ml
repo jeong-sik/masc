@@ -497,16 +497,18 @@ let test_slack_sender () =
     (Outside.accepts review (L.Masc_person installation.worker_user_id));
   check bool "the guest cannot approve the request" false
     (Outside.accepts review (L.Slack_account (Some team, user)));
-  (* The judge never answers for a session a guest wrote in, whoever opened
-     the turn. *)
+  (* The judge never answers in a turn a guest opened. In another turn the
+     guest's text still asks, and the judge answers as for a stranger's. *)
   set_mode installation Keeper_gate_mode.Auto_judge;
   List.iter
-    (fun (label, turn) ->
+    (fun (label, turn, answerer) ->
       match Outside.check turn ~identity_tool_index ~tool_name ~input with
-      | Ask review -> check bool label true (Outside.answerer review = L.Asks_person)
+      | Ask review -> check bool label true (Outside.answerer review = answerer)
       | Reject detail -> fail detail
       | Run -> fail "a guest's text must ask")
-    [ "the guest's own turn", turn; "a later turn", restart ~continuation:None () ];
+    [ "a person answers the guest's own turn", turn, L.Asks_person
+    ; "the judge answers a later turn", restart ~continuation:None (), L.Asks_judge
+    ];
   set_mode installation Keeper_gate_mode.Manual;
   let on_check = ref Fun.id in
   let observed_origin route =
@@ -679,6 +681,28 @@ let test_chat () =
   with_session @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
   ok (Record.enter place [L.Bot_app "B1"]);
   check_chat_question ~origin:Gate.Non_slack ~clock ~installation ~turn ()
+;;
+
+(* The attached gate words this question itself. *)
+let test_the_question_shows_no_password () =
+  with_session @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  ok (Record.enter place [L.Bot_app "B1"]);
+  let base =
+    Gate.create ~origin:Gate.Non_slack ~registry:(Registry.create ())
+      ~base_path:installation.base_path ~keeper_name ~clock ~timeout_sec:(Some 1.)
+      ~late_approvals:(Keeper_late_approval.create ()) ~publish:ignore
+      ~redact_text:Observability_redact.redact_text
+  in
+  let gate = Gate.attach base turn ~identity_tool_index in
+  let input = `Assoc ["command", `String "deploy apply --password Hunter2 --force"] in
+  match
+    gate.pre_tool_use ~identity_tool_index
+      (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
+  with
+  | ElicitToolApproval { question; _ } ->
+    check string "the question"
+      "Run Execute on deploy apply --password [REDACTED] --force?" question
+  | _ -> fail "the bot's contribution requires review"
 ;;
 
 let test_mixed_user () =
@@ -976,6 +1000,8 @@ let () =
                 ; test_case "Discord uses its own admission" `Quick test_discord_sender
                 ; test_case "a manager who wrote in the session answers" `Quick test_mixed_user ]
     ; "host", [ test_case "Yolo still waits" `Quick test_chat
+              ; test_case "the question shows no password" `Quick
+                  test_the_question_shows_no_password
               ; test_case "writer joins a pending review" `Quick (test_changed_review `Pending)
               ; test_case "writer joins a remembered review" `Quick (test_changed_review `Remembered)
               ; test_case "writer joins during settlement" `Quick (test_changed_review `Settlement)

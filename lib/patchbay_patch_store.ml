@@ -256,35 +256,50 @@ let check_enabled_fusion_wiring ~base_path (patch : Patchbay_toml.patch_doc) =
 let inspect_outside_text ~base_path rows =
   let notices = ref [] in
   let keeper keeper_name : Patchbay_toml.outside_text_keeper =
-    (* The operator can install a policy before the first launch. The owner
-       registry is authoritative in account mode, even for a stopped Keeper. *)
-    let registered =
+    (* The operator can install a policy before the first launch, so a
+       declaration is enough. The owner registry is authoritative in account
+       mode, even for a stopped Keeper. *)
+    let declared () =
+      Sys.file_exists
+        (Filename.concat
+           (Config_dir_resolver.keepers_dir_for_base_path ~base_path)
+           (keeper_name ^ Config_dir_resolver.keeper_toml_suffix))
+    in
+    let standing =
       match Runtime_account_access.keeper_access_environment () with
       | Multi_account_zone _ ->
         (match Runtime_account_access.engine_keeper_admission keeper_name with
-         | Registered_operator_keeper | Active_person_keeper _ -> true
-         | Owner_disabled _ | Unregistered_keeper | Authz_uncertain -> false)
+         | Registered_operator_keeper | Active_person_keeper _ -> `Registered
+         | Unregistered_keeper -> if declared () then `Declared else `Absent
+         | Owner_disabled _ | Authz_uncertain -> `Absent)
       | Test_operator_access | No_keeper_access ->
-        Keeper_registry.is_registered ~base_path keeper_name
+        if Keeper_registry.is_registered ~base_path keeper_name then `Registered
+        else if declared () then `Declared
+        else `Absent
     in
-    if not registered then Not_registered
-    else if Option.is_none (Keeper_meta_contract.runtime_route_of_keeper_name keeper_name) then
-      (* No client yet. Keeper_native_posture rechecks the patch at launch. *)
+    match standing with
+    | `Absent -> Not_registered
+    | `Declared ->
+      (* Keeper_native_posture rechecks the patch at launch. *)
       Registered Outside_text_laws.No_client
-    else
-      match Keeper_effective_tool_surface.approval_surface ~base_path ~keeper_name with
-      | Error _ -> Posture_unavailable
-      | Ok { strongest_posture; direct_mcp } ->
-        if direct_mcp then
-          notices :=
-            Printf.sprintf
-              "%s의 Claude Code가 외부 MCP 서버에 직접 보내는 요청은 MASC에서 승인할 수 없습니다. \
-               승인 규칙이 켜져 있는 동안 직접 연결을 끕니다. MASC를 거치는 도구는 계속 사용할 수 있습니다."
-              keeper_name :: !notices;
-        Registered (match strongest_posture with
-          | Runtime_native_tools.Native_none -> Outside_text_laws.Native_none
-          | Native_read -> Outside_text_laws.Native_read
-          | Native_full -> Outside_text_laws.Native_full)
+    | `Registered ->
+      if Option.is_none (Keeper_meta_contract.runtime_route_of_keeper_name keeper_name) then
+        (* No client yet. Keeper_native_posture rechecks the patch at launch. *)
+        Registered Outside_text_laws.No_client
+      else
+        match Keeper_effective_tool_surface.approval_surface ~base_path ~keeper_name with
+        | Error _ -> Posture_unavailable
+        | Ok { strongest_posture; direct_mcp } ->
+          if direct_mcp then
+            notices :=
+              Printf.sprintf
+                "%s의 Claude Code가 외부 MCP 서버에 직접 보내는 요청은 MASC에서 승인할 수 없습니다. \
+                 승인 규칙이 켜져 있는 동안 직접 연결을 끕니다. MASC를 거치는 도구는 계속 사용할 수 있습니다."
+                keeper_name :: !notices;
+          Registered (match strongest_posture with
+            | Runtime_native_tools.Native_none -> Outside_text_laws.Native_none
+            | Native_read -> Outside_text_laws.Native_read
+            | Native_full -> Outside_text_laws.Native_full)
   in
   let errors = Patchbay_toml.outside_text_problems ~keeper rows in
   errors, List.rev !notices

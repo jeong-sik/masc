@@ -384,20 +384,7 @@ let graphql_measure_direction_name = function
   | Gmd_at_least -> "AT_LEAST"
   | Gmd_at_most -> "AT_MOST"
 
-type goal_activity_source =
-  | Gas_task
-  | Gas_approval
-  | Gas_runtime
-  | Gas_goal_metadata
-  | Gas_multiple
-[@@deriving enumerate]
-
-let goal_activity_source_name = function
-  | Gas_task -> "TASK"
-  | Gas_approval -> "APPROVAL"
-  | Gas_runtime -> "RUNTIME"
-  | Gas_goal_metadata -> "GOAL_METADATA"
-  | Gas_multiple -> "MULTIPLE"
+open Graphql_goal_activity
 
 type verification_tool_disposition =
   | Vtd_completed
@@ -681,18 +668,6 @@ type goal_links_table = {
   keeper_names_unread : string option;
   entries : goal_links_entry StringMap.t;
 }
-
-type goal_activity_observed_view = {
-  source : goal_activity_source;
-  last_activity_at : string;
-  stagnation_seconds : int;
-  latest_keeper_ref : string option;
-  latest_turn_ref : int option;
-}
-
-type goal_activity_view =
-  | Activity_observed of goal_activity_observed_view
-  | Activity_unavailable of string
 
 type goal_task_links_unavailable_view = {
   detail : string;
@@ -1316,10 +1291,6 @@ let project_goal_links config pending_approvals_lookup load_tasks =
                   in
                   Ok { keeper_names_unread; entries }))
 
-let read_keeper_decision_event config keeper_name =
-  Keeper_runtime_trust_snapshot.latest_activity ~config ~keeper_name
-;;
-
 let project_goal_activity config goal_links_lookup =
   match Lazy.force goal_links_lookup with
   | Error detail -> Ok (fun _goal -> Activity_unavailable detail)
@@ -1335,139 +1306,32 @@ let project_goal_activity config goal_links_lookup =
           table.entries StringSet.empty
         |> StringSet.elements
       in
-      let latest_receipts_by_keeper, decision_events_by_keeper =
+      let activity_by_keeper =
         match linked_keeper_names with
-        | [] -> (StringMap.empty, StringMap.empty)
+        | [] -> StringMap.empty
         | _ :: _ ->
             Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                let receipts =
-                  Keeper_execution_receipt.latest_json_by_keeper config
-                    linked_keeper_names
-                  |> List.fold_left
-                       (fun acc (keeper_name, receipt) ->
-                         StringMap.update keeper_name
-                           (function Some _ as existing -> existing | None -> Some receipt)
-                           acc)
-                       StringMap.empty
-                in
-                let decision_events =
-                  List.fold_left
-                    (fun acc keeper_name ->
-                      match read_keeper_decision_event config keeper_name with
-                      | None -> acc
-                      | Some event -> StringMap.add keeper_name event acc)
-                    StringMap.empty linked_keeper_names
-                in
-                (receipts, decision_events))
+                List.fold_left
+                  (fun acc keeper_name ->
+                    let receipt = Keeper_execution_receipt.latest_json config keeper_name in
+                    let decision =
+                      Keeper_runtime_trust_snapshot.latest_activity ~config ~keeper_name
+                    in
+                    match keeper_event ~keeper_name ~receipt ~decision with
+                    | Some event -> StringMap.add keeper_name event acc
+                    | None -> acc)
+                  StringMap.empty linked_keeper_names)
       in
-      let timestamped source values =
-        values
-        |> List.filter_map (fun raw ->
-               Masc_domain.parse_iso8601_opt raw
-               |> Option.map (fun ts -> (ts, raw, source)))
-      in
-      let lookup (goal : Goal_store.goal) : goal_activity_view =
+      let lookup (goal : Goal_store.goal) =
         let entry = links_for_goal table goal.id in
-        let direct_receipt_refs =
-          entry.linked_keeper_names
-          |> List.filter_map (fun keeper_name ->
-                 StringMap.find_opt keeper_name latest_receipts_by_keeper
-                 |> Option.map (fun receipt -> (keeper_name, receipt)))
+        let runtime =
+          List.filter_map
+            (fun name -> StringMap.find_opt name activity_by_keeper)
+            entry.linked_keeper_names
         in
-        let decision_events =
-          entry.linked_keeper_names
-          |> List.filter_map (fun keeper_name ->
-                 StringMap.find_opt keeper_name decision_events_by_keeper
-                 |> Option.map (fun (ts, turn) -> (ts, keeper_name, turn)))
-        in
-        let task_values =
-          List.map Masc_domain.task_last_transition_at entry.linked_tasks
-        in
-        let approval_values =
-          entry.linked_approvals
-          |> List.filter_map (fun json ->
-                 Json_util.get_float json "requested_at"
-                 |> Option.map Masc_domain.iso8601_of_unix_seconds)
-        in
-        let receipt_values =
-          direct_receipt_refs
-          |> List.filter_map (fun (_, receipt) ->
-                 Json_util.get_string receipt "ended_at")
-        in
-        let runtime_values =
-          List.map
-            (fun (ts, _, _) -> Masc_domain.iso8601_of_unix_seconds ts)
-            decision_events
-        in
-        let candidates =
-          timestamped Gas_task task_values
-          @ timestamped Gas_approval approval_values
-          @ timestamped Gas_runtime (receipt_values @ runtime_values)
-          @ timestamped Gas_goal_metadata [ goal.updated_at ]
-          |> List.sort (fun (l, _, _) (r, _, _) -> Float.compare r l)
-        in
-        match candidates with
-        | [] ->
-            Activity_unavailable "No timestamp candidate parsed for this goal"
-        | (latest_ts, raw, src) :: rest ->
-            let latest_sources =
-              src
-              :: (rest
-                  |> List.filter_map (fun (ts, _, cand_src) ->
-                         if Float.equal ts latest_ts then Some cand_src else None))
-              |> List.sort_uniq (fun a b ->
-                     String.compare
-                       (goal_activity_source_name a)
-                       (goal_activity_source_name b))
-            in
-            let source =
-              match latest_sources with
-              | [ single ] -> single
-              | [] | _ :: _ :: _ -> Gas_multiple
-            in
-            let stagnation_seconds =
-              int_of_float (max 0.0 (now_ts -. latest_ts))
-            in
-            let receipt_refs =
-              direct_receipt_refs
-              |> List.filter_map (fun (keeper_name, receipt) ->
-                     Option.bind (Json_util.get_string receipt "ended_at")
-                       Masc_domain.parse_iso8601_opt
-                     |> Option.map (fun ts ->
-                            ( ts
-                            , keeper_name
-                            , Json_util.get_int receipt "turn_count" )))
-            in
-            let latest_keeper_ref, latest_turn_ref =
-              match
-                receipt_refs @ decision_events
-                |> List.sort (fun (l, _, _) (r, _, _) -> Float.compare r l)
-              with
-              | [] -> (None, None)
-              | (top_ts, top_keeper, top_turn) :: more ->
-                  let winners =
-                    (top_keeper, top_turn)
-                    :: (more
-                        |> List.filter_map (fun (ts, k, turn) ->
-                               if Float.equal ts top_ts then Some (k, turn)
-                               else None))
-                    |> List.sort_uniq (fun (lk, lt) (rk, rt) ->
-                           let cmp = String.compare lk rk in
-                           if cmp <> 0 then cmp
-                           else Option.compare Int.compare lt rt)
-                  in
-                  (match winners with
-                   | [ (k, turn) ] -> (Some k, turn)
-                   | [] | _ :: _ :: _ -> (None, None))
-            in
-            Activity_observed
-              {
-                source;
-                last_activity_at = raw;
-                stagnation_seconds;
-                latest_keeper_ref;
-                latest_turn_ref;
-              }
+        project_activity ~now_ts ~updated_at:goal.updated_at
+          ~tasks:(List.map Masc_domain.task_last_transition_at entry.linked_tasks)
+          ~approvals:entry.linked_approvals ~runtime
       in
       Ok lookup
 

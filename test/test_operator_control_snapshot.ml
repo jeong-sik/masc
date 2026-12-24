@@ -1054,7 +1054,7 @@ let test_unreadable_activity_does_not_hide_the_keeper () =
         match Operator_control.snapshot_read ~audience:Dashboard_projection_read.Admin_sessions ~read_policy:Dashboard_projection_read.Current
                 ~view:"keepers" ~include_messages:false ~include_summary_fields:false
                 ~lightweight_summary:false (operator_ctx env sw config "owner") with
-        | Dashboard_projection_cache.Observed observation -> observation
+        | Operator_control_snapshot.Observed observation -> observation
         | Cached_json _ -> Alcotest.fail "Current returned cached JSON"
       in
       (match observation.completeness with
@@ -1145,7 +1145,7 @@ let test_reuse_timeout_is_not_an_empty_runtime_trust () =
              ~lightweight_summary:false
              (operator_ctx env sw config "owner")
          with
-         | Dashboard_projection_cache.Observed _ ->
+         | Operator_control_snapshot.Observed _ ->
            Alcotest.fail "Reuse snapshot unexpectedly returned Observed"
          | Cached_json json ->
            let open Yojson.Safe.Util in
@@ -1197,10 +1197,10 @@ let test_current_snapshot_retains_ledger_and_backlog_failures_and_confirmation_d
     let read read_policy = Operator_control.snapshot_read ~audience:Dashboard_projection_read.Admin_sessions ~read_policy ~view:"summary"
         ~include_messages:false ~include_summary_fields:false ~lightweight_summary:true ctx in
     (match read Dashboard_projection_read.Reuse with
-     | Dashboard_projection_cache.Cached_json _ -> ()
+     | Operator_control_snapshot.Cached_json _ -> ()
      | Observed _ -> Alcotest.fail "request-cache read invented Current authority");
     let current () = match read Dashboard_projection_read.Current with
-      | Dashboard_projection_cache.Observed observation -> observation
+      | Operator_control_snapshot.Observed observation -> observation
       | Cached_json _ -> Alcotest.fail "Current returned request-cache bytes" in
     let open Yojson.Safe.Util in
     let ledger = Keeper_board_attention_candidate.ledger_path ~base_path:dir ~keeper_name:meta.name in
@@ -1337,10 +1337,145 @@ network_mode = "none"
         (keeper |> member "runtime_trust" |> member "execution" |> member "sandbox_summary" |> to_string))
 ;;
 
+(* Workspace health is read off which severities are present, not off whether
+   the list is non-empty: a purely informational row, such as a Keeper holding
+   messages it has not answered yet, leaves the workspace ok, and a critical
+   row is bad. *)
+let test_workspace_health_reads_the_severities_present () =
+  let row severity =
+    { Operator_digest.kind = Operator_digest_types.Pending_confirm_waiting
+    ; severity
+    ; summary = "fixture row"
+    ; target_type = Operator_action_constants.Workspace
+    ; target_id = None
+    ; actor = None
+    ; evidence = `Assoc []
+    }
+  in
+  let health severities =
+    Operator_digest.health_from_attention_items (List.map row severities)
+  in
+  let open Operator_digest in
+  Alcotest.(check string) "no rows is ok" "ok" (health []);
+  Alcotest.(check string) "an informational row alone stays ok" "ok" (health [ Sev_info ]);
+  Alcotest.(check string) "a warning row is warn" "warn" (health [ Sev_info; Sev_warn ]);
+  Alcotest.(check string) "a critical row is bad, not warn" "bad" (health [ Sev_critical ]);
+  Alcotest.(check string) "a bad row outranks a warning" "bad" (health [ Sev_warn; Sev_bad ]);
+  Alcotest.(check bool) "info ranks under warn" true
+    (severity_rank Sev_info < severity_rank Sev_warn)
+;;
+
+let current_keepers env sw config =
+  match
+    Operator_control.snapshot_read
+      ~audience:Dashboard_projection_read.Every_reader
+      ~read_policy:Dashboard_projection_read.Current
+      ~view:"keepers"
+      (operator_ctx env sw config "owner")
+  with
+  | Operator_control_snapshot.Observed observation -> observation
+  | Operator_control_snapshot.Cached_json _ -> Alcotest.fail "Current returned cached JSON"
+;;
+
+let unread_keepers (observation : Dashboard_projection_read.observation) =
+  let open Yojson.Safe.Util in
+  observation.json
+  |> member "keepers"
+  |> member Keeper_snapshot_unread.section_field
+  |> to_list
+  |> List.map (fun row -> row |> member "name" |> to_string, row |> member "reason" |> to_string)
+;;
+
+(* #38090: a Keeper whose row raised was dropped from [items] with one log
+   line, and a fleet that had lost it read as a smaller fleet. *)
+let test_a_keeper_whose_row_raises_is_reported_unread () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun sw ->
+  let dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir dir) (fun () ->
+    (* The row resolves an unassigned Keeper through the default route, and
+       this suite initializes none here. *)
+    (match Runtime.get_default_route () with
+     | exception Failure _ -> ()
+     | route ->
+       Alcotest.failf "building a row does not raise: a default route %S is initialized" route);
+    let config = Workspace.default_config dir in
+    ignore (Workspace.init config ~agent_name:None);
+    let meta = health_projection_meta ~total_turns:1 in
+    (match Keeper_meta_store.replace_snapshot config meta with
+     | Ok () -> ()
+     | Error detail -> Alcotest.fail detail);
+    let observation = current_keepers env sw config in
+    Alcotest.(check (list (pair string string)))
+      "the Keeper is named as unread" [ meta.name, "row_raised" ] (unread_keepers observation);
+    (* The list itself read, so the empty list beside it is a reading. *)
+    Alcotest.(check bool) "the directory listed" true
+      Yojson.Safe.Util.(
+        observation.json |> member "keepers" |> member Keeper_snapshot_unread.listing_field
+        = Keeper_snapshot_unread.(listing_to_json Listed)))
+;;
+
+let test_an_unread_metadata_file_keeps_the_other_rows () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun sw ->
+  let dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir dir) (fun () ->
+    let config = Workspace.default_config dir in
+    ignore (Workspace.init config ~agent_name:None);
+    (* Declared in the config folder and never booted: a declaration row. *)
+    let declare name =
+      Workspace_utils.mkdir_p (Workspace.keepers_runtime_dir config);
+      let declarations =
+        Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path
+      in
+      Workspace_utils.mkdir_p declarations;
+      Out_channel.with_open_bin (Filename.concat declarations (name ^ ".toml")) (fun out ->
+        output_string out
+          "[keeper]\nactivation_mode = \"manual\"\nsandbox_profile = \"docker\"\n\
+           sandbox_image = \"base\"\ninstructions = \"Help the operator.\"\n")
+    in
+    declare "readable-declaration";
+    declare "unread-metadata";
+    let broken = Keeper_types_profile.keeper_meta_path config "unread-metadata" in
+    (match Fs_compat.save_file_atomic broken "{" with
+     | Ok () -> ()
+     | Error detail -> Alcotest.fail detail);
+    let partial = current_keepers env sw config in
+    Alcotest.(check (list (pair string string)))
+      "the unread Keeper is named" [ "unread-metadata", "meta_read_failed" ]
+      (unread_keepers partial);
+    (match partial.completeness with
+     | Partial _ -> ()
+     | Complete -> Alcotest.fail "a failed metadata read settled as complete");
+    let open Yojson.Safe.Util in
+    (match
+       partial.json |> member "keepers" |> member "items" |> to_list
+       |> List.find_opt (fun row -> row |> member "name" = `String "readable-declaration")
+     with
+     | Some row ->
+       Alcotest.(check bool) "the readable declaration stays a declaration" true
+         (row |> member "declaration_only" |> to_bool)
+     | None -> Alcotest.fail "the unread Keeper hid the readable declaration");
+    Sys.remove broken;
+    match (current_keepers env sw config).completeness with
+    | Complete -> ()
+    | Partial detail -> Alcotest.failf "still partial after the repair: %s" detail)
+;;
+
 let () =
   Alcotest.run
     "operator_control_snapshot"
     [
+      ( "fleet reading"
+      , [ Alcotest.test_case "workspace health reads the severities present" `Quick
+            test_workspace_health_reads_the_severities_present
+        ; Alcotest.test_case "a Keeper whose row raises is reported unread" `Quick
+            test_a_keeper_whose_row_raises_is_reported_unread
+        ; Alcotest.test_case "an unread metadata file keeps the other rows" `Quick
+            test_an_unread_metadata_file_keeps_the_other_rows
+        ] );
       ( "keeper declaration overlay"
       , [ Alcotest.test_case "snapshot overlays TOML declaration defaults onto stored meta" `Quick
             test_operator_snapshot_projects_effective_toml_declaration_fields

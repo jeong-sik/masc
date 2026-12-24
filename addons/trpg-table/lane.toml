@@ -1,12 +1,12 @@
 id = "trpg-table"
-revision = "0.8.2"
+revision = "0.9.0"
 title = "TRPG table"
 ui_category = "analysis"
 runtime = "host_process"
 contributions = ["observe", "act"]
-# The worker serves the table's screen on this loopback port (watch.py). A
-# second table on the same machine names another port.
-command = ["python3", "-B", "server.py", "--state-dir", "{state_dir}", "--screen-port", "19474"]
+# The worker serves the table's screen on this loopback port. A second table on
+# the same machine needs a package of its own that names another port.
+command = ["masc-addon-worker", "trpg-table", "--state-dir", "{state_dir}", "--screen-port", "19474"]
 
 [world]
 exact_protocol = 1
@@ -27,13 +27,13 @@ mode = "persistent"
 operator = true
 
 # Each request carries the schema with the ranges of its campaign's ruleset
-# (narrate.schema_of). The host checks an answer against both.
+# (lib/trpg_table/trpg_narrate.ml). The host checks an answer against both.
 [world.exact_outputs.narrate]
 schema = "schemas/narrate.json"
 request_schema = true
 
 # The picture of a scene, asked beside the narration in a campaign opened with
-# pictures (pictures.py). Every request is read by this file alone.
+# pictures (lib/trpg_table/trpg_picture.ml). Every request is read by this file alone.
 [world.exact_outputs.draw]
 schema = "schemas/draw.json"
 

@@ -153,7 +153,6 @@ type event =
   | Goal_projection_changed
   | Runtime_config_changed
   | Internal_agent_runs_changed of Sse_event.Internal_agent_runs.registry
-  | Transport_health_snapshot
   | Other of string
 
 type decoded =
@@ -505,7 +504,6 @@ let decode_typed_event type_name json =
     | "board_changed" ->
         let* post_id = optional_nonblank_string json "post_id" in
         Ok (Board_changed { post_id })
-    | "transport_health_snapshot" -> Ok Transport_health_snapshot
     | other -> Ok (Other other)
 
 let event_of_json json =

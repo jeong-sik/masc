@@ -14,6 +14,7 @@
  */
 
 import { html } from '../../lib/html'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { useEagerState } from '../../lib/eager-state'
 import {
   useCallback,
@@ -2028,9 +2029,9 @@ export function BoardTab(props: WorkspaceViewProps) {
     `
     return html`
     <div ref=${boardMasterRef} className="kn-pane-col">
-      ${mobile ? html`<h2 className="sr-only">Board (${foldedFeed.length})</h2>` : html`
+      ${mobile ? html`<h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.board)} (${foldedFeed.length})</h1>` : html`
         <div className="kn-pane-head">
-          <h2 className="kn-pane-title">Board <span className="kn-count">(${foldedFeed.length})</span></h2>
+          <h1 className="kn-pane-title">${resolveCopy(NAV_SUBTAB_COPY.board)} <span className="kn-count">(${foldedFeed.length})</span></h1>
           <div className="kn-actions">${headButtons}</div>
         </div>
       `}
@@ -2119,7 +2120,7 @@ export function BoardTab(props: WorkspaceViewProps) {
 
       ${showCreate && canWriteBoard && html`
         <form className="kn-section kn-inset" onSubmit=${handleCreatePost}>
-          <h3 className="kn-section-title">새 게시글 작성</h3>
+          <h2 className="kn-section-title">새 게시글 작성</h2>
           <input
             type="text"
             className="kn-input"

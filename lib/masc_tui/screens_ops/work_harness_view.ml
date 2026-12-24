@@ -30,7 +30,7 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             Clock.Mono.seconds_since model.freshness.last_mono ~since:since_ns
             |> Float.max 0. |> Format_val.format_duration_s
           in
-          badge (Chat_transcript.progress_glyph model) Theme.Status_active
+          badge (Chat_live_phase.progress_glyph model) Theme.Status_active
             (Ops_common.say model ~ko:("조회 중 · " ^ elapsed)
                ~en:("Reading · " ^ elapsed))
       | Observed.Failed failure, previous ->
@@ -129,11 +129,11 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           in
           let rows =
             List.mapi
-              (fun i (v : Wire_work.harness_verdict_row) ->
+              (fun i (v : Wire_verification.harness_verdict_row) ->
                 let tone =
                   match v.decision with
-                  | Wire_work.Harness_approve -> Theme.Status_ok
-                  | Wire_work.Harness_reject -> Theme.Status_critical
+                  | Wire_verification.Harness_approve -> Theme.Status_ok
+                  | Wire_verification.Harness_reject -> Theme.Status_critical
                 in
                 {
                   Table.id = Printf.sprintf "%d:%s:%s" i v.task_id v.notes_hash;
@@ -143,7 +143,7 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                       , Table.Badge
                           {
                             glyph = None;
-                            text = Wire_work.harness_verdict_label v;
+                            text = Wire_verification.harness_verdict_label v;
                             tone;
                           } );
                       ("task", Table.text_cell v.task_title);

@@ -50,8 +50,7 @@ type request =
 (* --- Reading --- *)
 
 let fields ~context allowed json =
-  Fields.Typed.exact_object_fields ~context ~allowed json
-  |> Result.map_error Fields.decode_error_to_string
+  Fields.object_fields ~context ~required:[] ~optional:allowed json
 ;;
 
 let nonempty = Fields.required_nonempty_string_field
@@ -384,7 +383,7 @@ let answering_address ~credential address =
 let account_of_body body =
   let* body = Server_json_object_body.fields body in
   let request = `Assoc body in
-  let* () = Fields.require_exact_object_fields "the request" [ "account" ] request in
+  let* _ = Fields.object_fields ~context:"the request" ~required:[ "account" ] request in
   nonempty request "account"
 ;;
 

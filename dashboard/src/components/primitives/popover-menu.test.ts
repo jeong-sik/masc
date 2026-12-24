@@ -317,6 +317,20 @@ describe('PopoverMenu primitive', () => {
     expect(view.getByRole('dialog').contains(document.activeElement)).toBe(true)
   })
 
+  it('gives the focus back without scrolling the page to it, closed or chosen from', () => {
+    const view = render(html`
+      <${PopoverMenu} triggerLabel="Actions" ariaLabel="Actions" items=${[{ id: 'a', label: 'Alpha', onSelect: vi.fn() }]} />
+    `, { container })
+    const trigger = view.getByRole('button', { name: 'Actions' })
+    const focus = vi.spyOn(trigger, 'focus')
+    fireEvent.click(trigger)
+    fireEvent.keyDown(view.getByRole('menuitem'), { key: 'Escape' })
+    fireEvent.click(trigger)
+    fireEvent.click(view.getByRole('menuitem'))
+    expect(document.activeElement).toBe(trigger)
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }], [{ preventScroll: true }]])
+  })
+
   it('dismisses only the innermost menu on Escape', () => {
     const view = render(html`
       <${PopoverMenu} role="dialog" triggerLabel="Filters" ariaLabel="Filters">

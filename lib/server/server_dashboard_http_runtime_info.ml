@@ -36,8 +36,7 @@ let dashboard_runtime_probe_timeout_sec = 5
 (* Concurrency cap for the parallel runtime-probe fan-out
    ([dashboard_runtime_probe_of_runtimes]). The configured runtime
    fleet is small (a handful of providers), so this is a safety bound against
-   unbounded fork rather than a tuned throughput knob; it mirrors
-   [Dashboard_execution.dashboard_enrich_max_fibers] (8). *)
+   unbounded fork rather than a tuned throughput knob. *)
 let dashboard_runtime_probe_max_fibers = 8
 
 let dashboard_runtime_probe_runner_hook : (unit -> Runtime_probe_view.probe) option Atomic.t =
@@ -1014,9 +1013,7 @@ let dashboard_runtime_probe_of_runtimes ?default_id runtimes : Runtime_probe_vie
      collapses from [sum latencies] to [max latencies] -- a dead runtime no
      longer serializes the probes after it.
 
-     Concurrency goes through [Eio.Fiber.List.map], the established in-repo
-     idiom for bounded parallel dashboard fan-out (see
-     [Dashboard_execution]'s enrich_keeper_with_diagnostic). It (a) preserves
+     Concurrency goes through [Eio.Fiber.List.map]. It (a) preserves
      input order, so the count / summary / errors invariants below stay
      byte-identical to the sequential branch; (b) runs the bodies on its OWN
      internal switch and re-raises any non-[Cancelled] exception at THIS call
@@ -2102,11 +2099,10 @@ let dashboard_tools_http_result ?(read_policy = Dashboard_projection_read.Reuse)
   let cache_key = dashboard_tools_cache_key ~base_path:config.base_path in
   let compute = Pool_work.cpu ~name:__FUNCTION__ @@ fun () ->
     let config_resolution =
-      run Projection_config_resolution (fun () ->
-        Config_dir_resolver.(resolve () |> to_json))
+      run Tools_compute (fun () -> Config_dir_resolver.(resolve () |> to_json))
     in
     let runtime_resolution =
-      run Projection_runtime_resolution (fun () -> tools_runtime_resolution_json config)
+      run Tools_compute (fun () -> tools_runtime_resolution_json config)
     in
     let inventory, usage =
       run Tools_compute (fun () ->

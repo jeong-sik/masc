@@ -52,7 +52,7 @@ export function missingOf(settings: ModelSettings, { why }: Unsaved): Missing | 
   const first = accounts.find((account) => asked.some((entry) => entry.account === account))
   if (first) {
     return {
-      label: say('한 번에 부르는 수', 'Calls at once'),
+      label: say('동시에 부르는 수', 'Calls at once'),
       note: null,
       first: String(countBeside(settings, first) ?? ''),
       read: readCount,

@@ -143,7 +143,7 @@ type palette_mode =
   | Palette_models
   | Palette_discord_replies of {
       epoch : Epoch.t;
-      workspace : Wire_work.expected_workspace;
+      workspace : Wire_common.expected_workspace;
       sources : discord_source list;
     }
 
@@ -199,7 +199,7 @@ type ask_question_draft = {
 }
 
 type ask_modal_row =
-  | Ask_row_choice of int * Wire_work.ask_choice
+  | Ask_row_choice of int * Wire_approvals.ask_choice
   | Ask_row_free_text
   | Ask_row_skip
 
@@ -209,7 +209,7 @@ type ask_live_status =
   | Ask_live_closed
 
 type ask_modal = {
-  ask : Wire_work.ask_row;
+  ask : Wire_approvals.ask_row;
   lane_addon_declaration_id : string option;
   question_idx : int;
   cursor : int;
@@ -297,10 +297,10 @@ type t = {
   incidents : Incidents.t;
   unknown_observation_topics : String_set.t;
   drafts : Drafts.t;
-  fleet : Fleet_store.t;
+  fleet : Fleet_state.t;
   keeper_context : Keeper_context_store.t;
   work : Work_store.t;
-  knowledge : Knowledge_store.t;
+  knowledge : Knowledge_state.t;
   studio : Tui_studio.state;
   runtime : Runtime_store.t;
   infra : Infra_store.t;
@@ -837,10 +837,10 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
     incidents = Incidents.empty;
     unknown_observation_topics = String_set.empty;
     drafts = Drafts.empty;
-    fleet = Fleet_store.set_wall_unix last_wall_unix Fleet_store.empty;
+    fleet = Fleet_roster.set_wall_unix last_wall_unix Fleet_state.empty;
     keeper_context = Keeper_context_store.empty;
     work = Work_store.empty;
-    knowledge = Knowledge_store.empty;
+    knowledge = Knowledge_state.empty;
     studio = Tui_studio.init_default ~bpm:120 ();
     runtime = Runtime_store.empty;
     infra = Infra_store.empty;
@@ -868,7 +868,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
 let active_inspector m = m.nav.inspector
 
 let tools_keeper_names m =
-  List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) (Fleet_store.keepers_list m.fleet)
+  List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) (Fleet_state.keepers_list m.fleet)
 
 let tools_surface_keeper m =
   Runtime_store.selected_tools_surface_keeper ~keeper_names:(tools_keeper_names m) m.runtime
@@ -900,11 +900,11 @@ let active_machine_view m =
   else None
 
 let drawer_queue ~keeper m =
-  let queue = Fleet_store.chat_queue_for ~keeper m.fleet in
+  let queue = Fleet_chat_stream.chat_queue_for ~keeper m.fleet in
   let server_ids =
     queue.operations
     |> List.fold_left (fun ids (row : Wire_fleet.chat_operation) ->
-         Fleet_store.String_set.add (Keeper_chat_operation.Operation_id.to_string row.id) ids) Fleet_store.String_set.empty
+         Fleet_state.String_set.add (Keeper_chat_operation.Operation_id.to_string row.id) ids) Fleet_state.String_set.empty
   in
   let remaining = Drafts.pending_txs_for_keeper ~keeper m.drafts
     |> List.filter (fun (tx : Drafts.pending_message) ->
@@ -912,7 +912,7 @@ let drawer_queue ~keeper m =
          | Drafts.Delivered -> false
          | Drafts.Queued | Drafts.Sending | Drafts.Pending_processing
          | Drafts.Confirming_delivery | Drafts.Interrupting | Drafts.No_operation_record | Drafts.Failed_retryable _ ->
-             not (Fleet_store.String_set.mem
+             not (Fleet_state.String_set.mem
                (Option.value tx.operation_id ~default:tx.request_id) server_ids))
   in
   queue, remaining
@@ -932,10 +932,10 @@ let selected_keeper_name m =
   | Some name
     when filter_empty
          && (m.nav.zoomed
-             || Option.is_some (Fleet_store.find_keeper ~name m.fleet)) ->
+             || Option.is_some (Fleet_state.find_keeper ~name m.fleet)) ->
       Some name
   | Some _ | None -> (
-      match Fleet_store.selected_keeper_summary m.fleet with
+      match Fleet_roster.selected_keeper_summary m.fleet with
       | Some k -> Some k.name
       | None -> if filter_empty then explicit else None)
 
@@ -1137,8 +1137,8 @@ let composer_mode m =
         let keeper = Drafts.target_keeper_key m.drafts in
         let has_tx =
           Drafts.has_active_tx_for ~keeper m.drafts
-          || Fleet_store.has_active_chat_stream ~keeper m.fleet
-          || Option.is_some (Fleet_store.active_turn_for ~keeper m.fleet)
+          || Fleet_turns.has_active_chat_stream ~keeper m.fleet
+          || Option.is_some (Fleet_state.active_turn_for ~keeper m.fleet)
         in
         if
           (not (Drafts.has_non_empty_draft m.drafts))
@@ -1642,7 +1642,7 @@ let detail_visible m =
 let task_dive_has_two_main_panes m task_id =
   match
     List.find_opt
-      (fun (tk : Wire_work.task) -> String.equal tk.id task_id)
+      (fun (tk : Wire_tasks.task) -> String.equal tk.id task_id)
       (Work_store.tasks m.work)
   with
   | Some tk ->
@@ -1737,7 +1737,7 @@ let has_active_memory_reading m =
   in
   match scope_opt, m.knowledge.memory_reading with
   | Some keeper_opt, Some entry ->
-      Knowledge_store.memory_reading_matches_scope ~keeper_opt entry
+      Knowledge_memory_reading.memory_reading_matches_scope ~keeper_opt entry
   | (Some _ | None), (Some _ | None) -> false
 
 let focusable_pane_count m =
@@ -1841,8 +1841,8 @@ let focusable_pane_count m =
                      | Some (_ :: _) -> true
                      | Some [] | None -> not (Observed.is_value m.fleet.keepers)
                    else
-                     Fleet_store.filtered_keepers m.fleet <> []
-                     || Fleet_store.companies_nav_rows m.fleet <> [])
+                     Fleet_roster.filtered_keepers m.fleet <> []
+                     || Fleet_roster.companies_nav_rows m.fleet <> [])
                   || Option.is_some (selected_keeper_name m)
                 in
                 if
@@ -2033,7 +2033,7 @@ let pane_rects m =
             in
             let attn_n = Attention.count m.attention in
             let groups_n =
-              max 1 (List.length (Fleet_store.company_groups m.fleet))
+              max 1 (List.length (Fleet_roster.company_groups m.fleet))
             in
             let attn_h_for max_rows =
               if attn_n = 0 then 1 else min max_rows (max 4 (attn_n + 2))
@@ -2857,11 +2857,11 @@ let is_memory_diff_pin_surface m =
   | Some _ -> false
   | None ->
       if Nav.equal_workspace m.nav.workspace Nav.Knowledge then
-        Knowledge_store.equal_memory_subview m.knowledge.memory_subview
-          Knowledge_store.Mem_diff_flow
+        Knowledge_state.equal_memory_subview m.knowledge.memory_subview
+          Knowledge_state.Mem_diff_flow
       else
-        Knowledge_store.equal_keeper_memory_subview
-          m.knowledge.keeper_memory_subview Knowledge_store.Kmem_diff_flow
+        Knowledge_state.equal_keeper_memory_subview
+          m.knowledge.keeper_memory_subview Knowledge_state.Kmem_diff_flow
 
 let is_artifact_dive_search_active m =
   is_artifact_doc_search_active m
@@ -4211,7 +4211,7 @@ let modal_cycle_field ~delta modal =
     let active_field = if next < 0 then next + len else next in
     { modal with active_field }
 
-let tool_approval_markdown ~lang (approval : Wire_work.held_tool_approval) =
+let tool_approval_markdown ~lang (approval : Wire_approvals.held_tool_approval) =
   match approval.because with
   | Some reason when not (String.equal (String.trim reason) "") ->
       let label = Say.resolve lang (Say.make ~ko:"요청 사유" ~en:"Reason") in
@@ -4266,12 +4266,12 @@ let empty_ask_question_draft : ask_question_draft =
     mode = Ask_mode_unanswered;
   }
 
-let ask_modal_rows (q : Wire_work.ask_question) : ask_modal_row list =
+let ask_modal_rows (q : Wire_approvals.ask_question) : ask_modal_row list =
   let choices = List.mapi (fun i ch -> Ask_row_choice (i, ch)) q.choices in
   let free = if q.allow_free_text then [ Ask_row_free_text ] else [] in
   choices @ free @ [ Ask_row_skip ]
 
-let ask_modal_current_question (modal : ask_modal) : Wire_work.ask_question option =
+let ask_modal_current_question (modal : ask_modal) : Wire_approvals.ask_question option =
   let n = List.length modal.ask.questions in
   if n <= 0 then None
   else List.nth_opt modal.ask.questions (Store_scroll.clamp_index n modal.question_idx)
@@ -4283,24 +4283,24 @@ let ask_modal_current_row (modal : ask_modal) : ask_modal_row option =
       let rows = ask_modal_rows q in
       List.nth_opt rows (Store_scroll.clamp_index (List.length rows) modal.cursor)
 
-let ask_question_draft_for (modal : ask_modal) (q : Wire_work.ask_question) :
+let ask_question_draft_for (modal : ask_modal) (q : Wire_approvals.ask_question) :
     ask_question_draft =
   match Ask_draft_map.find_opt (modal.ask.ask_id, q.question_id) modal.per_question with
   | Some d -> d
   | None -> empty_ask_question_draft
 
-let ask_question_response (modal : ask_modal) (q : Wire_work.ask_question) :
-    Wire_work.ask_response option =
+let ask_question_response (modal : ask_modal) (q : Wire_approvals.ask_question) :
+    Wire_approvals.ask_response option =
   let d = ask_question_draft_for modal q in
   match d.mode with
   | Ask_mode_choices ->
       if d.choice_ids = [] then None
-      else Some (Wire_work.Ask_chose d.choice_ids)
+      else Some (Wire_approvals.Ask_chose d.choice_ids)
   | Ask_mode_free_text ->
       let trimmed = String.trim d.free_text in
       if String.equal trimmed "" then None
-      else Some (Wire_work.Ask_wrote trimmed)
-  | Ask_mode_skipped -> Some Wire_work.Ask_skipped
+      else Some (Wire_approvals.Ask_wrote trimmed)
+  | Ask_mode_skipped -> Some Wire_approvals.Ask_skipped
   | Ask_mode_unanswered -> None
 
 let ask_modal_all_answered (modal : ask_modal) =
@@ -4313,7 +4313,7 @@ let ask_modal_build_answers (modal : ask_modal) =
   let rec loop idx acc = function
     | [] ->
         if acc = [] then Error 0 else Ok (List.rev acc)
-    | (q : Wire_work.ask_question) :: rest -> (
+    | (q : Wire_approvals.ask_question) :: rest -> (
         match ask_question_response modal q with
         | Some resp -> loop (idx + 1) ((q.question_id, resp) :: acc) rest
         | None -> Error idx)
@@ -4332,8 +4332,8 @@ let ask_live_status (m : t) (ask_id : string) : ask_live_status =
               String.equal a.ask_id ask_id
               &&
               match a.resolution with
-              | Wire_work.Ask_open -> true
-              | Wire_work.Ask_answered _ | Wire_work.Ask_withdrawn _ -> false)
+              | Wire_approvals.Ask_open -> true
+              | Wire_approvals.Ask_answered _ | Wire_approvals.Ask_withdrawn _ -> false)
           | Attention.Payload_tool_approval _
           | Attention.Payload_gate _
           | Attention.Payload_goal_confirmation _ ->
@@ -4349,7 +4349,7 @@ let ask_live_status (m : t) (ask_id : string) : ask_live_status =
     if open_in_attention || open_in_lane_addons then Ask_live_open
     else Ask_live_closed
 
-let ask_modal_for ?preselect_choice_1based (ask : Wire_work.ask_row) : ask_modal =
+let ask_modal_for ?preselect_choice_1based (ask : Wire_approvals.ask_row) : ask_modal =
   let per_question, cursor =
     match preselect_choice_1based, ask.questions with
     | Some n, q :: _ when n >= 1 -> (
@@ -4384,7 +4384,7 @@ let ask_modal_for_lane_addon (row : Wire_runtime.lane_addon_ask_row) : ask_modal
     if String.equal (String.trim row.title) "" then row.declaration_id
     else row.title
   in
-  let ask : Wire_work.ask_row =
+  let ask : Wire_approvals.ask_row =
     {
       ask_id = row.ask_id;
       keeper = label;
@@ -4435,8 +4435,8 @@ let ask_modal_scroll_prompt ?max_scroll ~delta (modal : ask_modal) : ask_modal =
   in
   { modal with prompt_scroll }
 
-let ask_modal_prompt_markdown ~compact (ask : Wire_work.ask_row)
-    (q : Wire_work.ask_question) : string =
+let ask_modal_prompt_markdown ~compact (ask : Wire_approvals.ask_row)
+    (q : Wire_approvals.ask_question) : string =
   let ctx_opt =
     match ask.context with
     | Some c ->
@@ -4481,7 +4481,7 @@ let ask_modal_select_question idx (modal : ask_modal) : ask_modal =
               | first_id :: _ ->
                   let rec find i = function
                     | [] -> 0
-                    | (ch : Wire_work.ask_choice) :: rest ->
+                    | (ch : Wire_approvals.ask_choice) :: rest ->
                         if String.equal ch.choice_id first_id then i
                         else find (i + 1) rest
                   in
@@ -4532,15 +4532,15 @@ let ask_modal_toggle_or_select_choice choice_idx (modal : ask_modal) : ask_modal
             { modal with cursor = choice_idx; editing_free_text = false }
           in
           with_current_ask_draft
-            (fun (q : Wire_work.ask_question) d ->
+            (fun (q : Wire_approvals.ask_question) d ->
               match q.mode with
-              | Wire_work.Ask_single ->
+              | Wire_approvals.Ask_single ->
                   {
                     d with
                     choice_ids = [ ch.choice_id ];
                     mode = Ask_mode_choices;
                   }
-              | Wire_work.Ask_multi ->
+              | Wire_approvals.Ask_multi ->
                   let already =
                     List.exists (String.equal ch.choice_id) d.choice_ids
                   in
@@ -4554,7 +4554,7 @@ let ask_modal_toggle_or_select_choice choice_idx (modal : ask_modal) : ask_modal
                   (* Keep canonical choice order from q.choices *)
                   let choice_ids =
                     List.filter_map
-                      (fun (c : Wire_work.ask_choice) ->
+                      (fun (c : Wire_approvals.ask_choice) ->
                         if List.exists (String.equal c.choice_id) next_set then
                           Some c.choice_id
                         else None)
@@ -4756,9 +4756,9 @@ let is_viewing_wiki_slug ~slug m =
       && Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_wiki
       &&
       Option.equal String.equal
-        (Knowledge_store.selected_wiki_slug m.knowledge) (Some slug))
+        (Knowledge_documents_store.selected_wiki_slug m.knowledge) (Some slug))
 
-let open_wiki_edit_modal_for_detail (d : Wire_knowledge.wiki_page_detail) m =
+let open_wiki_edit_modal_for_detail (d : Wire_wiki.wiki_page_detail) m =
   let modal : inline_modal_state =
     {
       kind = Nav.Wiki_edit_form;
@@ -4821,7 +4821,7 @@ let open_wiki_edit_modal_for_detail (d : Wire_knowledge.wiki_page_detail) m =
     }
   in
   let drafts = Drafts.set_focus false m.drafts in
-  let knowledge = Knowledge_store.begin_wiki_edit d m.knowledge in
+  let knowledge = Knowledge_documents_store.begin_wiki_edit d m.knowledge in
   { m with nav; drafts; knowledge; inline_modal = Some modal }
 
 let with_toast ~now ?duration_s ?(tag = Toast_generic) ~level message m =
@@ -4883,17 +4883,17 @@ let rebuild_attention m =
     List.fold_left
       (fun acc (entry : Attention.entry) ->
         match entry.keeper with
-        | Some name -> Fleet_store.String_set.add name acc
+        | Some name -> Fleet_state.String_set.add name acc
         | None -> acc)
-      Fleet_store.String_set.empty attention.items
+      Fleet_state.String_set.empty attention.items
   in
-  let fleet = Fleet_store.set_attention_names attention_names m.fleet in
+  let fleet = Fleet_roster.set_attention_names attention_names m.fleet in
   { m with attention; fleet }
 
 let mark_all_domains_stale m =
   {
     m with
-    fleet = Fleet_store.mark_stale_all m.fleet;
+    fleet = Fleet_transcript_view.mark_stale_all m.fleet;
     keeper_context = Keeper_context_store.mark_stale_all m.keeper_context;
     work = Work_store.mark_stale_all m.work;
     knowledge = Knowledge_store.mark_stale_all m.knowledge;
@@ -4974,7 +4974,7 @@ let effective_scorecard m : Wire_fleet.daily_scorecard =
     if Observed.is_value shell_turns then shell_turns
     else
       match
-        Fleet_store.total_turns_24h ~now_unix:m.freshness.last_wall_unix m.fleet
+        Fleet_roster.total_turns_24h ~now_unix:m.freshness.last_wall_unix m.fleet
       with
       | Some n -> Observed.known ~observed_at:obs_at n
       | None -> shell_turns
@@ -4988,14 +4988,14 @@ let effective_scorecard m : Wire_fleet.daily_scorecard =
         let n =
           if now_u > 0.0 then
             List.fold_left
-              (fun acc (p : Wire_knowledge.board_post) ->
+              (fun acc (p : Wire_board.board_post) ->
                 if p.is_signal && p.created_at_unix >= now_u -. 86400.0 then
                   acc + 1
                 else acc)
               0 feed.posts
           else
             List.fold_left
-              (fun acc (p : Wire_knowledge.board_post) ->
+              (fun acc (p : Wire_board.board_post) ->
                 if p.is_signal then acc + 1 else acc)
               0 feed.posts
         in
@@ -5005,21 +5005,21 @@ let effective_scorecard m : Wire_fleet.daily_scorecard =
     tasks_done_24h = base.tasks_done_24h;
     tasks_done_total =
       or_observed base.tasks_done_total
-        (from_backlog (fun c -> c.Wire_work.done_total));
+        (from_backlog (fun c -> c.Wire_planning.done_total));
     tasks_in_progress =
       or_observed base.tasks_in_progress
-        (from_backlog (fun c -> c.Wire_work.in_progress));
+        (from_backlog (fun c -> c.Wire_planning.in_progress));
     tasks_claimed =
       or_observed base.tasks_claimed
-        (from_backlog (fun c -> c.Wire_work.claimed));
+        (from_backlog (fun c -> c.Wire_planning.claimed));
     tasks_awaiting_verification =
       or_observed base.tasks_awaiting_verification
-        (from_backlog (fun c -> c.Wire_work.awaiting_verification));
+        (from_backlog (fun c -> c.Wire_planning.awaiting_verification));
     tasks_todo =
-      or_observed base.tasks_todo (from_backlog (fun c -> c.Wire_work.todo));
+      or_observed base.tasks_todo (from_backlog (fun c -> c.Wire_planning.todo));
     tasks_cancelled =
       or_observed base.tasks_cancelled
-        (from_backlog (fun c -> c.Wire_work.cancelled));
+        (from_backlog (fun c -> c.Wire_planning.cancelled));
     goals_completed_24h = base.goals_completed_24h;
     verifications_passed_24h = base.verifications_passed_24h;
     verifications_rejected_24h = base.verifications_rejected_24h;
@@ -5048,7 +5048,7 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
   let company_count =
     match company_count with
     | Some n -> n
-    | None -> Fleet_store.company_count m.fleet
+    | None -> Fleet_roster.company_count m.fleet
   in
   let daily = Runtime_store.daily_tool_usage m.runtime in
   let tool_calls_24h = Observed.map (fun (s : Wire_tool_series.summary) -> s.total_calls) daily in
@@ -5068,17 +5068,17 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
     match Infra_store.sandbox_snapshot m.infra with
     | Some sb ->
         (sb.microvm_declared, sb.ssh_keepers_count, sb.docker_keepers_count)
-    | None -> Fleet_store.fleet_infra_counts m.fleet
+    | None -> Fleet_roster.fleet_infra_counts m.fleet
   in
   let active_goals_count =
     List.fold_left
-      (fun acc (g : Wire_work.goal) ->
+      (fun acc (g : Wire_goals.goal) ->
         match g.phase with
-        | Wire_work.Executing | Wire_work.Verifying
-        | Wire_work.Awaiting_confirmation ->
+        | Wire_goals.Executing | Wire_goals.Verifying
+        | Wire_goals.Awaiting_confirmation ->
             acc + 1
-        | Wire_work.Completed | Wire_work.Dropped | Wire_work.Paused _
-        | Wire_work.Blocked _ ->
+        | Wire_goals.Completed | Wire_goals.Dropped | Wire_goals.Paused _
+        | Wire_goals.Blocked _ ->
             acc)
       0 (Work_store.goals m.work)
   in
@@ -5127,7 +5127,7 @@ let pulse_hero_metrics m = pulse_hero_metrics_with m
 
 let sync_effective_scorecard ~now:_ m =
   let eff = effective_scorecard m in
-  let fleet = Fleet_store.enrich_scorecard (fun _ -> eff) m.fleet in
+  let fleet = Fleet_turns.enrich_scorecard (fun _ -> eff) m.fleet in
   { m with fleet }
 
 let observed_at_opt = function
@@ -5415,12 +5415,12 @@ let active_view_ssot_mode m =
                         latest_observed_at
                           [
                             observed_at_opt
-                              (Knowledge_store.memory_diff_for
+                              (Knowledge_memory_store.memory_diff_for
                                  ~keeper:(Some name)
                                  ~window:m.knowledge.memory_diff_window
                                  m.knowledge);
                             observed_at_opt
-                              (Knowledge_store.memory_os_internals_for
+                              (Knowledge_memory_store.memory_os_internals_for
                                  ~keeper:name m.knowledge);
                           ];
                     }
@@ -5511,9 +5511,9 @@ let active_view_ssot_mode m =
                 }
           | Nav.Knowledge_wiki ->
               let page_obs =
-                Option.bind (Knowledge_store.selected_wiki_slug m.knowledge)
+                Option.bind (Knowledge_documents_store.selected_wiki_slug m.knowledge)
                   (fun slug ->
-                    observed_at_opt (Knowledge_store.wiki_page_for ~slug m.knowledge))
+                    observed_at_opt (Knowledge_documents_store.wiki_page_for ~slug m.knowledge))
               in
               Synced_snapshot
                 {
@@ -5544,7 +5544,7 @@ let active_view_ssot_mode m =
                       [
                         observed_at_opt m.knowledge.world_memory;
                         observed_at_opt
-                          (Knowledge_store.current_memory_diff m.knowledge);
+                          (Knowledge_memory_store.current_memory_diff m.knowledge);
                       ];
                 })
       | Nav.Runtime -> (
@@ -5708,7 +5708,7 @@ let build_commit_mismatch m =
         not (String.equal (String.sub a 0 n) (String.sub b 0 n))
   | (Some _ | None), (Some _ | None) -> false
 
-let focused_artifact m = Knowledge_store.selected_artifact m.knowledge
+let focused_artifact m = Knowledge_documents_store.selected_artifact m.knowledge
 
 type keeper_banner_row = {
   tone : Theme.status_token;
@@ -5741,14 +5741,14 @@ let format_elapsed_age ~lang ~now_unix ts =
    health decides as the banner's "최근 실패" does, so a reading left over
    from a keeper that is paused or healthy again names nothing. *)
 let failing_keeper_diagnostics ~name (m : t) =
-  match Fleet_store.find_keeper ~name m.fleet with
+  match Fleet_state.find_keeper ~name m.fleet with
   | None -> None
   | Some k -> (
       match (k.paused, k.health) with
       | ( false,
           ( Wire_fleet.Keeper_failing | Wire_fleet.Keeper_degraded
           | Wire_fleet.Keeper_recovering ) ) ->
-          Fleet_store.diagnostics_for ~keeper:name m.fleet
+          Fleet_roster.diagnostics_for ~keeper:name m.fleet
       | ( true,
           ( Wire_fleet.Keeper_failing | Wire_fleet.Keeper_degraded
           | Wire_fleet.Keeper_recovering ) )
@@ -5771,7 +5771,7 @@ let keeper_diagnostic_banner ~name (m : t) : keeper_banner_row list =
   let lang = m.lang in
   let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
   let now_unix = m.freshness.last_wall_unix in
-  let keeper_opt = Fleet_store.find_keeper ~name m.fleet in
+  let keeper_opt = Fleet_state.find_keeper ~name m.fleet in
   let is_runnable, is_unhealthy =
     match keeper_opt with
     | None -> (true, false)
@@ -5808,9 +5808,9 @@ let keeper_diagnostic_banner ~name (m : t) : keeper_banner_row list =
         in
         (runnable, unhealthy)
   in
-  let diag = Fleet_store.diagnostics_for ~keeper:name m.fleet in
+  let diag = Fleet_roster.diagnostics_for ~keeper:name m.fleet in
   let path_rest =
-    Option.bind keeper_opt (fun k -> Fleet_store.path_rest_for ~keeper:k m.fleet)
+    Option.bind keeper_opt (fun k -> Fleet_roster.path_rest_for ~keeper:k m.fleet)
   in
   let waiting_inv =
     Runtime_store.keeper_waiting_inventory_for ~keeper:name m.runtime
@@ -5968,47 +5968,47 @@ let keeper_diagnostic_banner ~name (m : t) : keeper_banner_row list =
     let verif_part =
       let active_tasks =
         List.filter
-          (fun (tk : Wire_work.task) ->
+          (fun (tk : Wire_tasks.task) ->
             match tk.status with
-            | Wire_work.Claimed { assignee; _ }
-            | Wire_work.InProgress { assignee; _ }
-            | Wire_work.AwaitingVerification { assignee; _ } ->
+            | Wire_tasks.Claimed { assignee; _ }
+            | Wire_tasks.InProgress { assignee; _ }
+            | Wire_tasks.AwaitingVerification { assignee; _ } ->
                 String.equal assignee name
-            | Wire_work.Todo | Wire_work.Done _ | Wire_work.Cancelled _ -> false)
+            | Wire_tasks.Todo | Wire_tasks.Done _ | Wire_tasks.Cancelled _ -> false)
           (Work_store.tasks m.work)
       in
       let awaiting_n =
         List.fold_left
-          (fun acc (tk : Wire_work.task) ->
+          (fun acc (tk : Wire_tasks.task) ->
             match tk.status with
-            | Wire_work.AwaitingVerification _ -> acc + 1
-            | Wire_work.Todo | Wire_work.Claimed _ | Wire_work.InProgress _
-            | Wire_work.Done _ | Wire_work.Cancelled _ ->
+            | Wire_tasks.AwaitingVerification _ -> acc + 1
+            | Wire_tasks.Todo | Wire_tasks.Claimed _ | Wire_tasks.InProgress _
+            | Wire_tasks.Done _ | Wire_tasks.Cancelled _ ->
                 acc)
           0 active_tasks
       in
       let closed_task_ids =
         List.filter_map
-          (fun (tk : Wire_work.task) ->
+          (fun (tk : Wire_tasks.task) ->
             match tk.status with
-            | Wire_work.Done _ | Wire_work.Cancelled _ -> Some tk.id
-            | Wire_work.Todo | Wire_work.Claimed _ | Wire_work.InProgress _
-            | Wire_work.AwaitingVerification _ ->
+            | Wire_tasks.Done _ | Wire_tasks.Cancelled _ -> Some tk.id
+            | Wire_tasks.Todo | Wire_tasks.Claimed _ | Wire_tasks.InProgress _
+            | Wire_tasks.AwaitingVerification _ ->
                 None)
           (Work_store.tasks m.work)
       in
       let active_task_ids =
-        List.map (fun (tk : Wire_work.task) -> tk.id) active_tasks
+        List.map (fun (tk : Wire_tasks.task) -> tk.id) active_tasks
       in
       let rejected_n =
         List.fold_left
-          (fun acc (v : Wire_work.verification_request) ->
+          (fun acc (v : Wire_verification.verification_request) ->
             let relevant =
               (not (List.exists (String.equal v.task_id) closed_task_ids))
               && (List.exists (String.equal v.task_id) active_task_ids
                   || String.equal v.submitted_by name)
             in
-            if relevant && Wire_work.verification_outcome v = Verification_rejected
+            if relevant && Wire_verification.verification_outcome v = Verification_rejected
             then acc + 1 else acc)
           0 (match m.work.verifications with
              | Observed.Value { freshness = Observed.Fresh; data = { requests; coverage = { backlog_issue = None; _ } }; _ } ->

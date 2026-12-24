@@ -180,19 +180,19 @@ let sample_keepers : Wire_fleet.keeper_summary list =
     };
   ]
 
-let sample_goals : Wire_work.goal list =
+let sample_goals : Wire_goals.goal list =
   [
     {
       id = "goal-overhaul";
       title = "MASC Core Architecture Overhaul";
-      phase = Wire_work.Executing;
+      phase = Wire_goals.Executing;
       priority = 1;
       due_date = Some "2026-12-01";
       measure = "3 Native Stacks merged and verified on main";
       procedure =
         "Inspect board:p-55f0c859abcdef and github:jeong-sik/masc/pulls confirming all stacks pass review.";
       criterion_revision = Some "rev-2";
-      criterion_verdict = Wire_work.Criterion_valid;
+      criterion_verdict = Wire_goals.Criterion_valid;
       last_review_note = Some "Stacks 1 and 2 merged cleanly";
       last_review_at = Some "2026-11-21T18:00:00Z";
       created_at = Some "2026-11-18T00:00:00Z";
@@ -202,13 +202,13 @@ let sample_goals : Wire_work.goal list =
     {
       id = "goal-runtime";
       title = "OpenAI gpt-6.2 Sol Runtime";
-      phase = Wire_work.Awaiting_confirmation;
+      phase = Wire_goals.Awaiting_confirmation;
       priority = 2;
       due_date = None;
       measure = "8/8 provider bindings passing probe";
       procedure = "Check board:p-991122334455 for final probe proof.";
       criterion_revision = Some "rev-1";
-      criterion_verdict = Wire_work.Criterion_invalid "1 binding missing evidence";
+      criterion_verdict = Wire_goals.Criterion_invalid "1 binding missing evidence";
       last_review_note = Some "Verifier refuted earlier run";
       last_review_at = Some "2026-11-21T17:00:00Z";
       created_at = Some "2026-11-15T00:00:00Z";
@@ -218,13 +218,13 @@ let sample_goals : Wire_work.goal list =
     {
       id = "goal-tui-r6";
       title = "TUI V2 Round 6 Polish";
-      phase = Wire_work.Completed;
+      phase = Wire_goals.Completed;
       priority = 3;
       due_date = None;
       measure = "Zero P0/P1 findings";
       procedure = "Verify release checklist";
       criterion_revision = Some "rev-3";
-      criterion_verdict = Wire_work.Criterion_valid;
+      criterion_verdict = Wire_goals.Criterion_valid;
       last_review_note = None;
       last_review_at = None;
       created_at = None;
@@ -233,7 +233,7 @@ let sample_goals : Wire_work.goal list =
     };
   ]
 
-let sample_tasks : Wire_work.task list =
+let sample_tasks : Wire_tasks.task list =
   [
     {
       id = "task-3898";
@@ -241,14 +241,14 @@ let sample_tasks : Wire_work.task list =
       description = Some "See board:p-55f0c859abcdef for design invariants.";
       priority = 1;
       status =
-        Wire_work.AwaitingVerification
+        Wire_tasks.AwaitingVerification
           {
             assignee = "e-masc-the-leader";
             started_at = "2026-11-20T09:15:00Z";
             submitted_at = "2026-11-21T18:45:00Z";
             verification_id = "verif-901";
           };
-      goal_link = Wire_work.Linked "goal-overhaul";
+      goal_link = Wire_tasks.Linked "goal-overhaul";
       created_at = Some "2026-11-20T09:00:00Z";
       updated_at = Some "2026-11-21T18:45:00Z";
       unanswered_rejection = None;
@@ -259,13 +259,13 @@ let sample_tasks : Wire_work.task list =
       description = Some "Implement persistent ACP channels.";
       priority = 1;
       status =
-        Wire_work.Done
+        Wire_tasks.Done
           {
             assignee = "code-reviewer";
             completed_at = "2026-11-21T12:00:00Z";
             notes = Some "All Alcotests green";
           };
-      goal_link = Wire_work.Linked "goal-overhaul";
+      goal_link = Wire_tasks.Linked "goal-overhaul";
       created_at = Some "2026-11-19T08:00:00Z";
       updated_at = Some "2026-11-21T12:00:00Z";
       unanswered_rejection = None;
@@ -276,9 +276,9 @@ let sample_tasks : Wire_work.task list =
       description = None;
       priority = 2;
       status =
-        Wire_work.InProgress
+        Wire_tasks.InProgress
           { assignee = "wkbl-growth"; started_at = "2026-11-21T11:30:00Z" };
-      goal_link = Wire_work.Unlinked;
+      goal_link = Wire_tasks.Unlinked;
       created_at = Some "2026-11-21T11:00:00Z";
       updated_at = Some "2026-11-21T18:00:00Z";
       unanswered_rejection = None;
@@ -288,15 +288,15 @@ let sample_tasks : Wire_work.task list =
       title = "Audit unlinked backlog tasks";
       description = None;
       priority = 3;
-      status = Wire_work.Todo;
-      goal_link = Wire_work.Unlinked;
+      status = Wire_tasks.Todo;
+      goal_link = Wire_tasks.Unlinked;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
     };
   ]
 
-let sample_verifications : Wire_work.verification_request list =
+let sample_verifications : Wire_verification.verification_request list =
   [
     {
       request_id = "verif-901";
@@ -306,24 +306,24 @@ let sample_verifications : Wire_work.verification_request list =
       created_at_unix = Some (now_unix -. 600.0);
       completion_contract = [ "Unit tests pass"; "No race conditions" ];
       required_artifacts = [ "alcotest-report.txt"; "bench-proof.md" ];
-      submitted_evidence = Wire_work.Submitted [ "alcotest-report.txt: 42/42 PASS" ];
+      submitted_evidence = Wire_verification.Submitted [ "alcotest-report.txt: 42/42 PASS" ];
       evidence_projection_error = Some "bench-proof.md missing";
       review_observation =
         Some
           {
-            state = Wire_work.Review_rejected;
+            state = Wire_verification.Review_rejected;
             detail = "Missing bench-proof.md artifact";
             actor = "verifier_exact";
           };
     };
   ]
 
-let sample_schedules : Wire_work.schedule_row list =
+let sample_schedules : Wire_schedules.schedule_row list =
   [
     {
       schedule_instance_id = "si-1";
       schedule_id = "sched-wkbl-daily";
-      status = Wire_work.Sched_scheduled;
+      status = Wire_schedules.Sched_scheduled;
       source = "keeper.toml";
       due_at_unix = now_unix +. 3600.0;
       next_due_at_unix = Some (now_unix +. 3600.0);
@@ -335,13 +335,13 @@ let sample_schedules : Wire_work.schedule_row list =
       payload_keeper_name = Some "wkbl-growth";
       payload_summary = Some "Published daily traffic digest (3,120 visits)";
       last_wake_unix = Some (now_unix -. 86400.0);
-      last_disposition = Wire_work.Wake_succeeded;
+      last_disposition = Wire_schedules.Wake_succeeded;
       observation = None;
     };
     {
       schedule_instance_id = "si-2";
       schedule_id = "sched-leader-patrol";
-      status = Wire_work.Sched_failed;
+      status = Wire_schedules.Sched_failed;
       source = "keeper.toml";
       due_at_unix = now_unix -. 300.0;
       next_due_at_unix = None;
@@ -353,12 +353,12 @@ let sample_schedules : Wire_work.schedule_row list =
       payload_keeper_name = Some "e-masc-the-leader";
       payload_summary = Some "PR stack patrol check";
       last_wake_unix = Some (now_unix -. 300.0);
-      last_disposition = Wire_work.Wake_failed (Some "GitHub API 503");
+      last_disposition = Wire_schedules.Wake_failed (Some "GitHub API 503");
       observation = None;
     };
   ]
 
-let sample_asks : Wire_work.ask_row list =
+let sample_asks : Wire_approvals.ask_row list =
   [
     {
       ask_id = "ask-54340";
@@ -371,7 +371,7 @@ let sample_asks : Wire_work.ask_row list =
             question_id = "q1";
             header = "Merge Native Stack #54340?";
             prompt = "Check board:p-55f0c859abcdef and choose merge action.";
-            mode = Wire_work.Ask_single;
+            mode = Wire_approvals.Ask_single;
             allow_free_text = true;
             free_text_hint = Some "Optional note";
             choices =
@@ -382,11 +382,11 @@ let sample_asks : Wire_work.ask_row list =
               ];
           };
         ];
-      resolution = Wire_work.Ask_open;
+      resolution = Wire_approvals.Ask_open;
     };
   ]
 
-let sample_tool_approvals : Wire_work.held_tool_approval list =
+let sample_tool_approvals : Wire_approvals.held_tool_approval list =
   [
     {
       approval_id = "ta-1";
@@ -401,9 +401,9 @@ let sample_tool_approvals : Wire_work.held_tool_approval list =
     };
   ]
 
-let sample_candle_ledger : Wire_work.candle_ledger =
+let sample_candle_ledger : Wire_candle.candle_ledger =
   {
-    ledger_state = Wire_work.Ledger_present;
+    ledger_state = Wire_candle.Ledger_present;
     total_events = 3;
     balance_error = None;
     policy_configuration = "decay_enabled";
@@ -445,7 +445,7 @@ let sample_candle_ledger : Wire_work.candle_ledger =
           seq = 1;
           at_unix = now_unix -. 7200.0;
           kind =
-            Wire_work.Candle_paid
+            Wire_candle.Candle_paid
               {
                 goal_id = "goal-overhaul";
                 total_milli = 10000;
@@ -457,14 +457,14 @@ let sample_candle_ledger : Wire_work.candle_ledger =
           seq = 2;
           at_unix = now_unix -. 5400.0;
           kind =
-            Wire_work.Candle_equipped
+            Wire_candle.Candle_equipped
               { keeper = "e-masc-the-leader"; slot = "head"; choice = "golden-crown" };
         };
         {
           seq = 3;
           at_unix = now_unix -. 1800.0;
           kind =
-            Wire_work.Candle_unattributed
+            Wire_candle.Candle_unattributed
               {
                 goal_id = "goal-tui-r6";
                 reason = "backlog_fenced";
@@ -559,11 +559,11 @@ let sample_sandboxes : Wire_infra.sandboxes_snapshot =
     unobserved_reasons = [];
   }
 
-let sample_memory_diff : Wire_knowledge.memory_diff =
+let sample_memory_diff : Wire_memory_diff.memory_diff =
   let make_fact ~id ~cat ~text ~heat ~hits =
     {
       event_order = None;
-      Wire_knowledge.added_at_rev = Some 3820;
+      Wire_memory_diff.added_at_rev = Some 3820;
       memory_id = id;
       category = cat;
       origin = "turn:3588";
@@ -574,7 +574,7 @@ let sample_memory_diff : Wire_knowledge.memory_diff =
     }
   in
   {
-    scope = Wire_knowledge.Scope_keeper "e-masc-the-leader";
+    scope = Wire_memory_diff.Scope_keeper "e-masc-the-leader";
     range =
       {
         window = Some "24h";
@@ -594,7 +594,7 @@ let sample_memory_diff : Wire_knowledge.memory_diff =
         unreadable_event_lines = 0;
       };
     body =
-      Wire_knowledge.Keeper_diff
+      Wire_memory_diff.Keeper_diff
         {
           counts =
             {
@@ -623,12 +623,12 @@ let sample_memory_diff : Wire_knowledge.memory_diff =
             [
               make_fact ~id:"m1" ~cat:"constraint"
                 ~text:"Check full Native Stack draft/approval state before ready"
-                ~heat:Wire_knowledge.Heat_hot ~hits:12;
+                ~heat:Wire_memory_diff.Heat_hot ~hits:12;
             ];
           updated =
             [
               {
-                relation = Wire_knowledge.Revision;
+                relation = Wire_memory_diff.Revision;
                 after_source = None;
                 event_order = None;
                 at_rev = Some 3825;
@@ -636,11 +636,11 @@ let sample_memory_diff : Wire_knowledge.memory_diff =
                 before =
                   make_fact ~id:"m2-old" ~cat:"lesson"
                     ~text:"Run full local dune build before push"
-                    ~heat:Wire_knowledge.Heat_warm ~hits:4;
+                    ~heat:Wire_memory_diff.Heat_warm ~hits:4;
                 after =
                   make_fact ~id:"m2-new" ~cat:"lesson"
                     ~text:"Use targeted minimal checks per constitution"
-                    ~heat:Wire_knowledge.Heat_warm ~hits:5;
+                    ~heat:Wire_memory_diff.Heat_warm ~hits:5;
               };
             ];
           retracted =
@@ -659,9 +659,9 @@ let sample_memory_diff : Wire_knowledge.memory_diff =
           invalidated = [];
           writer_status =
             Some
-              (Wire_knowledge.Keeper_writer_active
+              (Wire_memory_diff.Keeper_writer_active
                  {
-                   state = Wire_knowledge.Writer_open;
+                   state = Wire_world_memory.Writer_open;
                    available_act_tokens = [ "resume"; "adopt" ];
                    snapshot_file = None;
                  });
@@ -749,9 +749,9 @@ let make_populated_model ~cols ~rows ~lang =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang () in
   let fleet =
     m0.fleet
-    |> Fleet_store.apply_keepers ~observed_at:now_mono sample_keepers
-    |> Fleet_store.select_keeper "e-masc-the-leader"
-    |> Fleet_store.apply_chat_history ~observed_at:now_mono
+    |> Fleet_roster.apply_keepers ~observed_at:now_mono sample_keepers
+    |> Fleet_roster.select_keeper "e-masc-the-leader"
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:now_mono
          ~keeper:"e-masc-the-leader"
          {
            messages =
@@ -829,14 +829,14 @@ let make_populated_model ~cols ~rows ~lang =
            has_more = false;
            next_cursor = None;
          }
-    |> Fleet_store.start_chat_stream ~keeper:"e-masc-the-leader"
+    |> Fleet_chat_stream.start_chat_stream ~keeper:"e-masc-the-leader"
          ~request_id:"req-live-1"
-    |> Fleet_store.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-live-1"
          (Wire_fleet.Chunk_thinking_delta
             { operation_id = Some "op-1"; delta = "Checking head commit and approvals...";
               owner = { Wire_chat_journal.content_generation = 0; stream_scope = 0 } })
-    |> Fleet_store.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-live-1"
          (Wire_fleet.Chunk_tool_start
             {
@@ -847,7 +847,7 @@ let make_populated_model ~cols ~rows ~lang =
               tool_name = "gh_pr_view";
               args_preview = Some "#54340";
             })
-    |> Fleet_store.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-live-1"
          (Wire_fleet.Chunk_tool_end
             {
@@ -858,7 +858,7 @@ let make_populated_model ~cols ~rows ~lang =
               ok = Some true;
               output_preview = Some "state=OPEN reviewDecision=APPROVED";
             })
-    |> Fleet_store.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-live-1"
          (Wire_fleet.Chunk_text_delta
             {
@@ -868,7 +868,7 @@ let make_populated_model ~cols ~rows ~lang =
             })
   in
   let fleet =
-    Fleet_store.apply_shell ~observed_at:now_mono
+    Fleet_roster.apply_shell ~observed_at:now_mono
       {
         generated_at_unix = Some now_unix;
         project = Some "masc";
@@ -946,10 +946,10 @@ let make_populated_model ~cols ~rows ~lang =
   in
   let knowledge =
     m0.knowledge
-    |> Knowledge_store.set_memory_diff ~keeper:(Some "e-masc-the-leader")
-         ~window:Knowledge_store.Window_24h
+    |> Knowledge_memory_store.set_memory_diff ~keeper:(Some "e-masc-the-leader")
+         ~window:Knowledge_state.Window_24h
          (Observed.known ~observed_at:now_mono sample_memory_diff)
-    |> Knowledge_store.apply_board ~observed_at:now_mono
+    |> Knowledge_board_store.apply_board ~observed_at:now_mono
          {
            posts =
              [
@@ -959,8 +959,8 @@ let make_populated_model ~cols ~rows ~lang =
                  body = "Kickoff";
                  author = "e-masc-the-leader";
                  hearth = Some "ops";
-                 post_kind = Some Wire_knowledge.Automation_post;
-                 visibility = Some Wire_knowledge.Vis_internal;
+                 post_kind = Some Wire_board.Automation_post;
+                 visibility = Some Wire_board.Vis_internal;
                  created_at_unix = now_unix -. 900.0;
                  updated_at_unix = None;
                  score = 5;
@@ -1062,8 +1062,8 @@ let test_keeper_dive_all_tabs () =
                     {
                       m with
                       knowledge =
-                        Knowledge_store.set_memory_view_mode
-                          Knowledge_store.View_diff m.knowledge;
+                        Knowledge_memory_store.set_memory_view_mode
+                          Knowledge_state.View_diff m.knowledge;
                     }
                 | Nav.Keeper_chat
                 | Nav.Keeper_trace
@@ -1250,7 +1250,7 @@ let test_p1_chat_dedup_untyped_tool () =
   let done_reply = "Final persisted answer #9001" in
   let fleet =
     m0.fleet
-    |> Fleet_store.apply_chat_history ~observed_at:now_mono
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:now_mono
          ~keeper:"e-masc-the-leader"
          {
            messages =
@@ -1310,8 +1310,8 @@ let test_p1_chat_dedup_untyped_tool () =
            has_more = false;
            next_cursor = None;
          }
-    |> Fleet_store.start_chat_stream ~keeper:"e-masc-the-leader" ~request_id:"req-done"
-    |> Fleet_store.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
+    |> Fleet_chat_stream.start_chat_stream ~keeper:"e-masc-the-leader" ~request_id:"req-done"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-done"
          (Wire_fleet.Chunk_turn_done
             {
@@ -1333,7 +1333,7 @@ let test_p1_chat_dedup_untyped_tool () =
 let test_p1_inbox_truncated_secrets_scrubbed () =
   let m0 = make_populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
   let render_preview args_preview =
-    let approval : Wire_work.held_tool_approval =
+    let approval : Wire_approvals.held_tool_approval =
       {
         approval_id = "ta-sec";
         tool_call_id = "tc-sec";
@@ -1430,7 +1430,7 @@ let test_p1_inbox_truncated_secrets_scrubbed () =
    that character sits. *)
 let test_tool_approval_card_shows_hidden_characters () =
   let m0 = make_populated_model ~cols:140 ~rows:48 ~lang:Say.Lang_en in
-  let approval : Wire_work.held_tool_approval =
+  let approval : Wire_approvals.held_tool_approval =
     {
       approval_id = "ta-hidden";
       tool_call_id = "tc-hidden";
@@ -1528,7 +1528,7 @@ let test_p1_pipeline_and_tasks_selection_sync () =
 let test_p2_zero_candle_filter_isolation () =
   let m0 = make_populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
   (* 0-supply Candle ledger with 12h half-life *)
-  let zero_ledger : Wire_work.candle_ledger =
+  let zero_ledger : Wire_candle.candle_ledger =
     {
       sample_candle_ledger with
       half_life_sec = Some 43200.0;
@@ -1549,7 +1549,7 @@ let test_p2_zero_candle_filter_isolation () =
     {
       m0 with
       (* Also apply a Keepers filter_query to verify it does NOT leak into Work leaderboards *)
-      fleet = Fleet_store.set_filter "wkbl" m0.fleet;
+      fleet = Fleet_roster.set_filter "wkbl" m0.fleet;
       work =
         m0.work
         |> Work_store.apply_candle_ledger ~observed_at:now_mono zero_ledger
@@ -1610,7 +1610,7 @@ let test_p1_keeper_dive_tool_card_secret_redaction () =
   in
   let fleet =
     m0.fleet
-    |> Fleet_store.apply_chat_history ~keeper:"e-masc-the-leader"
+    |> Fleet_chat_stream.apply_chat_history ~keeper:"e-masc-the-leader"
          ~observed_at:now_mono
          {
            messages =
@@ -1690,9 +1690,9 @@ let test_p1_keeper_dive_tool_card_secret_redaction () =
            has_more = false;
            next_cursor = None;
          }
-    |> Fleet_store.start_chat_stream ~keeper:"e-masc-the-leader"
+    |> Fleet_chat_stream.start_chat_stream ~keeper:"e-masc-the-leader"
          ~request_id:"req-sec"
-    |> Fleet_store.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-sec"
          (Wire_fleet.Chunk_tool_start
             {
@@ -1703,7 +1703,7 @@ let test_p1_keeper_dive_tool_card_secret_redaction () =
               tool_name = "bash_exec";
               args_preview = Some truncated_json_args;
             })
-    |> Fleet_store.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-sec"
          (Wire_fleet.Chunk_tool_end
             {
@@ -1739,7 +1739,7 @@ let test_p2_tool_modes_line_caps () =
   let render_with_out ~rows ~mode out_text =
     let fleet =
       m0.fleet
-      |> Fleet_store.apply_chat_history ~keeper:"e-masc-the-leader"
+      |> Fleet_chat_stream.apply_chat_history ~keeper:"e-masc-the-leader"
            ~observed_at:now_mono
            {
              messages =
@@ -1936,23 +1936,23 @@ let test_p1_chat_transcript_render_parity () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en () in
   let fleet =
     m0.fleet
-    |> Fleet_store.apply_keepers ~observed_at:now_mono [ mk_k "alpha-1" ]
-    |> Fleet_store.set_tools_mode Slash.Tools_results
-    |> Fleet_store.start_chat_stream ~keeper:"alpha-1" ~request_id:"req-p"
-    |> Fleet_store.apply_chat_stream_chunk ~keeper:"alpha-1" ~request_id:"req-p"
+    |> Fleet_roster.apply_keepers ~observed_at:now_mono [ mk_k "alpha-1" ]
+    |> Fleet_transcript_view.set_tools_mode Slash.Tools_results
+    |> Fleet_chat_stream.start_chat_stream ~keeper:"alpha-1" ~request_id:"req-p"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"alpha-1" ~request_id:"req-p"
          (Wire_fleet.Chunk_turn_done
             {
               operation_id = Some "op-p";
               turn_ref = Some "t-p";
               reply = Some "BOTTOM_MARKER_FINAL persisted reply.";
             })
-    |> Fleet_store.apply_chat_history ~observed_at:now_mono ~keeper:"alpha-1"
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:now_mono ~keeper:"alpha-1"
          { messages = msgs; has_more = false; next_cursor = None }
   in
   let m_chat =
     {
       m0 with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_chat fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat fleet;
       nav =
         {
           m0.nav with
@@ -2014,7 +2014,7 @@ let test_p1_chat_transcript_render_parity () =
         {
           m_chat.fleet with
           chat_tools_mode = Slash.Tools_compact;
-          chat_thinking_mode = Fleet_store.Thinking_full;
+          chat_thinking_mode = Fleet_state.Thinking_full;
         };
     }
   in
@@ -2121,14 +2121,14 @@ let test_chat_peer_rows_carry_their_author_and_count_for_scrolling () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en () in
   let fleet =
     m0.fleet
-    |> Fleet_store.apply_keepers ~observed_at:now_mono [ mk_k "alpha-1" ]
-    |> Fleet_store.apply_chat_history ~observed_at:now_mono ~keeper:"alpha-1"
+    |> Fleet_roster.apply_keepers ~observed_at:now_mono [ mk_k "alpha-1" ]
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:now_mono ~keeper:"alpha-1"
          { messages = msgs; has_more = false; next_cursor = None }
   in
   let m_chat =
     {
       m0 with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_chat fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat fleet;
       nav =
         {
           m0.nav with
@@ -2183,15 +2183,15 @@ let test_chat_peer_rows_carry_their_author_and_count_for_scrolling () =
   Alcotest.(check bool) "the direct row carries its Keeper's name" true
     (contains_sub ~needle:"reviewer-2" txt_top);
   let m_inline =
-    { m_home with fleet = Fleet_store.cycle_origin_mode m_home.fleet }
+    { m_home with fleet = Fleet_transcript_view.cycle_origin_mode m_home.fleet }
   in
   Alcotest.(check bool) "inline origin mode still carries the peer's name" true
     (contains_sub ~needle:"leader-1" (render_dive_body m_inline));
-  (* [Keeper_dive.peer_label] decides the route part of that header: a direct
+  (* [Keeper_history_rows.peer_label] decides the route part of that header: a direct
      message is headed by its author alone, and a broadcast by the same author
      with a route after it. *)
   let label surface =
-    Keeper_dive.peer_label Say.Lang_en (Wire_fleet.Peer_keeper "leader-1")
+    Keeper_history_rows.peer_label Say.Lang_en (Wire_fleet.Peer_keeper "leader-1")
       (Some surface)
   in
   Alcotest.(check string) "a direct row is headed by its author alone"
@@ -2248,8 +2248,8 @@ let test_agui_chat_failure_persistence_dedup () =
       m0 with
       fleet =
         m0.fleet
-        |> Fleet_store.apply_keepers ~observed_at:now_mono [ mk_k "alpha-leader" ]
-        |> Fleet_store.apply_chat_history ~observed_at:now_mono
+        |> Fleet_roster.apply_keepers ~observed_at:now_mono [ mk_k "alpha-leader" ]
+        |> Fleet_chat_stream.apply_chat_history ~observed_at:now_mono
              ~keeper:"alpha-leader"
              { messages = [ hist_msg ]; has_more = false; next_cursor = None };
       drafts = Drafts.set_active_keeper "alpha-leader" m0.drafts;
@@ -2434,7 +2434,7 @@ let test_keeper_cadence_window_counts_causes () =
 
 let cadence_schedules json_rows =
   match
-    Wire_work.decode_schedules_snapshot
+    Wire_schedules.decode_schedules_snapshot
       (Yojson.Safe.from_string
          (Printf.sprintf
             {|{"data":{"scheduledAutomation":{"__typename":"ScheduledAutomationPage","requestCount":0,"nextCursor":null,"counts":{"due":0},"wakeCounts":{"succeeded":0,"failed":0},"fsm":{"activeCount":0},"requests":[%s]}}}|}
@@ -2502,7 +2502,7 @@ let test_keeper_cadence_by_next_due () =
   Alcotest.(check (list string)) "earliest next wake first, no next wake last"
     [ "late"; "soon"; "later"; "none" ]
     (List.map
-       (fun (sc : Wire_work.schedule_row) -> sc.schedule_id)
+       (fun (sc : Wire_schedules.schedule_row) -> sc.schedule_id)
        (Keeper_cadence.by_next_due rows))
 
 let test_layer2_ops_cadence_outcomes_and_diagnostics () =
@@ -2534,7 +2534,7 @@ let test_layer2_ops_cadence_outcomes_and_diagnostics () =
   Alcotest.(check int) "cadence rested" 2 w.rested;
   Alcotest.(check int) "cadence failed" 1 w.failed;
 
-  (* 2. Fleet_store.path_rest_for gates on runnable keepers + Keeper_dive renders diagnostic banner *)
+  (* 2. Fleet_roster.path_rest_for gates on runnable keepers + Keeper_dive renders diagnostic banner *)
   let m0 = make_populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
   let extras : Wire_fleet.keeper_roster_extras =
     {
@@ -2563,7 +2563,7 @@ let test_layer2_ops_cadence_outcomes_and_diagnostics () =
       roster_truncated = true;
     }
   in
-  let fleet = Fleet_store.apply_roster_extras extras m0.fleet in
+  let fleet = Fleet_roster.apply_roster_extras extras m0.fleet in
   let m1 =
     {
       m0 with
@@ -2572,15 +2572,15 @@ let test_layer2_ops_cadence_outcomes_and_diagnostics () =
     }
   in
   let leader =
-    match Fleet_store.find_keeper ~name:"e-masc-the-leader" m1.fleet with
+    match Fleet_state.find_keeper ~name:"e-masc-the-leader" m1.fleet with
     | Some k -> k
     | None -> Alcotest.fail "e-masc-the-leader missing in populated model"
   in
   Alcotest.(check bool) "runnable keeper surfaces path_rest" true
-    (Option.is_some (Fleet_store.path_rest_for ~keeper:leader m1.fleet));
+    (Option.is_some (Fleet_roster.path_rest_for ~keeper:leader m1.fleet));
   Alcotest.(check bool) "paused keeper suppresses path_rest" false
     (Option.is_some
-       (Fleet_store.path_rest_for ~keeper:{ leader with paused = true } m1.fleet));
+       (Fleet_roster.path_rest_for ~keeper:{ leader with paused = true } m1.fleet));
   let g_keepers =
     render_to_grid ~cols:140 ~rows:40 (Screen_keepers.render ~model:m1)
   in
@@ -2608,14 +2608,14 @@ let test_layer2_ops_cadence_outcomes_and_diagnostics () =
       m0 with
       attention = Attention.empty;
       work = Work_store.empty;
-      fleet = Fleet_store.apply_roster_extras benign_extras m0.fleet;
+      fleet = Fleet_roster.apply_roster_extras benign_extras m0.fleet;
     }
   in
   Alcotest.(check int) "benign pass/direct_message emits 0 banner rows" 0
     (List.length
        (Model.keeper_diagnostic_banner ~name:"e-masc-the-leader" m_benign));
   (* Layer 3: Empty Work > Inbox renders live server gate_resolved_row 'approve' honestly *)
-  let gate_snap : Wire_work.gate_snapshot =
+  let gate_snap : Wire_gate.gate_snapshot =
     {
       generated_at = Some "2026-11-25T03:00:00Z";
       pending = [];
@@ -2689,7 +2689,7 @@ let history_msg ~id ~role ~content ~thinking ~seconds_ago :
   }
 
 let apply_history keeper messages fleet =
-  Fleet_store.apply_chat_history ~observed_at:now_mono ~keeper
+  Fleet_chat_stream.apply_chat_history ~observed_at:now_mono ~keeper
     { messages; has_more = false; next_cursor = None }
     fleet
 
@@ -2711,7 +2711,7 @@ let make_history_model ~n keepers =
   in
   let messages = List.init n message in
   let fleet =
-    Fleet_store.apply_keepers ~observed_at:now_mono sample_keepers m.fleet
+    Fleet_roster.apply_keepers ~observed_at:now_mono sample_keepers m.fleet
   in
   let fleet =
     List.fold_left
@@ -2729,7 +2729,7 @@ let draw_chat ?history_rows ~cols ~name model =
 let test_chat_history_rows_kept_draw_a_fresh_layout () =
   let name = "e-masc-the-leader" in
   let m = make_history_model ~n:24 [ name ] in
-  let kept = Keeper_dive.History_rows.create () in
+  let kept = Keeper_history_rows.History_rows.create () in
   let fresh = draw_chat ~cols:140 ~name m in
   Alcotest.(check bool) "the stored history is on screen" true
     (contains_sub ~needle:"항목 둘" (grid_all_text fresh));
@@ -2739,14 +2739,14 @@ let test_chat_history_rows_kept_draw_a_fresh_layout () =
     true (grids_draw_the_same fresh first);
   Alcotest.(check bool) "second draw from the kept rows draws the fresh layout"
     true (grids_draw_the_same fresh second);
-  let s = Keeper_dive.History_rows.stats kept in
+  let s = Keeper_history_rows.History_rows.stats kept in
   Alcotest.(check int) "history laid out once" 1 s.misses;
   Alcotest.(check int) "second draw reused the rows" 1 s.hits;
   Alcotest.(check int) "one keeper kept" 1 s.entries
 
 (* The messages the model stores for one keeper. *)
 let stored_history (model : Model.t) keeper =
-  match Fleet_store.String_map.find_opt keeper model.fleet.chat_histories with
+  match Fleet_state.String_map.find_opt keeper model.fleet.chat_histories with
   | Some obs -> (
       match Observed.to_option obs with
       | Some page -> page.messages
@@ -2756,7 +2756,7 @@ let stored_history (model : Model.t) keeper =
 let test_chat_history_rows_are_laid_out_again_when_an_input_changes () =
   let name = "e-masc-the-leader" in
   let m = make_history_model ~n:12 [ name ] in
-  let kept = Keeper_dive.History_rows.create () in
+  let kept = Keeper_history_rows.History_rows.create () in
   ignore (draw_chat ~history_rows:kept ~cols:140 ~name m);
   let with_one_more_message =
     {
@@ -2782,16 +2782,16 @@ let test_chat_history_rows_are_laid_out_again_when_an_input_changes () =
         { m with tz_offset_sec = m.tz_offset_sec + 3600 },
         140 );
       ( "another origin mode",
-        { m with fleet = Fleet_store.cycle_origin_mode m.fleet },
+        { m with fleet = Fleet_transcript_view.cycle_origin_mode m.fleet },
         140 );
       ( "another tools mode",
-        { m with fleet = Fleet_store.set_tools_mode Slash.Tools_results m.fleet },
+        { m with fleet = Fleet_transcript_view.set_tools_mode Slash.Tools_results m.fleet },
         140 );
       ( "expanded turn details",
-        { m with fleet = Fleet_store.toggle_turn_details m.fleet },
+        { m with fleet = Fleet_transcript_view.toggle_turn_details m.fleet },
         140 );
       ( "another thinking mode",
-        { m with fleet = Fleet_store.cycle_thinking_mode m.fleet },
+        { m with fleet = Fleet_transcript_view.cycle_thinking_mode m.fleet },
         140 );
     ]
   in
@@ -2803,7 +2803,7 @@ let test_chat_history_rows_are_laid_out_again_when_an_input_changes () =
         (Printf.sprintf "%s: kept rows draw the fresh layout" what)
         true (grids_draw_the_same fresh from_kept))
     changed;
-  let s = Keeper_dive.History_rows.stats kept in
+  let s = Keeper_history_rows.History_rows.stats kept in
   Alcotest.(check int) "every changed input laid the history out again" 10
     s.misses;
   Alcotest.(check int) "no changed input reused rows laid out for another" 0 s.hits
@@ -2811,17 +2811,17 @@ let test_chat_history_rows_are_laid_out_again_when_an_input_changes () =
 let test_chat_history_rows_keep_the_keepers_drawn_last () =
   let names = [ "e-masc-the-leader"; "code-reviewer"; "wkbl-growth" ] in
   let m = make_history_model ~n:4 names in
-  let kept = Keeper_dive.History_rows.create ~capacity:2 () in
+  let kept = Keeper_history_rows.History_rows.create ~capacity:2 () in
   let draw name = ignore (draw_chat ~history_rows:kept ~cols:140 ~name m) in
   List.iter draw
     [ "e-masc-the-leader"; "code-reviewer"; "e-masc-the-leader"; "wkbl-growth" ];
-  let s = Keeper_dive.History_rows.stats kept in
+  let s = Keeper_history_rows.History_rows.stats kept in
   Alcotest.(check int) "two keepers kept" 2 s.entries;
   Alcotest.(check int) "three histories laid out" 3 s.misses;
   Alcotest.(check int) "the keeper drawn again reused its rows" 1 s.hits;
   Alcotest.(check int) "the keeper drawn longest ago was dropped" 1 s.evictions;
   draw "code-reviewer";
-  let s = Keeper_dive.History_rows.stats kept in
+  let s = Keeper_history_rows.History_rows.stats kept in
   Alcotest.(check int) "a dropped keeper is laid out again" 4 s.misses;
   Alcotest.(check int) "the keeper now drawn longest ago was dropped" 2 s.evictions
 
@@ -2829,7 +2829,7 @@ let test_chat_history_rows_keep_one_slot_per_keeper () =
   let first = "e-masc-the-leader" in
   let second = "code-reviewer" in
   let m = make_history_model ~n:4 [ first; second ] in
-  let kept = Keeper_dive.History_rows.create ~capacity:2 () in
+  let kept = Keeper_history_rows.History_rows.create ~capacity:2 () in
   let draw name model =
     ignore (draw_chat ~history_rows:kept ~cols:140 ~name model)
   in
@@ -2851,7 +2851,7 @@ let test_chat_history_rows_keep_one_slot_per_keeper () =
   let m2 = with_one_more_message m1 in
   draw first m2;
   draw second m;
-  let s = Keeper_dive.History_rows.stats kept in
+  let s = Keeper_history_rows.History_rows.stats kept in
   Alcotest.(check int) "two keepers kept" 2 s.entries;
   Alcotest.(check int) "four histories laid out" 4 s.misses;
   Alcotest.(check int) "the other keeper still has its rows" 1 s.hits;
@@ -2879,14 +2879,14 @@ let test_chat_history_rows_tool_result_refs_cache_and_invalidation () =
     }
   in
   let fleet =
-    Fleet_store.apply_keepers ~observed_at:now_mono sample_keepers m0.fleet
+    Fleet_roster.apply_keepers ~observed_at:now_mono sample_keepers m0.fleet
     |> apply_history keeper [ tool_msg ]
-    |> Fleet_store.set_tools_mode Slash.Tools_full
+    |> Fleet_transcript_view.set_tools_mode Slash.Tools_full
   in
   let base_model =
     { m0 with fleet; keeper_context = Keeper_context_store.empty }
   in
-  let kept = Keeper_dive.History_rows.create () in
+  let kept = Keeper_history_rows.History_rows.create () in
   let check_step ~label ~expect_misses ~expect_hits ~prev_grid model =
     let fresh = draw_chat ~cols:140 ~name:keeper model in
     let from_kept = draw_chat ~history_rows:kept ~cols:140 ~name:keeper model in
@@ -2897,14 +2897,14 @@ let test_chat_history_rows_tool_result_refs_cache_and_invalidation () =
         Alcotest.(check bool) (label ^ ": layout updated from previous state")
           false (grids_draw_the_same prev from_kept)
     | None -> ());
-    let s = Keeper_dive.History_rows.stats kept in
+    let s = Keeper_history_rows.History_rows.stats kept in
     Alcotest.(check int) (label ^ ": misses") expect_misses s.misses;
     Alcotest.(check int) (label ^ ": hits") expect_hits s.hits;
     (* Repeat unchanged frame: must hit with zero additional misses. *)
     let repeat = draw_chat ~history_rows:kept ~cols:140 ~name:keeper model in
     Alcotest.(check bool) (label ^ ": repeated unchanged frame matches") true
       (grids_draw_the_same from_kept repeat);
-    let s2 = Keeper_dive.History_rows.stats kept in
+    let s2 = Keeper_history_rows.History_rows.stats kept in
     Alcotest.(check int) (label ^ ": repeated unchanged frame adds 0 misses")
       expect_misses s2.misses;
     Alcotest.(check int) (label ^ ": repeated unchanged frame records hit")
@@ -2919,7 +2919,7 @@ let test_chat_history_rows_tool_result_refs_cache_and_invalidation () =
   let g0_again = draw_chat ~history_rows:kept ~cols:140 ~name:keeper base_model in
   Alcotest.(check bool) "baseline third unchanged frame matches" true
     (grids_draw_the_same g0 g0_again);
-  let s0 = Keeper_dive.History_rows.stats kept in
+  let s0 = Keeper_history_rows.History_rows.stats kept in
   Alcotest.(check int) "baseline still 1 miss across repeated unchanged frames"
     1 s0.misses;
   Alcotest.(check int) "baseline recorded 2 hits" 2 s0.hits;
@@ -2936,7 +2936,7 @@ let test_chat_history_rows_tool_result_refs_cache_and_invalidation () =
   let kc2 =
     Keeper_context_store.apply_tool_result ~observed_at:now_mono ~keeper
       ~execution_id:eid
-      (Wire_keeper_context.Tool_result_page
+      (Wire_keeper_tool_calls.Tool_result_page
          {
            keeper;
            execution_id = eid;
@@ -2961,7 +2961,7 @@ let test_chat_history_rows_tool_result_refs_cache_and_invalidation () =
   let kc3 =
     Keeper_context_store.apply_tool_result ~observed_at:now_mono ~keeper
       ~execution_id:eid
-      (Wire_keeper_context.Tool_result_page
+      (Wire_keeper_tool_calls.Tool_result_page
          {
            keeper;
            execution_id = eid;
@@ -3006,10 +3006,10 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
   (* 1. Live KEEPER_TOOL_RESULT_READY with output_preview=None & ok=None expands to show Args + status/hydrated Result *)
   let live_fleet =
     m0.fleet
-    |> Fleet_store.apply_chat_history ~observed_at:now_mono ~keeper
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:now_mono ~keeper
          { messages = []; has_more = false; next_cursor = None }
-    |> Fleet_store.start_chat_stream ~keeper ~request_id:"req-ready-1"
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:"req-ready-1"
+    |> Fleet_chat_stream.start_chat_stream ~keeper ~request_id:"req-ready-1"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-ready-1"
          (Wire_fleet.Chunk_tool_start
             {
               operation_id = Some "op-ready-1";
@@ -3019,7 +3019,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
               tool_name = "bash";
               args_preview = Some {|{"cmd":"ls -la"}|};
             })
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:"req-ready-1"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-ready-1"
          (Wire_fleet.Chunk_tool_end
             {
               operation_id = Some "op-ready-1";
@@ -3033,7 +3033,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
   let m_live_loading =
     {
       m0 with
-      fleet = Fleet_store.set_tools_mode Slash.Tools_results live_fleet;
+      fleet = Fleet_transcript_view.set_tools_mode Slash.Tools_results live_fleet;
       keeper_context =
         Keeper_context_store.mark_tool_result_inflight ~keeper
           ~execution_id:"ex-live-1" m0.keeper_context;
@@ -3053,7 +3053,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
       keeper_context =
         Keeper_context_store.apply_tool_result ~observed_at:now_mono ~keeper
           ~execution_id:"ex-live-1"
-          (Wire_keeper_context.Tool_result_page
+          (Wire_keeper_tool_calls.Tool_result_page
              {
                keeper;
                execution_id = "ex-live-1";
@@ -3080,7 +3080,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
   Alcotest.(check bool) "live hydrated card renders hydrated Result content" true
     (contains_sub ~needle:"HYDRATED_LIVE_RESULT_BODY" txt_live_hydrated);
   (* 2. Keeper_tool_calls after tool_stats loads *)
-  let call_row : Wire_keeper_context.tool_call_entry =
+  let call_row : Wire_keeper_tool_calls.tool_call_entry =
     {
       ts_unix = now_unix -. 10.0;
       tool = "bash";
@@ -3088,7 +3088,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
       tool_use_id = Some "tu-p1";
       turn_kind = Some "direct";
       duration_ms = Some 55.0;
-      outcome = Wire_keeper_context.Succeeded;
+      outcome = Wire_keeper_tool_calls.Succeeded;
       failure_class = None;
       execution_mode = None;
       batch_index = None;
@@ -3140,7 +3140,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
     kc_calls_only
     |> Keeper_context_store.apply_tool_result ~observed_at:now_mono ~keeper
          ~execution_id:"exec-page-1"
-         (Wire_keeper_context.Tool_result_page
+         (Wire_keeper_tool_calls.Tool_result_page
             {
               keeper;
               execution_id = "exec-page-1";
@@ -3330,7 +3330,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
     m_live_hydrated.keeper_context
     |> Keeper_context_store.apply_tool_result ~observed_at:now_mono ~keeper
          ~execution_id:"ex-hist-1"
-         (Wire_keeper_context.Tool_result_page
+         (Wire_keeper_tool_calls.Tool_result_page
             {
               keeper;
               execution_id = "ex-hist-1";
@@ -3349,7 +3349,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
             })
     |> Keeper_context_store.apply_tool_result ~observed_at:now_mono ~keeper
          ~execution_id:"ex-trace-1"
-         (Wire_keeper_context.Tool_result_page
+         (Wire_keeper_tool_calls.Tool_result_page
             {
               keeper;
               execution_id = "ex-trace-1";
@@ -3367,8 +3367,8 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
   in
   let fleet_parity =
     live_fleet
-    |> Fleet_store.select_keeper keeper
-    |> Fleet_store.apply_chat_history ~observed_at:now_mono ~keeper
+    |> Fleet_roster.select_keeper keeper
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:now_mono ~keeper
          { messages = parity_msgs; has_more = false; next_cursor = None }
   in
   let parity_cols = 90 in
@@ -3397,7 +3397,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
           m0 with
           viewport = { Model.cols = parity_cols; rows = parity_rows };
           breakpoint = Model.Compact;
-          fleet = Fleet_store.set_tools_mode mode fleet_parity;
+          fleet = Fleet_transcript_view.set_tools_mode mode fleet_parity;
           keeper_context = kc_parity;
           nav =
             {
@@ -3432,11 +3432,11 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
       ("Tools_full", Slash.Tools_full);
     ];
   (* History_rows cache invalidates immediately when /tool-result arrives *)
-  let kept = Keeper_dive.History_rows.create ~capacity:2 () in
+  let kept = Keeper_history_rows.History_rows.create ~capacity:2 () in
   let m_before =
     {
       m0 with
-      fleet = Fleet_store.set_tools_mode Slash.Tools_full fleet_parity;
+      fleet = Fleet_transcript_view.set_tools_mode Slash.Tools_full fleet_parity;
       keeper_context = Keeper_context_store.empty;
     }
   in
@@ -3446,7 +3446,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
   Alcotest.(check bool) "History_rows cache invalidates when /tool-result arrives"
     false (grids_draw_the_same g_before g_after);
   Alcotest.(check int) "History_rows recorded 2 misses across tool-result arrival" 2
-    (Keeper_dive.History_rows.stats kept).misses;
+    (Keeper_history_rows.History_rows.stats kept).misses;
   (* Continuation failure invalidates History_rows, preserves page content,
      and maintains 1:1 count_transcript_rows vs Keeper_dive parity *)
   let kc_parity_err =
@@ -3460,7 +3460,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
         m0 with
         viewport = { Model.cols = parity_cols; rows = parity_rows };
         breakpoint = Model.Compact;
-        fleet = Fleet_store.set_tools_mode Slash.Tools_full fleet_parity;
+        fleet = Fleet_transcript_view.set_tools_mode Slash.Tools_full fleet_parity;
         keeper_context = kc_parity;
         nav =
           {
@@ -3478,7 +3478,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
     in
     m_home
   in
-  let kept_err = Keeper_dive.History_rows.create ~capacity:2 () in
+  let kept_err = Keeper_history_rows.History_rows.create ~capacity:2 () in
   let g_top_ok = draw_chat ~history_rows:kept_err ~cols:120 ~name:keeper m_top_base in
   let m_err_home = { m_top_base with keeper_context = kc_parity_err } in
   let g_top_err = draw_chat ~history_rows:kept_err ~cols:120 ~name:keeper m_err_home in
@@ -3487,7 +3487,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
     (grids_draw_the_same g_top_ok g_top_err);
   Alcotest.(check int)
     "History_rows recorded 2 misses across continuation error" 2
-    (Keeper_dive.History_rows.stats kept_err).misses;
+    (Keeper_history_rows.History_rows.stats kept_err).misses;
   let txt_top_err = grid_all_text g_top_err in
   Alcotest.(check bool)
     "Keeper_chat continuation error preserves page content"
@@ -3509,7 +3509,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
     Keeper_context_store.empty
     |> Keeper_context_store.apply_tool_result ~observed_at:now_mono ~keeper
          ~execution_id:"ex-live-1"
-         (Wire_keeper_context.Tool_result_page
+         (Wire_keeper_tool_calls.Tool_result_page
             {
               keeper;
               execution_id = "ex-live-1";
@@ -3535,7 +3535,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
             ~model:
               {
                 m_live_hydrated with
-                fleet = Fleet_store.set_tools_mode Slash.Tools_full live_fleet;
+                fleet = Fleet_transcript_view.set_tools_mode Slash.Tools_full live_fleet;
                 keeper_context = kc_bearer_hydrated;
               }))
   in
@@ -3558,17 +3558,17 @@ let test_keeper_dive_peer_label_sanitizes_controls () =
   in
   Alcotest.(check string) "strips ANSI/C0/bidi controls and omits control-only channel"
     "minsu · Discord · 연구실"
-    (Keeper_dive.peer_label Say.Lang_ko
+    (Keeper_history_rows.peer_label Say.Lang_ko
        (Peer_external "\x1b[31mminsu\x1b[0m\r\n")
        (discord ~server_name:"\x1b]0;evil\x07연구실\u{202E}"
           ~channel_name:"\x1b[31m\x00\x1f" ()));
   (* The label must tell an agent session apart from a Keeper of the same
      name; the words that mark it are screen text and stay unpinned. *)
   let session_label lang name =
-    Keeper_dive.peer_label lang (Peer_agent_session name) (Some Surface_agent)
+    Keeper_history_rows.peer_label lang (Peer_agent_session name) (Some Surface_agent)
   in
   let keeper_label lang name =
-    Keeper_dive.peer_label lang (Peer_keeper name) (Some Surface_agent)
+    Keeper_history_rows.peer_label lang (Peer_keeper name) (Some Surface_agent)
   in
   List.iter
     (fun lang ->
@@ -3608,29 +3608,29 @@ let test_roster_priority_sort_and_columns () =
   let k_paused = mk "paused" Wire_fleet.Keeper_paused ~paused:true () in
   let k_off = mk "offline" Wire_fleet.Keeper_offline () in
   Alcotest.(check int) "attention rank is 0" 0
-    (Fleet_store.roster_priority_rank ~has_attention:true k_off);
+    (Fleet_roster.roster_priority_rank ~has_attention:true k_off);
   Alcotest.(check int) "failing rank is 1" 1
-    (Fleet_store.roster_priority_rank ~has_attention:false k_fail);
+    (Fleet_roster.roster_priority_rank ~has_attention:false k_fail);
   Alcotest.(check int) "degraded rank is 2" 2
-    (Fleet_store.roster_priority_rank ~has_attention:false k_deg);
+    (Fleet_roster.roster_priority_rank ~has_attention:false k_deg);
   Alcotest.(check int) "runnable path_rest elevates healthy to rank 2" 2
-    (Fleet_store.roster_priority_rank ~has_attention:false ~path_rest:rest
+    (Fleet_roster.roster_priority_rank ~has_attention:false ~path_rest:rest
        k_rest);
   Alcotest.(check int) "paused ignores path_rest" 5
-    (Fleet_store.roster_priority_rank ~has_attention:false ~path_rest:rest
+    (Fleet_roster.roster_priority_rank ~has_attention:false ~path_rest:rest
        k_paused);
   Alcotest.(check int) "working rank is 3" 3
-    (Fleet_store.roster_priority_rank ~has_attention:false k_work);
+    (Fleet_roster.roster_priority_rank ~has_attention:false k_work);
   Alcotest.(check int) "healthy rank is 4" 4
-    (Fleet_store.roster_priority_rank ~has_attention:false k_heal_a);
+    (Fleet_roster.roster_priority_rank ~has_attention:false k_heal_a);
   Alcotest.(check int) "idle rank is 5" 5
-    (Fleet_store.roster_priority_rank ~has_attention:false k_idle);
+    (Fleet_roster.roster_priority_rank ~has_attention:false k_idle);
   Alcotest.(check int) "offline rank is 6" 6
-    (Fleet_store.roster_priority_rank ~has_attention:false k_off);
+    (Fleet_roster.roster_priority_rank ~has_attention:false k_off);
   let fleet =
-    Fleet_store.empty
-    |> Fleet_store.set_wall_unix now_unix
-    |> Fleet_store.apply_keepers ~observed_at:now_mono
+    Fleet_state.empty
+    |> Fleet_roster.set_wall_unix now_unix
+    |> Fleet_roster.apply_keepers ~observed_at:now_mono
          [
            k_off;
            k_idle;
@@ -3642,7 +3642,7 @@ let test_roster_priority_sort_and_columns () =
            k_deg;
            k_fail;
          ]
-    |> Fleet_store.apply_roster_extras
+    |> Fleet_roster.apply_roster_extras
          {
            sandbox_profiles = [];
            candle_balances_milli = [];
@@ -3680,7 +3680,7 @@ let test_roster_priority_sort_and_columns () =
     let rec loop f rem acc =
       if rem = 0 then List.rev acc
       else
-        let f' = Fleet_store.move_selection ~viewport_rows:20 ~delta:1 f in
+        let f' = Fleet_roster.move_selection ~viewport_rows:20 ~delta:1 f in
         loop f' (rem - 1) (f'.selected_keeper :: acc)
     in
     loop f (n - 1) [ f.selected_keeper ]
@@ -3689,16 +3689,16 @@ let test_roster_priority_sort_and_columns () =
   Alcotest.(check (list string))
     "Fleet_companies grouped order prioritizes failing/degraded/path_rest"
     expected_order
-    (names_of (Fleet_store.filtered_keepers fleet));
+    (names_of (Fleet_roster.filtered_keepers fleet));
   Alcotest.(check (list (option string)))
     "Fleet_companies move_selection ~delta:1 walks exact sorted order"
     expected_opts
     (walk_down fleet (List.length expected_order));
-  let fleet_attn = Fleet_store.set_fleet_mode Nav.Fleet_attention fleet in
+  let fleet_attn = Fleet_roster.set_fleet_mode Nav.Fleet_attention fleet in
   Alcotest.(check (list string))
     "Fleet_attention order matches shared comparator"
     expected_order
-    (names_of (Fleet_store.filtered_keepers fleet_attn));
+    (names_of (Fleet_roster.filtered_keepers fleet_attn));
   Alcotest.(check (list (option string)))
     "Fleet_attention move_selection ~delta:1 walks exact sorted order"
     expected_opts
@@ -3739,7 +3739,7 @@ let test_roster_priority_sort_and_columns () =
   let reset_to_first f =
     {
       f with
-      Fleet_store.selected_keeper = Some "healthy-b";
+      Fleet_state.selected_keeper = Some "healthy-b";
       selected_index = 0;
       scroll_offset = 0;
     }
@@ -3748,13 +3748,13 @@ let test_roster_priority_sort_and_columns () =
   Alcotest.(check (list string))
     "Model.rebuild_attention promotes attention-blocked healthy keeper ahead of failing"
     expected_with_attn
-    (names_of (Fleet_store.filtered_keepers fc_attn));
+    (names_of (Fleet_roster.filtered_keepers fc_attn));
   Alcotest.(check (list (option string)))
     "Fleet_companies move_selection ~delta:1 walks attention-blocked keeper first"
     expected_attn_opts
     (walk_down fc_attn (List.length expected_with_attn));
   let fa_attn =
-    Fleet_store.set_fleet_mode Nav.Fleet_attention m_with_ask.fleet
+    Fleet_roster.set_fleet_mode Nav.Fleet_attention m_with_ask.fleet
     |> reset_to_first
   in
   Alcotest.(check (list (option string)))
@@ -3810,7 +3810,7 @@ let () =
           Alcotest.test_case
             "Chat rows from another Keeper carry their author and are counted for scrolling"
             `Quick test_chat_peer_rows_carry_their_author_and_count_for_scrolling;
-          Alcotest.test_case "Keeper_dive.peer_label sanitizes controls"
+          Alcotest.test_case "Keeper_history_rows.peer_label sanitizes controls"
             `Quick test_keeper_dive_peer_label_sanitizes_controls;
           Alcotest.test_case "kept chat history rows draw what a fresh layout draws"
             `Quick test_chat_history_rows_kept_draw_a_fresh_layout;

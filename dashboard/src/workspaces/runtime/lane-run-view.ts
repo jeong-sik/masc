@@ -7,20 +7,6 @@ import type {
   LaneRunSummary,
 } from '../../api/dashboard-exact-lane-runs'
 
-export type LaneRunPassReading = 'running' | 'passed' | 'not_passed'
-
-/** Whether a finished run counts toward the Efficiency pass rate. Each run
- *  kind has its own pass label: an exact run that succeeded, a Task review
- *  that approved, a Goal review that committed. */
-export function laneRunPassReading(run: LaneRunSummary): LaneRunPassReading {
-  if (run.status === 'running') return 'running'
-  switch (run.runKind) {
-    case 'exact_output': return run.status === 'succeeded' ? 'passed' : 'not_passed'
-    case 'task_verification': return run.status === 'approved' ? 'passed' : 'not_passed'
-    case 'goal_verification': return run.status === 'committed' ? 'passed' : 'not_passed'
-  }
-}
-
 /** An exact run whose producer finished but whose completion record did not
  *  reach the registry (lib/exact_lane_run_registry.ml pending completion).
  *  `intendedStatus` is how the run actually ended; `persistenceError` is why

@@ -205,7 +205,6 @@ let test_preregistered_draft_and_ssot_codes () =
     preview_conversation_failures;
   let swept_spot_checks =
     [ C.Revision_conflict, "revision_conflict", 409
-    ; C.Attachment C.Shared_attachment_unavailable, "shared_attachment_unavailable", 503
     ; C.Attachment C.Forbidden_mime, "forbidden_mime", 415
     ; C.Hitl C.Journal_corrupt, "journal_corrupt", 503
     ; C.Hitl C.Tool_approval_reviewer_unauthorized, "tool_approval_reviewer_unauthorized", 403
@@ -506,14 +505,13 @@ let test_of_decode_error () =
       , Jdf.Missing_field { field = "name" }
       , C.Invalid_request
       , [ "field", `String "name" ] )
-    ; ( "duplicate_fields"
-      , Jdf.Duplicate_fields { context = "body"; fields = [ "a"; "b" ] }
+    ; ( "object_mismatch"
+      , Jdf.Object_mismatch
+          { context = "body"; unknown = [ "extra" ]; repeated = []; missing = [ "a"; "b" ] }
       , C.Invalid_request
-      , [ "fields", `List [ `String "a"; `String "b" ] ] )
-    ; ( "unknown_fields"
-      , Jdf.Unknown_fields { context = "body"; fields = [ "extra" ] }
-      , C.Invalid_request
-      , [ "fields", `List [ `String "extra" ] ] )
+      , [ "missing", `List [ `String "a"; `String "b" ]
+        ; "unknown", `List [ `String "extra" ]
+        ] )
     ; ( "field_type_mismatch"
       , Jdf.Field_type_mismatch { field = "hours"; expected = "an int"; actual = "string" }
       , C.Invalid_request

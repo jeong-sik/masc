@@ -183,3 +183,25 @@ val api_error_code_to_string : api_error_code -> string
 val decode_api_error : Yojson.Safe.t -> (api_error, string) result
 (** Decode structured server error JSON [{ "error": { "code"; "message"; ... } }]
     or flat [{ "code"; "error"|"message"; ... }]. *)
+
+val optional_nonnegative_count_field : Yojson.Safe.t -> string -> (int option, string) result
+
+val optional_nonnegative_count : Yojson.Safe.t -> string -> (int, string) result
+
+val nonnegative : what:string -> int -> (int, string) result
+
+val required_text : what:string -> string -> (string, string) result
+
+val nonblank_text : string -> string option
+
+val int_or_0_kc : Yojson.Safe.t -> string -> int
+
+val float_or_0_kc : Yojson.Safe.t -> string -> float
+
+type expected_workspace = {
+  base_path : string;
+  masc_root : string;
+}
+
+val encode_expected_workspace : expected_workspace -> Yojson.Safe.t
+(** Encode [{"base_path": ..., "masc_root": ...}] for workspace precondition checks. *)

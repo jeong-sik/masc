@@ -732,3 +732,39 @@ let decode_api_error json =
       observed_instance;
       observed_workspace_sha256;
     }
+
+let optional_nonnegative_count_field json key =
+  match optional_int_field json key with
+  | Ok (Some n) when n < 0 -> Error (Printf.sprintf "field %S must be >= 0, got %d" key n)
+  | (Ok _ | Error _) as result -> result
+
+let optional_nonnegative_count json key =
+  Result.map (Option.value ~default:0) (optional_nonnegative_count_field json key)
+
+let nonnegative ~what n =
+  if n < 0 then Error (Printf.sprintf "%s must not be negative" what) else Ok n
+
+let required_text ~what text =
+  if String.equal (String.trim text) "" then
+    Error (Printf.sprintf "%s must not be blank" what)
+  else Ok text
+
+let nonblank_text text =
+  match String.trim text with "" -> None | trimmed -> Some trimmed
+
+let int_or_0_kc json key =
+  match optional_int_field json key with Ok (Some n) -> n | Ok None | Error _ -> 0
+
+let float_or_0_kc json key =
+  match optional_finite_float json key with
+  | Ok (Some f) -> f
+  | Ok None | Error _ -> 0.0
+
+type expected_workspace = {
+  base_path : string;
+  masc_root : string;
+}
+
+let encode_expected_workspace (ws : expected_workspace) =
+  `Assoc
+    [ ("base_path", `String ws.base_path); ("masc_root", `String ws.masc_root) ]

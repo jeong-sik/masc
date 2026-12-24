@@ -12,9 +12,8 @@ type sandbox_profile = Keeper_sandbox_config.sandbox_profile =
         (#31340 adopts the guest across turns), and 0.06-0.10s per call
         after that. Network defaults to [Network_none]. *)
   | Remote_ssh
-    (** Execution on a remote host over SSH (Phase 1 lane,
-        docs/superpowers/specs/2026-08-27-openssh-microvm-exec-design.md
-        {e 4.2}). Transport-only: the Docker container knobs are not
+    (** Execution on a remote host over SSH (Phase 1 lane).
+        Transport-only: the Docker container knobs are not
         reproduced, [network_mode = "none"] is rejected at config load
         ([remote_ssh_no_network_mode]), and the only accepted network
         mode is [Network_inherit] (the default). Execute and read dispatch

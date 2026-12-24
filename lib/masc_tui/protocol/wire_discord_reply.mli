@@ -58,6 +58,6 @@ val decode_origin : message:Yojson.Safe.t -> surface:Yojson.Safe.t -> origin opt
 val equal_target : target -> target -> bool
 val path : request -> string
 val identity : request -> target * string
-val encode : workspace:Wire_work.expected_workspace -> request -> Yojson.Safe.t
+val encode : workspace:Wire_common.expected_workspace -> request -> Yojson.Safe.t
 val decode : request -> Yojson.Safe.t -> (state, string) result
 (** Rejects a receipt that names any other operation, Keeper, row, or origin. *)

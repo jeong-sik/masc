@@ -71,7 +71,6 @@ function slackRow(
       gateway_state: 'connected',
       bot_token_present: null,
       trigger_policy: 'mention_or_thread',
-      last_ready_at: '',
       directory: null,
       slackApps: { apps: [...apps], stray_files: [], folder_error: null },
     },

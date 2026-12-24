@@ -360,7 +360,7 @@
  (public_name masc-addon-worker)
  (package masc)
  (libraries masc.addon_worker masc.camera_worker masc.operator_quiz_worker masc.signal_triggers_worker
-  masc.webhook_worker eio eio_main))
+  masc.trpg_table_worker masc.webhook_worker eio eio_main))
 
 (executable
  (name masc_native_addon_launcher)

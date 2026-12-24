@@ -20,6 +20,7 @@
  */
 
 import { html } from '../../lib/html'
+import { NAV_L2_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { graphql } from 'relay-runtime'
@@ -727,7 +728,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
     <div className="ov" data-testid="runtime-quotas-tab">
       <header className="ov-head">
         <div>
-          <h1>런타임 사용량 및 한도</h1>
+          <h1>${resolveCopy(NAV_L2_SEGMENT_COPY.quotas)}</h1>
           <p
             className=${freshness.kind === 'failed' ? 'ov-sub qo-note-failed' : 'ov-sub'}
             role=${headIsAlert ? 'alert' : undefined}

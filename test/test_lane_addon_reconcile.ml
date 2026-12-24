@@ -569,7 +569,7 @@ let test_invalid_inventory_preserves_existing_activity () =
     check bool "a refused record grant is an issue of its declaration" true
       (values "issues" refused_grant |> List.exists (fun issue ->
          text "source_path" issue = path
-         && text "message" issue = "binding.records: visibilities requires a non-empty array"));
+         && text "message" issue = "binding.records: record grant fields mismatch (missing=[visibilities])"));
     check string "a refused record grant preserves the previous owner" id
       (declared_instance config "observer" |> text "instance_id");
     write path bytes;

@@ -16,7 +16,7 @@ function StartChoice({ service }: { readonly service: ModelService }) {
   const label = say(`${service.label} 계정을 부르는 차례`, `Where ${service.label} starts`)
   const first = say('1번 계정부터', 'From account 1')
   const byKeeper = say('Keeper마다 나눠서', 'Spread over Keepers')
-  const eachItsOwn = say('Keeper마다 다른 계정에서 시작합니다.', 'Each Keeper starts at a different account.')
+  const eachItsOwn = say('Keeper를 이 계정들에 나눠 둡니다.', 'Keepers are spread over these accounts.')
   if (service.start !== 'FIRST' && service.start !== 'BY_KEEPER') return null
   if (!mayChange) return service.start === 'BY_KEEPER' && html`<p className="mdl-hint">${eachItsOwn}</p>`
   return html`
@@ -78,7 +78,7 @@ export function ServiceCard({ service }: { readonly service: ModelService }) {
       ${areRanked(service) && html`<${StartChoice} service=${service} />`}
       ${aside.length > 0 && html`
         <div className="mdl-aside">
-          <h4>${service.undecided ? say('꺼 둔 계정', 'Turned off') : say('이름을 적은 순서에서만 씁니다', 'Used only where it is named')}</h4>
+          <h4>${service.undecided ? say('꺼 둔 계정', 'Turned off') : say('평소에는 빼 둡니다', 'Kept aside')}</h4>
           <ul className="mdl-accounts">${aside.map((account) => row(account, null))}</ul>
         </div>
       `}

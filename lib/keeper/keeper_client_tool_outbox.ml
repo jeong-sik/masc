@@ -718,6 +718,32 @@ let by_address_text ~receipt_count ~tool_counts ~artifact_reader_available refer
     ; "\n"
     ; reading ]
 
+let receipt_tool_names carrier =
+  Receipts.fold (fun _ entry names ->
+    let* names = names in
+    let* name = tool_name_of entry in
+    Ok (name :: names)) carrier.carried_entries (Ok [])
+  |> Result.map List.rev
+
+(* It names no receipt to read back. The text outlives every compaction, so an
+   instruction to read the receipts again would refill the window each time. *)
+let standing_notice carrier =
+  if Receipts.is_empty carrier.carried_entries then Ok None
+  else
+    let* names = receipt_tool_names carrier in
+    Ok (Some (String.concat ""
+      [ Printf.sprintf "MASC notice on earlier tool calls. Results of earlier tool calls \
+          waiting for this conversation when this system prompt was written: %d. A result may \
+          be a failure, a refusal before execution, or a command that may not have started. A \
+          compacted conversation may no longer hold them.\n"
+          (Receipts.cardinal carrier.carried_entries)
+      ; "Results per tool, in order of first appearance: "
+      ; Yojson.Safe.to_string
+          (`Assoc (List.map (fun (name, count) -> name, `Int count) (tool_counts names)))
+      ; "\nA count does not say which call did what. Before a call that would repeat an earlier \
+         effect, check the current state, and do not repeat a completed effect. This notice \
+         does not forbid new calls and does not cover calls made later.\n" ]))
+
 (* The address form carries the inline text behind one blob, labelled plain
    text: blob maintenance opens only artifact-manifest blobs, so it never
    parses this one. Its length is measured with a planned marker, which is as
@@ -738,12 +764,9 @@ let switch_to_address carrier =
     Ok Keeper_memory_delivery_reprojection.Unchanged
   | Keeper_scheduling_laws.Csd_reproject_to_address ->
     let inline = String.concat "\n\n" carrier.inline_context in
-    let* tool_names = Receipts.fold (fun _ entry names ->
-        let* names = names in
-        let* name = tool_name_of entry in
-        Ok (name :: names)) carrier.carried_entries (Ok []) in
+    let* tool_names = receipt_tool_names carrier in
     let text = by_address_text ~receipt_count:(Receipts.cardinal carrier.carried_entries)
-        ~tool_counts:(tool_counts (List.rev tool_names))
+        ~tool_counts:(tool_counts tool_names)
         ~artifact_reader_available:carrier.artifact_reader_available in
     let* planned = Tool_output.make_artifact_ref ~sha256:planned_sha256
         ~bytes:(String.length inline) ~preview:carrier_preview ~mime:host_text_mime

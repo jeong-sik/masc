@@ -38,17 +38,25 @@ val timeline_call : Yojson.Safe.t -> (timeline_call, string) result
 (** Retain only timeline fields and the explicit Keeper and trace identity.
     Raw inputs, outputs and private envelope references are excluded. *)
 
-val live_pending_approval_timeline_event :
-  Yojson.Safe.t -> Yojson.Safe.t option
+(** The events below keep a row whose recorded time is missing, repeated or
+    outside the calendar. Such an event is dated [observed_at_unix], is marked
+    [observation_only], and says in its summary that the time was unreadable. *)
 
-val approval_event_timeline_event : Yojson.Safe.t -> Yojson.Safe.t option
+val live_pending_approval_timeline_event :
+  observed_at_unix:float -> Yojson.Safe.t -> Yojson.Safe.t
+
+val approval_event_timeline_event :
+  observed_at_unix:float -> Yojson.Safe.t -> Yojson.Safe.t option
+(** [None] when the row names no event. *)
 
 val decision_time : Yojson.Safe.t -> float option
 val receipt_time : Yojson.Safe.t -> float option
 
-val decision_timeline_event : ?next_human_action:string -> Yojson.Safe.t -> Yojson.Safe.t option
+val decision_timeline_event :
+  ?next_human_action:string -> observed_at_unix:float -> Yojson.Safe.t -> Yojson.Safe.t option
+(** [None] unless the row is a turn with a known outcome and a turn number. *)
 
-val transition_timeline_event : Yojson.Safe.t -> Yojson.Safe.t option
+val transition_timeline_event : observed_at_unix:float -> Yojson.Safe.t -> Yojson.Safe.t
 
 val receipt_timeline_event : ?next_human_action:string -> Yojson.Safe.t -> Yojson.Safe.t option
 

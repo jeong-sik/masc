@@ -476,12 +476,13 @@ let record_path ~base_path ~keeper_name ~kind ~media_type ~source ~reader =
        source.Agent_core.History.sha256 key_digest)
 ;;
 
-let exact_keys expected fields =
-  List.sort String.compare (List.map fst fields) = List.sort String.compare expected
-;;
-
 let same_identity_json (identity : reader_identity) = function
-  | `Assoc fields when exact_keys ["id"; "revision"] fields ->
+  | `Assoc fields
+    when Result.is_ok
+           (Json_decode_fields.object_members
+              ~context:"reader identity"
+              ~required:[ "id"; "revision" ]
+              fields) ->
     List.assoc_opt "id" fields = Some (`String identity.id)
     && List.assoc_opt "revision" fields = Some (`String identity.revision)
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> false
@@ -502,9 +503,14 @@ let load_reading ~base_path ~keeper_name ~kind ~media_type ~source ~reader =
         | exception Yojson.Json_error detail ->
           Log.Keeper.warn "media reading: stored reading corrupt at %s: %s" path detail;
           None
-        | `Assoc fields when exact_keys
-            ["schema_version"; "kind"; "media_type"; "source_sha256";
-             "source_bytes"; "reader"; "status"; "text"] fields ->
+        | `Assoc fields
+          when Result.is_ok
+                 (Json_decode_fields.object_members
+                    ~context:"stored reading"
+                    ~required:
+                      [ "schema_version"; "kind"; "media_type"; "source_sha256"
+                      ; "source_bytes"; "reader"; "status"; "text" ]
+                    fields) ->
           let expected =
             [ "schema_version", `Int 2
             ; "kind", `String (kind_to_string kind)

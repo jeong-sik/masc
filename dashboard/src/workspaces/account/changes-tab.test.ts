@@ -29,7 +29,7 @@ function urlOf(input: RequestInfo | URL): string {
 const EMPTY_TEXT = '접근을 바꾼 기록이 아직 없습니다.'
 const OLDER_TEXT = '이보다 오래된 기록은 서버의 authz.jsonl 에 있습니다'
 
-describe('Account → Activity Log tab', () => {
+describe('Account → 접근 변경 tab', () => {
   let container: HTMLDivElement
 
   beforeEach(() => {
@@ -83,7 +83,7 @@ describe('Account → Activity Log tab', () => {
 
     expect(urls).toEqual(['/api/v1/auth/changes'])
     expect(container.querySelector('[data-testid="account-changes-tab"]')).not.toBeNull()
-    expect(container.querySelector('h2')?.textContent).toBe('활동 기록 (3)')
+    expect(container.querySelector('h2')?.textContent).toBe('접근 변경 (3)')
 
     const first = container.querySelector('[data-change-seq="30"]')!
     expect(first.textContent).toContain(formatChangeTime(1_790_000_000_000 - 30 * 60_000))
@@ -163,7 +163,7 @@ describe('Account → Activity Log tab', () => {
     expect(loadMoreButton()).toBeNull()
     expect(container.querySelector('[data-testid="account-changes-older"]')?.textContent).toBe(OLDER_TEXT)
     expect(container.querySelector('[data-testid="account-changes-head"]')?.textContent).toBe('기록 머리 #6 · bbbbbbbb')
-    expect(container.querySelector('h2')?.textContent).toBe('활동 기록 (5)')
+    expect(container.querySelector('h2')?.textContent).toBe('접근 변경 (5)')
   })
 
   it('shows the older notice only when the ring is spent: older without more', async () => {
@@ -292,7 +292,7 @@ describe('Account → Activity Log tab', () => {
   })
 })
 
-describe('Account → Activity Log registration', () => {
+describe('Account → 접근 변경 registration', () => {
   it('is an Admin-only tab at /account/changes, in the routes, the navigation and the command palette', () => {
     expect(ROUTE.accountChanges).toBe('/account/changes')
     const resolved = resolveRoute(ROUTE.accountChanges)
@@ -302,7 +302,7 @@ describe('Account → Activity Log registration', () => {
 
     const account = WORKSPACE_NAV.find((workspace) => workspace.id === 'account')!
     expect(ACCOUNT_SUBROUTES.find((tab) => tab.id === 'changes')).toMatchObject({
-      label: '활동 기록',
+      label: '접근 변경',
       path: '/account/changes',
       access: 'admin',
     })

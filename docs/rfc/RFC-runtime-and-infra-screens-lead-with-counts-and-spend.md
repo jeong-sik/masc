@@ -86,7 +86,6 @@ related: ["quotas-says-who-works-what-is-usable-and-when-limits-free"]
 - `bucket_metric`(`lib/model_inference_metrics/model_inference_metrics_entry.ml:56`)은 턴 수·성공·오류·지연·비용·캐시 비율을 싣는다. 토큰은 캐시를 함께 보고한 행의 입력·캐시 읽기 합(`b_cached_input`)뿐이다. 캐시를 보고하지 않은 행의 입력과 모든 출력은 버킷에 없다.
 - TUI 버킷 디코더는 이미 `input_tokens`·`output_tokens`·`cache_read_tokens` 를 읽는다(`lib/masc_tui/protocol/wire_runtime.ml:1208`). 서버가 이 필드를 보내지 않아 늘 비어 있다.
 - 런타임별 기록은 버킷이 늘 비어 있다(`model_inference_metrics_aggregate.ml:227` 의 `buckets = []`).
-- Efficiency 의 「Token Velocity」 그래프는 이름과 달리 버킷당 요청 수를 그린다.
 - 그래서 시간당 토큰 소비를 어느 화면도 보일 수 없다.
 
 ### 1.4 Infra 세 탭
@@ -287,7 +286,6 @@ PR B(`main` 에서 따로): D5 Infra 세 탭. 서버 변경에 기대지 않는�
   - 미리 모아 둔 기록이 생긴 뒤에 그린다.
 - Efficiency 탭:
   - attempt 행이 이름이 가려진 `runtime` 칸 하나에 모인다.
-  - 「Token Velocity」 그래프가 요청 수를 그린다.
 - 분당 최고 속도. 분당 한도를 선언한 런타임이 생기면 그 옆에 둔다.
 - 읽기의 비용. 장부 디코더가 비용이 「알려진 값」인지 「보고 없음」인지를 타입으로 내야 한다. 지금은 행의 `cost_usd_source`·`cost_status_reason` 문자열을 keeper_efficiency 가 따로 읽는다(`lib/keeper_efficiency/keeper_efficiency.ml:189`). 그 판정을 `Cost_ledger` 한 곳으로 옮긴 뒤 읽기의 비용을 더한다.
 - 입력 대기 결과로 끝난 턴의 decision 이 결과를 `success` 로 적고 번호를 비운다(D1). 결과를 그대로 적어야 읽는 쪽이 이 행을 거절하지 않는다.

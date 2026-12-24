@@ -1,56 +1,14 @@
-open Masc_domain
-
-(* Re-export cache types and helpers from sub-module *)
-include Server_dashboard_http_cache
-
-let shell_surface_cache_ttl_s = Server_dashboard_http_core_cache.shell_surface_cache_ttl_s
-
-type dashboard_compute_mode =
-      Server_dashboard_http_runtime_support.dashboard_compute_mode =
-  | Inline_shared
-  | Offloaded_readonly
-
-(* Dashboard runtime helpers extracted to
-   [Server_dashboard_http_core_runtime] (godfile decomp). *)
-let run_dashboard_compute = Server_dashboard_http_core_runtime.run_dashboard_compute
-
-(* ================================================================ *)
-(* Dashboard Data (Batch API)                                       *)
-(* ================================================================ *)
-
-include Dashboard_http_helpers
-include Dashboard_http_keeper
-
-let shell_warmed = Server_dashboard_http_core_cache.shell_warmed
-let shell_warming = Server_dashboard_http_core_cache.shell_warming
-let last_good_shell = Server_dashboard_http_core_cache.last_good_shell
-let last_good_shell_light = Server_dashboard_http_core_cache.last_good_shell_light
-let with_dashboard_timeout = Server_dashboard_http_core_cache.with_dashboard_timeout
-let dashboard_cache_key = Server_dashboard_http_core_cache.dashboard_cache_key
-
-
-let json_assoc_int_opt = Server_dashboard_http_core_json.json_assoc_int_opt
-(* Operator query-JSON + envelope metadata helpers extracted to
-   [Server_dashboard_http_core_operator_query] (godfile decomp). *)
-let start_operator_snapshot_refresh_loop = Server_dashboard_http_core_snapshot_refresh.start_operator_snapshot_refresh_loop
-
-let start_operator_digest_refresh_loop = Server_dashboard_http_core_digest_refresh.start_operator_digest_refresh_loop
-
-let operator_snapshot_http_json = Server_dashboard_http_core_operator_snapshot_http.operator_snapshot_http_json
-
-let operator_snapshot_for_actor_http_json =
-  Server_dashboard_http_core_operator_snapshot_http.operator_snapshot_for_actor_http_json
-
-let operator_digest_http_json = Server_dashboard_http_core_operator_digest_http.operator_digest_http_json
-
-let operator_digest_for_actor_http_json =
-  Server_dashboard_http_core_operator_digest_http.operator_digest_for_actor_http_json
+let json_assoc_int_opt key json =
+  match Json_util.assoc_member_opt key json with
+  | Some (`Int value) -> Some value
+  | Some (`Float value) -> Some (int_of_float value)
+  | _ -> None
+;;
 
 let dashboard_shell_status_json =
   Server_dashboard_http_core_entities.dashboard_shell_status_json
 ;;
 
-let dashboard_tasks_safe = Server_dashboard_http_core_entities.dashboard_tasks_safe
 let dashboard_agents_safe = Server_dashboard_http_core_entities.dashboard_agents_safe
 
 let dashboard_general_agent_count =
@@ -63,88 +21,13 @@ let dashboard_general_agent_count_light =
 
 let provider_capacity_json = Server_dashboard_http_core_entities.provider_capacity_json
 
-(* #10544: light mode skips the full board scan, so it should also have a smaller wall-clock
-   budget. Pre-fix both modes shared the 16s timeout (post-#9766 8→16
-   bump for the full path), which masked any "light isn't really light"
-   regression — the operator cannot tell from log noise alone whether
-   light is genuinely under-scoped or has accidentally taken on full's
-   work. Splitting the budget makes that distinction visible: a light
-   timeout means "light path is doing too much"; a full timeout means
-   "the full path needs more headroom or a real perf fix". *)
-let dashboard_shell_timeout_s = Env_config_runtime.Dashboard.shell_timeout_sec
-let dashboard_shell_light_timeout_s = Env_config_runtime.Dashboard.shell_light_timeout_sec
-
-(* Grace period after shell timeout during startup — allows the first
-   snapshot to arrive before the dashboard reports "not ready". *)
-let startup_grace_period_s = 10.0
-
-let dashboard_shell_timeout_for ~light =
-  if light then dashboard_shell_light_timeout_s () else dashboard_shell_timeout_s ()
-;;
-
-let dashboard_shell_cache_prefix (config : Workspace.config) =
-  Printf.sprintf "shell:workspace=%s:" config.base_path
-;;
-
-let dashboard_shell_cache_key ?(light = false) (config : Workspace.config) =
-  Printf.sprintf
-    "%sworkspace=%s:mode=%s"
-    (dashboard_shell_cache_prefix config)
-    config.workspace_path
-    (if light then "light" else "full")
-;;
-
-let dashboard_shell_paths_json = Server_dashboard_http_core_shell_bootstrap.dashboard_shell_paths_json
-let dashboard_shell_bootstrap_json = Server_dashboard_http_core_shell_bootstrap.dashboard_shell_bootstrap_json
-
-let dashboard_shell_last_good_with_source ~light () =
-  let full_last_good () =
-    match Atomic.get last_good_shell with
-    | `Assoc [] -> None
-    | json -> Some (json, "last_good")
-  in
-  if light
-  then (
-    match Atomic.get last_good_shell_light with
-    | `Assoc [] -> full_last_good ()
-    | json -> Some (json, "last_good_light"))
-  else full_last_good ()
-;;
-
-let remember_dashboard_shell_last_good ~light json =
-  if light
-  then Atomic.set last_good_shell_light json
-  else Atomic.set last_good_shell json
-;;
-
-module Shell_projection_trace = Server_dashboard_shell_projection_trace
-
-type shell_projection_trace_status =
-  Shell_projection_trace.shell_projection_trace_status =
-  | Shell_trace_running
-  | Shell_trace_finished
-  | Shell_trace_failed
-
-let shell_projection_trace_start = Shell_projection_trace.start
-let shell_projection_trace_start_projection = Shell_projection_trace.start_projection
-let shell_projection_trace_finish_projection = Shell_projection_trace.finish_projection
-let shell_projection_trace_finish = Shell_projection_trace.finish
-let shell_projection_trace_diagnostics = Shell_projection_trace.diagnostics
-let shell_projection_trace_log = Shell_projection_trace.log
-
-(* Mapping from internal projection labels to Server_timing phases.
-   Known dedicated phases map to typed constructors; secondary projections such
-   as [persisted_keepers] and [scorecard_24h] emit as [Custom label] so they
-   still surface in Server-Timing headers rather than vanishing silently. *)
-let shell_projection_label_to_phase : string -> Server_timing.phase = function
-  | "status" -> Projection_status
-  | "agents" -> Projection_agents
-  | "tasks" -> Projection_tasks
-  | "keepers" -> Projection_keepers
-  | "configured_keepers" -> Projection_configured_keepers
-  | "config_resolution" -> Projection_config_resolution
-  | "runtime_resolution" -> Projection_runtime_resolution
-  | other -> Custom other
+let dashboard_shell_paths_json (config : Workspace.config) : Yojson.Safe.t =
+  Server_base_path_diagnostics.detect
+    ?input_base_path:(Server_startup_state.input_base_path ())
+    ~effective_base_path:config.base_path
+    ~effective_masc_root:(Workspace.masc_dir config)
+    ()
+  |> Server_base_path_diagnostics.to_yojson
 ;;
 
 let parse_rfc3339_unix (s : string) : float option =
@@ -230,11 +113,6 @@ let task_scorecard ~now tasks =
     ]
 ;;
 
-let tasks_24h_rollup_json ~now tasks : Yojson.Safe.t =
-  let _, fields = task_scorecard ~now tasks in
-  `Assoc fields
-;;
-
 let keeper_groups_to_json (groups : Keeper_types_profile.keeper_group list) : Yojson.Safe.t =
   `List
     (List.map
@@ -245,10 +123,6 @@ let keeper_groups_to_json (groups : Keeper_types_profile.keeper_group list) : Yo
             ; "keepers", `List (List.map (fun s -> `String s) g.keepers)
             ])
        groups)
-;;
-
-let keeper_groups_json (keepers : (string * string option) list) : Yojson.Safe.t =
-  Keeper_types_profile.group_keepers keepers |> keeper_groups_to_json
 ;;
 
 let keeper_groups_of_snapshot snapshot configured_names =
@@ -374,177 +248,125 @@ type shell_inputs =
   ; paths : Yojson.Safe.t
   }
 
-let shell_resolutions ~light ~fleet ~profiles ~count_running ~project config =
-  if light then (
-    let (runtime, _), elapsed =
-      project "runtime_resolution" (fun () ->
-        Server_dashboard_http_runtime_info.shell_light_runtime_resolution ~profiles ~fleet config,
-        None)
+(* A projection the shell can do without: when it fails, the rest of the
+   answer stands and this part is null. *)
+let resolution_section label read =
+  Cancel_safe.protect
+    ~on_exn:(fun exn ->
+      Log.Dashboard.error "dashboard %s section failed: %s" label (Printexc.to_string exn);
+      `Null, None)
+    read
+;;
+
+let shell_resolutions ~light ~fleet ~profiles ~count_running config =
+  if light
+  then (
+    let runtime, _ =
+      resolution_section "runtime_resolution" (fun () ->
+        ( Server_dashboard_http_runtime_info.shell_light_runtime_resolution ~profiles ~fleet config
+        , None ))
     in
-    let active = Option.value ~default:0 (json_assoc_int_opt "keeper_fibers" runtime) in
-    (active, 0), (`Null, 0), (runtime, elapsed), None)
+    Option.value ~default:0 (json_assoc_int_opt "keeper_fibers" runtime), `Null, runtime, None)
   else (
-    (* Only these two projections can overlap. A failure in one section,
-       including timing it, leaves the other result intact. Cancellation
-       still unwinds the pair. *)
-    let section label read () =
-      Cancel_safe.protect
-        ~on_exn:(fun exn ->
-          Log.Dashboard.error "dashboard %s section failed: %s" label (Printexc.to_string exn);
-          (`Null, None), 0)
-        (fun () -> project label read)
-    in
-    let ((resolved, _), resolve_ms), ((runtime, fleet), runtime_ms) =
+    let (resolved, _), (runtime, fleet) =
       Eio.Fiber.pair
-        (section "config_resolution" (fun () -> Config_dir_resolver.(resolve () |> to_json), None))
-        (section "runtime_resolution" (fun () ->
-           Server_dashboard_http_runtime_info.shell_runtime_resolution config))
+        (fun () ->
+           resolution_section "config_resolution" (fun () ->
+             Config_dir_resolver.(resolve () |> to_json), None))
+        (fun () ->
+           resolution_section "runtime_resolution" (fun () ->
+             Server_dashboard_http_runtime_info.shell_runtime_resolution config))
     in
     (* The full fleet has already read the persisted entries. A missing
        or failed runtime section leaves the independent count available. *)
-    let keepers = count_running fleet in
-    keepers, (resolved, resolve_ms), (runtime, runtime_ms), fleet)
+    count_running fleet, resolved, runtime, fleet)
 ;;
 
-let render_shell ?timing ~light ~inputs (config : Workspace.config) =
-  let cache_key = dashboard_shell_cache_key ~light config in
-  let trace = shell_projection_trace_start ~cache_key in
-  let started_at = Unix.gettimeofday () in
-  let record_timing label elapsed_ms =
-    match timing with
-    | None -> ()
-    | Some t ->
-      Server_timing.record_ms t (shell_projection_label_to_phase label)
-        (float_of_int elapsed_ms)
-  in
-  let measure_ms label f =
-    shell_projection_trace_start_projection trace label;
-    let t0 = Unix.gettimeofday () in
-    match f () with
-    | value ->
-      let elapsed_ms = int_of_float ((Unix.gettimeofday () -. t0) *. 1000.0) in
-      shell_projection_trace_finish_projection trace label elapsed_ms;
-      record_timing label elapsed_ms;
-      value, elapsed_ms
-    | exception (Eio.Cancel.Cancelled _ as exn) ->
-      (* Keep the active projection marker for timeout fallback diagnostics. *)
-      raise exn
-    | exception exn ->
-      let elapsed_ms = int_of_float ((Unix.gettimeofday () -. t0) *. 1000.0) in
-      shell_projection_trace_finish_projection trace label elapsed_ms;
-      record_timing label elapsed_ms;
-      raise exn
-  in
-  (* These timings cover the work done by this view. The first read includes
-     the task rollup and unanswered rejections. The paired light view measures
-     access to the captured values, without charging the read twice. *)
+let render_shell ~light ~inputs (config : Workspace.config) =
+  let now = Unix.gettimeofday () in
   let shared read select =
     match inputs with
     | None -> read ()
     | Some (captured : shell_inputs) -> select captured
   in
-  let common label read select =
-    measure_ms label (fun () -> shared read select)
+  (* Cold workspaces lazily materialize workspace/keeper state on first access.
+     Keep those stateful reads sequential so one failing init path does not
+     cancel sibling fibers and poison shared Eio mutexes. Only the two
+     resolutions, which are safe to drop to [`Null], overlap. *)
+  let status = shared (fun () -> dashboard_shell_status_json config) (fun s -> s.status) in
+  let general_agents =
+    if light
+    then dashboard_general_agent_count_light config
+    else dashboard_general_agent_count (dashboard_agents_safe config)
   in
-  let measure_json_projection label f =
-    measure_ms label (fun () ->
-      try f () with
-      | Eio.Cancel.Cancelled _ as e -> raise e
-      | exn ->
-        Log.Server.warn
-          "dashboard shell %s projection failed: %s"
-          label
-          (Printexc.to_string exn);
-        `Null, None)
+  let tasks = shared (fun () -> read_shell_tasks ~now config) (fun s -> s.tasks) in
+  let persisted_keepers =
+    shared (fun () -> Dashboard_http_keeper.keeper_count config) (fun s -> s.persisted_keepers)
   in
-  match
-    (* Cold workspaces lazily materialize workspace/keeper state on first access.
-       Keep those stateful reads sequential so one failing init path does not
-       cancel sibling fibers and poison shared Eio mutexes. Retain parallelism
-       only for projection-style reads that are safe to drop to `Null`. *)
-    let status_json, status_ms =
-      common "status" (fun () -> dashboard_shell_status_json config) (fun s -> s.status)
-    in
-    let general_agents, agents_ms =
-      if light
-      then measure_ms "agents" (fun () -> dashboard_general_agent_count_light config)
-      else (
-        let agents, agents_ms =
-          measure_ms "agents" (fun () -> dashboard_agents_safe config)
-        in
-        dashboard_general_agent_count agents, agents_ms)
-    in
-    let tasks, tasks_ms =
-      common "tasks" (fun () -> read_shell_tasks ~now:started_at config) (fun s -> s.tasks)
-    in
-    let persisted_keepers, persisted_keepers_ms =
-      common "persisted_keepers" (fun () -> keeper_count config) (fun s -> s.persisted_keepers)
-    in
-    let profiles, configured_keepers_ms =
-      common "configured_keepers"
-        (fun () -> Server_routes_http_runtime_health_fleet.read_shell_profiles config)
-        (fun s -> s.profiles)
-    in
-    let profile_snapshot = Server_routes_http_runtime_health_fleet.shell_profile_snapshot profiles in
-    let configured_names =
-      (Keeper_types_profile.snapshot_configured_keeper_names profile_snapshot :> string list)
-    in
-    let configured_keepers = List.length configured_names in
-    let (active_keepers, keepers_ms),
-        (config_resolution_json, config_resolution_ms),
-        (runtime_resolution_json, runtime_resolution_ms), fleet =
-      shell_resolutions ~light ~profiles ~fleet:(Option.bind inputs (fun s -> s.fleet))
-        ~count_running:(fun fleet ->
-          measure_ms "keepers" (fun () ->
-            match Option.bind fleet (Server_routes_http_runtime_health_fleet.paired_running_count ~config) with
-            | Some count -> count
-            | None -> running_keeper_count config))
-        ~project:measure_json_projection config
-    in
-    let (scorecard_24h_json, turns_24h, cost_24h), scorecard_24h_ms =
-      measure_ms "scorecard_24h" (fun () ->
-        let turns_24h_opt =
-          shared
-            (fun () ->
-               fleet_turns_24h_from_pulse ~now:started_at ~base_path:config.base_path configured_names)
-            (fun s -> s.turns_24h)
-        in
-        let verif_passed_opt, verif_rejected_opt =
-          match verifications_24h_of_events ~config ~now:started_at ~light with
-          | Some (passed, rejected) -> Some passed, Some rejected
-          | None -> None, None
-        in
-        let board_posts_opt =
-          board_posts_24h_in_process ~config ~now:started_at ~light
-        in
-        let cost_24h_opt =
-          shared
-            (fun () -> cost_24h_usd_in_process ~base_path:config.base_path ~now:started_at)
-            (fun s -> s.cost_24h)
-        in
-        let additive_fields =
-          (match turns_24h_opt with
-           | Some turns_24h -> [ "turns_24h", `Int turns_24h ]
-           | None -> [])
-          @ tasks.rejections
-          @ [ "verifications_passed_24h", Json_util.int_opt_to_json verif_passed_opt
-            ; "verifications_rejected_24h", Json_util.int_opt_to_json verif_rejected_opt
-            ; "board_posts_24h", Json_util.int_opt_to_json board_posts_opt
-            ; "cost_24h_usd", Json_util.float_opt_to_json cost_24h_opt
-            ]
-        in
-        `Assoc (tasks.scorecard @ additive_fields), turns_24h_opt, cost_24h_opt)
-    in
-    let groups =
-      shared (fun () -> keeper_groups_of_snapshot profile_snapshot configured_names) (fun s -> s.groups)
-    in
-    shell_projection_trace_finish trace Shell_trace_finished;
-    let paths = shared (fun () -> dashboard_shell_paths_json config) (fun s -> s.paths) in
-    { status = status_json; tasks; persisted_keepers; profiles
-    ; fleet; turns_24h; cost_24h; groups; paths },
-    (`Assoc
+  let profiles =
+    shared
+      (fun () -> Server_routes_http_runtime_health_fleet.read_shell_profiles config)
+      (fun s -> s.profiles)
+  in
+  let profile_snapshot =
+    Server_routes_http_runtime_health_fleet.shell_profile_snapshot profiles
+  in
+  let configured_names =
+    (Keeper_types_profile.snapshot_configured_keeper_names profile_snapshot :> string list)
+  in
+  let active_keepers, config_resolution, runtime_resolution, fleet =
+    shell_resolutions
+      ~light
+      ~profiles
+      ~fleet:(Option.bind inputs (fun s -> s.fleet))
+      ~count_running:(fun fleet ->
+        match
+          Option.bind fleet
+            (Server_routes_http_runtime_health_fleet.paired_running_count ~config)
+        with
+        | Some count -> count
+        | None -> Dashboard_http_keeper.running_keeper_count config)
+      config
+  in
+  let turns_24h =
+    shared
+      (fun () ->
+         fleet_turns_24h_from_pulse ~now ~base_path:config.base_path configured_names)
+      (fun s -> s.turns_24h)
+  in
+  let verifications_passed, verifications_rejected =
+    match verifications_24h_of_events ~config ~now ~light with
+    | Some (passed, rejected) -> Some passed, Some rejected
+    | None -> None, None
+  in
+  let board_posts = board_posts_24h_in_process ~config ~now ~light in
+  let cost_24h =
+    shared
+      (fun () -> cost_24h_usd_in_process ~base_path:config.base_path ~now)
+      (fun s -> s.cost_24h)
+  in
+  let scorecard =
+    tasks.scorecard
+    @ (match turns_24h with
+       | Some turns -> [ "turns_24h", `Int turns ]
+       | None -> [])
+    @ tasks.rejections
+    @ [ "verifications_passed_24h", Json_util.int_opt_to_json verifications_passed
+      ; "verifications_rejected_24h", Json_util.int_opt_to_json verifications_rejected
+      ; "board_posts_24h", Json_util.int_opt_to_json board_posts
+      ; "cost_24h_usd", Json_util.float_opt_to_json cost_24h
+      ]
+  in
+  let groups =
+    shared
+      (fun () -> keeper_groups_of_snapshot profile_snapshot configured_names)
+      (fun s -> s.groups)
+  in
+  let paths = shared (fun () -> dashboard_shell_paths_json config) (fun s -> s.paths) in
+  ( { status; tasks; persisted_keepers; profiles; fleet; turns_24h; cost_24h; groups; paths }
+  , `Assoc
       [ "generated_at", `String (Masc_domain.now_iso ())
-      ; "status", status_json
+      ; "status", status
       ; "paths", paths
       ; ( "counts"
         , `Assoc
@@ -555,157 +377,23 @@ let render_shell ?timing ~light ~inputs (config : Workspace.config) =
             ; "persisted_keepers", Json_util.int_opt_to_json persisted_keepers
             ; "total_runtimes", `Int (general_agents + active_keepers)
             ] )
-      ; "scorecard_24h", scorecard_24h_json
+      ; "scorecard_24h", `Assoc scorecard
       ; "groups", groups
       ; "capabilities", Server_health_public.capabilities_json
       ; "persisted_keepers", Json_util.int_opt_to_json persisted_keepers
-      ; "configured_keepers", `Int configured_keepers
+      ; "configured_keepers", `Int (List.length configured_names)
       ; "providers", provider_capacity_json ()
-      ; "config_resolution", config_resolution_json
-      ; "runtime_resolution", runtime_resolution_json
-      ]
-    |> Server_dashboard_http_core_cache.with_projection_diagnostics
-         ~surface:"shell"
-         ~started_at
-         ~extra:
-           ([ "workspace_root", `String config.base_path
-            ; "workspace_path", `String config.workspace_path
-            ; "status_ms", `Int status_ms
-            ; "agents_ms", `Int agents_ms
-            ; "tasks_ms", `Int tasks_ms
-            ; "keepers_ms", `Int keepers_ms
-            ; "persisted_keepers_ms", `Int persisted_keepers_ms
-            ; "configured_keepers_ms", `Int configured_keepers_ms
-            ; "config_resolution_ms", `Int config_resolution_ms
-            ; "runtime_resolution_ms", `Int runtime_resolution_ms
-            ; "scorecard_24h_ms", `Int scorecard_24h_ms
-            ; "light", `Bool light
-            ]
-            @ shell_projection_trace_diagnostics cache_key))
-  with
-  | payload -> payload
-  | exception (Eio.Cancel.Cancelled _ as e) ->
-    shell_projection_trace_finish ~clear_active:false trace Shell_trace_failed;
-    raise e
-  | exception exn ->
-    shell_projection_trace_finish trace Shell_trace_failed;
-    raise exn
+      ; "config_resolution", config_resolution
+      ; "runtime_resolution", runtime_resolution
+      ] )
 ;;
 
-let dashboard_shell_payload_json ?timing ?(light = false) config =
-  snd (render_shell ?timing ~light ~inputs:None config)
+let dashboard_shell_payload_json ?(light = false) config =
+  snd (render_shell ~light ~inputs:None config)
 ;;
 
 let dashboard_shell_payloads config =
   let inputs, shell = render_shell ~light:false ~inputs:None config in
   let _, shell_light = render_shell ~light:true ~inputs:(Some inputs) config in
   { shell; shell_light }
-;;
-
-let dashboard_shell_http_json
-      ?clock
-      ?request
-      ?timing
-      ?(light = false)
-      (config : Workspace.config)
-  : Yojson.Safe.t
-  =
-  let cache_key = dashboard_shell_cache_key ~light config in
-  let compute =
-    (* Shell endpoint is read-only; use config directly without isolation
-       since state is not available in this context.
-
-       The payload compute runs status / agents / tasks / keepers and
-       configuration/runtime-resolution projections. Under cache miss this
-       used to run inline on the calling
-       fiber's Eio main domain, blocking every other HTTP fiber for the
-       duration — the same Eio cooperative scheduling violation that
-       PRs #18991 / #18993 / #18994 / #19007 / #19015 / #19023 / #19024 /
-       #19025 / #19031 fixed for the other dashboard projections.
-
-       [Dashboard_cache] runs this [Pool_work.cpu] compute on a
-       worker domain when the pool is wired, so the main HTTP domain
-       keeps serving requests during the cold-shell refresh. *)
-    Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-      dashboard_shell_payload_json ?timing ~light config)
-  in
-  let clock_opt =
-    match clock with
-    | Some clock -> Some clock
-    | None -> Eio_context.get_clock_opt ()
-  in
-  let fallback_payload_with_source () =
-    match dashboard_shell_last_good_with_source ~light () with
-    | Some (json, source) -> json, source
-    | None -> dashboard_shell_bootstrap_json config, "bootstrap"
-  in
-  let fallback_payload () =
-    let payload, _source = fallback_payload_with_source () in
-    payload
-  in
-  let timeout_fallback_payload timeout_sec =
-    let fallback, fallback_source = fallback_payload_with_source () in
-    let trace_status, active, top, elapsed_ms = shell_projection_trace_log cache_key in
-    Log.Dashboard.warn
-      "dashboard shell timeout fallback: key=%s timeout=%.0fs source=%s trace=%s \
-       elapsed=%dms active=[%s] top=[%s]"
-      cache_key
-      timeout_sec
-      fallback_source
-      trace_status
-      elapsed_ms
-      active
-      top;
-    extend_projection_diagnostics
-      fallback
-      ([ "cache_state"
-       , `String
-           (Server_dashboard_surface.cache_state_to_string
-              Server_dashboard_surface.Cache_timeout_fallback)
-       ; "fallback_source", `String fallback_source
-       ; "timeout_cache_key", `String cache_key
-       ; "timeout_sec", `Float timeout_sec
-       ]
-       @ shell_projection_trace_diagnostics cache_key)
-  in
-  let startup_shell_bootstrap_pending =
-    let current = Server_startup_state.snapshot () in
-    (not (Atomic.get shell_warmed))
-    && current.state_ready
-    && Server_startup_state.elapsed_since_start () < dashboard_shell_timeout_s () +. startup_grace_period_s
-  in
-  let apply_startup_prewarm_guard = Option.is_some request in
-  let startup_prewarm_pending =
-    apply_startup_prewarm_guard
-    && (Atomic.get shell_warming || startup_shell_bootstrap_pending)
-    && not (Atomic.get shell_warmed)
-  in
-  let shell_timeout_s = dashboard_shell_timeout_for ~light in
-  let cache_load () =
-    match clock_opt with
-    | Some clock ->
-      Dashboard_cache.get_or_compute_with_timeout
-        cache_key
-        ~ttl:shell_surface_cache_ttl_s
-        ~clock
-        ~timeout_sec:shell_timeout_s
-        compute
-    | None -> Dashboard_cache.get_or_compute cache_key ~ttl:shell_surface_cache_ttl_s compute
-  in
-  let payload =
-    if startup_prewarm_pending
-    then fallback_payload ()
-    else (
-      let computed =
-        match timing with
-        | None -> cache_load ()
-        | Some t -> Server_timing.measure t Cache_lookup cache_load
-      in
-      if Dashboard_cache.is_timeout_envelope computed
-      then timeout_fallback_payload shell_timeout_s
-      else (
-        remember_dashboard_shell_last_good ~light computed;
-        computed))
-  in
-  payload
 ;;

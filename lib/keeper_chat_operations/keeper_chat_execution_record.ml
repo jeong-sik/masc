@@ -225,10 +225,10 @@ let direct_execution_with_db db (operation : Operation.t) =
   match execution with
   | None -> Ok None
   | Some execution ->
-    let* () = if String.equal execution.Semantic.input_sha256 operation.execution_digest
+    let* () = if String.equal (Agent_core_sha256.to_hex execution.Semantic.input_sha256) operation.execution_digest
       then Ok () else Error (Keeper_chat_operation_store.Integrity_error "direct continuation operation digest changed") in
     let* () = match operation.input, execution.Semantic.input with
-      | Some input, Some saved when String.equal execution.input_sha256 operation.execution_digest ->
+      | Some input, Some saved ->
         let* input = Keeper_chat_operation_store.canonical_json "operation continuation input" input in
         let* saved = Keeper_chat_operation_store.canonical_json "semantic continuation input" saved in
         if String.equal input saved then Ok ()

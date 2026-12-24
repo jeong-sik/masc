@@ -38,7 +38,7 @@ let test_direct_message_digest_matches_proof_collector () =
       string
       "Python and OCaml canonical direct-message digest"
       "594b51dec1da445b2d33f746e66b75b914104f1c102d1eaa9e70fd8c007eceb4"
-      digest
+      (Agent_core_sha256.to_hex digest)
 ;;
 
 let with_store name f =

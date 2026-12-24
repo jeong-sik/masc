@@ -126,6 +126,6 @@ val canonical_json
 
 val canonical_json_string : Yojson.Safe.t -> (string, string) result
 val admission_digest : source:Yojson.Safe.t -> input:Yojson.Safe.t -> (string, string) result
-val execution_digest : Yojson.Safe.t -> (string, string) result
+val execution_digest : Yojson.Safe.t -> (Agent_core_sha256.t, string) result
 val validate_timestamp : field:string -> float -> (unit, string) result
 val validate_nonblank : field:string -> string -> (string, string) result

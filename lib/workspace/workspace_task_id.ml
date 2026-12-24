@@ -490,7 +490,8 @@ let allocate_reserved config (backlog : backlog) ~count highest_link =
        | None -> Error "tasks-archive.json: a Task row needs one nonblank id")
   in
   if count <= 0 then Error "Task allocation needs a positive count"
-  else try
+  else Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
+  try
     let* entries = read_archive_entries_r config
       |> Result.map_error (fun detail -> "tasks-archive.json: " ^ detail) in
     let* highest = archive_max 0 entries in

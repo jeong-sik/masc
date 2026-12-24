@@ -100,7 +100,8 @@ val drop_archive_tasks :
     rows, Goal links, creation, deletion and verdict records, and durable events reserve
     their sequence numbers. Missing archive storage means no archived Tasks.
     An unreadable document, an unidentified archive row, a non-positive count
-    or a range beyond [max_int] is an [Error]. *)
+    or a range beyond [max_int] is an [Error]. The archive and the event files
+    are read by one pool job. *)
 val next_task_number_r :
   Workspace_utils_backend_setup.config -> backlog -> count:int -> (int, string) result
 

@@ -34,6 +34,15 @@ let test_sanitize_replaces_unsafe_chars () =
     "hi_there___"
     (PP.sanitize_keeper_name "hi there!?*")
 
+let test_base_path_from_a_directory_under_masc () =
+  let base = Common.base_path_of_masc_subdir in
+  check (option string) "keepers directory" (Some "/w") (base "/w/.masc/keepers");
+  check (option string) "deep directory" (Some "/w")
+    (base "/w/.masc/playground/docker/alice/repos/a/b/c/d/");
+  check (option string) "nearest one counts" (Some "/w/.masc/playground/alice/repo")
+    (base "/w/.masc/playground/alice/repo/.masc/keepers");
+  check (option string) "none on the way up" None (base "/tmp/vision-store")
+
 let test_all_playgrounds_prefix_stable () =
   check string "canonical prefix"
     ".masc/playground" PP.all_playgrounds_prefix
@@ -190,6 +199,10 @@ let () =
       ]);
       ("paths", [
         test_case "bundle_root format" `Quick test_bundle_root_format;
+      ]);
+      ("base path", [
+        test_case "from a directory under .masc" `Quick
+          test_base_path_from_a_directory_under_masc;
       ]);
       ("security", [
         test_case "no path escape" `Quick test_no_path_escape;

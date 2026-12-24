@@ -33,6 +33,15 @@ let equal_ci left right =
 
 let contains_substring_ci ~haystack ~needle = contains ~equal:equal_ci ~haystack ~needle
 
+let trim_trailing_slashes s =
+  let rec kept length =
+    if length > 0 && Char.equal (String.unsafe_get s (length - 1)) '/'
+    then kept (length - 1)
+    else length
+  in
+  String.sub s 0 (kept (String.length s))
+;;
+
 (* Same cut as the coordinator's [String_util.utf8_prefix]. agent_core must not
    import the coordinator, so the rule is written here once for every layer
    below it. test/test_utf8_prefix_parity.ml compares the two. *)

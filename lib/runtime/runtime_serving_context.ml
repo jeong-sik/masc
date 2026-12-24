@@ -58,9 +58,7 @@ let observe_with ~get ~post (connection : Discovery.connection) ~model ~load =
     && List.mem (Uri.scheme base) [Some "http"; Some "https"]
     && Uri.host base <> None && Uri.userinfo base = None && Uri.query base = [] && Uri.fragment base = None in
   if not valid then Error Discovery.Invalid_connection else
-  let base_path = Uri.path base in
-  let base_path = if String.ends_with ~suffix:"/" base_path then
-    String.sub base_path 0 (String.length base_path - 1) else base_path in
+  let base_path = Host_address.trim_trailing_slashes (Uri.path base) in
   let at path = Uri.to_string (Uri.with_path base (base_path ^ path)) in
   match connection.protocol with
   | Discovery.Anthropic | Kimi -> Error Discovery.Invalid_connection

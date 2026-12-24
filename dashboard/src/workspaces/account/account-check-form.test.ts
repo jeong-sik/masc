@@ -15,7 +15,7 @@ const MODELS: readonly PersonModel[] = [
 ]
 
 const SERVICE = { integration_id: 'river', display_name: 'River API', connect: ['key'] }
-const service = (models: readonly PersonModel[]): MultiAccountIntegration => ({ ...SERVICE, models })
+const service = (models: readonly PersonModel[]): MultiAccountIntegration => ({ ...SERVICE, models, calls: 'allowed' })
 const offering = (models: readonly PersonModel[]) => checkOffer(SERVICE.integration_id, [service(models)])
 
 afterEach(cleanup)

@@ -483,14 +483,24 @@ export interface PersonModel {
   readonly thinkingSwitch: boolean
 }
 
-export interface MultiAccountIntegration {
+/** Why the server calls no model with a person's account of a service
+ *  (`refusal_code` of lib/server_person_integrations.ml). */
+export type PersonIntegrationRefusal =
+  | 'native_unpublished'
+  | 'native_tools_reach_other_homes'
+  | 'native_tools_reach_person_homes'
+  | 'person_homes_unread'
+
+/** Whether the server calls a model with a person's account of the service. */
+export type PersonIntegrationCalls =
+  | { readonly calls: 'allowed' }
+  | { readonly calls: 'refused'; readonly refusal: PersonIntegrationRefusal }
+
+export type MultiAccountIntegration = PersonIntegrationCalls & {
   readonly integration_id: string
   readonly display_name: string
   readonly connect: readonly string[]
   readonly models: readonly PersonModel[]
-  readonly calls?: string
-  /** With `calls: "refused"`: the code of the refusal. */
-  readonly refusal?: string
 }
 
 export interface MultiAccountIntegrationsResponse {

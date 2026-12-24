@@ -444,7 +444,7 @@ signed in: its Invites, Allowlist and Members tabs
   an MCP client. See [The MCP endpoint of a person](account-server-mcp.md).
 - Account → 모델 계정 (`/dashboard#/account/providers`) lists the
   subscriptions a signed-in person may connect, with a button for each way
-  the server offers (a login through the official client, an API key), above
+  the server offers (a login through the official client, an API key), below
   the accounts the person holds.
 - A browser that is signed in and opens `/` goes on to `/accounts/console`,
   which sends it to `/dashboard#account`. A login that starts at `/` or at
@@ -458,8 +458,8 @@ signed in: its Invites, Allowlist and Members tabs
 - A person connects a provider of Claude Code with an API key in place of a
   login. No other client takes a key in this release. The provider is one
   that runtime.toml declares (step 6).
-- In the console the person opens API key 로 연결, picks the subscription,
-  enters the key and saves it. The account is then in their list. They
+- In the console the person presses API 키로 연결 on the service, enters the
+  key and saves it. The account is then in their list. They
   check a model on it and make Keepers on it as on an account they signed
   in to.
 - The server keeps the key in a file that is not encrypted:

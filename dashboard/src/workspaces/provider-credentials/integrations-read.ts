@@ -13,7 +13,7 @@ import type {
 import { resourceCache, type ApiError, type Observed } from '../../core'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
-import type { MultiAccountIntegration, MultiAccountIntegrationsResponse, PersonModel } from '../runtime/types'
+import type { MultiAccountIntegration, MultiAccountIntegrationsResponse, PersonIntegrationCalls, PersonIntegrationRefusal, PersonModel } from '../runtime/types'
 
 export const INTEGRATIONS_KEY = 'runtime:auth-integrations'
 
@@ -69,7 +69,7 @@ function mapConnectMethod(method: RelayConnectMethod): Result<'login' | 'key', s
   }
 }
 
-function mapRefusal(refusal: RelayRefusal): Result<string, string> {
+function mapRefusal(refusal: RelayRefusal): Result<PersonIntegrationRefusal, string> {
   switch (refusal) {
     case 'NATIVE_UNPUBLISHED':
       return ok('native_unpublished')
@@ -86,7 +86,7 @@ function mapRefusal(refusal: RelayRefusal): Result<string, string> {
   }
 }
 
-function mapCalls(calls: RelayCalls): Result<{ readonly calls: 'allowed' } | { readonly calls: 'refused'; readonly refusal: string }, string> {
+function mapCalls(calls: RelayCalls): Result<PersonIntegrationCalls, string> {
   if (typeof calls !== 'object' || calls === null) {
     return err('personIntegrations: calls 필드가 올바르지 않습니다.')
   }

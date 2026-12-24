@@ -303,45 +303,45 @@ let run_accept_loop
       ~on_stop
       serve_connection
   =
-  let stopped = Atomic.make false in
-  let stop () = if Atomic.compare_and_set stopped false true then on_stop () in
+  let accept_one () =
+    let accept_start = Unix.gettimeofday () in
+    let flow, client_addr = Eio.Net.accept ~sw socket in
+    disable_nagle flow;
+    record_accept (Unix.gettimeofday () -. accept_start);
+    Eio.Fiber.fork ~sw (fun () ->
+      try
+        Eio.Switch.run ~name:listener_tag (fun conn_sw ->
+          on_connection_release conn_sw ~record_closed ~listener_tag flow;
+          let connection =
+            Server_connection_socket.wrap ~sw:conn_sw ~clock ~listener_tag client_addr flow
+          in
+          try serve_connection ~conn_sw client_addr connection with
+          | Eio.Cancel.Cancelled _ as e -> raise e
+          | exn ->
+            Log.Misc.error "[%s] connection error: %s"
+              listener_tag (Printexc.to_string exn))
+      with
+      | exn ->
+        (* The connection's switch failed: a fiber or daemon on [conn_sw]
+           other than [serve_connection] raised, and [Eio.Switch.run] raises
+           it again here. An exception that leaves this fiber fails [sw],
+           the listener's switch. [Eio.Fiber.check] raises when this fiber's
+           own context, the listener's, is cancelled, so the listener's end
+           goes on as it does. Otherwise the failure is this connection's,
+           whatever the exception is: a [Cancelled] that a connection fiber
+           carried out of some other scope does not cancel the listener. *)
+        Eio.Fiber.check ();
+        Log.Misc.error "[%s] connection failed: %s"
+          listener_tag (Printexc.to_string exn))
+  in
+  (* The loop runs for the server's life, so its own call is a tail call: one
+     made inside the handler's scope would keep a stack frame for every
+     connection ever accepted. *)
   let rec accept_loop backoff_s =
-    try
-      let accept_start = Unix.gettimeofday () in
-      let flow, client_addr = Eio.Net.accept ~sw socket in
-      disable_nagle flow;
-      record_accept (Unix.gettimeofday () -. accept_start);
-      Eio.Fiber.fork ~sw (fun () ->
-        try
-          Eio.Switch.run ~name:listener_tag (fun conn_sw ->
-            on_connection_release conn_sw ~record_closed ~listener_tag flow;
-            let connection =
-              Server_connection_socket.wrap ~sw:conn_sw ~clock ~listener_tag client_addr flow
-            in
-            try serve_connection ~conn_sw client_addr connection with
-            | Eio.Cancel.Cancelled _ as e -> raise e
-            | exn ->
-              Log.Misc.error "[%s] connection error: %s"
-                listener_tag (Printexc.to_string exn))
-        with
-        | exn ->
-          (* The connection's switch failed: a fiber or daemon on [conn_sw]
-             other than [serve_connection] raised, and [Eio.Switch.run] raises
-             it again here. An exception that leaves this fiber fails [sw],
-             the listener's switch. [Eio.Fiber.check] raises when this fiber's
-             own context, the listener's, is cancelled, so the listener's end
-             goes on as it does. Otherwise the failure is this connection's,
-             whatever the exception is: a [Cancelled] that a connection fiber
-             carried out of some other scope does not cancel the listener. *)
-          Eio.Fiber.check ();
-          Log.Misc.error "[%s] connection failed: %s"
-            listener_tag (Printexc.to_string exn));
-      accept_loop 0.05
-    with
-    | Eio.Cancel.Cancelled _ as e ->
-      stop ();
-      raise e
-    | exn ->
+    match accept_one () with
+    | () -> (accept_loop [@tailcall]) 0.05
+    | exception (Eio.Cancel.Cancelled _ as e) -> raise e
+    | exception exn ->
       let error = Printexc.to_string exn in
       record_accept_error error;
       Log.Misc.error "[%s] accept error: %s" listener_tag error;
@@ -350,9 +350,12 @@ let run_accept_loop
        | exn ->
          Log.Misc.warn "[%s] backoff sleep: %s"
            listener_tag (Printexc.to_string exn));
-      accept_loop (Float.min 2.0 (backoff_s *. 1.5))
+      (accept_loop [@tailcall]) (Float.min 2.0 (backoff_s *. 1.5))
   in
-  accept_loop 0.05
+  try accept_loop 0.05 with
+  | Eio.Cancel.Cancelled _ as e ->
+    on_stop ();
+    raise e
 ;;
 
 let not_prepared ~listener_tag client_addr what =

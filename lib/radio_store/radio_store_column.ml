@@ -19,3 +19,7 @@ let texts_at row column =
   match read with
   | `List values -> Masc_result_list.map text values
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> not_texts
+
+let real_or_null_at (row : Db.row) column =
+  if column < Array.length row && row.(column) = Sqlite3.Data.NULL then Ok None
+  else Result.map Option.some (Db.real_at row column)

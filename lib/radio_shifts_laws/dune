@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted radio shift decision laws
+;; (proofs/radio_shifts).
+
+(library
+ (name masc_radio_shifts_laws)
+ (public_name masc.radio_shifts_laws)
+ (wrapped false))

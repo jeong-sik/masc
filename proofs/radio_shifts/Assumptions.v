@@ -1,0 +1,21 @@
+From MascRadioShifts Require Import RadioShiftsLaws.
+
+Print Assumptions the_presenters_own_hours_are_enough.
+Print Assumptions a_booking_sends_nobody_to_two_places.
+Print Assumptions a_refusal_names_a_real_clash.
+Print Assumptions a_confirmed_shift_keeps_its_id.
+Print Assumptions a_change_sends_nobody_to_two_places.
+Print Assumptions a_shift_moves_for_its_own_presenter.
+Print Assumptions letting_go_is_never_refused.
+Print Assumptions a_programme_that_aired_is_ended.
+Print Assumptions a_held_shift_is_outstanding_until_it_is_over.
+Print Assumptions a_presenter_is_on_duty_on_one_channel.
+Print Assumptions a_booking_does_not_reach_back.
+Print Assumptions an_unanswered_invitation_holds_nothing.
+Print Assumptions an_invitation_does_not_undo_a_release.
+Print Assumptions a_replaced_programme_clears_a_release.
+Print Assumptions an_offer_is_answered_once.
+Print Assumptions an_offer_that_lapses_has_passed.
+Print Assumptions who_passed_was_asked.
+Print Assumptions a_relief_that_comes_settles_it.
+Print Assumptions everybody_was_asked_before_nobody_comes.

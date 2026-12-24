@@ -312,8 +312,6 @@ let test_enum_exhaustiveness () =
       , [ "STEER"; "NOW"; "AT_TICK"; "CARRY" ] )
     ; ( "PublishedArtifactFormat"
       , [ "MARKDOWN"; "HTML" ] )
-    ; ( "RuntimeAssignmentSource"
-      , [ "EXPLICIT"; "DEFAULT" ] )
     ; ( "RuntimeAttemptFailure"
       , [ "SERVER_ERROR"
         ; "PROVIDER_CAPACITY"

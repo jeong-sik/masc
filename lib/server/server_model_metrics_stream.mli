@@ -23,13 +23,19 @@ val request_of_ints :
 
 val stream_path : string
 
+type frame
+(** The bytes a stream sends for one answer, once a stream has asked for them. *)
+
 type snapshot = {
-  json : Yojson.Safe.t;
   aggregate : Model_inference_metrics.aggregate;
-      (** The value [json] serializes. *)
   next_change_at : float option;
   retry_read : bool;
+  frame : frame;
 }
+
+val frame_text : snapshot -> string
+(** The Server-Sent Event of [aggregate]. It is written once for an answer, on
+    a pool worker, and every stream of that answer sends the same text. *)
 
 val read_snapshot :
   base_path:string -> request:request -> now:float ->

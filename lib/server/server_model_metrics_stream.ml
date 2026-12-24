@@ -28,11 +28,13 @@ let request req =
   request_of_ints ~window_minutes ~bucket_minutes
 ;;
 
+type frame = string option Atomic.t
+
 type snapshot = {
-  json : Yojson.Safe.t;
   aggregate : Model_inference_metrics.aggregate;
   next_change_at : float option;
   retry_read : bool;
+  frame : frame;
 }
 
 let cost_usd_of_aggregate (agg : Model_inference_metrics.aggregate) : float option =
@@ -58,7 +60,7 @@ type cached_aggregate =
   ; aggregate : Model_inference_metrics.aggregate
   ; cost_opt : float option
   ; next_change_at : float option
-  ; json : Yojson.Safe.t option Atomic.t
+  ; frame : frame
   }
 
 let aggregate_cache_max_entries = 16
@@ -75,7 +77,7 @@ let aggregate_cache : (string * int * int, cached_aggregate) Hashtbl.t =
 let read_gate = Cross_context_mutex.create ()
 let background_gate = Cross_context_mutex.create ()
 
-let one_aggregation_at_a_time f =
+let one_at_a_time f =
   let gate =
     match Pool_lane.current () with
     | Pool_lane.Read -> read_gate
@@ -110,22 +112,18 @@ let aggregate_and_keep ~key ~(request : request) ~now ~kept
            Model_inference_metrics_kept.next_change kept
              ~window_minutes:request.window_minutes ~after:now
          in
-         let json_slot =
-           if retry_read
-           then None
-           else (
-             let json = Atomic.make None in
-             let entry =
-               { reading; kept; observed_at = now; aggregate; cost_opt; next_change_at; json }
-             in
-             Stdlib.Mutex.protect aggregate_cache_mu (fun () ->
-               if not (Hashtbl.mem aggregate_cache key)
-                  && Hashtbl.length aggregate_cache >= aggregate_cache_max_entries
-               then Hashtbl.clear aggregate_cache;
-               Hashtbl.replace aggregate_cache key entry);
-             Some json)
-         in
-         aggregate, next_change_at, retry_read, json_slot)
+         let frame = Atomic.make None in
+         if not retry_read
+         then (
+           let entry =
+             { reading; kept; observed_at = now; aggregate; cost_opt; next_change_at; frame }
+           in
+           Stdlib.Mutex.protect aggregate_cache_mu (fun () ->
+             if not (Hashtbl.mem aggregate_cache key)
+                && Hashtbl.length aggregate_cache >= aggregate_cache_max_entries
+             then Hashtbl.clear aggregate_cache;
+             Hashtbl.replace aggregate_cache key entry));
+         { aggregate; next_change_at; retry_read; frame })
       result
   in
   cost_opt, Result.map_error Model_inference_metrics.read_error_to_string answer
@@ -145,7 +143,14 @@ let aggregate_of_reading ~base_path ~(request : request) ~now ~kept reading =
              && (match entry.next_change_at with
                  | None -> true
                  | Some at -> now < at) ->
-        Some (entry.cost_opt, Ok (entry.aggregate, entry.next_change_at, false, Some entry.json))
+        Some
+          ( entry.cost_opt
+          , Ok
+              { aggregate = entry.aggregate
+              ; next_change_at = entry.next_change_at
+              ; retry_read = false
+              ; frame = entry.frame
+              } )
       | Some _ | None -> None)
   in
   let compute () = aggregate_and_keep ~key ~request ~now ~kept reading in
@@ -161,47 +166,36 @@ let aggregate_of_reading ~base_path ~(request : request) ~now ~kept reading =
        (* An answer whose cost read failed is not kept, so every caller
           computes its own, still one at a time: a stream per open dashboard
           would otherwise fill the shared pool at once. *)
-       one_aggregation_at_a_time (fun () ->
+       one_at_a_time (fun () ->
          match kept_answer () with
          | Some answer -> answer
          | None -> on_a_worker ()))
 ;;
 
-let json_of_aggregate aggregate json_slot =
-  match json_slot with
-  | None -> Model_inference_metrics.to_json aggregate
-  | Some slot ->
-    (match Atomic.get slot with
-     | Some json -> json
-     | None ->
-       let json = Model_inference_metrics.to_json aggregate in
-       if Atomic.compare_and_set slot None (Some json)
-       then json
-       else
-         (match Atomic.get slot with
-          | Some existing -> existing
-          | None -> json))
-;;
-
-let snapshot_of_reading ~base_path ~(request : request) ~now ~kept reading =
-  let cost_opt, result = aggregate_of_reading ~base_path ~request ~now ~kept reading in
-  let snapshot =
-    Result.map
-      (fun (aggregate, next_change_at, retry_read, json_slot) ->
-         { json = json_of_aggregate aggregate json_slot
-         ; aggregate
-         ; next_change_at
-         ; retry_read
-         })
-      result
+(* The streams that show one answer wake together and send the same bytes, so
+   the first writes them on a pool worker and the others take what it wrote. *)
+let frame_text (snapshot : snapshot) =
+  let on_a_worker () =
+    Pool_work.submit
+      (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+         Sse_wire.format_event_yojson (Model_inference_metrics.to_json snapshot.aggregate)))
   in
-  cost_opt, snapshot
+  match Atomic.get snapshot.frame with
+  | Some text -> text
+  | None ->
+    one_at_a_time (fun () ->
+      match Atomic.get snapshot.frame with
+      | Some text -> text
+      | None ->
+        let text = on_a_worker () in
+        Atomic.set snapshot.frame (Some text);
+        text)
 ;;
 
 let read_snapshot_with_cost ~base_path ~(request : request) ~now kept =
   let next, reading = Model_inference_metrics_kept.refresh ~base_path ~now
       ~window_minutes:request.window_minutes kept in
-  let cost_opt, snapshot = snapshot_of_reading ~base_path ~request ~now ~kept:next reading in
+  let cost_opt, snapshot = aggregate_of_reading ~base_path ~request ~now ~kept:next reading in
   next, cost_opt, snapshot
 ;;
 
@@ -227,7 +221,7 @@ let read_cached_snapshot ~base_path ~(request : request) ~now =
   in
   let observed_at = shared.Model_inference_metrics_kept.observed_at in
   let cost_usd, result =
-    snapshot_of_reading ~base_path ~request ~now:observed_at
+    aggregate_of_reading ~base_path ~request ~now:observed_at
       ~kept:shared.Model_inference_metrics_kept.kept
       shared.Model_inference_metrics_kept.reading
   in
@@ -244,7 +238,7 @@ let read_cached_snapshot_now ~name ~fallback ~base_path ~(request : request) () 
   let observed_at = shared.Model_inference_metrics_kept.observed_at in
   let kept = shared.Model_inference_metrics_kept.kept in
   let cost_usd, result =
-    snapshot_of_reading ~base_path ~request ~now:observed_at ~kept
+    aggregate_of_reading ~base_path ~request ~now:observed_at ~kept
       shared.Model_inference_metrics_kept.reading
   in
   maybe_store_cost_24h ~base_path ~window_minutes:request.window_minutes
@@ -270,12 +264,12 @@ let models_metrics_view ~base_path ~window_minutes ~bucket_minutes =
     in
     let succeeded =
       match result with
-      | Ok (_, _, false, _) -> true
-      | Ok (_, _, true, _) | Error _ -> false
+      | Ok { retry_read = false; _ } -> true
+      | Ok { retry_read = true; _ } | Error _ -> false
     in
     if request.window_minutes = cost_24h_window_minutes && succeeded
     then Cost_24h_cache.store ~base_path ~now:observed_at cost_usd;
-    Result.map (fun (aggregate, _, _, _) -> aggregate) result
+    Result.map (fun (snapshot : snapshot) -> snapshot.aggregate) result
 ;;
 
 type cost_24h_observation =
@@ -289,7 +283,7 @@ let finish_cost_24h_observation ~base_path ~cache_was_absent shared =
   let request = { window_minutes = cost_24h_window_minutes; bucket_minutes = 0 } in
   let observed_at = shared.Model_inference_metrics_kept.observed_at in
   let cost_usd, result =
-    snapshot_of_reading ~base_path ~request ~now:observed_at
+    aggregate_of_reading ~base_path ~request ~now:observed_at
       ~kept:shared.Model_inference_metrics_kept.kept
       shared.Model_inference_metrics_kept.reading
   in
@@ -391,7 +385,7 @@ let serve ~sw ~clock ~owner ~request ~may_read reqd =
           match result with
           | Error detail -> ignore (send (Sse_wire.format_event_yojson (`Assoc ["error", `String detail])))
           | Ok snapshot ->
-              if send (Sse_wire.format_event_yojson snapshot.json) && not snapshot.retry_read then wait snapshot.next_change_at)
+              if send (frame_text snapshot) && not snapshot.retry_read then wait snapshot.next_change_at)
       and wait deadline =
         (* With no deadline only a change or the end wakes the stream. *)
         let due () = match deadline with

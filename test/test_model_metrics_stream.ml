@@ -22,7 +22,8 @@ let append config json = Masc.Keeper_types_support.append_decision_record config
 let read config ?(query = request) ~now kept =
   let next, result = Stream.read_snapshot ~base_path:config.Masc.Workspace.base_path ~request:query ~now kept in
   match result with Ok snapshot -> next, snapshot | Error error -> Alcotest.fail error
-let count snapshot = snapshot.Stream.json |> member "total_entries" |> to_int
+let json snapshot = Model_inference_metrics.to_json snapshot.Stream.aggregate
+let count snapshot = json snapshot |> member "total_entries" |> to_int
 
 let event topic =
   let payload = { Sse_event.Types.topic; scope = `Workspace } in
@@ -38,16 +39,16 @@ let test_cold_and_subsequent_direct_reads () = with_workspace (fun config ->
   append config (row ~id:"first" ~at:(now -. 20.));
   let kept, first = read config ~now Kept.empty in
   Alcotest.(check int) "cold query answers its actual row, without pending cache" 1 (count first);
-  Alcotest.(check bool) "no asynchronous cache metadata" true (first.json |> member "cache" = `Null);
+  Alcotest.(check bool) "no asynchronous cache metadata" true (json first |> member "cache" = `Null);
   Alcotest.(check string) "cost-store status is answered in first frame" "available"
-    (first.json |> member "cost_ledger_read" |> member "state" |> to_string);
+    (json first |> member "cost_ledger_read" |> member "state" |> to_string);
   append config (row ~id:"second" ~at:(now -. 10.));
   let _, continued = read config ~now kept in
   let _, rest = read config ~now Kept.empty in
   Alcotest.(check int) "stream reads late committed append inside former TTL" 2 (count continued);
   Alcotest.(check string) "REST and native snapshots share the same direct aggregate"
-    (Yojson.Safe.to_string rest.json) (Yojson.Safe.to_string continued.json);
-  let metric = continued.json |> member "models" |> to_list |> List.hd in
+    (Yojson.Safe.to_string (json rest)) (Yojson.Safe.to_string (json continued));
+  let metric = json continued |> member "models" |> to_list |> List.hd in
   Alcotest.(check bool) "missing input usage stays unknown" true (metric |> member "total_input_tokens" = `Null);
   Alcotest.(check bool) "missing cost stays unknown" true (metric |> member "total_cost_usd" = `Null))
 
@@ -72,7 +73,7 @@ let test_cost_diagnostics_have_only_semantic_day_deadline () = with_workspace (f
   Dated_jsonl.append store (`Assoc []);
   Dated_jsonl.close store;
   let kept, first = read config ~now Kept.empty in
-  let violations snapshot = snapshot.Stream.json |> member "cost_ledger_read"
+  let violations snapshot = json snapshot |> member "cost_ledger_read"
     |> member "schema_violation_rows" |> to_int in
   Alcotest.(check int) "timeless invalid cost row is reported" 1 (violations first);
   let day = Dated_jsonl_kept_days.day_of now in
@@ -595,6 +596,32 @@ let test_runtime_history_is_answered_on_the_pool env () =
           (jobs_named "Runtime_metrics_history.answer"))))
 ;;
 
+(* Two streams of one answer send the same text, and only the first has it
+   written. An answer that no stream sends is not written. *)
+let test_a_stream_frame_is_written_once_on_the_pool env () =
+  with_workspace (fun config ->
+    Kept.For_testing.reset_shared ();
+    let base_path = config.Masc.Workspace.base_path in
+    let now = Unix.gettimeofday () in
+    append config (row ~id:"framed" ~at:(now -. 10.));
+    with_read_pool env ~domain_count:1 (fun _sw _read ->
+      Pool_lane.with_read (fun () ->
+        let written () = jobs_named "Server_model_metrics_stream.frame_text.on_a_worker" in
+        let answer () =
+          match Stream.read_cached_snapshot ~base_path ~request ~now with
+          | Ok snapshot -> snapshot
+          | Error error -> Alcotest.fail error
+        in
+        let before = written () in
+        let first = answer () in
+        let second = answer () in
+        Alcotest.(check int) "an answer alone writes no frame" before (written ());
+        let expected = Sse_wire.format_event_yojson (json first) in
+        Alcotest.(check string) "the frame is the aggregate" expected (Stream.frame_text first);
+        Alcotest.(check string) "the other stream's frame" expected (Stream.frame_text second);
+        Alcotest.(check int) "written once" (before + 1) (written ()))))
+;;
+
 let eio_test name f = Alcotest.test_case name `Quick (fun () -> Eio_main.run (fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env); Fun.protect ~finally:Fs_compat.clear_fs f))
 
@@ -622,4 +649,6 @@ let () = Alcotest.run "Native model metrics query"
       test_live_and_explicit_now_metrics_flights_are_isolated_and_cost_warmer_coalesces;
     eio_env_test "the runtime history is answered on the pool"
       test_runtime_history_is_answered_on_the_pool;
+    eio_env_test "a stream frame is written once, on the pool"
+      test_a_stream_frame_is_written_once_on_the_pool;
     Alcotest.test_case "typed query and invalidation" `Quick test_typed_query_and_invalidation]]

@@ -270,6 +270,10 @@ val is_tool_call_read_index_file : string -> bool
     or one of the sidecar files SQLite creates beside it while the WAL or
     rollback journal is active ([-wal], [-shm], [-journal]). *)
 
+val tool_call_continuity_dirname : string
+(** Directory inside [<masc root>/tool_calls/] where [Keeper_tool_call_index]
+    keeps its record of each day file. *)
+
 val chat_operation_store_basename : string
 (** File name of the authoritative SQLite operation store that
     [Keeper_chat_operation_store] keeps at

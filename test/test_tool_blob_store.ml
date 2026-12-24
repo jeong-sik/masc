@@ -1980,6 +1980,10 @@ let test_maintenance_skips_open_tool_call_read_index_and_wal_sidecars () =
             "tool-call reference remains live across open WAL index scan"
             1
             observed.live_references;
+          Alcotest.(check (list string))
+            "no file the read index keeps counts as one MASC did not write"
+            []
+            observed.foreign_files;
           Alcotest.(check int)
             "referenced blob is not marked as candidate"
             0

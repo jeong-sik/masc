@@ -240,7 +240,7 @@ let facts = function
   | Reaction_ledger | Decision_audit -> Read_from_the_files
 
 (* What a store's owner keeps in the store's own directory, beside the month
-   directories: a file made from the day files, which no reader of the day
+   directories: an entry made from the day files, which no reader of the day
    files reads. Each store answers for itself, so a new store has to.
 
    The activity events keep [_seq] and their lock file there and do not say
@@ -248,8 +248,11 @@ let facts = function
    passes over them in its own listing. *)
 let root_side_file store name =
   match store with
-  (* The SQLite read index of [Keeper_tool_call_index] and its sidecars. *)
-  | Root.Tool_calls -> Common.is_tool_call_read_index_file name
+  (* The SQLite read index of [Keeper_tool_call_index], its sidecars and its
+     continuity records. *)
+  | Root.Tool_calls ->
+    Common.is_tool_call_read_index_file name
+    || String.equal name Common.tool_call_continuity_dirname
   | Root.Transition_audit
   | Root.Audit_approvals
   | Root.Tool_events

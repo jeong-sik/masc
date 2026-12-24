@@ -96,6 +96,7 @@ type report =
   ; candidates_recorded : int
   ; deleted : int
   ; unclassified : string list
+  ; foreign_files : string list
   }
 
 let error_to_string = function
@@ -189,7 +190,9 @@ let malformed_reference_warning_to_string = function
       detail
 ;;
 
-type untyped_legacy_blob =
+(* A digest named without a usable media type, by an old [_blob] or by a file
+   no store wrote. *)
+type untyped_blob =
   { sha256 : string
   ; path : string
   ; line : int
@@ -197,7 +200,7 @@ type untyped_legacy_blob =
 
 type resilient_callbacks =
   { warn : malformed_reference_warning -> unit
-  ; record_untyped_legacy_blob : untyped_legacy_blob -> unit
+  ; record_untyped_blob : untyped_blob -> unit
   }
 
 type structured_mode =
@@ -248,7 +251,7 @@ let count_blob_keys fields =
 ;;
 
 let pin_malformed_blob_assoc ~callbacks ~path ~line ~detail references fields =
-  let { warn; record_untyped_legacy_blob } = callbacks in
+  let { warn; record_untyped_blob } = callbacks in
   let blob_entries, siblings =
     List.partition (fun (key, _) -> String.equal key "_blob") fields
   in
@@ -280,7 +283,7 @@ let pin_malformed_blob_assoc ~callbacks ~path ~line ~detail references fields =
                           (Pinned_legacy_blob_ref
                              { path; line; detail; pinned_sha256 = Some pinned.sha256 });
                         if mime_needs_manifest_probe
-                        then record_untyped_legacy_blob { sha256 = pinned.sha256; path; line };
+                        then record_untyped_blob { sha256 = pinned.sha256; path; line };
                         Live_reference_set.add (Artifact pinned) refs
                       | None ->
                         warn (Unpinnable_malformed_blob_ref { path; line; detail });
@@ -878,6 +881,51 @@ let references_in_payload_file ~mode ~ownership_root path =
        |> snd)
 ;;
 
+let sha256_hex_length = 64
+
+(* Every 64 hex digits in a row that name a stored blob. A digest reads the
+   same however the text around it is quoted, but an escape right before it
+   can end in hex digits too, so a longer run is read at every offset. *)
+let stored_digests_in ~store text =
+  let text = String.lowercase_ascii text in
+  let rec read ~run digests index =
+    if index = String.length text
+    then digests
+    else (
+      match text.[index] with
+      | '0' .. '9' | 'a' .. 'f' ->
+        let run = run + 1 in
+        let digests =
+          if run < sha256_hex_length
+          then digests
+          else (
+            let sha256 =
+              String.sub text (index + 1 - sha256_hex_length) sha256_hex_length
+            in
+            match Tool_blob_store.blob_status store ~sha256 with
+            | Tool_blob_store.Absent -> digests
+            | Tool_blob_store.Present _
+            | Tool_blob_store.Not_regular _
+            | Tool_blob_store.Stat_failed _ -> String_set.add sha256 digests)
+        in
+        read ~run digests (index + 1)
+      | _ -> read ~run:0 digests (index + 1))
+  in
+  read ~run:0 String_set.empty 0
+;;
+
+(* [Error] is a file whose digests cannot be seen. A compressed copy of a day
+   file is one: it can name blobs, and holds a NUL byte like any other file
+   that is not text. *)
+let digests_in_foreign_file ~store ~ownership_root path =
+  match Fs_compat.load_owned_regular_file ~ownership_root path with
+  | Error error -> Error (Fs_compat.owned_regular_file_read_error_to_string error)
+  | Ok None -> Error "the file disappeared during the scan"
+  | Ok (Some payload) when String.contains payload '\000' ->
+    Error "not text (it holds a NUL byte), so the blobs it names cannot be read from it"
+  | Ok (Some text) -> Ok (stored_digests_in ~store text)
+;;
+
 let sqlite_companions_absent path =
   let rec check = function
     | [] -> Ok true
@@ -1077,6 +1125,10 @@ type exclusion =
 
 type source =
   | Tree
+  | Dated_tree of
+      { is_day_file : month:string -> file:string -> bool
+      ; is_side_file : string -> bool
+      }
   | Tree_with_blob_bodies
   | Payload_tree
   | File
@@ -1130,6 +1182,11 @@ type scope =
    belongs to. *)
 type consumer_source =
   | Tree_source of string (* scanned recursively; an absent root holds no references *)
+  | Dated_tree_source of
+      { root : string
+      ; is_day_file : month:string -> file:string -> bool
+      ; is_side_file : string -> bool
+      }
   | Payload_tree_source of string
   | Request_records_source of string
       (* Verification request records. Only the reference of a stored body is
@@ -1141,6 +1198,8 @@ let rec sources_of ~dir entries =
     (function
       | Store { name; classification = In_scope (Tree | Tree_with_blob_bodies) } ->
         [ Tree_source (Filename.concat dir name) ]
+      | Store { name; classification = In_scope (Dated_tree { is_day_file; is_side_file }) } ->
+        [ Dated_tree_source { root = Filename.concat dir name; is_day_file; is_side_file } ]
       | Store { name; classification = In_scope Payload_tree } -> [ Payload_tree_source (Filename.concat dir name) ]
       | Store { name; classification = In_scope Request_records } ->
         [ Request_records_source (Filename.concat dir name) ]
@@ -1161,7 +1220,12 @@ let rec attachment_only_paths_of ~dir entries =
       | Store
           { classification =
               In_scope
-                (Tree | Tree_with_blob_bodies | Payload_tree | File | Request_records)
+                ( Tree
+                | Dated_tree _
+                | Tree_with_blob_bodies
+                | Payload_tree
+                | File
+                | Request_records )
               | Excluded
                   ( Blob_store
                   | Sweep_record
@@ -1191,7 +1255,7 @@ let rec blob_body_paths_of ~dir entries =
         [ Filename.concat dir name ]
       | Store
           { classification =
-              In_scope (Tree | Payload_tree | File | Request_records)
+              In_scope (Tree | Dated_tree _ | Payload_tree | File | Request_records)
               | Excluded
                   ( Blob_store
                   | Sweep_record
@@ -1224,6 +1288,7 @@ let consumer_paths scope ~base_path =
   |> List.map
        (function
          | Tree_source path | Payload_tree_source path | Request_records_source path
+         | Dated_tree_source { root = path; is_day_file = _; is_side_file = _ }
          | Optional_file path -> path)
 ;;
 
@@ -1517,7 +1582,23 @@ let live_sha256s_in_tree ~base_path ~root =
     (scan_tree_references ~mode:Strict_structured ~base_path ~root)
 ;;
 
-let scan_live_references ~mode ~base_path ~scope =
+(* Whether no store wrote the file: it is not a day file, not in what the store
+   keeps beside its months, and not a name every scan passes over. *)
+let is_foreign_to_dated_tree ~root ~is_day_file ~is_side_file path =
+  let name = Filename.basename path in
+  let directory = Filename.dirname path in
+  let written_by_the_store =
+    if String.equal directory root
+    then is_side_file name
+    else (
+      let entry = Filename.basename directory in
+      String.equal (Filename.dirname directory) root
+      && (is_side_file entry || is_day_file ~month:entry ~file:name))
+  in
+  not (written_by_the_store || is_skippable_scan_name name)
+;;
+
+let scan_live_references ~mode ~on_foreign_file ~base_path ~scope =
   let read_directory path =
     let inspect () =
       match
@@ -1565,10 +1646,13 @@ let scan_live_references ~mode ~base_path ~scope =
                  Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)
              })
   in
-  let rec scan_entry read_file path references =
+  let rec scan_entry ?(is_foreign = fun _ -> false) read_file path references =
     try
       match (Unix.lstat path).Unix.st_kind with
-      | Unix.S_DIR -> scan_directory read_file path references
+      | Unix.S_DIR -> scan_directory ~is_foreign read_file path references
+      | (Unix.S_REG | Unix.S_LNK) when is_foreign path ->
+        on_foreign_file path;
+        Ok references
       | Unix.S_REG ->
         let basename = Filename.basename path in
         (* Offline maintenance holds the exclusive BasePath writer lease.
@@ -1645,7 +1729,7 @@ let scan_live_references ~mode ~base_path ~scope =
            ; reason =
                Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)
            })
-  and scan_directory read_file path references =
+  and scan_directory ?(is_foreign = fun _ -> false) read_file path references =
     match read_directory path with
     | Error _ as error -> error
     | Ok None -> Ok references
@@ -1656,7 +1740,7 @@ let scan_live_references ~mode ~base_path ~scope =
       |> List.fold_left
            (fun result name ->
               Result.bind result (fun current ->
-                scan_entry read_file (Filename.concat path name) current))
+                scan_entry ~is_foreign read_file (Filename.concat path name) current))
            (Ok references)
   in
   let context =
@@ -1668,6 +1752,12 @@ let scan_live_references ~mode ~base_path ~scope =
   in
   let scan_source references = function
     | Tree_source root -> scan_directory (references_in_file ~mode ~context) root references
+    | Dated_tree_source { root; is_day_file; is_side_file } ->
+      scan_directory
+        ~is_foreign:(is_foreign_to_dated_tree ~root ~is_day_file ~is_side_file)
+        (references_in_file ~mode ~context)
+        root
+        references
     | Payload_tree_source root -> scan_directory (references_in_payload_file ~mode) root references
     | Request_records_source root ->
       scan_directory (references_in_request_record ~context) root references
@@ -1691,12 +1781,7 @@ let scan_live_references ~mode ~base_path ~scope =
   scan_decoded_keeper_files ~mode ~base_path ~scope workspace
 ;;
 
-let expand_artifact_manifests
-      ?(untyped_legacy_blobs = [])
-      ?(on_untyped_legacy_warning = fun _ -> ())
-      ~store
-      references
-  =
+let expand_artifact_manifests ~untyped_blobs ~on_untyped_warning ~store references =
   let rec expand expanded references = function
     | [] -> Ok (expanded, references)
     | reference :: rest when not (Tool_output.is_artifact_manifest_ref reference) ->
@@ -1769,25 +1854,25 @@ let expand_artifact_manifests
             ~max_bytes:Tool_blob_store.max_served_bytes
         with
         | Error error ->
-          on_untyped_legacy_warning
+          on_untyped_warning
             (Unpinnable_malformed_blob_ref
                { path
                ; line
                ; detail =
                    Printf.sprintf
-                     "legacy untyped _blob %s could not be read (%s); cannot verify whether it is an artifact manifest"
+                     "blob %s, named without a media type, could not be read (%s); cannot verify whether it is an artifact manifest"
                      sha256
                      (Tool_blob_store.fetch_error_to_string error)
                });
           probe_untyped expanded references rest
         | Ok None ->
-          on_untyped_legacy_warning
+          on_untyped_warning
             (Unpinnable_malformed_blob_ref
                { path
                ; line
                ; detail =
                    Printf.sprintf
-                     "legacy untyped _blob %s is absent; cannot verify whether it is an artifact manifest"
+                     "blob %s, named without a media type, is absent; cannot verify whether it is an artifact manifest"
                      sha256
                });
           probe_untyped expanded references rest
@@ -1814,19 +1899,19 @@ let expand_artifact_manifests
               | Tool_output.Not_artifact_manifest ->
                 probe_untyped expanded references rest
               | Tool_output.Invalid_artifact_manifest { detail } ->
-                on_untyped_legacy_warning
+                on_untyped_warning
                   (Unpinnable_malformed_blob_ref
                      { path
                      ; line
                      ; detail =
                          Printf.sprintf
-                           "legacy untyped _blob %s looks like an invalid artifact manifest: %s"
+                           "blob %s, named without a media type, looks like an invalid artifact manifest: %s"
                            sha256
                            detail
                      });
                 probe_untyped expanded references rest)))
   in
-  probe_untyped expanded references untyped_legacy_blobs
+  probe_untyped expanded references untyped_blobs
 ;;
 
 let candidate_snapshot_to_json candidates =
@@ -1953,53 +2038,108 @@ let save_candidate_snapshot ~base_path candidates =
     Error (Candidate_snapshot_write_failed { path; detail })
 ;;
 
-type live_references = Live_reference_set.t
+type live_references =
+  { references : Live_reference_set.t
+  ; foreign_paths : string list
+  ; foreign_digests : String_set.t
+    (* What the files at [foreign_paths] name. Nothing in such a file says
+       whether a digest names an artifact or history media, so it holds
+       both. *)
+  }
 
-let live_references ~base_path ~scope =
+let collect_live_references ~mode_of ~base_path ~scope =
   let open Result.Syntax in
-  let* direct_live = scan_live_references ~mode:Strict_structured ~base_path ~scope in
-  expand_artifact_manifests ~store:(Tool_blob_store.create ~base_path) direct_live
+  let store = Tool_blob_store.create ~base_path in
+  let warnings = ref [] in
+  let untyped_blobs = ref [] in
+  let foreign_paths = ref [] in
+  let callbacks =
+    { warn = (fun warning -> warnings := warning :: !warnings)
+    ; record_untyped_blob = (fun entry -> untyped_blobs := entry :: !untyped_blobs)
+    }
+  in
+  let* direct_live =
+    scan_live_references
+      ~mode:(mode_of callbacks)
+      ~on_foreign_file:(fun path -> foreign_paths := path :: !foreign_paths)
+      ~base_path
+      ~scope
+  in
+  let foreign_paths = List.rev !foreign_paths in
+  let foreign_digests =
+    List.fold_left
+      (fun found path ->
+         match digests_in_foreign_file ~store ~ownership_root:base_path path with
+         | Ok digests ->
+           String_set.iter
+             (fun sha256 -> callbacks.record_untyped_blob { sha256; path; line = 1 })
+             digests;
+           String_set.union found digests
+         | Error detail ->
+           callbacks.warn (Unpinnable_malformed_blob_ref { path; line = 1; detail });
+           found)
+      String_set.empty
+      foreign_paths
+  in
+  let* references =
+    expand_artifact_manifests
+      ~untyped_blobs:(List.rev !untyped_blobs)
+      ~on_untyped_warning:callbacks.warn
+      ~store
+      direct_live
+  in
+  Ok ({ references; foreign_paths; foreign_digests }, List.rev !warnings)
 ;;
 
 let live_references_resilient ~base_path ~scope =
-  let open Result.Syntax in
-  let warnings = ref [] in
-  let untyped_legacy_blobs = ref [] in
-  let push_warning warning = warnings := warning :: !warnings in
-  let mode =
-    Resilient_structured
-      { warn = push_warning
-      ; record_untyped_legacy_blob =
-          (fun entry -> untyped_legacy_blobs := entry :: !untyped_legacy_blobs)
-      }
-  in
-  let* direct_live = scan_live_references ~mode ~base_path ~scope in
-  let* expanded =
-    expand_artifact_manifests
-      ~untyped_legacy_blobs:(List.rev !untyped_legacy_blobs)
-      ~on_untyped_legacy_warning:push_warning
-      ~store:(Tool_blob_store.create ~base_path)
-      direct_live
-  in
-  Ok (expanded, List.rev !warnings)
+  collect_live_references
+    ~mode_of:(fun callbacks -> Resilient_structured callbacks)
+    ~base_path
+    ~scope
 ;;
 
-let fold_live_sha256 references ~init ~f =
-  Live_reference_set.fold
-    (fun reference acc -> f acc (live_reference_sha256 reference))
-    references
-    init
+(* A strict scan has ended at any malformed reference of a record by now, so a
+   warning here is about a foreign file. *)
+let live_references ~base_path ~scope =
+  let open Result.Syntax in
+  let* live, warnings =
+    collect_live_references ~mode_of:(fun _ -> Strict_structured) ~base_path ~scope
+  in
+  match
+    List.find_map
+      (function
+        | Unpinnable_malformed_blob_ref { path; line; detail } ->
+          Some (Durable_source_parse_failed { path; line; detail })
+        | Pinned_legacy_blob_ref _ -> None)
+      warnings
+  with
+  | Some error -> Error error
+  | None -> Ok live
+;;
+
+let foreign_files live = live.foreign_paths
+
+let fold_live_sha256 live ~init ~f =
+  String_set.fold
+    (fun sha256 acc -> f acc sha256)
+    live.foreign_digests
+    (Live_reference_set.fold
+       (fun reference acc -> f acc (live_reference_sha256 reference))
+       live.references
+       init)
 ;;
 
 (* History sources sort after every artifact and among themselves by digest,
    so the first element at or past [sha256] is the only one that can match. *)
-let holds_history_media references ~sha256 =
+let holds_history_media live ~sha256 =
+  String_set.mem sha256 live.foreign_digests
+  ||
   match
     Live_reference_set.find_first_opt
       (function
         | Artifact _ -> false
         | History_media stored -> String.compare stored.Agent_core_base.History.sha256 sha256 >= 0)
-      references
+      live.references
   with
   | Some (History_media stored) -> String.equal stored.Agent_core_base.History.sha256 sha256
   | Some (Artifact _) | None -> false
@@ -2014,10 +2154,8 @@ let run ~base_path ~scope ~mode =
   in
   let* live_references = live_references ~base_path ~scope in
   let live =
-    Live_reference_set.fold
-      (fun reference hashes -> String_set.add (live_reference_sha256 reference) hashes)
-      live_references
-      String_set.empty
+    fold_live_sha256 live_references ~init:String_set.empty ~f:(fun hashes sha256 ->
+      String_set.add sha256 hashes)
   in
   let* previous_candidates = load_candidate_snapshot ~base_path in
   let* blob_list =
@@ -2058,5 +2196,6 @@ let run ~base_path ~scope ~mode =
     ; candidates_recorded = String_set.cardinal current_candidates
     ; deleted
     ; unclassified
+    ; foreign_files = foreign_files live_references
     }
 ;;

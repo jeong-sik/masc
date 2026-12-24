@@ -1011,6 +1011,71 @@ let test_legacy_untyped_blob_manifest_expands_children_and_unreadable_fails_clos
       Alcotest.(check bool) "dead blob preserved when untyped ref is corrupt" true
         (Sys.file_exists (blob_path store dead_if_absent)))
 
+(* A person can save a capture beside the day files of a store. The scan knows
+   no format for it, so the digests in it decide: the bodies it names stay,
+   and so does what a named manifest owns. *)
+let test_hand_saved_capture_keeps_the_bodies_it_names () =
+  with_temp_dir (fun base_path ->
+      let store = B.create ~base_path in
+      let named = put store "a provider body the capture names" in
+      let child = put store "output of the manifest the capture names" in
+      let manifest =
+        B.put_durable store
+          ~mime:O.artifact_manifest_mime
+          ~bytes:
+            (O.artifact_manifest_to_json
+               ~content:"a result with one artifact"
+               ~structured_content:
+                 (`Assoc [ "output_artifact", O.normalized_artifact_ref_to_json child ])
+             |> Yojson.Safe.to_string)
+      in
+      let dead = put store "a body nothing names" in
+      List.iter (fun reference -> set_mtime store reference (long_ago ()))
+        [ named; child; manifest; dead ];
+      let month =
+        Filename.concat (Common.masc_dir_from_base_path ~base_path) "wire-capture/2026-09"
+      in
+      let capture = Filename.concat month "manual.sse.txt" in
+      Fs_compat.mkdir_p month;
+      Fs_compat.save_file capture
+        (Printf.sprintf
+           "event: delta\ndata: {\"text\":\"\\u003c%s\\u003e\"}\n\ndata: [masc:blob sha256=%s cut"
+           named.sha256 manifest.sha256);
+      let offline mode = Tool_blob_maintenance.run ~base_path ~scope ~mode in
+      forget_marks ();
+      let first = reclaim_ok ~base_path () in
+      Alcotest.(check (list string)) "the report names the capture" [ capture ]
+        first.foreign_files;
+      let second = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
+      Alcotest.(check int) "only the body nothing names is deleted" 1 second.deleted;
+      Alcotest.(check (list bool)) "the capture's bodies and the manifest's output stay"
+        [ true; true; true; false ]
+        (List.map
+           (fun reference -> Sys.file_exists (blob_path store reference))
+           [ named; manifest; child; dead ]);
+      (match offline Tool_blob_maintenance.Observe_only with
+       | Ok report ->
+         Alcotest.(check (list string)) "the offline scan names it too" [ capture ]
+           report.foreign_files;
+         Alcotest.(check int) "and finds nothing to delete" 0 report.candidates_recorded
+       | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error));
+      (* The bodies a compressed copy names cannot be read from it. *)
+      let doubtful = put store "a body a compressed copy may name" in
+      set_mtime store doubtful (long_ago ());
+      let compressed = Filename.concat month "10.jsonl.gz" in
+      Fs_compat.save_file compressed "\x1f\x8b\x08\x00compressed rows";
+      forget_marks ();
+      ignore (reclaim_ok ~base_path ());
+      let blocked = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
+      Alcotest.(check int) "nothing is deletable beside it" 0 blocked.deletable;
+      (match offline Tool_blob_maintenance.Delete_previous_candidates with
+       | Error (Tool_blob_maintenance.Durable_source_parse_failed { path; _ }) ->
+         Alcotest.(check string) "the offline command stops at it" compressed path
+       | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error)
+       | Ok _ -> Alcotest.fail "the offline command went past a file it cannot read");
+      Alcotest.(check bool) "the doubtful body stays" true
+        (Sys.file_exists (blob_path store doubtful)))
+
 let test_reclaim_absent_invalid_record_and_delete_failure_reporting () =
   with_temp_dir (fun base_path ->
       let store = B.create ~base_path in
@@ -1219,6 +1284,8 @@ let () =
             test_touch_ledger_overflow_blocks_reclaim_fail_closed
         ; Alcotest.test_case "legacy untyped _blob manifest expands children and unreadable fails closed" `Quick
             test_legacy_untyped_blob_manifest_expands_children_and_unreadable_fails_closed
+        ; Alcotest.test_case "a hand-saved capture keeps the bodies it names" `Quick
+            test_hand_saved_capture_keeps_the_bodies_it_names
         ; Alcotest.test_case "reclaim handles Record_absent, Previous_record_invalid, and partial delete failures" `Quick
             test_reclaim_absent_invalid_record_and_delete_failure_reporting
         ; Alcotest.test_case "duplicate sha256 keys in malformed _blob pin all or fail closed" `Quick

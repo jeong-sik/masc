@@ -18,6 +18,19 @@ let unpublished_writes =
   M.Names { matches = Fs_compat.is_unpublished_write_name; reason = M.Unpublished_write }
 ;;
 
+let dated_tree root =
+  let is_day_file ~month ~file =
+    match Dated_jsonl.Layout.year_and_month_of_directory_name month with
+    | Some (year, month) -> Dated_jsonl.Layout.day_file_name_is_valid ~year ~month file
+    | None -> false
+  in
+  let is_side_file = Dated_jsonl.Store.is_side_file (Dated_jsonl.Store.Root root) in
+  M.Store
+    { name = Dated_jsonl.Store.Root.relative_path root
+    ; classification = M.In_scope (M.Dated_tree { is_day_file; is_side_file })
+    }
+;;
+
 (* Every dated store but schedule signals is one directory below .masc. *)
 let dated_store root =
   let name = Dated_jsonl.Store.Root.relative_path root in
@@ -25,7 +38,7 @@ let dated_store root =
   match root with
   (* Tool-call rows can be the only owner of a result. The bounded wire
      capture owns its references for as long as its row stays in retention. *)
-  | Tool_calls | Wire_capture -> Some (tree name)
+  | Tool_calls | Wire_capture -> Some (dated_tree root)
   | Transition_audit
   | Audit_approvals
   | Tool_events

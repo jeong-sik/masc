@@ -87,9 +87,9 @@ module Trend = Keeper_memory_journal_trend
 let with_evidence ~keepers_dir ~keeper_id ~log_path resolve =
   let snapshot () =
     let project snap bytes = snap, Agent_core.Checkpoint_objects.digest_of_bytes bytes in
-    match Keeper_memory_snapshot_read.read ~keepers_dir ~keeper_id ~project with
-    | Ok image -> image
-    | Error _ -> None
+    Keeper_memory_snapshot_read.read ~keepers_dir ~keeper_id ~project
+    |> Result.map_error (function
+      | Keeper_memory_snapshot_read.Unreadable detail | Undecodable detail -> detail)
   in
   let successor () =
     match Librarian_log_store.read_tail log_path with
@@ -100,7 +100,9 @@ let with_evidence ~keepers_dir ~keeper_id ~log_path resolve =
 ;;
 
 let counts ~keepers_dir ~keeper_id ~log_path trend =
-  with_evidence ~keepers_dir ~keeper_id ~log_path (Trend.points trend)
+  with_evidence ~keepers_dir ~keeper_id ~log_path (fun ~snapshot ~successor ->
+    let snapshot () = Result.value (snapshot ()) ~default:None in
+    Trend.points trend ~snapshot ~successor)
 ;;
 
 let recent_inline ~keepers_dir ~keeper_id ~limit =

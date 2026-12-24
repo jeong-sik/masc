@@ -24,9 +24,13 @@ val points
 
 val closing_count
   :  Librarian_log.commit
-  -> snapshot:(unit -> (Keeper_memory_os_current_types.t * Agent_core.Checkpoint_objects.digest) option)
+  -> snapshot:
+       (unit ->
+        ( (Keeper_memory_os_current_types.t * Agent_core.Checkpoint_objects.digest) option
+        , string )
+        result)
   -> successor:(unit -> Librarian_log.commit option)
   -> (int option, string) result
 (** Resolve the ordinary stock immediately after this commit, including
-    undated commits. [Ok None] means there is no usable image. An image
-    that contradicts the journal cannot supply a balance. *)
+    undated commits. [Ok None] means there is no image. An image that cannot
+    be read or that contradicts the journal cannot supply a balance. *)

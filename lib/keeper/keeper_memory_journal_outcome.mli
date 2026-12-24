@@ -75,4 +75,6 @@ val recent_inline
 (** Read the last [limit] committed or undecodable records in journal order
     on the caller's I/O worker. Each pair holds its byte offset and either
     the decode error or a commit with ordinary effects and the number of
-    ordinary facts retained through that change. *)
+    ordinary facts retained through that change. [Error _] when the journal
+    or the snapshot that anchors those numbers cannot be read, or the two
+    contradict each other. *)

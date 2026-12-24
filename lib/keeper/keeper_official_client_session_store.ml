@@ -922,20 +922,23 @@ let read_error_to_string = function
     Printf.sprintf "official-client session rejected path=%s: %s" path detail
 ;;
 
+(* A binding names every message its session holds, so the document is 13 KB
+   at the median. Parsing it and checking its fields is one pool job. *)
+let decode_binding ~path contents =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    let* json =
+      Safe_ops.parse_json_safe ~context:path contents
+      |> Result.map_error (fun detail -> Invalid_json { path; detail })
+    in
+    of_yojson json |> Result.map_error (fun detail -> Not_current { path; detail }))
+;;
+
 let load_path state_path =
   match Fs_compat.load_file_opt state_path with
   | exception Sys_error detail -> Error (Unreadable { path = state_path; detail })
   | None -> Ok None
   | Some contents ->
-    let* json =
-      Safe_ops.parse_json_off_fiber ~context:state_path contents
-      |> Result.map_error (fun detail -> Invalid_json { path = state_path; detail })
-    in
-    let* binding =
-      of_yojson json
-      |> Result.map_error (fun detail -> Not_current { path = state_path; detail })
-    in
-    Ok (Some binding)
+    decode_binding ~path:state_path contents |> Result.map Option.some
 ;;
 
 let load ~base_path ~keeper_name =
@@ -1076,13 +1079,12 @@ let retained_bindings ~base_path ~keeper_name =
 let save_verified_binding ~ownership_root ~target_path binding =
   let* () =
     match
-      Keeper_fs.save_json_durable_atomic
+      Keeper_fs.save_encoded_durable_atomic_from
         ~ownership_root
-        ~pretty:false
         target_path
-        (to_yojson binding)
+        (fun () -> [ Yojson.Safe.to_string (to_yojson binding) ])
     with
-    | Ok () -> Ok ()
+    | Ok (_ : Unix.stats) -> Ok ()
     | Error error -> Error (Keeper_fs.durable_write_error_to_string error)
   in
   let* persisted = load_path target_path |> Result.map_error read_error_to_string in

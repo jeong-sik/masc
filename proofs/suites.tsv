@@ -83,3 +83,5 @@ proofs/music_stages	MascMusicStages	MusicStagesLaws.v	music_stages_laws	lib/musi
 proofs/soundfont_reading	MascSoundfontReading	SoundfontReadingLaws.v	soundfont_reading_laws	lib/soundfont_reading_laws	9
 proofs/object_fields	MascObjectFields	ObjectFieldsLaws.v	object_fields_laws	lib/json_field	9
 proofs/signal_pulses	MascSignalPulses	SignalPulseLaws.v	signal_pulse_laws	lib/signal_pulse_laws	6
+proofs/signal_follow	MascSignalFollow	SignalFollowLaws.v	signal_follow_laws	lib/signal_follow_laws	5
+proofs/signal_watch	MascSignalWatch	SignalWatchLaws.v	signal_watch_laws	lib/signal_watch_laws	4

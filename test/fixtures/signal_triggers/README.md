@@ -49,11 +49,7 @@ files stay as the record of what it sent.
   refusals of `MidiUdpTriggerListener`, and the `midi` signal its `serve`
   emitted.
 - `cron.json`: `parse_cron_expression` (the sets, the wildcards, and
-  `matches` at each of the fixed local times), its refusals, and which
-  local times a `datetime` holds.
-- `cron_pulse.json`: the emits and waits of `run_cron_pulse_watcher` with a
-  fake clock that moves only when it waits or emits. Equal waits in a row
-  are one `["wait", step, count]`.
+  `matches` at each of the fixed local times) and its refusals.
 
 A refusal names its reason by the fixed text of Python's `ValueError`;
 a refused OSC type tag also names the tag. A cron refusal without a

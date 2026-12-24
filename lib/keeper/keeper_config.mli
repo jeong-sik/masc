@@ -1,9 +1,7 @@
-(** Keeper configuration — defaults, runtime parameters, profiles.
-
-    Central SSOT for keeper runtime constants, runtime profiles and parameter
-    registrations.
-
-    @since v2.128.0 *)
+(** The Keeper settings a person can change while the server runs
+    ([Runtime_params]), the default runtime id and the check of a Keeper's name.
+    Settings read from the environment and runtime.toml are in
+    [Env_config_keeper] and [Keeper_runtime_setting_registry]. *)
 
 (** {1 Core Constants} *)
 
@@ -14,13 +12,6 @@ val default_runtime_id : unit -> string
     structural invariant only: positive integers are accepted verbatim and no
     provider/model policy is applied here. *)
 val validate_max_context_override_value : int -> (int, string) result
-
-(** {1 Boolean Parsing} *)
-
-(** Parse a raw string as a boolean.
-    Recognizes 1/true/yes/y/on and 0/false/no/n/off (case-insensitive).
-    Returns [None] for other values. *)
-val bool_of_string : string -> bool option
 
 (** {1 Name Validation} *)
 

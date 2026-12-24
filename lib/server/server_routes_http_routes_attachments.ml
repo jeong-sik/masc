@@ -535,16 +535,8 @@ type fetch_query =
 
 let parse_fetch_query (request : Httpun.Request.t) =
   let uri = Uri.of_string request.target in
-  let download =
-    match Uri.get_query_param uri "download" with
-    | Some ("1" | "true" | "TRUE") -> true
-    | Some _ | None -> false
-  in
-  let poster =
-    match Uri.get_query_param uri "poster" with
-    | Some ("1" | "true" | "TRUE") -> true
-    | Some _ | None -> false
-  in
+  let download = Server_utils.bool_query_param request "download" ~default:false in
+  let poster = Server_utils.bool_query_param request "poster" ~default:false in
   let format_res =
     match Uri.get_query_param uri "format" with
     | None | Some "" -> Ok Attachment_store.Native_format
@@ -1189,11 +1181,8 @@ let parse_max_px_query (request : Httpun.Request.t) =
        Error (Printf.sprintf "invalid max_px %S (expected positive integer)" raw))
 ;;
 
-let parse_download_flag (request : Httpun.Request.t) =
-  let uri = Uri.of_string request.target in
-  match Uri.get_query_param uri "download" with
-  | Some ("1" | "true" | "TRUE") -> true
-  | Some _ | None -> false
+let parse_download_flag request =
+  Server_utils.bool_query_param request "download" ~default:false
 ;;
 
 let serve_document_page

@@ -326,10 +326,6 @@ let record_lifecycle ~pid ~stage () =
 
 (* ── install_from_env ─────────────────────────────────────────────── *)
 
-let env_truthy = function
-  | "1" | "true" | "yes" | "TRUE" | "YES" -> true
-  | _ -> false
-
 let default_out_path = "audits/exec-corpus.jsonl"
 
 let open_append_fd path =
@@ -338,8 +334,8 @@ let open_append_fd path =
     0o600
 
 let install_from_env () =
-  match Sys.getenv_opt "MASC_EXEC_TAP" with
-  | Some v when env_truthy v ->
+  match Option.bind (Sys.getenv_opt "MASC_EXEC_TAP") String_util.bool_of_word with
+  | Some true ->
       let out_path =
         match Sys.getenv_opt "MASC_EXEC_TAP_OUT" with
         | Some p when p <> "" -> p

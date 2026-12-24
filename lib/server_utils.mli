@@ -31,10 +31,9 @@ val unix_window : Httpun.Request.t -> (float * float, string) result
 
 val bool_query_param :
   Httpun.Request.t -> string -> default:bool -> bool
-(** [bool_query_param request key ~default] parses the param as
-    boolean.  Truthy: [1] / [true] / [yes] / [y]
-    (case-insensitive, trimmed).  Falsy: [0] / [false] / [no] /
-    [n].  Anything else (including absent) returns [default]. *)
+(** [bool_query_param request key ~default] is the param read by
+    {!String_util.bool_of_word}, and [default] when it is absent or no
+    boolean word. *)
 
 (** {1 Generic helpers} *)
 

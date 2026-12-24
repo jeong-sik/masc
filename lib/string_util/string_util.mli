@@ -188,7 +188,7 @@ val is_lowercase_sha256_hex : string -> bool
 val bool_of_word : string -> bool option
 (** [bool_of_word s] reads the boolean spellings an operator writes in an
     environment variable, a header or a config value. After trimming
-    whitespace and lowercasing ASCII, ["1"], ["true"], ["yes"] and ["on"] are
-    [Some true]; ["0"], ["false"], ["no"] and ["off"] are [Some false]. Any
-    other input, the empty string included, is [None], so each caller decides
-    what "unset" and "unrecognized" mean for its flag. *)
+    whitespace and lowercasing ASCII, ["1"], ["true"], ["yes"], ["y"] and
+    ["on"] are [Some true]; ["0"], ["false"], ["no"], ["n"] and ["off"] are
+    [Some false]. Any other input, the empty string included, is [None], so
+    each caller decides what "unset" and "unrecognized" mean for its flag. *)

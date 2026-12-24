@@ -131,6 +131,7 @@
  (libraries
   fs_compat_internal
   fd_read_exact
+  masc_string_util
   masc_storage_locking
   eio
   eio.unix

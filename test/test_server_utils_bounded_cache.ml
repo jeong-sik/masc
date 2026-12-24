@@ -78,13 +78,16 @@ let test_query_param_target () =
   check_opt "from target direct" (Some "50") (Masc.Server_utils.query_param_from_target "/foo?limit=50" "limit")
 
 let test_typed_query_params () =
-  let req = make_req "/api?limit=50&bad_int=foo&enabled=true&disabled=0&unknown=maybe" in
+  let req = make_req "/api?limit=50&bad_int=foo&enabled=true&disabled=0&unknown=maybe&word=on&detailed=n&download=y" in
   check int "int param valid" 50 (Masc.Server_utils.int_query_param req "limit" ~default:10);
   check int "int param invalid" 10 (Masc.Server_utils.int_query_param req "bad_int" ~default:10);
   check int "int param missing" 10 (Masc.Server_utils.int_query_param req "missing" ~default:10);
 
   check bool "bool param true" true (Masc.Server_utils.bool_query_param req "enabled" ~default:false);
   check bool "bool param false" false (Masc.Server_utils.bool_query_param req "disabled" ~default:true);
+  check bool "bool param word" true (Masc.Server_utils.bool_query_param req "word" ~default:false);
+  check bool "bool param n" false (Masc.Server_utils.bool_query_param req "detailed" ~default:true);
+  check bool "bool param y" true (Masc.Server_utils.bool_query_param req "download" ~default:false);
   check bool "bool param fallback" true (Masc.Server_utils.bool_query_param req "unknown" ~default:true)
 
 let () =

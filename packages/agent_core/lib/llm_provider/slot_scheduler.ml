@@ -1,12 +1,13 @@
 (** Slot scheduler for LLM requests.
 
-    A [Stdlib.Mutex] guards the counts and queues: every critical section
-    only moves them and never blocks or switches fibers, so it also runs
-    outside an Eio fiber ({!reconfigure} from a config load). Each waiter
-    is woken through its own [Eio.Promise], resolved after the mutex is
-    released. Queued requests are granted slots in arrival order within
-    their class; see {!Slot_scheduler.create} for how the classes share
-    a freed slot.
+    [Seat_order_laws] decides who gets a slot. It is extracted from
+    [proofs/seat_order], where its order and its counts are proved for any
+    number of callers. This module keeps that state under a [Stdlib.Mutex],
+    settles a grant against a departure with a compare-and-set, and wakes
+    each waiter through its own [Eio.Promise] after the mutex is released.
+    A critical section only moves the state and never blocks or switches
+    fibers, so it also runs outside an Eio fiber ({!reconfigure} from a
+    config load).
 
     @since 0.96.0 *)
 
@@ -18,56 +19,11 @@ type waiter_state =
 type waiter =
   { resolver : unit Eio.Promise.u
   ; state : waiter_state Atomic.t
-  ; queue : Admission_class.t
+  ; admission_class : Admission_class.t
   }
-
-type waiter_queue =
-  { front : waiter list
-  ; back : waiter list
-  ; length : int
-  }
-
-let empty_queue = { front = []; back = []; length = 0 }
-
-let enqueue waiter queue =
-  { queue with back = waiter :: queue.back; length = queue.length + 1 }
-;;
-
-let dequeue queue =
-  match queue.front with
-  | waiter :: front -> Some (waiter, { queue with front; length = queue.length - 1 })
-  | [] ->
-    (match List.rev queue.back with
-     | [] -> None
-     | waiter :: front -> Some (waiter, { front; back = []; length = queue.length - 1 }))
-;;
-
-let remove_waiter target queue =
-  let rec remove acc = function
-    | [] -> None
-    | waiter :: rest when waiter == target -> Some (List.rev_append acc rest)
-    | waiter :: rest -> remove (waiter :: acc) rest
-  in
-  match remove [] (queue.front @ List.rev queue.back) with
-  | None -> queue
-  | Some remaining -> { front = remaining; back = []; length = queue.length - 1 }
-;;
 
 type t =
-  { mutable max_slots : int
-  ; mutable priority_run_limit : int option
-  ; mutable active : int
-  ; mutable priority : waiter_queue
-  ; mutable standard : waiter_queue
-  ; mutable background : waiter_queue
-  ; mutable priority_run : int
-        (** Priority grants while [Standard] waits (active only when
-            [priority_run_limit = Some _]), reset by a standard grant or an
-            empty standard queue, never by a background grant. *)
-  ; mutable foreground_run : int
-        (** Foreground grants while [Background] waits (active only when
-            [priority_run_limit = Some _]), reset by a background grant or an
-            empty background queue. *)
+  { mutable seats : waiter Seat_order_laws.seats
   ; mutex : Stdlib.Mutex.t
   }
 
@@ -88,191 +44,54 @@ let check_allowance ~caller ~max_slots ~priority_run_limit =
 
 let create ~max_slots ~priority_run_limit =
   check_allowance ~caller:"create" ~max_slots ~priority_run_limit;
-  { max_slots
-  ; priority_run_limit
-  ; active = 0
-  ; priority = empty_queue
-  ; standard = empty_queue
-  ; background = empty_queue
-  ; priority_run = 0
-  ; foreground_run = 0
+  { seats = Seat_order_laws.open_seats max_slots priority_run_limit
   ; mutex = Stdlib.Mutex.create ()
   }
 ;;
 
-let queued t = t.priority.length + t.standard.length + t.background.length
-
-(* Every request always joins its own admission-class queue so
-   Priority > Standard > Background ordering applies reliably regardless
-   of whether an explicit run limit was configured. *)
-let queue_of (admission_class : Admission_class.t) = admission_class
-
-(* Takes a free slot, or joins its class's queue. Under the mutex so the
-   count and the queues move together. A free slot is taken at once only
-   when nobody is queued, so a newcomer never passes a waiter. *)
+(* Takes a free slot, or joins the line of its class. *)
 let request_slot t ~admission_class =
   Stdlib.Mutex.protect t.mutex (fun () ->
-    if t.active < t.max_slots && queued t = 0
+    if Seat_order_laws.seat_is_free t.seats
     then (
-      t.active <- t.active + 1;
+      t.seats <- Seat_order_laws.take_free_seat t.seats;
       `Got_slot)
     else (
       let promise, resolver = Eio.Promise.create () in
-      let queue = queue_of admission_class in
-      let waiter = { resolver; state = Atomic.make Waiting; queue } in
-      (match queue with
-       | Priority -> t.priority <- enqueue waiter t.priority
-       | Standard -> t.standard <- enqueue waiter t.standard
-       | Background -> t.background <- enqueue waiter t.background);
+      let waiter = { resolver; state = Atomic.make Waiting; admission_class } in
+      t.seats <- Seat_order_laws.join admission_class waiter t.seats;
       `Wait (promise, waiter)))
 ;;
 
-(* The first waiter of [queue] that can still take a slot, handed it with
-   the CAS Waiting -> Granted, and the queue behind it. Cancelled waiters in
-   front of it are dropped. *)
-let rec take_waiting queue =
-  match dequeue queue with
-  | None -> None, empty_queue
-  | Some (waiter, rest) ->
-    (match Atomic.get waiter.state with
-     | Cancelled -> take_waiting rest
-     | Granted -> invalid_arg "Slot_scheduler.release_slot: queued waiter already granted"
-     | Waiting ->
-       if Atomic.compare_and_set waiter.state Waiting Granted
-       then Some waiter, rest
-       else take_waiting rest)
-;;
+(* A waiter that gave up refuses the slot. It can still be in line: it
+   leaves under the mutex only after it moved its state. *)
+let claim waiter = Atomic.compare_and_set waiter.state Waiting Granted
 
-(* Priority > Standard > Background strict ordering. When an explicit
-   [priority_run_limit = Some limit] is configured, [limit] bounds consecutive
-   Priority grants ahead of waiting Standard and consecutive foreground grants
-   ahead of waiting Background. When [priority_run_limit = None], strict
-   ordering holds unconditionally with zero artificial weights or quotas. *)
-let next_queue t =
-  let background_due =
-    match t.priority_run_limit with
-    | Some limit -> t.foreground_run >= limit
-    | None -> false
-  in
-  if
-    t.background.length > 0
-    && (background_due || t.priority.length + t.standard.length = 0)
-  then Admission_class.Background
-  else if t.priority.length = 0
-  then Admission_class.Standard
-  else if t.standard.length = 0
-  then Admission_class.Priority
-  else (
-    match t.priority_run_limit with
-    | Some limit when t.priority_run >= limit -> Admission_class.Standard
-    | Some _ | None -> Admission_class.Priority)
-;;
-
-(* Hands one slot to the next live waiter, under the mutex, and returns its
-   resolver; [None] when nobody live is queued. Cancelled waiters met on the
-   way are dropped. *)
-let rec take_next t =
-  if t.standard.length = 0 then t.priority_run <- 0;
-  if t.background.length = 0 then t.foreground_run <- 0;
-  if queued t = 0
-  then None
-  else (
-    match next_queue t with
-    | Priority ->
-      let standard_waiting = t.standard.length > 0 in
-      (match take_waiting t.priority with
-       | Some waiter, rest ->
-         t.priority <- rest;
-         let bounded = Option.is_some t.priority_run_limit in
-         if bounded && standard_waiting
-         then t.priority_run <- t.priority_run + 1
-         else t.priority_run <- 0;
-         if bounded && t.background.length > 0
-         then t.foreground_run <- t.foreground_run + 1
-         else t.foreground_run <- 0;
-         Some waiter.resolver
-       | None, rest ->
-         t.priority <- rest;
-         take_next t)
-    | Standard ->
-      (match take_waiting t.standard with
-       | Some waiter, rest ->
-         t.standard <- rest;
-         t.priority_run <- 0;
-         if Option.is_some t.priority_run_limit && t.background.length > 0
-         then t.foreground_run <- t.foreground_run + 1
-         else t.foreground_run <- 0;
-         Some waiter.resolver
-       | None, rest ->
-         t.standard <- rest;
-         t.priority_run <- 0;
-         take_next t)
-    | Background ->
-      (match take_waiting t.background with
-       | Some waiter, rest ->
-         t.background <- rest;
-         t.foreground_run <- 0;
-         Some waiter.resolver
-       | None, rest ->
-         t.background <- rest;
-         t.foreground_run <- 0;
-         take_next t))
-;;
+let wake waiter = Eio.Promise.resolve waiter.resolver ()
 
 let release_slot t =
-  let to_wake =
+  let next =
     Stdlib.Mutex.protect t.mutex (fun () ->
-      let release_active_slot () =
-        if t.active <= 0
-        then invalid_arg "Slot_scheduler.release_slot: active count underflow"
-        else t.active <- t.active - 1
-      in
-      (* Above a lowered [max_slots], a returned slot is not handed on:
-         the count comes down to the new allowance first. *)
-      if t.active > t.max_slots
-      then (
-        release_active_slot ();
-        None)
-      else (
-        match take_next t with
-        | Some resolver -> Some resolver
-        | None ->
-          release_active_slot ();
-          None))
+      if t.seats.Seat_order_laws.held <= 0
+      then invalid_arg "Slot_scheduler.release_slot: active count underflow";
+      let next, seats = Seat_order_laws.give_back claim t.seats in
+      t.seats <- seats;
+      next)
   in
-  match to_wake with
-  | Some resolver -> Eio.Promise.resolve resolver ()
-  | None -> ()
+  Option.iter wake next
 ;;
 
-(* A raised [max_slots] hands the new slots to waiters at once; a lowered
-   one takes effect as holders return slots ([release_slot]). Waiters keep
-   their queue: a request queued before a run limit changed stays in the
-   queue it joined. *)
 let reconfigure t ~max_slots ~priority_run_limit =
   check_allowance ~caller:"reconfigure" ~max_slots ~priority_run_limit;
-  let to_wake =
+  let granted =
     Stdlib.Mutex.protect t.mutex (fun () ->
-      t.max_slots <- max_slots;
-      t.priority_run_limit <- priority_run_limit;
-      (match priority_run_limit with
-       | Some _ -> ()
-       | None ->
-         t.priority_run <- 0;
-         t.foreground_run <- 0);
-      let rec fill woken =
-        if t.active >= t.max_slots
-        then woken
-        else (
-          match take_next t with
-          | None -> woken
-          | Some resolver ->
-            t.active <- t.active + 1;
-            fill (resolver :: woken))
+      let granted, seats =
+        Seat_order_laws.set_allowance claim max_slots priority_run_limit t.seats
       in
-      List.rev (fill []))
+      t.seats <- seats;
+      granted)
   in
-  List.iter (fun resolver -> Eio.Promise.resolve resolver ()) to_wake
+  List.iter wake granted
 ;;
 
 (* Whether a waiter whose wait has ended owns a slot is decided by its state
@@ -287,14 +106,8 @@ let leave_or_own t waiter =
   if Atomic.compare_and_set waiter.state Waiting Cancelled
   then (
     Stdlib.Mutex.protect t.mutex (fun () ->
-      match waiter.queue with
-      | Priority -> t.priority <- remove_waiter waiter t.priority
-      | Standard ->
-        t.standard <- remove_waiter waiter t.standard;
-        if t.standard.length = 0 then t.priority_run <- 0
-      | Background ->
-        t.background <- remove_waiter waiter t.background;
-        if t.background.length = 0 then t.foreground_run <- 0);
+      t.seats
+      <- Seat_order_laws.leave (fun other -> other == waiter) waiter.admission_class t.seats);
     `Left_queue)
   else (
     match Atomic.get waiter.state with
@@ -403,16 +216,14 @@ let with_permit_until ?wait ?on_queue ~clock ~deadline_at ~admission_class t f =
   | Ok finish -> Ok (release_after t (run_granted finish f))
 ;;
 
-(* A slot is free here on the terms [request_slot] takes one at once: under
-   the allowance and nobody queued, so a request taken here never passes a
-   waiter. Nothing is queued when there is none. *)
+(* A slot is free here on the terms [request_slot] takes one at once, so a
+   request taken here never passes a waiter. Nothing is queued when there is
+   none. *)
 let try_acquire t =
   Stdlib.Mutex.protect t.mutex (fun () ->
-    if t.active < t.max_slots && queued t = 0
-    then (
-      t.active <- t.active + 1;
-      true)
-    else false)
+    let free = Seat_order_laws.seat_is_free t.seats in
+    if free then t.seats <- Seat_order_laws.take_free_seat t.seats;
+    free)
 ;;
 
 (* The wait's finisher runs as the slot is granted. A raise from it hands the
@@ -428,8 +239,6 @@ let acquire_held ?on_queue ~admission_class t =
 
 let release = release_slot
 
-let queue_length t = Stdlib.Mutex.protect t.mutex (fun () -> queued t)
-
 (* ── Capacity Query ───────────────────────────── *)
 
 type snapshot =
@@ -440,23 +249,18 @@ type snapshot =
   }
 
 let snapshot t =
-  Stdlib.Mutex.protect t.mutex (fun () ->
-    { max_slots = t.max_slots
-    ; active = t.active
-    ; available = Int.max 0 (t.max_slots - t.active)
-    ; queue_length = queued t
-    })
+  let { Seat_order_laws.allowance; held; _ } as seats =
+    Stdlib.Mutex.protect t.mutex (fun () -> t.seats)
+  in
+  { max_slots = allowance
+  ; active = held
+  ; available = Int.max 0 (allowance - held)
+  ; queue_length = Seat_order_laws.waiting_count seats
+  }
 ;;
 
 [@@@coverage off]
 (* === Inline tests === *)
-
-let[@warning "-32"] await_queue_length clock t expected =
-  Eio.Time.with_timeout_exn clock 1.0 (fun () ->
-    while queue_length t < expected do
-      Eio.Fiber.yield ()
-    done)
-;;
 
 let%test "create with valid max_slots" =
   Eio_main.run (fun _env ->
@@ -496,12 +300,6 @@ let%test "with_permit releases on exception" =
     (snapshot t).available = 2)
 ;;
 
-let%test "queue_length tracks waiters" =
-  Eio_main.run (fun _env ->
-    let t = create ~max_slots:1 ~priority_run_limit:None in
-    queue_length t = 0)
-;;
-
 let%test "snapshot reflects current state" =
   Eio_main.run (fun _env ->
     let t = create ~max_slots:4 ~priority_run_limit:None in
@@ -515,71 +313,4 @@ let%test "snapshot during active permit" =
     with_permit ~admission_class:Standard t (fun () ->
       let s = snapshot t in
       s.active = 1 && s.available = 1))
-;;
-
-let%test "priority > standard > background ordering applies when priority_run_limit=None" =
-  Eio_main.run (fun env ->
-    let clock = Eio.Stdenv.clock env in
-    let t = create ~max_slots:1 ~priority_run_limit:None in
-    let order = ref [] in
-    let enqueue ~sw admission_class label =
-      Eio.Fiber.fork ~sw (fun () ->
-        with_permit ~admission_class t (fun () -> order := label :: !order))
-    in
-    Eio.Switch.run (fun sw ->
-      acquire_held ~admission_class:Standard t;
-      enqueue ~sw Background "bg-1";
-      enqueue ~sw Standard "std-1";
-      enqueue ~sw Priority "pri-1";
-      enqueue ~sw Priority "pri-2";
-      enqueue ~sw Standard "std-2";
-      await_queue_length clock t 5;
-      release t);
-    List.rev !order = [ "pri-1"; "pri-2"; "std-1"; "std-2"; "bg-1" ])
-;;
-
-let%test "strict keeper-first ordering holds under continuous priority and standard arrivals when priority_run_limit=None" =
-  Eio_main.run (fun env ->
-    let clock = Eio.Stdenv.clock env in
-    let t = create ~max_slots:1 ~priority_run_limit:None in
-    let order = ref [] in
-    let enqueue ~sw admission_class label =
-      Eio.Fiber.fork ~sw (fun () ->
-        with_permit ~admission_class t (fun () -> order := label :: !order))
-    in
-    Eio.Switch.run (fun sw ->
-      acquire_held ~admission_class:Standard t;
-      enqueue ~sw Background "bg-1";
-      enqueue ~sw Standard "std-1";
-      enqueue ~sw Priority "pri-1";
-      await_queue_length clock t 3;
-      (* Even after queueing bg-1 first and adding a second Standard arrival
-         while held, strict Priority > Standard > Background ordering grants
-         all Priority then all Standard before Background. *)
-      enqueue ~sw Standard "std-2";
-      enqueue ~sw Priority "pri-2";
-      await_queue_length clock t 5;
-      release t);
-    List.rev !order = [ "pri-1"; "pri-2"; "std-1"; "std-2"; "bg-1" ])
-;;
-
-let%test "background librarian keeps full concurrency when foreground queues are empty" =
-  Eio_main.run (fun _env ->
-    let t = create ~max_slots:4 ~priority_run_limit:None in
-    let max_active = ref 0 in
-    let active_now = ref 0 in
-    Eio.Switch.run (fun sw ->
-      let release, resolve_release = Eio.Promise.create () in
-      let barriers = ref 0 in
-      for _ = 1 to 4 do
-        Eio.Fiber.fork ~sw (fun () ->
-          with_permit ~admission_class:Background t (fun () ->
-            incr active_now;
-            if !active_now > !max_active then max_active := !active_now;
-            incr barriers;
-            if !barriers = 4 then Eio.Promise.resolve resolve_release ()
-            else Eio.Promise.await release;
-            decr active_now))
-      done);
-    !max_active = 4 && (snapshot t).active = 0)
 ;;

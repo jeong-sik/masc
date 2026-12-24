@@ -6,7 +6,7 @@
     order; when an endpoint also declares [admission_priority_run_limit] (see
     {!Slot_scheduler.create}), waiting lower classes receive bounded service
     while higher classes keep arriving. *)
-type t =
+type t = Seat_order_laws.seat_class =
   | Priority
   | Standard
   | Background

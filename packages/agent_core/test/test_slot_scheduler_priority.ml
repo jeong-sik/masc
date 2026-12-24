@@ -56,14 +56,6 @@ let test_without_a_limit_strict_class_ordering_applies () =
     (grant_order ~priority_run_limit:None [ "B1"; "S1"; "P1"; "S2"; "B2"; "P2" ])
 ;;
 
-let test_standard_precedes_background_with_bounded_service () =
-  check
-    (list string)
-    "standard goes first; background runs after two foreground grants"
-    [ "S1"; "S2"; "B1"; "S3"; "B2" ]
-    (grant_order ~priority_run_limit:(Some 2) [ "B1"; "B2"; "S1"; "S2"; "S3" ])
-;;
-
 let test_background_does_not_erase_priority_debt_to_standard () =
   check
     (list string)
@@ -72,26 +64,6 @@ let test_background_does_not_erase_priority_debt_to_standard () =
     (grant_order
        ~priority_run_limit:(Some 2)
        [ "S1"; "S2"; "S3"; "P1"; "P2"; "P3"; "P4"; "P5"; "P6"; "B1"; "B2"; "B3" ])
-;;
-
-let test_priority_goes_first_until_its_run_limit () =
-  check
-    (list string)
-    "three priority grants, then the oldest standard"
-    [ "P1"; "P2"; "P3"; "S1"; "P4"; "P5"; "S2" ]
-    (grant_order
-       ~priority_run_limit:(Some 3)
-       [ "S1"; "S2"; "P1"; "P2"; "P3"; "P4"; "P5" ])
-;;
-
-let test_priority_without_waiting_standard_is_not_counted () =
-  (* Only priority waiters: no standard waiter is passed, so the run limit
-     never applies and arrival order holds. *)
-  check
-    (list string)
-    "priority alone keeps arrival order"
-    [ "P1"; "P2"; "P3" ]
-    (grant_order ~priority_run_limit:(Some 1) [ "P1"; "P2"; "P3" ])
 ;;
 
 let test_a_priority_waiter_that_left_is_skipped () =
@@ -144,141 +116,6 @@ let settle () =
   for _ = 1 to 20 do
     Eio.Fiber.yield ()
   done
-;;
-
-(* One slot, a run limit of one, and waiters that hold the slot until the
-   test lets go, so arrivals and expiries can happen while a slot is held.
-   [hold ?deadline_at label] queues a waiter (bounded by a deadline on the
-   mock clock when given); [release label] gives its slot back; [expire_at]
-   moves the clock. Returns the grant order. *)
-let held_grant_order script =
-  Eio_mock.Backend.run
-  @@ fun () ->
-  let clock = Eio_mock.Clock.make () in
-  Eio_mock.Clock.set_time clock 0.0;
-  let scheduler = Slot_scheduler.create ~max_slots:1 ~priority_run_limit:(Some 1) in
-  let granted = ref [] in
-  let releases = Hashtbl.create 8 in
-  Eio.Switch.run (fun sw ->
-    let hold ?deadline_at label =
-      let release, resolve = Eio.Promise.create () in
-      Hashtbl.replace releases label resolve;
-      let admission_class = label_class label in
-      let body () =
-        granted := label :: !granted;
-        Eio.Promise.await release
-      in
-      Eio.Fiber.fork ~sw (fun () ->
-        match deadline_at with
-        | None -> Slot_scheduler.with_permit ~admission_class scheduler body
-        | Some deadline_at ->
-          (match
-             Slot_scheduler.with_permit_until
-               ~clock
-               ~deadline_at
-               ~admission_class
-               scheduler
-               body
-           with
-           | Ok () | Error `Permit_wait_expired -> ()));
-      settle ()
-    in
-    let release label =
-      Eio.Promise.resolve (Hashtbl.find releases label) ();
-      settle ()
-    in
-    let expire_at now =
-      Eio_mock.Clock.set_time clock now;
-      settle ()
-    in
-    script ~hold ~release ~expire_at);
-  let snapshot = Slot_scheduler.snapshot scheduler in
-  check int "every slot came back" 0 snapshot.active;
-  check int "nobody is left in the queue" 0 snapshot.queue_length;
-  List.rev !granted
-;;
-
-let test_a_late_standard_waiter_is_not_charged_for_earlier_priority_grants () =
-  check
-    (list string)
-    "P2 still goes ahead of the late S1; the run starts when S1 queues"
-    [ "S0"; "P1"; "P2"; "S1"; "P3" ]
-    (held_grant_order (fun ~hold ~release ~expire_at:_ ->
-       hold "S0";
-       hold "P1";
-       hold "P2";
-       (* P1 is granted while no standard waiter is queued. *)
-       release "S0";
-       hold "S1";
-       hold "P3";
-       List.iter release [ "P1"; "P2"; "S1"; "P3" ]))
-;;
-
-let test_a_standard_waiter_that_expired_leaves_no_run_behind () =
-  check
-    (list string)
-    "P1 counted against S1, which left; P2 still goes ahead of the later S2"
-    [ "S0"; "P1"; "P2"; "S2"; "P3" ]
-    (held_grant_order (fun ~hold ~release ~expire_at ->
-       hold "S0";
-       hold "P1";
-       hold ~deadline_at:5.0 "S1";
-       (* P1 is granted while S1 waits. *)
-       release "S0";
-       (* S1 gives up; no standard waiter is queued any more. *)
-       expire_at 5.0;
-       hold "P2";
-       hold "S2";
-       hold "P3";
-       List.iter release [ "P1"; "P2"; "S2"; "P3" ]))
-;;
-
-let test_a_late_background_waiter_starts_a_new_foreground_run () =
-  check
-    (list string)
-    "earlier foreground work is not charged to a new background waiter"
-    [ "S0"; "P1"; "P2"; "B1"; "P3" ]
-    (held_grant_order (fun ~hold ~release ~expire_at:_ ->
-       hold "S0";
-       hold "P1";
-       hold "P2";
-       release "S0";
-       hold "B1";
-       hold "P3";
-       List.iter release [ "P1"; "P2"; "B1"; "P3" ]))
-;;
-
-let test_an_expired_background_waiter_leaves_no_run_behind () =
-  check
-    (list string)
-    "expired background work does not promote its later replacement"
-    [ "S0"; "P1"; "P2"; "B2"; "P3" ]
-    (held_grant_order (fun ~hold ~release ~expire_at ->
-       hold "S0";
-       hold "P1";
-       hold ~deadline_at:5.0 "B1";
-       release "S0";
-       expire_at 5.0;
-       hold "P2";
-       hold "B2";
-       hold "P3";
-       List.iter release [ "P1"; "P2"; "B2"; "P3" ]))
-;;
-
-let test_both_lower_classes_progress_under_continuing_priority_arrivals () =
-  check
-    (list string)
-    "priority arrivals cannot starve either standard or background work"
-    [ "S0"; "P1"; "B1"; "S1"; "B2"; "P2"; "S2"; "P3"; "P4" ]
-    (held_grant_order (fun ~hold ~release ~expire_at:_ ->
-       List.iter hold [ "S0"; "S1"; "S2"; "B1"; "B2"; "P1" ];
-       release "S0";
-       hold "P2";
-       release "P1";
-       hold "P3";
-       release "B1";
-       hold "P4";
-       List.iter release [ "S1"; "B2"; "P2"; "S2"; "P3"; "P4" ]))
 ;;
 
 (* Random arrivals, releases and clock steps over one to three slots, with
@@ -422,118 +259,6 @@ let test_a_run_limit_below_one_is_refused () =
   | exception Invalid_argument _ -> ()
 ;;
 
-(* Every arrival order of a few waiters of each class, granted with a run
-   limit: within a class the order is kept, every waiter is granted once,
-   and while a standard waiter is still queued no more than [limit]
-   priority grants come in a row. *)
-let test_random_arrivals_keep_the_invariants () =
-  let rng = Random.State.make [| 20261006 |] in
-  for _case = 1 to 200 do
-    let limit = 1 + Random.State.int rng 3 in
-    let count = 2 + Random.State.int rng 8 in
-    let p = ref 0
-    and s = ref 0 in
-    let waiters =
-      List.init count (fun _ ->
-        if Random.State.bool rng
-        then (
-          incr p;
-          Printf.sprintf "P%d" !p)
-        else (
-          incr s;
-          Printf.sprintf "S%d" !s))
-    in
-    let order = grant_order ~priority_run_limit:(Some limit) waiters in
-    let name = String.concat " " waiters in
-    check int (name ^ ": every waiter granted once") count (List.length order);
-    let of_class c = List.filter (fun l -> label_class l = c) in
-    check
-      (list string)
-      (name ^ ": priority in arrival order")
-      (of_class Priority waiters)
-      (of_class Priority order);
-    check
-      (list string)
-      (name ^ ": standard in arrival order")
-      (of_class Standard waiters)
-      (of_class Standard order);
-    let standard_left = ref !s in
-    let run = ref 0 in
-    List.iter
-      (fun label ->
-         match label_class label with
-         | Background -> fail "this case only generates priority and standard work"
-         | Standard ->
-           decr standard_left;
-           run := 0
-         | Priority ->
-           if !standard_left > 0
-           then (
-             incr run;
-             if !run > limit
-             then
-               failf
-                 "%s: %d priority grants in a row while standard waited (limit %d)"
-                 name
-                 !run
-                 limit))
-      order
-  done
-;;
-
-let test_mixed_arrivals_keep_both_service_bounds () =
-  let rng = Random.State.make [| 20261019 |] in
-  let classes = [ Admission_class.Priority; Admission_class.Standard; Admission_class.Background ] in
-  for _case = 1 to 200 do
-    let limit = 1 + Random.State.int rng 3 in
-    let counts = Array.make 3 0 in
-    let waiters =
-      List.init 18 (fun _ ->
-        let index = Random.State.int rng 3 in
-        counts.(index) <- counts.(index) + 1;
-        Printf.sprintf "%c%d" [| 'P'; 'S'; 'B' |].(index) counts.(index))
-    in
-    let order = grant_order ~priority_run_limit:(Some limit) waiters in
-    let name = String.concat " " waiters in
-    check int (name ^ ": every waiter granted once") (List.length waiters) (List.length order);
-    List.iter
-      (fun admission_class ->
-         let in_class = List.filter (fun label -> label_class label = admission_class) in
-         check (list string) (name ^ ": FIFO within " ^ Admission_class.to_string admission_class)
-           (in_class waiters) (in_class order))
-      classes;
-    let standard_left = ref counts.(1)
-    and background_left = ref counts.(2)
-    and priority_run = ref 0
-    and foreground_run = ref 0 in
-    let foreground_grant () =
-      if !background_left > 0 then (
-        incr foreground_run;
-        if !foreground_run > limit then
-          failf "%s: background passed by %d foreground grants (limit %d)"
-            name !foreground_run limit)
-    in
-    List.iter
-      (fun label ->
-         match label_class label with
-         | Priority ->
-           if !standard_left > 0 then (
-             incr priority_run;
-             if !priority_run > limit then
-               failf "%s: standard passed by %d priority grants (limit %d)"
-                 name !priority_run limit);
-           foreground_grant ()
-         | Standard ->
-           decr standard_left;
-           priority_run := 0;
-           foreground_grant ()
-         | Background ->
-           decr background_left;
-           foreground_run := 0)
-      order
-  done
-;;
-
 let () =
   run
     "slot_scheduler_priority"
@@ -543,45 +268,13 @@ let () =
             `Quick
             test_without_a_limit_strict_class_ordering_applies
         ; test_case
-            "standard precedes background with bounded service"
-            `Quick
-            test_standard_precedes_background_with_bounded_service
-        ; test_case
             "background preserves priority debt to standard"
             `Quick
             test_background_does_not_erase_priority_debt_to_standard
         ; test_case
-            "late background starts a new foreground run"
-            `Quick
-            test_a_late_background_waiter_starts_a_new_foreground_run
-        ; test_case
-            "expired background leaves no foreground run"
-            `Quick
-            test_an_expired_background_waiter_leaves_no_run_behind
-        ; test_case
-            "both lower classes progress during priority arrivals"
-            `Quick
-            test_both_lower_classes_progress_under_continuing_priority_arrivals
-        ; test_case
-            "priority goes first until its run limit"
-            `Quick
-            test_priority_goes_first_until_its_run_limit
-        ; test_case
-            "priority without a waiting standard is not counted"
-            `Quick
-            test_priority_without_waiting_standard_is_not_counted
-        ; test_case
             "a priority waiter that left is skipped"
             `Quick
             test_a_priority_waiter_that_left_is_skipped
-        ; test_case
-            "a late standard waiter is not charged for earlier priority grants"
-            `Quick
-            test_a_late_standard_waiter_is_not_charged_for_earlier_priority_grants
-        ; test_case
-            "a standard waiter that expired leaves no run behind"
-            `Quick
-            test_a_standard_waiter_that_expired_leaves_no_run_behind
         ; test_case
             "random interleavings never leak or overfill"
             `Quick
@@ -590,14 +283,6 @@ let () =
             "a run limit below one is refused"
             `Quick
             test_a_run_limit_below_one_is_refused
-        ; test_case
-            "random arrivals keep the invariants"
-            `Quick
-            test_random_arrivals_keep_the_invariants
-        ; test_case
-            "mixed arrivals keep both service bounds"
-            `Quick
-            test_mixed_arrivals_keep_both_service_bounds
         ] )
     ]
 ;;

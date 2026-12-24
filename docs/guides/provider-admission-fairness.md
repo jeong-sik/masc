@@ -49,26 +49,36 @@ A permit covers one provider request and returns before tool execution.
 An HTTP account that declares `max-concurrent` queues waiting requests in
 three request classes (`Slot_scheduler`):
 
-| Class | MASC callers | Service without `admission-priority-run-limit` (default) | Service with `admission-priority-run-limit = N` |
+| Class | MASC callers | Without `admission-priority-run-limit` (default) | With `admission-priority-run-limit = L` |
 | --- | --- | --- | --- |
-| Priority | Reserved for interactive Keeper chat turns (`Interactive_chat` in `Standalone_lane.admission_class_of_caller`; not yet used by the HTTP calls of Keepers, and never by standalone judgment lanes) | First, in arrival-order FIFO | Before Standard, up to `N` consecutive grants while Standard waits |
-| Standard | Standalone judgment lanes (`Verifier`, `Hitl_auto_judge`, `Board_attention`, `Candle_appraiser`), other non-Librarian lane addons, and ordinary provider requests (including the HTTP calls of Keepers, by `Provider_config.make`'s default) | After Priority is empty, in arrival-order FIFO | After Priority yields or empties, while foreground grants remain within `N` |
-| Background | `Librarian`, `Librarian_memory`, `Workspace_memory_curator`, and Librarian-authorized lane addons | Only when both Priority and Standard queues are empty (may use up to all `max-concurrent` slots when foreground queues are empty) | Receives the next available permit once `N` consecutive Priority/Standard grants have passed it |
+| Priority | A Keeper turn that a person's message opened | First | Before Standard, up to `L` consecutive grants while Standard waits |
+| Standard | Every other call: the other Keeper turns, forks, Fusion, image calls, the judgment lanes (`Verifier`, `Hitl_auto_judge`, `Board_attention`, `Candle_appraiser`) and Lane Add-ons | When no Priority request waits | After `L` Priority grants, or when no Priority request waits |
+| Background | `Librarian`, `Librarian_memory` and `Workspace_memory_curator` | When neither of the others waits. It may then use every permit | After `L` consecutive grants of the others, or when neither of them waits |
 
-Strict **`Priority` → `Standard` → `Background`** ordering therefore holds by
-default even when `admission-priority-run-limit` is omitted. In
-`lib/runtime/standalone_lane.ml`, `Standalone_lane.admission_class` assigns
-`Verifier`, `Hitl_auto_judge`, `Board_attention`, and `Candle_appraiser` to
-`Standard` so judgment loops never contend at `Priority`, and assigns
-`Librarian`, `Librarian_memory`, and `Workspace_memory_curator` to
-`Background`. `Priority` is reserved by
-`Standalone_lane.admission_class_of_caller` for `Interactive_chat` only (the HTTP
-calls of Keepers take `Provider_config.make`'s `Standard`
-default until call sites pass `Interactive_chat`, and still drain strictly
-ahead of `Background`). FIFO arrival order is preserved within each class, and
-no class is ever inferred from a model name, prompt, or request duration.
+Keeper turns, lanes and Add-on jobs take their class from `Standalone_lane`, and any call
+that asks for none is Standard. Each class keeps arrival order, and no class is inferred
+from a model name, prompt or request duration.
 Requests that cancel or exhaust their declared wait leave their queue without
 consuming another request's permit.
+
+This is how many permits can go to others while one request waits, when its class has `n`
+requests in the queue and later ones line up behind them:
+
+| Class | Without a limit | With the limit `L` |
+| --- | --- | --- |
+| Priority | fewer than `n` | fewer than `4n` |
+| Standard | fewer than `n` while no Priority request waits or comes, otherwise no bound | fewer than `2n(L + 1)` |
+| Background | no bound | fewer than `n(L + 1)` |
+
+With a limit, one more request in the class adds a fixed number of permits to this bound:
+4, `2(L + 1)` or `L + 1`. The bound holds however many requests of the other classes
+arrive, and while `max-concurrent` changes, as long as the limit stays `L`. A Keeper has
+one request in the queue for its turn and one for each fork and each Fusion panel seat
+that calls the account. The numbers count permits, not time.
+
+[`proofs/seat_order`](../../proofs/seat_order/SeatOrderLaws.v) proves them, and that no
+permit is lost, given twice or left idle beside a waiter when requests cancel or the
+numbers change. The scheduler runs the decision extracted from it.
 
 A permit covers execution cleanly without preemption: admission neither
 increases provider concurrency nor interrupts an active request. If all permits

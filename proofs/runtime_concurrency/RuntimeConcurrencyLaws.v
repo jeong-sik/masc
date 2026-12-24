@@ -1,5 +1,5 @@
-(** Formally verified laws for MASC runtime switch, pool, cache, lock, stream,
-    and slot concurrency boundaries.
+(** Formally verified laws for MASC runtime switch, pool, cache, lock and
+    stream concurrency boundaries.
 
     Scope of extracted OCaml code ([lib/runtime_concurrency_laws/]):
     - Fiber-local turn-switch vs root-switch resolution ([Eio_context.get_switch_opt]):
@@ -16,8 +16,7 @@
     4. Cooperative drain yield and spin-without-yield starvation refutation
     5. Per-path mutex table pruning and unguarded prune duplicate-mutex refutation
     6. JSON body serialization/transmission integrity and truncation refutation
-    7. Non-blocking SSE broadcast fanout and blocking-push stall refutation
-    8. FIFO single-slot scheduler and timeout-without-release stuck refutation *)
+    7. Non-blocking SSE broadcast fanout and blocking-push stall refutation *)
 
 From Stdlib Require Import Bool List Arith Lia.
 Import ListNotations.
@@ -1104,106 +1103,4 @@ Proof.
   split; [apply (Sse_bug_disconnect 1 1 s4 1); unfold s4, s3, s2, s1, init_sse_state, update_nat; simpl; try lia; reflexivity |].
   unfold sse_no_permanent_block, s_bad, s4, s3, s2, update_nat; simpl.
   intro H; apply H; repeat split; lia.
-Qed.
-
-(** ** 3e. FIFO single-slot scheduler model *)
-
-Record slot_sched_state : Type := mk_slot_sched_state {
-  ss_queue : list nat;
-  ss_active : nat;
-  ss_completed : list nat;
-  ss_slot_stuck : bool
-}.
-
-Definition init_slot_sched_state : slot_sched_state :=
-  mk_slot_sched_state [] 0 [] false.
-
-Inductive slot_sched_step : slot_sched_state -> slot_sched_state -> Prop :=
-| Ssched_enqueue : forall s k,
-    k > 0 ->
-    ~ In k (ss_queue s) ->
-    k <> ss_active s ->
-    slot_sched_step s
-      (mk_slot_sched_state (ss_queue s ++ [k]) (ss_active s) (ss_completed s) (ss_slot_stuck s))
-| Ssched_dequeue : forall s k rest,
-    ss_active s = 0 ->
-    ss_queue s = k :: rest ->
-    slot_sched_step s
-      (mk_slot_sched_state rest k (ss_completed s) (ss_slot_stuck s))
-| Ssched_release : forall s,
-    ss_active s <> 0 ->
-    ss_slot_stuck s = false ->
-    slot_sched_step s
-      (mk_slot_sched_state (ss_queue s) 0 (ss_active s :: ss_completed s) false).
-
-Inductive slot_sched_reachable : slot_sched_state -> slot_sched_state -> Prop :=
-| Ssched_refl : forall s, slot_sched_reachable s s
-| Ssched_trans : forall s1 s2 s3,
-    slot_sched_reachable s1 s2 -> slot_sched_step s2 s3 -> slot_sched_reachable s1 s3.
-
-Inductive slot_sched_buggy_step : slot_sched_state -> slot_sched_state -> Prop :=
-| Ssched_bug_clean : forall s s', slot_sched_step s s' -> slot_sched_buggy_step s s'
-| Ssched_buggy_timeout : forall s k,
-    k > 0 ->
-    ss_active s = k ->
-    slot_sched_buggy_step s
-      (mk_slot_sched_state (ss_queue s) (ss_active s) (ss_completed s) true).
-
-Theorem slot_sched_never_stuck_and_fifo_nodup :
-  forall s,
-    slot_sched_reachable init_slot_sched_state s ->
-    ss_slot_stuck s = false /\
-    NoDup (ss_queue s) /\
-    (forall x, In x (ss_queue s) -> x > 0) /\
-    (ss_active s <> 0 -> ~ In (ss_active s) (ss_queue s)).
-Proof.
-  intros s Hreach.
-  remember init_slot_sched_state as s0 eqn:Hs0.
-  induction Hreach as [s0' | s1 s2 s3 Hreach IH Hstep]; subst.
-  - unfold init_slot_sched_state; simpl.
-    split; [reflexivity | split; [constructor | split; [intros x [] | intros Hc; lia]]].
-  - destruct (IH eq_refl) as [Hns [Hnd [Hpos Hdisj]]].
-    inversion Hstep as [se k Hk Hnin Hne | sd k rest Ha0 Hq | sr Hanz Hns0]; subst; simpl.
-    + split; [exact Hns | split; [| split]].
-      * assert (Hnd_snoc : forall q, NoDup q -> ~ In k q -> NoDup (q ++ [k])).
-        { induction q as [| h t IHq]; intros Hndq Hninq; simpl.
-          - constructor; [simpl; tauto | constructor].
-          - inversion Hndq as [| x l Hnotin Hndt]; subst.
-            constructor.
-            + intro Hin; apply in_app_or in Hin; destruct Hin as [Hin | [Heq | []]];
-                [exact (Hnotin Hin) | subst; apply Hninq; left; reflexivity].
-            + apply IHq; [exact Hndt | intro Hk_in; apply Hninq; right; exact Hk_in]. }
-        exact (Hnd_snoc (ss_queue s2) Hnd Hnin).
-      * intros x Hin; apply in_app_or in Hin; destruct Hin as [Hin | [Heq | []]];
-          [exact (Hpos x Hin) | subst; exact Hk].
-      * intros Hact Hin; apply in_app_or in Hin; destruct Hin as [Hin | [Heq | []]].
-        -- exact (Hdisj Hact Hin).
-        -- subst; exact (Hne eq_refl).
-    + rewrite Hq in Hnd, Hpos.
-      inversion Hnd as [| x l Hnotin Hndt]; subst.
-      split; [exact Hns | split; [exact Hndt | split]].
-      * intros x Hin; apply Hpos; right; exact Hin.
-      * intros _ Hin; exact (Hnotin Hin).
-    + split; [reflexivity | split; [exact Hnd | split; [exact Hpos | intro Hc; lia]]].
-Qed.
-
-Theorem bug_slot_sched_timeout_causes_permanent_stuck :
-  exists s1 s2 s_bad,
-    slot_sched_buggy_step init_slot_sched_state s1 /\
-    slot_sched_buggy_step s1 s2 /\
-    slot_sched_buggy_step s2 s_bad /\
-    ss_slot_stuck s_bad = true /\
-    ~ (exists s_next,
-         slot_sched_step s_bad s_next /\ ss_active s_next = 0).
-Proof.
-  set (s1 := mk_slot_sched_state [1] 0 [] false).
-  set (s2 := mk_slot_sched_state [] 1 [] false).
-  set (s_bad := mk_slot_sched_state [] 1 [] true).
-  exists s1, s2, s_bad.
-  split; [apply Ssched_bug_clean; apply (Ssched_enqueue init_slot_sched_state 1); simpl; try lia; tauto |].
-  split; [apply Ssched_bug_clean; exact (Ssched_dequeue s1 1 [] eq_refl eq_refl) |].
-  split; [apply (Ssched_buggy_timeout s2 1); unfold s2; simpl; [lia | reflexivity] |].
-  split; [reflexivity |].
-  intros [s_next [Hstep Ha0]].
-  inversion Hstep; subst; simpl in *; try lia; discriminate.
 Qed.

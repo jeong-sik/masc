@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for the lines and seats of one model account
+;; (proofs/seat_order/SeatOrderLaws.v).
+
+(library
+ (name masc_seat_order_laws)
+ (public_name masc.seat_order_laws)
+ (wrapped false))

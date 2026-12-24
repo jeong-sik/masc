@@ -1,0 +1,8 @@
+;; Pure Rocq-extracted rules for when knocking at ports rings
+;; (proofs/signal_knocks/SignalKnockLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_signal_knock_laws)
+ (public_name masc.signal_knock_laws)
+ (wrapped false))

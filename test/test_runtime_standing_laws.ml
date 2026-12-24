@@ -560,8 +560,7 @@ let test_scope_lifetime () =
   Q.note_succeeded_at ~scope ~answered_at:50.;
   check (option (float 0.)) "a provider reset survives the answer"
     (Some 100.) (Q.active_until ~scope ~now:51.);
-  R.note_answered ~scope;
-  ignore (Q.rest ~scope ~now:100.)
+  R.note_answered ~scope
 
 let test_the_last_answer_is_kept () =
   let cell =

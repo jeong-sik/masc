@@ -224,10 +224,10 @@ let test_a_stated_window_outranks_an_observation () =
     (Q.is_exhausted ~scope ~now:(resets_at +. 0.1))
 ;;
 
-(* A stated window that has passed but that no read has pruned yet names no
-   rest. A refusal without a reset after it must still rest the scope: kept
-   in its place, the passed window would be pruned on the next read and the
-   refusal would leave nothing (a failed usage read then rests nothing). *)
+(* A stated window that has passed names no rest. A refusal without a reset
+   after it must still rest the scope: were the passed window kept in its
+   place, the refusal would leave nothing (a failed usage read then rests
+   nothing). *)
 let test_a_passed_window_gives_way_to_a_later_observation () =
   reset ();
   let scope = provider_scope "api_z_ai" in
@@ -394,6 +394,7 @@ let test_demote_noop_paths () =
     "window passed: unchanged"
     candidates
     (Q.demote_order ~now:501.0 ~quota_scope_of candidates);
+  reset ();
   Q.note_exhausted ~source:Q.Provider_quota_refused ~scope:(provider_scope "unrelated_provider") ~resets_at:900.0;
   Alcotest.(check (list string))
     "window on a provider with no candidate: unchanged"
@@ -593,10 +594,10 @@ let () =
     [ ( "window"
       , [ Alcotest.test_case "lifecycle" `Quick test_window_lifecycle
         ; Alcotest.test_case
-            "pruning does not change the reset boundary"
+            "a passed window still states its reset boundary"
             `Quick test_expiry_preserves_the_stated_boundary
         ; Alcotest.test_case
-            "pruning does not unset a usage read"
+            "a passed window is still known as a usage read"
             `Quick test_expired_usage_does_not_admit_a_delayed_refusal
         ; Alcotest.test_case
             "an answer can still clear expired usage evidence"

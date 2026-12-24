@@ -121,10 +121,11 @@ open the single-use link in the terminal within two minutes.
 | --- | --- |
 | Find out who is working and where an event stopped | **Lanes → Workflows**. Open a patch to inspect its cables, or a Keeper to enter chat. |
 | Connect a service or inspect its inputs and outputs | **Lanes → Add-ons** |
-| Read a conversation, inspect memory or change a Keeper's runtime | **Keepers → Chat, Memory or Config** |
+| Read a conversation, inspect memory or change a Keeper's model | **Keepers → Chat, Memory or Config** |
 | Answer a question, review a submission or follow a Goal | **Work → Inbox, Tasks or Goals** |
 | Read the discussion or reopen a [published revision](docs/design/report-artifacts.md#user-flow) | **Knowledge → Board, Wiki or Artifacts** |
-| Check quota, usage, model routing and logs | **Observability** |
+| Connect a model account and set which models are called, and in what order | **Models** |
+| Check quota, usage and logs | **Observability** |
 
 Use **⌘K** or **Ctrl+K** to find a screen. **Settings** holds workspace defaults.
 **Account** holds your own model connections and access tokens.
@@ -286,7 +287,9 @@ declarations are left as they are, and no browser route works. See
 server, and writes an MCP bearer to `.masc/config/mcp-client.env`. It starts
 no Keeper and needs no provider key. `--team classic` seeds a Keeper preset
 that uses the configured default runtime and needs that runtime’s credentials.
-The fresh quickstart configuration uses `OLLAMA_CLOUD_API_KEY`.
+The fresh quickstart configuration defaults to `[runtime.orders.main]` over
+`claude-code` and `codex` (or connect another provider via `masc setup` /
+`masc models connect`).
 
 To rebuild and restart a running source TUI, inspect the target processes first:
 
@@ -491,7 +494,6 @@ persistent server before closing the UI, use `masc_keeper_down`.
 | Route events | [Patchbay examples (Korean)](docs/guides/patchbay-walkthrough.md) · [Webhooks](docs/guides/lane-webhooks.md) |
 | Connect external services | [Keeper identity](docs/KEEPER-IDENTITY-MANUAL.md) |
 | Add procedures and skills | [Skills](docs/SKILLS.md) |
-| Ask typed questions with a decision model | [`masc_decide` guide](docs/guides/masc-decide.md) |
 | Understand runtime settings and prompts | [Configuration](docs/spec/14-configuration.md) · [Environment](docs/ENV-CONTRACT.md) · [Prompt map](docs/PROMPT-MAP.md) |
 | Understand the design and next steps | [Specifications](docs/spec/SPEC-INDEX.md) · [Roadmap](ROADMAP.md) |
 | Find research, evidence, reports and run output | [Storage guide](docs/guides/WORKSPACE-STORAGE.md) |

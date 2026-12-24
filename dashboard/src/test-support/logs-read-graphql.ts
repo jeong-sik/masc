@@ -4,17 +4,17 @@
  * `logsReadFromLegacy` takes the rows the REST route used to send (`keeper_name`,
  * `details`) and builds the GraphQL answer, so a test keeps the row it always wrote.
  */
+import { graphqlVariables, parseGraphqlRequest } from './graphql-request'
 
 export const LOGS_READ_GQL_OP = 'LogsReadQuery'
 
 export function isLogsReadGqlUrl(url: string): boolean {
-  return url.includes('/graphql') && url.includes(`operationName=${LOGS_READ_GQL_OP}`)
+  return parseGraphqlRequest(url)?.op === LOGS_READ_GQL_OP
 }
 
 /** The variables a read sent, or `null` when the URL carries none. */
 export function logsReadVariables(url: string): Record<string, unknown> | null {
-  const raw = new URL(url, 'http://localhost').searchParams.get('variables')
-  return raw === null ? null : (JSON.parse(raw) as Record<string, unknown>)
+  return graphqlVariables(url)
 }
 
 export interface LogRowFixture {
@@ -24,6 +24,7 @@ export interface LogRowFixture {
   readonly source?: string
   readonly module?: string
   readonly keeperName?: string
+  readonly turnId?: number
   readonly message?: string
   /** The text of the details JSON exactly as the server sends it. */
   readonly detailsJson?: string
@@ -39,6 +40,7 @@ export function logsReadData(rows: readonly LogRowFixture[]): { dashboardLogs: {
         source: row.source ?? 'structured',
         module: row.module ?? '',
         keeperName: row.keeperName ?? 'system',
+        turnId: row.turnId ?? null,
         message: row.message ?? '',
         detailsJson: row.detailsJson ?? '{}',
       })),
@@ -58,6 +60,7 @@ export function logsReadFromLegacy(legacy: { readonly entries: readonly Record<s
         source: text(row.source),
         module: text(row.module),
         keeperName: text(row.keeper_name),
+        turnId: typeof row.turn_id === 'number' ? row.turn_id : undefined,
         message: text(row.message),
         detailsJson: row.details === undefined ? undefined : JSON.stringify(row.details),
       })),

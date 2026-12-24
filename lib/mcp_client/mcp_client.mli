@@ -195,6 +195,8 @@ val connect :
   post:post -> url:string -> access_token:string -> unit -> (t, error) result
 (** Probe the stateless protocol with [server/discover], falling back to the
     older [initialize] handshake when the peer does not recognize the probe.
+    Conflicting version declarations cannot select a protocol or trigger a
+    second handshake. A well-formed legacy offer can still select initialization.
     A legacy session id, if the server minted one, is carried on later
     requests. Modern requests carry their version, client capabilities and
     [clientInfo] in each request instead. When [user_agent] is supplied and
@@ -258,7 +260,9 @@ val cached_tools : t -> tool list option
 val list_tools : post:post -> t -> (tool list, error) result
 (** Read every page, treating cursors as opaque, including empty strings. A
     single deadline covers the entire enumeration. Expiry returns [Transport]
-    without caching a partial catalog; there is no page-count limit. *)
+    without caching a partial catalog. Ambiguous tool declarations, including
+    repeated schema fields and conflicting read-only hints, cannot enter the
+    catalog. Header paths and name lookups belong to this catalog generation. *)
 
 val offers : t -> Mcp_client_offer.features
 (** Which of resources and prompts the server declared when the session
@@ -267,7 +271,9 @@ val offers : t -> Mcp_client_offer.features
 
 val list_resources : post:post -> t -> (Mcp_client_offer.resource list, error) result
 (** Every page of [resources/list] under one deadline. A row that does not
-    read refuses the whole answer as [Malformed]. *)
+    read refuses the whole answer as [Malformed]. Resource, prompt and
+    tool listings all pass cursors through unchanged, including repeated
+    and empty strings. *)
 
 val read_resource :
   post:post -> t -> uri:string -> (Mcp_client_offer.contents list, error) result

@@ -23,11 +23,26 @@ let details origin ~dropped_bytes =
     "dropped_bytes", `Int dropped_bytes;
   ]
 
+(* The priority a line names for itself, as sd-daemon(3) writes one: the line
+   begins with "<N>", N a syslog priority from 0 to 7. The wording of a line
+   never sets its level, so any other line is information. *)
+let split_priority line =
+  if String.length line >= 3 && Char.equal line.[0] '<' && Char.equal line.[2] '>' then
+    let rest = String.sub line 3 (String.length line - 3) in
+    match line.[1] with
+    | '0' .. '3' -> Log.Error, rest
+    | '4' -> Log.Warn, rest
+    | '5' | '6' -> Log.Info, rest
+    | '7' -> Log.Debug, rest
+    | _ -> Log.Info, line
+  else Log.Info, line
+
 (* The line is the message, after the installation so the console line
    names its worker too. Redaction and UTF-8 repair of a line cut inside a
    character happen where every entry is published (Log.Ring.push). *)
 let emit origin ~dropped_bytes line =
-  Log.LaneAddon.emit Log.Info ~details:(details origin ~dropped_bytes)
+  let level, line = split_priority line in
+  Log.LaneAddon.emit level ~details:(details origin ~dropped_bytes)
     (Printf.sprintf "%s: %s" origin.installation_id line)
 
 type pending = { kept : Buffer.t; mutable dropped : int }

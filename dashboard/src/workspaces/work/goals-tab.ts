@@ -3,7 +3,7 @@
  *
  * - `MasterDetail` (42%/58%) + `VirtualList` for bounded DOM (<1,200 nodes).
  * - Strict closed-sum `goal_phase` badges (rejecting legacy `status` field).
- * - Strict `decodeGoalConfirmation()` reading `verification.completion.verdict` + `/health?full=1` `runtime_instance_id`.
+ * - Strict `decodeGoalConfirmation()` reading `verification.completion.verdict` + `/health` `runtime_instance_id`.
  * - Goal writes require both a matching RBAC role and a server that supports the operation.
  * - Per-effect `AbortController` guards detail confirmation fetches against selection races.
  * - Verification verdicts strictly scoped to the selected Goal's linked tasks (zero unrelated fallback).
@@ -78,8 +78,8 @@ import {
   type GoalPhase,
   type VerificationRequestItem,
 } from './types'
-import { ROUTE, connectorTimelinePath, entityPath } from '../../routes/paths'
-import { TASK_STATUS_COPY } from '../../lib/copy'
+import { ROUTE, entityPath } from '../../routes/paths'
+import { TASK_STATUS_COPY, NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import {
   GOAL_READS,
   goalListKey,
@@ -164,16 +164,16 @@ const goalsTabWorkGoalFragment = graphql`
       lifecycle {
         __typename
         ... on TaskAwaitingVerification {
-          assignee
+          assigneeName
         }
         ... on TaskClaimed {
-          assignee
+          assigneeName
         }
         ... on TaskDone {
-          assignee
+          assigneeName
         }
         ... on TaskInProgress {
-          assignee
+          assigneeName
         }
       }
     }
@@ -907,9 +907,9 @@ export function GoalsTab(props: GoalsTabProps) {
 
   const masterPane = html`
     <div className="wk-pane-col">
-      ${mobile ? html`<h2 className="sr-only">Goals (${goalCount})</h2>` : html`
+      ${mobile ? html`<h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.goals)} (${goalCount})</h1>` : html`
         <div className="wk-pane-head">
-          <h2 className="wk-pane-title">Goals <span className="wk-chip-count">(${goalCount})</span></h2>
+          <h1 className="wk-pane-title">${resolveCopy(NAV_SUBTAB_COPY.goals)} <span className="wk-chip-count">(${goalCount})</span></h1>
           ${syncSlot}
           <div className="wk-actions">${headButtons}</div>
         </div>
@@ -1198,12 +1198,6 @@ export function GoalsTab(props: GoalsTabProps) {
                 popoverTestId="goal-detail-actions-menu"
                 ariaLabel="목표 추가 작업"
                 items=${[
-                  {
-                    id: 'connectors',
-                    label: '커넥터 타임라인',
-                    description: '연결한 작업의 활동과 결정 보기',
-                    onSelect: () => props.onNavigate(connectorTimelinePath({ kind: 'goal', id: selectedGoal.id })),
-                  },
                   {
                     id: 'copy-id',
                     testId: 'goal-action-copy-id',

@@ -37,6 +37,7 @@ type gateway_event = Discord_gateway_state.dispatched_event =
       ; author_name : string option
       ; guild_nickname : string option
       ; attachments : Discord_gateway_state.inbound_attachment list
+      ; rich_content : Discord_message_body.t
       ; raw_content : string
       ; resolved_mentions : resolved_mention list
       ; bot_user_id : string option
@@ -125,6 +126,7 @@ let connection_state () = Atomic.get published_connection_state
    but the release hook avoids leaving a stale stream after shutdown. *)
 type 'conn drive_input =
   | Local of Discord_gateway_state.input
+  | Attempt of int * Discord_gateway_state.input
   | Socket of 'conn * Discord_gateway_state.input
 
 let input_mailbox_cell :
@@ -148,6 +150,7 @@ let reader_should_continue_after_input = function
   | Discord_gateway_state.Frame_parse_error _
   | Discord_gateway_state.Heartbeat_tick
   | Discord_gateway_state.Heartbeat_ack_timeout
+  | Discord_gateway_state.Hello_timeout
   | Discord_gateway_state.Backoff_elapsed
   | Discord_gateway_state.Status_change _ -> true
 
@@ -174,16 +177,22 @@ type delivery =
   | Triggered of gateway_event
   | Ambient of gateway_event
 
+type dispatch_item =
+  | Dispatch_batch of delivery list
+  | Dispatch_stop
+
 let delivery_of_effect : Discord_gateway_state.gateway_effect -> delivery option = function
   | Emit_event event -> Some (Triggered event)
   | Emit_ambient event -> Some (Ambient event)
-  | Open_wss _ | Close_wss _ | Send_frame _ | Schedule_heartbeat _
+  | Respond_to_interaction _ | Open_wss _ | Close_wss _ | Send_frame _ | Schedule_heartbeat _
   | Schedule_backoff _ | Log _ -> None
 
 let mailbox_capacity = 64
 
-let run_with_transport ~transport ~dispatch_capacity ~sw ~env ~token ~intents
-      ~trigger_policy ~on_event ~on_ambient ~on_phase_change () =
+let run_with_transport
+      ?(hello_timeout_s = Discord_gateway_state.awaiting_hello_timeout_seconds)
+      ~transport ~dispatch_capacity ~sw ~env ~token ~intents
+      ~trigger_policy ~on_event ~on_interaction ~on_ambient ~on_phase_change () =
   Eio.Switch.check sw;
   Eio.Switch.run @@ fun sw ->
   let config : Discord_gateway_state.config = {
@@ -195,15 +204,28 @@ let run_with_transport ~transport ~dispatch_capacity ~sw ~env ~token ~intents
   let input_mailbox = Eio.Stream.create mailbox_capacity in
   let submit_local input = Eio.Stream.add input_mailbox (Local input) in
   let published_mailbox = Some submit_local in
-  let dispatches = Eio.Stream.create dispatch_capacity in
+  let dispatches = Eio.Stream.create (dispatch_capacity + 1) in
   let dispatch_drain = ref None in
+  let cancel_hello_wait : (unit -> unit) ref = ref ignore in
+  let cancel_hello_timer () =
+    let cancel = !cancel_hello_wait in
+    cancel_hello_wait := ignore;
+    cancel ()
+  in
   Atomic.set input_mailbox_cell published_mailbox;
   Eio.Switch.on_release sw (fun () ->
-    (* Best-effort: a newer run may have already replaced the published mailbox. *)
+    (* Best-effort: a newer run may have already replaced the published mailbox.
+       Preserve terminal [Failed _] so status/presence still surfaces the fatal
+       close reason after this gateway exits cleanly. *)
     if Atomic.compare_and_set input_mailbox_cell published_mailbox None then (
-      let disconnected = Discord_gateway_state.Disconnected in
-      let previous = Atomic.exchange published_connection_state disconnected in
-      if not (Discord_gateway_state.same_phase previous disconnected) then
+      let terminal =
+        match Discord_gateway_state.state !state with
+        | Discord_gateway_state.Failed _ as failed -> failed
+        | Disconnected | Awaiting_hello | Identifying | Resuming
+        | Connected _ | Reconnect_pending _ -> Discord_gateway_state.Disconnected
+      in
+      let previous = Atomic.exchange published_connection_state terminal in
+      if not (Discord_gateway_state.same_phase previous terminal) then
         on_phase_change ()));
   let heartbeat_ms = ref None in
   (* The actual send clears the flag. Only the current reader acknowledges it. *)
@@ -224,7 +246,7 @@ let run_with_transport ~transport ~dispatch_capacity ~sw ~env ~token ~intents
          Atomic.set heartbeat_ack_ok true
        | Frame_received _ | Connect_requested | Frame_parse_error _
        | Wss_closed _ | Connect_failed _ | Heartbeat_tick | Heartbeat_ack_timeout
-       | Backoff_elapsed | Status_change _ -> ());
+       | Hello_timeout | Backoff_elapsed | Status_change _ -> ());
       Eio.Stream.add input_mailbox (Socket (conn, input));
       true
     end else begin
@@ -235,7 +257,7 @@ let run_with_transport ~transport ~dispatch_capacity ~sw ~env ~token ~intents
   in
 
   let clock = Eio.Stdenv.clock env in
-  Eio.Fiber.fork ~sw (fun () ->
+  Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec loop () =
       (match !heartbeat_ms with
        | None ->
@@ -293,6 +315,7 @@ let run_with_transport ~transport ~dispatch_capacity ~sw ~env ~token ~intents
         ~route:Discord_observability.Control
         Discord_observability.Open_wss;
       let gen = Atomic.fetch_and_add connect_gen 1 + 1 in
+      cancel_hello_timer ();
       (match !conn_ref with
        | Some old_conn ->
          log_effect `Warn
@@ -300,29 +323,46 @@ let run_with_transport ~transport ~dispatch_capacity ~sw ~env ~token ~intents
          conn_ref := None;
          transport.close old_conn
        | None -> ());
+      (* Arm an explicit Awaiting_hello deadline independent of heartbeat_ms so
+         initial connects (before the first Op_hello) cannot stall forever on a
+         silent socket or hung handshake. *)
+      let hello_done, resolve_hello_done = Eio.Promise.create () in
+      cancel_hello_wait := (fun () -> Eio.Promise.resolve resolve_hello_done ());
+      Eio.Fiber.fork_daemon ~sw (fun () ->
+        Eio.Fiber.first
+          (fun () -> Eio.Promise.await hello_done)
+          (fun () ->
+             Eio.Time.sleep clock hello_timeout_s;
+             if Atomic.get connect_gen = gen then
+               Eio.Stream.add input_mailbox
+                 (Attempt (gen, Discord_gateway_state.Hello_timeout)));
+        `Stop_daemon);
       (* Connect off the drive loop so slow DNS/TLS handshakes never stall
          drive () and Connect_failed enqueueing cannot self-deadlock on a
          full bounded input_mailbox. *)
-      Eio.Fiber.fork ~sw (fun () ->
-        match transport.connect ~sw ~url with
-        | conn ->
-          if Atomic.get connect_gen = gen then begin
-            conn_ref := Some conn;
-            transport.spawn conn (fun () -> reader_loop conn)
-          end else
-            transport.close conn
-        | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-        | exception exn ->
-          if Atomic.get connect_gen = gen then begin
-            let reason = Printexc.to_string exn in
-            log_effect `Warn
-              (Printf.sprintf "WSS connect failed: %s; scheduling reconnect"
-                 reason);
-            submit_local (Discord_gateway_state.Connect_failed { reason })
-          end)
+      Eio.Fiber.fork_daemon ~sw (fun () ->
+        (match transport.connect ~sw ~url with
+         | conn ->
+           if Atomic.get connect_gen = gen then begin
+             conn_ref := Some conn;
+             transport.spawn conn (fun () -> reader_loop conn)
+           end else
+             transport.close conn
+         | exception (Eio.Cancel.Cancelled _ as e) -> raise e
+         | exception exn ->
+           if Atomic.get connect_gen = gen then begin
+             let reason = Printexc.to_string exn in
+             log_effect `Warn
+               (Printf.sprintf "WSS connect failed: %s; scheduling reconnect"
+                  reason);
+             Eio.Stream.add input_mailbox
+               (Attempt (gen, Discord_gateway_state.Connect_failed { reason }))
+           end);
+        `Stop_daemon)
     | Close_wss { code; reason = _ } ->
       Discord_observability.record_gateway_close ~code;
       ignore (Atomic.fetch_and_add connect_gen 1);
+      cancel_hello_timer ();
       let closing = !conn_ref in
       conn_ref := None;
       Option.iter transport.close closing
@@ -351,7 +391,7 @@ let run_with_transport ~transport ~dispatch_capacity ~sw ~env ~token ~intents
       (* Across both ordinary closes and overflow, let the current batch and
          queued batches finish before a new connection tries to dispatch. *)
       let wait_for_dispatch = Option.map fst !dispatch_drain in
-      Eio.Fiber.fork ~sw (fun () ->
+      Eio.Fiber.fork_daemon ~sw (fun () ->
         (* Add ±25% jitter to the backoff delay. The state machine's
            backoff_ms remains deterministic for testability; jitter
            belongs in the I/O layer. Prevents thundering
@@ -366,7 +406,14 @@ let run_with_transport ~transport ~dispatch_capacity ~sw ~env ~token ~intents
         in
         Eio.Time.sleep clock (float_of_int jittered_ms /. 1000.0);
         Option.iter Eio.Promise.await wait_for_dispatch;
-        submit_local Discord_gateway_state.Backoff_elapsed)
+        submit_local Discord_gateway_state.Backoff_elapsed;
+        `Stop_daemon)
+    | Respond_to_interaction interaction ->
+      Eio.Fiber.fork ~sw (fun () ->
+        (* Never log the request, URL, payload or exception text. *)
+        try on_interaction interaction with
+        | Eio.Cancel.Cancelled _ as exn -> raise exn
+        | _ -> Log.Discord.warn "Discord interaction processing failed")
     | Emit_event _ | Emit_ambient _ -> ()
     | Log { level; message } -> log_effect level message
   in
@@ -400,18 +447,31 @@ let run_with_transport ~transport ~dispatch_capacity ~sw ~env ~token ~intents
       on_ambient ev
   in
   let rec dispatch_loop () =
-    Eio.Stream.take dispatches |> List.iter deliver;
-    if Eio.Stream.is_empty dispatches then (
+    match Eio.Stream.take dispatches with
+    | Dispatch_stop ->
       let draining = !dispatch_drain in
       dispatch_drain := None;
-      Option.iter (fun (_, release) -> Eio.Promise.resolve release ()) draining);
-    dispatch_loop ()
+      Option.iter (fun (_, release) -> Eio.Promise.resolve release ()) draining
+    | Dispatch_batch batch ->
+      List.iter deliver batch;
+      if Eio.Stream.is_empty dispatches then (
+        let draining = !dispatch_drain in
+        dispatch_drain := None;
+        Option.iter (fun (_, release) -> Eio.Promise.resolve release ()) draining);
+      dispatch_loop ()
   in
 
   let publish (s', effects) =
     let previous = Discord_gateway_state.state !state in
     state := s';
     let next = Discord_gateway_state.state s' in
+    (match next with
+     | Discord_gateway_state.Awaiting_hello -> ()
+     | Failed _ ->
+       cancel_hello_timer ();
+       heartbeat_ms := None
+     | Disconnected | Identifying | Resuming | Connected _ | Reconnect_pending _ ->
+       cancel_hello_timer ());
     let published = Atomic.exchange published_connection_state next in
     if not (Discord_gateway_state.same_phase published next) then on_phase_change ();
     (match previous, next with
@@ -442,7 +502,8 @@ let run_with_transport ~transport ~dispatch_capacity ~sw ~env ~token ~intents
          | Connected _ | Identifying | Resuming | Disconnected | Awaiting_hello
          | Reconnect_pending _ | Failed _ -> input)
       | Connect_requested | Frame_received _ | Frame_parse_error _ | Wss_closed _
-      | Connect_failed _ | Heartbeat_ack_timeout | Backoff_elapsed | Status_change _ -> input
+      | Connect_failed _ | Heartbeat_ack_timeout | Hello_timeout
+      | Backoff_elapsed | Status_change _ -> input
     in
     (* The policy is read on every step, not captured at connect: an operator
        who changes it mid-connection must not have to reconnect for the next
@@ -455,7 +516,7 @@ let run_with_transport ~transport ~dispatch_capacity ~sw ~env ~token ~intents
       (* This drive is the sole producer. Between the capacity check and
          [add], the worker can only free space. Each frame's batch is atomic. *)
       if Option.is_none !dispatch_drain then dispatch_drain := Some (Eio.Promise.create ());
-      Eio.Stream.add dispatches batch;
+      Eio.Stream.add dispatches (Dispatch_batch batch);
       publish stepped
     | _ :: _ ->
       (* Keep the previous sequence and state. A resumable session can send
@@ -468,16 +529,30 @@ let run_with_transport ~transport ~dispatch_capacity ~sw ~env ~token ~intents
 
   step_now Discord_gateway_state.Connect_requested;
 
+  let is_failed () =
+    match Discord_gateway_state.state !state with
+    | Discord_gateway_state.Failed _ -> true
+    | Disconnected | Awaiting_hello | Identifying | Resuming
+    | Connected _ | Reconnect_pending _ -> false
+  in
   let rec drive () =
-    (match Eio.Stream.take input_mailbox with
-     | Local input -> step_now input
-     | Socket (conn, input) when connection_is_current conn -> step_now input
-     | Socket _ -> ());
-    drive ()
+    if is_failed () then (
+      heartbeat_ms := None;
+      cancel_hello_timer ();
+      Eio.Stream.add dispatches Dispatch_stop)
+    else begin
+      (match Eio.Stream.take input_mailbox with
+       | Local input -> step_now input
+       | Attempt (gen, input) when Atomic.get connect_gen = gen -> step_now input
+       | Attempt _ -> ()
+       | Socket (conn, input) when connection_is_current conn -> step_now input
+       | Socket _ -> ());
+      drive ()
+    end
   in
   Eio.Fiber.both dispatch_loop drive
 
-let run ~sw ~env ~token ~intents ~trigger_policy ~on_event ~on_ambient ~on_phase_change () =
+let run ~sw ~env ~token ~intents ~trigger_policy ~on_event ~on_interaction ~on_ambient ~on_phase_change () =
   let transport =
     { connect =
         (fun ~sw ~url ->
@@ -490,7 +565,7 @@ let run ~sw ~env ~token ~intents ~trigger_policy ~on_event ~on_ambient ~on_phase
     }
   in
   run_with_transport ~transport ~dispatch_capacity:mailbox_capacity ~sw ~env ~token
-    ~intents ~trigger_policy ~on_event ~on_ambient ~on_phase_change ()
+    ~intents ~trigger_policy ~on_event ~on_interaction ~on_ambient ~on_phase_change ()
 
 module For_testing = struct
   type nonrec 'conn transport = 'conn transport =

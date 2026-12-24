@@ -1,9 +1,9 @@
 (** Send the generated query through the server's authorized schema and
     its actual ATD client. Changes to the fixture span distinct requests. *)
 open Alcotest
-module Work = Masc_tui_protocol.Wire_work
+module Wire_verification = Masc_tui_protocol.Wire_verification
 module Query = Masc_tui_protocol.Verification_rocq_graphql_query
-module R = Work.Rocq
+module R = Wire_verification.Rocq
 
 let with_checkout f =
   Eio_main.run @@ fun env ->
@@ -38,7 +38,7 @@ let with_source f =
 ;;
 
 let read reply =
-  match Work.decode_verification_rocq reply with
+  match Wire_verification.decode_verification_rocq reply with
   | Ok { rocq; _ } -> rocq
   | Error reason -> fail reason
 ;;
@@ -53,15 +53,14 @@ let test_publication () =
   let mono_clock = Eio.Stdenv.mono_clock env in
   let decoder = Observer.create_stream_decoder () in
   let signal = Eio.Condition.create () and count = ref 0 in
-  let available = ref false in
-  let coverage = function
-    | Server_rocq_source_events.Available -> available := true
-    | Starting | Stopped | Unavailable _ -> available := false
+  let available () =
+    Yojson.Safe.Util.member "status" (Server_rocq_source_events.health_json ())
+    = `String "ok"
   in
   let callback (event : Masc.Sse.external_event) =
     Observer.feed_chunk decoder event.ext_frame |> List.iter (fun (delivery : Observer.delivery) ->
       match delivery.decoded with
-      | Event (Observation_changed {topic = `Verification_rocq; scope = `Workspace}) when !available ->
+      | Event (Observation_changed {topic = `Verification_rocq; scope = `Workspace}) when available () ->
         incr count;
         Eio.Condition.broadcast signal
       | _ -> ())
@@ -79,7 +78,7 @@ let test_publication () =
   Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id ~callback ();
   Eio.Switch.on_release sw (fun () -> Masc.Sse.unsubscribe_external id);
   Server_dashboard_observation_broadcast.install ~state ~sw ~mono_clock;
-  (match refresh (fun () -> Server_rocq_source_events.start ~sw ~mono_clock ~report:coverage) with
+  (match refresh (fun () -> Server_rocq_source_events.start ~sw ~mono_clock) with
    | R.Not_run [_] -> () | _ -> fail "publication has not happened");
   write "artifacts/rocq/next" report;
   let publish () = Unix.rename (path "artifacts/rocq/next") (path "artifacts/rocq/verified.json") in
@@ -124,7 +123,7 @@ let test_incomplete_observation () =
   let snapshot = Yojson.Safe.Util.(fetch () |> member "data" |> member "verificationRocq") in
   let fields = Yojson.Safe.Util.to_assoc snapshot in
   let invalid label reply =
-    check bool label true (Result.is_error (Work.decode_verification_rocq reply))
+    check bool label true (Result.is_error (Wire_verification.decode_verification_rocq reply))
   in
   let data value = `Assoc ["verificationRocq", value] in
   let reject label value = invalid label (`Assoc ["data", data value]) in
@@ -151,7 +150,7 @@ let test_observed_before_whole_second () =
   let run = change "verifiedAt" (`String "2026-01-01T00:00:00Z") snapshot in
   let observe at =
     let fields = change "generatedAt" (`String at) run in
-    Work.decode_verification_rocq (`Assoc ["data", `Assoc ["verificationRocq", `Assoc fields]])
+    Wire_verification.decode_verification_rocq (`Assoc ["data", `Assoc ["verificationRocq", `Assoc fields]])
   in
   check bool "fraction before the whole second stays earlier" true
     (Result.is_error (observe "2025-12-31T23:59:59.999999999Z"));
@@ -165,7 +164,7 @@ let test_inconsistent () =
     let snapshot = `Assoc (("generatedAt", `String "2026-01-01T00:00:00Z") :: fields) in
     let reply = `Assoc ["data", `Assoc ["verificationRocq", snapshot]] in
     check bool "discard incompatible proof evidence" true
-      (Result.is_error (Work.decode_verification_rocq reply))
+      (Result.is_error (Wire_verification.decode_verification_rocq reply))
   in
   let item ?(name = "demo") ?(namespace = "Demo") ?(proof = "proofs/demo/Demo.v")
       ?(extraction = "lib/demo/demo_laws") closed = `Assoc

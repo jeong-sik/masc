@@ -89,30 +89,6 @@ let test_own_pause () =
      checkpoint.messages = (Agent.state agent).messages)
 ;;
 
-let test_foreign_delegate () =
-  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
-  let calls = ref 0 in
-  let response () = incr calls; Provider_mock.text_response "delegated" [] in
-  let transport = Llm_provider.Llm_transport.custom
-      { complete_sync=(fun _ -> {response=Ok (response ());latency_ms=None})
-      ; complete_stream=(fun ?on_telemetry:_ ~on_event:_ _ -> Ok (response ())) } in
-  let options = {Agent.default_options with transport=Some transport;
-    provider_config=Some (Provider_mock.to_provider_config ())} in
-  let invoke = ref ignore and refused = ref false in
-  let parent = create ~net:env#net ~options (fun event -> !invoke (); pause event) in
-  invoke := (fun () ->
-    let delegate = Option.get (Tool_set.find "research" (Agent.tools parent)) in
-    let foreign = create ~net:env#net (fun event ->
-      refused := Result.is_error (Tool.execute delegate (`Assoc ["prompt",`String "foreign"]));
-      pause event) in
-    expect_pause (Agent.run ~sw foreign "inner"));
-  let target = {Handoff.name="research";description="temporary";
-                config=Types.default_config ~model:"test-model";tools=[]} in
-  expect_pause (Agent.run_with_handoffs ~sw parent ~targets:[target] "outer");
-  Alcotest.(check bool) "nested caller cannot dispatch a borrowed delegate" true !refused;
-  Alcotest.(check int) "no provider call" 0 !calls
-;;
-
 let test_save_diagnostics ~refuse () =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   let committed = ref None and attempts = ref 0 and deny = ref false in
@@ -149,7 +125,7 @@ let test_second_prompt ~wrong_first () =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   let runtime = Agent.create_execution_runtime ~sw ~domain_mgr:env#domain_mgr ~domain_count:1
       |> Result.get_ok in
-  let path = Filename.temp_file "handoff-restore" ".dir" in
+  let path = Filename.temp_file "prompt-restore" ".dir" in
   Sys.remove path;
   let root = Eio.Path.(env#fs / path) in
   let fresh = Eio.Path.(root / "original") and copy = Eio.Path.(root / "restart") in
@@ -177,7 +153,7 @@ let test_second_prompt ~wrong_first () =
   let agent = Agent.create ~media_store ~net:env#net ~options ~checkpoint_sink
       ~config:(Types.default_config ~model:"test-model") () in
   let run ?execution_store agent input =
-    Agent.run_with_handoffs ~sw ?execution_store ~targets:[] agent input in
+    Agent.run ~sw ?execution_store agent input in
   let ok = function Ok _ -> () | Error error -> Alcotest.fail (Error.to_string error) in
   ok (run agent "previous");
   let store = Agent.execution_store ~runtime ~dir:fresh ~on_scope_ready:(fun value ->
@@ -251,8 +227,8 @@ let test_second_prompt ~wrong_first () =
 let () =
   Alcotest.run "Invocation ownership"
     [ "prompt",
-      [ Alcotest.test_case "resume the second handoff" `Quick (test_second_prompt ~wrong_first:false)
-      ; Alcotest.test_case "refuse the first handoff input" `Quick (test_second_prompt ~wrong_first:true)
+      [ Alcotest.test_case "resume the second prompt" `Quick (test_second_prompt ~wrong_first:false)
+      ; Alcotest.test_case "refuse the first prompt" `Quick (test_second_prompt ~wrong_first:true)
       ]
     ; "diagnostics",
       [ Alcotest.test_case "committed" `Quick (test_save_diagnostics ~refuse:false)
@@ -264,6 +240,5 @@ let () =
       ; Alcotest.test_case "nested pause" `Quick test_nested_pause
       ; Alcotest.test_case "owner can pause" `Quick test_own_pause
       ]
-    ; "handoff", [Alcotest.test_case "borrowed during a live call" `Quick test_foreign_delegate]
     ]
 ;;

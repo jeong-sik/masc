@@ -25,34 +25,6 @@ val zero_usage : usage
 (** 두 사용량의 합 (패널 N + 심판 회계용). *)
 val add_usage : usage -> usage -> usage
 
-(** [sum_error_usage results]는 [results]의 [Error] 원소가 소비한 usage를 모두 합산한다
-    ([Ok]은 무시). 전원 실패 등 degrade 경로에서 첫 에러의 usage만 전파해 나머지 심판이
-    태운 토큰을 잃는 undercount를 막는다(적대 리뷰 #22093 all-fail). *)
-val sum_error_usage : ('id * ('ok, 'msg * usage) result) list -> usage
-
-(** [all_fail_error ~fallback results]는 전원 실패 경로의 회계를 한 번에 계산한다:
-    [sum_error_usage]로 실패 usage를 합산하고 첫 [Error] 메시지를 대표로 묶는다.
-    [Error]가 없으면(도달 불가) [fallback]과 합산 usage(빈이면 zero)를 묶는다
-    (적대 리뷰 #22099 P2 — 인라인 회계 wiring을 순수 함수로 분리해 단위 테스트). *)
-val all_fail_error :
-  fallback:'msg -> ('id * ('ok, 'msg * usage) result) list -> 'msg * usage
-
-(** [sum_all_usage results]는 [Ok]·[Error] 양 분기 usage를 모두 합산한다. 일부 성공/일부
-    실패한 fan-out(JOJ 1차 심판 등)이 태운 *모든* 토큰을 보존한다. 성공분 fold와 실패분
-    fold를 따로 더하던 부분-실패 경로를 단일 합산으로 단순화한다(적대 리뷰 #22134). *)
-val sum_all_usage : ('id * ('a * usage, 'b * usage) result) list -> usage
-
-(** {1 재귀 가드} *)
-
-(** 심의 깊이. OpenRouter의 [x-openrouter-fusion-depth] 헤더에 대응하는 타입드
-    가드. 패널/심판은 fusion을 다시 못 부른다 — 1단계로 제한. *)
-module Fusion_depth : sig
-  type t =
-    | Top  (** 키퍼/오퍼레이터가 시작한 최상위 심의 *)
-    | Nested  (** 패널·심판 내부 — 더 내려갈 수 없음 *)
-  [@@deriving yojson, show, eq]
-end
-
 (** {1 패널 결과} *)
 
 (** 패널 한 명(한 모델)이 실패하는 방식. silent default 없이 명시된 닫힌 합
@@ -94,7 +66,7 @@ val panel_failure_of_yojson : Yojson.Safe.t -> (panel_failure, string) result
 type panel_answer =
   { model : string
       (** 패널 정체성 ({!Fusion_policy.panelist_id}): 라벨 없으면 provider
-          model id, 라벨 있으면 ["label (model)"]. 심판/sink가 이 문자열로 패널을
+          model id, 라벨 있으면 ["label (model)"]. 심판이 이 문자열로 패널을
           지칭한다. 라벨 없는(legacy/단일-occurrence) 패널은 = provider model. *)
   ; answer : string
   ; usage : usage
@@ -204,30 +176,21 @@ type judge_synthesis =
 
 (** {1 심판 실행 관측}
 
-    실제로 실행된 심판 노드의 *사후* record. [panel_outcome]와 구조 동형이라 board
-    증거/대시보드가 패널과 같은 배열 렌더 경로를 재사용한다. JOJ의 N개 1차 심판 + meta
-    구조가 [Result.map fst] 평탄화로 소실되던 것을 보존한다. *관측 데이터*(무엇이
-    실행됐나)이지 *실행 추상*(조립 DSL = purge된 ChainEngine)이 아니다. *)
+    실제로 실행된 심판 노드의 *사후* record. *관측 데이터*(무엇이 실행됐나)이지
+    *실행 추상*(어떻게 조립하나)이 아니다. *)
 
-(** 심판 노드의 위상 역할. [First]는 panelist_id를 정체성으로 보존. *)
+(** 심판 노드의 역할. [Single]은 preset 의 [judge] 자리, [First]는 [judges] 자리이고
+    panelist_id를 정체성으로 보존한다. *)
 type judge_role =
   | Single
-  | Refine_pass
   | First of string
-  | Meta
-  | Stage_meta of int
-  | Final_meta
 [@@deriving yojson, show, eq]
 
-(** 심판 역할의 위상 종류. 정체성을 뺀 것으로, board meta_json 의 ["role"] 필드가
-    나르고 TUI 가 되읽는 어휘다. 양쪽이 같은 닫힌 집합을 쓴다. *)
+(** 심판 역할의 종류. 정체성을 뺀 것으로, 저장된 자리 배선
+    ({!Fusion_seat_graph})의 ["role"] 필드가 쓰는 어휘다. *)
 type judge_role_kind =
   | Judge_single
-  | Judge_refine
   | Judge_first
-  | Judge_meta
-  | Judge_stage_meta
-  | Judge_final_meta
 [@@deriving show, eq]
 
 val judge_role_kind : judge_role -> judge_role_kind
@@ -351,27 +314,19 @@ type judge_failure =
   | Build_error of string  (** Fusion_agent_core.build_agent 실패 *)
   | Parse_error of string  (** Fusion_judge_parse.of_string 파싱 실패 *)
   | Panels_unavailable of skip_reason
-      (** 패널 정족수 미달로 심판이 실행조차 되지 않음. 2026-07-01 사고에서 이
-          사유가 [Internal_error] 문자열로 압축돼 모든 keeper-가시 표면이 패널
-          전멸을 "judge failed"로 오귀속했다 — 진단 주체(키퍼)가 judge 메커니즘을
-          의심하게 만든 원인. typed로 분리해 failure_code/헤드라인이 패널 실패를
-          패널 실패로 말하게 한다. *)
+      (** 패널 정족수 미달로 심판이 실행조차 되지 않음. 심판의 실패와 갈라 두어 증거와
+          화면이 패널 실패를 패널 실패로 말한다. *)
   | Unknown_route of string
       (** 심판 자리의 경로 이름이 lane 도 런타임도 아니다. {!panel_failure} 의 같은
           갈래와 같은 뜻이다. *)
   | Route_unavailable of string
       (** 심판 자리의 경로가 가리키는 런타임의 카탈로그 행이 없다. *)
-  | Internal_error of string  (** all_fail_error fallback / 미분류 *)
 [@@deriving yojson, show, eq]
 
-(** [Timeout] 변형인가. {!judge_error_node}의 [timed_out] 파생처럼, 분류는 variant 자체로
-    충분하므로 별도 bool 필드를 두지 않는다. *)
-val judge_failure_is_timeout : judge_failure -> bool
-
-(** sink/로그용 사람-가독 문자열. {!Fusion_agent_core.panel_failure_text}와 대칭. *)
+(** 로그와 증거 파일에 쓰는 사람-가독 문자열. *)
 val judge_failure_text : judge_failure -> string
 
-(** 대시보드 failure_code 키용 정규화 태그(timeout/provider_error/...). *)
+(** 정규화 태그(timeout/provider_error/...). *)
 val judge_failure_tag : judge_failure -> string
 
 (** 성공한 심판 노드 — 역할 + 종합 + 노드별 실측 usage. *)
@@ -382,16 +337,12 @@ type judge_node =
   }
 [@@deriving yojson, show, eq]
 
-(** 격리된 심판 실패 노드. [failure]가 single source of truth: [timed_out]은
-    [judge_failure_is_timeout failure]로 파생 가능해 별도 필드에서 제거했다. *)
+(** 격리된 심판 실패 노드. 타임아웃은 [failure]의 [Timeout]이 말한다. *)
 type judge_error_node =
   { failed_role : judge_role
   ; failure : judge_failure
   ; usage : usage
       (** 실패해도 태운 토큰 — 관측 record가 비용을 버리지 않는다(적대 리뷰 #22112 E). *)
-  ; elapsed_s : float option
-      (** Wave start부터 실패까지 경과한 시간(초). [None]은 clock 미가용으로
-          관측할 수 없었음을 뜻한다. *)
   }
 [@@deriving yojson, show, eq]
 
@@ -409,7 +360,7 @@ type judge_outcome =
     자체는 [panel_outcome] / [judge_outcome] 이 그대로 나르고, 이 기록은 누가 답했고
     누구를 거쳤는지만 더한다. *)
 
-(** 자리 정체성. panel 은 [panelist_id], judge 는 위상 역할이다. 한 심의 안에서
+(** 자리 정체성. panel 은 [panelist_id], judge 는 심판 역할이다. 한 심의 안에서
     유일하다 (panel 정체성 중복은 config 로드가 거절하고, judge 역할은 노드마다 다르다). *)
 type seat =
   | Panel_seat of string
@@ -439,9 +390,7 @@ type seat_route =
   }
 [@@deriving yojson, show, eq]
 
-(** One completed panel+judge computation before any Board/chat/wake
-    projection. This is the typed payload stored in the common async request's
-    canonical terminal record; projection failures are outside this record. *)
+(** One completed panel+judge computation. The run's evidence file stores it. *)
 type deliberation_evidence =
   { question : string
   ; panel : panel_outcome list
@@ -457,125 +406,18 @@ type deliberation_evidence =
   }
 [@@deriving yojson, show, eq]
 
-(** {1 트리거} *)
-
-(** fusion 발동 사유 — 게이트 입력(이유 라벨). catch-all 없음.
-
-    게이트는 trigger의 *종류*로 심의 가치를 판정하지 않는다.
-    "이 결정이 심의할 가치가 있나"는 키퍼(이미 LLM)가 스스로 판단해 masc_fusion을
-    호출하는 것으로 표현되고, 게이트는 구조적 안전(enabled/preset/depth)만 본다.
-    따라서 각 변형은 score 비교·문자열 매칭 대상이 아니라 "왜 발동했나"를 기록하는
-    라벨이다 (board meta·로그·메트릭용). *)
-type fusion_trigger =
-  | Explicit_tool_call  (** 키퍼가 masc_fusion을 직접 호출 *)
-  | Low_confidence  (** 키퍼가 자기 답의 확신이 낮다고 *판단*해 요청 *)
-  | High_stakes of string  (** 키퍼가 high-stakes로 판단한 task 설명 (라벨) *)
-  | Contested_board of string  (** post_id — 보드에서 다툼 *)
-  | Operator_requested
-  | Harness_eval  (** eval 하네스가 결정론적으로 구동 *)
-[@@deriving yojson, show, eq]
-
-(** {1 심의 요청} *)
-
-(** 이번 실행만 preset 의 명단 대신 쓰는 자리 경로.
-    [None] 인 칸은 preset 값을 그대로 쓴다. 명단을 preset 에 얹는 규칙과 검사는
-    {!Fusion_policy.with_roster} 한 곳에 있다. [panel_routes = Some []] 은 "바꾸지 않음"
-    이 아니라 빈 명단이고, 검사가 거절한다. *)
-type roster =
-  { judge_route : string option
-      (** preset 의 [judge] 자리 대신 쓸 경로 이름 (lane 이름 또는 런타임 id). JOJ 에서는
-          meta judge 자리다. 1차 judge 명단은 바꾸지 않는다. *)
-  ; panel_routes : string list option
-      (** preset 의 panel 명단 대신 쓸 경로 이름들. 라벨 없는 그룹 하나가 된다. *)
-  }
-[@@deriving yojson, show, eq]
-
-val preset_roster : roster
-(** 두 칸 모두 [None]: preset 명단을 그대로 쓴다. *)
-
-val route_name : string -> string option
-(** 명단에 적힌 자리 경로를 이름으로 읽는다: 앞뒤 공백을 떼고, 남은 것이 없으면
-    [None]. 공백만 다른 두 이름은 같은 경로를 가리키지만 {!Fusion_policy.panelist_id}
-    는 다른 자리로 세므로, 명단을 만드는 자리(도구 인자, CLI 플래그)는 모두 이 함수를
-    지나야 한다. *)
-
-(** out-of-band 오케스트레이터에 전달되는 심의 요청. *)
-type fusion_request =
-  { run_id : string  (** correlation: 패널 N + 심판 + board post를 하나로 묶음 *)
-  ; keeper : string  (** 결과를 받을 키퍼 chat lane *)
-  ; prompt : string
-  ; preset : string  (** runtime.toml [fusion.presets.*] 이름 *)
-  ; web_tools : bool
-      (** web search/fetch 도구를 패널/심판에 주입할지 여부. preset을 오버라이드. *)
-  ; roster : roster  (** 이번 실행의 명단 바꾸기. 바꾸지 않으면 {!preset_roster}. *)
-  ; depth : Fusion_depth.t
-  ; trigger : fusion_trigger
-  }
-[@@deriving yojson, show, eq]
-
 (** {1 게이트 결정} *)
 
 (** 게이트가 심의를 거부하는 사유 — 닫힌 합. 발동 통제가 명시적·테스트 가능. *)
 type deny_reason =
   | Disabled  (** [fusion].enabled = false *)
   | Preset_unknown of string  (** preset 이름이 config에 없음 (fail-fast) *)
-  | Depth_exceeded  (** depth = Nested *)
-  | Roster_invalid of string
-      (** 요청의 명단을 얹은 preset 이 검사를 통과하지 못했다
-          ({!Fusion_policy.with_roster}). payload 는 사람이 읽는 사유다. *)
 [@@deriving yojson, show, eq]
 
 (** 안정적 짧은 라벨 (로깅·메트릭용). *)
 val deny_reason_label : deny_reason -> string
 
-(** 게이트 출력 — 통과(요청 반환) 또는 거부(사유). *)
-type gate_decision =
-  | Allow of fusion_request
-  | Deny of deny_reason
-[@@deriving yojson, show, eq]
-
-(** {1 심의 위상 (topology)}
-
-    패널 답을 어떤 합성 구조로 reduce할지. 닫힌 합 — keeper가 [masc_fusion] 도구에서
-    이름으로 고르고(합성-by-selection), 게이트는 보지 않으며, 오케스트레이터가 이 변형으로
-    dispatch한다. 그래프 datatype이 아니라 named composition의 닫힌 집합.
-    새 위상은 여기 추가 시 orchestrator dispatch가 exhaustive-match로 누락을 강제한다. *)
-type fusion_topology =
-  | Simple  (** panel → judge → sink (현행, byte-identical) *)
-  | Refine  (** panel → judge → judge'(1차 종합을 재검토) → sink *)
-  | Conditional
-      (** panel → judge → (1차 판정이 [Insufficient]일 때만) judge'(refine) → sink.
-          애매할 때만 한 단계 더 깊이; 그 외엔 1차 종합 그대로(= Simple). *)
-  | Judge_of_judges
-      (** panel → [N개 1차 심판] → meta-judge → sink. 서로 다른 N개 1차
-          심판이 같은 패널을 독립 종합하고, meta가 reconcile. preset.judges >= 2 필요. *)
-  | Staged_judge_of_judges
-      (** panel → [N개 1차 심판] → fixed-size stage meta reducers → final meta reducer
-          → sink. preset.judges count must form at least two exact groups of
-          TOML key [staged_judge_group_size]. Named topology only; it does
-          not relax the nested fusion depth guard. *)
-[@@deriving yojson, show, eq]
-
-(** 안정적 wire 문자열 ([masc_fusion] 도구 인자·로깅용). *)
-val fusion_topology_to_string : fusion_topology -> string
-
-(** [fusion_topology_to_string]의 역함수. 닫힌 합 밖은 [None]=fail-closed
-    (Unknown→permissive default 회피). round-trip은
-    [test/fusion_core/test_fusion.ml :: fusion_topology_roundtrip]가 핀. *)
-val fusion_topology_of_string : string -> fusion_topology option
-
-(** 모든 위상 (도구 스키마 설명·테스트 vocabulary). *)
-val all_fusion_topologies : fusion_topology list
-
-(** [all_fusion_topologies]의 wire 문자열 (도구 인자 허용값 목록). *)
-val all_fusion_topology_strings : string list
-
-(** [Conditional] 위상의 에스컬레이트 정책. 1차 심판 [decision]이 더 깊은 심의를 요하면
-    [true]. v1: [Insufficient]만 [true]([Answer]/[Recommend]는 [false]). 닫힌 합
-    exhaustive — 새 [judge_decision] 변형 추가 시 컴파일 에러로 정책 갱신을 강제한다. *)
-val decision_warrants_escalation : judge_decision -> bool
-
-(** 1차 심판 종합을 refine 심판 프롬프트에 실을 lossless 텍스트로 렌더한다.
+(** 앞 심판의 종합을 meta 심판 프롬프트에 실을 lossless 텍스트로 렌더한다.
     [judge_synthesis]의 7필드 + 닫힌 합 [decision]을 모두 보존한다(resolved_answer 한 줄로
     collapse하지 않음 — CLAUDE.md 워크어라운드 #2 회피). 빈 리스트는 "(none)". 순수. *)
 val render_prior_synthesis : judge_synthesis -> string

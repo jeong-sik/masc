@@ -23,15 +23,24 @@ let tone ~enabled (standing : Standing.t option) =
       | Blocked_account -> if is_rest cause then Resting else Needs_person)
   | Some _ | None -> Off
 
-type help = New_login | New_key
+type help = New_login | New_key | Its_environment
 
-let wants (kind : service_kind) ~enabled standing =
+let credential (service : service) (account : account) =
+  match service.kind, account.billing with
+  | Client, Subscription -> New_login
+  | Client, (Api_key | Local) -> Its_environment
+  | Api, (Subscription | Api_key | Local) -> New_key
+
+let wants service (account : account) =
   match
-    tone ~enabled standing, Option.bind standing (fun (s : Standing.t) -> s.cause)
+    ( tone ~enabled:account.enabled account.standing
+    , Option.bind account.standing (fun (s : Standing.t) -> s.cause) )
   with
-  | Needs_person, Some Cause_credential -> (
-      match kind with Client -> Some New_login | Api -> Some New_key)
-  | Needs_person, Some Cause_key_missing -> Some New_key
+  | Needs_person, Some Cause_credential -> Some (credential service account)
+  | Needs_person, Some Cause_key_missing -> (
+      match credential service account with
+      | Its_environment -> Some Its_environment
+      | New_login | New_key -> Some New_key)
   | ( Needs_person
     , ( Some
           ( Cause_rate | Cause_window | Cause_payment | Cause_provider
@@ -49,22 +58,28 @@ let is_unsure (step : step option) ~runtime_id =
   let is_it (c : call) = String.equal c.runtime_id runtime_id && failed c in
   Option.fold ~none:false ~some:(fun (s : step) -> List.exists is_it s.calls) step
 
-let kind_of settings name =
+let credential_of settings name =
   Option.map
-    (fun ((service : service), _) -> service.kind)
+    (fun (service, account) -> credential service account)
     (Models_words.account_named settings name)
 
 (* Why it does not answer, or what a person has to do about it. *)
-let why (kind : service_kind option) : Standing.cause option -> Say.t = function
+let why (credential : help option) : Standing.cause option -> Say.t = function
   | Some Cause_rate ->
       Say.make ~ko:"한꺼번에 너무 많이 불렀습니다" ~en:"Called too often at once"
   | Some Cause_window -> Say.make ~ko:"한도를 다 썼습니다" ~en:"Allowance used up"
   | Some Cause_payment -> Say.make ~ko:"결제를 확인하세요" ~en:"Check the payment"
   | Some Cause_credential -> (
-      match kind with
-      | Some Api -> Say.make ~ko:"키를 바꾸세요" ~en:"Replace its key"
-      | Some Client | None -> Say.make ~ko:"다시 로그인하세요" ~en:"Sign in again")
-  | Some Cause_key_missing -> Say.make ~ko:"API 키를 넣으세요" ~en:"Add an API key"
+      match credential with
+      | Some New_key -> Say.make ~ko:"키를 바꾸세요" ~en:"Replace its key"
+      | Some Its_environment ->
+          Say.make ~ko:"이 계정이 거절됐습니다" ~en:"This account was refused"
+      | Some New_login | None -> Say.make ~ko:"로그인이 필요합니다" ~en:"You need to sign in")
+  | Some Cause_key_missing -> (
+      match credential with
+      | Some Its_environment -> Say.make ~ko:"키가 없습니다" ~en:"It has no key"
+      | Some (New_login | New_key) | None ->
+          Say.make ~ko:"API 키를 넣으세요" ~en:"Add an API key")
   | Some Cause_request ->
       Say.make ~ko:"서비스가 요청을 모두 거절합니다" ~en:"The service refuses every request"
   | Some Cause_provider ->
@@ -86,8 +101,8 @@ let called_again ~(clock : Models_words.clock) = function
       Say.make ~ko:"차례가 오면 다시 불러 봅니다" ~en:"Tried again in its turn"
 
 (* What the server says of an account that something calls. *)
-let judged ~clock kind ({ state; cause; until } : Standing.t) =
-  let why = why kind in
+let judged ~clock credential ({ state; cause; until } : Standing.t) =
+  let why = why credential in
   match state, until with
   | Verified, _ -> Say.make ~ko:"쓸 수 있습니다" ~en:"Ready"
   | Unverified, _ -> Say.make ~ko:"아직 써 보지 않았습니다" ~en:"Not used yet"
@@ -106,7 +121,9 @@ let judged ~clock kind ({ state; cause; until } : Standing.t) =
 let unknown = Say.make ~ko:"상태를 모릅니다" ~en:"State unknown"
 
 (* The server judges no account that nothing calls, and calls no step it
-   refuses. An account that some other step does call is only unknown for now. *)
+   refuses. An account that some other step does call is only unknown for now, and
+   so is each of them while the server runs no settings: something that is no
+   order may call it. *)
 let account ~clock settings (account : account) =
   let is_called (_, _, (step : step)) =
     Option.is_none step.refusal
@@ -115,8 +132,11 @@ let account ~clock settings (account : account) =
   if not account.enabled then Say.make ~ko:"꺼 두었습니다" ~en:"Turned off"
   else
     match account.standing with
-    | Some standing -> judged ~clock (kind_of settings account.name) standing
-    | None when List.exists is_called (Models_edit.every_step settings) -> unknown
+    | Some standing -> judged ~clock (credential_of settings account.name) standing
+    | None
+      when Option.is_some (Models_rows.halt settings)
+           || List.exists is_called (Models_edit.every_step settings) ->
+        unknown
     | None -> Say.make ~ko:"부르는 곳이 없습니다" ~en:"Nothing calls it"
 
 let refused ~clock (account : account) =
@@ -126,16 +146,24 @@ let refused ~clock (account : account) =
       Some (Say.make ~ko:(ago.ko ^ " 거절") ~en:("Refused " ^ ago.en))
   | Needs_person, None | (Ready | Resting | Off), _ -> None
 
+(* What follows the name of an account that was refused. *)
+let turned_away = function
+  | Some New_login | None ->
+      Say.make ~ko:"계정에 로그인이 필요합니다" ~en:"Needs you to sign in"
+  | Some Its_environment -> Say.make ~ko:"계정이 거절됐습니다" ~en:"Was refused"
+  | Some New_key -> Say.make ~ko:"계정의 키를 바꾸세요" ~en:"Needs another key"
+
 (* Several accounts share a line there, so each says one thing: when it is
    called again, or else what is wrong. *)
 let named ~clock settings (name, (standing : Standing.t)) =
-  let kind = kind_of settings name in
+  let credential = credential_of settings name in
   let says =
     match standing with
     | { state = Blocked | Deferred | Blocked_account; cause; until } ->
         if is_rest cause && Option.is_some until then called_again ~clock until
-        else why kind cause
-    | { state = Verified | Unverified; _ } -> judged ~clock kind standing
+        else if cause = Some Cause_credential then turned_away credential
+        else why credential cause
+    | { state = Verified | Unverified; _ } -> judged ~clock credential standing
   in
   let account = Models_words.account settings name in
   Say.make ~ko:(account ^ " " ^ says.ko)
@@ -175,7 +203,7 @@ let silent (settings : Wire_models.t) (spec : spec) =
 type turn = In_its_place | After_the_others | At_its_time | In_vain | Untold
 
 (* With the time, where the provider said one. *)
-let turn ({ standing; _ } : call) =
+let turn (standing : Standing.t option) =
   match standing with
   | None -> (Untold, None)
   | Some { state = Verified | Unverified; _ } -> (In_its_place, None)
@@ -187,9 +215,11 @@ let turn ({ standing; _ } : call) =
       | Some (_, Until_by_masc) -> (After_the_others, None)
       | None -> (In_its_place, None))
 
-(* The account that is called soonest speaks for the step. *)
-let speaker first rest : call =
-  let sooner best call = if compare (turn call) (turn best) < 0 then call else best in
+(* The account that is called soonest speaks for the others. *)
+let speaker standing_of first rest =
+  let sooner best it =
+    if compare (turn (standing_of it)) (turn (standing_of best)) < 0 then it else best
+  in
   List.fold_left sooner first rest
 
 let called ~clock settings (step : step) =
@@ -200,7 +230,7 @@ let called ~clock settings (step : step) =
   | [] -> no_account
   | _ :: _ when List.exists is_ready on -> (Ready, [])
   | first :: rest -> (
-      let call = speaker first rest in
+      let call = speaker (fun (c : call) -> c.standing) first rest in
       match call.standing with
       | None -> (Off, [ unknown ])
       | Some { cause; until; _ } -> (
@@ -216,7 +246,7 @@ let called ~clock settings (step : step) =
               in
               (tone, ways)
           | Resting, None | (Ready | Needs_person | Off), _ ->
-              (tone, [ why (kind_of settings call.account) cause ])))
+              (tone, [ why (credential_of settings call.account) cause ])))
 
 let step ~clock settings (step : step) =
   match step.refusal with
@@ -225,15 +255,39 @@ let step ~clock settings (step : step) =
       , [ Say.make ~ko:"설정이 맞지 않아 건너뜁니다" ~en:"Skipped: its settings do not fit" ] )
   | None -> called ~clock settings step
 
+let away ~clock settings (service : service) =
+  let is_asked (a : account) =
+    a.enabled && (service.undecided || Option.is_some a.place)
+  in
+  let is_away (a : account) =
+    match tone ~enabled:true a.standing with
+    | Resting | Needs_person -> true
+    | Ready | Off -> false
+  in
+  match List.filter is_asked service.accounts with
+  | first :: rest when List.for_all is_away (first :: rest) ->
+      let speaks = speaker (fun (a : account) -> a.standing) first rest in
+      let tone = tone ~enabled:true speaks.standing in
+      let shorter =
+        match tone with
+        | Resting -> [ Say.make ~ko:"나중에 부릅니다" ~en:"called later" ]
+        | Needs_person -> [ Say.make ~ko:"확인이 필요합니다" ~en:"needs a look" ]
+        | Ready | Off -> []
+      in
+      Some (tone, account ~clock settings speaks :: shorter)
+  | [] | _ :: _ -> None
+
 let returns (settings : Wire_models.t) =
   let of_standing (s : Standing.t option) =
     Option.to_list (Option.map fst (Option.bind s (fun s -> s.until)))
   in
+  let of_account (a : account) =
+    of_standing a.standing @ List.filter_map (fun (u : usage) -> u.resets_at) a.usage
+  in
   List.concat
     [
       List.concat_map
-        (fun (s : service) ->
-          List.concat_map (fun (a : account) -> of_standing a.standing) s.accounts)
+        (fun (s : service) -> List.concat_map of_account s.accounts)
         settings.services;
       List.concat_map
         (fun (_, _, (s : step)) ->

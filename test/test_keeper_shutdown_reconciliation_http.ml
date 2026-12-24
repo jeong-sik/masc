@@ -408,14 +408,14 @@ let test_explicit_task_retry_authorization_cas_and_readback () =
       Yojson.Safe.Util.(readback |> member "eligible" |> to_bool);
     let status, _ = post fresh in
     check int "original request is not replayed after its CAS" 409 status;
-    let audit = Audit_log.read_entries_matching config ~keep:(fun (entry : Audit_log.audit_entry) ->
-      match entry.action with
-      | Audit_log.Custom name -> String.equal name "keeper_shutdown_task_settlement_retry"
-      | ClaimTask | StartTask | DoneTask | CancelTask | ReleaseTask | Broadcast | Suspend
-      | ToolCall _ | AuthSuccess | AuthFailure | CircuitOpen | CircuitClose | SearchRefinement
-      | GateDecision _ | RuntimeConfigWrite | Unknown _ -> false) in
+    let audit =
+      Masc_test_deps.Audit_rows.read config
+      |> List.filter
+           (Masc_test_deps.Audit_rows.has_action
+              (Audit_log.Custom "keeper_shutdown_task_settlement_retry"))
+    in
     check bool "authenticated actor and supplied reason are audited" true
-      (List.exists (fun (entry : Audit_log.audit_entry) ->
+      (List.exists (fun (entry : Masc_test_deps.Audit_rows.row) ->
         String.equal entry.agent_id (Masc_test_rbac_fixture.admin_actor fx)
         && Yojson.Safe.Util.member "reason" entry.details = List.assoc "reason" fresh) audit))
 ;;

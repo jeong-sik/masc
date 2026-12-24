@@ -247,9 +247,9 @@ let facts = function
    directories: a file made from the day files, which no reader of the day
    files reads. Each store answers for itself, so a new store has to.
 
-   The activity events keep [_seq] there and do not say so here. The one
-   strict reader of that store, the task history inventory, passes over it
-   in its own listing. *)
+   The activity events keep [_seq] and their lock file there and do not say
+   so here. The one strict reader of that store, the task history inventory,
+   passes over them in its own listing. *)
 let root_side_file store name =
   match store with
   (* The SQLite read index of [Keeper_tool_call_index] and its sidecars. *)

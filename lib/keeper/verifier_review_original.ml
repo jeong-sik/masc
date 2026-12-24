@@ -135,7 +135,7 @@ let compatible_tools root names =
   | Producer_evidence_only ->
     List.for_all (fun name ->
       match Verification_authority_tools.of_tool_name name with
-      | Some (Web_fetch | Board_source | Fusion_source | Task_source | Artifact_source) -> true
+      | Some (Web_fetch | Board_source | Task_source | Artifact_source) -> true
       | Some (Read_file | Search_files) | None -> false) names
 ;;
 

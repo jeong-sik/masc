@@ -6,8 +6,10 @@
     carries no text. Files are named by [attachment_ids], with
     [as_voice_message] for a voice message, as in
     {!Keeper_surface_post.discord_files_of_fields}. Each file must be one the
-    answered Keeper may read. A file that cannot be sent answers 400 and
-    records nothing. One reply creates one Discord message.
+    answered Keeper may read. A file refused before admission answers 400
+    and records nothing. After admission the receipt distinguishes a local
+    refusal ([local_request_refused]) from Discord's rejection
+    ([discord_rejected]). One reply creates one Discord message.
 
     A delivered reply is written once into the answered Keeper's
     conversation, beside the row it answers, as

@@ -33,6 +33,12 @@ type failed =
   | Flow_stopped
   | Read_failed
 
+let failed_to_string = function
+  | Raised -> "raised"
+  | Flow_stopped -> "flow_stopped"
+  | Read_failed -> "read_failed"
+;;
+
 type t =
   | Answered of
       { question : question

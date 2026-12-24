@@ -7,10 +7,10 @@ let empty = { schema = None; app_resource = None }
 let ( let* ) = Option.bind
 
 let unique key fields =
-  match List.filter_map (fun (k,v) -> if k = key then Some v else None) fields with
-  | [] -> Some None
-  | [one] -> Some (Some one)
-  | _ -> None
+  match String_assoc.find key fields with
+  | Missing -> Some None
+  | One value -> Some (Some value)
+  | Duplicate -> None
 
 let object_field key fields =
   let* value = unique key fields in
@@ -53,7 +53,9 @@ let of_tool = function
           | Some _, _ -> resource nested
           | None, value -> resource value in
         (match schema with
-         | Some (`Assoc _ | `Bool _) | None -> Some { schema; app_resource }
+         | Some (`Assoc _ as value) when Mcp_client_schema.unambiguous value ->
+           Some { schema; app_resource }
+         | Some (`Bool _) | None -> Some { schema; app_resource }
          | Some _ -> None)
   | _ -> None
 

@@ -47,6 +47,8 @@ val not_walked : declared:Exact_lane_slots.t list -> excluded:string list -> det
 val to_json : t -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> (t, string) result
 (** Strict version 3 receipt format produced by {!of_walk} and {!not_walked}.
+    A guarded CLI reroute ends on its dispatched slot. Older readers do
+    not recognize that step. Existing version 3 steps retain their meaning.
     Receipts of an earlier version are refused. Closed normalized causes are
     classified again; unknown/missing/extra or internally inconsistent
     evidence refuses. Physical host receipt authority and original request
@@ -76,6 +78,9 @@ val http_slot_answers : t -> (http_slot * http_slot_answer) list
 val answered_slot : t -> string option
 (** [Some slot] only for a walk that a slot answered and the host accepted;
     [None] for exhausted, stopped or unwalked calls. *)
+
+val rerouted : t -> bool
+(** The walk stopped on a dispatched client that reported a model change. *)
 
 val failure_evidence : t -> Keeper_exact_walk_failure.t
 (** What the walk's steps say about the input, combined in step order: a

@@ -5,10 +5,10 @@
 let operation_name = "TuiProviderAccountsQuery"
 
 let query =
-  "query TuiProviderAccountsQuery {\n  providerAccounts {\n    accounts {\n      providerAccountId\n      integrationId\n      kind\n      blocked\n    }\n    runtimes {\n      runtimeId\n      providerAccountId\n      model {\n        __typename\n        ... on ProviderRuntimeModelKnown {\n          model\n        }\n        ... on ProviderRuntimeModelUnread {\n          reason\n        }\n      }\n    }\n  }\n}\n"
+  "query TuiProviderAccountsQuery {\n  providerAccounts {\n    accounts {\n      providerAccountId\n      integrationId\n      kind\n      blocked\n    }\n    runtimes {\n      runtimeId\n      providerAccountId\n      model\n      effort\n      thinking\n      unread\n    }\n  }\n}\n"
 
 let compact_query =
-  "query TuiProviderAccountsQuery{providerAccounts{accounts{providerAccountId integrationId kind blocked}runtimes{runtimeId providerAccountId model{__typename ... on ProviderRuntimeModelKnown{model}... on ProviderRuntimeModelUnread{reason}}}}}"
+  "query TuiProviderAccountsQuery{providerAccounts{accounts{providerAccountId integrationId kind blocked}runtimes{runtimeId providerAccountId model effort thinking unread}}}"
 
 let get_path =
-  "/graphql?query=query%20TuiProviderAccountsQuery%7BproviderAccounts%7Baccounts%7BproviderAccountId%20integrationId%20kind%20blocked%7Druntimes%7BruntimeId%20providerAccountId%20model%7B__typename%20...%20on%20ProviderRuntimeModelKnown%7Bmodel%7D...%20on%20ProviderRuntimeModelUnread%7Breason%7D%7D%7D%7D%7D"
+  "/graphql?query=query%20TuiProviderAccountsQuery%7BproviderAccounts%7Baccounts%7BproviderAccountId%20integrationId%20kind%20blocked%7Druntimes%7BruntimeId%20providerAccountId%20model%20effort%20thinking%20unread%7D%7D%7D"

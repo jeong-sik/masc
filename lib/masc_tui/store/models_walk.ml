@@ -1,109 +1,98 @@
 open Masc_tui_protocol
 open Wire_models
 
-type place = { order : string; index : int; step : step; calls : call list; fits : bool }
+type place = { order : string; index : int; step : step; fits : bool }
 
 let places (settings : Wire_models.t) ~own =
   let named name = List.find_opt (fun (o : order) -> String.equal o.name name) settings.orders in
-  let its_own (order : order) =
+  let of_ (order : order) ~fits =
     List.mapi
-      (fun index (step : step) ->
-        { order = order.name; index; step; calls = step.calls; fits = true })
+      (fun index (step : step) -> { order = order.name; index; step; fits = fits index })
       order.steps
-  in
-  (* A turn calls no runtime twice, and goes on to no step that reads less at
-     once than its order. *)
-  let to_spare (order : order) (spare : order) =
-    let is_called (call : call) =
-      let is_it (own : call) = String.equal own.runtime_id call.runtime_id in
-      List.exists (fun (step : step) -> List.exists is_it step.calls) order.steps
-    in
-    List.mapi
-      (fun index (step : step) ->
-        let fits = not (List.mem index order.spare_unreached) in
-        let calls = if fits then List.filter (fun c -> not (is_called c)) step.calls else [] in
-        { order = spare.name; index; step; calls; fits })
-      spare.steps
   in
   match named own, Option.bind settings.spare_order named with
   | None, _ -> []
   | Some order, Some spare when not (String.equal spare.name own) ->
-      its_own order @ to_spare order spare
-  | Some order, (Some _ | None) -> its_own order
+      of_ order ~fits:(fun _ -> true)
+      @ of_ spare ~fits:(fun index -> not (List.mem index order.spare_unreached))
+  | Some order, (Some _ | None) -> of_ order ~fits:(fun _ -> true)
 
-type walk = { before : place list; here : place option; after : place list }
+let is_next (keeper : keeper) { order; index; _ } =
+  match keeper.next with
+  | Some next -> String.equal next.order order && Int.equal next.step index
+  | None -> false
 
-(* The steps around the one that is called next. While nobody is called, all of
-   them are before it. *)
-let walk settings ~own (next : keeper_position option) =
-  let is_next { order; index; _ } =
-    match next with
-    | Some next -> String.equal next.order order && Int.equal next.step index
-    | None -> false
-  in
-  let rec go before = function
-    | [] -> { before = List.rev before; here = None; after = [] }
-    | place :: after when is_next place ->
-        { before = List.rev before; here = Some place; after }
-    | place :: after -> go (place :: before) after
-  in
-  go [] (places settings ~own)
+(* Up to the step that is called next, and all of them while nobody is called. *)
+let rec reached keeper = function
+  | [] -> []
+  | place :: _ when is_next keeper place -> [ place ]
+  | place :: rest -> place :: reached keeper rest
 
-type passed = Misfit | Too_small | Accounts of skip list
+type passed = Misfit | Too_small | Nobody | Accounts of skip list
 
-let passed settings ~own (keeper : keeper) =
-  let { before; here; after = _ } = walk settings ~own keeper.next in
+let passed ~clock settings ~own (keeper : keeper) =
   let skips { order; index; _ } =
     List.filter
       (fun (skip : skip) -> String.equal skip.order order && Int.equal skip.step index)
       keeper.skipped
   in
+  (* A step has nobody left either when the ones before it called its accounts. *)
+  let has_nobody (step : step) =
+    let is_on (call : call) = call.enabled in
+    (not (List.exists is_on step.calls))
+    &&
+    match Models_standing.step ~clock settings step with
+    | Needs_person, _ -> true
+    | (Ready | Resting | Off), _ -> false
+  in
   let why place =
     match place.step.refusal, place.fits, skips place with
     | Some _, _, _ -> Some (place, Misfit)
     | None, false, _ -> Some (place, Too_small)
-    | None, true, [] -> None
     | None, true, (_ :: _ as skips) -> Some (place, Accounts skips)
+    | None, true, [] -> if has_nobody place.step then Some (place, Nobody) else None
   in
-  List.filter_map why (before @ Option.to_list here)
+  List.filter_map why (reached keeper (places settings ~own))
 
-type behind = { same_model : bool; later : place option }
+type behind = { same_model : bool; later : keeper_position option }
 
-let is_ready (call : call) =
-  match Models_standing.tone ~enabled:call.enabled call.standing with
-  | Ready -> true
-  | Resting | Needs_person | Off -> false
-
-let can_answer place = List.exists is_ready place.calls
-
-let behind settings ~own (next : keeper_position) =
-  let { before = _; here; after } = walk settings ~own (Some next) in
-  let is_ready_too (call : call) =
-    is_ready call && not (String.equal call.account next.account)
+let behind (next : keeper_position) after =
+  let is_here (other : keeper_position) =
+    String.equal other.order next.order && Int.equal other.step next.step
   in
   {
-    same_model =
-      (match here with
-       | Some { calls; _ } -> List.exists is_ready_too calls
-       | None -> false);
-    later = List.find_opt can_answer after;
+    same_model = (match after with first :: _ -> is_here first | [] -> false);
+    later = List.find_opt (fun other -> not (is_here other)) after;
   }
 
-let may_go_unanswered settings (keeper : keeper) =
-  match keeper.order, keeper.next with
-  | Some own, Some next ->
-      let step = Models_edit.step_at settings (In_order next.order) next.step in
-      Models_standing.is_unsure step ~runtime_id:next.runtime_id
-      && not (List.exists can_answer (places settings ~own))
-  | Some _, None | None, (Some _ | None) -> false
+type last_resort = { spare : string; answers : bool }
 
-let is_cut_off settings (order : order) =
-  let is_on (call : call) = call.enabled in
-  let takes_over { order = its; step; fits; _ } =
-    fits
-    && (not (String.equal its order.name))
-    && Option.is_none step.refusal
-    && List.exists is_on step.calls
-  in
-  order.spare_unreached <> []
-  && not (List.exists takes_over (places settings ~own:order.name))
+(* Nobody knows when the turn leaves the orders. *)
+let last_resort (settings : Wire_models.t) ~own (keeper : keeper) (next : keeper_position) =
+  let is_in name ({ order; _ } : keeper_position) = String.equal name order in
+  let is_own = is_in own in
+  let goes_on (o : order) = String.equal o.name own && o.goes_on_to_spare in
+  match settings.spare_order with
+  | Some spare
+    when (not keeper.outside_orders)
+         && List.exists goes_on settings.orders
+         && is_own next
+         && Option.fold ~none:true ~some:is_own (behind next keeper.next_after).later ->
+      (* An account that waits for its time or for a person is not among those that are
+         called next. *)
+      Some { spare; answers = List.exists (is_in spare) keeper.next_after }
+  | Some _ | None -> None
+
+let is_ready settings ({ order; step; runtime_id; _ } : keeper_position) =
+  not
+    (Models_standing.is_unsure
+       (Models_edit.step_at settings (In_order order) step)
+       ~runtime_id)
+
+type outlook = Answers | Outside | Retried | Stuck
+
+let outlook settings (keeper : keeper) =
+  let calls = Option.to_list keeper.next @ keeper.next_after in
+  if List.exists (is_ready settings) calls then Answers
+  else if keeper.outside_orders then Outside
+  else match calls with [] -> Stuck | _ :: _ -> Retried

@@ -20,6 +20,12 @@ type replacement = {
 (** What a model is replaced with. The accounts of a step stay while the
     service does. *)
 
+type lone_step =
+  | In_an_order of { order : string; step : int }
+  | In_a_job of { job : string; step : int }
+  | In_a_seat of media_seat  (** It has one step, which has no number. *)
+(** A step that calls no account but one. They are counted from 0. *)
+
 type setting =
   | Rename_order of { order : string; name : string }
   | Set_default of { order : string }
@@ -29,20 +35,21 @@ type setting =
       service : string;
       model : string;
       max_context : int;
-      tools_support : bool option;  (** Asked of an HTTP model only. *)
-      efforts : effort list option;
-          (** Those the model takes. What is written of them stays when nothing
-              is said. *)
+      tools_support : bool option;
+      efforts : effort list option;  (** Those the model takes. *)
+      images_support : bool option;  (** Whether it reads them. *)
     }
+      (** The last three are for an HTTP model only. Efforts and images that
+          nothing is said of stay as they are written. *)
   | Forget_model of { service : string; model : string }
   | Enable_account of { account : string; enabled : bool }
   | Label_account of { account : string; label : string }
-  | Limit_account of { account : string; max_concurrent : int }
-  | Disconnect_account of { account : string; with_steps : bool }
-      (** Refused while a step calls nobody else, unless [with_steps] says that
-          those steps go too. *)
+  | Limit_account of { account : string; max_concurrent : int option }
+  | Disconnect_account of { account : string; with_steps : lone_step list }
+      (** Refused unless [with_steps] are the steps that call nobody else, in any
+          order. They go with it. *)
   | Enable_job of { job : string; enabled : bool }
-  | Limit_job of { job : string; max_output_tokens : int }
+  | Limit_job of { job : string; max_output_tokens : int option }
 (** A change that says the same whatever else the settings hold. *)
 
 type change =
@@ -77,6 +84,9 @@ type undo
 (** What the server says takes the last save back. It is sent as it came. *)
 
 val undo_of_answer : Yojson.Safe.t list -> undo
+
+val takes_nothing_back : undo -> bool
+(** The save it came with left the settings as they were. *)
 
 type way_in =
   | Own_login

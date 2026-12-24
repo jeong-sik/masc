@@ -1,8 +1,5 @@
-(* Discord_rest_client pure helper tests.
-
-   Verifies wire-format contract of build_request and the four
-   response classifications of parse_response. No HTTP round trip;
-   send_message itself is not called here. *)
+(* Discord REST wire format, preflight and response classification.
+   No HTTP pool is installed. Invalid requests must fail before transport. *)
 
 open Alcotest
 module R = Discord_rest_client
@@ -170,12 +167,16 @@ let test_build_typing_request_authorization_uses_bot_scheme () =
      && String.sub ua 0 10 = "DiscordBot")
 
 let test_snowflake_decoder_rejects_non_decimal_ids () =
+  List.iter (fun id ->
+    check string "preserves exact unsigned ID" id (R.snowflake_to_string (sf id)))
+    [ "1"; "9223372036854775808"; "18446744073709551615" ];
   List.iter
     (fun value ->
       match R.snowflake_of_string value with
       | Ok _ -> failf "accepted invalid Discord snowflake %S" value
       | Error _ -> ())
-    [ ""; " 123"; "123 "; "123/456"; "abc" ]
+    [ ""; " 123"; "123 "; "123/456"; "abc"; "0"; "01"; "1_2"; "1\n"; "+3"; "-1"
+    ; "18446744073709551616"; "999999999999999999999" ]
 
 let test_error_rendering_does_not_disclose_response_body () =
   let secret = "gateway secret response" in
@@ -314,6 +315,24 @@ let test_build_edit_request_authorization_uses_bot_scheme () =
   check string "Content-Type header" "application/json"
     (header_value headers "Content-Type")
 
+let test_retry_after_header () =
+  let delay ~status value body =
+    let request_id = "request" in
+    match R.parse_response ~request_id ~status ~body ()
+          |> R.with_retry_after ~request_id ~status ~headers:["ReTrY-AfTeR", value] with
+    | Error (R.Rate_limited { retry_after_sec; _ }) -> Some retry_after_sec
+    | Error _ | Ok _ -> None
+  in
+  let check = check (option (float 0.0001)) in
+  check "header with no body" (Some 2.) (delay ~status:429 "2" "");
+  check "longer body delay" (Some 2.25)
+    (delay ~status:429 "2" {|{"retry_after":2.25}|});
+  check "longer header delay" (Some 3.)
+    (delay ~status:429 "3" {|{"retry_after":2}|});
+  check "ignore invalid time" None (delay ~status:429 "nan" "");
+  check "unrelated HTTP error" None (delay ~status:503 "3" "")
+;;
+
 let test_build_edit_request_body_is_content_object () =
   let _, _, body =
     R.build_edit_request ~token:"t" ~channel_id:(sf "1")
@@ -321,7 +340,8 @@ let test_build_edit_request_body_is_content_object () =
   in
   let json = Yojson.Safe.from_string body in
   match json with
-  | `Assoc [ ("content", `String "updated text") ] -> ()
+  | `Assoc [ ("content", `String "updated text")
+           ; ("allowed_mentions", `Assoc [ ("parse", `List []) ]) ] -> ()
   | _ ->
       failf
         "body shape wrong: %s"
@@ -334,11 +354,8 @@ let test_build_edit_request_content_truncated_at_limit () =
       ~message_id:(sf "2") ~content:long_content ()
   in
   let json = Yojson.Safe.from_string body in
-  match json with
-  | `Assoc [ ("content", `String truncated) ] ->
-      check int "truncated length" 2000 (String.length truncated)
-  | _ ->
-      failf "body shape wrong: %s" (Yojson.Safe.to_string json)
+  let truncated = Yojson.Safe.Util.(json |> member "content" |> to_string) in
+  check int "truncated length" R.message_content_limit (String.length truncated)
 
 let test_build_edit_request_short_content_not_truncated () =
   let short_content = "hello" in
@@ -347,10 +364,8 @@ let test_build_edit_request_short_content_not_truncated () =
       ~message_id:(sf "2") ~content:short_content ()
   in
   let json = Yojson.Safe.from_string body in
-  match json with
-  | `Assoc [ ("content", `String "hello") ] -> ()
-  | _ ->
-      failf "body shape wrong: %s" (Yojson.Safe.to_string json)
+  check string "short text survives" short_content
+    Yojson.Safe.Util.(json |> member "content" |> to_string)
 
 (* ---------------------------------------------------------------- *)
 (* parse_response                                                   *)
@@ -358,30 +373,31 @@ let test_build_edit_request_short_content_not_truncated () =
 
 let test_parse_response_2xx_with_id_returns_ok () =
   let body =
-    {|{"id":"MSG123","channel_id":"CH","content":"hi","author":{"id":"BOT"}}|}
+    {|{"id":"123456789012345678","channel_id":"42","content":"hi","author":{"id":"31"}}|}
   in
   match R.parse_response ~status:200 ~body () with
-  | Ok "MSG123" -> ()
-  | Ok other -> failf "expected MSG123, got %s" other
+  | Ok id -> check string "created message id" "123456789012345678" id
   | Error e ->
       failf "expected Ok, got %s"
         (Format.asprintf "%a" R.pp_error e)
 
-let test_parse_response_2xx_without_id_is_other () =
-  let body = {|{"foo":"bar"}|} in
-  match R.parse_response ~status:201 ~body () with
-  | Error (R.Other _) -> ()
-  | Ok _ -> fail "expected Error Other for 2xx without id"
-  | Error e ->
-      failf "expected Other, got %s"
-        (Format.asprintf "%a" R.pp_error e)
+let test_parse_response_2xx_without_snowflake_is_other () =
+  List.iter (fun body ->
+    match R.parse_response ~status:201 ~body () with
+    | Error (R.Other _ as error) ->
+      check bool "missing delivery evidence leaves the outcome unknown" false
+        (R.rejected_before_effect error)
+    | Ok _ -> fail "accepted a response without a valid message id"
+    | Error e -> failf "expected Other, got %a" R.pp_error e)
+    [ {|{}|}; {|{"id":123}|}; {|{"id":""}|}; {|{"id":"123x"}|};
+      {|{"id":"0"}|}; {|{"id":"0123"}|}; {|{"id":"18446744073709551616"}|} ]
 
 let test_parse_response_rejects_duplicate_id () =
   let body = {|{"id":"first","id":"second"}|} in
   match R.parse_response ~status:200 ~body () with
   | Error (R.Other { reason; _ }) ->
-    check bool "duplicate id is named" true
-      (String_util.string_contains_substring ~needle:"repeats object key \"id\"" reason)
+    check bool "duplicate id is detected" true
+      (String_util.string_contains_substring ~needle:"repeats an object key" reason)
   | Ok _ -> fail "duplicate response id must not be selected"
   | Error error ->
     failf "expected duplicate id rejection, got %s"
@@ -446,14 +462,70 @@ let test_429_carries_discords_wait () =
   | Error (R.Discord_api { http_status = 429; _ }) -> ()
   | _ -> fail "a 429 without retry_after keeps Discord's envelope"
 
-let test_only_a_4xx_is_a_refusal () =
+let test_only_proven_refusals_are_safe () =
   let refused = R.rejected_before_effect in
   let api status = R.Discord_api { request_id = "t"; http_status = status; code = 0 } in
+  check bool "local withdrawal" true (refused R.Delivery_withdrawn);
   check bool "403" true (refused (api 403));
   check bool "429" true (refused (R.Rate_limited { request_id = "t"; retry_after_sec = 1.0 }));
   check bool "408" false (refused (api 408));
   check bool "502" false (refused (api 502));
-  check bool "network" false (refused (R.Network "reset"))
+  check bool "network" false (refused (R.Network "reset"));
+  check bool "only confirmation provides a remote id" true
+    (R.post_status (Ok "123") = Connector_laws.Shared "123");
+  List.iter (fun error ->
+      let expected =
+        if refused error then Connector_laws.Unshared else Connector_laws.Share_unknown in
+      check bool "a missing upload response cannot promote the group" true
+        (R.post_status (Error error) = expected))
+    [R.Delivery_withdrawn; api 403; api 408; api 502; R.Network "reset";
+     R.Rate_limited { request_id = "t"; retry_after_sec = 2. }]
+
+let expect_local_refusal label = function
+  | Error (R.Request_refused _ as error) ->
+    check bool label true (R.rejected_before_effect error)
+  | Error error -> failf "%s expected a local refusal, got %a" label R.pp_error error
+  | Ok _ -> failf "%s unexpectedly succeeded" label
+
+let test_invalid_writes_are_refused_locally () =
+  let token = "test" and channel_id = "123" and content = "hello" in
+  let overflow = "18446744073709551616" in
+  expect_local_refusal "channel"
+    (R.send_message ~token ~channel_id:overflow ~content ());
+  expect_local_refusal "reply"
+    (R.send_message ~token ~channel_id ~content ~reply_to_message_id:"0" ());
+  expect_local_refusal "mention"
+    (R.send_message ~token ~channel_id ~content ~allowed_user_mentions:["42"; "01"] ());
+  expect_local_refusal "edit"
+    (R.edit_message ~token ~channel_id ~message_id:overflow ~content ());
+  expect_local_refusal "delete"
+    (R.delete_message ~token ~channel_id ~message_id:"0" ());
+  expect_local_refusal "typing"
+    (R.trigger_typing ~token ~channel_id:"01" ());
+  expect_local_refusal "embed channel"
+    (R.send_embed_message ~token ~channel_id:overflow ~content ());
+  expect_local_refusal "embed reply"
+    (R.send_embed_message ~token ~channel_id ~content ~reply_to_message_id:"01" ());
+  let embed = R.image_embed ~url:"https://example.com/image.png" ~caption:None in
+  let title = String.make (R.embed_title_limit + 1) 'x' in
+  expect_local_refusal "oversized embed"
+    (R.send_embed_message ~token ~channel_id ~content ~embeds:[{ embed with title }] ())
+
+let test_invalid_questions_are_refused_locally () =
+  let authorize () = fail "invalid question reached the transport authorization check" in
+  let token = "test" and channel_id = "123" and body = "Proceed?" in
+  let question =
+    match Discord_question.make ~ask_id:"ask1" ~opener:"42" ~body
+            ~multiple:false ~free_text:false ~labels:["Yes"; "No"] with
+    | Some question -> question
+    | None -> fail "invalid question fixture"
+  in
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  expect_local_refusal "post question"
+    (R.post_question ~authorize ~clock ~token ~channel_id ~reply_to_message_id:"0" question);
+  expect_local_refusal "settle question"
+    (R.settle_question ~authorize ~clock ~token ~channel_id ~message_id:"01" ~body ~notice:"Answered")
 
 let test_rate_limited_request_is_sent_once_more () =
   Eio_main.run @@ fun env ->
@@ -473,11 +545,63 @@ let test_rate_limited_request_is_sent_once_more () =
   (match R.with_rate_limit_wait limited_once with
    | Error (R.Rate_limited _) -> ()
    | _ -> fail "without a clock there is nothing to wait with");
-  check int "sent once" 1 !calls
+  check int "sent once" 1 !calls;
+  calls := 0;
+  let live = ref true in
+  let authorize () = R.permission !live in
+  let limited () = live := false; limited_once () in
+  (match R.with_rate_limit_wait ~authorize ~clock limited with
+   | Error R.Delivery_withdrawn -> ()
+   | Error _ | Ok _ -> fail "the second send lost its authority");
+  check int "no retry after a 429 if the channel was rebound" 1 !calls;
+  (match R.with_rate_limit_wait ~authorize ~clock limited_once with
+   | Error R.Delivery_withdrawn -> ()
+   | Error _ | Ok _ -> fail "the first send also checks authority");
+  calls := 0;
+  let unreadable () = if !calls = 0 then Ok () else Error R.Unverifiable in
+  (match R.with_rate_limit_wait ~authorize:unreadable ~clock limited_once with
+   | Error R.Delivery_unverified -> ()
+   | Ok _ | Error _ -> fail "the binding could not be read after waiting");
+  check bool "no request on failed verification" true (R.rejected_before_effect R.Delivery_unverified);
+  check string "public error excludes private evidence"
+    "Discord delivery authorization could not be verified" (Format.asprintf "%a" R.pp_error R.Delivery_unverified);
+  check int "no new sends until the binding is verified" 1 !calls;
+  let pause = Masc_http_client.default_request_timeout_sec +. 1. in
+  let delayed = R.Rate_limited { request_id = "paused"; retry_after_sec = pause } in
+  let attempts = ref 0 and waits = ref [] in
+  let defer () = incr attempts; Error delayed in
+  let sleep d = waits := d :: !waits in
+  check bool "a best-effort write hands back a long pause" true
+    (R.with_rate_limit_wait ~sleep defer = Error delayed);
+  check (list (float 0.)) "no long wait for cleanup" [] !waits;
+  check int "no cleanup retry" 1 !attempts;
+  attempts := 0;
+  check bool "a second 429 stays a refusal" true
+    (R.with_rate_limit_wait ~wait:Deliver_reply ~sleep defer = Error delayed);
+  check (list (float 0.)) "one complete provider wait" [pause] !waits;
+  check int "one resend" 2 !attempts
 
 (* ---------------------------------------------------------------- *)
 (* embed_to_json                                                     *)
 (* ---------------------------------------------------------------- *)
+
+let test_embed_budgets () =
+  let make n = R.image_embed ~url:"https://example.com/chart.png"
+    ~caption:(Some (String.concat "" (List.init n (fun _ -> "한")))) in
+  let item = make (R.embed_description_limit + 1) in
+  check bool "cut between scalar values" true
+    (Option.fold ~none:false ~some:(fun text ->
+       String_util.is_valid_utf8 text &&
+       String_util.utf8_length text = R.embed_description_limit &&
+       String.ends_with ~suffix:"…" text) item.description);
+  let valid items = Result.is_ok (R.validate_embeds items) in
+  check bool "two descriptions at shared maximum" true (valid [make 2995;make 2995]);
+  check bool "shared budget includes titles" false (valid [make 2996;make 2995]);
+  check bool "too many fields" false
+    (valid [{item with fields = List.init 26 (fun _ -> ("name", "value", false))}]);
+  check bool "oversize field" false
+    (valid [{item with fields = ["x", String.make 1025 'z', false]}])
+;;
 
 let test_embed_to_json_minimal () =
   let embed : R.embed =
@@ -957,9 +1081,240 @@ let test_upload_request_refuses_a_boundary_inside_a_part () =
   | Ok _ -> ()
   | Error R.Boundary_in_payload -> fail "a non-delimiter was refused"
 
+let document_for_uploads uploads source =
+  Discord_document.make ~content:"분기" ~mention_user_ids:["7"]
+    ~attachment_ids:(List.map fst uploads) (Yojson.Safe.from_string source)
+;;
+
+let prepare_document ?(uploads = []) source =
+  let open Result.Syntax in
+  let* doc = document_for_uploads uploads source in
+  R.prepare_document ~channel_id:"123" ~reply_to_message_id:"42" ~uploads doc
+;;
+
+let document_request ?uploads source =
+  match prepare_document ?uploads source with
+  | Ok post -> post
+  | Error detail -> fail detail
+;;
+
+let check_document_body body =
+  let open Yojson.Safe.Util in
+  let json = Yojson.Safe.from_string body in
+  check int "Components V2" Discord_components.components_v2 (json |> member "flags" |> to_int);
+  let keys = List.map fst (to_assoc json) in
+  List.iter (fun name -> check bool name false (List.mem name keys))
+    ["content"; "embeds"; "poll"; "sticker_ids"];
+  check string "first Text Display" "<@7>\n분기"
+    (json |> member "components" |> index 0 |> member "content" |> to_string);
+  check string "reply" "42"
+    (json |> member "message_reference" |> member "message_id" |> to_string);
+  check bool "only named users, no reply ping" true
+    (Yojson.Safe.equal (member "allowed_mentions" json)
+       (Yojson.Safe.from_string {|{"users":["7"],"replied_user":false}|}));
+  check bool "enforce nonce" true (json |> member "enforce_nonce" |> to_bool);
+  check bool "nonce" true (json |> member "nonce" |> to_string |> String.length > 0);
+  json
+;;
+
+let test_document_json () =
+  let post = document_request {|[{"type":10,"content":"42"}]|} in
+  let url, headers, body = R.build_document_request ~token:"first" post in
+  check string "channel" (R.api_base ^ "/channels/123/messages") url;
+  check string "json" "application/json" (List.assoc "Content-Type" headers);
+  let fields = check_document_body body |> Yojson.Safe.Util.to_assoc in
+  check bool "no attachment field" false (List.mem_assoc "attachments" fields);
+  let _, _, next = R.build_document_request ~token:"second" post in
+  check string "same payload and nonce" body next;
+  let on_post _ = fail "a withdrawn request has not been issued" in
+  Eio_main.run @@ fun env ->
+  match R.post_document ~clock:(Eio.Stdenv.clock env) ~on_post ~authorize:(fun () -> Error R.Withdrawn) ~token:"unused" post with
+  | Error R.Delivery_withdrawn -> ()
+  | Error _ | Ok _ -> fail "a changed destination must stop the request"
+;;
+
+let test_document_files () =
+  let picture = test_upload ~filename:"fig.png" ~media_type:"image/png" "a\000b" in
+  let sound = test_upload ~filename:"clip.ogg" ~media_type:"audio/ogg" "ogg" in
+  let post = document_request ~uploads:["a",picture; "b",sound]
+      {|[{"type":12,"items":[{"media":{"url":"attachment://a"}}]}]|} in
+  let _, headers, body = R.build_document_request ~token:"first" post in
+  let _, next_headers, next_body = R.build_document_request ~token:"second" post in
+  let content_type = header_value headers "Content-Type" in
+  check string "replay keeps boundary" content_type (header_value next_headers "Content-Type");
+  check string "replay keeps payload, nonce and files" body next_body;
+  check string "replay uses current token" "Bot second" (header_value next_headers "Authorization");
+  let prefix = "multipart/form-data; boundary=" in
+  let media, boundary = String.cut_first (String.length prefix) content_type in
+  check string "multipart" prefix media;
+  ignore (test_boundary boundary);
+  match multipart_parts ~boundary body with
+  | [ (_, payload); (_, bytes); (_, audio) ] ->
+    let open Yojson.Safe.Util in
+    let json = check_document_body payload in
+    let filename file = member "filename" file |> to_string in
+    check (list string) "attached names" ["fig.png";"clip.ogg"]
+      (json |> member "attachments" |> to_list |> List.map filename);
+    let items = member "components" json in
+    check string "gallery reference" "attachment://fig.png"
+      (items |> index 1 |> member "items" |> index 0 |> member "media" |> member "url" |> to_string);
+    check string "sound reference" "attachment://clip.ogg"
+      (items |> index 2 |> member "file" |> member "url" |> to_string);
+    check string "picture unchanged" "a\000b" bytes;
+    check string "sound unchanged" "ogg" audio
+  | _ -> fail "wanted a single JSON payload and two uploads"
+;;
+
+let test_post_deadlines () =
+  let ok = function Ok value -> value | Error _ -> fail "valid file request" in
+  let file = test_upload ~filename:"one.bin" ~media_type:"application/octet-stream" "data" in
+  let files = ok (R.prepare_files ~channel_id:"123" ~files:(file, []) ()) in
+  let clip = ok (R.voice_clip ~duration_secs:1. ~waveform:"w" "OggS") in
+  let voice = ok (R.prepare_voice_message ~channel_id:"123" clip) in
+  let layout = document_request ~uploads:["id", file]
+    {|[{"type":13,"file":{"url":"attachment://id"}}]|} in
+  let text = document_request {|[{"type":10,"content":"hello"}]|} in
+  let set = Env_config_discord.upload_timeout_store_name in
+  Config_boot_overrides.reset_for_tests ();
+  Fun.protect ~finally:Config_boot_overrides.reset_for_tests @@ fun () ->
+  Config_boot_overrides.declare_file_owned [set];
+  let check_seconds label expected actual =
+    check (float 0.) label expected (ok actual)
+  in
+  Config_boot_overrides.set set "2.75";
+  List.iter (fun document ->
+    check_seconds "all multipart paths read the same deadline" 2.75
+      (R.document_timeout_sec document))
+    [ files; voice; layout ];
+  check_seconds "a JSON document has the HTTP budget"
+    Masc_http_client.default_request_timeout_sec (R.document_timeout_sec text);
+  check_seconds "an explicit timeout wins" 1.25
+    (R.document_timeout_sec ~timeout_sec:1.25 files);
+  Config_boot_overrides.set set "4.125";
+  check_seconds "a prepared body does not freeze the runtime setting" 4.125
+    (R.document_timeout_sec voice);
+  Eio_main.run @@ fun env ->
+  List.iter (fun timeout_sec ->
+    match R.post_prepared_files ~clock:(Eio.Stdenv.clock env)
+            ~timeout_sec ~token:"unused" files with
+    | Error (R.Request_refused _) -> ()
+    | Error _ | Ok _ -> fail "a nonpositive or nonfinite timeout reached HTTP")
+    [0.; -1.; nan; infinity]
+;;
+
+let test_document_request_size () =
+  let source = {|[{"type":10,"content":"첨부\n\"파일\""}]|} in
+  let media_type = "application/octet-stream" and description = "기록\n\"원본\"" in
+  let files file shared last =
+    [ "a", file "첫째.bin" shared; "b", file "second.bin" shared; "c", file "last.bin" last ]
+  in
+  let uploads = files (fun filename -> test_upload ~filename ~media_type ~description) in
+  let metadata filename size =
+    match R.upload_metadata ~filename ~media_type ~description size with
+    | Ok meta -> meta
+    | Error detail -> fail detail
+  in
+  let encoded_size uploads =
+    let post = document_request ~uploads source in
+    let _, _, body = R.build_document_request ~token:"unused" post in
+    String.length body
+  in
+  (* Measure the wire overhead, including the fixed-width random boundary
+     and nonce, without duplicating the client's encoding or size formula. *)
+  let overhead = encoded_size (uploads "" "") in
+  let available = R.max_message_request_bytes - overhead in
+  let shared = String.make (available / 3) '\000' in
+  let last = String.make (available - (2 * String.length shared)) '\255' in
+  let preflight last_size =
+    let open Result.Syntax in
+    let uploads = files metadata (String.length shared) last_size in
+    let* doc = document_for_uploads uploads source in
+    R.preflight_document ~channel_id:"123" ~reply_to_message_id:"42" ~uploads doc
+  in
+  check (result unit string) "metadata admits the exact wire boundary" (Ok ())
+    (preflight (String.length last));
+  check bool "metadata refuses one byte more" true
+    (Result.is_error (preflight (String.length last + 1)));
+  check bool "large metadata counts do not wrap" true
+    (Result.is_error (preflight max_int));
+  check int "25 MiB including JSON and framing fits" (25 * 1024 * 1024)
+    (encoded_size (uploads shared last));
+  match prepare_document ~uploads:(uploads shared (last ^ "!")) source with
+  | Error _ -> ()
+  | Ok _ -> fail "accepted one extra byte across three uploads"
+;;
+
+let test_files_invalid_utf8 () =
+  let file = test_upload ~filename:"a.bin" ~media_type:"application/octet-stream" "\xff" in
+  let content = "caption\xe2\x82" in
+  check bool "invalid caption refused by metadata preflight" true
+    (Result.is_error (R.preflight_files ~content ~files:(R.metadata_of_upload file, []) ()));
+  check bool "invalid caption refused before assembly" true
+    (Result.is_error (R.prepare_files ~channel_id:"123" ~content ~files:(file, []) ()))
+;;
+
+let test_files_request_size () =
+  let ok = function Ok value -> value | Error detail -> fail detail in
+  let filename = "자료.txt" and media_type = "text/plain" in
+  let content = "분기별\n금액 \"원\"" in
+  let prepare file =
+    R.prepare_files ~channel_id:"123" ~reply_to_message_id:"444"
+      ~allowed_user_mentions:["21"] ~content ~files:(file, []) ()
+  in
+  let file bytes = test_upload ~filename ~media_type bytes in
+  let wire request =
+    let _, _, body = R.build_document_request ~token:"unused" request in
+    body in
+  let overhead = String.length (wire (ok (prepare (file "")))) in
+  let n = R.max_message_request_bytes - overhead in
+  let preflight size =
+    let meta = ok (R.upload_metadata ~filename ~media_type size) in
+    R.preflight_files ~reply_to_message_id:"444" ~allowed_user_mentions:["21"]
+      ~content ~files:(meta, []) ()
+  in
+  ok (preflight n);
+  check bool "one byte beyond limit" true (Result.is_error (preflight (n + 1)));
+  let actual = ok (prepare (file (String.make n 'a'))) in
+  check int "wire and metadata agree" R.max_message_request_bytes (String.length (wire actual));
+  check bool "multipart boundary and nonce are stable" true (wire actual = wire actual);
+  let over = file (String.make (n + 1) 'a') in
+  (match prepare over with
+   | Error detail -> check bool "nothing posted" true (R.rejected_before_effect (R.Request_refused detail))
+   | Ok _ -> fail "expected a local refusal");
+  let tiny = file "1" in
+  check bool "upload count checked before delivery" true
+    (Result.is_error (R.prepare_files ~channel_id:"123"
+       ~files:(tiny, List.init R.max_files_per_message (fun _ -> tiny)) ()))
+;;
+
+let test_chunk_walk () =
+  List.iter (fun unit ->
+    List.iter (fun count ->
+      let body = String.concat "" (List.init count (fun _ -> unit)) in
+      List.iter (fun limit ->
+        let chunks = R.chunks body ~limit |> List.of_seq in
+        check string "lossless" body (String.concat "" chunks);
+        check bool "within limit and whole scalars" true
+          (List.for_all (fun text ->
+            text <> "" && String.is_valid_utf_8 text
+            && (limit <= 0 || count_codepoints text <= limit)) chunks))
+        [0; 1; 7; 2000])
+      [0; 1; 2; 1999; 2000; 2001; 4000])
+    ["a";"한";"🌿";"a\n한🌿"]
+;;
+
 let () =
   run "discord_rest_client"
-    [ ( "build_upload_request"
+    [ ( "delivery"
+      , [ test_case "sizing files before delivery" `Quick test_files_request_size
+        ; test_case "file captions must be valid UTF-8" `Quick test_files_invalid_utf8
+        ; test_case "UTF-8 chunk traversal" `Quick test_chunk_walk ] )
+    ; ( "component documents"
+      , [ test_case "JSON, reply, mentions, nonce and withdrawal" `Quick test_document_json
+        ; test_case "multipart gallery and audio" `Quick test_document_files
+        ; test_case "multipart deadlines" `Quick test_post_deadlines
+        ; test_case "complete multipart request size" `Quick test_document_request_size ] )
+    ; ( "build_upload_request"
       , [ test_case "payload_json then files[n] in order, bytes unchanged"
             `Quick test_upload_request_is_payload_json_then_files_in_order
         ; test_case "values that break part headers are refused" `Quick
@@ -981,7 +1336,12 @@ let () =
         ] )
     ; ( "send outcomes"
       , [ test_case "429 carries retry_after" `Quick test_429_carries_discords_wait
-        ; test_case "only a 4xx is a refusal" `Quick test_only_a_4xx_is_a_refusal
+        ; test_case "local withdrawal or a definite HTTP refusal" `Quick test_only_proven_refusals_are_safe
+        ; test_case "invalid write IDs and embeds are refused before transport" `Quick
+            test_invalid_writes_are_refused_locally
+        ; test_case "invalid question IDs are refused before authorization" `Quick
+            test_invalid_questions_are_refused_locally
+        ; test_case "header and body rate-limit deadlines" `Quick test_retry_after_header
         ; test_case "a rate-limited request is sent once more" `Quick
             test_rate_limited_request_is_sent_once_more
         ] )
@@ -1038,7 +1398,8 @@ let () =
             test_build_edit_request_short_content_not_truncated
         ] )
     ; ( "embed_to_json"
-      , [ test_case "minimal embed (no description/fields)" `Quick
+      , [ test_case "embed budgets include all text and fields" `Quick test_embed_budgets
+        ; test_case "minimal embed (no description/fields)" `Quick
             test_embed_to_json_minimal
         ; test_case "full embed (description + fields)" `Quick
             test_embed_to_json_full
@@ -1066,8 +1427,8 @@ let () =
     ; ( "parse_response"
       , [ test_case "2xx with id => Ok id" `Quick
             test_parse_response_2xx_with_id_returns_ok
-        ; test_case "2xx without id => Other" `Quick
-            test_parse_response_2xx_without_id_is_other
+        ; test_case "2xx without a valid snowflake => Other" `Quick
+            test_parse_response_2xx_without_snowflake_is_other
         ; test_case "duplicate response id => Other" `Quick
             test_parse_response_rejects_duplicate_id
         ; test_case "2xx non-JSON => Other" `Quick

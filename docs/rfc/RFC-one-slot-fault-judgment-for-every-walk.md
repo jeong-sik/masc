@@ -5,7 +5,7 @@ status: Draft
 created: 2026-09-24
 updated: 2026-12-22
 author: claude
-related: ["librarian-lifecycle", "0440", "0454", "0492", "typed-terminal-reason", "exact-lane-walks-one-slot-list"]
+related: ["0440", "0454", "0492", "typed-terminal-reason", "exact-lane-walks-one-slot-list"]
 ---
 
 # 다음 후보로 넘길지는 한 곳에서 정한다
@@ -82,7 +82,7 @@ exact 걸음이 이것으로 멈춘 53번은 모두 Librarian lane 이었고, �
 
 - exact 표는 오류 종류마다 PR 로 넓혀 왔다: #37319 (5xx), #38262 (402), #38437 (보낸 뒤 헤더·전체 기한),
   #38454 (창 초과, 창에서 멈춘 빈 답). #38449 (본문 없는 5xx)는 같은 칸을 하나 더 제안한다.
-  RFC-librarian-lifecycle D8 이 이 결함을 적었고, 위 PR 들이 칸 단위로 그것을 메운다.
+  위 PR 들이 이 결함을 칸 단위로 메운다.
 - Keeper 쪽은 predicate 를 하나씩 더했다: #37563, #37584, #37631 (접근 오류).
 
 ### 1.4 연결을 열지 못한 실패 (2026-11-14)
@@ -252,7 +252,7 @@ exact 걸음은 판정을 가리지 않고 모두 넘기므로 이 판정을 읽
      `Provider_network` 로 접지 않는다. 생성자를 더할 뿐이라 옛 기록은 새 decoder 로 그대로 읽힌다.
      새 이름(`provider_connect_failed`, walk 증거의 `not_sent`)이 든 기록은 옛 decoder 가 읽지 못한다.
      1.0 전이라 hard cut 으로 둔다.
-   - `Retry.is_retryable`·`Llm_provider.Error.is_retryable`(`error.ml:402`)·`Error_domain.is_retryable`(`:295`)은
+   - `Retry.is_retryable`·`Llm_provider.Error.is_retryable`(`error.ml:402`)은
      `NetworkError` 의 `kind` 규칙을 함수 하나로 뽑아 같이 부른다. `Tls_error`·`Local_resource_exhaustion` 은 계속 재시도하지 않는다.
    - `Runtime_attempt_fsm.should_try_next` 는 `Connect_failed` 를 `NetworkError` 와 같은 갈래에 둔다.
      Keeper lane 이 넘기는 동작은 바뀌지 않는다.

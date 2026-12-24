@@ -418,7 +418,8 @@ let test_nullable_string_projection_is_literal base_path =
         ; "id", `String "reject-present"
         ; "ts", `Float reject_ts
         ; "keeper", `String "beta"
-        ; "tool", `String "tool_execute"
+        ; "tool", `String "outside_text"
+        ; "held_tool", `String "tool_execute"
         ; "decision", `String "reject"
         ; "turn_id", `Null
         ; "task_id", `String "task-7"
@@ -442,7 +443,8 @@ let test_nullable_string_projection_is_literal base_path =
         [ "id", `String "reject-present"
         ; "event", `String "resolved"
         ; "keeper_name", `String "beta"
-        ; "tool_name", `String "tool_execute"
+        ; "tool_name", `String "outside_text"
+        ; "held_tool", `String "tool_execute"
         ; "decision", `String "reject"
         ; "decision_kind", `String "reject"
         ; "decision_reason", `String "unsafe arguments"
@@ -460,6 +462,7 @@ let test_nullable_string_projection_is_literal base_path =
         ; "event", `String "resolved"
         ; "keeper_name", `String "beta"
         ; "tool_name", `String "tool_execute"
+        ; "held_tool", `Null
         ; "decision", `String "approve"
         ; "decision_kind", `String "approve"
         ; "decision_reason", `Null

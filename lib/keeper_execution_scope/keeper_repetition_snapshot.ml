@@ -1,12 +1,5 @@
 open Result.Syntax
 
-let exact_fields expected = function
-  | `Assoc fields as json ->
-      if List.sort String.compare (List.map fst fields) = List.sort String.compare expected
-      then Ok json
-      else Error "missing, duplicate, or unexpected fields"
-  | _ -> Error "expected an object"
-
 let require_string json name =
   match Yojson.Safe.Util.member name json with
   | `String value -> Ok value
@@ -69,7 +62,10 @@ let observation_to_json observation =
          ; "output_fingerprint", optional observation.output_fingerprint ]
 
 let observation_of_json json =
-  let* json = exact_fields [ "tool_name"; "input_fingerprint"; "output_fingerprint" ] json in
+  let* _ =
+    Json_decode_fields.object_fields ~context:"repetition observation"
+      ~required:[ "tool_name"; "input_fingerprint"; "output_fingerprint" ] json
+  in
   let* tool_name = require_string json "tool_name" in
   let* () = if String.trim tool_name = "" then Error "tool_name must not be blank" else Ok () in
   let fingerprint name =
@@ -100,13 +96,19 @@ let to_json state =
 
 let of_json json =
   let decode () =
-    let* json = exact_fields [ "schema"; "active"; "scopes" ] json in
+    let* _ =
+      Json_decode_fields.object_fields ~context:"repetition scopes"
+        ~required:[ "schema"; "active"; "scopes" ] json
+    in
     let* schema = require_string json "schema" in
     let* () = if schema = "masc.keeper_repetition_scopes.v1" then Ok () else Error "unsupported schema" in
     let* rows = require_list json "scopes" in
     let* scopes = List.fold_left (fun acc row ->
       let* scopes = acc in
-      let* row = exact_fields [ "id"; "observations" ] row in
+      let* _ =
+        Json_decode_fields.object_fields ~context:"repetition scope row"
+          ~required:[ "id"; "observations" ] row
+      in
       let* id = Id.of_json (Yojson.Safe.Util.member "id" row) in
       if Scopes.mem id scopes then Error "duplicate repetition scope"
       else

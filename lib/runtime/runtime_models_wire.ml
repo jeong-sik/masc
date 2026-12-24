@@ -8,8 +8,7 @@ open Result.Syntax
 (* --- Reading --- *)
 
 let fields ~context allowed json =
-  Fields.Typed.exact_object_fields ~context ~allowed json
-  |> Result.map_error Fields.decode_error_to_string
+  Fields.object_fields ~context ~required:[] ~optional:allowed json
 ;;
 
 let nonempty = Fields.required_nonempty_string_field
@@ -34,11 +33,18 @@ let stated_or_null fields json key read =
   Option.to_result ~none:(Printf.sprintf "%s: state it, or null to take it out of the file" key) value
 ;;
 
+let effort raw =
+  Option.to_result ~none:(Printf.sprintf "%S is no reasoning effort" raw) (Effort.of_string raw)
+;;
+
 let effort_field json key =
   let* raw = nonempty json key in
-  Option.to_result
-    ~none:(Printf.sprintf "%s: %S is no reasoning effort" key raw)
-    (Effort.of_string raw)
+  Result.map_error (Printf.sprintf "%s: %s" key) (effort raw)
+;;
+
+let efforts_field json key =
+  let* names = Fields.require_string_list json key in
+  Fields.decode_list key effort names
 ;;
 
 let service_field json = Result.map Runtime_service.of_name (nonempty json "service")
@@ -141,6 +147,26 @@ let seat_field json =
   |> Option.to_result ~none:(Printf.sprintf "seat: %S is neither reads_images nor makes_images" raw)
 ;;
 
+(* A step of the file, said the way a refusal says it ([place_fields]). *)
+let placed_step json =
+  let* said = fields ~context:"a step" [ "order"; "job"; "seat"; "step" ] json in
+  let numbered place =
+    let+ index = Fields.required_int_field json "step" in
+    place, index
+  in
+  match List.sort String.compare (List.map fst said) with
+  | [ "order"; "step" ] ->
+    let* order = nonempty json "order" in
+    numbered (Schema.Order order)
+  | [ "job"; "step" ] ->
+    let* job = job_field json in
+    numbered (Schema.Job job)
+  | [ "seat" ] ->
+    let+ seat = seat_field json in
+    Schema.Seat seat, 0
+  | _ -> Error "name an order or a job with the number of its step, or a seat"
+;;
+
 let change json =
   let* kind = nonempty json "change" in
   let only keys = fields ~context:kind ("change" :: keys) json in
@@ -189,14 +215,18 @@ let change json =
     let+ start = start_field json in
     Set_service { service; accounts; start }
   | "describe_model" ->
-    let* fields = only [ "service"; "model"; "max_context"; "tools_support" ] in
+    let* fields =
+      only [ "service"; "model"; "max_context"; "tools_support"; "efforts"; "images_support" ]
+    in
     let* service = service_field json in
     let* model = nonempty json "model" in
     let* max_context = stated_or_null fields json "max_context" Fields.required_int_field in
     (* A client's model says nothing of tools, and the loader asks for it of
        any other. *)
-    let+ tools_support = Fields.optional_bool_field json "tools_support" in
-    Describe_model { service; model; max_context; tools_support }
+    let* tools_support = Fields.optional_bool_field json "tools_support" in
+    let* efforts = stated fields json "efforts" efforts_field in
+    let+ images_support = stated fields json "images_support" Fields.required_bool_field in
+    Describe_model { service; model; max_context; tools_support; efforts; images_support }
   | "forget_model" ->
     let* _ = only [ "service"; "model" ] in
     let* service = service_field json in
@@ -228,13 +258,25 @@ let change json =
   | "disconnect_account" ->
     let* _ = only [ "account"; "with_steps" ] in
     let* account = nonempty json "account" in
-    let+ with_steps = Fields.required_bool_field json "with_steps" in
+    let* agreed = Fields.required_list_field json "with_steps" in
+    let+ with_steps = Fields.decode_list "with_steps" placed_step agreed in
     Disconnect_account { account; with_steps }
   | "set_context_cap" ->
     let* _ = only [ "tokens" ] in
     let+ tokens = Fields.required_nullable_int_field json "tokens" in
     Set_context_cap tokens
   | other -> Error (Printf.sprintf "%S is no change of the model settings" other)
+;;
+
+let job_of_yojson json : (job, string) result =
+  let* fields = fields ~context:"a job" [ "job"; "steps"; "enabled"; "max_output_tokens" ] json in
+  let* owner = job_field json in
+  let* steps = stated_or_null fields json "steps" steps_field in
+  let* enabled = Fields.required_bool_field json "enabled" in
+  let+ max_output_tokens =
+    stated_or_null fields json "max_output_tokens" Fields.required_int_field
+  in
+  { owner; enabled; max_output_tokens; steps; names_runtimes = false }
 ;;
 
 let changes_of_yojson json =
@@ -257,6 +299,7 @@ let nullable write : 'a option -> Yojson.Safe.t = Option.fold ~none:`Null ~some:
 let whole number : Yojson.Safe.t = `Int number
 let flag value : Yojson.Safe.t = `Bool value
 let effort_json effort = text (Effort.to_string effort)
+let efforts_json efforts : Yojson.Safe.t = `List (List.map effort_json efforts)
 let service_json service = text (Runtime_service.name service)
 
 (* A key only when there is something to say. *)
@@ -287,6 +330,14 @@ let step_json (step : Schema.order_step) : Yojson.Safe.t =
 ;;
 
 let steps_json steps : Yojson.Safe.t = `List (List.map step_json steps)
+
+(* A seat holds one step, so it has no number to tell. *)
+let place_fields (place : Schema.step_place) ~step : json_fields =
+  match place with
+  | Order order -> ("order", text order) :: said "step" whole step
+  | Job job -> ("job", text (Schema.exact_lane_key job)) :: said "step" whole step
+  | Seat seat -> [ "seat", text (seat_name seat) ]
+;;
 
 let change_fields : change -> string * json_fields = function
   | Set_order { id; steps; max_context } ->
@@ -321,13 +372,15 @@ let change_fields : change -> string * json_fields = function
       ; "accounts", nullable texts accounts
       ; "start", text (Runtime_toml_services.start_name start)
       ] )
-  | Describe_model { service; model; max_context; tools_support } ->
+  | Describe_model { service; model; max_context; tools_support; efforts; images_support } ->
     ( "describe_model"
     , [ "service", service_json service
       ; "model", text model
       ; "max_context", nullable whole max_context
       ]
-      @ said "tools_support" flag tools_support )
+      @ said "tools_support" flag tools_support
+      @ said "efforts" (nullable efforts_json) efforts
+      @ said "images_support" (nullable flag) images_support )
   | Forget_model { service; model } ->
     "forget_model", [ "service", service_json service; "model", text model ]
   | Set_account { account; enabled; label; max_concurrent } ->
@@ -346,11 +399,20 @@ let change_fields : change -> string * json_fields = function
   | Set_media { seat; step } ->
     "set_media", [ "seat", text (seat_name seat); "step", nullable step_json step ]
   | Disconnect_account { account; with_steps } ->
-    "disconnect_account", [ "account", text account; "with_steps", flag with_steps ]
+    let placed (place, index) : Yojson.Safe.t =
+      `Assoc (place_fields place ~step:(Some index))
+    in
+    ( "disconnect_account"
+    , [ "account", text account; "with_steps", `List (List.map placed with_steps) ] )
   | Set_context_cap tokens -> "set_context_cap", [ "tokens", nullable whole tokens ]
 ;;
 
 let step_to_yojson = step_json
+
+let job_to_yojson job : Yojson.Safe.t =
+  let (_ : string), fields = change_fields (stating job) in
+  `Assoc fields
+;;
 
 let change_to_yojson change : Yojson.Safe.t =
   let kind, fields = change_fields change in
@@ -374,14 +436,6 @@ let reference_fields references : json_fields =
   ]
 ;;
 
-(* A seat holds one step, so it has no number to tell. *)
-let place_fields (place : Schema.step_place) ~step : json_fields =
-  match place with
-  | Order order -> ("order", text order) :: said "step" whole step
-  | Job job -> ("job", text (Schema.exact_lane_key job)) :: said "step" whole step
-  | Seat seat -> [ "seat", text (seat_name seat) ]
-;;
-
 let places_fields places : json_fields =
   let named read = texts (List.filter_map read places) in
   [ ( "orders"
@@ -402,7 +456,7 @@ let places_fields places : json_fields =
 let fault_fields : Runtime_config_error.step_fault -> string * json_fields = function
   | Unknown_service -> "unknown_service", []
   | Unknown_window -> "unknown_window", []
-  | Effort_not_taken takes -> "effort_not_taken", [ "takes", `List (List.map effort_json takes) ]
+  | Effort_not_taken takes -> "effort_not_taken", [ "takes", efforts_json takes ]
   | Window_below_client_floor { window; floor } ->
     "window_too_small", [ "window", whole window; "floor", whole floor ]
   | Request_refused detail -> "request_refused", [ "detail", text detail ]
@@ -430,6 +484,14 @@ let refusal_fields : refusal -> string * json_fields = function
   | Deadline_missing { owner; provider_id; slot_id = _ } ->
     "deadline_missing", ("account", text provider_id) :: place_fields (Schema.Job owner) ~step:None
   | Limit_missing lane -> "limit_missing", place_fields (Schema.Job (Builtin lane)) ~step:None
+  | Differs_only_in_case { named; name; known } ->
+    let kind =
+      match named with
+      | Order -> [ "kind", text "order" ]
+      | Account -> [ "kind", text "account" ]
+      | Model service -> [ "kind", text "model"; "service", service_json service ]
+    in
+    "differs_only_in_case", kind @ [ "name", text name; "known", text known ]
   | Step_at_fault (Service_table_unknown service) ->
     "unknown_service", [ "service", service_json service ]
   | Step_at_fault (Job_unanswered { owner; waiting = _ }) ->
@@ -486,6 +548,7 @@ let refusal_text : refusal -> string = function
   | Deadline_missing gap -> at_its_key (Runtime_config_error.error_of_absent_deadline gap)
   | Limit_missing lane ->
     Printf.sprintf "the job %s runs only with max_output_tokens" (Standalone_lane.to_id lane)
+  | Differs_only_in_case name -> Runtime_name_case.to_string name
   | Step_at_fault refusal -> at_its_key (Runtime_config_error.error_of_order_refusal refusal)
   | Invalid { path = ""; message } -> message
   | Invalid { path; message } -> path ^ ": " ^ message

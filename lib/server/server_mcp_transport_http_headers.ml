@@ -52,6 +52,7 @@ let body_required_name_for_method body_str method_ =
     match method_ with
     | "tools/call" | "prompts/get" -> Some "name"
     | "resources/read" -> Some "uri"
+    | "tasks/get" | "tasks/update" | "tasks/cancel" -> Some "taskId"
     | _ -> None
   in
   match field_name with

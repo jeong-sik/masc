@@ -1,6 +1,6 @@
 (** Execute output collector for the Code IDE terminal drawer.
 
-    The collector keeps, per keeper, the last completed Execute invocations and
+    The collector keeps, per keeper, bounded counters for completed invocations and
     a numbered log of output events: every line and every task open/close
     marker gets the next sequence number for that keeper. HTTP routes
     serialize an initial snapshot and then keep an SSE tail open that reads
@@ -54,6 +54,13 @@ type snapshot = {
 
 type stream_event
 type subscriber
+
+val capture_task_limit : int
+(** The number of recent completed invocations in the byte counters. *)
+
+val capture_stream_limit : int
+(** Maximum retained bytes per completed stream across those invocations.
+    A partial UTF-8 character at the start counts as dropped. *)
 
 val event_log_capacity : int
 (** How many of a keeper's most recent output events (lines and task
@@ -119,7 +126,7 @@ val snapshot : keeper_name:string -> snapshot option
 val event_json : keeper_name:string -> Yojson.Safe.t
 (** Build the SSE payload. Returns a [no_task] event when the keeper has no
     retained Execute output. Malformed stdout/stderr sequences are displayed
-    as U+FFFD; retained bytes and byte counters remain the process output. *)
+    as U+FFFD. Byte counters measure the supplied captures before display sanitization. *)
 
 val stream_event_json : stream_event -> Yojson.Safe.t
 (** Build an SSE payload for a live tail event: [line], [task_opened] and

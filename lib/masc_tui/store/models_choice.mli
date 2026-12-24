@@ -27,46 +27,59 @@ type manner =
 type question = {
   window : string;  (** What was typed so far. *)
   tools : bool option;
+  images : bool option;  (** Whether it reads them. *)
 }
 (** What has to be said of a model nobody describes. *)
 
 type t = private {
   purpose : purpose;
   query : string;
-  cursor : int;
+  cursor : int option;
+      (** [None] when what is called now is not on the list: nothing else is
+          chosen in its place. *)
   manner : manner;  (** What was asked for, whichever line the cursor is on. *)
   accounts : string list option;
   drops_values : bool;
       (** Whether the steps stop sending their own request values along. *)
   question : question option;
   listings : listings;
+  leads : string option;  (** The service whose models go first. *)
 }
 
 val start : Wire_models.t -> purpose -> t
-(** On the model the step calls now. [Describe] starts with the question. *)
+(** On the model the step calls now. [Describe] starts with the question, and
+    with what is written down already. *)
 
 val suggest :
   Wire_models.t -> service:string -> Wire_model_connections.suggestion -> t -> t
 (** Puts the cursor on the model, with its effort. *)
 
-val look_at : Wire_models.t -> account:string -> t -> t
-(** Puts the cursor on what asks the server of the account for its models. *)
-
 val items : Wire_models.t -> t -> item list
 
-val unfit : Wire_models.t -> t -> service list
-(** The services whose model of the typed name cannot do the work. *)
+val unfit : Wire_models.t -> t -> unfit list
+(** The model of the typed name, where it cannot do the work. *)
+
+val finds_nothing : Wire_models.t -> t -> bool
+(** Something was typed that names no model, not even one that cannot do the work. *)
 
 val under_cursor : Wire_models.t -> t -> item option
+
+val is_present : t -> line -> bool
+(** Whether this is what is called now. *)
 
 val current : Wire_models.t -> t -> line option
 (** The model under the cursor. *)
 
-val needs_tools : Wire_models.t -> t -> bool
-(** Whether an order calls the model: no Keeper can do without tools. *)
+val has_to : Wire_models.t -> t -> line -> need -> bool
+(** Whether the model has to do this, where it is put or where it is called
+    already. For an order it takes tools, which no Keeper can do without. *)
 
 val manners : t -> line -> manner list
 (** What the model takes. Empty when it has nothing to choose. *)
+
+val unlisted_manner : t -> line -> manner option
+(** What the step says now although nobody lists it for the model. It stays one
+    of the {!manners}, so that it is only changed by a person. *)
 
 val names_manner : manner list -> Say.t
 (** What is chosen with these: how hard it thinks, or whether it does. *)
@@ -78,17 +91,24 @@ val manner : t -> line -> manner option
 val keeps_manner : t -> line -> spec -> bool
 (** Whether it is what the step asks for now. *)
 
-val nobody_says : line -> bool
-(** Whether neither the catalog nor the server says how hard the model can
-    think. An official client judges that for itself. *)
+val leaves_efforts_open : line -> bool
+(** Whether a step can call an account that does not say how hard the model can think.
+    An official client judges that for itself. *)
 
 val efforts_to_state : Wire_models.t -> t -> line -> effort list option
-(** What a person says with the choice: the efforts that go out with the line,
-    where {!nobody_says} that the model takes them. *)
+(** What a person says with the choice: that the model takes every effort that
+    was offered. [None] when no effort goes out with the line, and where it is said
+    which ones it takes. *)
+
+val said_of_images : line -> bool option
+(** Whether the model reads them, as far as anybody says. *)
+
+val images : line -> bool option list
+(** What a person can say of it. [None] is nothing, while nobody has said it. *)
 
 val callers : t -> line -> string list option list
 (** Which accounts can answer. [None] is the service's own order. Empty when
-    there is nothing to choose. *)
+    there is nothing to choose. The ones the step names stay among them. *)
 
 val caller : t -> line -> string list option
 
@@ -101,10 +121,18 @@ val left_behind : Wire_models.t -> t -> line -> (string * Yojson.Safe.t) list
 (** What is sent along now and not with this line: the model is of another
     service, and no value goes there. *)
 
+val accounts_left : Wire_models.t -> t -> line -> string list
+(** The accounts the steps name now, when the line is of another service and takes
+    their place everywhere. For a single step the choice shows who answers. *)
+
 (** {1 Models the catalog does not know} *)
 
 val ask_account : Wire_models.t -> account:string -> t -> t
 (** Its server is asked now. *)
+
+val look_at : Wire_models.t -> service:string -> account:string -> t -> t
+(** Asks the server of the account too. What it has goes first, and the cursor
+    waits for that. *)
 
 val heard :
   Wire_models.t ->
@@ -118,7 +146,7 @@ val lost : reason:Say.t -> t -> t
 (** What was asked is answered no more. *)
 
 val listed_as : t -> line -> Wire_model_listing.model option
-(** What a server said of the model, whether or not the catalog knows it. *)
+(** As {!Models_items.said_of}. *)
 
 (** {1 Moving and writing} *)
 
@@ -135,9 +163,13 @@ val type_text : string -> t -> t
 
 val backspace : t -> t
 val turn_tools : t -> t
+val turn_images : Wire_models.t -> int -> t -> t
 
-val ask : ?said:Wire_model_listing.model -> t -> t
-(** Opens the question, as when the server says the window is not known. What
-    [said] knows is filled in. *)
+val said_so_far : t -> line -> question
+(** What the settings and the servers say of the model. *)
+
+val ask : ?said:question -> t -> t
+(** Opens the question, as when the server says the window is not known. What is
+    [said] is filled in. *)
 
 val stop_asking : t -> t

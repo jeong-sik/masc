@@ -13,7 +13,8 @@
  * @typedef {{ sides: number, value: number, round: number, seat: string, index: number, told: Line[] }} Die
  */
 /**
- * A shape of a scene's picture, on its grid, as the worker serves it (pictures.py). Colours are #rrggbb.
+ * A shape of a scene's picture, on its grid, as the worker serves it
+ * (lib/trpg_table/trpg_picture.mli). Colours are #rrggbb.
  * @typedef {{ kind: 'rect', x: number, y: number, w: number, h: number, fill: string }
  *   | { kind: 'ellipse', cx: number, cy: number, rx: number, ry: number, fill: string }
  *   | { kind: 'polygon', points: [number, number][], fill: string }
@@ -26,7 +27,8 @@
  * @typedef {{ kind: 'drawing' } | { kind: 'drawn', shapes: Shape[] } | { kind: 'refused', reason: string }} Pictured
  */
 /**
- * The screen after one line of the log (frames.py). `at` is when the line was written, in seconds.
+ * The screen after one line of the log (lib/trpg_table_worker/trpg_table_worker_frames.mli).
+ * `at` is when the line was written, in seconds.
  * `picture` names the round whose picture the scene has, null before the first scene; it is
  * null itself in a campaign that draws no pictures.
  * @typedef {{ seq: number, at: number, theme: string, language: string, lines: Line[], dice: Die[],
@@ -44,7 +46,7 @@
  * @typedef {{ default: string, themes: Readonly<Record<string, Theme>> }} Themes
  */
 /**
- * How the package lays its lines out (screen.py), as the worker says it at
+ * How the package lays its lines out (lib/trpg_table/trpg_screen.mli), as the worker says it at
  * /api/layout: how many columns a line has, the runs of code points that take
  * two of them, and the letters of a rule and of a bar of hit points, which the
  * page draws its own way. `picture` is the grid a scene's picture is drawn on.

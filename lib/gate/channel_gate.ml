@@ -1,7 +1,7 @@
 (** Channel_gate -- deterministic router for external chat platforms.
     See [channel_gate.mli] for the full contract.
 
-    This module owns structural validation and metrics recording.
+    This module owns structural validation.
     Types come from {!Gate_protocol}.
     Keeper dispatch is injected via [dispatch_fn]. *)
 
@@ -81,72 +81,23 @@ let validate (msg : inbound_message) =
 
 (* ── Dispatch ────────────────────────────────────────────────── *)
 
-let handle_inbound_with ~dispatch (msg : inbound_message) =
-  let channel = msg.channel in
+let handle_inbound ~dispatch (msg : inbound_message) =
   match validate msg with
-  | Error e ->
-      Channel_gate_metrics.record_attempt
-        ~channel
-        ~workspace_id:msg.channel_workspace_id
-        ~keeper:(String.trim msg.keeper_name)
-        ~duration_ms:0
-        (match e with
-         | Empty_content
-         | Content_too_long _
-         | Empty_keeper_name
-         | Empty_channel_user_id
-         | Empty_idempotency_key ->
-             Channel_gate_metrics.Validation_error
-               (validation_error_to_string e));
-      Error (Validation e)
+  | Error e -> Error (Validation e)
   | Ok () ->
-      let keeper = String.trim msg.keeper_name in
-      let result =
-        dispatch
-          ~channel
-          ~channel_user_id:msg.channel_user_id
-          ~channel_user_name:msg.channel_user_name
-          ~channel_workspace_id:msg.channel_workspace_id
-          ~keeper_name:keeper
-          ~idempotency_key:msg.idempotency_key
-          ~metadata:msg.metadata
-          ~content:msg.content
-      in
-      (match result with
-       | Gate_protocol.Reply { content = reply; structured; stats; message_request } ->
-           let duration_ms = match stats with
-             | Some s -> s.duration_ms
-             | None -> 0
-           in
-           Channel_gate_metrics.record_attempt
-             ~channel
-             ~workspace_id:msg.channel_workspace_id
-             ~keeper
-             ~duration_ms
-             Channel_gate_metrics.Success;
-           Ok
-             { keeper_name = keeper
-             ; content = reply
-             ; structured
-             ; turn_stats = stats
-             ; message_request
-             }
-       | Gate_protocol.Keeper_error_result err ->
-           Channel_gate_metrics.record_attempt
-             ~channel
-             ~workspace_id:msg.channel_workspace_id
-             ~keeper
-             ~duration_ms:0
-             (Channel_gate_metrics.Keeper_error err);
-           Error (Keeper_error err)
-       | Gate_protocol.Unavailable_result ->
-           Channel_gate_metrics.record_attempt
-             ~channel
-             ~workspace_id:msg.channel_workspace_id
-             ~keeper
-             ~duration_ms:0
-             Channel_gate_metrics.Dispatch_unavailable;
-           Error Dispatch_unavailable)
-
-let handle_inbound ~dispatch msg =
-  handle_inbound_with ~dispatch msg
+    let keeper_name = String.trim msg.keeper_name in
+    (match
+       dispatch
+         ~channel:msg.channel
+         ~channel_user_id:msg.channel_user_id
+         ~channel_user_name:msg.channel_user_name
+         ~channel_workspace_id:msg.channel_workspace_id
+         ~keeper_name
+         ~idempotency_key:msg.idempotency_key
+         ~metadata:msg.metadata
+         ~content:msg.content
+     with
+     | Gate_protocol.Reply { content; structured; stats; message_request } ->
+       Ok { keeper_name; content; structured; turn_stats = stats; message_request }
+     | Gate_protocol.Keeper_error_result err -> Error (Keeper_error err)
+     | Gate_protocol.Unavailable_result -> Error Dispatch_unavailable)

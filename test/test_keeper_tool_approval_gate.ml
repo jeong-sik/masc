@@ -48,7 +48,7 @@ let with_gate ?(redact_text = Fun.id) ~timeout_sec f =
       let registry = Registry.create () in
       let events = Events.create () in
       let gate =
-        Gate.create ~redact_text ~registry
+        Gate.create ~origin:Gate.Non_slack ~redact_text ~registry
           ~late_approvals:(Masc.Keeper_late_approval.create ())
           ~publish:(Keeper_chat_events_publish.publish events)
           ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(Some timeout_sec)
@@ -218,13 +218,18 @@ let mask_secret text =
   |> List.map (fun word -> if String.equal word secret then "[REDACTED]" else word)
   |> String.concat " "
 
+(* What the server hands the gate ({!Keeper_secret_redaction.redact_approval_text}):
+   the known values first, then the patterns. *)
+let mask_for_approval text =
+  mask_secret text |> Approval_text_mask.redact ~redact_text:Secret_patterns.redact_text
+
 let test_the_listing_carries_what_the_gate_published () =
   (* An operator reads a held call in two places: the request the gate
      publishes to the stream and the listing of open waits. The listing is
      read while the wait is open, so it is taken here before the answer. A
      secret in the call is masked in both: the gate redacts the three texts
      once and gives both the same values. *)
-  with_gate ~redact_text:mask_secret ~timeout_sec:5.0
+  with_gate ~redact_text:mask_for_approval ~timeout_sec:5.0
     (fun ~clock ~registry ~events ~gate ->
       let listed = ref [] in
       let answer =
@@ -239,7 +244,7 @@ let test_the_listing_carries_what_the_gate_published () =
               ; tool_name = "Edit"
               ; input =
                   `Assoc
-                    [ "command", `String ("deploy --token " ^ secret ^ " now") ]
+                    [ "command", `String ("deploy --token " ^ secret ^ " --password ab now\ncurl -H 'Cookie: a=b' u\nrun") ]
               })
           (fun () ->
             wait_until_pending registry ~clock;
@@ -253,7 +258,7 @@ let test_the_listing_carries_what_the_gate_published () =
       check approval "the call is admitted" Agent_core.Hooks.Approved answer;
       let texts = list (triple string string string) in
       check texts "the listing masks the secret in the arguments, question and reason"
-        [ ( {|{"command":"deploy --token [REDACTED] now"}|}
+        [ ( {|{"command":"deploy --token [REDACTED] --password [REDACTED] now\ncurl -H 'Cookie: [REDACTED]' u\nrun"}|}
           , "Run with [REDACTED] ?"
           , "policy saw [REDACTED] in the call" )
         ]
@@ -275,6 +280,17 @@ let test_a_synthetic_composition_asks_with_its_node_name () =
       | other ->
           Alcotest.fail
             ("unclassified tool should ask, got: " ^ decision_to_string other))
+
+let test_the_hook_redacts_before_the_question_is_cut () =
+  with_gate ~redact_text:mask_secret ~timeout_sec:1.0
+    (fun ~clock:_ ~registry:_ ~events:_ ~gate ->
+      let command = String.make 55 'a' ^ " " ^ secret in
+      check string "a secret that crosses the cut is masked whole"
+        ("ask:Run unclassified_fixture_tool on " ^ String.make 55 'a' ^ " [REDACTED]?")
+        (decision_to_string
+           (gate.Gate.pre_tool_use ~identity_tool_index:gate.Gate.identity_tool_index
+              (pre_tool_use_event ~tool_name:"unclassified_fixture_tool"
+                 ~input:(`Assoc [ "command", `String command ])))))
 
 let test_cancellation_publishes_settled_cancelled_event () =
   with_gate ~timeout_sec:5.0 (fun ~clock ~registry ~events ~gate ->
@@ -298,7 +314,7 @@ let test_unbounded_wait_stays_open_without_timer () =
       let late = Masc.Keeper_late_approval.create () in
       let events = Events.create () in
       let gate =
-        Gate.create ~redact_text:Fun.id ~registry
+        Gate.create ~origin:Gate.Non_slack ~redact_text:Fun.id ~registry
           ~late_approvals:late
           ~publish:(Keeper_chat_events_publish.publish events)
           ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:None
@@ -333,6 +349,8 @@ let () =
         ; test_case "filesystem calls delegate without native wait" `Quick test_filesystem_hook_delegates_without_interactive_wait
         ; test_case "a synthetic composition asks with its node name" `Quick
             test_a_synthetic_composition_asks_with_its_node_name
+        ; test_case "the hook redacts before the question is cut" `Quick
+            test_the_hook_redacts_before_the_question_is_cut
         ; test_case "other stages pass through" `Quick
             test_other_stages_pass_through
         ] )

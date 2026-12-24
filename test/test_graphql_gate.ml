@@ -6,6 +6,7 @@ module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
 module Keeper_ask = Masc.Keeper_ask
 module Keeper_ask_store = Masc.Keeper_ask_store
+module Keeper_reaction_ledger = Masc.Keeper_reaction_ledger
 module Surface_ref = Masc.Surface_ref
 module Schedule_dispatch_receipt = Masc.Schedule_dispatch_receipt
 
@@ -348,7 +349,7 @@ let test_keeper_asks_single_and_fleet_lifecycle () =
             ... on KeeperAsksList {
               scope keeper keeperCount openCount returned
               asks {
-                askId keeper askedAt context taskId goalId
+                askId keeperName askedAt context taskId goalId
                 sourceTurnRef { traceId absoluteTurn }
                 questions {
                   questionId header prompt mode
@@ -436,7 +437,7 @@ let test_keeper_asks_single_and_fleet_lifecycle () =
       {|{ keeperAsks {
             ... on KeeperAsksList {
               scope keeper keeperCount openCount returned
-              asks { keeper askId }
+              asks { keeperName askId }
             }
           } }|}
     |> member "data" |> member "keeperAsks"
@@ -449,13 +450,13 @@ let test_keeper_asks_single_and_fleet_lifecycle () =
     (fleet_filtered |> member "keeperCount" |> to_int);
   Alcotest.(check (list string)) "filtered asks exclude beta" [ "alpha" ]
     (fleet_filtered |> member "asks" |> to_list
-    |> List.map (fun r -> r |> member "keeper" |> to_string));
+    |> List.map (fun r -> r |> member "keeperName" |> to_string));
   let fleet_all =
     exec_ok ~config ~reads_keeper:(Fun.const true)
       {|{ keeperAsks {
             ... on KeeperAsksList {
               keeperCount openCount returned
-              asks { keeper askId }
+              asks { keeperName askId }
             }
           } }|}
     |> member "data" |> member "keeperAsks"
@@ -464,7 +465,7 @@ let test_keeper_asks_single_and_fleet_lifecycle () =
     (fleet_all |> member "keeperCount" |> to_int);
   Alcotest.(check (list string)) "fleet sorted owners" [ "alpha"; "beta" ]
     (fleet_all |> member "asks" |> to_list
-    |> List.map (fun r -> r |> member "keeper" |> to_string))
+    |> List.map (fun r -> r |> member "keeperName" |> to_string))
 
 let test_keeper_asks_unreadable_log_sanitizes_host_paths () =
   let open Yojson.Safe.Util in
@@ -494,7 +495,7 @@ let test_keeper_asks_unreadable_log_sanitizes_host_paths () =
 
 (* Every field of a KeeperAsk, so the list and the Node are compared whole. *)
 let keeper_ask_selection =
-  {|__typename id askId keeper askedAt
+  {|__typename id askId keeper { name } keeperName askedAt
     sourceTurnRef { traceId absoluteTurn }
     context returnsTo taskId goalId
     questions {
@@ -505,7 +506,11 @@ let keeper_ask_selection =
     resolution {
       __typename
       ... on KeeperAskOpen { open }
-      ... on KeeperAskAnswered { answeredAt answeredQuestionIds }
+      ... on KeeperAskAnswered {
+        answeredAt answeredQuestionIds
+        turn { state at disposition }
+        toolResults { succeeded failed unconfirmed latest { tool at } }
+      }
       ... on KeeperAskWithdrawn { reason withdrawnAt }
     }
     pushedToOperator|}
@@ -525,6 +530,78 @@ let check_json label expected actual =
   Alcotest.(check string) label
     (Yojson.Safe.pretty_to_string expected)
     (Yojson.Safe.pretty_to_string actual)
+
+let test_an_answered_question_says_what_followed () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path ~config ->
+  let ask =
+    mk_ask ~ask_id:"followed" ~keeper_name:"alpha" ~asked_at:1000.0
+      ~questions:
+        [ mk_question ~id:"q1" ~header:"Confirm" ~prompt:"Proceed?"
+            ~mode:Keeper_ask.Single ~free_text:Keeper_ask.Choices_only
+            ~choices:[ mk_choice ~id:"yes" ~label:"Yes" () ]
+        ]
+      ()
+  in
+  ok_or_fail "record_ask" (Keeper_ask_store.record_ask ~base_path ask);
+  let answered_at = 1015.0 in
+  (match
+     Keeper_ask_store.answer ~admit:(fun _ -> Ok ()) ~base_path
+       ~keeper_name:"alpha" ~ask_id:"followed"
+       ~submissions:[ "q1", Keeper_ask.Chose { choice_ids = [ "yes" ] } ]
+       ~responder:
+         { Keeper_ask.surface = Surface_ref.Dashboard { session_id = None }
+         ; actor_id = Some "op-1"
+         ; display_name = None
+         }
+       ~now:answered_at
+   with
+  | Ok _ -> ()
+  | Error err ->
+      Alcotest.fail (Keeper_ask_store.answer_failure_to_string err));
+  let id =
+    Masc.Graphql_node_ref.(
+      encode (Keeper_ask { keeper_name = "alpha"; ask_id = "followed" }))
+  in
+  let resolution () =
+    let answer = read_keeper_ask_node ~config ~reads_keeper:(Fun.const true) id in
+    Alcotest.(check (list string)) "no error" [] (error_messages answer);
+    node_of answer |> member "resolution"
+  in
+  let before = resolution () in
+  check_json "no turn has taken the answer"
+    (`Assoc [ "state", `String "NOT_STARTED"; "at", `Null; "disposition", `Null ])
+    (before |> member "turn");
+  check_json "a tool-call log that is not open is not an empty one" `Null
+    (before |> member "toolResults");
+  let pointer = Masc.Keeper_ask_answer_wake.answer_pointer ~answered_at ask in
+  Keeper_reaction_ledger.record_event_queue_turn_started ~base_path
+    ~keeper_name:"alpha" pointer;
+  Keeper_reaction_ledger.record_event_queue_turn_finished ~base_path
+    ~keeper_name:"alpha"
+    ~disposition:Keeper_reaction_ledger.Turn_disposition.Failed pointer;
+  let turn = resolution () |> member "turn" in
+  Alcotest.(check (pair string string)) "the turn that took it failed"
+    ("FINISHED", "FAILED")
+    ( turn |> member "state" |> to_string
+    , turn |> member "disposition" |> to_string );
+  Alcotest.(check bool) "and says when" true (turn |> member "at" <> `Null);
+  let ledger = Keeper_reaction_ledger.store_dir ~base_path ~keeper_name:"alpha" in
+  Sys.rename ledger (ledger ^ ".aside");
+  Out_channel.with_open_bin ledger (fun oc ->
+      output_string oc "not a directory");
+  Fun.protect ~finally:Masc.Keeper_tool_call_log.reset_for_testing (fun () ->
+      Masc.Keeper_tool_call_log.init ~base_path ();
+      let unread = resolution () in
+      check_json "a ledger that cannot be read is not a turn that never came"
+        `Null
+        (unread |> member "turn");
+      check_json "the tool results are read apart from it"
+        (`Assoc
+          [ "succeeded", `Int 0; "failed", `Int 0; "unconfirmed", `Int 0
+          ; "latest", `Null
+          ])
+        (unread |> member "toolResults"))
 
 let test_keeper_ask_node_is_the_listed_question () =
   let open Yojson.Safe.Util in
@@ -588,7 +665,7 @@ let test_keeper_ask_node_is_the_listed_question () =
     ]
     (List.map
        (fun row ->
-         ( row |> member "keeper" |> to_string
+         ( row |> member "keeperName" |> to_string
          , row |> member "askId" |> to_string
          , row |> member "resolution" |> member "__typename" |> to_string ))
        rows);
@@ -1120,6 +1197,8 @@ let () =
             `Quick test_keeper_asks_name_where_the_answer_returns
         ; Alcotest.test_case "unreadable ask log returns sanitized unavailable"
             `Quick test_keeper_asks_unreadable_log_sanitizes_host_paths
+        ; Alcotest.test_case "an answered question says what followed" `Quick
+            test_an_answered_question_says_what_followed
         ; Alcotest.test_case "a KeeperAsk Node is the listed question" `Quick
             test_keeper_ask_node_is_the_listed_question
         ; Alcotest.test_case "a KeeperAsk Node refuses as its root" `Quick

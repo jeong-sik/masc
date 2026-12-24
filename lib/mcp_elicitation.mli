@@ -47,8 +47,8 @@ type pending = private {
 val needs_confirmation : string -> bool
 (** [true] exactly for the destructive tools this server asks about before
     executing: the operations the owning name vocabularies mark
-    [Tool_name.Board_name.is_destructive], [Tool_name.File_name.is_destructive]
-    or [Keeper_tool_name.is_destructive]. A name in no vocabulary is [false]
+    [Tool_name.Board_name.is_destructive] or
+    [Keeper_tool_name.is_destructive]. A name in no vocabulary is [false]
     (dispatch refuses unknown tools itself). A cleanup whose [dry_run] is
     not false does not ask, although its operation is in the set;
     [evaluate] reads that argument. *)

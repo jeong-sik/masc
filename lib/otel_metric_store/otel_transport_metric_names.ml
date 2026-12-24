@@ -94,21 +94,10 @@ let metric_slack_feedback =
   Otel_metric_store_core.declare_counter "masc_slack_feedback_total"
 ;;
 
-let metric_dashboard_execution_render_phase_sec =
-  "masc_dashboard_execution_render_phase_seconds"
-;;
-
-let metric_dashboard_snapshot_latency_seconds = "masc_dashboard_snapshot_latency_seconds"
-
 let metric_operator_snapshot_stale_served_total =
   Otel_metric_store_core.declare_counter "masc_operator_snapshot_stale_served_total"
 ;;
 
-let metric_dashboard_snapshot_latency_seconds_bucket =
-  "masc_dashboard_snapshot_latency_seconds_bucket"
-;;
-
-let metric_dashboard_metric_all_zeros = "masc_dashboard_metric_all_zeros"
 let metric_cache_hits_total = Otel_metric_store_core.declare_counter "masc_cache_hits_total"
 let metric_cache_misses_total = Otel_metric_store_core.declare_counter "masc_cache_misses_total"
 let metric_cache_stuck_evictions_total = Otel_metric_store_core.declare_counter "masc_cache_stuck_evictions_total"

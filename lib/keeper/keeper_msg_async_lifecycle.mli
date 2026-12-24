@@ -7,12 +7,11 @@
     [detach_runtime_preserving_reservation_if_owned] drop that entry again when
     the caller still owns the lock; the second keeps the request id reserved.
     [set_status_protected] changes the status of a pending entry under its
-    transition lock, persists the new entry and returns the
-    [worker_settlement], or [None] when the entry is gone or must keep its
-    status. The settlement says whether the new entry is durable or only held
-    in this process. An integrity failure is settled from the canonical record
-    when that record is terminal, and is reported as a projection error
-    otherwise. [with_canonical_request_read] runs a read under the transition
+    transition lock, persists the new entry and returns a [status_outcome].
+    A status that cannot be written becomes [Persistence_failed], on disk or,
+    when that write fails too, in this process. When another stored record
+    contradicts the entry, that record decides.
+    [with_canonical_request_read] runs a read under the transition
     lock of the request, when it has one, and then under its store lock.
     [with_lock] runs a function under the table mutex,
     [transition_lock_for_key] finds the lock of a pending request and
@@ -24,6 +23,15 @@
 open Keeper_msg_async_types
 open Keeper_msg_async_state
 open Keeper_msg_async_locks
+
+type status_outcome =
+  | Status_unchanged  (** The entry is gone or must keep the status it has. *)
+  | Status_now of request_status
+      (** The status the request has now: [Persistence_failed] when the asked
+          one could not be written. *)
+  | Status_unresolved
+      (** The stored records of the request contradict each other or cannot be
+          read, and none of them gives it a terminal status. *)
 
 val with_lock : (unit -> 'a) -> 'a
 
@@ -56,7 +64,7 @@ val set_status_protected :
   ?preserve_terminal:bool ->
   Request_key.t ->
   request_status ->
-  worker_settlement option
+  status_outcome
 
 val clear_active_switch :
   Request_key.t -> unit

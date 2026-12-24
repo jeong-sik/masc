@@ -146,10 +146,9 @@ val ensure_masc_dir : where:string -> store -> (unit, board_error) result
     The stable-lock precondition rereads all prior bytes on each append. *)
 val append_post : store -> post -> posts_write_outcome
 
-(** Maintain the origin secondary indexes ([posts_by_turn_ref] /
-    [posts_by_run_id]) from a post's [origin].  Used by the load path to
-    rebuild the indexes that {!find_post_by_turn_ref} / {!find_post_by_run_id}
-    read.  A [None] origin is a no-op. *)
+(** Maintain the origin secondary index ([posts_by_turn_ref]) from a post's
+    [origin].  Used by the load path to rebuild the index that
+    {!find_post_by_turn_ref} reads.  A [None] origin is a no-op. *)
 val index_post_origin : store -> post -> unit
 val unindex_post_origin : store -> post -> unit
 
@@ -225,9 +224,13 @@ val acknowledge_comments_recovery : store -> comments_recovery_receipt -> (unit,
     cleanup exceptions and can be retrieved again. Receive and acknowledge the
     exact receipt under persistence, then reload the complete model. *)
 
-(** {1 Wire encoders} *)
+(** {1 Wire encoders and decoders} *)
 
 val post_to_yojson : post -> Yojson.Safe.t
+val post_of_yojson : Yojson.Safe.t -> post option
+(** Decodes one row emitted by the current {!post_to_yojson} writer. Returns
+    [None] unless the field set, JSON types, identifiers, derived values, and
+    optional typed objects match that current wire shape exactly. *)
 
 (** Encode the typed post origin. Re-exported here so the
     dashboard board serializer ({!Board_votes.post_to_yojson_with_karma}) can
@@ -238,6 +241,9 @@ val post_origin_to_yojson : post_origin -> Yojson.Safe.t
     same reason as {!post_origin_to_yojson} above. *)
 val post_close_state_to_yojson : post_close_state -> Yojson.Safe.t
 val comment_to_yojson : comment -> Yojson.Safe.t
+val comment_of_yojson : Yojson.Safe.t -> comment option
+(** Decodes one row emitted by the current {!comment_to_yojson} writer, with
+    the same exact current-wire contract as {!post_of_yojson}. *)
 val reaction_to_yojson : reaction -> Yojson.Safe.t
 val reaction_of_yojson : Yojson.Safe.t -> reaction option
 val reaction_summary_to_yojson : reaction_summary -> Yojson.Safe.t
@@ -320,28 +326,6 @@ val create_post
   -> unit
   -> (post, Post_publication_failure.t) Result.t
 
-type create_post_once_result =
-  | Post_created of post_creation
-  | Post_already_present of post
-
-val create_post_once_by_fusion_run_id
-  :  store
-  -> lookup:Recipient_lookup.t
-  -> fusion_run_id:string
-  -> author:string
-  -> content:string
-  -> post_kind:post_kind
-  -> ?meta_json:Yojson.Safe.t
-  -> visibility:visibility
-  -> ttl_hours:int
-  -> origin:post_origin
-  -> unit
-  -> (create_post_once_result, Post_publication_failure.t) Result.t
-(** Exact typed-origin create. Requires [origin.fusion_producer] to match
-    [author] at creation; replays match the immutable [origin] and return the
-    existing normalized post even after mutable [post.author] is transferred via
-    [update_post]. Conflicting payloads return [Already_exists]. *)
-
 val create_post_with_audience
   :  store
   -> lookup:Recipient_lookup.t
@@ -383,11 +367,6 @@ val read_comment_and_post :
     O(1) index lookup ([posts_by_turn_ref]); [None] on miss.  No meta_json scan
     and no time-window heuristic. *)
 val find_post_by_turn_ref : store -> turn_ref:string -> post option
-
-(** Look up a post by its fusion run correlation id
-    ([origin.fusion_run_id]).  Exact O(1) index lookup ([posts_by_run_id]);
-    [None] on miss.  [run_id] is distinct from [turn_ref]. *)
-val find_post_by_run_id : store -> run_id:string -> post option
 
 val observe_post_and_comments
   : store
@@ -469,13 +448,9 @@ val add_comment_with_audience
 (** Validate and freeze comment routing before the Board mutation, returning
     the same audience with the committed comment. *)
 
-val comment_intake : store -> post -> comment_intake
-(** Whether [post] takes another comment: the closed state of the row the
-    caller read, then the comment cap as the write boundary counts it (live
-    comments, expired rows excluded). A projection of the write's own checks;
-    the write decides again when a comment arrives. Source unreadability is
-    not folded in: the write reports that itself. Takes the state lock when
-    the post is open. *)
+val comment_intake : post -> comment_intake
+(** Whether [post] takes another comment, from the closed state of the row the
+    caller read. The write decides again when a comment arrives. *)
 
 val observe_comments : store -> post_id:string -> (comments_observation, board_read_error) Result.t
 (** Display rows with their completeness captured in the same persistence then

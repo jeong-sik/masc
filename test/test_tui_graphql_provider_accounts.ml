@@ -118,9 +118,9 @@ let blocked_values =
   ]
 
 let unread_values =
-  [ ("CONFIGURATION_UNAVAILABLE", "configuration_unavailable")
-  ; ("TEMPLATE_NOT_DECLARED", "template_not_declared")
-  ; ("NOT_MATERIALIZED", "not_materialized")
+  [ ("CONFIGURATION_UNAVAILABLE", Wire_account.Unread_configuration_unavailable)
+  ; ("TEMPLATE_NOT_DECLARED", Wire_account.Unread_template_not_declared)
+  ; ("NOT_MATERIALIZED", Wire_account.Unread_not_materialized)
   ]
 
 let kind_label = function
@@ -146,11 +146,14 @@ let account ~id ~kind ~blocked =
     ; ("blocked", blocked)
     ]
 
-let runtime ~id model =
+let runtime ~id ?(effort = `Null) ?(thinking = `Null) ?(unread = `Null) model =
   `Assoc
     [ ("runtimeId", `String id)
     ; ("providerAccountId", `String "acct")
-    ; ("model", model)
+    ; ("model", `String model)
+    ; ("effort", effort)
+    ; ("thinking", thinking)
+    ; ("unread", unread)
     ]
 
 let test_every_enum_value_decodes () =
@@ -176,18 +179,10 @@ let test_every_enum_value_decodes () =
         blocked_values
   in
   let runtimes =
-    runtime ~id:"known"
-      (`Assoc
-        [ ("__typename", `String "ProviderRuntimeModelKnown")
-        ; ("model", `String "claude-sonnet-5")
-        ])
+    runtime ~id:"known" ~effort:(`String "high") ~thinking:(`Bool true) "asked"
     :: List.mapi
          (fun i (reason, _) ->
-           runtime ~id:(Printf.sprintf "u%d" i)
-             (`Assoc
-               [ ("__typename", `String "ProviderRuntimeModelUnread")
-               ; ("reason", `String reason)
-               ]))
+           runtime ~id:(Printf.sprintf "u%d" i) ~unread:(`String reason) "held")
          unread_values
   in
   let snap =
@@ -225,12 +220,6 @@ let test_every_enum_value_decodes () =
     (List.map (fun _ -> None) account_kinds
      @ List.map (fun (_, label) -> Some label) blocked_values)
     (List.map blocked_label snap.provider_accounts);
-  let model_label (r : Wire_account.provider_runtime) =
-    match r.model with
-    | Wire_account.Runtime_model m -> "model:" ^ m
-    | Wire_account.Runtime_model_unread u ->
-        "unread:" ^ Wire_account.runtime_unread_reason_to_string u
-  in
   Alcotest.(check (list (pair string string)))
     "runtime ids and the account each is on"
     (("known", "acct")
@@ -239,10 +228,16 @@ let test_every_enum_value_decodes () =
        (fun (r : Wire_account.provider_runtime) ->
          (r.runtime_id, r.provider_account_id))
        snap.runtimes);
-  Alcotest.(check (list string))
-    "runtime models"
-    ("model:claude-sonnet-5" :: List.map (fun (_, label) -> "unread:" ^ label) unread_values)
-    (List.map model_label snap.runtimes)
+  Alcotest.(check bool)
+    "each runtime has what its record asks for, and why it is unread" true
+    (List.map
+       (fun (r : Wire_account.provider_runtime) ->
+         (r.model, r.effort, r.thinking, r.unread))
+       snap.runtimes
+     = ("asked", Some "high", Some true, None)
+       :: List.map
+            (fun (_, reason) -> ("held", None, None, Some reason))
+            unread_values)
 
 (* A value the TUI does not know fails the whole read. *)
 let test_unknown_value_is_rejected () =

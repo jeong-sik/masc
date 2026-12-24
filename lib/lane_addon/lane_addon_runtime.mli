@@ -146,9 +146,6 @@ val dispatch_patchbay_act :
     [perform] can run. Other actions use the package's original schema. A stopped incarnation is recovered by {!retained_action}. *)
 
 val notify_activity : config:Workspace.config -> activity:Lane_addon_sources.activity -> unit
-val notify_fusion_run : run_id:string -> unit
-(** Capture hints for exact-run bindings against the process-wide Fusion registry.
-    No I/O or package callback; work is carried to the owner domain. *)
 val authorize_retained_read
   :  ?keeper_caller:Keeper_access.caller
   -> bindings:Yojson.Safe.t list
@@ -162,6 +159,34 @@ val authorize_retained_read
     record is judged with [?keeper_caller] via {!Keeper_access} instead of the
     single-user [access] gate. The supplied access is host-owned; no request
     field can set it. No stored bytes are changed. *)
+
+type retained_image_error =
+  | Image_instance_unavailable
+      (** No instance of that id, one whose record cannot be read, or one this
+          caller may not read. They are not told apart. *)
+  | Image_observation_uncommitted of { committed : int }
+      (** [seq] is outside 1 through [committed]. *)
+  | Image_not_in_observation
+      (** No row of that observation names the picture as evidence. *)
+  | Image_missing  (** The row names it; the store holds no file for it. *)
+  | Image_too_large
+  | Image_unreadable of string
+
+val read_retained_image
+  :  ?keeper_caller:Keeper_access.caller
+  -> config:Workspace.config
+  -> access:Lane_addon_sources.access
+  -> instance_id:string
+  -> seq:int
+  -> max_bytes:int
+  -> Lane_addon_types.evidence
+  -> (string, retained_image_error) result
+(** The bytes of one picture ({!Lane_addon_store.png_blob_reference_of_uri})
+    that a row of observation [seq], past ones included, names as evidence.
+    [access] must read the instance as it does for [Slice], and
+    {!authorize_retained_read} must admit [?keeper_caller]. Under
+    [Multi_account_zone] an omitted [?keeper_caller] reads only [Shared]
+    instances. [max_bytes] bounds the picture. *)
 
 val installation_keeper_owner
   :  config:Workspace.config
@@ -693,6 +718,9 @@ val read_declaration : ?access:Lane_addon_sources.access -> config:Workspace.con
   (Yojson.Safe.t, Lane_addon_declaration.error) result
 val save_declaration : ?access:Lane_addon_sources.access -> config:Workspace.config -> Yojson.Safe.t ->
   (Yojson.Safe.t, Lane_addon_declaration.error) result
+val save_declaration_receipt : ?access:Lane_addon_sources.access -> config:Workspace.config -> Yojson.Safe.t ->
+  (Lane_addon_declaration.receipt, Lane_addon_declaration.error) result
+(** {!save_declaration} before its receipt is turned into JSON. *)
 (** Declaration reads and writes use the same explicit authority boundary as
     [dispatch]; an omitted [access] grants no private authority. *)
 (** HTTP and Keeper editors share the configuration serializer with reconcile
@@ -936,6 +964,12 @@ module For_testing : sig
       (unit, string) result) -> (unit -> 'a) -> 'a
   (** Terminal historical cleanup persistence. [None] removes a never-started
       binding; [Some json] persists its final phase. Captured before offload. *)
+  val with_browser_cleanup :
+    (admission:Native_addon_lease.t -> directory:string -> kept_root:string ->
+      (Browser_addon_socket.cleanup_result, string) result) -> (unit -> 'a) -> 'a
+  (** What the fibers started by the thunk run in place of
+      {!Browser_addon_socket.cleanup}. An Attach binds it for the worker's
+      start and a Detach for the stop. Captured before offload. *)
   type host_port = {
     list_requests : after:string option -> (Yojson.Safe.t, string) result;
     deliver : arguments:Yojson.Safe.t -> (Yojson.Safe.t, string) result;

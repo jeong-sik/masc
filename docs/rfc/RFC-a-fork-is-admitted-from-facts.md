@@ -138,5 +138,5 @@ hard cut 이다. 새 빌드는 `keeper-forks.toml` 을 읽지 않는다. 옛 파
 ## 8. 확인
 
 - Rocq: `proofs/verify.sh` 와 CI 의 Rocq 검사.
-- OCaml: test.yml 대상 실행. `test_keeper_fork_gateway`, `test_keeper_slack_guest_walk`, fork 시험 도우미를 쓰는 묶음.
+- OCaml: test.yml 대상 실행. `test_keeper_fork_gateway`, fork 시험 도우미를 쓰는 묶음.
 - 운영: `keeper-forks.toml` 없이, 긴 턴 중인 운영 Keeper 가 연결된 Slack 채널 스레드의 새 말에 갈래로 답한다.

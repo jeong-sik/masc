@@ -822,12 +822,9 @@ let test_only_an_operator_turn_spills () =
           ; stored_scope = Authz_types.Authorization_scope.all
           ; pat = Authz_types.Pat_binding.Not_pat
           }));
-  Alcotest.(check string) "a guest walk a person's Keeper hosts" "own_assignment_only"
+  Alcotest.(check string) "a guest's turn of a person's Keeper" "own_assignment_only"
     (spill_name
-       (Driver.Guest_walk
-          (Driver.Person_host { owner; keeper_id; engine_name = "person-keeper" })));
-  Alcotest.(check string) "a guest walk the operator Keeper hosts" "own_assignment_only"
-    (spill_name (Driver.Guest_walk (Driver.Operator_host { keeper_name = "failover-test" })));
+       (Driver.Person_keeper_guest_turn { owner; keeper_id; engine_name = "person-keeper" }));
   Alcotest.(check string) "a one-shot walk" "own_assignment_only"
     (spill_name Driver.One_shot_walk)
 
@@ -1184,8 +1181,7 @@ let test_a_gate_retry_cannot_restore_a_removed_spare () =
     Alcotest.(check (list string)) "the saved spare leads while admitted"
       [ "spare_c.wide_model"; "own_b.wide_model"; "own_a.wide_model" ]
       (Driver.resumed_walk_ids (resume ()));
-    Runtime_config_text.update_runtime_scalar_text runtime_toml_spare_lane
-      ~key:"spare" ~runtime_id:None |> Result.get_ok |> reload_runtime_config;
+    reload_runtime_config (spare_lane_toml ~spare:"");
     Alcotest.(check bool) "only the spare setting changed" true
       (Option.is_some (Runtime.get_runtime_by_id "spare_c.wide_model"));
     let resumed = resume () in
@@ -7757,7 +7753,7 @@ let test_a_chat_retry_follows_the_shared_next_dispatch () =
       let capacity =
         Agent_core.Error.Provider
           (Llm_provider.Error.CapacityExhausted
-             { scope = Llm_provider.Error.CapacityUnknown
+             { scope = Llm_provider.Http_client.Failure_scope_unknown
              ; affected = []
              ; retry_after = Some 5.0
              ; detail = "pool saturated"
@@ -10676,68 +10672,6 @@ let test_attempt_loop_input_capacity_advances_to_measurable_candidate () =
 (* A typed ContextOverflow is a per-candidate capacity bound: a later lane
    candidate with a larger context window can still serve the same turn, so
    the walk must continue instead of treating the 400 mapping as terminal. *)
-(* P0-4: per-candidate Official_client_recovery_required rotates to backup
-   candidates in the lane, and stays terminal only on the last candidate. *)
-let test_attempt_loop_official_client_recovery_rotates_to_backup () =
-  let recovery_err runtime_id =
-    Keeper_internal_error.core_error_of_masc_internal_error
-      (Keeper_internal_error.Official_client_recovery_required
-         { runtime_id
-         ; recovery_id = "rec-lane-failover"
-         ; reason = Keeper_internal_error.Effect_fenced
-         })
-  in
-  let attempts = ref [] in
-  let events = ref [] in
-  let result =
-    Driver.For_testing.attempt_runtime_candidates
-      ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
-      ~runtime_id:"resilient"
-      ~runtime_id_of:(fun runtime_id -> runtime_id)
-      ~emit_runtime_manifest:(emit_manifest_collector events)
-      ~run_attempt:(fun ~idx:_ ~runtime_id candidate ->
-        attempts := !attempts @ [ runtime_id ];
-        match candidate with
-        | "official.fenced" ->
-          attempt_without_effect (Error (recovery_err runtime_id)) None
-        | "backup.healthy" -> attempt_without_effect (Ok runtime_id) None
-        | other -> Alcotest.failf "unexpected candidate %s" other)
-      [ "official.fenced"; "backup.healthy" ]
-  in
-  (match result with
-   | Ok runtime_id ->
-     Alcotest.(check string) "backup candidate serves the turn" "backup.healthy" runtime_id
-   | Error e ->
-     Alcotest.failf "expected backup failover success, got %s" (Agent_core.Error.to_string e));
-  Alcotest.(check (list string))
-    "official-client recovery rotated to backup candidate"
-    [ "official.fenced"; "backup.healthy" ]
-    !attempts;
-  (* When no backup candidates remain, Official_client_recovery_required stays preserved. *)
-  let last_attempts = ref [] in
-  let last_result =
-    Driver.For_testing.attempt_runtime_candidates
-      ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
-      ~runtime_id:"resilient"
-      ~runtime_id_of:(fun runtime_id -> runtime_id)
-      ~emit_runtime_manifest:(emit_manifest_collector (ref []))
-      ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
-        last_attempts := !last_attempts @ [ runtime_id ];
-        attempt_without_effect (Error (recovery_err runtime_id)) None)
-      [ "official.only" ]
-  in
-  (match last_result with
-   | Ok _ -> Alcotest.fail "last-candidate recovery refusal unexpectedly succeeded"
-   | Error err ->
-     (match Keeper_internal_error.classify_masc_internal_error err with
-      | Some (Keeper_internal_error.Official_client_recovery_required { runtime_id; _ }) ->
-        Alcotest.(check string) "last-candidate recovery identity preserved"
-          "official.only" runtime_id
-      | _ ->
-        Alcotest.failf "expected Official_client_recovery_required, got %s"
-          (Agent_core.Error.to_string err)));
-  Alcotest.(check (list string)) "single candidate attempted once" [ "official.only" ] !last_attempts
-
 let test_attempt_loop_overflow_tries_next_candidate () =
   let attempts = ref [] in
   let events = ref [] in
@@ -11996,7 +11930,7 @@ let candidate_access_errors =
       (Llm_provider.Error.AuthorizationError
          { provider = "claude_code"; detail = "access denied" })
   ; "Codex subscription",
-    Masc.Keeper_codex_runtime.For_testing.codex_error_to_core_error
+    Masc.Keeper_codex_runtime.For_testing.codex_error_to_core_error ~runtime_id:"first"
       (Runtime_codex_app_server.Subscription_required "login required")
   ]
 ;;
@@ -12082,7 +12016,7 @@ let test_exhausted_access_errors_rotate_and_deterministic_requests_remain_termin
     (* HTTP 400 carries no machine-readable reason, so the lane walk advances to
        the next declared candidate (attempt_rejected_should_try_next). *)
     :: (access_error_from_http 400, ["first"; "last"])
-    :: (Masc.Keeper_codex_runtime.For_testing.codex_error_to_core_error
+    :: (Masc.Keeper_codex_runtime.For_testing.codex_error_to_core_error ~runtime_id:"first"
           (Runtime_codex_app_server.Invalid_config "bad path"), ["first"])
     :: List.map (fun (_, error) -> error, ["first"; "last"])
          candidate_access_errors
@@ -12293,6 +12227,14 @@ tools-support = true
 streaming = true
 |} port port in
   let catalog = {|
+[[providers]]
+id = "primary"
+kind = "openai_compat"
+base_url = "http://127.0.0.1:9"
+request_path = "/v1/chat/completions"
+auth = "none"
+capabilities_base = "openai_chat"
+
 [[models]]
 model_id = "test-model"
 provider_name = "primary"
@@ -12328,6 +12270,7 @@ max_context_tokens = 200000
 max_output_tokens = 4096
 supports_native_streaming = true
 supports_tools = true
+recommended_temperature = 1.0
 |} in
   let reset_timeouts = Masc.Keeper_runtime_resolved.reset_for_tests in
   with_model_catalog_content catalog (fun () ->
@@ -12342,7 +12285,7 @@ supports_tools = true
     Alcotest.(check bool) "same provider and quota scope" true
       (Driver.For_testing.model_retry_same_account primary next);
     let distinct_quota =
-      { next with quota_scope = Runtime_quota_window.scope_of_provider_row ~provider_id:"other" }
+      { next with quota_scope = Runtime_quota_window.scope_of_credential ~provider_id:"other" None }
     in
     Alcotest.(check bool) "same provider with a different quota scope" false
       (Driver.For_testing.model_retry_same_account primary distinct_quota);
@@ -12411,6 +12354,13 @@ supports_tools = true
     let models = List.rev_map (fun body ->
       Yojson.Safe.from_string body |> Yojson.Safe.Util.member "model" |> Yojson.Safe.Util.to_string)
         !requests in
+    List.iter (fun body ->
+      let json = Yojson.Safe.from_string body in
+      let field name = Yojson.Safe.Util.member name json in
+      Alcotest.(check (option (float 1e-9))) "each model is sent its own temperature"
+        (if field "model" = `String "test-next" then Some 1.0 else None)
+        (Yojson.Safe.Util.to_number_option (field "temperature")))
+      !requests;
     let sent = ["test-model"; "test-model"; "test-model"; "test-next"] in
     let owners = [primary.id; primary.id; primary.id; next.id] in
     Alcotest.(check (list string)) "invocation journal retains the original owner"
@@ -13602,10 +13552,6 @@ let () =
             "attempt loop preserves last Agent Core error"
             `Quick
             test_attempt_loop_preserves_last_core_error;
-          Alcotest.test_case
-            "P0-4 official-client recovery refusal rotates to backup lane candidate"
-            `Quick
-            test_attempt_loop_official_client_recovery_rotates_to_backup;
           Alcotest.test_case
             "context overflow tries next lane candidate"
             `Quick

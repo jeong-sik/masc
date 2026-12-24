@@ -1,10 +1,9 @@
 // Resolved runtime schema — schema-at-boundary for `GET /api/v1/runtime/resolved`.
 //
 // Bugs #14/#15/#36: the dashboard previously derived "what runtime/model is
-// applied" from divergent projections (a raw runtime.toml re-parse, the
-// assignments-only Query.runtimeDefaults listing, and a
-// hand-rolled fallback that faked runtime-provider catalog fields from that
-// listing). This is the single resolved document instead: effective
+// applied" from divergent projections (a raw runtime.toml re-parse, an
+// assignments-only listing, and a hand-rolled fallback that faked
+// runtime-provider catalog fields from that listing). This is the single resolved document instead: effective
 // max-context plus the declaration scope or capability provenance that
 // produced it (see lib/runtime/runtime.mli `resolve_max_context_of_runtime`),
 // every configured lane, and the full keeper fleet joined against
@@ -122,6 +121,31 @@ const RuntimeCredentialStateSchema = union([
   literal('unconfigured'),
 ])
 
+const RuntimeReviewModelStatusSchema = union([
+  literal('eligible'),
+  literal('model_unspecified'),
+  literal('model_unsupported'),
+  literal('effort_invalid'),
+])
+
+const RuntimeReviewModelSchema = object({
+  model_identity: string(),
+  display_label: string(),
+  effective_effort: nullable(string()),
+  is_antigravity: boolean(),
+  status: RuntimeReviewModelStatusSchema,
+})
+
+const RuntimeReviewModelFamilySchema = object({
+  model_identity: string(),
+  variant_model_ids: array(string()),
+})
+
+const RuntimeReviewModelCatalogSchema = object({
+  families: array(RuntimeReviewModelFamilySchema),
+  unspecified_models: array(string()),
+})
+
 const RuntimeMediaOverridesSchema = object({
   vision_reader: optional(nullable(string())),
   image_generator: optional(nullable(string())),
@@ -136,6 +160,7 @@ const RuntimeResolutionSchema = object({
   model: string(),
   // The [models.<id>] table the runtime's model comes from, before efforts expand it.
   model_table_id: string(),
+  binding_table_key: optional(nullable(string())),
   effective_max_context: number(),
   max_context_source: MaxContextSourceSchema,
   api_max_concurrent: optional(nullable(number())),
@@ -143,6 +168,8 @@ const RuntimeResolutionSchema = object({
   is_local: boolean(),
   is_default: boolean(),
   credential_state: optional(RuntimeCredentialStateSchema),
+  credential_ready: optional(boolean()),
+  review_model: optional(RuntimeReviewModelSchema),
   quota_rest: nullable(RuntimeQuotaRestSchema),
   // When the account last said the cause that blocks it.
   account_fact_noted_at: nullable(number()),
@@ -243,6 +270,7 @@ const RuntimeResolvedResponseSchema = object({
   lanes: array(RuntimeLaneSchema),
   exact_lanes: RuntimeExactLanesSchema,
   assignments: array(RuntimeAssignmentSchema),
+  review_model_catalog: optional(RuntimeReviewModelCatalogSchema),
   media: optional(nullable(RuntimeMediaOverridesSchema)),
   provider_admission: optional(array(RuntimeProviderAdmissionSchema)),
 })

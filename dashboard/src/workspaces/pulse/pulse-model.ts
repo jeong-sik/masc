@@ -1,5 +1,5 @@
 import { compareKeeperGroupNames } from '../../lib/keeper-group'
-import type { DashboardShellGroup } from '../../types/dashboard-execution'
+import type { DashboardShellGroup } from '../../types/keeper-group'
 import type { KeeperGroupName } from '../../lib/keeper-group'
 /**
  * Pure Pulse domain models, compact human formatters,
@@ -7,7 +7,7 @@ import type { KeeperGroupName } from '../../lib/keeper-group'
  */
 
 import type uPlot from 'uplot'
-import { formatMilliCandleObserved } from '../../api/keeper-diagnostics'
+import { formatMilliCandleObserved, keeperOperatorAction } from '../../api/keeper-diagnostics'
 import {
   observedAbsent,
   observedFailed,
@@ -33,8 +33,8 @@ import type {
   PulseShellSnapshot,
 } from './types'
 import { ROUTE, entityPath, keeperPath } from '../../routes/paths'
+import { TURN_SLOT_SECONDS } from '../keepers/turn-context'
 
-const TURN_SLOT_SECONDS = 1800
 const HANDOFF_MENTION_RE = /@([a-zA-Z0-9_-]{2,48})/g
 
 export interface CompactNumber {
@@ -174,14 +174,14 @@ export function buildPulseKpis(params: {
     const denom = configured !== null && configured > total ? configured : total
     const subParts: string[] = []
     if (failing > 0) subParts.push(`${failing} 주의 필요`)
-    if (resting > 0) subParts.push(`${resting} 경로 휴식`)
+    if (resting > 0) subParts.push(`${resting} 모델 휴식`)
     if (subParts.length === 0) subParts.push(`${total - active} 대기/정지`)
     if (keepers.refreshError) subParts.unshift(RETAINED_VALUE_NOTE)
     activeKpi = {
       id: 'active_keepers',
       label: 'Active Keepers',
       value: observedValue(`${active} / ${denom}`),
-      exactTooltip: `실행 중 ${active} · 전체 ${total}${configured !== null ? ` · 설정 ${configured}` : ''}${failing > 0 ? ` · 주의 ${failing}` : ''}${resting > 0 ? ` · 경로 휴식 ${resting}` : ''}`,
+      exactTooltip: `실행 중 ${active} · 전체 ${total}${configured !== null ? ` · 설정 ${configured}` : ''}${failing > 0 ? ` · 주의 ${failing}` : ''}${resting > 0 ? ` · 모델 휴식 ${resting}` : ''}`,
       secondary: subParts.join(' · '),
       tone: keepers.refreshError || failing > 0 || resting > 0 ? 'warn' : active > 0 ? 'ok' : 'default',
       route: ROUTE.keepers,
@@ -267,6 +267,7 @@ export function buildPulseKpis(params: {
   // 3. Turns / 24h (honestly scoped to 24h — server scorecard & recent_turns cap at 86400s)
   let turnsTotal: number | null = null
   let totalTokens: number | null = null
+  let unreadKeepers = 0
   if (shell.kind === 'value' && shell.data.scorecard.turns_24h !== null) {
     turnsTotal = shell.data.scorecard.turns_24h
   } else if (keepers.kind === 'value') {
@@ -292,6 +293,7 @@ export function buildPulseKpis(params: {
       }
     }
     if (anyTok) totalTokens = tokSum
+    unreadKeepers = costs.data.filter((c) => c.records_missing).length
   }
 
   const turnsKpi: PulseKpiCard = turnsTotal === null && (shell.kind === 'loading' || keepers.kind === 'loading')
@@ -328,7 +330,10 @@ export function buildPulseKpis(params: {
           const turnsFmt = formatCompactCount(turnsTotal)
           const tokFmt = totalTokens !== null ? formatCompactCount(totalTokens) : null
           // The turn count does not come from the costs answer; the token sum does.
-          const tokNote = costs.kind === 'value' && costs.refreshError ? ` (${RETAINED_VALUE_NOTE})` : ''
+          const tokNote = [
+            costs.kind === 'value' && costs.refreshError ? ` (${RETAINED_VALUE_NOTE})` : '',
+            unreadKeepers > 0 ? ` (못 읽은 기록이 있는 Keeper ${unreadKeepers}개)` : '',
+          ].join('')
           return {
             id: 'turns_24h',
             label: 'Turns / 24h',
@@ -406,10 +411,7 @@ export function buildAttentionQueue(params: {
     if (k.attention.state === 'blocked') {
       const streak = failingStreakLabel(k)
       const failSummary = k.attention.summary
-      const actionableDisposition =
-        k.operator_disposition && k.operator_disposition !== 'pass'
-          ? k.operator_disposition
-          : null
+      const actionableDisposition = keeperOperatorAction(k)?.label
       const cause = streak === null ? failSummary : `${streak} · ${failSummary}`
       const detail = actionableDisposition
         ? `${cause} · 조치: ${actionableDisposition}`
@@ -429,13 +431,13 @@ export function buildAttentionQueue(params: {
       })
     } else if (isKeeperPathResting(k)) {
       const rest = k.runtime_path_rest!
-      const detail = `경로 휴식 (${rest.runtime_id ?? k.runtime_id})${rest.release_at ? ` · 해제 ${rest.release_at}` : ''}${rest.release_basis ? ` · ${rest.release_basis}` : ''}`
+      const detail = `모델 휴식 (${rest.runtime_id ?? k.runtime_id ?? '미확인'})${rest.release_at ? ` · 해제 ${rest.release_at}` : ''}${rest.release_basis ? ` · ${rest.release_basis}` : ''}`
       items.push({
         id: `keeper-rest:${k.name}`,
         kind: 'keeper_failure',
         severity: 'warn',
         keeper: k.name,
-        title: `${k.name} · 경로 휴식`,
+        title: `${k.name} · 모델 휴식`,
         detail,
         sinceSec: null,
         expiresAtSec: null,

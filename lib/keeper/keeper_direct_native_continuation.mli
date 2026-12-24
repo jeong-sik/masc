@@ -79,9 +79,12 @@ type prepared
 type retired_history_cut
 
 val authorize_incomplete_response_cut :
-  binding:binding -> checkpoint:Agent_core.Checkpoint.t -> unit ->
+  binding:binding -> front:Keeper_turn_history.front ->
+  checkpoint:Agent_core.Checkpoint.t -> unit ->
   (retired_history_cut, string) result
-(** For the host's typed [Retry_without_thinking] decision only. Witness that
+(** [checkpoint]'s messages are a list from [front] on; what comes before it
+    is read, as the cut is proven on whole histories.
+    For the host's typed [Retry_without_thinking] decision only. Witness that
     this checkpoint removes exactly the last incomplete Assistant message
     from the current Retire receipt, preserving every earlier message and
     every other checkpoint field except its observation timestamp. The
@@ -93,11 +96,20 @@ val authorize_incomplete_response_cut :
     acknowledgement nor an execution-journal mutation. *)
 
 val prepare :
-  binding:binding -> runtime_id:string -> config:Runtime_agent.config ->
+  binding:binding -> front:Keeper_turn_history.front ->
+  runtime_id:string -> config:Runtime_agent.config ->
   agent_core_checkpoint:Agent_core.Checkpoint.t option -> input:input ->
   agent_ref:Agent_core.Agent.t option ref -> ?retired_history_cut:retired_history_cut ->
   unit -> (prepared, string) result
-(** Call immediately before each actual native Agent API invocation. Active
+(** Call immediately before each actual native Agent API invocation.
+
+    [front] is where the turn's list starts in its history. The messages of
+    [agent_core_checkpoint], [config.initial_messages] and every checkpoint
+    the invocation emits are lists from there on, and so are the ones this
+    returns. What is retained for the call is the whole history they
+    continue: a restart loads it without the turn that wrote it.
+
+    Active
     scopes restore their exact seed/input and checkpoint. When the Owner proves
     that an Active call's writer exited and its open turn was cut before the
     provider response was collected, the call is closed with

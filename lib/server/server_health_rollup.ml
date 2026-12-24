@@ -9,12 +9,8 @@ type t =
   ; overall_status_reasons : string list
   }
 
-let operator_field_names =
-  [ "overall_status"; "operator_action_required"; "operator_action_reasons"; "operator_actions" ]
-;;
-
 (* The sections the rollup grades. The list says nothing about what the
-   response carries: the snapshot keeps every section, named here or not. *)
+   response carries: it carries every section, named here or not. *)
 let rolled_up_section_names =
   [
     "keeper_fibers";
@@ -36,6 +32,7 @@ let rolled_up_section_names =
     "keeper_observability_artifacts";
     "skill_catalog";
     "schedule_runner";
+    "runtime_startup_degradation";
     "dashboard_bundle";
     "rocq_source_observation";
     "auxiliary_startup";
@@ -71,8 +68,7 @@ let fallback_reason json component_status =
   first [ "blocker"; "terminal_reason"; "reason" ]
 ;;
 
-let operator_summary ~sections ~runtime_startup_degradation
-    ~keeper_config_schema_status ~keeper_config_schema_blocking
+let operator_summary ~sections ~keeper_config_schema_status ~keeper_config_schema_blocking
     ~keeper_config_schema_terminal_reason ~keeper_config_operator_action_required
   =
   let status = ref Health_status.Ok in
@@ -163,8 +159,6 @@ let operator_summary ~sections ~runtime_startup_degradation
   List.iter
     (fun (component, json) -> if is_rolled_up component then note_status component json)
     sections;
-  (* Rolled up from its own argument: see the .mli. *)
-  note_status "runtime_startup_degradation" runtime_startup_degradation;
   let keeper_config_schema_grade =
     Health_status.of_string keeper_config_schema_status
   in

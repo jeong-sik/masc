@@ -7,7 +7,7 @@ open Wire_models_write
 
 let answer =
   {|{"data": {"modelSettings": {
-  "revision": "r1", "changedRevision": null,
+  "revision": "r1", "running": false, "changedRevision": null, "refusal": "main: nobody can be called",
   "contextCap": 400000, "defaultOrder": "main", "spareOrder": null,
   "orders": [{
     "name": "main", "contextLimit": null, "window": 200000,
@@ -26,33 +26,45 @@ let answer =
         "calls": [], "refusal": "the catalog does not say how large its window is" }
     ],
     "answersNow": null, "resumesAt": 1797914400.0, "fusionSeats": ["review.judge"],
-    "spareUnreached": []
+    "goesOnToSpare": true, "spareUnreached": []
   }],
   "services": [{
     "name": "claude-code", "label": "Claude Code", "kind": "CLIENT", "start": "BY_KEEPER",
     "accounts": [{
       "name": "claude-talk", "label": "Talk", "place": null, "enabled": true,
-      "billing": "SUBSCRIPTION", "login": null, "sameLoginAs": [], "standing": null,
+      "billing": "SUBSCRIPTION", "login": null, "loginCommand": "claude auth login",
+      "sameLoginAs": [], "scopeId": "d41d8cd9", "standing": null,
       "accountFactNotedAt": null,
       "usage": [{ "window": "MINUTES", "minutes": 180, "label": null, "usedFraction": 0.5,
-                  "remaining": null, "currency": null, "resetsAt": null }],
+                  "remaining": null, "currency": null, "resetsAt": null,
+                  "observedAt": 1797912600.0 }],
       "maxConcurrent": 4, "listsModels": false
     }],
     "undecided": false,
     "offers": [{ "model": "claude-sonnet-5-6", "window": null, "efforts": null,
                  "thinkingSwitch": false, "takesTools": true, "takesImages": true, "makesImages": null,
-                 "described": false }]
+                 "described": false }],
+    "unknownModelEfforts": ["low", "high"]
   }],
   "keepers": [{
-    "name": "planner", "order": "main", "followsDefault": true, "next": null,
-    "resumesAt": 1797914400.0,
+    "name": "planner", "order": "main", "followsDefault": true, "outsideOrders": false,
+    "next": null, "nextAfter": [], "resumesAt": 1797914400.0,
     "skipped": [{ "order": "main", "step": 0, "account": "claude-talk",
                   "standing": { "state": "BLOCKED_ACCOUNT", "cause": "CREDENTIAL",
                                 "until": null } }],
     "lastAnswered": { "runtimeId": "gone.model-high", "model": null, "effort": null,
                       "at": 1797912600.0 }
   }, {
-    "name": "writer", "order": null, "followsDefault": false, "next": null,
+    "name": "writer", "order": null, "followsDefault": false, "outsideOrders": true,
+    "next": null, "nextAfter": [], "resumesAt": null, "skipped": [], "lastAnswered": null
+  }, {
+    "name": "novelist", "order": "main", "followsDefault": false, "outsideOrders": false,
+    "next": { "order": "main", "step": 0, "account": "claude-talk",
+              "runtimeId": "claude-talk.sonnet" },
+    "nextAfter": [
+      { "order": "main", "step": 1, "account": "workshop", "runtimeId": "workshop.mini" },
+      { "order": "spare", "step": 0, "account": "backup", "runtimeId": "backup.mini" }
+    ],
     "resumesAt": null, "skipped": [], "lastAnswered": null
   }],
   "jobs": [{
@@ -128,7 +140,10 @@ let test_a_model_is_described_as_far_as_it_is_known () =
     [
       Setting
         (Describe_model
-           { service; model; max_context; tools_support = None; efforts = None });
+           {
+             service; model; max_context; tools_support = None; efforts = None;
+             images_support = None;
+           });
     ]
     {|[{"change":"describe_model","service":"workshop","model":"house-1",
         "max_context":32768}]|};
@@ -138,11 +153,12 @@ let test_a_model_is_described_as_far_as_it_is_known () =
         (Describe_model
            {
              service; model; max_context; tools_support = Some true;
-             efforts = Some [ Effort_low; Effort_high ];
+             efforts = Some [ Effort_low; Effort_high ]; images_support = Some false;
            });
     ]
     {|[{"change":"describe_model","service":"workshop","model":"house-1",
-        "max_context":32768,"tools_support":true,"efforts":["low","high"]}]|}
+        "max_context":32768,"tools_support":true,"efforts":["low","high"],
+        "images_support":false}]|}
 
 let test_what_is_not_said_stays_unsaid () =
   let settings = settings () in
@@ -160,8 +176,22 @@ let test_what_is_not_said_stays_unsaid () =
     [ None; Some "the catalog does not say how large its window is" ]
     (List.map (fun (s : step) -> s.refusal) order.steps);
   Alcotest.(check (list (option string))) "a Keeper may be on something else than an order"
-    [ Some "main"; None ]
+    [ Some "main"; None; Some "main" ]
     (List.map (fun (k : keeper) -> k.order) settings.keepers);
+  Alcotest.(check (list bool)) "and the server says which one"
+    [ false; true; false ]
+    (List.map (fun (k : keeper) -> k.outside_orders) settings.keepers);
+  Alcotest.(check (list (list (pair string string)))) "who is called after the first call fails"
+    [ []; []; [ ("main", "workshop"); ("spare", "backup") ] ]
+    (List.map
+       (fun (k : keeper) ->
+         List.map (fun (p : keeper_position) -> (p.order, p.account)) k.next_after)
+       settings.keepers);
+  Alcotest.(check (option string)) "why the server takes none of it, in its own words"
+    (Some "main: nobody can be called")
+    (match settings.file with
+    | Rejected why -> Some why
+    | Running | Unread _ -> None);
   Alcotest.(check bool) "and of what the settings no longer have only the id is left" true
     ((List.hd settings.keepers).last_answered
      = Some
@@ -176,8 +206,28 @@ let test_what_is_not_said_stays_unsaid () =
      | _ -> false);
   Alcotest.(check bool) "a service that names no efforts is not one without" true
     ((List.hd service.offers).efforts = None);
+  Alcotest.(check bool) "of a model it does not name it says them once" true
+    (service.unknown_model_efforts = Some [ Effort_low; Effort_high ]);
+  Alcotest.(check (option string)) "an account can need a terminal to sign in"
+    (Some "claude auth login") (List.hd service.accounts).login_command;
   Alcotest.(check bool) "a window of minutes keeps its length" true
     ((List.hd (List.hd service.accounts).usage).window = Minutes 180)
+
+let test_a_file_that_is_not_read_yet () =
+  let file now =
+    let was =
+      {|"running": false, "changedRevision": null, "refusal": "main: nobody can be called"|}
+    in
+    Result.map (fun settings -> settings.file) (read (with_ was now))
+  in
+  let is_read what now expected = Alcotest.(check bool) what true (file now = Ok expected) in
+  is_read "it runs the file" {|"running": true, "changedRevision": null, "refusal": null|}
+    Running;
+  is_read "it goes on with the settings it had"
+    {|"running": true, "changedRevision": "r5", "refusal": null|}
+    (Unread { revision = "r5"; is_running = true });
+  is_read "it runs nothing" {|"running": false, "changedRevision": "r5", "refusal": null|}
+    (Unread { revision = "r5"; is_running = false })
 
 let refuses what was now field =
   match read (with_ was now) with
@@ -193,6 +243,8 @@ let test_an_unknown_value_names_its_field () =
   refuses "a state" {|"DEFERRED"|} {|"PAUSED"|}
     "orders[0].steps[0].calls[0].standing.state";
   refuses "a start" {|"BY_KEEPER"|} {|"RANDOM"|} "services[0].start";
+  refuses "a server that runs nothing and does not say why"
+    {|"refusal": "main: nobody can be called"|} {|"refusal": null|} "running";
   refuses "what a job lacks" {|"OUTPUT_LIMIT"|} {|"PATIENCE"|} "jobs[1].lacks";
   refuses "minutes without a number" {|"minutes": 180|} {|"minutes": null|}
     "services[0].accounts[0].usage[0].minutes"
@@ -217,7 +269,9 @@ let test_a_refusal_names_its_step () =
        {"code":"reads_no_images","seat":"reads_images","service":"s","model":"m"},
        {"code":"makes_no_images","seat":"makes_images","service":"s","model":"m"},
        {"code":"model_in_use","service":"s","model":"m","orders":["main"],"jobs":[],
-        "seats":["reads_images"]}]}|}
+        "seats":["reads_images"]},
+       {"code":"differs_only_in_case","kind":"model","service":"s","name":"M","known":"m"},
+       {"code":"differs_only_in_case","kind":"order","name":"Main","known":"main"}]}|}
   in
   let seat which : Wire_models_answer.place = { owner = Some (In_seat which); step = None } in
   let first : Wire_models_answer.place =
@@ -248,6 +302,9 @@ let test_a_refusal_names_its_step () =
                   service = "s"; model = "m";
                   places = { orders = [ "main" ]; jobs = []; seats = [ Reads_images ] };
                 };
+              Differs_only_in_case
+                { named = Model_name { service = "s" }; name = "M"; known = "m" };
+              Differs_only_in_case { named = Order_name; name = "Main"; known = "main" };
             ]));
   Alcotest.(check bool) "another revision is not a refusal" true
     (declined {|{"ok":false,"error":"changed","code":"revision_conflict"}|}
@@ -263,7 +320,7 @@ let undo_of text =
 let test_undo_is_not_read () =
   let changes = {|[{"change":"set_default","order":null},{"change":"new_kind","x":[1]}]|} in
   let undo =
-    undo_of (Printf.sprintf {|{"ok":true,"revision":"r2","undo":%s,"warnings":[]}|} changes)
+    undo_of (Printf.sprintf {|{"ok":true,"revision":"r2","undo":%s,"keys_left":[],"warnings":[]}|} changes)
   in
   match undo with
   | None -> Alcotest.fail "the save can be taken back"
@@ -276,9 +333,15 @@ let test_undo_is_not_read () =
                ("expected_revision", `String "r2");
                ("changes", Yojson.Safe.from_string changes);
              ]));
-      Alcotest.(check bool) "nothing to take back is not offered" true
-        (undo_of {|{"ok":true,"revision":"r2","undo":null,"warnings":[]}|} = None
-         && undo_of {|{"ok":true,"revision":"r2","undo":[],"warnings":[]}|} = None)
+      Alcotest.(check (list (option bool)))
+        "a save that cannot be taken back is not one that changed nothing"
+        [ None; Some true ]
+        (List.map
+           (fun text -> Option.map takes_nothing_back (undo_of text))
+           [
+             {|{"ok":true,"revision":"r2","undo":null,"keys_left":[],"warnings":[]}|};
+             {|{"ok":true,"revision":"r2","undo":[],"keys_left":[],"warnings":[]}|};
+           ])
 
 let () =
   Alcotest.run "wire models"
@@ -288,6 +351,8 @@ let () =
           Alcotest.test_case "a step goes back as it was read" `Quick
             test_a_step_goes_back_as_it_was_read;
           Alcotest.test_case "what is not said" `Quick test_what_is_not_said_stays_unsaid;
+          Alcotest.test_case "a file that is not read yet" `Quick
+            test_a_file_that_is_not_read_yet;
           Alcotest.test_case "an unknown value" `Quick
             test_an_unknown_value_names_its_field;
         ] );

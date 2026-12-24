@@ -21,7 +21,7 @@ let settings ~base_path =
 let steps_of_body body =
   let* fields = Server_json_object_body.fields body in
   let request = `Assoc fields in
-  let* () = Fields.require_exact_object_fields "the request" [ "steps" ] request in
+  let* _ = Fields.object_fields ~context:"the request" ~required:[ "steps" ] request in
   Wire.steps_field request "steps"
 ;;
 
@@ -59,7 +59,7 @@ let silence_of failure =
 let ask ~env ({ runtime; in_use; account = _ } : Runtime.asked_step) =
   (* macOS TMPDIR sits under the /var -> /private/var symlink, and a runtime
      root must be its own realpath, as the runtime-verify command has it. *)
-  match Filename.temp_dir "masc-model-check-" "" |> Unix.realpath with
+  match Runtime_process_folder.create ~purpose:"model-check" |> Unix.realpath with
   | exception (Unix.Unix_error _ | Sys_error _) ->
     Error
       { code = "check_not_started"
@@ -139,7 +139,8 @@ let run ~env ~say { content; config } steps =
     match Runtime.runtime_of_step ~content config wanted with
     | Ok asked -> Either.Right (step, asked)
     | Error (Cannot_be_asked refusals) -> Either.Left (not_asked ~step refusals)
-    | Error (Key_unreadable { account; reason }) ->
+    | Error (Account_unread { account; why }) ->
+      let reason = Runtime_account_fault.unread_to_string why in
       Either.Left
         (answered
            ~step

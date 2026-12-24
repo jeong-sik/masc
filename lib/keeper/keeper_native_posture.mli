@@ -8,6 +8,10 @@ val claude_code : Runtime_execution.claude_code -> client
 val acp : Runtime_execution.acp_client -> client
 val label : client -> string
 
+val supports_direct_mcp : Runtime_execution.t -> bool
+(** Whether this adapter can give the client direct access to the profile's
+    external MCP servers, outside the host approval hooks. *)
+
 val check_candidate
   :  ?allow_fallback:bool
   -> base_path:string
@@ -40,7 +44,9 @@ val resolve
   -> (t, Agent_core.Error.t) result
 (** Resolve the Keeper declaration, approval mode, client capability and
     account boundary before a session claim. The working directory and
-    declared MCP servers come from that same read. A program-defined posture
+    declared MCP servers come from that same read. Where Patchbay requires
+    human approval or its rules cannot be read, the launch omits external
+    servers the client could call directly. A program-defined posture
     opens no profile and never degrades. Failure to load a required profile
     is a configuration error. *)
 
@@ -60,8 +66,9 @@ val surface
     Reading a projection never emits or re-arms turn notifications. *)
 
 val can_try_another : Agent_core.Error.t -> bool
-(** Only an incompatible client's floor permits projection of an alternative.
-    An account refusal or explicit request for native access stops the search. *)
+(** Only an incompatible client's floor and an account the walk has nothing to
+    call with permit projection of an alternative. Any other account refusal,
+    or an explicit request for native access, stops the search. *)
 
 module For_testing : sig
   val admit_native_posture

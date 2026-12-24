@@ -1,5 +1,5 @@
 (** Shared pure Memory Explorer renderer for both [3 -> 기억]
-    ([Screen_knowledge]) and [4 -> Keeper -> 기억] ([Keeper_dive]).
+    ([Screen_knowledge]) and [4 -> Keeper -> 기억] ([Keeper_memory_view]).
 
     Renders:
     - Mode switch bar ([변천 과정 (Evolution)] · [전체 기억 (Facts)] · [기간 Diff])
@@ -30,7 +30,7 @@ val render_memory_diagram :
   theme:Theme.t ->
   lang:Say.lang ->
   now:Clock.Mono.t ->
-  diagram:Knowledge_store.memory_diagram_state ->
+  diagram:Knowledge_state.memory_diagram_state ->
   unit
 
 val render_keeper_health_charts :
@@ -61,7 +61,7 @@ val render_world_diff_body :
   lang:Say.lang ->
   now:Clock.Mono.t ->
   now_unix:float ->
-  k:Knowledge_store.t ->
+  k:Knowledge_state.t ->
   focused:bool ->
   diff_scroll:int ->
   unit

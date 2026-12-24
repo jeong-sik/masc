@@ -5,6 +5,7 @@ from dataclasses import replace
 import errno
 import io
 import json
+import math
 from pathlib import Path
 import sys
 import tempfile
@@ -18,9 +19,10 @@ from air import AirEngine
 from clock_decider import Decider
 from clock_model import Action, Air, Deadline, Head, Occurrence, Request, Unanswered, names_line
 from clock_shadow import LOG_NAME, ClockShadow
-from clock_state import playing, station_air, taken, world
+from clock_state import playing, station_air, taken, whole, world
 from models import ControlCommand, FillSource, LiveConfig, PlayPurpose, SegmentKind, TrackSource
 from store import RadioStore
+from voice import DialogueChime
 
 
 class MaterialTests(unittest.TestCase):
@@ -40,6 +42,14 @@ class MaterialTests(unittest.TestCase):
             station_air(SegmentKind.TRACK, "handover", None, normal)
         with self.assertRaises(KeyError):
             station_air(SegmentKind.SPOT, "missing", None, normal)
+
+
+class WholeSecondsTests(unittest.TestCase):
+    def test_a_length_ends_by_the_deadline_exactly_when_it_does_on_air(self):
+        for length, until in ((22.5, 22.8), (22.8, 22.8), (22.9, 22.8), (23, 22.8), (22, 22.8), (0.4, 0.5), (3, -1)):
+            with self.subTest(length=length, until=until):
+                left = max(0, math.floor(until))
+                self.assertEqual(whole(length, until) <= left, length <= until)
 
 
 class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
@@ -526,6 +536,18 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         last = self.lines()[-1]
         self.assertEqual((last["python"], last["world"]["head"], last["world"]["air"]),
                          ("queue", "continues", "nothing"))
+
+    async def test_a_question_waits_for_its_answer_after_the_chime(self):
+        self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
+        await self.air.speak(actor="host-a", channel="main", text="그날은 어땠나요?", consent=True, ask_guest="guest-c")
+        await self.air.tick()
+        for _ in range(2):  # The question, then its chime.
+            self.now = self.store.current_segment("main")["ends_at"]
+            await self.air.tick()
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertEqual(self.store.count_open_panel_asks("main"), 1)
+        last = self.lines()[-1]
+        self.assertEqual((last["python"], last["world"]["panel"], last["world"]["air"]), ("silence", "waiting", "nothing"))
 
     async def test_a_start_never_waits_for_the_answer(self):
         on_air = []

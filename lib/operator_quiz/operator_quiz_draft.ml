@@ -4,6 +4,7 @@ module Json = Addon_records.Json
 module Material = Addon_records.Material
 module Pin = Addon_records.Pin
 module Source = Addon_records.Source
+module Laws = Quiz_question_laws
 open Operator_quiz_parts
 
 type mode = Single | Multi | Text
@@ -23,12 +24,6 @@ type t = {
 }
 
 let ( let* ) = Result.bind
-
-let all read items =
-  let rec go done_ = function
-    | [] -> Ok (List.rev done_)
-    | item :: rest -> let* item = read item in go (item :: done_) rest in
-  go [] items
 
 (* -- The author schema's shape. A missing key is named as Python's KeyError
    named it, the key in quotes. -- *)
@@ -53,7 +48,7 @@ let text fields key = let* value = member fields key in a_string key value
 let texts fields key =
   let* value = member fields key in
   let* items = a_list key value in
-  all (a_string key) items
+  Masc_result_list.map (a_string key) items
 
 let mode_of value =
   let* name = a_string "mode" value in
@@ -84,11 +79,11 @@ let of_json value =
   let* prompt = text fields "prompt" in
   let* mode = Result.bind (member fields "mode") mode_of in
   let* choices = Result.bind (member fields "choices") (a_list "choices") in
-  let* choices = all choice_of choices in
+  let* choices = Masc_result_list.map choice_of choices in
   let* key = texts fields "key" in
   let* rubric = texts fields "rubric" in
   let* sources = Result.bind (member fields "sources") (a_list "sources") in
-  let* sources = all cited_of sources in
+  let* sources = Masc_result_list.map cited_of sources in
   let* reask_of = texts fields "reask_of" in
   let* reask_of = match reask_of with
     | [] -> Ok None
@@ -96,32 +91,26 @@ let of_json value =
     | _ :: _ :: _ -> Error "reask_of names more than one item" in
   Ok { topic; header; prompt; mode; choices; key; rubric; sources; reask_of }
 
-(* -- The check, in the 0.6.x Python worker's order. -- *)
+(* -- The check: proofs/quiz_questions/QuizQuestionLaws.v. -- *)
 
 type checked = { sources : Source.t list; reask : string option }
 
-let refusef format = Printf.ksprintf (fun text -> Error text) format
-
-let check_mode draft ids =
-  let blank = Json.is_blank in
-  match draft.mode with
-  | Text ->
-    (* Answered in words: no choices to show, and the points a correct
-       answer must state in place of a key (§6.2). *)
-    if draft.choices <> [] || draft.key <> [] then Error "a text question has no choices and no key"
-    else if draft.rubric = [] || List.exists blank draft.rubric then
-      Error "a text question names the points its answer must state"
-    else Ok ()
-  | Single | Multi ->
-    let single = match draft.mode with Single -> true | Multi | Text -> false in
-    if List.length draft.choices < 2 then Error "a choice question offers at least two choices"
-    else if draft.rubric <> [] then Error "a choice question has a key, not a rubric"
-    else if draft.key = [] then Error "a choice question names its key"
-    else if not (List.for_all (fun choice_id -> List.mem choice_id ids) draft.key) then
-      Error "a key choice id is not one of its choices"
-    else if Option.is_some (Json.repeated draft.key) then Error "the key names a choice twice"
-    else if single && List.length draft.key <> 1 then Error "a single question has exactly one key"
-    else Ok ()
+let why_unfit = function
+  | Laws.Choices_share_an_id -> "two choices share an id"
+  | Laws.Something_is_blank -> "a blank topic, header, prompt, choice id or choice label"
+  | Laws.Words_with_choices -> "a text question has no choices and no key"
+  | Laws.Words_without_points -> "a text question names the points its answer must state"
+  | Laws.Fewer_than_two_choices -> "a choice question offers at least two choices"
+  | Laws.Choices_with_points -> "a choice question has a key, not a rubric"
+  | Laws.No_key -> "a choice question names its key"
+  | Laws.Key_is_not_a_choice -> "a key choice id is not one of its choices"
+  | Laws.Key_names_one_twice -> "the key names a choice twice"
+  | Laws.One_choice_with_more_keys -> "a single question has exactly one key"
+  | Laws.Asks_again_what_is_not_there item_id ->
+    Printf.sprintf "reask_of names %s, which is not an item" item_id
+  | Laws.Blank_quote cited -> Printf.sprintf "the quote cited from %s is only whitespace" cited.pin
+  | Laws.Not_in_the_record cited -> Printf.sprintf "the quote is not in %s" cited.pin
+  | Laws.Never_read cited -> Printf.sprintf "%s is not a record this session read" cited.pin
 
 let same_cite (cited : cited) (source : Source.t) =
   String.equal (Pin.Kind.to_string (Source.kind source)) cited.kind
@@ -129,34 +118,26 @@ let same_cite (cited : cited) (source : Source.t) =
   && String.equal (Pin.to_text source.pin) cited.pin
   && String.equal source.quote cited.quote
 
-let source_of ~material ~earlier (cited : cited) =
-  if Json.is_blank cited.quote then refusef "the quote cited from %s is only whitespace" cited.pin
-  else
-    match Material.cited_record ~kind:cited.kind ~source_id:cited.source_id ~pin:cited.pin material with
-    | Some (record : Material.t) ->
-      if Material.holds_quote record cited.quote then
-        Ok { Source.source_id = record.source_id; pin = record.pin; quote = cited.quote; sha256 = record.sha256 }
-      else refusef "the quote is not in %s" cited.pin
-    | None ->
-      (match List.find_opt (same_cite cited) earlier with
-       | Some prior -> Ok prior
-       | None -> refusef "%s is not a record this session read" cited.pin)
-
 let check draft ~material ~known =
-  let ids = List.map (fun choice -> choice.choice_id) draft.choices in
-  let words = [ draft.topic; draft.header; draft.prompt ] @ ids @ List.map (fun choice -> choice.label) draft.choices in
-  if Option.is_some (Json.repeated ids) then Error "two choices share an id"
-  else if List.exists Json.is_blank words then Error "a blank topic, header, prompt, choice id or choice label"
-  else
-    let* () = check_mode draft ids in
-    let* earlier = match draft.reask_of with
-      | None -> Ok []
-      | Some item_id ->
-        (match known item_id with
-         | Some (item : Grading.item) -> Ok item.sources
-         | None -> refusef "reask_of names %s, which is not an item" item_id) in
-    let* sources = all (source_of ~material ~earlier) draft.sources in
-    Ok { sources; reask = draft.reask_of }
+  let choices = List.map (fun choice -> choice.choice_id) draft.choices in
+  let words =
+    [ draft.topic; draft.header; draft.prompt ] @ choices @ List.map (fun choice -> choice.label) draft.choices in
+  let way_to_answer = match draft.mode with
+    | Single -> Laws.One_choice
+    | Multi -> Laws.Some_choices
+    | Text -> Laws.In_words in
+  let quotes_nothing (cited : cited) = Json.is_blank cited.quote in
+  let record_of (cited : cited) =
+    Material.cited_record ~kind:cited.kind ~source_id:cited.source_id ~pin:cited.pin material in
+  let holds record (cited : cited) = Material.holds_quote record cited.quote in
+  let taken_from (record : Material.t) (cited : cited) =
+    { Source.source_id = record.source_id; pin = record.pin; quote = cited.quote; sha256 = record.sha256 } in
+  let sources_of item_id = Option.map (fun (item : Grading.item) -> item.sources) (known item_id) in
+  match Laws.check String.equal Json.is_blank quotes_nothing record_of holds taken_from same_cite sources_of
+          { Laws.words; way_to_answer; choices; key = draft.key; points = draft.rubric; quotes = draft.sources;
+            asks_again = draft.reask_of } with
+  | Laws.Fit sources -> Ok { sources; reask = draft.reask_of }
+  | Laws.Unfit fault -> Error (why_unfit fault)
 
 (* -- Posing. -- *)
 

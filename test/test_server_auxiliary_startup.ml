@@ -7,21 +7,14 @@ exception Requested_stop
 let starts run : Aux.starts =
   { ready_notification = (fun () -> run Aux.Ready_notification)
   ; scheduler_probe = (fun () -> run Aux.Scheduler_probe)
-  ; full_health_refresh = (fun () -> run Aux.Full_health_refresh)
   ; heap_roots = (fun () -> run Aux.Heap_roots)
   ; owner_lanes = (fun () -> run Aux.Owner_lanes)
   ; discord_gateway = (fun () -> run Aux.Discord_gateway)
-  ; slack_guest_runner = (fun () -> run Aux.Slack_guest_runner)
   ; slack_gateway = (fun () -> run Aux.Slack_gateway)
   ; imessage_gateway = (fun () -> run Aux.Imessage_gateway)
   ; telegram_gateway = (fun () -> run Aux.Telegram_gateway)
   ; startup_banner = (fun () -> run Aux.Startup_banner)
-  ; execution_refresh = (fun () -> run Aux.Execution_refresh)
-  ; transport_health_refresh = (fun () -> run Aux.Transport_health_refresh)
-  ; execution_trust_refresh = (fun () -> run Aux.Execution_trust_refresh)
-  ; operator_snapshot_refresh = (fun () -> run Aux.Operator_snapshot_refresh)
-  ; operator_digest_refresh = (fun () -> run Aux.Operator_digest_refresh)
-  ; shell_prewarm = (fun () -> run Aux.Shell_prewarm)
+  ; task_history_prewarm = (fun () -> run Aux.Task_history_prewarm)
   }
 
 let with_peer run =
@@ -108,7 +101,7 @@ let test_inflight_and_multiple_failure_evidence () =
   let entered, signal_entered = Eio.Promise.create () in
   let release, signal_release = Eio.Promise.create () in
   let first = Failed_start Aux.Ready_notification in
-  let last = Failed_start Aux.Shell_prewarm in
+  let last = Failed_start Aux.Task_history_prewarm in
   let work = Eio.Fiber.fork_promise ~sw (fun () ->
     Aux.run_all registry (starts (function
       | Aux.Ready_notification -> raise first
@@ -116,18 +109,16 @@ let test_inflight_and_multiple_failure_evidence () =
           Eio.Promise.resolve signal_entered ();
           Eio.Promise.await release;
           probe ()
-      | Shell_prewarm -> raise last
-      | Full_health_refresh | Heap_roots | Owner_lanes | Discord_gateway
-      | Slack_guest_runner | Slack_gateway | Imessage_gateway | Telegram_gateway | Startup_banner
-      | Execution_refresh | Transport_health_refresh | Execution_trust_refresh
-      | Operator_snapshot_refresh | Operator_digest_refresh -> probe ()))) in
+      | Task_history_prewarm -> raise last
+      | Heap_roots | Owner_lanes | Discord_gateway | Slack_gateway | Imessage_gateway | Telegram_gateway | Startup_banner
+        -> probe ()))) in
   Eio.Promise.await entered;
   let observed = Aux.snapshot registry in
   (match List.assoc Aux.Scheduler_probe observed with
    | Aux.Starting -> ()
    | Not_attempted | Returned | Failed _ | Cancelled ->
        Alcotest.fail "an in-flight callback was presented as returned");
-  (match List.assoc Aux.Shell_prewarm observed with
+  (match List.assoc Aux.Task_history_prewarm observed with
    | Aux.Not_attempted -> ()
    | Starting | Returned | Failed _ | Cancelled ->
        Alcotest.fail "a later callback was presented as attempted");
@@ -140,7 +131,7 @@ let test_inflight_and_multiple_failure_evidence () =
        Alcotest.(check bool) "first failed component" true
          (first_component = Aux.Ready_notification);
        Alcotest.(check bool) "last failed component" true
-         (last_component = Aux.Shell_prewarm);
+         (last_component = Aux.Task_history_prewarm);
        Alcotest.(check bool) "first failure was not overwritten" true (earlier.cause == first);
        Alcotest.(check bool) "later failure also retained" true (later.cause == last)
    | [] | [ _ ] | _ :: _ :: _ :: _ -> Alcotest.fail "ordered failure evidence changed")
@@ -164,11 +155,8 @@ let test_actual_cancellation_preserves_provenance_and_stops_new_starts () =
                      let backtrace = Printexc.get_raw_backtrace () in
                      inside := Some (exn, Printexc.raw_backtrace_to_string backtrace);
                      Printexc.raise_with_backtrace exn backtrace)
-            | Full_health_refresh | Heap_roots | Owner_lanes | Discord_gateway
-            | Slack_guest_runner | Slack_gateway | Imessage_gateway | Telegram_gateway | Startup_banner
-            | Execution_refresh | Transport_health_refresh | Execution_trust_refresh
-            | Operator_snapshot_refresh | Operator_digest_refresh
-            | Shell_prewarm -> Alcotest.fail "cancelled sequence started later work"))));
+            | Heap_roots | Owner_lanes | Discord_gateway | Slack_gateway | Imessage_gateway | Telegram_gateway | Startup_banner
+            | Task_history_prewarm -> Alcotest.fail "cancelled sequence started later work"))));
         None
       with
       | Eio.Cancel.Cancelled _ as exn ->
@@ -250,18 +238,16 @@ let test_public_health_projection_and_rollup () =
   let private_detail = "private auxiliary evidence" in
   let failures = Aux.run_all registry (starts (function
     | Aux.Discord_gateway -> failwith private_detail
-    | Ready_notification | Scheduler_probe | Full_health_refresh | Heap_roots
-    | Owner_lanes | Slack_guest_runner | Slack_gateway | Imessage_gateway | Telegram_gateway | Startup_banner
-    | Execution_refresh | Transport_health_refresh | Execution_trust_refresh
-    | Operator_snapshot_refresh | Operator_digest_refresh
-    | Shell_prewarm -> ())) in
+    | Ready_notification | Scheduler_probe | Heap_roots
+    | Owner_lanes | Slack_gateway | Imessage_gateway | Telegram_gateway | Startup_banner
+    | Task_history_prewarm -> ())) in
   Alcotest.(check int) "one private failure" 1 (List.length failures);
   let observed = Aux.to_yojson registry in
   Alcotest.(check bool) "private exception stays out of public JSON" false
     (Astring.String.is_infix ~affix:private_detail (Yojson.Safe.to_string observed));
   let summary = Server_health_rollup.operator_summary
     ~sections:[ "auxiliary_startup", observed ]
-    ~runtime_startup_degradation:(`Assoc []) ~keeper_config_schema_status:"ok"
+    ~keeper_config_schema_status:"ok"
     ~keeper_config_schema_blocking:false ~keeper_config_schema_terminal_reason:""
     ~keeper_config_operator_action_required:false in
   Alcotest.(check string) "actual health rollup degrades" "degraded"
@@ -279,10 +265,9 @@ let test_public_health_projection_and_rollup () =
       ~request_authority:authority (Httpun.Request.create `GET "/health") in
     Alcotest.(check bool) "real probe exposes the same attempt evidence" true
       (Yojson.Safe.equal observed (field "auxiliary_startup" probe));
-    Server_routes_http_runtime.For_testing.reset_full_health_snapshot ();
     let full = Server_routes_http_runtime.make_health_response_json
       ~request_authority:authority (Httpun.Request.create `GET "/health?full=1") in
-    Alcotest.(check bool) "warming full health retains actual attempt evidence" true
+    Alcotest.(check bool) "full health carries the same attempt evidence" true
       (Yojson.Safe.equal observed (field "auxiliary_startup" full));
     List.iter (function
       | `Assoc fields ->

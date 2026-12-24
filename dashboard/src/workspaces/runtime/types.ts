@@ -1,4 +1,4 @@
-import type { SetupHostLogin } from '../../__generated__/SetupInventoryReadQuery.graphql'
+import type { EfficiencyTabKeeperCostsQuery$data } from '../../__generated__/EfficiencyTabKeeperCostsQuery.graphql'
 import { classifyHttpError } from '../../core/transport'
 import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
@@ -9,13 +9,8 @@ import { isSseResponse, readSse, scheduleSseRetry } from '../../lib/sse-reader'
 import type { Result } from '../../lib/result'
 import type { AskQuestionItem } from '../work/types'
 import {
-  describeWireType,
-  expectOptionalArrayField,
   expectOptionalRecordArrayField,
-  expectOptionalStringArrayField,
-  expectRequiredStringField,
   expectWireRecord,
-  isJsonRecord,
 } from '../../lib/wire-decode'
 import {
   authSession,
@@ -39,7 +34,6 @@ import {
   type LaneRunsQuery,
   type LaneRunsResponse,
 } from '../../api/dashboard-exact-lane-runs'
-import { holdsCallsBack } from './standing-view'
 import { fetchRuntimeResolvedRelay } from './runtime-resolved-relay'
 import type {
   RuntimeProviderAdmission,
@@ -52,17 +46,17 @@ export type { ProviderUsageHistoryPoint, ProviderUsageHistoryResponse } from '..
 
 export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
-export type RuntimeSubroute = 'quotas' | 'efficiency' | 'lanes' | 'config' | 'tools' | 'prompts' | 'addons'
+export type RuntimeSubroute = 'quotas' | 'efficiency' | 'job-runs' | 'tools' | 'prompts' | 'addons'
 
 export function normalizeRuntimeSubroute(raw: string): RuntimeSubroute {
   const cleaned = raw.trim().toLowerCase()
-  if (cleaned === 'efficiency' || cleaned === 'lanes' || cleaned === 'config' || cleaned === 'tools' || cleaned === 'prompts' || cleaned === 'addons') {
+  if (cleaned === 'efficiency' || cleaned === 'job-runs' || cleaned === 'tools' || cleaned === 'prompts' || cleaned === 'addons') {
     return cleaned
   }
   return 'quotas'
 }
 
-// ── Wire Types (authoritative OCaml schemas per #36 & wire_runtime.mli) ──
+// ── Wire types. The words are written by lib/runtime/runtime_standing.ml and runtime_credential_state.ml ──
 
 export type ProviderUsageWindowKind =
   | { readonly kind: 'five_hour' }
@@ -96,7 +90,7 @@ export interface ProviderUsageWindow {
   readonly resets_at: number | null
   readonly observed_at: number
   readonly source: string
-  readonly role: 'gates_model_calls' | 'counts_other_use' | 'unclassified_limit'
+  readonly role: 'gates_model_calls' | 'counts_other_use' | 'display_only_credit' | 'unclassified_limit'
 }
 
 /** The standing the server gives a runtime or an account (RFC
@@ -193,6 +187,30 @@ export interface RuntimeMediaCapabilities {
  *  decides it from the runtime table's api format. */
 export type ExactSlotKind = 'http' | 'cli'
 
+export type RuntimeReviewModelStatus =
+  | 'eligible'
+  | 'model_unspecified'
+  | 'model_unsupported'
+  | 'effort_invalid'
+
+export interface RuntimeReviewModel {
+  readonly model_identity: string
+  readonly display_label: string
+  readonly effective_effort: string | null
+  readonly is_antigravity: boolean
+  readonly status: RuntimeReviewModelStatus
+}
+
+export interface RuntimeReviewModelFamily {
+  readonly model_identity: string
+  readonly variant_model_ids: readonly string[]
+}
+
+export interface RuntimeReviewModelCatalog {
+  readonly families: readonly RuntimeReviewModelFamily[]
+  readonly unspecified_models: readonly string[]
+}
+
 export interface RuntimeResolution {
   readonly id: string
   /** Provider display name: prose for people, not a key. */
@@ -203,6 +221,9 @@ export interface RuntimeResolution {
   /** The `[models.<id>]` table this runtime's model comes from, before
    *  `efforts` expand it. */
   readonly model_table_id: string
+  /** Explicit provider binding before effort expansion. An order can create
+   *  a runtime without an editable binding. Never derive this from the ID. */
+  readonly binding_table_key?: string | null
   readonly effective_max_context: number
   readonly max_context_source: string
   readonly api_max_concurrent?: number | null
@@ -210,6 +231,8 @@ export interface RuntimeResolution {
   readonly is_local: boolean
   readonly is_default: boolean
   readonly credential_state?: RuntimeCredentialState
+  readonly credential_ready?: boolean
+  readonly review_model?: RuntimeReviewModel
   readonly quota_rest: RuntimeQuotaRest | null
   readonly capabilities?: RuntimeCapabilities | null
   readonly supports_image_input?: boolean
@@ -228,6 +251,8 @@ export interface RuntimeResolution {
   readonly last_success: RuntimeLastSuccess | null
   /** Absent when the payload did not say; a lane then shows no kind for it. */
   readonly exact_slot_kind?: ExactSlotKind
+  readonly declared_reasoning_effort?: string | null
+  readonly exact_body_deadline_missing?: boolean
 }
 
 export type RuntimeLaneOrder = 'fixed' | 'spread_by_keeper'
@@ -249,21 +274,6 @@ export function resolveRuntimeMediaCapabilities(
     || rt.capabilities?.image_output === true
     || rt.supports_image_output === true
     || rt.image_output === true
-  return { visionInput, imageOutput }
-}
-
-export function resolveLaneMediaCapabilities(
-  candidateIds: readonly string[],
-  runtimeById: ReadonlyMap<string, RuntimeResolution>,
-): RuntimeMediaCapabilities {
-  let visionInput = false
-  let imageOutput = false
-  for (const id of candidateIds) {
-    const caps = resolveRuntimeMediaCapabilities(runtimeById.get(id))
-    if (caps.visionInput) visionInput = true
-    if (caps.imageOutput) imageOutput = true
-    if (visionInput && imageOutput) break
-  }
   return { visionInput, imageOutput }
 }
 
@@ -318,6 +328,7 @@ export interface RuntimeResolvedPayload {
   readonly lanes: readonly RuntimeLaneSnapshot[]
   readonly exact_lanes: RuntimeExactLanes
   readonly assignments: readonly RuntimeAssignment[]
+  readonly review_model_catalog?: RuntimeReviewModelCatalog
   readonly media?: RuntimeMediaOverrides | null
   readonly provider_admission?: readonly RuntimeProviderAdmission[]
 }
@@ -341,7 +352,7 @@ export const RUNTIME_RESOLVED_NOTICES: readonly string[] = noticeNamesFor(RUNTIM
 
 /** `Query.runtimeResolved` decoded at the boundary. A payload the mapper
  *  rejects arrives as a decode error, not as a partly read value. The Quotas,
- *  Lanes, Pulse, and Keeper runtime picker views share the `runtime:resolved`
+ *  Lanes, Pulse and Keepers views share the `runtime:resolved`
  *  cache entry, so every caller loads it through this one function. */
 export async function loadRuntimeResolved(
   signal: AbortSignal,
@@ -363,64 +374,6 @@ export function loadLaneRun(
   signal: AbortSignal,
 ): Promise<Result<LaneRunRecord, ApiError>> {
   return fetchLaneRunDetailGql(runId, signal)
-}
-
-/** Where a host provider row comes from: declared in this server's
- *  runtime.toml, or one it could add from the provider catalog or a MASC
- *  integration. */
-export type SetupIntegrationOrigin = 'runtime_config' | 'agent_core_catalog' | 'masc_integration'
-
-export interface SetupIntegration {
-  readonly id: string
-  readonly display_name: string
-  readonly protocol?: string | null
-  readonly origin: SetupIntegrationOrigin
-  readonly host_login: SetupHostLogin
-  readonly setup_support: string
-  readonly enabled?: boolean
-  readonly credential_kind?: string | null
-  readonly configured_runtime_ids?: readonly string[]
-  /** The server writes an API key saved for this row into runtime.toml: only
-   *  a declared HTTP provider. It refuses a CLI provider and an undeclared
-   *  row. */
-  readonly api_key_writable: boolean
-  /** Whether curated HTTP API-key catalog models are offered for this row
-   *  (undeclared API-key catalog HTTP provider, or enabled declared HTTP
-   *  provider whose wire kind and request path match its catalog binding). */
-  readonly http_catalog_models_available: boolean
-}
-
-/** Why a client's login file named no account, spelled as the setup routes
- *  send it. */
-export const ACCOUNT_UNREAD_CAUSES = [
-  'source_unavailable',
-  'source_unrecognized',
-  'not_reported',
-  'invalid_email',
-  'environment_credential',
-] as const
-
-export type AccountUnreadCause = (typeof ACCOUNT_UNREAD_CAUSES)[number]
-
-/** The cause a setup route spells, or null for a spelling it does not send. */
-export function parseAccountUnreadCause(raw: string): AccountUnreadCause | null {
-  return ACCOUNT_UNREAD_CAUSES.find((cause) => cause === raw) ?? null
-}
-
-/** The account a client's login file names: its email and plan, or why the
- *  file was not read. */
-export type AccountLine =
-  | { readonly state: 'read'; readonly email: string; readonly plan?: readonly string[] }
-  | { readonly state: 'not_read'; readonly cause: AccountUnreadCause }
-
-/** One row of the setup inventory's `account_emails`: the account line of a
- *  provider's account. */
-export type SetupAccountEmail = AccountLine & { readonly integration_id: string }
-
-export interface SetupInventoryPayload {
-  readonly default_runtime_id?: string | null
-  readonly integrations: readonly SetupIntegration[]
-  readonly account_emails?: readonly SetupAccountEmail[]
 }
 
 export interface MultiAccountProviderAccount {
@@ -445,14 +398,32 @@ export interface MultiAccountProviderAccountsResponse {
   }[]
 }
 
-export interface MultiAccountIntegration {
+/** A model a person's account can be checked with, and what a check can ask of its thinking. */
+export interface PersonModel {
+  readonly model: string
+  /** The efforts it takes; empty when there is none to pick, `null` when nobody says which. */
+  readonly efforts: readonly string[] | null
+  readonly thinkingSwitch: boolean
+}
+
+/** Why the server calls no model with a person's account of a service
+ *  (`refusal_code` of lib/server_person_integrations.ml). */
+export type PersonIntegrationRefusal =
+  | 'native_unpublished'
+  | 'native_tools_reach_other_homes'
+  | 'native_tools_reach_person_homes'
+  | 'person_homes_unread'
+
+/** Whether the server calls a model with a person's account of the service. */
+export type PersonIntegrationCalls =
+  | { readonly calls: 'allowed' }
+  | { readonly calls: 'refused'; readonly refusal: PersonIntegrationRefusal }
+
+export type MultiAccountIntegration = PersonIntegrationCalls & {
   readonly integration_id: string
   readonly display_name: string
   readonly connect: readonly string[]
-  readonly models: readonly string[]
-  readonly calls?: string
-  /** With `calls: "refused"`: the code of the refusal. */
-  readonly refusal?: string
+  readonly models: readonly PersonModel[]
 }
 
 export interface MultiAccountIntegrationsResponse {
@@ -548,8 +519,14 @@ export interface ModelsMetricsPayload {
   readonly models: readonly ModelMetricsRow[]
 }
 
+export type KeeperCostRecordsRead =
+  EfficiencyTabKeeperCostsQuery$data['keeperCosts']['keepers'][number]['recordsRead']
+
 export interface KeeperCostRow {
   readonly keeper_name: string
+  /** How much of the Keeper's turn records was read. The sums say nothing for
+   *  `FAILED`, and leave out what was not read for `PARTIAL`. */
+  readonly records_read: KeeperCostRecordsRead
   readonly total_cost_usd: number | null
   readonly cost_reported_samples: number
   readonly cost_unreported_samples: number
@@ -593,75 +570,12 @@ export interface KeeperGatewaySpendPayload {
 export interface KeeperEfficiencyRow {
   readonly keeper: string
   readonly turns: number
-  readonly input_tokens: number
-  readonly output_tokens: number
-  readonly cache_read_tokens?: number | null
-  readonly cache_paired_read_tokens?: number | null
-  readonly cache_paired_input_tokens?: number | null
-  readonly cache_hit_pct?: number | null
-  readonly cost_usd: number
-  readonly cost_complete?: boolean
-  readonly calls: number
-  readonly failed: number
-  readonly deferred: number
-  readonly tool_ms: number
+  readonly cache_hit_pct: number | null
 }
 
+/** Query.keeperEfficiency: this month, per Keeper. */
 export interface KeeperEfficiencyPayload {
-  readonly month: string
-  readonly generated_at: number
-  readonly days_covered: number
   readonly keepers: readonly KeeperEfficiencyRow[]
-  readonly fleet: {
-    readonly turns_total: number
-    readonly calls_per_turn: number
-    readonly tool_s_per_turn: number
-    readonly output_tokens_per_turn: number
-    readonly input_tokens_per_turn: number
-    readonly cost_usd_per_turn: number
-    readonly cost_complete?: boolean
-  }
-}
-
-export interface RuntimeProbeProviderRow {
-  readonly runtime_id: string
-  readonly provider_id: string
-  readonly provider_display_name: string
-  readonly model_id: string
-  readonly protocol: string
-  readonly runtime_kind: 'cli' | 'local' | 'http'
-  readonly transport: 'cli' | 'http'
-  readonly status: string
-  readonly reachable: boolean | null
-  readonly http_status: number | null
-  readonly latency_ms: number | null
-  readonly error: string | null
-  readonly checked_at: string
-}
-
-export interface RuntimeProbePayload {
-  readonly generated_at: string
-  readonly cache_ttl_sec: number
-  readonly cache_age_sec: number | null
-  readonly cache_hit: boolean
-  readonly refresh_state: 'fresh' | 'recent' | 'served_stale' | 'warming_up'
-  readonly probe: {
-    readonly status: string
-    readonly probe_ok: boolean
-    readonly checked_at: string
-    readonly summary: {
-      readonly runtimes: number
-      readonly probed: number
-      readonly reachable: number
-      readonly failed: number
-      readonly skipped: number
-      readonly default_runtime_id: string | null
-    }
-    readonly providers: readonly RuntimeProbeProviderRow[]
-    readonly errors: readonly string[]
-    readonly observations: readonly string[]
-    readonly limitations: readonly string[]
-  }
 }
 
 export interface LaneAddonReadingSpec {
@@ -679,6 +593,8 @@ export interface LaneAddonInstanceRow {
     readonly presentation?: {
       readonly description: string | null
       readonly readings: readonly LaneAddonReadingSpec[]
+      /** Absent when the package declares no row action; parsed by `addon-row-actions.ts`. */
+      readonly actions?: unknown
     }
     /** Wire values the rack model parses (`addon-rack.ts`); nothing reads them before that. */
     readonly outputs?: unknown
@@ -715,6 +631,8 @@ export interface LaneAddonInstanceRow {
   readonly rows_count: number
   readonly observation_pending?: boolean
   readonly action_schema: Record<string, unknown> | null
+  /** The server's verdict on each declared row action; null while no action schema is advertised. */
+  readonly row_actions?: unknown
   readonly host_requests?: {
     readonly cycles?: number
     readonly waiting?: readonly { readonly request_id: string; readonly reason: Record<string, unknown> }[]
@@ -929,14 +847,6 @@ export type QuotaCostClassification =
     }
   | { readonly kind: 'unreported'; readonly badge: '? Unreported' }
 
-function isDisplayOnlyBoosterCredit(w: ProviderUsageWindow): boolean {
-  return (
-    w.role === 'counts_other_use'
-    && w.window.kind === 'provider_label'
-    && w.window.label.trim().toLowerCase() === 'booster credit balance'
-  )
-}
-
 /** Return the windows that can describe current headroom or the earliest
  * group recovery. The server's standing decides whether calls are deferred.
  * The full window list stays visible in the account details. */
@@ -1043,7 +953,7 @@ export function classifyQuotaScope(
             remaining: u.remaining,
             total: u.total,
             currency: canonicalizeCurrency(u.currency || 'USD'),
-            displayOnlyBooster: isDisplayOnlyBoosterCredit(w),
+            displayOnlyBooster: w.role === 'display_only_credit',
           })
         } else if (currentlySpent) {
           hasSpentAnyCreditBalance = true
@@ -1185,13 +1095,6 @@ export function maxUtilizationPct(
   return maxPct
 }
 
-/** Provider ids with at least one runtime the server's standing holds back
- *  (blocked or deferred). Compared with `scope.providers[].id`, so it is keyed
- *  by `provider_id`, never by the display name in `provider`. */
-export function restingProviderIds(runtimes: readonly RuntimeResolution[]): ReadonlySet<string> {
-  return new Set(runtimes.filter((rt) => holdsCallsBack(rt.standing)).map((rt) => rt.provider_id))
-}
-
 // ── Shared Formatting & Honest Observation Helpers ──
 
 export function toObservedNumber(val: number | null | undefined, unreportedIfNull = false): Observed<number> {
@@ -1298,67 +1201,6 @@ export function decodeKeeperCostsPayload(raw: unknown): KeeperCostsPayload {
   return { ...(rec as unknown as KeeperCostsPayload), keepers }
 }
 
-export function decodeKeeperEfficiencyPayload(raw: unknown): KeeperEfficiencyPayload {
-  const ctx = 'GET /api/v1/keeper-efficiency'
-  const rec = expectWireRecord(raw, ctx)
-  const keepers = expectOptionalRecordArrayField<KeeperEfficiencyRow>(rec, 'keepers', ctx)
-  return { ...(rec as unknown as KeeperEfficiencyPayload), keepers }
-}
-
-// The server writes one of four refresh states
-// (Runtime_probe_view.refresh_state_to_string); any other word refuses
-// the read instead of showing as one of them.
-function decodeProbeRefreshState(rec: Record<string, unknown>, ctx: string): RuntimeProbePayload['refresh_state'] {
-  const state = expectRequiredStringField(rec, 'refresh_state', ctx)
-  switch (state) {
-    case 'fresh':
-    case 'recent':
-    case 'served_stale':
-    case 'warming_up':
-      return state
-    default:
-      throw new Error(`${ctx}: "refresh_state" 는 fresh, recent, served_stale, warming_up 중 하나입니다 (${state} 수신).`)
-  }
-}
-
-export function decodeRuntimeProbePayload(raw: unknown): RuntimeProbePayload {
-  const ctx = 'GET /api/v1/dashboard/runtime-probe'
-  const rec = expectWireRecord(raw, ctx)
-  const refresh_state = decodeProbeRefreshState(rec, ctx)
-  if (rec.probe === undefined) {
-    return {
-      ...(rec as unknown as RuntimeProbePayload),
-      refresh_state,
-      probe: {
-        status: 'unavailable',
-        probe_ok: false,
-        checked_at: '',
-        summary: { runtimes: 0, probed: 0, reachable: 0, failed: 0, skipped: 0, default_runtime_id: null },
-        providers: [],
-        errors: [],
-        observations: [],
-        limitations: [],
-      },
-    }
-  }
-  const probeRec = expectWireRecord(rec.probe, `${ctx} probe`)
-  const providers = expectOptionalRecordArrayField<RuntimeProbeProviderRow>(probeRec, 'providers', `${ctx} probe`)
-  const errors = expectOptionalStringArrayField(probeRec, 'errors', `${ctx} probe`)
-  const observations = expectOptionalStringArrayField(probeRec, 'observations', `${ctx} probe`)
-  const limitations = expectOptionalStringArrayField(probeRec, 'limitations', `${ctx} probe`)
-  return {
-    ...(rec as unknown as RuntimeProbePayload),
-    refresh_state,
-    probe: {
-      ...(probeRec as unknown as RuntimeProbePayload['probe']),
-      providers,
-      errors,
-      observations,
-      limitations,
-    },
-  }
-}
-
 export function decodeMultiAccountProviderAccounts(raw: unknown): MultiAccountProviderAccountsResponse {
   const ctx = 'GET /api/v1/auth/provider-accounts'
   const rec = expectWireRecord(raw, ctx)
@@ -1376,20 +1218,6 @@ export function decodeMultiAccountProviderAccounts(raw: unknown): MultiAccountPr
   return { ...(rec as unknown as MultiAccountProviderAccountsResponse), provider_accounts, accounts, runtimes }
 }
 
-export function decodeMultiAccountIntegrations(raw: unknown): MultiAccountIntegrationsResponse {
-  const ctx = 'GET /api/v1/auth/integrations'
-  const rec = expectWireRecord(raw, ctx)
-  const rawIntegrations = expectOptionalArrayField<unknown>(rec, 'integrations', ctx)
-  const integrations = rawIntegrations.map((item, idx) => {
-    if (!isJsonRecord(item)) {
-      throw new Error(`${ctx}: "integrations[${idx}]" 항목은 객체여야 합니다 (${describeWireType(item)} 수신).`)
-    }
-    const connect = expectOptionalStringArrayField(item, 'connect', `${ctx} integrations[${idx}]`)
-    const models = expectOptionalStringArrayField(item, 'models', `${ctx} integrations[${idx}]`)
-    return { ...(item as unknown as MultiAccountIntegration), connect, models }
-  })
-  return { ...(rec as unknown as MultiAccountIntegrationsResponse), integrations }
-}
 // ── View SSE ──
 
 function waitForSseRetry(attempt: number, serverFloorMs: number | null, signal: AbortSignal): Promise<boolean> {

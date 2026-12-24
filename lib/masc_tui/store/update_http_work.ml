@@ -30,7 +30,7 @@ let verification_evidence_matches_active (m : Model.t) verification_id =
 
 let on_work f (m : Model.t) = { m with work = f m.work }
 
-let planning_goals ~now (goals : Wire_work.goal list) (m : Model.t) =
+let planning_goals ~now (goals : Wire_goals.goal list) (m : Model.t) =
   let work =
     Work_store.apply_planning_goals ~observed_at:now goals m.work
     |> Work_store.await_planning_tasks
@@ -39,7 +39,7 @@ let planning_goals ~now (goals : Wire_work.goal list) (m : Model.t) =
   (Model.rebuild_attention { m with work }, [])
 
 let planning ~now
-    (result : (Wire_work.planning_snapshot, Msg.planning_failure) result)
+    (result : (Wire_planning.planning_snapshot, Msg.planning_failure) result)
     (m : Model.t) =
   match result with
   | Ok planning ->
@@ -72,7 +72,7 @@ let planning ~now
         ~en:"Linked tasks fetch" error m
 
 let planning_backlog ~now
-    (counts : Wire_work.task_backlog_counts)
+    (counts : Wire_planning.task_backlog_counts)
     (m : Model.t) =
   let work = Work_store.apply_backlog_counts counts m.work in
   ({ m with work } |> Model.sync_effective_scorecard ~now, [])
@@ -80,7 +80,7 @@ let planning_backlog ~now
 let verifications ~now
     ~(view : [ `All | `Pending ])
     ~(generation : int)
-    (result : (Wire_work.verification_snapshot, Msg.http_error) result)
+    (result : (Wire_verification.verification_snapshot, Msg.http_error) result)
     (m : Model.t) =
   let current =
     view = m.work.verification_view && generation = m.work.verification_generation
@@ -111,7 +111,7 @@ let verifications ~now
             , [] ))
 
 let schedules ~now
-    (result : (Wire_work.schedule_row list * string option, Msg.http_error) result)
+    (result : (Wire_schedules.schedule_row list * string option, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok scheds ->
@@ -127,8 +127,8 @@ let schedules ~now
         ~en:"Schedules fetch" err m
 
 let schedule_page ~now
-    (query : Wire_work.schedule_page_query)
-    (result : (Wire_work.schedule_page, Msg.http_error) result)
+    (query : Wire_schedules.schedule_page_query)
+    (result : (Wire_schedules.schedule_page, Msg.http_error) result)
     (m : Model.t) =
   if not (Int.equal query.generation m.work.schedule_query.generation) then (m, [])
   else
@@ -145,9 +145,9 @@ let schedule_page ~now
         else
           let rows = Work_store.filtered_schedules work in
           let index =
-            Option.bind current (fun (row : Wire_work.schedule_row) ->
+            Option.bind current (fun (row : Wire_schedules.schedule_row) ->
                 List.find_index
-                  (fun (candidate : Wire_work.schedule_row) ->
+                  (fun (candidate : Wire_schedules.schedule_row) ->
                     String.equal row.schedule_instance_id candidate.schedule_instance_id)
                   rows)
             |> Option.value ~default:(min work.selected_index (max 0 (List.length rows - 1)))
@@ -167,8 +167,8 @@ let schedule_page ~now
           ~en:"Schedule ledger fetch" err m)
 
 let schedule_history ~now
-    (query : Wire_work.schedule_history_query)
-    (result : (Wire_work.schedule_history, Msg.http_error) result)
+    (query : Wire_schedules.schedule_history_query)
+    (result : (Wire_schedules.schedule_history, Msg.http_error) result)
     (m : Model.t) =
   (match m.work.schedule_history with
   | Some (current, row, view) when Int.equal current.generation query.generation ->
@@ -194,7 +194,7 @@ let schedule_history ~now
   | Some _ | None -> (m, []))
 
 let asks ~now
-    (result : (Wire_work.ask_row list, Msg.http_error) result)
+    (result : (Wire_approvals.ask_row list, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok asks ->
@@ -210,7 +210,7 @@ let asks ~now
         ~en:"Asks fetch" err m
 
 let tool_approvals ~now
-    (result : (Wire_work.held_tool_approval list, Msg.http_error) result)
+    (result : (Wire_approvals.held_tool_approval list, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok approvals ->
@@ -293,7 +293,7 @@ let keeper_items ~now
    | Some _ | None -> (m, []))
 
 let candle_ledger ~now
-    (result : (Wire_work.candle_ledger, Msg.http_error) result)
+    (result : (Wire_candle.candle_ledger, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok ledger ->
@@ -418,19 +418,19 @@ let tool_approval ~now
     ~(keeper : string)
     ~(approval_id : string)
     ~(attention_id : string)
-    ~(decision : Wire_work.tool_approval_decision)
-    (result : (Wire_work.tool_approval_outcome, Msg.http_error) result)
+    ~(decision : Wire_approvals.tool_approval_decision)
+    (result : (Wire_approvals.tool_approval_outcome, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok outcome -> (
       let decision_kind, settled_label, noun_ko, noun_en =
         match decision with
-        | Wire_work.Tool_approve ->
+        | Wire_approvals.Tool_approve ->
             ( Work_store.Decision_tool_approved,
               Say.make ~ko:"도구 호출 승인됨" ~en:"Tool call approved",
               "승인",
               "approval" )
-        | Wire_work.Tool_deny ->
+        | Wire_approvals.Tool_deny ->
             ( Work_store.Decision_tool_denied,
               Say.make ~ko:"도구 호출 거절됨" ~en:"Tool call denied",
               "거절",
@@ -457,9 +457,9 @@ let tool_approval ~now
         ({ m with attention; work } |> Model.with_toast ~now ~level label, [])
       in
       match outcome with
-      | Wire_work.Tool_approval_settled ->
+      | Wire_approvals.Tool_approval_settled ->
           resolve ~level:Model.Toast_success settled_label
-      | Wire_work.Tool_approval_remembered ->
+      | Wire_approvals.Tool_approval_remembered ->
           resolve ~level:Model.Toast_info
             (Say.make
                ~ko:
@@ -468,7 +468,7 @@ let tool_approval ~now
                ~en:
                  ("The call had stopped waiting; the " ^ noun_en
                 ^ " applies when the same call is retried"))
-      | Wire_work.Tool_approval_no_waiting_call ->
+      | Wire_approvals.Tool_approval_no_waiting_call ->
           (* Nothing received the decision, so no decision is recorded and
              the held approvals are read again instead of dropping the item
              here. *)
@@ -490,9 +490,9 @@ let tool_approval ~now
   | Error err ->
       let context =
         match decision with
-        | Wire_work.Tool_approve ->
+        | Wire_approvals.Tool_approve ->
             Say.make ~ko:"도구 호출 승인" ~en:"Tool call approval"
-        | Wire_work.Tool_deny -> Say.make ~ko:"도구 호출 거절" ~en:"Tool call denial"
+        | Wire_approvals.Tool_deny -> Say.make ~ko:"도구 호출 거절" ~en:"Tool call denial"
       in
       fail_decision_post ~now ~attention_id:(Some attention_id) ~context err m
 
@@ -505,7 +505,7 @@ let harness_health_started (since_ns : Clock.Mono.t) (m : Model.t) =
   , [] )
 
 let harness_health ~now
-    (result : (Wire_work.harness_health, Msg.http_error) result)
+    (result : (Wire_verification.harness_health, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok hh ->
@@ -522,7 +522,7 @@ let harness_health ~now
 
 let verification_evidence ~now
     ~(verification_id : string)
-    (result : (Wire_work.verification_evidence_bundle, Msg.http_error) result)
+    (result : (Wire_verification.verification_evidence_bundle, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok bundle ->
@@ -567,7 +567,7 @@ let verification_evidence ~now
               ~en:"Verification evidence fetch" err m)
 
 let verification_summary ~now
-    (result : (Wire_work.verification_summary, Msg.http_error) result)
+    (result : (Wire_verification.verification_summary, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok summary ->
@@ -601,7 +601,7 @@ let accepts_verification_reply (m : Model.t) generation =
   Verification_report_laws.Reply.accepts same pending (m.epoch, generation)
 
 let verification_rocq ~now ~generation
-    (result : (Wire_work.verification_rocq, Msg.http_error) result)
+    (result : (Wire_verification.verification_rocq, Msg.http_error) result)
     (m : Model.t) =
   let request = Say.make ~ko:"Rocq 검증 결과 조회" ~en:"Rocq verification request" in
   match result with
@@ -627,7 +627,7 @@ let verification_rocq ~now ~generation
         ~source:Health.Source_client_http ~ko:request.ko ~en:request.en err m
 
 let gate_snapshot ~now
-    (result : (Wire_work.gate_snapshot, Msg.http_error) result)
+    (result : (Wire_gate.gate_snapshot, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok snap ->
@@ -647,7 +647,7 @@ let gate_snapshot ~now
         ~en:"Gate snapshot fetch" err m
 
 let tool_approval_modes ~now
-    (result : (Wire_work.tool_approval_modes_snapshot, Msg.http_error) result)
+    (result : (Wire_gate.tool_approval_modes_snapshot, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok modes ->
@@ -681,21 +681,21 @@ let tool_approval_modes ~now
             ~en:"Tool approval modes fetch" err m)
 
 let late_approval_journal_fault_reason = function
-  | Wire_work.Late_journal_corrupt ->
+  | Wire_gate.Late_journal_corrupt ->
       "the late-approval journal is corrupt and stays fenced"
-  | Wire_work.Late_journal_unavailable ->
+  | Wire_gate.Late_journal_unavailable ->
       "the late-approval journal is unavailable"
 
 let late_approval_attempts ~now
-    (result : (Wire_work.late_approval_read, Msg.http_error) result)
+    (result : (Wire_gate.late_approval_read, Msg.http_error) result)
     (m : Model.t) =
   match result with
-  | Ok (Wire_work.Late_approval_attempts attempts) ->
+  | Ok (Wire_gate.Late_approval_attempts attempts) ->
       let work =
         Work_store.apply_late_approval_attempts ~observed_at:now attempts m.work
       in
       ({ m with work }, [])
-  | Ok (Wire_work.Late_approval_journal_fault fault) ->
+  | Ok (Wire_gate.Late_approval_journal_fault fault) ->
       ( on_work
           (fun (x : Work_store.t) ->
             {

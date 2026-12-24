@@ -54,7 +54,8 @@ let turn_end (envelope : Patchbay_signal.trigger_envelope) =
   | Patchbay_signal.Board_comment_published
   | Patchbay_signal.Board_upvoted | Patchbay_signal.Fusion_settled
   | Patchbay_signal.Fusion_degraded | Patchbay_signal.Walk_ended _
-  | Patchbay_signal.Check_ended _ ->
+  | Patchbay_signal.Check_ended _ | Patchbay_signal.Connector_message _
+  | Patchbay_signal.Connector_answer _ ->
       None
 
 let compare_receiver a b =
@@ -137,7 +138,10 @@ let read_out_port : FC.out_port -> Laws.out_kind * string option = function
   | FC.Out_check_passed | FC.Out_check_failed | FC.Out_check_stopped
   | FC.Out_check_invalid
   (* A person writes it, and no delivery of a cable does. *)
-  | FC.Out_guest_message ->
+  | FC.Out_connector_message
+  (* The host follows its cable for each answer; the engine emits nothing on
+     it (RFC connector-requests-and-human-approval §3.1). *)
+  | FC.Out_connector_answer _ ->
       (Laws.OP_Other, None)
   | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed ->
       (Laws.OP_Walk_end, None)
@@ -154,7 +158,7 @@ let filter_kind : Patchbay_signal.cable_filter -> Laws.filter_kind = function
   | Patchbay_signal.Filter_has_ref
       ( FC.Task_ref | FC.Goal_ref | FC.Verification_ref | FC.Board_post_ref
       | FC.Schedule_occurrence_ref | FC.Check_ref )
-  | Patchbay_signal.Filter_verdict _ | Patchbay_signal.Filter_tool_name _
+  | Patchbay_signal.Filter_writers _ | Patchbay_signal.Filter_verdict _ | Patchbay_signal.Filter_tool_name _
   | Patchbay_signal.Filter_goal_id _ ->
       Laws.FL_Other
 
@@ -180,7 +184,10 @@ let started_by (cable : Patchbay_signal.cable) =
   (* A Gate or a Switch starts no work: it passes the event on ([ways_in]). *)
   | FC.In_utility_trigger -> Laws.S_Nothing
   (* The reply goes to the guest and opens no turn of the Keeper. *)
-  | FC.In_guest_reply -> Laws.S_Nothing
+  | FC.In_connector_reply -> Laws.S_Nothing
+  (* The host opens the connector turn from the chat queue; no delivery reaches
+     this jack, and only a person's message is plugged into it. *)
+  | FC.In_connector_turn -> Laws.S_Nothing
   | FC.In_walk_run -> Laws.starts Laws.IP_Walk_run wake
 
 (* The work a delivery of [cable] can start. A group's jack reaches each of
@@ -200,7 +207,7 @@ let started_work ~members ~patch_id (cable : Patchbay_signal.cable) started =
       | FC.In_group_route_owner | FC.In_group_broadcast
       | FC.In_group_quorum (_ : int) | FC.In_addon_refresh
       | FC.In_fusion_deliberate | FC.In_utility_trigger | FC.In_walk_run
-      | FC.In_guest_reply ->
+      | FC.In_connector_turn | FC.In_connector_reply ->
           [])
   | Laws.S_Refresh, FC.Mod_addon { run_id; installation_id } ->
       [ Refresh { run_id; installation_id } ]
@@ -436,7 +443,7 @@ let build ~members patches =
             | _, (FC.In_keeper_inbox | FC.In_group_broadcast | FC.In_group_dispatch_one
                  | FC.In_group_route_owner | FC.In_addon_act _ | FC.In_addon_refresh
                  | FC.In_fusion_deliberate | FC.In_utility_trigger
-                 | FC.In_walk_run | FC.In_guest_reply) -> true
+                 | FC.In_walk_run | FC.In_connector_turn | FC.In_connector_reply) -> true
           in
           Laws.Recipients.targets admit continues enough w.w_work
           |> List.map (fun next -> w, next))

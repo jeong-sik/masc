@@ -65,7 +65,7 @@ let call_json ~ts ~tool ~input_json ~file_target =
 
 let page entries_json =
   match
-    Wire_keeper_context.decode_keeper_tool_calls
+    Wire_keeper_tool_calls.decode_keeper_tool_calls
       (Yojson.Safe.from_string
          (Printf.sprintf
             {|{"data":{"keeperToolCalls":{"keeper":"alpha","count":1,"health":"healthy","staleReason":null,"calls":[%s]}}}|}
@@ -90,8 +90,8 @@ let tool_calls_model entries_json =
   let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   let fleet =
     base.fleet
-    |> Fleet_store.apply_roster ~observed_at:t0 { keepers = [ keeper ]; unreadable = []; declared = [] }
-    |> Fleet_store.set_keeper_dive_tab Nav.Keeper_trace
+    |> Fleet_roster.apply_roster ~observed_at:t0 { keepers = [ keeper ]; unreadable = []; declared = [] }
+    |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace
   in
   let keeper_context =
     Keeper_context_store.apply_tool_calls ~observed_at:t0 ~keeper:"alpha"
@@ -300,7 +300,7 @@ let test_tool_calls_after_a_refusal () =
   let stale = tool_reply (Error (Msg.Transport Health.Timeout)) initial in
   Alcotest.(check bool) "a transport failure keeps the last row" true
     (Option.is_some (selected_tool_call (calls stale)));
-  let failed = tool_reply (refused Wire_keeper_context.decode_keeper_tool_calls) stale in
+  let failed = tool_reply (refused Wire_keeper_tool_calls.decode_keeper_tool_calls) stale in
   Alcotest.(check bool) "no previous private row after a field error" true
     (Option.is_none (selected_tool_call (calls failed)));
   Alcotest.(check bool) "a decode error does not prove a permission denial" false
@@ -340,12 +340,12 @@ let test_turn_calls_after_a_refusal () =
   let turn_ref = Ids.Turn_ref.to_string turn_ref in
   let lookup = page edit_row in
   let entries =
-    List.map (fun (row : Wire_keeper_context.tool_call_entry) ->
+    List.map (fun (row : Wire_keeper_tool_calls.tool_call_entry) ->
       { row with execution_id = Some "exec-2" }) lookup.entries
   in
   let success = tool_reply ~turn_ref (Ok { lookup with entries }) in
   let visible m = Option.is_some (call_evidence_for_selected_turn (calls m)) in
-  let err = refused (Wire_keeper_context.decode_keeper_tool_call_lookup ~keeper) in
+  let err = refused (Wire_keeper_tool_calls.decode_keeper_tool_call_lookup ~keeper) in
   let loaded = success { initial with keeper_context } in
   let late = tool_reply ~turn_ref:"trace-1#1" err loaded in
   Alcotest.(check bool) "a late failure leaves the current turn fresh" true

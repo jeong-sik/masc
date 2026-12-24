@@ -33,6 +33,13 @@ type ground = {
     event:string ->
     record_tool_call:(Keeper_patch_walk_tools.call -> unit) ->
     Run.finished;
+  review_connector_answer :
+    patch_id:string ->
+    reviewer:Run.reviewer ->
+    event:string ->
+    draft:Run.answer ->
+    record_tool_call:(Keeper_patch_walk_tools.call -> unit) ->
+    Run.finished;
 }
 
 (* What a take fixes of a walk: its declaration, the memory it is given, and
@@ -55,6 +62,10 @@ let live_ground ~config =
     Run.run ~pool:(Eio.Lazy.force pool) ~config ~patch_id walk ~memory
       ~reviewer ~event ~record_tool_call
   in
+  let review_connector_answer ~patch_id ~reviewer ~event ~draft ~record_tool_call =
+    Run.review_connector_answer ~pool:(Eio.Lazy.force pool) ~config ~patch_id
+      ~reviewer ~event ~draft ~record_tool_call
+  in
   let memory ~keeper = Memory.read ~config ~keeper in
   match
     (Eio_context.get_owner_root_switch_opt (), Eio_context.owner_post ())
@@ -70,8 +81,9 @@ let live_ground ~config =
               with Eio.Cancel.Cancelled _ -> ());
           memory;
           run;
+          review_connector_answer;
         }
-  | None, Some post -> Ok { fork = post; memory; run }
+  | None, Some post -> Ok { fork = post; memory; run; review_connector_answer }
   | None, None -> Error "patch walk: no server switch takes the run"
 
 (* The receipts this server knows still owe their result, by key hex. *)
@@ -421,71 +433,47 @@ let take ~ground ~config ~masc_dir ~exits ~headline ~key ~walk ~reviewer
   | Rc.Already_emitted receipt ->
       Ok (held ~masc_dir ~exits receipt)
 
-(* The end of a walk with no receipt goes out once, on the cables the patch
-   has when the walk ends. Nothing keeps it for a later tick. *)
-let send_once ~(exits : exits) ~(key : K.t) ~subject_key result =
-  let envelope =
-    Patchbay_producer.envelope
-      (Patchbay_producer.Walk_finished { key; subject_key; result })
-  in
-  let* { patch; send } = exits ~patch_id:(patch_id_of key) in
-  match end_cables patch envelope with
-  | [] -> Ok ()
-  | _ :: _ as cable_ids -> (
-      let* results =
-        send ~cable_ids ~happened_at:(Time_compat.now ()) ~outcome:None envelope
-      in
-      let not_taken =
-        List.filter_map
-          (fun (cable_id, result) ->
-            match result with
-            | Laws.Send_retry_later -> Some cable_id
-            | Laws.Send_accepted | Laws.Send_already_accepted
-            | Laws.Send_refused ->
-                None)
-          results
-      in
-      match not_taken with
-      | [] -> Ok ()
-      | _ :: _ ->
-          Error
-            ("a receiver could not take the result, behind: "
-            ^ String.concat ", " not_taken))
-
-let reviewed_answer ~ground ~(config : Workspace.config) ~exits ~patch_id
-    ~(walk : Patchbay_walks.walk) ~reviewer ~event_id ~event =
+(* The review of a connector answer by [walk]. [Error] when it could not run or
+   raised. *)
+let review_connector_answer ~ground ~(config : Workspace.config) ~patch_id
+    ~(walk : Patchbay_walks.walk) ~operation_id ~event ~draft =
   let masc_dir = Workspace.masc_dir config in
   let* key =
     K.of_strings ~patch_id
       ~walk_id:(Patchbay_first_class.slug_to_string walk.id)
-      ~event_id
+      ~event_id:operation_id
   in
   let* ground = ground () in
-  let* taken = taken_of ~ground walk reviewer in
-  let ended result why =
-    report ~hex:(K.hex key) (send_once ~exits ~key ~subject_key:event_id result);
-    Error why
-  in
-  match
+  let* memory = memory_of ~ground walk in
+  let* { Run.outcome; cleanup } =
     ran (fun () ->
-        ground.run ~patch_id taken.walk ~memory:taken.memory
-          ~reviewer:taken.reviewer ~event
+        ground.review_connector_answer ~patch_id ~reviewer:{ Run.walk; memory }
+          ~event ~draft
           ~record_tool_call:(record_call ~masc_dir ~key))
-  with
-  | Error detail ->
-      ended (R.Failed Laws.Walk_error) ("the walk raised: " ^ detail)
-  | Ok { Run.outcome; cleanup } -> (
-      report_cleanup ~receipt_id:(K.receipt_id key) cleanup;
-      match (outcome :> Run.answer Laws.outcome) with
-      | Laws.Answered_reviewed body -> Ok body
-      | Laws.Answered (_ : Run.answer) -> Error "no reviewer read the walk's answer"
-      | Laws.Blocked reason ->
-          ended (R.Blocked reason)
-            ("the reviewer blocked the answer: "
-            ^ Patch_walk_names.block_reason_name reason)
-      | Laws.Failed failure ->
-          ended (R.Failed failure)
-            ("the walk failed: " ^ Patch_walk_names.failure_name failure))
+  in
+  report_cleanup ~receipt_id:(K.receipt_id key) cleanup;
+  Ok (outcome :> Run.answer Laws.outcome)
+
+(* The laws decide an answer nobody reviews too. They ask such a cable for no
+   review, so the end given here is never read. *)
+let connector_answer ~ground ~config ~patch_id ~(reviewer : Patchbay_walks.reviewer)
+    ~operation_id ~event ~draft =
+  match reviewer with
+  | Patchbay_walks.Not_reviewed ->
+      Laws.connector_answer_outcome None draft (fun (_ : string) ->
+          Laws.Review_crashed)
+  | Patchbay_walks.Reviewed_by walk -> (
+      match
+        review_connector_answer ~ground ~config ~patch_id ~walk ~operation_id ~event
+          ~draft
+      with
+      | Ok outcome -> outcome
+      | Error detail ->
+          Log.Keeper.warn
+            "patchbay_walk_host: a connector answer was not reviewed patch=%s \
+             operation=%s: %s"
+            patch_id operation_id detail;
+          Laws.Failed Laws.Review_error)
 
 let dispatch_run ~ground ~(config : Workspace.config) ~exits ~headline
     ~patch_id ~(walk : Patchbay_walks.walk) ~reviewer

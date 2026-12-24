@@ -20,13 +20,16 @@ val of_service :
   entry ->
   (t, string) result
 (** Its id is the service's name, or the first of [<name>-2], [<name>-3], …
-    that no account has. A label left out is the service's own, numbered the
-    same way. *)
+    that no account has. One that differs only in case is that name too. A label
+    left out is the service's own, numbered the same way. *)
 
 val of_address :
   Runtime_schema.config -> address:string -> label:string -> entry -> (t, string) result
 (** A server of the operator's own. No catalog row speaks for it, so it is a
     service of its own id. *)
+
+val own_server_name : string
+(** What the id of such an account begins with: [<name>], [<name>-2], … *)
 
 val address_of_service : Runtime_schema.config -> Runtime_service.t -> (string, string) result
 (** Where the first account of the service is reached, or where a new one would

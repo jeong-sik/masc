@@ -59,14 +59,46 @@ let empty =
   ; latest_at_ms = None
   }
 
-let is_pending state subject =
+let is_held state subject =
   List.exists (fun held -> Authz_records.Subject.equal subject held.subject) state.revocation_pending
 ;;
 
 let revocation state subject =
-  if is_pending state subject
+  if is_held state subject
   then Authz_records.Revocation_state.Pending
   else Authz_records.Revocation_state.Not_pending
+;;
+
+type standing =
+  | Acting
+  | Inactive
+  | Held
+
+let person_held state user_id =
+  is_held state (Authz_records.Subject.Principal (Authz_types.Principal.Human user_id))
+;;
+
+let standing state user_id =
+  if not (Authz_principal_state.is_active state.principals user_id)
+  then Inactive
+  else if person_held state user_id
+  then Held
+  else Acting
+;;
+
+let acts state user_id =
+  match standing state user_id with
+  | Acting -> true
+  | Inactive | Held -> false
+;;
+
+let acts_as_admin state user_id =
+  Authz_principal_state.is_admin state.principals user_id && not (person_held state user_id)
+;;
+
+let grant_id_used state grant_id =
+  Authz_runtime_grant_state.mem state.runtime_grants grant_id
+  || Authz_runtime_state.mem_grant state.runtimes grant_id
 ;;
 
 let provider_account_status state provider_account_id =
@@ -83,7 +115,7 @@ let provider_account_status state provider_account_id =
     (Authz_provider_account_state.find state.provider_accounts provider_account_id)
 ;;
 
-let is_held state event subject =
+let is_change_held state event subject =
   let change = C.Authz { event; subject } in
   List.exists
     (fun held -> C.equal (C.Authz { event = held.event; subject = held.subject }) change)
@@ -103,13 +135,13 @@ let account_removal state ~owner provider_account_id =
   | Some (Authz_purge_state.Account_pending | Authz_purge_state.Account_purged) -> Removal_begun
   | Some (Authz_purge_state.Account_failed { failed_stage }) -> Removal_stayed failed_stage
   | None ->
-    if is_held state C.Purge (Authz_records.Subject.Credential provider_account_id)
+    if is_change_held state C.Purge (Authz_records.Subject.Credential provider_account_id)
     then Removal_start_given_up
     else Removal_not_begun
 ;;
 
 let key_replacement_given_up state provider_account_id =
-  is_held state C.Credential_replace (Authz_records.Subject.Credential provider_account_id)
+  is_change_held state C.Credential_replace (Authz_records.Subject.Credential provider_account_id)
 ;;
 
 let provider_account_removal state ~owner provider_account_id =
@@ -129,11 +161,31 @@ let key_to_replace state ~user_id provider_account_id =
     provider_account_id
 ;;
 
+let slack_manager state user engine =
+  let open Authz_types in
+  acts state user
+  && match Authz_keeper_state.engine_owner state.keepers (Engine_name.to_string engine) with
+     | None -> false
+     | Some Authz_keeper_state.Operator -> Authz_principal_state.is_admin state.principals user
+     | Some (Authz_keeper_state.Person (owner, _)) -> User_id.equal owner user
+;;
+
+let slack_owner state engine =
+  match Authz_slack_link_state.registration state.slack_links engine with
+  | Some (binding, account) as registered
+    when Option.is_some (Authz_slack_link_state.find state.slack_links binding.link_id)
+         && not (is_held state (Authz_records.Subject.Slack_link binding.link_id))
+         && slack_manager state account.owner engine -> registered
+  | Some _ | None -> None
+;;
+
 let slack_links_of state user_id = Authz_slack_link_state.links_of state.slack_links user_id
 
 let slack_guests_of state engine_name =
   Authz_slack_guest_state.grants_of_keeper state.slack_guests engine_name
 ;;
+
+let keepers_with_slack_guests state = Authz_slack_guest_state.keepers state.slack_guests
 
 let hold_revocations state helds =
   let revocation_pending =
@@ -546,7 +598,7 @@ let admission state ~workspace_id (record : R.t) =
   | Ok (_ : Authz_admission_event.t), Some latest_at_ms ->
     Error (Admission_behind_log { at_ms = record.R.at_ms; latest_at_ms })
   | Ok event, None
-    when is_pending state (subject_of_through event.Authz_admission_event.through) ->
+    when is_held state (subject_of_through event.Authz_admission_event.through) ->
     Error (Revocation_pending (subject_of_through event.Authz_admission_event.through))
   | Ok event, None ->
     (match
@@ -574,11 +626,6 @@ let admission state ~workspace_id (record : R.t) =
          })
 ;;
 
-(* A human whose revocation the store gave up (design 8.3). *)
-let held state user_id =
-  is_pending state (Authz_records.Subject.Principal (Authz_types.Principal.Human user_id))
-;;
-
 (* An Admin assignment raises the role epoch of its principal when it is made
    and lowers it when it ends (design 8.1). A grant is a [Grant] on that
    principal, as an admission through an Admin invitation is, so a log
@@ -589,7 +636,7 @@ let admin_assignment state (record : R.t) =
   | Error error -> Error (Admin_assignment_unreadable error)
   | Ok (Authz_admin_event.Granted { user_id }) ->
     (match
-       Authz_principal_state.grant_admin state.principals ~author:record.R.author ~held:(held state) ~user_id
+       Authz_principal_state.grant_admin state.principals ~author:record.R.author ~held:(person_held state) ~user_id
      with
      | Error refusal -> Error (Admin_grant refusal)
      | Ok principals ->
@@ -604,7 +651,7 @@ let admin_assignment state (record : R.t) =
          })
   | Ok (Authz_admin_event.Revoked { user_id; cause = _ }) ->
     (match
-       Authz_principal_state.revoke_admin state.principals ~author:record.R.author ~held:(held state) ~user_id
+       Authz_principal_state.revoke_admin state.principals ~author:record.R.author ~held:(person_held state) ~user_id
      with
      | Error refusal -> Error (Admin_assignment refusal)
      | Ok principals ->
@@ -655,7 +702,7 @@ let principal_event state (record : R.t) =
   | Error error -> Error (Principal_unreadable error)
   | Ok event ->
     (match
-       Authz_principal_state.apply_event state.principals ~author:record.R.author ~held:(held state) event
+       Authz_principal_state.apply_event state.principals ~author:record.R.author ~held:(person_held state) event
      with
      | Error refusal -> Error (Principal_event refusal)
      | Ok principals ->
@@ -872,9 +919,12 @@ let session state (record : R.t) =
 let slack_link state (record : R.t) =
   match Authz_slack_link_event.of_body record.R.body with
   | Error error -> Error (Slack_link_unreadable error)
-  | Ok event ->
+  | Ok (Authz_slack_link_event.Registered { link_id; _ })
+    when is_held state (Authz_records.Subject.Slack_link link_id) ->
+    Error (Revocation_pending (Authz_records.Subject.Slack_link link_id))
+  | Ok ((Authz_slack_link_event.Linked _ | Registered _ | Unlinked _) as event) ->
     (match
-       Authz_slack_link_state.apply
+       Authz_slack_link_state.apply ~manager:(slack_manager state) ~record_hash:record.R.hash
          state.slack_links
          ~author:record.R.author
          ~is_active:(Authz_principal_state.is_active state.principals)
@@ -885,6 +935,10 @@ let slack_link state (record : R.t) =
        let high_water =
          match event with
          | Authz_slack_link_event.Linked _ -> None
+         | Authz_slack_link_event.Registered { link_id; _ } ->
+           (* Restoring the pre-registration log must not reopen a Keeper
+              to a different first owner. *)
+           Some (C.Authz { event = C.Grant; subject = Authz_records.Subject.Slack_link link_id })
          | Authz_slack_link_event.Unlinked { link_id } ->
            Some (C.Authz { event = C.Revoke; subject = Authz_records.Subject.Slack_link link_id })
        in
@@ -913,6 +967,33 @@ let slack_guest state (record : R.t) =
   match Authz_slack_guest_event.of_body record.R.body with
   | Error error -> Error (Slack_guest_unreadable error)
   | Ok event ->
+    (* A redeemed code belongs to the exact owner link that issued it.
+       After re-linking the same account, the owner may still remove stale
+       grants, but may not redeem a code from the previous link. *)
+    let by_owner engine_name required_link =
+      match record.R.author, slack_owner state engine_name with
+      | Authz_records.Author.Authenticated (Human author), Some (binding, account)
+        when Option.fold ~none:true ~some:(Authz_record.Hash.equal binding.owner_link) required_link
+             && Authz_types.User_id.equal author account.owner -> Ok ()
+      | Authz_records.Author.Authenticated (Human author), (Some _ | None) ->
+        Error (Slack_guest (Not_keeper_owner { author; engine_name }))
+      | (Authenticated (Service _) | Local_operator | System_cron | System_maintenance), _ ->
+        Error (Slack_guest (Not_a_guest_author record.R.author))
+    in
+    let invitation =
+      match event with
+      | Authz_slack_guest_event.Granted
+          { engine_name; subject = By_code { owner_link; _ }; _ } ->
+        by_owner engine_name (Some owner_link)
+      | Revoked { grant_id } ->
+        (match Authz_slack_guest_state.find state.slack_guests grant_id with
+         | Some { engine_name; subject = By_code _ } -> by_owner engine_name None
+         | Some { subject = Person _ | Channel _; _ } | None -> Ok ())
+      | Granted { subject = Person _ | Channel _; _ } -> Ok ()
+    in
+    (match invitation with
+     | Error refusal -> Error refusal
+     | Ok () ->
     (match
        Authz_slack_guest_state.apply
          state.slack_guests
@@ -932,7 +1013,7 @@ let slack_guest state (record : R.t) =
              (C.Authz
                 { event = C.Revoke; subject = Authz_records.Subject.Slack_guest_grant grant_id })
        in
-       Ok { state = { state with slack_guests }; high_water })
+       Ok { state = { state with slack_guests }; high_water }))
 ;;
 
 (* The revocation of a PAT or a Service credential raises auth_binding_epoch
@@ -1442,7 +1523,7 @@ let author_refusal state (author : Authz_records.Author.t) =
   match author with
   | Authz_records.Author.Authenticated principal ->
     let subject = Authz_records.Subject.Principal principal in
-    if is_pending state subject
+    if is_held state subject
     then Some (Revocation_pending subject)
     else (
       match principal with

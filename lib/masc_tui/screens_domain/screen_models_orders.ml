@@ -57,9 +57,29 @@ let order view columns (order : order) =
     [
       selectable view (Order order.name) (T.line ~right name);
       List.concat_map (note view) (List.filter_map Fun.id [ stuck; cut_off ]);
-      Screen_models_steps.steps view columns (In_order order.name) ~answers_now:order.answers_now
-        ~is_awaited:(walkers > 0) order.steps;
+      Screen_models_steps.steps view columns (In_order order.name)
+        ~answers_now:(Models_rows.answers_in settings order)
+        ~is_awaited:(Models_rows.is_awaited settings order.name)
+        order.steps;
     ]
+
+let without_order view (apart : Models_rows.apart) =
+  match Models_rows.without_order view.settings apart with
+  | [] -> []
+  | _ :: _ as keepers ->
+      let names = String.concat ", " (List.map (fun (k : keeper) -> k.name) keepers) in
+      let count = Models_reach.keepers (List.length keepers) in
+      let title =
+        match apart with
+        | No_model -> say view ~ko:"모델이 없는 Keeper" ~en:"Keepers without a model"
+        | Outside_orders -> say view ~ko:"순서를 쓰지 않는 Keeper" ~en:"Keepers on no order"
+      in
+      [
+        selectable view (Without_order apart)
+          (T.line
+             ~right:[ T.text Soft (Say.resolve view.lang count) ]
+             [ T.gap margin; T.text Resting title; T.gap 2; T.text Soft names ]);
+      ]
 
 let lines view =
   let settings = view.settings in
@@ -67,40 +87,28 @@ let lines view =
   let { Models_rows.used; unused } = Models_rows.orders settings in
   let cap =
     match settings.context_cap with
-    | None -> say view ~ko:"컨텍스트 상한 없음" ~en:"No context limit"
+    | None -> say view ~ko:"기본 컨텍스트 상한 없음" ~en:"No default context limit"
     | Some cap ->
         let cap = Models_words.tokens cap in
-        say view ~ko:("컨텍스트 상한 " ^ cap) ~en:("Context limit " ^ cap)
+        say view ~ko:("기본 컨텍스트 상한 " ^ cap) ~en:("Default context limit " ^ cap)
   in
   let head =
     title view ~row:Context_cap ~right:[ T.text Soft cap ] ~ko:"순서" ~en:"Order"
       ~about:
         [
           ("1번부터 부릅니다.", "Number 1 is called first.");
-          ("안 되면 다음으로 넘어갑니다.", "If it cannot answer, the next one is.");
-        ]
-  in
-  let without_order =
-    match Models_rows.without_order settings with
-    | [] -> []
-    | _ :: _ as keepers ->
-        let names = String.concat ", " (List.map (fun (k : keeper) -> k.name) keepers) in
-        let count = Models_reach.keepers (List.length keepers) in
-        [
-          selectable view Without_order
-            (T.line
-               ~right:[ T.text Soft (Say.resolve view.lang count) ]
-               [
-                 T.gap margin;
-                 T.text Resting
-                   (say view ~ko:"순서를 쓰지 않는 Keeper" ~en:"Keepers on no order");
-                 T.gap 2;
-                 T.text Soft names;
-               ]);
+          ( "한도를 다 쓰거나 답하지 못하면 다음으로 넘어갑니다."
+          , "When its allowance is used up or it cannot answer, the next one is called." );
         ]
   in
   let none =
     if settings.orders <> [] then []
+    else if Models_edit.keeps_old_ways settings then
+      let line words = { row = None; text = T.line [ T.gap margin; T.text Soft words ] } in
+      let lines says =
+        T.wrap ~width:(view.width - margin - 1) (Say.resolve view.lang says) |> List.map line
+      in
+      [ List.concat_map lines (Models_about.old_ways settings) ]
     else
       [
         [
@@ -136,5 +144,13 @@ let lines view =
         in
         line :: (if is_open then List.map (order view columns) unused else [])
   in
-  (head :: between view)
-  @ spaced view (List.concat [ none; List.map (order view columns) used; without_order; folded ])
+  head @ between view
+  @ spaced view
+      (List.concat
+         [
+           none;
+           List.map (order view columns) used;
+           without_order view No_model;
+           without_order view Outside_orders;
+           folded;
+         ])

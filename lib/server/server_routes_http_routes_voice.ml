@@ -31,15 +31,6 @@ open Server_auth
 
 module Http = Http_server_eio
 
-let token_hex_len = 32 (* Random_id.hex ~bytes:16 => 2*16 hex chars *)
-
-let is_valid_token (s : string) : bool =
-  String.length s = token_hex_len
-  && String.for_all
-       (fun c ->
-         (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))
-       s
-
 (* The clip a token names, under the same audio dir
    [Voice_bridge_transport.make_audio_file] writes to. Reuses
    [Voice_bridge_core.find_clip] so this route and the synthesis side cannot
@@ -250,7 +241,7 @@ let add_routes router =
            | None ->
                respond_public_read_json_value ~status:`Bad_request request reqd
                  (`Assoc [ ("error", `String "token path parameter required") ])
-           | Some raw when not (is_valid_token raw) ->
+           | Some raw when not (Voice_bridge_core.is_audio_token raw) ->
                respond_public_read_json_value ~status:`Bad_request request reqd
                  (`Assoc
                     [ ("error", `String "invalid token")

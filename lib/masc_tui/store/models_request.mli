@@ -17,10 +17,12 @@ type t =
       login : string;
       input : Wire_runtime.setup_login_input;
     }
+  | Look_up_login of { attempt : int; login : string }
+      (** Its end was not told. *)
   | Stop_login of { attempt : int; login : string }
       (** At once: after {!Hang_up} alone the server takes a while to notice. *)
-  | Replace_key of { account : string; key : string; revision : string }
-  | Remove_login of { service : string; login : string }
+  | Replace_key of { attempt : int; account : string; key : string; revision : string }
+  | Remove_login of { attempt : int; service : string; login : string }
       (** One no account is on. *)
   | List_models of { account : string }  (** What its own server has. *)
   | Open_page of string

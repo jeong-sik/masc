@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f78aba169d24c88cf6830babd47382ed>>
+ * @generated SignedSource<<35967e74d90ca82b585dd85121466d46>>
  * @lightSyntaxTransform
  */
 
@@ -33,16 +33,16 @@ export type GoalsTabWorkGoal_goal$data = {
     readonly id: string;
     readonly lifecycle: {
       readonly __typename: "TaskAwaitingVerification";
-      readonly assignee: string;
+      readonly assigneeName: string;
     } | {
       readonly __typename: "TaskClaimed";
-      readonly assignee: string;
+      readonly assigneeName: string;
     } | {
       readonly __typename: "TaskDone";
-      readonly assignee: string;
+      readonly assigneeName: string;
     } | {
       readonly __typename: "TaskInProgress";
-      readonly assignee: string;
+      readonly assigneeName: string;
     } | {
       // This will never be '%other', but we need some
       // value in case none of the concrete values match.
@@ -64,6 +64,6 @@ const node: ReaderInlineDataFragment = {
   "name": "GoalsTabWorkGoal_goal"
 };
 
-(node as any).hash = "de9f9125287951e8dabf08897b26b1e2";
+(node as any).hash = "27dc48517114e6a251fa6a5ce701a0d4";
 
 export default node;

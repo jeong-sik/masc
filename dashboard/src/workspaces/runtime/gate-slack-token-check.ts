@@ -1,9 +1,4 @@
-// What the two Slack token save routes (a Keeper's own bot, the shared bot)
-// answer when Slack refused a token or gave no answer about it. The server
-// asks Slack before it changes anything, so both outcomes mean the token
-// files, the shared channel rows and the running connections are as they were.
-//
-// Both save forms also check a token's shape before they send it.
+// A refused or unverified assignment leaves the existing Keeper app intact.
 
 type SlackTokenCheck =
   | { readonly outcome: 'refused'; readonly token: 'app' | 'bot'; readonly detail: string }
@@ -26,6 +21,10 @@ function decodeSlackTokenCheck(body: unknown): SlackTokenCheck | null {
 /** The line to show for a save that Slack's answer stopped, or `null` when the
  *  response is some other failure. */
 export function slackTokenCheckMessage(body: unknown): string | null {
+  if (isRecord(body) && body.code === 'slack_app_already_assigned'
+      && typeof body.keeper_name === 'string' && body.keeper_name.trim()) {
+    return `이 Slack 앱은 이미 ${body.keeper_name} Keeper에 등록돼 있습니다. Keeper마다 별도의 앱을 만들어 연결하세요.`
+  }
   const check = decodeSlackTokenCheck(body)
   if (check === null) return null
   const tokenLabel = check.token === 'app' ? '앱 토큰(xapp-)' : '봇 토큰(xoxb-)'

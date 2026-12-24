@@ -8,7 +8,7 @@
     dashboard read it.
 
     The payload is committed through the same fail-closed durable path HITL
-    and Fusion use, so a failed write is reported rather than swallowed. The
+    uses, so a failed write is reported rather than swallowed. The
     live wake that follows is a hint: it only reaches a [Running] Keeper, and
     its failure is logged, because the committed stimulus is already in the
     queue the Keeper drains on its next admitted turn. *)

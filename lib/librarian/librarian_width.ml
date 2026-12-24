@@ -39,3 +39,4 @@ let empty = Laws.empty
 let refused t ~asked wider = Laws.refused t asked wider
 let committed = Laws.committed
 let next = Laws.next
+let within ~most width = Laws.within most width

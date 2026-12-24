@@ -21,7 +21,7 @@ type attempt = {
   target : Reply.target;
   operation_id : string;
   sent : sent;
-  workspace : Wire_work.expected_workspace;
+  workspace : Wire_common.expected_workspace;
   phase : phase;
 }
 
@@ -40,7 +40,7 @@ type held_back =
 
 type form = {
   form_target : Reply.target;
-  form_workspace : Wire_work.expected_workspace;
+  form_workspace : Wire_common.expected_workspace;
   held : file list;
 }
 
@@ -311,6 +311,9 @@ let status a =
             Say.make ~ko:"Keeper의 Discord 연결이 바뀌어 전송하지 못했습니다" ~en:"Keeper’s Discord binding changed"
         | Reply.Discord_unconfigured ->
             Say.make ~ko:"Discord 연결을 사용할 수 없습니다" ~en:"Discord connection is unavailable"
+        | Reply.Local_request_refused ->
+            Say.make ~ko:"MASC가 답장을 검증하지 못해 Discord로 보내지 않았습니다"
+              ~en:"MASC could not validate the reply and did not send it to Discord"
         | Reply.Discord_rejected ->
             Say.make ~ko:"Discord가 답장을 거절했습니다" ~en:"Discord rejected the reply"
       in
@@ -339,7 +342,7 @@ let target_of_form (kind : Nav.inline_action_kind) =
         { keeper; chat_id;
           origin = { guild_id; channel_id; original_message_id = message_id } }
       in
-      let workspace : Wire_work.expected_workspace =
+      let workspace : Wire_common.expected_workspace =
         { base_path = workspace_base_path; masc_root = workspace_masc_root }
       in
       Some (target, workspace)
@@ -357,8 +360,6 @@ let target_of_form (kind : Nav.inline_action_kind) =
   | Nav.Goal_confirmation_proof
   | Nav.Memory_act_form
   | Nav.Wiki_edit_form
-  | Nav.Setup_account_key_form
-  | Nav.Setup_login_start_form
   | Nav.Ma_provider_login_form
   | Nav.Ma_provider_key_add_form
   | Nav.Ma_provider_key_replace_form _

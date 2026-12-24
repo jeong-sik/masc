@@ -620,7 +620,7 @@ let update_keeper_with ~apply_profile ?(preserve_prompt_defaults = false)
     sandbox_profile;
     sandbox_image =
       Keeper_manifest_patch.apply p.patch.sandbox_image
-        (Dashboard_utils.first_some p.profile_defaults.sandbox_image old.sandbox_image);
+        (declared_or_live p.profile_defaults p.profile_defaults.sandbox_image old.sandbox_image);
     network_mode;
     microvm_backend = p.profile_defaults.microvm_backend;
     microvm_memory = p.profile_defaults.microvm_memory;
@@ -632,20 +632,22 @@ let update_keeper_with ~apply_profile ?(preserve_prompt_defaults = false)
     mention_targets;
     board_interests;
     telemetry_feedback_enabled =
-      Dashboard_utils.first_some p.profile_defaults.telemetry_feedback_enabled
+      declared_or_live p.profile_defaults p.profile_defaults.telemetry_feedback_enabled
         old.telemetry_feedback_enabled;
     telemetry_feedback_window_hours =
-      Dashboard_utils.first_some p.profile_defaults.telemetry_feedback_window_hours
+      declared_or_live p.profile_defaults p.profile_defaults.telemetry_feedback_window_hours
         old.telemetry_feedback_window_hours;
     always_allow =
-      Dashboard_utils.first_some p.profile_defaults.always_allow old.always_allow;
+      declared_or_live p.profile_defaults p.profile_defaults.always_allow old.always_allow;
     voice_always_allow =
-      Dashboard_utils.first_some p.profile_defaults.voice_always_allow old.voice_always_allow;
+      declared_or_live p.profile_defaults p.profile_defaults.voice_always_allow old.voice_always_allow;
     masc_tools_enabled =
       Keeper_manifest_patch.apply p.patch.masc_tools_enabled
-        (Dashboard_utils.first_some p.profile_defaults.masc_tools_enabled old.masc_tools_enabled);
+        (declared_or_live p.profile_defaults p.profile_defaults.masc_tools_enabled old.masc_tools_enabled);
     max_context_override =
-      Keeper_manifest_patch.apply p.patch.max_context_override old.max_context_override;
+      Keeper_manifest_patch.apply p.patch.max_context_override
+        (declared_or_live p.profile_defaults p.profile_defaults.max_context_override
+           old.max_context_override);
     updated_at = now_iso ();
   } in
          (match

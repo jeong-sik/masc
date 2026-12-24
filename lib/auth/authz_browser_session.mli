@@ -38,17 +38,6 @@ val csrf_token : Cookie.t -> string
     does not depend on where they differ. *)
 val csrf_matches : Cookie.t -> string -> bool
 
-type error =
-  | Id_not_drawn of Authz_id.error  (** [draw] gave a value that is not a session id. *)
-  | Body_not_built of Authz_body.error
-  | Commit_failed of Authz_zone.error
-
-val error_to_string : error -> string
-
-(** How many ids {!issue} draws before it gives up: an id that the snapshot
-    already names is drawn again. *)
-val attempts : int
-
 (** Issues a session for [user_id], who signed in. [replaces] is the session
     that the same browser held, which the caller matched with
     {!authenticate}; the record ends it ({!Authz_session_event}). [draw ()]
@@ -58,7 +47,7 @@ val issue
   -> user_id:Authz_types.User_id.t
   -> draw:(unit -> string)
   -> replaces:Authz_types.Session_id.t option
-  -> (Cookie.t, error) result
+  -> (Cookie.t, Authz_write.error) result
 
 (** The principal a cookie acts as, and its session. *)
 type signed_in =
@@ -99,4 +88,4 @@ val sign_out
   :  Authz_zone.t
   -> user_id:Authz_types.User_id.t
   -> Authz_types.Session_id.t
-  -> (unit, error) result
+  -> (unit, Authz_write.error) result

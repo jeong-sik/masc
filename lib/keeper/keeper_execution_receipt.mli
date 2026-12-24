@@ -163,6 +163,7 @@ type operator_disposition_kind =
       [Reason_unmapped_runtime_state] and counts
       [ReceiptUnmappedDisposition]. *)
 
+val all_of_operator_disposition_kind : operator_disposition_kind list
 val operator_disposition_kind_to_string : operator_disposition_kind -> string
 val operator_disposition_kind_of_string : string -> operator_disposition_kind option
 
@@ -215,11 +216,6 @@ type operator_disposition_reason =
       [Disp_operator_action_required]: every later turn fails at the same
       message until an operator repairs the history with a checkpoint
       purge. *)
-  | Reason_official_client_recovery_required
-  (** A durable official-client session refused its claim before provider
-      dispatch and remains held until explicit recovery resolution. Paired
-      with [Disp_operator_action_required]; no runtime continuation or
-      fallback is claimed. *)
   | Reason_official_client_session_refused
   (** An official-client runtime refused the turn before provider dispatch
       because of its vendor session's state
@@ -256,6 +252,7 @@ type operator_disposition_reason =
       [Reason_tool_correction_lost]; only the label differs. *)
   | Reason_unmapped_runtime_state
 
+val all_of_operator_disposition_reason : operator_disposition_reason list
 val operator_disposition_reason_to_string : operator_disposition_reason -> string
 (** The [operator_disposition_reason] field of the receipt JSON. *)
 
@@ -267,8 +264,24 @@ val receipt_operator_disposition :
   Yojson.Safe.t ->
   (operator_disposition_kind * operator_disposition_reason) option
 (** Parse the typed disposition and reason from a receipt JSON record.
-    Returns [Some (kind, reason)] when both are present and recognized;
-    [None] when either field is missing, null, or unrecognized. *)
+    Each field must occur exactly once. Only pairs that the writer can
+    produce are recognized. Missing, malformed and contradictory evidence
+    has no authority over the next turn. *)
+
+type intervention =
+  | Review_effect of Keeper_terminal_reason.effect_review_reason
+  | Repair_configuration
+
+val intervention_disposition :
+  intervention -> operator_disposition_kind * operator_disposition_reason
+(** The action a live failure establishes on its own. The receipt writer
+    and the roster use the same mapping even when the append failed. *)
+
+val effect_review_of_disposition :
+  operator_disposition_kind * operator_disposition_reason ->
+  Keeper_terminal_reason.effect_review_reason option
+(** Invert the writer's decision for effect reviews. The terminal code is
+    diagnostic data, never evidence for a review. *)
 
 (** Derived display pair (disposition, reason) computed from receipt fields.
     Exposed for test access; the runtime path consumes it via [append]. *)
@@ -349,9 +362,83 @@ type latest_receipt_reading =
   | Latest_receipt_undecodable of { field : string }
   | Receipt_store_unreadable of Dated_jsonl.read_error
 
+type operator_disposition = operator_disposition_kind * operator_disposition_reason
+
+type observed_row =
+  { json : Yojson.Safe.t
+  ; lane : runtime_lane_observation Lazy.t
+  ; decision : operator_disposition option Lazy.t
+  }
+
+val observe_row : Yojson.Safe.t -> observed_row
+(** Share the receipt decoder and lane evidence for an already read row. *)
+
+type latest_observation =
+  { row : observed_row option
+  ; diagnosis : (latest_receipt_reading Lazy.t, Dated_jsonl.read_error) result
+  }
+
+type reference_turn = Keeper_row_facts.reference_turn =
+  | Other_trace  (** The registered name belongs to another trace. *)
+  | During of { number : int; started_at : float }
+  | After of { number : int; ended_at : float }
+
+type intervention_state =
+  | Unreported
+  | Active_report of intervention
+  | Superseded_by_receipt
+  | Decision_review
+
+type operator_actions = private
+  { recorded : operator_disposition option
+  ; effective : operator_disposition option
+  ; reference : reference_turn option
+  ; receipt_current : bool
+  ; report : intervention_state
+  }
+
+val operator_actions :
+  ?turn:reference_turn ->
+  ?failure_precedes_turn:(Keeper_id.Trace_id.t * int) ->
+  trace_id:string -> intervention:intervention option -> latest_observation -> operator_actions
+(** Only a verified intervention on the same trace and turn can replace
+    an intervention inherited at turn start. An effect review survives
+    until a new effect review or the registry commits a reset. A missing
+    or null turn number may use timing, but never to replace a report. *)
+
+type failure_standing =
+  | No_live_failure
+  | Current_failure
+  | Inherited_by of (Keeper_id.Trace_id.t * int)
+
+val select_turn_actions :
+  operator_actions ->
+  failure:failure_standing ->
+  receipt_selected:bool ->
+  decision_review:(Yojson.Safe.t * Keeper_terminal_reason.effect_review_reason) option ->
+  operator_actions
+(** Retain the recorded wire pair for inspection. An effect decision can
+    replace an inherited failure only on an exact trace and turn match.
+    A subsequent live failure keeps priority. *)
+
+val recorded_at : Yojson.Safe.t -> float option
+
+val diagnosis : latest_observation -> latest_receipt_reading
+(** Preserve a failed strict read even when history contains a lenient row. *)
+
+val diagnosis_for_trace :
+  ?turn:reference_turn -> trace_id:string -> latest_observation -> latest_receipt_reading
+(** Ignore retired receipts when explaining a live failure. Report strict
+    store errors even when a lenient row was available. *)
+
+(** Capture the store once. [row] has the same lenient fallback as
+    {!latest_json}. [diagnosis] preserves a strict read failure, even if
+    the fallback found a row. Only strict reads can establish a current
+    operator action. Checking the result does not force the lane decoder. *)
+val observe_latest : Workspace.config -> string -> latest_observation
+
 (** Newest parsed receipt row of [keeper_name]. Malformed JSON rows are
     skipped, as {!latest_json} skips them: both take the store's kept fact, so
     they answer from one row. A store the strict read refuses is
     [Receipt_store_unreadable]. *)
 val read_latest_receipt : Workspace.config -> string -> latest_receipt_reading
-val latest_json_by_keeper : Workspace.config -> string list -> (string * Yojson.Safe.t) list

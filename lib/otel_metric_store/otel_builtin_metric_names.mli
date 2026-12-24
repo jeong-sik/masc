@@ -9,15 +9,6 @@ include module type of Otel_metric_names
     [.masc/telemetry-coverage-gaps/YYYY-MM/DD.jsonl] store. *)
 val metric_telemetry_coverage_gap : string
 
-(** Total telemetry unified source discovery/read failures. Labels:
-    [source] is {!Telemetry_unified.source_to_string}; [site] is a bounded
-    read/discovery call-site vocabulary. *)
-val metric_telemetry_unified_source_read_failures : string
-
-(** Total tool-assignment telemetry decode/read failures. Labels:
-    [site] is a bounded read/warm-up call-site vocabulary. *)
-val metric_tool_assignment_telemetry_failures : string
-
 (** Total {!Telemetry_observe} wrapper failures caught and returned as
     [Error]/default. Labels: [kind] is the wrapper call-site vocabulary.
     [Eio.Cancel.Cancelled] is re-raised and not counted. *)
@@ -106,9 +97,3 @@ val metric_telemetry_scanned_bytes : string
     the files changed during the read, or this process keeps no facts;
     [read_failed]). *)
 val metric_dated_jsonl_fact_reads : string
-
-(** A keeper lifecycle event reached the dashboard cache patcher without a
-    decodable [event]/[keeper_name] pair, so the cache invalidation it carried
-    was dropped. Declared rather than emitted bare so the 0-cell exports while
-    the fleet is healthy. *)
-val metric_keeper_lifecycle_malformed : string

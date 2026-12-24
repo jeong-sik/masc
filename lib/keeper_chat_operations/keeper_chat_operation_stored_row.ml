@@ -54,6 +54,26 @@ let operation_state_name stmt index =
   | value -> Error (Integrity_error (Printf.sprintf "unknown state %S" value))
 ;;
 
+(* Both accepted layouts have exactly the same leading columns. Selecting
+   the whole table row also works for an inspection that cannot add the
+   nullable final column to a journal without one. *)
+let operation_columns = "operations.*"
+
+let failure_issue stmt =
+  match Sqlite3.column_count stmt with
+  | 13 -> Ok None
+  | 14 ->
+    (match Sqlite3.column stmt 13 with
+     | Sqlite3.Data.NULL -> Ok None
+     | TEXT tag ->
+       (match Connector_notice.of_wire tag with
+        | Some _ as issue -> Ok issue
+        | None -> Error (Integrity_error "unknown operation failure issue"))
+     | NONE | INT _ | FLOAT _ | BLOB _ ->
+       Error (Integrity_error "operation failure issue is not text"))
+  | _ -> Error (Integrity_error "unexpected operation columns")
+;;
+
 let operation stmt =
   let* operation_id =
     Id.of_string (Sqlite3.column_text stmt 0)
@@ -89,6 +109,7 @@ let operation stmt =
     let outcome_ref = text_option stmt 10 in
     let failure_kind = text_option stmt 11 in
     let failure_detail = text_option stmt 12 in
+    let* issue = failure_issue stmt in
     let* () =
       Operation.validate_timestamp ~field:"created_at" created_at
       |> Result.map_error (fun detail -> Integrity_error detail)
@@ -102,6 +123,11 @@ let operation stmt =
       (Ok ()) ["started_at", started_at; "completed_at", completed_at] in
     let* state =
       let* state_name = operation_state_name stmt 6 in
+      let* () = match state_name, issue with
+        | Failed, _ | (Queued | Running | Succeeded | Cancelled), None -> Ok ()
+        | (Queued | Running | Succeeded | Cancelled), Some _ ->
+          Error (Integrity_error "operation failure issue on a non-failed operation")
+      in
       match state_name with
       | Queued -> Ok Operation.Queued
       | Running ->
@@ -122,7 +148,7 @@ let operation stmt =
         Ok
           (Operation.Failed
              { completed_at
-             ; failure = { kind; detail; outcome_ref }
+             ; failure = { kind; detail; outcome_ref; issue }
              })
       | Cancelled ->
         let* completed_at = required_option "completed_at" completed_at in
@@ -139,10 +165,6 @@ let operation stmt =
       ; state
       ; created_at
       }
-;;
-
-let operation_columns =
-  "operation_id, admission_digest, execution_digest, sequence, source_json, input_json, state, created_at, started_at, completed_at, outcome_ref, failure_kind, failure_detail"
 ;;
 
 let semantic_columns = "scope_key, revision, phase, record_json"

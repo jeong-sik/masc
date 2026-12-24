@@ -1229,7 +1229,19 @@ let resolved_audit_fields =
   ; "summary_attempt_disposition"
   ; "origin"
   ; "continuation_channel"
+  ; "held_tool"
   ]
+;;
+
+(* Only an outside-text review has a [held_tool]: its "tool" is the Gate
+   operation that asked. *)
+let held_tool_of_fields ~surface fields =
+  match List.assoc_opt "held_tool" fields with
+  | None -> Ok None
+  | Some (`String tool) when not (String.equal (String.trim tool) "") -> Ok (Some tool)
+  | Some
+      (`String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _) ->
+    Error (surface ^ ".held_tool must be a nonblank string")
 ;;
 
 (* Rows written since the approval origin was persisted carry the admitted
@@ -1312,6 +1324,7 @@ let resolved_approval_json_of_audit_event json =
     let* id = required_nonblank_string ~surface "id" fields in
     let* keeper_name = required_nonblank_string ~surface "keeper" fields in
     let* tool_name = required_nonblank_string ~surface "tool" fields in
+    let* held_tool = held_tool_of_fields ~surface fields in
     let* decision = required_nonblank_string ~surface "decision" fields in
     let* decision_kind_raw = required_nonblank_string ~surface "decision_kind" fields in
     let* decision_kind =
@@ -1364,6 +1377,7 @@ let resolved_approval_json_of_audit_event json =
           ; "event", `String event
           ; "keeper_name", `String keeper_name
           ; "tool_name", `String tool_name
+          ; "held_tool", nullable_string_json held_tool
           ; "decision", `String decision
           ; "decision_kind", `String (decision_kind_to_string decision_kind)
           ; "decision_reason", nullable_string_json decision_reason

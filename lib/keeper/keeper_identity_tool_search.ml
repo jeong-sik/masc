@@ -377,8 +377,9 @@ module Tool_name_set = Set.Make (String)
 (* Scope [History_carry] discovery to the current compaction epoch: if [history]
    carries one or more inline compaction anchor messages, discard everything up
    through the latest anchor so accumulated non-Anthropic MCP schemas reset
-   cleanly across compaction boundaries while staying strictly append-only
-   within an epoch (never busting prompt cache mid-epoch). *)
+   cleanly across compaction boundaries. Within an epoch the set grows until a
+   turn starts its history past the call that loaded a tool: that turn drops
+   the tool and writes the provider's cache prefix once more. *)
 let live_tail_after_compaction_anchor (history : Agent_core.Types.message list) =
   let rec walk last_after = function
     | [] -> last_after
@@ -406,13 +407,13 @@ let live_tail_after_compaction_anchor (history : Agent_core.Types.message list) 
    after one hour, polisher was at 111 tools of a possible 133 and still
    climbing.
 
-   A called tool stays carried until the next compaction anchor. The carry
-   only grows within that span because the tool array is the head of the
-   provider's cache prefix: every turn whose array differs from the turn
-   before pays the whole prefix again, history included. Taking a tool out
-   mid-span changes the array, and so does the next call to that tool.
-
-   So the carry is bounded by compaction and not by the age of a call. *)
+   A called tool stays carried until the next compaction anchor, or until the
+   turn no longer holds the call: [history] is read back to where the turn's
+   requests start. Within that the age of a call does not count, because the
+   tool array is the head of the provider's cache prefix: every turn whose
+   array differs from the turn before pays the whole prefix again, history
+   included. Taking a tool out changes the array, and so does the next call
+   to that tool. *)
 let carry_from_history ~entries history =
   let live_history = live_tail_after_compaction_anchor history in
   let offered_names =

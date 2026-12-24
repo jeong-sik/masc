@@ -163,7 +163,12 @@ let test_the_answer_is_read () =
     List.find (fun (k : Screen.keeper) -> String.equal k.name "keeper-b") settings.keepers
   in
   check (option string) "so the other one answers a Keeper of that order" (Some "second")
-    (Option.map (fun (p : Screen.keeper_position) -> p.account) keeper.next)
+    (Option.map (fun (p : Screen.keeper_position) -> p.account) keeper.next);
+  check (list string) "and then the one that only a step names" [ "apart" ]
+    (List.filter_map
+       (fun (p : Screen.keeper_position) ->
+         if String.equal p.order "main" then Some p.account else None)
+       keeper.next_after)
 
 let test_jobs_and_image_seats_are_read () =
   with_server
@@ -172,7 +177,7 @@ let test_jobs_and_image_seats_are_read () =
   let job name =
     List.find (fun (job : Screen.job) -> String.equal job.name name) settings.jobs
   in
-  let own = job "board_attention_exact" and follower = job "librarian_memory" in
+  let own = job "board_attention_exact" in
   check bool "a job MASC needs, with a step of its own" true
     (own.required && own.enabled
      && own.max_output_tokens = Some 4000
@@ -181,10 +186,13 @@ let test_jobs_and_image_seats_are_read () =
      | Own [ _ ] -> true
      | Own _ | Followed _ | No_steps -> false);
   check bool "one the file says nothing of has the steps of the default order" true
-    (match follower.steps with
+    (match (job "verifier_exact").steps with
      | Followed [ _; _ ] -> true
      | Own _ | Followed _ | No_steps -> false);
-  check bool "and lacks the limit it needs" true (follower.lacks = Some Output_limit);
+  check bool "unless a person has to give it a limit first" true
+    (match job "librarian_memory" with
+     | { steps = No_steps; lacks = Some Output_limit; _ } -> true
+     | _ -> false);
   check bool "a model reads images, and MASC finds the one that makes them" true
     (match settings.media with
      | [ { seat = Reads_images; step = Some _ }; { seat = Makes_images; step = None } ] -> true

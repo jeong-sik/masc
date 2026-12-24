@@ -66,8 +66,6 @@ type invalid_request =
   | Max_matches_invalid of invalid_integer_field
   | Search_field_without_contains of { field : string }
       (** [ignore_case] or [max_matches] without [contains]. *)
-  | Max_bytes_with_contains
-      (** [max_bytes] is the page size; a search returns lines. *)
   | Filter_not_a_string of { kind : string }
   | Filter_empty
   | Filter_too_long of
@@ -109,6 +107,7 @@ type search =
   ; needle : string
   ; ignore_case : bool
   ; max_matches : int
+  ; max_bytes : int  (** The most bytes [content] may hold. *)
   }
 
 type filter =
@@ -170,5 +169,6 @@ module For_testing : sig
   val search_page :
     search -> Keeper_artifact_search.outcome -> (Yojson.Safe.t, string) result
   (** The search response for a scan outcome, with hits dropped from the end
-      until it fits the wire ceiling. *)
+      until its [content] fits [max_bytes] and the whole fits the wire
+      ceiling. A first hit that does not fit alone has its text cut. *)
 end

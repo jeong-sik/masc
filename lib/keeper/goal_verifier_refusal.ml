@@ -43,16 +43,9 @@ type phase =
   | Subdivided of refusal * Lane_addon_request_progress.successor
 
 (* The run codecs live here so layer 3's Run_ended/Owner_exited evidence and
-   the worker's request encoding share one schema and one error surface. The
-   scope keeps the worker's existing "goal-proof-reviews" field errors. *)
+   the worker's request encoding share one schema and one error surface. *)
 let scope = "goal-proof-reviews"
 let text key fields = Json_util.require_field_string ~surface:scope key fields
-let object_fields allowed = function
-  | `Assoc fields ->
-    let* () = Json_util.reject_unknown_fields ~surface:scope ~allowed fields in
-    Ok fields
-  | _ -> Error (scope ^ " must be an object")
-
 let run_end_label = function
   | Cancelled -> "review_cancelled"
   | Raised -> "review_raised"
@@ -67,7 +60,9 @@ let run_end_of_label = function
 let run_json run = `Assoc ["run_id", `String run.run_id; "started_at", `Float run.started_at]
 
 let run_of_json json =
-  let* fields = object_fields ["run_id"; "started_at"] json in
+  let* fields =
+    Json_decode_fields.object_fields ~context:scope ~required:["run_id"; "started_at"] json
+  in
   let* run_id = text "run_id" fields in
   let* started_at = Json_util.require_field_float ~surface:scope "started_at" fields in
   if Float.is_finite started_at then Ok {run_id; started_at}

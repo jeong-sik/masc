@@ -88,7 +88,7 @@ let failure_names passed =
 ;;
 
 (* A walk over [slots] with a runner that counts its runs. *)
-let walk_counting env slots =
+let walk_counting ?cli_images env slots =
   let ran = ref 0 in
   let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ =
     incr ran;
@@ -97,6 +97,7 @@ let walk_counting env slots =
   let proceed _ = Ok () in
   let result =
     Slots.walk
+      ?cli_images
       ~runner
       ~net:(Eio.Stdenv.net env)
       ~clock:(Eio.Stdenv.clock env)
@@ -115,6 +116,22 @@ let walk_counting env slots =
       slots
   in
   result, !ran
+;;
+
+let test_picture_cannot_take_a_seat_without_media_evidence () =
+  Eio_main.run
+  @@ fun env ->
+  let cli_images =
+    [ { Fusion_official_client.media_type = "image/png"
+      ; base64_data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+      } ]
+  in
+  match walk_counting ~cli_images env [ unknown_runtime "ghost.a" ] with
+  | Walk.Exhausted
+      { passed = [ Walk.Failed { failure = Slots.Cli_unfit { runtime_id }; _ } ]; _ }, ran ->
+    check string "the missing runtime cannot accept a picture" "ghost.a" runtime_id;
+    check int "no text fallback" 0 ran
+  | _ -> fail "a missing runtime cannot establish image capability"
 ;;
 
 (* An unknown runtime is passed as its typed failure, and no client runs. *)
@@ -226,6 +243,10 @@ let () =
             "the registry lists slots of either kind in declared order"
             `Quick
             test_the_registry_lists_cli_slots_in_declared_order
+        ; test_case
+            "missing runtime carries no image admission"
+            `Quick
+            test_picture_cannot_take_a_seat_without_media_evidence
         ; test_case
             "a cli slot with no runtime fails without running a client"
             `Quick

@@ -17,12 +17,12 @@ type t =
    the table is still listed, as [Other], and must be added to the table for
    its calls to count as record or live. *)
 let surface_kind = function
-  | VAT.Board_source | VAT.Fusion_source | VAT.Task_source | VAT.Artifact_source -> Record
+  | VAT.Board_source | VAT.Task_source | VAT.Artifact_source -> Record
   | VAT.Read_file | VAT.Search_files | VAT.Web_fetch -> Live
 ;;
 
 let surface_tools =
-  [ VAT.Board_source; VAT.Fusion_source; VAT.Task_source; VAT.Artifact_source
+  [ VAT.Board_source; VAT.Task_source; VAT.Artifact_source
   ; VAT.Read_file; VAT.Search_files; VAT.Web_fetch ]
 ;;
 

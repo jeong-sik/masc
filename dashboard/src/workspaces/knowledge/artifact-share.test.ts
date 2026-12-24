@@ -69,7 +69,7 @@ function startServer(initial: Partial<Server> = {}): Server {
     const url = String(input)
     const reply = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
       new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } })
-    if (url.includes('/health?full=1')) return reply({ paths: PATHS })
+    if (url.includes('/health')) return reply({ paths: PATHS })
     if (url.endsWith('/api/v1/published-artifact-shares')) {
       const sent = JSON.parse(String(init?.body)) as Record<string, unknown>
       server.posts.push(sent)

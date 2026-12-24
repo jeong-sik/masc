@@ -162,7 +162,7 @@ let with_jobs ?(text = settings_with_jobs) f =
   with_settings ~text
   @@ fun ~config ~config_path ->
   Fun.protect
-    ~finally:(fun () -> ignore (Runtime.unpublish_exact_output_registry () : (unit, _) result))
+    ~finally:(fun () -> ignore (Runtime_exact_output_registry.unpublish () : (unit, _) result))
   @@ fun () ->
   Server_runtime_bootstrap.publish_exact_output_registry ();
   f config
@@ -170,8 +170,8 @@ let with_jobs ?(text = settings_with_jobs) f =
 
 let query =
   {|{ modelSettings {
-      generatedAt revision changedRevision contextCap defaultOrder spareOrder
-      orders { name contextLimit window resumesAt fusionSeats spareUnreached
+      generatedAt revision running changedRevision refusal contextCap defaultOrder spareOrder
+      orders { name contextLimit window resumesAt fusionSeats goesOnToSpare spareUnreached
         steps { service model effort thinking ownAccounts window refusal
           request { key valueJson }
           calls { account runtimeId enabled lastAnsweredAt
@@ -179,11 +179,13 @@ let query =
             failedAttempt { failure recordedBy } } }
         answersNow { step account runtimeId } }
       services { name label kind start undecided
-        accounts { name label place enabled billing login sameLoginAs maxConcurrent listsModels
+        accounts { name label place enabled billing login loginCommand sameLoginAs scopeId maxConcurrent listsModels
           standing { state } accountFactNotedAt usage { window minutes label usedFraction resetsAt observedAt } }
-        offers { model window efforts thinkingSwitch takesTools takesImages makesImages described } }
-      keepers { name order followsDefault resumesAt
+        offers { model window efforts thinkingSwitch takesTools takesImages makesImages described }
+        unknownModelEfforts }
+      keepers { name order followsDefault outsideOrders resumesAt
         next { order step account runtimeId }
+        nextAfter { order step account runtimeId }
         skipped { order step account standing { state cause } }
         lastAnswered { runtimeId service model effort account at } }
       jobs { name required enabled maxOutputTokens followsDefault lacks resumesAt
@@ -244,6 +246,31 @@ let position ?(step = 0) account id =
 
 let place ?(step = 0) order account id =
   parsed (Printf.sprintf {|{"order":%S,"step":%d,"account":%S,"runtimeId":%S}|} order step account id)
+;;
+
+let test_a_keeper_says_whom_it_calls_one_after_another () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  let settings = settings config in
+  let calls name =
+    let keeper = keeper_of settings name in
+    member "next" keeper, member "nextAfter" keeper
+  in
+  check (pair json json) "each account of its order, and then the spare order"
+    (place "main" "first" first, `List [ place "main" "second" second; place "backup" "own" own ])
+    (calls "follower");
+  check (pair json json) "a Keeper on the spare order has nobody after it"
+    (place "backup" "own" own, `List [])
+    (calls "assigned");
+  check
+    (list (pair string bool))
+    "only the order that is not the spare one goes on in it"
+    [ "main", true; "backup", false ]
+    (settings
+     |> member "orders"
+     |> to_list
+     |> List.map (fun order ->
+       order |> member "name" |> to_string, order |> member "goesOnToSpare" |> to_bool))
 ;;
 
 let test_the_account_that_cannot_answer_is_passed_over () =
@@ -395,83 +422,140 @@ let test_an_account_that_needs_a_person_is_not_waited_for () =
   check json "and answers nobody" `Null (member "answersNow" main)
 ;;
 
-let test_an_account_without_its_key_is_passed_over () =
-  let keyed =
-    with_part
-      {|endpoint = "http://127.0.0.1:9/v1"
-|}
-      {|endpoint = "http://127.0.0.1:9/v1"
-
-[providers.own.credentials]
-type = "env"
-key = "MASC_TEST_A_KEY_NOBODY_SET"
-|}
+(* What a turn on the account of [id] gets before its client starts. A client
+   that started without the key of its account would run on the login in its
+   home, and somebody else would pay. *)
+let check_no_client_starts id =
+  let goes_past = function
+    | Ok _ -> failf "%s started without the credential of its account" id
+    | Error refusal ->
+      check bool "the turn goes on to the next account" true
+        (Keeper_turn_driver.For_testing.lane_should_retry
+           ~dispatch:Keeper_attempt_dispatch.Rejected_before_dispatch
+           ~is_last:false
+           ~allow_retry:true
+           ~allow_accept_no_progress_retry:false
+           (Keeper_turn_account.account_refused refusal))
   in
-  let call = {|{ service = "own", model = "big/model:1", temperature = 0.5 },|} in
-  with_settings
-    ~text:
-      (with_part
-         ~text:keyed
-         call
-         (call ^ {|
-  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },|}))
-  @@ fun ~config ~config_path:_ ->
-  let assigned = keeper_of (settings config) "assigned" in
-  check json "the next step answers" (place ~step:1 "backup" "first" first) (member "next" assigned);
-  check
-    json
-    "and the Keeper says which key it misses"
-    (parsed
-       {|[{"order":"backup","step":0,"account":"own","standing":{"state":"BLOCKED_ACCOUNT","cause":"KEY_MISSING"}}]|})
-    (member "skipped" assigned)
+  let ask account =
+    Runtime_account_access.authorize Runtime_account_access.Operator_call account
+  in
+  match (runtime id).execution with
+  | Runtime_execution.Claude_code { account_home; _ } -> goes_past (ask account_home)
+  | Codex_app_server { account_home; _ } -> goes_past (ask account_home)
+  | Agent_core _ | Acp _ -> ()
 ;;
 
-(* This account needs a key and the file does not say where one is. The turn
-   ends there and says what to write. *)
-let test_an_account_that_names_no_key_ends_the_turn () =
-  let server = {|{ service = "own", model = "big/model:1", temperature = 0.5 },|} in
-  let unnamed = {|{ service = "deepseek", model = "deepseek-flash" },|} in
-  let assigned steps f =
-    with_settings
-      ~text:
-        (with_part
-           ~text:
-             (settings_text
-              ^ {|
-[providers.deepseek]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:9/v1"
-|})
-           server
-           (String.concat "\n  " steps))
-    @@ fun ~config ~config_path:_ ->
-    f (fun () -> settings config)
+let causes_the_operator_is_told config =
+  match Server_runtime_alerts.current ~config ~now:(Unix.gettimeofday ()) with
+  | Error Server_runtime_alerts.Authorization_unreadable -> fail "the alerts could not be read"
+  | Ok alerts ->
+    Server_runtime_alerts.to_json ~instance_id:"" alerts
+    |> member "alerts"
+    |> to_list
+    |> List.map (fun alert -> alert |> member "cause" |> to_string)
+;;
+
+(* A key nobody set, a key the file says nothing of, a key file somebody moved,
+   and a Codex home whose settings do not parse. The server comes up on each. *)
+let test_an_account_nothing_can_call_is_passed_over () =
+  let home = temp_dir () in
+  write (Filename.concat home "config.toml") "model_providers = ";
+  let key_file =
+    Printf.sprintf "type = \"file\"\npath = %S" (Filename.concat home "no-such-key")
   in
-  let release = Unix.gettimeofday () +. 3600. in
-  assigned [ unnamed; server ] (fun read ->
-    let told = read () in
-    let keeper = keeper_of told "assigned" in
-    check json "nobody behind it answers" `Null (member "next" keeper);
-    check json "nor the order" `Null (member "answersNow" (order_of told "backup"));
-    check
-      json
-      "and it is the account to look at"
-      (parsed
-         {|[{"order":"backup","step":0,"account":"deepseek","standing":{"state":"BLOCKED_ACCOUNT","cause":"KEY_MISSING"}}]|})
-      (member "skipped" keeper);
-    spend ~resets_at:release own;
-    check json "a turn that starts when another comes back ends there too" `Null
-      (member "resumesAt" (order_of (read ()) "backup")));
-  assigned [ server; unnamed ] (fun read ->
-    spend ~resets_at:release own;
-    let told = read () in
-    check json "one ahead of it is waited for" `Null (member "answersNow" (order_of told "backup"));
-    List.iter
-      (fun (whose, row) ->
-         check (float 1.) whose release (member "resumesAt" row |> to_float))
-      [ "until its provider lets it answer", order_of told "backup"
-      ; "by the Keeper as well", keeper_of told "assigned"
-      ])
+  let over_http credentials =
+    Printf.sprintf
+      {|protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9/v1"
+
+[providers.broken.credentials]
+%s
+
+[runtime.services.broken.models.some-model]
+max-context = 200000
+tools-support = true
+|}
+      credentials
+  in
+  let login protocol =
+    Printf.sprintf
+      {|protocol = %S
+command = "/usr/bin/true"
+account-home = %S
+|}
+      protocol
+      home
+  in
+  List.iter
+    (fun (label, service, tables, cause, told) ->
+       with_settings
+         ~text:
+           (with_part
+              {|{ service = "own", model = "big/model:1", temperature = 0.5 },|}
+              (Printf.sprintf
+                 {|{ service = %S, model = "some-model", accounts = ["broken"] },
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },|}
+                 service)
+            ^ "\n[providers.broken]\n"
+            ^ tables)
+       @@ fun ~config ~config_path:_ ->
+       let assigned = keeper_of (settings config) "assigned" in
+       check json (label ^ ": the next step answers") (place ~step:1 "backup" "first" first)
+         (member "next" assigned);
+       check
+         json
+         (label ^ ": the Keeper says what is wrong with the account")
+         (parsed
+            (Printf.sprintf
+               {|[{"order":"backup","step":0,"account":"broken","standing":{"state":"BLOCKED_ACCOUNT","cause":%S}}]|}
+               cause))
+         (member "skipped" assigned);
+       check (list string) (label ^ ": the operator is told") [ told ]
+         (causes_the_operator_is_told config);
+       check_no_client_starts "broken.some-model")
+    [ ( "a key nobody set"
+      , "broken"
+      , over_http "type = \"env\"\nkey = \"MASC_TEST_A_KEY_NOBODY_SET\""
+      , "KEY_MISSING"
+      , "key_unreadable" )
+    ; ( "a key the file says nothing of"
+      , "deepseek"
+      , {|protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9/v1"
+catalog-provider = "deepseek"
+
+[runtime.services.deepseek.models.some-model]
+max-context = 200000
+tools-support = true
+|}
+      , "KEY_MISSING"
+      , "key_unreadable" )
+    ; "an API key file", "broken", over_http key_file, "KEY_MISSING", "key_unreadable"
+    ; ( "a Claude Code key file"
+      , "claude-code"
+      , login "claude-code"
+        ^ Printf.sprintf
+            {|
+[providers.broken.credentials]
+%s
+
+[runtime.services.claude-code.models.some-model]
+max-context = 200000
+|}
+            key_file
+      , "KEY_MISSING"
+      , "key_unreadable" )
+    ; ( "a Codex home"
+      , "codex"
+      , login "codex-app-server"
+        ^ {|
+[runtime.services.codex.models.some-model]
+max-context = 200000
+|}
+      , "CREDENTIAL"
+      , "home_unusable" )
+    ]
 ;;
 
 (* A Keeper calls again itself what it saw fail, and the others call it last. *)
@@ -489,6 +573,20 @@ let test_a_failure_is_read_as_the_keeper_reads_it () =
     (keeper_of settings "follower" |> member "next")
 ;;
 
+let test_a_failure_puts_the_rest_in_order_again () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  Runtime_candidate_backpressure.note_failed_attempt
+    ~candidate:(runtime second).Runtime_instance.candidate_backpressure
+    ~failure:Server_error
+    ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"follower");
+  let follower = keeper_of (settings config) "follower" in
+  check json "the first account answers" (place "main" "first" first) (member "next" follower);
+  check json "and once it fails, the one this Keeper saw fail comes last"
+    (`List [ place "backup" "own" own; place "main" "second" second ])
+    (member "nextAfter" follower)
+;;
+
 (* What an account that refuses a turn leaves is put in order as any walk puts
    it, with the Keeper's own marks. *)
 let test_a_refusal_ends_the_favour_of_its_own_marks () =
@@ -504,6 +602,8 @@ let test_a_refusal_ends_the_favour_of_its_own_marks () =
   let follower = keeper_of (settings config) "follower" in
   check json "the spare order answers before the account it saw fail" (place "backup" "own" own)
     (member "next" follower);
+  check json "which is called after that" (`List [ place "main" "second" second ])
+    (member "nextAfter" follower);
   check (list string) "and both accounts of its order are passed over" [ "first"; "second" ]
     (follower
      |> member "skipped"
@@ -533,12 +633,47 @@ let test_a_keeper_on_no_order_says_nothing_of_who_answers () =
   with_settings
     ~text:(with_part {|assigned = "backup"|} (Printf.sprintf "assigned = %S" own))
   @@ fun ~config ~config_path:_ ->
-  let assigned = keeper_of (settings config) "assigned" in
+  let settings = settings config in
+  let assigned = keeper_of settings "assigned" in
   check
     (list json)
     "it has no order, though the spare order calls the same runtime"
-    [ `Null; `Null; `Null; `List [] ]
-    (List.map (fun field -> member field assigned) [ "order"; "next"; "resumesAt"; "skipped" ])
+    [ `Bool true; `Null; `Null; `List []; `Null; `List [] ]
+    (List.map
+       (fun field -> member field assigned)
+       [ "outsideOrders"; "order"; "next"; "nextAfter"; "resumesAt"; "skipped" ]);
+  check json "one on an order is not outside them" (`Bool false)
+    (keeper_of settings "follower" |> member "outsideOrders")
+;;
+
+let test_a_spare_that_is_no_order_is_called_outside_them () =
+  with_settings
+    ~text:
+      (with_part {|spare = "backup"|} {|spare = "old"|}
+       ^ Printf.sprintf "\n[runtime.lanes.old]\ncandidates = [%S]\n" own)
+  @@ fun ~config ~config_path:_ ->
+  let answers () =
+    let follower = keeper_of (settings config) "follower" in
+    List.map (fun field -> member field follower) [ "order"; "outsideOrders"; "next"; "nextAfter" ]
+  in
+  check
+    (list json)
+    "after its own accounts, one that these orders do not have"
+    [ `String "main"
+    ; `Bool true
+    ; place "main" "first" first
+    ; `List [ place "main" "second" second ]
+    ]
+    (answers ());
+  let accounts = [ first; second ] in
+  List.iter refuse_credential accounts;
+  Fun.protect ~finally:(fun () -> List.iter forgive accounts)
+  @@ fun () ->
+  check
+    (list json)
+    "with none of its own, that one alone"
+    [ `String "main"; `Bool true; `Null; `List [] ]
+    (answers ())
 ;;
 
 let test_the_last_answer_names_the_model_while_the_settings_have_it () =
@@ -566,6 +701,21 @@ let test_the_last_answer_names_the_model_while_the_settings_have_it () =
     (last_answer "gone.model-high" ~at:(now +. 1.))
 ;;
 
+let test_a_spare_with_nobody_new_is_not_gone_on_into () =
+  with_settings
+    ~text:
+      (with_part
+         {|{ service = "own", model = "big/model:1", temperature = 0.5 }|}
+         {|{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }|})
+  @@ fun ~config ~config_path:_ ->
+  let settings = settings config in
+  let main = order_of settings "main" in
+  check json "the order has called them all" (`Bool false) (member "goesOnToSpare" main);
+  check json "and none of them for want of a window" (`List []) (member "spareUnreached" main);
+  check json "so its Keeper calls each once" (`List [ place "main" "second" second ])
+    (keeper_of settings "follower" |> member "nextAfter")
+;;
+
 (* A turn is built for the windows of its own order. *)
 let test_a_narrow_spare_is_not_gone_on_into () =
   let unreached settings order =
@@ -585,6 +735,8 @@ let test_a_narrow_spare_is_not_gone_on_into () =
   let settings = settings config in
   check (list int) "the step of the spare a turn of the order does not fit" [ 0 ]
     (unreached settings "main");
+  check json "so no turn goes on there" (`Bool false)
+    (order_of settings "main" |> member "goesOnToSpare");
   check (list int) "which the spare order itself walks" [] (unreached settings "backup");
   let follower = settings |> member "keepers" |> named "follower" in
   check json "its Keeper waits" `Null (member "next" follower);
@@ -614,6 +766,12 @@ let test_what_the_file_says_of_accounts_and_models () =
        , account |> member "place" |> to_int_option
        , account |> member "billing" |> to_string )));
   let own_service = settings |> member "services" |> named "own" in
+  let scopes =
+    claude |> member "accounts" |> to_list
+    |> List.map (fun account -> account |> member "scopeId" |> to_string)
+  in
+  check int "each account of a client says which login it is" 4
+    (List.length (List.sort_uniq String.compare scopes));
   check
     string
     "a server on this machine costs nothing"
@@ -623,8 +781,22 @@ let test_what_the_file_says_of_accounts_and_models () =
     json
     "a model only the file knows is offered as the file describes it"
     (parsed
-       {|[{"model":"big/model:1","window":524288,"efforts":[],"thinkingSwitch":false,"takesTools":true,"takesImages":null,"makesImages":null,"described":true}]|})
+       {|[{"model":"big/model:1","window":524288,"efforts":null,"thinkingSwitch":false,"takesTools":true,"takesImages":null,"makesImages":null,"described":true}]|})
     (member "offers" own_service);
+  let of_a_typed_name service =
+    service |> member "unknownModelEfforts" |> to_option (fun levels -> List.map to_string (to_list levels))
+  in
+  check
+    (option (list string))
+    "nobody says what else that server takes"
+    None
+    (of_a_typed_name own_service);
+  check
+    (list bool)
+    "Claude Code has a flag for a high effort, and none that turns thinking off"
+    [ true; false ]
+    (let levels = Option.get (of_a_typed_name claude) in
+     List.map (Fun.flip List.mem levels) [ "high"; "none" ]);
   check
     (list bool)
     "a server can be asked which models it has, and an official client cannot"
@@ -644,6 +816,57 @@ let test_what_the_file_says_of_accounts_and_models () =
     (assigned |> member "followsDefault" |> to_bool);
   check string "and starts in it" own
     (assigned |> member "next" |> member "runtimeId" |> to_string)
+;;
+
+let test_an_account_says_how_to_sign_in_again () =
+  let set = Masc_test_deps.with_process_env in
+  set "HOME" (Some (temp_dir ()))
+  @@ fun () ->
+  set "CLAUDE_CONFIG_DIR" None
+  @@ fun () ->
+  with_settings
+    ~text:
+      (settings_text
+       ^ {|
+[providers.here]
+display-name = "The login of this computer"
+protocol = "claude-code"
+command = "/usr/bin/true"
+
+[providers.keyed]
+display-name = "On a key"
+protocol = "claude-code"
+command = "/usr/bin/true"
+credentials = { type = "file", path = "/nowhere/key" }
+
+[providers.muse]
+protocol = "acp"
+driver = "muse_code"
+command = "/usr/bin/true"
+|})
+  @@ fun ~config ~config_path:_ ->
+  let commands () =
+    let accounts =
+      settings config
+      |> member "services"
+      |> to_list
+      |> List.concat_map (fun service -> service |> member "accounts" |> to_list)
+    in
+    List.map
+      (fun name -> name, `List accounts |> named name |> member "loginCommand" |> to_string_option)
+      [ "here"; "first"; "muse"; "keyed"; "own" ]
+  in
+  let expected here =
+    [ "here", here; "first", None; "muse", Some "muse login"; "keyed", None; "own", None ]
+  in
+  let rows = list (pair string (option string)) in
+  check rows "an account whose login window cannot be opened here names a command"
+    (expected (Some "claude auth login"))
+    (commands ());
+  set "ANTHROPIC_API_KEY" (Some "not-a-real-key")
+  @@ fun () ->
+  check rows "a key of the server is used before the login of this computer" (expected None)
+    (commands ())
 ;;
 
 (* The catalog of a new build can refuse a step the file has. *)
@@ -747,41 +970,8 @@ steps = [{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }
     (job_of settings "verifier_exact" |> member "answersNow")
 ;;
 
-(* Codex runs its own tools, and a judge must not. No save writes it as one, and
-   a server that finds it in the file goes past the step. *)
-let test_a_model_that_cannot_judge_answers_no_review () =
-  with_jobs
-    ~text:
-      (settings_with_jobs
-       ^ {|
-[providers.coder]
-display-name = "Coder"
-protocol = "codex-app-server"
-command = "/usr/bin/true"
-account-home = "/nowhere/coder"
-max-concurrent = 1
-
-[runtime.exact_output_lanes.candle_appraiser]
-steps = [{ service = "codex", model = "gpt-6.2-sol" }]
-
-[runtime.exact_output_lanes.verifier_exact]
-steps = [{ service = "codex", model = "gpt-6.2-sol" }]
-|})
-  @@ fun config ->
-  let settings = settings config in
-  check json "it does another job" (position "coder" "coder.gpt-6.2-sol")
-    (job_of settings "candle_appraiser" |> member "answersNow");
-  let review = job_of settings "verifier_exact" in
-  check bool "the step says why it does not judge" true
-    (review |> member "steps" |> index 0 |> member "refusal" <> `Null);
-  check json "nobody judges" `Null (member "answersNow" review);
-  check json "and waiting brings nobody" `Null (member "resumesAt" review);
-  check json "since none of its accounts can" (`String "ABLE_ACCOUNT") (member "lacks" review)
-;;
-
-(* The same in a file that says nothing of jobs: a new operator with this one
-   subscription, and one with a server of their own that the catalog does not
-   know. *)
+(* A file that says nothing of jobs: a new operator with a server of their own
+   that the catalog does not know, and one with a Codex subscription. *)
 let test_a_job_nobody_of_the_default_order_can_do () =
   (with_jobs
     ~text:
@@ -835,13 +1025,25 @@ steps = [{ service = "codex", model = "gpt-6.2-sol" }]
   let job = job_of (settings config) in
   check json "the order does a job" (position "coder" "coder.gpt-6.2-sol")
     (job "librarian_exact" |> member "answersNow");
-  check json "and has nobody for a review" (`String "ABLE_ACCOUNT")
-    (job "verifier_exact" |> member "lacks");
+  check json "and a review" (position "coder" "coder.gpt-6.2-sol")
+    (job "verifier_exact" |> member "answersNow");
   check json "a job that needs a limit asks for it" (`String "OUTPUT_LIMIT")
     (job "librarian_memory" |> member "lacks");
   match Server_runtime_alerts.current ~config ~now:(Unix.gettimeofday ()) with
   | Ok alerts -> check int "and no account is said to need a person" 0 (List.length alerts)
   | Error Server_runtime_alerts.Authorization_unreadable -> fail "the alerts could not be read"
+;;
+
+(* A limit alone would not make it run. *)
+let test_a_job_with_no_order_to_follow_asks_for_a_model () =
+  with_settings ~text:(with_part {|default = "main"|} (Printf.sprintf "default = %S" own))
+  @@ fun ~config ~config_path:_ ->
+  let settings = settings config in
+  check (list json) "one that needs a limit, and one that does not"
+    [ `String "MODEL"; `String "MODEL" ]
+    (List.map
+       (fun name -> job_of settings name |> member "lacks")
+       [ "librarian_memory"; "librarian_exact" ])
 ;;
 
 let test_the_jobs_of_masc_and_of_its_add_ons () =
@@ -915,12 +1117,13 @@ let test_the_media_seats () =
     (seats (Printf.sprintf "%S" own))
 ;;
 
+let revision text =
+  Runtime.config_source_revision_to_string (Runtime.config_source_revision_of_text text)
+;;
+
 let test_a_file_changed_outside_says_so () =
   with_settings
   @@ fun ~config ~config_path ->
-  let revision text =
-    Runtime.config_source_revision_to_string (Runtime.config_source_revision_of_text text)
-  in
   let before = settings config in
   check string "the text the server runs" (revision settings_text) (before |> member "revision" |> to_string);
   check json "is the one on disk" `Null (member "changedRevision" before);
@@ -930,7 +1133,69 @@ let test_a_file_changed_outside_says_so () =
   check string "the server goes on with what it loaded" (revision settings_text)
     (after |> member "revision" |> to_string);
   check json "and names the text it has not read" (`String (revision edited))
-    (member "changedRevision" after)
+    (member "changedRevision" after);
+  check json "while it runs the other one" (`Bool true) (member "running" after)
+;;
+
+let test_a_server_that_waits_names_a_file_it_would_load () =
+  with_settings
+  @@ fun ~config ~config_path ->
+  let started = Runtime_startup_state.get () in
+  Fun.protect ~finally:(fun () -> Runtime_startup_state.set started)
+  @@ fun () ->
+  Runtime.enter_setup_required
+    ~reason:(Runtime_startup_state.Config_invalid { detail = "what was wrong at boot" })
+    ();
+  let shown text =
+    write config_path text;
+    settings config
+  in
+  let given settings =
+    List.map
+      (fun name ->
+         let keeper = keeper_of settings name in
+         List.map
+           (fun field -> member field keeper)
+           [ "order"; "followsDefault"; "outsideOrders"; "next"; "nextAfter"; "skipped" ])
+      [ "assigned"; "follower" ]
+  in
+  let nothing_to_follow =
+    with_part ~text:(with_part {|default = "main"|} "") {|follower = "main"|} {|follower = ""|}
+  in
+  let refused = shown nothing_to_follow in
+  check json "it runs nothing" (`Bool false) (member "running" refused);
+  check json "a file it refuses stays open to the change that corrects it" `Null
+    (member "changedRevision" refused);
+  let refusal = refused |> member "refusal" |> to_string in
+  check string "and says what is wrong with this text, not with the one it came up on"
+    (match
+       Runtime.validate_config_text
+         ~runtime_config_path:config_path
+         ~called:"runtime.toml"
+         nothing_to_follow
+     with
+     | Ok () -> fail "a Keeper has no order to follow"
+     | Error why -> why)
+    refusal;
+  check bool "without where the file is" false
+    (Astring.String.is_infix ~affix:(Filename.dirname config_path) refusal);
+  check
+    (list (list json))
+    "the Keepers have what the file gives them, and one has nothing"
+    [ [ `String "backup"; `Bool false; `Bool false; `Null; `List []; `List [] ]
+    ; [ `Null; `Bool true; `Bool false; `Null; `List []; `List [] ]
+    ]
+    (given refused);
+  let corrected = shown settings_text in
+  check json "the corrected one is there to be read in" (`String (revision settings_text))
+    (member "changedRevision" corrected);
+  check json "and nothing is wrong with it" `Null (member "refusal" corrected);
+  check json "but it does not run yet" (`Bool false) (member "running" corrected);
+  check
+    (list json)
+    "the other one is on an order again, and nobody answers yet"
+    [ `String "main"; `Bool false; `Bool false; `Null; `List []; `List [] ]
+    (List.nth (given corrected) 1)
 ;;
 
 let test_only_the_operator_reads_it () =
@@ -958,7 +1223,7 @@ let connections_query =
   {|{ modelConnections {
       found { service label source keptLogin variable login sameLoginAs }
       services { service label billing by command installed page connected takesAnother
-        suggested { model effort } offers { model } }
+        suggested { model effort } offers { model } unknownModelEfforts }
     } }|}
 ;;
 
@@ -1031,9 +1296,15 @@ command = "vibe-acp"
       (Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path)
       [ Runtime_account_home_layout.clients_dir; "claude" ]
   in
-  sign_in (Filename.concat kept "bobs") ~person:"bob";
-  let connections = read "modelConnections" (answer ~query:connections_query config) in
-  let found source =
+  let older = Filename.concat kept "older-bob" in
+  let newer = Filename.concat kept "bobs" in
+  sign_in older ~person:"bob";
+  sign_in newer ~person:"bob";
+  Unix.utimes older 1. 1.;
+  Unix.utimes newer 2. 2.;
+  let read_now () = read "modelConnections" (answer ~query:connections_query config) in
+  let connections = read_now () in
+  let found ?(connections = connections) source =
     connections
     |> member "found"
     |> to_list
@@ -1048,6 +1319,14 @@ command = "vibe-acp"
   check (list json) "a login made here that nothing uses"
     [ parsed {|["claude-code", "bobs", null, "bob@example.com", []]|} ]
     (found "KEPT_LOGIN");
+  (* The client itself is signed in as the person of those folders now. *)
+  sign_in (folder "bobs own") ~person:"bob";
+  set "CLAUDE_CONFIG_DIR" (Some (folder "bobs own")) (fun () ->
+    let connections = read_now () in
+    check (list json) "the login of a client that no account has"
+      [ parsed {|["claude-code", null, null, "bob@example.com", []]|} ]
+      (found ~connections "OWN_LOGIN");
+    check (list json) "is not offered a second time" [] (found ~connections "KEPT_LOGIN"));
   check (list json) "a key of the environment, once, unless an account has it"
     [ parsed {|["glm-coding", null, "ZAI_API_KEY", null, []]|}
     ; parsed {|["deepseek", null, "DEEPSEEK_API_KEY", null, []]|}
@@ -1083,6 +1362,13 @@ command = "vibe-acp"
       , {|{"billing":"LOCAL","by":"OPEN","command":null,"installed":null,"connected":0,"takesAnother":true}|} )
     ; `Null, {|{"billing":"LOCAL","by":"ADDRESS","command":null,"installed":null,"connected":1,"takesAnother":true}|}
     ];
+  check
+    (list json)
+    "a model typed for a server of one's own may take any level, and Ollama's API has no field for one"
+    [ `Null; `List [] ]
+    (List.map
+       (fun service -> member "unknownModelEfforts" (row service))
+       [ `Null; `String "ollama" ]);
   List.iter
     (fun row ->
        match member "suggested" row with
@@ -1102,6 +1388,10 @@ let () =
     "graphql_models"
     [ ( "modelSettings"
       , [ test_case
+            "a Keeper says whom it calls one after another"
+            `Quick
+            test_a_keeper_says_whom_it_calls_one_after_another
+        ; test_case
             "the account that cannot answer is passed over"
             `Quick
             test_the_account_that_cannot_answer_is_passed_over
@@ -1118,17 +1408,17 @@ let () =
             `Quick
             test_an_account_that_needs_a_person_is_not_waited_for
         ; test_case
-            "an account without its key is passed over"
+            "an account nothing can call is passed over"
             `Quick
-            test_an_account_without_its_key_is_passed_over
-        ; test_case
-            "an account that names no key ends the turn"
-            `Quick
-            test_an_account_that_names_no_key_ends_the_turn
+            test_an_account_nothing_can_call_is_passed_over
         ; test_case
             "a failure is read as the Keeper reads it"
             `Quick
             test_a_failure_is_read_as_the_keeper_reads_it
+        ; test_case
+            "a failure puts the rest in order again"
+            `Quick
+            test_a_failure_puts_the_rest_in_order_again
         ; test_case
             "a refusal ends the favour of its own marks"
             `Quick
@@ -1142,9 +1432,17 @@ let () =
             `Quick
             test_a_keeper_on_no_order_says_nothing_of_who_answers
         ; test_case
+            "a spare that is no order is called outside them"
+            `Quick
+            test_a_spare_that_is_no_order_is_called_outside_them
+        ; test_case
             "the last answer names the model while the settings have it"
             `Quick
             test_the_last_answer_names_the_model_while_the_settings_have_it
+        ; test_case
+            "a spare with nobody new is not gone on into"
+            `Quick
+            test_a_spare_with_nobody_new_is_not_gone_on_into
         ; test_case
             "a narrow spare is not gone on into"
             `Quick
@@ -1153,6 +1451,10 @@ let () =
             "what the file says of accounts and models"
             `Quick
             test_what_the_file_says_of_accounts_and_models
+        ; test_case
+            "an account says how to sign in again"
+            `Quick
+            test_an_account_says_how_to_sign_in_again
         ; test_case
             "a step the server goes past says why"
             `Quick
@@ -1163,12 +1465,12 @@ let () =
             "a job waits for the time a provider stated"
             `Quick
             test_a_job_waits_for_the_time_a_provider_stated
-        ; test_case
-            "a model that cannot judge answers no review"
-            `Quick
-            test_a_model_that_cannot_judge_answers_no_review
         ; test_case "a job nobody of the default order can do" `Quick
             test_a_job_nobody_of_the_default_order_can_do
+        ; test_case
+            "a job with no order to follow asks for a model"
+            `Quick
+            test_a_job_with_no_order_to_follow_asks_for_a_model
         ; test_case
             "a review takes its accounts as listed"
             `Quick
@@ -1182,6 +1484,10 @@ let () =
             "a file changed outside says so"
             `Quick
             test_a_file_changed_outside_says_so
+        ; test_case
+            "a server that waits names a file it would load"
+            `Quick
+            test_a_server_that_waits_names_a_file_it_would_load
         ; test_case "only the operator reads it" `Quick test_only_the_operator_reads_it
         ] )
     ; ( "modelConnections"

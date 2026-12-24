@@ -28,6 +28,10 @@ type t =
   | Authorization_not_bootstrapped
   | Account_home_unresolved
   | Account_home_invalid
+  | Account_home_unusable
+      (** The [config.toml] of a Codex home could not be read when the server
+          loaded its configuration. A fact about this account and not about who
+          asks. *)
   | Key_unusable of key_unusable_reason
   | Host_account_refused
   | Client_needs_native_tools

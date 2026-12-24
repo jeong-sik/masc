@@ -118,14 +118,11 @@ let recent_tools config =
 
 (* How many rows the metrics chart of the Keeper looked at. *)
 let chart_rows config =
-  let request =
-    Httpun.Request.create `GET ("/api/v1/keepers/" ^ keeper_name ^ "/metrics")
-  in
-  match
-    Server_dashboard_http_keeper_api.keeper_metrics_response ~config ~keeper_name request
-  with
-  | `OK, json -> Yojson.Safe.Util.(json |> member "scanned_rows" |> to_int)
-  | (`Bad_request | `Service_unavailable), json -> fail (Yojson.Safe.to_string json)
+  match Keeper_metrics_window.read config ~keeper_name with
+  | Ok { Keeper_metrics_window.scanned_rows; _ } -> scanned_rows
+  | Error (Keeper_metrics_window.Store_unavailable detail) -> fail detail
+  | Error Keeper_metrics_window.Projection_disagrees ->
+    fail "the window counted more rows than the store handed back"
 ;;
 
 (* The store's day files go, and nobody is told. *)

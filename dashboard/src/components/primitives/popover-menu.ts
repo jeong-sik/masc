@@ -104,7 +104,8 @@ export function PopoverMenu(props: PopoverMenuProps): ReactElement {
 
   const closeAndRestoreFocus = () => {
     setOpen(false)
-    triggerRef.current?.focus?.()
+    // The page can have been scrolled while the menu was open.
+    triggerRef.current?.focus?.({ preventScroll: true })
   }
 
   useLayoutEffect(() => {
@@ -318,7 +319,7 @@ export function PopoverMenu(props: PopoverMenuProps): ReactElement {
                           || document.activeElement === document.body
                           || wrapRef.current?.contains(document.activeElement))
                       ) {
-                        triggerRef.current?.focus?.()
+                        triggerRef.current?.focus?.({ preventScroll: true })
                       }
                     }
                   }}

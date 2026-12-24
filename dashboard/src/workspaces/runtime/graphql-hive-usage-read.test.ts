@@ -1,3 +1,4 @@
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
@@ -53,8 +54,8 @@ describe('graphql-hive-usage-read', () => {
 
   it('reads the usage report through Query.graphqlHiveStatus with its counts, times and last failure', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (!String(input).includes('operationName=GraphqlHiveStatusReadQuery')) return new Response('{}', { status: 404 })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (graphqlOperation(input, init) !== 'GraphqlHiveStatusReadQuery') return new Response('{}', { status: 404 })
       return new Response(JSON.stringify({ data: { graphqlHiveStatus: {
         settings: 'CONFIGURED',
         target: null,

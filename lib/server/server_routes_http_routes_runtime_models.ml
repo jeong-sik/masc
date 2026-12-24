@@ -11,8 +11,8 @@ open Result.Syntax
 let request_of_body body =
   let* fields = Server_json_object_body.fields body in
   let request = `Assoc fields in
-  let* () =
-    Fields.require_exact_object_fields "the request" [ "expected_revision"; "changes" ] request
+  let* _ =
+    Fields.object_fields ~context:"the request" ~required:[ "expected_revision"; "changes" ] request
   in
   let* revision = Fields.required_nonempty_string_field request "expected_revision" in
   let* changes = Fields.required_member request "changes" in
@@ -120,7 +120,7 @@ let models_listed state _agent_name body =
   let* account = Result.map_error Answer.unread (Connection.account_of_body body) in
   let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
   Connection.listed ~base_path account
-  |> Result.map (fun models -> [ "models", Answer.listed models ])
+  |> Result.map (fun models -> [ "models", Answer.listed_by_account models ])
   |> Result.map_error (fun refusal -> Answer.not_connected (Refused refusal))
 ;;
 
@@ -161,6 +161,7 @@ let check ~sw ~clock state request reqd body =
         | Written | Closed | Stalled -> ()))
 ;;
 
+let models_path = "/api/v1/runtime/models"
 let accounts_path = "/api/v1/runtime/models/accounts"
 let listed_path = "/api/v1/runtime/models/listed"
 let check_path = "/api/v1/runtime/models/check"
@@ -175,7 +176,7 @@ let add_routes ~sw ~clock router =
            respond request reqd (answer state agent_name body)))
   in
   router
-  |> post "/api/v1/runtime/models" save
+  |> post models_path save
   |> post accounts_path connect
   |> post "/api/v1/runtime/models/logins/remove" remove_login
   |> post listed_path models_listed

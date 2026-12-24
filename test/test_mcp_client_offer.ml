@@ -91,6 +91,53 @@ let test_resources_are_listed_across_pages () =
   | Ok rows -> Alcotest.failf "expected two resources, got %d" (List.length rows)
   | Error error -> Alcotest.failf "list failed: %s" (Mcp_client.error_to_string error)
 
+let test_opaque_continuations_share_deadline () =
+  let pages = ref [ None; Some ""; Some ""; Some "opaque/?=" ] in
+  let post, _ = legacy_server ~capabilities:both (fun body ->
+    match !pages with
+    | [] -> Alcotest.fail "sent a prompt request after the terminal page"
+    | expected :: rest ->
+      pages := rest;
+      let cursor = field (Yojson.Safe.to_string (params_of body)) "cursor" in
+      check Alcotest.bool "cursor echoed unchanged" true
+        (cursor = Option.map (fun value -> `String value) expected);
+      let next = match rest with
+        | [] -> "null"
+        | Some cursor :: _ -> Yojson.Safe.to_string (`String cursor)
+        | None :: _ -> Alcotest.fail "unexpected initial page"
+      in
+      result body (Printf.sprintf
+        {|"prompts":[{"name":"a%d"},{"name":"b%d"}],"nextCursor":%s|}
+        (List.length rest) (List.length rest) next))
+  in
+  let client = connect post in
+  let seen = ref [] in
+  let send ~deadline ~url ~headers ~body =
+    seen := (deadline, id_of body) :: !seen;
+    post.send ~deadline ~url ~headers ~body
+  in
+  match Mcp_client.list_prompts ~post:{ post with send } client with
+  | Error error -> Alcotest.fail (Mcp_client.error_to_string error)
+  | Ok rows ->
+    check (Alcotest.list str) "every prompt in page order"
+      ["a3"; "b3"; "a2"; "b2"; "a1"; "b1"; "a0"; "b0"]
+      (List.map (fun (p : Mcp_client_offer.prompt) -> p.name) rows);
+    let deadlines, ids = List.split !seen in
+    check Alcotest.int "one operation deadline" 1
+      (List.length (List.sort_uniq Stdlib.compare deadlines));
+    check Alcotest.int "distinct RPC ids" 4 (List.length (List.sort_uniq Int.compare ids))
+
+let test_ambiguous_next_page_is_not_a_complete_list () =
+  let post, _ = legacy_server ~capabilities:both (fun body ->
+    match field (Yojson.Safe.to_string (params_of body)) "cursor" with
+    | None -> result body {|"resources":[{"uri":"a://1","name":"one"}],"nextCursor":"last"|}
+    | Some _ -> result body {|"resources":[],"nextCursor":null,"nextCursor":null|})
+  in
+  match Mcp_client.list_resources ~post (connect post) with
+  | Error (Mcp_client.Malformed _) -> ()
+  | Error error -> Alcotest.fail (Mcp_client.error_to_string error)
+  | Ok _ -> Alcotest.fail "accepted an ambiguous final page"
+
 let test_a_row_that_does_not_read_refuses_the_list () =
   let post, _ =
     legacy_server ~capabilities:both (fun body ->
@@ -218,6 +265,8 @@ let () =
     ; ( "resources"
       , [ Alcotest.test_case "resources are listed across pages" `Quick
             test_resources_are_listed_across_pages
+        ; Alcotest.test_case "an ambiguous continuation invalidates earlier pages" `Quick
+            test_ambiguous_next_page_is_not_a_complete_list
         ; Alcotest.test_case "a row that does not read refuses the list" `Quick
             test_a_row_that_does_not_read_refuses_the_list
         ; Alcotest.test_case "a resource reads as text or blob" `Quick
@@ -230,5 +279,7 @@ let () =
             test_a_modern_result_without_result_type_is_refused
         ] )
     ; ( "prompts"
-      , [ Alcotest.test_case "prompts list and get" `Quick test_prompts_list_and_get ] )
+      , [ Alcotest.test_case "prompts list and get" `Quick test_prompts_list_and_get
+        ; Alcotest.test_case "opaque cursors, fresh ids and a shared deadline" `Quick
+            test_opaque_continuations_share_deadline ] )
     ]

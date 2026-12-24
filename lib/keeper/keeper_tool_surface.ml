@@ -270,20 +270,21 @@ type keeper_answer = {
   keeper_portrait : string -> Keeper_portrait_equipment.reading;
 }
 
-(* One Keeper's whole row, for [node(id:)]. The listed names hold each name
-   once, so the answer is one row or none. Like a named list read, it is
-   never cached. *)
-let observer_keeper ?candle ~config name =
+(* Whole rows by name, for [node(id:)] and the edges to a Keeper. The names
+   are listed once, here. The listed names hold each name once, so a name has
+   one row or none. Like a named list read, a row is never cached. *)
+let observer_keepers ?candle ~config () =
   Result.map
     (fun persisted_names ->
        let listed, declarations =
          listed_names ~config ~named:None ~with_declarations:true persisted_names
        in
-       Option.map
-         (fun keeper_row ->
-            { keeper_row; keeper_portrait = portrait_reader ?candle ~config () })
-         (Option.bind (List.find_opt (Keeper_id.Keeper_name.equal name) listed)
-            (whole_row ~config ~declarations)))
+       let keeper_portrait = portrait_reader ?candle ~config () in
+       fun name ->
+         Option.map
+           (fun keeper_row -> { keeper_row; keeper_portrait })
+           (Option.bind (List.find_opt (Keeper_id.Keeper_name.equal name) listed)
+              (whole_row ~config ~declarations)))
     (read_census config)
 
 let observer_list ?candle ?offset ~instance ~config args =
@@ -628,12 +629,20 @@ let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_re
                        turn store watermark the next turn hydrates turns from
                        before the clear, so either keeps the record. A line not
                        written keeps it too: more asks, no writer lost. *)
+                    let writers = Keeper_session_record.place ~base_path:config.base_path ~keeper_name:name in
                     let session_record_started =
                       match Keeper_history_clear.history receipt, turn_store_reset with
                       | Emptied {kept_message_count=0;cleared_message_count=(_ : int);checkpoint_found=(_ : bool)}, true
                       | Removed {checkpoint_path=(_ : string);undecodable=(_ : Keeper_checkpoint_store.checkpoint_load_error)}, true ->
-                        (match Keeper_session_record.append ~session_dir:session.session_dir Keeper_session_record.Started with
-                         | Ok () -> true
+                        (match Keeper_session_record.append writers Keeper_session_record.Started with
+                         | Ok () ->
+                           (* A start does not mend a record with a line that does not decode. *)
+                           (match Keeper_session_record.record writers with
+                            | Outside_text_laws.Recorded (_ : Outside_text_writer.identity list) -> true
+                            | Outside_text_laws.Unrecorded ->
+                              Log.Keeper.warn ~keeper_name:name
+                                "session record still does not read after the clear";
+                              false)
                          | Error detail ->
                            Log.Keeper.warn ~keeper_name:name
                              "session record keeps its writers after the clear: %s" detail;
@@ -752,11 +761,6 @@ let dispatch ?invocation_ref ?judged_keeper ?keeper_caller ctx ~name ~args : too
           (tool_result_with_tool_name ~tool_name:name
              (Keeper_tool_surface_ops.keeper_delegate_cancel_body
                 ?judged_keeper ~config:ctx.config ~caller:ctx.agent_name args))
-    | Keeper_tool_name.Keeper_delegate_list ->
-        Some
-          (tool_result_with_tool_name ~tool_name:name
-             (Keeper_tool_surface_ops.keeper_delegate_list_body
-                ?judged_keeper ~config:ctx.config ~caller:ctx.agent_name args))
     | Keeper_tool_name.Keeper_delegate_targets ->
         Some
           (tool_result_with_tool_name ~tool_name:name
@@ -825,6 +829,7 @@ let dispatch_keeper_msg_stream_admitted
       ?on_tool_result_ready
       ?approval_gate
       ?continuation_channel
+      ~chat_writer
       ctx
       ~message
       ~input_speaker
@@ -846,6 +851,7 @@ let dispatch_keeper_msg_stream_admitted
       ?on_tool_result_ready
       ?approval_gate
       ?continuation_channel
+      ~chat_writer
       ctx
       message
   in
@@ -978,15 +984,6 @@ let () =
             (tool_result_with_tool_name
                ~tool_name:name
                (Keeper_tool_surface_ops.keeper_delegate_cancel_body
-                  ?judged_keeper
-                  ~config
-                  ~caller:agent_name
-                  args))
-        | Keeper_tool_name.Keeper_delegate_list ->
-          Some
-            (tool_result_with_tool_name
-               ~tool_name:name
-               (Keeper_tool_surface_ops.keeper_delegate_list_body
                   ?judged_keeper
                   ~config
                   ~caller:agent_name

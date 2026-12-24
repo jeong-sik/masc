@@ -208,9 +208,12 @@ let parse_ack_fields fields =
   in
   let* keeper_name = required "keeper_name" in
   let* keeper_name = nonempty_trimmed_string "recover request.keeper_name" keeper_name in
-  let* () = if List.sort String.compare (List.map fst fields) =
-      ["action";"consume_id";"keeper_name"] then Ok ()
-    else Error "ack requires only action, keeper_name and consume_id" in
+  let* () =
+    Json_decode_fields.object_members
+      ~context:"recover request"
+      ~required:[ "action"; "keeper_name"; "consume_id" ]
+      fields
+  in
   let* consume_id = required "consume_id" in
   let* consume_id = match consume_id with
     | `String id when id <> "" -> Ok id
@@ -280,7 +283,7 @@ let rearm_json ~base_path ~requested_by ~approval_id ~input_hash ~sequence
        rearm (design D4, #31321). *)
     Error
       ( `Status_conflict
-      , "recover rearm requires auto_judge mode on the workspace lane and on the approval's own lane" )
+      , "the current Gate modes leave this approval to a person, so it cannot be rearmed for the Auto Judge" )
   | Error (Retry_cas_rejected
              (Keeper_approval_queue_result.Exact_attempt_rejected
                 (Keeper_approval_queue_result.Exact_attempt_not_found _))) ->

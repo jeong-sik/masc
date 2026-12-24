@@ -128,6 +128,17 @@ let test_no_value_goes_to_another_service () =
     (quick { at.was with model = "claude-haiku-5-5" })
     (changed_to "claude-haiku-5-5")
 
+(* "main" calls sol with a medium effort next to opus. *)
+let test_steps_that_come_to_be_the_same_are_counted () =
+  let gone effort =
+    Models_replacing.made_one Fixture.settings
+      ~owners:[ In_order "main"; In_order "reviewers" ]
+      ~service:"claude-code" ~model:"claude-opus-5-6"
+      { service = "codex"; model = "gpt-6.2-sol"; effort; thinking = Keep; drops_request = false }
+  in
+  Alcotest.(check int) "one with the same effort" 1 (gone (Put Effort_medium));
+  Alcotest.(check int) "none with its own" 0 (gone Keep)
+
 let test_a_model_replaced_everywhere_drops_values_when_asked () =
   let settings = Fixture.settings in
   let sonnet : Models_choice.purpose =
@@ -189,13 +200,17 @@ let set_apart (settings : Wire_models.t) =
 let on_no_order (settings : Wire_models.t) =
   let is_off (k : keeper) = k.follows_default || String.equal k.name "novelist" in
   let off (k : keeper) =
-    if is_off k then { k with order = None; next = None; skipped = [] } else k
+    if is_off k then
+      { k with order = None; outside_orders = true; next = None; next_after = []; skipped = [] }
+    else k
   in
   { settings with default_order = None; keepers = List.map off settings.keepers }
 
 let test_keepers_on_no_order_take_the_default_along () =
   let settings = on_no_order Fixture.settings in
-  let all = List.map (fun (k : keeper) -> k.name) (Models_rows.without_order settings) in
+  let all =
+    List.map (fun (k : keeper) -> k.name) (Models_rows.without_order settings Outside_orders)
+  in
   Alcotest.check changes "one of them is assigned by name"
     [ Assign { keepers = [ "planner" ]; order = Some "main" } ]
     (made settings (Put_keepers { keepers = [ "planner" ]; order = "main" }));
@@ -206,16 +221,27 @@ let test_keepers_on_no_order_take_the_default_along () =
     ]
     (made settings (Put_keepers { keepers = all; order = "main" }))
 
-let test_the_first_order_answers_everybody () =
+let test_the_first_order_leaves_who_has_something_else () =
   let spec = List.hd (specs Fixture.settings "reviewers") in
-  let settings = { (on_no_order Fixture.settings) with orders = [] } in
-  Alcotest.check changes "it is the default, and nobody keeps something else"
-    [
-      Set_order { order = "main"; steps = [ spec ]; max_context = None };
-      Setting (Set_default { order = "main" });
-      Assign { keepers = set_apart settings; order = None };
-    ]
-    (made settings (New_order { name = "main"; call = { spec; describe = None } }))
+  let answered = { (on_no_order Fixture.settings) with orders = [] } in
+  let first settings =
+    made settings (New_order { name = "main"; call = { spec; describe = None } })
+  in
+  let order = Set_order { order = "main"; steps = [ spec ]; max_context = None } in
+  Alcotest.check changes "whoever was given something else stays with it"
+    [ order ] (first answered);
+  let line =
+    Models_choice.current answered (Models_choice.start answered (First_of None))
+  in
+  Alcotest.(check (option string)) "and it is called what a first order always is"
+    (Some "main")
+    (Option.map (Models_decision.new_name answered None) line);
+  let waiting (k : keeper) =
+    { k with order = None; follows_default = true; outside_orders = false }
+  in
+  Alcotest.check changes "it is the default when nobody has anything else"
+    [ order; Setting (Set_default { order = "main" }) ]
+    (first { answered with keepers = List.map waiting answered.keepers })
 
 let test_an_order_everybody_uses () =
   let settings = Fixture.settings in
@@ -271,12 +297,97 @@ let unknown settings purpose =
   | Save _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
       Alcotest.fail "a model nobody knows asks for its window first"
 
+(* {1 What a step says stays until a person changes it} *)
+
+let saying settings name index edit =
+  let step place (s : step) = if place = index then { s with spec = edit s.spec } else s in
+  on_order settings name (fun o -> { o with steps = List.mapi step o.steps })
+
+(* The order [main] with another step in one place. *)
+let with_step settings index spec =
+  let steps = List.mapi (fun i own -> if i = index then spec else own) (specs settings "main") in
+  [ Set_order { order = "main"; steps; max_context = None } ]
+
+let test_the_account_a_step_names_stays () =
+  let own (spec : spec) = { spec with accounts = Some [ "glm-home" ] } in
+  let settings = saying Fixture.settings "main" 2 own in
+  let at = at settings "main" 2 in
+  let choice = Models_choice.start settings (Change at) in
+  Alcotest.check changes "also when it is the only one of its service"
+    (with_step settings 2 { at.was with thinking = Some false })
+    (sent_for settings (Models_choice.turn_manner settings 1 choice));
+  Alcotest.check changes "until the person leaves it to the service"
+    (with_step settings 2 { at.was with accounts = None })
+    (sent_for settings (Models_choice.turn_accounts settings 1 choice))
+
+let test_an_effort_nobody_lists_stays () =
+  let says (effort, thinking) =
+    let settings =
+      saying Fixture.settings "main" 1 (fun spec -> { spec with effort; thinking })
+    in
+    let at = at settings "main" 1 in
+    let choice = Models_choice.start settings (Change at) in
+    Alcotest.(check bool) "opening the list changes nothing" true
+      (Models_decision.decide settings choice = Same_as_now);
+    Alcotest.check changes "and it stays when something else is changed"
+      (with_step settings 1 { at.was with accounts = Some [ "claude-home" ] })
+      (sent_for settings (Models_choice.turn_accounts settings 1 choice))
+  in
+  List.iter says [ (Some Effort_ultra, None); (None, Some false) ]
+
+let test_a_model_off_the_list_is_not_replaced_by_another () =
+  let settings =
+    saying Fixture.settings "main" 0 (fun spec -> { spec with model = "gpt-6.1-sol" })
+  in
+  let at = at settings "main" 0 in
+  let choice = Models_choice.start settings (Change at) in
+  Alcotest.(check bool) "opening the list changes nothing" true
+    (Models_decision.decide settings choice = Same_as_now);
+  Alcotest.check changes "another effort is for the same model"
+    (with_step settings 0 { at.was with effort = Some Effort_high })
+    (sent_for settings (Models_choice.turn_manner settings 1 choice))
+
+let test_a_service_that_is_gone_chooses_nothing () =
+  let settings =
+    saying Fixture.settings "main" 0 (fun spec -> { spec with service = "gone" })
+  in
+  let choice = Models_choice.start settings (Change (at settings "main" 0)) in
+  Alcotest.(check bool) "no other model is chosen in its place" true
+    (Models_decision.decide settings choice = Nothing_chosen);
+  Alcotest.(check bool) "until the person goes to one" true
+    (Option.is_some (Models_choice.current settings (Models_choice.move settings 1 choice)))
+
+(* {1 A number that is written} *)
+
+let test_a_number_is_read_as_it_is_written () =
+  Alcotest.(check (list (option int))) "down to the last token"
+    [ Some 2_010_000; Some 16_100; Some 262_144; Some 200_000; None; None ]
+    (List.map Models_words.read_tokens
+       [ "2.01M"; "16.1k"; "262,144"; "200k"; "1.2345k"; "many" ])
+
+let test_a_number_nobody_touched_is_not_saved () =
+  let settings =
+    on_order Fixture.settings "main" (fun o -> { o with context_limit = Some 262_144 })
+  in
+  let enter ~opened_with value text = Models_value.read settings value ~opened_with text in
+  let same value =
+    let now = Models_value.now settings value in
+    Alcotest.(check bool) "Enter on what is there changes nothing" true
+      (enter ~opened_with:now value now = Same)
+  in
+  List.iter same Models_value.[ Context_of_order "main"; Calls_of_account "claude-home" ];
+  Alcotest.(check bool) "nor on what somebody changed since the window opened" true
+    (enter ~opened_with:"200k" (Context_of_order "main") "200k" = Same);
+  Alcotest.(check bool) "an empty field takes the number away" true
+    (enter ~opened_with:"4" (Calls_of_account "claude-home") " "
+    = Change (Set (Limit_account { account = "claude-home"; max_concurrent = None })))
+
 let described ?efforts ~tools () =
   Setting
     (Describe_model
        {
          service = "glm-coding"; model = "glm-6"; max_context = 262_000;
-         tools_support = Some tools; efforts;
+         tools_support = Some tools; efforts; images_support = None;
        })
 
 let glm_6 : spec =
@@ -313,9 +424,34 @@ let test_a_job_asks_whether_the_model_takes_tools () =
       described ~tools:false ();
       Set_job_steps { job = name; steps = Some (own @ [ glm_6 ]) };
     ]
-    (sent_for settings without)
+    (sent_for settings without);
+  let called =
+    on_order settings "main" (fun o ->
+        { o with steps = o.steps @ [ { (List.hd o.steps) with spec = glm_6 } ] })
+  in
+  Alcotest.check changes "nobody is asked once an order calls it"
+    [
+      described ~tools:true ();
+      Set_job_steps { job = name; steps = Some (own @ [ glm_6 ]) };
+    ]
+    (sent_for called (unknown called (Add (In_job name))))
 
-(* Its server takes only what somebody said that the model takes. *)
+(* On a server of one's own. Its window is known, and nothing else is. *)
+let mini : spec = { glm_6 with service = "workshop"; model = "inkling-2-mini" }
+
+let mini_is ?efforts ?images_support () =
+  Setting
+    (Describe_model
+       {
+         service = mini.service; model = mini.model; max_context = 262_144;
+         tools_support = Some true; efforts; images_support;
+       })
+
+let choose_mini settings purpose =
+  Models_choice.start settings purpose |> Models_choice.type_text mini.model
+
+(* The server takes only an effort that was written down for the model. All of
+   them were offered, so all are written: the next choice is among them too. *)
 let test_an_effort_nobody_knows_of_is_written_down () =
   let settings = Fixture.settings in
   let main last =
@@ -325,31 +461,19 @@ let test_an_effort_nobody_knows_of_is_written_down () =
   let to_high = Models_choice.turn_manner settings 5 in
   Alcotest.check changes "with a model nobody knows"
     [
-      described ~tools:true ~efforts:[ Effort_high ] ();
+      described ~tools:true ~efforts:all_efforts ();
       main { glm_6 with effort = Some Effort_high };
     ]
     (sent_for settings (to_high (unknown settings (Add (In_order "main")))));
-  let mini = { glm_6 with service = "workshop"; model = "inkling-2-mini" } in
-  let takes effort =
-    Setting
-      (Describe_model
-         {
-           service = mini.service; model = mini.model; max_context = 262_144;
-           tools_support = Some true; efforts = Some [ effort ];
-         })
-  in
-  let chosen purpose =
-    Models_choice.start settings purpose |> Models_choice.type_text mini.model
-  in
-  let added = chosen (Add (In_order "main")) in
+  let added = choose_mini settings (Add (In_order "main")) in
   Alcotest.check changes "with one whose window is known"
-    [ takes Effort_high; main { mini with effort = Some Effort_high } ]
+    [ mini_is ~efforts:all_efforts (); main { mini with effort = Some Effort_high } ]
     (sent_for settings (to_high added));
   Alcotest.check changes "not when the service decides" [ main mini ] (sent_for settings added);
   let service = "claude-code" and model = "claude-opus-5-5" in
   Alcotest.check changes "and what the steps say goes along to the model that takes over"
     [
-      takes Effort_max;
+      mini_is ~efforts:all_efforts ();
       Replace_model
         {
           service; model;
@@ -360,7 +484,93 @@ let test_an_effort_nobody_knows_of_is_written_down () =
             };
         };
     ]
-    (sent_for settings (chosen (Everywhere { service; model })))
+    (sent_for settings (choose_mini settings (Everywhere { service; model })))
+
+(* The server goes past it until somebody writes down which efforts it takes. *)
+let test_a_refused_step_is_corrected_as_it_stands () =
+  let last refusal =
+    let spec = { mini with effort = Some Effort_high } in
+    on_order Fixture.settings "main" (fun o ->
+        { o with steps = o.steps @ [ { (List.hd o.steps) with spec; calls = []; refusal } ] })
+  in
+  let opened settings =
+    let index = List.length (specs settings "main") - 1 in
+    Models_choice.start settings (Change (at settings "main" index))
+  in
+  let called = last None in
+  Alcotest.(check bool) "one that is called has nothing to add" true
+    (Models_decision.decide called (opened called) = Same_as_now);
+  let refused = last (Some "nothing says that it takes this effort") in
+  Alcotest.check changes "saving it as it is writes them down"
+    [
+      mini_is ~efforts:all_efforts ();
+      Set_order { order = "main"; steps = specs refused "main"; max_context = None };
+    ]
+    (sent_for refused (opened refused))
+
+(* Of a name that no list has, only its service can say something. *)
+let test_a_service_says_what_an_unknown_model_takes () =
+  let takes unknown_model_efforts =
+    let of_service (service : service) =
+      if String.equal service.name glm_6.service then { service with unknown_model_efforts }
+      else service
+    in
+    let settings = Fixture.settings in
+    { settings with services = List.map of_service settings.services }
+  in
+  let is_saved settings last =
+    [
+      described ~tools:true ();
+      Set_order
+        { order = "main"; steps = specs settings "main" @ [ last ]; max_context = None };
+    ]
+  in
+  let turned by settings =
+    sent_for settings
+      (Models_choice.turn_manner settings by (unknown settings (Add (In_order "main"))))
+  in
+  let none = takes (Some []) and two = takes (Some [ Effort_low; Effort_high ]) in
+  Alcotest.check changes "none, so there is nothing to choose" (is_saved none glm_6)
+    (turned 1 none);
+  Alcotest.check changes "or only these, which need not be written down"
+    (is_saved two { glm_6 with effort = Some Effort_high })
+    (turned 2 two)
+
+(* The server passes over a model for images while nobody says that it reads
+   them. *)
+let test_whether_a_model_reads_images () =
+  let settings = Fixture.settings in
+  Alcotest.check changes "one that is put where images are read does"
+    [
+      mini_is ~images_support:true ();
+      Set_media { seat = Reads_images; step = Some mini };
+    ]
+    (sent_for settings (choose_mini settings (Add (In_seat Reads_images))));
+  let corrected settings =
+    Models_choice.start settings
+      (Describe { service = mini.service; model = mini.model })
+  in
+  let turned by settings =
+    sent_for settings (Models_choice.turn_images settings by (corrected settings))
+  in
+  Alcotest.check changes "elsewhere nobody has to know it" [ mini_is () ]
+    (sent_for settings (corrected settings));
+  Alcotest.check changes "and whoever does can say so" [ mini_is ~images_support:true () ]
+    (turned 1 settings);
+  let said =
+    let does_not (offer : offer) = { offer with takes_images = Some false } in
+    let of_service (service : service) =
+      if String.equal service.name mini.service then
+        { service with offers = List.map does_not service.offers }
+      else service
+    in
+    { settings with services = List.map of_service settings.services }
+  in
+  Alcotest.check changes "what was said stays" [ mini_is ~images_support:false () ]
+    (sent_for said (corrected said));
+  Alcotest.check changes "until somebody says the other" [ mini_is ~images_support:true () ]
+    (turned 1 said);
+  Alcotest.check changes "whichever way it is turned" (turned 1 said) (turned (-1) said)
 
 (* A file can say so of a model that has no efforts, only the switch. *)
 let test_an_effort_of_none_turns_thinking_off () =
@@ -403,23 +613,65 @@ let test_a_job_leaves_the_default_order_with_its_steps () =
      = [ at settings "main" 0 ])
 
 let test_a_job_takes_over_only_what_it_can_send () =
-  let job = "workspace_memory_curator" in
+  let warm = ("temperature", `Float 0.2) in
   let routes = ("provider-only", `List [ `String "z-ai" ]) in
   let send request (s : step) = { s with spec = { s.spec with request } } in
   let main (o : order) = String.equal o.name "main" in
   let steps = (List.find main Fixture.settings.orders).steps in
-  let follows (j : job) =
-    if String.equal j.name job then
-      { j with steps = Followed (List.map (send [ ("temperature", `Float 0.2); routes ]) steps) }
-    else j
+  let leaves job ~of_a_router says =
+    let follows (j : job) =
+      if String.equal j.name job then
+        { j with steps = Followed (List.map (send [ warm; routes ]) steps) }
+      else j
+    in
+    let settings = { Fixture.settings with jobs = List.map follows Fixture.settings.jobs } in
+    let own (s : step) =
+      let is_routed = String.equal s.spec.service "glm-coding" in
+      (send (if is_routed then of_a_router else []) s).spec
+    in
+    Alcotest.check changes says
+      [ Set_job_steps { job; steps = Some (List.map own steps) } ]
+      (made settings (Leave_default { job; without = [] }))
   in
-  let settings = { Fixture.settings with jobs = List.map follows Fixture.settings.jobs } in
-  let of_service (s : step) =
-    (send (if String.equal s.spec.service "glm-coding" then [ routes ] else []) s).spec
+  leaves "workspace_memory_curator" ~of_a_router:[ routes ]
+    "which providers a router may go to, and nothing of a client's";
+  leaves "verifier_exact" ~of_a_router:[ warm; routes ]
+    "all that an API step says, when it checks finished work"
+
+(* A Keeper whose own order has nobody goes on to the spare one. *)
+let test_an_order_that_answers_for_another () =
+  let settings = Fixture.settings in
+  let spare = order_named settings "spare" in
+  let at_the_spare : keeper_position =
+    { order = "spare"; step = 0; account = "workshop"; runtime_id = "workshop.model" }
   in
-  Alcotest.check changes "which providers a router may go to, and nothing of a client's"
-    [ Set_job_steps { job; steps = Some (List.map of_service steps) } ]
-    (made settings (Leave_default { job; without = [] }))
+  let goes_on (k : keeper) =
+    if String.equal k.name "planner" then
+      { k with next = Some at_the_spare; next_after = [] }
+    else k
+  in
+  let passed_on = { settings with keepers = List.map goes_on settings.keepers } in
+  Alcotest.(check (list bool)) "a turn comes to it only then" [ false; true ]
+    (List.map (fun settings -> Models_rows.is_awaited settings "spare") [ settings; passed_on ]);
+  Alcotest.(check (option string)) "and the account of that turn answers in it" (Some "workshop")
+    (Option.map
+       (fun (p : position) -> p.account)
+       (Models_rows.answers_in passed_on spare));
+  let planner = List.find (fun (k : keeper) -> String.equal k.name "planner") in
+  let comes_to outlook settings (keeper : keeper) =
+    Models_walk.outlook settings keeper = outlook
+  in
+  let last = planner passed_on.keepers in
+  Alcotest.(check bool) "somebody is ready" true
+    (comes_to Answers settings (planner settings.keepers));
+  Alcotest.(check bool) "its last call failed and nobody is left after it" true
+    (comes_to Retried passed_on last);
+  Alcotest.(check bool) "after that one it leaves the orders" true
+    (comes_to Outside passed_on { last with outside_orders = true });
+  Alcotest.(check bool) "it starts outside them" true
+    (comes_to Outside passed_on { last with next = None; outside_orders = true });
+  Alcotest.(check bool) "it calls nobody" true
+    (comes_to Stuck passed_on { last with next = None })
 
 let () =
   Alcotest.run "models edit"
@@ -435,6 +687,8 @@ let () =
             test_only_models_that_can_do_it_are_offered;
           Alcotest.test_case "to another service" `Quick
             test_no_value_goes_to_another_service;
+          Alcotest.test_case "steps made one" `Quick
+            test_steps_that_come_to_be_the_same_are_counted;
           Alcotest.test_case "values sent along" `Quick
             test_a_model_replaced_everywhere_drops_values_when_asked;
           Alcotest.test_case "moved by somebody else" `Quick
@@ -446,10 +700,29 @@ let () =
           Alcotest.test_case "on no order" `Quick
             test_keepers_on_no_order_take_the_default_along;
           Alcotest.test_case "the first order" `Quick
-            test_the_first_order_answers_everybody;
+            test_the_first_order_leaves_who_has_something_else;
           Alcotest.test_case "all of them" `Quick test_an_order_everybody_uses;
           Alcotest.test_case "of a removed order" `Quick
             test_the_users_of_a_removed_order_move_first;
+          Alcotest.test_case "on the spare order" `Quick
+            test_an_order_that_answers_for_another;
+        ] );
+      ( "what a step says",
+        [
+          Alcotest.test_case "its account" `Quick test_the_account_a_step_names_stays;
+          Alcotest.test_case "an effort nobody lists" `Quick
+            test_an_effort_nobody_lists_stays;
+          Alcotest.test_case "a model off the list" `Quick
+            test_a_model_off_the_list_is_not_replaced_by_another;
+          Alcotest.test_case "a service that is gone" `Quick
+            test_a_service_that_is_gone_chooses_nothing;
+        ] );
+      ( "a number",
+        [
+          Alcotest.test_case "as it is written" `Quick
+            test_a_number_is_read_as_it_is_written;
+          Alcotest.test_case "nobody touched" `Quick
+            test_a_number_nobody_touched_is_not_saved;
         ] );
       ( "in one request",
         [
@@ -461,6 +734,12 @@ let () =
             test_a_job_asks_whether_the_model_takes_tools;
           Alcotest.test_case "an effort nobody knows of" `Quick
             test_an_effort_nobody_knows_of_is_written_down;
+          Alcotest.test_case "a refused step as it stands" `Quick
+            test_a_refused_step_is_corrected_as_it_stands;
+          Alcotest.test_case "the efforts of an unknown model" `Quick
+            test_a_service_says_what_an_unknown_model_takes;
+          Alcotest.test_case "whether it reads images" `Quick
+            test_whether_a_model_reads_images;
         ] );
       ( "an internal job",
         [

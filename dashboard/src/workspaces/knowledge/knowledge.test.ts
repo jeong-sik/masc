@@ -1,3 +1,4 @@
+import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
 import { act, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -59,37 +60,6 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-function parseGraphqlOp(
-  input: RequestInfo | URL,
-  init?: RequestInit,
-): { op: string; vars: Record<string, unknown> } | null {
-  const raw = String(input)
-  if (!raw.startsWith('/graphql')) return null
-  if (typeof init?.body === 'string' && init.body) {
-    try {
-      const body = JSON.parse(init.body) as { operationName?: unknown; variables?: unknown }
-      return {
-        op: typeof body.operationName === 'string' ? body.operationName : '',
-        vars: body.variables && typeof body.variables === 'object' ? (body.variables as Record<string, unknown>) : {},
-      }
-    } catch {
-      return { op: '', vars: {} }
-    }
-  }
-  const u = new URL(raw, 'http://local')
-  let vars: Record<string, unknown> = {}
-  const varsRaw = u.searchParams.get('variables')
-  if (varsRaw) {
-    try {
-      const parsed = JSON.parse(varsRaw) as unknown
-      if (parsed && typeof parsed === 'object') vars = parsed as Record<string, unknown>
-    } catch {
-      vars = {}
-    }
-  }
-  return { op: u.searchParams.get('operationName') ?? '', vars }
-}
-
 function gqlBoardHearths(hearths: readonly { name: string; count: number }[] = []): Response {
   return jsonResponse({ data: { boardHearths: hearths } })
 }
@@ -147,7 +117,7 @@ function gqlBoardPostRow(overrides: Record<string, unknown> = {}): Record<string
     attachments: [],
     metaJson: null,
     closed: null,
-    isSignal: true,
+    successionChainRootId: null, chainDepth: 0, isSignal: true,
     ...overrides,
   }
 }
@@ -499,20 +469,29 @@ describe('workspaces/knowledge', () => {
       createdAt: '2026-11-23T00:00:00Z', updatedAt: '2026-11-23T00:00:00Z', tags: [],
       reactions: [], supportedReactionEmojis: ['👍', '🔥', '👀'], attachments: [], typedMedia: [],
       closed: { closedBy: 'sangsu', closedAt: '2026-11-24T00:00:00Z', successorId: 'p-new', summary: 'Superseded by v2' },
-      isSignal: true,
+      successionChainRootId: 'p-old', chainDepth: 0, isSignal: true,
     }
     const p2: BoardPostItem = {
-      ...p1, id: 'p-new', title: 'New Spec', body: 'v2', closed: null,
+      ...p1, id: 'p-new', title: 'New Spec', body: 'v2', closed: null, chainDepth: 1,
       reactions: [
         { emoji: '👍', count: 3, reacted: true },
         { emoji: '🔥', count: 0, reacted: false },
         { emoji: '👀', count: 0, reacted: false },
       ],
     }
-    const folded = foldSuccessionChains([p1, p2])
-    expect(folded).toHaveLength(1)
-    expect(folded[0]!.head.id).toBe('p-new')
-    expect(folded[0]!.predecessors.map((x) => x.id)).toEqual(['p-old'])
+    const other: BoardPostItem = { ...p1, id: 'p-other', title: 'Another Spec' }
+    const single: BoardPostItem = { ...p2, id: 'p-single', successionChainRootId: null, chainDepth: 0 }
+    const folded = foldSuccessionChains([p1, single, p2, other])
+    expect(folded.map((entry) => entry.head.id)).toEqual(['p-single', 'p-new'])
+    expect(folded[1]!.predecessors.map((x) => x.id)).toEqual(['p-old', 'p-other'])
+
+    // A closed post older than the ones the server reads chains from has no chain; its successor may have one.
+    const beforeChains: BoardPostItem = { ...p1, id: 'p-older', successionChainRootId: null, closed: { ...p1.closed!, successorId: 'p-old' } }
+    const joined = foldSuccessionChains([p2, p1, beforeChains])
+    expect(joined.map((entry) => [entry.head.id, entry.predecessors.map((x) => x.id)])).toEqual([['p-new', ['p-old', 'p-older']]])
+    const ring = ['p-a', 'p-b'].map((id, i): BoardPostItem =>
+      ({ ...beforeChains, id, closed: { ...p1.closed!, successorId: i === 0 ? 'p-b' : 'p-a' } }))
+    expect(foldSuccessionChains(ring).map((entry) => entry.head.id)).toEqual(['p-a', 'p-b'])
 
     const parts = partitionReactions(p2.reactions, p2.supportedReactionEmojis)
     expect(parts.active.map((r) => r.emoji)).toEqual(['👍'])
@@ -527,7 +506,7 @@ describe('workspaces/knowledge', () => {
       origin: i === 0 ? { turnRef: null, source: 'masc_board_post' } : null,
       hearth: 'engineering',
       postKind: 'HUMAN',
-      isSignal: i !== 1,
+      successionChainRootId: null, chainDepth: 0, isSignal: i !== 1,
       votes: 4,
       replyCount: 0,
       createdAtIso: '2026-11-24T05:00:00Z',
@@ -548,7 +527,7 @@ describe('workspaces/knowledge', () => {
     const reactCalls: unknown[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths(manyHearths)
       if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
       if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts(rawPosts)
@@ -617,7 +596,7 @@ describe('workspaces/knowledge', () => {
   it('opens a legacy Board deep link even when the post is outside the current feed', async () => {
     const post = gqlBoardPostRow({ postId: 'archived-1', title: 'Archived post title', body: 'Direct lookup', author: 'librarian' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
       if (gql?.op === 'BoardTabPostsQuery') {
@@ -650,7 +629,7 @@ describe('workspaces/knowledge', () => {
       const label = (h: { name: string; count: number }) => `${h.name}:#${h.name} (${h.count})`
       let hearthReads = 0
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const gql = parseGraphqlOp(input, init)
+        const gql = parseGraphqlRequest(input, init)
         if (gql?.op === 'BoardTabHearthsQuery') {
           hearthReads += 1
           return gqlBoardHearths(hearthReads === 1 ? hearths : hearths.filter((h) => h.name !== 'arch'))
@@ -698,7 +677,7 @@ describe('workspaces/knowledge', () => {
     try {
       const post = gqlBoardPostRow({ postId: 'post-a', title: 'Post A', body: 'Body A', author: 'sangsu', hearth: 'arch', votes: 1, replyCount: 0, createdAtIso: '2026-11-24T05:00:00Z' })
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const gql = parseGraphqlOp(input, init)
+        const gql = parseGraphqlRequest(input, init)
         if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
         if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
         if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post], { hasMore: true, filteredOutCount: 14, signalScanTruncated: skipped })
@@ -732,7 +711,7 @@ describe('workspaces/knowledge', () => {
   it.each([false, true])('shows absence for a Board deep link with BoardPostNotFound (cached post: %s)', async (cachedPost) => {
     const post = gqlBoardPostRow({ postId: 'post-missing', title: 'Stale Board title', body: 'Stale content', author: 'librarian' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
       if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts(cachedPost ? [post] : [])
@@ -762,7 +741,7 @@ describe('workspaces/knowledge', () => {
         commentPosts.push(JSON.parse(String(init.body)))
         return pendingReply
       }
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
       if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([postA, postB])
@@ -861,7 +840,7 @@ describe('workspaces/knowledge', () => {
         votePayloads.push(JSON.parse(String(init.body)) as Record<string, unknown>)
         return jsonResponse({ ok: true })
       }
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post])
       if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([{ name: 'architecture', count: 1 }])
       if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
@@ -887,9 +866,9 @@ describe('workspaces/knowledge', () => {
     )
     await flushUi(10)
 
-    expect(fetchedUrls.some((u) => u.includes('BoardTabPostsQuery'))).toBe(true)
-    expect(fetchedUrls.some((u) => u.includes('BoardTabSubBoardsQuery'))).toBe(true)
-    expect(fetchedUrls.some((u) => u.includes('BoardTabPostQuery'))).toBe(true)
+    expect(fetchedUrls.some((u) => graphqlOperation(u) === 'BoardTabPostsQuery')).toBe(true)
+    expect(fetchedUrls.some((u) => graphqlOperation(u) === 'BoardTabSubBoardsQuery')).toBe(true)
+    expect(fetchedUrls.some((u) => graphqlOperation(u) === 'BoardTabPostQuery')).toBe(true)
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/dashboard/board'))).toBe(false)
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/board/'))).toBe(false)
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/board?'))).toBe(false)
@@ -912,7 +891,7 @@ describe('workspaces/knowledge', () => {
     expect(votePayloads).toEqual([{ post_id: 'ma-post-1', direction: 'up', voter: 'acct-worker-42' }])
 
     // Observer board_changed event re-reads the open post
-    const detailReads = () => fetchedUrls.filter((u) => u.includes('BoardTabPostQuery')).length
+    const detailReads = () => fetchedUrls.filter((u) => graphqlOperation(u) === 'BoardTabPostQuery').length
     const before = detailReads()
     for (const listener of listeners) {
       listener({
@@ -959,7 +938,7 @@ describe('workspaces/knowledge', () => {
         deletes.push(JSON.parse(String(init.body)) as Record<string, unknown>)
         return jsonResponse({ ok: true, post_id: 'del-post-1', applied: true, persistence: 'durable' })
       }
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post])
       if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([{ name: 'architecture', count: 1 }])
       if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
@@ -1009,7 +988,7 @@ describe('workspaces/knowledge', () => {
       createdAtIso: '2026-11-24T05:00:00Z',
     })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'BoardTabHearthsQuery') return jsonResponse({ error: 'source temporarily unavailable' }, 503)
       if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoardsUnavailable('sub-board store offline')
       if (gql?.op === 'BoardTabPostQuery' && gql.vars.id === 'filter-post-1') return gqlBoardPostFound(post, [])
@@ -1031,7 +1010,7 @@ describe('workspaces/knowledge', () => {
   it('keeps the way back to all hearths when the hearth list fails under a selected hearth', async () => {
     let hearthsUp = true
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'BoardTabHearthsQuery') {
         return hearthsUp
           ? gqlBoardHearths([{ name: 'architecture', count: 1 }])
@@ -1092,7 +1071,7 @@ describe('workspaces/knowledge', () => {
   it('shows Wiki lint and revision-log failures and recovers on retry', async () => {
     let indexAttempts = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         if (++indexAttempts === 3) return jsonResponse({ error: 'lint denied' }, 403)
         return gqlWikiIndex([])
@@ -1137,7 +1116,7 @@ describe('workspaces/knowledge', () => {
   it('retires a successful Lint report when its refresh is absent', async () => {
     let indexAttempts = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         indexAttempts += 1
         return indexAttempts === 3 ? jsonResponse({ error: 'wiki index removed' }, 404) : gqlWikiIndex([])
@@ -1161,7 +1140,7 @@ describe('workspaces/knowledge', () => {
     let finishSearch!: (response: Response) => void
     const searchResponse = new Promise<Response>((resolve) => { finishSearch = resolve })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'WikiSearchQuery') return searchResponse
       if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) return gqlWikiIndex([])
       return jsonResponse({})
@@ -1194,7 +1173,7 @@ describe('workspaces/knowledge', () => {
     let finishSearch!: (response: Response) => void
     const searchResponse = new Promise<Response>((resolve) => { finishSearch = resolve })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'WikiSearchQuery') return searchResponse
       if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) return jsonResponse({ error: 'wiki index unavailable' }, 404)
       return jsonResponse({})
@@ -1230,7 +1209,7 @@ describe('workspaces/knowledge', () => {
   async function mountWikiLint(overrides: Record<string, unknown>): Promise<readonly string[]> {
     const operations: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op) operations.push(gql.op)
       if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         const findings = Array.isArray(overrides.findings) ? overrides.findings.length : 0
@@ -1285,7 +1264,7 @@ describe('workspaces/knowledge', () => {
       gqlWikiPage(slug, { title, summary: `${slug} summary`, bodyMarkdown: body })
 
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return Promise.resolve(gqlWikiIndex([
           gqlWikiRow('page-a', { title: 'Page A', updated: '2026-11-24T05:01:00Z', sha256: 'sha-a' }),
@@ -1350,7 +1329,7 @@ describe('workspaces/knowledge', () => {
     })
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'WikiTabSaveMutation') {
         putCount += 1
         putBodies.push(gql.vars.input)
@@ -1691,7 +1670,7 @@ describe('workspaces/knowledge', () => {
     )
     await flushUi()
 
-    container.querySelector<HTMLButtonElement>('section[aria-label="세계 기억 읽기"] .wc-header button')!.click()
+    container.querySelector<HTMLButtonElement>('section[aria-label="공유 기억 읽기"] .wc-controls > button')!.click()
     await flushUi()
     expect(fetchedUrls).toContain('/api/v1/memory/diff?scope=world&window=24h')
     expect(container.textContent).toContain('main is squash-only')
@@ -1715,7 +1694,7 @@ describe('workspaces/knowledge', () => {
     const refresh = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === '새로고침')!
     worldAvailable = false
     refresh.click()
-    await vi.waitFor(() => expect(container.textContent).toContain('World Memory 조회 실패'))
+    await vi.waitFor(() => expect(container.textContent).toContain('공유 기억 조회 실패'))
     expect(container.textContent).toContain('+1 / ~0 / -0')
     expect(container.querySelector('[aria-label="Temporal Memory Diff"]')?.textContent).toContain('fact_id')
     worldAvailable = true
@@ -1796,7 +1775,7 @@ describe('workspaces/knowledge', () => {
           id: 'c-new', post_id: postId, comment_offset: 41, comments_total: 42,
         }) }, 201)
       }
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
       if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post])
@@ -1864,7 +1843,7 @@ describe('workspaces/knowledge', () => {
     const comment = gqlBoardCommentRow({ commentId: 'older-reply', postId, parentId: null, author: 'keeper', content: 'Cited evidence' })
     const reads: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
       if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post])
@@ -1904,7 +1883,7 @@ describe('workspaces/knowledge', () => {
       replyCount: 2,
     })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([{ name: 'ops', count: 1 }])
       if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
       if (gql?.op === 'BoardTabPostQuery' && gql.vars.id === 'post-aud') {
@@ -1996,7 +1975,7 @@ describe('workspaces/knowledge', () => {
     const requestedOffsets: number[] = []
     const requestedLimits: number[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
       if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post])
@@ -2095,7 +2074,7 @@ describe('workspaces/knowledge', () => {
     let failOffset40 = false
     const requestedLimits: number[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
       if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post])
@@ -2191,7 +2170,7 @@ describe('workspaces/knowledge', () => {
     })
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
       if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post])
@@ -2318,7 +2297,7 @@ describe('workspaces/knowledge', () => {
     })
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([{ name: 'music', count: 1 }])
       if (gql?.op === 'BoardTabSubBoardsQuery') {
         return gqlBoardSubBoards([
@@ -2379,7 +2358,7 @@ describe('workspaces/knowledge', () => {
   it('keeps Wiki filters and links compact and shares the Memory time window', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return gqlWikiIndex([
           gqlWikiRow('design-notes', {
@@ -2460,15 +2439,18 @@ describe('workspaces/knowledge', () => {
     expect(linksDisclosure?.open).toBe(false)
     expect(linksDisclosure?.querySelector('summary')?.textContent).toContain('Backlinks 1 · Outgoing 1')
 
-    // Memory tab removes duplicate timeWindow chips and collapses Temporal Diff raw JSON
+    // Memory tab collapses Temporal Diff raw JSON
     render(null, { container })
     resourceCache.clearAll()
     render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(3)
 
-    expect(container.querySelector('[aria-label="전역 시간 창 (timeWindow)"]')).toBeNull()
-    container.querySelector<HTMLButtonElement>('section[aria-label="세계 기억 읽기"] .wc-header button')!.click()
+    // The top bar picks the period; the screen has no second picker, in the list or in the details.
+    const periodButtons = () => [...container.querySelectorAll('button')].filter((button) => /^(24|7|30)(시간|일|h|d)$/.test(button.textContent!.trim()))
+    expect(periodButtons()).toEqual([])
+    container.querySelector<HTMLButtonElement>('section[aria-label="공유 기억 읽기"] .wc-controls > button')!.click()
     await flushUi()
+    expect(periodButtons()).toEqual([])
     const diffTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
       .find((b) => b.textContent?.includes('Temporal Diff'))!
     diffTab.click()
@@ -2516,7 +2498,7 @@ describe('workspaces/knowledge', () => {
 
   it('Wiki pane switch: a new page given up shows the list, not the page that was selected before it', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return gqlWikiIndex([gqlWikiRow('page-a', { title: 'Page A' })])
       }
@@ -2557,7 +2539,7 @@ describe('workspaces/knowledge', () => {
 
   it('Board opens on the detail pane for a link to a post, where a post that cannot be read says so', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
       if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([])
@@ -2577,7 +2559,7 @@ describe('workspaces/knowledge', () => {
 
   it('Wiki opens on the detail for a link to one page', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return gqlWikiIndex([
           gqlWikiRow('page-a', { title: 'Page A' }),
@@ -2713,7 +2695,7 @@ describe('workspaces/knowledge', () => {
 
   describe('a link to one item, and the list read again', () => {
     const wikiFetch = (slugs: readonly string[]) => vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return gqlWikiIndex(slugs.map((slug) => gqlWikiRow(slug, { title: `Title of ${slug}` })))
       }
@@ -2826,7 +2808,7 @@ describe('workspaces/knowledge', () => {
 
   it('Wiki pane switch: a search result, a lint finding and a log entry each show their page, picked again or not', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'WikiSearchQuery') {
         return gqlWikiSearch([
           {
@@ -2919,7 +2901,7 @@ describe('workspaces/knowledge', () => {
       csrfToken: 'csrf-worker',
     })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'WikiPageDetailQuery' && gql.vars.slug === 'ops-runbook') {
         return gqlWikiPage('ops-runbook', {
           title: 'Ops Runbook',
@@ -2970,7 +2952,7 @@ describe('workspaces/knowledge', () => {
   it('surfaces explicit decode errors for malformed non-array Wiki payloads instead of showing empty states', async () => {
     let indexAttempts = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'WikiTabIndexQuery') {
         indexAttempts += 1
         return jsonResponse({
@@ -3033,7 +3015,7 @@ describe('workspaces/knowledge', () => {
 
   it('rejects non-object Wiki search items', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'WikiSearchQuery') {
         return jsonResponse({
           data: {
@@ -3086,7 +3068,7 @@ describe('workspaces/knowledge', () => {
   it('surfaces a null Wiki index page as a decode error', async () => {
     // Wiki index pages: [null] must surface explicit decode alert instead of crashing or coercing to empty
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (parseGraphqlOp(input, init)?.op === 'WikiTabIndexQuery') {
+      if (parseGraphqlRequest(input, init)?.op === 'WikiTabIndexQuery') {
         return jsonResponse({
           data: {
             wikiIndex: {
@@ -3131,7 +3113,7 @@ describe('workspaces/knowledge', () => {
       if (isPublishedArtifactsListGqlUrl(url)) {
         return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [], diagnostics: [] }))
       }
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
       if (gql?.op === 'BoardTabPostsQuery') {
@@ -3223,7 +3205,7 @@ describe('workspaces/knowledge', () => {
     const post2 = gqlBoardPostRow({ postId: 'p-nav-2', title: 'Second post', body: 'Two', author: 'beta', hearth: 'ops', createdAtIso: '2026-11-26T00:01:00Z', replyCount: 0 })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
       if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post1, post2])
@@ -3231,7 +3213,7 @@ describe('workspaces/knowledge', () => {
         const picked = gql.vars.id === 'p-nav-2' ? post2 : post1
         return gqlBoardPostFound(picked, [])
       }
-      if (url.includes('WikiTabIndexQuery')) {
+      if (graphqlOperation(url, init) === 'WikiTabIndexQuery') {
         return jsonResponse({
           data: {
             wikiIndex: {
@@ -3332,7 +3314,7 @@ describe('workspaces/knowledge', () => {
         replyCount: 0,
       }))
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const gql = parseGraphqlOp(input, init)
+        const gql = parseGraphqlRequest(input, init)
         if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
         if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
         if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts(posts)

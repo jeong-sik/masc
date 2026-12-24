@@ -25,6 +25,9 @@ type failure =
   { kind : failure_kind
   ; detail : string
   ; outcome_ref : string option
+  ; issue : Connector_laws.issue option
+    (** The public notice recorded at failure. [None] means no classification
+        was recorded, even when [detail] resembles a public tag. *)
   }
 
 type state =
@@ -98,9 +101,14 @@ val public_failure_message : failure_kind -> string
 (** Fixed public message selected only by the closed failure kind. It never
     accepts a diagnostic, filesystem path or provider error payload. *)
 
+val public_failure_detail : failure -> string
+(** The recorded notice's message, or {!public_failure_message} when the
+    failure has no notice. Never returns the private diagnostic. *)
+
 val to_public_json : t -> Yojson.Safe.t
 (** Public operation state. Failed operations expose the typed failure code,
-    fixed safe message and their operation identity as [incident_id]. Private
+    optional [issue] tag, fixed safe message and their operation identity as
+    [incident_id]. Private
     failure diagnostics and diagnostic outcome references are omitted; the
     original immutable operation remains available to internal consumers.
     Queued/running/success/cancel state and caller-owned source/input are

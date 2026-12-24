@@ -24,8 +24,33 @@ let anything_else_is_refused () =
     [`String "succeeded"; `String "Confirmed"; `String ""; `Null; `Bool true;
      `Assoc ["status", `String "confirmed"]]
 
+let receipt transfer result expected () =
+  let output = `Assoc ["revision", `Int 7] in
+  let actual = Wire.worker_answer transfer ~result ~output in
+  let field name = Yojson.Safe.Util.member name actual in
+  Alcotest.(check (result status string)) "observed outcome"
+    (Ok expected) (Wire.status_of_json (field "status"));
+  Alcotest.(check bool) "payload or refusal" true
+    (Yojson.Safe.equal (Result.fold ~ok:Fun.id ~error:Fun.id result) (field "result"));
+  Alcotest.(check bool) "observation" true (Yojson.Safe.equal output (field "output"))
+
+let receipts =
+  let open Wire in
+  let answer = Ok (`Assoc ["value", `Int 0]) in
+  let refused = Error (`Assoc ["reason", `String "unavailable"]) in
+  let case name transfer result expected =
+    Alcotest.test_case name `Quick (receipt transfer result expected)
+  in
+  [ case "read" Not_attempted answer Package_confirmed
+  ; case "refused" Not_attempted refused Package_failed_before_effect
+  ; case "unacknowledged" Started refused Package_outcome_unknown
+  ; case "prepared before sync" Started answer Package_outcome_unknown
+  ; case "lost answer" Completed refused Package_outcome_unknown
+  ; case "synced" Completed answer Package_confirmed ]
+
 let () =
   Alcotest.run "lane_action_wire"
     [ "status", [ Alcotest.test_case "names" `Quick names_are_the_contract
                 ; Alcotest.test_case "round trip" `Quick every_outcome_reads_back
-                ; Alcotest.test_case "refusal" `Quick anything_else_is_refused ] ]
+                ; Alcotest.test_case "refusal" `Quick anything_else_is_refused ]
+    ; "receipt", receipts ]

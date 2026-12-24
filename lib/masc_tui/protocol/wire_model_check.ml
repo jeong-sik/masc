@@ -22,6 +22,7 @@ type outcome =
       detail : string option;
     }
   | Cannot_be_asked of Wire_models_answer.refusal list
+  | Unread of string
 
 type event = { step : int; outcome : outcome }
 
@@ -80,6 +81,9 @@ let decode ~event json =
   match event with
   | "step" ->
       let* step = required_nonnegative_int_field json "step" in
-      let* outcome = outcome json in
+      (* What comes for the other steps is still told. *)
+      let outcome =
+        match outcome json with Ok outcome -> outcome | Error problem -> Unread problem
+      in
       Ok { step; outcome }
   | other -> Error (Printf.sprintf "event: unknown value %S" other)

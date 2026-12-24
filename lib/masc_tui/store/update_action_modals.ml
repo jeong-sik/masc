@@ -2,21 +2,14 @@ open Masc_tui_core
 open Masc_tui_protocol
 open Update_action_reads
 
-let open_custom_inline_modal ?setup_key_scope_id ~(kind : Nav.inline_action_kind) (m : Model.t)
+let open_custom_inline_modal ~(kind : Nav.inline_action_kind) (m : Model.t)
     (fields : Model.modal_form_field list) =
-  let modal = { (Model.inline_modal_for kind) with fields; setup_key_scope_id } in
-  (* A form opened from the account overlay returns to it, as
-     [Update_nav.open_inline_modal] does. *)
-  let return_overlay =
-    if Option.equal Nav.equal_overlay m.nav.overlay (Some Nav.Account) then
-      Some Nav.Account
-    else None
-  in
+  let modal = { (Model.inline_modal_for kind) with fields } in
   let nav =
     {
       m.nav with
       overlay = Some (Nav.Inline_action kind);
-      return_overlay;
+      return_overlay = None;
       filter_focused = false;
       sidebar_focused = false;
       modal_edit_cursor = String.length (Model.modal_active_field_value modal);
@@ -119,7 +112,7 @@ let open_memory_act_modal (m : Model.t) ~(keeper_default : string) =
    again. The page it opens on becomes the edit's base, so the save names the
    revision the form's text came from. *)
 let open_wiki_edit_modal ~now (m : Model.t) ~(slug : string) =
-  match Knowledge_store.wiki_page_for ~slug m.knowledge with
+  match Knowledge_documents_store.wiki_page_for ~slug m.knowledge with
   | Observed.Value { data = d; freshness = Observed.Fresh; _ } ->
       (Model.open_wiki_edit_modal_for_detail d m, [])
   | Observed.Value { freshness = Observed.Stale; _ } | Observed.Loading _ | Observed.Absent
@@ -127,7 +120,7 @@ let open_wiki_edit_modal ~now (m : Model.t) ~(slug : string) =
       let m =
         {
           m with
-          knowledge = Knowledge_store.request_wiki_edit ~slug m.knowledge;
+          knowledge = Knowledge_documents_store.request_wiki_edit ~slug m.knowledge;
         }
       in
       ( Model.with_toast ~now ~level:Model.Toast_info
@@ -144,28 +137,28 @@ let open_wiki_edit_modal ~now (m : Model.t) ~(slug : string) =
             { epoch = m.epoch; req = Cmd.Get_wiki_page { page = slug } };
         ] )
 
-let default_task_transition_action (tk : Wire_work.task) =
+let default_task_transition_action (tk : Wire_tasks.task) =
   match tk.status with
-  | Wire_work.Todo -> "claim"
-  | Wire_work.Claimed _ -> "start"
-  | Wire_work.InProgress _ -> "submit_for_verification"
-  | Wire_work.AwaitingVerification _ | Wire_work.Done _ | Wire_work.Cancelled _
+  | Wire_tasks.Todo -> "claim"
+  | Wire_tasks.Claimed _ -> "start"
+  | Wire_tasks.InProgress _ -> "submit_for_verification"
+  | Wire_tasks.AwaitingVerification _ | Wire_tasks.Done _ | Wire_tasks.Cancelled _
     ->
       "release"
 
-let open_task_transition_modal ~now (m : Model.t) (tk : Wire_work.task) =
+let open_task_transition_modal ~now (m : Model.t) (tk : Wire_tasks.task) =
   match tk.status with
-  | Wire_work.Done _ | Wire_work.Cancelled _ ->
+  | Wire_tasks.Done _ | Wire_tasks.Cancelled _ ->
       ( Model.with_toast ~now ~level:Model.Toast_warning
           (Say.make
              ~ko:"완료·취소된 작업은 상태를 전환할 수 없습니다"
              ~en:"Finished or cancelled tasks cannot be transitioned")
           m
       , [] )
-  | Wire_work.Todo
-  | Wire_work.Claimed _
-  | Wire_work.InProgress _
-  | Wire_work.AwaitingVerification _ ->
+  | Wire_tasks.Todo
+  | Wire_tasks.Claimed _
+  | Wire_tasks.InProgress _
+  | Wire_tasks.AwaitingVerification _ ->
       let kind = Nav.Task_transition_form { task_id = tk.id } in
       let modal0 = Model.inline_modal_for kind in
       let def_act = default_task_transition_action tk in
@@ -195,19 +188,19 @@ let open_task_transition_modal ~now (m : Model.t) (tk : Wire_work.task) =
       ( { m with nav; drafts; config; inline_modal = Some modal; ask_modal }
       , [] )
 
-let open_task_link_goal_modal ~now (m : Model.t) (tk : Wire_work.task) =
+let open_task_link_goal_modal ~now (m : Model.t) (tk : Wire_tasks.task) =
   match tk.status with
-  | Wire_work.Done _ | Wire_work.Cancelled _ ->
+  | Wire_tasks.Done _ | Wire_tasks.Cancelled _ ->
       ( Model.with_toast ~now ~level:Model.Toast_warning
           (Say.make ~ko:"완료·취소된 작업은 목표에 연결할 수 없습니다"
              ~en:"Finished or cancelled tasks cannot be linked to a goal")
           m
       , [] )
-  | Wire_work.Todo
-  | Wire_work.Claimed _
-  | Wire_work.InProgress _
-  | Wire_work.AwaitingVerification _ -> (
-      match Wire_work.check_goal_link_assignable tk with
+  | Wire_tasks.Todo
+  | Wire_tasks.Claimed _
+  | Wire_tasks.InProgress _
+  | Wire_tasks.AwaitingVerification _ -> (
+      match Wire_tasks.check_goal_link_assignable tk with
       | Error detail ->
           ( Model.with_toast ~now ~level:Model.Toast_warning
               (Say.make
@@ -218,8 +211,8 @@ let open_task_link_goal_modal ~now (m : Model.t) (tk : Wire_work.task) =
       | Ok () ->
           Update_nav.open_inline_modal m (Nav.Task_link_goal { task_id = tk.id }))
 
-let open_goal_upsert_modal (m : Model.t) ?(goal : Wire_work.goal option) () =
-  let id_opt = Option.map (fun (g : Wire_work.goal) -> g.id) goal in
+let open_goal_upsert_modal (m : Model.t) ?(goal : Wire_goals.goal option) () =
+  let id_opt = Option.map (fun (g : Wire_goals.goal) -> g.id) goal in
   let kind = Nav.Goal_upsert_form id_opt in
   let modal0 = Model.inline_modal_for kind in
   let modal =
@@ -263,9 +256,9 @@ let open_board_comment_for_selected (m : Model.t) =
   | Some p ->
       if
         Model.is_board_detail_active m
-        && m.knowledge.thread_view = Knowledge_store.Thread_comments
+        && m.knowledge.thread_view = Knowledge_state.Thread_comments
       then
-        match Knowledge_store.selected_thread_comment ~post_id:p.id m.knowledge with
+        match Knowledge_board_store.selected_thread_comment ~post_id:p.id m.knowledge with
         | Some tc ->
             Update_nav.open_inline_modal m
               (Nav.Board_comment
@@ -432,53 +425,3 @@ let open_connector_form_populated (m : Model.t) =
   in
   let config = Config_store.cancel_edit_field m.config in
   ({ m with nav; drafts; config; inline_modal = Some modal }, [])
-
-let open_setup_account_key_modal (m : Model.t) ?(integration_default = "")
-    ?expected_scope_id () =
-  let next, cmds =
-    open_custom_inline_modal ?setup_key_scope_id:expected_scope_id
-      ~kind:Nav.Setup_account_key_form m
-      [
-        {
-          key = "setup_key_integration";
-          label =
-            Say.make ~ko:"프로바이더/통합 ID (예: anthropic, openai, gemini)"
-              ~en:"Integration ID (e.g. anthropic, openai, gemini)";
-          value = integration_default;
-          required = true;
-          secret = false;
-        };
-        {
-          key = "setup_key_secret";
-          label = Say.make ~ko:"API 키" ~en:"API key";
-          value = "";
-          required = true;
-          secret = true;
-        };
-      ]
-  in
-  (* The key is saved on the revision of the settings it was typed over. *)
-  let revision =
-    match next.runtime.runtime_config_raw with
-    | Observed.Value { freshness = Observed.Fresh; _ } | Observed.Loading _ -> []
-    | Observed.Value { freshness = Observed.Stale; _ }
-    | Observed.Absent | Observed.Unreported | Observed.Failed _ ->
-        [ Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_runtime_config_raw } ]
-  in
-  (next, cmds @ revision)
-
-let open_setup_login_modal (m : Model.t) ?(integration_default = "") () =
-  let integration =
-    {
-      Model.key = "setup_login_integration";
-      label =
-        Say.make ~ko:"로그인 통합 ID (claude | codex)"
-          ~en:"Login integration ID (claude | codex)";
-      value =
-        (if String.equal (String.trim integration_default) "" then "claude"
-         else integration_default);
-      required = true;
-      secret = false;
-    }
-  in
-  open_custom_inline_modal ~kind:Nav.Setup_login_start_form m [ integration ]

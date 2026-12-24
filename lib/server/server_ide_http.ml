@@ -29,13 +29,20 @@ let resolve_ide_scope_for_query = Server_ide_scope.resolve_ide_scope_for_query
 
 let json_ok data = `Assoc [ "ok", `Bool true; "data", data ]
 
+(* A read parses every tool-call row in the day files its window touches, so
+   its cost is a straight line in days: measured over the rows of
+   2026-08-22..24, one Keeper's changes took 4.4s over 24h, 8.3s over 48h and
+   11.0s over 72h. Three days is what an operator can wait for. *)
+let default_window_hours = 24.0
+let max_window_hours = 72.0
+
 let file_activity_window_hours uri =
   match Uri.get_query_param uri "window_hours" with
-  | None -> Ok Server_dashboard_http_keeper_api.file_changes_default_window_hours
+  | None -> Ok default_window_hours
   | Some raw -> (
       match float_of_string_opt (String.trim raw) with
       | Some hours when hours > 0. ->
-        Ok (Float.min hours Server_dashboard_http_keeper_api.file_changes_max_window_hours)
+        Ok (Float.min hours max_window_hours)
       | Some _ | None ->
         Error (Printf.sprintf "window_hours must be a positive number: %s" raw))
 
@@ -485,10 +492,9 @@ let add_routes router =
             let data = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
               repository_activity_json ~repo_id ~codebase ~window_hours) in
             Http.Response.json_value ~compress:true ~request (json_ok data) reqd)
-  (* Same data, same gate as [/api/v1/keepers/:name/file-changes]: every
-     row carries the exact text a keeper wrote (before/after strings, whole
-     file bodies), fleet-wide over the window. A public read here was a
-     second door onto content the keeper route keeps behind CanAdmin. *)
+  (* Every row carries the exact text a Keeper wrote (before and after
+     strings, whole file bodies), fleet-wide over the window, so the read
+     needs [CanAdmin]. *)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/ide/file-activity" (fun state _agent_name request reqd ->
         let uri = Uri.of_string request.target in
         match required_query_param uri "file_path", file_activity_window_hours uri with

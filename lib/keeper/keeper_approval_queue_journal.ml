@@ -5,6 +5,7 @@ open Keeper_approval_queue_registry
 open Keeper_approval_queue_persist
 
 type resolve_error =
+  | Human_resolution_required of string
   | Not_found of string
   | Already_resolved of string
   | Delivery_failed of
@@ -17,6 +18,8 @@ type resolve_error =
       }
 
 let resolve_error_to_string = function
+  | Human_resolution_required id ->
+    Printf.sprintf "approval %s requires one decision from an identified human" id
   | Not_found id -> Printf.sprintf "approval %s not found" id
   | Already_resolved id -> Printf.sprintf "approval %s already resolved" id
   | Delivery_failed { approval_id; reason } ->
@@ -89,10 +92,39 @@ type prepared_resolution =
   | Newly_journaled of persisted_delivery
   | Previously_journaled of persisted_delivery
 
-let journal_resolution ~base_path ~id ~decision ~source ~remember_rule ~rule_expires_at ~created_by =
+type resolution_origin =
+  | Reviewed_by of Authz_types.User_id.t
+  | Policy_decision of Keeper_approval_queue_rules_types.decision_source * string option
+
+let resolution_identity = function
+  | Reviewed_by user ->
+    Keeper_approval_queue_rules_types.Human_operator, Some (Authz_types.User_id.to_string user)
+  | Policy_decision (source, created_by) -> source, created_by
+;;
+
+let journal_resolution ~expected_keeper ~origin ~base_path ~id ~decision ~remember_rule ~rule_expires_at =
+  let source, created_by = resolution_identity origin in
+  (* A person's answer arrives with the account that gave it. A policy can
+     only bring the judge's. *)
+  let may_answer operation =
+    let module Grant = Keeper_approval_queue_grant in
+    match
+      origin, Grant.review_answer ~operation ~source ~created_by ~remember_rule
+    with
+    | Reviewed_by _, Some (Grant.Answered_by_person _)
+    | Policy_decision _, Some Grant.Answered_by_judge -> true
+    | Reviewed_by _, (Some Grant.Answered_by_judge | None)
+    | Policy_decision _, (Some (Grant.Answered_by_person _) | None) -> false
+  in
   with_pending_store_lock (fun () ->
     match resolution_target_unlocked ~base_path ~id with
     | Error _ as error -> error
+    | Ok (Pending_resolution entry | Journaled_resolution { entry; _ })
+      when not (String.equal entry.keeper_name expected_keeper) -> Error (Not_found id)
+    | Ok (Pending_resolution entry | Journaled_resolution { entry; _ })
+      when Keeper_gate_types.is_scoped_review entry.tool_name
+           && not (may_answer entry.tool_name) ->
+      Error (Human_resolution_required id)
     | Ok (Journaled_resolution delivery) -> Ok (Previously_journaled delivery)
     | Ok (Pending_resolution entry) ->
       let open Result.Syntax in

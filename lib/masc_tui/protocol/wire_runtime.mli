@@ -1,8 +1,8 @@
 (** Runtime & Telemetry wire codecs: Provider/Model-Free Quotas & Subscription
     Windows vs API Credit Balances (strict [$0 Sub] / [$0 Exhausted] /
     [? Unreported] classification), Efficiency & Prompt Cache % + Dual Token
-    Velocity, Failover Lanes decoupled from Runtime Probe, Exact Lanes,
-    Tool Metrics, Connectors, Browser Lane, and MCP Clients. *)
+    Velocity, the lanes and runtimes a Keeper can be put on, Exact Lanes, Tool
+    Metrics, Connectors, Browser Lane, and MCP Clients. *)
 
 open Masc_tui_core
 
@@ -19,18 +19,12 @@ val exact_lane_run_detail_path : run_id:string -> string
 val setup_inventory_read_path : string
 val setup_credential_path : string
 
-(** Whose account a setup login makes. A person's login makes their own
-    provider account ([/api/v1/setup/accounts/login]); an operator's makes an
-    account Keepers run on ([/api/v1/setup/host-accounts/login], admin). A
-    login's status, input and cancel go under the path that started it. *)
-type setup_login_owner = Setup_login_person | Setup_login_operator
-
-val equal_setup_login_owner : setup_login_owner -> setup_login_owner -> bool
-
-val setup_login_start_path : setup_login_owner -> string
-val setup_login_status_path : setup_login_owner -> login_id:string -> string
-val setup_login_input_path : setup_login_owner -> login_id:string -> string
-val setup_login_cancel_path : setup_login_owner -> login_id:string -> string
+(** A person's login, which makes their own provider account
+    ([/api/v1/setup/accounts/login]). *)
+val setup_login_start_path : string
+val setup_login_status_path : login_id:string -> string
+val setup_login_input_path : login_id:string -> string
+val setup_login_cancel_path : login_id:string -> string
 
 val keeper_costs_path : window_minutes:int -> string
 val keeper_efficiency_path : string
@@ -122,6 +116,7 @@ type usage_window_kind =
 type usage_window_role =
   | Role_gates_model_calls
   | Role_counts_other_use
+  | Role_display_only_credit
   | Role_unclassified_limit
 
 type usage_window_source =
@@ -181,9 +176,6 @@ type credential_source =
   | Source_official_client_home of { client : string; home : string }
   | Source_provider_row of string  (** inline or no credential: the provider row id *)
 
-val credential_source_line : credential_source -> string
-(** One display line naming where the credential lives. *)
-
 type account_usage = {
   scope : string;
   scope_id : string;
@@ -202,11 +194,6 @@ type account_usage = {
 }
 
 type provider_usage_windows = { accounts : account_usage list }
-
-val is_display_only_booster_credit : usage_window -> bool
-(** [true] for Kimi Coding's auxiliary [booster credit balance] wallet row
-    ([Role_counts_other_use]), which is displayed beside gating plan limits
-    and does not bypass a spent gating plan window. *)
 
 val spent_gating_windows :
   is_spent:(usage_window -> bool) -> usage_window list -> usage_window list
@@ -259,6 +246,9 @@ type keeper_cost_row = {
   tokens_missing_samples : int;
   cost_reported_samples : int;
   cost_missing_samples : int;
+  rows_unread : bool;
+      (** Some of the Keeper's turn records could not be read, so the sums are
+          a floor, or [Observed.Failed] when none could. *)
 }
 
 type keeper_costs_window = {
@@ -458,7 +448,7 @@ val decode_runtime_metrics :
   Yojson.Safe.t ->
   (runtime_metrics_snapshot, string) result
 
-(** {1 Failover Lanes & Decoupled Runtime Probe} *)
+(** {1 What a Keeper can be put on} *)
 
 type failover_lane = {
   id : string;
@@ -972,8 +962,8 @@ type lane_addon_ask_row = {
   ask_id : string;
   asked_at : float;
   context : string option;
-  questions : Wire_work.ask_question list;
-  resolution : Wire_work.ask_resolution;
+  questions : Wire_approvals.ask_question list;
+  resolution : Wire_approvals.ask_resolution;
 }
 
 val decode_lane_addon_asks :
@@ -995,7 +985,7 @@ val encode_lane_addon_ask_answer :
   declaration_id:string ->
   ask_id:string ->
   ?session_id:string ->
-  answers:(string * Wire_work.ask_response) list ->
+  answers:(string * Wire_approvals.ask_response) list ->
   unit ->
   Yojson.Safe.t
 
@@ -1027,12 +1017,6 @@ val decode_mcp_clients :
 
 (** {1 Runtime Config, Setup Inventory & Login} *)
 
-type runtime_config_raw_meta = { source_revision : string }
-(** What a write that names the settings it was made on needs of them. *)
-
-val decode_runtime_config_raw_meta :
-  Yojson.Safe.t -> (runtime_config_raw_meta, string) result
-
 type runtime_edit_source = {
   path : string;
   revision : string;
@@ -1050,38 +1034,16 @@ val decode_runtime_edit_commit :
 
 val is_lowercase_sha256_hex : string -> bool
 
-type setup_integration = {
-  id : string;
-  display_name : string;
-  protocol : string option;
-  origin : string;
-  setup_support : string;
-  enabled : bool;
-  credential_kind : string option;
-  host_login : Setup_inventory_graphql_t.setup_host_login;
-  api_key_writable : bool;
-  configured_runtime_ids : string list;
-}
+type setup_integration = { id : string; configured_runtime_ids : string list }
 
-(** The email and plan labels a provider's own login file reports
-    (setup inventory [account_emails]), or why it was not read. Display only. *)
-type setup_account_state =
-  | Account_read of { email : string; plan : string list }
-  | Account_not_read of { cause : string }
-
-type setup_account_email = {
-  integration_id : string;
-  account : setup_account_state;
-}
+(** The email a provider's own login file reports; [None] while the login was
+    not read. *)
+type setup_account_email = { integration_id : string; email : string option }
 
 type setup_inventory = {
-  default_runtime_id : string option;
   integrations : setup_integration list;
   account_emails : setup_account_email list;
 }
-
-val setup_account_line : setup_account_state -> string
-(** [email · plan…] for a read login, [? <cause>] otherwise. *)
 
 val decode_setup_inventory : Yojson.Safe.t -> (setup_inventory, string) result
 
@@ -1131,48 +1093,7 @@ val extract_device_code : string -> string option
     in CLI login output/screen text. *)
 
 val encode_setup_credential :
-  provider_id:string -> secret:string -> source_revision:string ->
-  ?expected_scope_id:string -> unit -> Yojson.Safe.t
-
-(** {1 Account removal ([/api/v1/setup/accounts/removal] and [remove])}
-
-    Removing an official-client account (a Claude Code, Codex or Antigravity
-    sign-in) from runtime.toml. The preview names what the removal changes at
-    one config revision; [remove] commits it only while the file is still
-    that revision. *)
-
-val setup_account_removal_path : string
-val setup_account_remove_path : string
-
-(** One thing a removal changes in runtime.toml. *)
-type account_removal_change =
-  | Removal_table of string  (** a table removed, by its header path *)
-  | Removal_lane_candidate of { lane : string; runtime : string }
-  | Removal_exact_lane_slot of { lane : string; runtime : string }
-  | Removal_media_override of { key : string; runtime : string }
-  | Removal_assignment of { keeper : string; runtime : string }
-      (** the Keeper now routes to the default *)
-
-type account_removal_state =
-  | Removal_removable of {
-      changes : account_removal_change list;
-      login_store : string option;
-          (** the sign-in's store, which stays on disk *)
-    }
-  | Removal_refused of string  (** why the server will not remove it *)
-
-type account_removal_preview = {
-  removal_integration_id : string;
-  removal_revision : string;
-  removal_state : account_removal_state;
-}
-
-val decode_account_removal_preview :
-  Yojson.Safe.t -> (account_removal_preview, string) result
-
-val encode_account_removal_preview : integration_id:string -> Yojson.Safe.t
-val encode_account_remove :
-  integration_id:string -> revision:string -> Yojson.Safe.t
+  provider_id:string -> secret:string -> source_revision:string -> Yojson.Safe.t
 
 val clamp_setup_login_terminal_size :
   rows:int -> columns:int -> (int * int) option
@@ -1182,8 +1103,7 @@ val clamp_setup_login_terminal_size :
     when either dimension is non-positive so the caller omits [terminal_size]. *)
 
 val encode_setup_account_login_start :
-  integration_id:string -> ?expected_scope_id:string -> ?terminal_size:(int * int) ->
-  unit -> Yojson.Safe.t
+  integration_id:string -> ?terminal_size:(int * int) -> unit -> Yojson.Safe.t
 
 (** {1 Addon Package Catalog & Connector Names} *)
 
@@ -1569,6 +1489,19 @@ type presets_listing = {
   unreadable : preset_unreadable list;
 }
 
+(** What a job goes without once runtime.toml says nothing of it. *)
+type preset_job_lack = Preset_detail_graphql_t.preset_job_lack =
+  | Lacks_output_limit  (** It runs only with an output limit of its own. *)
+  | Lacks_model  (** There is no default order to follow. *)
+  | Lacks_able_account  (** No account of the default order can do it. *)
+
+type preset_job_back_to_default =
+      Preset_detail_graphql_t.preset_job_back_to_default = {
+  job : string;
+  on_now : bool;
+  lacks : preset_job_lack option;  (** [None]: it runs in the default order. *)
+}
+
 type preset_detail = {
   name : string;
   description : string;
@@ -1582,15 +1515,35 @@ type preset_detail = {
   keeper_files : string list;
   assignments : (string * string) list;
   lane_ids : string list;
+  jobs_back_to_default : preset_job_back_to_default list option;
+    (** The jobs whose settings a restore takes away. [None] when the server
+        could not read runtime.toml, or take a job out of it. *)
 }
+
+(** What the server says of a file it did replace. *)
+type preset_runtime_warning =
+  | Preset_disk_unconfirmed of string
+      (** Whether the file lasts a crash is not known. *)
+  | Preset_commit_warning of { code : string; detail : string }
+  | Preset_jobs_kept of string
+      (** The internal jobs go by the settings from before, and why. *)
+  | Preset_jobs_idle of string  (** No internal job runs yet, and why. *)
+
+type preset_runtime_outcome =
+  | Preset_runtime_unchanged
+  | Preset_runtime_committed of {
+      comments_lost : bool;  (** Comments stood in what was rewritten. *)
+      warnings : preset_runtime_warning list;
+    }
 
 type preset_restore_report = {
   restored : string;
   autosave : string;
-  runtime_status : string;
+  runtime_outcome : preset_runtime_outcome;
   overrides_applied_count : int;
   instructions_applied_count : int;
-  skipped_count : int;
+  skipped : (string * string) list;
+    (** Each prompt or Keeper the restore left as it was, with the reason. *)
 }
 
 val encode_preset_save : name:string -> description:string -> Yojson.Safe.t

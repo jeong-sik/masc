@@ -768,7 +768,8 @@ let at_witness : FC.out_port -> FC.out_port = function
     | FC.Out_tool_succeeded | FC.Out_tool_failed | FC.Out_utility_fire
     | FC.Out_switch_branch _ | FC.Out_walk_answered | FC.Out_walk_blocked
     | FC.Out_walk_failed | FC.Out_check_passed | FC.Out_check_failed
-    | FC.Out_check_stopped | FC.Out_check_invalid | FC.Out_guest_message ) as
+    | FC.Out_check_stopped | FC.Out_check_invalid | FC.Out_connector_message
+    | FC.Out_connector_answer _ ) as
     port ->
       port
 
@@ -785,8 +786,12 @@ let has_runtime_source ?utilities ?walks (jack : FC.out_jack) =
   Result.is_ok (FC.validate_out_jack ?utilities ?walks jack)
   &&
   match jack.port with
-  (* The guest inbox reads the cable: no event of a producer rings it. *)
-  | FC.Out_utility_fire | FC.Out_switch_branch _ | FC.Out_guest_message -> true
+  (* A utility passes on what reaches it. The host follows a connector path's
+     cables itself, for each connector message and answer: no event of a producer
+     rings them. *)
+  | FC.Out_utility_fire | FC.Out_switch_branch _ | FC.Out_connector_message
+  | FC.Out_connector_answer _ ->
+      true
   | FC.Out_all | FC.Out_turn_closed | FC.Out_approval_requested
   | FC.Out_approval_approved | FC.Out_approval_rejected | FC.Out_task_submitted
   | FC.Out_task_created | FC.Out_task_claimed | FC.Out_task_started

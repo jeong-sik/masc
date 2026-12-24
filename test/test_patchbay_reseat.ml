@@ -3,12 +3,12 @@ module FC = Patchbay_first_class
 let unwrap = function Ok value -> value | Error detail -> Alcotest.fail detail
 let addr raw = unwrap (FC.parse_module_addr raw)
 
-let patch_of body =
+let patch_of ?(operator = false) body =
   let toml =
     Printf.sprintf
       "[patch]\nname = \"Seats\"\ndescription = \"\"\nenabled = false\n\
-       operator_authority = false\n%s"
-      body
+       operator_authority = %b\n%s"
+      operator body
   in
   match Patchbay_toml.parse_toml ~id:"seats" toml with
   | Ok doc -> doc
@@ -141,6 +141,80 @@ let places_left ~seat ~occupant doc =
       Alcotest.fail (Patchbay_toml.parse_error_to_string error)
   | Ok next ->
       Alcotest.failf "the seat's name was left behind:\n%s" (text next)
+
+let test_reseat_approval_rules () =
+  let rule keeper =
+    Printf.sprintf
+      {|[[outside_text]]
+keeper = %S
+writers = ["guest"]
+ask = ["runs_code"]
+|} keeper
+  in
+  let seat = "keeper:reviewer" in
+  let doc = patch_of ~operator:true (rule "reviewer" ^ rule "other") in
+  let next = reseated ~seat ~occupant:"keeper:alice" doc in
+  check_has "policy follows the keeper seat" {|keeper = "alice"|} next;
+  check_lacks "no rule on the placeholder" "reviewer" next;
+  check_has "another keeper's rule stays" {|keeper = "other"|} next;
+  Alcotest.(check (list string)) "only a Keeper can take this seat"
+    [ "outside_text rule 1" ] (places_left ~seat ~occupant:"group:workers" doc)
+
+let test_connector_reviewer_follows_keeper () =
+  let doc =
+    patch_of ~operator:true
+      ({|[[walks]]
+id = "reviewer"
+keeper = "host"
+|}
+       ^ cable ~when_:"writer:guest" "receive" "keeper:host.out.connector_message"
+           "keeper:host.in.connector_turn"
+       ^ cable ~when_:"writer:guest" "send" "keeper:host.out.connector_answer"
+           "keeper:host.in.connector_reply"
+       ^ "review = \"reviewer\"\n")
+  in
+  let next = reseated ~seat:"keeper:host" ~occupant:"keeper:alice" doc in
+  let module Path = Patchbay_connector_path in
+  let refusals =
+    Patchbay_walks.check ~is_operator_keeper:(String.equal "alice")
+      [ (next.id, next.walks, next.cables) ]
+  in
+  Alcotest.(check (list string)) "the reviewer and the reply have the same host"
+    [] (List.map Patchbay_walks.refusal_to_string refusals);
+  let active = [ { next with enabled = true } ] in
+  let carried expected = function
+    | Path.Turned_off _ | Path.Not_wired -> Alcotest.failf "missing cable %s" expected
+    | Path.Carried { patch; cable } ->
+        Alcotest.(check string) "cable at the new Keeper" expected cable.id;
+        patch, cable
+  in
+  let _ = carried "receive" (Path.message_path ~keeper_name:"alice" active) in
+  let patch, cable = carried "send" (Path.answer_path ~keeper_name:"alice" active) in
+  match Path.answer_reviewer patch cable with
+  | Error _ | Ok Patchbay_walks.Not_reviewed -> Alcotest.fail "missing reviewer"
+  | Ok (Patchbay_walks.Reviewed_by reviewer) ->
+      Alcotest.(check (pair string string)) "the reply still goes through the same walk"
+        ("reviewer", "alice") (FC.slug_to_string reviewer.id, reviewer.keeper)
+
+let test_walk_host_only () =
+  let doc =
+    patch_of ~operator:true
+      {|[[walks]]
+id = "first"
+keeper = "author"
+instructions = "Keep author literal."
+[[walks]]
+id = "second"
+keeper = "other"
+|}
+  in
+  let seat = "keeper:author" in
+  let next = reseated ~seat ~occupant:"keeper:alice" doc in
+  Alcotest.(check (list (pair string string))) "only the matching host changes"
+    [ ("alice", "Keep author literal."); ("other", "") ]
+    (List.map (fun (walk : Patchbay_walks.walk) -> walk.keeper, walk.instructions) next.walks);
+  Alcotest.(check (list string)) "a walk needs a Keeper as its host"
+    [ "the host of walk first" ] (places_left ~seat ~occupant:"group:workers" doc)
 
 let test_seat_name_is_not_left_in_a_gate_or_a_filter () =
   (* Every port fits a Keeper, and the patch would parse. The gates would go
@@ -306,6 +380,10 @@ let () =
         ; Alcotest.test_case
             "a seat's name is not left behind in a gate or a filter" `Quick
             test_seat_name_is_not_left_in_a_gate_or_a_filter
+        ; Alcotest.test_case "approval rules follow a Keeper seat" `Quick test_reseat_approval_rules
+        ; Alcotest.test_case "the connector reviewer follows the Keeper" `Quick
+            test_connector_reviewer_follows_keeper
+        ; Alcotest.test_case "a seat named only by a walk needs a Keeper" `Quick test_walk_host_only
         ; Alcotest.test_case "a seat's name is not left behind in a switch" `Quick
             test_seat_name_is_not_left_in_a_switch
         ; Alcotest.test_case "a seat is refused when a port does not fit" `Quick

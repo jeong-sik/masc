@@ -108,8 +108,8 @@ type capabilities =
 [@@deriving show, eq]
 
 (** [providers.<id>] — connection + behavior. Only declared provider fields
-    are accepted. [healthcheck] is provider-owned metadata for the dashboard
-    and installer probes; runtime startup does not use it for admission.
+    are accepted. [healthcheck] is provider-owned metadata for the dashboard's
+    probe; runtime startup does not use it for admission.
     [headers] is retained for per-provider HTTP header injection. *)
 let connect_timeout_s_key = Runtime_number_key.(name Connect_timeout_s)
 let exact_body_timeout_s_key = Runtime_number_key.(name Exact_body_timeout_s)
@@ -301,11 +301,11 @@ type provider =
   ; shared_dispatch : Runtime_generation_dispatch.config option
   ; admission_priority_run_limit : int option
     (** [admission-priority-run-limit]: how many admission permits in a row
-        this provider account may hand to [Priority] requests (the judgment
-        lanes) while a [Standard] request waits for one. The same limit bounds
+        this provider account may hand to [Priority] requests (a person's
+        chat) while a [Standard] request waits for one. The same limit bounds
         combined [Priority]/[Standard] grants while [Background] memory work
         waits, so neither Keeper calls nor maintenance can starve. [None]
-        keeps one arrival-order queue. Declared on the provider because the
+        sets no limit: a waiting [Priority] request always goes first. Declared on the provider because the
         permits are counted per account. It reaches only the bindings that declare
         [max-concurrent]; a provider where no binding can use it, or an
         official-client provider, is refused at load. *)
@@ -567,26 +567,15 @@ let stated_thinking (model : model_spec) =
 (** {1 Layer 3: Binding — provider × model} *)
 
 type cache_retention =
+  Llm_provider.Capability_vocab.cache_retention =
   | Five_minutes
   | One_hour
   | In_memory
   | Twenty_four_hours
 [@@deriving show, eq, enumerate]
 
-let cache_retention_to_string = function
-  | Five_minutes -> "5m"
-  | One_hour -> "1h"
-  | In_memory -> "in_memory"
-  | Twenty_four_hours -> "24h"
-;;
-
-let cache_retention_of_string = function
-  | "5m" -> Some Five_minutes
-  | "1h" -> Some One_hour
-  | "in_memory" -> Some In_memory
-  | "24h" -> Some Twenty_four_hours
-  | _ -> None
-;;
+let cache_retention_to_string = Llm_provider.Capability_vocab.cache_retention_to_string
+let cache_retention_of_string = Llm_provider.Capability_vocab.cache_retention_of_string
 
 type binding =
   { provider_id : string
@@ -1021,8 +1010,9 @@ type config =
     (** [\[runtime.assignments\]] — keeper name → a declared [\[runtime.lanes\]]
         name or a runtime id ["provider.model"]. A lane name is resolved first,
         so a lane whose name is also a runtime id still wins.
-        runtime.toml is the sole SSOT for keeper-to-runtime assignment; keeper
-        TOML does not carry a runtime selector. A keeper absent from this table routes to the default
+        It assigns the operator's Keepers; a person's Keeper takes the runtime
+        the authorization records give it, and keeper TOML carries no runtime
+        selector. An operator Keeper absent from this table routes to the default
         runtime; an assignment naming neither a lane nor a runtime is rejected at
         load ({!Runtime.load_list}), mirroring [\[runtime\].default] validation. The
         id is an opaque binding key here — only the AGENT_CORE adapter parses it into
@@ -1133,12 +1123,7 @@ let binding_key (b : binding) : string =
   Runtime_binding_key.make ~provider_id:b.provider_id ~model_id:b.model_id
 ;;
 
-let alone (config : config) provider binding (order : order) : config =
-  let asked (service : service) =
-    List.exists
-      (fun ({ step; _ } : answered_step) -> Runtime_service.equal service.name step.service)
-      order.steps
-  in
+let alone (config : config) provider binding : config =
   { config with
     providers = [ provider ]
   ; bindings = [ binding ]
@@ -1146,11 +1131,7 @@ let alone (config : config) provider binding (order : order) : config =
   ; spare_lane_id = None
   ; keeper_assignments = []
   ; media = empty_media_overrides
-  ; orders =
-      { config.orders with
-        declared = [ order ]
-      ; services = List.filter asked config.orders.services
-      }
+  ; orders = no_orders
   ; lane_decls = []
   ; exact_output_lane_decls = []
   }

@@ -1015,7 +1015,7 @@ let test_typed_decode_and_refusal_contract () =
     (member "code" bad_json.json |> text);
   Alcotest.(check string) "bad JSON keeps the public error sentence"
     "invalid JSON body" (member "error" bad_json.json |> text);
-  (* Unknown field on open -> 400 invalid_draft_open with fields diagnostics *)
+  (* Unknown field on open -> 400 invalid_draft_open naming the field *)
   let unknown_field =
     Routes.open_draft ~config ~actor:"operator"
       ~body:
@@ -1033,7 +1033,7 @@ let test_typed_decode_and_refusal_contract () =
     (member "code" unknown_field.json |> text);
   Alcotest.(check (list string)) "unknown field names reported"
     [ "extra" ]
-    (member "fields" unknown_field.json |> list_of |> List.map text);
+    (member "unknown" unknown_field.json |> list_of |> List.map text);
   (* Out-of-range revision on open -> 400 invalid_draft_open with field=revision *)
   let bad_rev =
     Routes.open_draft ~config ~actor:"operator"
@@ -1214,6 +1214,9 @@ let test_undecodable_journal_is_not_storage_unavailable () =
   check_refusal "open" (Routes.open_draft ~config ~actor:"operator" ~body:open_body ());
   check_refusal "read"
     (Routes.read ~config ~artifact_id:artifact.id ~generation:None ~since:None);
+  check_refusal "export"
+    (Routes.export_draft ~config ~actor:"operator" ~artifact_id:artifact.id
+       ~body:(Yojson.Safe.to_string (`Assoc [ "format", `String "docx" ])) ());
   let save_body =
     Yojson.Safe.to_string
       (`Assoc

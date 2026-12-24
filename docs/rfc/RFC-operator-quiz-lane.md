@@ -3,7 +3,7 @@ rfc: "operator-quiz-lane"
 title: "Operator quiz: a Lane Add-on writes and grades through its own exact-output lanes"
 status: Draft
 created: 2026-10-20
-updated: 2026-11-11
+updated: 2026-12-23
 author: claude
 related: ["0471", "0465", "cli-runtimes-as-lane-slots", "every-lane-is-one-row-in-one-registry", "schedule-history-and-outcome"]
 ---
@@ -52,7 +52,7 @@ The operator's own words were relayed for O3 and O4 only. O1, O2 and O5-O8 were 
 ### 1.2 Design decisions
 
 - D1. The feature is a Lane Add-on package, `operator-quiz`. It appears in the Lanes list as one `package` row (`docs/spec/00-glossary.md:1374-1384`).
-- D2. Question writing and free-text grading are two exact-output lanes owned by the package: `author` and `grade`. The package ships their JSON Schemas. The operator binds their slots in `runtime.toml`.
+- D2. Question writing and free-text grading are two exact-output lanes owned by the package: `author` and `grade`. The package ships their JSON Schemas. The operator writes their models in `runtime.toml`.
 - D3. The package never calls the host. The host asks the package what it is waiting for and delivers results (§4.4). The package's state says what it waits for. The host's records say what happened.
 - D4. The answer key is on the package's persistent volume before the question exists anywhere the operator can see it.
 - D5. A choice grade is a pure function of the key and the answer. It is never stored.
@@ -109,7 +109,7 @@ Why a test and not a digest: the retrieval-practice literature reports that taki
 - An action carries no sources. Only observations receive `binding` and `sources` (`:74-75`; `lib/lane_addon/lane_addon_worker.ml:531-540`).
 
 **Observations and sources.**
-- Source kinds are `fusion_run`, `snapshot_file`, `msx_capture`, `dos_capture`, `lane_output` and `browser_document` (`lib/lane_addon/lane_addon_sources.mli:8-15`).
+- Source kinds are `snapshot_file`, `msx_capture`, `dos_capture`, `lane_output` and `browser_document` (`lib/lane_addon/lane_addon_sources.mli:8-15`).
 - `snapshot_file` takes an absolute path to a file in a fixed JSON envelope, not an arbitrary file (`lib/lane_addon/lane_addon_sources.ml:101-103`, `:386-397`). The host retains the file bytes as a content-addressed blob (`:398`).
 - Read access has three values: `Operator_configuration`, `Keeper of string` and `Unauthenticated` (`lib/lane_addon/lane_addon_sources.mli:70-72`).
 - No source reads the Board, the wiki, a git repository or GitHub.
@@ -139,7 +139,7 @@ Why a test and not a digest: the retrieval-practice literature reports that taki
 ### 3.2 Model access for packages today: host sampling
 
 - A manifest may declare `[interface] model_access = "host_sampling"` (`lib/lane_addon/lane_addon_manifest.ml:144-151`; `docs/design/lane-addon-model-boundary.md:46-50`).
-- The route comes from `binding.model_route` and resolves through the Keeper runtime candidate order (`[runtime.lanes.<id>]`), not through exact-output lanes (`lib/server/server_lane_addon_sampling.ml:35-45`; `docs/design/lane-addon-model-boundary.md:113-128`).
+- The route comes from `binding.model_route`. It names an order (`[runtime.orders.<id>]`) and is walked as a Keeper's turn walks it, not through exact-output lanes (`lib/server/server_lane_addon_sampling.ml:35-45`; `docs/design/lane-addon-model-boundary.md:113-128`).
 - Sampling is allowed only inside an observation, never inside an action (`lib/lane_addon/lane_addon_worker.ml:524-527`; `lib/lane_addon/lane_addon_sampling.mli:12-14`).
 - Replies are free text. No JSON Schema is enforced (`docs/design/lane-addon-model-boundary.md:157-163`).
 - Official-client runtimes are refused because they cannot take a per-request output limit (`:140-144`).
@@ -149,17 +149,16 @@ Host sampling therefore cannot give the quiz a schema-checked answer, cannot run
 
 ### 3.3 Exact-output lanes
 
-- A lane is one `[runtime.exact_output_lanes.<id>]` table (`config/runtime.toml:162-184`). Its keys are `enabled`, `slots`, `cli_slots`, `max_output_tokens` and `thinking` (`lib/runtime/runtime_toml.ml:2805-2824`; `lib/runtime/runtime_schema.mli:369-392`).
+- A lane is one `[runtime.exact_output_lanes.<id>]` table. Its keys are `enabled`, `steps` and `max_output_tokens` ([settings reference](../RUNTIME-TOML-REFERENCE.md#6-runtimeexact_output_lanesjob--mascs-own-jobs)). Each account that answers one of its steps is one slot of the lane.
 - Lane ids are the closed type `Standalone_lane.t` with seven constructors (`lib/runtime/standalone_lane.mli:13-21`). A table under any other name fails the load, because it would otherwise vanish from every surface (`lib/runtime/runtime_toml.ml:2975-2991`).
-- An enabled lane needs at least one slot; a Required lane cannot be disabled (`:2908-2919`; `docs/guides/exact-lane-activity.md:19-21`).
-- An HTTP slot whose provider declares no `exact-body-timeout-s` is a typed gap. A save that adds one is refused (`lib/runtime/runtime.ml:195-215`; `lib/runtime/runtime_config_error.mli:38-45`, `:104-109`). A `cli_slots` entry must be an official client with an output-schema channel (`:57-79`).
+- A lane without `steps` follows the default order; a Required lane cannot be disabled.
+- An HTTP account that declares no `exact-body-timeout-s` is a typed gap. A save that brings one into a lane is refused. An official client account declares `max-concurrent`, since each call starts a process.
 - The registry publishes all lanes at once and resolves one lane to its admitted slots. Errors are `Exact_lane_unconfigured`, `Exact_lane_off` and `No_admitted_lane_slots` (`lib/runtime/runtime_exact_output_registry.mli:108-111`, `:134-158`, `:261-267`). A consumer can subscribe to changes of one lane (`:113-132`).
 - A caller inside the server builds the requirement with `Exact.make_output_requirement ~schema ~minimum_guarantee:Exact.Json_syntax` (`packages/agent_core/lib/llm_provider/exact_output.mli:162-167`, `:548-551`). The Candle appraiser is a complete small example:
   - it resolves its lane (`lib/server/server_candle_appraiser.ml:6-10`);
-  - it walks the HTTP slots and validates each answer, returning `Accept` or `Reject_and_advance` (`:143-200`, `:176-179`);
-  - it falls back to `cli_slots` through `Keeper_lane_cli_oneshot.walk` with the same requirement (`:329-345`);
+  - it walks the slots in the order written, HTTP and official clients alike, with one requirement, and validates each answer;
   - it records the run in `Exact_lane_run_registry` (`:377`), whose lane type is also closed (`lib/exact_lane_run_registry.mli:7-12`).
-- Thirteen files read `exact_output_lane_decl`, including account removal, prompt presets, lane editing and server bootstrap (`lib/runtime/runtime_account_removal.ml`, `lib/prompt_preset.ml`, `lib/runtime/runtime_lane_edit.ml`, `lib/server/server_runtime_bootstrap.ml`).
+- Thirteen files read `exact_output_lane_decl`, including the settings edits and server bootstrap (`lib/runtime/runtime_models_edit.ml`, `lib/server/server_runtime_bootstrap.ml`).
 
 Nothing lets a Lane Add-on request an exact-output call today.
 
@@ -170,7 +169,7 @@ Nothing lets a Lane Add-on request an exact-output call today.
 - The fold keeps the first terminal event per ask (`:191-196`).
 - The only writer of an ask is `masc_ask` (`lib/mcp_tool_runtime_ask.ml:175`). The log is `<base_path>/.masc/keeper_ask/<keeper>.jsonl` (`lib/keeper/keeper_ask_store.mli:1-13`).
 - The answer route is `POST /api/v1/keepers/ask-answer` with a Keeper `name` (`lib/server/server_routes_http_routes_dashboard.ml:3831`; `lib/server/server_routes_http_keeper_stream.ml:4176-4177`). An answer becomes a Keeper wake (`:4155-4161`), and maintenance recovers undelivered wakes (`lib/server/server_bootstrap_maintenance.ml:820-822`).
-- The TUI fetches `/api/v1/keepers/asks` and posts answers (`bin/masc_tui_http.ml:2565-2585`, `:3699-3712`). Approvals shows "[?] Questions waiting on you" (`bin/masc_tui_render_approvals.ml:400`). A new question shows the banner "<keeper> is waiting on a decision" (`bin/masc_tui.ml:12022`).
+- The TUI reads `Query.keeperAsks` and posts answers. Approvals shows "[?] Questions waiting on you" (`bin/masc_tui_render_approvals.ml:400`). A new question shows the banner "<keeper> is waiting on a decision" (`bin/masc_tui.ml:12022`).
 
 An add-on cannot raise a question in Approvals through any existing path.
 
@@ -210,7 +209,7 @@ Read on 2026-10-20 for the previous revision and not re-read: `<base-path>/.masc
 
 | The operator's choice needs | Exists today | Missing |
 |---|---|---|
-| Exact-output lanes owned by a package, slots bound by the operator | Built-in lanes only, closed set (§3.3) | K1 |
+| Exact-output lanes owned by a package, models written by the operator | Built-in lanes only, closed set (§3.3) | K1 |
 | The package asks the host for work and gets results | Host sampling only, free text, observation only (§3.2) | K2 |
 | Records of all seven kinds reach the package | No Board, wiki, git or GitHub source (§3.1) | K3 |
 | The operator answers in Approvals | Keeper-owned asks only (§3.4) | K4 |
@@ -293,20 +292,22 @@ schema = "schemas/grade.json"
 - Manifest load reads each schema and checks it with the validator action schemas already use (`lib/lane_addon/lane_addon_action.mli:25-27`). It must describe an object. Unsupported keywords are refused, as for actions (`docs/guides/lane-world-actions.md:71-73`).
 - The schemas become part of the package value, so they change the declaration's semantic revision (`lib/lane_addon/lane_addon_config.mli:27-31`).
 
-**Binding in `runtime.toml`.** The operator binds slots per installation and output:
+**Models in `runtime.toml`.** The operator writes them per installation and output:
 
 ```toml
 [runtime.addon_exact_lanes.operator-quiz.author]
-slots = ["glm-coding.glm-5-3"]
-cli_slots = ["claude-code"]
+steps = [
+  { service = "glm-coding", model = "glm-5.3" },
+  { service = "claude-code", model = "claude-haiku-5-5" },
+]
 max_output_tokens = 8192
 
 [runtime.addon_exact_lanes.operator-quiz.grade]
-slots = ["ollama_cloud.ollama-cloud-deepseek-v4-1-flash"]
+steps = [{ service = "ollama_cloud", model = "gpt-oss:120b" }]
 ```
 
 - The first key is the declaration `id`, the same identity that owns the persistent volume. The second is the output name.
-- Each table is parsed by the existing `parse_exact_output_lane` (`lib/runtime/runtime_toml.ml:2800`), so `enabled`, `slots`, `cli_slots`, `max_output_tokens`, `thinking`, the body-deadline rule and the CLI schema-channel rule apply unchanged.
+- Each table is parsed by the existing `parse_exact_output_lane`, so `enabled`, `steps`, `max_output_tokens`, the body-deadline rule and the client seat rule apply unchanged.
 - `Runtime_schema.exact_output_lane_decl` gains a typed owner: `Builtin of Standalone_lane.t | Addon of { declaration_id; output }`. The registry key is derived from it. Add-on lanes travel in the same list as built-in lanes, so all thirteen readers (§3.3) see them without a per-site patch.
 - Add-on lanes are always Optional. Their admission class is `Standard` (`lib/runtime/standalone_lane.mli:43-50`).
 - `runtime.toml` loads before declarations, so it cannot check that the declaration and output exist. An unknown pair loads and shows as an unbound row in the Lanes list. A declared output with no table resolves to `Exact_lane_unconfigured` at call time. Neither case is silent.
@@ -314,8 +315,8 @@ slots = ["ollama_cloud.ollama-cloud-deepseek-v4-1-flash"]
 
 **Execution.** The host runs a package request the way the Candle appraiser runs its own (§3.3):
 - the requirement is the package schema with `Json_syntax`;
-- each HTTP answer is validated against the package schema, then `Accept` or `Reject_and_advance`;
-- `cli_slots` run afterwards through `Keeper_lane_cli_oneshot.walk`;
+- the slots are walked in the order written, HTTP and official clients alike;
+- each answer is validated against the package schema, and an answer that does not match sends the walk to the next slot;
 - the package supplies optional `system` text and ordered `messages`, each exactly
   `{ "role": "user" | "assistant", "text": string }`. HTTP preserves roles;
   roles also participate in retained request identity. Images and tool messages
@@ -363,7 +364,7 @@ Both join the list of control tools that cannot be exported (`lib/lane_addon/lan
 |---|---|---|
 | `read_records` | `source_id`, `after` or `since` | the binding grants `source_id` (K3) |
 | `read_file` | `source_id`, `commit`, `path` | a `repository` grant whose `paths` cover `path` |
-| `read_result` | `original_request_id`, `source_id` (null for `exact_output`, `ask` or `withdraw_ask`), `sha256`, `offset` | this instance retained that original request under the same declaration/grant authority, source and digest |
+| `read_result` | `original_request_id`, `source_id` (null for `exact_output`, `ask` or `withdraw_ask`), `sha256`, `offset` | this installation (this instance, for a package without persistent state) retained that original request under the same declaration/grant authority, source and digest |
 | `exact_output` | `output`, `system?`, `messages` | the manifest declares `output` (K1) |
 | `ask` | `questions`, `context?` | the manifest declares `[world.asks] operator = true` (K4) |
 | `withdraw_ask` | `ask_id`, `reason` | same |
@@ -393,8 +394,8 @@ A trigger that arrives during a cycle becomes one more cycle, as observation hin
 - A request the manifest or binding does not allow (an ungranted `source_id`, a path outside the grant, an undeclared output, `ask` without `[world.asks]`) gets the final result `not_allowed {reason}`. Only a change to the declaration or the package can make the same request pass, so waiting for a trigger would not help it.
 - `lane_host_result` answers `accepted = true` only after the package has durably written the log event that consumes the result (§4.9 Log). A package that dies before that write lists the same request again after restart and receives the same retained result.
 - A request id already delivered in this cycle and listed again ends the cycle and shows `relisted_delivered_request` on the instance. There is no attempt count.
-- A result that does not fit the frame the worker connection accepts is durably saved as the exact original JSON bytes, with a private link to its original request, instance, source and declaration/grant authority. Only then is `result_exceeds_frame {original_request_id; source_id; retained_sha256; bytes; encoding = json-utf8; complete = false; next_cursor?}` delivered. Retention failure stops delivery with `result_delivery_failed`; a digest of unsaved bytes is never advertised. That frame limit bounds the complete result arguments (`docs/rfc/RFC-0471-max-reply-bytes-bounds-one-thing.md`, row 1).
-- `read_result` returns a base64 `result_chunk` with `offset`, `next_offset`, `eof`, total `bytes` and `sha256`. The complete chunk arguments fit the same frame. The package concatenates decoded bytes and verifies the full SHA-256 before interpreting the JSON and its original completion/cursor fields. The marker's cursor is preserved but is not proof that the original page has been consumed. Hash knowledge alone grants no access: instance, retained original request, source and current authority must all match, including a final authority check before dispatch. Unchanged files use snapshot-bound range reads; if content at the hash address is republished, the host verifies its full digest and durably refreshes the snapshot before resuming range reads. An original request ID retains its first result and cannot be reused for different request arguments.
+- A result that does not fit the frame the worker connection accepts is durably saved as the exact original JSON bytes, with a private link to its original request, holder, source and declaration/grant authority. The holder is the installation for a package with persistent state, so a replacement worker can continue, and the instance otherwise. Only then is `result_exceeds_frame {original_request_id; source_id; retained_sha256; bytes; encoding = json-utf8; complete = false; next_cursor?}` delivered. Retention failure stops delivery with `result_delivery_failed`; a digest of unsaved bytes is never advertised. That frame limit bounds the complete result arguments (`docs/rfc/RFC-0471-max-reply-bytes-bounds-one-thing.md`, row 1).
+- `read_result` returns a base64 `result_chunk` with `offset`, `next_offset`, `eof`, total `bytes` and `sha256`. The complete chunk arguments fit the same frame. The package concatenates decoded bytes and verifies the full SHA-256 before interpreting the JSON and its original completion/cursor fields. The marker's cursor is preserved but is not proof that the original page has been consumed. Hash knowledge alone grants no access: holder, retained original request, source and current authority must all match, including a final authority check before dispatch. Unchanged files use snapshot-bound range reads; if content at the hash address is republished, the host verifies its full digest and durably refreshes the snapshot before resuming range reads. An original request ID retains its first result and cannot be reused for different request arguments.
 - The host keeps no list of pending requests. What the package waits for lives in the package. What happened lives in host records: retained pages, exact outcomes, questions and answers. This keeps the host a record of facts, not a workflow engine.
 
 **Recovery after a crash.** These cases use only the rules above: the request id, the digest, retention before the call, and relisting. R is an `author` request with digest D. The package writes R's full body to `/state` before it writes `Exact_requested` (§4.9 Log), so it can list R again with the same bytes.
@@ -747,8 +748,8 @@ The package computes these from its log and publishes them as rows on every obse
 ## 10. Turning it on and off, setting times
 
 1. **Prepare the image:** build `masc-lane-operator-quiz:<revision>` and load it into the engine MASC uses. Reconciliation does not build images (`docs/guides/lane-world-actions.md:21-23`).
-2. **Install:** add `operator-quiz.toml` under `lane-addons/`, with grants and `language`. Before granting `internal` (or naming `direct`), check that the providers of the slots bound in step 3 may receive those posts (§4.5).
-3. **Bind slots:** add the two `[runtime.addon_exact_lanes.operator-quiz.*]` tables. Using different models for `author` and `grade` keeps a model from grading its own questions.
+2. **Install:** add `operator-quiz.toml` under `lane-addons/`, with grants and `language`. Before granting `internal` (or naming `direct`), check that the providers of the models written in step 3 may receive those posts (§4.5).
+3. **Write the models:** add the two `[runtime.addon_exact_lanes.operator-quiz.*]` tables with their `steps`. Using different models for `author` and `grade` keeps a model from grading its own questions.
 4. **Set the times:** create a Schedule with kind `masc.lane_act`. For example `Daily {hour = 8; minute = 30; timezone = "Asia/Seoul"}`, or `Cron "30 8 * * 1-5"` with the same timezone for weekdays. Body: `{installation_id = "operator-quiz", action = {kind = "compose", questions = 5}}`.
 
 Day to day:

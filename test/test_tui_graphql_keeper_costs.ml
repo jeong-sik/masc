@@ -48,7 +48,11 @@ let with_workspace f =
 let counts reported unreported unread : Keeper_cost_view.sample_counts =
   { reported; unreported; unread }
 
-let row ?total_input_tokens ?total_output_tokens ?cache_read_tokens
+let whole_read =
+  Keeper_cost_view.Read { malformed_rows = 0; unread_turn_rows = 0 }
+
+let row ?(metrics_read = whole_read) ?total_input_tokens ?total_output_tokens
+    ?cache_read_tokens
     ?cache_creation_tokens ?cache_hit_pct ?p50_latency_ms ?p95_latency_ms
     keeper_name ~total_cost_usd ~total_tokens ~cost_samples ~tokens_samples
     ~sample_count : Keeper_cost_view.keeper_row =
@@ -65,7 +69,7 @@ let row ?total_input_tokens ?total_output_tokens ?cache_read_tokens
   ; p50_latency_ms
   ; p95_latency_ms
   ; sample_count
-  ; metrics_read = Keeper_cost_view.Read { malformed_rows = 0; unread_turn_rows = 0 }
+  ; metrics_read
   }
 
 let fixture ~window_minutes : (Keeper_cost_view.t, string) result =
@@ -80,6 +84,14 @@ let fixture ~window_minutes : (Keeper_cost_view.t, string) result =
         ; row "beta" ~total_cost_usd:None ~total_tokens:None
             ~cost_samples:(counts 0 2 0) ~tokens_samples:(counts 0 2 0)
             ~sample_count:2
+        ; row "gamma" ~total_cost_usd:(Some 0.5) ~total_tokens:(Some 10)
+            ~cost_samples:(counts 1 0 0) ~tokens_samples:(counts 1 0 0)
+            ~sample_count:1
+            ~metrics_read:(Read { malformed_rows = 1; unread_turn_rows = 0 })
+        ; row "delta" ~total_cost_usd:None ~total_tokens:None
+            ~cost_samples:(counts 0 0 0) ~tokens_samples:(counts 0 0 0)
+            ~sample_count:0
+            ~metrics_read:(Failed { reason = "/srv/metrics/delta: permission denied" })
         ]
     ; window_minutes
     ; generated_at = 1790000000.5
@@ -131,7 +143,8 @@ let test_live_roundtrip_via_atdgen () =
   Alcotest.(check int) "the window is the one asked for" 60 window.window_minutes;
   Alcotest.(check (float 0.0)) "generatedAt is the reader's" 1790000000.5
     window.generated_at_unix;
-  Alcotest.(check (list string)) "rows keep the reader's order" [ "alpha"; "beta" ]
+  Alcotest.(check (list string)) "rows keep the reader's order"
+    [ "alpha"; "beta"; "gamma"; "delta" ]
     (List.map (fun (r : Wire_runtime.keeper_cost_row) -> r.keeper_name) window.rows);
   let find name =
     List.find
@@ -158,7 +171,18 @@ let test_live_roundtrip_via_atdgen () =
   Alcotest.(check bool) "a cost sum no sample reported is absent" true
     (is_absent beta.total_cost_usd);
   Alcotest.(check (pair int int)) "a row of nulls counts them as missing" (0, 2)
-    (beta.cost_reported_samples, beta.cost_missing_samples)
+    (beta.cost_reported_samples, beta.cost_missing_samples);
+  Alcotest.(check bool) "records read whole" false alpha.rows_unread;
+  let gamma = find "gamma" and delta = find "delta" in
+  Alcotest.(check (option (float 0.0))) "a sum of partly read records is a floor"
+    (Some 0.5)
+    (Observed.to_option gamma.total_cost_usd);
+  Alcotest.(check bool) "and says some records are missing" true gamma.rows_unread;
+  Alcotest.(check (list bool)) "sums of records that could not be read failed"
+    [ true; true ]
+    [ Observed.is_failed delta.total_tokens
+    ; Observed.is_failed delta.total_cost_usd
+    ]
 
 let decode body =
   Wire_runtime.decode_keeper_costs_window ~observed_at:t0
@@ -175,9 +199,9 @@ let test_unreadable_answers_are_errors () =
     {|{"errors":[{"message":"Keeper costs reader is not configured"}],"data":null}|};
   is_error "no keeperCosts" {|{"data":{}}|};
   is_error "a count missing"
-    {|{"data":{"keeperCosts":{"windowMinutes":60,"generatedAt":1.0,"keepers":[{"keeperName":"a","sampleCount":1,"totalTokens":null,"totalCostUsd":null,"tokensSamples":{"reported":0,"unreported":1},"costSamples":{"reported":0,"unreported":1,"unread":0}}]}}}|};
+    {|{"data":{"keeperCosts":{"windowMinutes":60,"generatedAt":1.0,"keepers":[{"keeperName":"a","recordsRead":"COMPLETE","sampleCount":1,"totalTokens":null,"totalCostUsd":null,"tokensSamples":{"reported":0,"unreported":1},"costSamples":{"reported":0,"unreported":1,"unread":0}}]}}}|};
   is_error "a sum of another type"
-    {|{"data":{"keeperCosts":{"windowMinutes":60,"generatedAt":1.0,"keepers":[{"keeperName":"a","sampleCount":1,"totalTokens":"many","totalCostUsd":null,"tokensSamples":{"reported":0,"unreported":1,"unread":0},"costSamples":{"reported":0,"unreported":1,"unread":0}}]}}}|}
+    {|{"data":{"keeperCosts":{"windowMinutes":60,"generatedAt":1.0,"keepers":[{"keeperName":"a","recordsRead":"COMPLETE","sampleCount":1,"totalTokens":"many","totalCostUsd":null,"tokensSamples":{"reported":0,"unreported":1,"unread":0},"costSamples":{"reported":0,"unreported":1,"unread":0}}]}}}|}
 
 let test_extended_keeper_cost_row_fields () =
   with_workspace @@ fun ~config ->

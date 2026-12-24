@@ -109,10 +109,10 @@ let validate_delivery_slot_owner
        | Approval_continuation | Autonomous_input_binding _) ->
     Error "an operator reply owns only its one sent row"
   | (Keeper_chat_delivery_identity.Operation _ | Operation_checkpoint _ | Operation_native _
-     | Fusion_run _ | Workspace_message _ | Connector_message _ | Approval_lifecycle _),
+     | Workspace_message _ | Connector_message _ | Approval_lifecycle _),
       Autonomous_input_binding _ -> Error "autonomous input binding belongs to an autonomous turn"
   | (Keeper_chat_delivery_identity.Operation _ | Operation_checkpoint _ | Operation_native _
-     | Fusion_run _ | Workspace_message _ | Connector_message _ | Approval_lifecycle _),
+     | Workspace_message _ | Connector_message _ | Approval_lifecycle _),
       (Accepted_user | Terminal_result | Settled_failure | Tool_call _ | Tool_delivery _
        | Approval_request | Approval_resolution | Approval_replay | Approval_replay_correction
        | Approval_continuation) -> Ok ()
@@ -135,7 +135,7 @@ let is_fork_provenance (p:Key.delivery_provenance) =
     (match String.split_on_char '-' (Key.Request_id.to_string id) with
      | ["fork"; receipt] -> Result.is_ok (fork_delivery_key ~receipt)
      | _ -> false)
-  | Operation _ | Operation_checkpoint _ | Operation_native _ | Fusion_run _
+  | Operation _ | Operation_checkpoint _ | Operation_native _
   | Workspace_message _ | Autonomous_turn _ | Approval_lifecycle _ | Operator_reply _ -> false
 ;;
 
@@ -192,7 +192,7 @@ let validate_delivery_fields
       Error "an operator reply is spoken by the Owner"
     else Ok ()
   | Keeper_chat_delivery_identity.Operation _ | Operation_checkpoint _ | Operation_native _
-  | Fusion_run _ | Workspace_message _ | Connector_message _ | Approval_lifecycle _ ->
+  | Workspace_message _ | Connector_message _ | Approval_lifecycle _ ->
     match provenance.transcript_slot with
     | Keeper_chat_delivery_identity.Autonomous_input_binding _ ->
       Error "autonomous input binding belongs to an autonomous turn"

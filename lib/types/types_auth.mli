@@ -141,6 +141,12 @@ type auth_config = {
           is, under the member [slack]. It does not sign anyone in: a
           signed-in person links a Slack account to themselves with it
           (user decision 2026-12-14). *)
+  slack_apps : (string * login_client) list;  [@default []]
+      (** Sign in with Slack clients for Keeper ownership. The keys of
+          [slack_apps] are Slack app IDs. Each client has the same fields
+          as [slack]. Client IDs must be unique within [slack_apps].
+          The personal [slack] login may reuse one of those IDs.
+          An absent member gives an empty list. *)
 }
 [@@deriving show]
 (** [config.json]: the login clients of the installation, and nothing else. *)
@@ -151,12 +157,12 @@ val max_token_expiry_hours : int
     at the shortest, a year at the longest. *)
 
 val default_auth_config : auth_config
-(** [google = None; github = None; slack = None]: the file is absent. *)
+(** No login clients are configured when the file is absent. *)
 
 val auth_config_to_yojson : auth_config -> Yojson.Safe.t
 val auth_config_of_yojson : Yojson.Safe.t -> (auth_config, string) result
-(** Decodes the exact auth configuration object. A missing member is [None];
-    a present invalid, unknown or duplicate member is rejected. *)
+(** Decodes the exact auth configuration object. Missing members take
+    their defaults. Invalid, unknown or duplicate members are rejected. *)
 
 (** {1 Permission matrix} *)
 

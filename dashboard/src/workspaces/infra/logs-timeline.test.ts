@@ -21,6 +21,7 @@ function logLine(seq: number, tsUnix: number): TimelineEntry {
     source: 'structured',
     module: 'keeper_runtime',
     keeper: null,
+    turnId: null,
     message: `log ${seq}`,
     details: {},
   }
@@ -36,6 +37,7 @@ function event(n: number, tsUnix: number): TimelineEntry {
     source: 'observer_sse',
     module: 'task_update',
     keeper: null,
+    turnId: null,
     message: `event ${n}`,
     details: {},
   }

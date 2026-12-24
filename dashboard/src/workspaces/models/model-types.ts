@@ -8,21 +8,9 @@
 import type { modelsScreenQuery$data } from '../../__generated__/modelsScreenQuery.graphql'
 import type { modelsScreenStep_step$data } from '../../__generated__/modelsScreenStep_step.graphql'
 
-type ReadSettings = modelsScreenQuery$data['modelSettings']
-
-type ReadService = ReadSettings['services'][number]
-
-/** What a person says of a model its service does not describe. */
-export interface Described {
-  readonly window: number
-  readonly tools: boolean
-}
-
-/** `said` is a description the server does not have yet. */
-export type ModelOffer = ReadService['offers'][number] & { readonly said?: Described }
-export type ModelService = Omit<ReadService, 'offers'> & { readonly offers: readonly ModelOffer[] }
-export type ModelOrder = ReadSettings['orders'][number]
-export type ModelSettings = Omit<ReadSettings, 'services'> & { readonly services: readonly ModelService[] }
+export type ModelSettings = modelsScreenQuery$data['modelSettings']
+export type ModelService = ModelSettings['services'][number]
+export type ModelOrder = ModelSettings['orders'][number]
 
 /** Orders, jobs and media seats read a step through one fragment. */
 export type ModelStep = Omit<modelsScreenStep_step$data, ' $fragmentType'>
@@ -30,6 +18,7 @@ export type ModelCall = ModelStep['calls'][number]
 export type ModelStanding = NonNullable<ModelCall['standing']>
 export type ModelAccount = ModelService['accounts'][number]
 export type ModelUsage = ModelAccount['usage'][number]
+export type ModelOffer = ModelService['offers'][number]
 export type ModelKeeper = ModelSettings['keepers'][number]
 export type ModelJob = ModelSettings['jobs'][number]
 export type ModelMediaSeat = ModelSettings['media'][number]
@@ -59,13 +48,19 @@ export function seatName(seat: ModelMediaSeat['seat']): SeatName | null {
 /** What a step is called for. */
 export type StepUse = ChainRef['kind'] | SeatName
 
+/** What calls a model: an order, an internal job, or a media seat. */
+export type Caller = ChainRef | { readonly kind: 'seat'; readonly seat: SeatName }
+
+export const useOf = (caller: Caller): StepUse => (caller.kind === 'seat' ? caller.seat : caller.kind)
+
 /** Whether a model can do what a step is called for. Where the catalog does not say, it is not held against the model. */
 export function canServe(offer: ModelOffer, use: StepUse): boolean {
   switch (use) {
     case 'order':
       return offer.takesTools
+    // One that makes images and takes no tools writes no answer.
     case 'job':
-      return true
+      return offer.takesTools || offer.makesImages !== true
     case 'reads_images':
       return offer.takesImages !== false
     case 'makes_images':
@@ -128,6 +123,9 @@ export function accountsInOrder(service: ModelService): readonly ModelAccount[] 
     .sort((a, b) => (a.place ?? 0) - (b.place ?? 0))
 }
 
+/** Whether several accounts are called one after another. Nobody has put those of an undecided service in order. */
+export const areRanked = (service: ModelService): boolean => !service.undecided && accountsInOrder(service).length > 1
+
 /** The accounts a step is called through: those it names, or those of its service. */
 export function accountsFor(settings: ModelSettings, service: string, named: readonly string[] | null | undefined): readonly ModelAccount[] {
   const found = serviceNamed(settings, service)
@@ -145,6 +143,20 @@ export function keepersOf(settings: ModelSettings, order: string): readonly Mode
   return settings.keepers.filter((keeper) => keeper.order === order)
 }
 
+/** Whether a turn of some Keeper comes to this order: from those on it, or from another order that has nobody ready. */
+export const isAwaited = (settings: ModelSettings, order: string): boolean =>
+  settings.keepers.some((keeper) => keeper.order === order || keeper.next?.order === order)
+
+/**
+ * The call that answers the turns an order gets now, of the two the server names: the one for a turn that starts here,
+ * and the one of a Keeper whose turn comes from another order. That turn goes past the steps that take less context
+ * than its own order, so where no Keeper is on this one, its answer is the one that is given.
+ */
+export function answersIn(settings: ModelSettings, { name, answersNow }: ModelOrder): ModelOrder['answersNow'] {
+  if (!answersNow || keepersOf(settings, name).length > 0) return answersNow
+  return settings.keepers.find(({ next }) => next?.order === name)?.next ?? answersNow
+}
+
 export function isInUse(settings: ModelSettings, { name, fusionSeats }: ModelOrder): boolean {
   return settings.defaultOrder === name || settings.spareOrder === name || fusionSeats.length > 0 || keepersOf(settings, name).length > 0
 }
@@ -159,8 +171,20 @@ export function followersOf(settings: ModelSettings, order: string): readonly Mo
   return settings.defaultOrder === order ? followingJobs(settings) : []
 }
 
-/** Whether a Keeper walks an order. Of one that still has a model or a list set the old way, the server says nothing. */
+/** Why the server answers no Keeper and does no job: it refuses the settings, or has not read them yet. */
+export type Halt = { readonly kind: 'refused'; readonly why: string } | { readonly kind: 'unread' }
+
+/** `null` while the server runs some settings, and before anything is given a model: the page asks for that instead. */
+export function haltOf({ running, refusal, orders, keepers }: ModelSettings): Halt | null {
+  if (running || (orders.length === 0 && !keepers.some(({ outsideOrders }) => outsideOrders))) return null
+  return typeof refusal === 'string' ? { kind: 'refused', why: refusal } : { kind: 'unread' }
+}
+
+/** Whether a Keeper walks an order. Of one that still has a model or a list set the old way, the server does not say who answers it. */
 export const walksAnOrder = (keeper: ModelKeeper): boolean => typeof keeper.order === 'string'
 
-/** Nobody answers its next turn. */
-export const isStuck = (keeper: ModelKeeper): boolean => walksAnOrder(keeper) && !keeper.next
+/** Whether a Keeper has no model at all, neither from an order nor set the old way. */
+export const hasNoModel = (keeper: ModelKeeper): boolean => !walksAnOrder(keeper) && !keeper.outsideOrders
+
+/** Nobody is called for its next turn, not even something that is no order. */
+export const isStuck = (keeper: ModelKeeper): boolean => walksAnOrder(keeper) && !keeper.next && !keeper.outsideOrders

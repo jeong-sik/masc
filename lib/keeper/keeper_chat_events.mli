@@ -141,6 +141,7 @@ type approval_settlement =
   | Answered_deny
   | Remembered_approve
   | Remembered_deny
+  | Remembered_withheld
   | Timed_out
   | Displaced
   | Cancelled
@@ -151,6 +152,11 @@ val approval_settlement_of_string : string -> approval_settlement option
 (** Strict inverse of {!approval_settlement_to_string}; the journal decode
     refuses any other spelling instead of reading it back as a settled
     approval with an invented outcome. *)
+
+type terminal_failure =
+  { message : string
+  ; issue : Keeper_chat_notice.t
+  }
 
 type keeper_chat_event =
   | Run_started of { run_id : string; thread_id : string }
@@ -167,7 +173,7 @@ type keeper_chat_event =
           Connector adapters settle the receipt without emitting another
           text message. [target] names where the post actually landed. *)
   | Run_finished of { run_id : string }
-  | Event_error of { message : string }
+  | Event_error of terminal_failure
   | Reply_details of reply_details
   | Continuation_checkpoint of continuation_checkpoint
   | Agent_core_stream_connected
@@ -357,6 +363,10 @@ val redact_content :
     use {!public_content}. Arbitrary argument JSON has its separate recursive
     key/value redaction boundary before becoming event content. *)
 
+val event_error : ?issue:Keeper_chat_notice.t -> string -> keeper_chat_event
+(** Keep the diagnostic for internal consumers. The default classification
+    reveals nothing about the cause, even if the text resembles an error. *)
+
 val public_error_code : string
 val public_error_message : string
 val public_protocol_error_message : string
@@ -364,8 +374,8 @@ val public_protocol_error_message_of_kind : stream_protocol_error_kind -> string
 val public_content :
   redact_text:(string -> string) -> keeper_chat_event -> keeper_chat_event
 (** The public copy redacts content with the captured Keeper exact-secret
-    policy and replaces terminal diagnostic messages with one fixed safe
-    message. Stream protocol diagnostics retain their closed kind and a fixed
+    policy and replaces terminal diagnostics with a fixed message for
+    the recorded {!Keeper_chat_notice.t}. Stream protocol diagnostics retain their closed kind and a fixed
     safe message selected by {!public_protocol_error_message_of_kind}, while
     provider diagnostic text stays internal.
     Event/correlation identities stay intact. The public replay journal stores

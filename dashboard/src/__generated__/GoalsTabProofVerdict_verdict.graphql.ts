@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<9dedd4d1e4c48d09d9656ffe6bfdcef7>>
+ * @generated SignedSource<<193e248245cf01e580bef7d2ab1d5618>>
  * @lightSyntaxTransform
  */
 
@@ -19,9 +19,6 @@ export type GoalsTabProofVerdict_verdict$data = {
     readonly reference: string;
   } | {
     readonly __typename: "EvidenceBoardPost";
-    readonly reference: string;
-  } | {
-    readonly __typename: "EvidenceFusionRun";
     readonly reference: string;
   } | {
     readonly __typename: "EvidenceNote";
@@ -52,6 +49,6 @@ const node: ReaderInlineDataFragment = {
   "name": "GoalsTabProofVerdict_verdict"
 };
 
-(node as any).hash = "ea17a012adb783faf11681dfd52152fb";
+(node as any).hash = "87348b3fff4b67e21e19fb9e1f98c351";
 
 export default node;

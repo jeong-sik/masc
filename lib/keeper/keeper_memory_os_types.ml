@@ -42,9 +42,8 @@ type answer_reserved_basis =
 
 (** Why one node did not decode. Closed, so a new rejection has to name itself
     here before a decoder can make it. Every constructor is produced by at
-    least one site in this module, in {!Keeper_memory_os_current}, in
-    {!Keeper_turn_boundaries} or, for [Basis_not_answerable], in
-    {!Librarian_answer}. *)
+    least one site in this module, in {!Keeper_memory_os_current} or, for
+    [Basis_not_answerable], in {!Librarian_answer}. *)
 type wire_reason =
   | Expected_object
   | Expected_array
@@ -240,6 +239,16 @@ let personal_id_prefix = "sha256-personal:"
 (* A memory identity is the hex SHA-256 of the claim bytes, so the digit count
    is the digest's, not a chosen width. *)
 let memory_id_digits = 64
+
+(* Two facts of one store share their first 12 digits once in about 2^48 pairs. *)
+let short_memory_id_digits = 12
+
+let short_memory_id value =
+  let shown = String.length memory_id_prefix + short_memory_id_digits in
+  if String.starts_with ~prefix:memory_id_prefix value && String.length value > shown
+  then String.sub value 0 shown
+  else value
+;;
 
 let is_lowercase_hex = function
   | '0' .. '9' | 'a' .. 'f' -> true

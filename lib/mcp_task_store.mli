@@ -1,9 +1,9 @@
 (** Durable store for MCP protocol tasks (the [tasks/get] polling surface).
 
     An MCP task is the protocol's handle for a long request: the server
-    answers a [tools/call] with a [taskId] at once, and the client polls
-    [tasks/get] until the task reaches a terminal status, then reads
-    [tasks/result]. This module owns only that protocol record. It is not
+    answers a [tools/call] with a [taskId], and the client polls [tasks/get]
+    until the task reaches a terminal status, which carries the result or
+    the error. This module owns only that protocol record. It is not
     the MASC backlog Task ([Masc_domain.task]); the two share a word and
     nothing else, and no value of one type converts into the other.
 
@@ -19,34 +19,36 @@
     A reader opens either the previous or the committed record.
 
     No wall-clock death: nothing in this module moves a task to a terminal
-    status because time passed. The wire [ttl] is [null] (unlimited) and
-    there is no reaper. Only {!transition} and {!cancel} change a status.
+    status because time passed. The wire [ttlMs] is [null] (unlimited) and
+    there is no reaper. {!transition} records what the work did, and {!poll}
+    ends a task that nobody is working on any more. Which is the case is read
+    from a lock file next to the record, [<taskId>.lock], that the working
+    process holds: the system frees it when that process dies, however long
+    the work takes.
 
-    Cancellation is advisory. {!cancel} records [Cancelled] for a task that
-    has not finished; it does not stop the work that produced the task. A
-    later {!transition} from that work is refused with [Already_terminal],
-    so its result is dropped rather than overwriting the cancellation. *)
+    Cancellation is a request. {!request_cancel} does not stop the work and
+    does not change the status: it leaves a [statusMessage] that says so, and
+    the work's {!transition} still records what really happened. *)
 
 type failure = {
-  code : int;  (** JSON-RPC error code reported by [tasks/result]. *)
+  code : int;  (** JSON-RPC error code reported in [error]. *)
   message : string;
 }
 
 type status =
   | Working
-  | Input_required
   | Completed of Yojson.Safe.t
-      (** The finished request's result, returned verbatim by [tasks/result]. *)
+      (** The finished request's result, returned verbatim as [result]. *)
   | Failed of failure
-  | Cancelled
-(** The closed set of MCP task statuses. The wire strings
-    [working | input_required | completed | failed | cancelled] are produced
-    by {!status_wire_name} and decoded only by this module's record codec. *)
+(** The statuses this server produces. The extension also names
+    [input_required] and [cancelled]; nothing here waits for input after the
+    task exists, and nothing stops running work, so neither can occur. The
+    wire strings are produced by {!status_wire_name} and decoded only by this
+    module's record codec. *)
 
 val status_wire_name : status -> string
 val is_terminal : status -> bool
-(** [Completed], [Failed] and [Cancelled] are terminal; [Working] and
-    [Input_required] are not. *)
+(** [Completed] and [Failed] are terminal; [Working] is not. *)
 
 type owner = {
   workspace : string;
@@ -72,8 +74,11 @@ type error =
       (** Not of the form [mcptask-] followed by 32 lowercase hex digits.
           Checked before any path is built from the id. *)
   | Not_found of string
+      (** Never issued, owned by someone else, or written in another record
+          schema: the three answer alike. *)
   | Already_terminal of { task_id : string; status : status }
-      (** A transition or cancel against a task that already finished. *)
+      (** A transition or a cancel request against a task that already
+          finished. *)
   | Storage_failed of string
   | Corrupt_record of { task_id : string; reason : string }
 
@@ -83,21 +88,37 @@ val default_poll_interval_ms : int
 (** Suggested client poll interval, [1000]. *)
 
 val create :
+  sw:Eio.Switch.t ->
   base_path:string ->
   owner:owner ->
   tool_name:string ->
   now:string ->
   (record, error) result
-(** Mint a fresh id and persist a [Working] record. [Ok] only after the
-    strict atomic write returned; on [Error] no id was handed out. *)
+(** Mint a fresh id, take the task's work lock, and persist a [Working]
+    record. [Ok] only after the strict atomic write returned; on [Error] no id
+    was handed out.
+
+    The lock is held until [sw] releases, or until the process dies. {!poll}
+    reads it as "somebody is still working", so [sw] must cover the work and
+    the {!transition} that records its result, and nothing longer. *)
 
 val get : base_path:string -> owner:owner -> string -> (record, error) result
 (** Read one task from disk. Every call reads the file, so a second server
     process or a restarted one sees the same record. *)
 
-val list : base_path:string -> owner:owner -> (record list, error) result
-(** Tasks of [owner], newest [created_at] first. A file that fails to
-    decode is an [Error], not skipped. *)
+val poll :
+  base_path:string -> owner:owner -> now:string -> string -> (record, error) result
+(** {!get} that also ends an abandoned task. When the record says [Working]
+    and no process holds the task's work lock, the record is read once more
+    and, if it still says [Working], becomes {!interrupted}.
+
+    A lock that could not be checked, or a [Failed] that could not be written,
+    leaves the task as it is and answers [Storage_failed]. *)
+
+val interrupted : status
+(** What a task ends with when nobody is left to record its result. The work
+    may have changed something, so the message does not say that it was
+    undone. *)
 
 val transition :
   base_path:string ->
@@ -108,30 +129,24 @@ val transition :
   (record, error) result
 (** Move a non-terminal task to [status] and persist it. Leaving a terminal
     status is refused with [Already_terminal], including when a different
-    process already settled the task. The
+    process already settled the task. A terminal [status] also removes the
+    task's lock file, after the record was written. The
     executor that owns the work calls this; it takes no [owner] because the
     work, not the polling client, reports progress. *)
 
-val cancel :
+val request_cancel :
   base_path:string -> owner:owner -> task_id:string -> now:string ->
   (record, error) result
-(** Record [Cancelled] for a non-terminal task of [owner]. Refused with
-    [Already_terminal] once the task finished. See the module comment for
-    why this is advisory. *)
+(** Leave a [statusMessage] on a [Working] task of [owner] saying that the
+    cancellation was received and the work goes on. The next {!transition}
+    replaces it. Refused with [Already_terminal] once the task finished, so
+    it never overwrites an outcome. *)
 
-type result_view =
-  | Result_ready of Yojson.Safe.t
-  | Result_error of failure
-  | Result_cancelled
-  | Result_pending of status
-      (** The task is [Working] or [Input_required]. *)
-
-val result_view : record -> result_view
-(** What [tasks/result] has to say about [record] right now. *)
-
-val to_task_json : record -> Yojson.Safe.t
-(** The MCP [Task] object: [taskId], [status], [statusMessage] (when set),
-    [createdAt], [lastUpdatedAt], [ttl = null] and [pollInterval]. *)
+val task_fields : record -> (string * Yojson.Safe.t) list
+(** The fields of the extension's [DetailedTask]: [taskId], [status],
+    [statusMessage] (when set; a failed task without one repeats its error
+    message), [createdAt], [lastUpdatedAt], [ttlMs = null],
+    [pollIntervalMs], and [result] or [error] once the task finished. *)
 
 (**/**)
 

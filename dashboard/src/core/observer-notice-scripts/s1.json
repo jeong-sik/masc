@@ -43,8 +43,7 @@
         {"kind": "notice", "topic": "gate_queue"},
         {"kind": "notice", "topic": "gate_tool_events"},
         {"kind": "notice", "topic": "telemetry"},
-        {"kind": "notice", "topic": "tools", "via": "tools"},
-        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+        {"kind": "notice", "topic": "tools", "via": "tools"}
       ],
       "reads": {"gate_queue": "computed"}
     },
@@ -72,7 +71,6 @@
         {"kind": "notice", "topic": "gate_tool_events"},
         {"kind": "notice", "topic": "telemetry"},
         {"kind": "notice", "topic": "tools", "via": "tools"},
-        {"kind": "notice", "topic": "telemetry", "via": "telemetry"},
         {"kind": "dataset", "dataset": "patchbay", "via": "patchbay_lamp"}
       ],
       "reads": {"gate_queue": "computed", "patchbay": "computed"}
@@ -108,7 +106,6 @@
         {"kind": "notice", "topic": "keeper_runtime_trace", "keeper": "k1"},
         {"kind": "notice", "topic": "ide_presence"},
         {"kind": "notice", "topic": "shell", "via": "shell"},
-        {"kind": "notice", "topic": "telemetry", "via": "telemetry"},
         {"kind": "dataset", "dataset": "patchbay", "via": "patchbay_lamp"}
       ],
       "reads": {"patchbay": "computed", "pulse_keepers": "computed"},
@@ -134,7 +131,6 @@
         {"kind": "notice", "topic": "keeper_runtime_trace", "keeper": "k1"},
         {"kind": "notice", "topic": "ide_presence"},
         {"kind": "notice", "topic": "shell", "via": "shell"},
-        {"kind": "notice", "topic": "telemetry", "via": "telemetry"},
         {"kind": "dataset", "dataset": "patchbay", "via": "patchbay_lamp"}
       ],
       "reads": {"patchbay": "computed", "pulse_keepers": "computed"},
@@ -189,7 +185,6 @@
         {"kind": "notice", "topic": "keeper_queue", "keeper": "k2"},
         {"kind": "notice", "topic": "shell", "via": "shell"},
         {"kind": "notice", "topic": "tools", "via": "tools"},
-        {"kind": "notice", "topic": "telemetry", "via": "telemetry"},
         {"kind": "dataset", "dataset": "patchbay", "via": "patchbay_cable_line"}
       ],
       "reads": {"patchbay": "computed", "pulse_keepers": "computed"}
@@ -253,8 +248,7 @@
         {"kind": "notice", "topic": "keeper_sandbox", "keeper": "k3"},
         {"kind": "notice", "topic": "ide_presence"},
         {"kind": "notice", "topic": "telemetry"},
-        {"kind": "notice", "topic": "shell", "via": "shell"},
-        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+        {"kind": "notice", "topic": "shell", "via": "shell"}
       ],
       "reads": {"pulse_keepers": "computed"},
       "note": "A turn opens and closes. The registry sends a composite event and commits telemetry at each end (keeper_registry_setup.ml:1384-1385, keeper_registry.ml:132-138); the Owner sends keeper_turn_changed (keeper_owner.ml:668-675). Each raw event is listed once. When the turn succeeds, the heartbeat cycle counts it in the pulse and announces the row (keeper_heartbeat_loop_cycle.ml:139-149), then reports the run (keeper_heartbeat_loop.ml:1769-1771). The turn record and the metrics row it also writes announce the chat and the memory and metrics datasets (keeper_turn_record_writer.ml:72-79, keeper_types_support.ml:67); those are not modeled."
@@ -281,8 +275,7 @@
         {"kind": "notice", "topic": "keeper_sandbox", "keeper": "k3"},
         {"kind": "notice", "topic": "ide_presence"},
         {"kind": "notice", "topic": "telemetry"},
-        {"kind": "notice", "topic": "shell", "via": "shell"},
-        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+        {"kind": "notice", "topic": "shell", "via": "shell"}
       ],
       "reads": {"pulse_keepers": "computed"},
       "note": "A turn opens and closes. The registry sends a composite event and commits telemetry at each end (keeper_registry_setup.ml:1384-1385, keeper_registry.ml:132-138); the Owner sends keeper_turn_changed (keeper_owner.ml:668-675). Each raw event is listed once. When the turn succeeds, the heartbeat cycle counts it in the pulse and announces the row (keeper_heartbeat_loop_cycle.ml:139-149), then reports the run (keeper_heartbeat_loop.ml:1769-1771). The turn record and the metrics row it also writes announce the chat and the memory and metrics datasets (keeper_turn_record_writer.ml:72-79, keeper_types_support.ml:67); those are not modeled."
@@ -309,8 +302,7 @@
         {"kind": "notice", "topic": "keeper_sandbox", "keeper": "k3"},
         {"kind": "notice", "topic": "ide_presence"},
         {"kind": "notice", "topic": "telemetry"},
-        {"kind": "notice", "topic": "shell", "via": "shell"},
-        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+        {"kind": "notice", "topic": "shell", "via": "shell"}
       ],
       "reads": {"pulse_keepers": "computed"},
       "note": "A turn opens and closes. The registry sends a composite event and commits telemetry at each end (keeper_registry_setup.ml:1384-1385, keeper_registry.ml:132-138); the Owner sends keeper_turn_changed (keeper_owner.ml:668-675). Each raw event is listed once. When the turn succeeds, the heartbeat cycle counts it in the pulse and announces the row (keeper_heartbeat_loop_cycle.ml:139-149), then reports the run (keeper_heartbeat_loop.ml:1769-1771). The turn record and the metrics row it also writes announce the chat and the memory and metrics datasets (keeper_turn_record_writer.ml:72-79, keeper_types_support.ml:67); those are not modeled."

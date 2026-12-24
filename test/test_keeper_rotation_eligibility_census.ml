@@ -410,7 +410,7 @@ let expected_rotation =
   ; "api:server_error", true
   ; "config:invalid", false
   ; "config:missing_key", true
-  ; "config:undeclared_key", false
+  ; "config:undeclared_key", true
   ; "projection:capacity_refusal", true
   ]
 

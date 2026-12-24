@@ -95,7 +95,7 @@ end
 
 (** Which history an author request was written with. *)
 module History_scope : sig
-  type t = All | Open_debt_only
+  type t = Quiz_course_laws.scope = All | Open_debt_only
 
   val to_string : t -> string
   (** ["all"] or ["open_debt_only"]. *)

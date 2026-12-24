@@ -79,12 +79,11 @@ val cable_lines_at :
 
 val waiting :
   masc_root:string ->
-  pending:(string * string * float) list ->
+  pending:Patchbay_passage.queued_row list ->
   (Patchbay_passage.waitings, string) result
-(** The rows of [pending] by the id of the cable that added each. A row of [pending]
-    is a Keeper's name, the event id and the time the row arrived, as the
-    Keeper's queue holds it. The time names the day file its line is in:
-    {!Patchbay_runtime} writes a line with the time it gives the row.
+(** The rows of [pending] by the id of the cable that added each. The time a
+    row arrived names the day file its line is in: {!Patchbay_runtime} writes a
+    line with the time it gives the row.
 
     A row no line of the record names belongs to no cable. Only the day
     files of the arrival days are read, and they are kept between reads as

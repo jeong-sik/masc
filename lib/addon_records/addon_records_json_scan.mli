@@ -6,6 +6,9 @@ val max_depth : int
 (** 512: how deep objects and arrays may nest. Python's default parser
     fails near 1000. *)
 
+val skip_space : string -> int -> int
+(** Skip JSON whitespace starting at a byte offset. *)
+
 val scan : string -> int -> (int * int, string) result
 (** [scan text start] reads one value after any JSON white space at
     [start]: RFC 8259 JSON plus the [NaN], [Infinity] and [-Infinity]

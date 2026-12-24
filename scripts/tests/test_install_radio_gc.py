@@ -246,8 +246,9 @@ class ReleaseGcTests(unittest.TestCase):
 
     def test_cli_dry_run_does_not_prune_and_publish_prunes(self):
         repo = self.base / "source"
-        (repo / "scripts").mkdir(parents=True)
+        (repo / "scripts/lib").mkdir(parents=True)
         shutil.copyfile(ROOT / "scripts/install-radio.py", repo / "scripts/install-radio.py")
+        shutil.copyfile(ROOT / "scripts/lib/stable_executable.py", repo / "scripts/lib/stable_executable.py")
         shutil.copytree(ROOT / "addons/radio", repo / "addons/radio",
                         ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copyfile(ROOT / "addons/protocol.py", repo / "addons/protocol.py")
@@ -444,6 +445,43 @@ class ReleaseGcTests(unittest.TestCase):
                 no_youtube=False,
                 extra_outputs="",
             )
+
+    def test_shared_stable_executable_and_radio_identifier_regex_ssot(self):
+        import models
+        import patchbay_signal
+        import stable_executable
+
+        music_spec = importlib.util.spec_from_file_location(
+            "install_music_studio_lane", ROOT / "scripts" / "install-music-studio-lane.py",
+        )
+        assert music_spec is not None and music_spec.loader is not None
+        music_installer = importlib.util.module_from_spec(music_spec)
+        music_spec.loader.exec_module(music_installer)
+
+        ctl_spec = importlib.util.spec_from_file_location("radio_ctl", ROOT / "scripts" / "radio-ctl.py")
+        assert ctl_spec is not None and ctl_spec.loader is not None
+        radio_ctl = importlib.util.module_from_spec(ctl_spec)
+        ctl_spec.loader.exec_module(radio_ctl)
+
+        self.assertIs(installer._normalize_homebrew_cellar, stable_executable.normalize_homebrew_cellar)
+        self.assertIs(installer._stable_executable_path, stable_executable.stable_executable_path)
+        self.assertIs(music_installer._normalize_homebrew_cellar, stable_executable.normalize_homebrew_cellar)
+        self.assertIs(music_installer._stable_executable_path, stable_executable.stable_executable_path)
+        self.assertIs(patchbay_signal.SLUG_RE, models.SLUG_RE)
+        self.assertIs(patchbay_signal.BINDING_SAFE_RE, models.BINDING_SAFE_RE)
+        self.assertIs(radio_ctl.SLUG_RE, models.SLUG_RE)
+        self.assertIs(radio_ctl.HANDLE_RE, models.HANDLE_RE)
+
+        for valid in ("main", "late-night-2", "a" * 64):
+            body = json.loads(patchbay_signal.delivery_body(
+                "d1", "radio_break_due", context={"channel": valid}, script_ref=None,
+            ))
+            self.assertEqual(body["payload"].get("channel"), valid)
+        for invalid in ("bad_slug", "bad-", "a--b", "a" * 65):
+            body = json.loads(patchbay_signal.delivery_body(
+                "d1", "radio_break_due", context={"channel": invalid}, script_ref=None,
+            ))
+            self.assertNotIn("channel", body["payload"], f"accepted invalid channel slug {invalid!r}")
 
 
 if __name__ == "__main__":

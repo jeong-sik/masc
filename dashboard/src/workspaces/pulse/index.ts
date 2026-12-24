@@ -14,10 +14,11 @@ import { keeperGroupLabel } from '../../lib/keeper-group'
  */
 
 import { html } from '../../lib/html'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { goalPhaseSemanticTone, parseCanonicalGoalPhase } from '../../lib/goal-phase-tone'
 import { formatRelativeTime, formatTimestampKo, unixSecondsToDate } from '../../lib/format-time'
-import { contextSeverityTone } from '../../api/keeper-diagnostics'
+import { contextSeverityTone, EFFECT_REVIEW, EFFECT_REVIEW_STEP, keeperOperatorAction } from '../../api/keeper-diagnostics'
 import { formatObserved, resourceCache, type Observed } from '../../core/resource-cache'
 import { followReads } from '../../core/observer-notice'
 import {
@@ -38,7 +39,6 @@ import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/up
 import { ShellIcon, type ShellIconName } from '../../shell/icons'
 import type { WorkspaceViewProps } from '../types'
 import { OperatorBroadcast } from './operator-broadcast'
-import { PulseObservabilityPanel } from './pulse-observability-panel'
 import {
   loadPulseBundle,
   loadPulseKeepersAfterChange,
@@ -65,6 +65,7 @@ import {
   UNANSWERED_REJECTIONS_LABEL,
   unansweredRejectionCount,
 } from './pulse-unanswered-rejections'
+import { KeeperForksFleetStrip } from '../keepers/keeper-forks-fleet-strip'
 import { PulseTaskLoopCard } from './pulse-task-loop'
 import { PulseFailedTurnsPanel } from './pulse-failed-turns'
 import { readTaskLoopAfterChange, refreshTaskLoop } from './pulse-task-loop-reads'
@@ -162,7 +163,9 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
   const hasIssue = row.directory_issue != null
   const hasLane = laneFailures.length > 0
   const hasLast = row.last_failure != null
-  const hasAction = (row.operator_disposition && row.operator_disposition !== 'pass') || row.next_action != null
+  const action = keeperOperatorAction(row)
+  const next = action?.kind === EFFECT_REVIEW ? EFFECT_REVIEW_STEP : row.next_action
+  const hasAction = action !== null || next != null
   const hasAny = hasBlocker || hasPathRest || hasIssue || hasLane || hasLast || hasAction
   const hasRawDiag =
     row.runtime_blocker_signature != null
@@ -193,8 +196,8 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
           <span className="pulse-kv-v">${row.status}</span>
         </div>
         <div className="pulse-kv">
-          <span className="pulse-kv-k">runtime</span>
-          <span className="pulse-kv-v">${row.runtime_id}</span>
+          <span className="pulse-kv-k">order / model</span>
+          <span className="pulse-kv-v">${row.runtime_id ?? '미확인'}</span>
         </div>
       </div>
       ${hasAny
@@ -207,15 +210,15 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
             `}
             ${hasAction && html`
               <div className="pulse-keeper-error-row pulse-keeper-error-next">
-                ${(row.operator_disposition && row.operator_disposition !== 'pass')
-                  ? html`<span><strong>조치</strong>: ${row.operator_disposition}${row.operator_disposition_reason ? ` (${row.operator_disposition_reason})` : ''}</span>`
+                ${action
+                  ? html`<span><strong>조치</strong> ${action.label}${action.reason ? ` (${action.reason})` : ''}</span>`
                   : null}
-                ${row.next_action ? html`<span><strong>다음 단계</strong>: ${row.next_action}</span>` : null}
+                ${next ? html`<span><strong>다음 단계</strong> ${next}</span>` : null}
               </div>
             `}
             ${row.runtime_path_rest && html`
               <div className="pulse-keeper-error-row">
-                <strong>경로 휴식</strong>: ${row.runtime_path_rest.runtime_id ?? row.runtime_id}
+                <strong>모델 휴식</strong>: ${row.runtime_path_rest.runtime_id ?? row.runtime_id ?? '미확인'}
                 ${row.runtime_path_rest.release_at ? ` · 해제 ${row.runtime_path_rest.release_at}` : ''}
                 ${row.runtime_path_rest.release_basis ? ` (${row.runtime_path_rest.release_basis})` : ''}
               </div>
@@ -233,12 +236,12 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
             `}
             ${hasLane && html`
               <div className="pulse-keeper-error-row">
-                <strong>폴백 시도</strong>:
+                <strong>부른 모델별 오류</strong>:
                 <div className="pulse-keeper-lane-list">
                   ${laneFailures.map((f, idx) => html`
                     <div className="pulse-keeper-lane" key=${`${f.runtime_id ?? 'lane'}:${f.attempt ?? idx}:${f.summary}`}>
                       <div>
-                        <span className="mono">${f.runtime_id ?? 'lane'}${f.attempt != null ? ` · attempt ${f.attempt}` : ''}</span>
+                        <span className="mono">${f.runtime_id ?? '순서'}${f.attempt != null ? ` · ${f.attempt + 1}번째` : ''}</span>
                       </div>
                       <div>${f.summary}</div>
                     </div>
@@ -267,7 +270,7 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
                     if (!hasLaneMeta) return null
                     return html`
                       <div className="pulse-raw-diag-row mono" key=${`raw-${f.runtime_id ?? 'lane'}:${f.attempt ?? idx}:${f.summary}`}>
-                        <span>${f.runtime_id ?? 'lane'}${f.attempt != null ? ` · attempt ${f.attempt}` : ''}</span>
+                        <span>${f.runtime_id ?? 'order'}${f.attempt != null ? ` · attempt ${f.attempt}` : ''}</span>
                         ${f.fault_kind ? html`<span>fault:${f.fault_kind}</span>` : null}
                         ${f.dispatch ? html`<span>dispatch:${f.dispatch}</span>` : null}
                         ${f.failure_kind ? html`<span>kind:${f.failure_kind}</span>` : null}
@@ -700,7 +703,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   return html`
     <div className="pulse-root" data-workspace="pulse">
       <header className="pulse-header">
-        <h1>Fleet Pulse</h1>
+        <h1>${resolveCopy(NAV_SUBTAB_COPY.pulse)}</h1>
         <div className="pulse-header-meta">
           <${OperatorBroadcast} />
           <${RefreshButton} onRefresh=${refreshAll} />
@@ -1179,15 +1182,15 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           <!-- World Memory & Candle Pulse Digest (flat cards, no nested h2 or double padding) -->
           ${(() => {
             const worldMemoryCard = html`
-              <section className="pulse-card" aria-label="World Memory">
+              <section className="pulse-card" aria-label=${resolveCopy(NAV_SUBTAB_COPY.memory)}>
                 <div className="pulse-card-head">
-                  <h2>World Memory</h2>
+                  <h2>${resolveCopy(NAV_SUBTAB_COPY.memory)}</h2>
                   <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.knowledgeMemory)}>
-                    Memory →
+                    ${resolveCopy(NAV_SUBTAB_COPY.memory)} →
                   </button>
                 </div>
                 ${bundle.worldMemory.kind === 'failed'
-                  ? html`<div className="ap-error" role="alert">World Memory 조회 실패: ${bundle.worldMemory.error.message}</div>`
+                  ? html`<div className="ap-error" role="alert">공유 기억 조회 실패: ${bundle.worldMemory.error.message}</div>`
                   : worldMemory === null
                     ? html`<div className="pulse-empty">${formatObserved(bundle.worldMemory)}</div>`
                     : html`
@@ -1217,7 +1220,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
 
             if (showCandleBalance && candleDigest !== null) {
               return html`
-                <div className="pulse-digest-grid" aria-label="World Memory 및 Candle 요약">
+                <div className="pulse-digest-grid" aria-label="공유 기억 및 Candle 요약">
                   ${worldMemoryCard}
                   <section className="pulse-card" data-accent="brass" aria-label="Candle">
                     <div className="pulse-card-head">
@@ -1279,10 +1282,10 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
               </details>
             `
           })()}
-          <${PulseObservabilityPanel} onInspect=${props.onInspect} />
         </div>
       </div>
 
+      <${KeeperForksFleetStrip} />
     </div>
   `
 }

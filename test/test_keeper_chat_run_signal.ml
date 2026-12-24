@@ -19,7 +19,7 @@ let signal =
       | S.Closed -> Format.pp_print_string ppf "Closed"
       | S.Reply value -> Format.fprintf ppf "Reply %S" value.E.reply
       | S.Finished -> Format.pp_print_string ppf "Finished"
-      | S.Failed message -> Format.fprintf ppf "Failed %S" message
+      | S.Failed { message; _ } -> Format.fprintf ppf "Failed %S" message
       | S.Progress -> Format.pp_print_string ppf "Progress")
     ( = )
 
@@ -27,7 +27,7 @@ let test_classification () =
   let expect label expected event = check signal label expected (S.of_event event) in
   expect "reply details" (S.Reply reply_event) (E.Reply_details reply_event);
   expect "run finished" S.Finished (E.Run_finished { run_id = "r" });
-  expect "event error" (S.Failed "boom") (E.Event_error { message = "boom" });
+  expect "event error" (S.Failed { message = "boom"; issue = Keeper_chat_notice.unspecified }) (E.event_error "boom");
   List.iter
     (fun (label, event) -> expect label S.Progress event)
     [
@@ -60,7 +60,7 @@ let test_read () =
       E.publish bus E.Text_message_end;
       E.publish bus (E.Reply_details reply_event);
       E.publish bus (E.Run_finished { run_id = "r" });
-      E.publish bus (E.Event_error { message = "late" });
+      E.publish bus (E.event_error "late");
       E.close bus;
       List.iter
         (fun (label, expected) -> check signal label expected (S.read bus))
@@ -68,7 +68,7 @@ let test_read () =
           ("progress first", S.Progress);
           ("reply", S.Reply reply_event);
           ("finished", S.Finished);
-          ("error", S.Failed "late");
+          ("error", S.Failed { message = "late"; issue = Keeper_chat_notice.unspecified });
           ("closed", S.Closed);
           ("closed stays closed", S.Closed);
         ])

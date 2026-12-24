@@ -225,54 +225,41 @@ let strip_prefix prefix s =
   else
     s
 
-let list_dir config path =
+let directory_entries config path =
   match key_of_path config path with
-  | None ->
-      if Fs_compat.is_directory path then
-        Sys.readdir path |> Array.to_list
-      else
-        []
-  | Some _ when
-      backend_supports_local_dir config.backend
-      && Fs_compat.is_directory path ->
-      Sys.readdir path |> Array.to_list
-  | Some key_prefix ->
+  | Some key_prefix when not (backend_supports_local_dir config.backend) ->
       let prefix = key_prefix ^ ":" in
-      (match backend_list_keys config ~prefix with
-       | Ok keys ->
-           List.map (fun key ->
-             let rest = strip_prefix prefix key in
-             String.map (fun c -> if c = ':' then '/' else c) rest
-           ) keys
-       | Error _ -> [])
+      backend_list_keys config ~prefix
+      |> Result.map_error Backend_types.show_error
+      |> Result.map (List.map (fun key ->
+           String.map (function ':' -> '/' | c -> c) (strip_prefix prefix key)))
+  | Some _ | None -> Workspace_document_presence.local_names path
+
+let list_dir_result config path =
+  match config.backend with
+  | FileSystem _ -> directory_entries config path
+  | Memory _ ->
+      (* Prefix lookup includes grandchildren. Only direct entries are
+         names in this directory, as with a local listing. *)
+      directory_entries config path
+      |> Result.map (List.filter (fun name -> name <> "" && not (String.contains name '/')))
+
+let list_dir config path =
+  match directory_entries config path with
+  | Ok entries -> entries
+  | Error detail ->
+      (* Preserve the legacy name-only reader's behaviour on a directory
+         whose enumeration failed. Only the observed reader reports all gaps. *)
+      if (backend_supports_local_dir config.backend || Option.is_none (key_of_path config path))
+         && Fs_compat.is_directory path then raise (Sys_error detail)
+      else []
 
 (* ============================================ *)
 (* Initialization check                         *)
 (* ============================================ *)
 
-(* Server-level filesystem cache for is_initialized — avoids 2 syscalls per
-   request. Memory backends have independent state even at the same path and
-   perform an inexpensive key lookup instead of using this cache. A generation
-   counter ensures an Eio fiber suspended on [Fs_compat] never overwrites a
-   concurrent [invalidate_initialized_cache] call with a pre-invalidation read. *)
-type init_cache_entry = {
-  cache_key : string;
-  cached_result : bool;
-  cached_at : float;
-}
-
-type init_cache_state = {
-  generation : int;
-  entry : init_cache_entry option;
-}
-
-let initialized_cache : init_cache_state Atomic.t =
-  Atomic.make { generation = 0; entry = None }
-let initialized_cache_ttl = 1.0  (* seconds *)
-
-let init_cache_key config = config.base_path
-
-(** Check the selected backend; only filesystem checks use the TTL cache. *)
+(* Publication and removal by other processes never advance an in-process
+   generation. Presence of the state path also establishes its parent. *)
 let is_initialized config =
   match config.backend with
   | Memory _ ->
@@ -282,35 +269,7 @@ let is_initialized config =
         | None -> "state.json"
       in
       backend_exists config ~key:state_key
-  | FileSystem _ ->
-      let now = Time_compat.now () in
-      let cache_key = init_cache_key config in
-      let prev = Atomic.get initialized_cache in
-      match prev.entry with
-      | Some entry
-        when entry.cache_key = cache_key
-             && now -. entry.cached_at < initialized_cache_ttl ->
-          entry.cached_result
-      | Some _ | None ->
-          let result =
-            Fs_compat.is_directory (masc_dir config) &&
-            Fs_compat.file_exists (state_path config)
-          in
-          let next =
-            { generation = prev.generation
-            ; entry = Some { cache_key; cached_result = result; cached_at = now }
-            }
-          in
-          ignore (Atomic.compare_and_set initialized_cache prev next);
-          result
-
-(** Invalidate the is_initialized cache. Call this when workspace state
-    changes (e.g., after init, reset, or cleanup operations). *)
-let rec invalidate_initialized_cache () =
-  let prev = Atomic.get initialized_cache in
-  let next = { generation = prev.generation + 1; entry = None } in
-  if not (Atomic.compare_and_set initialized_cache prev next) then
-    invalidate_initialized_cache ()
+  | FileSystem _ -> Fs_compat.file_exists (state_path config)
 
 let workspace_state_write_gen = Atomic.make 0
 let workspace_state_write_generation () = Atomic.get workspace_state_write_gen

@@ -150,6 +150,8 @@ val clip_formats : clip_format list
 
 val clip_extension : clip_format -> string
 val clip_content_type : clip_format -> string
+val clip_attachment_filename : clip_format -> string
+(** The name shown to recipients, without the clip's playback token. *)
 
 val audio_dir : unit -> string
 (** [<masc_base_dir>/audio] -- where clips are written and served from. *)
@@ -166,6 +168,10 @@ val clip_of_path : string -> (string * clip_format) option
     has to say what the bytes are, and the extension it just matched is the
     answer. Handing back the token alone left that to a guess, and the guess
     was wrong for every [say] clip. *)
+
+val fresh_audio_token : unit -> string
+val is_audio_token : string -> bool
+(** The clip writer and HTTP and connector readers share this token format. *)
 
 val voice_audio_path_prefix : string
 (** ["/api/v1/voice/audio/"] — the prefix of the route serving a synthesized

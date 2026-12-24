@@ -111,8 +111,8 @@ The client does not run the proof compiler.
 Once the server has a workspace, authenticated readers with `CanReadState`
 can check `rocq_source_observation` in
 `/health`. Public probes omit this field. Administrators with `CanAdmin`
-can use `/health?full=1` for the cached snapshot and operator summary.
-Check `full_health_snapshot` for freshness. An `ok` watcher
+can use `/health?full=1`, which measures every section when it is asked and
+adds the operator summary. An `ok` watcher
 can observe a missing registry or a stale report. Use the query below
 for the actual verification state. A lost watch must be registered and
 its bindings confirmed again. Failed observation retries with backoff

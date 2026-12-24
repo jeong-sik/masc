@@ -1,0 +1,328 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { FontFile, Listener } from './player'
+import type { Instrument, Wish } from './song'
+import type { Ear } from './test-support/ear'
+import { midiFile, note, said, smallFont, type Said } from './test-support/files'
+import { Speakers } from './test-support/speakers'
+
+const thread = vi.hoisted(() => ({ ears: [] as Ear[], broken: false }))
+vi.mock('virtual:masc-sound', () => ({ default: { url: '/sound.wasm' } }))
+vi.mock('./worklet.ts?worker&url', () => ({ default: '/worklet.js' }))
+vi.mock('./arithmetic', async () => {
+  const { Ear } = await import('./test-support/ear')
+  return {
+    arithmeticOf: () => {
+      if (thread.broken) throw new Error('no arithmetic')
+      const ear = new Ear()
+      thread.ears.push(ear)
+      return ear
+    },
+  }
+})
+
+/** Ticks of 50 frames each. */
+const TICKS = 480
+const FRAMES_IN_TICK = 50
+const SECOND = 48_000
+const plain: Wish = { repeat: null, speed: 100, metronome: false, countIn: false }
+const FONT = smallFont([0, 0], [0, 7], [128, 0])
+const song = (...events: Said[][]) => midiFile(TICKS, 1920, events.flat())
+const scale = song(note(0, 400, 60), note(480, 400, 62), note(960, 400, 64), note(1440, 400, 65))
+
+class Heard implements Listener {
+  readonly ticks: number[] = []
+  readonly loads: number[] = []
+  readonly failures: Array<readonly [why: string, playing: boolean]> = []
+  begins = 0
+  ends = 0
+  began() {
+    this.begins += 1
+  }
+  place(tick: number) {
+    this.ticks.push(tick)
+  }
+  ended() {
+    this.ends += 1
+  }
+  loading(count: number) {
+    this.loads.push(count)
+  }
+  failed(error: Error, playing: boolean) {
+    this.failures.push([error.message, playing])
+  }
+}
+
+let speakers: Speakers
+let MusicPlayer: typeof import('./player').MusicPlayer
+
+function player(fontWith: (instrument: Instrument) => Promise<FontFile> = async () => ({ id: 'small', bytes: FONT })) {
+  const heard = new Heard()
+  return { heard, player: new MusicPlayer(heard, fontWith) }
+}
+
+/** The keys that were struck, on the player that was made as the `which`th. */
+const keys = (which = 0) => thread.ears[which]!.struck.map(({ key }) => key)
+
+beforeEach(async () => {
+  vi.resetModules()
+  thread.ears.length = 0
+  thread.broken = false
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(new ArrayBuffer(8))))
+  speakers = new Speakers(() => import('./worklet'))
+  ;({ MusicPlayer } = await import('./player'))
+})
+afterEach(() => vi.unstubAllGlobals())
+
+const as = (midi: Uint8Array) => async () => midi
+const inOrder = (ticks: readonly number[]) => [...ticks].sort((a, b) => a - b)
+/** Files are read in their own time, which is not that of the speakers. */
+const PATIENCE = { timeout: 15_000 }
+const begun = (heard: Heard, times = 1) => vi.waitFor(() => expect(heard.begins).toBe(times), PATIENCE)
+const failed = (heard: Heard) => vi.waitFor(() => expect(heard.failures).toHaveLength(1), PATIENCE)
+
+describe('the player of a page', () => {
+  it('plays from a tick to the end, says where it is, and lets the device rest', async () => {
+    const { heard, player: one } = player()
+    one.play(as(scale), plain, 480)
+    await begun(heard)
+    await speakers.pass(2 * SECOND)
+    expect(keys()).toEqual([62, 64, 65])
+    expect(heard.loads).toEqual([1, 0])
+    expect(heard.ends).toBe(1)
+    expect(heard.ticks.length).toBeGreaterThan(20)
+    expect(heard.ticks).toEqual(inOrder(heard.ticks))
+    expect(heard.ticks[0]).toBeLessThan(480 + 60)
+    expect(heard.ticks.at(-1)).toBeGreaterThan(1920 - 60)
+    expect(speakers.awake).toBe(false)
+  })
+
+  it('shows the place that is heard, not the one that is made', async () => {
+    speakers.latency = 200 * FRAMES_IN_TICK
+    const { heard, player: one } = player()
+    one.play(as(scale), plain, 0)
+    await begun(heard)
+    await speakers.pass(SECOND)
+    const made = speakers.contexts[0]!.frame / FRAMES_IN_TICK
+    expect(made - heard.ticks.at(-1)!).toBeGreaterThan(200)
+    expect(made - heard.ticks.at(-1)!).toBeLessThan(260)
+  })
+
+  it('stops, and begins the next song where it is told to', async () => {
+    const { heard, player: one } = player()
+    one.play(as(scale), plain, 0)
+    await begun(heard)
+    await speakers.pass(SECOND / 4)
+    one.stop()
+    const shown = heard.ticks.length
+    await speakers.pass(SECOND / 4)
+    expect(heard.ticks).toHaveLength(shown)
+    expect(thread.ears[0]!.held.size).toBe(0)
+    expect(speakers.awake).toBe(false)
+
+    one.play(as(scale), plain, 1440)
+    await begun(heard, 2)
+    await speakers.pass(SECOND / 4)
+    expect(keys()).toEqual([60, 65])
+    expect(Math.min(...heard.ticks.slice(shown))).toBeGreaterThanOrEqual(1440)
+    expect(heard.ends).toBe(0)
+    expect(thread.ears).toHaveLength(1)
+  })
+
+  it('moves, and takes nothing that is still said of the place before', async () => {
+    speakers.latency = 100 * FRAMES_IN_TICK
+    const { heard, player: one } = player()
+    one.play(as(scale), plain, 960)
+    await begun(heard)
+    speakers.hold()
+    await speakers.pass(SECOND / 4)
+    const shown = heard.ticks.length
+    one.move(as(scale), plain, 0)
+    await begun(heard, 2)
+    speakers.arrive()
+    await speakers.pass(SECOND / 4)
+    expect(heard.ticks.length).toBeGreaterThan(shown)
+    expect(Math.max(...heard.ticks.slice(shown))).toBeLessThan(480)
+    expect(keys()).toEqual([64, 60])
+  })
+
+  it('plays on where it is moved to just as the song ends', async () => {
+    const { heard, player: one } = player()
+    one.play(as(scale), plain, 1900)
+    await begun(heard)
+    speakers.hold()
+    await speakers.pass(SECOND / 4)
+    one.move(as(scale), plain, 960)
+    await begun(heard, 2)
+    speakers.arrive()
+    await speakers.pass(2 * SECOND)
+    expect(keys()).toEqual([64, 65])
+    expect(heard.ends).toBe(1)
+  })
+
+  it('counts a bar before the song, again where it is moved to meanwhile, and not once the song is heard', async () => {
+    const counted = { ...plain, countIn: true }
+    const { heard, player: one } = player()
+    const clicks = () => keys().filter(key => key === 33).length
+    one.play(as(scale), counted, 0)
+    await begun(heard)
+    await speakers.pass(SECOND)
+    expect([clicks(), heard.ticks]).toEqual([2, []])
+    one.move(as(scale), counted, 480)
+    await begun(heard, 2)
+    await speakers.pass(2.25 * SECOND)
+    expect(clicks()).toBe(6)
+    expect(keys().at(-1)).toBe(62)
+    one.move(as(scale), counted, 1440)
+    await begun(heard, 3)
+    await speakers.pass(SECOND / 4)
+    expect(clicks()).toBe(6)
+    expect(keys().at(-1)).toBe(65)
+  })
+
+  it('goes on in a changed song, and brings only the instrument that is new', async () => {
+    const asked: string[] = []
+    const { heard, player: one } = player(async ({ bank, program }) => {
+      asked.push(`${bank}:${program}`)
+      return { id: `${bank}:${program}`, bytes: FONT }
+    })
+    one.play(as(scale), plain, 0)
+    await begun(heard)
+    await speakers.pass(SECOND / 4)
+    one.change(as(song([said(480, 0xc0, 7)], note(0, 400, 60), note(480, 400, 72), note(1440, 400, 77))), plain)
+    await vi.waitFor(() => expect(asked).toEqual(['0:0', '0:7']), PATIENCE)
+    await speakers.pass(2 * SECOND)
+    expect(keys()).toEqual([60, 72, 77])
+    expect(heard.ticks).toEqual(inOrder(heard.ticks))
+    expect([heard.begins, heard.ends]).toEqual([1, 1])
+  })
+
+  it('does not begin to play when a song is changed or moved that does not play', async () => {
+    const make = vi.fn(as(scale))
+    const { heard, player: one } = player()
+    one.change(make, plain)
+    one.move(make, plain, 480)
+    one.play(as(scale), plain, 1440)
+    await begun(heard)
+    await speakers.pass(SECOND)
+    expect(heard.ends).toBe(1)
+    one.change(make, plain)
+    one.move(make, plain, 480)
+    await speakers.pass(SECOND)
+    expect(keys()).toEqual([65])
+    expect(make).not.toHaveBeenCalled()
+  })
+
+  it('makes one song at a time, and of those that wait only the last, which it plays from where the first was to begin', async () => {
+    const made: string[] = []
+    let finish = (): void => undefined
+    const make = (name: string, midi: Uint8Array) => () => {
+      made.push(name)
+      return new Promise<Uint8Array>(resolve => (finish = () => resolve(midi)))
+    }
+    const { heard, player: one } = player()
+    one.play(make('first', scale), plain, 1440)
+    await vi.waitFor(() => expect(made).toEqual(['first']), PATIENCE)
+    one.change(make('second', scale), plain)
+    one.change(make('third', song(note(0, 400, 40), note(1440, 400, 77))), plain)
+    finish()
+    await vi.waitFor(() => expect(made).toEqual(['first', 'third']), PATIENCE)
+    finish()
+    await begun(heard)
+    await speakers.pass(SECOND)
+    expect(keys()).toEqual([77])
+    expect(heard.begins).toBe(1)
+  })
+
+  it('stays silent when it is stopped while the instruments are on their way', async () => {
+    let arrive = (_font: FontFile): void => undefined
+    const { heard, player: one } = player(() => new Promise(resolve => (arrive = resolve)))
+    one.play(as(scale), plain, 0)
+    await vi.waitFor(() => expect(heard.loads).toEqual([1]), PATIENCE)
+    one.stop()
+    arrive({ id: 'small', bytes: FONT })
+    await vi.waitFor(() => expect(heard.loads).toEqual([1, 0]), PATIENCE)
+    await speakers.pass(SECOND / 2)
+    expect(keys()).toEqual([])
+    expect(heard.begins).toBe(0)
+    expect(speakers.awake).toBe(false)
+  })
+
+  it('says why an instrument did not come, and plays once it does', async () => {
+    let there = false
+    const { heard, player: one } = player(async () => {
+      if (!there) throw new Error('no such instrument')
+      return { id: 'small', bytes: FONT }
+    })
+    one.play(as(scale), plain, 0)
+    await failed(heard)
+    await speakers.pass(SECOND / 10)
+    expect(heard.failures).toEqual([['no such instrument', false]])
+    expect(heard.loads).toEqual([1, 0])
+    expect(speakers.awake).toBe(false)
+    there = true
+    one.play(as(scale), plain, 1440)
+    await begun(heard)
+    await speakers.pass(SECOND)
+    expect(keys()).toEqual([65])
+  })
+
+  it('goes on with what plays when a changed song cannot be heard', async () => {
+    const { heard, player: one } = player()
+    one.play(as(scale), plain, 0)
+    await begun(heard)
+    await speakers.pass(SECOND / 4)
+    one.change(async () => {
+      throw new Error('two parts on one channel')
+    }, plain)
+    await failed(heard)
+    expect(heard.failures).toEqual([['two parts on one channel', true]])
+    await speakers.pass(2 * SECOND)
+    expect(keys()).toEqual([60, 62, 64, 65])
+    expect(heard.ends).toBe(1)
+  })
+
+  it('says that the audio thread failed, and begins with a new one', async () => {
+    thread.broken = true
+    const { heard, player: one } = player()
+    one.play(as(scale), plain, 0)
+    await failed(heard)
+    expect(heard.failures).toEqual([['no arithmetic', false]])
+    expect(speakers.awake).toBe(false)
+    thread.broken = false
+    const begins = heard.begins
+    one.play(as(scale), plain, 1440)
+    await begun(heard, begins + 1)
+    await speakers.pass(SECOND)
+    expect(keys()).toEqual([65])
+  })
+
+  it('says that the file of the audio thread cannot be read, and asks for it again', async () => {
+    const { load } = speakers
+    speakers.load = async () => {
+      throw new Error('not found')
+    }
+    const { heard, player: one } = player()
+    one.play(as(scale), plain, 0)
+    await failed(heard)
+    expect(heard.failures).toEqual([['not found', false]])
+    expect(speakers.awake).toBe(false)
+    speakers.load = load
+    one.play(as(scale), plain, 1440)
+    await begun(heard)
+    await speakers.pass(SECOND)
+    expect(keys()).toEqual([65])
+  })
+
+  it('lets the device rest only when no player needs it', async () => {
+    const [long, short] = [player(), player()]
+    long.player.play(as(scale), plain, 0)
+    short.player.play(as(scale), plain, 1440)
+    await Promise.all([begun(long.heard), begun(short.heard)])
+    await speakers.pass(SECOND)
+    expect([long.heard.ends, short.heard.ends]).toEqual([0, 1])
+    expect(speakers.contexts).toHaveLength(1)
+    expect(speakers.awake).toBe(true)
+    long.player.close()
+    expect(speakers.awake).toBe(false)
+  })
+})

@@ -155,10 +155,7 @@ let default_options =
 
 (* A fresh token for one run. The worker ID becomes available only after
    the trace sink has accepted its start. *)
-type invocation =
-  { worker_run : string option Atomic.t
-  ; handoffs : Tool_set.t Atomic.t
-  }
+type invocation = { worker_run : string option Atomic.t }
 
 type fork_state =
   Types.agent_state * Agent_input_request.pending option * Tool_set.t * Tool_set.t
@@ -192,21 +189,8 @@ type t =
 let state t = t.state
 let lifecycle t = t.lifecycle
 let pending_input t = t.pending_input
-(* Delegates close over the switch of one invocation. They are callable
-   in that request, never carried forward in the stored tool sets. *)
-let handoffs t =
-  match Atomic.get t.invocation with
-  | None -> Tool_set.empty
-  | Some token -> Atomic.get token.handoffs
-;;
-
-let with_handoffs t base =
-  let extra = handoffs t in
-  if Tool_set.size extra = 0 then base else Tool_set.merge base extra
-;;
-
-let tools t = with_handoffs t t.tools
-let eager_tools t = with_handoffs t t.eager_tools
+let tools t = t.tools
+let eager_tools t = t.eager_tools
 let context t = t.context
 let options t = t.options
 let provider_config t = t.options.provider_config
@@ -337,14 +321,7 @@ let extend_tools ?order t added =
 ;;
 
 let set_request_tools t selected =
-  Eio.Mutex.use_rw ~protect:true t.mu (fun () ->
-    let extra = handoffs t in
-    t.tools <-
-      if Tool_set.size extra = 0 then selected
-      else
-        Tool_set.to_list selected
-        |> List.filter (fun (tool : Tool.t) -> not (Tool_set.mem tool.schema.name extra))
-        |> Tool_set.of_list)
+  Eio.Mutex.use_rw ~protect:true t.mu (fun () -> t.tools <- selected)
 ;;
 
 let description t = t.options.description

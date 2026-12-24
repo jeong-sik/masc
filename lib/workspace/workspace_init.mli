@@ -12,6 +12,7 @@ type initialization_error =
   | Backlog_seed_committed_with_mirror_error of string
   | Backlog_seed_lease_refused of Workspace_utils_ops.lease_commit_refusal
   | State_seed_failed of string
+  | State_repair_failed of string
   | State_seed_lease_refused of Workspace_utils_ops.lease_commit_refusal
   | Mirror_unverified of { path : string; detail : string }
 

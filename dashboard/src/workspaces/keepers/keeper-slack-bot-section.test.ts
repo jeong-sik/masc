@@ -71,7 +71,6 @@ function slackRow(
       gateway_state: 'connected',
       bot_token_present: null,
       trigger_policy: 'mention_or_thread',
-      last_ready_at: '',
       directory: null,
       slackApps: { apps: [...apps], stray_files: [], folder_error: null },
     },
@@ -152,6 +151,25 @@ describe('KeeperSlackBotSection', () => {
     expect(view.container.innerHTML).not.toContain(APP_TOKEN)
     expect(view.container.innerHTML).not.toContain(BOT_TOKEN)
     await waitFor(() => expect(vi.mocked(fetchGateConnectorsGql)).toHaveBeenCalledTimes(2))
+  })
+
+  it('names the other Keeper when the same Slack app has different tokens', async () => {
+    answerConnector(slackRow([keeperApp('sangsu')]))
+    recordRequests(() => jsonResponse({
+      ok: false, code: 'slack_app_already_assigned', keeper_name: 'sol',
+      error: 'app assignment conflict',
+    }, 409))
+    const view = render(html`<${KeeperSlackBotSection} keeperName="sangsu" />`)
+    await view.findByTestId('keeper-slack-bot-app')
+    fireEvent.click(action(view, 'open-form'))
+    typeTokens(view, APP_TOKEN, BOT_TOKEN)
+    fireEvent.submit(view.getByTestId('keeper-slack-bot-form'))
+    const alert = await view.findByTestId('keeper-slack-bot-form-error')
+    expect(alert.textContent).toContain('sol')
+    expect(alert.textContent).toContain('별도의 앱')
+    expect(alert.textContent).not.toContain(BOT_TOKEN)
+    expect(alert.textContent).not.toContain(APP_TOKEN)
+    expect(mockPushShellToast).not.toHaveBeenCalled()
   })
 
   it('says which token Slack refused and keeps both typed tokens for another try', async () => {
@@ -253,6 +271,9 @@ describe('KeeperSlackBotSection', () => {
     const view = render(html`<${KeeperSlackBotSection} keeperName="sol" />`)
 
     expect((await view.findByTestId('keeper-slack-bot-unavailable')).textContent).toContain('꺼져 있어')
+    // The messenger card around it has 「외부 연결 열기 →」 of its own.
+    expect(view.getByRole('link', { name: 'Slack 연결 설정 열기 →' }).getAttribute('href'))
+      .toBe('#/settings/connectors?connector=slack&keeper=sol')
     expect(action(view, 'open-form').disabled).toBe(true)
     view.unmount()
 

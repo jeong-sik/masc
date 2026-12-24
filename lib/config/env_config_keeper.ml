@@ -26,29 +26,6 @@ module KeeperBootstrap = struct
   (** [MASC_KEEPER_AUTONOMOUS_ENABLED]: the global switch for automatic
       Keeper startup and spontaneous (autonomous/proactive) turns. *)
   let enabled () = get_bool ~default:(Shipped_runtime_toml.bool enabled_toml_key) enabled_env
-
-  let keeper_listener_retry_interval_sec_env =
-    "MASC_KEEPER_BOOTSTRAP_LISTENER_RETRY_INTERVAL_SEC"
-  ;;
-
-  let keeper_listener_retry_interval_sec_toml_key =
-    "bootstrap.listener_retry_interval_sec"
-  ;;
-
-  (** Polling interval (seconds) for the keeper-lifecycle listener
-      retry loop in [server_bootstrap_loops.ml]. After a listener
-      iteration raises (non-cancellation) the loop sleeps for this
-      interval before retrying — keeping the spinning under control
-      when an upstream subsystem is briefly down. At least 0.05. The
-      default is in the runtime.toml this build carries, under
-      [[bootstrap]]. *)
-  let keeper_listener_retry_interval_sec () =
-    Float.max
-      0.05
-      (get_float
-         ~default:(Shipped_runtime_toml.float keeper_listener_retry_interval_sec_toml_key)
-         keeper_listener_retry_interval_sec_env)
-  ;;
 end
 
 (** {1 Keeper Reactive Configuration} *)
@@ -384,6 +361,10 @@ module KeeperMemoryOs = struct
   let librarian_toml_key = "memory_os.librarian"
   let facts_max_bytes_env_key = "MASC_KEEPER_MEMORY_OS_FACTS_MAX_BYTES"
   let facts_max_bytes_toml_key = "memory_os.facts_max_bytes"
+  let read_max_turns_env_key = "MASC_KEEPER_MEMORY_OS_READ_MAX_TURNS"
+  let read_max_turns_toml_key = "memory_os.read_max_turns"
+  let digest_max_bytes_env_key = "MASC_KEEPER_MEMORY_OS_DIGEST_MAX_BYTES"
+  let digest_max_bytes_toml_key = "memory_os.digest_max_bytes"
 
   let positive_count name ~default =
     let check value =
@@ -412,6 +393,20 @@ module KeeperMemoryOs = struct
     positive_count
       facts_max_bytes_env_key
       ~default:(Shipped_runtime_toml.int facts_max_bytes_toml_key)
+  ;;
+
+  (* As [facts_max_bytes]: the default and the measurement behind it are in
+     the runtime.toml this build carries. *)
+  let read_max_turns () =
+    positive_count
+      read_max_turns_env_key
+      ~default:(Shipped_runtime_toml.int read_max_turns_toml_key)
+  ;;
+
+  let digest_max_bytes () =
+    positive_count
+      digest_max_bytes_env_key
+      ~default:(Shipped_runtime_toml.int digest_max_bytes_toml_key)
   ;;
 
   let get_bool_logged name ~default =
@@ -612,56 +607,6 @@ module KeeperAdmissionBounds = struct
   let max_events () =
     get_int_nonneg ~default:(Shipped_runtime_toml.int max_events_toml_key) max_events_env_key
     |> clamp_int ~min_value:max_events_floor ~max_value:max_events_ceiling
-  ;;
-end
-
-(** {1 Slack Guest Walks} *)
-
-module KeeperSlackGuests = struct
-  let history_exchanges_env_key = "MASC_SLACK_GUESTS_HISTORY_EXCHANGES"
-  let history_exchanges_toml_key = "slack_guests.history_exchanges"
-  let history_bytes_env_key = "MASC_SLACK_GUESTS_HISTORY_BYTES"
-  let history_bytes_toml_key = "slack_guests.history_bytes"
-  let max_concurrent_walks_env_key = "MASC_SLACK_GUESTS_MAX_CONCURRENT_WALKS"
-  let max_concurrent_walks_toml_key = "slack_guests.max_concurrent_walks"
-  let value_floor = 1
-
-  let at_least_floor ~toml_key env_key =
-    get_int_nonneg ~default:(Shipped_runtime_toml.int toml_key) env_key |> max value_floor
-  ;;
-
-  (** How many of a guest conversation's newest exchanges one guest walk
-      receives as its opening messages (RFC a-keeper-answers-its-slack-guests
-      §3.5). An exchange is a guest's message with the Keeper's answer, so the
-      walk receives up to twice as many messages. At least 1. The default is
-      in the runtime.toml this build carries, under [[slack_guests]].
-
-      @category Limits @ops_class operator *)
-  let history_exchanges () =
-    at_least_floor ~toml_key:history_exchanges_toml_key history_exchanges_env_key
-  ;;
-
-  (** How many bytes of a guest conversation's newest exchanges one guest
-      walk receives, counted as the rows on disk. At least 1. A guest walk
-      keeps no session, so an input over the provider's limit is refused,
-      never compacted: counting exchanges alone would let a few long ones
-      fail every later message of the thread. The default is in the
-      runtime.toml this build carries, under [[slack_guests]].
-
-      @category Limits @ops_class operator *)
-  let history_bytes () =
-    at_least_floor ~toml_key:history_bytes_toml_key history_bytes_env_key
-  ;;
-
-  (** How many guest walks run at once in this server (RFC §3.6). At least 1.
-      A guest walk waits for the same account slot as its Keeper's own turns,
-      first come first served, so this also bounds how many guest walks an
-      owner's turn can find ahead of it. The default is in the runtime.toml
-      this build carries, under [[slack_guests]].
-
-      @category Limits @ops_class operator *)
-  let max_concurrent_walks () =
-    at_least_floor ~toml_key:max_concurrent_walks_toml_key max_concurrent_walks_env_key
   ;;
 end
 

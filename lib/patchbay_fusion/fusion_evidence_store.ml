@@ -51,32 +51,9 @@ let validate_run_id run_id =
 
 let as_assoc ~context (json : Yojson.Safe.t) =
   match json with
-  | `Assoc fields ->
-    let rec check_dups seen = function
-      | [] -> Ok fields
-      | (k, _) :: rest ->
-        if List.mem k seen
-        then Error (Printf.sprintf "%s: duplicate JSON key %S" context k)
-        else check_dups (k :: seen) rest
-    in
-    check_dups [] fields
+  | `Assoc fields -> Ok fields
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     Error (Printf.sprintf "%s: expected JSON object" context)
-
-let check_allowed_keys ~context ~allowed_keys fields =
-  let rec loop = function
-    | [] -> Ok ()
-    | (k, _) :: rest ->
-      if List.mem k allowed_keys
-      then loop rest
-      else Error (Printf.sprintf "%s: unexpected JSON key %S" context k)
-  in
-  loop fields
-
-let decode_closed_object ~context ~allowed_keys json =
-  let* fields = as_assoc ~context json in
-  let* () = check_allowed_keys ~context ~allowed_keys fields in
-  Ok fields
 
 let req_field ~context fields key =
   match List.assoc_opt key fields with
@@ -103,53 +80,37 @@ let req_int ~context fields key =
     Error (Printf.sprintf "%s.%s: expected JSON integer" context key)
 
 type fusion_delivery_target =
-  | Keeper_chat_lane of string
   | Patchbay_signal_target of
       { patch_id : string
       ; cable_id : string
       }
 
-let equal_fusion_delivery_target a b =
-  match a, b with
-  | Keeper_chat_lane x, Keeper_chat_lane y -> String.equal x y
-  | ( Patchbay_signal_target { patch_id = p1; cable_id = c1 }
-    , Patchbay_signal_target { patch_id = p2; cable_id = c2 } ) ->
-    String.equal p1 p2 && String.equal c1 c2
-  | Keeper_chat_lane _, Patchbay_signal_target _
-  | Patchbay_signal_target _, Keeper_chat_lane _ -> false
+let equal_fusion_delivery_target
+    (Patchbay_signal_target { patch_id = p1; cable_id = c1 })
+    (Patchbay_signal_target { patch_id = p2; cable_id = c2 }) =
+  String.equal p1 p2 && String.equal c1 c2
 
-let validate_delivery_target = function
-  | Keeper_chat_lane keeper -> require_non_blank ~field:"target.keeper" keeper
-  | Patchbay_signal_target { patch_id; cable_id } ->
-    let* () = require_non_blank ~field:"target.patch_id" patch_id in
-    require_non_blank ~field:"target.cable_id" cable_id
+let validate_delivery_target (Patchbay_signal_target { patch_id; cable_id }) =
+  let* () = require_non_blank ~field:"target.patch_id" patch_id in
+  require_non_blank ~field:"target.cable_id" cable_id
 
-let fusion_delivery_target_to_yojson = function
-  | Keeper_chat_lane keeper ->
-    `Assoc [ ("kind", `String "keeper_chat_lane"); ("keeper", `String keeper) ]
-  | Patchbay_signal_target { patch_id; cable_id } ->
-    `Assoc
-      [ ("kind", `String "patchbay_signal_target")
-      ; ("patch_id", `String patch_id)
-      ; ("cable_id", `String cable_id)
-      ]
+let fusion_delivery_target_to_yojson (Patchbay_signal_target { patch_id; cable_id }) =
+  `Assoc
+    [ ("kind", `String "patchbay_signal_target")
+    ; ("patch_id", `String patch_id)
+    ; ("cable_id", `String cable_id)
+    ]
 
 let fusion_delivery_target_of_yojson json =
   let context = "fusion_delivery_target" in
   let* fields = as_assoc ~context json in
   let* kind = req_string ~context fields "kind" in
   match kind with
-  | "keeper_chat_lane" ->
-    let* () =
-      check_allowed_keys ~context ~allowed_keys:[ "kind"; "keeper" ] fields
-    in
-    let* keeper = req_non_blank_string ~context fields "keeper" in
-    Ok (Keeper_chat_lane keeper)
   | "patchbay_signal_target" ->
     let* () =
-      check_allowed_keys
+      Json_decode_fields.object_members
         ~context
-        ~allowed_keys:[ "kind"; "patch_id"; "cable_id" ]
+        ~required:[ "kind"; "patch_id"; "cable_id" ]
         fields
     in
     let* patch_id = req_non_blank_string ~context fields "patch_id" in
@@ -271,7 +232,7 @@ let degrade_reason_of_yojson json =
   match kind with
   | "gate_denied" ->
     let* () =
-      check_allowed_keys ~context ~allowed_keys:[ "kind"; "reason" ] fields
+      Json_decode_fields.object_members ~context ~required:[ "kind"; "reason" ] fields
     in
     let* raw = req_field ~context fields "reason" in
     let* r =
@@ -282,7 +243,7 @@ let degrade_reason_of_yojson json =
     Ok (Gate_denied r)
   | "panel_quorum_skipped" ->
     let* () =
-      check_allowed_keys ~context ~allowed_keys:[ "kind"; "reason" ] fields
+      Json_decode_fields.object_members ~context ~required:[ "kind"; "reason" ] fields
     in
     let* raw = req_field ~context fields "reason" in
     let* r =
@@ -293,7 +254,7 @@ let degrade_reason_of_yojson json =
     Ok (Panel_quorum_skipped r)
   | "judge_failed_terminal" ->
     let* () =
-      check_allowed_keys ~context ~allowed_keys:[ "kind"; "reason" ] fields
+      Json_decode_fields.object_members ~context ~required:[ "kind"; "reason" ] fields
     in
     let* raw = req_field ~context fields "reason" in
     let* r =
@@ -303,14 +264,14 @@ let degrade_reason_of_yojson json =
     in
     Ok (Judge_failed_terminal r)
   | "invalid_seat_graph" ->
-    let* () = check_allowed_keys ~context ~allowed_keys:["kind"; "detail"] fields in
+    let* () = Json_decode_fields.object_members ~context ~required:["kind"; "detail"] fields in
     let* detail = req_non_blank_string ~context fields "detail" in
     Ok (Invalid_seat_graph detail)
   | "ref_resolution_failed" ->
     let* () =
-      check_allowed_keys
+      Json_decode_fields.object_members
         ~context
-        ~allowed_keys:[ "kind"; "ref_kind"; "ref_id"; "detail" ]
+        ~required:[ "kind"; "ref_kind"; "ref_id"; "detail" ]
         fields
     in
     let* ref_kind = req_non_blank_string ~context fields "ref_kind" in
@@ -318,7 +279,7 @@ let degrade_reason_of_yojson json =
     let* detail = req_non_blank_string ~context fields "detail" in
     Ok (Ref_resolution_failed { ref_kind; ref_id; detail })
   | "interrupted_unknown_outcome" ->
-    let* () = check_allowed_keys ~context ~allowed_keys:[ "kind" ] fields in
+    let* () = Json_decode_fields.object_members ~context ~required:[ "kind" ] fields in
     Ok Interrupted_unknown_outcome
   | other -> Error (Printf.sprintf "%s: unknown kind %S" context other)
 
@@ -357,7 +318,7 @@ let terminal_body_of_yojson json =
   match kind with
   | "settled_evidence" ->
     let* () =
-      check_allowed_keys ~context ~allowed_keys:[ "kind"; "evidence" ] fields
+      Json_decode_fields.object_members ~context ~required:[ "kind"; "evidence" ] fields
     in
     let* raw = req_field ~context fields "evidence" in
     let* ev =
@@ -368,7 +329,7 @@ let terminal_body_of_yojson json =
     Ok (Settled_evidence ev)
   | "degraded_terminal" ->
     let* () =
-      check_allowed_keys ~context ~allowed_keys:[ "kind"; "reason" ] fields
+      Json_decode_fields.object_members ~context ~required:[ "kind"; "reason" ] fields
     in
     let* raw = req_field ~context fields "reason" in
     let* reason = degrade_reason_of_yojson raw in
@@ -406,9 +367,9 @@ let terminal_record_to_yojson (record : terminal_record) =
 let terminal_record_of_yojson json =
   let context = "terminal_record" in
   let* fields =
-    decode_closed_object
+    Json_decode_fields.object_fields
       ~context
-      ~allowed_keys:[ "schema_version"; "run_id"; "preset"; "target"; "body" ]
+      ~required:[ "schema_version"; "run_id"; "preset"; "target"; "body" ]
       json
   in
   let* version = req_int ~context fields "schema_version" in
@@ -507,7 +468,11 @@ let read_terminal_opt ~masc_dir ~run_id ?expected_digest () =
              run_id
              msg)
     in
-    let* record = terminal_record_of_yojson json in
+    let* record =
+      Result.map_error
+        (Printf.sprintf "fusion evidence %s did not decode: %s" path)
+        (terminal_record_of_yojson json)
+    in
     if not (String.equal record.run_id run_id)
     then
       Error
@@ -561,17 +526,14 @@ type delivery =
 
 let read_delivery ~masc_dir ~run_id ~expected_digest =
   let* stored = read_terminal ~masc_dir ~run_id ~expected_digest () in
-  match stored.record.target with
-  | Keeper_chat_lane _ -> Error "a Keeper chat result has no Patchbay delivery"
-  | Patchbay_signal_target _ ->
-      match stored.record.body with
-      | Degraded_terminal reason -> Ok (Delivery_degraded reason)
-      | Settled_evidence evidence ->
-          match evidence.judge with
-          | Error _ -> Error "settled Fusion evidence requires a successful final judge"
-          | Ok synthesis ->
-              Ok (Delivery_settled
-                    { decision = synthesis.decision; resolved_answer = synthesis.resolved_answer })
+  match stored.record.body with
+  | Degraded_terminal reason -> Ok (Delivery_degraded reason)
+  | Settled_evidence evidence ->
+      match evidence.judge with
+      | Error _ -> Error "settled Fusion evidence requires a successful final judge"
+      | Ok synthesis ->
+          Ok (Delivery_settled
+                { decision = synthesis.decision; resolved_answer = synthesis.resolved_answer })
 
 let delivery_to_json = function
   | Delivery_degraded reason ->

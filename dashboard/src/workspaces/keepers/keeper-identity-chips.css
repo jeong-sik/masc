@@ -14,6 +14,20 @@
   color: var(--fg-2);
 }
 
+a.kp-identity {
+  min-height: var(--chip-h);
+  border-radius: var(--radius-xs);
+}
+
+a.kp-identity:hover {
+  color: var(--fg-1);
+}
+
+a.kp-identity:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
+}
+
 .kp-identity-mark {
   display: inline-flex;
   flex: none;

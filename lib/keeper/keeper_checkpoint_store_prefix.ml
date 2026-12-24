@@ -33,18 +33,21 @@ let shown_by_stored_chain ~session_dir proof ~messages ~chain =
   stored_chain_is ~session_dir proof ~messages ~chain
   |> Result.map_error (fun error -> Prefix_unreadable error)
 
+let whole_history_proof ~session_dir (checkpoint : Agent_core.Checkpoint.t) =
+  match
+    find_turn_proof
+      ~canonical_path:(agent_core_checkpoint_path ~session_dir ~session_id:checkpoint.session_id)
+  with
+  | Some proof when (Objects.proof_base proof).Objects.base_messages = 0 -> Some proof
+  | Some _ | None -> None
+
 let value_shows_prefix ~session_dir (checkpoint : Agent_core.Checkpoint.t) ~messages ~chain =
   if messages > List.length checkpoint.messages
   then Ok false
   else
-    match
-      find_turn_proof
-        ~canonical_path:(agent_core_checkpoint_path ~session_dir ~session_id:checkpoint.session_id)
-    with
+    match whole_history_proof ~session_dir checkpoint with
     | Some proof
-      when (Objects.proof_base proof).Objects.base_messages = 0
-           && Objects.covers proof checkpoint
-           && messages <= Objects.proof_message_count proof ->
+      when Objects.covers proof checkpoint && messages <= Objects.proof_message_count proof ->
       shown_by_stored_chain ~session_dir proof ~messages ~chain
     | Some _ | None -> Ok false
 

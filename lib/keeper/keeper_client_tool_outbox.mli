@@ -81,9 +81,11 @@ val retain_host_result_with_delivery :
   host_producer -> invocation_index:int -> call_id:string -> tool_name:string ->
   arguments:arguments -> response:Yojson.Safe.t -> (host_delivery, string) result
 (** An opaque token for this exact durably retained physical result. *)
+
 val mark_response_sent : host_delivery -> unit
 (** Pure per-producer state update, after complete original response write.
     A closed completion frontier excludes late marks. This never ACKs data. *)
+
 val close_delivery_frontier : host_producer -> snapshot
 (** Freeze exactly the writes observed before the client's terminal boundary.
     Idempotent: late writes cannot enter a previously frozen snapshot. Only a
@@ -171,6 +173,7 @@ val load : base_path:string -> keeper_name:string -> viewer:viewer -> (snapshot,
     chat operation journal when the outbox holds a receipt and [viewer] is not
     [Every_receipt]; a journal that cannot be read is an [Error], not an empty
     owner set. *)
+
 val inspect_committed :
   base_path:string -> keeper_name:string ->
   ((string * (unit, string) result) list, string) result
@@ -182,8 +185,10 @@ val inspect_committed :
     is an outbox that cannot be listed; a missing outbox is [Ok []]. *)
 
 val receipt_ids : snapshot -> string list
-(** Exact SHA256 identities of the validated committed receipts. Staging files
-    and provider execution cell numbers are not receipt identities. *)
+(** Exact SHA256 identities in the snapshot's original filename order.
+    Only visible, validated receipts are indexed. Filtering a snapshot also
+    removes the hidden identities from every point lookup. *)
+
 val contains_receipt : snapshot -> receipt_id:string -> bool
 val contains_call : snapshot -> call_id:string -> bool
 (** Whether a retained receipt, vendor or host, carries this [call_id]. A
@@ -235,8 +240,9 @@ val summary_reader :
 val developer_context : snapshot -> string list
 (** The retained receipts as model-facing text, in snapshot order. Base64
     media in a response is shown by its identity
-    ({!Keeper_client_tool_outbox_media.carrier_row}); every other receipt value
-    is carried losslessly. *)
+    ({!Keeper_client_tool_outbox_media.carrier_row}). The origin omits the
+    private Slack registration. {!receipt_origin} still reads the stored
+    route. Every other receipt value is carried losslessly. *)
 
 type media_reader =
   Keeper_client_tool_outbox_media.attachment ->
@@ -259,6 +265,7 @@ val context_message :
     original receipt. It runs on the caller's fiber. [None] carries only the
     original context, without invoking a reader. Native document capability
     does not make this Text carrier a native media input. *)
+
 val is_context_message : Agent_core.Types.message -> bool
 
 (** [place_carrier carrier messages] removes any result-data carrier from
@@ -317,6 +324,15 @@ val carrier_context : carrier -> string list
 
 val carrier_message : carrier -> Agent_core.Types.message option
 (** {!context_message} of the current form. *)
+
+val standing_notice : carrier -> (string option, string) result
+(** A short text for a place the client never compacts: how many results of
+    earlier calls waited when it was written, how many per tool, and to check
+    the current state before repeating an effect. It holds no receipt and no
+    address to read one from. [None] when the carrier holds no receipt.
+
+    The same in both forms, and it writes nothing. A receipt whose tool name
+    cannot be read returns [Error]. *)
 
 val carrier_reprojection :
   carrier ->
@@ -387,10 +403,12 @@ val acknowledge : snapshot -> (unit, string) result
     refuse removal if the journal cannot be read. The producer's confirmed
     host results carry their own delivery frontier.
 
-    Before deleting each pending file, publish its exact
+    Before deleting the pending file of a receipt that names a blob or an
+    attachment ({!Tool_blob_sweep.names_stored_bytes}), publish its exact
     validated JSON durably under the Keeper's [consumed-tool-results] directory.
     That original receipt remains a durable owner of its artifact references;
-    pending loaders never deliver it again from the consumed directory.
+    pending loaders never deliver it again from the consumed directory. A
+    receipt that names neither leaves no copy.
 
     An existing identical consumed receipt is durably rewritten, not accepted
     merely because it is visible. A conflicting or unreadable consumed file,
@@ -399,8 +417,8 @@ val acknowledge : snapshot -> (unit, string) result
     and whether the rename happened. Delete failures retain whether unlink
     happened, so callers do not infer that the pending file is still present.
 
-    A retry whose pending file is already absent may publish the original held
-    by this validated snapshot and then durably confirm the idempotent unlink.
+    A retry whose pending file is already absent may publish that original from
+    this validated snapshot and then durably confirm the idempotent unlink.
     Concurrent acknowledgements converge on the same content-addressed JSON;
     the caller keeps the receipt namespace process-owned, as for retention.
     Cancellation propagates; an archive committed before cancellation is kept.
@@ -418,6 +436,7 @@ type consumption
 val pending_consumption : snapshot list -> consumption
 (** Immutable exact receipt snapshots, returned without acknowledgement by a
     settled adapter. Producing this token does not accept a model response. *)
+
 val settle_consumption :
   consumption -> stop_reason:Runtime_agent_context.stop_reason -> (unit, string) result
 (** The caller invokes this only after its actual response acceptance succeeds,

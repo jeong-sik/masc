@@ -16,10 +16,11 @@ val list :
   theme:Theme.t ->
   bg:Theme.rgb ->
   is_focused:bool ->
+  near:int option ->
   chosen:int option ->
   Screen_models_text.t list ->
   unit
-(** What fits of a list, with the chosen line in the middle, so what is around it
-    can be read. [part] is the line that begins the part the chosen one is in:
-    nothing above it is shown as long as there is more to show below, so a person
-    who goes to a part sees as much of it as fits. *)
+(** What fits of a list, with the line [near] in the middle, so what is around it can
+    be read. That is the chosen one, or where it was. [part] is the line that begins
+    the part it is in: nothing above that is shown as long as there is more to show
+    below, so a person who goes to a part sees as much of it as fits. *)

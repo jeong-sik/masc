@@ -48,7 +48,9 @@ let ordinary_text = function
     "Current ordinary memory.\n" ^ state
 ;;
 
-let block sections = "--- Memory OS Recall ---\n" ^ String.concat "\n\n" sections
+let block_title = "--- Memory OS Recall ---\n"
+let section_separator = "\n\n"
+let block sections = block_title ^ String.concat section_separator sections
 
 
 let render_context ~keepers_dir ~keeper_id () =
@@ -134,6 +136,7 @@ type rendered_recall =
   { text : string
   ; inline_memory_ids : string list
   ; ordinary_digest : ordinary_digest_proof option
+  ; memory_block : Keeper_context_assembly.memory_block option
   ; delivered_invalidations : Keeper_memory_source_current.delivered_invalidation list
   }
 
@@ -171,13 +174,13 @@ let render_demand_notice_if_current ~writer_current
     then ordinary_state, source_state
     else Unavailable, Unavailable
   in
-  let ordinary, inline_memory_ids, ordinary_digest, ordinary_state, source_state =
+  let ordinary, divided, inline_memory_ids, ordinary_digest, ordinary_state, source_state =
     match ordinary_state with
-    | Absent -> ordinary_text Absent, [], None, Absent, source_state
-    | Unavailable -> ordinary_text Unavailable, [], None, Unavailable, source_state
+    | Absent -> ordinary_text Absent, None, [], None, Absent, source_state
+    | Unavailable -> ordinary_text Unavailable, None, [], None, Unavailable, source_state
     | Available (snapshot, snapshot_digest) ->
       let revision = snapshot.Keeper_memory_os_current.revision in
-      let digest, emitted =
+      let digest, inline, emitted =
         Keeper_memory_digest.load_or_compile_with_emitted_facts_if_current
           ~should_cache:writer_current
           ~keepers_dir ~keeper_id ~revision ~facts:snapshot.facts
@@ -185,18 +188,19 @@ let render_demand_notice_if_current ~writer_current
       if writer_current ()
       then
         ( digest.rendered
+        , Some inline
         , digest.inline_memory_ids
         , prove_ordinary_digest ~snapshot_revision:revision ~snapshot_digest emitted
         , ordinary_state
         , source_state )
-      else ordinary_text Unavailable, [], None, Unavailable, Unavailable in
-  let ordinary, inline_memory_ids, ordinary_digest, source_state =
+      else ordinary_text Unavailable, None, [], None, Unavailable, Unavailable in
+  let ordinary, divided, inline_memory_ids, ordinary_digest, source_state =
     if writer_current ()
     then (
       if authoritative ordinary_state && authoritative source_state then
         retire_pin ~config ~keeper_id observed;
-      ordinary, inline_memory_ids, ordinary_digest, source_state)
-    else ordinary_text Unavailable, [], None, Unavailable in
+      ordinary, divided, inline_memory_ids, ordinary_digest, source_state)
+    else ordinary_text Unavailable, None, [], None, Unavailable in
   let source, delivered_invalidations = match source_state with
     | Absent -> fragment Prompt_names.keeper_context_memory_os_recall_source_absent [], []
     | Unavailable -> fragment Prompt_names.keeper_context_memory_os_recall_source_unavailable [], []
@@ -229,9 +233,22 @@ let render_demand_notice_if_current ~writer_current
       fragment Prompt_names.keeper_context_memory_os_recall_retrieval_search []
     | Unavailable ->
       "Memory retrieval is unavailable on this tool surface. No stored claim bodies are included. Continue from original admitted inputs; ask for retrieval capability if historical memory is required." in
-  { text = block [ordinary; source; retrieval; current_lookup_scope ()]
+  let after_digest = [source; retrieval; current_lookup_scope ()] in
+  let memory_block =
+    Option.map
+      (fun (inline : Keeper_memory_digest.inline) ->
+         { Keeper_context_assembly.memory_head = block_title ^ inline.inline_head
+         ; memory_rows = inline.inline_rows
+         ; memory_tail =
+             inline.inline_foot ^ section_separator
+             ^ String.concat section_separator after_digest
+         })
+      divided
+  in
+  { text = block (ordinary :: after_digest)
   ; inline_memory_ids
   ; ordinary_digest
+  ; memory_block
   ; delivered_invalidations
   }
 ;;
@@ -311,6 +328,7 @@ let render_with_source_revalidation ~writer_current ~memory_search_available
           current_lookup_scope ()] @ source_withdrawals)
     ; inline_memory_ids = []
     ; ordinary_digest = None
+    ; memory_block = None
     ; delivered_invalidations
     } in
   if not has_knowledge then begin
@@ -319,6 +337,7 @@ let render_with_source_revalidation ~writer_current ~memory_search_available
     { text = block [ordinary_text ordinary_state; source_text source_state]
     ; inline_memory_ids = []
     ; ordinary_digest = None
+    ; memory_block = None
     ; delivered_invalidations = []
     }
   end
@@ -329,6 +348,7 @@ let render_with_source_revalidation ~writer_current ~memory_search_available
       { text = block [ordinary_text Unavailable; source_text Unavailable]
       ; inline_memory_ids = []
       ; ordinary_digest = None
+      ; memory_block = None
       ; delivered_invalidations = []
       } in
     let body = block [ordinary_text ordinary_state; source_text source_state] in
@@ -362,6 +382,7 @@ let render_with_source_revalidation ~writer_current ~memory_search_available
               (Tool_output.with_preview artifact "Current stored memory; read relevant facts on demand"))])
       ; inline_memory_ids = []
       ; ordinary_digest = None
+      ; memory_block = None
       ; delivered_invalidations
       }
 ;;
@@ -377,6 +398,7 @@ let render_if_enabled_with_delivered_checked ~writer_current
       { text = block [fragment Prompt_names.keeper_context_memory_os_recall_disabled []]
       ; inline_memory_ids = []
       ; ordinary_digest = None
+      ; memory_block = None
       ; delivered_invalidations = []
       }
   else
@@ -405,6 +427,7 @@ let render_if_enabled_with_delivered_checked ~writer_current
          { text = block [ordinary_text Unavailable; source_text Unavailable]
          ; inline_memory_ids = []
          ; ordinary_digest = None
+         ; memory_block = None
          ; delivered_invalidations = []
          })
 ;;

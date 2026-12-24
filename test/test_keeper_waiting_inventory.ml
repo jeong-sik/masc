@@ -277,6 +277,43 @@ let check_owner_action_for_pending_queue config keeper_name =
   check_action "a paused manual owner is never told to start" "keeper_drain_event_queue"
 ;;
 
+(* Everyone who reads the inventory reads the same rows, so what a person's
+   patch told their Keeper is not in them. An operator Keeper's is. *)
+let test_a_persons_patch_is_not_quoted () =
+  with_workspace
+  @@ fun config ->
+  let base_path = config.Workspace_utils_backend_setup.base_path in
+  Masc_test_rbac_fixture.with_fixture ~base_path
+  @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+  let quoted keeper_name =
+    ensure_keeper config keeper_name;
+    let patch_event =
+      stimulus ~post_id:"patch-row" ~arrived_at:100.0
+        (Keeper_event_queue.Patchbay_event
+           { pe_event_id = "event-1"
+           ; pe_sentence = "words of the patch"
+           ; pe_operator_summary = None
+           ; pe_outcome = None
+           ; pe_receiver_admitted = true
+           ; pe_cue = None
+           })
+    in
+    Keeper_event_queue_persistence.persist ~base_path ~keeper_name
+      (queue_of_list [ patch_event ]);
+    let shown =
+      Yojson.Safe.to_string
+        (Server_keeper_waiting_inventory.dashboard_json_for_keeper config ~keeper_name)
+    in
+    check bool "the row is shown" true (String_util.contains_substring shown "event-1");
+    String_util.contains_substring shown "words of the patch"
+  in
+  Masc_test_rbac_fixture.create_person_keeper accounts
+    ~owner:accounts.worker_user_id ~keeper_id:"personal" ~engine_name:"personal";
+  check bool "a person's patch is not quoted to everybody" false (quoted "personal");
+  Masc_test_rbac_fixture.register_operator_keeper accounts "fleet";
+  check bool "an operator's is" true (quoted "fleet")
+;;
+
 let test_event_queue_pending_is_visible () =
   with_workspace
   @@ fun config ->
@@ -1995,6 +2032,8 @@ let () =
             test_public_board_rows_withhold_unverified_identity
         ; test_case "event queue pending is visible" `Quick
             test_event_queue_pending_is_visible
+        ; test_case "a person's patch is not quoted" `Quick
+            test_a_persons_patch_is_not_quoted
         ; test_case "a settled composition row names what finished" `Quick
             test_settled_composition_row_names_what_finished
         ; test_case "pending connector groups follow exact reprioritization" `Quick

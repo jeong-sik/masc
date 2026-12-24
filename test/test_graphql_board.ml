@@ -381,8 +381,8 @@ let post_fields =
   ^ audience_fields
   ^ " classificationReason hearth threadId pinned votesUp votesDown votes \
      currentVote replyCount createdAt createdAtIso contentUpdatedAt updatedAt \
-     updatedAtIso expiresAt origin { turnRef source fusionRunId \
-     fusionProducer } closed { closedBy closedAt closedAtIso successorId \
+     updatedAtIso expiresAt origin { turnRef source } \
+     closed { closedBy closedAt closedAtIso successorId \
      summary } flair { name emoji label } reactions { emoji count reacted \
      recentUserIds } supportedReactionEmojis attachmentIds attachments { \
      attachmentId } metaJson successionChainRootId chainDepth"
@@ -1011,6 +1011,42 @@ let test_board_post_detail_and_direct_privacy () =
     (allowed_dm |> member "data" |> member "boardPost" |> member "__typename"
      |> to_string)
 
+let test_two_closed_posts_with_one_successor_are_one_chain () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let first = create_post ~author:"alice" ~title:"First" "one plan" in
+  let second = create_post ~author:"alice" ~title:"Second" "another plan" in
+  let joined = create_post ~author:"alice" ~title:"Joined" "both plans" in
+  List.iter
+    (fun post_id ->
+      match
+        Board_dispatch.set_closed ~post_id ~closed_by:"alice"
+          ~successor:(Board.Successor joined) ~summary:"continued together" ()
+      with
+      | Ok () -> ()
+      | Error err -> Alcotest.fail (Board.show_board_error err))
+    [ first; second ];
+  let page =
+    exec_ok ~config
+      ~caller:(make_worker_caller ~narrowing:Auth.Unnarrowed ())
+      ~board_reader:Board_access.Operator
+      {|{ boardPosts(sortBy: RECENT) { posts { postId successionChainRootId chainDepth } } }|}
+  in
+  let rows =
+    page |> member "data" |> member "boardPosts" |> member "posts" |> to_list
+    |> List.map (fun row ->
+           ( row |> member "postId" |> to_string,
+             ( row |> member "successionChainRootId" |> to_string_option,
+               row |> member "chainDepth" |> to_int ) ))
+  in
+  let position = Alcotest.(option (pair (option string) int)) in
+  List.iter
+    (fun (label, post_id, depth) ->
+      Alcotest.check position label
+        (Some (Some first, depth))
+        (List.assoc_opt post_id rows))
+    [ ("first", first, 0); ("second", second, 0); ("joined", joined, 1) ]
+
 let test_board_posts_filters_chains_and_direct_privacy () =
   with_board_workspace @@ fun ~base_path:_ ~config ->
   let open Yojson.Safe.Util in
@@ -1258,6 +1294,8 @@ let () =
             `Quick test_board_post_detail_and_direct_privacy
         ; Alcotest.test_case "Query.boardPosts filters, subBoard, chains, and Direct privacy"
             `Quick test_board_posts_filters_chains_and_direct_privacy
+        ; Alcotest.test_case "two closed posts with one successor are one chain"
+            `Quick test_two_closed_posts_with_one_successor_are_one_chain
         ; Alcotest.test_case "boardPost and boardPosts agree on a chain the reader sees in part"
             `Quick test_board_post_chain_matches_the_list_for_the_reader
         ; Alcotest.test_case "a BoardPost Node is the listed post" `Quick

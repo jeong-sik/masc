@@ -549,6 +549,54 @@ let test_tool_approval_expected_workspace_admission ~sw ~clock ~base_path ~state
   let reused_json = Yojson.Safe.from_string (body_of_response res_late_reused) in
   check bool "reused answer is not remembered" false (U.member "remembered" reused_json |> U.to_bool)
 
+let test_review_refusals_preserve_the_exact_wait
+    ~sw ~clock ~base_path ~state ~headers ~actor:_ ~keeper =
+  let module Registry = Keeper_tool_approval_registry in
+  let registry = Registry.shared () in
+  let approval_id = Random_id.uuid_v7 () in
+  let tool_call_id = "review-held" in
+  let registered, ready = Eio.Promise.create () in
+  let authority = ref Registry.Unauthorized in
+  let reply decision =
+    let body = Yojson.Safe.to_string
+        (`Assoc [ "name", `String keeper; "tool_call_id", `String tool_call_id;
+                  "approval_id", `String approval_id; "decision", `String decision ]) in
+    let response = dispatch_post ~sw ~clock ~state ~headers
+        ~path:"/api/v1/keepers/tool-approval" ~body in
+    status_of_response response, Yojson.Safe.from_string (body_of_response response)
+  in
+  let refused decision status code =
+    let observed, json = reply decision in
+    check int "review refusal" status observed;
+    check string "machine-readable refusal" code (U.member "code" json |> U.to_string);
+    check bool "no settlement receipt" true (U.member "settled" json = `Null);
+    check bool "no late receipt" true (U.member "remembered" json = `Null);
+    check bool "the original question remains open" true
+      (Registry.pending ~base_path registry
+       |> List.exists (fun (p : Registry.pending) -> String.equal p.approval_id approval_id))
+  in
+  Eio.Fiber.both
+    (fun () ->
+       let outcome, reviewer = Registry.await_reviewed ~base_path registry ~clock
+           ~check_reviewer:(fun _ -> !authority) ~on_registered:(fun () -> Eio.Promise.resolve ready ())
+           ~keeper_name:keeper ~tool_call_id ~approval_id ~tool_name:"write" ~args:"{}"
+           ~question:"Write?" ~because:"human approval" ~timeout_sec:5.0 in
+       check bool "only the authorized decision arrived" true
+         (outcome = Registry.Answered Registry.Approve && Option.is_some reviewer))
+    (fun () ->
+       Eio.Promise.await registered;
+       refused "deny" 403 "tool_approval_reviewer_unauthorized";
+       authority := Registry.Verification_pending Registry.Authority_snapshot;
+       refused "approve" 503 "tool_approval_review_pending";
+       authority := Registry.Authorized;
+       let accepted, receipt = reply "approve" in
+       check int "retry succeeded" 200 accepted;
+       check bool "retry settled the original wait" true (U.member "settled" receipt |> U.to_bool);
+       let duplicate, receipt = reply "deny" in
+       check int "closed question still returns a receipt" 200 duplicate;
+       check bool "already decided" false (U.member "settled" receipt |> U.to_bool);
+       check bool "not a timed out call" false (U.member "remembered" receipt |> U.to_bool))
+
 let test_published_tool_approval_is_already_registered
     ~sw ~clock ~base_path ~state ~headers ~actor:_ ~keeper =
   let module Registry = Keeper_tool_approval_registry in
@@ -559,7 +607,7 @@ let test_published_tool_approval_is_already_registered
   let responses = ref [] in
   let config = Mcp_server.workspace_config state in
   let gate =
-    Keeper_tool_approval_gate.create ~registry
+    Keeper_tool_approval_gate.create ~origin:Keeper_tool_approval_gate.Non_slack ~registry
       ~late_approvals:(Keeper_late_approval.create ())
       ~publish:(fun event ->
         events := event :: !events;
@@ -624,7 +672,7 @@ let test_tool_approval_cannot_answer_a_replacement
   let registry = Registry.shared () in
   let requests = ref [] in
   let gate =
-    Keeper_tool_approval_gate.create ~registry
+    Keeper_tool_approval_gate.create ~origin:Keeper_tool_approval_gate.Non_slack ~registry
       ~late_approvals:(Keeper_late_approval.create ())
       ~publish:(fun event ->
         match event with
@@ -715,6 +763,8 @@ let () =
         ; test_case "tool-approval validates expected workspace admission" `Quick
             (fun () ->
                with_actor_test_setup test_tool_approval_expected_workspace_admission)
+        ; test_case "review refusals preserve the exact wait for its reviewer" `Quick
+            (fun () -> with_actor_test_setup test_review_refusals_preserve_the_exact_wait)
         ; test_case "a presented approval cannot answer its replacement" `Quick
             (fun () ->
                with_actor_test_setup test_tool_approval_cannot_answer_a_replacement)

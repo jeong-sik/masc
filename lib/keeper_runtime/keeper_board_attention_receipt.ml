@@ -15,7 +15,6 @@ let board_attention (stimulus : Q.stimulus) =
   | Q.Board_attention attention -> Some attention
   | Q.Board_routing_pending _ | Q.Board_signal _
   | Q.Bootstrap
-  | Q.Fusion_completed _
   | Q.Schedule_due _
   | Q.Connector_attention _
   | Q.Hitl_resolved _
@@ -25,7 +24,7 @@ let board_attention (stimulus : Q.stimulus) =
   | Q.Workspace_message _
   | Q.Delegate_completed _
   | Q.Composition_completed _
-  | Q.Tool_result_ready _ | Q.Owned_job_completed _ | Q.Check_run_finished _ | Q.Fork_completed _
+  | Q.Tool_result_ready _ | Q.Check_run_finished _ | Q.Fork_completed _
   | Q.Task_outcome _
   | Q.Patchbay_event _ ->
     None

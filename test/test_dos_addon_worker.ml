@@ -250,9 +250,13 @@ let test_stdio_controller () =
                 "masc_dos_load" (`Assoc ["program", `String "missing.com"]) in
               check bool "missing media is refused after admitted holder recovery" true (partial.is_error=Some true);
               check bool "holder release remains committed despite the load refusal" true (snapshot () = `Null);
-              check bool "a committed release cannot be reported as pre-effect" true
+              check bool "the refused load itself is told as nothing done" true
                 (Lane_addon_tool_result.failure partial =
-                  (Tool_result.Workflow_rejection, Tool_result.Proven_post_effect));
+                  (Tool_result.Workflow_rejection, Tool_result.Proven_pre_effect));
+              check bool "and names the departed holder whose controller was freed" true
+                (List.exists (function
+                   | S.TextContent {text;_} -> List.mem "next" (String.split_on_char ' ' text)
+                   | _ -> false) partial.content);
               ignore (call ~controller:(admission None) "masc_dos_step" step_args);
               let release holder = raw C.release_tool
                 (Lane_addon_call_context.to_json_with_controller
@@ -299,7 +303,7 @@ let eject_whoever_holds ~default =
 
    A guest that meets an instruction the core does not implement ends the call
    with [Guest_fault], and the caller keeps the pad it took: the call ran.
-   The lane has a second branch for an exception it does not type. That branch
+   An exception the lane does not type ends the call the same way. That branch
    had a guest trigger, an EXEC of an MZ child whose header is longer than the
    file, until the core stopped raising on it. No guest program is known to
    raise one now, so the branch has no test here. *)
@@ -330,8 +334,6 @@ let require = function
 let controller () = (require (Dos_lane.screen ())).Dos_lane.controller
 
 let test_a_typed_outcome_still_keeps_the_pad () =
-  (* The restore applies to exceptions only. A typed fault means the call ran,
-     and the existing contract keeps the caller as the holder. *)
   with_lane (fun directory ->
     ignore
       (require
@@ -390,24 +392,24 @@ let with_worker ~base_path run_client =
   with_worker_after ~base_path (fun () -> ()) (fun client () -> run_client client)
 
 let test_contained_turns_an_exception_into_an_error_result () =
-  let result = Dos_addon_worker.contained ~tool_name:"masc_dos_step"
-    (fun () -> failwith "injected") in
-  (match result with
-   | Ok answer ->
-       check bool "the answer is an error" true (answer.S.is_error = Some true);
-       check bool "the exception is in the structured content" true
-         (Yojson.Safe.Util.member "exception" (data answer) = `String "Failure(\"injected\")");
-       check bool "typed as a runtime failure whose effect is unknown" true
-         (Lane_addon_tool_result.failure answer =
-           (Tool_result.Runtime_failure, Tool_result.Effect_outcome_unknown))
-   | Error message -> fail message);
-  let passes = Dos_addon_worker.contained ~tool_name:"masc_dos_step" (fun () ->
+  let contained = Dos_addon_worker.contained ~tool_name:"masc_dos_step" ~can:C.Changes_state in
+  let raised ~can =
+    let answer = unwrap (Dos_addon_worker.contained ~tool_name:"masc_dos_step" ~can
+      (fun () -> failwith "injected")) in
+    check bool "the answer is an error" true (answer.S.is_error = Some true);
+    check bool "the exception is in the structured content" true
+      (Yojson.Safe.Util.member "exception" (data answer) = `String "Failure(\"injected\")");
+    Lane_addon_tool_result.failure answer in
+  check bool "the effect of a call that can change the machine is unknown" true
+    (raised ~can:C.Changes_state = (Tool_result.Runtime_failure, Tool_result.Effect_outcome_unknown));
+  check bool "a call that only reads had no effect" true
+    (raised ~can:C.Reads_only = (Tool_result.Runtime_failure, Tool_result.Proven_pre_effect));
+  let passes = contained (fun () ->
     Error "a handler's own error stays its own") in
   check bool "an error the handler returns is not rewritten" true
     (passes = Error "a handler's own error stays its own");
   check_raises "cancellation keeps unwinding" (Eio.Cancel.Cancelled Exit) (fun () ->
-    ignore (Dos_addon_worker.contained ~tool_name:"masc_dos_step"
-      (fun () -> raise (Eio.Cancel.Cancelled Exit))))
+    ignore (contained (fun () -> raise (Eio.Cancel.Cancelled Exit))))
 
 (* Prints HI, then polls the BIOS key read: a boot settles and autosaves. *)
 let hello_com = "\xb4\x09\xba\x11\x01\xcd\x21\xb4\x00\xcd\x16\x09\xc0\x74\xf8\xcd\x20HI$"

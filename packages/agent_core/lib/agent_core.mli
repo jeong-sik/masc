@@ -52,13 +52,8 @@ module Structured = Structured
 module Checkpoint = Checkpoint
 module Checkpoint_snapshot = Checkpoint_snapshot
 module Checkpoint_objects = Checkpoint_objects
-module Session = Session
 module Raw_trace = Raw_trace
 module Raw_trace_query = Raw_trace_query
-
-(** Typed handoff targets for {!Agent.run_with_handoffs}. Construct
-    [Handoff.handoff_target] records directly. *)
-module Handoff = Handoff
 
 module Agent_types = Agent_types
 module Agent_lifecycle = Agent_lifecycle
@@ -102,9 +97,7 @@ module Agent_card = Agent_card
 module Tool_guidance_text = Tool_guidance_text
 module Otel_tracer = Otel_tracer
 module Otel_export = Otel_export
-module Runtime = Runtime
 module Trajectory = Trajectory
-module Metrics = Metrics
 module Async_agent = Async_agent
 module Tool_input_validation = Tool_input_validation
 

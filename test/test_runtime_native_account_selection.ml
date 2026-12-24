@@ -334,14 +334,6 @@ let test_claude_key_files_own_their_quota () =
   check (list string) "each runtime charges its selected credential"
     (List.map Quota.scope_id [first_scope; first_scope; second_scope; login_scope])
     (List.map (fun runtime -> Quota.scope_id (Runtime_instance.quota_scope_of_runtime runtime)) runtimes);
-  let groups = Runtime_wizard_inventory.account_groups_json config |> Yojson.Safe.Util.to_list in
-  let open Yojson.Safe.Util in
-  check (list (pair string (list string))) "Setup uses the same locations for each connection"
-    [ Quota.scope_id first_scope, ["first"; "alias"];
-      Quota.scope_id second_scope, ["second"]; Quota.scope_id login_scope, ["login"] ]
-    (List.map (fun group ->
-       group |> member "id" |> to_string,
-       group |> member "integration_ids" |> to_list |> List.map to_string) groups);
   Fun.protect ~finally:Quota.reset_for_testing @@ fun () ->
   Quota.note_exhausted ~scope:first_scope ~source:Provider_quota_refused ~resets_at:20.;
   check (list bool) "only the connections using the exhausted key wait"
@@ -412,8 +404,8 @@ let test_retired_codex_profiles () =
   with_directory (fun home ->
     List.iter (fun body ->
       with_file (Filename.concat home "config.toml") body (fun () ->
-        check bool "unsupported profile selection fails during materialization" true
-          (Result.is_error (materialization ~account_home:home Codex))))
+        check bool "an unsupported profile selection leaves nothing to call the account with" true
+          (Option.is_some (Runtime_instance.unread (materialize ~account_home:home Codex)))))
       ["profile = \"gateway\""; "profile = 42";
        "[profiles.gateway]\nmodel_provider = \"custom\""])
 

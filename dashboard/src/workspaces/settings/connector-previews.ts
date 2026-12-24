@@ -3,7 +3,7 @@
 
 import type { ReactElement } from 'react'
 import { html } from '../../lib/html'
-import type { TriggerPolicyMode } from './connectors-shared'
+import type { SlackTriggerPolicyMode, TriggerPolicyMode } from './connectors-shared'
 
 const OPERATOR_AVATAR_STYLE = {
   borderColor: 'var(--info-border)',
@@ -15,7 +15,7 @@ interface PolicyScenarioMeta {
   readonly foot: string
 }
 
-const SLACK_POLICY_META: Readonly<Record<TriggerPolicyMode, PolicyScenarioMeta>> = {
+const SLACK_POLICY_META: Readonly<Record<SlackTriggerPolicyMode, PolicyScenarioMeta>> = {
   mention_or_thread: {
     tag: '미리보기 · @멘션 + 스레드',
     foot: '일반 잡담에는 끼어들지 않고, @부른 스레드에서는 매번 멘션 없이 자연스럽게 이어서 답합니다.',
@@ -26,15 +26,11 @@ const SLACK_POLICY_META: Readonly<Record<TriggerPolicyMode, PolicyScenarioMeta>>
   },
   all: {
     tag: '미리보기 · 모든 글 응답',
-    foot: '채널에 사람이 올리는 모든 메시지에 @멘션 없이 바로 답장합니다. 전용 1:1/업무 채널에 추천합니다.',
-  },
-  user_only: {
-    tag: '미리보기 · 관리자 1명',
-    foot: '지정한 관리자의 메시지에 응답합니다. Operator Keeper는 응답 조건과 상관없이 위험한 도구 실행 전 [승인] [거절] 버튼을 띄웁니다.',
+    foot: '주인과 코드로 등록한 손님에게만 멘션 없이 답합니다.',
   },
 }
 
-function renderSlackPolicyMessages(policyMode: TriggerPolicyMode, operatorDisplay: string): ReactElement {
+function renderSlackPolicyMessages(policyMode: SlackTriggerPolicyMode): ReactElement {
   switch (policyMode) {
     case 'mention_or_thread':
       return html`
@@ -166,62 +162,15 @@ function renderSlackPolicyMessages(policyMode: TriggerPolicyMode, operatorDispla
           </div>
         </div>
       `
-    case 'user_only':
-      return html`
-        <div className="cmsg is-dim">
-          <span className="cmsg-av" aria-hidden="true">팀</span>
-          <div className="cmsg-main">
-            <div className="cmsg-head">
-              <span className="cmsg-name">다른 팀원</span>
-              <span className="cmsg-time">14:04</span>
-              <span className="cmsg-outcome">무시됨 (지정 관리자 아님)</span>
-            </div>
-            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 서버 재시작해줘</div>
-          </div>
-        </div>
-        <div className="cmsg">
-          <span className="cmsg-av" style=${OPERATOR_AVATAR_STYLE} aria-hidden="true">관</span>
-          <div className="cmsg-main">
-            <div className="cmsg-head">
-              <span className="cmsg-name">관리자 (${operatorDisplay})</span>
-              <span className="cmsg-time">14:05</span>
-            </div>
-            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 배포 스크립트 실행해줘</div>
-          </div>
-        </div>
-        <div className="cthread">
-          <div className="cmsg">
-            <span className="cmsg-av bot" aria-hidden="true">K</span>
-            <div className="cmsg-main">
-              <div className="cmsg-head">
-                <span className="cmsg-name">Keeper</span>
-                <span className="cmsg-app">APP</span>
-                <span className="cmsg-time">14:05</span>
-                <span className="cmsg-outcome warn">승인 대기 중</span>
-              </div>
-              <div className="capprove-card">
-                <div><strong>도구 실행 승인 요청</strong> · <code>deploy.sh</code></div>
-                <div className="capprove-btns">
-                  <span className="capprove-yes">✓ 승인</span>
-                  <span className="capprove-no">✕ 거절</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      `
   }
 }
 
 export function SlackPolicyPreview({
   policyMode,
-  operatorId,
 }: {
-  readonly policyMode: TriggerPolicyMode
-  readonly operatorId?: string
+  readonly policyMode: SlackTriggerPolicyMode
 }): ReactElement {
   const meta = SLACK_POLICY_META[policyMode]
-  const operatorDisplay = operatorId?.trim() || 'U0123...'
   return html`
     <div className="chat-preview" data-testid="slack-policy-preview" data-policy-mode=${policyMode} aria-label="Slack 실제 동작 미리보기">
       <div className="chat-preview-bar">
@@ -229,7 +178,7 @@ export function SlackPolicyPreview({
         <span className="chat-preview-tag">${meta.tag}</span>
       </div>
       <div className="chat-preview-body">
-        ${renderSlackPolicyMessages(policyMode, operatorDisplay)}
+        ${renderSlackPolicyMessages(policyMode)}
       </div>
       <div className="chat-preview-foot">${meta.foot}</div>
     </div>
@@ -239,19 +188,19 @@ export function SlackPolicyPreview({
 const DISCORD_POLICY_META: Readonly<Record<TriggerPolicyMode, PolicyScenarioMeta>> = {
   mention_or_thread: {
     tag: '미리보기 · @멘션 + 스레드',
-    foot: '일반 잡담에는 끼어들지 않고, @부른 스레드에서는 매번 멘션 없이 자연스럽게 이어서 답합니다.',
+    foot: '스레드 안에서는 멘션을 생략해도 답합니다.',
   },
   mention_only: {
-    tag: '미리보기 · @멘션만 응답',
-    foot: '스레드 안에서도 @keeper 를 직접 부르지 않으면 답장하지 않습니다.',
+    tag: '미리보기 · @멘션 또는 알림이 가는 답글',
+    foot: '멘션하거나 Keeper에게 알림을 보내는 답글에 응답합니다.',
   },
   all: {
     tag: '미리보기 · 모든 글 응답',
     foot: '연결된 채널에 사람이 올리는 모든 메시지에 @멘션 없이 바로 답장합니다.',
   },
   user_only: {
-    tag: '미리보기 · 지정 사용자 1명만 응답',
-    foot: '지정한 Discord 사용자 ID가 보낸 메시지에만 응답하고, 다른 팀원 메시지는 무시합니다.',
+    tag: '미리보기 · 지정 사용자에게 바로 응답',
+    foot: '지정한 사용자의 글에 바로 응답합니다. 다른 사람의 글은 연결별 설정에 따라 처리합니다.',
   },
 }
 
@@ -265,7 +214,7 @@ function renderDiscordPolicyMessages(policyMode: TriggerPolicyMode, operatorDisp
             <div className="cmsg-head">
               <span className="cmsg-name">팀원</span>
               <span className="cmsg-time">14:02</span>
-              <span className="cmsg-outcome">답장 안 함</span>
+              <span className="cmsg-outcome">조건에 맞지 않음</span>
             </div>
             <div className="cmsg-text">오늘 배포 오후 4시 맞나요?</div>
           </div>
@@ -349,7 +298,7 @@ function renderDiscordPolicyMessages(policyMode: TriggerPolicyMode, operatorDisp
               <div className="cmsg-head">
                 <span className="cmsg-name">팀원</span>
                 <span className="cmsg-time">14:06</span>
-                <span className="cmsg-outcome">답장 안 함 (@멘션 필요)</span>
+                <span className="cmsg-outcome">조건에 맞지 않음</span>
               </div>
               <div className="cmsg-text">리뷰 안 끝난 것만 골라줘</div>
             </div>
@@ -389,19 +338,19 @@ function renderDiscordPolicyMessages(policyMode: TriggerPolicyMode, operatorDisp
             <div className="cmsg-head">
               <span className="cmsg-name">다른 팀원</span>
               <span className="cmsg-time">14:04</span>
-              <span className="cmsg-outcome">무시됨 (지정 관리자 아님)</span>
+              <span className="cmsg-outcome">조건에 맞지 않음</span>
             </div>
-            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 서버 재시작해줘</div>
+            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 이번 주 주문량 정리해 줘</div>
           </div>
         </div>
         <div className="cmsg">
-          <span className="cmsg-av discord" style=${OPERATOR_AVATAR_STYLE} aria-hidden="true">관</span>
+          <span className="cmsg-av discord" style=${OPERATOR_AVATAR_STYLE} aria-hidden="true">지</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">관리자 (${operatorDisplay})</span>
+              <span className="cmsg-name">지정 사용자 (${operatorDisplay})</span>
               <span className="cmsg-time">14:05</span>
             </div>
-            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 오늘 배포 상태 정리해줘</div>
+            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 이번 주 주문량 정리해 줘</div>
           </div>
         </div>
         <div className="cmsg">
@@ -411,9 +360,9 @@ function renderDiscordPolicyMessages(policyMode: TriggerPolicyMode, operatorDisp
               <span className="cmsg-name">Keeper</span>
               <span className="cmsg-app">APP</span>
               <span className="cmsg-time">14:05</span>
-              <span className="cmsg-outcome ok">지정 관리자 요청에 응답</span>
+              <span className="cmsg-outcome ok">지정 사용자 요청에 응답</span>
             </div>
-            <div className="cmsg-text">최근 배포 체크리스트와 테스트 결과를 정리했습니다.</div>
+            <div className="cmsg-text">월요일 12건, 화요일 18건으로 지금까지 30건입니다.</div>
           </div>
         </div>
       `
@@ -456,7 +405,7 @@ const DISCORD_STANCE_META: Readonly<Record<DiscordStance, PolicyScenarioMeta>> =
   },
   ignore: {
     tag: '미리보기 · 무시하기',
-    foot: '@멘션 없는 일반 메시지는 아예 읽지 않고 지나갑니다. (컨텍스트 절약)',
+    foot: '응답 조건에 맞지 않는 글은 무시합니다.',
   },
 }
 
@@ -569,7 +518,7 @@ export function DiscordStancePreview({
 }): ReactElement {
   const meta = DISCORD_STANCE_META[stance]
   return html`
-    <div className="chat-preview" data-testid="discord-stance-preview" data-stance=${stance} aria-label="Discord 멘션 없는 글 동작 미리보기">
+    <div className="chat-preview" data-testid="discord-stance-preview" data-stance=${stance} aria-label="Discord 응답 조건에 맞지 않는 글 처리 미리보기">
       <div className="chat-preview-bar">
         <span className="chat-preview-chan"><span aria-hidden="true">#</span> 채널</span>
         <span className="chat-preview-tag">${meta.tag}</span>

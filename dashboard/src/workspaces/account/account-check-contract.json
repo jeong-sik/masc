@@ -2,6 +2,9 @@
   "schema": "masc.runtime_verification.v1",
   "path": "/api/v1/setup/accounts/verify",
   "waitMs": 150000,
+  "efforts": [
+    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"
+  ],
   "records": { "made": true, "existing": false },
   "success": {
     "status": "verified",

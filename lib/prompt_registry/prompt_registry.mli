@@ -192,6 +192,10 @@ val render_resolved_prompt_template
 
 (** {1 Override lifecycle} *)
 
+val saved_override_text : string -> string -> (string, string) result
+(** The text {!set_override_persisted} would keep for this key and value, or
+    why it would refuse them. Writes nothing. *)
+
 val set_override : string -> string -> (unit, string) result
 (** Validates and installs an override.  Rejects invalid
     keys, empty values, and
@@ -217,6 +221,15 @@ val set_override_persisted :
     it replaces at this moment, atomically persist the complete candidate
     table, then commit it to memory.  A persistence failure leaves the live
     table unchanged. *)
+
+val set_override_persisted_if_current :
+  base_path:string ->
+  expected:string option ->
+  string ->
+  string ->
+  (bool, persisted_mutation_error) result
+(** Compare the saved text and commit under the same lock as an ordinary edit.
+    [Ok false] means the saved text changed and nothing was written. *)
 
 val restore_persisted_entry :
   base_path:string ->

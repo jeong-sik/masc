@@ -1241,9 +1241,6 @@ let publication_target_effect = function
   | Recovery.Create_exclusive -> Target_created
 ;;
 
-external rename_noreplace_at : Unix.file_descr -> string -> Unix.file_descr -> string -> unit
-  = "caml_masc_rename_noreplace_at"
-
 let publish_exclusive_at ~source_directory ~source_leaf ~destination_directory ~leaf =
   match Eio_unix.Resource.fd_opt source_directory,
         Eio_unix.Resource.fd_opt destination_directory with
@@ -1251,7 +1248,7 @@ let publish_exclusive_at ~source_directory ~source_leaf ~destination_directory ~
     Systhread_host.run ~label:"fs-compat-publish-exclusive" (fun () ->
       Eio_unix.Fd.use_exn "fs-compat-publish-exclusive-source" source_fd (fun source ->
         Eio_unix.Fd.use_exn "fs-compat-publish-exclusive-target" destination_fd (fun destination ->
-          rename_noreplace_at source source_leaf destination leaf)))
+          Directory_descriptor.rename_noreplace source source_leaf destination leaf)))
   | None, _ | _, None -> raise_failure Publish_exclusive Posix_descriptor_unavailable
 ;;
 

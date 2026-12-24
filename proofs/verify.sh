@@ -151,99 +151,144 @@ else
   trap 'rm -rf "$WORK"' EXIT
 fi
 
-# Deprecated Rocq syntax is an error, so proofs stay in the forms of the
-# pinned prover instead of collecting warnings.
-ROCQ_COMPILE=(rocq compile -q -w +deprecated)
-
 rocq --version > "$WORK/rocq.version"
 ocamlopt -version > "$WORK/ocaml.version"
 cat "$WORK/rocq.version" "$WORK/ocaml.version"
 
-verify_suite() {
-  local spec="$1"
-  local proof_dir logical main_v base target_dir expected_theorems
-  IFS='|' read -r proof_dir logical main_v base target_dir expected_theorems <<< "$spec"
+# Suites that are checked at the same time. The CI runner has four cores.
+# The three largest proofs take 3.7, 2.2 and 1.7 GB of memory, every other one
+# about 0.5 GB. They are far apart in the registry, so they seldom meet.
+JOBS=4
+# Every step reads the registry as it was at the start of the run, and finds
+# the folders of the suites here. No step makes a folder: when a run is
+# stopped and has removed them, the steps that are left end at once.
+printf '%s\n' "${SUITES[@]}" > "$WORK/suites"
+cut -d '|' -f 4 "$WORK/suites" | (cd "$WORK" && xargs mkdir)
+export ROOT WORK BLESS INVENTORY
 
-  echo "=== Verifying ${proof_dir} (${logical}) ==="
+# Runs a step for every suite, JOBS suites at a time and in registry order.
+# Each suite gets a shell of its own, where a command that fails ends the
+# step, and xargs fails when one of the suites did.
+side_by_side() {
+  printf '%s\0' "${SUITES[@]}" |
+    xargs -0 -n 1 -P "$JOBS" "$BASH" -euo pipefail -c '"$0" "$1"' "$1"
+}
 
-  # The registry preflight also checks every proof source for assumptions.
-  local stage="$WORK/$base"
-  mkdir -p "$stage"
+# Enters the stage of a suite. The step writes when it begins and ends, so the
+# log of a run that was stopped shows where it was. The compilers name a file
+# without its suite, so a step that fails says which suite it was. It ends with
+# 1 whatever its command ended with: at 255 xargs would stop and leave the
+# suites that are still running behind.
+enter_suite() {
+  IFS='|' read -r proof_dir logical main_v base target_dir expected_theorems <<< "$1"
+  step="${FUNCNAME[1]} $proof_dir"
+  echo "begin $step"
+  trap '[[ $? == 0 ]] || { echo "ERROR: ${proof_dir} is not verified" >&2; exit 1; }; echo "end $step"' EXIT
+  cd "$WORK/$base"
+}
+
+# Deprecated Rocq syntax is an error, so proofs stay in the forms of the
+# pinned prover instead of collecting warnings.
+rocq_compile() {
+  rocq compile -q -w +deprecated "$@"
+}
+
+# Cross-suite theorems use the modules of the suites registered before
+# theirs. Extraction still sees only the standalone decision module.
+use_load_path() {
+  load_path=(-Q . "$logical")
+  [[ -f Composition.v ]] || return 0
+  local name other
+  while IFS='|' read -r _ name _ other _; do
+    [[ "$other" != "$base" ]] || break
+    load_path+=(-Q "$WORK/$other" "$name")
+  done < "$WORK/suites"
+}
+
+# 2. Prove the decision and composition units and check every named proof.
+# The registry preflight also checks every proof source for assumptions.
+prove_decision() {
+  enter_suite "$1"
   local source="$ROOT/$proof_dir"
-  cp "$source/$main_v" "$source/Assumptions.v" "$source/Extract.v" "$stage/"
+  cp "$source/$main_v" "$source/Assumptions.v" "$source/Extract.v" .
   if [[ -f "$source/Composition.v" ]]; then
-    cp "$source/Composition.v" "$stage/"
+    cp "$source/Composition.v" .
+  fi
+  rocq_compile -Q . "$logical" "$main_v"
+}
+
+prove_composition() {
+  enter_suite "$1"
+  use_load_path
+  rocq_compile "${load_path[@]}" Composition.v
+}
+
+check_suite() {
+  enter_suite "$1"
+  use_load_path
+  rocq_compile "${load_path[@]}" Assumptions.v > listed.txt
+  # The hand-written list remains an inventory. Only the complete set
+  # of canonical compiler names contributes to the closure verdict.
+  local total closed_count
+  total="$(python3 -I -B "$INVENTORY" generate "$logical" "$main_v" "$expected_theorems")"
+  rocq_compile "${load_path[@]}" AllAssumptions.v > assumptions.txt
+  closed_count="$(grep -c '^Closed under the global context$' assumptions.txt || true)"
+  if [[ "$closed_count" != "$total" ]]; then
+    echo "ERROR: expected ${total} 'Closed under the global context' lines, got ${closed_count}" >&2
+    grep -v '^Closed under the global context$' assumptions.txt >&2
+    exit 1
+  fi
+  if grep -q '^Axioms:' assumptions.txt; then
+    echo "ERROR: at least one theorem depends on an axiom" >&2
+    exit 1
   fi
 
-  (
-    cd "$stage"
-    # 2. Prove the decision and composition units and check every named proof.
-    "${ROCQ_COMPILE[@]}" -Q . "$logical" "$main_v"
-    # Cross-suite theorems use the modules just verified, in registry
-    # order. Extraction still sees only the standalone decision module.
-    local -a load_path=(-Q . "$logical")
-    if [[ -f Composition.v ]]; then
-      local dep dep_name dep_base
-      for dep in "${SUITES[@]}"; do
-        IFS='|' read -r _ dep_name _ dep_base _ <<< "$dep"
-        [[ "$dep_base" != "$base" ]] || break
-        load_path+=(-Q "$WORK/$dep_base" "$dep_name")
-      done
-      "${ROCQ_COMPILE[@]}" "${load_path[@]}" Composition.v
-    fi
-    "${ROCQ_COMPILE[@]}" "${load_path[@]}" Assumptions.v > listed.txt
-    # The hand-written list remains an inventory. Only the complete set
-    # of canonical compiler names contributes to the closure verdict.
-    local total closed_count
-    total="$(python3 -I -B "$INVENTORY" generate "$logical" "$main_v" "$expected_theorems")"
-    "${ROCQ_COMPILE[@]}" "${load_path[@]}" AllAssumptions.v > assumptions.txt
-    cat assumptions.txt
-    closed_count="$(grep -c '^Closed under the global context$' assumptions.txt || true)"
-    if [[ "$closed_count" != "$total" ]]; then
-      echo "ERROR: expected ${total} 'Closed under the global context' lines, got ${closed_count}" >&2
-      exit 1
-    fi
-    if grep -q '^Axioms:' assumptions.txt; then
-      echo "ERROR: at least one theorem depends on an axiom" >&2
-      exit 1
-    fi
+  # 3. Extract OCaml code and forbid Obj.magic.
+  rocq_compile -Q . "$logical" Extract.v
+  python3 -I -B "$INVENTORY" complete "$logical" "$main_v" "$total" "$base"
+  printf '%s\n' "$total" > checked-count
+  if grep -n 'Obj\.magic' "${base}.ml" "${base}.mli"; then
+    echo "ERROR: Obj.magic found in extracted OCaml for ${base}" >&2
+    exit 1
+  fi
 
-    # 3. Extract OCaml code and forbid Obj.magic.
-    "${ROCQ_COMPILE[@]}" -Q . "$logical" Extract.v
-    python3 -I -B "$INVENTORY" complete "$logical" "$main_v" "$total" "$base"
-    printf '%s\n' "$total" > checked-count
-    if grep -n 'Obj\.magic' "${base}.ml" "${base}.mli"; then
-      echo "ERROR: Obj.magic found in extracted OCaml for ${base}" >&2
-      exit 1
-    fi
-
-    # 4. Compile extracted OCaml under MASC's root dune strict warning flags.
-    ocamlopt -w +4+32+69 -w +33+37 -warn-error +a -c "${base}.mli" "${base}.ml"
-  )
+  # 4. Compile extracted OCaml under MASC's root dune strict warning flags.
+  ocamlopt -w +4+32+69 -w +33+37 -warn-error +a -c "${base}.mli" "${base}.ml"
 
   # 5. Regeneration is deferred until all suites pass.
-  local verified comparison=byte-identical
+  local comparison=byte-identical
   if [[ "$BLESS" -eq 1 ]]; then
     comparison="ready for regeneration"
   else
     for ext in mli ml; do
-      local gen="$stage/$base.$ext"
       local committed="$ROOT/$target_dir/$base.$ext"
       if [[ ! -f "$committed" ]]; then
         echo "ERROR: missing committed extraction ${target_dir}/${base}.${ext} (run bash proofs/verify.sh --bless)" >&2
         exit 1
       fi
-      diff -u "$committed" "$gen"
+      diff -u "$committed" "$base.$ext"
     done
   fi
 
-  verified="$(cat "$stage/checked-count")"
-  echo "OK: $proof_dir ($verified/$verified declarations closed, $expected_theorems listed, 0 Obj.magic, warnings clean, $comparison)"
+  echo "OK: $proof_dir ($total/$total declarations closed, $expected_theorems listed, 0 Obj.magic, warnings clean, $comparison)"
 }
 
+export -f enter_suite rocq_compile use_load_path prove_decision check_suite
+
+# A decision module reads only its own folder. A composition may use every
+# composition registered before it, so these go one after another. What is
+# left reads only modules that are finished by then.
+echo "=== Proving ${#SUITES[@]} decision modules ==="
+side_by_side prove_decision
+echo "=== Proving the compositions in registry order ==="
 for spec in "${SUITES[@]}"; do
-  verify_suite "$spec"
+  IFS='|' read -r _ _ _ base _ <<< "$spec"
+  if [[ -f "$WORK/$base/Composition.v" ]]; then
+    (prove_composition "$spec")
+  fi
 done
+echo "=== Checking assumptions and extractions ==="
+side_by_side check_suite
 
 if [[ "$BLESS" -eq 1 ]]; then
   python3 -I -B "$INVENTORY" install "$WORK" "${SUITES[@]}"

@@ -1,6 +1,9 @@
 open Json_decode_fields
 
-type into = New_account of string | Account of string
+type into =
+  | New_account of string
+  | Account of { account : string; scope_id : string option }
+
 type start = { into : into; rows : int; columns : int }
 
 type told =
@@ -11,17 +14,22 @@ type told =
   | Signed_in of { login : string }
   | Not_signed_in of string
 
+type state = Still_runs | Somebody_got_in | Nobody_got_in | Nobody_knows
 type request = Write of Wire_runtime.setup_login_input | Stop
 
 let ( let* ) = Result.bind
-let owner = Wire_runtime.Setup_login_operator
-let start_path = Wire_runtime.setup_login_start_path owner
+let base_path = "/api/v1/setup/host-accounts/login"
+let start_path = base_path ^ "?auth_hints=1"
 
 let start_body { into; rows; columns } =
   let into =
     match into with
-    | New_account service -> ("service", `String service)
-    | Account account -> ("integration_id", `String account)
+    | New_account service -> [ ("service", `String service) ]
+    | Account { account; scope_id } ->
+        ("integration_id", `String account)
+        :: List.map
+             (fun id -> ("expected_scope_id", `String id))
+             (Option.to_list scope_id)
   in
   let size =
     match Wire_runtime.clamp_setup_login_terminal_size ~rows ~columns with
@@ -29,7 +37,7 @@ let start_body { into; rows; columns } =
     | Some (rows, columns) ->
         [ ("terminal_size", `Assoc [ ("rows", `Int rows); ("columns", `Int columns) ]) ]
   in
-  `Assoc (into :: size)
+  `Assoc (into @ size)
 
 let decode ~event json =
   let login wrap =
@@ -58,9 +66,20 @@ let decode ~event json =
       Ok (Not_signed_in why)
   | other -> Error (Printf.sprintf "event: unknown value %S" other)
 
+let state_path ~login = base_path ^ "/" ^ Wire_common.percent_encode login
+
+let decode_state json =
+  let* status = required_nonempty_string_field json "status" in
+  match status with
+  | "running" -> Ok Still_runs
+  | "complete" -> Ok Somebody_got_in
+  | "failed" -> Ok Nobody_got_in
+  | "cancelled" | "interrupted" -> Ok Nobody_knows
+  | other -> Error (Printf.sprintf "status: unknown value %S" other)
+
 let path ~login = function
-  | Write _ -> Wire_runtime.setup_login_input_path owner ~login_id:login
-  | Stop -> Wire_runtime.setup_login_cancel_path owner ~login_id:login
+  | Write _ -> state_path ~login ^ "/input"
+  | Stop -> state_path ~login ^ "/cancel"
 
 let body = function
   | Write input -> Wire_runtime.encode_setup_login_input input

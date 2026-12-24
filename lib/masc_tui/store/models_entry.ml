@@ -21,13 +21,13 @@ type login = {
 }
 
 type way =
-  | Key of { text : string; page : string option; is_sent : bool }
+  | Key of { text : string; page : string option; attempt : int option }
   | Command of string
   | Login of login
 
 type t = { into : into; way : way }
 
-let key ~page into = { into; way = Key { text = ""; page; is_sent = false } }
+let key ~page into = { into; way = Key { text = ""; page; attempt = None } }
 let command command into = { into; way = Command command }
 
 let login ~attempt into =
@@ -53,8 +53,10 @@ let joining { service; label; call; suggested } way_in : Models_save.joining =
 
 let takes_text t =
   match t.way with
-  | Key { is_sent; _ } -> not is_sent
-  | Login { failed; id; _ } -> Option.is_none failed && Option.is_some id
+  | Key { attempt; _ } -> Option.is_none attempt
+  (* A code is written on the page, not here. *)
+  | Login { failed; id; code; _ } ->
+      Option.is_none failed && Option.is_some id && Option.is_none code
   | Command _ -> false
 
 let awaits_login t =
@@ -74,10 +76,21 @@ let type_text more = write (fun text -> text ^ more)
 let backspace = write Models_words.without_last
 let without_text = write (fun _ -> "")
 
-let sent is_sent t =
+(* A key is copied whole, so another one takes the place of what is there. *)
+let paste text t =
   match t.way with
-  | Key key -> { t with way = Key { key with is_sent } }
+  | Key _ -> write (fun _ -> text) t
+  | Command _ | Login _ -> type_text text t
+
+let sent attempt t =
+  match t.way with
+  | Key key -> { t with way = Key { key with attempt } }
   | Command _ | Login _ -> t
+
+let not_taken (input : Wire_runtime.setup_login_input) login =
+  match input with
+  | Setup_login_text text -> { login with text = text ^ login.text }
+  | Setup_login_key _ -> login
 
 (* {1 What the server says of a login} *)
 
@@ -107,6 +120,11 @@ let wrote ~is_screen text login =
 let shown login =
   last_of most_shown
     (List.filter (fun line -> not (is_blank line)) (lines_of login.written))
+
+let with_page page t =
+  match t.way with
+  | Key key -> { t with way = Key { key with page } }
+  | Command _ | Login _ -> t
 
 let page_of t =
   match t.way with

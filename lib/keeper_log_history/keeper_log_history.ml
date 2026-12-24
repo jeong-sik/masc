@@ -37,11 +37,27 @@ let inventory ?current_filename dir =
     Error (Printf.sprintf "%s %s: %s" operation path (Unix.error_message error))
   | Sys_error detail -> Error detail
 
-let same_segment ((segment : Keeper_log_rotation.segment), before)
-                 ((other : Keeper_log_rotation.segment), after) =
-  String.equal segment.filename other.filename
-  && Fs_compat.jsonl_append_only_successor before after
-  && (Option.is_none segment.backup || before.Unix.st_size = after.Unix.st_size)
+(* Rows are only appended to the current file. A backup stays as it was. *)
+let rec same_segments ~dir before after =
+  match before, after with
+  | [], [] -> Ok true
+  | ((segment : Keeper_log_rotation.segment), prior) :: before,
+    ((other : Keeper_log_rotation.segment), current) :: after
+    when String.equal segment.filename other.filename ->
+    let path = Filename.concat dir segment.filename in
+    let unchanged () =
+      match segment.backup with
+      | None -> Fs_compat.jsonl_appended_since path ~prior current
+      | Some _ ->
+        Fs_compat.jsonl_append_only_successor prior current
+        && prior.Unix.st_size = current.Unix.st_size
+    in
+    (match unchanged () with
+     | true -> same_segments ~dir before after
+     | false -> Ok false
+     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
+     | exception Unix.Unix_error (error, _, _) -> Error (path ^ ": " ^ Unix.error_message error))
+  | [], _ :: _ | _ :: _, [] | _ :: _, _ :: _ -> Ok false
 
 let observe ?current_filename ~dir ~storage_error ~changed f =
   let open Result.Syntax in
@@ -49,7 +65,8 @@ let observe ?current_filename ~dir ~storage_error ~changed f =
   let* before = snapshot () in
   let reading = f before in
   let* after = snapshot () in
-  if List.equal same_segment before after then reading else Error changed
+  let* same = Result.map_error storage_error (same_segments ~dir before after) in
+  if same then reading else Error changed
 
 let with_snapshot ?current_filename ~dir f =
   observe ?current_filename ~dir ~storage_error:Fun.id ~changed:(dir ^ " changed during the manifest scan") f
@@ -64,6 +81,20 @@ let cursor_of_string text =
   match Keeper_log_cursor.decode text with Some cursor -> Ok cursor | None -> Error Invalid_cursor
 
 let cursor_to_string = Keeper_log_cursor.encode
+
+(* An append that is half done has new times on the old length, as an edit in
+   place has. Only then look again between appends before giving the cursor up:
+   a shorter file was cut, however long it is by the second look. *)
+let cursor_reaches ~current_path stamp active =
+  if Keeper_log_cursor.still_current stamp active then Ok true
+  else match stamp, active with
+    | Some prior, Some stats when prior.Keeper_log_cursor.size = stats.Unix.st_size ->
+      (match Fs_compat.lstat_between_appends current_path with
+       | settled -> Ok (Keeper_log_cursor.still_current stamp (Some settled))
+       | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
+       | exception Unix.Unix_error (error, _, _) ->
+         Error (Read_error (current_path ^ ": " ^ Unix.error_message error)))
+    | None, _ | _, None | Some _, Some _ -> Ok false
 
 let read_page ~current_path ~trace_id ~turn_id ~limit ~max_lines ?cursor () =
   let open Result.Syntax in
@@ -85,9 +116,10 @@ let read_page ~current_path ~trace_id ~turn_id ~limit ~max_lines ?cursor () =
       match cursor with
       | None -> Ok (List.rev files, None, Option.map Keeper_log_cursor.stamp active)
       | Some (c : cursor) when c.scope <> scope -> Error Invalid_cursor
-      | Some c when c.inventory <> inventory || not (Keeper_log_cursor.still_current c.active active) ->
-        Error Source_changed
+      | Some c when c.inventory <> inventory -> Error Source_changed
       | Some c ->
+        let* reached = cursor_reaches ~current_path c.active active in
+        if not reached then Error Source_changed else
         let* files = older_segments c.generation (List.rev files) in
         (match files with
          | (_, stats) :: _ when c.before <= stats.Unix.st_size ->

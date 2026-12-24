@@ -4,7 +4,7 @@
     The viewer is the installed [masc-alphatex] executable. This module resolves
     what the viewer needs, builds its command line, and runs it on this
     process's stdin and stdout. The caller pauses and resumes the TUI around
-    {!run} through {!Cmd_executor.editor_handoff}. *)
+    {!run} through {!Executor_state.editor_handoff}. *)
 
 open Masc_tui_store
 

@@ -307,7 +307,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
         onInspect: vi.fn(),
       }), { container })
     })
-    expect(container.querySelector('[data-testid="account-role-restricted"]')?.textContent).toContain('제공자 계정')
+    expect(container.querySelector('[data-testid="account-role-restricted"]')?.textContent).toContain('모델 계정')
     expect(container.querySelector('[data-testid="account-provider-accounts"]')).toBeNull()
     expect(fetchSpy).not.toHaveBeenCalled()
   })
@@ -704,7 +704,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       fireEvent.submit(labelInput.closest('form')!)
     })
     expect(workspaceTargets.value.some((t) => t.id === 'cross-origin')).toBe(false)
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('교차 출처')
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('이 사이트 안의 주소만')
 
     // Add a same-origin path prefix target & switch to it -> bumps sessionEpoch
     const beforeEpoch = sessionEpoch.value
@@ -717,6 +717,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
 
     expect(workspaceTargets.value.some((t) => t.id === 'prod-lab' && t.baseUrl === '/prod-lab')).toBe(true)
+    expect(container.textContent).toContain(`${window.location.origin}/prod-lab`)
     const switchBtn = container.querySelector('[data-ws-row="prod-lab"] button') as HTMLButtonElement
     await act(async () => {
       fireEvent.click(switchBtn)
@@ -732,6 +733,8 @@ describe('Unified /account wire parsers & workspace surface', () => {
     '/.//evil.example',
     '/ws/..//evil.example',
     `${window.location.origin}//evil.example/ws`,
+    'staging.example.com',
+    'localhost:8935/ws',
   ])('does not register a workspace whose path prefix leads to another host: %j', async (baseUrl) => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -765,7 +768,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
 
     expect(workspaceTargets.value.some((t) => t.id === 'off-host')).toBe(false)
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('올바른 경로 접두사')
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('이 사이트 안의 주소만')
   })
 
   it('suppresses false empty copy on PAT read failure and aborts in-flight PAT reads on unmount', async () => {

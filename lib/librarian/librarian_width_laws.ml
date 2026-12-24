@@ -100,6 +100,13 @@ let next m =
            | e :: _ -> Units (limit e))
   | e :: _ -> Items (limit e)
 
+(** val within : int -> width -> width **)
+
+let within most = function
+| All -> Units most
+| Units n -> Units (if (<=) n most then n else most)
+| Items n -> Items n
+
 (** val checked_end : int -> int -> int -> int option **)
 
 let checked_end bound first count =

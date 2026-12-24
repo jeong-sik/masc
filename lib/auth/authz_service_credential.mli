@@ -11,24 +11,12 @@
     token against one snapshot; the request gate of C4-8 calls it. A Service
     credential is [Not_pat]: grants and DelegatePolicy bound it (design 5.3). *)
 
-type error =
-  | Id_not_drawn of Authz_id.error
-      (** [draw] gave a value that is not a credential id. *)
-  | Body_not_built of Authz_body.error
-  | Commit_failed of Authz_zone.error
-
-val error_to_string : error -> string
-
-(** How many ids {!issue} draws before it gives up: an id that the snapshot
-    already names is drawn again. *)
-val attempts : int
-
 (** Issues a credential for [service_id]. [draw ()] gives the credential id. *)
 val issue
   :  Authz_zone.t
   -> service_id:Authz_types.Service_id.t
   -> draw:(unit -> string)
-  -> (Authz_credential_token.Service_credential.t, error) result
+  -> (Authz_credential_token.Service_credential.t, Authz_write.error) result
 
 (** What a credential acts as. *)
 type signed_in =
@@ -56,4 +44,4 @@ val authenticate
   -> (signed_in, refusal) result
 
 (** Ends a credential. *)
-val revoke : Authz_zone.t -> Authz_types.Service_credential_id.t -> (unit, error) result
+val revoke : Authz_zone.t -> Authz_types.Service_credential_id.t -> (unit, Authz_write.error) result

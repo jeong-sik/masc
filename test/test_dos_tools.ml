@@ -201,11 +201,12 @@ let test_an_unreadable_inventory_is_a_failure_not_an_exception () =
       ~finally:(fun () -> Unix.chmod dir 0o755)
       (fun () ->
         match dispatch ~base_path "masc_dos_load" [] with
-        | Tool_result.Failed { Tool_result.class_ = Tool_result.Runtime_failure; message; _ } ->
+        | Tool_result.Failed { Tool_result.class_ = Tool_result.Runtime_failure;
+                               effect_disposition = Tool_result.Proven_pre_effect; message; _ } ->
           check bool "and the host path stays out of the message" false
             (contains base_path message)
         | Tool_result.Failed _ | Tool_result.Completed _ | Tool_result.Deferred _ ->
-          fail "an unreadable inventory should fail with a runtime failure"))
+          fail "an unreadable inventory should fail with a runtime failure that had no effect"))
 ;;
 
 let test_inventory_when_unnamed () =
@@ -1336,7 +1337,7 @@ let test_a_removed_keeper_lets_its_controller_go () =
       boot ~agent:"cao-cao" ~base_path "hello.com";
       let departure =
         match Masc.Play_participation.with_lock ~base_path (fun lock ->
-          Keeper_machine_controller_authority.holder_left ~lock ~config "cao-cao") with
+          Machine_pad_laws.gone (Keeper_machine_controller_authority.eyes ~lock ~config) "cao-cao") with
         | Ok departure -> departure
         | Error error -> fail error
       in
@@ -1364,7 +1365,7 @@ let issue_invite (fx : Masc_test_rbac_fixture.t) ~name ~expires_at_ms =
       ~player_name ~expires_at_ms ~draw:(fun () -> String.make 64 'a')
   with
   | Ok (_ : Authz_credential_token.Player_credential.t) -> ()
-  | Error error -> fail (Authz_player_credential.error_to_string error)
+  | Error error -> fail (Authz_write.error_to_string error)
 ;;
 
 (* A holder that is not a Keeper is judged by the authorization log: an
@@ -1377,7 +1378,7 @@ let test_a_holder_departs_with_its_account () =
       let config = Workspace.default_config base_path in
       let departure name =
         match Masc.Play_participation.with_lock ~base_path (fun lock ->
-          Keeper_machine_controller_authority.holder_left ~lock ~config name) with
+          Machine_pad_laws.gone (Keeper_machine_controller_authority.eyes ~lock ~config) name) with
         | Ok departure -> departure
         | Error error -> fail error
       in
@@ -1404,7 +1405,7 @@ let test_a_holder_departs_with_its_account () =
 ;;
 
 (* A seat listing that fails is not an empty list: nobody can say who sits at
-   the machine, so a pass is refused as [Seats_unknown] and nothing raises out
+   the machine, so a pass is refused as [Not_known] and nothing raises out
    of the gate. The listing is made to fail on one seat, a directory where
    that invite's participation record belongs. *)
 let test_a_pass_is_refused_when_the_seats_do_not_list () =
@@ -1415,11 +1416,12 @@ let test_a_pass_is_refused_when_the_seats_do_not_list () =
         (Filename.concat (Filename.concat (Filename.concat base_path ".masc") "play")
            "participation-minsu.state");
       match Masc.Play_participation.with_lock ~base_path (fun lock ->
-        Keeper_machine_controller_authority.pass_refusal ~lock
-          ~config:(Workspace.default_config base_path) ~target:(Ok (Some "minsu"))) with
-      | Ok (Some (Keeper_machine_controller_authority.Seats_unknown _)) -> ()
-      | Ok (Some (Keeper_machine_controller_authority.Refused message)) ->
-          failf "a listing that failed is not the caller's fault: %s" message
+        Machine_pad_laws.recipient_refusal
+          (Keeper_machine_controller_authority.eyes ~lock
+             ~config:(Workspace.default_config base_path)) (Hand_to "minsu")) with
+      | Ok (Some (Not_known _)) -> ()
+      | Ok (Some (Unnamed | Caller_left | Recipient_misnamed _ | Recipient_absent _)) ->
+          fail "a listing that failed is not the caller's fault"
       | Ok None -> fail "handoff admission ignored an unreadable seat"
       | Error error -> fail error))
 ;;
@@ -2045,6 +2047,24 @@ let test_refusals_declare_no_effect () =
       (dispatch ~base_path "masc_dos_press" [ ("keys", `List [ `String "no-such-key" ]) ]))
 ;;
 
+(* A damaged checkpoint is the server's failure and not the caller's, but the
+   restore read it before it changed anything, so the turn goes on too. *)
+let test_a_damaged_checkpoint_declares_no_effect () =
+  with_workspace (fun base_path ->
+    install_program ~base_path "echo.com" echo_com;
+    boot ~base_path "echo.com";
+    let checkpoints =
+      Filename.concat (Filename.concat (Common.masc_dir_from_base_path ~base_path) "dos")
+        "checkpoints"
+    in
+    write_file (Filename.concat checkpoints "damaged.ckpt") "not a checkpoint";
+    match restore_as ~base_path "damaged" with
+    | Tool_result.Failed { Tool_result.class_ = Tool_result.Runtime_failure;
+                           effect_disposition = Tool_result.Proven_pre_effect; _ } -> ()
+    | Tool_result.Failed _ | Tool_result.Completed _ | Tool_result.Deferred _ ->
+      fail "a damaged checkpoint should fail with a runtime failure that had no effect")
+;;
+
 (* What the caller can get wrong is refused before anything changes: a name
    that is not a slot, a slot never saved, a file that is not a DOS
    checkpoint. With no slot the tool lists what there is. *)
@@ -2321,9 +2341,9 @@ let steps_in_slot ~base_path slot_name =
         | _ -> fail "the checkpoint's meta names no step count"))
 ;;
 
-(* A restart looks like a fresh [masc_dos_load]: a new incarnation in memory,
-   [previous_kept] starting false again, and the previous incarnation's
-   autosave still on disk at the one slot everything writes to. With nothing in
+(* A restart looks like a fresh [masc_dos_load]: a new incarnation in memory
+   that has kept nothing yet, and the previous incarnation's autosave still on
+   disk at the one slot everything writes to. With nothing in
    autosave-prev the new machine's first write moves that file there instead of
    overwriting it, and no consent is asked because nothing is discarded. *)
 let test_a_load_keeps_the_previous_incarnations_autosave_in_autosave_prev () =
@@ -2473,7 +2493,14 @@ let test_a_fault_leaves_the_last_good_autosave () =
     let faulted =
       dispatch ~base_path "masc_dos_press" [ ("keys", `List [ `String "a" ]) ]
     in
-    check bool "the press reaches the fault" false (is_completed faulted);
+    (match faulted with
+     | Tool_result.Failed { Tool_result.class_ = Tool_result.Runtime_failure;
+                            effect_disposition = Tool_result.Effect_outcome_unknown;
+                            message; _ } ->
+       check bool "the press says that a restart does not bring the machine back" true
+         (contains "a restart loads no machine by itself" message)
+     | Tool_result.Failed _ | Tool_result.Completed _ | Tool_result.Deferred _ ->
+       fail "the press should reach the fault, and its effect is unknown");
     check bool "and does not report an autosave of its own" true
       (member "autosave" (Tool_result.data faulted) = None);
     eject ();
@@ -3055,6 +3082,8 @@ let () =
             test_restore_schemas_name_the_page_bounds
         ; test_case "delete and slot cap" `Quick test_delete_and_slot_cap
         ; test_case "refusals declare no effect" `Quick test_refusals_declare_no_effect
+        ; test_case "a damaged checkpoint declares no effect" `Quick
+            test_a_damaged_checkpoint_declares_no_effect
         ; test_case "autosave after a step" `Quick test_autosave_written_after_a_successful_step
         ; test_case "every tool that moves the guest autosaves" `Quick
             test_every_tool_that_moves_the_guest_autosaves

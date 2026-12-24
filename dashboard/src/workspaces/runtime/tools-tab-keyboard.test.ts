@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -22,10 +23,6 @@ function jsonResponse(body: unknown, status = 200): Response {
     status,
     headers: { 'Content-Type': 'application/json' },
   })
-}
-
-function isGraphqlOp(url: string, opName: string): boolean {
-  return url.includes('/graphql') && url.includes(opName)
 }
 
 const TOOL_FIXTURES = [
@@ -69,10 +66,12 @@ function installFetchMock(opts?: {
 }) {
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) {
-      return jsonResponse(toolSeriesGqlBody(url))
+    const relay = parseGraphqlRequest(url, init)
+    const operation = relay?.op ?? null
+    if (operation === 'RuntimeToolSeriesQuery') {
+      return jsonResponse(toolSeriesGqlBody(relay?.vars))
     }
-    if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) {
+    if (operation === 'ToolsTabDashboardToolsQuery') {
       return jsonResponse({
         data: {
           dashboardTools: {
@@ -82,7 +81,7 @@ function installFetchMock(opts?: {
         },
       })
     }
-    if (isGraphqlOp(url, 'ToolsTabSkillsQuery')) {
+    if (operation === 'ToolsTabSkillsQuery') {
       return jsonResponse({
         data: {
           skills: {
@@ -218,12 +217,17 @@ describe('ToolsTab keyboard & filter UX', () => {
     vi.restoreAllMocks()
   })
 
+  const openCatalog = () => fireEvent.click(
+    [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent?.trim() === '도구 목록')!,
+  )
+
   it('supports 3-step Escape (clear query -> reset boundary -> blur), ignores IME composition, and shows live match count when filtered', async () => {
     installFetchMock()
     render(
       html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
+    openCatalog()
     await waitFor(() => {
       expect(container.textContent).toContain('alpha_tool')
       expect(container.textContent).toContain('beta_tool')
@@ -283,6 +287,7 @@ describe('ToolsTab keyboard & filter UX', () => {
       html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${onInspect} />`,
       { container },
     )
+    openCatalog()
     await waitFor(() => {
       expect(container.textContent).toContain('gamma_tool')
     })
@@ -385,7 +390,7 @@ describe('ToolsTab keyboard & filter UX', () => {
       { container },
     )
     const skillsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
-      .find((b) => b.textContent?.includes('Skills (SKILL.md)'))!
+      .find((b) => b.textContent?.trim() === '스킬')!
     fireEvent.click(skillsTab)
 
     await waitFor(() => {

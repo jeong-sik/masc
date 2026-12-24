@@ -27,10 +27,11 @@ let of_yojson json =
     | Some _ | None -> Error "invalid execution prompt digest"
 ;;
 
-let verify ~run_id ~messages ~supplied input =
+let verify ~run_id ~first_message ~messages ~supplied input =
   let lookup index =
-    if index < 0 then None else
-    match List.nth_opt messages index with
+    let place = index - first_message in
+    if place < 0 then None else
+    match List.nth_opt messages place with
     | Some (message : Types.message) when Llm_provider.Message_origin_lowering.is_caller_query message ->
       Some message
     | Some _ | None -> None in

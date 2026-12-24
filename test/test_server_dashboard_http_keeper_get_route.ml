@@ -44,18 +44,18 @@ let test_no_suffix_ends_another () =
 ;;
 
 let test_keeper_name () =
-  let metrics path name =
-    check routed path (Some (R.Keeper (R.Metrics, name))) (R.of_path (prefix ^ path))
+  let config path name =
+    check routed path (Some (R.Keeper (R.Config, name))) (R.of_path (prefix ^ path))
   in
-  metrics "a/b/metrics" "a/b";
-  metrics " a /metrics" "a";
+  config "a/b/config" "a/b";
+  config " a /config" "a";
   (* The name is not percent-decoded. The handler refuses what is no name. *)
-  metrics "a%2Fb/metrics" "a%2Fb";
+  config "a%2Fb/config" "a%2Fb";
   (* A name that is empty or blank after trimming is no route, so a handler
      never sees one. *)
-  check routed "a blank name" None (R.of_path (prefix ^ " /metrics"));
-  check routed "a form feed and a line break" None (R.of_path (prefix ^ "\012\r\n/metrics"));
-  check routed "a route needs a name" None (R.of_path (prefix ^ "/metrics"))
+  check routed "a blank name" None (R.of_path (prefix ^ " /config"));
+  check routed "a form feed and a line break" None (R.of_path (prefix ^ "\012\r\n/config"));
+  check routed "a route needs a name" None (R.of_path (prefix ^ "/config"))
 ;;
 
 let test_composite () =
@@ -68,8 +68,8 @@ let test_composite () =
 ;;
 
 let test_not_a_route () =
-  check routed "outside the prefix" None (R.of_path "/api/v1/keeper/k/metrics");
-  check routed "no prefix" None (R.of_path "/k/metrics");
+  check routed "outside the prefix" None (R.of_path "/api/v1/keeper/k/config");
+  check routed "no prefix" None (R.of_path "/k/config");
   check routed "empty" None (R.of_path "");
   check routed "unknown suffix" None (R.of_path (prefix ^ "k/unknown"));
   check routed "retired last-prompt suffix" None (R.of_path (prefix ^ "k/last-prompt"));

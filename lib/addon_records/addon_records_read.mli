@@ -1,5 +1,6 @@
 (** One read request of a session with its result, and where reading goes
-    next. *)
+    next. Both answers below are decided by the functions extracted from
+    [proofs/record_reading/RecordReadingLaws.v]. *)
 
 type delivery =
   | Whole of { answer : Addon_records_read_result.answer; digest : string }

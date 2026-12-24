@@ -7,9 +7,9 @@ let add_opening turn_ref at openings = function
     Report.{fork; receipt; trace=Ids.Turn_ref.trace_id turn_ref;
             turn=Ids.Turn_ref.absolute_turn turn_ref; at} :: openings
   | Board _ | Board_routing_pending _ | Board_attention _ | Bootstrap | Tool_result _
-  | Fusion _ | Schedule _ | Connector _ | Hitl _ | Ask _ | Completion_rejected _
+  | Schedule _ | Connector _ | Hitl _ | Ask _ | Completion_rejected _
   | Completion_approved _ | Task_cancelled _ | Workspace_message _ | Delegate _
-  | Composition _ | Owned_job _ | Patchbay_event _ | Check_run _ -> openings
+  | Composition _ | Patchbay_event _ | Check_run _ -> openings
 ;;
 
 (* Use the same bounded tail as the Keeper pulse. This is positive evidence

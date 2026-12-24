@@ -82,17 +82,6 @@ type durable_active_inventory =
   ; record_errors : active_inventory_record_error list
   }
 
-type durable_terminal_proof = { terminal_entry : entry }
-
-type canonical_terminal_error =
-  | Canonical_terminal_absent
-  | Canonical_terminal_unreadable of string
-  | Canonical_terminal_access_rejected of access_rejection
-  | Canonical_terminal_runtime_active of request_status
-  | Canonical_terminal_publication_ambiguous of request_status
-  | Canonical_terminal_nonterminal of request_status
-  | Canonical_terminal_noncanonical_location of request_status
-
 type recovery_report =
   { lost : int
   ; finalized : int
@@ -192,23 +181,4 @@ type worker_abort_reason =
   | Worker_cancelled of
       { cancelled_by : worker_cancel_source
       ; reason : string
-      }
-
-type settlement_durability =
-  | Durable
-  | Volatile_persistence_failure
-
-type settlement_origin =
-  | Transition_commit
-  | Canonical_reconciliation
-
-type worker_settlement =
-  | Status_settlement of
-      { entry : entry
-      ; durability : settlement_durability
-      ; origin : settlement_origin
-      }
-  | Settlement_projection_error of
-      { attempted_entry : entry
-      ; poll_result : load_result
       }

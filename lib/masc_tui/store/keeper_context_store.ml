@@ -83,7 +83,7 @@ type oauth_reads = {
 }
 
 type oauth_pending_login = {
-  login : Wire_keeper_context.oauth_login_result;
+  login : Wire_keeper_oauth.oauth_login_result;
   reads : oauth_reads;
 }
 
@@ -98,72 +98,72 @@ type identity_row =
 type keeper_state = {
   trace_section : trace_section;
   runtime_trace_scroll_offset : int;
-  turn_records : Wire_keeper_context.turn_records_page Observed.t;
+  turn_records : Wire_turn_records.turn_records_page Observed.t;
   selected_turn_idx : int;
   subtab : context_subtab;
-  provider_input : (string * Wire_keeper_context.provider_input_manifest) Observed.t;
+  provider_input : (string * Wire_turn_records.provider_input_manifest) Observed.t;
   provider_input_auth_denied : bool;
   absent_provider_input_ref : string option;
   selected_part_idx : int;
   part_content :
-    (string * int * Wire_keeper_context.provider_input_part_content) Observed.t;
+    (string * int * Wire_turn_records.provider_input_part_content) Observed.t;
   cache_outcome : (string * Keeper_cache_outcome_reading.reading) Observed.t;
   absent_cache_outcome_ref : string option;
-  next_request : Wire_keeper_context.next_request_forecast Observed.t;
+  next_request : Wire_turn_forecast.next_request_forecast Observed.t;
   next_request_absent : bool;
-  prompt_captures : Wire_keeper_context.prompt_capture_index Observed.t;
+  prompt_captures : Wire_prompt_capture.prompt_capture_index Observed.t;
   prompt_captures_absent : bool;
   prompt_capture_auth_denied : bool;
-  prompt_capture : (string * Wire_keeper_context.prompt_capture) Observed.t;
+  prompt_capture : (string * Wire_prompt_capture.prompt_capture) Observed.t;
   absent_prompt_capture_ref : string option;
   compare_turn_ref : string option;
   prompt_diff :
-    (string * string * Wire_keeper_context.prompt_diff) Observed.t;
+    (string * string * Wire_prompt_capture.prompt_diff) Observed.t;
   absent_prompt_diff_pair : (string * string) option;
   prompt_blocks_mode : prompt_blocks_mode;
   selected_block_idx : int;
-  turn_transcript : (string * Wire_keeper_context.turn_transcript) Observed.t;
+  turn_transcript : (string * Wire_turn_records.turn_transcript) Observed.t;
   absent_transcript_ref : string option;
-  call_evidence : (string * Wire_keeper_context.tool_call_entry list) Observed.t;
+  call_evidence : (string * Wire_keeper_tool_calls.tool_call_entry list) Observed.t;
   call_evidence_auth_denied : bool;
   absent_call_evidence_ref : string option;
-  turn_flow : (string * Wire_keeper_context.turn_flow) Observed.t;
+  turn_flow : (string * Wire_turn_records.turn_flow) Observed.t;
   absent_turn_flow_ref : string option;
   flow_generation : int;
   flow_cursor : string option;
-  newer_flow_pages : (string option * (string * Wire_keeper_context.turn_flow) Observed.t) list;
-  checkpoints : Wire_keeper_context.keeper_checkpoints_inventory Observed.t;
+  newer_flow_pages : (string option * (string * Wire_turn_records.turn_flow) Observed.t) list;
+  checkpoints : Wire_keeper_checkpoints.keeper_checkpoints_inventory Observed.t;
   checkpoints_auth_denied : bool;
   checkpoints_absent : bool;
-  last_purge_preview : Wire_keeper_context.checkpoint_purge_result option;
-  operator_note : Wire_keeper_context.keeper_operator_note Observed.t;
+  last_purge_preview : Wire_keeper_checkpoints.checkpoint_purge_result option;
+  operator_note : Wire_keeper_control.keeper_operator_note Observed.t;
   operator_note_absent : bool;
   operator_note_read_after : Clock.Mono.t;
   operator_note_writes : operator_note_writes;
   scroll_offset : int;
-  tool_stats : Wire_keeper_context.keeper_tool_stats Observed.t;
+  tool_stats : Wire_keeper_tool_calls.keeper_tool_stats Observed.t;
   tool_stats_absent : bool;
-  tool_calls : Wire_keeper_context.keeper_tool_calls_page Observed.t;
+  tool_calls : Wire_keeper_tool_calls.keeper_tool_calls_page Observed.t;
   tool_calls_auth_denied : bool;
   tool_calls_absent : bool;
   selected_call_idx : int;
   call_scroll_offset : int;
   call_detail_scroll_offset : int;
-  tool_result : (string * Wire_keeper_context.tool_result_response) Observed.t;
-  tool_results : Wire_keeper_context.tool_result_response Observed.t String_map.t;
+  tool_result : (string * Wire_keeper_tool_calls.tool_result_response) Observed.t;
+  tool_results : Wire_keeper_tool_calls.tool_result_response Observed.t String_map.t;
   tool_result_cache_order : string list;
   tool_result_inflight : String_set.t;
   tool_result_page_errors : tool_result_page_error String_map.t;
   tool_result_auth_denied : bool;
-  metrics : Wire_keeper_context.keeper_metrics_snapshot Observed.t;
-  sandbox_logs : Wire_keeper_context.keeper_sandbox_logs Observed.t;
+  metrics : Wire_keeper_metrics.keeper_metrics_snapshot Observed.t;
+  sandbox_logs : Wire_keeper_metrics.keeper_sandbox_logs Observed.t;
   logs_subview : logs_subview;
   logs_scroll_offset : int;
-  oauth_attached : Wire_keeper_context.oauth_attached_tools_snapshot Observed.t;
+  oauth_attached : Wire_keeper_oauth.oauth_attached_tools_snapshot Observed.t;
   oauth_auth_denied : bool;
   oauth_pending_login : oauth_pending_login option;
-  oauth_attempt_status : Wire_keeper_context.oauth_attempt_status option;
-  github_identity : Wire_keeper_context.github_identity_observation Observed.t;
+  oauth_attempt_status : Wire_keeper_oauth.oauth_attempt_status option;
+  github_identity : Wire_keeper_oauth.github_identity_observation Observed.t;
   github_auth_denied : bool;
   github_login : github_login_session;
   identity_selected : identity_row option;  (** [None]: the first row. *)
@@ -172,7 +172,7 @@ type keeper_state = {
 
 type t = {
   by_keeper : keeper_state String_map.t;
-  oauth_providers : Wire_keeper_context.oauth_providers_snapshot Observed.t;
+  oauth_providers : Wire_keeper_oauth.oauth_providers_snapshot Observed.t;
 }
 
 let empty_keeper_state =
@@ -400,7 +400,7 @@ let selected_turn_entry ks =
 
 let selected_turn_ref ks =
   Option.map
-    (fun (e : Wire_keeper_context.turn_record_entry) ->
+    (fun (e : Wire_turn_records.turn_record_entry) ->
       Ids.Turn_ref.to_string e.record.turn_ref)
     (selected_turn_entry ks)
 
@@ -408,7 +408,7 @@ let selected_turn_capture_indexed ks =
   match (selected_turn_ref ks, Observed.to_option ks.prompt_captures) with
   | Some tr, Some idx ->
       List.find_opt
-        (fun (e : Wire_keeper_context.prompt_index_entry) ->
+        (fun (e : Wire_prompt_capture.prompt_index_entry) ->
           String.equal e.pie_turn_ref tr)
         idx.pci_entries
   | Some _, None | None, (Some _ | None) -> None
@@ -424,10 +424,10 @@ let compare_turn_candidates ks =
   | Some target, Some idx ->
       let rec after_target = function
         | [] -> []
-        | (e : Wire_keeper_context.prompt_index_entry) :: rest ->
+        | (e : Wire_prompt_capture.prompt_index_entry) :: rest ->
             if String.equal e.pie_turn_ref target then
               List.map
-                (fun (older : Wire_keeper_context.prompt_index_entry) ->
+                (fun (older : Wire_prompt_capture.prompt_index_entry) ->
                   older.pie_turn_ref)
                 rest
             else after_target rest
@@ -490,17 +490,17 @@ type block_text =
    the digest differs, the capture is this turn's text as the server kept it:
    secrets redacted, and connector personal memory taken out of the turn
    context. *)
-let block_text_in_capture (capture : Wire_keeper_context.prompt_capture)
+let block_text_in_capture (capture : Wire_prompt_capture.prompt_capture)
     (record : Turn_record.t) (block : Turn_record.prompt_block) =
   let same_id =
     List.filter
-      (fun (c : Wire_keeper_context.prompt_captured_block) ->
+      (fun (c : Wire_prompt_capture.prompt_captured_block) ->
         Prompt_block_id.equal c.pcb_id block.block)
       capture.pc_blocks
   in
   match
     List.find_opt
-      (fun (c : Wire_keeper_context.prompt_captured_block) ->
+      (fun (c : Wire_prompt_capture.prompt_captured_block) ->
         String.equal c.pcb_sha256 block.digest)
       same_id
   with
@@ -524,12 +524,12 @@ let format_signed_bytes delta =
   else "0 B"
 
 let destination_short = function
-  | Wire_keeper_context.Dest_system_prompt -> "sys"
-  | Wire_keeper_context.Dest_extra_context -> "ctx"
+  | Wire_prompt_capture.Dest_system_prompt -> "sys"
+  | Wire_prompt_capture.Dest_extra_context -> "ctx"
 
-let append_hunk_rows acc (hunks : Wire_keeper_context.prompt_diff_hunk list) =
+let append_hunk_rows acc (hunks : Wire_prompt_capture.prompt_diff_hunk list) =
   List.fold_left
-    (fun acc (h : Wire_keeper_context.prompt_diff_hunk) ->
+    (fun acc (h : Wire_prompt_capture.prompt_diff_hunk) ->
       let hdr =
         Printf.sprintf "@@ -%d,%d +%d,%d @@" h.pdh_old_start h.pdh_old_count
           h.pdh_new_start h.pdh_new_count
@@ -537,31 +537,31 @@ let append_hunk_rows acc (hunks : Wire_keeper_context.prompt_diff_hunk list) =
       let acc = (Diff_tone_hunk, "", hdr) :: acc in
       List.fold_left
         (fun acc -> function
-          | Wire_keeper_context.Diff_context { old_line; new_line; text } ->
+          | Wire_prompt_capture.Diff_context { old_line; new_line; text } ->
               ( Diff_tone_context
               , Printf.sprintf "%4d %4d   " old_line new_line, text )
               :: acc
-          | Wire_keeper_context.Diff_removed { old_line; text } ->
+          | Wire_prompt_capture.Diff_removed { old_line; text } ->
               (Diff_tone_removed, Printf.sprintf "%4d      - " old_line, text)
               :: acc
-          | Wire_keeper_context.Diff_added { new_line; text } ->
+          | Wire_prompt_capture.Diff_added { new_line; text } ->
               (Diff_tone_added, Printf.sprintf "     %4d + " new_line, text)
               :: acc)
         acc h.pdh_lines)
     acc hunks
 
 let carrier_status_summary ~lang ~name = function
-  | Wire_keeper_context.Carrier_both_absent ->
+  | Wire_prompt_capture.Carrier_both_absent ->
       Say.resolve lang
         (Say.make
            ~ko:(Printf.sprintf "%s: 양쪽 턴 모두 없음" name)
            ~en:(Printf.sprintf "%s: absent in both turns" name))
-  | Wire_keeper_context.Carrier_same { bytes; _ } ->
+  | Wire_prompt_capture.Carrier_same { bytes; _ } ->
       Say.resolve lang
         (Say.make
            ~ko:(Printf.sprintf "%s: 동일 (%s)" name (format_bytes_short bytes))
            ~en:(Printf.sprintf "%s: unchanged (%s)" name (format_bytes_short bytes)))
-  | Wire_keeper_context.Carrier_added { to_bytes; added_lines; _ } ->
+  | Wire_prompt_capture.Carrier_added { to_bytes; added_lines; _ } ->
       Say.resolve lang
         (Say.make
            ~ko:
@@ -570,7 +570,7 @@ let carrier_status_summary ~lang ~name = function
            ~en:
              (Printf.sprintf "%s: added (+%s, +%d lines)" name
                 (format_bytes_short to_bytes) added_lines))
-  | Wire_keeper_context.Carrier_removed { from_bytes; removed_lines; _ } ->
+  | Wire_prompt_capture.Carrier_removed { from_bytes; removed_lines; _ } ->
       Say.resolve lang
         (Say.make
            ~ko:
@@ -579,7 +579,7 @@ let carrier_status_summary ~lang ~name = function
            ~en:
              (Printf.sprintf "%s: removed (-%s, -%d lines)" name
                 (format_bytes_short from_bytes) removed_lines))
-  | Wire_keeper_context.Carrier_changed
+  | Wire_prompt_capture.Carrier_changed
       { delta_bytes; added_lines; removed_lines; _ } ->
       Say.resolve lang
         (Say.make
@@ -591,14 +591,14 @@ let carrier_status_summary ~lang ~name = function
                 (format_signed_bytes delta_bytes) added_lines removed_lines))
 
 let block_diff_id = function
-  | Wire_keeper_context.Block_diff_added { id; _ }
-  | Wire_keeper_context.Block_diff_removed { id; _ }
-  | Wire_keeper_context.Block_diff_changed { id; _ }
-  | Wire_keeper_context.Block_diff_unchanged { id; _ } ->
+  | Wire_prompt_capture.Block_diff_added { id; _ }
+  | Wire_prompt_capture.Block_diff_removed { id; _ }
+  | Wire_prompt_capture.Block_diff_changed { id; _ }
+  | Wire_prompt_capture.Block_diff_unchanged { id; _ } ->
       id
 
 let prompt_diff_lines ~lang ~selected_block
-    (diff : Wire_keeper_context.prompt_diff) =
+    (diff : Wire_prompt_capture.prompt_diff) =
   let s = diff.pd_summary in
   let acc =
     [
@@ -626,7 +626,7 @@ let prompt_diff_lines ~lang ~selected_block
                 (Say.make ~ko:"선택한 블록은 이 비교 결과에 없어요."
                    ~en:"Selected block is not present in this diff.") )
             :: acc
-        | Some (Wire_keeper_context.Block_diff_unchanged { bytes; destination; _ })
+        | Some (Wire_prompt_capture.Block_diff_unchanged { bytes; destination; _ })
           ->
             ( Diff_tone_meta
             , "", Say.resolve lang
@@ -641,7 +641,7 @@ let prompt_diff_lines ~lang ~selected_block
                         (destination_short destination))) )
             :: acc
         | Some
-            (Wire_keeper_context.Block_diff_added
+            (Wire_prompt_capture.Block_diff_added
                { to_bytes; to_destination; added_lines; hunks; _ }) ->
             let acc =
               ( Diff_tone_added
@@ -659,7 +659,7 @@ let prompt_diff_lines ~lang ~selected_block
             in
             append_hunk_rows acc hunks
         | Some
-            (Wire_keeper_context.Block_diff_removed
+            (Wire_prompt_capture.Block_diff_removed
                { from_bytes; from_destination; removed_lines; hunks; _ }) ->
             let acc =
               ( Diff_tone_removed
@@ -677,7 +677,7 @@ let prompt_diff_lines ~lang ~selected_block
             in
             append_hunk_rows acc hunks
         | Some
-            (Wire_keeper_context.Block_diff_changed
+            (Wire_prompt_capture.Block_diff_changed
                {
                  from_bytes;
                  to_bytes;
@@ -691,7 +691,7 @@ let prompt_diff_lines ~lang ~selected_block
                }) ->
             let dest_note =
               if
-                Wire_keeper_context.equal_prompt_block_destination
+                Wire_prompt_capture.equal_prompt_block_destination
                   from_destination to_destination
               then destination_short to_destination
               else
@@ -737,10 +737,10 @@ let prompt_diff_lines ~lang ~selected_block
         (not is_selected)
         &&
         match bd with
-        | Wire_keeper_context.Block_diff_unchanged _ -> false
-        | Wire_keeper_context.Block_diff_added _
-        | Wire_keeper_context.Block_diff_removed _
-        | Wire_keeper_context.Block_diff_changed _ ->
+        | Wire_prompt_capture.Block_diff_unchanged _ -> false
+        | Wire_prompt_capture.Block_diff_added _
+        | Wire_prompt_capture.Block_diff_removed _
+        | Wire_prompt_capture.Block_diff_changed _ ->
             true)
       diff.pd_blocks
   in
@@ -756,7 +756,7 @@ let prompt_diff_lines ~lang ~selected_block
       in
       List.fold_left
         (fun acc -> function
-          | Wire_keeper_context.Block_diff_added { id; to_bytes; added_lines; _ }
+          | Wire_prompt_capture.Block_diff_added { id; to_bytes; added_lines; _ }
             ->
               ( Diff_tone_added
               , "", Printf.sprintf "+ %s (+%s, +%d)"
@@ -764,7 +764,7 @@ let prompt_diff_lines ~lang ~selected_block
                   (format_bytes_short to_bytes)
                   added_lines )
               :: acc
-          | Wire_keeper_context.Block_diff_removed
+          | Wire_prompt_capture.Block_diff_removed
               { id; from_bytes; removed_lines; _ } ->
               ( Diff_tone_removed
               , "", Printf.sprintf "- %s (-%s, -%d)"
@@ -772,7 +772,7 @@ let prompt_diff_lines ~lang ~selected_block
                   (format_bytes_short from_bytes)
                   removed_lines )
               :: acc
-          | Wire_keeper_context.Block_diff_changed
+          | Wire_prompt_capture.Block_diff_changed
               { id; delta_bytes; added_lines; removed_lines; _ } ->
               ( Diff_tone_meta
               , "", Printf.sprintf "~ %s (%s, +%d/-%d)"
@@ -780,7 +780,7 @@ let prompt_diff_lines ~lang ~selected_block
                   (format_signed_bytes delta_bytes)
                   added_lines removed_lines )
               :: acc
-          | Wire_keeper_context.Block_diff_unchanged _ -> acc)
+          | Wire_prompt_capture.Block_diff_unchanged _ -> acc)
         acc other_changes
   in
   let acc =
@@ -948,7 +948,7 @@ let next_tool_result_params ?(allow_non_retryable = false) ~allow_next_page
         | Some
             (Observed.Value
                {
-                 data = Wire_keeper_context.Tool_result_page p;
+                 data = Wire_keeper_tool_calls.Tool_result_page p;
                  freshness = Observed.Fresh;
                  _;
                }) ->
@@ -967,7 +967,7 @@ let next_tool_result_params ?(allow_non_retryable = false) ~allow_next_page
         | Some
             (Observed.Value
                {
-                 data = Wire_keeper_context.Tool_result_unavailable _;
+                 data = Wire_keeper_tool_calls.Tool_result_unavailable _;
                  freshness = Observed.Fresh;
                  _;
                })
@@ -979,9 +979,9 @@ let next_tool_result_params ?(allow_non_retryable = false) ~allow_next_page
             (Observed.Value
                {
                  data =
-                   ( Wire_keeper_context.Tool_result_page _
-                   | Wire_keeper_context.Tool_result_pending
-                   | Wire_keeper_context.Tool_result_unavailable _ );
+                   ( Wire_keeper_tool_calls.Tool_result_page _
+                   | Wire_keeper_tool_calls.Tool_result_pending
+                   | Wire_keeper_tool_calls.Tool_result_unavailable _ );
                  freshness = Observed.Stale;
                  _;
                }) ->
@@ -992,7 +992,7 @@ let next_tool_result_params ?(allow_non_retryable = false) ~allow_next_page
         | Some
             (Observed.Value
                {
-                 data = Wire_keeper_context.Tool_result_pending;
+                 data = Wire_keeper_tool_calls.Tool_result_pending;
                  freshness = Observed.Fresh;
                  _;
                })
@@ -1207,13 +1207,13 @@ let move_call_detail_scroll ~keeper ?max_scroll ~delta t =
     t
 
 let apply_turn_records ~observed_at ~keeper
-    (page : Wire_keeper_context.turn_records_page) t =
+    (page : Wire_turn_records.turn_records_page) t =
   update_keeper ~keeper
     (fun ks ->
       let prev_ref = selected_turn_ref ks in
       let selected_turn_idx =
         Store_scroll.clamp_index
-          (List.length page.Wire_keeper_context.entries)
+          (List.length page.Wire_turn_records.entries)
           ks.selected_turn_idx
       in
       let next_ks =
@@ -1237,7 +1237,7 @@ let apply_turn_records ~observed_at ~keeper
     t
 
 let apply_provider_input ~observed_at ~keeper ~turn_ref
-    (mf : Wire_keeper_context.provider_input_manifest) t =
+    (mf : Wire_turn_records.provider_input_manifest) t =
   update_keeper ~keeper
     (fun ks ->
       let matches =
@@ -1759,7 +1759,7 @@ let apply_tool_calls ~observed_at ~keeper page t =
     (fun ks ->
       let selected_call_idx =
         Store_scroll.clamp_index
-          (List.length page.Wire_keeper_context.entries)
+          (List.length page.Wire_keeper_tool_calls.entries)
           ks.selected_call_idx
       in
       {
@@ -1798,14 +1798,14 @@ let binary_page_marker ~recorded_bytes ~total_bytes =
 let has_loaded_tool_result_page ~execution_id ks =
   match String_map.find_opt execution_id ks.tool_results with
   | Some
-      (Observed.Value { data = Wire_keeper_context.Tool_result_page _; _ }) ->
+      (Observed.Value { data = Wire_keeper_tool_calls.Tool_result_page _; _ }) ->
       true
   | Some
       ( Observed.Value
           {
             data =
-              ( Wire_keeper_context.Tool_result_pending
-              | Wire_keeper_context.Tool_result_unavailable _ );
+              ( Wire_keeper_tool_calls.Tool_result_pending
+              | Wire_keeper_tool_calls.Tool_result_unavailable _ );
             _;
           }
       | Observed.Loading _
@@ -1817,10 +1817,10 @@ let has_loaded_tool_result_page ~execution_id ks =
       match ks.tool_result with
       | Observed.Value { data = stored_eid, res; _ } -> (
           match res with
-          | Wire_keeper_context.Tool_result_page _ ->
+          | Wire_keeper_tool_calls.Tool_result_page _ ->
               String.equal stored_eid execution_id
-          | Wire_keeper_context.Tool_result_pending
-          | Wire_keeper_context.Tool_result_unavailable _ ->
+          | Wire_keeper_tool_calls.Tool_result_pending
+          | Wire_keeper_tool_calls.Tool_result_unavailable _ ->
               false)
       | Observed.Loading _
       | Observed.Absent
@@ -1930,15 +1930,15 @@ let apply_tool_result ~observed_at ~keeper ~execution_id resp t =
       in
       let merged_opt =
         match (resp, prev_opt) with
-        | ( Wire_keeper_context.Tool_result_page page
-          , ( Some (Wire_keeper_context.Tool_result_page _)
-            | Some Wire_keeper_context.Tool_result_pending
-            | Some (Wire_keeper_context.Tool_result_unavailable _)
+        | ( Wire_keeper_tool_calls.Tool_result_page page
+          , ( Some (Wire_keeper_tool_calls.Tool_result_page _)
+            | Some Wire_keeper_tool_calls.Tool_result_pending
+            | Some (Wire_keeper_tool_calls.Tool_result_unavailable _)
             | None ) )
           when page.offset = 0 ->
             if is_binary_encoding page.encoding then
               Some
-                (Wire_keeper_context.Tool_result_page
+                (Wire_keeper_tool_calls.Tool_result_page
                    {
                      page with
                      content =
@@ -1950,22 +1950,22 @@ let apply_tool_result ~observed_at ~keeper ~execution_id resp t =
                    })
             else
               Some
-                (Wire_keeper_context.Tool_result_page
+                (Wire_keeper_tool_calls.Tool_result_page
                    {
                      page with
                      eof = page.eof || page.next_offset <= page.offset;
                    })
-        | ( Wire_keeper_context.Tool_result_page page
-          , Some (Wire_keeper_context.Tool_result_page prev) )
+        | ( Wire_keeper_tool_calls.Tool_result_page page
+          , Some (Wire_keeper_tool_calls.Tool_result_page prev) )
           when page.offset > 0
                && Int.equal page.offset prev.next_offset
                && String.equal page.source_id prev.source_id ->
             if is_binary_encoding page.encoding then
               if is_binary_encoding prev.encoding then
-                Some (Wire_keeper_context.Tool_result_page prev)
+                Some (Wire_keeper_tool_calls.Tool_result_page prev)
               else
                 Some
-                  (Wire_keeper_context.Tool_result_page
+                  (Wire_keeper_tool_calls.Tool_result_page
                      {
                        page with
                        offset = prev.offset;
@@ -1983,7 +1983,7 @@ let apply_tool_result ~observed_at ~keeper ~execution_id resp t =
                      })
             else if page.next_offset > prev.next_offset then
               Some
-                (Wire_keeper_context.Tool_result_page
+                (Wire_keeper_tool_calls.Tool_result_page
                    {
                      page with
                      offset = prev.offset;
@@ -1997,7 +1997,7 @@ let apply_tool_result ~observed_at ~keeper ~execution_id resp t =
                    })
             else if page.eof && Int.equal page.next_offset prev.next_offset then
               Some
-                (Wire_keeper_context.Tool_result_page
+                (Wire_keeper_tool_calls.Tool_result_page
                    {
                      prev with
                      total_bytes = Int.max prev.total_bytes page.total_bytes;
@@ -2008,19 +2008,19 @@ let apply_tool_result ~observed_at ~keeper ~execution_id resp t =
                    })
             else
               (* Zero-progress or regressed next_offset: keep accumulated page without duplicating. *)
-              Some (Wire_keeper_context.Tool_result_page prev)
-        | ( Wire_keeper_context.Tool_result_page _
-          , ( Some (Wire_keeper_context.Tool_result_page _)
-            | Some Wire_keeper_context.Tool_result_pending
-            | Some (Wire_keeper_context.Tool_result_unavailable _)
+              Some (Wire_keeper_tool_calls.Tool_result_page prev)
+        | ( Wire_keeper_tool_calls.Tool_result_page _
+          , ( Some (Wire_keeper_tool_calls.Tool_result_page _)
+            | Some Wire_keeper_tool_calls.Tool_result_pending
+            | Some (Wire_keeper_tool_calls.Tool_result_unavailable _)
             | None ) ) ->
             (* Orphan or mismatched offset > 0 slice: never store headless bytes. *)
             None
-        | ( ( Wire_keeper_context.Tool_result_pending
-            | Wire_keeper_context.Tool_result_unavailable _ )
-          , ( Some (Wire_keeper_context.Tool_result_page _)
-            | Some Wire_keeper_context.Tool_result_pending
-            | Some (Wire_keeper_context.Tool_result_unavailable _)
+        | ( ( Wire_keeper_tool_calls.Tool_result_pending
+            | Wire_keeper_tool_calls.Tool_result_unavailable _ )
+          , ( Some (Wire_keeper_tool_calls.Tool_result_page _)
+            | Some Wire_keeper_tool_calls.Tool_result_pending
+            | Some (Wire_keeper_tool_calls.Tool_result_unavailable _)
             | None ) ) ->
             Some resp
       in
@@ -2290,20 +2290,20 @@ let flow_estimated_rows ks =
           | Some flow ->
               let intake_n =
                 match flow.intake with
-                | Wire_keeper_context.Intake_observed { sources; _ } ->
+                | Wire_turn_records.Intake_observed { sources; _ } ->
                     let shown = Int.min 8 (List.length sources) in
                     1 + shown + if List.length sources > 8 then 1 else 0
-                | Wire_keeper_context.Intake_not_recorded _
-                | Wire_keeper_context.Intake_unavailable _
-                | Wire_keeper_context.Intake_ambiguous _ ->
+                | Wire_turn_records.Intake_not_recorded _
+                | Wire_turn_records.Intake_unavailable _
+                | Wire_turn_records.Intake_ambiguous _ ->
                     1
               in
               let outcomes_n =
                 match flow.outcomes with
-                | Wire_keeper_context.Outcomes_observed { sources; _ } ->
+                | Wire_turn_records.Outcomes_observed { sources; _ } ->
                     let shown = Int.min 6 (List.length sources) in
                     1 + shown + if List.length sources > 6 then 1 else 0
-                | Wire_keeper_context.Outcomes_unavailable _ -> 1
+                | Wire_turn_records.Outcomes_unavailable _ -> 1
               in
               let ev_n =
                 if flow.events = [] then 0
@@ -2362,7 +2362,7 @@ let flow_estimated_rows ks =
   in
   turn_rows + mos_rows + ckpt_rows
 
-let apply_purge_result ~observed_at ~keeper (res : Wire_keeper_context.checkpoint_purge_result) t =
+let apply_purge_result ~observed_at ~keeper (res : Wire_keeper_checkpoints.checkpoint_purge_result) t =
   update_keeper ~keeper
     (fun ks ->
       let checkpoints =
@@ -2565,11 +2565,11 @@ let set_oauth_attempt_status ~keeper status t =
          { reads with retry_at_ns = None; failed_reads = 0 })
 
 let is_oauth_attempt_settled kind =
-  match Wire_keeper_context.classify_oauth_attempt_kind kind with
-  | Wire_keeper_context.Oauth_completed
-  | Wire_keeper_context.Oauth_settled_other ->
+  match Wire_keeper_oauth.classify_oauth_attempt_kind kind with
+  | Wire_keeper_oauth.Oauth_completed
+  | Wire_keeper_oauth.Oauth_settled_other ->
       true
-  | Wire_keeper_context.Oauth_active | Wire_keeper_context.Oauth_other _ ->
+  | Wire_keeper_oauth.Oauth_active | Wire_keeper_oauth.Oauth_other _ ->
       false
 
 (* The server announces every change of a Keeper's login attempts except
@@ -2613,9 +2613,9 @@ let pending_oauth_reads ?keeper t =
     (fun name (ks : keeper_state) acc ->
       let named = Option.fold ~none:true ~some:(String.equal name) keeper in
       match ks.oauth_pending_login with
-      | Some { login = Wire_keeper_context.Oauth_login_exchange ex; _ } when named ->
+      | Some { login = Wire_keeper_oauth.Oauth_login_exchange ex; _ } when named ->
           (name, ex.provider, ex.attempt_id) :: acc
-      | Some { login = Wire_keeper_context.Oauth_login_exchange _ | Oauth_login_direct _; _ }
+      | Some { login = Wire_keeper_oauth.Oauth_login_exchange _ | Oauth_login_direct _; _ }
       | None -> acc)
     t.by_keeper []
   |> List.rev
@@ -2626,12 +2626,12 @@ let take_due_oauth_reads ~now t =
     String_map.fold
       (fun name (ks : keeper_state) acc ->
         match ks.oauth_pending_login with
-        | Some { login = Wire_keeper_context.Oauth_login_exchange ex; reads } -> (
+        | Some { login = Wire_keeper_oauth.Oauth_login_exchange ex; reads } -> (
             match next_oauth_read_ns reads with
             | Some deadline when Int64.compare now_ns deadline >= 0 ->
                 (name, ex.provider, ex.attempt_id) :: acc
             | Some _ | None -> acc)
-        | Some { login = Wire_keeper_context.Oauth_login_direct _; _ } | None -> acc)
+        | Some { login = Wire_keeper_oauth.Oauth_login_direct _; _ } | None -> acc)
       t.by_keeper []
     |> List.rev
   in
@@ -2653,12 +2653,12 @@ let next_oauth_read_deadline_ns t =
   String_map.fold
     (fun _keeper (ks : keeper_state) acc ->
       match ks.oauth_pending_login with
-      | Some { login = Wire_keeper_context.Oauth_login_exchange _; reads } -> (
+      | Some { login = Wire_keeper_oauth.Oauth_login_exchange _; reads } -> (
           match next_oauth_read_ns reads, acc with
           | Some deadline, Some cur -> Some (Int64.min deadline cur)
           | (Some _ as only), None | None, (Some _ as only) -> only
           | None, None -> None)
-      | Some { login = Wire_keeper_context.Oauth_login_direct _; _ } | None -> acc)
+      | Some { login = Wire_keeper_oauth.Oauth_login_direct _; _ } | None -> acc)
     t.by_keeper None
 
 let apply_github_identity ~observed_at ~keeper obs t =

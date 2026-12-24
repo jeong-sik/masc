@@ -80,6 +80,7 @@ type t = {
   client_setup : client_setup option;
   authorize_params : (string * string) list;
   rest : Keeper_rest_surface.t option;
+  works_on : Keeper_call_subject.declared list;
 }
 
 open Result.Syntax
@@ -410,9 +411,10 @@ let setup_step entries =
      | _ :: _ -> Ok (Copy_back { fields; say }))
   | _ -> Error (Wrong_type { field = "look"; expected = step_looks })
 
-(* [[client_setup.steps]] or an inline array of tables, absent meaning none. *)
-let setup_steps entries =
-  let key = "steps" in
+(* [[key]] after [[key]], or an inline array of tables, absent meaning none.
+   [read] reads the entries of one table, and what it refuses is told at the
+   table's place in the file, [key[1].field]. *)
+let table_list_field pairs key read =
   let read_all items =
     let rec collect acc index = function
       | [] -> Ok (List.rev acc)
@@ -420,8 +422,8 @@ let setup_steps entries =
         let at = Printf.sprintf "%s[%d]" key index in
         (match item with
          | Otoml.TomlTable fields | Otoml.TomlInlineTable fields ->
-           let* step = Result.map_error (within at) (setup_step fields) in
-           collect (step :: acc) (index + 1) rest
+           let* one = Result.map_error (within at) (read fields) in
+           collect (one :: acc) (index + 1) rest
          | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
          | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
          | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
@@ -430,7 +432,7 @@ let setup_steps entries =
     in
     collect [] 0 items
   in
-  match List.assoc_opt key entries with
+  match List.assoc_opt key pairs with
   | None -> Ok []
   | Some (Otoml.TomlTableArray items) | Some (Otoml.TomlArray items) -> read_all items
   | Some
@@ -466,7 +468,7 @@ let client_setup_field ~read_client_setup ~client_group pairs =
       Result.map_error (within key) (only_fields ~known:[ "url"; "steps"; "limits" ] entries)
     in
     let* url = Result.map_error (within key) (https_field entries "url") in
-    let* steps = Result.map_error (within key) (setup_steps entries) in
+    let* steps = Result.map_error (within key) (table_list_field entries "steps" setup_step) in
     let* limits = Result.map_error (within key) (string_list_field entries "limits") in
     Ok (Some { url; steps; limits })
   | Some
@@ -491,6 +493,17 @@ let rest_field pairs =
     Result.map Option.some
       (Result.map_error rest_error (Keeper_rest_surface.parse table))
 
+(* One [[works_on]] table. *)
+let works_on_table entries =
+  let* () = only_fields ~known:[ "label"; "id"; "url"; "opaque" ] entries in
+  let* label = string_field entries "label" in
+  let* id = string_field entries "id" in
+  let* url = optional_string_field entries "url" in
+  let* opaque = optional_bool_field entries "opaque" in
+  Result.map_error
+    (fun { Keeper_call_subject.field; expected } -> Wrong_type { field; expected })
+    (Keeper_call_subject.declare ~label ~id ~url ~opaque)
+
 let load_with_setup_reader ~read_client_setup ~file_name ~contents =
   match Otoml.Parser.from_string_result contents with
   | Error message -> Error (Malformed_toml message)
@@ -500,7 +513,7 @@ let load_with_setup_reader ~read_client_setup ~file_name ~contents =
         ~known:[ "id"; "client_group"; "label"; "client_name"; "oauth"; "keywords"
                ; "mcp_url"; "access_token_env"; "expires_at_env"; "refresh_token_file"
                ; "renew_before_sec"; "credential_source"; "credential_source_host"
-               ; "callback"; "client_setup"; "authorize_params"; "rest" ]
+               ; "callback"; "client_setup"; "authorize_params"; "rest"; "works_on" ]
         pairs
     in
     let* id = string_field pairs "id" in
@@ -588,12 +601,14 @@ let load_with_setup_reader ~read_client_setup ~file_name ~contents =
     let* expires_at_env = string_field pairs "expires_at_env" in
     let* refresh_token_file = string_field pairs "refresh_token_file" in
     let* renew_before_sec = int_field pairs "renew_before_sec" in
-    (* [rest] is read last. A declaration that was refused for a reason of its
-       own is refused for that reason still when its [rest] table is wrong. *)
+    (* [rest] and [works_on] are read last. A declaration that was refused for a
+       reason of its own is refused for that reason still when one of them is
+       wrong. *)
     if renew_before_sec < 0
     then Error (Wrong_type { field = "renew_before_sec"; expected = "a non-negative integer" })
     else
       let* rest = rest_field pairs in
+      let* works_on = table_list_field pairs "works_on" works_on_table in
       Ok
         { id
         ; client_group
@@ -610,6 +625,7 @@ let load_with_setup_reader ~read_client_setup ~file_name ~contents =
         ; client_setup
         ; authorize_params
         ; rest
+        ; works_on
         }
   | Ok
       ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _

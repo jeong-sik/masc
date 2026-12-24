@@ -47,18 +47,6 @@
 }
 .ct-column-info button:enabled:hover { color: var(--info-fg); background: var(--ct-active); }
 .ct-column-info button:disabled { opacity: .45; cursor: default; }
-.ct-column-info .ct-playback { gap: 5px; font-variant-numeric: tabular-nums; }
-.ct-column-info .ct-playback button {
-  display: inline-flex; align-items: center; justify-content: center;
-  gap: 5px; padding-inline: 6px; flex: none; width: auto; min-width: 28px;
-  background: transparent; border: none; font: inherit; font-weight: 570; white-space: nowrap;
-}
-.ct-column-info[data-playing="true"] > span { display: none; }
-.ct-column-info[data-playing="true"] .ct-playback, .ct-playback [role="status"] { flex: 1; }
-.ct-playback [role="status"] strong, .ct-playback [role="status"] time { white-space: nowrap; }
-.ct-playback [role="status"] strong { color: var(--info-fg); }
-.ct-playback [role="status"] bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.ct-column-info .ct-playback + div { margin-inline-start: 0; }
 .ct-column-scroll {
   position: relative;
   isolation: isolate;
@@ -136,9 +124,6 @@
   position: absolute; inset-inline-end: -3px; top: 25px;
   width: 6px; height: 6px; border-radius: 50%;
 }
-.ct-grid .ct-row[aria-current="step"] { background: var(--ct-active); }
-.ct-grid[inert] .ct-submit button { opacity: .6; }
-.ct-grid .ct-row[aria-current="step"] time { color: var(--info-fg); font-weight: 650; }
 @media (prefers-reduced-motion: no-preference) {
   .ct-grid-events .ct-axis i { animation: ct-point .5s ease-out; }
 }
@@ -214,9 +199,7 @@
 }
 @container connector-feed (max-width: 22rem) {
   .ct-column-info { gap: 4px; }
-  .ct-column-info .ct-playback { gap: 2px; }
-  .ct-playback [role="status"] time[aria-hidden] { display: none; }
-  .ct-column-info:not([data-playing="true"]) > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ct-column-info > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ct-controls .ct-density button { font-size: 0; padding-inline: 7px; gap: 0; }
   .ct-grid-divider div { font-size: 11px; gap: 4px; }
 }

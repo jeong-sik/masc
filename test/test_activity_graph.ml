@@ -574,6 +574,29 @@ let check_every_caller_asked_before_any_was_served ~callers order =
     first_served
 ;;
 
+(* An emit takes its number and writes its line on a system thread, so emits
+   that run at once are kept apart by the store's lock alone. *)
+let test_concurrent_emits_number_each_event_once () =
+  with_config (fun config ->
+      let numbers = List.init 20 succ in
+      let emitted =
+        Eio.Fiber.List.map
+          (fun hint ->
+            (Activity_graph.emit config ~kind:"message.broadcast"
+               ~payload:(`Assoc [ ("seq_hint", `Int hint) ])
+               ())
+              .Activity_graph.seq)
+          numbers
+      in
+      check (list int) "each event has a number of its own" numbers
+        (List.sort Int.compare emitted);
+      check (list int) "and the log holds them in that order" numbers
+        (List.map
+           (fun event -> event.Activity_graph.seq)
+           (Activity_graph.list_events config ~after_seq:0 ~limit:100
+              ~keep:(fun _ -> true) ())))
+;;
+
 let test_cache_gauge_waits_for_a_suspended_read () =
   with_config (fun config ->
       Activity_graph.For_testing.reset_current_day_cache_for_testing ();
@@ -1096,6 +1119,8 @@ let () =
             test_workspace_aggregate_cache_uses_lru_at_capacity;
           test_case "cache_stats follow the cache" `Quick
             test_cache_stats_follow_the_cache;
+          test_case "concurrent emits number each event once" `Quick
+            test_concurrent_emits_number_each_event_once;
           test_case "the cache gauge waits for a suspended read" `Quick
             test_cache_gauge_waits_for_a_suspended_read;
           test_case "readers of one workspace wait for each other" `Quick

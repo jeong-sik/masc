@@ -67,6 +67,16 @@ type system_prompt = private
     exact issued observations, independently of the extra-context carrier.
     An official-client Resume may deliver a held observation in User; this
     issuer receipt is not that submitted packet. It is never a history row. *)
+type memory_block =
+  { memory_head : string
+  ; memory_rows : (string * string) list
+    (** One entry per fact listed, in order: its memory id and its row's exact
+        text. *)
+  ; memory_tail : string
+  }
+(** The [Memory_os_recall] block as its renderer divided it: [memory_head], the
+    rows and [memory_tail], byte for byte. *)
+
 type t = private
   { extra_system_context : string option
   ; blocks : (Prompt_block_id.t * string) list
@@ -74,6 +84,9 @@ type t = private
   ; dynamic_context_partition : Keeper_context_layers.rendered option
     (** The renderer's partition of the [Dynamic_context] block, kept only when
         its text is that block's text byte for byte. *)
+  ; memory_block : memory_block option
+    (** The renderer's division of the [Memory_os_recall] block
+        ({!with_memory_block}). *)
   ; system_prompt : system_prompt option
     (** [None] means this generic extra assembly has no issued system value.
         Production request assembly also records an unchanged base without observations. *)
@@ -90,6 +103,10 @@ type t = private
 
 val with_proof_state : proof_state option -> t -> t
 val with_admitted_source : admitted_source option -> t -> t
+val with_memory_block : memory_block option -> t -> t
+(** Keeps the division only when the assembly holds one [Memory_os_recall]
+    block, its text is the division's byte for byte, and no id is listed twice.
+    Without one a resume compares that block as one text. *)
 
 val assemble :
   dynamic_context_partition:Keeper_context_layers.rendered option ->
@@ -102,7 +119,7 @@ val split_block : Prompt_block_id.t -> t -> (t * string) option
 (** [Some (rest, text)] when the carrier holds [block] exactly once: [text] is
     its exact bytes and [rest] is the same assembly issued again without it,
     with the same existing prefix, block order, separators, [Dynamic_context]
-    partition and issued System. [rest] has no carrier when nothing else was
+    partition, memory division and issued System. [rest] has no carrier when nothing else was
     in it. [None] when the block is absent, repeated, or there is no carrier. *)
 
 val with_system_observations :

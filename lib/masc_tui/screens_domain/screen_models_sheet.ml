@@ -6,6 +6,20 @@ open Screen_models_line
 open Screen_models_window
 module T = Screen_models_text
 
+(* What a change does besides what its name says. *)
+let along view edit =
+  let loses =
+    Models_movers.will_lose view.settings edit
+    |> Option.map (fun lost : Models_sentence.t ->
+           { urgent = true; says = Models_movers.says Will lost })
+    |> Option.to_list
+  in
+  let others =
+    Models_reach.along view.settings edit
+    |> List.map (fun says : Models_sentence.t -> { urgent = false; says })
+  in
+  sentences view ~most:5 (loses @ others)
+
 (* {1 Keepers} *)
 
 let most_reasons = 7
@@ -28,7 +42,14 @@ let keepers view (finder : Models_panel.keepers_of Models_panel.finder) =
     in
     let model =
       match keeper.next with
-      | None when Option.is_none keeper.order ->
+      | None when Option.is_none keeper.order && not keeper.outside_orders ->
+          T.text Bad (say view ~ko:"아직 모델이 없습니다" ~en:"No model yet")
+      | None when Option.is_some (Models_rows.halt view.settings) ->
+          T.text Bad (say view ~ko:"답하지 않습니다" ~en:"Does not answer")
+      | None when keeper.outside_orders && Option.is_some keeper.order ->
+          T.text Resting
+            (say view ~ko:"순서 밖의 모델을 부릅니다" ~en:"Calls a model outside the orders")
+      | None when keeper.outside_orders ->
           T.text Resting (say view ~ko:"누가 답하는지 모릅니다" ~en:"Who answers is not known")
       | None -> T.text Bad (say view ~ko:"답할 수 없습니다" ~en:"Cannot answer")
       | Some { order; step; _ } ->
@@ -53,8 +74,7 @@ let keepers view (finder : Models_panel.keepers_of Models_panel.finder) =
         model;
       ]
   in
-  let last = List.length keepers - 1 in
-  let current = List.nth_opt keepers (Int.max 0 (Int.min last finder.cursor)) in
+  let cursor = Models_pick.index Models_panel.keeper_name finder.chosen keepers in
   let marked = List.length finder.subject.marked in
   let head =
     if marked = 0 then Say.make ~ko:"Keeper 옮기기" ~en:"Move Keepers"
@@ -64,8 +84,8 @@ let keepers view (finder : Models_panel.keepers_of Models_panel.finder) =
         ~en:(Printf.sprintf "%d chosen" marked)
   in
   let foot =
-    match current with
-    | None ->
+    match keepers, Option.bind cursor (List.nth_opt keepers) with
+    | [], _ ->
         [
           T.line
             [
@@ -73,7 +93,8 @@ let keepers view (finder : Models_panel.keepers_of Models_panel.finder) =
               T.text Resting (say view ~ko:"맞는 Keeper가 없습니다." ~en:"No Keeper matches.");
             ];
         ]
-    | Some keeper ->
+    | _ :: _, None -> []
+    | _ :: _, Some keeper ->
         sentences view ~most:most_reasons
           (Models_reason.keeper ~clock:view.clock view.settings keeper)
   in
@@ -85,7 +106,7 @@ let keepers view (finder : Models_panel.keepers_of Models_panel.finder) =
           finder.query;
       ];
     items = List.map item keepers;
-    cursor = finder.cursor;
+    cursor;
     foot;
   }
 
@@ -117,16 +138,22 @@ let where_to (settings : Wire_models.t) : Models_panel.orders_for -> Say.t = fun
 
 let orders view (finder : Models_panel.orders_for Models_panel.finder) =
   let orders = Models_panel.orders view.settings finder in
+  let cursor = Models_pick.index Models_panel.order_name finder.chosen orders in
   let foot =
-    if orders <> [] then []
-    else
-      [
-        T.line
-          [
-            T.gap margin;
-            T.text Resting (say view ~ko:"맞는 순서가 없습니다." ~en:"No order matches.");
-          ];
-      ]
+    match orders, Option.bind cursor (List.nth_opt orders), finder.subject with
+    | [], _, _ ->
+        [
+          T.line
+            [
+              T.gap margin;
+              T.text Resting (say view ~ko:"맞는 순서가 없습니다." ~en:"No order matches.");
+            ];
+        ]
+    | _ :: _, Some order, Keepers_go keepers ->
+        along view (Put_keepers { keepers; order = order.name })
+    | _ :: _, Some { name; _ }, Users_go order ->
+        along view (Remove_order { order; keepers_to = Some name })
+    | _ :: _, None, (Keepers_go _ | Users_go _) -> []
   in
   {
     head =
@@ -135,13 +162,19 @@ let orders view (finder : Models_panel.orders_for Models_panel.finder) =
         written view ~hint:(say view ~ko:"순서 이름" ~en:"Order name") finder.query;
       ];
     items = Screen_models_window.orders view orders;
-    cursor = finder.cursor;
+    cursor;
     foot;
   }
 
 (* {1 A menu and a value} *)
 
-let menu view row cursor =
+let menu view row chosen =
+  let items = Models_panel.menu view.settings row in
+  let foot =
+    match Models_pick.item Models_panel.item_does chosen items with
+    | Some { does = Save edit; _ } -> along view edit
+    | Some { does = Write _ | Remove _; _ } | None -> []
+  in
   let item ({ words; now; _ } : Models_panel.item) =
     T.line
       [
@@ -153,9 +186,9 @@ let menu view row cursor =
   in
   {
     head = [ title view (Models_panel.menu_title view.settings row) ];
-    items = List.map item (Models_panel.menu view.settings row);
-    cursor;
-    foot = [];
+    items = List.map item items;
+    cursor = Models_pick.index Models_panel.item_does chosen items;
+    foot;
   }
 
 let value view (value : Models_value.t) text =
@@ -167,19 +200,21 @@ let value view (value : Models_value.t) text =
   {
     head = [ title view (Models_value.title view.settings value); written view ~hint:"" text ];
     items = [];
-    cursor = 0;
+    cursor = None;
     foot = note;
   }
 
-let window view : Models_panel.t -> Screen_models_window.t = function
+let window view store : Models_panel.t -> Screen_models_window.t = function
   | Model choice -> Screen_models_choice.window view choice
   | Keepers finder -> keepers view finder
   | Orders finder -> orders view finder
-  | Menu { row; cursor } -> menu view row cursor
-  | Value { value = which; text } -> value view which text
+  | Menu { row; chosen } -> menu view row chosen
+  | Value { value = which; text; opened_with = _ } -> value view which text
   | Connect connect -> Screen_models_connect.connect view connect
   | Get_in { entry; behind = _ } -> Screen_models_connect.get_in view entry
+  | Joining joining ->
+      Screen_models_connect.joining view joining (Models_notice.joining store joining)
   | Check check -> Screen_models_check.window view check
   | Disconnect { account; cost } -> Screen_models_connect.disconnect view ~account cost
-  | Remove_login { kept; is_sent; behind = _ } ->
-      Screen_models_connect.remove_login view kept ~is_sent
+  | Remove_login { kept; attempt; behind = _ } ->
+      Screen_models_connect.remove_login view kept ~is_sent:(Option.is_some attempt)

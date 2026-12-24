@@ -8,6 +8,10 @@ module Wake = Lane_subscription_wake
 
 let ok = function Ok value -> value | Error detail -> fail detail
 
+let ok_sub = function
+  | Ok value -> value
+  | Error err -> fail (Sub.error_to_string err)
+
 let ok_store = function
   | Ok value -> value
   | Error err -> fail (Schedule_store.store_error_to_string err)
@@ -46,7 +50,7 @@ let current_revision config =
       ~config
       ~caller:"operator"
       (`Assoc ["operation", `String "inspect"])
-    |> ok
+    |> ok_sub
   in
   Yojson.Safe.Util.member "source_revision" inspect
 
@@ -61,7 +65,7 @@ let save_subs config subs =
     ~config
     ~caller:"operator"
     (`Assoc (("operation", `String "save") :: ("subscriptions", `List subs) :: rev_fields))
-  |> ok
+  |> ok_sub
   |> ignore
 
 let write_producer ?(visibility = `Assoc ["kind", `String "shared"]) config instance_id seq =

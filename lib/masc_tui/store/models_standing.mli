@@ -20,12 +20,17 @@ val tone : enabled:bool -> Wire_runtime_standing.t option -> tone
 type help =
   | New_login
   | New_key
+  | Its_environment
+      (** An official client that goes by a key, a token or a switch it was given
+          outside MASC. The server does not say which, and nothing here replaces
+          it. *)
 
-val wants :
-  service_kind -> enabled:bool -> Wire_runtime_standing.t option -> help option
-(** What an account of this kind has to get from a person before anything
-    answers on it. [None] when it answers, rests, or is refused for something
-    else. *)
+val credential : service -> account -> help
+(** What an account goes by. *)
+
+val wants : service -> account -> help option
+(** What an account has to get from a person before anything answers on it. [None]
+    when it answers, rests, or is refused for something else. *)
 
 val is_unsure : step option -> runtime_id:string -> bool
 (** Of the call the server says is next: its account did not answer last time.
@@ -52,5 +57,10 @@ val step : clock:Models_words.clock -> Wire_models.t -> step -> tone * Say.t lis
     calls the same accounts for the same model. One the server goes past waits
     for a person to change it. *)
 
+val away : clock:Models_words.clock -> Wire_models.t -> service -> (tone * Say.t list) option
+(** Why no account of the service answers right now, and after that a shorter way to
+    say it. [None] when one does, when nobody knows, and when none is on. *)
+
 val returns : Wire_models.t -> float list
-(** Every time the settings say something can be called again. *)
+(** Every time at which something can be called again or an allowance is filled
+    again: the settings say something else from then on. *)

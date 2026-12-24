@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<29b8cbc886a398d7816e6a90770e5f74>>
- * @relayHash 6454851bcab9831417e26d8595ea1574
+ * @generated SignedSource<<52339e4987eef39af05910371abef120>>
+ * @relayHash c66528322ec8b675aced41fbc50a89e3
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 95496a0caee59950ca8513be4d29f5f7e137f926bf4e57cdde7b1bbc18daa919
+// @relayRequestID a91d88308faf88b77e4ef10dee3bea7b9699e374add0286a2681ba739ed97132
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeepersApiLinkedTasksQuery$variables = Record<PropertyKey, never>;
@@ -32,19 +32,19 @@ export type KeepersApiLinkedTasksQuery$data = {
       readonly lastTransitionAt: string;
       readonly lifecycle: {
         readonly __typename: "TaskAwaitingVerification";
-        readonly assignee: string;
+        readonly assigneeName: string;
       } | {
         readonly __typename: "TaskCancelled";
         readonly cancelledBy: string;
       } | {
         readonly __typename: "TaskClaimed";
-        readonly assignee: string;
+        readonly assigneeName: string;
       } | {
         readonly __typename: "TaskDone";
-        readonly assignee: string;
+        readonly assigneeName: string;
       } | {
         readonly __typename: "TaskInProgress";
-        readonly assignee: string;
+        readonly assigneeName: string;
       } | {
         readonly __typename: "TaskTodo";
         readonly todo: boolean;
@@ -88,7 +88,7 @@ v2 = [
     "alias": null,
     "args": null,
     "kind": "ScalarField",
-    "name": "assignee",
+    "name": "assigneeName",
     "storageKey": null
   }
 ],
@@ -303,16 +303,16 @@ return {
     "selections": (v3/*:: as any*/)
   },
   "params": {
-    "cacheID": "6454851bcab9831417e26d8595ea1574",
-    "id": "95496a0caee59950ca8513be4d29f5f7e137f926bf4e57cdde7b1bbc18daa919",
+    "cacheID": "c66528322ec8b675aced41fbc50a89e3",
+    "id": "a91d88308faf88b77e4ef10dee3bea7b9699e374add0286a2681ba739ed97132",
     "metadata": {},
     "name": "KeepersApiLinkedTasksQuery",
     "operationKind": "query",
-    "text": "query KeepersApiLinkedTasksQuery {\n  tasks {\n    __typename\n    ... on TasksSnapshot {\n      backlog {\n        todo\n        claimed\n        inProgress\n        awaitingVerification\n        done\n        cancelled\n      }\n      currentTasks {\n        id\n        taskId\n        title\n        priority\n        goalId\n        lastTransitionAt\n        lifecycle {\n          __typename\n          ... on TaskTodo {\n            todo\n          }\n          ... on TaskClaimed {\n            assignee\n          }\n          ... on TaskInProgress {\n            assignee\n          }\n          ... on TaskAwaitingVerification {\n            assignee\n          }\n          ... on TaskDone {\n            assignee\n          }\n          ... on TaskCancelled {\n            cancelledBy\n          }\n        }\n      }\n    }\n    ... on TasksBacklogUnavailable {\n      detail\n    }\n  }\n}\n"
+    "text": "query KeepersApiLinkedTasksQuery {\n  tasks {\n    __typename\n    ... on TasksSnapshot {\n      backlog {\n        todo\n        claimed\n        inProgress\n        awaitingVerification\n        done\n        cancelled\n      }\n      currentTasks {\n        id\n        taskId\n        title\n        priority\n        goalId\n        lastTransitionAt\n        lifecycle {\n          __typename\n          ... on TaskTodo {\n            todo\n          }\n          ... on TaskClaimed {\n            assigneeName\n          }\n          ... on TaskInProgress {\n            assigneeName\n          }\n          ... on TaskAwaitingVerification {\n            assigneeName\n          }\n          ... on TaskDone {\n            assigneeName\n          }\n          ... on TaskCancelled {\n            cancelledBy\n          }\n        }\n      }\n    }\n    ... on TasksBacklogUnavailable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "0256f7a908c702d21d904b9c1072c164";
+(node as any).hash = "4c4d1562c17c1d96402f4ea4d789cd17";
 
 export default node;

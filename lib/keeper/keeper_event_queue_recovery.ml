@@ -306,7 +306,7 @@ let project_claimed_owner owner ~unvisited =
                (Outbox_unavailable
                   "transfer recovery entered without its ordered target intake fence")
            | Persistence.Ack_source_terminal
-               ({source_receipt = Fusion_terminal _ | Hitl_terminal _; _} as ack), _ ->
+               ({source_receipt = Hitl_terminal _; _} as ack), _ ->
              confirm_paused_ack ~base_path ~keeper_name entry.receipt ack
            | (Persistence.Cancel_accepted _
              | Persistence.Ack_source_terminal {source_receipt = Turn_completed; _}), _ ->

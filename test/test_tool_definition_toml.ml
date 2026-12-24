@@ -1579,9 +1579,7 @@ let test_array_items_carry_max_items_and_required () =
      | _ -> false)
 ;;
 
-(* A string default names which value a caller gets by omitting the key, the
-   same way an integer one does. It was refused, so masc_dashboard — whose
-   [scope] defaults to a string — could not be declared in TOML at all. *)
+(* The published schema retains the string default for an omitted argument. *)
 let test_a_string_default_is_accepted () =
   let schema =
     load_ok ~name:"t"

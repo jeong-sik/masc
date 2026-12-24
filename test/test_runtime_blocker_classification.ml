@@ -1,7 +1,5 @@
-(** Runtime-blocker classification: a provider runtime record reaches the
-    bridge class its typed reason names, its summary is the record itself,
-    every agent error follows its decision, and the dashboard's label fixture
-    holds every class. *)
+(** Check the operator action assigned to each blocker and the information
+    carried by typed provider failures and agent errors. *)
 
 open Alcotest
 module Kmc = Masc.Keeper_meta_contract
@@ -227,42 +225,12 @@ let test_agent_errors_follow_their_decision () =
     one_of_each_agent_error
 ;;
 
-(* ── Labels the dashboard reads ───────────────────────────────── *)
-
-(* The dashboard narrows [runtime_blocker_class] to its own closed list. Its
-   vitest suite checks that list against this fixture, and this test checks
-   the fixture against every class here, so a label added, renamed or removed
-   on one side fails until both sides and the fixture agree. *)
-let test_dashboard_fixture_holds_every_label () =
-  let fixture =
-    In_channel.with_open_text
-      "../dashboard/src/api/fixtures/runtime-blocker-classes.json"
-      In_channel.input_all
-    |> Yojson.Safe.from_string
-  in
-  let labels =
-    match fixture with
-    | `List items ->
-      List.mapi
-        (fun index -> function
-           | `String label -> label
-           | other ->
-             failf "fixture item %d is not a string: %s" index
-               (Yojson.Safe.to_string other))
-        items
-    | other -> failf "fixture is not a list: %s" (Yojson.Safe.to_string other)
-  in
-  check (list string) "fixture holds one label per class, in declaration order"
-    (List.map KSB.runtime_blocker_class_to_string KSB.all_of_runtime_blocker_class)
-    labels
-;;
-
 (* ── One fault verdict for every Keeper surface ───────────────── *)
 
 module Rcpt = Masc.Keeper_execution_receipt
 
 let surface blocker_class =
-  { KSB.blocker_class; summary = lazy "cause sentence"; signature = None }
+  { KSB.blocker_class; summary = lazy "cause sentence"; diagnostic = None }
 ;;
 
 let attention_json ?disposition ?(wakes_on_its_own = true) blocker =
@@ -278,20 +246,24 @@ let blocked_json = {|{"state":"blocked","summary":"cause sentence"}|}
 let classes_owned_by owner =
   List.filter (fun c -> KSB.owner_of_class c = owner) KSB.all_of_runtime_blocker_class
   |> List.map KSB.runtime_blocker_class_to_string
+  |> List.sort String.compare
 ;;
 
 (* Who ends each class, spelled out so a change to the policy shows up as a
    change to these lists. *)
 let test_who_ends_each_class () =
-  check (list string) "nobody: a person stopped the turn"
-    [ "operator_interrupt" ] (classes_owned_by KSB.Owner_nobody);
-  check (list string) "the next attempt"
+  let check_owner label expected owner =
+    check (list string) label (List.sort String.compare expected) (classes_owned_by owner)
+  in
+  check_owner "nobody: a person stopped the turn"
+    [ "operator_interrupt" ] KSB.Owner_nobody;
+  check_owner "the next attempt"
     [ "turn_failures"; "provider_runtime_error" ]
-    (classes_owned_by KSB.Owner_next_attempt);
-  check (list string) "a person"
-    [ "heartbeat_failures"; "runtime_exhausted"; "official_client_recovery_required"
+    KSB.Owner_next_attempt;
+  check_owner "a person"
+    [ "heartbeat_failures"; "runtime_exhausted"; "effect_review_required"
     ; "turn_configuration_error"; "fiber_unresolved"; "exception"; "sandbox_lane_failed" ]
-    (classes_owned_by KSB.Owner_person);
+    KSB.Owner_person;
   List.iter
     (fun blocker_class ->
        let expected =
@@ -447,10 +419,6 @@ let () =
             test_a_still_keeper_is_not_retrying
         ; test_case "surface and blocker attention agree on active Keepers" `Quick
             test_surface_and_blocker_attention_agree_on_active_keepers
-        ] )
-    ; ( "dashboard_labels"
-      , [ test_case "the dashboard fixture holds every class" `Quick
-            test_dashboard_fixture_holds_every_label
         ] )
     ]
 ;;

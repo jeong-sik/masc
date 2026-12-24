@@ -32,7 +32,10 @@ class SegmentsStoreMixin(StoreSession):
         seg.pop("start_seq", None)
         # Only untimed station IDs and reel clips are transparent to queue
         # revisions. Standby music also covers silence but remains a decision.
-        seg["is_fill"] = any((seg.pop("station_fill", 0), seg.pop("standby_fill", 0)))
+        station_fill = bool(seg.pop("station_fill", 0))
+        standby_fill = bool(seg.pop("standby_fill", 0))
+        seg["is_fill"] = station_fill or standby_fill
+        seg["standby_fill"] = standby_fill
         if seg["started_at"] is not None and seg["ends_at"] is not None:
             seg["duration"] = max(0.0, seg["ends_at"] - seg["started_at"])
         seg["is_panel"] = bool(seg["is_panel"])

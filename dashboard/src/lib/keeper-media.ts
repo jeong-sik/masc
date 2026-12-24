@@ -20,9 +20,6 @@ import { parseUrl } from './parse-url'
 export const WORKSPACE_ATTACHMENT_PREFIX = '/api/v1/attachments/'
 export const WORKSPACE_MEDIA_PREFIX = '/api/v1/media/'
 
-// Matches server ceiling of Attachment_store / KeeperGeneratedMedia max bytes (50 MiB).
-export const WORKSPACE_MEDIA_MAX_BYTES = 50 * 1024 * 1024
-
 export const WORKSPACE_RASTER_MIMES = [
   'image/png',
   'image/jpeg',
@@ -35,7 +32,7 @@ export type WorkspaceRasterMime = (typeof WORKSPACE_RASTER_MIMES)[number]
 const HEX_64 = /^[0-9a-f]{64}$/
 const ATTACHMENT_ID_RE = /^att_[0-9a-f]{64}$/
 const WIKI_SLUG_RE = /^[a-z0-9-]+$/
-const PUBLISHED_ARTIFACT_ID_RE = /^artifact-[0-9a-f]{32}$/
+export const PUBLISHED_ARTIFACT_ID_RE = /^artifact-[0-9a-f]{32}$/
 const RESERVED_WIKI_SLUGS = new Set(['index', 'log'])
 const YOUTUBE_VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/
 const YOUTUBE_INT_SEC_RE = /^(\d+)s?$/

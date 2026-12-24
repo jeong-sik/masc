@@ -137,7 +137,6 @@ let pending_events config = match Goal_store.load_source config with
 (* One Goal through every lifecycle action. Each move adds one phase row
    whose actor kind follows the path that made it. *)
 let test_each_move_names_its_phases_actor_and_cause () = with_workspace (fun config ->
-  let since_ts = Unix.gettimeofday () -. 60. in
   let goal_id = create config (Keeper_turn "keeper-a") "Every move reads on its own" in
   let first_revision = (goal config goal_id).criterion_revision in
   transition config (Keeper_turn "keeper-a") goal_id "request_complete";
@@ -210,14 +209,9 @@ let test_each_move_names_its_phases_actor_and_cause () = with_workspace (fun con
      check string "the archive names the person who reopened" "person"
        (archive |> U.member "actor" |> U.member "kind" |> U.to_string)
    | archive -> failf "expected one archive row, got %d" (List.length archive));
-  (match Goal_store.load_source config with
-   | Goal_store.Available state -> check int "every row reached the ledger" 0 (List.length state.pending_events)
-   | Goal_store.Uninitialized | Goal_store.Unavailable _ -> fail "Goal store unreadable");
-  (* The unified telemetry reader windows rows by their timestamp. *)
-  let read = Telemetry_unified.read_unified_result ~masc_root:(Workspace.masc_dir config)
-      ~sources:[ Telemetry_unified.Goal_event ] ~since_ts () in
-  check int "the telemetry reader sees every ledger row" (List.length (ledger config))
-    read.total_matching_entries)
+  match Goal_store.load_source config with
+  | Goal_store.Available state -> check int "every row reached the ledger" 0 (List.length state.pending_events)
+  | Goal_store.Uninitialized | Goal_store.Unavailable _ -> fail "Goal store unreadable")
 
 let with_reviewer verdict run =
   let previous = Atomic.get AR.run_llm_reviewer_fn in

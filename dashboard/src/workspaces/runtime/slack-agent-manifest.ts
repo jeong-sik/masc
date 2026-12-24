@@ -1,5 +1,4 @@
-// The Slack app manifest an operator pastes into api.slack.com/apps to make
-// a Slack app for MASC: the shared bot or one Keeper's own bot.
+// Each Keeper uses a distinct Slack app created from this manifest.
 
 /** How long a screen says the manifest was copied, or could not be. */
 export const MANIFEST_COPY_NOTICE_MS = 2000

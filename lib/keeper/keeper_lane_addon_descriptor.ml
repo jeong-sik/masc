@@ -29,6 +29,7 @@ let make (export : Lane_addon_tool_export.t) : Keeper_tool_descriptor.t =
   ; internal_name = tool.name
   ; description = Option.value ~default:"" tool.description
   ; input_schema = tool.input_schema
+  ; schema_check = check_input_schema ~tool_name:tool.name tool.input_schema
   ; model_output_projection = Tool_output.default_model_projection
   ; execution = Ordinary Serial
   ; tool_kind = Atomic_tool

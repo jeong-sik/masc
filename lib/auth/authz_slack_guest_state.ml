@@ -21,10 +21,8 @@ type entry =
   ; status : status
   }
 
-(* Every grant that was ever made, by its id. A revoked one stays, so its id
-   is not taken again. The guests of a Keeper are few, a person or a channel
-   or two, so the questions about a Keeper or a guest read them all instead
-   of keeping an index beside them. *)
+(* Retain each historical grant so that replay and revocation preserve its
+   identity. A revoked id cannot be reused. *)
 type t = entry Grant_map.t
 
 let empty = Grant_map.empty
@@ -48,6 +46,13 @@ let live_grants t =
 let grants_of_keeper t engine_name =
   List.of_seq
     (Seq.filter (fun (_, grant) -> Engine_name.equal grant.engine_name engine_name) (live_grants t))
+;;
+
+let keepers t =
+  live_grants t
+  |> Seq.map (fun (_, grant) -> grant.engine_name)
+  |> List.of_seq
+  |> List.sort_uniq Engine_name.compare
 ;;
 
 let live_grant_of t ~engine_name subject =

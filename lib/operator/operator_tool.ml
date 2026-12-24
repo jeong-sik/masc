@@ -129,8 +129,6 @@ let task_recovery_result ~tool_name ~start_time (ctx : _ context) args =
        let cache_errors =
          [ observe_cache_invalidation "operator_snapshot_cache" (fun () ->
              Operator_control.invalidate_snapshot_cache ())
-         ; observe_cache_invalidation "dashboard_projection_cache" (fun () ->
-             Dashboard_projection_cache.invalidate_snapshot_json ~config:ctx.config)
          ]
          |> List.filter_map Fun.id
        in
@@ -155,8 +153,6 @@ let task_recovery_result ~tool_name ~start_time (ctx : _ context) args =
          ~data
          (Yojson.Safe.to_string data))
 ;;
-
-let judgment_write_schema = Operator_tool_toml.judgment_write
 
 let dispatch ?keeper_caller (ctx : 'a context) ~name ~args : Tool_result.result option =
   let start = Tool_timing.start () in
@@ -183,7 +179,6 @@ let dispatch ?keeper_caller (ctx : 'a context) ~name ~args : Tool_result.result 
     | O.Operator_action -> `Action
     | O.Operator_task_recovery_resolve -> `Task_recovery
     | O.Operator_confirm -> `Confirm
-    | O.Operator_judgment_write -> `Judgment_write
   in
   match Option.map operator_name_arm (O.of_string name) with
   | Some `Snapshot ->
@@ -221,11 +216,9 @@ let dispatch ?keeper_caller (ctx : 'a context) ~name ~args : Tool_result.result 
   | Some `Confirm ->
       Some
         (match Operator_control.confirm_json ?keeper_caller control_ctx args with
-         | Error message
-           when String.equal message "caller is not authorized for this Keeper"
-                || String.equal
-                     message
-                     (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper) ->
+         | Ok json ->
+           result_of_json ~tool_name:name ~start_time:start (Ok json)
+         | Error (Operator_control.Policy_rejected message) ->
            let data = Tool_args.error_assoc [ "message", `String message ] in
            Tool_result.make_err
              ~tool_name:name
@@ -234,12 +227,8 @@ let dispatch ?keeper_caller (ctx : 'a context) ~name ~args : Tool_result.result 
              ~start_time:start
              ~data
              (Yojson.Safe.to_string data)
-         | (Ok _ | Error _) as result ->
-           result_of_json ~tool_name:name ~start_time:start result)
-  | Some `Judgment_write ->
-      Some
-        (result_of_json ~tool_name:name ~start_time:start
-           (Operator_control.judgment_write_json control_ctx args))
+         | Error (Operator_control.Request_rejected message) ->
+           result_of_json ~tool_name:name ~start_time:start (Error message))
   | None ->
       Log.Misc.warn "operator_dispatch_unknown: tool=%s agent=%s" name ctx.agent_name;
       None
@@ -297,13 +286,6 @@ let tool_def : Operator_name.t -> tool_def = function
     ; hidden = true
     ; allow_direct_call_when_hidden = true
     }
-  | Operator_name.Operator_judgment_write ->
-    { schema = judgment_write_schema
-    ; remote = None
-    ; read_only = false
-    ; hidden = true
-    ; allow_direct_call_when_hidden = true
-    }
   | Operator_name.Operator_task_recovery_resolve ->
     { schema = task_recovery_schema
     ; remote = Some task_recovery_schema
@@ -355,7 +337,6 @@ let () =
 
 let () =
   Tool_operator.register_operator_tools ~dispatch ~remote_schemas;
-  Dashboard_projection_cache.register_operator_snapshot_json { Dashboard_projection_cache.snapshot = Operator_control.snapshot_read };
   Atomic.set
     Workspace_hooks.operator_pending_confirm_trace_id_fn
     Operator_pending_confirm.trace_id;

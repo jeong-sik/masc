@@ -195,8 +195,6 @@ let prepare_keyset ~codec ?first ?after ?last ?before () =
   let* lower, upper = bounds codec ~first ~last ~after ~before in
   Ok { codec; first; last; lower; upper }
 
-let after_key selection = selection.lower
-
 let apply_keyset { codec; first; last; lower; upper } ~key_of items =
   let total_count = List.length items in
   let matches anchor node = codec.equal_key (key_of node) anchor in

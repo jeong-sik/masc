@@ -460,22 +460,7 @@ let prepare_backlog_write ?after_primary_commit ?after_commit config backlog =
      | None, _ | Some _, None -> invalidate_backlog_cache config);
     Option.iter (fun notify -> notify ()) after_primary_commit;
     notify_committed config file_version;
-    let mutation_observer_error =
-      try
-        (Atomic.get Workspace_hooks.on_task_mutation_fn) ();
-        None
-      with
-      | Eio.Cancel.Cancelled _ as exn -> raise exn
-      | exn ->
-        let message = Printexc.to_string exn in
-        Log.TaskState.error
-          "backlog primary committed but task mutation observer failed path=%s \
-           error=%s"
-          primary_path
-          message;
-        Some message
-    in
-    let caller_post_commit_error =
+    let post_commit_error =
       match after_commit with
       | None -> None
       | Some f ->
@@ -492,17 +477,6 @@ let prepare_backlog_write ?after_primary_commit ?after_commit config backlog =
              primary_path
              message;
            Some message)
-    in
-    let post_commit_error =
-      match mutation_observer_error, caller_post_commit_error with
-      | None, None -> None
-      | Some message, None | None, Some message -> Some message
-      | Some observer_error, Some caller_error ->
-        Some
-          (Printf.sprintf
-             "task mutation observer: %s; caller post-commit: %s"
-             observer_error
-             caller_error)
     in
     { committed_revision
     ; primary_mirror_error = primary_commit.mirror_error
@@ -563,16 +537,11 @@ let repair_backlog_copies_result config backlog =
   | Ok () ->
       (* Same as in [write_backlog_result]: the primary is the commit point,
          so once both copies are written a cancellation must not skip the
-         cache invalidation or the task mutation observer. Without this the
-         repair had a different cancellation contract from a normal commit:
-         a cancellation arriving while the observer yields was re-raised and
-         the observer was skipped even though the repair had committed. *)
+         cache invalidation or the committed observer. *)
       protect_backlog_commit_settlement (fun () ->
         invalidate_backlog_cache config;
         announce_committed config;
-        try (Atomic.get Workspace_hooks.on_task_mutation_fn) (); Ok () with
-        | Eio.Cancel.Cancelled _ as error -> raise error
-        | error -> Error (Printexc.to_string error))
+        Ok ())
 ;;
 
 (** [write_backlog ?after_commit config backlog] persists the primary SSOT,
@@ -582,27 +551,3 @@ let write_backlog ?after_primary_commit ?after_commit config backlog =
   match write_backlog_result ?after_primary_commit ?after_commit config backlog with
   | Ok _ -> ()
   | Error message -> raise (Backlog_write_failed message)
-
-type copy_consistency = Copies_consistent | Copies_unavailable of string list
-
-let observe_copy_consistency config backlog =
-  let compare label read = match read () with
-    | Error message -> Some (label ^ ": " ^ message)
-    | Ok json -> (match backlog_of_yojson json with
-      | Error message -> Some (label ^ ": " ^ message)
-      | Ok copy when copy = backlog -> None
-      | Ok _ -> Some (label ^ ": does not match current primary snapshot")) in
-  let recovery = compare "recovery" (fun () ->
-    let recovery_path = backlog_recovery_path config in
-    match read_json_doc config recovery_path with
-    | Ok (Some json) -> Ok json
-    | Ok None -> Error ("no recovery mirror at " ^ recovery_path)
-    | Error error -> Error (json_doc_error_to_string error)) in
-  let mirrors = match config.backend with
-    | FileSystem _ -> []
-    | Memory _ ->
-      [compare "primary mirror" (fun () -> read_json_local_result (backlog_path config));
-       compare "recovery mirror" (fun () -> read_json_local_result (backlog_recovery_path config))] in
-  match List.filter_map Fun.id (recovery :: mirrors) with
-  | [] -> Copies_consistent | errors -> Copies_unavailable errors
-;;

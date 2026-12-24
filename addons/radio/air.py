@@ -35,7 +35,7 @@ from air_playback import (
 from air_playback import (
     _safe_unlink as _safe_unlink,
 )
-from air_playout import AirPlayoutMixin
+from air_playout import AirPlayoutMixin, IdleCallReason, _IdleCall
 from air_shifts import AirShiftsMixin
 from air_signals import AirSignalsMixin
 from chapter_break import PreparedStep
@@ -54,6 +54,7 @@ from news_wire import PublisherPreviews
 from panel_mix import PanelMix
 from programme_briefs import ProgrammeBriefs
 from programme_music import ProgrammeMusic
+from quiet_air import QuietAir
 from reading_clock import PreparedReading, SongPlan
 from readings import Readings
 from reserve_music import MusicReserve
@@ -170,13 +171,14 @@ class AirEngine(
         self._programme_keys: dict[str, str] = {}
         self._observed_shifts: dict[str, tuple[str, str]] = {}
         self._idle_since: dict[str, float] = {}
+        self.quiet = QuietAir()
         self._notice_miss: dict[str, float] = {}
         self._standby: dict[str, Standby] = {}
         self._next_boundary: float | None = None
         self._station_intros: dict[str, tuple[str, str | None]] = {}
         self._heard_songs: dict[str, str] = {}
         self._last_break_key: dict[str, str] = {}
-        self._last_idle_call: dict[str, tuple[str, str]] = {}
+        self._last_idle_call: dict[str, _IdleCall] = {}
         self._last_shift_start_key: dict[str, str] = {}
         self._last_shift_closing_key: dict[str, str] = {}
         self._roster: StationConfig | None = None

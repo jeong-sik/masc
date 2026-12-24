@@ -34,7 +34,7 @@ let receipt ~keeper_name (row : State.transition_receipt) =
     | Turn_completed ->
       completion ~keeper_name a.operator_operation_id a.source_incarnation
         (fun () -> State.source_snapshot_ref a.source)
-    | Fusion_terminal _ | Hitl_terminal _ -> intrinsic ~keeper_name a.operator_operation_id
+    | Hitl_terminal _ -> intrinsic ~keeper_name a.operator_operation_id
 
 let witness ~keeper_name (w : State.projected_disposition_witness) =
   let id = w.operator_operation_id in
@@ -48,7 +48,7 @@ let witness ~keeper_name (w : State.projected_disposition_witness) =
     transfer ~keeper_name id from_keeper to_keeper
   | Projected_turn_completed ->
     completion ~keeper_name id w.source_incarnation (fun () -> w.source_ref)
-  | Projected_fusion_terminal | Projected_hitl_terminal -> intrinsic ~keeper_name id
+  | Projected_hitl_terminal -> intrinsic ~keeper_name id
 
 (* The queue checks authority before accepting or restoring a receipt.
    Only an external operation has a caller that can retry it by id. *)

@@ -100,17 +100,17 @@ describe('keeper turn context', () => {
       waiting_heads: [head({ source: 'runtime_quota_spent' })],
     }
     const current = decodeWaitingSummary(raw)!
-    expect(waitingCounts(current)).toBe('경로 제한 1 · 대기 2 · 예약 4')
+    expect(waitingCounts(current)).toBe('모델 제한 1 · 대기 2 · 예약 4')
     expect(waitingCounts({ ...current, heads: [] })).toBe(waitingCounts(current))
     const legacy = decodeWaitingSummary({ ...raw, sources: undefined })!
-    expect(waitingCounts(legacy)).toBe('경로 제한 · 예약 4')
+    expect(waitingCounts(legacy)).toBe('모델 제한 · 예약 4')
     const inconsistent = decodeWaitingSummary({ ...raw, sources: { runtime_quota_spent: 4, schedule_waiting: 3 } })!
-    expect(waitingCounts(inconsistent)).toBe('경로 제한 · 목록 7건')
+    expect(waitingCounts(inconsistent)).toBe('모델 제한 · 목록 7건')
     const blocked = decodeWaitingSummary({
       state: 'waiting', waiting_count: 1, state_holding_count: 1,
       sources: { runtime_quota_spent: 1 }, waiting_heads: [],
     })!
-    expect(waitingCounts(blocked)).toBe('경로 제한 1')
+    expect(waitingCounts(blocked)).toBe('모델 제한 1')
     expect(waitingRowDetailLines({ candidates: [
       { runtime_id: 'a', cause: 'payment_refused', resets_at: null },
       { runtime_id: 'b', cause: 'provider_quota_refused', resets_at: null },
@@ -154,13 +154,17 @@ describe('keeper turn context', () => {
 
   it('sums recent turns with their causes, or says nothing when a slot is off', () => {
     const slot = { starts_at: 0, ok: 2, rested: 1, failed: 4, scheduled: 3, reacted: 2, chat: 1, own: 1, unknown: 0 }
-    expect(decodeRecentTurns({ slots: [slot, slot] })).toEqual({
+    const recent = (slots: readonly unknown[]) => ({ known_since: 0, slots })
+    expect(decodeRecentTurns(recent([slot, { ...slot, starts_at: 1800 }]))).toEqual({
       ok: 4, rested: 2, failed: 8,
       causes: { scheduled: 6, reacted: 4, chat: 2, own: 2, unknown: 0 },
     })
-    expect(decodeRecentTurns({ slots: [{ ...slot, unknown: 1 }] })).toBeNull()
-    expect(decodeRecentTurns({ slots: [{ starts_at: 0, ok: 1, rested: 0, failed: 0 }] })).toBeNull()
-    expect(decodeRecentTurns({ slots: [] })).toEqual({
+    expect(decodeRecentTurns(recent([{ ...slot, unknown: 1 }]))).toBeNull()
+    expect(decodeRecentTurns(recent([{ starts_at: 0, ok: 1, rested: 0, failed: 0 }]))).toBeNull()
+    expect(decodeRecentTurns(recent([slot, slot]))).toBeNull()
+    expect(decodeRecentTurns(recent([{ ...slot, starts_at: 60 }]))).toBeNull()
+    expect(decodeRecentTurns({ slots: [slot] })).toBeNull()
+    expect(decodeRecentTurns(recent([]))).toEqual({
       ok: 0, rested: 0, failed: 0, causes: { scheduled: 0, reacted: 0, chat: 0, own: 0, unknown: 0 },
     })
   })

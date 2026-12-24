@@ -1,6 +1,8 @@
 module S = Mcp_protocol.Mcp_types
+module Observation = Machine_worker_observation.Make (Dos_lane)
 module Server = Mcp_protocol_eio.Server
 module Controller = Machine_controller_contract
+module Pad = Machine_pad_laws
 
 let response ?(extra_content = []) result : S.tool_result =
   { content = S.TextContent {type_="text";text=Tool_result.message result;annotations=None} :: extra_content
@@ -32,9 +34,7 @@ let writes_slots = function
   | Controller.Dos_click | Controller.Dos_type | Controller.Dos_peek | Controller.Dos_restore ->
     false
 
-let json_response data : S.tool_result =
-  { content = [S.TextContent {type_="text";text=Yojson.Safe.to_string data;annotations=None}];
-    is_error=Some false;structured_content=Some data;_meta=None }
+let json_response = Machine_worker_observation.json_response
 
 (* The one place an exception that escaped a handler stops. The MCP server
    loop does not catch handler exceptions, and the worker is the process that
@@ -42,38 +42,42 @@ let json_response data : S.tool_result =
    and the machine with it. The container's log driver is [none], so the
    exception and its backtrace ride in the result: they are the only record.
 
-   The outcome is [Effect_outcome_unknown]: the exception says nothing about
-   whether the call moved the machine. Cancellation is not a failure of the
-   call and goes on unwinding. *)
-let failed_by_exception ~tool_name ~start_time exn : S.tool_result =
+   The exception says nothing about whether the call moved the machine, so its
+   caller is told that it may have, unless the call only reads. Cancellation is
+   not a failure of the call and goes on unwinding. *)
+let failed_by_exception ~tool_name ~can ~start_time exn : Tool_result.result =
   let backtrace = Printexc.get_backtrace () in
   let described = Printexc.to_string exn in
+  let ending = Pad.ending_of can Pad.Broke_off in
+  let machine =
+    match ending with
+    | Pad.Nothing_happened -> "this call only reads, so the machine is as it was."
+    | Pad.Ran ->
+      "the machine may have moved: read masc_dos_screen before sending more input."
+  in
   let data =
     `Assoc
       (("exception", `String described)
        :: (if backtrace = "" then [] else [ ("backtrace", `String backtrace) ]))
   in
-  response
-    (Tool_result.make_err ~tool_name ~class_:Tool_result.Runtime_failure ~start_time
-       ~effect_disposition:Tool_result.Effect_outcome_unknown ~data
-       (Printf.sprintf
-          "%s raised %s inside the DOS worker. The worker is still running and the \
-           machine may have moved: read masc_dos_screen before sending more input."
-          tool_name described))
+  Tool_result.make_err ~tool_name ~class_:Tool_result.Runtime_failure ~start_time
+    ~effect_disposition:(Lane_addon_tool_result.effect_told ending) ~data
+    (Printf.sprintf "%s raised %s inside the DOS worker. The worker is still running and %s"
+       tool_name described machine)
 ;;
 
-let contained ~tool_name f =
+let contained ~tool_name ~can f =
   let start_time = Tool_timing.start () in
   match f () with
   | result -> result
   | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
-  | exception exn -> Ok (failed_by_exception ~tool_name ~start_time exn)
+  | exception exn -> Ok (response (failed_by_exception ~tool_name ~can ~start_time exn))
 ;;
 
-let guarded name ?description ?input_schema handler server =
+let guarded name ~can ?description ?input_schema handler server =
   Server.tool name ?description ?input_schema
     (fun context tool_name arguments ->
-      contained ~tool_name:name (fun () -> handler context tool_name arguments))
+      contained ~tool_name:name ~can (fun () -> handler context tool_name arguments))
     server
 
 let schemas () = List.map (fun tool ->
@@ -104,7 +108,7 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
      capture is disabled, keep zero samples so pending PCM is discarded
      instead of accumulating unboundedly. *)
   Dos_lane.install_sound_keep
-    (Some (if capture_sound then Dos_worker_sound.most_samples ~max_reply_bytes else 0));
+    (Some (if capture_sound then Machine_worker_observation.most_samples ~max_reply_bytes else 0));
   let history = Machine_input_history.create ~encode:Dos_lane.entry_json () in
   let events = ref [] in
   let module Machine = Dos_machine_tools.Make (struct
@@ -130,48 +134,48 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
          | Dos_lane.Unreadable _
          | Dos_lane.Held_by _
          | Dos_lane.Guest_fault _
+         | Dos_lane.Mark_gone _
          | Dos_lane.Unsaveable _
          | Dos_lane.Checkpoint_refused _
          | Dos_lane.Other_program _
          | Dos_lane.Would_discard_previous_autosave _ | Dos_lane.No_room _ ) as error) -> Error (Dos_lane.error_to_string error) in
+  let objection : Pad.objection -> string = function
+    | Nobody_named -> "DOS controller calls require a verified named host principal"
+    | No_word -> "DOS controller operations require host admission"
+    | Pad_unread message | Recipient_unread message -> message
+    | Pad_moved -> "DOS controller changed since host admission"
+    | Recipient_differs -> "DOS handoff target differs from host admission"
+    | Word_contradicts_itself -> "invalid DOS controller release admission" in
+  let look () = match holder () with
+    | Ok holder -> Pad.Seen holder
+    | Error message -> Pad.Unseen message in
+  (* The departed holder whose controller was freed for this call. *)
+  let admit ~caller ~ask (call : Lane_addon_call_context.t) =
+    match Pad.recheck caller ask call.controller look with
+    | Pad.Stop why -> Error (objection why)
+    | Pad.Go -> Ok None
+    | Pad.Free_first holder ->
+        (match Machine.off_domain (fun () -> Dos_lane.release_left ~holder ~announce:ignore) with
+         | Ok true -> Ok (Some holder)
+         | Ok false -> Error "DOS controller changed before release"
+         | Error error -> Error (Dos_lane.error_to_string error)) in
   let authorize ~tool (call : Lane_addon_call_context.t) =
-    let need = Controller.controller_need tool in
-    let controlled = match need with
-      | Controller.Takes_controller | Controller.Hands_controller -> true
-      | Controller.No_controller -> false in
     let open Result.Syntax in
-    let* actor = match call.principal with
+    let* caller = match call.principal with
       | Keeper name | Authenticated_agent name | Host_actor name ->
-          Validation.Id_shape.parse name |> Result.map (fun _ -> name)
-      | (Operator | Anonymous) as principal ->
-          if controlled then
-            Error "DOS controller calls require a verified named host principal"
-          else if writes_slots tool then
-            Error "DOS saves and deletes require a verified named host principal"
-          else Ok (Lane_addon_call_context.actor_label principal) in
-    let* released_controller = if not controlled then Ok false else
-      match call.controller with
-      | None -> Error "DOS controller operations require host admission"
-      | Some admission ->
-          let* current = holder () in
-          if current <> admission.observed_holder then Error "DOS controller changed since host admission"
-          else
-            let* () = match need with
-              | Controller.Hands_controller ->
-                  let* target = Machine.pass_target call.arguments in
-                  if target = admission.handoff_target then Ok ()
-                  else Error "DOS handoff target differs from host admission"
-              | Controller.Takes_controller | Controller.No_controller -> Ok () in
-            (match admission.observed_holder, admission.release with
-             | Some departed, Some _ when not (String.equal departed actor) ->
-                 (match Machine.off_domain (fun () -> Dos_lane.release_left ~holder:departed
-                   ~announce:ignore) with
-                  | Ok true -> Ok true
-                  | Ok false -> Error "DOS controller changed before release"
-                  | Error error -> Error (Dos_lane.error_to_string error))
-             | _, None -> Ok false
-             | None, Some _ | Some _, Some _ -> Error "invalid DOS controller release admission") in
-    Ok (actor, released_controller) in
+          Validation.Id_shape.parse name |> Result.map (fun _ -> Some name)
+      | Operator | Anonymous -> Ok None in
+    let* freed = match Controller.controller_need tool with
+      | Controller.Takes_controller -> admit ~caller ~ask:Pad.Play call
+      | Controller.Hands_controller ->
+          admit ~caller ~ask:(Controller.asked_pass (Machine.pass_target call.arguments)) call
+      | Controller.No_controller -> Ok None in
+    let* actor = match caller with
+      | Some name -> Ok name
+      | None when writes_slots tool ->
+          Error "DOS saves and deletes require a verified named host principal"
+      | None -> Ok (Lane_addon_call_context.actor_label call.principal) in
+    Ok (actor, freed) in
   (* The input has already moved the machine when this runs, so a frame that
      cannot be captured is said in the answer and does not turn the call into a
      failure: the caller would repeat an input that landed. *)
@@ -182,13 +186,21 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
     match Machine.capture_png () with
     | Ok {png; _} -> [png_content png]
     | Error (Machine.Lane error) -> [missing (Dos_lane.error_to_string error)]
-    | Error (Machine.Encode message) -> [missing message] in
-  let invoke ~released_controller ~actor ~tool ~arguments =
-    let result = Machine.dispatch ~base_path ~slot_cap ~agent:actor ~tool ~arguments in
-    let result = match result with
-      | Tool_result.Failed failure when released_controller ->
-          Tool_result.Failed {failure with effect_disposition=Tool_result.Proven_post_effect}
-      | (Tool_result.Completed _ | Tool_result.Deferred _ | Failed _) as result -> result in
+    | Error (Machine.Encode message) -> [missing message]
+    | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+    | exception exn -> [missing (Printexc.to_string exn)] in
+  (* A departed holder's controller is freed before the call runs. The answer of
+     a call that worked shows who holds it now; one that failed has to say it. *)
+  let tell_of_release freed (result : Tool_result.result) = match freed, result with
+    | Some holder, Tool_result.Failed failure ->
+        Tool_result.Failed {failure with message = failure.message ^ "; " ^ holder
+          ^ " had left, so the DOS controller was freed for this call; masc_dos_screen shows \
+             who holds it now"}
+    | Some _, (Tool_result.Completed _ | Tool_result.Deferred _)
+    | None, (Tool_result.Completed _ | Tool_result.Deferred _ | Tool_result.Failed _) -> result in
+  let invoke ~freed ~actor ~tool ~arguments =
+    let result = tell_of_release freed
+      (Machine.dispatch ~base_path ~slot_cap ~agent:actor ~tool ~arguments) in
     match result with
     | Tool_result.Completed _ when frame_after_input tool && Tool_args.get_bool arguments "include_frame" false ->
         response ~extra_content:(frame_blocks ()) result
@@ -211,6 +223,7 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
         | Dos_lane.Unreadable _
         | Dos_lane.Held_by _
         | Dos_lane.Guest_fault _
+        | Dos_lane.Mark_gone _
         | Dos_lane.Unsaveable _
         | Dos_lane.Checkpoint_refused _
         | Dos_lane.Other_program _
@@ -250,7 +263,7 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
       Ok (response (Tool_result.make_err ~tool_name:schema.name ~start_time:(Tool_timing.start ())
         ~class_:Tool_result.Policy_rejection ~effect_disposition:Tool_result.Proven_pre_effect
         "Machine calls require the host caller-context control port"))) server) server schemas in
-  let server = guarded Controller.release_tool
+  let server = guarded Controller.release_tool ~can:Controller.Changes_state
     ~description:"Release only the named controller under the owning host's lifecycle authority."
     ~input_schema:Lane_addon_call_context.input_schema
     (fun _context _name arguments -> Eio.Mutex.use_ro mutex (fun () ->
@@ -278,6 +291,7 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
              | Dos_lane.Unreadable _
              | Dos_lane.Held_by _
              | Dos_lane.Guest_fault _
+             | Dos_lane.Mark_gone _
              | Dos_lane.Unsaveable _
              | Dos_lane.Checkpoint_refused _
              | Dos_lane.Other_program _
@@ -285,13 +299,13 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
             ~start_time:(Tool_timing.start ()) (Dos_lane.error_to_string error)) in
       Ok {answer with S._meta=Some (`Assoc ["io.github.jeong-sik/masc.machine.events",
         `List (List.rev !events)])})) server in
-  let server = guarded Controller.snapshot_tool
+  let server = guarded Controller.snapshot_tool ~can:Controller.Reads_only
     ~description:"Read the current controller for host credential admission."
     ~input_schema:(`Assoc ["type", `String "object"; "additionalProperties", `Bool false])
     (fun _context _name _arguments -> Eio.Mutex.use_ro mutex (fun () ->
       Result.map (fun holder -> json_response (`Assoc ["holder",
         (match holder with None -> `Null | Some name -> `String name)])) (holder ()))) server in
-  let server = guarded Lane_addon_call_context.tool_name
+  let server = guarded Lane_addon_call_context.tool_name ~can:Controller.Changes_state
     ~description:"Execute a machine tool with verified host identity and controller admission."
     ~input_schema:Lane_addon_call_context.input_schema
     (fun _context _name arguments -> Eio.Mutex.use_ro mutex (fun () ->
@@ -309,6 +323,7 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
           events := [];
           let start_time = Tool_timing.start () in
           let flush_events = ref false in
+          let freed = ref None in
           (* Only a directed handoff queues a Board event for the next
              player. External MCP dispatch exposes ordinary tool outcomes as
              Patchbay signals. Read-only and unauthorized calls do not drain
@@ -319,25 +334,29 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
               match authorize ~tool call with
               | Error message -> response (Machine.reject ~tool_name:call.tool
                   ~start_time message)
-              | Ok (actor, released_controller) ->
+              | Ok (actor, released) ->
+                  freed := released;
                   flush_events := (Controller.call_effect tool = Controller.Changes_state);
                   if tool = Controller.Dos_screen then screen ~arguments ()
-                  else invoke ~released_controller ~actor ~tool ~arguments
+                  else invoke ~freed:released ~actor ~tool ~arguments
             with
             | answer -> answer
             | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
-            | exception exn -> failed_by_exception ~tool_name:call.tool ~start_time exn in
+            | exception exn ->
+                response (tell_of_release !freed
+                  (failed_by_exception ~tool_name:call.tool ~can:(Controller.call_effect tool)
+                    ~start_time exn)) in
           if !flush_events then Machine.flush_announcements ();
           let metadata = match answer.S._meta with Some (`Assoc fields) -> fields | _ -> [] in
           Ok { answer with S._meta = Some (`Assoc
             (("io.github.jeong-sik/masc.machine.events", `List (List.rev !events)) :: metadata)) })) server in
-  let server = guarded Lane_addon_call_context.effects_tool
+  let server = guarded Lane_addon_call_context.effects_tool ~can:Controller.Reads_only
     ~description:"Declare which machine tools leave this worker's observation as it was."
     ~input_schema:Lane_addon_call_context.effects_input_schema
     (fun _context _name _arguments -> Ok (json_response (Lane_addon_call_context.effects_to_json
       (List.map (fun tool -> Controller.dos_tool_name tool, snd (declarations tool))
         Controller.all_of_dos_tool)))) server in
-  let server = guarded Machine_input_history.tool_name
+  let server = guarded Machine_input_history.tool_name ~can:Controller.Reads_only
     ~description:"Read a page of the last observed immutable input history."
     ~input_schema:Machine_input_history.input_schema
     (fun _context _name arguments -> Eio.Mutex.use_ro mutex (fun () ->
@@ -375,22 +394,9 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
     in
     `Assoc (["source_kind", `String "dos_capture";
       "activity", Machine_action_feed.to_json_list (Dos_lane.recent_activity ())] @ fields), screen, sound in
-  (* The clip the last reply carried for its mark. Dos_lane seals one clip a
-     mark; this keeps the part of it that fitted, so a second observation of
-     the mark answers with the same WAV unless the rest of the reply grew. *)
-  let last_sound = ref None in
-  let observed_sound ~screen packet = function
-    | None -> Result.map json_response
-        (Machine_observation_packet.encode ~screen ~sound:Machine_observation_packet.Sound.off packet)
-    | Some ((mark : Dos_lane.change_mark), clip) ->
-        let clip = match !last_sound with
-          | Some ((seen : Dos_lane.change_mark), kept)
-            when seen.count = mark.count && String.equal seen.incarnation mark.incarnation -> kept
-          | Some _ | None -> clip in
-        let reply sound = Result.map json_response (Machine_observation_packet.encode ~screen ~sound packet) in
-        Result.map (fun (kept, answer) -> last_sound := Some (mark, kept); answer)
-          (Machine.off_domain (fun () -> Dos_worker_sound.fit ~max_reply_bytes ~reply clip)) in
-  guarded "lane_observe" ~description:"Read this worker's DOS screen without advancing the machine."
+  let observed_sound = Observation.create ~max_reply_bytes ~run:Machine.off_domain in
+  guarded "lane_observe" ~can:Controller.Reads_only
+    ~description:"Read this worker's DOS screen without advancing the machine."
     ~input_schema:(`Assoc ["type", `String "object"; "properties", `Assoc [
       "binding", `Assoc ["type", `String "object"]; "sources", `Assoc ["type", `String "array"]]])
     (fun _context _name _arguments -> Eio.Mutex.use_ro mutex (fun () ->
@@ -409,6 +415,7 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
            | Dos_lane.Unreadable _
            | Dos_lane.Held_by _
            | Dos_lane.Guest_fault _
+           | Dos_lane.Mark_gone _
            | Dos_lane.Unsaveable _
            | Dos_lane.Checkpoint_refused _
            | Dos_lane.Other_program _

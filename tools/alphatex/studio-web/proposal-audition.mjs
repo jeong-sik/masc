@@ -1,4 +1,7 @@
 import { barAt, barSpan, meterSegments } from '../meter-bars.mjs'
+import { auditionMidi } from '../studio-audition-midi.mjs'
+import { performanceMidi, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
+import { plainly } from './note-midi.mjs'
 
 export function selectionBar(song, tick, horizon) {
   if (!Number.isSafeInteger(horizon) || horizon < 1 || !Number.isFinite(tick))
@@ -41,14 +44,27 @@ export function barsSelection(song, first, last, horizon) {
   return null
 }
 
-export function proposalAudition(bridge) {
-  let current = null
+// `failed` hears of a sound that broke off after it had begun.
+export function proposalAudition(bridge, failed) {
+  // The song that was asked for and has not begun yet.
+  let waiting = null
+  const settle = () => {
+    const asked = waiting
+    waiting = null
+    return asked
+  }
+  const player = bridge.createPlayer({
+    began: () => settle()?.resolve(true),
+    failed(error) {
+      const asked = settle()
+      if (asked) asked.reject(error)
+      else failed(error)
+    },
+    place() {}, ended() {}, loading() {},
+  })
   function stop() {
-    const previous = current
-    current = null
-    if (!previous) return
-    previous.abort.abort()
-    try { previous.synth.stop() } finally { previous.synth.destroy() }
+    player.stop()
+    settle()?.resolve(false)
   }
   async function play({ song, proposal, proposed, audibleTracks: mix }) {
     stop()
@@ -68,28 +84,14 @@ export function proposalAudition(bridge) {
       parts = [...parts, { id, name: new_part.name, program: new_part.program, channel, notes }]
       audibleTracks.add(id)
     }
-    const auditionRange = { startTick: proposal.start_tick, endTick: proposal.end_tick }
-    const playback = { synth: bridge.createSynth(), abort: new AbortController() }
-    const { synth, abort } = playback
-    current = playback
-    try {
-      const [font, file] = await Promise.all([bridge.loadSoundFont(), bridge.command({
-        op: 'export', format: 'midi', id: song.id, revision: song.revision, parts, audibleTracks: [...audibleTracks], auditionRange,
-      }, abort.signal)])
-      if (current !== playback || bridge.signal.aborted) return false
-      const bytes = Uint8Array.from(atob(file.data), char => char.charCodeAt(0))
-      synth.loadSoundFont(font, false)
-      synth.loadMidiFile(bridge.readSmf(bytes))
-      synth.playbackRange = { startTick: 0, endTick: auditionRange.endTick - auditionRange.startTick }
-      synth.isLooping = true
-      if (!synth.play()) throw new Error('선택한 구간을 재생할 수 없습니다.')
-      return true
-    } catch (error) {
-      if (current !== playback) return false
-      stop()
-      throw error
-    }
+    validatePartRoutes(parts, song.tracks)
+    const range = { startTick: proposal.start_tick, endTick: proposal.end_tick }
+    const midi = async () =>
+      auditionMidi(await performanceMidi(song, song.midi, parts, [...audibleTracks], trackSounds(song.tracks)), range)
+    const begun = new Promise((resolve, reject) => { waiting = { resolve, reject } })
+    player.play(midi, { ...plainly, repeat: { startTick: 0, endTick: range.endTick - range.startTick } }, 0)
+    return begun
   }
   bridge.signal.addEventListener('abort', stop, { once: true })
-  return { play, stop }
+  return { play, stop, close: player.close.bind(player) }
 }

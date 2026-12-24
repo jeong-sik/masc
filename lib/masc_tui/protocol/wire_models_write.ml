@@ -10,6 +10,11 @@ type replacement = {
   drops_request : bool;
 }
 
+type lone_step =
+  | In_an_order of { order : string; step : int }
+  | In_a_job of { job : string; step : int }
+  | In_a_seat of media_seat
+
 type setting =
   | Rename_order of { order : string; name : string }
   | Set_default of { order : string }
@@ -21,14 +26,15 @@ type setting =
       max_context : int;
       tools_support : bool option;
       efforts : effort list option;
+      images_support : bool option;
     }
   | Forget_model of { service : string; model : string }
   | Enable_account of { account : string; enabled : bool }
   | Label_account of { account : string; label : string }
-  | Limit_account of { account : string; max_concurrent : int }
-  | Disconnect_account of { account : string; with_steps : bool }
+  | Limit_account of { account : string; max_concurrent : int option }
+  | Disconnect_account of { account : string; with_steps : lone_step list }
   | Enable_job of { job : string; enabled : bool }
-  | Limit_job of { job : string; max_output_tokens : int }
+  | Limit_job of { job : string; max_output_tokens : int option }
 
 type change =
   | Setting of setting
@@ -132,6 +138,12 @@ let int value : Yojson.Safe.t = `Int value
 let bool value : Yojson.Safe.t = `Bool value
 let steps_json specs : Yojson.Safe.t = `List (List.map spec_json specs)
 
+let lone_step_json = function
+  | In_an_order { order; step } ->
+      fields [ always "order" (text order); always "step" (int step) ]
+  | In_a_job { job; step } -> fields [ always "job" (text job); always "step" (int step) ]
+  | In_a_seat seat -> fields [ always "seat" (text (seat_token seat)) ]
+
 let setting_json = function
   | Rename_order { order; name } ->
       named "rename_order" [ always "order" (text order); always "to" (text name) ]
@@ -139,7 +151,8 @@ let setting_json = function
   | Set_spare { order } -> named "set_spare" [ always "order" (or_null text order) ]
   | Set_context_cap { tokens } ->
       named "set_context_cap" [ always "tokens" (or_null int tokens) ]
-  | Describe_model { service; model; max_context; tools_support; efforts } ->
+  | Describe_model
+      { service; model; max_context; tools_support; efforts; images_support } ->
       named "describe_model"
         [
           always "service" (text service);
@@ -147,6 +160,7 @@ let setting_json = function
           always "max_context" (int max_context);
           given "tools_support" bool tools_support;
           given "efforts" (fun efforts -> `List (List.map effort_json efforts)) efforts;
+          given "images_support" bool images_support;
         ]
   | Forget_model { service; model } ->
       named "forget_model"
@@ -161,18 +175,21 @@ let setting_json = function
       named "set_account"
         [
           always "account" (text account);
-          always "max_concurrent" (int max_concurrent);
+          always "max_concurrent" (or_null int max_concurrent);
         ]
   | Disconnect_account { account; with_steps } ->
       named "disconnect_account"
-        [ always "account" (text account); always "with_steps" (bool with_steps) ]
+        [
+          always "account" (text account);
+          always "with_steps" (`List (List.map lone_step_json with_steps));
+        ]
   | Enable_job { job; enabled } ->
       named "set_job" [ always "job" (text job); always "enabled" (bool enabled) ]
   | Limit_job { job; max_output_tokens } ->
       named "set_job"
         [
           always "job" (text job);
-          always "max_output_tokens" (int max_output_tokens);
+          always "max_output_tokens" (or_null int max_output_tokens);
         ]
 
 let change_json = function
@@ -213,6 +230,7 @@ let change_json = function
         ]
 
 let undo_of_answer changes = changes
+let takes_nothing_back undo = undo = []
 
 let way_in_json way_in =
   fields

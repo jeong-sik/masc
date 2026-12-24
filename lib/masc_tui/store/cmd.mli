@@ -42,8 +42,8 @@ type get_request =
       offset : int;
     }
   | Get_schedules of { cursor : string option }
-  | Get_schedule_page of Wire_work.schedule_page_query
-  | Get_schedule_history of Wire_work.schedule_history_query
+  | Get_schedule_page of Wire_schedules.schedule_page_query
+  | Get_schedule_history of Wire_schedules.schedule_history_query
   | Get_asks of { keeper : string option; include_resolved : bool }
   | Get_tool_approvals
   | Get_gate_pending
@@ -74,7 +74,7 @@ type get_request =
   | Get_world_memory
   | Get_memory_diff of {
       keeper : string option;
-      window : Knowledge_store.memory_diff_window;
+      window : Knowledge_state.memory_diff_window;
     }
   | Get_keeper_memory_os_internals of { keeper : string }
   | Get_keeper_memory_facts of { keeper : string }
@@ -122,14 +122,11 @@ type get_request =
   | Get_runtime_resolved
   | Get_model_settings
   | Get_model_connections
+  | Get_model_login of { attempt : int; login : string }
   | Get_runtime_accounts
       (** The operator's accounts and their usage windows. Admin only. *)
-  | Get_runtime_config_raw
   | Get_setup_inventory
-  | Get_setup_login_status of {
-      owner : Wire_runtime.setup_login_owner;
-      login_id : string;
-    }
+  | Get_setup_login_status of { login_id : string }
   | Get_exact_lane_runs of { limit : int }
   | Get_tool_series of Tool_usage.request
   | Get_tools_catalog of { keeper : string option }
@@ -249,14 +246,14 @@ type post_request =
   | Post_ask_answer of {
       keeper : string;
       ask_id : string;
-      answers : (string * Wire_work.ask_response) list;
+      answers : (string * Wire_approvals.ask_response) list;
     }
   | Post_tool_approval of {
       keeper : string;
       tool_call_id : string;
       approval_id : string;
-      decision : Wire_work.tool_approval_decision;
-      expected_workspace : Wire_work.expected_workspace option;
+      decision : Wire_approvals.tool_approval_decision;
+      expected_workspace : Wire_common.expected_workspace option;
     }
   | Post_gate_resolution of {
       id : string;
@@ -265,26 +262,27 @@ type post_request =
     }
   | Post_goal_transition of {
       goal_id : string;
-      action : Wire_work.goal_action;
+      action : Wire_goals.goal_action;
       note : string option;
-      expected_workspace : Wire_work.expected_workspace;
+      expected_workspace : Wire_common.expected_workspace;
     }
-  | Post_goal_confirmation of Wire_work.goal_confirmation_request
+  | Post_goal_confirmation of Wire_goals.goal_confirmation_request
   | Post_verification_verdict of {
       task_id : string;
       verification_id : string;
-      verdict : Wire_work.operator_verdict;
+      verdict : Wire_verification.operator_verdict;
       notes : string option;
     }
   | Post_memory_act of {
       keeper : string;
-      act : Wire_knowledge.memory_recovery_act;
+      act : Wire_world_memory.memory_recovery_act;
     }
   | Post_models of {
       expected_revision : string;
       changes : Wire_models_write.changes;
     }
   | Post_model_account_key of {
+      attempt : int;
       account : string;
       key : string;
       revision : string;  (** of the settings the account was seen in *)
@@ -294,52 +292,27 @@ type post_request =
       login : string;
       request : Wire_model_login.request;
     }
-  | Post_model_login_removal of { service : string; login : string }
+  | Post_model_login_removal of { attempt : int; service : string; login : string }
       (** of a login no account is on *)
   | Post_model_listing of { account : string }
       (** has the server of the account say which models it has *)
-  | Post_setup_account_key of {
-      integration_id : string;
-      key : string;
-      source_revision : string;
-      expected_scope_id : string option;
-    }
   | Post_ma_setup_account_key of {
       integration_id : string;
       key : string;
     }
   | Post_setup_account_verify of Account_store.verification_request
-  | Post_setup_account_removal_preview of {
-      request_id : int;
-      scope_id : string;  (** the operator account the preview is for *)
-      integration_id : string;
-    }
-  | Post_setup_account_remove of {
-      request_id : int;
-      scope_id : string;
-      integration_id : string;
-      revision : string;  (** the revision its preview answered with *)
-    }
   | Post_setup_login_start of {
-      owner : Wire_runtime.setup_login_owner;
       attempt : int;
           (** this start's number from {!Runtime_store.begin_setup_login};
               its stream's messages carry it back *)
       integration_id : string;
-      expected_scope_id : string option;
-          (** Selected runtime account for operator logins. Personal accounts
-              are created from a template and name no operator scope. *)
       terminal_size : (int * int) option;
     }
   | Post_setup_login_input of {
-      owner : Wire_runtime.setup_login_owner;
       login_id : string;
       input : Wire_runtime.setup_login_input;
     }
-  | Post_setup_login_cancel of {
-      owner : Wire_runtime.setup_login_owner;
-      login_id : string;
-    }
+  | Post_setup_login_cancel of { login_id : string }
   | Post_auth_keeper_create of { keeper_id : string }
   | Post_auth_keeper_assign of {
       keeper_id : string;
@@ -394,7 +367,7 @@ type post_request =
       expected_artifact_revision : int;
       expected_artifact_sha256 : string;
     }
-  | Post_schedule_create of Wire_work.schedule_create_request
+  | Post_schedule_create of Wire_schedules.schedule_create_request
   | Post_connector_bind of {
       connector : string;
       target : Wire_runtime.binding_target;
@@ -410,7 +383,7 @@ type post_request =
   | Post_task_cancel of {
       task_id : string;
       reason : string option;
-      expected_workspace : Wire_work.expected_workspace;
+      expected_workspace : Wire_common.expected_workspace;
     }
   | Post_harness_overrule of {
       notes_hash : string;
@@ -422,7 +395,7 @@ type post_request =
   | Post_oauth_identity_refresh of {
       keeper : string;
       provider : string;
-      account : string;  (** {!Wire_keeper_context.default_account} is sent as no account. *)
+      account : string;  (** {!Wire_keeper_oauth.default_account} is sent as no account. *)
     }
   | Post_oauth_identity_switch of {
       keeper : string;
@@ -443,27 +416,27 @@ type post_request =
       priority : int;
       description : string option;
       goal_id : string option;
-      expected_workspace : Wire_work.expected_workspace option;
+      expected_workspace : Wire_common.expected_workspace option;
     }
   | Post_task_transition of {
       task_id : string;
-      action : Wire_work.task_transition_action;
+      action : Wire_tasks.task_transition_action;
       notes : string option;
-      expected_workspace : Wire_work.expected_workspace option;
+      expected_workspace : Wire_common.expected_workspace option;
     }
   | Post_task_link_goal of {
       task_id : string;
       goal_id : string;
-      expected_workspace : Wire_work.expected_workspace;
+      expected_workspace : Wire_common.expected_workspace;
     }
   | Post_goal_upsert of {
       id : string option;
       title : string;
-      measure : Wire_work.goal_measure option;
+      measure : Wire_goals.goal_measure option;
       procedure : string;
       priority : int option;
       due_date : string option;
-      expected_workspace : Wire_work.expected_workspace option;
+      expected_workspace : Wire_common.expected_workspace option;
     }
   | Post_board_pin of {
       post_id : string;
@@ -497,13 +470,13 @@ type post_request =
   | Post_lane_addon_ask_answer of {
       declaration_id : string;
       ask_id : string;
-      answers : (string * Wire_work.ask_response) list;
+      answers : (string * Wire_approvals.ask_response) list;
     }
   (* Wave 4 Layer 1: Keeper Lifecycle, Checkpoints, Operator Note & Run-Next *)
   | Post_keeper_control_lifecycle of {
       keeper : string;
       action : [ `Boot | `Up | `Shutdown | `Reset ];
-      expected_workspace : Wire_work.expected_workspace option;
+      expected_workspace : Wire_common.expected_workspace option;
     }
   | Post_keeper_clear of {
       keeper : string;
@@ -512,14 +485,14 @@ type post_request =
     }
   | Post_keeper_directive of {
       keeper : string;
-      directive : Wire_keeper_context.keeper_directive;
-      expected_workspace : Wire_work.expected_workspace;
+      directive : Wire_keeper_control.keeper_directive;
+      expected_workspace : Wire_common.expected_workspace;
     }
   | Post_keeper_checkpoints of {
       keeper : string;
       action : [ `Preview_purge | `Apply_purge | `Delete_history of string list ];
     }
-  | Post_discord_reply of { request : Wire_discord_reply.request; workspace : Wire_work.expected_workspace }
+  | Post_discord_reply of { request : Wire_discord_reply.request; workspace : Wire_common.expected_workspace }
   | Post_keeper_operator_note of {
       keeper : string;
       text : string;
@@ -537,17 +510,17 @@ type post_request =
       reason : string option;
       remember_rule : bool;
       rule_expires_at : float option;
-      expected_workspace : Wire_work.expected_workspace option;
+      expected_workspace : Wire_common.expected_workspace option;
     }
-  | Post_gate_mode of { external_lane : bool; mode : Wire_work.gate_mode }
+  | Post_gate_mode of { external_lane : bool; mode : Wire_gate.gate_mode }
   | Post_gate_rule_delete of { id : string }
   | Post_gate_retry of {
-      meta : Wire_work.gate_retry_meta;
-      expected_workspace : Wire_work.expected_workspace option;
+      meta : Wire_gate.gate_retry_meta;
+      expected_workspace : Wire_common.expected_workspace option;
     }
   | Post_keeper_tool_approval_mode of {
       keeper : string;
-      mode : Wire_work.keeper_tool_approval_mode;
+      mode : Wire_gate.keeper_tool_approval_mode;
     }
   | Post_hitl_ack_uncertain of { keeper : string; consume_id : string }
   | Post_hitl_late_approval_restore
@@ -649,7 +622,7 @@ type post_request =
     }
 
 type put_request =
-  | Put_wiki_page of { page : string; request : Wire_knowledge.wiki_put_request }
+  | Put_wiki_page of { page : string; request : Wire_wiki.wiki_put_request }
   | Put_ma_setup_account_key of {
       provider_account_id : string;
       key : string;
@@ -730,8 +703,8 @@ type t =
       request_id : int;
       keeper : string;
       event_identity : string;
-      kind : Knowledge_store.memory_diagram_kind;
-      mode : Knowledge_store.memory_diagram_mode;
+      kind : Knowledge_state.memory_diagram_kind;
+      mode : Knowledge_state.memory_diagram_mode;
       theme_preset : Masc_tui_core.Theme.preset;
       ko : bool;
       tz_offset_sec : int;

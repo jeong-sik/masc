@@ -806,17 +806,6 @@ let binding_component_to_string = function
   | Exact_output.Target_model -> "model"
 ;;
 
-let endpoint_error_to_string = function
-  | Exact_output.Malformed_base_url -> "malformed base URL"
-  | Exact_output.Base_url_userinfo_not_allowed -> "base URL userinfo is not allowed"
-  | Exact_output.Base_url_query_not_allowed -> "base URL query is not allowed"
-  | Exact_output.Base_url_fragment_not_allowed -> "base URL fragment is not allowed"
-  | Exact_output.Invalid_request_path -> "invalid request path"
-  | Exact_output.Unsupported_gemini_request_path ->
-    "Gemini exact targets require the generated endpoint surface"
-  | Exact_output.Invalid_gemini_model_path -> "invalid Gemini model path"
-;;
-
 let resolver_snapshot_error_to_string = function
   | Exact_output.Catalog_parse_failed { source; detail } ->
     Printf.sprintf "%s catalog parse failed: %s" (catalog_source_to_string source) detail
@@ -835,7 +824,7 @@ let resolver_snapshot_error_to_string = function
     Printf.sprintf
       "target %S endpoint is invalid: %s"
       target_ref
-      (endpoint_error_to_string cause)
+      (Runtime_account_fault.address_error_to_string cause)
 ;;
 
 let publication_error_to_string = function

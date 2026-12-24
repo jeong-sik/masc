@@ -334,91 +334,6 @@ let test_keeper_inventory_has_cases () =
     failf "keeper matrix missing contracts:\n%s"
       (missing |> List.map (fun name -> "  - " ^ name) |> String.concat "\n")
 
-let test_keeper_inventory_materializes_masc_fusion_schema () =
-  check bool "masc_fusion schema is materialized" true
-    (List.mem "masc_fusion" Cases.all_keeper_tool_names)
-
-(* Drift-guard: Fusion_tool.handle reads web_tools (Tool_args.get_bool args
-   "web_tools") and fusion_orchestrator ORs it with the preset to inject
-   web_search / web_fetch into the panel and judge. If the keeper-facing schema
-   omits web_tools, the keeper LLM has no surfaced way to enable it (the field is
-   only reachable by guessing the exact name). Assert the *materialized* schema —
-   what the keeper actually receives — declares it as a boolean, so
-   descriptor<->handler drift on this arg fails the build. *)
-let test_masc_fusion_schema_declares_web_tools () =
-  match
-    List.find_opt
-      (fun (schema : Masc_domain.tool_schema) ->
-        String.equal schema.name "masc_fusion")
-      (Cases.all_keeper_tool_schemas ())
-  with
-  | None -> fail "masc_fusion schema must be materialized"
-  | Some schema ->
-      let props =
-        match schema.input_schema with
-        | `Assoc fields -> (
-            match List.assoc_opt "properties" fields with
-            | Some (`Assoc props) -> props
-            | _ -> [])
-        | _ -> []
-      in
-      check bool
-        "masc_fusion schema declares web_tools (descriptor<->handler parity)"
-        true
-        (List.mem_assoc "web_tools" props);
-      let web_tools_type =
-        match List.assoc_opt "web_tools" props with
-        | Some (`Assoc fields) -> List.assoc_opt "type" fields
-        | _ -> None
-      in
-      check (option string)
-        "masc_fusion web_tools schema type matches handler bool parser"
-        (Some "boolean")
-        (match web_tools_type with
-         | Some (`String value) -> Some value
-         | _ -> None)
-
-let test_keeper_agent_core_bundle_materializes_masc_fusion_tool () =
-  let marker = Filename.temp_file "keeper-fusion-schema-" ".tmp" in
-  Sys.remove marker;
-  Unix.mkdir marker 0o700;
-  Fun.protect
-    ~finally:(fun () ->
-      if Sys.file_exists marker then Cases.cleanup_dir marker)
-    (fun () ->
-      Eio_main.run @@ fun env ->
-      Eio.Switch.run @@ fun sw ->
-      let config = Masc.Workspace.default_config marker in
-      let meta = Cases.make_meta ~name:"keeper-fusion-schema" () in
-      let ctx_snapshot =
-        Masc.Keeper_context_runtime.create
-          ~eio:false
-          ~system_prompt:"keeper fusion schema regression"
-      in
-      Masc_test_deps.with_publication_recovery_registry
-        ~sw
-        ~fs:(Eio.Stdenv.fs env)
-        ~registry_root:marker
-      @@ fun publication_recovery_registry ->
-      let publication_recovery =
-        Masc.Keeper_publication_recovery_availability.
-          { provider =
-              Masc_test_deps.publication_recovery_provider
-                publication_recovery_registry
-          ; keeper_name = meta.name
-          }
-      in
-      let tools =
-        Masc.Keeper_tools_agent_core_bundle.For_testing.make_tools
-          ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
-          ~config ~meta ~publication_recovery ~ctx_snapshot ()
-      in
-      let names =
-        List.map (fun (tool : Agent_core.Tool.t) -> tool.schema.name) tools
-      in
-      check bool "masc_fusion Tool.t is materialized" true
-        (List.mem "masc_fusion" names))
-
 let selected_schemas () =
   let requested = requested_tool_names () in
   match requested with
@@ -486,12 +401,6 @@ let () =
             test_keeper_inventory_is_unique;
           test_case "keeper inventory has case contracts" `Quick
             test_keeper_inventory_has_cases;
-          test_case "keeper inventory materializes masc_fusion schema" `Quick
-            test_keeper_inventory_materializes_masc_fusion_schema;
-          test_case "masc_fusion schema declares web_tools" `Quick
-            test_masc_fusion_schema_declares_web_tools;
-          test_case "keeper AGENT_CORE bundle materializes masc_fusion tool" `Quick
-            test_keeper_agent_core_bundle_materializes_masc_fusion_tool;
         ] );
       ("matrix", matrix_cases);
     ]

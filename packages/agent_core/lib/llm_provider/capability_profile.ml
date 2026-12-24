@@ -543,9 +543,8 @@ let anthropic_capabilities =
      subsequent token", docs.anthropic.com/en/api/messages body
      params). [backend_anthropic.build_request] already serializes
      [config.top_k] unconditionally when [Some]; the capability record
-     must match so cross-layer consumers (the #831 Api_openai gate,
-     the #830 Backend_openai gate, and the capability_filter passes)
-     do not silently drop top_k when the caller routes an Anthropic
+     must match so its readers ([Backend_openai_request],
+     [Backend_gemini]) do not silently drop top_k when the caller routes an Anthropic
      config through a capability-checking path. [supports_min_p]
      remains [false] — Anthropic does not accept min_p. *)
     supports_top_k = true
@@ -729,8 +728,7 @@ let mimo_capabilities =
    no authoritative capability flag, so any static table is a guess).
 
    Design choice here: declaration-over-probing. The default stays
-   conservative (supports_tool_choice = false → contract relaxes to
-   Allow_text_or_tool, text-only replies accepted even when the consumer
+   conservative (supports_tool_choice = false: text-only replies accepted even when the consumer
    asked for a tool). A consumer that has verified its model-side support
    states it on the model's catalog row, or -- for a model no row names --
    in its own runtime capability table. Agent Core does not

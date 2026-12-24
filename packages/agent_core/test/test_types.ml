@@ -1003,105 +1003,6 @@ let test_text_of_response_and_usage_helpers () =
   Alcotest.(check int) "zero input" 0 Types.zero_api_usage.input_tokens
 ;;
 
-let test_validate_tool_result_shape () =
-  let object_result =
-    Llm_provider.Types.ToolResult
-      { tool_use_id = "obj"
-      ; content = {|{"ok":true}|}
-      ; outcome = Tool_succeeded
-      ; json = Some (`Assoc [ "ok", `Bool true ])
-      ; content_blocks = None
-      }
-  in
-  let array_result =
-    Llm_provider.Types.ToolResult
-      { tool_use_id = "arr"
-      ; content = "[1,2]"
-      ; outcome = Tool_succeeded
-      ; json = Some (`List [ `Int 1; `Int 2 ])
-      ; content_blocks = None
-      }
-  in
-  let invalid_json_result =
-    Llm_provider.Types.ToolResult
-      { tool_use_id = "bad"
-      ; content = "not-json"
-      ; outcome = Tool_succeeded
-      ; json = None
-      ; content_blocks = None
-      }
-  in
-  let empty_result =
-    Llm_provider.Types.ToolResult
-      { tool_use_id = "empty"
-      ; content = " "
-      ; outcome = Tool_succeeded
-      ; json = None
-      ; content_blocks = None
-      }
-  in
-  let scalar_result =
-    Llm_provider.Types.ToolResult
-      { tool_use_id = "scalar"
-      ; content = "42"
-      ; outcome = Tool_succeeded
-      ; json = Some (`Int 42)
-      ; content_blocks = None
-      }
-  in
-  Alcotest.(check bool)
-    "object ok"
-    true
-    (Result.is_ok (Types.validate_tool_result_shape Types.Expect_object object_result));
-  Alcotest.(check bool)
-    "array ok"
-    true
-    (Result.is_ok (Types.validate_tool_result_shape Types.Expect_array array_result));
-  Alcotest.(check bool)
-    "union accepts array"
-    true
-    (Result.is_ok
-       (Types.validate_tool_result_shape Types.Expect_object_or_array array_result));
-  Alcotest.(check bool)
-    "union accepts object"
-    true
-    (Result.is_ok
-       (Types.validate_tool_result_shape Types.Expect_object_or_array object_result));
-  Alcotest.(check bool)
-    "union rejects scalar"
-    true
-    (Result.is_error
-       (Types.validate_tool_result_shape Types.Expect_object_or_array scalar_result));
-  Alcotest.(check bool)
-    "any accepts scalar"
-    true
-    (Result.is_ok (Types.validate_tool_result_shape Types.Expect_any scalar_result));
-  Alcotest.(check bool)
-    "object expected"
-    true
-    (Result.is_error
-       (Types.validate_tool_result_shape Types.Expect_object array_result));
-  Alcotest.(check bool)
-    "array expected"
-    true
-    (Result.is_error
-       (Types.validate_tool_result_shape Types.Expect_array object_result));
-  Alcotest.(check bool)
-    "parse error"
-    true
-    (Result.is_error
-       (Types.validate_tool_result_shape Types.Expect_object invalid_json_result));
-  Alcotest.(check bool)
-    "empty content"
-    true
-    (Result.is_error (Types.validate_tool_result_shape Types.Expect_any empty_result));
-  Alcotest.(check bool)
-    "non tool result ignored"
-    true
-    (Result.is_ok
-       (Types.validate_tool_result_shape Types.Expect_object (Llm_provider.Types.Text "plain")))
-;;
-
 (* ── Audio content block show ──────────────────────────── *)
 
 let test_show_audio_block () =
@@ -1462,9 +1363,8 @@ let () =
             `Quick
             test_text_of_response_and_usage_helpers
         ] )
-    ; ( "tool_result_validation"
-      , [ Alcotest.test_case "shape checks" `Quick test_validate_tool_result_shape
-        ; Alcotest.test_case "json detection" `Quick test_tool_result_msg_json_detection
+    ; ( "tool_result_msg"
+      , [ Alcotest.test_case "json detection" `Quick test_tool_result_msg_json_detection
         ] )
     ; ( "image_detection"
       , [ Alcotest.test_case "content_has_image" `Quick test_content_has_image ] )

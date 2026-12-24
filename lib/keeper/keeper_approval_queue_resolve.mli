@@ -75,3 +75,17 @@ val resolve_with_policy :
   ?created_by:string ->
   unit ->
   (resolution_result, resolve_error) result
+
+val resolve_as_reviewer :
+  base_path:string ->
+  id:string ->
+  decision:decision ->
+  reviewer:(keeper:string -> Authz_types.User_id.t option) ->
+  ?remember_rule:bool ->
+  ?rule_expires_at:float ->
+  unit ->
+  (resolution_result, resolve_error) result
+(** Ask [reviewer] for the authenticated human currently allowed to decide
+    the stored Keeper's request, including a repeated delivery. The check
+    runs outside the queue lock. A refusal reveals no approval ([Not_found]).
+    Human-only operations require this path and reject remembered rules. *)

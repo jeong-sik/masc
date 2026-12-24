@@ -57,6 +57,28 @@ let test_boundary_emoji_4byte () =
   check int "mid-first-3" 0 (SU.utf8_char_boundary s 3);
   check int "mid-second-5" 4 (SU.utf8_char_boundary s 5)
 
+let test_cut_offsets () =
+  let text = "a한🧭b" in
+  let cuts = [ 0; 1; 4; 8; 9 ] in
+  List.iter (fun offset ->
+    let before = Utf8_boundary.at_or_before text offset
+    and after = Utf8_boundary.at_or_after text offset in
+    let clamped = min (String.length text) (max 0 offset) in
+    check int "preceding boundary"
+      (List.find (fun cut -> cut <= clamped) (List.rev cuts)) before;
+    check int "next boundary" (List.find (fun cut -> cut >= clamped) cuts) after;
+    check int "prefix keeps all complete characters" before
+      (String.length (String_util.utf8_prefix ~max_bytes:offset text));
+    check int "suffix skips a partial character" after
+      (String.length text - String.length
+         (String_util.utf8_suffix ~max_bytes:(String.length text - clamped) text)))
+    (min_int :: max_int :: List.init (String.length text + 1) Fun.id);
+  let malformed = "x\x80\x80y" in
+  check int "byte boundary on the left" 0 (Utf8_boundary.at_or_before malformed 2);
+  check int "partial lead has no complete byte" 0 (String_util.utf8_char_boundary "\xf0\x80" 1);
+  check int "preserve a complete ASCII byte" 1 (String_util.utf8_char_boundary malformed 2);
+  check int "all leading continuations" 3 (Utf8_boundary.at_or_after malformed 1)
+
 (* ---- utf8_safe (the main variant API) ---- *)
 
 let test_safe_untouched_short () =
@@ -694,6 +716,7 @@ let () =
     [ ( "utf8_char_boundary",
         [ test_case "ASCII in-bounds" `Quick test_boundary_ascii_in_bounds;
           test_case "Korean cuts back" `Quick test_boundary_korean_cuts_back;
+          test_case "cut offsets and malformed runs" `Quick test_cut_offsets;
           test_case "Emoji 4-byte" `Quick test_boundary_emoji_4byte ] );
       ( "utf8_safe",
         [ test_case "short untouched" `Quick test_safe_untouched_short;

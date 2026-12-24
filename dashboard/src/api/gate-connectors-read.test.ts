@@ -1,3 +1,4 @@
+import { graphqlOperation } from '../test-support/graphql-request'
 import { describe, expect, it, vi } from 'vitest'
 import gateConnectorsArtifact from '../__generated__/GateConnectorsReadQuery.graphql'
 import gateConnectorNamesArtifact from '../__generated__/GateConnectorNamesReadQuery.graphql'
@@ -53,7 +54,6 @@ const DISCORD_GQL_ROW: GateConnectorsReadQuery$data['gateConnectors'][number] = 
     state: 'CONNECTED',
     botTokenPresent: true,
     triggerPolicy: 'mention_or_thread',
-    lastReadyAt: '2026-12-13T10:00:00Z',
     directory: {
       phase: 'COMPLETE',
       botUserName: 'masc-bot',
@@ -85,7 +85,6 @@ const SLACK_GQL_ROW: GateConnectorsReadQuery$data['gateConnectors'][number] = {
     state: 'RECONNECT_PENDING',
     botTokenPresent: null,
     triggerPolicy: 'mention_only',
-    lastReadyAt: null,
     directory: null,
     slackApps: {
       apps: [
@@ -224,7 +223,6 @@ describe('api/gate-connectors-read', () => {
       bot_token_present: true,
       config_state: { state: 'enabled' },
       trigger_policy: 'mention_or_thread',
-      last_ready_at: '2026-12-13T10:00:00Z',
       directory: {
         bot_user_name: 'masc-bot',
         guild_count: 2,
@@ -248,7 +246,6 @@ describe('api/gate-connectors-read', () => {
     expect(slack?.bot_token_present).toBeUndefined()
     expect(slack?.gateway?.config_state).toEqual({ state: 'invalid', reason: 'socket mode rejected' })
     expect(slack?.gateway?.bot_token_present).toBeNull()
-    expect(slack?.gateway?.last_ready_at).toBe('')
     expect(slack?.gateway?.directory).toBeNull()
     expect(slack?.gateway?.slackApps?.apps.map((app) => [app.keeper_name, app.phase])).toEqual([
       ['sangsu', 'open'],
@@ -385,15 +382,34 @@ describe('api/gate-connectors-read', () => {
     ).toBe(false)
   })
 
+  it('refuses a name page that repeats its cursor or steps back', () => {
+    const page = (mappingId: string, nextAfterId: string) => decodeRelayGateConnectorNamesPage(
+      {
+        connectorId: 'discord',
+        scope: 'CHANNEL',
+        total: 3,
+        hasMore: true,
+        afterId: '1002',
+        nextAfterId,
+        mappings: [{ mappingId, name: 'ops' }],
+      },
+      { connectorId: 'discord', scope: 'channel', afterId: '1002' },
+    ).ok
+    expect(page('1003', '1003')).toBe(true)
+    expect(page('1003', '1002')).toBe(false)
+    expect(page('1001', '1001')).toBe(false)
+  })
+
   it('fetches gateConnectors and cursor-paginated gateConnectorNames via GET /graphql', async () => {
     const seenUrls: string[] = []
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
-      if (url.includes('GateConnectorsReadQuery')) {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'GateConnectorsReadQuery') {
         return jsonResponse({ data: { gateConnectors: [DISCORD_GQL_ROW] } })
       }
-      if (url.includes('GateConnectorNamesReadQuery')) {
+      if (operation === 'GateConnectorNamesReadQuery') {
         const parsed = new URL(url, 'http://localhost')
         const vars = JSON.parse(parsed.searchParams.get('variables') ?? '{}') as {
           connector?: string

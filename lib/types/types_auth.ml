@@ -101,61 +101,41 @@ type auth_config = {
   google: login_client option; [@default None]
   github: login_client option; [@default None]
   slack: login_client option; [@default None]
+  slack_apps: (string * login_client) list; [@default []]
 } [@@deriving show]
 
-let default_auth_config = { google = None; github = None; slack = None }
+let default_auth_config = { google = None; github = None; slack = None; slack_apps = [] }
+
+let login_client_to_yojson client =
+  `Assoc
+    [ "client_id", `String client.client_id
+    ; "redirect_uri", `String client.redirect_uri
+    ; (match client.client_secret with
+       | Client_secret_env variable -> "client_secret_env", `String variable
+       | Client_secret_file path -> "client_secret_file", `String path)
+    ]
 
 let login_client_member name = function
   | None -> []
-  | Some client ->
-    [ ( name
-      , `Assoc
-          [ ("client_id", `String client.client_id)
-          ; ("redirect_uri", `String client.redirect_uri)
-          ; (match client.client_secret with
-             | Client_secret_env variable -> ("client_secret_env", `String variable)
-             | Client_secret_file path -> ("client_secret_file", `String path))
-          ] )
-    ]
+  | Some client -> [ name, login_client_to_yojson client ]
+
+let slack_apps_member = "slack_apps"
 
 let auth_config_to_yojson c =
+  let apps =
+    match c.slack_apps with
+    | [] -> []
+    | entries ->
+      let fields = List.map (fun (id, client) -> id, login_client_to_yojson client) entries in
+      [ slack_apps_member, `Assoc fields ]
+  in
   `Assoc
     (login_client_member "google" c.google
      @ login_client_member "github" c.github
-     @ login_client_member "slack" c.slack)
+     @ login_client_member "slack" c.slack
+     @ apps)
 
-let auth_config_field_names = [ "google"; "github"; "slack" ]
-
-let login_client_field_names =
-  [ "client_id"; "redirect_uri"; "client_secret_env"; "client_secret_file" ]
-
-let validate_object_fields ~context ~names = function
-  | `Assoc fields ->
-    let rec loop seen = function
-      | [] -> Ok fields
-      | (name, _) :: rest ->
-        if not (List.mem name names)
-        then
-          Error
-            (Printf.sprintf
-               "%s: unknown field %S (%s)"
-               context
-               name
-               (String.concat ", " names))
-        else if List.mem name seen
-        then Error (Printf.sprintf "%s: duplicate field %S" context name)
-        else loop (name :: seen) rest
-    in
-    loop [] fields
-  | other ->
-    Error
-      (Printf.sprintf
-         "%s: expected JSON object, got %s"
-         context
-         (Json_util.kind_name other))
-
-let validate_auth_config_fields =
-  validate_object_fields ~context:"auth_config_of_yojson" ~names:auth_config_field_names
+let auth_config_field_names = [ "google"; "github"; "slack"; slack_apps_member ]
 
 (* The window a Play invite credential may be issued for. *)
 let min_token_expiry_hours = 1
@@ -222,27 +202,70 @@ let login_client_secret_of_fields ~context fields =
         (Printf.sprintf "%s: field \"client_secret_file\" must be an absolute path" context)
     else Ok (Client_secret_file path)
 
-let login_client_of_json ~member json =
+let login_client_of_json ~context json =
   let open Result.Syntax in
-  let context = member_context member in
-  let* fields = validate_object_fields ~context ~names:login_client_field_names json in
+  let* fields =
+    Json_decode_fields.object_fields ~context
+      ~required:[ "client_id"; "redirect_uri" ]
+      ~optional:[ "client_secret_env"; "client_secret_file" ]
+      json
+  in
   let* client_id = login_client_string ~context fields "client_id" in
   let* redirect_uri = login_client_string ~context fields "redirect_uri" in
   let* client_secret = login_client_secret_of_fields ~context fields in
   Ok { client_id; redirect_uri; client_secret }
 
+let slack_apps_of_json json =
+  let open Result.Syntax in
+  let module App_ids = Set.Make (String) in
+  let module By_client = Map.Make (String) in
+  let context = member_context slack_apps_member in
+  (* Keep Slack IDs exact, using the same alphabet as Authz_types.Slack_id.
+     Only a verified installation can identify which app belongs to a Keeper. *)
+  let id_byte = function 'A' .. 'Z' | '0' .. '9' -> true | _ -> false in
+  let rec read seen by_client clients = function
+    | [] -> Ok (List.rev clients)
+    | (id, value) :: rest ->
+      if String.equal id "" || not (String.for_all id_byte id) then
+        Error (context ^ ": invalid Slack app ID")
+      else if App_ids.mem id seen then
+        Error (Printf.sprintf "%s: duplicate Slack app ID %S" context id)
+      else
+        let* client = login_client_of_json ~context:(Printf.sprintf "%s: app %S" context id) value in
+        match By_client.find_opt client.client_id by_client with
+        | Some first ->
+          Error (Printf.sprintf "%s: Slack apps %S and %S share a client_id" context first id)
+        | None ->
+          read (App_ids.add id seen) (By_client.add client.client_id id by_client)
+            ((id, client) :: clients) rest
+  in
+  match json with
+  | `Assoc entries -> read App_ids.empty By_client.empty [] entries
+  | other ->
+    Error (Printf.sprintf "%s: expected JSON object, got %s" context (Json_util.kind_name other))
+
 let auth_config_of_yojson json =
   let open Result.Syntax in
-  let* fields = validate_auth_config_fields json in
+  let* fields =
+    Json_decode_fields.object_fields ~context:"auth_config_of_yojson"
+      ~required:[]
+      ~optional:auth_config_field_names
+      json
+  in
   let login_client_member member =
     match List.assoc_opt member fields with
     | None -> Ok None
-    | Some json -> Result.map Option.some (login_client_of_json ~member json)
+    | Some json -> Result.map Option.some (login_client_of_json ~context:(member_context member) json)
   in
   let* google = login_client_member "google" in
   let* github = login_client_member "github" in
   let* slack = login_client_member "slack" in
-  Ok { google; github; slack }
+  let* slack_apps =
+    match List.assoc_opt slack_apps_member fields with
+    | None -> Ok []
+    | Some json -> slack_apps_of_json json
+  in
+  Ok { google; github; slack; slack_apps }
 
 (** Permission matrix - what each role can do *)
 type permission =

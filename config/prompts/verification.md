@@ -83,7 +83,7 @@ template_variables: [task_title, task_description, agent_name, completion_notes,
 <required_evidence>
 아래 항목은 모두 증거가 있어야 합니다. 항목마다 따로 판정하세요.
 증거로 인정하는 것은 세 가지입니다. 읽을 수 있는 `[artifact:]`
-내용, 목록에 실린 `check:` 실행 기록, 그리고 `<live_lookup>` 블록의 도구로 직접 연 내용입니다. `board:`·`fusion:`·`task:` 항목은 해당 조회 도구로 제출
+내용, 목록에 실린 `check:` 실행 기록, 그리고 `<live_lookup>` 블록의 도구로 직접 연 내용입니다. `board:`·`task:` 항목은 해당 조회 도구로 제출
 시점에 고정된 본문을 읽으세요.
 `task:`는 `keeper_tasks_list`에 그 Task 하나의 `task_ids`를 주어 읽습니다. 선행 승인이 계약에 있으면
 고정된 Task의 실제 상태·완료 시각·판정 노트를 작업 증거의 시점과 대조하세요. Done은 외부 acceptance
@@ -213,7 +213,7 @@ main으로 취급하지 말고, 증거가 현재 main의 내용을 싣지 않았
 
 이 검증에서 쓸 수 있는 읽기 전용 도구는 {{lookup_tools}}입니다.
 
-스냅샷에 기록된 typed 항목, 제출된 `board:`·`fusion:`·`task:` 항목을 조회 도구로
+스냅샷에 기록된 typed 항목, 제출된 `board:`·`task:` 항목을 조회 도구로
 읽은 본문, 웹 조회 도구로 직접 연 URL 내용으로 판정하세요. 노트와 참조만으로는
 판정하지 마세요.
 

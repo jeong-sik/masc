@@ -40,11 +40,20 @@ let post_text ~post_id (post : Board.post) (comments : Board.comment list) =
       (Board.Agent_id.to_string comment.author)
       comment.content
   in
+  let page = Board.Comment_page.newest comments in
+  let left_out =
+    if page.offset = 0 then []
+    else
+      [ Printf.sprintf
+          "The %d oldest of %d comments are not included here. \
+           masc_board_post_get reads them."
+          page.offset page.total ]
+  in
   String.concat "\n\n"
     (Printf.sprintf "Board post %s by %s: %s\n%s" post_id
        (Board.Agent_id.to_string post.author)
        post.title post.body
-    :: List.map comment_text comments)
+    :: (left_out @ List.map comment_text page.items))
 
 let fusion_text (record : Fusion_evidence_store.terminal_record) =
   let no_answer why =

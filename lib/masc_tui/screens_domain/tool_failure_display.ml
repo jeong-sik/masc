@@ -14,7 +14,7 @@ let of_sandbox (m : Wire_infra.tool_measurement) =
   { failures = m.failures; classes = m.failure_classes }
 
 let rows ~compact t =
-  let open Wire_keeper_context in
+  let open Wire_keeper_tool_calls in
   let item kind =
     let count, short, tone =
       match kind with

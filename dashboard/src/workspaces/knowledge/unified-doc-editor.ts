@@ -23,6 +23,14 @@ import { html } from '../../lib/html'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import { useEagerState } from '../../lib/eager-state'
 import {
+  artifactSaveInFlight,
+  beginArtifactSave,
+  rebaseOnSave,
+  settleSaveAfterLeaving,
+  takeSettledSaves,
+  withoutSaved,
+} from './artifact-unsaved-edits'
+import {
   useCallback,
   useEffect,
   useMemo,
@@ -488,7 +496,7 @@ export function ArtifactDraftEditor({
     initialDirtyBlocks ? { ...initialDirtyBlocks } : {},
   )
   const [remoteChangedDirtyIds, setRemoteChangedDirtyIds] = useState<readonly string[]>([])
-  const [saving, setSaving] = useState(false)
+  const saving = artifactSaveInFlight(artifactId)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [conflictState, setConflictState] = useState<PendingConflictState | null>(null)
 
@@ -545,6 +553,9 @@ export function ArtifactDraftEditor({
   const syncInFlightRef = useRef(false)
 
   const applyDraftView = useCallback((next: DraftFullView) => {
+    // Reads can be answered out of order. An older one would show text that was saved over.
+    const cur = draftRef.current
+    if (cur && cur.target.generation === next.target.generation && cur.rev > next.rev) return
     draftRef.current = next
     setDraft(next)
   }, [])
@@ -653,6 +664,23 @@ export function ArtifactDraftEditor({
     })
   }, [artifactId, syncFromServer])
 
+  // Coming back before the last editor's save was answered: that answer comes here. The saved
+  // blocks stay as edits until the server's text is on screen, so the old text never shows.
+  useEffect(() => takeSettledSaves(artifactId, async (save) => {
+    setDirtyTextByBlock((prev) => rebaseOnSave(prev, save))
+    const refreshed = await fetchArtifactDraft(artifactId)
+    if (!mountedRef.current || !refreshed.ok || refreshed.value.mode !== 'full') return
+    applyDraftView(refreshed.value)
+    setDirtyTextByBlock((prev) => withoutSaved(prev, save))
+    const left = dirtyRef.current
+    const ownSaveIsNewest = (id: string) => save.text[id] !== undefined && !save.merged.includes(id)
+      && draftRef.current?.blocks.find((block) => block.id === id)?.rev === save.rev
+    // The merged blocks are named here: with the new draft on screen, the sync that follows
+    // finds no difference to report.
+    setRemoteChangedDirtyIds((prev) => Array.from(new Set([...prev, ...save.merged]))
+      .filter((id) => left[id] !== undefined && !ownSaveIsNewest(id)))
+  }), [artifactId, applyDraftView])
+
   const submitOps = useCallback(async (
     ops: readonly DraftAuthorOp[],
     expectedRev: number,
@@ -663,7 +691,7 @@ export function ArtifactDraftEditor({
   ): Promise<'saved' | 'conflict' | 'error'> => {
     const cur = draftRef.current
     if (!cur || ops.length === 0) return 'error'
-    setSaving(true)
+    const saveAnswered = beginArtifactSave(artifactId)
     setSaveError(null)
     try {
       const res = await saveArtifactDraft(artifactId, {
@@ -673,7 +701,16 @@ export function ArtifactDraftEditor({
         ops,
         answering: opts?.answering ?? null,
       })
-      if (!mountedRef.current) return 'error'
+      if (!mountedRef.current) {
+        if (res.ok && res.value.status === 'saved' && opts?.submittedDirtyTextByBlock) {
+          await settleSaveAfterLeaving(artifactId, {
+            rev: res.value.rev,
+            merged: res.value.merged,
+            text: opts.submittedDirtyTextByBlock,
+          })
+        }
+        return 'error'
+      }
       if (!res.ok) {
         setSaveError(res.error.message)
         return 'error'
@@ -852,7 +889,7 @@ export function ArtifactDraftEditor({
           return 'error'
       }
     } finally {
-      if (mountedRef.current) setSaving(false)
+      saveAnswered()
     }
   }, [artifactId, applyDraftView, loadOrOpen, syncFromServer])
 

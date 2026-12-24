@@ -1091,47 +1091,18 @@ let replace_header_object objects (plan : O.plan) field bytes =
   |> O.head_of_string |> Result.get_ok
 ;;
 
-let test_header_validation_does_not_read_history () =
-  let objects, plan = header_fixture () in
-  let header_objects = plan.O.head.header_objects in
-  let expected = [header_objects.system_prompt; header_objects.tools] in
-  let reads = ref [] in
-  let read_object digest =
-    reads := digest :: !reads;
-    if List.mem digest expected then read objects digest
-    else Alcotest.fail "header validation read a history object"
-  in
-  let head = O.head_of_string plan.head_bytes |> Result.get_ok in
-  (match O.validate_header ~read_object head with
-   | Ok () -> ()
-   | Error error -> Alcotest.fail (O.load_error_to_string error));
-  Alcotest.(check bool) "actual header objects are checked in order" true
-    (List.rev !reads = expected);
-  (* A valid header is not proof of a complete checkpoint. *)
-  let bundle = (List.hd head.history.turns).bundle in
-  Hashtbl.remove objects (bundle :> string);
-  (match O.validate_header ~read_object:(read objects) head with
-   | Ok () -> ()
-   | Error error -> Alcotest.fail (O.load_error_to_string error));
-  match O.load_read_only ~read_object:(read objects) head with
-  | Error (O.Object_missing missing) when missing = bundle -> ()
-  | Ok _ | Error _ -> Alcotest.fail "a valid header must not hide missing history"
-;;
-
-let test_header_validation_refuses_actual_object_damage () =
+let test_both_loaders_refuse_actual_header_object_damage () =
   let objects, plan = header_fixture () in
   let head = plan.O.head in
   let prompt = head.header_objects.system_prompt in
   let check_same_error read_object head =
-    let expected = match O.validate_header ~read_object head with
+    let expected = match O.load_read_only ~read_object head with
       | Error error -> error
-      | Ok () -> Alcotest.fail "damaged header passed validation" in
-    List.iter (fun load ->
-      match load ~read_object head with
-      | Error error -> Alcotest.(check bool) "same complete-loader header error" true
-          (error = expected)
-      | Ok _ -> Alcotest.fail "damaged header loaded")
-      [O.load_read_only; O.load (O.create_memo ())];
+      | Ok _ -> Alcotest.fail "damaged header loaded read-only" in
+    (match O.load (O.create_memo ()) ~read_object head with
+     | Error error -> Alcotest.(check bool) "both loaders give the same header error" true
+         (error = expected)
+     | Ok _ -> Alcotest.fail "damaged header loaded");
     expected
   in
   (match check_same_error (fun _digest -> Ok None) head with
@@ -1143,7 +1114,7 @@ let test_header_validation_refuses_actual_object_damage () =
   let exception Reader_raised in
   Alcotest.(check bool) "a callback exception propagates" true
     (try
-       ignore (O.validate_header ~read_object:(fun _digest -> raise Reader_raised) head);
+       ignore (O.load_read_only ~read_object:(fun _digest -> raise Reader_raised) head);
        false
      with Reader_raised -> true);
   let original = Hashtbl.find objects (prompt :> string) in
@@ -1166,14 +1137,11 @@ let test_header_validation_refuses_actual_object_damage () =
     ["system_prompt", "42"; "tools", "null"; "tools", {|[{"name":"incomplete"}]|}]
 ;;
 
-let test_header_validation_keeps_complete_load_order () =
+let test_header_objects_are_read_before_history () =
   let objects, plan = header_fixture () in
   let head = replace_header_object objects plan "tools" "null" in
   let bundle = (List.hd head.history.turns).bundle in
   Hashtbl.remove objects (bundle :> string);
-  (match O.validate_header ~read_object:(read objects) head with
-   | Error (O.Checkpoint_invalid _) -> ()
-   | Ok () | Error _ -> Alcotest.fail "header-only validation must check actual tools");
   List.iter (fun load ->
     let reads = ref [] in
     let read_object digest = reads := digest :: !reads; read objects digest in
@@ -1186,11 +1154,11 @@ let test_header_validation_keeps_complete_load_order () =
     [O.load_read_only; O.load (O.create_memo ())]
 ;;
 
-let test_changed_header_bytes_are_parsed_before_validation () =
+let test_changed_header_bytes_are_refused_before_objects_are_read () =
   let objects, plan = header_fixture () in
   let read_count = ref 0 in
   let read_object digest = incr read_count; read objects digest in
-  let validate bytes = Result.bind (O.head_of_string bytes) (O.validate_header ~read_object) in
+  let load bytes = Result.bind (O.head_of_string bytes) (O.load_read_only ~read_object) in
   let edited field value =
     with_head_edited plan.O.head_bytes (function
       | "checkpoint", `Assoc fields ->
@@ -1198,20 +1166,20 @@ let test_changed_header_bytes_are_parsed_before_validation () =
       | field -> field)
   in
   let later = Checkpoint.checkpoint_version + 1 in
-  (match validate (edited "version" (`Int later)) with
+  (match load (edited "version" (`Int later)) with
    | Error (O.Checkpoint_invalid (Error.Serialization (VersionMismatch {got;_})))
        when got = later -> ()
-   | Ok () | Error _ -> Alcotest.fail "changed header version must remain a version error");
+   | Ok _ | Error _ -> Alcotest.fail "changed header version must remain a version error");
   List.iter (fun (field, value) ->
-    match validate (edited field value) with
+    match load (edited field value) with
     | Error (O.Checkpoint_invalid _) -> ()
-    | Ok () | Error _ -> Alcotest.fail "malformed context or pending ownership must fail")
+    | Ok _ | Error _ -> Alcotest.fail "malformed context or pending ownership must fail")
     ["context", `List [];
      "context", `Assoc ["scope", `Null; "scope", `Null];
      "pending_input", `Assoc ["run_id", `String ""; "request", `Assoc []]];
-  (match validate (edited "messages" (`List [Checkpoint.message_to_json (user "hidden")])) with
+  (match load (edited "messages" (`List [Checkpoint.message_to_json (user "hidden")])) with
    | Error (O.Head_invalid _) -> ()
-   | Ok () | Error _ -> Alcotest.fail "the header must not construct an inline history");
+   | Ok _ | Error _ -> Alcotest.fail "the header must not construct an inline history");
   Alcotest.(check int) "invalid head bytes never read objects" 0 !read_count
 ;;
 
@@ -2765,8 +2733,6 @@ let () =
         ; Alcotest.test_case "an edit inside a segment writes it again" `Quick
             test_an_edit_inside_a_segment_writes_it_again
         ; Alcotest.test_case "an absent segment is not kept" `Quick test_an_absent_segment_is_not_kept
-        ; Alcotest.test_case "header validation does not read history" `Quick
-            test_header_validation_does_not_read_history
         ] )
     ; ( "reading the tail"
       , [ Alcotest.test_case "it is the end of what a load reads" `Quick
@@ -2851,12 +2817,12 @@ let () =
             test_a_document_that_is_not_a_head
         ; Alcotest.test_case "a later head reads as its version" `Quick
             test_a_later_head_reads_as_its_version
-        ; Alcotest.test_case "header validation refuses actual object damage" `Quick
-            test_header_validation_refuses_actual_object_damage
-        ; Alcotest.test_case "header validation keeps complete load order" `Quick
-            test_header_validation_keeps_complete_load_order
-        ; Alcotest.test_case "changed header bytes are parsed before validation" `Quick
-            test_changed_header_bytes_are_parsed_before_validation
+        ; Alcotest.test_case "both loaders refuse actual header object damage" `Quick
+            test_both_loaders_refuse_actual_header_object_damage
+        ; Alcotest.test_case "header objects are read before history" `Quick
+            test_header_objects_are_read_before_history
+        ; Alcotest.test_case "changed header bytes are refused before objects are read" `Quick
+            test_changed_header_bytes_are_refused_before_objects_are_read
         ] )
     ]
 ;;

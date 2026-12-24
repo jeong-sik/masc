@@ -1,28 +1,22 @@
-(* This is what the Slack guest records of the authorization
-   log add up to: which Slack people and channels the owner of each Keeper
-   let talk to it, with no masc account. *)
-
-(** The Slack guests of Keepers that the Slack guest records of
-    [authz.jsonl] add up to (user decision 2026-12-14). {!Authz_state} keeps
-    one of these as its field and hands it every Slack guest record of a
-    bootstrapped log.
+(** The guest record history replayed from [authz.jsonl]. Historical
+    person and channel records remain readable. Only a code redeemed for
+    the current owner registration can admit a guest. See
+    {!Authz_slack_guest.admits} and {!Authz_slack_guest.current_keepers}.
 
     {b The Keeper.} A grant names its Keeper by its engine name, which must
     name a Keeper of the state: a Person Keeper, or a registered Operator
     Keeper.
 
-    {b Who may write.} The owner of a Person Keeper grants and revokes its
-    guests, while active. An active Admin grants and revokes the guests of an
-    Operator Keeper. Nobody else does, an Admin on the Person Keeper of
-    another person included. A service, the local operator, and the system
-    authors write none of these records.
+    {b Who may write.} The Keeper manager must be active. For a code
+    grant {!Authz_state} additionally verifies the registered OAuth owner
+    and the original registration.
 
     {b One id.} A grant id names one grant for good: a revoked grant keeps its
     id, so a later grant of the same guest takes another.
 
-    {b One live grant per guest.} A Keeper has at most one live grant of one
-    person (a workspace and a Slack user id together), and at most one of one
-    channel (a workspace and a channel id together).
+    {b One live grant per subject.} A code grant identifies the owner
+    registration, Slack workspace and Slack user. A previous registration
+    cannot prevent a new invitation.
 
     Whether the owner of a Person Keeper still acts, and whether the
     revocation of a grant was given up, is for {!Authz_slack_guest.admits} to
@@ -49,6 +43,10 @@ val grants_of_keeper
   :  t
   -> Authz_types.Engine_name.t
   -> (Authz_types.Slack_guest_grant_id.t * grant) list
+
+(** Keepers with a live ledger entry in name order, including historical
+    subjects. Use {!Authz_slack_guest.current_keepers} for a caller's view. *)
+val keepers : t -> Authz_types.Engine_name.t list
 
 (** Ends every live grant of a Keeper, when the Keeper is gone from the
     state: when its owner is deleted. No revocation record is written: a

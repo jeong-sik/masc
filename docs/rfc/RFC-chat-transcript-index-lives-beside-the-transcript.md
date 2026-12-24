@@ -169,7 +169,6 @@ Keeper 이름이 같이 남은 구조화 로그로 원인을 짚을 수 있는 �
   - `with_index_cache_limits`, `retained_index_count`
   - 이것들만 쓰던 시험 부분(`test/test_stack_e_cross_runtime_circulation.ml:449-468`)
 - path 마다 차례를 지키는 `entry.mutex` 는 남긴다. sha256 진행 상태도 path 마다 하나씩 남는다.
-- #54390 이 함께 넣은 기록 읽기 캐시(`Keeper_chat_store_transcript_rows`)는 이 RFC 범위 밖이다.
 
 ## 5. 왜 이 방법인가
 

@@ -245,7 +245,7 @@ val known : observed_at:Clock.Mono.t -> 'a -> 'a t
 - 알림 없는 다시 읽기는 최신으로 남아요. 이미 연 파일을 다시 여는 운영자, gate 재시도(`Slash.Gate_retry`), 권한이 바뀐 뒤의 force 읽기, Keeper 수명 작업 뒤 Keeper 탭의 force 읽기예요.
 - key 를 data 에 두는 칸은 key 가 같을 때만 그 칸을 넘기고, 다르면 `unreported` 를 넘겨요. 열린 파일(`Infra_store.open_file_for_current`)과 저장소 변경(`repo_id`)이 지금 이렇게 읽기를 예약해요. 실패를 받는 칸을 바꿀 때는 5.1의 조건을 따라요.
 - 아래 자리는 지금처럼 값을 버리고 「불러오는 중」으로 읽어요. 칸 대신 `unreported` 를 넘겨서 `Loading r` 가 돼요.
-  - 대기열 읽기(`Fleet_store.queue_read_slot`), board 복구 목록, harness 읽기(`harness_read`): data 가 없거나, `view_fetches.ml` 의 `is_loading` 가드(대기열·board 복구·harness)가 `Loading` 만 읽기로 봐요. 값을 두면 읽는 동안 planner 가 다시 요청해요.
+  - 대기열 읽기(`Fleet_chat_stream.queue_read_slot`), board 복구 목록, harness 읽기(`harness_read`): data 가 없거나, `view_fetches.ml` 의 `is_loading` 가드(대기열·board 복구·harness)가 `Loading` 만 읽기로 봐요. 값을 두면 읽는 동안 planner 가 다시 요청해요.
   - 브라우저 탭 목록, 이미지 inspector 의 r 키: 화면이 `Loading` 에만 spinner 를 그려요.
   - MCP 도구 호출 결과, 다른 이미지, 다른 board 글이나 강제로 다시 읽는 글: 앞 값은 이 요청의 답이 아니에요.
   - 앞의 둘은 2단계가 가드를 `needs_fetch` 로 바꾸고 3단계 `shown` 이 다시 읽는 중을 그린 뒤 칸을 넘겨요.

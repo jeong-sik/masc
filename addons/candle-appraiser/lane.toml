@@ -1,10 +1,10 @@
 id = "candle-appraiser"
-revision = "0.1.8"
+revision = "0.2.0"
 title = "Candle appraisal worker"
 ui_category = "memory_judgment"
+runtime = "host_process"
 contributions = ["derive"]
-image = "masc-lane-candle-appraiser:0.1.8"
-command = ["python3", "server.py", "--state", "/state"]
+command = ["masc-addon-worker", "candle-appraiser", "--state-dir", "{state_dir}"]
 
 [world]
 host_request_pages = true
@@ -34,9 +34,6 @@ request_schema = true
 lanes = ["candle/appraisals"]
 
 [resources]
-cpus = 0.5
-memory_bytes = 134217728
-pids = 16
 max_reply_bytes = 4194304
 
 [interface]

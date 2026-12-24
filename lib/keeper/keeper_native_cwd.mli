@@ -57,6 +57,20 @@ val muse_home
     The host's start places the links to the operator's sign-in in it
     ({!Runtime_muse_home.prepare}). *)
 
+val muse_empty_workspace
+  :  temp_dir:string
+  -> base_path:string
+  -> keeper_name:string
+  -> (string, string) result
+(** The cwd of a Muse Code Keeper's host with no native tools: the folder
+    [masc-muse-workspace-<sha256 of the canonical base path>-<sha256 of the Keeper name>]
+    in [temp_dir], made when missing. Its path is the same at every start
+    with the same [temp_dir], since muse refuses to resume a session whose
+    first cwd is gone. MASC
+    writes nothing in it and the host has no tool that writes, so it stays
+    empty; nothing in MASC removes it. [Error], naming the path, when it is a
+    symbolic link, is not a folder or belongs to another user. *)
+
 val base_folder
   :  config_dir:string option
   -> canonical_base:string

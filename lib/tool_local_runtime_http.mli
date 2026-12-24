@@ -1,6 +1,5 @@
 
-(** Tool_local_runtime_http — curl-shelled HTTP helpers for local
-    runtime probing.
+(** Tool_local_runtime_http — curl-shelled HTTP helpers.
 
     All requests:
     - Force HTTP/1.1 ([--http1.1]) — keeps curl off proxies that
@@ -13,29 +12,11 @@
       {!http_post_json_response_with_headers}, which asks for the response
       headers with [-i] and reads the status from the status line.
 
-    {b Include runtime:} starts with [include Tool_local_runtime_core]
-    so siblings ({!Tool_local_runtime_verify}, {!Tool_local_runtime_probe})
-    receive the core surface transitively via
-    [include Tool_local_runtime_http].
-
     Internal helpers stay private. *)
 
 include module type of struct
   include Tool_local_runtime_core
 end
-
-(** {1 String / JSON helpers} *)
-
-val int_member : Yojson.Safe.t -> string -> int option
-(** [int_member json key] reads [json.key] as an int.  Accepts both
-    [\`Int n] and [\`Intlit s] (parsed via [parse_int_opt]).  Returns
-    [None] when the field is missing, the wrong type, or
-    [Intlit] failed to parse. *)
-
-val string_member : Yojson.Safe.t -> string -> string option
-(** [string_member json key] reads [json.key] as a non-empty string.
-    Returns [None] when the field is missing, not a string, or the
-    string is empty after trimming. *)
 
 (** {1 GET helpers} *)
 
@@ -153,21 +134,11 @@ val http_get_text_with_status :
     {!http_get_text_with_status_with_headers} with no extra headers.
     [max_response_bytes], when set, asks curl to cap the response. *)
 
-val http_get_json_with_status :
-  ?timeout_sec:int ->
-  ?pinned_resolution:pinned_resolution ->
-  string ->
-  ((int option * Yojson.Safe.t), string) Result.t
-(** [http_get_json_with_status ?timeout_sec ?pinned_resolution url] composes
-    {!http_get_text_with_status} + [Yojson.Safe.from_string].  Returns
-    [Error "invalid json from <url>: <msg>"] on parse failure. *)
-
 (** {1 POST helpers} *)
 
 val http_post_json_text_with_status_with_headers :
   timeout_sec:int ->
   ?headers:(string * string) list ->
-  ?pinned_resolution:pinned_resolution ->
   url:string ->
   body_json:string ->
   unit ->
@@ -180,15 +151,6 @@ val http_post_json_text_with_status_with_headers :
     [timeout_sec] is required (no default — caller must commit to a
     bound).  [headers] defaults to [\[\]] and is appended after the
     built-in [Content-Type] header. *)
-
-val http_post_json_text_with_status :
-  timeout_sec:int ->
-  url:string ->
-  body_json:string ->
-  ((int option * string), string) Result.t
-(** [http_post_json_text_with_status] is
-    {!http_post_json_text_with_status_with_headers} with no extra
-    headers. *)
 
 type http_header_response =
   { status : int
@@ -220,13 +182,6 @@ val http_post_json_response_with_headers :
     only at [timeout_sec]. An optional [deadline] further bounds both curl and
     its host runner by the remaining fractional seconds. An expired deadline
     returns an error without starting curl. *)
-
-val curl_post_json_argv_for_test :
-  timeout_sec:int ->
-  ?pinned_resolution:pinned_resolution ->
-  url:string ->
-  unit ->
-  string list
 
 val curl_post_json_response_argv_for_test :
   timeout_sec:int ->

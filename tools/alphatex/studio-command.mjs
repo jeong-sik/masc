@@ -6,10 +6,10 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { checkedAudioEdit, fullAudioEdit, importStudioAudio, renderStudioAudio, zoomStudioAudio } from './studio-audio.mjs'
 import { importMidiSource } from './midi-source.mjs'
-import { auditionMidi } from './studio-audition-midi.mjs'
 import { nativeCommand, nativeEntries } from './studio-native.mjs'
 import { recordStudioDiagnostic } from './studio-diagnostics.mjs'
-import { applySourceEdits, blankBacking, describePerformance, importBacking, normalizeParts, performanceMidi, validatePartRoutes } from './studio-performance.mjs'
+import { blankBacking, importBacking } from './studio-import.mjs'
+import { applySourceEdits, describePerformance, normalizeParts, normalizeSounds, performanceMidi, trackSounds, validatePartRoutes } from './studio-performance.mjs'
 import { cubaseAudioFiles, cubaseProjectArrangement, importCubase } from './studio-cubase.mjs'
 import { clipKey, clipWaves, pickedWaves } from './studio-cubase-waves.mjs'
 import { cubaseTrackLevels } from './studio-cubase-levels.mjs'
@@ -138,7 +138,7 @@ async function publishProject(root, info, document, { original, backingMidi, wav
     if (backingMidi) await writeFile(join(staging, 'backing.mid'), backingMidi, { mode: 0o600 })
     if (waveform) await writeFile(join(staging, 'waveform.json'), JSON.stringify(waveform), { mode: 0o600 })
     // An I/O failure during the visible rename may lose its receipt.
-    markSaveEffect?.()
+    markSaveEffect()
     await rename(staging, join(root, directoryName(info.id)))
   } finally { await rm(staging, { recursive: true, force: true }) }
 }
@@ -154,6 +154,8 @@ async function createAudioProject(root, title, sourceName, original, waveform, e
   await publishProject(root, info, document, { original, waveform }, markSaveEffect)
   return describeAudio(info, waveform, edit, hash(document))
 }
+
+const storedSounds = sounds => Object.keys(sounds).length ? { sounds } : {}
 
 async function createProject(root, request, fork = null, markSaveEffect) {
   const id = randomUUID()
@@ -172,7 +174,7 @@ async function createProject(root, request, fork = null, markSaveEffect) {
     const extension = extname(sourceName)
     if (extension.toLowerCase() === '.wav' || extension.toLowerCase() === '.wave') {
       const waveform = await importStudioAudio(original)
-      return createAudioProject(root, basename(sourceName, extension), sourceName, original, waveform, fullAudioEdit(waveform.frames))
+      return createAudioProject(root, basename(sourceName, extension), sourceName, original, waveform, fullAudioEdit(waveform.frames), markSaveEffect)
     }
     backing = extension.toLowerCase() === '.cpr' ? await cubaseBacking(sourceName, original, []) : await importBacking(sourceName, original)
   }
@@ -181,40 +183,42 @@ async function createProject(root, request, fork = null, markSaveEffect) {
   const info = { id, kind: backing.kind, title: backing.title, sourceName,
     ...(backing.warnings ? { warnings: backing.warnings } : {}),
     ...(backing.trackNames ? { trackNames: backing.trackNames, bars: backing.bars } : {}) }
-  const projection = describePerformance(info, source)
+  const projection = describePerformance(info, source, fork?.sounds)
   const parts = fork?.parts ?? (request.op === 'new' ? [{ id: randomUUID(), name: 'Part 1', channel: 0, notes: [] }] : [])
   validatePartRoutes(parts, projection.tracks)
   const cubase = info.kind === 'cubase'
     ? { key: cubaseSourceKey(original), original, backing: backing.bytes,
         cprFolder: fork ? fork.cprFolder : cprFolderOf(request.folder),
         name: sourceName, warnings: backing.warnings ?? [] } : null
-  const document = Buffer.from(JSON.stringify({ parts, changes: source.changes, insertions: source.insertions,
+  const document = Buffer.from(JSON.stringify({ parts, ...storedSounds(trackSounds(projection.tracks)), changes: source.changes, insertions: source.insertions,
     ...(source.orders ? { orders: source.orders } : {}), ...(cubase ? { source: cubase.key } : {}) }))
   await publishProject(root, info, document, cubase ? { cubase }
     : { original, backingMidi: info.kind === 'midi' ? null : backing.bytes }, markSaveEffect)
-  return { id, title: info.title, kind: info.kind, revision: hash(document), parts,
+  return { id, title: info.title, kind: info.kind, revision: hash(document), parts, midi: source,
     source: original === null ? null : { name: sourceName, data: original.toString('base64') }, ...projection }
+}
+
+async function latestDocument(folder) {
+  let bytes = await readOwned(join(folder, 'document.json'))
+  // A writer may have published its successor just before exiting, or a late
+  // writer may have replaced the fast-path head with an earlier revision.
+  for (;;) {
+    const parent = hash(bytes)
+    let next
+    try { next = await readOwned(join(folder, 'next-' + parent)) }
+    catch (error) { if (error.code === 'ENOENT') return bytes; throw error }
+    if (JSON.parse(next).parent !== parent) throw fault('invalid', 'Damaged Studio revision history')
+    bytes = next
+  }
 }
 
 async function readProject(root, id, historicalRevision) {
   const { folder, info } = await loadMetadata(root, id)
-  let bytes = await readOwned(join(folder, 'document.json'))
+  let bytes = await (historicalRevision === undefined ? latestDocument(folder) : readOwned(join(folder, 'document.json')))
   if (historicalRevision !== undefined && hash(bytes) !== historicalRevision) {
     if (typeof historicalRevision !== 'string' || !/^[0-9a-f]{64}$/.test(historicalRevision)) throw fault('invalid', 'Invalid base revision')
     bytes = await readOwned(join(folder, 'revision-' + historicalRevision))
     if (hash(bytes) !== historicalRevision) throw fault('invalid', 'Invalid saved revision')
-  }
-  if (historicalRevision === undefined) {
-    // A writer may have published its successor just before exiting, or a late
-    // writer may have replaced the fast-path head with an earlier revision.
-    for (;;) {
-      const parent = hash(bytes)
-      let next
-      try { next = await readOwned(join(folder, 'next-' + parent)) }
-      catch (error) { if (error.code === 'ENOENT') break; throw error }
-      if (JSON.parse(next).parent !== parent) throw fault('invalid', 'Damaged Studio revision history')
-      bytes = next
-    }
   }
   const doc = JSON.parse(bytes)
   if (info.kind === 'audio') {
@@ -228,12 +232,32 @@ async function readProject(root, id, historicalRevision) {
   const midi = { ...importMidiSource(backing), changes: doc.changes, insertions: doc.insertions, ...(doc.orders ? { orders: doc.orders } : {}) }
   // A Cubase revision shows the name and warnings of the CPR it was saved against.
   const described = cubase ? { ...info, sourceName: cubase.name, warnings: cubase.warnings } : info
-  return { folder, info: described, revision: hash(bytes), original, midi, parts: normalizeParts(doc.parts), ...(cubase ? { cubaseSource: cubase.key } : {}) }
+  return { folder, info: described, revision: hash(bytes), original, midi, parts: normalizeParts(doc.parts), sounds: normalizeSounds(doc.sounds ?? {}),
+    ...(cubase ? { cubaseSource: cubase.key } : {}) }
 }
 
 async function cubaseBacking(name, original, reserved) {
   try { return await importCubase(name, original, { reserved }) }
   catch (error) { throw fault('invalid', error.message) }
+}
+
+// The tracks of a newer CPR can have other places and channels, so a sound goes
+// to the track of the same name: of several, to the one that has its turn in the
+// project. A layer the older CPR had no need of sounds like the first layer of
+// its track.
+function carriedSounds(before, after, layers) {
+  const named = tracks => {
+    const turns = new Map()
+    return tracks.toSorted((a, b) => a.index - b.index).map(track => {
+      const turn = turns.get(track.name) ?? 0
+      turns.set(track.name, turn + 1)
+      return [JSON.stringify([track.name, turn]), track]
+    })
+  }
+  const old = new Map(named(before)), next = named(after)
+  const kept = new Map(next.filter(([key]) => old.has(key)).map(([key, { index }]) => [index, old.get(key).sound]))
+  return Object.fromEntries(next.map(([, { id, index }]) => [id, kept.get(kept.has(index) ? index : index - layers[index])])
+    .filter(([, sound]) => sound))
 }
 
 // A Cubase project imported again becomes a new revision of the same project.
@@ -246,13 +270,15 @@ async function reimportCubase(state, request, markSaveEffect) {
   // Source tracks keep clear of the channels the added parts use.
   const backing = await cubaseBacking(name, original, state.parts.map(part => part.channel))
   const midi = importMidiSource(backing.bytes)
-  validatePartRoutes(state.parts, describePerformance(state.info, midi).tracks)
+  const { tracks } = describePerformance(state.info, midi)
+  validatePartRoutes(state.parts, tracks)
+  const sounds = carriedSounds(describePerformance(state.info, state.midi, state.sounds).tracks, tracks, backing.layers)
   const key = cubaseSourceKey(original)
   const cprFolder = cprFolderOf(request.folder)
   const wrote = await writeCubaseSource(state.folder, { key, original, backing: backing.bytes, name, warnings: backing.warnings })
   await readCubaseSource(state.folder, key)
   try {
-    const revision = await saveDraft(state.folder, state.revision, { parts: state.parts, changes: midi.changes, insertions: midi.insertions,
+    const revision = await saveDraft(state.folder, state.revision, { parts: state.parts, ...storedSounds(sounds), changes: midi.changes, insertions: midi.insertions,
       ...(midi.orders ? { orders: midi.orders } : {}), source: key }, markSaveEffect)
     if (cprFolder) await replaceFile(join(state.folder, cprFolderFile), JSON.stringify({ folder: cprFolder }))
     return revision
@@ -302,7 +328,7 @@ async function saveDraft(folder, expectedRevision, value, markSaveEffect) {
 
 async function audioCommand(root, state, request, markSaveEffect) {
   const { folder, info, waveform } = state
-  if (request.parts !== undefined || request.edits !== undefined || request.audibleTracks !== undefined) {
+  if (['parts', 'edits', 'sounds', 'audibleTracks'].some(field => request[field] !== undefined)) {
     throw fault('invalid', 'Audio projects accept an audioEdit')
   }
   if (request.op === 'waveform') {
@@ -325,14 +351,9 @@ async function audioCommand(root, state, request, markSaveEffect) {
   return describeAudio(info, waveform, edit, revision)
 }
 
+const publishes = ['new', 'import', 'save', 'save-as', 'reimport']
 export async function studioCommand(projectRoot, request) {
-  if (request?.auditionRange !== undefined) {
-    if (request.op !== 'export' || request.format !== 'midi') throw fault('invalid', 'An audition range requires MIDI export')
-    const file = await dispatch(projectRoot, request)
-    const bytes = await auditionMidi(Buffer.from(file.data, 'base64'), request.auditionRange)
-    return { ...file, data: bytes.toString('base64') }
-  }
-  if (!['save', 'save-as', 'reimport'].includes(request?.op)) return dispatch(projectRoot, request)
+  if (!publishes.includes(request?.op)) return dispatch(projectRoot, request)
   // A failed publication syscall or a lost receipt after publication can
   // leave the user's edit visible. Keep the boundary local to this invocation.
   let disposition = 'rejected'
@@ -355,9 +376,9 @@ async function dispatch(projectRoot, request, markSaveEffect) {
   if (request.op === 'list') return { projects: await studioList(projectRoot) }
   if (['new', 'import'].includes(request.op)) {
     await mkdir(projectRoot, { recursive: true, mode: 0o700 })
-    return createProject(await directory(projectRoot), request)
+    return createProject(await directory(projectRoot), request, null, markSaveEffect)
   }
-  if (!['open', 'save', 'save-as', 'export', 'waveform', 'reimport', 'arrangement', 'waves', 'put_waves', 'levels'].includes(request.op)) {
+  if (!['revision', 'open', 'save', 'save-as', 'export', 'waveform', 'reimport', 'arrangement', 'waves', 'put_waves', 'levels'].includes(request.op)) {
     throw fault('invalid', 'Unknown Studio command')
   }
   const root = await directory(projectRoot)
@@ -366,10 +387,12 @@ async function dispatch(projectRoot, request, markSaveEffect) {
     if (request.op === 'reimport') throw fault('invalid', 'Import a Cubase project again only into a Cubase project')
     if (request.op === 'arrangement') throw fault('invalid', 'Arrangement events are kept for Cubase projects')
     if (['waves', 'put_waves', 'levels'].includes(request.op)) throw fault('invalid', 'Waveform summaries are kept for Cubase projects')
-    return nativeCommand(root, request, { readOwned, markSaveEffect, fork: (midi, parts) => createProject(root, request, {
-      midi, parts, info: { kind: 'midi', sourceName: basename(midi.name) }, original: Buffer.from(midi.original, 'base64'),
+    return nativeCommand(root, request, { readOwned, markSaveEffect, fork: (midi, parts, sounds) => createProject(root, request, {
+      midi, parts, sounds, info: { kind: 'midi', sourceName: basename(midi.name) }, original: Buffer.from(midi.original, 'base64'),
     }, markSaveEffect) })
   }
+  // Which save is the latest, for an editor that has the project open.
+  if (request.op === 'revision') return { revision: hash(await latestDocument((await loadMetadata(root, request.id)).folder)) }
   let state = await readProject(root, request.id, request.op === 'save-as' ? request.revision : undefined)
   if (['save', 'reimport'].includes(request.op) || request.revision !== undefined) {
     if (request.revision !== state.revision) throw fault('conflict', 'Project changed in another editor; reopen to use its latest revision')
@@ -393,23 +416,24 @@ async function dispatch(projectRoot, request, markSaveEffect) {
   if (request.op === 'waveform' || request.audioEdit !== undefined) throw fault('invalid', 'Audio edits require a WAV project')
   const parts = request.parts === undefined ? state.parts : normalizeParts(request.parts)
   const midi = applySourceEdits(info.kind, state.midi, request.edits ?? [])
-  const projection = describePerformance(info, midi)
+  const sounds = request.sounds === undefined ? state.sounds : normalizeSounds(request.sounds)
+  const projection = describePerformance(info, midi, sounds)
   validatePartRoutes(parts, projection.tracks)
   if (request.op === 'save-as') {
     const cubase = state.cubaseSource ? { cprFolder: await cprFolderRead(state.folder) } : {}
-    return createProject(root, request, { ...state, midi, parts, ...cubase }, markSaveEffect)
+    return createProject(root, request, { ...state, midi, parts, sounds, ...cubase }, markSaveEffect)
   }
   if (request.op === 'export') {
     if (request.format === 'original' && original !== null) return { name: info.sourceName, data: original.toString('base64') }
     if (request.format !== 'midi') throw fault('invalid', 'Choose an available export format')
-    const bytes = await performanceMidi(info, midi, parts, request.audibleTracks)
+    const bytes = Buffer.from(await performanceMidi(info, midi, parts, request.audibleTracks, sounds))
     const suffix = bytes.subarray(0, 4).toString('latin1') === 'RIFF' ? '.rmi' : '.mid'
     return { name: info.title.replace(/[\\/]/gu, '-') + suffix, data: bytes.toString('base64') }
   }
   const revision = request.op === 'save' ? await saveDraft(state.folder, state.revision,
-    { parts, changes: midi.changes, insertions: midi.insertions, ...(midi.orders ? { orders: midi.orders } : {}),
+    { parts, ...storedSounds(trackSounds(projection.tracks)), changes: midi.changes, insertions: midi.insertions, ...(midi.orders ? { orders: midi.orders } : {}),
       ...(state.cubaseSource ? { source: state.cubaseSource } : {}) }, markSaveEffect) : state.revision
-  return { id: info.id, title: info.title, kind: info.kind, revision, parts,
+  return { id: info.id, title: info.title, kind: info.kind, revision, parts, midi,
     source: original === null ? null : { name: info.sourceName, data: original.toString('base64') }, ...projection }
 }
 
@@ -490,7 +514,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const code = error.studioCode ?? (error.code === 'ENOENT' ? 'missing' : error.code ? 'unavailable' : 'invalid')
     const message = error.studioCode || !error.code ? error.message : code === 'missing' ? 'Music project not found' : 'Could not access the music project'
     const receipt = { ok: false, code, error: message }
-    if (['save', 'save-as', 'reimport'].includes(request?.op)) receipt.save_disposition = error.studioSaveDisposition ?? 'unconfirmed'
+    if (publishes.includes(request?.op)) receipt.save_disposition = error.studioSaveDisposition ?? 'unconfirmed'
     process.stdout.write(JSON.stringify(receipt) + '\n')
   }
 }

@@ -19,16 +19,27 @@ type calls =
   | Allowed
   | Refused of Runtime_account_access.native_refusal
 
+(** A model to offer, with what a check of it may ask for beside its name. *)
+type model =
+  { model : string
+  ; efforts : Llm_provider.Reasoning_effort.t list option
+      (** The efforts to offer. [Some \[\]] offers none. [None]: nobody says
+          which the model takes, and its client is handed any of them. *)
+  ; thinking_switch : bool
+      (** Whether thinking can be turned on and off
+          ({!Runtime_model_thinking.t}). *)
+  }
+
 type integration =
   { integration_id : string  (** The id the connect request names. *)
   ; display_name : string
-  ; models : string list
+  ; models : model list
       (** The models the service of the provider is known to have: those the
           catalog lists and those its table in runtime.toml describes
-          ({!Runtime_model_offers.of_service}). One that calls no tool, or
-          whose window nobody states, is left out, since a verification
-          refuses it. The steps of the operator's orders add and take away
-          nothing. The model to ask first
+          ({!Runtime_model_offers.of_service}). One that calls no tool, or that
+          an account cannot be asked for ({!Runtime_person_template.question}),
+          is left out, since a verification refuses it. The steps of the
+          operator's orders add and take away nothing. The model to ask first
           ({!Runtime_model_services.first_step}) is at the head. *)
   ; calls : calls
   ; takes_login : bool
@@ -44,6 +55,12 @@ type integration =
     official clients allowed by {!Person_login_target.person_client}
     and HTTP API-key providers allowed by {!Runtime_account_runtime.http_provider_takes_key}. *)
 val of_config : Runtime_schema.config -> integration list
+
+(** {!of_config} of the runtime.toml of [base_path]. It runs on the I/O pool:
+    it reads files, and what each model takes is worked out for every account a
+    person may connect. *)
+val read :
+  base_path:string -> (integration list, Server_runtime_setup_actions.error) result
 
 (** What a start of the routes of people says once about the providers a
     person signs in to. *)
@@ -79,8 +96,9 @@ val start_lines : base_path:string -> string list
 val path : string
 
 (** The answer of [GET path] for a signed-in person:
-    [{"integrations":[{"integration_id":...,"display_name":...,"connect":[...],"models":[...],"calls":"allowed"}]}],
-    where ["connect"] holds how a person connects it: ["login"] for official
+    [{"integrations":[{"integration_id":...,"display_name":...,"connect":[...],"models":[{"model":...,"efforts":[...],"thinking_switch":...}],"calls":"allowed"}]}],
+    where ["efforts"] is [null] when nobody says which efforts the model takes,
+    ["connect"] holds how a person connects it: ["login"] for official
     clients, and ["key"] for one that takes an API key (RFC
     a-persons-api-key-is-their-own-provider-account 3.8 and 3.9),
     and ["calls":"refused","refusal":<code>] for a refused one, where the code

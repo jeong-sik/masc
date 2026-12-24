@@ -11,6 +11,13 @@ type package_status =
 | Package_failed_before_effect
 | Package_outcome_unknown
 
+type transfer =
+| Not_attempted
+| Started
+| Completed
+
+val worker_status : transfer -> bool -> package_status
+
 type event =
 | Dispatch_recorded
 | Dispatch_record_failed

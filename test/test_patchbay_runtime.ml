@@ -749,7 +749,9 @@ module FC = Patchbay_first_class
 (* A new trigger_fact constructor stops this match from compiling. Give it a
    row in [cases] below: the row checks how the Keeper reads it. A schedule
    tick has none: it is queued as the scheduled work it carries, with the
-   schedule's own message, and not as a sentence about an event. *)
+   schedule's own message, and not as a sentence about an event. A guest's
+   message and the answer to it have none either: no cable of theirs ends in
+   a Keeper's inbox. *)
 let _every_fact_has_a_row : S.trigger_fact -> unit = function
   | S.Tool_called _ | S.Tool_succeeded _ | S.Tool_failed _
   | S.Turn_closed | S.Approval _ | S.Task_submitted | S.Task_created
@@ -759,7 +761,8 @@ let _every_fact_has_a_row : S.trigger_fact -> unit = function
   | S.Addon_output_committed _ | S.Addon_action_completed _ | S.Schedule_tick _
   | S.Group_all_idle
   | S.Board_post_published | S.Board_comment_published | S.Board_upvoted
-  | S.Fusion_settled | S.Fusion_degraded | S.Walk_ended _ | S.Check_ended _ ->
+  | S.Fusion_settled | S.Fusion_degraded | S.Walk_ended _ | S.Check_ended _
+  | S.Connector_message _ | S.Connector_answer _ ->
       ()
 
 let slug raw =
@@ -2075,22 +2078,24 @@ let json =
     (fun ppf value -> Format.pp_print_string ppf (Yojson.Safe.to_string value))
     Yojson.Safe.equal
 
-(* What Query.patchbay answers for each cable of the one patch, by cable id. *)
-let queried_cables ~config =
+(* What Query.patchbay answers for each cable of the one patch, by cable id,
+   with [waiting] as the fields asked of the rows still in a queue. *)
+let queried_cables_with ~waiting ~config =
   let response =
     Masc.Graphql_api.handle_query ~config
       ~caller:(Masc_test_deps.operator_caller ())
       ~allow_mutations:false
       ~query:
-        {|{ patchbay {
+        ({|{ patchbay {
               passageRecord { readError unreadableLineCount unreadQueues }
               patches { cables {
                 id lastSubjectKey lastFiredAt
                 passage {
                   deliveredCount alreadyHeldCount
                   undelivered { reason count }
-                  waiting { rowCount }
-                } } } } }|}
+                  waiting { |}
+        ^ waiting ^ {| }
+                } } } } }|})
       ()
   in
   (match response.status with
@@ -2112,6 +2117,8 @@ let queried_cables ~config =
         (fun cable -> (to_string (member "id" cable), cable))
         (to_list (member "cables" patch))
   | patches -> Alcotest.failf "expected one patch, got %d" (List.length patches)
+
+let queried_cables ~config = queried_cables_with ~waiting:"rowCount" ~config
 
 (* A Task submission told through the hook the backlog calls, on two cables:
    one to a Keeper, one to a name no Keeper has. The first adds a queue row
@@ -2209,6 +2216,87 @@ let test_a_delivery_is_a_line_of_the_passage_record () =
   Alcotest.check json "a cable moved to another port has no line and no row"
     no_line
     (member "passage" (List.assoc "c-told" changed))
+
+(* A row stays in the queue until the turn that took it ends, so the answer
+   says which rows a running turn has: the cable that added one is at work.
+   Another cable to the same Keeper is not, and neither is any cable during a
+   turn the Keeper's own cadence started. *)
+let test_a_cable_names_the_running_turn_that_took_its_row () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  write_carry_patch ~config_root ~name:"told"
+    [ carry_cable ~id:"c-submitted" ~from:"domain:tasks.out.task_submitted"
+        ~to_:"keeper:watcher.in.inbox"
+    ; carry_cable ~id:"c-done" ~from:"domain:tasks.out.task_done"
+        ~to_:"keeper:watcher.in.inbox"
+    ];
+  let base_path = config.base_path in
+  Fun.protect
+    ~finally:(fun () -> Masc.Keeper_registry.For_testing.clear ())
+    (fun () ->
+      register_running ~config "watcher";
+      with_installed_runtime ~config (fun () ->
+          publish_committed_move
+            config
+            (submitted_move ~agent_name:"worker-1" ~task_id:"task-7" ()) ());
+      let taken =
+        match
+          Masc.Keeper_registry_event_queue.snapshot_result ~base_path "watcher"
+        with
+        | Error detail -> Alcotest.fail detail
+        | Ok queue ->
+            List.map
+              (fun (stimulus : Keeper_event_queue.stimulus) -> stimulus.payload)
+              (Keeper_event_queue.to_list queue)
+      in
+      Alcotest.(check int) "the watcher's queue holds one row" 1
+        (List.length taken);
+      let waiting_at cable_id =
+        let cable =
+          List.assoc cable_id
+            (queried_cables_with ~waiting:"rowCount turns { keeperName startedAt }"
+               ~config)
+        in
+        Yojson.Safe.Util.(member "waiting" (member "passage" cable))
+      in
+      let row_with_no_turn = Yojson.Safe.from_string {|{"rowCount":1,"turns":[]}|} in
+      let no_row = Yojson.Safe.from_string {|{"rowCount":0,"turns":[]}|} in
+      let during wake check_answer =
+        let observation_token = Masc.Keeper_turn_observation_token.fresh () in
+        Masc.Keeper_registry.mark_turn_started ~observation_token ~base_path
+          ~wake ~turn_id:1 "watcher";
+        check_answer ();
+        Masc.Keeper_registry.mark_turn_finished ~observation_token ~base_path
+          "watcher"
+      in
+      Alcotest.check json "a row no turn has taken" row_with_no_turn
+        (waiting_at "c-submitted");
+      during Masc.Keeper_registry.Proactive_tick (fun () ->
+          Alcotest.check json "a turn that took no row lights no cable"
+            row_with_no_turn
+            (waiting_at "c-submitted"));
+      during (Masc.Keeper_registry.Woken taken) (fun () ->
+          let started_at =
+            match Masc.Keeper_registry.get ~base_path "watcher" with
+            | Some { current_turn_observation = Some turn; _ } -> turn.started_at
+            | Some { current_turn_observation = None; _ } | None ->
+                Alcotest.fail "the watcher is in no turn"
+          in
+          Alcotest.check json "the cable that added the row names the turn"
+            (`Assoc
+               [ ("rowCount", `Int 1)
+               ; ( "turns"
+                 , `List
+                     [ `Assoc
+                         [ ("keeperName", `String "watcher")
+                         ; ("startedAt", `Float started_at)
+                         ]
+                     ] )
+               ])
+            (waiting_at "c-submitted");
+          Alcotest.check json "the Keeper's other cable does not" no_row
+            (waiting_at "c-done"));
+      Alcotest.check json "the turn's end leaves no turn" row_with_no_turn
+        (waiting_at "c-submitted"))
 
 (* A group nobody is found in is not called empty while a Keeper's
    declaration does not load: that Keeper may name the group. *)
@@ -2374,7 +2462,15 @@ let test_reused_cable_id_keeps_passage_lines_apart_by_ends () =
   Alcotest.(check int) "old ends total counts only old wiring" 2 for_old.total;
   match
     Masc.Patchbay_passage_store.waiting ~masc_root
-      ~pending:[ ("alpha", "ev-old-1", now -. 3.0) ]
+      ~pending:
+        [
+          {
+            Patchbay_passage.keeper = "alpha";
+            event_id = "ev-old-1";
+            arrived_at = now -. 3.0;
+            turn_started_at = None;
+          };
+        ]
   with
   | Error detail -> Alcotest.failf "waiting: %s" detail
   | Ok waitings ->
@@ -3794,6 +3890,8 @@ let () =
         ; Alcotest.test_case
             "a reused cable id keeps passage lines and waiting apart by ends"
             `Quick test_reused_cable_id_keeps_passage_lines_apart_by_ends
+        ; Alcotest.test_case "a cable names the running turn that took its row"
+            `Quick test_a_cable_names_the_running_turn_that_took_its_row
         ; Alcotest.test_case "an unread declaration is not an empty group"
             `Quick test_an_unread_declaration_is_not_an_empty_group
         ] )

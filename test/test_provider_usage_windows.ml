@@ -617,6 +617,7 @@ let utilization_to_string : Usage.utilization -> string = function
 let role_to_string : Usage.window_role -> string = function
   | Gates_model_calls -> "gates"
   | Counts_other_use -> "other"
+  | Display_only_credit -> "display_only_credit"
   | Unclassified_limit -> "unclassified"
 ;;
 
@@ -978,9 +979,13 @@ let test_kimi_coding_usages () =
 
 let test_kimi_booster_wallet () =
   check (list string) "the real wallet shape retains its CNY balance"
-    [ "limit=- label \"booster credit balance\" credit CNY total=175 remaining=103.367 resets=- role=other" ]
+    [ "limit=- label \"booster credit balance\" credit CNY total=175 remaining=103.367 resets=- role=display_only_credit" ]
     (decoded_windows Usage.decode_kimi_coding_usages ~source:"kimi_coding.usages"
        kimi_coding_booster_response);
+  check string "window_role_to_string for Display_only_credit"
+    "display_only_credit" (Usage.window_role_to_string Usage.Display_only_credit);
+  check bool "window_role_of_string roundtrips display_only_credit" true
+    (Usage.window_role_of_string "display_only_credit" = Some Usage.Display_only_credit);
   (match decode_ok (Usage.decode_kimi_coding_usages (Yojson.Safe.from_string kimi_coding_booster_response)) with
    | { Usage.windows = [{ utilization = Credit_balance { currency = "CNY"; total = Some 175.0; remaining }; _ }]; _ } ->
        check (float 0.0000001) "fixed-point precision is retained" 103.367039 remaining
@@ -995,7 +1000,7 @@ let test_kimi_booster_wallet () =
    | { Usage.windows = [] | _ :: _ :: _; _ } ->
      fail "the booster wallet did not decode as one Credit_balance");
   check (list string) "missing amountLeft means an exhausted wallet"
-    [ "limit=- label \"booster credit balance\" credit CNY total=175 remaining=0 resets=- role=other" ]
+    [ "limit=- label \"booster credit balance\" credit CNY total=175 remaining=0 resets=- role=display_only_credit" ]
     (decoded_windows Usage.decode_kimi_coding_usages ~source:"kimi_coding.usages"
        {|{"limits":[],"booster_wallet":{"balance":{"type":"BOOSTER","amount":"17500000000","unit":"UNIT_CURRENCY"},"monthlyUsed":{"currency":"CNY","priceInCents":"17500"}}}|});
   check (list string) "an empty wallet or another balance type adds no credit" []
@@ -1615,6 +1620,16 @@ let test_antigravity_usage () =
     (refused Usage.decode_antigravity_usage
        (antigravity_answer
           [ {|{"id":"b","window":"5h","remaining_fraction":0.5,"reset_time":"tomorrow"}|} ]));
+  check string "first malformed bucket keeps both nonzero indices"
+    "antigravity-usage.command.data.groups[1].buckets[1].remaining_fraction must be within 0..1"
+    (refused Usage.decode_antigravity_usage
+       {|{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[
+         {"name":"first","buckets":[{"id":"a","window":"5h","remaining_fraction":0.7}]},
+         {"name":"second","buckets":[
+           {"id":"b","window":"weekly","remaining_fraction":0.3},
+           {"id":"c","window":"5h","remaining_fraction":2},
+           {"id":"d","window":"daily","remaining_fraction":0.4}]}
+       ]}}}|});
   check string "one bucket id stated twice is refused"
     "antigravity-usage.command.data states the window (limit b, 5h) twice"
     (refused Usage.decode_antigravity_usage
@@ -2901,7 +2916,7 @@ let test_pool_changes_the_selected_path () =
   check (list string) "declaration order returns at the boundary"
     [ selected.id; sibling.id; selected.id ] (order reset);
   let reading = Runtime_standing.reader ~now ~rest_sec in
-  let read candidate = reading ~key_missing:false ~scope candidate in
+  let read candidate = reading ~credential:Runtime_standing.Usable ~scope candidate in
   ignore (read sibling.candidate_backpressure);
   let cleared = antigravity_answer [ {|{"id":"3p-weekly","window":"weekly","remaining_fraction":1}|} ] in
   observe (now +. 1.) cleared;

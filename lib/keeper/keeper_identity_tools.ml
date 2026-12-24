@@ -629,7 +629,9 @@ let stale_catalog_sign = function
      | Some (Mcp_error_code.Provider_timeout) | Some (Mcp_error_code.Tool_dispatch_failure)
      | Some (Mcp_error_code.Backpressure_shed) | Some (Mcp_error_code.Session_evicted)
      | Some (Mcp_error_code.Insufficient_scope)
-     | Some (Mcp_error_code.Header_mismatch) | Some (Mcp_error_code.Unsupported_protocol_version)
+     | Some (Mcp_error_code.Header_mismatch)
+     | Some (Mcp_error_code.Missing_required_client_capability)
+     | Some (Mcp_error_code.Unsupported_protocol_version)
      | Some (Mcp_error_code.Quiet _) -> None)
   | Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed -> Some Schema_refused_before_send
   | Mcp_client.Before_tool_call Mcp_client.Tool_not_in_catalog -> Some Tool_absent_before_send
@@ -2375,6 +2377,7 @@ type service_state =
    not a call to a provider. Read once for the turn, not once per
    provider. *)
 let service_states ~base_path ~keeper_name =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let switched_off = Keeper_identity_switch.disabled_providers_for_keeper ~base_path ~keeper_name in
   let attached ~provider ~choice accounts =
     (* Each account's catalog, read once. One that does not read is
@@ -2445,6 +2448,9 @@ let offering_of_service (service : attached_service) =
 ;;
 
 let for_turn ~base_path ~keeper_name =
+  let states = service_states ~base_path ~keeper_name in
+  (* Every attached tool's schema is read into its typed form here. *)
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
   List.fold_left
     (fun acc state ->
        match state with
@@ -2466,7 +2472,7 @@ let for_turn ~base_path ~keeper_name =
          { offered = acc.offered @ offering.offered
          ; unusable = acc.unusable @ offering.unusable })
     { offered = []; unusable = [] }
-    (service_states ~base_path ~keeper_name)
+    states
 ;;
 
 (* Whether a read can reach the service a call names, right now, and through

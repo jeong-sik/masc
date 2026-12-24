@@ -45,8 +45,6 @@ let install_agent_core_tool_guidance () =
     ; Prompt_names.agent_core_unknown_tool_extra_characters
     ; Prompt_names.agent_core_unknown_tool_not_bare_with_closest
     ; Prompt_names.agent_core_unknown_tool_not_bare
-    ; Prompt_names.agent_core_handoff_description
-    ; Prompt_names.agent_core_handoff_prompt_param_description
     ]
   in
   let missing =
@@ -106,18 +104,6 @@ let install_agent_core_tool_guidance () =
               Prompt_names.agent_core_unknown_tool_not_bare
               []
               ~fallback:(defaults.unknown_tool_not_bare ()))
-      ; handoff_description =
-          (fun ~name ~description ->
-            render
-              Prompt_names.agent_core_handoff_description
-              [ "name", name; "description", description ]
-              ~fallback:(defaults.handoff_description ~name ~description))
-      ; handoff_prompt_param_description =
-          (fun () ->
-            render
-              Prompt_names.agent_core_handoff_prompt_param_description
-              []
-              ~fallback:(defaults.handoff_prompt_param_description ()))
       })
 ;;
 

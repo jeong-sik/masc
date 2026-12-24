@@ -41,6 +41,12 @@ val rfc3339_of_unix_checked : float -> (string, format_error) result
     and dates outside the four-digit RFC 3339 year range. Use this for an
     externally supplied timestamp that may exceed the supported calendar. *)
 
+val rfc3339_of_unix_exact : float -> string option
+(** Render UTC seconds that parse back to the same instant. Whole seconds
+    keep the whole-second spelling. Fractions start at milliseconds and
+    use finer precision as needed. Return [None] when the calendar or
+    Ptime's precision cannot express the observation exactly. *)
+
 val parse_rfc3339 : ?strict:bool -> string -> (float, parse_error) result
 (** [parse_rfc3339 ~strict value] parses [value] onto the UTC timeline and
     returns Unix seconds. [strict] defaults to [true]. When [strict=false],

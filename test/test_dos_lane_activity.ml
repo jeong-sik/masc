@@ -34,7 +34,7 @@ let rejected name = function
   | Error error -> failf "%s: unexpected %s" name (Dos_lane.error_to_string error)
   | Ok _ -> fail (name ^ " ran while off")
 let slot = match Machine_checkpoint.slot_of_string "retained" with Ok slot -> slot | Error error -> fail error
-let named = match Dos_lane.classify_slot slot with Dos_lane.Named named -> named | _ -> fail "retained is a name a caller chose"
+let named = match Dos_lane.classify_slot slot with Dos_save_laws.Named named -> named | _ -> fail "retained is a name a caller chose"
 let test_off_retains () = with_machine @@ fun directory saves checkpoints load ->
   let before = require (Dos_lane.capture_with_identity ()) in
   current := Machine_configuration.Disabled;

@@ -36,12 +36,13 @@ let command (m : Model.t) : Models_request.t -> Cmd.t =
   | Hang_up -> Cmd.Hang_up_models
   | Write_to_login { attempt; login; input } ->
       post (Cmd.Post_model_login { attempt; login; request = Write input })
+  | Look_up_login { attempt; login } -> get (Cmd.Get_model_login { attempt; login })
   | Stop_login { attempt; login } ->
       post (Cmd.Post_model_login { attempt; login; request = Stop })
-  | Replace_key { account; key; revision } ->
-      post (Cmd.Post_model_account_key { account; key; revision })
-  | Remove_login { service; login } ->
-      post (Cmd.Post_model_login_removal { service; login })
+  | Replace_key { attempt; account; key; revision } ->
+      post (Cmd.Post_model_account_key { attempt; account; key; revision })
+  | Remove_login { attempt; service; login } ->
+      post (Cmd.Post_model_login_removal { attempt; service; login })
   | List_models { account } -> post (Cmd.Post_model_listing { account })
   | Open_page page -> Cmd.Open_external_url page
   | Copy text -> Cmd.Copy_clipboard text
@@ -59,6 +60,9 @@ let read_when_shown (m : Model.t) =
 
 let changed (m : Model.t) =
   read_when_shown (with_models (Models_store.invalidate m.runtime.models) m)
+
+let reached_again (m : Model.t) =
+  if Models_store.could_not_read m.runtime.models then changed m else (m, [])
 
 let wake (m : Model.t) =
   match Models_store.due ~now:m.freshness.last_wall_unix m.runtime.models with
@@ -82,10 +86,10 @@ let arrived ~now result (m : Model.t) =
 
 (* {1 Saving} *)
 
-(* Whether the server may have saved the change although it did not say so. A
-   request that never reached the server, or that it declined before looking
-   at the change, saved nothing. *)
-let may_be_saved (err : Msg.http_error) =
+(* Whether the server may have done what it was asked although it did not say so.
+   With a request that never reached it, or that it declined before looking at what
+   was in it, it did nothing. *)
+let may_be_done (err : Msg.http_error) =
   match err with
   | Workspace_mismatch _
   | Transport
@@ -108,7 +112,7 @@ let answered ~now result (m : Model.t) =
   | Ok answer -> act (Models_store.answered (Ok answer) m.runtime.models) m
   | Error err ->
       let failure : Models_save.failure =
-        { reason = Msg.http_error_reason err; may_be_saved = may_be_saved err }
+        { reason = Msg.http_error_reason err; may_be_saved = may_be_done err }
       in
       let models, requests =
         Models_store.answered (Error failure) m.runtime.models
@@ -128,7 +132,11 @@ let take ~now ~ko ~en (step : ('a, Say.t) result -> Models_joining.step) result
   match result with
   | Ok answer -> act (step (Ok answer) m.runtime.models) m
   | Error err ->
-      let reason = Msg.http_error_reason err in
+      let reason =
+        if Msg.is_runtime_account_changed err then
+          Models_notice.account_changed m.runtime.models
+        else Msg.http_error_reason err
+      in
       let m, cmds = act (step (Error reason) m.runtime.models) m in
       let m, more = Update_reply_failure.err_reply ~now ~source ~ko ~en ~fail:Fun.id err m in
       (m, cmds @ more)
@@ -137,20 +145,24 @@ let connections ~now =
   take ~now ~ko:"연결할 계정 찾기" ~en:"Finding accounts to connect"
     Models_joining.connections
 
-let key_replaced ~now ~account =
+let key_replaced ~now ~attempt =
   take ~now ~ko:"계정 키 바꾸기" ~en:"Replacing the key of an account"
-    (Models_joining.key_replaced ~account)
+    (Models_joining.key_replaced ~attempt)
 
 (* A login that is not stopped here ends when the server sees that nobody
    follows it. *)
 let login_took ~now ~attempt (request : Wire_model_login.request) result m =
   match request with
   | Stop -> (m, [])
-  | Write _ ->
+  | Write input ->
       take ~now ~ko:"로그인 창에 쓰기" ~en:"Writing to a login"
-        (Models_joining.login_took ~attempt) result m
+        (Models_joining.login_took ~attempt input) result m
 
-let login_removed ~now (result : (unit, Msg.http_error) result) =
+let login_known ~now ~attempt ~login =
+  take ~now ~ko:"로그인 상태 확인" ~en:"Looking a login up"
+    (Models_joining.login_known ~attempt ~login)
+
+let login_removed ~now ~attempt ~service (result : (unit, Msg.http_error) result) =
   let result =
     match result with
     (* It was gone before this. *)
@@ -159,7 +171,8 @@ let login_removed ~now (result : (unit, Msg.http_error) result) =
         ((Http_error _ | Transport _ | Workspace_mismatch _ | Decode_error _) as err) ->
         Error err
   in
-  take ~now ~ko:"남은 로그인 지우기" ~en:"Removing a login" Models_joining.login_removed
+  take ~now ~ko:"남은 로그인 지우기" ~en:"Removing a login"
+    (Models_joining.login_removed ~attempt ~service)
     result
 
 let told ~now ~attempt (news : Msg.models_news) (m : Model.t) =
@@ -170,14 +183,21 @@ let told ~now ~attempt (news : Msg.models_news) (m : Model.t) =
         (Models_joining.login_ended ~attempt) result m
   | Check_told event -> act (Models_joining.check_told ~attempt event m.runtime.models) m
   | Check_ended result ->
+      let may_be_asked =
+        match result with Ok () -> true | Error err -> may_be_done err
+      in
       take ~now ~ko:"모델 불러 보기" ~en:"Asking models for an answer"
-        (Models_joining.check_ended ~attempt) result m
+        (Models_joining.check_ended ~attempt ~may_be_asked)
+        result m
 
 let listed ~now ~account =
   take ~now ~ko:"서버의 모델 목록 묻기" ~en:"Asking a server for its models"
     (Models_joining.listed ~account)
 
 (* {1 The rest} *)
+
+let in_workspace (identity : Wire_common.workspace_identity) (m : Model.t) =
+  with_models (Models_store.in_workspace identity m.runtime.models) m
 
 let lost (m : Model.t) =
   let reason = Say.make ~ko:"연결이 바뀌었습니다" ~en:"The connection changed" in
@@ -201,7 +221,20 @@ let press event (m : Model.t) =
       (fun done_ -> act done_ m)
       (Models_keys.press ~page:(page m) event m.runtime.models)
 
+type pasted = Not_here | Here of Model.t
+
+let no_paste_now =
+  Say.make ~ko:"지금은 붙여 넣을 수 없습니다. 칸이 열리면 다시 붙여 넣으세요."
+    ~en:"Nothing can be pasted now. Paste it again when there is a field for it."
+
+(* What is pasted while something is open over the list can be a key. It goes in
+   there or nowhere: the message field would keep it and send it. *)
 let paste text (m : Model.t) =
-  if Model.models_types_text m then
-    Some (with_models (Models_keys.paste text m.runtime.models) m)
-  else None
+  let is_for_another_field = Drafts.is_focused m.drafts || m.nav.filter_focused in
+  if is_for_another_field || not (Model.models_in_front m) then Not_here
+  else
+    match Models_keys.paste text m.runtime.models with
+    | Nothing_open -> Not_here
+    | Taken models when Model.models_takes_keys m -> Here (with_models models m)
+    | Taken _ | Not_taken ->
+        Here (with_models (Models_store.tell no_paste_now m.runtime.models) m)

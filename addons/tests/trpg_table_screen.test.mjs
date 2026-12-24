@@ -3,26 +3,17 @@
 // columns the way the package does, and what it takes from themes.json.
 // Run: node --test addons/tests/trpg_table_screen.test.mjs
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import {
   CELL_HEIGHT, MARGIN_Y, PICTURE_SCALE, arrived, campaignOf, campaignPage, cells, coloured, cssOf, deck, face, framesPath,
   inkOf, live, pause, picturesPath, play, rebased, rolled, rolls, screenSize, seek, step, themeOf, tick, wideBy, withSpeed,
 } from '../trpg-table/screen/play.mjs'
 
-const PACKAGE = fileURLToPath(new URL('../trpg-table/', import.meta.url))
-// The package imports the add-ons' shared modules (records.py) from the folder above it.
-const ADDONS = fileURLToPath(new URL('../', import.meta.url))
+/** What the worker answers to /api/layout, which test/test_trpg_table_screen.ml holds to this file. */
+const LAYOUT = JSON.parse(readFileSync(new URL('../../test/fixtures/trpg_table/layout.json', import.meta.url), 'utf-8'))
 /** The themes as the worker serves them. @type {import('../trpg-table/screen/play.mjs').Themes} */
 const THEMES = JSON.parse(readFileSync(new URL('../trpg-table/screen/themes.json', import.meta.url), 'utf-8'))
-
-/** What the package's own Python answers to [code]. `-B` keeps it from writing into the package. */
-function python(/** @type {string} */ code) {
-  return JSON.parse(execFileSync('python3', ['-B', '-c', code],
-    { cwd: PACKAGE, encoding: 'utf-8', env: { ...process.env, PYTHONPATH: ADDONS } }))
-}
 
 /** @returns {import('../trpg-table/screen/play.mjs').Die} */
 function die(/** @type {Partial<import('../trpg-table/screen/play.mjs').Die>} */ fields = {}) {
@@ -127,28 +118,22 @@ test('only a move of one frame forward rolls the dice', () => {
   assert.equal(rolls(4, 4), false)
 })
 
-test('the page counts columns the way the package does', () => {
-  const samples = ['HP ██████░░░░ 12/20', '── 파티 ──', '  trpg-brin  문을 찬다', '≈ 항해 · 🐉 dragon',
-    '全角ＡＢＣ and ｶﾀｶﾅ', '']
-  const counted = python(`import json, sys
-from screen import layout, width
-print(json.dumps({"wide": layout()["wide"], "widths": [width(t) for t in json.loads(sys.argv[1])]}))`
-    .replace('sys.argv[1]', JSON.stringify(JSON.stringify(samples))))
-  const isWide = wideBy(counted.wide)
-  const columns = samples.map((text) => {
-    const placed = cells(text, isWide)
-    const last = placed.at(-1)
-    return last === undefined ? 0 : last.column + (isWide(last.code) ? 2 : 1)
-  })
-  assert.deepEqual(columns, counted.widths)
+test('the page counts two columns for each letter that the package counts two for', () => {
+  /** @type {[string, number][]} */
+  const samples = [['HP ██████░░░░ 12/20', 19], ['── 파티 ──', 10], ['  trpg-brin  문을 찬다', 22],
+    ['≈ 항해 · 🐉 dragon', 18], ['全角ＡＢＣ and ｶﾀｶﾅ', 19], ['', 0]]
+  const isWide = wideBy(LAYOUT.wide)
+  for (const [text, width] of samples) {
+    const last = cells(text, isWide).at(-1)
+    assert.equal(last === undefined ? 0 : last.column + (isWide(last.code) ? 2 : 1), width, text)
+  }
 })
 
 test('every theme has a colour for each ink the package writes and for the page around the canvas', () => {
-  const inks = python('import json\nfrom themes import Ink\nprint(json.dumps([ink.value for ink in Ink]))')
-  assert.ok(inks.length > 0)
+  const inks = ['white', 'grey', 'cyan', 'yellow', 'green', 'red']
   for (const name of Object.keys(THEMES.themes)) {
     const theme = themeOf(THEMES, name)
-    for (const colour of [...inks.map((/** @type {string} */ ink) => inkOf(theme, ink)), ...Object.values(cssOf(theme))]) {
+    for (const colour of [...inks.map((ink) => inkOf(theme, ink)), ...Object.values(cssOf(theme))]) {
       assert.match(colour, /^#[0-9a-f]{6}$/, name)
     }
   }
@@ -176,9 +161,7 @@ test('the page names a campaign by one whole number, and reads and links its fra
 })
 
 test('a scene\'s picture stands above the lines, in the middle, each cell of its grid a square', () => {
-  // The grid is the one the package draws on (pictures.py), as /api/layout says it.
-  const grid = /** @type {{ width: number, height: number }} */ (python(
-    'import json, screen; print(json.dumps(screen.layout()["picture"]))'))
+  const grid = /** @type {{ width: number, height: number }} */ (LAYOUT.picture)
   const drawn = screenSize(78, 3, [], grid)
   const plain = screenSize(78, 3, [], null)
   assert.equal(drawn.width, plain.width)

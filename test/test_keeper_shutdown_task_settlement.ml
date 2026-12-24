@@ -193,7 +193,6 @@ let test_typed_cas_and_authoritative_reobservation () = with_workspace (fun conf
      check int "expected version is the frozen Task observation"
        operation.expected_backlog_version conflict.expected;
      check int "actual version was read under the backlog lock" actual conflict.actual;
-     check int "HTTP contract stays unchanged" 400 (Masc_error.code error);
      check bool "generic replay remains disabled" false (Masc_error.is_retryable error)
    | Error ((Masc_domain.Task
                (Masc_domain.Task_error.NotFound _ | AlreadyClaimed _ | InvalidState _

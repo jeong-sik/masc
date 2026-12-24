@@ -2409,6 +2409,50 @@ let test_history_search_order () =
     (search "amber gamma")
 ;;
 
+(* The turn read the end of its saved history only. *)
+let test_history_search_goes_on_before_the_messages_the_turn_read () =
+  with_temp_dir
+  @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "history-tail" in
+  let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+  let session_dir = Masc.Keeper_types_support.keeper_session_dir config trace_id in
+  Closed_turns_fixture.save ~keeper_name:meta.name ~session_dir ~session_id:trace_id
+    (Closed_turns_fixture.exchanges ~session_id:trace_id 3)
+    [ 2; 4; 6 ];
+  let history =
+    match
+      Masc.Keeper_turn_history.load ~keeper_name:meta.name ~session_dir ~session_id:trace_id ~from:4
+    with
+    | Ok history -> history
+    | Error error ->
+      Alcotest.fail (Masc.Keeper_checkpoint_store.checkpoint_load_error_to_string error)
+  in
+  Alcotest.(check int) "the turn read the last exchange" 4
+    (Masc.Keeper_turn_history.first_message history);
+  let ctx_work = Masc.Keeper_context_runtime.context_of_turn_history history in
+  let search ~limit query =
+    Runtime.keeper_memory_search_json ~config ~meta ~ctx_work
+      ~args:(`Assoc [ "source", `String "history"; "query", `String query; "limit", `Int limit ])
+    |> Yojson.Safe.from_string
+  in
+  Alcotest.(check (list string)) "the whole saved history is searched, newest first"
+    [ "saved question 3"; "saved question 2"; "saved question 1" ]
+    (string_list_field "matches" (search ~limit:10 "saved question"));
+  Alcotest.(check (list string)) "up to the limit"
+    [ "saved question 3"; "saved question 2" ]
+    (string_list_field "matches" (search ~limit:2 "saved question"));
+  Sys.remove (Masc.Keeper_checkpoint_store.agent_core_checkpoint_path ~session_dir ~session_id:trace_id);
+  let unread = search ~limit:10 "question 1" in
+  let open Yojson.Safe.Util in
+  Alcotest.(check (list string)) "a message that could not be read is not found" []
+    (string_list_field "matches" unread);
+  Alcotest.(check bool) "the answer says what was not read" true
+    (member "saved_history" (member "history_read_errors" unread) <> `Null);
+  Alcotest.(check bool) "and does not say that nothing matches" true
+    (member "no_match" unread = `Null)
+;;
+
 let test_history_search_reports_read_errors ~malformed () =
   with_temp_dir
   @@ fun base_path ->
@@ -3940,8 +3984,11 @@ let test_automatic_recall_versions_only_the_ordinary_facts_that_fit () =
     { (fact "deployment requires an amber database") with
       category = Code_change; first_seen = 100.125; last_seen = 100.125 }
   in
-  let second = { (fact "rollout requires an overnight hold") with category = Constraint } in
-  let overflow = fact ("oversized claim " ^ String.make Digest.default_max_rendered_bytes 'x') in
+  let second =
+    { (fact "rollout requires an overnight hold") with
+      category = Constraint; first_seen = 100.0; last_seen = 100.0 }
+  in
+  let overflow = fact ("oversized claim " ^ String.make (Digest.max_rendered_bytes ()) 'x') in
   let personal =
     { (fact "personal deployment note") with basis = personal_memory_fixture_basis () }
   in
@@ -3977,6 +4024,16 @@ let test_automatic_recall_versions_only_the_ordinary_facts_that_fit () =
      && contains ~needle:"+1 more fact(s)" initial.text);
   Alcotest.(check bool) "the oversized and personal claims are absent" false
     (contains ~needle:"oversized claim" initial.text || contains ~needle:personal.claim initial.text);
+  (match initial.memory_block with
+   | None -> Alcotest.fail "expected the division of the rendered block"
+   | Some block ->
+     Alcotest.(check string) "the head, the rows and the tail are the text sent" initial.text
+       (block.memory_head
+        ^ String.concat "" (List.map snd block.memory_rows)
+        ^ block.memory_tail);
+     Alcotest.(check (list string)) "one row for each fact carried inline"
+       initial.inline_memory_ids
+       (List.map fst block.memory_rows));
   let touched = { first with last_seen = 100.875 } in
   let touched_digest = write [ personal; overflow; second; touched ] in
   let next = render () in
@@ -5298,6 +5355,8 @@ let () =
             test_history_search_limits_distinct_matches
         ; tool_case "history search orders selected messages" `Quick
             test_history_search_order
+        ; tool_case "history search goes on before the messages the turn read" `Quick
+            test_history_search_goes_on_before_the_messages_the_turn_read
         ; tool_case "history search reports malformed rows" `Quick
             (test_history_search_reports_read_errors ~malformed:true)
         ; tool_case "history search reports unreadable files" `Quick

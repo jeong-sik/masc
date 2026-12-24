@@ -183,7 +183,7 @@ module Failure = struct
 end
 
 module History_scope = struct
-  type t = All | Open_debt_only
+  type t = Quiz_course_laws.scope = All | Open_debt_only
 
   let to_string = function All -> "all" | Open_debt_only -> "open_debt_only"
   let of_string = function "all" -> Some All | "open_debt_only" -> Some Open_debt_only | _ -> None

@@ -518,6 +518,11 @@ let handle_record_failure ~queue_ops prepared cause =
 let handle_stopped ~queue_ops prepared
   : (semantic_rejection, flow_callback_error) Exact_lane_slots.stop -> unit
   = function
+  | Exact_lane_slots.Cli_rerouted _ ->
+    record_outcome Execution_failed;
+    settle_current_or_signal ~queue_ops prepared.entry
+      ~reason:"The official client rerouted the requested turn"
+      ~cause:Exact_flow_execution_failed
   | Exact_lane_slots.Http_stopped
       { slot_id = _; error = Exact_output.Flow_execution_terminal { cause; _ } } ->
     handle_flow_error ~queue_ops prepared cause

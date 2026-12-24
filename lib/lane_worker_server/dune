@@ -1,0 +1,8 @@
+(include_subdirs no)
+
+;; The MCP server of a Lane worker that measures its replies.
+
+(library
+ (name lane_worker_server)
+ (public_name masc.lane_worker_server)
+ (libraries eio masc.lane_worker_reply mcp_protocol mcp_protocol.eio yojson))

@@ -162,19 +162,13 @@ let snapshot () : Channel_gate_connector.snapshot =
               }
         }
   ; details =
-      [ "capabilities", Channel_gate_connector_capability.all_json
-      ; "status_source", `String "in_process_gateway"
+      [ "status_source", `String "in_process_gateway"
       ; "workspace_ids", `List (List.map (fun id -> `String id) workspace_ids)
       ; "pid", `Int (if available then Unix.getpid () else 0)
       ]
-  ; descriptor_details = []
   }
 
 let status_json () = Channel_gate_connector.snapshot_status_json ~channel (snapshot ())
-
-let connector_json () =
-  Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name ~channel
-    (snapshot ())
 
 type reach =
   | Through_own_app of { team_id : string }

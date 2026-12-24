@@ -270,33 +270,6 @@ next_step "masc_board_reaction"
 r_reaction="$(call_tool 5031 "masc_board_reaction" "$(jq -cn --arg post_id "$post_id" --arg user_id "$AGENT_NAME" --arg emoji "$board_reaction_emoji" '{target_type:"post",target_id:$post_id,user_id:$user_id,emoji:$emoji}')")"
 expect_ok "masc_board_reaction" "$r_reaction"
 
-next_step "masc_board_curation_read"
-r_curation_read="$(call_tool 5032 "masc_board_curation_read" '{}')"
-expect_ok "masc_board_curation_read" "$r_curation_read"
-
-next_step "masc_board_curation_submit"
-r_curation_submit="$(
-  call_tool 5033 "masc_board_curation_submit" "$(
-    jq -cn \
-      --arg submitted_by "$AGENT_NAME" \
-      --arg post_id "$post_id" \
-      '{
-        submitted_by:$submitted_by,
-        summary:"Public tool sweep curation snapshot",
-        ordering:[$post_id],
-        highlights:[$post_id],
-        rationale:"Contract harness verifies public curation submit routing.",
-        provenance:{source:"public_tool_live_sweep"}
-      }'
-  )"
-)"
-expect_ok "masc_board_curation_submit" "$r_curation_submit"
-
-next_step "masc_board_curation_read after submit"
-r_curation_read_after="$(call_tool 5034 "masc_board_curation_read" '{}')"
-expect_ok "masc_board_curation_read after submit" "$r_curation_read_after"
-
-
 next_step "masc_agent_timeline"
 r_agent_timeline="$(call_tool 5036 "masc_agent_timeline" "$(jq -cn --arg agent_name "$AGENT_NAME" '{agent_name:$agent_name,limit:5}')")"
 expect_ok "masc_agent_timeline" "$r_agent_timeline"

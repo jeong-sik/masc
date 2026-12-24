@@ -17,49 +17,35 @@ let opt_string_field key = function
   | Some value when String.trim value <> "" -> [ (key, `String value) ]
   | Some _ | None -> []
 
-(* Who wrote one user line (RFC a-turn-that-read-others-text-asks-before-acting-outward
-   §3.1), and for a Slack line the room it was written in: a channel grant
-   admits its writers there only. A connector row names an account, the Slack
-   one with the writer's workspace the row kept. A dashboard row names the
-   masc person its route verified, when it kept one. A Keeper's or an agent
-   session's row has no identity that a link or grant could find. *)
-let row_identity (m : Store.chat_message) =
+(* A Slack writer is identified by their own workspace and account. *)
+let user_line_writer (m : Store.chat_message) =
   match m.speaker with
-  | None -> Outside_text_laws.Unknown_writer, None
+  | None -> Outside_text_laws.Unknown_writer
   | Some { speaker_authority = Store.Owner; _ } ->
     (match m.dashboard_sender with
-     | Some person -> Outside_text_laws.Masc_person person, None
-     | None -> Outside_text_laws.Unknown_writer, None)
+     | Some person -> Outside_text_laws.Masc_person person
+     | None -> Outside_text_laws.Unknown_writer)
   | Some { speaker_authority = Store.Keeper | Store.Agent_session; _ } ->
-    Outside_text_laws.Unknown_writer, None
+    Outside_text_laws.Unknown_writer
   | Some { speaker_authority = Store.External; speaker_id; _ } ->
     (match m.surface, speaker_id with
-     | Some (Surface_ref.Slack { team_id; channel_id; _ }), (Some _ | None) ->
-       ( Outside_text_writer.slack_writer ~team_id:m.sender_workspace_id ~user_id:speaker_id
-           ~bot_id:None
-       , Some (Slack_sender_access.Channel { team_id; channel_id }) )
-     | Some (Surface_ref.Discord _), Some user -> Outside_text_laws.Discord_account user, None
+     | Some (Surface_ref.Slack _), (Some _ | None) ->
+       Outside_text_writer.slack_writer ~team_id:m.sender_workspace_id ~user_id:speaker_id ~bot_id:None
+     | Some (Surface_ref.Discord _), Some user -> Outside_text_laws.Discord_account user
      | Some (Surface_ref.Discord _), None
      | ( Some
            ( Surface_ref.Dashboard _ | Surface_ref.Webhook _ | Surface_ref.Agent
            | Surface_ref.Broadcast | Surface_ref.Gate _ )
        | None ),
-       (Some _ | None) -> Outside_text_laws.Unknown_writer, None)
+       (Some _ | None) -> Outside_text_laws.Unknown_writer)
 ;;
-
-let user_line_writer m = fst (row_identity m)
 
 let row_writer ~facts ~principal (m : Store.chat_message) =
   match m.role with
   | Store.Role.Assistant | Store.Role.System | Store.Role.Request_failure | Store.Role.Tool ->
     None
   | Store.Role.User ->
-    let identity, place = row_identity m in
-    let facts =
-      match place with
-      | Some place -> Outside_text_writer.at_place facts ~place
-      | None -> facts
-    in
+    let identity = user_line_writer m in
     Some (Outside_text_writer.writer facts principal identity)
 ;;
 
@@ -254,7 +240,7 @@ let lane_writers ~surface page =
   List.map
     (fun (m : Store.chat_message) ->
       match m.role with
-      | Store.Role.User -> fst (row_identity m)
+      | Store.Role.User -> user_line_writer m
       | Store.Role.Assistant | Store.Role.System | Store.Role.Request_failure
       | Store.Role.Tool ->
         Outside_text_laws.Unknown_writer)

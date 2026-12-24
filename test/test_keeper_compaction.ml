@@ -642,7 +642,6 @@ let test_grouped_atom_receipts () =
 
 let test_transcript_evidence_survives_restart () =
   let module O = Keeper_compaction_observation in
-  let module W = Runtime_model_input_tail_window in
   let open Agent_core.Types in
   with_temp_dir
   @@ fun keepers_dir ->
@@ -825,29 +824,7 @@ let test_transcript_evidence_survives_restart () =
       refolded
   in
   check bool "a turn folded again drops its stale copy first and keeps the turn after it" true
-    (rolled_refold.observations = without_stale_copy);
-  let stale =
-    { (message User [ Text "stale claim" ]) with
-      origin = Agent_instruction
-    ; metadata = [ "masc.compaction_anchor.v1", `Bool true ]
-    }
-  in
-  let user = message User [ Text "stale claim" ] in
-  let request, _ =
-    W.project_from_atom ~first_message:0
-      ~measure_message_bytes:msg_bytes
-      ~first_atom:0
-      [ stale; C.anchor_to_message next; user ]
-  in
-  check bool "model replays safe history and preserves identical user-supplied text" true
-    (match request.messages with
-     | [ notice; current; original ] ->
-       notice.origin = Outside_context
-       && notice.content <> stale.content
-       && W.is_compaction_anchor current
-       && current.origin = Outside_context
-       && original = user
-     | _ -> false)
+    (rolled_refold.observations = without_stale_copy)
 ;;
 
 let test_leading_atoms_are_archived_once () =
@@ -1252,6 +1229,31 @@ let test_a_host_prompt_does_not_become_the_intent () =
   in
   let anchor = committed (compact ~keepers_dir ~keeper_id:"wake-intent" ~prefix:4 history) in
   check string "the intent is the person's request" "ask w#1" anchor.active_intent
+;;
+
+(* A guest's request is a person's request too (RFC
+   connector-requests-and-human-approval §3.2): a guest asking in
+   the middle of the owner's work becomes the intent, as a short word of the
+   owner's would. *)
+let test_a_guest_request_becomes_the_intent () =
+  with_pool
+  @@ fun () ->
+  with_keepers_dir
+  @@ fun keepers_dir ->
+  let guest =
+    Keeper_input_speaker.Person
+      (Keeper_input_speaker.Guest
+         { Keeper_input_speaker.channel = "slack"; user_id = Some "U042"; user_name = None })
+  in
+  let history =
+    agent_core_turn ~turn:"g#1" ~prompt:"ask g#1" ~answer:"answer g#1" ()
+    @ [ message ~metadata:(said_by guest "g#2") Agent_core.Types.User
+          [ Agent_core.Types.Text "guest asks g#2" ]
+      ; message Agent_core.Types.Assistant [ Agent_core.Types.Text "answer g#2" ]
+      ]
+  in
+  let anchor = committed (compact ~keepers_dir ~keeper_id:"guest-intent" ~prefix:4 history) in
+  check string "the guest's request is the intent" "guest asks g#2" anchor.active_intent
 ;;
 
 (* D2: a batch with no person request reads the archive, newest first,
@@ -2210,11 +2212,14 @@ let test_acp_producers_compact_the_list_the_next_session_starts_from () =
   in
   let start_length keeper_id =
     List.length
-      (Keeper_acp_runtime.For_testing.hydrate_start_messages
+      (Keeper_acp_start_list.load
          ~keepers_dir
          ~keeper_id
          ~prefer_handoff:true
-         history)
+         ~history_front:Keeper_turn_history.starts_whole
+         ~initial:history
+         history
+       |> Keeper_acp_start_list.messages)
   in
   let latest_intent keeper_id =
     match ok_compaction (C.latest_anchor ~keepers_dir ~keeper_id) with
@@ -2338,8 +2343,16 @@ let test_acp_producers_compact_the_list_the_next_session_starts_from () =
        previous_epoch_id INTEGER)"
     ];
   check bool "an unreadable compaction store skips the compaction" true
-    (match Keeper_acp_runtime.For_testing.next_start_list ~keepers_dir ~keeper_id:broken ~history with
-     | Error (C.Schema_not_current { found = 0L; _ }) -> true
+    (match
+       Keeper_acp_runtime.For_testing.next_start_list
+         ~keepers_dir
+         ~keeper_id:broken
+         ~history_front:Keeper_turn_history.starts_whole
+         ~initial_messages:history
+     with
+     | Error
+         (Keeper_acp_runtime.For_testing.Store_failed (C.Schema_not_current { found = 0L; _ })) ->
+       true
      | Ok _ | Error _ -> false);
   let module R = Keeper_acp_runtime.For_testing in
   let trigger =
@@ -2729,6 +2742,8 @@ let () =
             test_epoch_listener_receives_the_workspace
         ; test_case "a host prompt does not become the intent" `Quick
             test_a_host_prompt_does_not_become_the_intent
+        ; test_case "a guest request becomes the intent" `Quick
+            test_a_guest_request_becomes_the_intent
         ; test_case "the intent comes from the archive when a batch has none" `Quick
             test_the_intent_comes_from_the_archive_when_a_batch_has_none
         ; test_case "an unattributed input does not become the intent" `Quick

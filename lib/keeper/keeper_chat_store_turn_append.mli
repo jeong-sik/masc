@@ -7,8 +7,8 @@
     terminal, and [append_tool_calls_result] appends tool rows alone.
     [append_assistant_message_result] appends one assistant row that has no
     user turn to pair with and returns that row's id.
-    [user_line_mentions] derives the mentions of a user line from the content
-    that is stored and adds the [extra_mentions] that a connector supplies.
+    [user_line_mentions] derives the mentions of a user line from the redacted
+    authored text and adds the [extra_mentions] that a connector supplies.
     [Keeper_chat_store] includes this module. *)
 open Keeper_chat_types
 

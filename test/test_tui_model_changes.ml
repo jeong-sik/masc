@@ -174,24 +174,72 @@ let changes : (Sent.change * Edit.change) list =
              max_context = 262_144;
              tools_support = Some true;
              efforts = None;
+             images_support = None;
            })
     , Describe_model
-        { service = http; model; max_context = Some 262_144; tools_support = Some true } );
+        {
+          service = http;
+          model;
+          max_context = Some 262_144;
+          tools_support = Some true;
+          efforts = None;
+          images_support = None;
+        } );
+    ( Setting
+        (Describe_model
+           {
+             service = "own";
+             model;
+             max_context = 262_144;
+             tools_support = Some true;
+             efforts = Some [ Effort_low; Effort_high ];
+             images_support = Some true;
+           })
+    , Describe_model
+        {
+          service = http;
+          model;
+          max_context = Some 262_144;
+          tools_support = Some true;
+          efforts = Some (Some [ Low; High ]);
+          images_support = Some (Some true);
+        } );
     ( Setting (Forget_model { service = "own"; model })
     , Forget_model { service = http; model } );
     (Setting (Enable_account { account = "own"; enabled = false }), account ~enabled:false ());
     (Setting (Label_account { account = "own"; label = "Mine" }), account ~label:"Mine" ());
-    ( Setting (Limit_account { account = "own"; max_concurrent = 4 })
+    ( Setting (Limit_account { account = "own"; max_concurrent = Some 4 })
     , account ~max_concurrent:(Some 4) () );
-    ( Setting (Disconnect_account { account = "own"; with_steps = true })
-    , Disconnect_account { account = "own"; with_steps = true } );
+    ( Setting (Limit_account { account = "own"; max_concurrent = None })
+    , account ~max_concurrent:None () );
+    ( Setting
+        (Disconnect_account
+           {
+             account = "own";
+             with_steps =
+               [
+                 In_an_order { order = "main"; step = 1 };
+                 In_a_job { job = "librarian_exact"; step = 0 };
+                 In_a_seat Reads_images;
+               ];
+           })
+    , Disconnect_account
+        {
+          account = "own";
+          with_steps =
+            [ (Order "main", 1); (Job (Builtin Librarian), 0); (Seat Reads_images, 0) ];
+        } );
+    ( Setting (Disconnect_account { account = "own"; with_steps = [] })
+    , Disconnect_account { account = "own"; with_steps = [] } );
     ( Set_job_steps { job = "verifier_exact"; steps = Some [ spec ] }
     , job ~steps:(Some [ step ]) "verifier_exact" );
     (Set_job_steps { job = "quiz/grade"; steps = None }, job ~steps:None "quiz/grade");
     ( Setting (Enable_job { job = "verifier_exact"; enabled = false })
     , job ~enabled:false "verifier_exact" );
-    ( Setting (Limit_job { job = "librarian_memory"; max_output_tokens = 4000 })
+    ( Setting (Limit_job { job = "librarian_memory"; max_output_tokens = Some 4000 })
     , job ~max_output_tokens:(Some 4000) "librarian_memory" );
+    ( Setting (Limit_job { job = "librarian_memory"; max_output_tokens = None })
+    , job ~max_output_tokens:None "librarian_memory" );
     ( Set_media { seat = Reads_images; step = Some bare_spec }
     , Set_media { seat = Reads_images; step = Some bare_step } );
     ( Set_media { seat = Makes_images; step = None }

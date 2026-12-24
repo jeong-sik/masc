@@ -88,8 +88,9 @@ let model_selection_to_string = function
   | Explicit_model m -> m
 ;;
 
-(* Single driver-scoped effort alias SSOT shared by both runtime.toml parsing
-   and ACP session/new configOptions parsing.
+(* The effort words of an ACP driver, for the [effort] key of its provider table
+   in runtime.toml and for ACP session/new configOptions. The [reasoning-effort]
+   key of a model takes the canonical words only, so there [off] is [none].
    Live-verified CLI configOptions (2026-11-23):
    - agy acp 1.5.14: thought_level = [low; medium; high; xhigh]
    - kimi acp 2.7.2: thinking = [low; high; max]

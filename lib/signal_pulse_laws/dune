@@ -1,0 +1,8 @@
+;; Pure Rocq-extracted rules for when the signal bridge rings for a schedule
+;; (proofs/signal_pulses/SignalPulseLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_signal_pulse_laws)
+ (public_name masc.signal_pulse_laws)
+ (wrapped false))

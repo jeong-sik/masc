@@ -19,10 +19,19 @@ from urllib.parse import urlsplit
 
 import airplay
 import reserve_desk
-from inputs import NoAirtime, Refusal, SpeechUnavailable, fields
+from inputs import (
+    PERMANENT_RETAKE_REFUSAL_CODES,
+    NoAirtime,
+    PermanentRefusal,
+    PermanentRefusalCode,
+    Refusal,
+    RetryableRefusal,
+    SpeechUnavailable,
+    fields,
+)
 from models import (
-    AIR_TICK_SECONDS, LIVE_QUEUE, AskState, Delivery, NewsroomKind, NewsroomStatus, PanelQueue, PlaybackMode,
-    QueueRemoval, ReplyDecision, RequestStatus, SegmentKind, SegmentStatus, SignalKind,
+    AIR_TICK_SECONDS, LIVE_QUEUE, PRIVATE_NOTE_MAX, AskState, Delivery, NewsroomKind, NewsroomStatus, PanelQueue,
+    PlaybackMode, QueueRemoval, ReplyDecision, RequestStatus, SegmentKind, SegmentStatus, SignalKind,
     binding_id, identity, plain, spoken, token,
 )
 from news_wire import active_sources, selected_article
@@ -44,6 +53,7 @@ LOG = logging.getLogger("radio.scripts")
 # host recordings over 14 days (2026-12-22) ran longer for its text.
 SLOWEST_SPEECH_CHARS_PER_SECOND = 5.5
 SPEECH_PADDING_SECONDS = 2.0
+MAX_SPEECH_RETRY_SECONDS = 600
 
 # A rewrite has no segment yet. An approved song stays reserved until its
 # queue entry starts. Look up both from live work in a growing archive.
@@ -804,8 +814,6 @@ class ScriptDesk:
                 raise ValueError("The delivery does not identify a current script revision")
             script_id = authorized
         if script_id is not None:
-            if before is not None or include_closed:
-                raise ValueError("Use before and include_closed only for the list")
             row = self._get(script_id)
             if channel is not None and channel != row["channel"]:
                 raise ValueError("Script belongs to another channel")
@@ -1347,7 +1355,7 @@ class ScriptDesk:
                 raise ValueError("listen_for requires a track")
             if break_note is not None and not copy["track_id"]:
                 raise ValueError("A private break_note requires a song introduction")
-            note = plain(break_note, 600) if break_note is not None else copy.get("break_note")
+            note = plain(break_note, PRIVATE_NOTE_MAX) if break_note is not None else copy.get("break_note")
             # A presenter can first designate the original during revision.
             # Keep an omitted choice distinct from an explicit refusal of music.
             prior = copy.get("allow_station_music")
@@ -1575,7 +1583,7 @@ class ScriptDesk:
                     with self.store.transaction():
                         self._cancel_pair(row, reason, now)
         rows = self.db.execute(
-            """SELECT s.*, v.copy_json, v.submitted_at, v.reviewed_at, v.decision FROM radio_scripts s
+            """SELECT s.*, v.copy_json, v.submitted_at, v.reviewed_at, v.decision, v.feedback FROM radio_scripts s
                JOIN radio_script_versions v USING(script_id,revision)
                WHERE s.channel=? AND s.state IN (?,?) ORDER BY s.rowid""", (channel, State.REVIEW, State.CHANGES),
         ).fetchall()
@@ -1585,7 +1593,7 @@ class ScriptDesk:
             copy = json.loads(row["copy_json"])
             reason = self._stale_reason(row, copy, now)
             if not reason and self._awaiting_recording(row):
-                reason = self._cast_reason(row, copy, now)
+                reason = self._cast_reason(row, copy, now) or self._recording_reason(row, copy)
             if reason:
                 stale.append((row, reason))
             elif first is None and "newsroom" not in copy and "panel_reply" not in copy:
@@ -1919,8 +1927,30 @@ class ScriptDesk:
             )
         return started
 
+    def _needs_panel_feedback(self, copy: dict, note: str | None) -> bool:
+        return not note and (
+            "panel_reply" in copy
+            or bool(copy.get("ask_guest") and self.air.config.station.review_prepared_replies)
+        )
+
+    def _recording_reason(self, row: dict | Row, copy: dict) -> str | None:
+        """Permanent pre-recording prerequisites for an approved script without audio."""
+        station = self.air.config.station
+        if self._needs_panel_feedback(copy, row["feedback"]):
+            return PermanentRefusalCode.REVIEW_POLICY_CHANGED.value
+        guest = copy.get("ask_guest")
+        if guest and station.review_prepared_replies and not self.air._preparation_wired(guest):
+            return PermanentRefusalCode.PREPARED_REPLY_UNWIRED.value
+        source = copy.get("newsroom")
+        if source is None or (row["author"] and source.get("kind") == NewsroomKind.BULLETIN):
+            try:
+                self.air.speaker_voice(row["author"])
+            except ValueError:
+                return PermanentRefusalCode.SPEECH_RENDERER_UNAVAILABLE.value
+        return None
+
     def _check_panel_feedback(self, copy: dict, note: str | None):
-        if not note and ("panel_reply" in copy or (copy.get("ask_guest") and self.air.config.station.review_prepared_replies)):
+        if self._needs_panel_feedback(copy, note):
             raise ValueError("Explain what the question opens, what the answer adds, or what needs rewriting.")
 
     async def review(self, actor: str | None, script_id: str, revision: int, verdict: Verdict,
@@ -1938,7 +1968,7 @@ class ScriptDesk:
                     or not grant or grant != row["review_event_id"]):
                 raise ValueError("Only an independent Patchbay recipient for this revision can review it")
             self._reviewed_origin(row, submitted, actor, now)
-            note = plain(feedback, 600) if feedback is not None else None
+            note = plain(feedback, PRIVATE_NOTE_MAX) if feedback is not None else None
             self._check_panel_feedback(submitted, note or row["feedback"])
             expected = submitted.get("excerpt_id") if verdict == Verdict.APPROVE else None
             if verified_excerpt_id != expected:
@@ -2057,7 +2087,9 @@ class ScriptDesk:
     def _postpone(self, retake: _Retake) -> None:
         # An attempt can cost money or a busy computer's time even when it fails.
         retake.failed += 1
-        retake.due = float(self.air.clock()) + retake.failed * self.air.config.station.speech_retry_seconds
+        base = self.air.config.station.speech_retry_seconds
+        delay = min(retake.failed * base, max(base, MAX_SPEECH_RETRY_SECONDS))
+        retake.due = float(self.air.clock()) + delay
 
     def _unrecorded(self, channel: str) -> list[Row]:
         """Approved copies that have no audio yet, oldest first."""
@@ -2098,6 +2130,8 @@ class ScriptDesk:
             self._postpone(retake)
 
     def _refuse_retake(self, row: dict, retake: _Retake, exc: Exception) -> None:
+        if self.air._shutting_down:
+            return
         current = self._get(row["script_id"])
         if current["revision"] != row["revision"] or not self._awaiting_recording(current):
             # Sent back, revised or withdrawn while the engine was at work, or queued just before this error.
@@ -2105,8 +2139,25 @@ class ScriptDesk:
                 LOG.warning("An attempt to record script %s failed after its state had changed (%s): %s",
                             row["script_id"], type(exc).__name__, exc)
             return
-        if isinstance(exc, NoAirtime) and exc.too_long:
-            # The next recording would be as long. Do not pay for it.
+        if isinstance(exc, NoAirtime):
+            if exc.too_long:
+                # The next recording would be as long. Do not pay for it.
+                with self.store.transaction():
+                    self._withdraw(row, exc.code)
+                    self._wake_next(row["programme"], float(self.air.clock()))
+                return
+            retake.refusal = str(exc)
+            LOG.warning("Approved script %s is not queued yet (%s): %s", row["script_id"], type(exc).__name__, exc)
+            return
+        if (isinstance(exc, Refusal) and not isinstance(exc, RetryableRefusal)
+                and exc.code in PERMANENT_RETAKE_REFUSAL_CODES
+                and self.store.mode() == PlaybackMode.LIVE and not self.air.config.last_error):
+            # Only explicit permanent refusal codes (policy, wiring, or input invariants)
+            # withdraw an approved script; transient synthesis races and unclassified
+            # ValueError failures keep the approval awaiting recording so retry or
+            # reconcile can settle them cleanly.
+            LOG.warning("Withdrawing approved script %s after permanent refusal (%s): %s",
+                        row["script_id"], exc.code, exc)
             with self.store.transaction():
                 self._withdraw(row, exc.code)
                 self._wake_next(row["programme"], float(self.air.clock()))
@@ -2131,7 +2182,11 @@ class ScriptDesk:
             raise ValueError("The programme, recording or approved copy changed")
         copy = json.loads(row["copy_json"])
         # The station can enable review while the presenter is recording.
-        self._check_panel_feedback(copy, approval.feedback or row["feedback"])
+        if self._needs_panel_feedback(copy, approval.feedback or row["feedback"]):
+            raise PermanentRefusal(
+                PermanentRefusalCode.REVIEW_POLICY_CHANGED,
+                "Explain what the question opens, what the answer adds, or what needs rewriting.",
+            )
         row["music_offer"] = self._reviewed_origin(row, copy, approval.reviewer, now)
         return row
 

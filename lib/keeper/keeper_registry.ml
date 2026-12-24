@@ -304,10 +304,7 @@ let exact_update_succeeded entry ~site = function
 
 let set_failure_reason_exact entry ~site reason =
   update_entry_exact entry (fun latest ->
-    { latest with
-      last_failure_reason = reason
-    ; last_failure_at = Option.map (fun _ -> Time_compat.now ()) reason
-    })
+    Keeper_registry_error_tracking.with_failure_reason latest reason)
   |> exact_update_succeeded entry ~site
 ;;
 
@@ -517,16 +514,12 @@ let wakeup_cadence_sleeper_exact (expected : registry_entry) =
                 | None ->
                   (* Consume only an active inter-cycle sleeper. *)
                   if Atomic.compare_and_set current.cadence_sleeping true false
-                  then (
-                    Dashboard_observation_commit.written ~base_path:current.base_path
-                      ~scope:`Workspace `Telemetry;
-                    Cadence_sleeper_signaled)
+                  then Cadence_sleeper_signaled
                   else Cadence_sleeper_awake)
              | (Keeper_state_machine.Offline | Keeper_state_machine.Draining | Keeper_state_machine.Paused | Keeper_state_machine.Stopped | Keeper_state_machine.Crashed | Keeper_state_machine.Restarting) as phase -> Cadence_sleeper_inactive phase))))
 ;;
 
-let fiber_health_of ~base_path name =
-  match StringMap.find_opt (registry_key ~base_path name) (Atomic.get registry) with
+let fiber_health_of_entry = function
   | None -> Fiber_unknown
   | Some entry ->
     (match entry.phase with
@@ -541,6 +534,11 @@ let fiber_health_of ~base_path name =
           if lane_has_exited entry then Fiber_unknown else Fiber_alive
         | Some (`Crashed _) ->
           if not (lane_has_exited entry) then Fiber_alive else Fiber_zombie))
+;;
+
+let fiber_health_of ~base_path name =
+  StringMap.find_opt (registry_key ~base_path name) (Atomic.get registry)
+  |> fiber_health_of_entry
 ;;
 
 let crash_log_of ~base_path name =
@@ -918,7 +916,7 @@ let rec dispatch_event_with_audit_internal
               ; "to_phase", Keeper_state_machine.phase_to_string tr.new_phase
               ]
             ();
-          notify_state_change_observer ~base_path:entry.base_path Lifecycle_phase_changed;
+          notify_state_change_observer ~base_path:entry.base_path;
           (* Broadcast phase transition to SSE subscribers *)
           (try
              Option.iter
@@ -1069,8 +1067,7 @@ let prepare_fiber_launch ~base_path name =
    | Some entry ->
      Atomic.set entry.fiber_stop false;
      Keeper_wake_flag.set entry.fiber_wakeup false;
-     if Atomic.exchange entry.cadence_sleeping false then
-       Dashboard_observation_commit.written ~base_path:entry.base_path ~scope:`Workspace `Telemetry;
+     Atomic.set entry.cadence_sleeping false;
      Atomic.set entry.waiting_for_inference false
    | None ->
      (* P3 cleanup: previously this was a silent no-op when the
@@ -1095,8 +1092,7 @@ let prepare_fiber_launch ~base_path name =
 let prepare_fiber_launch_for_lifecycle token (entry : registry_entry) =
   Atomic.set entry.fiber_stop false;
   Keeper_wake_flag.set entry.fiber_wakeup false;
-  if Atomic.exchange entry.cadence_sleeping false then
-    Dashboard_observation_commit.written ~base_path:entry.base_path ~scope:`Workspace `Telemetry;
+  Atomic.set entry.cadence_sleeping false;
   Atomic.set entry.waiting_for_inference false;
   dispatch_event_exact_for_lifecycle token entry Keeper_state_machine.Fiber_started
 ;;

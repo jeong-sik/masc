@@ -12,6 +12,9 @@ type parse_error =
 
 val error : string -> string -> parse_error list
 
+val text_of_errors : parse_error list -> string
+(** On one line, each under its path. *)
+
 val unknown_table_keys :
   path:string ->
   expected:string list -> (string * Otoml.t) list -> parse_error list
@@ -81,9 +84,6 @@ type editor_protocol = Runtime_protocol.editor_protocol =
   }
 
 val editor_protocols : editor_protocol list
-
-val api_format_of_protocol :
-  string -> (Runtime_schema.api_format, string) result
 
 val transport_of_provider :
   path:string ->

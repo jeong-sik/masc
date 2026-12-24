@@ -52,7 +52,7 @@ let operator_disposition_kind_to_string = function
   | Disp_retry_later -> "retry_later"
   | Disp_pass_next_model -> "pass_next_model"
   | Disp_operator_action_required -> "operator_action_required"
-  | Disp_effect_review_required -> "effect_review_required"
+  | Disp_effect_review_required -> Keeper_turn_disposition.effect_review_kind
   | Disp_user_cancelled -> "user_cancelled"
   | Disp_skipped -> "skipped"
   | Disp_unknown -> "unknown"
@@ -75,7 +75,6 @@ type operator_disposition_reason =
   | Reason_cancelled
   | Reason_phase_skipped
   | Reason_transcript_corruption
-  | Reason_official_client_recovery_required
   | Reason_official_client_session_refused
   | Reason_provider_attempt_effect_fenced
   | Reason_tool_correction_lost
@@ -98,14 +97,14 @@ let operator_disposition_reason_to_string = function
   | Reason_cancelled -> "cancelled"
   | Reason_phase_skipped -> "phase_skipped"
   | Reason_transcript_corruption -> "transcript_corruption"
-  | Reason_official_client_recovery_required ->
-    Keeper_internal_error.official_client_recovery_required_kind
   | Reason_official_client_session_refused -> "official_client_session_refused"
   | Reason_provider_attempt_effect_fenced ->
-    Keeper_internal_error.provider_attempt_effect_fenced_kind
-  | Reason_tool_correction_lost -> Keeper_internal_error.tool_correction_lost_kind
+    Keeper_terminal_reason.effect_review_reason_to_wire Provider_attempt_effect_fenced
+  | Reason_tool_correction_lost ->
+    Keeper_terminal_reason.effect_review_reason_to_wire Tool_correction_lost
   | Reason_accept_rejected -> Keeper_internal_error.accept_rejected_kind
-  | Reason_terminal_effect_failed -> Keeper_internal_error.terminal_effect_failed_kind
+  | Reason_terminal_effect_failed ->
+    Keeper_terminal_reason.effect_review_reason_to_wire Terminal_effect_failed
   | Reason_unmapped_runtime_state -> "unmapped_runtime_state"
 ;;
 
@@ -115,17 +114,105 @@ let operator_disposition_reason_of_string value =
     all_of_operator_disposition_reason
 ;;
 
+(* Both directions use the same finite correspondence. A reader can
+   recover the operator decision without interpreting a tool ID or prose. *)
+type effect_review_reason = Keeper_terminal_reason.effect_review_reason =
+  | Provider_attempt_effect_fenced
+  | Tool_correction_lost
+  | Terminal_effect_failed
+[@@deriving enumerate]
+
+let effect_reason = function
+  | Provider_attempt_effect_fenced -> Reason_provider_attempt_effect_fenced
+  | Tool_correction_lost -> Reason_tool_correction_lost
+  | Terminal_effect_failed -> Reason_terminal_effect_failed
+;;
+
+type intervention =
+  | Review_effect of effect_review_reason
+  | Repair_configuration
+[@@deriving enumerate]
+
+let intervention_disposition = function
+  | Review_effect reason -> Disp_effect_review_required, effect_reason reason
+  | Repair_configuration -> Disp_operator_action_required, Reason_config_invalid
+;;
+
+let effect_review_of_disposition (kind, reason) =
+  if kind = Disp_effect_review_required
+  then List.find_opt (fun cause -> effect_reason cause = reason) all_of_effect_review_reason
+  else None
+;;
+
+(* Each constructor describes one attainable outcome. The write-side
+   classifier and the read-side inverse share this projection. In
+   particular, recognizing both fields separately is insufficient. *)
+module Decision = struct
+  type verdict =
+    | Degraded_retry
+    | Internal_retry_on_next_runtime
+    | Session_refused_on_candidate
+    | Runtime_exhausted
+    | Authorization_refused
+    | Session_needs_attention
+    | Request_rejected
+    | Transcript_corruption
+    | Runtime_fallback
+    | Healthy
+    | Input_required
+    | Accept_rejected
+    | Internal_retry
+    | Session_held
+    | Provider_retry
+    | Transient_retry
+    | Phase_skipped
+    | Unmapped
+    | Cancelled
+    | Intervention of intervention
+  [@@deriving enumerate]
+
+  let pair = function
+    | Degraded_retry -> Disp_fail_open_next_runtime, Reason_degraded_retry
+    | Internal_retry_on_next_runtime -> Disp_fail_open_next_runtime, Reason_internal_error
+    | Session_refused_on_candidate -> Disp_fail_open_next_runtime, Reason_official_client_session_refused
+    | Runtime_exhausted -> Disp_fail_open_next_runtime, Reason_runtime_exhausted
+    | Authorization_refused -> Disp_operator_action_required, Reason_authorization_refused
+    | Session_needs_attention -> Disp_operator_action_required, Reason_official_client_session_refused
+    | Request_rejected -> Disp_operator_action_required, Reason_provider_runtime_error
+    | Transcript_corruption -> Disp_operator_action_required, Reason_transcript_corruption
+    | Runtime_fallback -> Disp_pass_next_model, Reason_runtime_fallback
+    | Healthy -> Disp_pass, Reason_healthy
+    | Input_required -> Disp_pass, Reason_input_required
+    | Accept_rejected -> Disp_retry_later, Reason_accept_rejected
+    | Internal_retry -> Disp_retry_later, Reason_internal_error
+    | Session_held -> Disp_retry_later, Reason_official_client_session_refused
+    | Provider_retry -> Disp_retry_later, Reason_provider_runtime_error
+    | Transient_retry -> Disp_retry_later, Reason_transient_runtime_retry
+    | Phase_skipped -> Disp_skipped, Reason_phase_skipped
+    | Unmapped -> Disp_unknown, Reason_unmapped_runtime_state
+    | Cancelled -> Disp_user_cancelled, Reason_cancelled
+    | Intervention action -> intervention_disposition action
+  ;;
+
+  let wire =
+    List.map (fun verdict ->
+      let ((kind, reason) as value) = pair verdict in
+      operator_disposition_kind_to_string kind,
+      operator_disposition_reason_to_string reason,
+      value) all_of_verdict
+  ;;
+
+  let read ~kind ~reason =
+    List.find_map (fun (k, r, pair) ->
+      if String.equal kind k && String.equal reason r then Some pair else None) wire
+  ;;
+end
+
 let receipt_operator_disposition receipt_json =
-  match
-    ( Option.bind
-        (Json_util.get_string_nonempty receipt_json "operator_disposition")
-        operator_disposition_kind_of_string,
-      Option.bind
-        (Json_util.get_string_nonempty receipt_json "operator_disposition_reason")
-        operator_disposition_reason_of_string )
-  with
-  | Some kind, Some reason -> Some (kind, reason)
-  | Some _, None | None, Some _ | None, None -> None
+  let field name = Keeper_row_facts.unique_member name receipt_json in
+  match field "operator_disposition", field "operator_disposition_reason" with
+  | Some (`String kind), Some (`String reason) -> Decision.read ~kind ~reason
+  | _ -> None
 ;;
 
 (* A client admission failure alone says nothing about the rest of the
@@ -155,9 +242,8 @@ let client_refused_with_held_alternative err (receipt : t) =
          failures
 ;;
 
-let operator_disposition (receipt : t)
-  : operator_disposition_kind * operator_disposition_reason
-  =
+let decide (receipt : t) : Decision.verdict =
+  let open Decision in
   (* Either half puts this turn on a degraded-retry lane: it dispatched on a
      lane an earlier turn deferred to, or it deferred one itself. The
      disposition is the same for both; only the receipt's label distinguishes
@@ -174,9 +260,9 @@ let operator_disposition (receipt : t)
      about the turn (degraded retry, fallback) and the turn's outcome decide. *)
   let by_outcome ~accept_rejected =
     if degraded_retry_on_the_receipt
-    then Disp_fail_open_next_runtime, Reason_degraded_retry
+    then Degraded_retry
     else if fallback_on_the_receipt
-    then Disp_pass_next_model, Reason_runtime_fallback
+    then Runtime_fallback
     (* "healthy" requires an explicit success signal: turn completed without
        error AND runtime reached the configured terminal. Any other fallthrough
        is an unmapped state — surface it as "unknown" so a new runtime_outcome
@@ -192,16 +278,16 @@ let operator_disposition (receipt : t)
        Rocq's [Ro_done] receipt outcome on the OCaml side. *)
     else (
       match receipt.outcome with
-      | `Cancelled -> Disp_user_cancelled, Reason_cancelled
-      | `Skipped -> Disp_skipped, Reason_phase_skipped
-      | `Ok when receipt.runtime_outcome = Runtime_completed -> Disp_pass, Reason_healthy
+      | `Cancelled -> Cancelled
+      | `Skipped -> Phase_skipped
+      | `Ok when receipt.runtime_outcome = Runtime_completed -> Healthy
       | `Ok when receipt.runtime_outcome = Runtime_not_dispatched ->
         (* Pre-dispatch shortcut: the turn completed successfully without
            dispatching to the LLM (cached response, immediate tool result,
            or pre-dispatch check resolved the turn).  Treated as healthy
            because the outcome is success — the runtime was simply not
            needed. *)
-        Disp_pass, Reason_healthy
+        Healthy
       (* The official-client host-stop path writes a one-attempt runtime
          observation (masc#31312), so a successful turn does not arrive as
          [Runtime_not_observed]. A receipt that does is a producer hole and
@@ -216,7 +302,7 @@ let operator_disposition (receipt : t)
            answer, and the keeper takes its next turn. Neither label above
            applied, so nothing is lined up on another runtime and the kind
            names none. *)
-        Disp_retry_later, Reason_accept_rejected
+        Accept_rejected
       | _ ->
         Otel_metric_store.inc_counter Keeper_metrics.(to_string ReceiptUnmappedDisposition) ();
         Otel_metric_store.inc_counter
@@ -235,10 +321,10 @@ let operator_disposition (receipt : t)
           (Option.value
              (Option.map error_kind_to_string receipt.error_kind)
              ~default:"<none>");
-        Disp_unknown, Reason_unmapped_runtime_state)
+        Unmapped)
   in
   match receipt.terminal_reason with
-  | Keeper_terminal_reason.Input_required -> Disp_pass, Reason_input_required
+  | Keeper_terminal_reason.Input_required -> Input_required
   | Keeper_terminal_reason.Completed
   | Keeper_terminal_reason.Checkpoint
   | Keeper_terminal_reason.Supervisor_stop
@@ -254,13 +340,7 @@ let operator_disposition (receipt : t)
           and fails every later turn at the same message, and boot recovery
           leaves that latch standing. An operator repairs the history with a
           checkpoint purge. *)
-       Disp_operator_action_required, Reason_transcript_corruption
-     | Keeper_terminal_reason.Official_client_recovery_required ->
-       (* The refusal happened while claiming the local durable session, before
-          provider dispatch. The same session remains held until an operator
-          resolves its recovery, so the receipt must not claim a runtime
-          continuation. *)
-       Disp_operator_action_required, Reason_official_client_recovery_required
+       Transcript_corruption
      | Keeper_terminal_reason.Official_client_session_refused refusal ->
        (* Refused before provider dispatch because of the vendor session's
           state, so no toml edit changes it (#38402). What follows depends on
@@ -273,48 +353,32 @@ let operator_disposition (receipt : t)
           (* The continuation or reference is bound to one vendor session that
              no longer matches. Every later turn meets the same session, so a
              person decides what happens to the bound work. *)
-          Disp_operator_action_required, Reason_official_client_session_refused
+          Session_needs_attention
         | Keeper_official_client_session_refusal.Claim_held_by_this_process ->
           (* Another turn of this process holds the claim; a later cycle finds
              it released. *)
-          Disp_retry_later, Reason_official_client_session_refused
+          Session_held
         | Keeper_official_client_session_refusal.Task_reference_unsupported
-        | Keeper_official_client_session_refusal.Continuation_on_other_runtime
-        | Keeper_official_client_session_refusal.Guest_sessions_in_server_home ->
+        | Keeper_official_client_session_refusal.Continuation_on_other_runtime ->
           (* A fact of this candidate alone (its client cannot carry the
-             reference, it is not the continuation's runtime, or it saves a
-             guest's session in the server's home): the lane walks
-             on to the next candidate, and this receipt is reached only when the
-             walk had none left to call (none left, or every one left inside a
-             wait its provider stated). *)
-          Disp_fail_open_next_runtime, Reason_official_client_session_refused)
-     | Keeper_terminal_reason.Provider_attempt_effect_fenced ->
-       (* Same-turn replay stays forbidden, and the runtime lifecycle selects a
-          later turn, so the Keeper keeps running. Nothing proves whether the
-          attempt changed anything outside, so a person checks the effect. *)
-       Disp_effect_review_required, Reason_provider_attempt_effect_fenced
-     | Keeper_terminal_reason.Tool_correction_lost ->
-       (* Identical disposition to the fence above; only the label differs so a
-          lost correction (masc#28885) is countable apart from an ordinary
-          fenced provider failure. *)
-       Disp_effect_review_required, Reason_tool_correction_lost
-     | Keeper_terminal_reason.Terminal_effect_failed ->
-       (* Third member of the same family: the turn's closing tool may or may not
-          have put something outside the process, so the turn is never replayed
-          and the stimulus behind it is retired rather than requeued. A human
-          decides what happened, which is why this sits with its siblings ahead
-          of the retry labels — a degraded retry elsewhere in the turn must not
-          relabel an alert this one earns on its own (#29929). *)
-       Disp_effect_review_required, Reason_terminal_effect_failed
+             reference, or it is not the continuation's runtime): the lane
+             walks on to the next candidate, and this receipt is reached only
+             when the walk had none left to call (none left, or every one left
+             inside a wait its provider stated). *)
+          Session_refused_on_candidate)
+     | Keeper_terminal_reason.Effect_review_required reason ->
+       (* An earlier retry cannot settle a later tool effect. Keep the
+          receipt actionable even as the Keeper moves on to another turn. *)
+       Intervention (Review_effect reason)
      | Keeper_terminal_reason.Runtime_exhausted ->
-       Disp_fail_open_next_runtime, Reason_runtime_exhausted
+       Runtime_exhausted
      | Keeper_terminal_reason.Config_invalid ->
        if client_refused_with_held_alternative err receipt
        then (
          if degraded_retry_on_the_receipt
-         then Disp_fail_open_next_runtime, Reason_degraded_retry
-         else Disp_retry_later, Reason_provider_runtime_error)
-       else Disp_operator_action_required, Reason_config_invalid
+         then Degraded_retry
+         else Provider_retry)
+       else Intervention Repair_configuration
      | Keeper_terminal_reason.Authorization_refused ->
        (* The error says the provider refused under authorization and nothing
           more. In September every one of these 852 turns was a usage limit
@@ -324,12 +388,12 @@ let operator_disposition (receipt : t)
           records that they do: all 316 [runtime_config_write] entries came from
           operator surfaces, none from a keeper. Short-period limits arrive as
           [api_error_rate_limited] and never reach this arm. *)
-       Disp_operator_action_required, Reason_authorization_refused
+       Authorization_refused
      | Keeper_terminal_reason.Provider_runtime_failure retry ->
        if degraded_retry_on_the_receipt
-       then Disp_fail_open_next_runtime, Reason_degraded_retry
+       then Degraded_retry
        else if fallback_on_the_receipt
-       then Disp_pass_next_model, Reason_runtime_fallback
+       then Runtime_fallback
        else (
          (* Neither a degraded-retry lane nor a fallback is on this terminal
             receipt, so nothing is lined up on another runtime and the kind
@@ -339,11 +403,11 @@ let operator_disposition (receipt : t)
             carries that, and the kind does not read it. *)
          match retry with
          | Keeper_terminal_reason.Transient ->
-           Disp_retry_later, Reason_transient_runtime_retry
+           Transient_retry
          | Keeper_terminal_reason.Persistent ->
-           Disp_retry_later, Reason_provider_runtime_error
+           Provider_retry
          | Keeper_terminal_reason.Request_rejected ->
-           Disp_operator_action_required, Reason_provider_runtime_error)
+           Request_rejected)
      | Keeper_terminal_reason.Internal_error ->
        (* A degraded-retry lane on the receipt gets the kind [by_outcome] and
           the provider arm above give it; the reason stays
@@ -355,10 +419,13 @@ let operator_disposition (receipt : t)
           here: a failed turn never carries one
           ([Keeper_agent_run_receipt.lane_attempt_facts]). *)
        if degraded_retry_on_the_receipt
-       then Disp_fail_open_next_runtime, Reason_internal_error
-       else Disp_retry_later, Reason_internal_error
+       then Internal_retry_on_next_runtime
+       else Internal_retry
      | Keeper_terminal_reason.Accept_rejected -> by_outcome ~accept_rejected:true
      | Keeper_terminal_reason.No_failure_policy -> by_outcome ~accept_rejected:false)
+;;
+
+let operator_disposition receipt = Decision.pair (decide receipt)
 ;;
 
 let to_json_with_operator_disposition
@@ -630,20 +697,23 @@ let append config receipt = append_notifying_commit config receipt ~on_committed
    from one row. *)
 let newest_receipt_row (config : Workspace.config) keeper_name =
   let store = Keeper_types_support.keeper_execution_receipt_store config keeper_name in
-  store, Dated_jsonl.read_fact store Dated_jsonl.newest_parsed_row
+  match Dated_jsonl.read_fact store Dated_jsonl.newest_parsed_row with
+  | Fact_cell.Held row | Fact_cell.Read_and_kept row | Fact_cell.Read_not_kept row ->
+    Ok row
+  | Fact_cell.Read_failed err -> Error (store, err)
 ;;
 
-let latest_json (config : Workspace.config) keeper_name =
-  match newest_receipt_row config keeper_name with
-  | _, (Fact_cell.Held row | Fact_cell.Read_and_kept row | Fact_cell.Read_not_kept row) -> row
-  | store, Fact_cell.Read_failed _ ->
-    (* The strict read refuses this store (a foreign name beside the months,
-       a day file that is not a regular file). This function has always read
-       such a store leniently, and its answer for one stays what it was. *)
+let json_of_latest = function
+  | Ok row -> row
+  | Error (store, _) ->
+    (* [latest_json] has always read stores the strict reader refuses
+       leniently. Never use this fallback to diagnose a turn failure. *)
     (match Dated_jsonl.read_recent store 1 with
      | [ json ] -> Some json
      | _ -> None)
 ;;
+
+let latest_json config keeper_name = json_of_latest (newest_receipt_row config keeper_name)
 
 type receipt_turn =
   { receipt_trace_id : string
@@ -659,13 +729,8 @@ type runtime_lane_observation =
 
 let runtime_lane_observation_of_receipt_json json =
   let open Result.Syntax in
-  let member path key = function
-    | `Assoc fields ->
-      (match List.filter (fun (name, _) -> String.equal name key) fields with
-       | [_, value] -> Ok value
-       | [] | _ :: _ -> Error path)
-    | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
-      Error path
+  let member path key json =
+    Option.to_result ~none:path (Keeper_row_facts.unique_member key json)
   in
   let string path key json =
     let* value = member path key json in
@@ -798,17 +863,147 @@ type latest_receipt_reading =
   | Latest_receipt_undecodable of { field : string }
   | Receipt_store_unreadable of Dated_jsonl.read_error
 
-let latest_receipt_reading_of_json json =
+type operator_disposition = operator_disposition_kind * operator_disposition_reason
+
+type observed_row =
+  { json : Yojson.Safe.t
+  ; lane : runtime_lane_observation Lazy.t
+  ; decision : operator_disposition option Lazy.t
+  }
+
+type latest_observation =
+  { row : observed_row option
+  ; diagnosis : (latest_receipt_reading Lazy.t, Dated_jsonl.read_error) result
+  }
+
+type reference_turn = Keeper_row_facts.reference_turn =
+  | Other_trace
+  | During of { number : int; started_at : float }
+  | After of { number : int; ended_at : float }
+
+type intervention_state =
+  | Unreported
+  | Active_report of intervention
+  | Superseded_by_receipt
+  | Decision_review
+
+type operator_actions =
+  { recorded : operator_disposition option
+  ; effective : operator_disposition option
+  ; reference : reference_turn option
+  ; receipt_current : bool
+  ; report : intervention_state
+  }
+
+let recorded_at row =
+  match Keeper_row_facts.unique_member "recorded_at" row with
+  | Some (`String at) -> Masc_domain.parse_iso8601_opt at
+  | None | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) -> None
+;;
+
+let applies_to_turn ~trace_id ~reference observation =
+  Result.is_ok observation.diagnosis
+  && Option.exists (fun row ->
+    Keeper_row_facts.belongs_to_turn ~trace_id ~reference ~number_key:"turn_count"
+      ~observed_at:recorded_at row.json) observation.row
+;;
+
+(* The failure store owns successful recovery, including its durable
+   reset. A rest, a checkpoint, or even an early success receipt is not
+   that commit. Only a verified new intervention can replace a live one,
+   and a setup refusal cannot settle an earlier tool effect. *)
+let replaces_report intervention (kind, _reason) =
+  match intervention with
+  | Some (Review_effect _) -> kind = Disp_effect_review_required
+  | None | Some Repair_configuration ->
+    (* A runtime blocker can have no receipt-shaped intervention. *)
+    kind = Disp_effect_review_required || kind = Disp_operator_action_required
+;;
+
+(* A matching clock can select a legacy record, but only the explicit
+   pair written by this turn can displace a live report. *)
+let on_reported_turn ~key (trace, number) json =
+  Keeper_row_facts.trace_id json = Some (Keeper_id.Trace_id.to_string trace)
+  && Keeper_row_facts.turn_number key json = Some number
+;;
+
+let operator_actions ?turn ?failure_precedes_turn ~trace_id ~intervention observation =
+  let recorded = Option.bind observation.row (fun row -> Lazy.force row.decision) in
+  let receipt_current = applies_to_turn ~trace_id ~reference:turn observation in
+  let follows_report () =
+    match failure_precedes_turn, observation.row with
+    | Some (trace, number), Some row
+      when receipt_current && Option.exists (replaces_report intervention) recorded ->
+      on_reported_turn ~key:"turn_count" (trace, number) row.json
+    | Some _, Some _ | None, _ | Some _, None -> false
+  in
+  let report, effective =
+    match intervention with
+    | (Some _ | None) when follows_report () -> Superseded_by_receipt, recorded
+    | Some action -> Active_report action, Some (intervention_disposition action)
+    | None -> Unreported, (if receipt_current then recorded else None)
+  in
+  { recorded; effective; reference = turn; receipt_current; report }
+;;
+
+type failure_standing =
+  | No_live_failure
+  | Current_failure
+  | Inherited_by of (Keeper_id.Trace_id.t * int)
+
+let select_turn_actions actions ~failure ~receipt_selected ~decision_review =
+  let receipt_current = actions.receipt_current && receipt_selected in
+  let follows_failure json =
+    match failure with
+    | No_live_failure -> true
+    | Current_failure -> false
+    | Inherited_by turn -> on_reported_turn ~key:"turn_id" turn json
+  in
+  let report, effective =
+    match decision_review with
+    | Some (row, reason) when follows_failure row ->
+      Decision_review, Some (intervention_disposition (Review_effect reason))
+    | Some _ | None ->
+      (match actions.report with
+       | Active_report _ -> actions.report, actions.effective
+       | Unreported | Superseded_by_receipt | Decision_review ->
+         if receipt_current && Option.is_none decision_review then actions.report, actions.effective
+         else Unreported, None)
+  in
+  { actions with receipt_current; report; effective }
+;;
+
+let diagnosis observation =
+  match observation.diagnosis with
+  | Ok reading -> Lazy.force reading
+  | Error error -> Receipt_store_unreadable error
+;;
+
+let diagnosis_for_trace ?turn ~trace_id observation =
+  match diagnosis observation with
+  | (Receipt_store_unreadable _ | No_receipt) as result -> result
+  | (Latest_receipt _ | Latest_receipt_undecodable _) as result ->
+    if applies_to_turn ~trace_id ~reference:turn observation then result else No_receipt
+;;
+
+let observe_row json =
+  { json
+  ; lane = lazy (runtime_lane_observation_of_receipt_json json)
+  ; decision = lazy (receipt_operator_disposition json)
+  }
+;;
+
+let latest_receipt_reading_of_row { json; lane } =
   match
     Option.bind
-      (Json_util.assoc_string_opt "outcome" json)
+      (Keeper_row_facts.unique_string "outcome" json)
       Keeper_execution_receipt_outcome_kind.outcome_kind_of_receipt_tag
   with
   | None -> Latest_receipt_undecodable { field = "outcome" }
   | Some latest_outcome ->
     (match
-       ( Json_util.assoc_string_opt "terminal_reason_code" json
-       , Json_util.assoc_string_opt "ended_at" json )
+       ( Keeper_row_facts.unique_string "terminal_reason_code" json
+       , Keeper_row_facts.unique_string "ended_at" json )
      with
      | None, _ -> Latest_receipt_undecodable { field = "terminal_reason_code" }
      | _, None -> Latest_receipt_undecodable { field = "ended_at" }
@@ -821,25 +1016,29 @@ let latest_receipt_reading_of_json json =
                (Json_util.assoc_member_opt "error" json)
                (Json_util.assoc_string_opt "message")
          ; latest_ended_at
-         ; latest_runtime_lane = runtime_lane_observation_of_receipt_json json
+         ; latest_runtime_lane = Lazy.force lane
          })
 ;;
 
-let read_latest_receipt (config : Workspace.config) keeper_name =
-  match newest_receipt_row config keeper_name with
-  | _, Fact_cell.Read_failed err -> Receipt_store_unreadable err
-  | _, (Fact_cell.Held None | Fact_cell.Read_and_kept None | Fact_cell.Read_not_kept None) ->
-    No_receipt
-  | ( _
-    , ( Fact_cell.Held (Some json)
-      | Fact_cell.Read_and_kept (Some json)
-      | Fact_cell.Read_not_kept (Some json) ) ) -> latest_receipt_reading_of_json json
+let strict_reading = function
+  | Error (_, err) -> Receipt_store_unreadable err
+  | Ok None -> No_receipt
+  | Ok (Some row) -> latest_receipt_reading_of_row row
 ;;
 
-let latest_json_by_keeper (config : Workspace.config) keeper_names =
-  keeper_names
-  |> List.filter_map (fun keeper_name ->
-    match latest_json config keeper_name with
-    | Some json -> Some (keeper_name, json)
-    | None -> None)
+let read_latest_receipt config keeper_name =
+  newest_receipt_row config keeper_name
+  |> Result.map (Option.map observe_row)
+  |> strict_reading
+;;
+
+let observe_latest config keeper_name =
+  let source = newest_receipt_row config keeper_name in
+  let row = Option.map observe_row (json_of_latest source) in
+  let diagnosis =
+    match source with
+    | Ok _ -> Ok (lazy (strict_reading (Ok row)))
+    | Error (_, error) -> Error error
+  in
+  { row; diagnosis }
 ;;

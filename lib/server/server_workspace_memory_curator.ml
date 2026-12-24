@@ -93,6 +93,7 @@ let flow_detail cause =
 ;;
 
 let stop_detail : ('rejection, no_callback_error) Slots.stop -> string = function
+  | Cli_rerouted { runtime_id; _ } -> runtime_id ^ ": the client rerouted the requested turn"
   | Http_unstartable { slot_id; reason } -> slot_id ^ ": " ^ reason
   | Http_stopped { slot_id = _; error = Flow_execution_terminal { cause; prior_rejections = _ } } ->
     flow_detail cause
@@ -1115,7 +1116,7 @@ let wake owner reason =
   if queued then Queued else No_owner
 ;;
 
-(* Keeper_memory_commit_notifications.Current.replace increments snapshot.revision
+(* The Memory store increments snapshot.revision
    monotonically per (keepers_dir, keeper_id, store), while recovery may
    re-dispatch the same revision. Suppress only duplicate wakes for a revision
    that is already in-flight; once in_flight clears at the end of a drain pass,

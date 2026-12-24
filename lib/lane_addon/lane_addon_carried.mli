@@ -1,9 +1,8 @@
-(** The Lane Add-on packages this server carries: the Exact worker packages
-    (RFC server-carries-its-exact-worker-packages 3.1 and 3.2), the DOS and
-    MSX packages that run on the host (RFC
-    server-carries-its-machine-addon-packages 3.1) and the webhook, camera,
-    operator-quiz and signal-triggers packages, whose worker is
-    [masc-addon-worker] (add-on OCaml RFC #60623 §3).
+(** The Lane Add-on packages this server carries: the DOS and MSX packages
+    (RFC server-carries-its-machine-addon-packages 3.1) and the
+    candle-appraiser, webhook, camera, operator-quiz, signal-triggers,
+    trpg-table and vst-phrase packages, whose worker is [masc-addon-worker]
+    (add-on OCaml RFC #60623 §3). Every one runs on the host.
 
     A declaration names one with [package = "<name>"]. The server resolves it
     to the folder {!folder}, and attaches it only when that folder holds
@@ -13,14 +12,14 @@
 
 type id =
   | Candle_appraiser | Dos_machine_host | Msx_machine_host | Webhook | Camera | Operator_quiz
-  | Signal_triggers
+  | Signal_triggers | Trpg_table | Vst_phrase
 
 val all : id list
 
 val name : id -> string
-(** The name a declaration uses, such as [candle-appraiser]. An Exact
-    package's manifest declares the same id. The DOS and MSX packages are
-    [dos-machine-host] and [msx-machine-host]; their manifests declare
+(** The name a declaration uses, such as [candle-appraiser]. The manifest of
+    a package [masc-addon-worker] runs declares the same id. The DOS and MSX
+    packages are [dos-machine-host] and [msx-machine-host]; their manifests declare
     [dos-machine] and [msx-machine], the ids their workers' state is kept
     under. *)
 
@@ -30,21 +29,16 @@ type file = { path : string; contents : string }
 (** [path] is relative to the package folder and uses [/] between segments. *)
 
 val package_files : id -> file list
-(** The carried package in path order. An Exact package carries every
-    [.toml], [.json] and [.py] file under it and its [Dockerfile]. The DOS and
-    MSX packages carry [lane.host.toml] and the [.md] files under [skills].
-    The webhook, camera and signal-triggers packages carry their
-    [lane.toml] alone; the operator-quiz package carries its [lane.toml] and
-    the two exact-output schemas under [schemas], which the manifest names. *)
+(** The carried package in path order. The DOS and MSX packages carry
+    [lane.host.toml] and the [.md] files under [skills]. The webhook, camera,
+    signal-triggers and vst-phrase packages carry their [lane.toml] alone; the
+    candle-appraiser, operator-quiz and trpg-table packages carry their
+    [lane.toml] and the exact-output schemas under [schemas], which the
+    manifest names, and the trpg-table package its Skill under [skills]. *)
 
 val manifest_name : id -> string
-(** The manifest file in the package: [lane.toml] for an Exact package and
-    the packages [masc-addon-worker] runs, [lane.host.toml] for DOS and
-    MSX. *)
-
-val shared_files : file list
-(** [exact_worker.py] and [protocol.py] in path order. Every carried image
-    copies them beside the package (see the package's [Dockerfile]). *)
+(** The manifest file in the package: [lane.toml] for the packages
+    [masc-addon-worker] runs, [lane.host.toml] for DOS and MSX. *)
 
 val digest : file list -> string
 (** SHA-256 of each path, the length of its bytes, and the bytes, in list
@@ -58,16 +52,16 @@ val revision : id -> (string, string) result
 (** The [revision] of the carried manifest. It names the installed folder,
     so a revision that is not one path segment is refused. *)
 
-val runs_on_host : id -> (bool, string) result
-(** Whether the carried manifest's [runtime] is [host_process], read by
-    {!Lane_addon_manifest.execution_kind}. *)
-
 val needs_host_packages : id -> bool
 (** Whether [masc carried-addon-setup] writes the package only with
     [--host-packages]: the DOS and MSX host packages, whose workers are
-    installed only on request. The webhook, camera, operator-quiz and
-    signal-triggers packages run on [masc-addon-worker], which every install
-    puts beside masc from the same build, so they need no request. *)
+    installed only on request. The other packages run on
+    [masc-addon-worker], which every install puts beside masc from the same
+    build, so they need no request. *)
+
+val package_of_folder : string -> id option
+(** Recognize a single folder name written by {!folder}, including older
+    revisions. This alone establishes neither ownership nor removability. *)
 
 val folder : packages:string -> id -> (string, string) result
 (** [<packages>/<name>-<revision>-<digest>], where [digest] is the first 12
@@ -79,8 +73,15 @@ type installation_error =
   | Not_installed of { folder : string }
   | Differs of { folder : string; detail : string }
       (** The folder exists and holds other files or other bytes. *)
+  | Unverified of { folder : string; detail : string }
+      (** I/O or a concurrent edit prevented a comparison. *)
   | Carried_package_invalid of string
       (** This binary's own copy has no usable revision. *)
+
+val observe_manifest :
+  packages:string -> id -> (Lane_addon_manifest.observation, Lane_addon_manifest.refusal) result
+(** Check the entire installed worker and load its manifest as one package.
+    Setup and declarations share this validation. *)
 
 val installed_manifest : packages:string -> id -> (string, installation_error) result
 (** The {!manifest_name} path in {!folder} when the folder holds the carried
@@ -91,10 +92,7 @@ val installation_error_to_string : id -> installation_error -> string
 
 (** {1 Installing}
 
-    [masc carried-addon-setup] writes each folder and builds each image (RFC
-    3.3). The image holds only the shared modules; the worker reads the
-    package's own files from its folder, mounted at [/addon]. A package that
-    runs on the host has no image. *)
+    [masc carried-addon-setup] writes each folder. *)
 
 type folder_outcome =
   | Written  (** The folder did not exist; this call wrote it. *)
@@ -102,9 +100,9 @@ type folder_outcome =
 
 type install_error =
   | Folder_differs of { folder : string; detail : string }
-      (** The folder holds other files. It is never rewritten: a worker can
-          have it mounted, and the same revision name with other contents
-          means one of the two is not this server's package. *)
+      (** The folder holds other files. It is never rewritten: the same
+          revision name with other contents means one of the two is not this
+          server's package. *)
   | Folder_unwritable of { folder : string; reason : string }
   | No_usable_revision of string
 
@@ -114,17 +112,3 @@ val install : packages:string -> id -> (string * folder_outcome, install_error) 
     the package's name. The answer is the folder's {!manifest_name} path. *)
 
 val install_error_to_string : id -> install_error -> string
-
-val image_label : string
-(** The image label that holds an {!image}'s [image_digest]. *)
-
-type image = {
-  inputs : file list;
-      (** What the package's image is built from, laid out as its build
-          context, in path order: its [Dockerfile] and {!shared_files}. *)
-  image_digest : string;  (** {!digest} of [inputs]. *)
-}
-
-val image : id -> image option
-(** [None] for a package that carries no [Dockerfile]: the DOS and MSX
-    packages run on the host and have no image. *)

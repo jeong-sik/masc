@@ -36,16 +36,19 @@ INSTALL_SH="$REPO_ROOT/scripts/install.sh"
 # No precondition on the repo's config/ tree: the config the installer seeds now
 # comes out of the binary under test, which is the thing this smoke is for.
 
-ASSETS=(
-  "masc-$ARCH"
-  "masc-tui-$ARCH"
-  "masc-deployment-preflight-helper-$ARCH"
-  "masc-check-runtime-deployment-preflight-$ARCH"
-  "masc-exec-ssh-bootstrap-$ARCH"
-  "masc-native-addon-launcher-$ARCH"
-  "masc-browser-addon-worker-$ARCH"
-  "masc-addon-worker-$ARCH"
-  "masc-result-filter-$ARCH"
+MANIFEST="$REPO_ROOT/scripts/release-companions.json"
+[ -f "$MANIFEST" ] || { echo "install-smoke: missing release manifest $MANIFEST" >&2; exit 2; }
+EXECUTABLES=()
+while IFS= read -r name; do
+  [ -n "$name" ] && EXECUTABLES+=("$name")
+done < <(python3 -c 'import json, sys; m = json.load(open(sys.argv[1], encoding="utf-8")); assert m.get("schema") == "masc.release-companions.v1"; print("\n".join(e["asset_name"] for e in m["executables"]))' "$MANIFEST")
+[ "${#EXECUTABLES[@]}" -gt 0 ] || { echo "install-smoke: empty release manifest $MANIFEST" >&2; exit 2; }
+
+ASSETS=()
+for name in "${EXECUTABLES[@]}"; do
+  ASSETS+=("$name-$ARCH")
+done
+ASSETS+=(
   "masc-dashboard-$ARCH.tar.gz"
   "masc-release-dashboard-bundle-$ARCH.py"
   "masc-runtime-$ARCH.tar.gz"
@@ -124,7 +127,7 @@ case "$ARCH" in
   macos-*) PATH="$(dirname "$(readlink "$prefix/masc")")/python/bin:$PATH"; export PATH ;;
 esac
 
-for a in masc masc-tui masc-deployment-preflight-helper masc-check-runtime-deployment-preflight masc-exec-ssh-bootstrap masc-native-addon-launcher masc-browser-addon-worker masc-addon-worker masc-result-filter; do
+for a in "${EXECUTABLES[@]}"; do
   [ -x "$prefix/$a" ] || { echo "install-smoke: installer did not place $a" >&2; exit 1; }
 done
 echo "install-smoke: installer placed all required executables"

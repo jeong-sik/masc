@@ -15,3 +15,12 @@ required = true
 min_length = 1
 description = """
 The patch, as masc_my_patches lists it."""
+
+[[params]]
+name = "expected_revision"
+type = "string"
+min_length = 64
+max_length = 64
+description = """
+Pass the revision from masc_my_patches or your last save to delete only \
+the version you reviewed. Without it, you delete the current patch."""

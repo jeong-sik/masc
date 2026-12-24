@@ -47,6 +47,7 @@ const TABLE_FEATURES = tableFeatures({
 export interface DataTableColumn<T> {
   readonly id: string
   readonly header: string
+  readonly headerMuted?: boolean
   readonly accessor?: (row: T) => unknown
   readonly cell?: (row: T) => ReactNode
   readonly observed?: (row: T) => Observed<unknown>
@@ -116,6 +117,7 @@ function resolveCellTooltip<T>(col: DataTableColumn<T>, row: T): string | undefi
   }
   if (col.observed) {
     const obs = col.observed(row)
+    if (obs.kind === 'failed') return obs.error.message
     if (obs.kind !== 'value') return undefined
     const text = formatObserved(obs, col.formatValue)
     return text.length > 24 ? text : undefined
@@ -311,6 +313,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
                       key=${header.id}
                       scope="col"
                       className=${meta?.numeric ? 'is-num' : ''}
+                      data-muted=${meta?.headerMuted || undefined}
                       aria-sort=${ariaSort}
                       title=${sized ? meta?.header : undefined}
                     >

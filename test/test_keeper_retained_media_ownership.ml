@@ -204,6 +204,49 @@ let check_consumed fixture =
     (List.map Option.some fixture.originals) (List.map (fetch store) fixture.references)
 ;;
 
+(* A result is kept after its delivery only for the files it names. *)
+let test_only_a_result_that_names_a_file_leaves_a_copy () = with_fixture (fun fixture ->
+  let { base_path; keeper_name; producer; _ } = fixture in
+  let copies () =
+    match Sys.readdir (require (Paths.consumed_results_dir ~base_path ~keeper_name)) with
+    | names -> Array.length names
+    | exception Sys_error _ -> 0
+  in
+  let deliver ?(arguments = `Assoc []) invocation_index ~content =
+    let response =
+      require
+        (Outbox.host_response producer ~min_result_bytes:Tool_blob_store.max_served_bytes
+           ~success:true ~content ~content_blocks:None)
+    in
+    require
+      (Outbox.retain_host_result producer ~invocation_index
+         ~call_id:(Printf.sprintf "text-%d" invocation_index) ~tool_name:"Read"
+         ~arguments:(Outbox.Known arguments) ~response);
+    require
+      (Outbox.acknowledge
+         (require (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Unowned_only)))
+  in
+  require (Outbox.acknowledge fixture.pending);
+  check int "a result with attachments" 1 (copies ());
+  deliver 1 ~content:"three files changed";
+  check int "a result of text alone" 1 (copies ());
+  deliver 2 ~content:("saved as /api/v1/attachments/att_" ^ String.make 64 'a');
+  check int "a result that names an attachment" 2 (copies ());
+  deliver 3 ~content:"seen"
+    ~arguments:(`Assoc [ "image", `String ("att_" ^ String.make 64 'b') ]);
+  check int "a call that names one in its arguments" 3 (copies ());
+  deliver 4 ~content:"[masc:blob sha256=cut";
+  check int "a result with a marker cut short" 4 (copies ());
+  let report =
+    Blob.put_durable_reuse (Blob.create ~base_path) ~bytes:"a long report" ~mime:"text/plain"
+  in
+  deliver 5 ~content:(Tool_output.encode_for_agent_core (Tool_output.Stored report));
+  check int "a result that is a blob marker" 5 (copies ());
+  check (list string) "nothing is pending" []
+    (Outbox.receipt_ids
+       (require (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Unowned_only))))
+;;
+
 let test_conflicting_archive_preserves_pending () = with_fixture (fun fixture ->
   Fs_compat.mkdir_p (Filename.dirname fixture.consumed_path);
   let conflict = `Assoc [ "conflicting_original", `Bool true ] in
@@ -310,6 +353,8 @@ let () =
   run "Retained media ownership"
     [ "ACK and GC",
       [ test_case "ACK preserves original media" `Quick test_ack_preserves_original_media
+      ; test_case "only a result that names a file leaves a copy" `Quick
+          test_only_a_result_that_names_a_file_leaves_a_copy
       ; test_case "conflicting archive preserves pending" `Quick test_conflicting_archive_preserves_pending
       ; test_case "equal visible archive still needs durable publication" `Quick test_equal_visible_archive_requires_durable_retry
       ; test_case "missing pending snapshot establishes original owner" `Quick test_missing_pending_still_establishes_original_owner

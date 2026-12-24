@@ -5,110 +5,114 @@ open Keeper_chat_store_line_decode
 open Keeper_chat_store_history_window
 open Keeper_chat_store_transcript_rows
 
-let purge_transcript path ~remove =
-  Keeper_chat_store_transcript_index.purge_indexed_transcript path ~remove:(fun path ->
-    Fun.protect ~finally:(fun () -> forget_transcript path) (fun () -> remove path))
+let purge_transcript = Keeper_chat_store_transcript_index.purge_indexed_transcript
+
+let unread ~path detail =
+  report_persistence_read_drop ~reason:Read_drop_reason.Entry_load_error ~path ~detail;
+  Error detail
 ;;
 
-let load_transcript_fully ~path ~redaction =
-  let before = transcript_identity path in
-  match Fs_compat.read_private_jsonl_rows_locked_result path with
-  | Private_file_succeeded Fs_compat.Private_jsonl_rows.Rows_missing
-  | Private_file_succeeded_with_cleanup_failure
-      { value = Fs_compat.Private_jsonl_rows.Rows_missing; _ } ->
-    forget_transcript path;
-    Ok Keeper_chat_observation_index.empty
-  | Private_file_succeeded
-      (Fs_compat.Private_jsonl_rows.Rows_present { rows; rows_end; end_offset = _ })
-  | Private_file_succeeded_with_cleanup_failure
-      { value =
-          Fs_compat.Private_jsonl_rows.Rows_present { rows; rows_end; end_offset = _ }
-      ; _
-      } ->
-    let observation =
-      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-        let redaction = Keeper_secret_redaction.copy_for_current_domain redaction in
-        parse_transcript_rows ~path ~redaction rows
-        |> Keeper_chat_observation_index.of_messages)
-    in
-    (* Register only when the file the rows came from is the one statted
-       before the read: a replacement between the two would pair a new
-       identity with old rows, and the next load would append to it. *)
-    (match before, transcript_identity path with
-     | Some (device, inode, _), Some (device', inode', _)
-       when device = device' && inode = inode' ->
-       remember_transcript
-         path
-         { device; inode; parsed_end = rows_end; observation; redaction }
-     | Some _, Some _ | Some _, None | None, Some _ | None, None -> forget_transcript path);
-    Ok observation
+(* ── From the end back ─────────────────────────────────────────────────
+   What a wake asks of a transcript lies at its end. On 2026-12-23 the row a
+   Keeper had last acknowledged was at most 0.8 MB back, in 41 files of up to
+   80 MB, and each wake read and parsed such a file whole. The largest of the
+   18 with no acknowledged row was 1.4 MB. *)
+
+type transcript =
+  { path : string
+  ; first_row : string
+  ; rows_end : int
+  ; redaction : Keeper_secret_redaction.t
+  }
+
+(* Rows are about 1 KB, so one locked read takes a few hundred KB. *)
+let rows_per_read = 256
+
+let open_transcript ~base_dir ~keeper_name =
+  let path = chat_path ~base_dir ~keeper_name in
+  match
+    Fs_compat.read_private_jsonl_window_locked_result path ~from:0 ~max_rows:1
+      ~previous_row_wanted:No_previous_row
+  with
+  | Private_file_succeeded window
+  | Private_file_succeeded_with_cleanup_failure { value = window; cleanup_failure = _ } ->
+    (match window with
+     | Fs_compat.Private_jsonl_window.Window_missing | Window_present { rows = ""; _ } -> Ok None
+     | Window_present { rows = first_row; rows_end; _ } ->
+       let redaction = redaction_for ~base_dir ~keeper_name in
+       Ok (Some { path; first_row; rows_end; redaction }))
   | Private_file_failed error
   | Private_file_failed_with_cleanup_failure { error; cleanup_failure = _ } ->
-    let detail = Fs_compat.Private_jsonl_rows.error_to_string error in
-    report_persistence_read_drop
-      ~reason:Read_drop_reason.Entry_load_error
-      ~path
-      ~detail;
-    forget_transcript path;
-    Error detail
+    unread ~path (Fs_compat.Private_jsonl_rows.error_to_string error)
 ;;
 
-let load_observation_result ~base_dir ~keeper_name =
-  let path = chat_path ~base_dir ~keeper_name in
-  if not (Sys.file_exists path) then (
-    forget_transcript path;
-    Ok Keeper_chat_observation_index.empty)
-  else
-    let redaction = redaction_for ~base_dir ~keeper_name in
-    let cached = lookup_transcript path in
-    let continuation =
-      match cached, transcript_identity path with
-      | Some cache, Some (device, inode, size)
-        when cache.device = device
-             && cache.inode = inode
-             && size >= cache.parsed_end
-             && Keeper_secret_redaction.same_policy cache.redaction redaction -> Some cache
-      | Some _, Some _ | Some _, None | None, Some _ | None, None -> None
+let continues transcript ~earlier =
+  String.equal earlier.path transcript.path
+  && String.equal earlier.first_row transcript.first_row
+  && earlier.rows_end <= transcript.rows_end
+  && Keeper_secret_redaction.same_policy earlier.redaction transcript.redaction
+;;
+
+let fold_back ?from { path; first_row; rows_end; redaction } ~init ~f =
+  let decode ~at row =
+    let redaction = Keeper_secret_redaction.copy_for_current_domain redaction in
+    at, parse_transcript_row ~path ~redaction row
+  in
+  let step acc (at, message) =
+    match message with
+    | None -> Private_jsonl_scan.Continue acc
+    | Some message -> f acc ~at message
+  in
+  match
+    Private_jsonl_scan.fold_back_decoded ?from path ~prefix:first_row ~row_end:rows_end
+      ~rows_per_read ~decode ~init ~f:step
+  with
+  | Ok folded -> Ok folded
+  | Error error -> unread ~path (Private_jsonl_scan.error_to_string error)
+;;
+
+let find_back ~base_dir ~keeper_name pick =
+  let open Result.Syntax in
+  let* transcript = open_transcript ~base_dir ~keeper_name in
+  match transcript with
+  | None -> Ok None
+  | Some transcript ->
+    let+ folded =
+      fold_back transcript ~init:() ~f:(fun () ~at:_ message ->
+        match pick message with
+        | None -> Private_jsonl_scan.Continue ()
+        | Some found -> Private_jsonl_scan.Stop found)
     in
-    match continuation with
-    | None -> load_transcript_fully ~path ~redaction
-    | Some cache ->
-      (match Fs_compat.read_private_jsonl_slice_locked_result path ~from:cache.parsed_end with
-       | Private_file_succeeded { Fs_compat.Private_jsonl_slice.bytes; end_offset }
-       | Private_file_succeeded_with_cleanup_failure
-           { value = { Fs_compat.Private_jsonl_slice.bytes; end_offset }; _ } ->
-         let observation =
-           if String.equal bytes ""
-           then cache.observation
-           else
-             Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-               let redaction = Keeper_secret_redaction.copy_for_current_domain redaction in
-               parse_transcript_rows ~path ~redaction bytes
-               |> Keeper_chat_observation_index.append cache.observation)
-         in
-         (* The read and the parse above can suspend this fiber, and a purge of
-            the transcript can run meanwhile. These rows are then those of a
-            file that is gone, so they are registered only while the table
-            still holds the cache this load went on from. *)
-         advance_transcript path ~from:cache { cache with parsed_end = end_offset; observation };
-         Ok observation
-       | Private_file_failed _ | Private_file_failed_with_cleanup_failure _ ->
-         load_transcript_fully ~path ~redaction)
-
-let load_observation ~base_dir ~keeper_name =
-  match load_observation_result ~base_dir ~keeper_name with
-  | Ok observation -> observation
-  (* The read drop is already reported; these readers show what they can. *)
-  | Error _ -> Keeper_chat_observation_index.empty
+    (match folded with
+     | Private_jsonl_scan.Reached_end () -> None
+     | Private_jsonl_scan.Stopped found -> Some found)
 ;;
 
-let load_all ~base_dir ~keeper_name : chat_message list =
-  load_observation ~base_dir ~keeper_name |> Keeper_chat_observation_index.messages
-;;
+(* ── Every row ── *)
 
 let load_all_or_read_error ~base_dir ~keeper_name =
-  load_observation_result ~base_dir ~keeper_name
-  |> Result.map Keeper_chat_observation_index.messages
+  let path = chat_path ~base_dir ~keeper_name in
+  match Fs_compat.read_private_jsonl_rows_locked_result path with
+  | Private_file_succeeded rows
+  | Private_file_succeeded_with_cleanup_failure { value = rows; cleanup_failure = _ } ->
+    (match rows with
+     | Fs_compat.Private_jsonl_rows.Rows_missing -> Ok []
+     | Rows_present { rows; rows_end = _; end_offset = _ } ->
+       let redaction = redaction_for ~base_dir ~keeper_name in
+       Ok
+         (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+            let redaction = Keeper_secret_redaction.copy_for_current_domain redaction in
+            parse_transcript_rows ~path ~redaction rows)))
+  | Private_file_failed error
+  | Private_file_failed_with_cleanup_failure { error; cleanup_failure = _ } ->
+    unread ~path (Fs_compat.Private_jsonl_rows.error_to_string error)
+;;
+
+let load_all ~base_dir ~keeper_name =
+  match load_all_or_read_error ~base_dir ~keeper_name with
+  | Ok messages -> messages
+  (* The dropped read is reported. *)
+  | Error (_ : string) -> []
 ;;
 
 let parse_complete_rows ~path ~redaction ~parse_rows = function
@@ -131,8 +135,6 @@ let parse_complete_rows ~path ~redaction ~parse_rows = function
 let load_all_using ~base_dir ~keeper_name ~parse_rows =
   let path = chat_path ~base_dir ~keeper_name in
   let redaction = redaction_for ~base_dir ~keeper_name in
-  (* The [load_all] cache is permissive: malformed rows are omitted. A strict
-     caller must parse the durable file so it cannot advance past such a row. *)
   match Fs_compat.read_private_jsonl_rows_locked_result path with
   | Private_file_succeeded rows
   | Private_file_succeeded_with_cleanup_failure { value = rows; _ } ->

@@ -13,3 +13,17 @@ val until_settled :
     ({!Slack_gateway_state.next_wait_sec}), while the failure is
     {!Slack_app.retryable}. Returns the first success, or the first failure
     that is not retryable. [what] names the call in the log. *)
+
+type checked_bot = {
+  identity : Slack_app.bot_identity;
+  granted_scopes : string list option;
+}
+
+val identify :
+  auth_test:(unit -> (Slack_rest_client.auth_test_ok, Slack_app.slack_call_error) result) ->
+  bots_info:(bot_id:string -> (Slack_rest_client.bots_info_ok, Slack_app.slack_call_error) result) ->
+  on_scopes:(string list option -> unit) ->
+  (checked_bot, Slack_app.slack_call_error) result
+(** One identity decoder for saving a bot and starting one from disk.
+    Report granted scopes before [bots.info] so a missing scope is visible
+    on startup. The HTTP caller does not change the registered slot. *)

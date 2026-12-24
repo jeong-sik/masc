@@ -48,7 +48,6 @@ type pending_board_event_kind =
           like {!Completion_authority_rejected}: the voter and direction are the
           fact the row states, and [post_id] is the post the vote belongs to
           (the parent post for a comment vote). *)
-  | Fusion_completed
   | Delegate_completed of Keeper_event_queue.delegate_terminal
       (** The outcome the delegated turn ended with, kept typed. The row's
           flat [title] and [preview] fields are a bounded rendering of the
@@ -75,10 +74,7 @@ type pending_board_event_kind =
           ordinary durable user turn, independently of the display preview. *)
   | Composition_completed
   | Fork_completed of Keeper_event_queue.fork_completion
-  | Owned_job_completed of Keeper_event_queue.owned_job_completion
-      (** A turn this Keeper asked another Keeper to run has ended. Like
-          {!Fusion_completed} the row carries the answer itself, because the
-          asker has nowhere else to read it mid-cycle. *)
+      (** A fork this Keeper started has ended. The row carries the result itself. *)
   | Schedule_due of Keeper_event_queue.scheduled_wake
       (** The consumed wake, kept typed. The exact occurrence key is
           [(schedule_id, due_at, payload_digest)]; [schedule_id] alone can point
@@ -448,16 +444,6 @@ val collect_board_events_without_advancing_cursor :
   meta:Keeper_meta_contract.keeper_meta ->
   pending_board_event list * int * int
 
-(** Build the actionable [pending_board_event] for a completed async
-    [masc_fusion] deliberation. Surfaces the sink's board result as a just-arrived
-    event so the woken turn can inspect it as neutral Board context.
-    [board_post_id = ""] falls back to a synthetic [fusion-run:<id>] post id. *)
-val pending_board_event_of_fusion_completion :
-  meta:Keeper_meta_contract.keeper_meta ->
-  arrived_at:float ->
-  Keeper_event_queue.fusion_completion ->
-  pending_board_event
-
 (** Build the actionable observation for a direct scheduled keeper wake. *)
 val pending_board_event_of_scheduled_wake :
   meta:Keeper_meta_contract.keeper_meta ->
@@ -486,23 +472,16 @@ val pending_board_event_of_external_attention :
   pending_board_event
 
 (** Convert a queued Event Layer stimulus into structured turn activity
-    for the next keeper prompt. [Board_signal], [Fusion_completed],
-    and [Schedule_due] can produce [Some]. Board delivery rechecks this
-    Keeper's current readership before projecting any queued content;
-    unreadable Direct stimuli and non-discoverable attention return [None].
+    for the next keeper prompt. [Board_signal] and [Schedule_due] can produce
+    [Some]. Board delivery rechecks this Keeper's current readership before
+    projecting any queued content; unreadable Direct stimuli and
+    non-discoverable attention return [None].
     [Bootstrap] returns [None] (no prompt injection). A Board primary-source
     failure remains [Error unavailable] for retention, distinct from a
     confirmed missing post or malformed identity. *)
-(** An original job result is admitted only with its exact canonical owner.
-    Source read failure is returned for retention, never consumed as Board absence. *)
 val pending_board_event_of_fork :
   keeper_name:string -> arrived_at:float -> Keeper_event_queue.fork_completion ->
   pocket:Yojson.Safe.t -> pending_board_event
-
-val pending_board_event_of_owned_job_completion :
-  base_path:string -> keeper_name:string -> arrived_at:float ->
-  Keeper_event_queue.owned_job_completion ->
-  (pending_board_event, Keeper_owned_job_store.error) result
 
 val webhook_received_max_bytes : int
 (** The longest webhook a work row carries whole. A longer one is not cut: the

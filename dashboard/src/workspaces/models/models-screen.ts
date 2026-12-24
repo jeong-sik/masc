@@ -4,11 +4,11 @@
  *
  * The whole document is one query and is not split into fragments a component
  * reads for itself. The screen draws every part of it twice over: as the
- * server said it, and with the edits on top that are on their way, and
- * `useFragment` can only read the first.
+ * server said it, and with the change that is on its way, and `useFragment`
+ * can only read the first.
  */
 
-import { Suspense, useEffect, useMemo } from 'react'
+import { Suspense, useEffect } from 'react'
 import { RelayEnvironmentProvider, usePreloadedQuery, type PreloadedQuery } from 'react-relay'
 import { graphql } from 'relay-runtime'
 import type { modelsScreenQuery } from '../../__generated__/modelsScreenQuery.graphql'
@@ -17,10 +17,10 @@ import { useStoreRead } from '../../core/relay-store-read'
 import { StoreReadBoundary } from '../../core/store-read-boundary'
 import { readInstantMs } from '../../lib/format-time'
 import { html } from '../../lib/html'
-import { entriesOn, withEdits } from './entries'
-import { Banner, Body, Head } from './models-body'
-import { followModelSettings, modelsLine, modelsRead } from './models-read'
-import { ModelsContext, type ModelsView } from './models-view'
+import { Banner } from './blocked'
+import { Body, Head } from './models-body'
+import { followModelSettings, isReadBehind, modelsRead } from './models-read'
+import { ModelsContext, useModelsView } from './models-view'
 import { useReturns } from './use-returns'
 import { say } from './words'
 import './models.css'
@@ -32,7 +32,9 @@ export const modelsScreenQueryNode = graphql`
     modelSettings {
       generatedAt
       revision
+      running
       changedRevision
+      refusal
       contextCap
       defaultOrder
       spareOrder
@@ -50,6 +52,7 @@ export const modelsScreenQueryNode = graphql`
         resumesAt
         fusionSeats
         spareUnreached
+        goesOnToSpare
       }
       services {
         name
@@ -64,7 +67,9 @@ export const modelsScreenQueryNode = graphql`
           enabled
           billing
           login
+          loginCommand
           sameLoginAs
+          scopeId
           standing {
             state
             cause
@@ -82,8 +87,10 @@ export const modelsScreenQueryNode = graphql`
             remaining
             currency
             resetsAt
+            observedAt
           }
           maxConcurrent
+          listsModels
         }
         offers {
           model
@@ -93,7 +100,9 @@ export const modelsScreenQueryNode = graphql`
           takesTools
           takesImages
           makesImages
+          described
         }
+        unknownModelEfforts
       }
       keepers {
         name
@@ -104,6 +113,12 @@ export const modelsScreenQueryNode = graphql`
           step
           account
         }
+        nextAfter {
+          order
+          step
+          account
+        }
+        outsideOrders
         resumesAt
         skipped {
           order
@@ -188,24 +203,12 @@ function Settings({ queryRef, isBehind, onNavigate }: NavigateProps & {
   readonly isBehind: boolean
 }) {
   const { modelSettings: stored } = usePreloadedQuery<modelsScreenQuery>(modelsScreenQueryNode, queryRef)
-  const line = modelsLine.entries.value
-  const entries = useMemo(() => entriesOn(stored, line), [stored, line])
-  const shown = useMemo(() => withEdits(stored, line), [stored, line])
-  useEffect(() => modelsLine.settle(stored), [stored])
-  useReturns(stored)
-  const readAt = readInstantMs(stored.generatedAt)
-  if (readAt === null) throw new Error(`modelSettings.generatedAt: ${stored.generatedAt}`)
-  const mayChange = canManageWorkspaceContent(authSession.value)
-  const view: ModelsView = {
-    stored,
-    shown,
-    entries,
-    now: readAt / 1000,
-    mayChange,
-    editable: mayChange && typeof stored.changedRevision !== 'string',
-    onNavigate,
-  }
-  return html`<${ModelsContext.Provider} value=${view}><${Body} isBehind=${isBehind} /><//>`
+  const readAtMs = readInstantMs(stored.generatedAt)
+  if (readAtMs === null) throw new Error(`modelSettings.generatedAt: ${stored.generatedAt}`)
+  const now = readAtMs / 1000
+  useReturns(stored, now)
+  const view = useModelsView({ stored, now, mayChange: canManageWorkspaceContent(authSession.value), isBehind, onNavigate })
+  return html`<${ModelsContext.Provider} value=${view}><${Body} /><//>`
 }
 
 /** The frame, with a block where each part will stand. */
@@ -247,7 +250,7 @@ function Opened({ onNavigate }: NavigateProps) {
             fallback=${(reason: string) => html`<${Unread} reason=${reason} />`}
           >
             <${Suspense} fallback=${html`<${Waiting} />`}>
-              <${Settings} queryRef=${opening.queryRef} isBehind=${opening.refreshError !== null} onNavigate=${onNavigate} />
+              <${Settings} queryRef=${opening.queryRef} isBehind=${opening.refreshError !== null || isReadBehind()} onNavigate=${onNavigate} />
             <//>
           <//>
         <//>

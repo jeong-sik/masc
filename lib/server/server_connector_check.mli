@@ -14,8 +14,8 @@ type clients = {
 
 val check : clients -> target -> Yojson.Safe.t
 (** Resolve the current installation's exact target. Results contain the target,
-    check time and verdict only. Verification is independent of socket liveness
-    and delivery. *)
+    check time and verdict only. A withdrawn Slack check reports [unavailable].
+    Verification is independent of socket liveness and delivery. *)
 
 val add_routes :
   clock:float Eio.Time.clock_ty Eio.Resource.t ->

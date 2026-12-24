@@ -28,12 +28,12 @@ import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { keeperPath } from '../../routes/paths'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlCandleLedgerReady,
   gqlGoalCandleObserved,
   isCandleTabLedgerRead,
   isGoalCandleObservationRead,
-  parseCandleGraphqlRequest,
 } from '../../test-support/candle-graphql'
 import { renderInShell as render } from '../../test-support/relay-shell'
 import {
@@ -107,11 +107,11 @@ function mountCandleTab(opts: {
     if (isCandleTabLedgerRead(input, init)) {
       return jsonResponse({ data: gqlCandleLedgerReady(opts.ledgerOverrides ?? {}) })
     }
-    if (url === '/health?full=1') {
+    if (url === '/health') {
       return jsonResponse({ paths: { effective_base_path: '/work', effective_masc_root: '/work/.masc' } })
     }
     if (isGoalCandleObservationRead(input, init)) {
-      const parsed = parseCandleGraphqlRequest(input, init)
+      const parsed = parseGraphqlRequest(input, init)
       const goalId = String(parsed?.vars.goalId ?? '')
       goalInspectCalls.push(goalId)
       opts.onGoalInspect?.(goalId)

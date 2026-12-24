@@ -42,8 +42,8 @@ let require_visible authority (post : Board.post) =
     Error (Access_denied
       "Direct discussion is outside this review authority's recorded readership")
 
-(* The canonical Board and Fusion handlers trim the id before an exact lookup;
-   an id this reader keeps untrimmed would miss the same source they find. *)
+(* The canonical Board handler trims the id before an exact lookup; an id this
+   reader keeps untrimmed would miss the same source it finds. *)
 let required_id args field =
   match Option.map String.trim (Json_util.get_string args field) with
   | Some value when value <> "" -> Ok value
@@ -148,31 +148,6 @@ let capture_board ~config ~authority ~post_id =
   Ok (`Assoc ["source", `String "board"; "post", Board.post_to_yojson post;
     "comments", `List (List.map Board.comment_to_yojson comments)])
 
-let fusion_error = function
-  | Fusion_decision.Rejected detail -> Source_unavailable detail
-  | Fusion_decision.Storage_failure detail -> Storage_failed detail
-
-let capture_fusion ~config ~authority ~run_id =
-  let* () = require_workspace config in
-  let* () = Board_dispatch.require_persisted_sources_readable () |> Result.map_error board_error in
-  let* post = Fusion_decision.source_in_workspace ~run_id |> Result.map_error fusion_error in
-  let* producer = match post.Board.origin with
-    | Some {fusion_run_id=Some actual; fusion_producer=Some producer; _}
-      when actual = run_id -> Ok (Board.Agent_id.to_string producer)
-    | _ -> Error (Source_unavailable "Fusion source has no immutable producer identity") in
-  let* () = match authority with
-    | Task_producer expected when expected = producer -> Ok ()
-    | Task_producer _ -> Error (Access_denied "Fusion source belongs to another producer")
-    | Goal_workspace -> require_visible authority post in
-  let* decisions = Fusion_decision.read ~config ~run_id |> Result.map_error fusion_error in
-  Ok (`Assoc
-    [ "source", `String "fusion"
-    ; "run_id", `String run_id
-    ; "evidence_sha256", `String (Fusion_decision.evidence_sha256 post)
-    ; "post", Board.post_to_yojson post
-    ; "keeper_decisions", `List decisions ])
-
-
 (* A Task's primary row is the domain commit, unlike bounded run observations
    or acknowledged outbox rows. Keep its actual state and provenance; do not
    synthesize an approval verdict or pretend this is complete event history.
@@ -196,7 +171,7 @@ let capture ~config ~authority ~references = protect (fun () ->
   let* primary =
     if List.exists (fun reference -> match Store.collaboration_reference reference with
       | Some (Store.Task_source, _) -> true
-      | Some ((Store.Board_source | Store.Fusion_source), _) | None -> false) references
+      | Some (Store.Board_source, _) | None -> false) references
     then Workspace.read_backlog_r config
       |> Result.map Option.some
       |> Result.map_error (fun detail -> Storage_failed detail)
@@ -205,12 +180,11 @@ let capture ~config ~authority ~references = protect (fun () ->
     let* items = result in
     let* source = match Store.collaboration_reference reference with
       | Some (Store.Board_source, post_id) -> capture_board ~config ~authority ~post_id
-      | Some (Store.Fusion_source, run_id) -> capture_fusion ~config ~authority ~run_id
       | Some (Store.Task_source, task_id) ->
         (match primary with
          | Some backlog -> capture_task ~backlog ~task_id
          | None -> Error (Storage_failed "Task reference has no primary capture observation"))
-      | None -> Error (Invalid_request "expected board:<post-id>, fusion:<run-id> or task:<task-id>") in
+      | None -> Error (Invalid_request "expected board:<post-id> or task:<task-id>") in
     let content = Yojson.Safe.to_string source in
     let sha256 = Agent_core_sha256.(digest_string content |> to_hex) in
     Ok (items @ [Store.Evidence_collaboration {reference; content; sha256}]))
@@ -298,14 +272,6 @@ let read_board ~submitted_evidence ~args = protect (fun () ->
            "comments", `List page.Board.Comment_page.items;
            "pagination", Board.Comment_page.Position.(to_yojson (of_page page))]))
   | _ -> Error (Storage_failed "invalid submitted Board snapshot"))
-
-let read_fusion ~submitted_evidence ~args = protect (fun () ->
-  let* run_id = required_id args "run_id" in
-  let* source = submitted_source ~submitted_evidence ("fusion:" ^ run_id) in
-  match source with
-  | `Assoc fields when List.assoc_opt "source" fields = Some (`String "fusion")
-      && List.assoc_opt "run_id" fields = Some (`String run_id) -> page_source ~args ~select:None source
-  | _ -> Error (Storage_failed "invalid submitted Fusion snapshot"))
 
 let read_task ~submitted_evidence ~args = protect (fun () ->
   let* task_id = match args with

@@ -70,9 +70,11 @@ val validate_2026_request_headers :
     opts into a stateless MCP revision. Session-based requests return [Ok ()].
     Modern requests require [MCP-Protocol-Version], matching body
     [_meta], [Mcp-Method], and, for [tools/call], [resources/read],
-    and [prompts/get], matching [Mcp-Name] after decoding the MCP Base64
-    sentinel. Malformed or unsafe header values and duplicate routing
-    headers are rejected. *)
+    [prompts/get], [tasks/get], [tasks/update] and [tasks/cancel], matching
+    [Mcp-Name] after decoding the MCP Base64 sentinel. A task method whose
+    body names no [taskId] passes here and is answered by its handler.
+    Malformed or unsafe header values and duplicate routing headers are
+    rejected. *)
 
 (** [is_initialize_method m] tests whether [m] equals the literal
     [["initialize"]].  The initialize handshake must always go over

@@ -67,21 +67,6 @@ let collection_path collection = "binding." ^ collection_key collection
 
 let invalid message = Error (Invalid_request message)
 
-(* The keys of one JSON object: exactly [required], none of them twice. *)
-let object_fields ~what ~required json =
-  match json with
-  | `Assoc fields ->
-      let names = List.map fst fields in
-      if List.length names <> List.length (List.sort_uniq String.compare names)
-      then invalid (what ^ " names a key twice")
-      else if List.exists (fun name -> not (List.mem name required)) names
-      then invalid (what ^ " has a key this request does not take")
-      else if List.exists (fun name -> not (List.mem name names)) required
-      then invalid (what ^ " requires " ^ String.concat ", " required)
-      else Ok fields
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-      invalid (what ^ " must be a JSON object")
-
 let string_field ~what name fields =
   match List.assoc_opt name fields with
   | Some (`String value) -> Ok value
@@ -157,17 +142,20 @@ let change_of_json json =
     | `Assoc fields -> Ok (List.assoc_opt "kind" fields)
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
         invalid "change must be a JSON object" in
+  let change_fields names =
+    Json_decode_fields.object_fields ~context:"change" ~required:("kind" :: names) json
+    |> Result.map_error (fun message -> Invalid_request message) in
   let put make =
-    let* fields = object_fields ~what:"change" ~required:["kind"; id_key; "fields"] json in
+    let* fields = change_fields [id_key; "fields"] in
     let* source_id = string_field ~what:"change" id_key fields in
     let* entry = entry_fields ~forbidden_key:id_key ~owner_field:id_key ~allow_inline_tables:false (List.assoc "fields" fields) in
     Ok (make source_id entry) in
   let take make =
-    let* fields = object_fields ~what:"change" ~required:["kind"; id_key] json in
+    let* fields = change_fields [id_key] in
     let* source_id = string_field ~what:"change" id_key fields in
     Ok (make source_id) in
   let put_webhook make =
-    let* fields = object_fields ~what:"change" ~required:["kind"; "webhook_id"; "fields"] json in
+    let* fields = change_fields ["webhook_id"; "fields"] in
     let* webhook_id = string_field ~what:"change" "webhook_id" fields in
     if String.equal (String.trim webhook_id) ""
     then invalid "change.webhook_id must not be blank"
@@ -177,7 +165,7 @@ let change_of_json json =
           (List.assoc "fields" fields) in
       Ok (make webhook_id entry) in
   let take_webhook make =
-    let* fields = object_fields ~what:"change" ~required:["kind"; "webhook_id"] json in
+    let* fields = change_fields ["webhook_id"] in
     let* webhook_id = string_field ~what:"change" "webhook_id" fields in
     if String.equal (String.trim webhook_id) ""
     then invalid "change.webhook_id must not be blank"
@@ -193,17 +181,17 @@ let change_of_json json =
   | Some (`String "replace_webhook") -> put_webhook (fun webhook_id fields -> Replace_webhook { webhook_id; fields })
   | Some (`String "remove_webhook") -> take_webhook (fun webhook_id -> Remove_webhook { webhook_id })
   | Some (`String "set_enabled") ->
-      let* fields = object_fields ~what:"change" ~required:["kind"; "enabled"] json in
+      let* fields = change_fields ["enabled"] in
       let* enabled = bool_field ~what:"change" "enabled" fields in
       Ok (Set_enabled { enabled })
   | Some (`String "set_run_id") ->
-      let* fields = object_fields ~what:"change" ~required:["kind"; "run_id"] json in
+      let* fields = change_fields ["run_id"] in
       let* run_id = string_field ~what:"change" "run_id" fields in
       if String.equal (String.trim run_id) ""
       then invalid "change.run_id must not be blank"
       else Ok (Set_run_id { run_id })
   | Some (`String "set_operator_authority") ->
-      let* fields = object_fields ~what:"change" ~required:["kind"; "operator_authority"] json in
+      let* fields = change_fields ["operator_authority"] in
       let* operator_authority = bool_field ~what:"change" "operator_authority" fields in
       Ok (Set_operator_authority { operator_authority })
   | Some (`String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) | None ->
@@ -212,7 +200,9 @@ let change_of_json json =
                set_enabled, set_run_id or set_operator_authority"
 
 let request_of_json json =
-  let* fields = object_fields ~what:"request" ~required:["source_text"; "change"] json in
+  let* fields =
+    Json_decode_fields.object_fields ~context:"request" ~required:["source_text"; "change"] json
+    |> Result.map_error (fun message -> Invalid_request message) in
   let* source_text = string_field ~what:"request" "source_text" fields in
   let* change = change_of_json (List.assoc "change" fields) in
   Ok { source_text; change }

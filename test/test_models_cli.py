@@ -152,9 +152,21 @@ class Commands(unittest.TestCase):
             'calls': [dict(OPUS, accounts=['claude-code'])], 'firstAccounts': []})
         services = {row['service']: row for row in found['services']}
         self.assertEqual(
-            [services['claude-code'][key] for key in ('by', 'installed', 'client', 'suggested')],
-            ['LOGIN', True, 'claude-code', {'model': 'claude-opus-5-6', 'effort': 'high'}])
-        self.assertEqual(services['codex']['installed'], False)
+            [services['claude-code'][key] for key in ('by', 'installed', 'signedIn', 'client', 'suggested')],
+            ['LOGIN', True, True, 'claude-code', {'model': 'claude-opus-5-6', 'effort': 'high'}])
+        self.assertEqual([services['codex'][key] for key in ('installed', 'signedIn')], [False, None])
+
+    def test_login_file_absence_and_read_failure_have_different_states(self):
+        path = self.root / 'home/.claude.json'
+        path.unlink()
+
+        def claude_signed_in():
+            return next(row['signedIn'] for row in self.found()['services']
+                        if row['service'] == 'claude-code')
+
+        self.assertIs(claude_signed_in(), False)
+        path.mkdir()
+        self.assertIsNone(claude_signed_in())
 
     def test_a_default_that_is_no_order_is_not_a_new_workspace(self):
         # An order put in its place would change what every Keeper calls.
@@ -173,21 +185,25 @@ class Commands(unittest.TestCase):
         self.settings.write_text('''[runtime]
 default = "main"
 
-[providers.codex]
-protocol = "codex-app-server"
-command = "codex"
-max-concurrent = 2
+[providers.own]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9/v1"
+exact-body-timeout-s = 60.0
+
+[runtime.services.own.models.tiny]
+max-context = 65536
+tools-support = true
 
 [runtime.orders.main]
-steps = [{ service = "codex", model = "gpt-6.2-sol", effort = "medium" }]
+steps = [{ service = "own", model = "tiny" }]
 ''')
-        alone = lacks()
-        self.assertEqual((alone['verifier_exact'], alone['board_attention_exact']), ('ABLE_ACCOUNT', None))
+        # A server MASC knows nothing of answers Keepers and does no job.
+        self.assertEqual(lacks()['verifier_exact'], 'ABLE_ACCOUNT')
         [glm] = [row['suggested'] for row in self.found()['services'] if row['service'] == 'glm-coding']
-        codex = self.written()['runtime']['orders']['main']['steps'][0]
+        own = self.written()['runtime']['orders']['main']['steps'][0]
         self.connect([dict(service='glm-coding', **{'with': dict(variable='ZAI_API_KEY')})],
                      [dict(change='set_order', order='main', max_context=None,
-                           steps=[codex, dict(service='glm-coding', model=glm['model'])])])
+                           steps=[own, dict(service='glm-coding', model=glm['model'])])])
         self.assertEqual(lacks()['verifier_exact'], None)
 
     def test_accounts_are_connected_ordered_and_asked(self):
@@ -201,7 +217,8 @@ steps = [{ service = "codex", model = "gpt-6.2-sol", effort = "medium" }]
         # The same server again is the account that is there, and it says its models by that name.
         self.assertEqual(self.connect([study_pc], status=1)['refusals'],
                          [dict(code='already_connected', account='own-server')])
-        self.assertEqual(self.models('listed', dict(account='own-server')), [dict(models=models)])
+        listed = [dict(row, takes_images=None, efforts=None, thinking_switch=False) for row in models]
+        self.assertEqual(self.models('listed', dict(account='own-server')), [dict(models=listed)])
         tiny = {'service': 'own-server', 'model': server.MODEL}
         saved = self.connect(
             [dict(service='glm-coding', **{'with': dict(variable='ZAI_API_KEY')})],
@@ -215,6 +232,19 @@ steps = [{ service = "codex", model = "gpt-6.2-sol", effort = "medium" }]
                          answers)
         self.assertEqual([by_step[step]['account'] for step in range(3)],
                          ['own-server', 'claude-code', None])
+
+    def test_a_client_that_runs_on_a_key_is_here(self):
+        # It answers, and its login says nobody's name.
+        self.env['ANTHROPIC_API_KEY'] = KEY
+        signed_in_client(self.root / 'bin/codex', self.root / 'home')
+        (self.root / 'home/.codex/auth.json').write_text(
+            json.dumps({'auth_mode': 'apikey', 'OPENAI_API_KEY': KEY, 'tokens': None}))
+        here = {row['service']: row for row in self.found()['found']}
+        self.assertEqual(
+            [[here[client][key] for key in ('source', 'login', 'variable')] for client in ('claude-code', 'codex')],
+            [['OWN_LOGIN', None, 'ANTHROPIC_API_KEY'], ['OWN_LOGIN', None, None]])
+        # The same key for the API spends the limit of that client.
+        self.assertEqual(here['claude']['sameLoginAs'], ['claude-code'])
 
     def test_a_refused_request_keeps_neither_the_settings_nor_the_key(self):
         refused = self.connect(

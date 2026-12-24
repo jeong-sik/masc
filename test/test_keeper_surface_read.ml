@@ -484,6 +484,65 @@ let thread_result_json ~body =
   | Error error, _ -> failf "page: %a" Rest.pp_error error
   | _, Error message -> failf "thread_ts: %s" message
 
+let test_thread_control_messages_stay_private () =
+  let body =
+    Printf.sprintf
+      {|{"ok":true,"messages":[
+        {"ts":"1700000000.000100","user":"U1","text":"<@U3> masc-link-%s",
+         "reactions":[{"name":"eyes","count":1,"users":["U4"]}]},
+        {"ts":"1700000001.000200","user":"U2","text":"here is masc-guest-%s for <@U5>",
+         "blocks":[{"type":"data_table","rows":[[{"type":"raw_text","text":"A"}],
+           [{"type":"raw_text","text":"<@U6>"}]]}]}
+      ],"has_more":true,"response_metadata":{"next_cursor":"next"}}|}
+      (String.make 32 'a') (String.make 32 'b')
+  in
+  let json = thread_result_json ~body in
+  check int "no visible rows" 0 (to_int (member "data_count" json));
+  check string "pagination preserved" "next" (to_string_j (member "next_cursor" json));
+  match Rest.parse_conversations_replies_response ~status:200 ~body with
+  | Error error -> failf "page: %a" Rest.pp_error error
+  | Ok page ->
+    let kind_of ~user_id:_ = fail "control traffic must not trigger account lookups" in
+    check (list string) "no authors, mentions or reactors" [] (TR.observed_user_ids page);
+    check bool "no writers" true (TR.page_writers ~kind_of page = []);
+    check bool "no lookups" true ((TR.with_writer_teams ~kind_of page).messages = []);
+    let channel =
+      `Assoc (TR.channel_result_fields ~channel_id:"C123" ~writer ~channel:(fun ~channel_id:_ -> None) page)
+    in
+    check bool "channel reads also omit both rows" true (to_list (member "data" channel) = [])
+
+let test_thread_renders_only_wire_text () =
+  let body =
+    {|{"ok":true,"messages":[{"ts":"1700000000.000100","user":"U1","text":"notification",
+      "blocks":[{"type":"section","text":{"type":"mrkdwn","text":"&lt;summary&gt;"}},
+        {"type":"data_table","caption":"<@U2>","rows":[[{"type":"raw_text","text":"A"}],
+        [{"type":"raw_text","text":"<test>"}]]},
+        {"type":"table","rows":[[{"type":"raw_text","text":"private"}],
+         [{"type":"raw_text","text":"masc-guest-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]]}]}],"has_more":false}|} in
+  match to_list (member "data" (thread_result_json ~body)) with
+  | [row] ->
+    check string "literal table text after wire rendering"
+      {wire|<summary>
+
+<@U2>
+
+| A |
+| --- |
+| \<test\> ||wire} (to_string_j (member "text" row));
+    check bool "no caption mentions" true (member "mentioned_user_ids" row = `Null)
+  | _ -> fail "missing table message"
+
+let test_thread_keeps_ordinary_prefixes () =
+  let body =
+    {|{"ok":true,"messages":[
+      {"ts":"1700000000.000100","user":"U1","text":"masc-link-flow"},
+      {"ts":"1700000001.000200","user":"U2","text":"masc-guest-walk"}
+    ],"has_more":false}|}
+  in
+  let json = thread_result_json ~body in
+  check (list string) "ordinary text survives" [ "masc-link-flow"; "masc-guest-walk" ]
+    (List.map (fun row -> to_string_j (member "text" row)) (to_list (member "data" json)))
+
 let test_thread_result_keeps_authors_and_cursor () =
   let json = thread_result_json ~body:thread_page_body in
   check string "surface" "slack" (to_string_j (member "surface" json));
@@ -568,13 +627,13 @@ let test_thread_result_fills_writer_workspaces () =
   with
   | Ok page, Ok thread_ts ->
     let asked = ref [] in
-    let team_of ~user_id =
+    let kind_of ~user_id =
       asked := user_id :: !asked;
       match user_id with
-      | "U1" -> Some "T1"
-      | _ -> None
+      | "U1" -> Slack_user_kind.Person { team_id = "T1" }
+      | _ -> Slack_user_kind.Unknown
     in
-    let filled = TR.with_writer_teams ~team_of page in
+    let filled = TR.with_writer_teams ~kind_of page in
     check (list string) "each unnamed writer is asked once" [ "U1"; "U3" ]
       (List.rev !asked);
     let json =
@@ -597,28 +656,31 @@ module L = Outside_text_laws
 
 (* The writers of a page are its messages' writers and the people who
    reacted. A reacting person who also wrote a message takes that message's
-   workspace, and team_of is asked only for the others; a reaction Slack
-   listed fewer people for than it counted brings in someone unknown. *)
+   workspace, and kind_of is asked only for the others; a reaction Slack
+   listed fewer people for than it counted brings in someone unknown. A bot
+   that reacted is a bot, not a person without a workspace. *)
 let test_page_writers_take_in_the_people_who_reacted () =
   let body =
     {|{"ok":true,"has_more":false,"messages":[
        {"ts":"1700000000.000100","user":"U1","user_team":"T1","text":"root",
         "reactions":[{"name":"eyes","count":3,"users":["U1","U2"]},
-                     {"name":"tada","count":1,"users":["U2"]}]},
-       {"ts":"1700000001.000100","bot_id":"B5","text":"app"}]}|}
+                     {"name":"tada","count":3,"users":["U2","U5","U6"]}]},
+       {"ts":"1700000001.000100","bot_id":"B5","text":"app"},
+       {"ts":"1700000002.000100","user":"U5","subtype":"channel_join","text":"joined"}]}|}
   in
   match Rest.parse_conversations_replies_response ~status:200 ~body with
   | Error error -> failf "page: %a" Rest.pp_error error
   | Ok page ->
     let asked = ref [] in
-    let team_of ~user_id =
+    let kind_of ~user_id =
       asked := user_id :: !asked;
       match user_id with
-      | "U2" -> Some "T2"
-      | _ -> None
+      | "U2" -> Slack_user_kind.Person { team_id = "T2" }
+      | "U5" -> Slack_user_kind.Bot
+      | _ -> Slack_user_kind.Unknown
     in
-    let writers = TR.page_writers ~team_of page in
-    check (list string) "only a reacting person with no message is asked, once" [ "U2" ]
+    let writers = TR.page_writers ~kind_of page in
+    check (list string) "a user no message on the page names is asked once" [ "U2"; "U5"; "U6" ]
       (List.rev !asked);
     check bool "the writers in page order" true
       (writers
@@ -627,7 +689,10 @@ let test_page_writers_take_in_the_people_who_reacted () =
          ; L.Slack_account (Some "T2", "U2")
          ; L.Unknown_writer
          ; L.Slack_account (Some "T2", "U2")
+         ; L.Bot_app "U5"
+         ; L.Slack_account (None, "U6")
          ; L.Bot_app "B5"
+         ; L.Bot_app "U5"
          ])
 
 (* A lane's writers, one per row it shows: a user row is its speaker's
@@ -669,8 +734,7 @@ let owner_speaker : Store.speaker =
   { speaker_id = None; speaker_name = None; speaker_authority = Store.Owner }
 
 (* The recent conversation a direct turn shows names each user line's writer.
-   A Fusion judgement is anyone's: its row keeps no record of what the
-   deliberation read. The Keeper's own lines and tool names add none (RFC
+   The Keeper's own lines and tool names add none (RFC
    a-turn-that-read-others-text-asks-before-acting-outward §3.5, §7 item 8). *)
 let test_the_recent_conversation_names_its_user_lines_writers () =
   let module MS = Masc.Keeper_world_observation_message_scope in
@@ -703,10 +767,6 @@ let test_the_recent_conversation_names_its_user_lines_writers () =
     ; sender_workspace_id = Some "T1"
     }
   in
-  let fusion_line =
-    delivered (D.Fusion_run (request_id "fusion-1"))
-      (msg ~ts:4.0 ~role:Store.Role.Assistant "Fusion deliberation: ship it")
-  in
   let reply_line =
     delivered (D.Operation (request_id "kmsg-1")) (msg ~ts:3.0 ~role:Store.Role.Assistant "답")
   in
@@ -720,7 +780,6 @@ let test_the_recent_conversation_names_its_user_lines_writers () =
     [ owner_line (Some person) "질문"
     ; slack_line
     ; reply_line
-    ; fusion_line
     ; tool_line
     ; msg ~ts:6.0 ~speaker:keeper_speaker ~role:Store.Role.User "from a keeper"
     ; owner_line None "no sender"
@@ -728,12 +787,11 @@ let test_the_recent_conversation_names_its_user_lines_writers () =
   in
   let lines = MS.recent_direct_conversation_of_messages rows in
   check (list string) "every line is shown"
-    [ "user"; "user"; "assistant"; "assistant"; "tool_call"; "user"; "user" ]
+    [ "user"; "user"; "assistant"; "tool_call"; "user"; "user" ]
     (List.map (fun (line : MS.recent_direct_line) -> MS.direct_line_role_to_label line.role) lines);
   check (list string) "the writers, in order"
     [ shown (L.Masc_person person)
     ; shown (L.Slack_account (Some "T1", "U1"))
-    ; shown L.Unknown_writer
     ; shown L.Unknown_writer
     ; shown L.Unknown_writer
     ]
@@ -806,6 +864,38 @@ let test_thread_result_exposes_user_names_mentions_and_subteams () =
       [ "U1"; "U3"; "U2" ] (TR.observed_user_ids page)
   | Error error, _ -> failf "page: %a" Rest.pp_error error
   | _, Error message -> failf "thread_ts: %s" message
+
+(* What a page shows is its blocks, so a mention only they hold is named and
+   listed as one in the text is, in the order it is read. *)
+let test_a_mention_in_a_block_is_named_and_listed () =
+  let body =
+    {|{"ok":true,"has_more":false,"messages":[{"ts":"1700000000.000100","user":"U1","text":"알림",
+       "blocks":[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[
+         {"type":"user","user_id":"U2"},{"type":"text","text":" "},
+         {"type":"usergroup","usergroup_id":"S01EXR354RF"},{"type":"text","text":" 확인"}]}]},
+        {"type":"section","text":{"type":"mrkdwn","text":"<@U3>"},
+         "fields":[{"type":"mrkdwn","text":"<@U4>"}]}]}]}|}
+  in
+  match Rest.parse_channel_messages_response ~status:200 ~body with
+  | Error error -> failf "page: %a" Rest.pp_error error
+  | Ok page ->
+    let user_name ~user_id =
+      List.assoc_opt user_id [ "U2", "Arin"; "U3", "Bomi"; "U4", "Chan" ] in
+    let usergroup ~usergroup_id:_ = Some "fe" in
+    let json =
+      `Assoc
+        (TR.channel_result_fields ~channel_id:"C123" ~writer ~user_name ~usergroup
+           ~channel:(fun ~channel_id:_ -> None) page)
+    in
+    (match to_list (member "data" json) with
+     | [ row ] ->
+       check string "text" "@Arin @fe 확인\n\n@Bomi\n\n@Chan" (to_string_j (member "text" row));
+       check (list string) "mentioned_user_ids" [ "U2"; "U3"; "U4" ]
+         (List.map to_string_j (to_list (member "mentioned_user_ids" row)));
+       check (list string) "subteam_ids" [ "S01EXR354RF" ]
+         (List.map to_string_j (to_list (member "subteam_ids" row)))
+     | [] | _ :: _ :: _ -> fail "expected one message");
+    check (list string) "observed" [ "U1"; "U2"; "U3"; "U4" ] (TR.observed_user_ids page)
 
 (* mode = "emojis" on Slack: what the Keeper gets of the workspace's list. *)
 let test_emoji_result_lists_names_and_aliases () =
@@ -901,6 +991,11 @@ let () =
             test_thread_ts_refuses_anything_else;
           test_case "a page keeps authors, subtype, thread_ts and cursor" `Quick
             test_thread_result_keeps_authors_and_cursor;
+          test_case "control messages stay private on history reads" `Quick
+            test_thread_control_messages_stay_private;
+          test_case "native table text stays literal" `Quick test_thread_renders_only_wire_text;
+          test_case "prefixes alone remain ordinary conversation" `Quick
+            test_thread_keeps_ordinary_prefixes;
           test_case "a message lists its files and reactions" `Quick
             test_thread_result_lists_files_and_reactions;
           test_case "the last page has a null cursor" `Quick
@@ -911,6 +1006,8 @@ let () =
             test_channel_result_names_no_thread;
           test_case "a thread's page exposes user_name, mentioned_user_ids, subteam_ids and observed_user_ids" `Quick
             test_thread_result_exposes_user_names_mentions_and_subteams;
+          test_case "a mention only a block holds is named and listed" `Quick
+            test_a_mention_in_a_block_is_named_and_listed;
           test_case "a page's writers take in the people who reacted" `Quick
             test_page_writers_take_in_the_people_who_reacted;
           test_case "a lane's writers follow the rows it shows" `Quick

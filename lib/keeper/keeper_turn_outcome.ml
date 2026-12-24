@@ -2,7 +2,7 @@
     the contract; this module is the single mapping site from
     {!Runtime_agent.stop_reason} to the reply-surface outcome. *)
 
-type t =
+type t = Connector_laws.turn_outcome =
   | Visible_reply
   | Continuation_checkpoint
   | Input_restart

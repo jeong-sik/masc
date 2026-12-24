@@ -41,8 +41,7 @@ let update_metrics_from_failure (meta : keeper_meta) ~(latency_ms : int)
             | Some summary -> summary
             | None -> reason)
         | Some
-            (( Keeper_turn_driver.Official_client_recovery_required _
-             | Keeper_turn_driver.Accept_rejected _
+            (( Keeper_turn_driver.Accept_rejected _
              | Keeper_turn_driver.Internal_unhandled_exception _
              | Keeper_turn_driver.Internal_bridge_exception _
              | Keeper_turn_driver.Internal_contract_rejected _

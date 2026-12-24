@@ -102,7 +102,8 @@ let default_order ~path (config : Schema.config) =
   let stopped found refusals =
     let settled =
       match config.orders.declared with
-      | [] -> "Write what Keepers call as [runtime.orders.<name>] and name that order there"
+      | [] ->
+        {|Write what Keepers call as [runtime.orders.<name>] with steps = [{ service = "...", model = "..." }] and name that order there|}
       | _ :: _ as orders ->
         Printf.sprintf
           "Name one of its orders there (%s)"
@@ -134,33 +135,6 @@ let steps_of (order : Schema.order) =
   List.map (fun (answered : Schema.answered_step) -> answered.step) order.steps
 ;;
 
-(* The accounts the settings came with, while nobody has decided on them.
-   Somebody who changed the order has, and so has somebody who said who answers
-   for the service of one of them: setup says that of those it keeps. *)
-let first_accounts ~(first : Schema.config) (config : Schema.config) (order : Schema.order) =
-  let is_said (account : Schema.provider) =
-    List.exists
-      (fun ({ name; accounts; start = _; models = _ } : Schema.service) ->
-         Runtime_service.equal name (Schema.service_of_provider account)
-         &&
-         match accounts with
-         | In_order _ -> true
-         | Only _ | Nobody | Undecided _ -> false)
-      config.orders.services
-  in
-  match Option.bind first.default_runtime_id (order_called first) with
-  | Some came when List.equal Schema.equal_order_step (steps_of came) (steps_of order) ->
-    let accounts =
-      List.filter
-        (fun account -> List.exists (Schema.equal_provider account) first.providers)
-        config.providers
-    in
-    if List.exists is_said accounts
-    then []
-    else List.map (fun (account : Schema.provider) -> account.id) accounts
-  | Some _ | None -> []
-;;
-
 (* The calls of the order in turn: the account, and the step to ask it by. *)
 let calls_of (config : Schema.config) (order : Schema.order) =
   let is_on account =
@@ -176,6 +150,37 @@ let calls_of (config : Schema.config) (order : Schema.order) =
             else None)
          calls)
     order.steps
+;;
+
+(* The accounts the settings came with, while nobody has decided on them.
+   Somebody who changed the order or made another has, and so has somebody
+   whose own account answers a step, or who said who answers for the service of
+   one of them: setup says that of those it keeps. *)
+let first_accounts ~(first : Schema.config) (config : Schema.config) (order : Schema.order) =
+  let is_said (account : Schema.provider) =
+    List.exists
+      (fun ({ name; accounts; start = _; models = _ } : Schema.service) ->
+         Runtime_service.equal name (Schema.service_of_provider account)
+         &&
+         match accounts with
+         | In_order _ -> true
+         | Only _ | Nobody | Undecided _ -> false)
+      config.orders.services
+  in
+  match Option.bind first.default_runtime_id (order_called first), config.orders.declared with
+  | Some came, [ _ ] when List.equal Schema.equal_order_step (steps_of came) (steps_of order) ->
+    let accounts, others =
+      List.partition
+        (fun account -> List.exists (Schema.equal_provider account) first.providers)
+        config.providers
+    in
+    let answers (account : Schema.provider) =
+      List.exists (fun (called, _) -> String.equal called account.id) (calls_of config order)
+    in
+    if List.exists is_said accounts || List.exists answers others
+    then []
+    else List.map (fun (account : Schema.provider) -> account.id) accounts
+  | (Some _ | None), ([] | _ :: _) -> []
 ;;
 
 let default_json ~first config (order : Schema.order) : Yojson.Safe.t =
@@ -201,6 +206,7 @@ let account_json (account : Schema.provider) : Yojson.Safe.t =
     ; "service", text (Runtime_service.name (Schema.service_of_provider account))
     ; "home", nullable text account.account_home
     ; "address", address
+    ; "enabled", `Bool account.enabled
     ]
 ;;
 
@@ -209,7 +215,7 @@ let found_json ({ service; source; account; login; same_login_as } : Connect.fou
   =
   let kept_login, variable, server =
     match source with
-    | Own_login -> `Null, `Null, []
+    | Own_login variable -> `Null, nullable text variable, []
     | Kept_login login -> text login, `Null, []
     | Environment variable -> `Null, text variable, []
     | Local_server { address; models } ->
@@ -253,6 +259,7 @@ let service_json (row : Connect.connectable) : Yojson.Safe.t =
     ; "command", command
     ; "variable", variable
     ; "installed", nullable (fun installed -> `Bool installed) row.installed
+    ; "signedIn", nullable (fun signed_in -> `Bool signed_in) row.signed_in
     ; "page", nullable text row.page
     ; "connected", `Int row.connected
     ; "suggested", nullable suggested row.suggested
@@ -316,8 +323,6 @@ let connect base_path port =
          (match Connection.connect ~base_path ~actor:None request with
           | Error failure -> refused (Answer.not_connected failure)
           | Ok (edit, accounts) ->
-            (* It says what a running server does not follow, and none runs. *)
-            let edit = { edit with unapplied = [] } in
             Ok
               (print
                  (`Assoc
@@ -337,7 +342,7 @@ let listed base_path port =
        | No_server ->
          (match Connection.listed ~base_path account with
           | Error refusal -> refused (Answer.not_connected (Refused refusal))
-          | Ok models -> Ok (print (`Assoc [ "models", Answer.listed models ])))))
+          | Ok models -> Ok (print (`Assoc [ "models", Answer.listed_by_account models ])))))
 ;;
 
 (* --- check --- *)
@@ -401,6 +406,15 @@ let check base_path port =
 
 (* --- The last check of setup --- *)
 
+(* Why a running server put no question to an account: its settings or its
+   catalog do not take the step. *)
+let refusal_codes answer =
+  match Json_util.get_array answer "refusals" with
+  | Some (`List refusals) ->
+    List.filter_map (fun refusal -> Json_util.get_string refusal "code") refusals
+  | Some _ | None -> []
+;;
+
 (* Says what came of a question. Whether Keepers can work with the account. *)
 let tell answer =
   let usable = Check.is_usable answer in
@@ -414,7 +428,12 @@ let tell answer =
      then
        print_endline
          (Masc_cli_setup.ok_line "Model response and harmless tool roundtrip verified.")
-     else prerr_endline (Yojson.Safe.to_string answer));
+     else
+       match refusal_codes answer with
+       | [] -> prerr_endline "The running server could not ask this account and gave no reason."
+       | codes ->
+         Printf.eprintf "The running server could not ask this account (%s).\n%!"
+           (String.concat ", " codes));
   usable
 ;;
 
@@ -494,6 +513,51 @@ let last_check ~base_path ~port =
     1
 ;;
 
+(* --- The server setup leaves running --- *)
+
+(* Setup checked the file under [config_root]. The server loads it by a save
+   with no change, and what waited for a model starts with that save. *)
+let load_saved ~config_root ~base_path ~port =
+  let checked = Filename.concat config_root Config_dir_resolver.runtime_toml_filename in
+  let loaded =
+    Remote.with_client (fun ~clock ->
+      let* target = Remote.find ~clock ~base_path ~port in
+      let* server =
+        match target with
+        | Remote.Running_server server -> Ok server
+        | No_server -> Error "No server runs this workspace, so nothing read the saved settings."
+      in
+      let* { Remote.text = _; revision; path } = Remote.fetch ~clock server in
+      let* () =
+        if Fs_compat.same_path path checked
+        then Ok ()
+        else
+          Error
+            "The running server reads its settings from a different configuration directory. \
+             Stop it with masc stop and run setup again."
+      in
+      let* status, answer =
+        Remote.post_json
+          ~clock
+          server
+          ~path:Routes.models_path
+          (`Assoc [ "expected_revision", text revision; "changes", `List [] ])
+        |> Result.map_error Remote.send_error_message
+      in
+      if status = Httpun.Status.to_code `OK
+      then Ok (Json_util.get_string_list (Yojson.Safe.from_string answer) "warnings")
+      else Error (Remote.refusal ~action:"the saved model settings" ~status answer))
+  in
+  match loaded with
+  | Ok warnings ->
+    print_endline "The running workspace has loaded your saved model settings.";
+    List.iter print_endline warnings;
+    0
+  | Error why ->
+    prerr_endline why;
+    1
+;;
+
 let cmd ~base_path ~port =
   let subcommand name doc run =
     Cmdliner.Cmd.v
@@ -522,5 +586,9 @@ let cmd ~base_path ~port =
         "Ask each step of the request on standard input one short question, and print a line \
          for each answer."
         check
+    ; subcommand
+        "check-default"
+        "Ask the configured default order until an account answers, without changing settings."
+        (fun base_path port -> last_check ~base_path ~port)
     ]
 ;;

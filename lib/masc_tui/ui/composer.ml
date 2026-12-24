@@ -148,7 +148,7 @@ let rec pending_tx_label = function
   | Tx_sending -> Some (Say.make ~ko:"전송 중" ~en:"Sending")
   | Tx_awaiting_turn -> Some (Say.make ~ko:"응답 대기" ~en:"Waiting for response")
   (* The same words the status strip uses for a turn the server reports
-     (Fleet_store.open_work_of_preview), so both read alike. *)
+     (Fleet_live_state.open_work_of_preview), so both read alike. *)
   | Tx_thinking -> Some (Say.make ~ko:"추론 중" ~en:"Thinking")
   | Tx_tool_running tool ->
       Some (Say.make ~ko:("도구 실행 중 · " ^ tool) ~en:("Running " ^ tool))

@@ -1,4 +1,5 @@
 """City road reports share a station, never a slot with a booked segment."""
+from dataclasses import replace
 from datetime import datetime
 from email.utils import formatdate
 import json
@@ -161,23 +162,45 @@ name = "Other"
         st = self.air.config.station
         return world(self.air, st.channel("main"), st, self.now, None, None).world
 
-    async def test_observed_report_offers_a_shorter_traffic_cut_before_the_deadline(self):
+    async def test_the_state_names_the_report_playout_would_air(self):
         station = self.home / "station.toml"
         station.write_text(station.read_text().replace("[station]", "[station]\ntimed_minutes = [48]"))
         self.air.config.reload_strict()
         await self.prepare()
         self.prepare_weather()
-        # Weather wins while both fit. Traffic is still a choice at exactly 23 s.
+        # Weather goes first, even where it runs past the minute and the shorter traffic would not.
         self.now += 22
         observed = self.observed_report()
         self.assertEqual((observed.left, observed.report), (25, 25))
         self.now += 2
         observed = self.observed_report()
+        self.assertEqual((observed.left, observed.report), (23, 25))
+        # Playout skips weather that an approved script leaves no airtime for.
+        with patch.object(self.air.scripts, "fill_deadline", return_value=self.now + 24):
+            observed = self.observed_report()
         self.assertEqual((observed.left, observed.report), (23, 23))
-        # The model still sees a duration when neither fits.
-        self.now += 1
+
+    async def test_the_state_names_no_report_that_would_outlast_the_programme(self):
+        station = self.home / "station.toml"
+        station.write_text(station.read_text().replace('default_host = "host-a"\n', """default_host = "host-a"
+[[channels.shows]]
+start_hour = 15
+end_hour = 16
+title = "Afternoon"
+host = "host-a"
+"""))
+        self.air.config.reload_strict()
+        self.now = datetime(2026, 12, 15, 15, 59, 35, 500000, tzinfo=KST).timestamp()
+        await self.prepare()
+        self.prepare_weather()
+        # 24.5 s are left: playout skips the 25 s weather and airs the 23 s traffic.
         observed = self.observed_report()
-        self.assertEqual((observed.left, observed.report), (22, 25))
+        self.assertEqual((observed.left, observed.report), (24, 23))
+        self.now += 1
+        # Rounded up it would be 24 s against 23 s left, but on air it ends before the programme does.
+        self.desk.latest = replace(self.desk.latest, duration=23.4)
+        observed = self.observed_report()
+        self.assertEqual((observed.left, observed.report), (23, 23))
 
     async def test_observation_does_not_start_a_traffic_request(self):
         await self.refresh()

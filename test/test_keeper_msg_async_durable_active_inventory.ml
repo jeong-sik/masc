@@ -57,8 +57,22 @@ let test_reads_disk_only_entry () =
     @@ fun sw ->
     let started, resolve_started = Eio.Promise.create () in
     let release, resolve_release = Eio.Promise.create () in
+    let module Channel = Keeper_continuation_channel in
+    let route =
+      Channel.slack ~sender_team_id:(Some "T") ~team_id:(Some "T")
+        ~channel_id:"C" ~thread_ts:None ~user_id:"U"
+      |> Result.get_ok
+      |> fun channel ->
+      Channel.with_slack_registration channel (String.make 64 'a') |> Result.get_ok
+    in
+    let arguments = `Assoc [ "registration", `String "user data" ] in
+    let request_context =
+      [ "execute_background",
+        `Assoc [ "arguments", arguments; "origin", Channel.to_yojson route ] ]
+    in
     let request_id =
       Async.submit
+        ~request_context
         ~background_sw:sw
         ~base_path
         ~caller
@@ -73,6 +87,18 @@ let test_reads_disk_only_entry () =
     Eio.Promise.await started;
     let exact = Server_async_request_observability.project_request ~base_path ~submitted_by:caller ~request_id in
     let member = Yojson.Safe.Util.member in
+    let check_public row =
+      let context = row |> member "request_context" |> member "execute_background" in
+      check bool "public background origin" true
+        (Yojson.Safe.equal (Channel.public_yojson route) (member "origin" context));
+      check bool "unrelated argument is untouched" true
+        (Yojson.Safe.equal arguments (member "arguments" context))
+    in
+    check_public (member "request" exact);
+    (match Server_async_request_observability.project ~base_path
+           |> member "requests" |> Yojson.Safe.Util.to_list with
+     | [ row ] -> check_public row
+     | _ -> fail "expected the one submitted request");
     check string "exact read uses original submitter rather than target Keeper" "observed"
       (member "status" exact |> Yojson.Safe.Util.to_string);
     check string "exact read preserves the different target Keeper" "inventory-keeper"
@@ -92,6 +118,13 @@ let test_reads_disk_only_entry () =
     Async.For_testing.forget ~base_path ~caller ~request_id;
     (match Async.read_durable_active_inventory ~base_path with
      | Ok { entries = [ entry ]; record_errors = [] } ->
+       let stored =
+         `Assoc (Option.get entry.request_context)
+         |> member "execute_background" |> member "origin"
+         |> Channel.of_yojson |> Result.get_ok
+       in
+       check bool "private record preserves the registered route" true
+         (Channel.same_route route stored);
        check string "exact request id" request_id entry.request_id;
        check string "exact keeper" "inventory-keeper" entry.keeper_name;
        check bool "exact running status" true
@@ -107,17 +140,25 @@ let test_reads_disk_only_entry () =
     Eio.Fiber.yield ())
 ;;
 
+let await_done ~clock ~base_path request_id =
+  let rec sample () =
+    match Async.poll ~base_path ~caller request_id with
+    | Async.Found { status = Async.Done _; _ } -> ()
+    | Async.Found _ | Async.Absent | Async.Unreadable _ | Async.Rejected _ ->
+      Eio.Time.sleep clock 0.01;
+      sample ()
+  in
+  Eio.Time.with_timeout_exn clock 10. sample
+;;
+
 let test_reports_terminal_residue () =
   with_temp_base "keeper-msg-durable-inventory-terminal-" (fun base_path ->
     Eio_main.run
-    @@ fun _env ->
+    @@ fun env ->
     Eio.Switch.run
     @@ fun sw ->
-    let settled, resolve_settled = Eio.Promise.create () in
     let request_id =
       Async.submit
-        ~on_worker_settled:(fun settlement ->
-          Eio.Promise.resolve resolve_settled settlement)
         ~background_sw:sw
         ~base_path
         ~caller
@@ -127,14 +168,7 @@ let test_reports_terminal_residue () =
         ()
       |> accepted_request_id
     in
-    (match Eio.Promise.await settled with
-     | Async.Status_settlement
-         { entry = { status = Async.Done _; _ }
-         ; durability = Async.Durable
-         ; origin = Async.Transition_commit
-         } ->
-       ()
-     | _ -> failf "request %s did not settle durably" request_id);
+    await_done ~clock:(Eio.Stdenv.clock env) ~base_path request_id;
     (match Async.read_durable_active_inventory ~base_path with
      | Ok { entries = []; record_errors = [] } -> ()
      | Ok _ -> fail "canonical terminal partition leaked into active inventory"
@@ -164,12 +198,10 @@ let test_reports_terminal_residue () =
     | Error _ -> fail "terminal residue rejected the whole inventory")
 ;;
 
-let completed_request ~base_path ~sw ~request_context =
-  let settled, resolve_settled = Eio.Promise.create () in
+let completed_request ~clock ~base_path ~sw ~request_context =
   let request_id =
     Async.submit
       ~request_context
-      ~on_worker_settled:(fun settlement -> Eio.Promise.resolve resolve_settled settlement)
       ~background_sw:sw
       ~base_path
       ~caller
@@ -178,14 +210,8 @@ let completed_request ~base_path ~sw ~request_context =
       ()
     |> accepted_request_id
   in
-  (match Eio.Promise.await settled with
-   | Async.Status_settlement
-       { entry = { status = Async.Done _; _ }
-       ; durability = Async.Durable
-       ; origin = Async.Transition_commit
-       } ->
-     request_id
-   | _ -> failf "request %s did not settle durably" request_id)
+  await_done ~clock ~base_path request_id;
+  request_id
 ;;
 
 let rewrite_request_context request_context json =
@@ -204,11 +230,12 @@ let rewrite_request_context request_context json =
 let test_conflicting_partition_request_context_is_unreadable () =
   with_temp_base "keeper-msg-context-conflict-" (fun base_path ->
     Eio_main.run
-    @@ fun _env ->
+    @@ fun env ->
     Eio.Switch.run
     @@ fun sw ->
     let request_id =
       completed_request
+        ~clock:(Eio.Stdenv.clock env)
         ~base_path
         ~sw
         ~request_context:
@@ -258,7 +285,7 @@ let test_conflicting_partition_request_context_is_unreadable () =
 let test_duplicate_request_context_is_rejected_at_submit_and_decode () =
   with_temp_base "keeper-msg-context-duplicates-" (fun base_path ->
     Eio_main.run
-    @@ fun _env ->
+    @@ fun env ->
     Eio.Switch.run
     @@ fun sw ->
     let worker_ran = ref false in
@@ -286,6 +313,7 @@ let test_duplicate_request_context_is_rejected_at_submit_and_decode () =
     check bool "invalid context starts no worker" false !worker_ran;
     let request_id =
       completed_request
+        ~clock:(Eio.Stdenv.clock env)
         ~base_path
         ~sw
         ~request_context:[ "mission_id", `String "mission-a" ]
@@ -313,7 +341,7 @@ let test_duplicate_request_context_is_rejected_at_submit_and_decode () =
 let test_non_json_numbers_are_rejected_at_submit_and_decode () =
   with_temp_base "keeper-msg-context-numbers-" (fun base_path ->
     Eio_main.run
-    @@ fun _env ->
+    @@ fun env ->
     Eio.Switch.run
     @@ fun sw ->
     let worker_runs = ref 0 in
@@ -344,6 +372,7 @@ let test_non_json_numbers_are_rejected_at_submit_and_decode () =
     check int "invalid numbers start no worker" 0 !worker_runs;
     let request_id =
       completed_request
+        ~clock:(Eio.Stdenv.clock env)
         ~base_path
         ~sw
         ~request_context:[ "valid_large_integer", `Intlit "9223372036854775808" ]

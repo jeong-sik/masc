@@ -8,7 +8,6 @@ let publish ~base_path:_ = Sse.broadcast_to_sse_observers ~about:Sse_about.Works
 (* A reader woken by the publication reads the fleet schedule list, which is
    cached; dropping it first makes that read see the write (RFC-0480 §3.4). *)
 let invalidate ~base_path =
-  Server_routes_http_runtime.invalidate_full_health_snapshot_for_workspace ~base_path;
   Server_dashboard_http_core_cache.invalidate_scheduled_automation ~base_path
 ;;
 

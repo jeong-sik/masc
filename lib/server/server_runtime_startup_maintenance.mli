@@ -1,6 +1,7 @@
 val prune_flat_jsonl_older_than : days:int -> string -> int
 (** Flat-file mtime retention under an absolute physical directory spelling.
     Root links are refused; production passes use a held runtime root. *)
+
 val keeper_scoped_flat_stores : string list
 (** Flat-JSONL stores pruned keeper-scoped ([keepers/<name>/<store>]) by
     mtime in BOTH passes: [raw-traces] (one file per turn) and
@@ -85,10 +86,11 @@ val sweep_stale_durable_locks : base_path:string -> stale_lock_sweep_report
     [antigravity-*.prepare.lock], [board_attention_candidates/*.jsonl.lock],
     [board_attention_partitions/*.jsonl.lock],
     [artifact_drafts/*.json.lock], [traces/*.checkpoint.lock],
-    [verifications/*.json.lock], [locks/agents/*.fence], and [locks/runs/<id>]
-    (removing unheld orphan [.fence]/[.lock] files and empty orphan
-    directories when [runs/<id>] is absent) using
-    {!File_lock_eio.unlink_if_unheld}. Never unlinks a held lock or a lock
+    [verifications/*.json.lock], [locks/agents/*.fence], [locks/runs/*.fence]
+    and [locks/runs/<id>/*.fence] using {!File_lock_eio.unlink_if_unheld}.
+    Under [locks/] a [.lock] suffix can belong to the lease itself. Only
+    coordination fences and empty orphan run directories are candidates.
+    Never unlinks a held lock or a lock
     whose target, companion lease record, or declared Keeper still exists. *)
 
 type stale_current_task_sweep_report =

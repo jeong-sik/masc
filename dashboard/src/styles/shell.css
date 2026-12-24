@@ -1238,23 +1238,18 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .up-tab,
   .set-nav-btn,
   .set-summary-open,
-  .set-route-lane-fold > summary,
-  .set-provider-row > summary,
-  .set-provider-available > summary,
   .ap-touch-label,
   .wk-check-label,
   .ap-inc-toggle,
-  .wc-period > button,
+  .wc-views > button,
   .wc-pagination > button,
   .qo-now-turn-keeper,
   .rp-repo-btn,
   .rp-textbtn,
-  .conn-shortcut,
   .conn-oauth-keeper-chip,
   .conn-oauth-link,
   .catalog-test,
   .ct-search,
-  .ct-work-search,
   .pb-wiz-search-wrap,
   .cc-files label,
   .cs-search,
@@ -1310,7 +1305,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.kn-reactions button, .wk-chips >
 
 /* A search drawn on its wrapper takes the floor there; the borderless input inside fills
    the wrapper and adds no second floor. */
-body:has(.ap-shell[data-mobile="true"]) :where(.ct-search, .ct-work-search, .pb-wiz-search-wrap, .cc-files label, .cs-search) input {
+body:has(.ap-shell[data-mobile="true"]) :where(.ct-search, .pb-wiz-search-wrap, .cc-files label, .cs-search) input {
   min-height: 0;
 }
 
@@ -1319,8 +1314,6 @@ body:has(.ap-shell[data-mobile="true"]) :where(.ct-search, .ct-work-search, .pb-
 .ap-shell:not([data-mobile="true"]) :where(
   .wk-filter-row,
   .wk-toolbar,
-  .rt-routing-controls,
-  .rt-routing-filter-bar,
   [role="group"][aria-label="Keeper 비용·효율 필터"],
   [data-testid="efficiency-cache-stats"] .wka-h,
   [data-testid="runtime-prompts-tab"]
@@ -1344,7 +1337,7 @@ body:has(.ap-shell[data-mobile="true"]) [role="dialog"][aria-modal="true"] :wher
 }
 
 /* The top bar's buttons lose their words on a phone, so each icon keeps a full-width target. */
-body:has(.ap-shell[data-mobile="true"]) :where(.ap-toast-close, .att-chip-remove, .ap-otab-close, .ap-otabs-btn, .ap-topbar .ap-top-btn, .ln-view-btn, .wc-period > button, .ap-copy, .kst-btn) {
+body:has(.ap-shell[data-mobile="true"]) :where(.ap-toast-close, .att-chip-remove, .ap-otab-close, .ap-otabs-btn, .ap-topbar .ap-top-btn, .ln-view-btn, .wc-views > button, .ap-copy, .kst-btn) {
   min-width: var(--mobile-touch-target-min);
   min-height: var(--mobile-touch-target-min);
   touch-action: manipulation;

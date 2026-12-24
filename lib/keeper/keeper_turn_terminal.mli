@@ -58,4 +58,11 @@ val of_failure
   -> t
 
 val to_json : t -> Yojson.Safe.t
-val of_json : Yojson.Safe.t -> t option
+val of_json :
+  ?receipt_review:(Keeper_terminal_reason.effect_review_reason * string) ->
+  Yojson.Safe.t -> t option
+(** Effect-review rows carry an explicit reason in addition to the
+    diagnostic code. Legacy codes alone do not establish a review.
+    For older decisions, [receipt_review] supplies the reason and code
+    from a receipt of the same trace and turn. An ambiguous action or
+    mismatched diagnostic cannot establish a review. *)

@@ -7,6 +7,7 @@
     sessions and rows. *)
 
 module Errors = Addon_records_errors
+module Disk = Addon_records_disk
 module Json = Addon_records_json
 module Field = Addon_records_field
 module Pin = Addon_records_pin
@@ -16,6 +17,7 @@ module Request = Addon_records_request
 module Material = Addon_records_material
 module Read_result = Addon_records_read_result
 module Read = Addon_records_read
+module Writes = Addon_records_writes
 module Log = Addon_records_log
 module Blobs = Addon_records_blobs
 module Pages = Addon_records_pages

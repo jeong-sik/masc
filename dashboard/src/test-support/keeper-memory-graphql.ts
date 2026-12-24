@@ -7,6 +7,7 @@
  * lowercase tokens) and builds the GraphQL answer, so a test keeps the payload it
  * always wrote. Fields the payload leaves out take the value a quiet server sends.
  */
+import { graphqlVariables, parseGraphqlRequest } from './graphql-request'
 
 import { isRecord } from '../lib/type-guards'
 
@@ -15,7 +16,7 @@ export const KEEPER_MEMORY_JOURNAL_GQL_OP = 'KeeperMemoryJournalReadQuery'
 export const KEEPER_MEMORY_INTERNALS_GQL_OP = 'KeeperMemoryInternalsReadQuery'
 
 const isOperation = (url: string, operation: string): boolean =>
-  url.includes('/graphql') && url.includes(`operationName=${operation}`)
+  parseGraphqlRequest(url)?.op === operation
 
 export const isKeeperMemoryFactsGqlUrl = (url: string): boolean => isOperation(url, KEEPER_MEMORY_FACTS_GQL_OP)
 export const isKeeperMemoryJournalGqlUrl = (url: string): boolean => isOperation(url, KEEPER_MEMORY_JOURNAL_GQL_OP)
@@ -23,8 +24,7 @@ export const isKeeperMemoryInternalsGqlUrl = (url: string): boolean => isOperati
 
 /** The variables a read sent, or `null` when the URL carries none. */
 export function keeperMemoryVariables(url: string): Record<string, unknown> | null {
-  const raw = new URL(url, 'http://localhost').searchParams.get('variables')
-  return raw === null ? null : (JSON.parse(raw) as Record<string, unknown>)
+  return graphqlVariables(url)
 }
 
 /** The Keeper a Memory read asked for. */

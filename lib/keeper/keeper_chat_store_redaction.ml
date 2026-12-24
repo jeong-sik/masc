@@ -21,23 +21,6 @@ let redact_attachment redaction (att : attachment) =
      canonical attachment IDs/URLs. Redact only the human-supplied filename. *)
   { att with name = Keeper_secret_redaction.redact_text redaction att.name }
 
-let attachment_of_meta ~(fallback_name : string) (meta : Attachment_store.meta) : attachment =
-  let name =
-    match meta.filename with
-    | Some f when String.trim f <> "" -> f
-    | Some _ | None ->
-      if String.trim fallback_name <> "" then fallback_name else meta.id
-  in
-  { id = meta.id
-  ; att_type = meta.kind
-  ; name
-  ; size = meta.bytes
-  ; mime_type = meta.mime_type
-  ; data = Attachment_store.url_of_id meta.id
-  ; width = meta.width
-  ; height = meta.height
-  }
-
 let persist_as_tool_blob ~base_dir ?redaction ~mime ~raw_payload ~width ~height (att : attachment) =
   let trimmed = String.trim raw_payload in
   if String.equal trimmed "" then { att with data = ""; width; height }
@@ -83,7 +66,7 @@ let persisted_attachment ?redaction ~base_dir (att : attachment) =
     (match Attachment_store.get_meta store ~id:att_id with
      | Ok (Some meta) ->
        ignore (Attachment_store.promote_to_durable store ~id:meta.id);
-       attachment_of_meta ~fallback_name:att.name meta
+       Keeper_chat_attachment.of_meta ~name:(Some att.name) meta
      | Ok None | Error _ ->
        { att with
          id = att_id
@@ -158,7 +141,7 @@ let persisted_attachment ?redaction ~base_dir (att : attachment) =
              | Attachment_store.Store_io_failed _ ) as err) -> Error err
       in
       (match stored with
-       | Ok meta -> attachment_of_meta ~fallback_name:att.name meta
+       | Ok meta -> Keeper_chat_attachment.of_meta ~name:(Some att.name) meta
        | Error (Attachment_store.Store_io_failed msg) ->
          failwith ("attachment store write failed: " ^ msg)
        | Error
@@ -242,18 +225,21 @@ let redact_trace_step redaction = function
       ; agent_core_block_index
       }
 
+let redact_escaped_text redaction =
+  Keeper_chat_blocks.redact_escaped_text ~redact:(redact_string redaction)
+
 let redact_block redaction = function
   | Keeper_chat_blocks.Text { html } ->
-    Keeper_chat_blocks.Text { html = redact_string redaction html }
+    Keeper_chat_blocks.Text { html = redact_escaped_text redaction html }
   | Keeper_chat_blocks.Heading { html } ->
-    Keeper_chat_blocks.Heading { html = redact_string redaction html }
+    Keeper_chat_blocks.Heading { html = redact_escaped_text redaction html }
   | Keeper_chat_blocks.Unordered_list { items } ->
     Keeper_chat_blocks.Unordered_list
-      { items = List.map (redact_string redaction) items }
+      { items = List.map (redact_escaped_text redaction) items }
   | Keeper_chat_blocks.Callout { severity; html } ->
     (* Severity is a closed three-word set; it carries no text to redact. *)
     Keeper_chat_blocks.Callout
-      { severity; html = redact_string redaction html }
+      { severity; html = redact_escaped_text redaction html }
   | Keeper_chat_blocks.Table { head; rows } ->
     Keeper_chat_blocks.Table
       { head = List.map (redact_table_cell redaction) head
@@ -328,19 +314,6 @@ let redact_block redaction = function
       ; title = redact_string redaction title
       ; meta = redact_string redaction meta
       }
-  | Keeper_chat_blocks.Fusion { board_post_id; run_id } ->
-    (* board_post_id/run_id are opaque, system-generated lookup keys
-       (Board.Post_id.to_string -> "p-<hex>", and the fusion run id), not
-       free-form content. The dashboard fetches the board post by
-       board_post_id and renders its meta_json; these strings are never
-       displayed as text. Redacting a key that is never shown cannot
-       protect a secret — it can only corrupt the fusion linkage so the
-       lazy-fetch by id fails. Skip redaction at the field level: both
-       fields are destructured and reconstructed (not [Fusion _]) so
-       adding a new fusion field breaks compilation and forces a redaction
-       decision. This is a structural exclusion of an id field, not a
-       string-pattern exception. *)
-    Keeper_chat_blocks.Fusion { board_post_id; run_id }
   | Keeper_chat_blocks.Status { kind } ->
     Keeper_chat_blocks.Status { kind }
   | Keeper_chat_blocks.Trace { trace; omitted } ->

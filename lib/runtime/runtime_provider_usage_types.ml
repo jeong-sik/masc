@@ -42,6 +42,7 @@ type source =
 type window_role =
   | Gates_model_calls
   | Counts_other_use
+  | Display_only_credit
   | Unclassified_limit
 [@@deriving enumerate]
 

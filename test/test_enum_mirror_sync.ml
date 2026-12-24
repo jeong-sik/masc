@@ -436,15 +436,15 @@ let test_operator_tool_enum_mirrors () =
 ;;
 
 (* [masc_browser_read]'s [mode]. The handler reads it once with
-   [Tool_misc_browser_lane.read_mode_of_args], which takes exactly the
+   [Browser_addon_tools.read_mode_of_args], which takes exactly the
    spellings of [all_of_read_mode]; the schema writes the enum by hand. *)
 let test_browser_read_mode_mirror () =
   check
     (list string)
     "masc_browser_read mode matches its typed owner"
     (List.sort_uniq String.compare
-       (List.map Masc.Tool_misc_browser_lane.read_mode_to_string
-          Masc.Tool_misc_browser_lane.all_of_read_mode))
+       (List.map Masc.Browser_addon_tools.read_mode_to_string
+          Masc.Browser_addon_tools.all_of_read_mode))
     (advertised_values_for_schemas
        [ Tool_schemas_misc.browser_read_schema ]
        ~property:"mode")

@@ -8,11 +8,6 @@
     stay in OCaml until each has a test pinning the file against its owner, the
     way [test_operator_surface_toml_parity] pins the masc_config category enum.
 
-    One value moved rather than being pinned: masc_fusion_status declared an
-    empty ["required"], which says nothing an absent one does not -- both
-    readers fold them together. Every tool that emitted one was cleaned in the
-    same campaign, and this pin carries the cleaned value.
-
     The descriptions and schemas this suite also pinned were literals read off
     the same published values before the declarations moved into
     [config/tools/*.toml] -- one producer against a snapshot of itself. Those
@@ -22,8 +17,8 @@ open Alcotest
 
 
 (* name, description, input_schema (keys sorted), in the order
-   Keeper_runtime_schemas_toml.schemas publishes. The three provider Files
-   tools are #33639; keeper_analyze_image carries the
+   Keeper_runtime_schemas_toml.schemas publishes. The provider Files
+   tool is #33639; keeper_analyze_image carries the
    runtime_id parameter #34561 added. *)
 let expected =
   [ "keeper_artifact_transfer"
@@ -35,11 +30,6 @@ let expected =
   ; "keeper_identity_resource"
   ; "keeper_skill_publish"
   ; "keeper_skill_update"
-  ; "masc_fusion"
-  ; "masc_fusion_decision"
-  ; "masc_fusion_status"
-  ; "masc_file_upload"
-  ; "masc_file_delete"
   ; "masc_file_list"
   ; "keeper_analyze_image"
   ; "keeper_image_read"

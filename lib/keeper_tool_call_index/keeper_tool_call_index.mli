@@ -75,6 +75,19 @@ val current_frontier :
 (** The current committed append positions, without reading row bodies.
     Pending appends must be flushed by the caller before recording a boundary. *)
 
+val latest_by_keeper :
+  store:Dated_jsonl.t ->
+  keeper_names:string list ->
+  project:(Yojson.Safe.t -> 'a) ->
+  ((keeper_name:string -> 'a option), string) result
+(** Read the newest row of each requested Keeper under one ledger
+    observation, in the order used by [recent_rows]. The returned lookup
+    is immutable. It only holds the projected values. [project] must be
+    pure and non-blocking, runs in the index worker and may run again on
+    retry. A storage failure applies to the whole observation. Projector
+    exceptions propagate without invalidating the index. Use a result value
+    to represent a failure specific to one Keeper. *)
+
 val recent_rows :
   store:Dated_jsonl.t ->
   ?keeper_name:string ->
@@ -129,6 +142,39 @@ val rows_between :
     [limit] or a bound that is not finite is [Error]. Reads take turns and advance
     the index exactly as {!recent_rows} does. *)
 
+type span =
+  { keeper_name : string
+  ; from : float
+  ; until : float
+  }
+
+val fold_spans :
+  store:Dated_jsonl.t ->
+  start:(ledger_from:float option -> span list * 'a) ->
+  wants:(keeper_name:string -> tool:string -> bool) ->
+  f:('a -> keeper_name:string -> Yojson.Safe.t -> 'a) ->
+  ('a, string) result
+(** Fold the rows of several Keepers in one read of the ledger. [start] gives
+    the windows and what the fold starts from. It is told {!window.ledger_from}
+    of the same read, so windows that depend on it need no read of their own.
+    For each window in turn, its Keeper's rows with [ts] in [[from, until)],
+    oldest first, chosen as {!rows_between} chooses them and with the same
+    refusals of a window. Every read first checks each file the ledger holds,
+    so one read for all of them costs one such check. There is no row limit:
+    the windows are the caller's bound. Each body is dropped before the next
+    row is read, so a caller that keeps a few facts of each row holds only
+    those.
+
+    A row whose tool [wants] refuses does not reach [f], and is parsed no
+    further than the tool's name when that stands near the start of the row. A
+    row that names no tool reaches [f].
+
+    [start], [wants] and [f] run in the blocking worker while the other readers
+    wait, and are run again from [start] when the ledger moves under the read:
+    keep the accumulator immutable and use no Eio or other effects.
+    A caller exception propagates without invalidating the index.
+    A step that can refuse a row carries the refusal in its accumulator. *)
+
 val by_execution_ids :
   store:Dated_jsonl.t ->
   keeper_name:string ->
@@ -161,13 +207,15 @@ val addressed_rows :
 (** Exact newest-first page of producer-addressed canonical tool rows. Filtering
     precedes pagination and uses immutable journal metadata, never current Git.
     Invalid observation metadata or ambiguous execution identity is an error.
-    The disposable index rebuilds these filters from canonical rows. *)
+    These refusals preserve the derived index. Rebuilding it would observe
+    the same invalid or ambiguous ledger rows. *)
 
 val fold_by_answer_source :
   store:Dated_jsonl.t -> keeper_name:string -> source_id:string ->
   init:'a -> f:('a -> Yojson.Safe.t -> ('a, string) result) -> ('a, string) result
 (** Fold every authoritative Tool row carrying this exact answer input identity,
-    independently of time windows or recent tails. The derived source index is
+    independently of time windows or recent tails. An answer input row
+    need not have an execution ID. The derived source index is
     rebuilt with the ledger and selected rows are revalidated. The callback runs
     in the blocking worker and must perform no Eio effects. No Tool bodies are
     retained between callback calls. This proves input membership, not causation. *)
@@ -180,6 +228,7 @@ val forget_for_ledger : ledger_dir:string -> unit
 module For_testing : sig
   val select_execution_sql : string
   (** Exact query used by the batch reader, for query-plan regression checks. *)
+
   val recent_rows :
     ?after_scan:(path:string -> unit) ->
     before_scan:(path:string -> unit) ->

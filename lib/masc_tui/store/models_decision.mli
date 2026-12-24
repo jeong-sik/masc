@@ -1,20 +1,43 @@
 (** What is saved of a choice on the Models screen, or what a person has to say
     first. *)
 
+open Masc_tui_core
 open Masc_tui_protocol
 
-type tools =
-  | Its_own  (** An official client brings its own. *)
-  | Has_to_have  (** An order calls it, and no Keeper can do without tools. *)
-  | Not_known  (** Somebody has to say it. *)
+type ability =
+  | Its_own  (** An official client sees to it. *)
+  | Has_to_have  (** What calls the model cannot do without it. *)
+  | Not_known  (** Only somebody can say it. *)
+(** What is known of a model nobody describes. *)
 
-val tools : Wire_models.t -> Models_choice.t -> Models_items.line -> tools
-(** What is known of the tools of a model nobody describes. *)
+val tools : Wire_models.t -> Models_choice.t -> Models_items.line -> ability
+
+val images : Wire_models.t -> Models_choice.t -> Models_items.line -> ability
+(** Whether it reads them. Unlike with tools, nobody has to say it. *)
 
 val new_name : Wire_models.t -> string option -> Models_items.line -> string
 (** What a new order that starts with the line is called: {!Models_edit.first_order}
-    when it is the first, or else a name after the model that no other order
-    has. *)
+    when there is no other, or else a name after the model that no order has. *)
+
+val why_nothing : Wire_models.t -> Models_choice.t -> Say.t
+(** Why {!Models_choice.current} is [None]. *)
+
+val no_match : Say.t
+
+type facts = {
+  size : int option;  (** [None] while a person has still to say it. *)
+  uses_tools : bool option;
+  takes_efforts : Wire_models.effort list option;
+  reads_images : bool option;
+}
+
+val facts : Wire_models.t -> Models_choice.t -> Models_items.line -> facts option
+(** What is written down of the model itself along with the choice. [None] when
+    nothing is. *)
+
+val replacement_of :
+  Wire_models.t -> Models_choice.t -> Models_items.line -> Wire_models_write.replacement
+(** What the line and the manner chosen with it put in the place of a model. *)
 
 type decision =
   | Save of Models_edit.t

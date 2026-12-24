@@ -103,6 +103,23 @@ describe('Shared folder inventory', () => {
     expect(unavailable.getByText('경로 확인 필요')).toBeTruthy()
   })
 
+  it('shows the folders there are before the ways to connect one, and explains paths only beside a folder', async () => {
+    let folders = [studio]
+    serve(() => response({ data: { sharedStorageAddons: [], sharedStoragePresets: [], sharedStorage: folders } }))
+    const view = settings()
+    const folder = await view.findByRole('article', { name: studio.name })
+    const connect = view.getByRole('heading', { name: '폴더 연결하기' })
+    const bucket = view.getByRole('button', { name: /버킷 연결 추가/ })
+    expect(folder.compareDocumentPosition(connect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(connect.compareDocumentPosition(bucket) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(view.getByText(/경로 상태는 서버의 로컬 폴더를/)).toBeTruthy()
+
+    folders = []
+    fireEvent.click(view.getByRole('button', { name: /새로고침/ }))
+    expect(await view.findByText('아직 등록된 공유 폴더가 없습니다.')).toBeTruthy()
+    expect(view.queryByText(/경로 상태는 서버의 로컬 폴더를/)).toBeNull()
+  })
+
   it('meters a verified folder\'s disk, says why it cannot read one and leaves a bucket unmetered', async () => {
     const measured: SharedFolder = {
       ...studio,
@@ -165,8 +182,8 @@ describe('Shared folder inventory', () => {
     fireEvent.click(nav.getByRole('button', { name: /Keeper/ }))
     await waitFor(() => expect(currentRoute.value.query).toEqual({ section: 'keepers' }))
     expect(view.queryByText(studio.path)).toBeNull()
-    fireEvent.click(nav.getByRole('button', { name: /라우팅|Routing/ }))
-    expect(currentRoute.value.query).toEqual({ section: 'routing' })
+    fireEvent.click(nav.getByRole('button', { name: /샌드박스|Sandbox/ }))
+    expect(currentRoute.value.query).toEqual({ section: 'sandbox' })
     // The settings address without a section opens the summary.
     navigate(ROUTE.settings)
     await waitFor(() => expect(nav.getByRole('button', { name: '요약' }).getAttribute('aria-current')).toBe('page'))

@@ -115,6 +115,9 @@ type error =
       }
   | Identity_mismatch
   | Snapshot_changed
+  | Meta_would_not_read_back of string
+      (** The command made a meta that the reader of the stored file refuses,
+          such as one with a timestamp that is no number. Nothing is written. *)
 
 val turn_runtime_delta_of_snapshots
   :  before:Keeper_meta_contract.keeper_meta

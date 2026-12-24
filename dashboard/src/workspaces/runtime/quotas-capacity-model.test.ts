@@ -76,6 +76,7 @@ function keeperCosts(activeCount: number): KeeperCostsPayload {
     keepers: [
       ...Array.from({ length: activeCount }, (_, i) => ({
         keeper_name: `keeper-${i + 1}`,
+        records_read: 'COMPLETE' as const,
         total_cost_usd: 0,
         cost_reported_samples: 0,
         cost_unreported_samples: 10,
@@ -90,6 +91,7 @@ function keeperCosts(activeCount: number): KeeperCostsPayload {
       // Idle keeper with 0 samples must not dilute active count.
       {
         keeper_name: 'idle-keeper',
+        records_read: 'COMPLETE' as const,
         total_cost_usd: null,
         cost_reported_samples: 0,
         cost_unreported_samples: 0,
@@ -159,6 +161,25 @@ describe('computeTurnEconomics', () => {
     expect(econ.turnsPerActiveKeeperDay).toBeCloseTo(2, 6)
   })
 
+  it('does not count active Keepers while a Keeper without turns has records that did not read', () => {
+    const metrics = readyMetrics({
+      runtimes: [
+        { runtime_id: 'reported', entry_count: 10, reading_count: 10, total_input_tokens: 1_000_000, total_output_tokens: 20_000 },
+      ],
+    })
+    const costs = keeperCosts(5)
+    const active = (failed: string) => {
+      const econ = computeTurnEconomics(metrics, {
+        ...costs,
+        keepers: costs.keepers.map((k) => k.keeper_name === failed ? { ...k, records_read: 'PARTIAL' as const } : k),
+      })
+      return econ.kind === 'ready' ? [econ.activeKeepers24h, econ.turnsPerActiveKeeperDay] : econ.kind
+    }
+    expect(active('idle-keeper')).toEqual([null, null])
+    // This one has turns, so it was active however much of its records is missing.
+    expect(active('keeper-1')).toEqual([5, 2])
+  })
+
   it('divides per-turn averages only by turns from rows reporting tokens', () => {
     const metrics = readyMetrics({
       runtimes: [
@@ -188,7 +209,7 @@ describe('computeTurnEconomics', () => {
     const base = readyMetrics({
       runtimes: [{ runtime_id: 'rt-1', entry_count: 10, reading_count: 10, total_input_tokens: 100_000 }],
     })
-    const expected = { kind: 'unavailable', reason: '런타임 기록의 조회 창 길이가 유효하지 않습니다.' }
+    const expected = { kind: 'unavailable', reason: '호출 기록의 조회 창 길이가 유효하지 않습니다.' }
     expect(computeTurnEconomics({ ...base, windowMinutes: 0 }, keeperCosts(2))).toEqual(expected)
     expect(computeTurnEconomics({ ...base, windowMinutes: -60 }, keeperCosts(2))).toEqual(expected)
 

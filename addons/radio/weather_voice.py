@@ -9,11 +9,12 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-import subprocess
 import sys
 
 import numpy as np
 from supertonic import TTS
+
+from fed_program import run_fed
 
 
 def main():
@@ -49,13 +50,13 @@ def main():
         tempo = max(0.86, seconds / 6.7)
         path = args.output / f"{code}.mp3"
         part = path.with_suffix(".part.mp3")
-        subprocess.run([
+        run_fed([
             args.ffmpeg, "-nostdin", "-v", "error", "-f", "s16le", "-ar", str(tts.sample_rate),
             "-ac", "1", "-i", "-", "-af", f"atempo={tempo:.6f},apad=whole_dur=7.2",
             "-ar", "44100", "-ac", "1", "-b:a", "96k", "-reservoir", "0",
             "-write_xing", "0", "-id3v2_version", "0", "-map_metadata", "-1",
             str(part),
-        ], input=pcm, capture_output=True, check=True, timeout=20)
+        ], pcm, check=True, timeout=20)
         part.replace(path)
         print(code, flush=True)
 

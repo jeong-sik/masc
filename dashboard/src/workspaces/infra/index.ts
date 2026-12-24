@@ -5,7 +5,6 @@ import { LogsTab } from './logs-tab'
 import { ReposTab } from './repos-tab'
 import { SandboxesTab } from './sandboxes-tab'
 import {
-  INFRA_TABS,
   normalizeInfraSubroute,
   type InfraSubroute,
   type WorkspaceInspectPayload,
@@ -13,7 +12,6 @@ import {
 } from './types'
 
 export {
-  INFRA_TABS,
   normalizeInfraSubroute,
   type InfraSubroute,
   type WorkspaceInspectPayload,

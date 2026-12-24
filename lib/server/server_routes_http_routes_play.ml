@@ -80,7 +80,7 @@ type controller_observation =
 
 let current_controller ~config =
   match Machine_addon_host.call_shared ~config ~principal:Lane_addon_call_context.Anonymous
-      ~name:"masc_dos_screen" ~arguments:(`Assoc ["include_frame", `Bool false]) with
+      ~name:Machine_lane.(screen_tool_name Dos) ~arguments:(`Assoc ["include_frame", `Bool false]) with
   | Ok result when result.Mcp_protocol.Mcp_types.is_error <> Some true ->
       (match result.structured_content with
        | Some (`Assoc fields) -> (match List.assoc_opt "controller" fields with
@@ -236,7 +236,7 @@ let issue_multi_account ~zone ~now_ms ~author ~config ~request ~body =
                          | Error err ->
                            refuse
                              Server_refusal.Code.(Play Not_saved)
-                             (Authz_player_credential.error_to_string err)
+                             (Authz_write.error_to_string err)
                          | Ok token ->
                            let raw_tok =
                              Authz_credential_token.Player_credential.to_string token
@@ -347,7 +347,7 @@ let revoke_multi_account ~zone ~author ~config ~by ~raw_name =
                     | Error err ->
                       refuse
                         Server_refusal.Code.(Play Not_deleted)
-                        (Authz_player_credential.error_to_string err)
+                        (Authz_write.error_to_string err)
                     | Ok () ->
                       ( `OK
                       , `Assoc

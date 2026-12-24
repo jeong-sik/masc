@@ -1,6 +1,0 @@
-(include_subdirs no)
-
-(library
- (name masc_tool_async_laws)
- (public_name masc.tool_async_laws)
- (wrapped false))

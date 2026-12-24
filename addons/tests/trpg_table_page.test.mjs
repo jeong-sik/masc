@@ -1057,7 +1057,7 @@ test('a campaign that draws asks the picture of the round its scene shows, and p
 
 test('a filled shape is painted with its corners on the grid\'s lines, and a line through the cells its points touch',
   async () => {
-    // The ground of a scene, to the right and bottom edges: x 160 is the grid's right edge (pictures.py).
+    // The ground of a scene, to the right and bottom edges: x 160 is the grid's right edge.
     const shapes = [{ kind: 'polygon', points: [[0, 82], [160, 82], [160, 90], [0, 90]], fill: '#1a3436' },
       { kind: 'ellipse', cx: 160, cy: 0, rx: 9, ry: 9, fill: '#f4c542' },
       { kind: 'line', x1: 0, y1: 81, x2: 160, y2: 81, stroke: '#aabbcc' },

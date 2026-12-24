@@ -339,6 +339,7 @@ type slice_view =
 
 type 'ctx bundle =
   { query_fields : ('ctx, unit) Schema.field list
+  ; pool_fields : ('ctx, unit) Schema.field list
   ; ask_typ : ('ctx, ask_row_view option) Schema.typ
   }
 
@@ -2107,6 +2108,34 @@ let make_bundle ?(receipt_readers = fun _ ->
       , action_as_unavailable ) =
     make_types ()
   in
+  let lane_addons_field =
+    Schema.io_field "laneAddons"
+      ~typ:(Schema.non_null addons_result_typ)
+      ~args:
+        Arg.
+          [ Arg.arg "instanceId" ~typ:Arg.string
+          ; Arg.arg "includeRetained" ~typ:Arg.bool
+          ]
+      ~resolve:(fun info () instance_id include_retained ->
+        match authorize info.ctx ~parent:"Query" ~field:"laneAddons" with
+        | Error err -> Error err
+        | Ok auth -> (
+            match instance_id with
+            | Some raw when non_blank raw = None ->
+                Ok (addons_as_unavailable "instanceId must not be blank")
+            | Some _ | None -> (
+                let scope =
+                  match (instance_id, include_retained) with
+                  | Some id, (Some _ | None) -> One_instance id
+                  | None, Some false -> Live_instances
+                  | None, (Some true | None) -> Every_instance
+                in
+                match run_inspect auth ~scope with
+                | Error err -> Error err
+                | Ok (Error msg) -> Ok (addons_as_unavailable msg)
+                | Ok (Ok snap) ->
+                    Ok (addons_as_snapshot snap))))
+  in
   let query_fields =
   [ Schema.io_field "laneAddonWebhookReceipts"
       ~typ:(Schema.list (Schema.non_null receipt_typ))
@@ -2148,32 +2177,7 @@ let make_bundle ?(receipt_readers = fun _ ->
                        | _ -> denied ())
              | _ -> denied ())
         | Ok _ -> Error (Gql_field_error.Failed "Webhook receipt scope unavailable"))
-  ; Schema.io_field "laneAddons"
-      ~typ:(Schema.non_null addons_result_typ)
-      ~args:
-        Arg.
-          [ Arg.arg "instanceId" ~typ:Arg.string
-          ; Arg.arg "includeRetained" ~typ:Arg.bool
-          ]
-      ~resolve:(fun info () instance_id include_retained ->
-        match authorize info.ctx ~parent:"Query" ~field:"laneAddons" with
-        | Error err -> Error err
-        | Ok auth -> (
-            match instance_id with
-            | Some raw when non_blank raw = None ->
-                Ok (addons_as_unavailable "instanceId must not be blank")
-            | Some _ | None -> (
-                let scope =
-                  match (instance_id, include_retained) with
-                  | Some id, (Some _ | None) -> One_instance id
-                  | None, Some false -> Live_instances
-                  | None, (Some true | None) -> Every_instance
-                in
-                match run_inspect auth ~scope with
-                | Error err -> Error err
-                | Ok (Error msg) -> Ok (addons_as_unavailable msg)
-                | Ok (Ok snap) ->
-                    Ok (addons_as_snapshot snap))))
+  ; lane_addons_field
   ; Schema.io_field "laneAddonAsks"
       ~typ:(Schema.non_null asks_result_typ)
       ~args:
@@ -2369,7 +2373,7 @@ let make_bundle ?(receipt_readers = fun _ ->
                     | Error msg -> Error (Gql_field_error.Failed msg)))))
   ]
   in
-  { query_fields; ask_typ }
+  { query_fields; pool_fields = [ lane_addons_field ]; ask_typ }
 
 module For_testing = struct
   let with_image_inspector inspector f =

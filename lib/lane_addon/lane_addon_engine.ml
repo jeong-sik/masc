@@ -306,7 +306,7 @@ let image_of_inspect runtime raw =
 let image_label_arguments = function
   | Docker_image_id id -> Ok ["image"; "inspect"; "--format"; "{{json .Config.Labels}}"; id]
   | Apple_manifest_digest _ ->
-      Error "an Apple image's labels are not read, so a package that requires an image label runs on Docker"
+      Error "an Apple image's labels are not read, so an image whose label is checked runs on Docker"
 let image_label_of_inspect ~name raw =
   let* labels = parse raw in
   match labels with

@@ -81,6 +81,7 @@ type audit_append_error =
 
 type mutation_error =
   | Mutation_rejected of string
+  | Mutation_superseded
   | Mutation_read_failed of binding_store_error
   | Mutation_write_failed of string
   | Mutation_audit_failed of {
@@ -138,6 +139,7 @@ let audit_append_error_to_string = function
 
 let mutation_error_to_string = function
   | Mutation_rejected detail -> detail
+  | Mutation_superseded -> "the binding changed"
   | Mutation_read_failed error ->
     Printf.sprintf "binding store read failed: %s"
       (binding_store_error_to_string error)
@@ -370,7 +372,7 @@ let append_audit_row_result store (row : Yojson.Safe.t) =
 
 (* A mutation that reached the write may have replaced the bindings file
    even when it then reports an error, so every such attempt is announced. *)
-let mutate_document store ~decode ~empty ~encode ~decide =
+let mutate_document ?still store ~decode ~empty ~encode ~decide =
   let reached_write = ref false in
   Fun.protect
     ~finally:(fun () ->
@@ -380,6 +382,9 @@ let mutate_document store ~decode ~empty ~encode ~decide =
   Cross_context_mutex.with_durable_lock store.mutation_lock (fun () ->
     match read_document_result store ~decode ~empty with
     | Error error -> Error (Mutation_read_failed error)
+    | Ok original
+      when not (Option.fold ~none:true ~some:(fun still -> still original) still) ->
+      Error Mutation_superseded
     | Ok original ->
       (match decide original with
        | Error detail -> Error (Mutation_rejected detail)
@@ -400,8 +405,9 @@ let mutate_document store ~decode ~empty ~encode ~decide =
                  (Mutation_audit_failed
                     { audit_error; binding_rollback_error })))))
 
-let mutate_bindings store ~decide =
+let mutate_bindings ?still store ~decide =
   mutate_document
+    ?still
     store
     ~decode:normalize_bindings_json
     ~empty:[]
@@ -425,7 +431,7 @@ let binding_audit_event ~action ~channel_id ~keeper_name ~actor_name
     previous_keeper;
   }
 
-let bind store ~channel_id ~keeper_name ~actor_name =
+let bind ?still store ~channel_id ~keeper_name ~actor_name =
   let channel_id = String.trim channel_id in
   let keeper_name = String.trim keeper_name in
   if String.equal channel_id "" then
@@ -433,7 +439,12 @@ let bind store ~channel_id ~keeper_name ~actor_name =
   else if String.equal keeper_name "" then
     Error (Mutation_rejected "keeper_name is required")
   else
-    mutate_bindings store ~decide:(fun original_bindings ->
+    let still =
+      Option.map
+        (fun still bindings -> still (find_binding_by_channel_id bindings ~channel_id))
+        still
+    in
+    mutate_bindings ?still store ~decide:(fun original_bindings ->
       let previous_keeper =
         match find_binding_by_channel_id original_bindings ~channel_id with
         | Some previous -> previous.keeper_name

@@ -1,5 +1,5 @@
 /**
- * The two reads of Account → 제공자 계정: the person's provider accounts
+ * The two reads of Account → 모델 계정: the person's accounts
  * (`Query.providerAccounts`) and what each provider takes
  * (`Query.personIntegrations`). Both read again when the observer stream
  * names provider accounts or config, and after a reconnect or resync.

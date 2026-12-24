@@ -574,7 +574,6 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
                ; model = exec.model
                ; context_window = Some (Runtime_instance.max_context_of_runtime rt)
                ; native = Runtime_native_tools.codex_default
-               ; pre_tool_hook = None
                ; developer_instructions = None
                ; admission_timeout_s = exec.timeout_s
 

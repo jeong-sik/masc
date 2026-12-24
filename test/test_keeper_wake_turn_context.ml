@@ -1479,9 +1479,13 @@ let test_woken_turn_hears_where_its_text_goes () =
       ~event_queue_triggers:[ WO.Bootstrap_stimulus ]
       ~meta base_observation
   in
-  let prompt origin_channel =
+  let prompt_from origin_channel =
     Prompt.build_prompt ~origin_channel ~turn_decision:decision
       ~current_task:Inputs.No_current_task ~observation:base_observation ()
+  in
+  let prompt channel =
+    prompt_from
+      (Option.map (fun channel -> Masc.Keeper_wake_reply_delivery.Takes_posts channel) channel)
   in
   let render name vars =
     match Prompt_registry.render_prompt_template name vars with
@@ -1507,7 +1511,9 @@ let test_woken_turn_hears_where_its_text_goes () =
   check bool "a Discord origin is named with the surface that posts there" true
     (closes_with
        (render Prompt_names.keeper_context_wake_reply_delivery_posts_to_origin
-          [ "origin", Keeper_continuation_channel.describe discord; "surface", "discord" ])
+          [ "origin", Keeper_continuation_channel.describe discord; "surface", "discord" ]
+        ^ "\n\n"
+        ^ render Prompt_names.keeper_context_discord_drawing [])
        (prompt (Some discord)));
   check bool "a Discord origin hears no Slack drawing" false
     (contains ~needle:"[Slack drawing]" (prompt (Some discord)).user_message);
@@ -1526,6 +1532,11 @@ let test_woken_turn_hears_where_its_text_goes () =
         ^ "\n\n"
         ^ render Prompt_names.keeper_context_wake_slack_drawing [])
        (prompt (Some slack)));
+  check bool "a Slack origin that takes no posts is named and no more" true
+    (closes_with
+       (render Prompt_names.keeper_context_wake_reply_delivery_names_origin
+          [ "origin", Keeper_continuation_channel.describe slack ])
+       (prompt_from (Some (Masc.Keeper_wake_reply_delivery.Takes_no_posts slack))));
   check bool "wake drawing omits final text channel guidance" false
     (contains ~needle:"final text" (render Prompt_names.keeper_context_wake_slack_drawing []));
   check bool "wake drawing makes the skill optional" true

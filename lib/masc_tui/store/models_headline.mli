@@ -4,6 +4,9 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+val halted : Wire_models.t -> Models_sentence.t list
+(** Why the server runs no settings at all. Empty while it runs some. *)
+
 val everybody : Wire_models.t -> Models_sentence.t list
 
 val stuck : clock:Models_words.clock -> Wire_models.t -> Wire_models.order -> Say.t option

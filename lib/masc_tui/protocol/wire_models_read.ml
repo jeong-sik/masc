@@ -85,6 +85,7 @@ let order path (o : G.order) : (order, string) result =
       answers_now = Option.map position o.answers_now;
       resumes_at = o.resumes_at;
       fusion_seats = o.fusion_seats;
+      goes_on_to_spare = o.goes_on_to_spare;
       spare_unreached = o.spare_unreached;
     }
 
@@ -117,6 +118,7 @@ let usage path (u : G.usage) : (usage, string) result =
       remaining = u.remaining;
       currency = u.currency;
       resets_at = u.resets_at;
+      observed_at = u.observed_at;
     }
 
 let account path (a : G.account) : (account, string) result =
@@ -131,7 +133,9 @@ let account path (a : G.account) : (account, string) result =
       enabled = a.enabled;
       billing;
       login = a.login;
+      login_command = a.login_command;
       same_login_as = a.same_login_as;
+      scope_id = a.scope_id;
       standing;
       refused_at = a.account_fact_noted_at;
       usage;
@@ -146,6 +150,9 @@ let service path (s : G.service) : (service, string) result =
   in
   let* accounts = each (path ^ ".accounts") account s.accounts in
   let* offers = each (path ^ ".offers") offer s.offers in
+  let* unknown_model_efforts =
+    optional (each (path ^ ".unknownModelEfforts") effort) s.unknown_model_efforts
+  in
   Ok
     {
       name = s.name;
@@ -155,11 +162,15 @@ let service path (s : G.service) : (service, string) result =
       accounts;
       undecided = s.undecided;
       offers;
+      unknown_model_efforts;
     }
 
 let skip path (s : G.skip) : (skip, string) result =
   let* standing = standing (path ^ ".standing") s.standing in
   Ok { order = s.order; step = s.step; account = s.account; standing }
+
+let keeper_position (p : G.keeper_position) : keeper_position =
+  { order = p.order; step = p.step; account = p.account; runtime_id = p.runtime_id }
 
 let keeper path (k : G.keeper) : (keeper, string) result =
   let* skipped = each (path ^ ".skipped") skip k.skipped in
@@ -168,16 +179,9 @@ let keeper path (k : G.keeper) : (keeper, string) result =
       name = k.name;
       order = k.order;
       follows_default = k.follows_default;
-      next =
-        Option.map
-          (fun (p : G.keeper_position) : keeper_position ->
-            {
-              order = p.order;
-              step = p.step;
-              account = p.account;
-              runtime_id = p.runtime_id;
-            })
-          k.next;
+      outside_orders = k.outside_orders;
+      next = Option.map keeper_position k.next;
+      next_after = List.map keeper_position k.next_after;
       resumes_at = k.resumes_at;
       skipped;
       last_answered =
@@ -186,6 +190,15 @@ let keeper path (k : G.keeper) : (keeper, string) result =
             { runtime_id = a.runtime_id; model = a.model; effort = a.effort; at = a.at })
           k.last_answered;
     }
+
+let file (s : G.model_settings) =
+  match s.running, s.changed_revision, s.refusal with
+  | true, None, None -> Ok Running
+  | is_running, Some revision, None -> Ok (Unread { revision; is_running })
+  | false, None, Some why -> Ok (Rejected why)
+  | false, None, None -> Error "running: nothing runs, and nothing says why"
+  | true, None, Some _ | (true | false), Some _, Some _ ->
+      Error "refusal: only a file that nothing runs is refused"
 
 let job_lacks =
   [ (Output_limit, "OUTPUT_LIMIT"); (Model, "MODEL"); (Able_account, "ABLE_ACCOUNT") ]
@@ -219,6 +232,7 @@ let media path (m : G.media_seat) : (media, string) result =
   Ok { seat; step }
 
 let settings (s : G.model_settings) =
+  let* file = file s in
   let* orders = each "orders" order s.orders in
   let* services = each "services" service s.services in
   let* keepers = each "keepers" keeper s.keepers in
@@ -227,7 +241,7 @@ let settings (s : G.model_settings) =
   Ok
     {
       revision = s.revision;
-      changed_revision = s.changed_revision;
+      file;
       context_cap = s.context_cap;
       default_order = s.default_order;
       spare_order = s.spare_order;

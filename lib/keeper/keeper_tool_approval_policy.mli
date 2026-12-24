@@ -2,6 +2,10 @@ type verdict =
   | Ask of { because : string }
   | Run
 
+val undescribed_effect :
+  identity_tool_index:Keeper_identity_tool_index.t ->
+  tool_name:string -> Outside_text_laws.effect_kind
+
 val verdict_for
   :  identity_tool_index:Keeper_identity_tool_index.t
   -> tool_name:string
@@ -13,4 +17,23 @@ val classifies
   -> tool_name:string
   -> bool
 
-val question_for : tool_name:string -> input:Yojson.Safe.t -> string
+val redact_input :
+  redact_text:(string -> string) -> Yojson.Safe.t -> Yojson.Safe.t
+(** The input of a call as an operator may read it. [redact_text] sees each
+    string as the call holds it, before JSON quotes it once more; the value of a
+    sensitive key goes whole, and in a command so does the value a secret flag
+    or variable is given ({!Command_secret_mask}). *)
+
+val printed_input :
+  redact_text:(string -> string) -> Yojson.Safe.t -> string
+(** {!redact_input} as the one line of JSON an approval holds. Each string is
+    masked before it is printed: in the printed line a line end is an escape, and
+    a mask that stops at a line end would run on into the next command. Pass
+    {!Keeper_secret_redaction.redact_approval_text}. *)
+
+val question_for :
+  redact_text:(string -> string) -> tool_name:string -> input:Yojson.Safe.t -> string
+(** The question an operator is asked about a call. It names the call by one
+    argument of {!redact_input}, shortened, and [redact_text] is applied before the
+    shortening ({!Keeper_chat_tool_trail.tool_subject}). A line end in it shows as
+    [\n], as it does in the printed arguments. *)

@@ -1241,21 +1241,6 @@ let kata_name_state = function
   | Some Keeper_sandbox_microvm.Kata_name_unavailable -> "unavailable"
 ;;
 
-let kata_name_observation_json ~config ~(meta : keeper_meta) ~timeout_sec =
-  let context = kata_execution_context meta in
-  let observed = read_kata_name ~config ~meta ~context ~timeout_sec in
-  let name, observation = match observed with
-    | None -> None, None
-    | Some (name, observation) -> Some name, Some observation in
-  `Assoc [ "keeper", `String meta.name
-         ; "expected_name", Json_util.string_opt_to_json name
-         ; "host_environment_alignment", (match observed, context with
-             | Some _, None -> `String "selectors_unavailable"
-             | _ -> kata_alignment_json context)
-         ; "network_mode", `String (network_mode_to_string meta.network_mode)
-         ; "state", `String (kata_name_state observation) ]
-;;
-
 let project_kata_status ~observation ~scoped_name_seen ~has_containers
     ~initial_effective_mode:_ ~initial_why_no_container =
   match observation, scoped_name_seen with

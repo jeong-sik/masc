@@ -772,14 +772,25 @@ let handle_with_outcome_for_owner
        in
        (match target_list with
         | [] ->
+          let not_callable =
+            Runtime_agent.image_generators_not_callable ?active_runtime ?requested_runtime_id ()
+          in
           let failure_class, detail =
-            match requested_runtime_id with
-            | Some id ->
+            match not_callable, requested_runtime_id with
+            | _ :: _, Some _ ->
+              ( Tool_result.Runtime_failure
+              , "The requested runtime cannot be called: "
+                ^ Runtime_agent.not_callable_text not_callable )
+            | _ :: _, None ->
+              ( Tool_result.Runtime_failure
+              , "No account that makes images can be called: "
+                ^ Runtime_agent.not_callable_text not_callable )
+            | [], Some id ->
               ( Tool_result.Policy_rejection
               , Printf.sprintf
                   "Requested runtime %S is not configured or does not support image generation."
                   id )
-            | None ->
+            | [], None ->
               ( Tool_result.Runtime_failure
               , "No image-generation runtime or compatible provider credential is configured." )
           in
@@ -1035,7 +1046,7 @@ let postcard_target ~keeper ~candidates = function
           An image sibling or host fallback would spend on another binding. *)
        Option.map (fun target -> account, target) (private_image_target runtime)
      | Ok _ | Error _ -> None)
-  | Personal ((Runtime_account_access.Keeper_turn _ | Runtime_account_access.Guest_walk _
+  | Personal ((Runtime_account_access.Keeper_turn _ | Runtime_account_access.Guest_turn _
               | Runtime_account_access.Own_account _ | Runtime_account_access.Operator_call
               | Runtime_account_access.Operator_keeper_turn _), _) ->
     None

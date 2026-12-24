@@ -103,7 +103,7 @@ let names_missing_judge json =
     (errors_of json)
 
 let list_query =
-  "{ keeperToolApprovals { id approvalId keeper tool question because askedAt \
+  "{ keeperToolApprovals { id approvalId keeperName tool question because askedAt \
    timeoutSec } }"
 
 let mine = { keeper = "keeper.mine"; approval_id = "ap-mine"; workspace = None }
@@ -144,7 +144,7 @@ let test_list_follows_the_callers_keeper_read_right () =
    | [ row ] ->
        Alcotest.(check string)
          "the row names its Keeper" mine.keeper
-         (row |> member "keeper" |> to_string);
+         (row |> member "keeperName" |> to_string);
        Alcotest.(check string)
          "the row carries why the call is held"
          "fs tools change something outside this turn"
@@ -181,7 +181,7 @@ let test_list_fails_without_a_keeper_judge () =
 let node_query id =
   Printf.sprintf
     "{ node(id: %S) { __typename ... on KeeperToolApproval { approvalId \
-     keeper } } }"
+     keeperName } } }"
     id
 
 let test_node_refetch_follows_the_same_right () =
@@ -382,7 +382,7 @@ let test_the_route_builds_the_judge_from_the_caller () =
                         in
                         List.map
                           (fun row ->
-                            Yojson.Safe.Util.(row |> member "keeper" |> to_string))
+                            Yojson.Safe.Util.(row |> member "keeperName" |> to_string))
                           rows
                       in
                       Alcotest.(check (list string))

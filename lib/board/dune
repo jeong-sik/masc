@@ -52,7 +52,6 @@
   board_core_json
   board_core_payload
   board_core_persist
-  board_curation
   board_dispatch
   board_metrics_hooks
   board_paths
@@ -88,7 +87,6 @@
   unix
   time_compat
   fs_compat
-  masc_random_id
   masc.config
   masc.masc_board
   ;; Shared @-mention addressing grammar (issue #25601) — also used by the

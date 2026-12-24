@@ -10,6 +10,7 @@ signing keys, and writes the Lane Add-on declaration and Patchbay patch TOMLs.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from contextlib import contextmanager
 import errno
 import fcntl
@@ -31,14 +32,21 @@ from urllib.parse import urlsplit
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ADDONS_DIR = REPO_ROOT / "addons"
 RADIO_PKG_DIR = ADDONS_DIR / "radio"
+SCRIPTS_LIB_DIR = REPO_ROOT / "scripts" / "lib"
 sys.dont_write_bytecode = True
-for p in (str(RADIO_PKG_DIR), str(ADDONS_DIR)):
+for p in (str(RADIO_PKG_DIR), str(ADDONS_DIR), str(SCRIPTS_LIB_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+import clock_model
 from models import (MAX_CONFIG_BYTES, StationConfig, binding_id, directory, load_spotify_toml, plain,
                     read_private_file, slug, workspace_root)
 from patchbay_signal import signing_key
+import recording_decider
+from stable_executable import (
+    normalize_homebrew_cellar as _normalize_homebrew_cellar,
+    stable_executable_path as _stable_executable_path,
+)
 from voice import DialogueModel
 
 
@@ -100,6 +108,12 @@ def _validate_port(value: int | None, name: str) -> int | None:
 
 DEFAULT_KEEP_RELEASES = 3
 HASH_DIR_RE = re.compile(r"[0-9a-f]{64}")
+PROGRAM_GREETING_SECONDS = 10
+# The programs that judge for the station. Each first names its keys, and the package knows which it needs.
+PROGRAMS: dict[str, Callable[[str], bool]] = {
+    "masc-radio-decide": clock_model.same_names,
+    "masc-radio-recording": recording_decider.same_names,
+}
 
 
 def _validate_keep_releases(value: int) -> int:
@@ -290,6 +304,7 @@ def _release_source(staging: Path, manifest_source: bytes, package_files: tuple[
         raise ValueError(f"Radio package files differ from origin/main: {', '.join(changed)}")
     inputs = {
         "scripts/install-radio.py": Path(__file__).read_bytes(),
+        "scripts/lib/stable_executable.py": (SCRIPTS_LIB_DIR / "stable_executable.py").read_bytes(),
         "addons/protocol.py": (staging / "protocol.py").read_bytes(),
         "addons/radio/lane.toml": manifest_source,
         **{f"addons/radio/{rel}": (staging / rel).read_bytes() for rel in package_files},
@@ -1193,49 +1208,18 @@ def _resolve_config_dir(workspace: Path, explicit: Path | None) -> Path:
     return raw.resolve()
 
 
-def _normalize_homebrew_cellar(path: Path) -> Path:
-    """Map a versioned Homebrew Cellar executable back to its stable bin/ or opt/ symlink."""
-    # A venv python is a symlink to its base interpreter, so samefile() matches
-    # <prefix>/bin/python3 too. That path has lost pyvenv.cfg, which Python looks
-    # for beside the executable or one directory up (PEP 405). Keep the venv path.
-    if (path.parent / "pyvenv.cfg").is_file() or (path.parent.parent / "pyvenv.cfg").is_file():
-        return path
-    parts = path.parts
-    if len(parts) < 6 or parts[-2] != "bin":
-        return path
-    exe_name = parts[-1]
-    for idx in range(1, len(parts) - 3):
-        if parts[idx] == "Cellar":
-            prefix = Path(*parts[:idx])
-            formula = parts[idx + 1]
-            for stable in (prefix / "bin" / exe_name, prefix / "opt" / formula / "bin" / exe_name):
-                try:
-                    if stable.is_file() and os.access(stable, os.X_OK) and os.path.samefile(stable, path):
-                        return stable
-                except OSError:
-                    continue
-            break
-    return path
-
-
-def _stable_executable_path(raw_path: str, label: str, *, allow_which: bool = False) -> str:
-    """Return an absolute executable path without pinning versioned Homebrew Cellar paths
-    or dereferencing venv python symlinks (which must stay beside pyvenv.cfg)."""
-    candidate = raw_path
-    if allow_which and os.sep not in raw_path and (os.altsep is None or os.altsep not in raw_path):
-        found = shutil.which(raw_path)
-        if not found:
-            raise ValueError(f"{label} binary is not executable: {raw_path}")
-        candidate = found
-    abs_path = Path(os.path.abspath(os.path.expanduser(candidate)))
+def _carry_program(name: str, source: str, package: Path):
+    """Put a copy into the package and ask it for its keys. The worker would refuse one that names others."""
+    copy = package / name
+    shutil.copyfile(source, copy)
+    os.chmod(copy, 0o700)
     try:
-        parent_resolved = abs_path.parent.resolve(strict=True)
-    except OSError as exc:
-        raise ValueError(f"{label} is not an executable file: {raw_path}") from exc
-    preserved = parent_resolved / abs_path.name
-    if not preserved.is_file() or not os.access(preserved, os.X_OK):
-        raise ValueError(f"{label} is not an executable file: {raw_path}")
-    return str(_normalize_homebrew_cellar(preserved))
+        greeting = subprocess.run([copy], cwd=package, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  timeout=PROGRAM_GREETING_SECONDS).stdout
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"{name} does not name its keys ({type(exc).__name__}): {source}") from exc
+    if not PROGRAMS[name](greeting.decode("utf-8", "replace")):
+        raise ValueError(f"{name} names other keys than this package. Pass the one built from this commit: {source}")
 
 
 def install_radio(args) -> dict:
@@ -1270,10 +1254,14 @@ def install_radio(args) -> dict:
         if args.ffmpeg
         else None
     )
-    decide = getattr(args, "decide", None)
-    decide_bin = _stable_executable_path(decide, "masc-radio-decide", allow_which=True) if decide else None
-    recording = getattr(args, "recording", None)
-    recording_bin = _stable_executable_path(recording, "masc-radio-recording", allow_which=True) if recording else None
+    programs = {}
+    for name, path in (("masc-radio-decide", getattr(args, "decide", None)),
+                       ("masc-radio-recording", getattr(args, "recording", None))):
+        if path:
+            try:
+                programs[name] = _stable_executable_path(path, name, allow_which=True)
+            except ValueError as exc:
+                raise ValueError(f"{exc}. Pass the one built from the commit you publish.") from exc
 
     key_file = _validate_regular_no_symlink(args.elevenlabs_key_file, "elevenlabs-key-file", secret=True) if args.elevenlabs_key_file else None
     voice_python = _stable_executable_path(args.voice_python, "voice-python") if args.voice_python else None
@@ -1343,8 +1331,8 @@ def install_radio(args) -> dict:
         local_port=local_port,
         origin=origin,
         ffmpeg=ffmpeg_bin,
-        decide=decide_bin,
-        recording=recording_bin,
+        decide="./masc-radio-decide" if "masc-radio-decide" in programs else None,
+        recording="./masc-radio-recording" if "masc-radio-recording" in programs else None,
         elevenlabs_key_file=key_file,
         dialogue_model=getattr(args, "dialogue_model", None),
         dialogue_chime=bool(getattr(args, "dialogue_chime", False)),
@@ -1384,6 +1372,9 @@ def install_radio(args) -> dict:
             dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             shutil.copyfile(src, dst)
             os.chmod(dst, 0o600)
+        # A package runs its own copies. Another build elsewhere cannot leave it with a program it refuses.
+        for name, source in programs.items():
+            _carry_program(name, source, staging)
 
         manifest_dst = staging / "lane.toml"
         manifest_dst.write_text(manifest_text, encoding="utf-8")
@@ -1501,9 +1492,11 @@ def build_parser() -> argparse.ArgumentParser:
                        help="Return the clock from a stopped separate station service to MASC")
     parser.add_argument("--ffmpeg", type=str, help="Path to ffmpeg binary")
     parser.add_argument("--decide", type=str,
-                        help="Path to masc-radio-decide. The worker records what it would choose beside its own choice")
+                        help="Path to masc-radio-decide, built from this commit. The package carries a copy. "
+                             "The worker records what it would choose beside its own choice")
     parser.add_argument("--recording", type=str,
-                        help="Path to masc-radio-recording. The worker delegates recording search planning and selection to it")
+                        help="Path to masc-radio-recording, built from this commit. The package carries a copy. "
+                             "It says which recordings are the same song")
     parser.add_argument("--elevenlabs-key-file", type=Path, help="chmod 600 file containing ElevenLabs API key")
     parser.add_argument("--prepare-panel", action="store_true",
                         help="Invite only a directly wired guest to prepare a recorded answer during music")

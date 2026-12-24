@@ -181,6 +181,9 @@ let verify_shadow () =
   compare "a report beyond the minute" (before_the_minute 17) A_ambience A_report minute
     (Explained (Free_timed_minute, []));
   compare "a report beyond another deadline" (before_the_minute 17) A_ambience A_report plain Unexplained;
+  compare "a report while the host returns after an answer"
+    (set [ ("panel", `String "pickup"); ("report", `Int 17); ("ambience", `Bool false) ])
+    A_silence A_report plain (Explained (Notices_after_answer, []));
   compare "reading beyond the minute" (set [ ("part", `Int max_int); ("song", `Null) ])
     A_ambience A_read minute (Explained (Free_timed_minute, []));
   let tight = set [ ("left", `Int 10) ] in

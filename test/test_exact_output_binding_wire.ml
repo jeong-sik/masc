@@ -264,7 +264,7 @@ let test_native_binding_cannot_load_the_effort_its_wire_lacks () =
         [ Runtime_config_error.Step_refused
             { place = Runtime_schema.Order order
             ; index
-            ; fault = Runtime_config_error.Request_refused _
+            ; fault = Runtime_config_error.Effort_not_taken []
             ; step = _
             }
         ]) ->

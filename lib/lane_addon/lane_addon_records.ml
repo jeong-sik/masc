@@ -2,15 +2,6 @@ open Result.Syntax
 
 module String_map = Map.Make (String)
 
-let map_result f values =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | value :: rest ->
-      let* mapped = f value in
-      loop (mapped :: acc) rest
-  in
-  loop [] values
-
 type grant =
   | Board of { source_id : string; visibilities : Board_types.visibility list }
   | Repository of { source_id : string; repository_id : string; paths : string list }
@@ -22,11 +13,6 @@ let source_id = function
   | Github_pulls { source_id; _ } -> source_id
 let source_id_of = source_id
 
-let exact_keys keys fields =
-  match List.find_opt (fun (key, _) -> not (List.mem key keys)) fields with
-  | Some (key, _) -> Error ("a record grant has no key " ^ key)
-  | None -> Ok ()
-
 let text fields key =
   match List.assoc_opt key fields with
   | Some (`String value) when String.trim value <> "" && String.trim value = value -> Ok value
@@ -36,7 +22,7 @@ let strings fields key =
   match List.assoc_opt key fields with
   | Some (`List (_ :: _ as values)) ->
     let* values =
-      map_result
+      Masc_result_list.map
         (function
           | `String text -> Ok text
           | _ -> Error (key ^ " holds strings"))
@@ -55,12 +41,16 @@ let valid_path path =
 let grant_of_json = function
   | `Assoc fields ->
     let* source_id = text fields "source_id" in
+    let closed names =
+      Json_decode_fields.object_members ~context:"record grant"
+        ~required:("source_id" :: "kind" :: names) fields
+    in
     (match List.assoc_opt "kind" fields with
      | Some (`String "board") ->
-       let* () = exact_keys [ "source_id"; "kind"; "visibilities" ] fields in
+       let* () = closed [ "visibilities" ] in
        let* names = strings fields "visibilities" in
        let* visibilities =
-         map_result
+         Masc_result_list.map
            (fun name ->
               match Masc_board_handlers.Board_core_classify.visibility_of_string name with
               | Some visibility -> Ok visibility
@@ -69,17 +59,17 @@ let grant_of_json = function
        in
        Ok (Board { source_id; visibilities })
      | Some (`String "repository") ->
-       let* () = exact_keys [ "source_id"; "kind"; "repository_id"; "paths" ] fields in
+       let* () = closed [ "repository_id"; "paths" ] in
        let* repository_id = text fields "repository_id" in
        let* paths = strings fields "paths" in
        (match List.find_opt (fun path -> not (valid_path path)) paths with
         | Some path -> Error ("paths must stay inside the repository: " ^ path)
         | None -> Ok (Repository { source_id; repository_id; paths }))
      | Some (`String "wiki") ->
-       let* () = exact_keys [ "source_id"; "kind" ] fields in
+       let* () = closed [] in
        Ok (Wiki { source_id })
      | Some (`String "github_pulls") ->
-       let* () = exact_keys [ "source_id"; "kind"; "repository_id" ] fields in
+       let* () = closed [ "repository_id" ] in
        let* repository_id = text fields "repository_id" in
        Ok (Github_pulls { source_id; repository_id })
      | Some (`String kind) -> Error ("this host has no record kind " ^ kind)
@@ -91,7 +81,7 @@ let grants_of_binding = function
     (match List.assoc_opt "records" fields with
      | None -> Ok []
      | Some (`List values) ->
-       let* grants = map_result grant_of_json values in
+       let* grants = Masc_result_list.map grant_of_json values in
        let ids = List.map source_id grants in
        if List.length (List.sort_uniq String.compare ids) = List.length ids then Ok grants
        else Error "records names the same source_id twice"
@@ -669,7 +659,7 @@ let review_record ~session node =
     rest_of ~session ~query:review_comments_query ~variables:[ "id", `String node_id ]
       ~extract:(in_data [ "node"; "comments" ]) first
   in
-  let* comments = map_result comment_record comments in
+  let* comments = Masc_result_list.map comment_record comments in
   Ok
     (`Assoc
        [ "id", `Int id; "author", author; "submitted_at", submitted_at; "state", `String state
@@ -686,7 +676,7 @@ let pull_record ~session ~sha node =
     all_nodes ~session ~query:reviews_query ~variables:[ "id", `String node_id ]
       ~extract:(in_data [ "node"; "reviews" ])
   in
-  let* reviews = map_result (review_record ~session) reviews in
+  let* reviews = Masc_result_list.map (review_record ~session) reviews in
   Ok
     (`Assoc
        [ "kind", `String "pull_request"; "number", `Int number; "title", `String title; "body", `String body

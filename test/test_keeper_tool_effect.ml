@@ -139,6 +139,158 @@ let test_an_input_decides_the_kind () =
   check "within [workspace]" (call "keeper_image_read" [ "path", `String "shots/a.png" ]);
   check "within [unknown]" (call "keeper_analyze_image" [ "attachment_id", `String "att_00" ])
 
+let test_effect_at_destination () =
+  Eio_main.run @@ fun env ->
+  Masc_test_deps.with_scratch_workspace ~fs:(Eio.Stdenv.fs env) @@ fun config ->
+  let base_path = config.Workspace.base_path and keeper_name = "luna" in
+  let require = function Ok value -> value | Error message -> Alcotest.fail message in
+  let meta =
+    Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String keeper_name; "activation_mode", `String "manual" ])
+    |> require
+  in
+  let (_ : Keeper_registry.registry_entry) =
+    Keeper_registry.register_offline ~base_path keeper_name meta
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      Slack_apps.set_keeper_apps ~folder_problems:[] [];
+      Keeper_registry.For_testing.unregister ~base_path keeper_name)
+  @@ fun () ->
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [ keeper_name, Slack_apps.Starting { bot_token = "test-bot-token" } ];
+  let bot : Slack_app.bot_identity =
+    { bot_user_id = "UBOT"; team_id = "T1"; bot_app_id = "A1"
+    ; bot_name = None; team_name = None }
+  in
+  (match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+   | Ok () -> ()
+   | Error _ -> Alcotest.fail "could not open test app");
+  let root = "1712345678.000100" and reply = "1712345678.000200" in
+  let here = slack ~thread:(Some root) in
+  let check channel tool fields expected =
+    let args = `Assoc fields in
+    let desc = descriptor tool in
+    (match E.of_call ~sandbox:Sandbox.(Docker, Network_none) desc args with
+     | E.Known { effect_kind = E.At_handler; _ } -> ()
+     | E.Unresolved | E.Known { effect_kind = E.Before_call _; _ } ->
+       Alcotest.failf "%s did not defer the effect" tool);
+    let actual =
+      Keeper_outside_text_target.resolve ~config ~meta ~continuation:(Some channel)
+        ~descriptor:desc ~args
+    in
+    match expected, actual with
+    | None, Error detail when String.trim detail <> "" -> ()
+    | Some expected, Ok actual ->
+      Alcotest.(check string) (tool ^ " " ^ Yojson.Safe.to_string args)
+        (kind expected) (kind actual.kind)
+    | _, Error detail -> Alcotest.failf "%s refused %s" tool detail
+    | None, Ok actual -> Alcotest.failf "%s accepted as %s" tool (kind actual.kind)
+  in
+  let post to_ =
+    check here "keeper_surface_post" ([ "surface", `String "slack"; "content", `String "hi" ] @ to_)
+  in
+  post [] (Some L.Answers_here);
+  post [ "thread_ts", `String reply ] (Some L.Posts_elsewhere);
+  post [ "channel_id", `String "C2" ] (Some L.Posts_elsewhere);
+  let args = `Assoc [ "surface", `String "slack" ] in
+  let refusal =
+    Keeper_tool_in_process_runtime.handle_surface_post_with_outcome ~config ~meta
+      ~continuation_channel:here ~args ()
+  in
+  (match Keeper_outside_text_target.resolve ~config ~meta ~continuation:(Some here)
+           ~descriptor:(descriptor "keeper_surface_post") ~args with
+   | Error detail -> Alcotest.(check string) "same refusal" refusal.raw_output detail
+   | Ok actual -> Alcotest.failf "empty post accepted as %s" (kind actual.kind));
+  let session fields = check here "keeper_surface_slack_session" fields in
+  session [ "action", `String "rename"; "title", `String "Lunch" ] (Some L.Answers_here);
+  session [ "action", `String "close"; "thread_ts", `String reply ] (Some L.Posts_elsewhere);
+  session [ "action", `String "close"; "channel_id", `String "C2" ] None;
+  session [ "action", `String "rename" ] None;
+  let reaction ts fields =
+    check here "keeper_surface_react"
+      ([ "surface", `String "slack"; "message_id", `String ts; "emoji", `String "wave" ] @ fields)
+  in
+  reaction root [] (Some L.Answers_here);
+  reaction root [ "channel_id", `String "C2" ] (Some L.Posts_elsewhere);
+  reaction root [ "channel_id", `String "#unknown" ] None;
+  reaction reply [] (Some L.Posts_elsewhere);
+  let record team thread =
+    Keeper_chat_store.append_user_message ~base_dir:base_path ~keeper_name ~content:"hi"
+      ~external_message_id:reply
+      ~surface:(Surface_ref.Slack { team_id = Some team; channel_id = "C1"
+                                 ; thread_ts = Some thread; channel_name = None }) ()
+  in
+  record "T2" root;
+  reaction reply [] (Some L.Posts_elsewhere);
+  record "T1" root;
+  reaction reply [] (Some L.Answers_here);
+  record "T1" reply;
+  reaction reply [] (Some L.Posts_elsewhere);
+  let dashboard = require (Keeper_continuation_channel.dashboard ~thread_id:"t1") in
+  let discord =
+    Keeper_continuation_channel.discord ~guild_id:(Some "10") ~channel_id:"20"
+      ~parent_channel_id:None ~thread_id:None ~user_id:"30" () |> require
+  in
+  let bind channel_id =
+    let (_ : Yojson.Safe.t) =
+      Channel_gate_discord_state.bind ~channel_id ~keeper_name ~actor_name:"operator" |> require
+    in ()
+  in
+  bind "20";
+  bind "22";
+  let named id name =
+    Keeper_connector_names.remember ~base_dir:base_path ~connector:"discord"
+      ~scope:Keeper_connector_names.Channel ~id ~name ()
+  in
+  let to_name name =
+    check discord "keeper_surface_post"
+      [ "surface", `String "discord"; "content", `String "hi"; "channel_id", `String name ]
+  in
+  named "20" "here";
+  named "22" "there";
+  to_name "#here" (Some L.Answers_here);
+  to_name "there" (Some L.Posts_elsewhere);
+  let resolved () =
+    Keeper_outside_text_target.resolve ~config ~meta ~continuation:(Some dashboard)
+      ~descriptor:(descriptor "keeper_surface_post")
+      ~args:(`Assoc [ "surface", `String "discord"; "content", `String "hi"
+                   ; "channel_id", `String "there" ])
+    |> require
+  in
+  let before = resolved () in
+  Alcotest.(check bool) "stable destination" true
+    (Keeper_outside_text_target.still_applies before (Some (resolved ())));
+  Alcotest.(check bool) "losing the destination expires a decision" false
+    (Keeper_outside_text_target.still_applies before None);
+  named "22" "here";
+  named "20" "there";
+  let moved = resolved () in
+  Alcotest.(check bool) "both posts leave the dashboard" true
+    (before.kind = L.Posts_elsewhere && moved.kind = L.Posts_elsewhere);
+  Alcotest.(check bool) "one name cannot transfer a decision to another channel" false
+    (Keeper_outside_text_target.still_applies before (Some moved));
+  named "20" "here";
+  to_name "here" None;
+  let react to_ =
+    check discord "keeper_surface_react"
+      ([ "surface", `String "discord"; "emoji", `String "👍"; "message_id", `String "42" ] @ to_)
+  in
+  react [] (Some L.Answers_here);
+  react [ "channel_id", `String "22" ] (Some L.Posts_elsewhere);
+  react [ "channel_id", `String "23" ] None;
+  let question =
+    `Assoc
+      [ "header", `String "Lunch"; "prompt", `String "Lunch now?"; "mode", `String "single"
+      ; "choices", `List [ `Assoc [ "label", `String "yes" ]; `Assoc [ "label", `String "no" ] ] ]
+  in
+  let ask channel = check channel "masc_ask" [ "questions", `List [ question ] ] in
+  ask here (Some L.Answers_here);
+  ask discord (Some L.Answers_here);
+  ask dashboard (Some L.Posts_elsewhere);
+  check dashboard "masc_ask" [ "questions", `List [] ] None;
+  Alcotest.(check int) "no ask recorded" 0 (Keeper_ask_store.open_ask_count ~base_path ~keeper_name)
+
 let () =
   Alcotest.run "keeper_tool_effect"
     [ ( "effect"
@@ -148,6 +300,8 @@ let () =
             test_a_dispatch_reads_its_vocabulary
         ; Alcotest.test_case "a post answers only its own conversation" `Quick
             test_a_post_answers_only_its_own_conversation
+        ; Alcotest.test_case "host resolves a destination without dispatch" `Quick
+            test_effect_at_destination
         ; Alcotest.test_case "an input decides the kind" `Quick test_an_input_decides_the_kind
         ] )
     ]

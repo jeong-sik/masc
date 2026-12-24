@@ -13,12 +13,7 @@ val register_lane_fleet_backend : unit -> unit
     isolated host qualification, both with the same delivery implementation. *)
 
 type keeper_persistence_report =
-  { shutdown : Keeper_shutdown_runtime.restored_inventory
-  ; fusion_delivery :
-      ( Fusion_delivery_projector.recovery_report
-      , Fusion_delivery_obligation.error )
-        result
-  }
+  { shutdown : Keeper_shutdown_runtime.restored_inventory }
 
 type keeper_persistence_failure_phase =
   | Resolving_base_path
@@ -139,10 +134,8 @@ val keeper_persistence_start_error_to_string :
 
 val start_keeper_loops :
   claimed_persistence:claimed_keeper_persistence ->
-  invalidate_full_health_snapshot:(unit -> unit) ->
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
-  mono_clock:Eio.Time.Mono.ty Eio.Resource.t ->
   net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
   proc_mgr:Eio_unix.Process.mgr_ty Eio.Process.mgr ->
   Mcp_server.server_state -> unit
@@ -157,29 +150,18 @@ val start_keeper_loops :
     session discovery is independent background work; it does not gate Keeper
     bootstrap, and elapsed discovery time does not authorize a failure. *)
 
-exception Keeper_lifecycle_surfaces_partly_dropped of string list
-(** A keeper lifecycle refresh came back naming cache prefixes it could not
-    drop ({!Server_dashboard_http_keeper_api_lifecycle_post.surface_refresh}).
-    The listener raises it so a partial refresh and a raising one reach the
-    batch the same way. *)
+(** Why autoboot stops retrying a keeper instead of continuing in the background. *)
+type autoboot_stop_reason =
+  | Boot_excluded of Keeper_runtime.autoboot_exclusion_reason
+  | Boot_meta_permanent of Keeper_runtime.boot_meta_failure_cause
+  | Boot_keepalive_permanent of Keeper_keepalive.start_keepalive_outcome
+  | Boot_workspace_superseded
 
-(** What the Keeper lifecycle listener did with one event it took off its
-    subscription. *)
-type keeper_lifecycle_refresh =
-  | Lifecycle_refreshed
-  | Lifecycle_ignored
-  (** Not a lifecycle event. Nothing about a Keeper changed. *)
-  | Lifecycle_undecodable
-  (** A lifecycle event whose payload did not decode. Which Keeper changed is
-      unknown, so the caches cannot be patched precisely. *)
-  | Lifecycle_refresh_failed of
-      { keeper_name : string
-      ; event : Keeper_lifecycle_events.lifecycle_event
-      ; error : exn
-      }
-  | Lifecycle_handling_failed of exn
-  (** A raise outside the refresh itself — decoding the payload, the malformed
-      counter, a log call. What the event should have changed is unknown. *)
+(** Typed classification of one keeper autoboot attempt. *)
+type autoboot_attempt_outcome =
+  | Boot_started
+  | Boot_retryable_failure
+  | Boot_permanent_stop of autoboot_stop_reason
 
 module For_testing : sig
   type keeper_loops_start_ownership
@@ -234,10 +216,7 @@ module For_testing : sig
       message. Failure to resolve a name never widens the audience.
       A workspace-only notice has no Keeper recipients. *)
 
-  val install_workspace_message_mutation_invalidation :
-    state:Mcp_server.server_state -> sw:Eio.Switch.t ->
-    mono_clock:Eio.Time.Mono.ty Eio.Resource.t ->
-    invalidate_full_health_snapshot:(unit -> unit) -> unit -> unit
+  val install_workspace_message_mutation_invalidation : sw:Eio.Switch.t -> unit
 
   val reset_keeper_persistence_lifecycle : unit -> unit
 
@@ -252,44 +231,22 @@ module For_testing : sig
     keeper_loops_start_ownership ->
     (unit, keeper_persistence_start_error) result
 
-  val refresh_dashboard_for_keeper_lifecycle :
-    config:Workspace.config ->
-    keeper_name:string ->
-    Keeper_lifecycle_events.lifecycle_event ->
-    unit
+  val classify_boot_meta_failure_cause :
+    Keeper_runtime.boot_meta_failure_cause -> autoboot_attempt_outcome
 
-  val raise_if_surfaces_partly_dropped :
-    Server_dashboard_http_keeper_api_lifecycle_post.surface_refresh -> unit
-  (** [()] for a refresh that dropped every cache it owns, and
-      {!Keeper_lifecycle_surfaces_partly_dropped} for one that did not. This is
-      the step that puts a partial refresh on the batch's failure path. *)
+  val classify_start_keepalive_outcome :
+    Keeper_keepalive.start_keepalive_outcome -> autoboot_attempt_outcome
 
-  val handle_keeper_lifecycle_batch :
-    refresh:(keeper_name:string -> Keeper_lifecycle_events.lifecycle_event -> unit) ->
-    invalidate_all:(unit -> unit) ->
-    Runtime_event_bus.batch ->
-    keeper_lifecycle_refresh list
-  (** One drained batch of the lifecycle listener: each event is refreshed on
-      its own, and an undecodable lifecycle event, refresh failure, or overflow drop calls
-      [invalidate_all] once after the batch. *)
-
-  val refresh_keeper_lifecycle_once :
-    subscription:Runtime_event_bus.handle ->
-    refresh:(keeper_name:string -> Keeper_lifecycle_events.lifecycle_event -> unit) ->
-    invalidate_all:(unit -> unit) ->
-    broadcast:(unit -> unit) ->
-    keeper_lifecycle_refresh list
-  (** One turn of the lifecycle listener fiber: drain [subscription], refresh
-      the batch, and [broadcast] when the batch carried events or lost some. *)
-
-  val run_keeper_lifecycle_listener :
+  val run_autoboot_retry_loop :
     clock:float Eio.Time.clock_ty Eio.Time.clock ->
-    subscription:Runtime_event_bus.handle ->
     retry_interval_s:float ->
-    refresh:(keeper_name:string -> Keeper_lifecycle_events.lifecycle_event -> unit) ->
-    invalidate_all:(unit -> unit) ->
-    broadcast:(unit -> unit) -> unit
-  (** Wait for batches until unsubscribed; delay only after an iteration fails. *)
+    is_registered:(unit -> bool) ->
+    is_scope_current:(unit -> bool) ->
+    attempt:(int -> autoboot_attempt_outcome) ->
+    on_stop:(int -> autoboot_stop_reason -> unit) ->
+    on_registered:(int -> unit) ->
+    unit ->
+    unit
 end
 
 val start_background_maintenance :

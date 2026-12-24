@@ -25,12 +25,16 @@ let clear_error ~base_path name ~update_entry =
   update_entry ~base_path name (fun e -> { e with last_error = None })
 ;;
 
+let with_failure_reason entry reason =
+  { entry with
+    last_failure_reason = reason
+  ; last_failure_at = Option.map (fun _ -> Time_compat.now ()) reason
+  ; failure_precedes_turn = None
+  }
+;;
+
 let set_failure_reason ~base_path name reason ~update_entry =
-  update_entry ~base_path name (fun e ->
-    { e with
-      last_failure_reason = reason
-    ; last_failure_at = Option.map (fun _ -> Time_compat.now ()) reason
-    })
+  update_entry ~base_path name (fun e -> with_failure_reason e reason)
 ;;
 
 let set_last_correlation_id ~base_path name cid ~update_entry =
@@ -50,10 +54,5 @@ let restore_supervisor_state
       ~update_entry
   =
   update_entry ~base_path name (fun e ->
-    { e with
-      restart_count
-    ; crash_log
-    ; last_failure_reason = None
-    ; last_failure_at = None
-    })
+    with_failure_reason { e with restart_count; crash_log } None)
 ;;

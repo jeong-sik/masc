@@ -17,7 +17,7 @@ let edited_input = `Assoc [ "text", `String "edited" ]
 let source_json = `Assoc [ "kind", `String "dashboard"; "identity", `String "alice" ]
 
 let base_failure kind detail : Operation.failure =
-  { kind; detail; outcome_ref = Some "trace-err" }
+  { kind; detail; outcome_ref = Some "trace-err"; issue = None }
 ;;
 
 let test_failure_kinds_and_terminal_classification () =

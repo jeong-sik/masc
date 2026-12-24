@@ -5,42 +5,60 @@ open Wire_models_write
 
 type orders_for = Keepers_go of string list | Users_go of string
 type keepers_of = { order : string option; marked : string list }
-type 'a finder = { subject : 'a; query : string; cursor : int }
+type 'a finder = { subject : 'a; query : string; chosen : string option }
+type does = Save of Models_edit.t | Write of Models_value.t | Remove of string
 
 type cost =
   | Not_asked
-  | Steps of Wire_models_answer.place list
+  | Steps of { steps : lone_step list; cursor : int }
   | Whole_orders of string list
 
 type t =
   | Model of Models_choice.t
   | Keepers of keepers_of finder
   | Orders of orders_for finder
-  | Menu of { row : Models_rows.t; cursor : int }
-  | Value of { value : Models_value.t; text : string }
+  | Menu of { row : Models_rows.t; chosen : does option }
+  | Value of { value : Models_value.t; text : string; opened_with : string }
   | Connect of Models_connect.t
   | Get_in of { entry : Models_entry.t; behind : Models_connect.t option }
+  | Joining of Models_save.joining
   | Check of Models_check.t
   | Disconnect of { account : string; cost : cost }
   | Remove_login of {
       kept : Models_connect.kept;
       behind : Models_connect.t;
-      is_sent : bool;
+      attempt : int option;
     }
 
 let takes_text = function
   | Model _ | Keepers _ | Orders _ | Value _ -> true
   | Connect connect -> Models_connect.takes_text connect
   | Get_in { entry; _ } -> Models_entry.takes_text entry
-  | Menu _ | Check _ | Disconnect _ | Remove_login _ -> false
+  | Menu _ | Joining _ | Check _ | Disconnect _ | Remove_login _ -> false
 
 let awaits_login = function
   | Get_in { entry; _ } -> Models_entry.awaits_login entry
-  | Model _ | Keepers _ | Orders _ | Value _ | Connect _ | Menu _ | Check _ | Disconnect _
-  | Remove_login _ ->
+  | Model _ | Keepers _ | Orders _ | Value _ | Connect _ | Menu _ | Joining _ | Check _
+  | Disconnect _ | Remove_login _ ->
       false
 
+let joining = function
+  | Joining joining -> Some joining
+  | Model _ | Keepers _ | Orders _ | Value _ | Connect _ | Menu _ | Get_in _ | Check _
+  | Disconnect _ | Remove_login _ ->
+      None
+
+let unread ~why = function
+  | Connect Reading -> Connect (Unread why)
+  | ( Connect (Unread _ | Open _)
+    | Model _ | Keepers _ | Orders _ | Value _ | Menu _ | Get_in _ | Joining _ | Check _
+    | Disconnect _ | Remove_login _ ) as panel ->
+      panel
+
 (* {1 Lists} *)
+
+let keeper_name (k : keeper) = k.name
+let order_name (o : order) = o.name
 
 let left ~query ~name ~words items =
   let whole, others =
@@ -54,8 +72,7 @@ let keepers (settings : Wire_models.t) (finder : keepers_of finder) =
     Option.is_some k.order && Option.equal String.equal k.order finder.subject.order
   in
   let first, others = List.partition here settings.keepers in
-  left ~query:finder.query
-    ~name:(fun (k : keeper) -> k.name)
+  left ~query:finder.query ~name:keeper_name
     ~words:(fun (k : keeper) -> k.name :: Option.to_list k.order)
     (first @ others)
 
@@ -66,21 +83,25 @@ let orders settings (finder : orders_for finder) =
     | Users_go order -> String.equal order o.name
     | Keepers_go _ -> false
   in
-  left ~query:finder.query
-    ~name:(fun (o : order) -> o.name)
+  left ~query:finder.query ~name:order_name
     ~words:(fun (o : order) -> [ o.name ])
     (List.filter (fun o -> not (is_removed o)) (used @ unused))
 
-let find subject = { subject; query = ""; cursor = 0 }
-let find_keepers order = Keepers (find { order; marked = [] })
+let from_first_keeper settings finder =
+  { finder with chosen = Models_pick.first keeper_name (keepers settings finder) }
+
+let from_first_order settings finder =
+  { finder with chosen = Models_pick.first order_name (orders settings finder) }
+
+let find_keepers settings order =
+  let subject = { order; marked = [] } in
+  Keepers (from_first_keeper settings { subject; query = ""; chosen = None })
 
 let find_keeper name =
-  Keepers { (find { order = None; marked = [] }) with query = name }
-
-let write settings value = Value { value; text = Models_value.now settings value }
+  Keepers { subject = { order = None; marked = [] }; query = name; chosen = Some name }
 
 let find_order (settings : Wire_models.t) ~from subject =
-  let finder = find subject in
+  let finder = { subject; query = ""; chosen = None } in
   let now =
     match subject with
     | Users_go _ | Keepers_go [] -> None
@@ -90,47 +111,39 @@ let find_order (settings : Wire_models.t) ~from subject =
           (fun (k : keeper) -> k.order)
   in
   let target = match from with Some _ -> from | None -> now in
-  let is_target (o : order) = Option.equal String.equal target (Some o.name) in
-  let cursor =
-    Option.value ~default:0 (List.find_index is_target (orders settings finder))
+  match Models_pick.index order_name target (orders settings finder) with
+  | Some _ -> Orders { finder with chosen = target }
+  | None -> Orders (from_first_order settings finder)
+
+let write settings value =
+  let now = Models_value.now settings value in
+  Value { value; text = now; opened_with = now }
+
+let follow ~(before : Wire_models.t) ~(after : Wire_models.t) panel =
+  let still_there =
+    List.filter (fun name ->
+        List.exists (fun (k : keeper) -> String.equal k.name name) after.keepers)
   in
-  Orders { finder with cursor }
-
-(* The place of the item the cursor was on, in the list as it is now. *)
-let same_place name before after cursor =
-  let same item = String.equal (name item) in
-  match List.nth_opt before cursor with
-  | None -> cursor
-  | Some item ->
-      Option.value ~default:cursor
-        (List.find_index (fun other -> same other (name item)) after)
-
-let follow ~before ~after = function
+  match panel with
   | Model choice -> Model (Models_choice.follow ~before ~after choice)
   | Keepers finder ->
-      let name (k : keeper) = k.name in
-      let cursor =
-        same_place name (keepers before finder) (keepers after finder) finder.cursor
-      in
-      Keepers { finder with cursor }
-  | Orders finder ->
-      let name (o : order) = o.name in
-      let cursor =
-        same_place name (orders before finder) (orders after finder) finder.cursor
-      in
-      Orders { finder with cursor }
-  | Connect connect -> Connect (Models_connect.follow ~before ~after connect)
-  | (Menu _ | Value _ | Get_in _ | Check _ | Disconnect _ | Remove_login _) as panel -> panel
+      let marked = still_there finder.subject.marked in
+      Keepers { finder with subject = { finder.subject with marked } }
+  | Orders ({ subject = Keepers_go names; _ } as finder) ->
+      Orders { finder with subject = Keepers_go (still_there names) }
+  (* Other steps can call only this account by now, so the question starts over. *)
+  | Disconnect { account; cost = _ } when not (String.equal before.revision after.revision) ->
+      Disconnect { account; cost = Not_asked }
+  | Orders { subject = Users_go _; _ }
+  | Menu _ | Value _ | Connect _ | Get_in _ | Joining _ | Check _ | Disconnect _
+  | Remove_login _ ->
+      panel
 
 (* {1 The menu of a line} *)
 
-type does =
-  | Save of Models_edit.t
-  | Write of Models_value.t
-  | Remove of string
-
 type item = { words : Say.t; now : string; does : does }
 
+let item_does item = item.does
 let item ~ko ~en does = { words = Say.make ~ko ~en; now = ""; does }
 
 let value settings ~ko ~en value =
@@ -178,7 +191,12 @@ let job_menu (settings : Wire_models.t) (job : job) =
   | No_steps, false, _ | No_steps, true, None -> []
   | No_steps, true, Some _ ->
       [ length ~ko:"답 길이 정하기" ~en:"Set its answer length" ]
-  | (Own _ | Followed _), false, _ -> [ item ~ko:"켜기" ~en:"Turn on" (turn true) ]
+  (* One that needs a limit cannot be turned on before it has one. *)
+  | (Own _ | Followed _), false, _ ->
+      [
+        item ~ko:"켜기" ~en:"Turn on" (turn true);
+        length ~ko:"답 길이" ~en:"Answer length";
+      ]
   | (Own _ | Followed _), true, default ->
       let follow =
         match job.steps, default with
@@ -202,7 +220,7 @@ let account_menu settings (service : service) (account : account) =
     if service.undecided then []
     else if Option.is_some account.place then
       [
-        item ~ko:"이름을 적은 순서에서만 쓰기" ~en:"Use only where it is named"
+        item ~ko:"평소에는 빼 두기" ~en:"Keep it aside"
           (Save (Keep_aside { service = service.name; account = name }));
       ]
     else
@@ -217,14 +235,16 @@ let account_menu settings (service : service) (account : account) =
   placed
   @ [
       item ~ko:"이름 바꾸기" ~en:"Rename" (Write (Label_of_account name));
-      value settings ~ko:"한 번에 부르는 수" ~en:"Calls at once" (Calls_of_account name);
+      value settings ~ko:"동시에 부르는 수" ~en:"Calls at once" (Calls_of_account name);
       (if account.enabled then item ~ko:"끄기" ~en:"Turn off" (turn false)
        else item ~ko:"켜기" ~en:"Turn on" (turn true));
     ]
 
 let menu (settings : Wire_models.t) (row : Models_rows.t) =
   match row with
-  | Order order -> order_menu settings order
+  | Order order when List.exists (fun o -> String.equal (order_name o) order) settings.orders
+    ->
+      order_menu settings order
   | Job name ->
       List.concat_map
         (fun (j : job) ->
@@ -240,9 +260,12 @@ let menu (settings : Wire_models.t) (row : Models_rows.t) =
               s.accounts
           else [])
         settings.services
-  | Without_order | Step _ | Empty_seat _ | Unused_orders | Context_cap | Service _
-  | Described _ | Off_services | Follows_default _ ->
+  | Without_order _ | Order _ | Step _ | Empty_seat _ | Unused_orders | Context_cap
+  | Service _ | Described _ | Off_services | Follows_default _ ->
       []
+
+let open_menu settings row =
+  Menu { row; chosen = Models_pick.first item_does (menu settings row) }
 
 let menu_title settings (row : Models_rows.t) =
   match row with
@@ -258,4 +281,23 @@ let menu_title settings (row : Models_rows.t) =
         ~en:(Printf.sprintf "%s account “%s”" service account)
   | Service service -> Say.literal (Models_words.service settings service)
   | Described { model; _ } -> Say.literal model
-  | Without_order | Unused_orders | Context_cap | Off_services -> Say.literal ""
+  | Without_order _ | Unused_orders | Context_cap | Off_services -> Say.literal ""
+
+let lost settings panel =
+  let among key chosen items =
+    let is_gone = Option.is_some chosen && Option.is_none (Models_pick.index key chosen items) in
+    if is_gone && items <> [] then Some Models_words.choose_again else None
+  in
+  match panel with
+  | Model _ | Value _
+  | Connect (Reading | Unread _ | Open { page = Choosing _ | Own _; _ })
+  | Get_in _ | Joining _ | Check _ | Disconnect _ | Remove_login _ ->
+      None
+  | Connect (Open { page = Placing { chosen; _ }; _ }) ->
+      among Fun.id chosen (Models_connect.places settings)
+  | Keepers finder -> among keeper_name finder.chosen (keepers settings finder)
+  | Orders finder -> among order_name finder.chosen (orders settings finder)
+  | Menu { row; chosen } -> (
+      match menu settings row with
+      | [] -> Some (Say.make ~ko:"이제 없습니다." ~en:"It is gone.")
+      | _ :: _ as items -> among item_does chosen items)

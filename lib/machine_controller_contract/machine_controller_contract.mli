@@ -1,12 +1,12 @@
 (** Host-authorized reasons for releasing a machine controller. The worker
     does not inspect Keeper registries or credential stores. *)
-type holder_departure =
+type holder_departure = Machine_pad_laws.departure =
   | Keeper_stopped
   | Credential_expired
   | No_credential
   | Participant_departed
 
-type admission = {
+type admission = Machine_pad_laws.admission = {
   observed_holder : string option;
   release : holder_departure option;
   handoff_target : string option;
@@ -26,6 +26,9 @@ val pass_target :
     and checked by [parse], which gets the trimmed text and returns the name.
     [None] is a call that frees the controller, and only a [to] that is left
     out or null means that: an empty, blank or non-string [to] is an [Error]. *)
+
+val asked_pass : (string option, string) result -> Machine_pad_laws.ask
+(** What {!pass_target} read, as the question that {!Machine_pad_laws} answers. *)
 
 (** {1 DOS tools}
 
@@ -66,7 +69,7 @@ type controller_need =
 val controller_need : dos_tool -> controller_need
 
 (** What a call leaves behind in the worker. *)
-type call_effect =
+type call_effect = Machine_pad_laws.call_effect =
   | Reads_only
       (** changes nothing the worker holds, so the worker's last observation
           still shows the machine after the call *)
@@ -76,8 +79,9 @@ type call_effect =
           a line to the activity feed the observation carries. *)
 
 val call_effect : dos_tool -> call_effect
-(** The DOS worker derives both its MCP [annotations.readOnlyHint] and the
-    observation effect it declares to the host from this one value. *)
+(** The DOS worker derives its MCP [annotations.readOnlyHint], the observation
+    effect it declares to the host, and what it says of a call that raised
+    ({!Machine_pad_laws.ending_of}) from this one value. *)
 
 (** {1 Screen errors}
 

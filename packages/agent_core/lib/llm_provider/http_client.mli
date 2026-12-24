@@ -65,8 +65,8 @@ val known_network_error_kind : network_error_kind -> network_error_kind option
 
 (** [true] for [Tls_error] and [Local_resource_exhaustion]: a retry meets the
     same certificate or configuration, or the same local shortage. The one kind
-    rule that [Retry.is_retryable], [Error.is_retryable] and
-    [Error_domain.is_retryable] read for a network or connect failure. *)
+    rule that [Retry.is_retryable] and [Error.is_retryable] read for a network or
+    connect failure. *)
 val network_error_kind_is_non_retryable : network_error_kind -> bool
 
 (** [true] when a {!NetworkError} of the kind says that its connection is gone:
@@ -161,6 +161,8 @@ type provider_failure_scope =
   | Failure_scope_region
   | Failure_scope_provider
   | Failure_scope_unknown
+
+val provider_failure_scope_to_string : provider_failure_scope -> string
 
 (** Typed managed-CLI startup failure.  Human diagnostics stay in the enclosing
     [ProviderFailure.message]; control flow branches only on this closed type. *)
@@ -418,6 +420,9 @@ val stream_production_to_label : stream_production -> string
 val stream_idle_state_to_label : stream_idle_state -> string
 val timeout_phase_to_label : timeout_phase -> string
 
+(** Strict inverse of {!timeout_phase_to_label}. *)
+val timeout_phase_of_label : string -> timeout_phase option
+
 (** Agent Core contract: the caller-supplied knob a streaming deadline came from. A
     fired timeout names this knob so the operator tunes the budget that
     actually governed the phase, instead of always being pointed at the
@@ -633,23 +638,8 @@ type raw_sync_response =
     not as a response. A response that declares neither ends where the
     server closes the connection (RFC 9112 §6.3). The peer's close before any
     response is the same [NetworkError], with or without [cache].
-    {!delete_sync}, {!post_sync} and {!post_sync_once} read a response the
-    same way. *)
+    {!post_sync} and {!post_sync_once} read a response the same way. *)
 val get_sync
-  :  ?cache:cache
-  -> ?clock:_ Eio.Time.clock
-  -> ?timeout_s:float
-  -> sw:Eio.Switch.t
-  -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
-  -> url:string
-  -> headers:(string * string) list
-  -> unit
-  -> (raw_sync_response, http_error) result
-
-(** DELETE synchronously, returning the full response — same receipt shape
-    and deadline semantics as {!get_sync} over the DELETE verb. The Files API
-    answers deletion with a JSON body even on 2xx. *)
-val delete_sync
   :  ?cache:cache
   -> ?clock:_ Eio.Time.clock
   -> ?timeout_s:float

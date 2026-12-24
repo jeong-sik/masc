@@ -26,11 +26,10 @@ type slack_file =
   ; name : string option
   ; mimetype : string option
   ; size : int option  (** Bytes. *)
-  ; url : string option  (** [url_private_download], else [url_private]. *)
   }
 
 type connector_attachment =
-  | Discord_image of { attachment_id : string }
+  | Discord_file of { attachment_id : string }
   | Slack_file of slack_file
 
 type discord_selection =
@@ -59,6 +58,8 @@ type decoded_source =
           override account authorization, a saved continuation or a later
           change to the Keeper's assignment. *)
   ; extra_mentions : Keeper_identity.Keeper_id.t list
+      (** For Slack and Discord this is the complete set, including mentions from the
+          authored text. The displayed message also contains non-addresses. *)
   ; sender_keeper : Keeper_identity.Keeper_id.t option
       (** The Keeper whose own turn sent this operation, decided where the
           operation was submitted from the typed submitter
@@ -66,7 +67,7 @@ type decoded_source =
           for the operator, for any caller over MCP or HTTP and for
           connector speakers. On the Agent surface [None] means an agent
           session named by [submitted_by]
-          ([Server_routes_http_keeper_stream.request_sender_of_source]).
+          ([Keeper_request_speaker.sender_of_source]).
           Written as ["sender_keeper"] (string or null); the field is
           required on read. *)
   ; user_row_origin : Keeper_chat_store.user_row_origin
@@ -93,6 +94,11 @@ type decoded_input =
   ; surface_context : Yojson.Safe.t option
   ; attachments : Keeper_chat_store.attachment list
   }
+
+val mention_policy : Surface_ref.t -> Keeper_chat_store.mention_policy
+(** Shared by connector admission and single or batched row writers.
+    Slack and Discord record mentions in [extra_mentions] before display-only
+    additions can reach a text parser. *)
 
 val source_to_json :
   submitted_by:string ->
@@ -162,6 +168,9 @@ val input_to_json :
   surface_context:Yojson.Safe.t option ->
   attachments:Keeper_chat_store.attachment list ->
   Yojson.Safe.t
+
+val discord_files : string list -> connector_attachment list
+(** Canonical Discord attachment IDs, once each, in upload order. *)
 
 val with_connector_attachments :
   source:Yojson.Safe.t -> connector_attachment list -> (Yojson.Safe.t, string) result

@@ -1,28 +1,25 @@
-type t = Discord_user of int64
+module Id = Discord_wire.Snowflake
 
-let discord_snowflake source =
-  match Int64.of_string_opt ("0u" ^ source) with
-  | Some id when id <> 0L && String.equal (Printf.sprintf "%Lu" id) source -> Some id
-  | Some _ | None -> None
+type t = Discord_user of Id.t
 
-let is_discord_snowflake source = Option.is_some (discord_snowflake source)
+let is_discord_snowflake = Id.is_valid
 
-let discord_user user_id = Option.map (fun id -> Discord_user id) (discord_snowflake user_id)
+let discord_user user_id = Option.map (fun id -> Discord_user id) (Id.of_string user_id)
 
 let matches_actor (Discord_user id) ~surface ~actor_id =
   match surface, actor_id with
   | Surface_ref.Discord _, Some user_id ->
-    String.equal (Printf.sprintf "%Lu" id) user_id
+    String.equal (Id.to_string id) user_id
   | (Surface_ref.Dashboard _ | Discord _ | Slack _ | Webhook _ | Agent | Broadcast | Gate _), _ ->
     false
 
-let discord_user_id (Discord_user id) = Printf.sprintf "%Lu" id
+let discord_user_id (Discord_user id) = Id.to_string id
 
 let to_json (Discord_user id) : Yojson.Safe.t =
   `Assoc
     [ "kind", `String "discord_user"
     ; "version", `Int 1
-    ; "user_id", `String (Printf.sprintf "%Lu" id)
+    ; "user_id", `String (Id.to_string id)
     ]
 
 let of_json (json : Yojson.Safe.t) =

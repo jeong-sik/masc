@@ -28,5 +28,5 @@ let compact candidate (witness : State.projected_disposition_witness) =
     in
     Law.compact String.equal Int64.equal State.disposition_reason_ref
       Keeper_event_queue_transition_reference.cancellation evidence candidate
-  | Projected_transfer _ | Projected_fusion_terminal
+  | Projected_transfer _
   | Projected_hitl_terminal | Projected_turn_completed -> false

@@ -6,11 +6,6 @@ module Trace = Server_dashboard_http_keeper_api_trace
 
 include Server_dashboard_http_keeper_api_types
 
-let json_list_length = function
-  | `List l -> List.length l
-  | _ -> 0
-;;
-
 let input_response_error_status =
   let owner_status = function
     | Keeper_owner.Operation_rejected
@@ -303,109 +298,6 @@ let handle_keeper_identity_switch_post state ~actor req reqd body_str =
              reqd))
 ;;
 
-let parse_fusion_result text =
-  try Yojson.Safe.from_string text with
-  | Yojson.Json_error _ -> `Assoc [ "ok", `Bool false; "error", `String text ]
-;;
-
-(* Operator-initiated deliberation: runs [Fusion_tool.handle] from an HTTP
-   request with the prompt, preset, topology and per-run roster (judge, panel)
-   the operator supplied. The judge-of-judges and staged topologies the tool
-   advertises had no reachable HTTP surface before this: only a keeper deciding
-   on its own to call the tool could exercise them. The run is owned by [name],
-   so its wake, board post and chat delivery land on that keeper exactly as a
-   self-initiated run would.
-
-   Validation stays in the tool. Preset/topology/prompt/roster rejections come back as
-   the tool's own typed refusals rather than a second copy of those rules here,
-   which is what keeps this endpoint from drifting away from what a keeper-side
-   call would do. *)
-let handle_keeper_fusion_post state req reqd body_str =
-  let req_path = Http.Request.path req in
-  let name = extract_keeper_name_for_suffix req_path keeper_suffix_fusion in
-  if name = "" then respond_error reqd "keeper name required"
-  else
-    try
-      let args = Yojson.Safe.from_string body_str in
-      let prompt =
-        match Json_util.assoc_member_opt "prompt" args with
-        | Some (`String value) -> String.trim value
-        | _ -> ""
-      in
-      if prompt = "" then respond_error reqd "prompt is required"
-      else
-        let config = Mcp_server.workspace_config state in
-        let now_unix = Time_compat.now () in
-        match Eio_context.get_root_switch_opt (), Eio_context.get_net_opt () with
-        | None, _ | _, None ->
-          respond_error reqd "fusion requires the server root switch + net (unavailable)"
-        | Some sw, Some net ->
-          (match Fusion_config_loader.load ~base_path:config.base_path with
-           | Error msg -> respond_error reqd msg
-           | Ok policy ->
-             let string_arg key =
-               match Json_util.assoc_member_opt key args with
-               | Some (`String value) when String.trim value <> "" ->
-                 [ key, `String (String.trim value) ]
-               | _ -> []
-             in
-             let web_tools =
-               match Json_util.assoc_member_opt "web_tools" args with
-               | Some (`Bool value) -> [ "web_tools", `Bool value ]
-               | _ -> []
-             in
-             (* judge/panel 은 받은 값 그대로 넘긴다. 모양 검사는 도구가 하고, 틀린
-                모양은 도구의 거절로 돌아와 400 이 된다 — 여기서 걸러 버리면 운영자가
-                바꾼 명단이 조용히 preset 명단으로 돌아간다. *)
-             let forwarded_arg key =
-               match Json_util.assoc_member_opt key args with
-               | Some value -> [ key, value ]
-               | None -> []
-             in
-             (* preset/topology 를 생략하면 도구의 기본값(default_preset / simple)이
-                그대로 적용된다 — 여기서 기본값을 새로 정하지 않는다. *)
-             let fusion_args =
-               `Assoc
-                 (("prompt", `String prompt)
-                  :: (string_arg "preset"
-                      @ string_arg "topology"
-                      @ web_tools
-                      @ forwarded_arg "judge"
-                      @ forwarded_arg "panel"))
-             in
-             let raw =
-               Fusion_tool.handle ~sw ~net ~base_dir:config.base_path ~keeper:name
-                 ~now_unix ~policy ~args:fusion_args ()
-             in
-             let fusion_json = parse_fusion_result raw in
-             (match Json_util.assoc_member_opt "ok" fusion_json with
-              | Some (`Bool true) ->
-                (match Json_util.assoc_member_opt "run_id" fusion_json with
-                 | Some (`String run_id) ->
-                   Http.Response.json_value ~compress:true ~request:req
-                     (`Assoc
-                        [ "ok", `Bool true
-                        ; "status", `String "fusion_started"
-                        ; "run_id", `String run_id
-                        ; "owner_keeper", `String name
-                        ; "fusion_route", `String "/#/lanes?view=patchbay"
-                        ])
-                     reqd
-                 | _ -> respond_error reqd "fusion accepted without canonical run_id")
-              | _ ->
-                let message =
-                  match Json_util.assoc_member_opt "error" fusion_json with
-                  | Some (`String msg) -> msg
-                  | _ ->
-                    (match Json_util.assoc_member_opt "reason" fusion_json with
-                     | Some (`String msg) -> msg
-                     | _ -> "fusion refused the request")
-                in
-                respond_error reqd message))
-    with
-    | Yojson.Json_error msg -> respond_error reqd ("invalid JSON body: " ^ msg)
-;;
-
 let stat_json_of_path = Checkpoints.stat_json_of_path
 let agent_core_checkpoint_summary_json = Checkpoints.agent_core_checkpoint_summary_json
 let keeper_checkpoint_inventory_json = Checkpoints.inventory_json
@@ -516,6 +408,9 @@ let keeper_runtime_trace_json (config : Workspace.config) (name : string)
           read_receipt_rows ~keeper_name:name ~trace_id ?turn_id receipt_paths
           |> List_util.take_last limit
         in
+        let public_receipts =
+          List.filter_map execution_receipt_public_of_json receipts
+        in
         let selected_turn_id = selected_keeper_turn_id ?turn_id manifest_scan in
         let selected_terminal_event_present =
           terminal_event_present_for_turn
@@ -530,7 +425,7 @@ let keeper_runtime_trace_json (config : Workspace.config) (name : string)
             ("partial", Some "manifest_scan_incomplete")
           | Ok _ when manifest_scan.total_rows = 0 -> ("empty", Some "no_manifest_rows")
           | Ok _ when not selected_terminal_event_present -> ("incomplete", Some "missing_turn_finished")
-          | Ok _ when receipts = [] -> ("partial", Some "no_matching_receipt_rows")
+          | Ok _ when public_receipts = [] -> ("partial", Some "no_matching_receipt_rows")
           | Ok _ -> ("ok", None)
         in
         ( `OK,
@@ -549,7 +444,7 @@ let keeper_runtime_trace_json (config : Workspace.config) (name : string)
               ("older_cursor", Json_util.string_opt_to_json
                    (Option.map Keeper_log_history.cursor_to_string manifest_scan.older_cursor));
               ("manifest_returned_rows", `Int (List.length manifest_rows));
-              ("receipt_returned_rows", `Int (List.length receipts));
+              ("receipt_returned_rows", `Int (List.length public_receipts));
               ( "turn_identity",
                 turn_identity_summary_json ?turn_id manifest_scan receipts );
               ("event_bus", event_bus_summary_json manifest_scan);
@@ -582,7 +477,7 @@ let keeper_runtime_trace_json (config : Workspace.config) (name : string)
               ( "source_outcomes",
                 Server_keeper_turn_source_outcomes.project ~config ~keeper_name:name
                   ~trace_id ~turn_id manifest_scan );
-              ("receipts", `List (List.map runtime_trace_public_json receipts));
+              ("receipts", `List (List.map execution_receipt_public_to_json public_receipts));
             ] )
 
 (* Wire parsing ends here; Owner commands use closed response constructors. *)
@@ -748,12 +643,6 @@ let handle_keeper_checkpoints_post state req reqd body_str =
     with
     | Yojson.Json_error e ->
         respond_error ~ok:false reqd (Printf.sprintf "invalid json: %s" e)
-
-let refresh_keeper_execution_surfaces =
-  Server_dashboard_http_keeper_api_lifecycle_post.refresh_keeper_execution_surfaces
-
-let invalidate_keeper_execution_surfaces =
-  Server_dashboard_http_keeper_api_lifecycle_post.invalidate_keeper_execution_surfaces
 
 (* Accepts a string or an explicit null, unlike the plain string fields, which
    refuse the clear. Null is how an operator detaches the endpoint when moving
@@ -1010,16 +899,9 @@ let context_shrink_of_patch ~(meta : Keeper_meta_contract.keeper_meta)
      | Some old_v when new_v < old_v -> Some (string_of_int old_v, new_v)
      | Some _ -> None)
 
-let invalidate_config_surfaces ~(config : Workspace.config) ~name runtime_event =
+let invalidate_config_surfaces ~(config : Workspace.config) ~name =
   Dashboard_cache.invalidate (keeper_config_cache_key config name);
-  invalidate_keeper_composite_cache ~base_path:config.base_path ~name;
-  match runtime_event with
-  | Some event ->
-      (* See #37175: only the lifecycle listener acts on a partial refresh. *)
-      ignore
-        (refresh_keeper_execution_surfaces ~config ~name event
-          : Server_dashboard_http_keeper_api_lifecycle_post.surface_refresh)
-  | None -> invalidate_keeper_execution_surfaces ~config ()
+  invalidate_keeper_composite_cache ~base_path:config.base_path ~name
 
 (* The [runtime_sync] value on config POST refusals. A successful POST
    answers with {!Keeper_turn_up_update.runtime_sync_to_wire} instead, so
@@ -1188,23 +1070,9 @@ let handle_keeper_config_post ~sw ~clock state agent_name req reqd body_str =
                            with
                            | Keeper_turn_up_update.Runtime_synced
                                { result; runtime_sync } ->
-                             (match runtime_sync with
-                              | Keeper_turn_up_update.Lane_restarted ->
-                                invalidate_config_surfaces
-                                  ~config
-                                  ~name
-                                  (Some
-                                     (Keeper_lifecycle_events.Custom_event
-                                        { verb = Keeper_lifecycle_events.Restarted
-                                        ; phase =
-                                            Some Keeper_state_machine.Running
-                                        }))
-                              | Keeper_turn_up_update.Deferred_until_turn_end _ ->
-                                (* The lane kept running; nothing restarted,
-                                   so no lifecycle event is published. *)
-                                invalidate_config_surfaces ~config ~name None);
+                             invalidate_config_surfaces ~config ~name;
                              let (_st, json) =
-                               Dashboard_http_keeper.keeper_config_json config
+                               Dashboard_http_keeper_snapshot.keeper_config_json config
                                  name
                              in
                              let sync_field =
@@ -1233,7 +1101,7 @@ let handle_keeper_config_post ~sw ~clock state agent_name req reqd body_str =
                                   "dashboard keeper config runtime sync failed keeper=%s: %s"
                                   name
                                   detail;
-                                invalidate_config_surfaces ~config ~name None
+                                invalidate_config_surfaces ~config ~name
                               | Keeper_turn_up_update.Profile_resolution_refused _
                               | Keeper_turn_up_update.Group_refused _
                               | Keeper_turn_up_update.Shutdown_preflight_failed _
@@ -1598,7 +1466,6 @@ let handle_keeper_directive_post ~sw ~clock state _agent_name req reqd body_str 
               ])
            reqd
        | Ok success ->
-         invalidate_keeper_execution_surfaces ~config ();
          let response = resume_result_json ~name success in
          (match success.projection with
           | Applied _ ->
@@ -1652,18 +1519,6 @@ let handle_keeper_directive_post ~sw ~clock state _agent_name req reqd body_str 
           Keeper_keepalive.process_directive ~base_path:config.base_path
             ~agent_name:resolved_agent_name
             directive;
-          (match plain_directive with
-           | Plain_pause ->
-             (* See #37175: only the lifecycle listener acts on a partial refresh. *)
-             ignore
-               (refresh_keeper_execution_surfaces
-                  ~config
-                  ~name
-                  (Keeper_lifecycle_events.Phase_event
-                     Keeper_state_machine.Paused)
-                 : Server_dashboard_http_keeper_api_lifecycle_post.surface_refresh)
-           | Plain_wakeup ->
-             invalidate_keeper_execution_surfaces ~config ());
           Http.Response.json_value ~compress:true ~request:req
             (`Assoc
                [ "ok", `Bool true

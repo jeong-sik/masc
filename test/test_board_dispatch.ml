@@ -627,9 +627,7 @@ let test_keeper_signal_hook_cancellation_propagates () =
   Alcotest.(check bool) "cancellation propagated" true !raised
 
 (* [create_post] has no content dedup: identical bodies from one keeper turn
-   become two posts and fan out twice. The idempotent entry point is
-   [create_post_once_by_fusion_run_id], which keys on a run id rather than on
-   content.
+   become two posts and fan out twice.
 
    Pinned rather than left unasserted because the read side has no defence: a
    keeper that posts the same body twice reaches every subscriber twice. If
@@ -2909,100 +2907,6 @@ let test_system_post_with_address_text_is_written_unaddressed () =
       "discoverable"
       (audience_label addressed.Board_dispatch.audience)
 
-(* The Fusion sink creates its post once per run, as an unlisted system post
-   whose text names a Keeper. The signal carries the audience that creation
-   recorded, and an exact replay emits nothing. *)
-let test_fusion_creation_emits_the_recorded_audience () =
-  let seen = ref [] in
-  Board_dispatch.set_board_signal_hook (fun addressed -> seen := addressed :: !seen);
-  let origin : Board.post_origin =
-    { turn_ref = None
-    ; source = Some "fusion"
-    ; fusion_run_id = Some "run-audience"
-    ; fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "fusion-keeper"))
-    }
-  in
-  let create () =
-    Board_dispatch.create_post_once_by_fusion_run_id ~fusion_run_id:"run-audience"
-      ~author:"fusion-keeper" ~content:"fusion result headline @first-reader"
-      ~post_kind:Board.System_post ~visibility:Board.Unlisted ~ttl_hours:1 ~origin ()
-  in
-  let created =
-    match create () with
-    | Ok (Board.Post_created creation) -> creation
-    | Ok (Board.Post_already_present _) -> Alcotest.fail "the first creation was a replay"
-    | Error error -> Alcotest.fail (Board.Post_publication_failure.to_string error)
-  in
-  Alcotest.(check (list string))
-    "the first creation emits one signal, scoped to thread participants"
-    [ "thread_participants" ]
-    (List.map (fun (a : Board_dispatch.addressed_board_signal) ->
-         audience_label a.Board_dispatch.audience) !seen);
-  Alcotest.(check bool) "the signal carries the audience the post recorded" true
-    (created.post.audience = Some created.audience);
-  (match create () with
-   | Ok (Board.Post_already_present _) -> ()
-   | Ok (Board.Post_created _) -> Alcotest.fail "an exact replay created a second post"
-   | Error error -> Alcotest.fail (Board.Post_publication_failure.to_string error));
-  (match
-     Board_dispatch.create_post_once_by_fusion_run_id ~fusion_run_id:"run-audience"
-       ~author:"fusion-keeper" ~content:"fusion result headline @first-reader"
-       ~post_kind:Board.System_post ~visibility:Board.Unlisted ~ttl_hours:1
-       ~origin:{ origin with fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "  fusion-keeper  ")) } ()
-   with
-   | Ok (Board.Post_already_present post) ->
-     Alcotest.(check (option string))
-       "canonicalized fusion_producer matches exact replay"
-       (Some "fusion-keeper")
-       (Option.bind post.origin (fun o ->
-            Option.map Board.Agent_id.to_string o.Board.fusion_producer))
-   | Ok (Board.Post_created _) -> Alcotest.fail "whitespace-padded producer replay created a second post"
-   | Error error -> Alcotest.fail (Board.Post_publication_failure.to_string error));
-  let pre_effect_board_error label = function
-    | Ok _ -> Alcotest.failf "%s: expected a pre-effect refusal" label
-    | Error failure ->
-      Alcotest.(check bool) (label ^ ": refused before publication") true
-        (Board.Post_publication_failure.effect_disposition failure =
-         Failure_effect.Proven_pre_effect);
-      Alcotest.(check bool) (label ^ ": no committed receipt") true
-        (Option.is_none (Board.Post_publication_failure.committed failure));
-      (match Board.Post_publication_failure.cause failure with
-       | Board.Post_publication_failure.Board_error error -> error
-       | Board.Post_publication_failure.Raised _ ->
-         Alcotest.fail (label ^ ": " ^ Board.Post_publication_failure.to_string failure))
-  in
-  (match
-     pre_effect_board_error "another producer cannot replay the existing run"
-       (Board_dispatch.create_post_once_by_fusion_run_id ~fusion_run_id:"run-audience"
-          ~author:"other-keeper" ~content:"fusion result headline @first-reader"
-          ~post_kind:Board.System_post ~visibility:Board.Unlisted ~ttl_hours:1
-          ~origin:{ origin with fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "other-keeper")) } ())
-   with
-   | Board.Already_exists _ -> ()
-   | error -> Alcotest.fail (Board.show_board_error error));
-  (match
-     pre_effect_board_error "producer must match the requesting author"
-       (Board_dispatch.create_post_once_by_fusion_run_id ~fusion_run_id:"run-audience"
-          ~author:"fusion-keeper" ~content:"fusion result headline @first-reader"
-          ~post_kind:Board.System_post ~visibility:Board.Unlisted ~ttl_hours:1
-          ~origin:{ origin with fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "other-keeper")) } ())
-   with
-   | Board.Validation_error _ -> ()
-   | error -> Alcotest.fail (Board.show_board_error error));
-  List.iter
-    (fun fusion_producer ->
-      match
-        pre_effect_board_error "invalid Fusion producer origin"
-          (Board_dispatch.create_post_once_by_fusion_run_id ~fusion_run_id:"run-no-producer"
-             ~author:"fusion-keeper" ~content:"fusion result headline @first-reader"
-             ~post_kind:Board.System_post ~visibility:Board.Unlisted ~ttl_hours:1
-             ~origin:{ origin with fusion_run_id = Some "run-no-producer"; fusion_producer } ())
-      with
-      | Board.Validation_error _ -> ()
-      | error -> Alcotest.fail (Board.show_board_error error))
-    [ None ];
-  Alcotest.(check int) "an exact replay emits nothing" 1 (List.length !seen)
-
 let test_post_audience_survives_edit_and_restart () =
   let get = function
     | Ok post -> post
@@ -4035,8 +3939,6 @@ let () =
         (with_eio test_system_post_text_is_not_an_address);
       Alcotest.test_case "system post with address text is written unaddressed" `Quick
         (with_eio test_system_post_with_address_text_is_written_unaddressed);
-      Alcotest.test_case "fusion creation emits the recorded audience" `Quick
-        (with_eio test_fusion_creation_emits_the_recorded_audience);
       Alcotest.test_case "post audience survives edit and restart" `Quick
         (with_eio test_post_audience_survives_edit_and_restart);
       Alcotest.test_case "comment audience survives restart" `Quick

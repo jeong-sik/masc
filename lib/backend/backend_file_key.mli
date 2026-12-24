@@ -12,6 +12,9 @@ val lease : string -> string
 val fence_suffix : string
 val staging_suffix : string
 val reserved_component : string -> bool
+val component_error : string -> string option
+(** A physical name must represent exactly one supported key component. *)
+
 val staging_leaf : string -> slot:int -> string
 (** Stages lie outside the accepted payload grammar even when a volume
     makes [TMP-ATOMIC] and [tmp-atomic] aliases. *)
@@ -29,6 +32,9 @@ val directory : root:string -> string -> directory
 
 val entry : directory -> string -> role
 (** Classify a single member of a previously observed directory. *)
+
+val lease_entry : at_root:bool -> string -> role
+(** Classify one physical name in the lease root or a nested group. *)
 
 val classify_native : root:string -> string -> role
 (** Classify a resolved native path. Resolve the current lease directory

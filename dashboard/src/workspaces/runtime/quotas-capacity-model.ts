@@ -75,13 +75,13 @@ export function computeTurnEconomics(
   keeperCosts: KeeperCostsPayload | null,
 ): TurnEconomics {
   if (metrics === null) {
-    return { kind: 'unavailable', reason: '24시간 런타임 기록이 아직 로드되지 않았습니다.' }
+    return { kind: 'unavailable', reason: '24시간 호출 기록을 아직 읽지 않았습니다.' }
   }
   if (metrics.state !== 'ready') {
     return { kind: 'unavailable', reason: metrics.reason }
   }
   if (!Number.isFinite(metrics.windowMinutes) || metrics.windowMinutes <= 0) {
-    return { kind: 'unavailable', reason: '런타임 기록의 조회 창 길이가 유효하지 않습니다.' }
+    return { kind: 'unavailable', reason: '호출 기록의 조회 창 길이가 유효하지 않습니다.' }
   }
   const totals = tokenTotals(metrics.runtimes)
   if (totals.turns <= 0) {
@@ -120,10 +120,13 @@ export function computeTurnEconomics(
       ? avgInputPerTurn + avgOutputPerTurn
       : avgInputPerTurn ?? avgOutputPerTurn
 
+  // A Keeper with no turn counted and records that did not read may have been
+  // active, so one such Keeper leaves the count unknown.
   const activeKeepers24h =
-    keeperCosts !== null
-      ? keeperCosts.keepers.filter((k) => k.sample_count > 0).length
-      : null
+    keeperCosts === null
+      || keeperCosts.keepers.some((k) => k.sample_count === 0 && k.records_read !== 'COMPLETE')
+      ? null
+      : keeperCosts.keepers.filter((k) => k.sample_count > 0).length
   const turnsPerActiveKeeperDay =
     activeKeepers24h !== null && activeKeepers24h > 0
       ? dailyTurns / activeKeepers24h
@@ -708,11 +711,11 @@ export function computeSevenDayCapacity(params: {
   if (metrics === null || economics.kind === 'unavailable') {
     return {
       kind: 'unavailable',
-      reason: economics.kind === 'unavailable' ? economics.reason : '24시간 런타임 기록이 없습니다.',
+      reason: economics.kind === 'unavailable' ? economics.reason : '24시간 호출 기록이 없습니다.',
     }
   }
   if (!Number.isFinite(metrics.windowMinutes) || metrics.windowMinutes <= 0) {
-    return { kind: 'unavailable', reason: '런타임 기록의 조회 창 길이가 유효하지 않습니다.' }
+    return { kind: 'unavailable', reason: '호출 기록의 조회 창 길이가 유효하지 않습니다.' }
   }
   if (economics.kind === 'no_turns') {
     return { kind: 'no_turns' }
@@ -888,10 +891,10 @@ export function computeSevenDayCapacity(params: {
   if (localDailyTurns > 0) {
     positiveCalibratedCount += 1
     totalSafeDailyTurns += localDailyTurns
-    considerBottleneck('로컬 런타임 실행', PRIORITY_CREDIT, null)
+    considerBottleneck('로컬 모델 실행', PRIORITY_CREDIT, null)
     contributions.push({
       poolId: 'local:silent',
-      title: '로컬 런타임',
+      title: '로컬 모델',
       calibration: 'unmetered',
       safeDailyTurns: localDailyTurns,
     })

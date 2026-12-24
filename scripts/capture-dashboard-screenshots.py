@@ -41,7 +41,6 @@ ROUTES: list[tuple[str, str, str]] = [
     ("Gate", "#approvals", "06-gate"),
     ("Schedule", "#schedule", "07-schedule"),
     ("Board", "#board", "08-board"),
-    ("Fusion", "#fusion", "09-fusion"),
     ("Logs", "#logs", "10-logs"),
     ("IDE", "#code?section=ide-shell", "11-ide"),
     ("Connectors", "#connectors?section=connector-status", "12-connectors"),
@@ -137,7 +136,7 @@ def discover_keeper_names(base_path: Path) -> list[str]:
 
 
 def read_health(base_url: str) -> dict:
-    with urllib.request.urlopen(f"{base_url}/health?full=1", timeout=10) as resp:
+    with urllib.request.urlopen(f"{base_url}/health", timeout=10) as resp:
         return json.loads(resp.read())
 
 

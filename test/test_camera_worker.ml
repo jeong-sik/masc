@@ -22,7 +22,8 @@ let token bytes = incr tokens; Printf.sprintf "%0*d" (2 * bytes) !tokens
 
 let preview () =
   let now = ref 901. in
-  Preview.create ~port:9999 ~monotonic:(fun () -> !now) ~wall:(fun () -> !now) ~token ~on_change:ignore, now
+  Preview.create ~port:9999 ~monotonic_ms:(fun () -> int_of_float (!now *. 1000.)) ~wall:(fun () -> !now) ~token
+    ~on_change:ignore, now
 
 let state camera = Preview.state_name (Preview.snapshot camera).state
 let check_state camera expected = Alcotest.(check string) "state" expected (state camera)
@@ -260,9 +261,10 @@ let signed_changes_reach_the_installation_binding () =
           (* The sender waits on the real clock; [skipped] moves the
              preview's deadlines without waiting for them. *)
           let mono = Eio.Stdenv.mono_clock env and skipped = ref 0. in
-          let monotonic () = Int64.to_float (Mtime.to_uint64_ns (Eio.Time.Mono.now mono)) /. 1e9 +. !skipped in
+          let monotonic_ms () =
+            int_of_float (Int64.to_float (Mtime.to_uint64_ns (Eio.Time.Mono.now mono)) /. 1e6 +. (!skipped *. 1000.)) in
           let signal = Changes.signal () in
-          let camera = Preview.create ~port:19473 ~monotonic ~wall:(fun () -> Eio.Time.now clock) ~token
+          let camera = Preview.create ~port:19473 ~monotonic_ms ~wall:(fun () -> Eio.Time.now clock) ~token
               ~on_change:(fun () -> Changes.notify signal) in
           let target = ok (Changes.port ~key ~masc_port) in
           Eio.Fiber.first

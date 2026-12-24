@@ -51,6 +51,24 @@ val seal_person
     Inside {!authorize}, the account record and (when keyed) current-generation
     key file are resolved on demand from the active authorization zone. *)
 
+(** Seal an account that gave nothing to start a client with. {!authorize}
+    refuses it for every request, so no client starts on it: Claude Code
+    without the key of its file would answer on the login of the same home, and
+    another account would pay. [home_is_declared] is whether [home] is the one
+    the provider names and not the one of the process. *)
+val seal_unread
+  :  client:'client Runtime_official_account.client
+  -> provider_id:string
+  -> home:string
+  -> home_is_declared:bool
+  -> key_file:string option
+  -> Runtime_account_fault.unread
+  -> 'client sealed
+
+(** Why nothing can call the account. [None] for every other account: whether
+    one may be used is what {!authorize} says. *)
+val unread : 'client sealed -> Runtime_account_fault.unread option
+
 (** The home of a sealed account. It carries no credential. *)
 val home : 'client sealed -> string
 
@@ -70,7 +88,7 @@ val claude_quota_scope :
 
 val claude_quota_scope_of_location :
   home:string -> key_file:string option -> Runtime_quota_window.scope
-(** Project a Claude Code declaration for Setup without reading its key.
+(** Project a Claude Code declaration without reading its key.
     Homes in the reserved person namespace retain their private home scope. *)
 
 (** Whether two sealed accounts represent the same capture or person account
@@ -101,14 +119,11 @@ type host_client =
   | Api_provider
       (** An Agent_core Runtime of the runtime table: see {!api_sealed}. *)
   | Files_api
-      (** The provider Files API of the [masc_file_*] tools, called with
+      (** The provider Files API of [masc_file_list], called with
           [DEEPSEEK_API_KEY] (plan D4b). *)
   | Web_search
       (** A provider of [masc_web_search] that needs a key: Brave, Tavily,
           Exa, Ollama or Z.AI (plan D4d). SearXNG needs none. *)
-  | Systemone_cloud
-      (** The cloud backend of the SystemOne tool, called with
-          [OLLAMA_CLOUD_API_KEY] (plan D4d). The local backend needs none. *)
   | Voice_endpoint
       (** A voice endpoint whose adapter names a key variable, such as
           ElevenLabs (plan D4d). An endpoint that names none needs no key. *)
@@ -211,16 +226,15 @@ type request =
       ; runtime_id : string  (** The Runtime of the runtime table that runs the turn. *)
       }
       (** A turn of a person's Keeper, which the log records. *)
-  | Guest_walk of
-      { owner : Authz_types.User_id.t  (** Whose Keeper answers the guest. *)
+  | Guest_turn of
+      { owner : Authz_types.User_id.t  (** Whose Keeper the guest speaks to. *)
       ; keeper_id : Authz_types.Keeper_id.t
-      ; runtime_id : string  (** The Runtime of the runtime table that runs the walk. *)
+      ; runtime_id : string  (** The Runtime of the runtime table that runs the turn. *)
       }
-      (** A walk that answers a Slack guest of a person's Keeper, with its
-          persona and on its Runtime. It is no turn of the Keeper. The log
-          judges it as a Slack turn of the Keeper: the [Direct] channel and no
-          personal access token. It runs only on a Runtime of the owner's
-          own: on one another person lent the owner it is {!Runtime_lent}. *)
+      (** A turn of a person's Keeper that a Slack guest of its owner
+          opened. The log judges it as a Slack turn of the Keeper: the
+          [Direct] channel and no personal access token. It runs only on a Runtime of the owner's own: on one
+          another person lent the owner it is {!Runtime_lent}. *)
   | Operator_keeper_turn of
       { keeper_name : string  (** The name of its TOML. *)
       ; runtime_id : string option
@@ -277,8 +291,9 @@ type refusal =
       ; assigned : Authz_types.Runtime_id.t
       }  (** The turn runs on another Runtime than the one its owner gave the Keeper. *)
   | Runtime_lent
-      (** A guest walk of a person's Keeper whose Runtime another person
-          lent the owner: a guest walk runs only on the owner's own Runtime. *)
+      (** A guest's turn of a person's Keeper whose Runtime another person
+          lent the owner: a guest's turn runs only on the owner's own
+          Runtime. *)
   | Not_active of Authz_types.User_id.t  (** The log has no active principal of this id. *)
   | No_membership of Authz_types.User_id.t
   | Home_unresolved of string  (** The home of the account could not be spelled. *)
@@ -343,6 +358,13 @@ type refusal =
           [Revocation_pending]. It comes after the check
           of the home, so it says nothing of an account captured from
           another home. *)
+  | Account_unread of
+      { provider_id : string
+      ; why : Runtime_account_fault.unread
+      }
+      (** The account gave nothing to start a client with when the runtime
+          table was built ({!seal_unread}). It comes after the judgment of who
+          asks, so it says nothing of an account the request may not use. *)
   | Host_account of host_client
       (** A host client requested for a person turn or person account in
           multi-account mode, which never shares host accounts with persons. *)
@@ -372,7 +394,7 @@ val authorize : request -> 'client sealed -> ('client authorized, refusal) resul
 
     [Error Not_published] for every request before the process published
     its access. After that, [Ok ()] for a request that is no [Keeper_turn]
-    and no [Guest_walk],
+    and no [Guest_turn],
     and in a single-user process: {!authorize} judges those whole. So
     [Ok ()] is no promise that {!authorize} lets the request through: in a
     multi-account process it refuses an operator's call and a turn of an
@@ -443,6 +465,11 @@ val reading_of_trusted : Authz_zone.trusted -> reading
 val engine_keeper_admission_of : reading -> string -> engine_keeper_admission
 (** {!engine_keeper_admission} of [engine_name] in [reading]. *)
 
+val names_persons_keeper : reading -> string -> bool
+(** Whether [reading] holds the Keeper as a person's. Its runtime is the one
+    its owner gave it there: no [\[runtime.assignments\]] row and no operator
+    default reaches it. [false] while the records cannot be read. *)
+
 (** Whether the person a patch names as its owner may still send rows. *)
 type patch_owner_standing =
   | Patch_owner_active  (** An active person whose revocation is not pending. *)
@@ -467,14 +494,14 @@ type host_refusal =
   | Host_not_shared  (** The process cannot share host accounts for this caller. *)
 
 (** Authorizes the accounts of the host for [request]. [Keeper_turn],
-    [Guest_walk] and [Own_account] are ALWAYS refused with {!Host_not_shared}.
+    [Guest_turn] and [Own_account] are ALWAYS refused with {!Host_not_shared}.
     [Operator_keeper_turn] requires the keeper to be registered as [Operator]
     in [authz.jsonl] and the runtime not to belong to a person.
     [Operator_call] succeeds in a host-tool, test-operator, or trusted
     multi-account process. *)
 val host_access_for : request -> (host_account, host_refusal) result
 
-(** Authorizes a host client for [request]. [Keeper_turn], [Guest_walk] and
+(** Authorizes a host client for [request]. [Keeper_turn], [Guest_turn] and
     [Own_account] are ALWAYS refused with {!Host_account}. [Operator_keeper_turn] requires
     the keeper to be registered as [Operator] in [authz.jsonl] and the
     runtime not to belong to a person. [Operator_call] succeeds in a
@@ -556,7 +583,7 @@ val api_declaration : api_sealed -> Llm_provider.Provider_config.t
 
 (** Authorizes [api_sealed] for a specific [request]. A host configuration
     requires {!authorize_host_for} [request] [Api_provider]. A person
-    configuration requires [Keeper_turn], [Guest_walk] or [Own_account] via
+    configuration requires [Keeper_turn], [Guest_turn] or [Own_account] via
     {!Authz_zone.read},
     verifies owner, active principal, account availability and key-account kind,
     reads the current-generation key file ({!Runtime_api_key_file.read}), and
@@ -573,15 +600,15 @@ val authorize_api : api_sealed -> (Llm_provider.Provider_config.t, refusal) resu
 val api_binding_identity : api_sealed -> (Agent_core.Binding_identity.t, string) result
 
 (** {!Llm_provider.Provider_admission.allowances_of_configs} of the
-    configurations, with the endpoint identity a send of each one has. *)
+    configurations, with the endpoint identity a send of each one has. The last
+    of each three is the account's own name when the key it needs is missing:
+    nothing is sent then, and the name keeps two such accounts of one service
+    apart. *)
 val api_admission_allowances
-  :  (string * api_sealed) list
+  :  (string * api_sealed * string option) list
   -> ( Llm_provider.Provider_admission.published_allowances
      , Llm_provider.Provider_admission.allowance_disagreement list )
      result
-
-val same_api_admission_endpoint : api_sealed -> api_sealed -> bool
-(** Whether the HTTP bindings share the provider admission scheduler. *)
 
 (** The host binding's admission snapshot. A person template has no authorized key to query. *)
 val api_admission_snapshot : api_sealed -> Llm_provider.Slot_scheduler.snapshot option

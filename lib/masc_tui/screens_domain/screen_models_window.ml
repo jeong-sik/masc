@@ -6,7 +6,7 @@ open Wire_models
 open Screen_models_line
 module T = Screen_models_text
 
-type t = { head : T.t list; items : T.t list; cursor : int; foot : T.t list }
+type t = { head : T.t list; items : T.t list; cursor : int option; foot : T.t list }
 
 let title view says = T.line [ T.gap margin; T.text Title (Say.resolve view.lang says) ]
 let label_width = 10
@@ -49,16 +49,18 @@ let choices view ~label ~chosen options =
   | (Some _ | None), (Some _ | None) -> T.line (label @ every)
 
 let sentences view ~most says =
+  let width = view.width - margin - 1 in
   let rec shown room = function
     | [] -> []
     | ({ urgent; says } : Models_sentence.t) :: later ->
         let ink : T.ink = if urgent then Resting else Soft in
         let lines =
-          T.wrap ~width:(view.width - margin - 1) (Say.resolve view.lang says)
+          T.wrap ~width (Say.resolve view.lang says)
+          |> T.cut_off room (T.with_ellipsis ~width)
           |> List.map (fun words -> T.line [ T.gap margin; T.text ink words ])
         in
         let left = room - List.length lines in
-        if left < 0 then [] else lines @ shown left later
+        if left <= 0 then lines else lines @ shown left later
   in
   shown most says
 

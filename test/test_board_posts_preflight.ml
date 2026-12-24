@@ -217,13 +217,9 @@ let rejection_delta label expected operation =
   Alcotest.(check int) label expected (after - before);
   value
 
-let origin producer = `Assoc [
-  "source", `String "fusion"; "fusion_run_id", `String "preflight-fusion";
-  "fusion_producer", producer ]
-
 let test_torn_prefix_diagnostics base =
   let canonical = canonical_row base in
-  let rejected = set_field canonical "origin" (origin (`String "bad/producer")) in
+  let rejected = set_field canonical "author" (`String "bad/author") in
   let complete = wire canonical ^ wire rejected in
   let dir, path = prepare base (complete ^ "{") in
   let before = file_state path in
@@ -253,8 +249,6 @@ let test_torn_prefix_diagnostics base =
 
 let test_decoder_and_consumer_agree base =
   let canonical = canonical_row base in
-  let transferred = set_field canonical "author" (`String "transferred-owner") in
-  let transferred = set_field transferred "origin" (origin (`String "  original-producer  ")) in
   let nested = set_field canonical "audience" (`Assoc [
       "kind", `String "targets";
       "targets", `List [`String "bad/target"; `String "another/target"]]) in
@@ -266,30 +260,17 @@ let test_decoder_and_consumer_agree base =
       "post_kind" (`String "unknown") in
   let malformed_close = set_field canonical "closed" (`Assoc [
       "closed_by", `String "bad/closer"; "closed_at", `Float 1.; "successor_id", `Int 7]) in
-  let bad_producer = set_field canonical "origin" (origin (`String "bad/producer")) in
   let cases = [
     "canonical", canonical, true, 0;
-    "transferred producer", transferred, true, 0;
     "nested diagnostics", nested, false, 2;
     "outer author after kind", bad_kind, false, 1;
     "malformed close", malformed_close, false, 0;
-    "producer", bad_producer, false, 1;
-    "nested producer before missing body", remove_field bad_producer "body", false, 1;
     "unknown field", set_field canonical "unexpected" `Null, false, 0;
     "wrong outer shape", `List [], false, 0 ] in
   List.iteri (fun index (label, row, accepted, diagnostics) ->
     let decoded = rejection_delta (label ^ " public diagnostics") diagnostics
         (fun () -> Board.post_of_yojson row) in
     Alcotest.(check bool) (label ^ " public schema") accepted (Option.is_some decoded);
-    (match label, decoded with
-     | "transferred producer", Some post ->
-       Alcotest.(check string) "mutable author remains independent"
-         "transferred-owner" (Board.Agent_id.to_string post.author);
-       Alcotest.(check (option string)) "producer is canonicalized"
-         (Some "original-producer")
-           (Option.bind post.origin (fun origin ->
-                Option.map Board.Agent_id.to_string origin.fusion_producer))
-     | _ -> ());
     let subject = Filename.concat base (Printf.sprintf "inspection-%d" index) in
     Unix.mkdir subject 0o750;
     let dir, path = prepare subject (wire row) in
@@ -483,7 +464,7 @@ let test_binding_refusal_and_close base =
 type reserved_close = Timeout | Allocation | Nested_timeout
 
 let test_reserved_close kind base =
-  let row = set_field (canonical_row base) "origin" (origin (`String "bad/producer")) in
+  let row = set_field (canonical_row base) "author" (`String "bad/author") in
   let dir, path = prepare base (wire row) in
   let before = file_state path in
   let backtrace = Printexc.get_callstack 16 in

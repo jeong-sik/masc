@@ -1,11 +1,11 @@
-(** Task-scope tool name helpers extracted from keeper_run_tools.ml.
+(** Task-scope tool name helpers.
 
     Pure helpers for selecting task_id-scoped tools and extracting the
     task_id from a tool input JSON object. *)
 
 let task_scope_tool_names =
   [ "masc_transition"
-  ; "keeper_task_done"
+  ; Keeper_tooling.Name.(to_string Task_done)
   ]
 ;;
 

@@ -287,7 +287,9 @@ let waiting ~masc_root ~pending =
             List.sort_uniq
               (fun (a : Days.day) (b : Days.day) ->
                 Float.compare a.starts_at b.starts_at)
-              (List.map (fun (_, _, arrived_at) -> Days.day_of arrived_at) pending)
+              (List.map
+                 (fun (row : P.queued_row) -> Days.day_of row.arrived_at)
+                 pending)
           in
           match
             Days.refresh store ~days ~init:P.no_delivered_rows ~f:take_row
@@ -300,9 +302,4 @@ let waiting ~masc_root ~pending =
                 Days.fold rows ~init:P.no_delivered_rows ~f:(fun acc _day file ->
                     P.merge_delivered_rows acc file)
               in
-              Ok
-                (P.waiting_by_cable delivered
-                   ~pending:
-                     (List.map
-                        (fun (keeper, event_id, _) -> (keeper, event_id))
-                        pending)))
+              Ok (P.waiting_by_cable delivered ~pending))

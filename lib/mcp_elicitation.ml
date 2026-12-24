@@ -53,7 +53,7 @@ let decision_of_string = function
   | value -> Error ("unknown elicitation action: " ^ value)
 
 (* Exactly the operations the owning name vocabularies mark
-   [is_destructive] (board deletes, file delete and keeper clear are
+   [is_destructive] (board deletes and keeper clear are
    irreversible, and a landed delete cannot be undone by resuming). The
    name is decoded once into its closed vocabulary and the predicates are
    exhaustive matches, so a new operation is a compile error there until
@@ -65,12 +65,9 @@ let needs_confirmation tool_name =
   match Tool_name.Board_name.of_string tool_name with
   | Some name -> Tool_name.Board_name.is_destructive name
   | None ->
-      (match Tool_name.File_name.of_string tool_name with
-       | Some name -> Tool_name.File_name.is_destructive name
-       | None ->
-           (match Keeper_tool_name.of_string tool_name with
-            | Some name -> Keeper_tool_name.is_destructive name
-            | None -> false))
+      (match Keeper_tool_name.of_string tool_name with
+       | Some name -> Keeper_tool_name.is_destructive name
+       | None -> false)
 
 (* [masc_board_cleanup] deletes in bulk unless it is a dry run, which is
    the default. Only an explicit false asks for confirmation. *)

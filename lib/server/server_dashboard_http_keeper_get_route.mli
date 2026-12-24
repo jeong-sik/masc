@@ -6,13 +6,10 @@
 
 (** A route that names one keeper: [/api/v1/keepers/<name><suffix>]. *)
 type keeper_route =
-  | Metrics
   | Github_identity
   | Chat_history_page
-  | Chat_initial_reply
   | Chat_history
   | Checkpoints
-  | File_changes
   | Paused_work
   | Runtime_trace
   | Config
@@ -21,7 +18,6 @@ type keeper_route =
   | Tool_calls
   | Activity_summary
   | Waiting_inventory
-  | Board_attention_status
   | Working_context
   | Memory_facts
   | Memory_journal
@@ -41,11 +37,6 @@ type keeper_route =
   | Raw_trace
   | Turn_records
   | Turn_transcript
-  | Trajectory
-  | Transitions
-  | Lifecycle
-  | Eval
-  | State_diagram
   | Composite
 
 type t =

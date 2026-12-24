@@ -368,8 +368,8 @@ let test_frame_pixels_follow_the_guest () =
 
 (* The exception boundary every machine call passes through. *)
 let test_exception_boundary () =
-  let tool_name = "masc_msx_screen" in
-  let contain run = Msx_addon_worker.contain ~tool_name ~start_time:(Tool_timing.start ()) run in
+  let contain ?(tool = Msx_tool.Step) run =
+    Msx_addon_worker.contain ~tool ~start_time:(Tool_timing.start ()) run in
   let completed = {S.content = []; is_error = Some false; structured_content = None; _meta = None} in
   check bool "a completed call passes through unchanged" true (contain (fun () -> completed) == completed);
   List.iter (fun (label, raise_it) ->
@@ -382,6 +382,9 @@ let test_exception_boundary () =
      "Invalid_argument", (fun () -> raise (Invalid_argument "index out of bounds"));
      "Not_found", (fun () -> raise Not_found);
      "Failure", (fun () -> failwith "defect")];
+  check bool "a tool that only reads had no effect" true
+    (Lane_addon_tool_result.failure (contain ~tool:Msx_tool.Screen (fun () -> failwith "defect"))
+     = (Tool_result.Runtime_failure, Tool_result.Proven_pre_effect));
   check_raises "cancellation is not a failure" (Eio.Cancel.Cancelled Exit)
     (fun () -> ignore (contain (fun () -> raise (Eio.Cancel.Cancelled Exit))))
 
@@ -393,7 +396,7 @@ let test_exception_boundary_logs_the_raise_site () =
     let n = String.length needle in
     let rec go i = i + n <= String.length text && (String.sub text i n = needle || go (i + 1)) in
     go 0 in
-  ignore (Msx_addon_worker.contain ~tool_name:"masc_msx_screen"
+  ignore (Msx_addon_worker.contain ~tool:Msx_tool.Screen
     ~start_time:(Tool_timing.start ()) (fun () -> failwith marker));
   let logged =
     Log.Ring.recent ~limit:50 ~module_filter:"Msx" ()

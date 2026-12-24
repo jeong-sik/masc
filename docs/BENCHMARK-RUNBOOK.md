@@ -1,17 +1,8 @@
 # Benchmark Runbook
 
-Use the benchmark whose evidence matches the question being asked.
-
-## Tool-Calling Quality
-
-Aggregate the checked-in evidence fixture:
-
-```bash
-./scripts/harness_tool_call_quality.sh
-```
-
-The case catalog is `benchmarks/data/tool_call_quality_cases.json`. The script
-passes the catalog and the evidence file through the benchmark CLI.
+The coding outcome evaluation runs a live Keeper on self-contained tasks. Its
+corpus, runner and report are described in
+[benchmarks/coding](../benchmarks/coding/README.md).
 
 ## Isolated Server Ports
 

@@ -2,8 +2,8 @@
 
     A roster row shows [runtime_path_rest]: whether the Keeper's walk is
     serving or resting, on which runtime, and when a resting walk releases.
-    It moves when one of the six rest-record writers runs
-    ({!Runtime_path_rest_signal}) and when a dated rest ends, with no write.
+    It moves when one of the rest-record writers runs
+    ({!Runtime_candidate_backpressure.install_rest_observer}) and when a dated rest ends, with no write.
 
     [install ~sw ~clock ~config] installs the rest-record observer and the
     runtime.toml commit observer ({!Runtime.install_config_commit_observer}),

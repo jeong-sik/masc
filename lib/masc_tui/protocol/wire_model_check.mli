@@ -33,6 +33,8 @@ type outcome =
     }
   | Cannot_be_asked of Wire_models_answer.refusal list
       (** A save would refuse the step the same way. *)
+  | Unread of string
+      (** Something came for the step, in a form that is not known here. *)
 
 type event = {
   step : int;  (** Which of the steps that were sent, counted from 0. *)

@@ -2,7 +2,7 @@
    - source.v3 person_caller encoding/decoding and strict source.v2 hard-cut
    - batch non-coalescing across operator vs person, distinct users, and distinct stored_scopes
    - PAT checked at admit vs per-attempt stored_scope/owner/assignment recheck
-   - exhaustive channel & caller routing via Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
+   - exhaustive channel & caller routing via Keeper_agent_run.resolve_turn_walk_owner with no chat writer
    - Runtime_account_call.call_in_turn_of acquired before authorize_account + cancellation safety. *)
 
 open Authz_types
@@ -110,7 +110,7 @@ let setup_person zone ~name ~hex =
        ~draw:(fun () -> "grant-" ^ name)
    with
    | Ok (_ : Grant_id.t) -> ()
-   | Error error -> Alcotest.fail (Authz_runtime.error_detail error));
+   | Error error -> Alcotest.fail (Authz_write.error_detail error));
   let keeper_id = get (Keeper_id.of_string ("keeper-" ^ name)) in
   let engine_name = "kp-" ^ name in
   let turn_scope =
@@ -246,14 +246,14 @@ let test_a2_2_person_turn_seams () =
   in
   expect_operator_turn_refused
     "operator caller before publish"
-    (Masc.Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
+    (Masc.Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
        ~keeper_name:"kp-any"
        ~turn_kind:Turn_record.Direct
        ~wake_reason:(Some Keeper_registry.Chat_request)
        ~person_caller:None);
   expect_operator_turn_refused
     "person caller before publish"
-    (Masc.Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
+    (Masc.Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
        ~keeper_name:"kp-any"
        ~turn_kind:Turn_record.Direct
        ~wake_reason:(Some Keeper_registry.Chat_request)
@@ -615,7 +615,7 @@ let test_a2_2_person_turn_seams () =
           let check_walk label ~keeper_name ~turn_kind ~wake_reason ~person_caller check_fn =
             check_fn
               label
-              (Masc.Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
+              (Masc.Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
                  ~keeper_name
                  ~turn_kind
                  ~wake_reason
@@ -1110,7 +1110,7 @@ let test_a2_2_person_turn_seams () =
                      ~draw:(fun () -> "grant-" ^ acct_name)
                  with
                  | Ok (_ : Grant_id.t) -> ()
-                 | Error e -> Alcotest.fail (Authz_runtime.error_detail e));
+                 | Error e -> Alcotest.fail (Authz_write.error_detail e));
                 let kp_id = get (Keeper_id.of_string keeper_name_str) in
                 (match
                    Authz_keeper.make
@@ -1445,6 +1445,17 @@ streaming = true
                     ~effects:(Effect_scope.only (Effect.Set.singleton Effect.Invoke_model))
                     Masc.Keeper_masc_tools.Board_reads
                 ];
+              Alcotest.(check (list bool))
+                "a guest's turn of her Keeper gets none of them"
+                [ false; false; false ]
+                (List.map
+                   (Driver.delivers_masc_tools
+                      (Driver.Person_keeper_guest_turn
+                         { owner = alice.user_id
+                         ; keeper_id = alice.keeper_id
+                         ; engine_name = alice.engine_name
+                         }))
+                   Masc.Keeper_masc_tools.[ Full; Board_reads; No_tools ]);
               Alcotest.(check bool) "a Keeper the log does not hold gets none" true
                 (masc_tools "unregistered-keeper" = Masc.Keeper_masc_tools.No_tools);
               let standing reading (person : person_fixture) =

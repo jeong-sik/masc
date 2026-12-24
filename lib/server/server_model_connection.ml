@@ -50,8 +50,7 @@ type request =
 (* --- Reading --- *)
 
 let fields ~context allowed json =
-  Fields.Typed.exact_object_fields ~context ~allowed json
-  |> Result.map_error Fields.decode_error_to_string
+  Fields.object_fields ~context ~required:[] ~optional:allowed json
 ;;
 
 let nonempty = Fields.required_nonempty_string_field
@@ -163,8 +162,14 @@ let several json =
   Several { accounts; changes }
 ;;
 
+(* The parser quotes the text it stopped at, and here that can be a key. *)
+let members body =
+  Server_json_object_body.fields body
+  |> Result.map_error (fun (_ : string) -> "the request is not a JSON object")
+;;
+
 let request_of_body body =
-  let* body = Server_json_object_body.fields body in
+  let* body = members body in
   let json = `Assoc body in
   let* expected_revision = nonempty json revision_key in
   let+ wanted =
@@ -200,7 +205,7 @@ let kept_login_of_body body =
 
 let name_of_target = function
   | Service { row; _ } -> Runtime_service.name row.service
-  | Own_server { label; _ } -> label
+  | Own_server _ -> New_account.own_server_name
 ;;
 
 (* --- Ways in --- *)
@@ -208,6 +213,7 @@ let name_of_target = function
 type refusal =
   | Login_not_finished
   | Not_on_this_computer of string
+  | Variable_unset of string
   | Not_a_key
   | Key_refused
   | Not_a_model_server of string
@@ -291,7 +297,7 @@ let entry ~base_path ~actor (row : Services.t) way_in key =
   | Key _, Variable name ->
     Runtime_credential_selection.resolve_explicit (Env name)
     |> Result.map (fun _ -> New_account.Key_variable name)
-    |> Result.map_error (fun _ -> Not_on_this_computer name)
+    |> Result.map_error (fun _ -> Variable_unset name)
   | Key _, Pasted_key _ ->
     Option.map (fun pending -> New_account.Key_file (Keys.reference_path pending)) key
     |> Option.to_result ~none:Not_a_key
@@ -377,7 +383,7 @@ let answering_address ~credential address =
 let account_of_body body =
   let* body = Server_json_object_body.fields body in
   let request = `Assoc body in
-  let* () = Fields.require_exact_object_fields "the request" [ "account" ] request in
+  let* _ = Fields.object_fields ~context:"the request" ~required:[ "account" ] request in
   nonempty request "account"
 ;;
 
@@ -397,7 +403,17 @@ let listed ~base_path account =
     | Openai -> Option.to_list (versioned connection.endpoint)
     | Anthropic | Kimi | Ollama -> []
   in
-  first_listing connection (connection.endpoint :: others) |> Result.map snd
+  let+ (_ : string), models = first_listing connection (connection.endpoint :: others) in
+  (* A server can list hundreds of models. *)
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    let thinking =
+      Runtime_model_thinking.at_service
+        ~accounts:[ provider ]
+        (Llm_provider.Catalog_snapshot.current ())
+        config
+        (Runtime_schema.service_of_provider provider)
+    in
+    List.map (fun (model : Discovery.model) -> model, thinking ~model:model.id) models)
 ;;
 
 (* --- The account --- *)
@@ -410,7 +426,7 @@ let saved_key target =
     |> Result.map_error (function
       | Keys.Invalid_secret -> Not_a_key
       | ( Private_storage_unavailable | Provider_not_http | Configuration_rejected
-        | Configuration_changed | Account_scope_changed ) as error ->
+        | Configuration_changed ) as error ->
         Unavailable (Keys.error_message error))
   | Service
       { way_in = Own_login | Kept_login _ | Finished_login _ | Variable _ | Unasked; _ }

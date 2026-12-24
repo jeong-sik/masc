@@ -282,7 +282,7 @@ let responses () =
     in
     let failure =
       custom_value ~base_path Keeper_turn_failed
-        (Events.Event_error { message = "provider refused" })
+        (Events.event_error "provider refused")
     in
     let roster_rows, roster_mixed_items = roster_rows ~sw ~clock:(Eio.Stdenv.clock env) config in
     [ "history_pages", history_pages config image

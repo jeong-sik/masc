@@ -145,8 +145,8 @@ let test_the_sound_is_the_cores_and_changes_nothing () =
 let test_a_restore_starts_the_sound_again () = with_loaded tone (fun ~checkpoints (booted : Dos_lane.ran) ->
   let slot = match Machine_checkpoint.slot_of_string "sound" with Ok slot -> slot | Error error -> fail error in
   let named = match Dos_lane.classify_slot slot with
-    | Dos_lane.Named named -> named
-    | Dos_lane.Current_autosave | Dos_lane.Previous_autosave -> fail "sound is a name a caller chose" in
+    | Dos_save_laws.Named named -> named
+    | Dos_save_laws.Current_autosave | Dos_save_laws.Previous_autosave -> fail "sound is a name a caller chose" in
   ignore (require (Dos_lane.save ~cap:slot_cap ~who ~dir:checkpoints ~slot:named));
   ignore (clips_of [100_000]);
   ignore (require (Dos_lane.restore ~who ~dir:checkpoints ~slot

@@ -9,6 +9,7 @@ export interface KeeperCalls {
   readonly failed?: boolean
   readonly warning?: string
   readonly full?: boolean
+  readonly clockReversed?: boolean
 }
 
 type Selection = Pick<TimelineFilters, 'keepers' | 'services'>
@@ -72,7 +73,7 @@ export async function readConnectorCalls(
           const warning = retained ? '이전 조회 기록' : health === 'coverage_gap' ? '기록 공백' : undefined
           // A period read says itself whether the period held more rows.
           const full = response.value.window ? response.value.window.truncated : entries.length >= limit
-          page = { name, rows: connectorCalls(source, entries), full, warning }
+          page = { name, rows: connectorCalls(source, entries), full, warning, clockReversed: response.value.window?.clockReversed }
         }
       } catch {
         // One unreadable tail cannot make a healthy Keeper's rows disappear.

@@ -347,6 +347,11 @@ module Table : sig
   (** The pair's ledger on the list [openings] reads; [None] when there is
       none, or it names an atom off that list. Removes nothing. *)
 
+  val names_from : keeper_name:string -> session_id:string -> int option
+  (** The first message any runtime's ledger over this history names an atom
+      by; [None] when the history has no ledger. A list that starts at or
+      before it holds every one of those atoms the history still holds. *)
+
   type on_list =
     | On_list of t  (** The pair's ledger, every atom of it on the list. *)
     | Names_before_list

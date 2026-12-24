@@ -30,8 +30,12 @@ def found(workspace):
     if default is not None:
         default = dict(default, calls=[
             dict(step, accounts=[account['name']]) for step in default['steps'] for account in workspace['accounts']
-            if account['service'] == step['service'] and account['name'] in step.get('accounts', [account['name']])])
-    say(dict({key: workspace[key] for key in ('accounts', 'found', 'services', 'jobs')},
+            if account['enabled'] and account['service'] == step['service']
+            and account['name'] in step.get('accounts', [account['name']])])
+    here = {row['service'] for row in workspace['found'] if row['source'] == 'OWN_LOGIN'}
+    services = [dict(row, signedIn=row.get('signedIn', row['service'] in here if row['installed'] else None))
+                for row in workspace['services']]
+    say(dict({key: workspace[key] for key in ('accounts', 'found', 'jobs')}, services=services,
              revision=workspace['revision'], default=default))
     return 0
 
@@ -40,7 +44,7 @@ def connect(workspace, request):
     if workspace['refusals']:
         return refuse('not saved', workspace['refusals'].pop(0))
     assert request['expected_revision'] == workspace['revision'], 'an old revision'
-    made = []
+    made, keys_left = [], []
     for wanted in request['accounts']:
         way, service = wanted['with'], wanted.get('service')
         for account in workspace['accounts']:
@@ -51,7 +55,7 @@ def connect(workspace, request):
         if any(account['name'] == name for account in workspace['accounts']):
             name, label = name + '-2', wanted.get('label') or label + ' 2'
         workspace['accounts'].append({'name': name, 'label': label, 'service': service or name, 'home': None,
-                                      'address': way.get('address')})
+                                      'address': way.get('address'), 'enabled': True, 'has_key_file': 'key' in way})
         made.append({'account': name, 'orders': [], 'jobs': [], 'seats': [],
                      'models': workspace['served'] if 'address' in way else None})
         for row in workspace['found']:
@@ -63,10 +67,17 @@ def connect(workspace, request):
                                     'steps': change['steps'], 'firstAccounts': []}
         elif change['change'] == 'set_service':
             workspace['default']['firstAccounts'] = []
+        elif change['change'] == 'set_account':
+            for account in workspace['accounts']:
+                if account['name'] == change['account']:
+                    account['enabled'] = change['enabled']
         elif change['change'] == 'disconnect_account':
+            keys_left += [row['label'] for row in workspace['accounts']
+                          if row['name'] == change['account'] and row.get('has_key_file')]
             workspace['accounts'] = [row for row in workspace['accounts'] if row['name'] != change['account']]
     workspace['revision'] += '+'
-    say({'ok': True, 'revision': workspace['revision'], 'undo': None, 'warnings': [], 'accounts': made})
+    say(dict({'ok': True, 'revision': workspace['revision'], 'undo': None, 'warnings': [], 'accounts': made},
+             **({} if workspace['is_earlier'] else {'keys_left': keys_left})))
     return 0
 
 
@@ -83,14 +94,15 @@ def check(workspace, request):
     return 0 if heard == len(steps) else refuse('the server stopped')
 
 
-def signed_in(workspace, service):
+def signed_in(workspace, key, value):
     for account in workspace['accounts']:
-        if account['service'] == service:
+        if account[key] == value:
             workspace['silent'].pop(account['name'], None)
 
 
 def main():
-    arguments, typed = sys.argv[1:], '' if sys.argv[1] in ('signed-in', 'prerequisite-actions') else sys.stdin.read()
+    asks_nothing = ('signed-in', 'runtime-account-login', 'prerequisite-actions')
+    arguments, typed = sys.argv[1:], '' if sys.argv[1] in asks_nothing else sys.stdin.read()
     workspace = json.loads(WORKSPACE.read_text())
     workspace['calls'].append([arguments, typed])
     command, code = arguments[:2], 0
@@ -103,7 +115,9 @@ def main():
     elif command == ['models', 'check']:
         code = check(workspace, json.loads(typed))
     elif command[0] == 'signed-in':
-        signed_in(workspace, command[1])
+        signed_in(workspace, 'service', command[1])
+    elif command[0] == 'runtime-account-login':
+        signed_in(workspace, 'home', arguments[arguments.index('--account-home') + 1])
     elif command[0] == 'runtime-client-path':
         client = arguments[arguments.index('--client') + 1]
         say({'schema': 'masc.runtime_client_path.v1', 'client': client, 'command': client,

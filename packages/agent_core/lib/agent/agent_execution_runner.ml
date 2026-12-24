@@ -32,6 +32,7 @@ type store =
   ; on_scope_ready : (locator -> (unit, string) result) option
   ; on_terminal_disposition : (terminal_disposition -> (unit, string) result) option
   ; host_stop : (exn -> bool) option
+  ; first_message : int
   ; mode : store_mode
   }
 
@@ -56,6 +57,7 @@ let store
       ?on_scope_ready
       ?on_terminal_disposition
       ?host_stop
+      ?(first_message = 0)
       ?resume
       ()
   =
@@ -64,7 +66,14 @@ let store
     | None -> Fresh
     | Some resume -> Resume resume
   in
-  { codec = runtime.codec; dir; on_scope_ready; on_terminal_disposition; host_stop; mode }
+  { codec = runtime.codec
+  ; dir
+  ; on_scope_ready
+  ; on_terminal_disposition
+  ; host_stop
+  ; first_message
+  ; mode
+  }
 ;;
 
 let locator_to_yojson = Execution_agent_scope.scope_locator_to_yojson
@@ -79,7 +88,17 @@ let resume_locator store =
     Some locator
 ;;
 
-let bind_input store ~index message =
+let verify_resumed_input store ~messages ~supplied =
+  Option.map
+    (Execution_agent_scope.verify_input
+       ~first_message:store.first_message
+       ~messages
+       ~supplied)
+    (resume_locator store)
+;;
+
+let bind_input store ~prior message =
+  let index = store.first_message + List.length prior in
   let on_scope_ready =
     Option.map (fun persist locator ->
       persist (Execution_agent_scope.bind_input locator ~index message)) store.on_scope_ready in

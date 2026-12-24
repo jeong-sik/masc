@@ -70,12 +70,6 @@ type section =
       ; keepers : (string * row) list
       }
 
-let failed_token : Librarian_read_result.failed -> string = function
-  | Raised -> "raised"
-  | Flow_stopped -> "flow_stopped"
-  | Read_failed -> "read_failed"
-;;
-
 (* The same reading the writer's next ask makes (§9.2): the first unit with
    an item past the store's tail. A turn log that does not read is counted
    as unread, as the next ask counts it. *)
@@ -174,7 +168,7 @@ let read_json (machine : Machine.t) : Last.read -> Yojson.Safe.t = function
       ; "slots", slots_json slots
       ]
   | Input_fault fault -> `Assoc [ "ended", `String "input_fault"; "fault", input_fault_json fault ]
-  | Ask_failed failed -> `Assoc [ "ended", `String "ask_failed"; "failed", `String (failed_token failed) ]
+  | Ask_failed failed -> `Assoc [ "ended", `String "ask_failed"; "failed", `String (Librarian_read_result.failed_to_string failed) ]
 ;;
 
 let room_json (machine : Machine.t) : Last.room -> Yojson.Safe.t = function
@@ -245,8 +239,19 @@ let stopped_fields (reason, snapshot_file) =
   [ "stop", `String reason; "snapshot_file", snapshot_file_json snapshot_file ]
 ;;
 
-let positions_json kind ~sends_from ~read_end =
-  `Assoc [ "kind", `String kind; "sends_from", `Int sends_from; "read_end", `Int read_end ]
+let compared_json kind ({ start; read_end; read_through } : Request_start.compared) =
+  let rows_before =
+    match start.rows_before with
+    | None -> `Null
+    | Some { from; last_turn } -> `Assoc [ "from", `Int from; "last_turn", `Int last_turn ]
+  in
+  `Assoc
+    [ "kind", `String kind
+    ; "sends_from", `Int start.message
+    ; "rows_before", rows_before
+    ; "read_end", `Int read_end
+    ; "read_through", Option.fold ~none:`Null ~some:(fun turn -> `Int turn) read_through
+    ]
 ;;
 
 (* Where the Keeper's latest request started against the read end (§11.3).
@@ -255,14 +260,15 @@ let request_json : Request_start.standing -> Yojson.Safe.t = function
   | Unknown_until_next_request -> `Assoc [ "kind", `String "unknown_until_next_request" ]
   | View_unavailable -> `Assoc [ "kind", `String "view_unavailable" ]
   | No_read_end -> `Assoc [ "kind", `String "no_read_end" ]
-  | Not_behind { sends_from; read_end } -> positions_json "not_behind" ~sends_from ~read_end
-  | Behind { sends_from; read_end } -> positions_json "behind" ~sends_from ~read_end
+  | Not_behind compared -> compared_json "not_behind" compared
+  | Behind compared -> compared_json "behind" compared
   | Not_comparable unresolved ->
     `Assoc
       [ "kind", `String "not_comparable"
       ; ( "cause"
         , match (unresolved : Request_start.unresolved) with
           | Other_trace -> `Assoc [ "kind", `String "other_trace" ]
+          | Handoff_list -> `Assoc [ "kind", `String "handoff_list" ]
           | Reset_between { offset } ->
             `Assoc [ "kind", `String "reset_between"; "offset", `Int offset ]
           | Log_end_unread -> `Assoc [ "kind", `String "log_end_unread" ]

@@ -59,9 +59,17 @@ val fits : width:int -> t -> bool
 val wrap : width:int -> string -> string list
 (** Between words. *)
 
-val whole_sentences : int -> width:int -> string list -> string list
-(** In so many lines: every sentence from the first one on that fits whole.
-    When not even the first does, its last line ends in an ellipsis. *)
+val with_ellipsis : width:int -> string -> string
+
+val cut_off : int -> ('a -> 'a) -> 'a list -> 'a list
+(** So many of these lines. When others follow, the last one is changed to show
+    it. *)
+
+val whole_sentences :
+  ?left_out:(int -> string) -> int -> width:int -> string list -> string list
+(** In so many lines: every sentence from the first one on that fits whole, and
+    after them what [left_out] says of the number that does not. When not even the
+    first fits, its last line ends in an ellipsis. *)
 
 val paint : Cell_grid.t -> rect:Rect.t -> theme:Theme.t -> bg:Theme.rgb -> t -> unit
 (** On the first row of [rect]. *)

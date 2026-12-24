@@ -47,17 +47,17 @@ const taskSourcesTaskFragment = graphql`
         todo
       }
       ... on TaskClaimed {
-        assignee
+        assigneeName
       }
       ... on TaskInProgress {
-        assignee
+        assigneeName
       }
       ... on TaskAwaitingVerification {
-        assignee
+        assigneeName
         verificationId
       }
       ... on TaskDone {
-        assignee
+        assigneeName
       }
       ... on TaskCancelled {
         cancelledBy
@@ -194,7 +194,7 @@ function mapRelayTaskLifecycle(lifecycle: RelayTask['lifecycle']): {
     case 'TaskClaimed':
       return {
         status: 'Claimed',
-        assignee: asNonEmptyString(lifecycle.assignee),
+        assignee: asNonEmptyString(lifecycle.assigneeName),
         verificationId: null,
         cancelledBy: null,
         cancelReason: null,
@@ -202,7 +202,7 @@ function mapRelayTaskLifecycle(lifecycle: RelayTask['lifecycle']): {
     case 'TaskInProgress':
       return {
         status: 'InProgress',
-        assignee: asNonEmptyString(lifecycle.assignee),
+        assignee: asNonEmptyString(lifecycle.assigneeName),
         verificationId: null,
         cancelledBy: null,
         cancelReason: null,
@@ -210,7 +210,7 @@ function mapRelayTaskLifecycle(lifecycle: RelayTask['lifecycle']): {
     case 'TaskAwaitingVerification':
       return {
         status: 'AwaitingVerification',
-        assignee: asNonEmptyString(lifecycle.assignee),
+        assignee: asNonEmptyString(lifecycle.assigneeName),
         verificationId: asNonEmptyString(lifecycle.verificationId),
         cancelledBy: null,
         cancelReason: null,
@@ -218,7 +218,7 @@ function mapRelayTaskLifecycle(lifecycle: RelayTask['lifecycle']): {
     case 'TaskDone':
       return {
         status: 'Done',
-        assignee: asNonEmptyString(lifecycle.assignee),
+        assignee: asNonEmptyString(lifecycle.assigneeName),
         verificationId: null,
         cancelledBy: null,
         cancelReason: null,

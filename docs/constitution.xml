@@ -167,7 +167,8 @@
         <invariant>판단 또는 판단 실패 사실이 owner lane 을 넘는 것은 owner 가 그것을
                    durable 하게 적용하고 소비했을 때뿐이다.</invariant>
         <invariant>masc 기록이 맞지 않아 멈춘 파티션은 Blocked 로 남고 후보는 Pending 이다.
-                   Keeper 에게 넘기지 않는다. 운영자는 읽기 전용 보기로 보고, 다시 넣는 명령은 없다.</invariant>
+                   Keeper 에게 넘기지 않는다. 그 Keeper 가 다시 시작하면(서버 재시작 포함) Ready 로 돌아가 다시 판단한다.
+                   운영자는 읽기 전용 보기로 보고, 다시 넣는 명령은 없다.</invariant>
         <invariant>전달 실패는 최신 실패 증거를 남기고 후보를 소비하지 않는다.</invariant>
         <invariant>Pending 에는 wall-clock 만료가 없다.</invariant>
         <invariant>계정 한도로 판정 레인이 쉬는 후보, 또는 요청이 나가기 전에 네트워크가 실패한 후보는
@@ -184,9 +185,8 @@
         Fusion 은 수치 cap 을 두지 않고 fan-out timeout 도 합성하지 않는다.
         패널 답변 계약은 free text 다. JSON envelope 를 요구하지 않는다.
         panel_failure variant 는 Bridge_error | Invalid_max_output_tokens | Invalid_timeout_s 등
-        구현 현행을 따른다 (fusion_types.ml). fusion_request 는 web_tools : bool 필드를 가진다.
-        topology 는 Simple/Refine/Conditional/Judge_of_judges/Staged_judge_of_judges 의 닫힌 합이다
-        (fusion_types.mli 의 fusion_topology). 설계 SSOT 는 그 타입이다.
+        구현 현행을 따른다 (fusion_types.ml).
+        심판이 여럿인 심의는 Patchbay 에서 preset 의 자리를 잇는 배선이다 (fusion_seat_graph.mli).
       </not_board>
     </board>
 

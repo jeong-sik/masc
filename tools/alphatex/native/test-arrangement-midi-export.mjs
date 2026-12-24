@@ -24,7 +24,7 @@ try {
     join(native, 'MidiRenderProjection.swift'), '-o', executable, '-framework', 'CoreMIDI'])
   const channel = (tick, bytes) => ({ tick, kind: 'channel', bytes })
   const meta = (tick, type, data) => ({ tick, kind: 'meta', type, data })
-  const original = await encodeMidiFile({ division: 1001, tracks: [[
+  const original = Buffer.from(await encodeMidiFile({ division: 1001, tracks: [[
     meta(0, 0x51, [7, 0xa1, 0x20]), meta(0, 0x21, [3]),
     channel(0, [0xb0, 7, 90]), channel(0, [0xe0, 0, 65]), channel(0, [0xd0, 0]),
     channel(20, [0x90, 60, 90]), channel(30, [0xb0, 64, 127]),
@@ -32,7 +32,7 @@ try {
     channel(100, [0x80, 60, 45]), channel(100, [0x90, 62, 80]), channel(100, [0x80, 62, 31]),
     channel(100, [0xd0, 5]), meta(101, 0x7f, [0, 255, 127]),
     channel(200, [0x90, 64, 70]), channel(400, [0x80, 64, 99]), meta(500, 0x2f, [])
-  ]] })
+  ]] }))
   const source = importMidiSource(original), before = Buffer.from(exportMidiSource(source))
   let project = editArrangement(newArrangement({ title: 'Export proof', tempo: 123 }), { kind: 'asset-add', asset: { id: 'source', kind: 'midi', name: 'Expressive', source } })
   project = editArrangement(project, { kind: 'lane-add', name: 'Keys', sourceKind: 'midi' })
@@ -108,8 +108,8 @@ try {
   assert.ok(Math.abs(release.seconds - (200 * .5 + 300) / 1001) < 1 / 32767)
   observations.push({ case: 'sysex-realtime-tempo-map', noteOffSeconds: release.seconds })
 
-  const patterns = await encodeMidiFile({ division: 480, tracks: [[channel(0,[0x90,60,90]),channel(480,[0x80,60,0]),meta(480,0x2f,[])],
-    [channel(0,[0x91,67,90]),channel(480,[0x81,67,55]),meta(480,0x2f,[])]] })
+  const patterns = Buffer.from(await encodeMidiFile({ division: 480, tracks: [[channel(0,[0x90,60,90]),channel(480,[0x80,60,0]),meta(480,0x2f,[])],
+    [channel(0,[0x91,67,90]),channel(480,[0x81,67,55]),meta(480,0x2f,[])]] }))
   patterns.writeUInt16BE(2, 8); patterns.writeUInt16BE(0xe350, 12) // 29.97 drop-frame, 80 ticks/frame
   const independent = make(patterns, 480, 1)
   await exportArrangementMidi(independent, join(root, 'smpte.mid'), { directory: root, executable })

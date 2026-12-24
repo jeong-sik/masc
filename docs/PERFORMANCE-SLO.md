@@ -14,7 +14,6 @@
 추가 지표:
 
 - `initialize + notifications/initialized` 세션 생성 비용은 별도 추적
-- raw local runtime 비용은 Admin-only effectful diagnostic인 `masc_runtime_verify`로 MCP read-path와 분리해서 측정
 
 ### REST API
 - /api/v1/status P95 < 150ms

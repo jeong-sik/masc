@@ -169,15 +169,15 @@ let turn_failure_of_string = function
 let turn_failure_say = function
   | Failure_not_signed_in ->
       Say.make
-        ~ko:"프로바이더 계정이 로그인되어 있지 않습니다 (@ 계정에서 다시 로그인하세요)"
-        ~en:"Runtime provider account is not signed in (re-login in @ Account)"
+        ~ko:"이 모델의 계정이 로그인되어 있지 않습니다 (@ 계정에서 다시 로그인하세요)"
+        ~en:"The account of this model is not signed in (sign in again in @ Account)"
   | Failure_key_refused ->
       Say.make
-        ~ko:"프로바이더가 API 키를 거부했습니다 (@ 계정에서 키를 교체하세요)"
-        ~en:"Provider refused the API key (rotate key in @ Account)"
+        ~ko:"서비스가 API 키를 거절했습니다 (@ 계정에서 키를 바꾸세요)"
+        ~en:"The service refused the API key (replace it in @ Account)"
   | Failure_no_quota ->
-      Say.make ~ko:"이 런타임 구독의 남은 할당량이 없습니다"
-        ~en:"Runtime subscription has no quota remaining"
+      Say.make ~ko:"이 모델의 구독에 남은 한도가 없습니다"
+        ~en:"The subscription of this model has no quota left"
   | Failure_silent ->
       Say.make ~ko:"클라이언트가 제한 시간 동안 응답하지 않았습니다"
         ~en:"Client sent no response before timeout"
@@ -185,8 +185,8 @@ let turn_failure_say = function
       Say.make ~ko:"모델 클라이언트를 시작하지 못했습니다"
         ~en:"Model client did not start"
   | Failure_configuration_refused ->
-      Say.make ~ko:"클라이언트가 런타임 설정을 거부했습니다"
-        ~en:"Client refused the runtime configuration"
+      Say.make ~ko:"클라이언트가 이 모델의 설정을 거절했습니다"
+        ~en:"The client refused the settings of this model"
   | Failure_no_answer ->
       Say.make
         ~ko:"응답 없이 턴이 종료되었습니다 (반복되면 [N]으로 새 대화를 시작하세요)"

@@ -78,10 +78,7 @@
       reads as [Absent].
     + The store, when the path holds no file: the parent directory with
       [Fs_compat.mkdir_p], then the empty file with [O_EXCL] and mode 0600,
-      synced with its directory. The file is not made with
-      [Fs_compat.create_file_exclusive], which keeps a registry in the directory
-      of the file: a process that dies while the registry is being made leaves
-      one that blocks every later creation by the same owner.
+      synced with its directory.
     + The record of the bootstrap, with {!Authz_zone.install}: the steps of a
       commit of the zone, over the empty log. The zone judges what an earlier
       bootstrap left, builds the record and runs {!Authz_state.apply} on it, and

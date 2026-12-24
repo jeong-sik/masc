@@ -12,11 +12,10 @@ type origin = {
 
 type target = { keeper : string; chat_id : string; origin : origin }
 
-type refusal = Binding_changed | Discord_unconfigured | Discord_rejected
+type refusal = Binding_changed | Discord_unconfigured | Local_request_refused | Discord_rejected
 type state = Sending | Delivered of string | Refused of refusal | Outcome_unknown
 
-(* The server's limit, [Discord_rest_client.max_files_per_message]. *)
-let max_files = 10
+let max_files = Discord_wire.max_files_per_message
 
 type delivery = As_files | As_voice_message
 
@@ -85,8 +84,7 @@ type request =
   | Send of { target : target; operation_id : string; body : body }
   | Status of { target : target; operation_id : string }
 
-let snowflake id =
-  String.length id > 0 && id.[0] <> '0' && String.for_all Char.Ascii.is_digit id
+let snowflake = Discord_wire.Snowflake.is_valid
 
 let decode_origin ~message ~surface =
   let parsed =
@@ -138,7 +136,7 @@ let body_wire_fields = function
 let encode ~workspace request =
   let target, operation_id = identity request in
   let fields =
-    [ "expected_workspace", Wire_work.encode_expected_workspace workspace
+    [ "expected_workspace", Wire_common.encode_expected_workspace workspace
     ; "operation_id", `String operation_id ]
   in
   `Assoc
@@ -173,6 +171,7 @@ let decode request json =
       (match reason with
        | "binding_changed" -> Ok (Refused Binding_changed)
        | "discord_unconfigured" -> Ok (Refused Discord_unconfigured)
+       | "local_request_refused" -> Ok (Refused Local_request_refused)
        | "discord_rejected" -> Ok (Refused Discord_rejected)
        | _ -> Error "unknown Discord reply refusal")
   | _ -> Error "unknown Discord reply state"

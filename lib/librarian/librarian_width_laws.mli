@@ -36,6 +36,8 @@ val limit : range -> int
 
 val next : memory -> width
 
+val within : int -> width -> width
+
 val checked_end : int -> int -> int -> int option
 
 val checked_past :

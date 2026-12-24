@@ -73,7 +73,6 @@ type accepted_transfer = State.accepted_transfer =
   }
 
 type source_terminal_receipt = State.source_terminal_receipt =
-  | Fusion_terminal of Keeper_event_queue.fusion_completion
   | Hitl_terminal of Keeper_event_queue.hitl_resolution
   | Turn_completed
 
@@ -92,12 +91,20 @@ type transition = State.transition =
 type transition_receipt = State.transition_receipt
 type outbox_entry = State.outbox_entry
 
+type followup_stage = [ `Checkpoint | `Wal_compaction | `Projection ]
+
+let followup_stage_to_string : followup_stage -> string = function
+  | `Checkpoint -> "checkpoint"
+  | `Wal_compaction -> "wal_compaction"
+  | `Projection -> "projection"
+;;
+
 type transition_result =
   | Transition_applied of transition_receipt
   | Transition_already_applied of transition_receipt
   | Transition_committed_followup_failed of
       { receipt : transition_receipt
-      ; stage : [ `Checkpoint | `Wal_compaction | `Projection ]
+      ; stage : followup_stage
       ; detail : string
       }
 
@@ -321,11 +328,10 @@ let remember_snapshot ~stat path state =
    [after_commit] has returned, so a publication that raised is published by
    the next replay.
 
-   The maintenance tick delivers answered Asks, finished compositions and
-   owned job results through [enqueue_stimulus_once_result], and its Ask pass
-   replays every answered Ask whose Keeper is not running, on every tick. A
-   replay that finds its source queued changes nothing, but the strict path
-   could not tell bytes this process confirmed from bytes that followed a
+   The maintenance tick delivers answered Asks and finished compositions
+   through [enqueue_stimulus_once_result], and its Ask pass replays every
+   answered Ask whose Keeper is not running, on every tick. A replay that
+   finds its source queued changes nothing, but the strict path could not tell bytes this process confirmed from bytes that followed a
    failed parent fsync. So it rewrote the snapshot with both fsyncs and
    published the pending queue to the SSE clients and the Librarian once per
    source per tick: 94 sources of twelve stopped Keepers on 2026-10-16, 940
@@ -382,7 +388,7 @@ let durable_identity owner =
   | (Ok None | Error ()), (Ok _ | Error ()) | Ok (Some _), Error () -> None
 ;;
 
-let same_wal_identity recorded current =
+let same_file_identity recorded current =
   match recorded, current with
   | None, None -> true
   | Some recorded, Some current -> same_snapshot_file recorded current
@@ -419,7 +425,7 @@ let durably_confirmed owner state =
      | None -> false
      | Some (snapshot, wal) ->
        same_snapshot_file confirmation.dc_snapshot snapshot
-       && same_wal_identity confirmation.dc_wal wal)
+       && same_file_identity confirmation.dc_wal wal)
 ;;
 
 let save_state_unlocked_with ?(notify = true) ~save_snapshot owner state =
@@ -1024,14 +1030,110 @@ let read_state_read_only_unlocked ~require_existing owner =
   |> Result.map_error state_failure_to_string
 ;;
 
-let validate_existing_state_read_only_classified_result ~base_path ~keeper_name =
+(* Cross-process read-only validation retries a bounded number of times when a
+   concurrent OS process moves the specific file that failed (or replaces the
+   snapshot before WAL pre-state replay). Each attempt acquires and releases
+   the in-process owner lock independently, and Eio callers cooperatively yield
+   between retries so sibling fibers and cancellation remain responsive. *)
+let max_settled_read_retries = 8
+
+let settled_failure_may_reflect_concurrent_write ~snapshot_changed ~wal_changed = function
+  | State_missing _ -> snapshot_changed || wal_changed
+  | File_rejected { cleanup_failure = Some _; _ } -> false
+  | File_rejected { file; cause; cleanup_failure = None; _ } ->
+    (match file, cause with
+     | Quarantine_intent,
+         ( Io_failure | Inspection_failure | Coherence_failure | Invalid_json
+         | Invalid_content | Invalid_entry | Incomplete_wal_tail
+         | Quarantine_incomplete ) -> false
+     | Snapshot, Quarantine_incomplete -> false
+     | Snapshot,
+         ( Io_failure | Inspection_failure | Coherence_failure | Invalid_json
+         | Invalid_content | Invalid_entry | Incomplete_wal_tail ) ->
+       snapshot_changed
+     | Transition_wal, Quarantine_incomplete -> false
+     | Transition_wal, Invalid_content -> wal_changed || snapshot_changed
+     | Transition_wal,
+         ( Io_failure | Inspection_failure | Coherence_failure | Invalid_json
+         | Invalid_entry | Incomplete_wal_tail ) ->
+       wal_changed)
+;;
+
+let settled_retry_exhausted_failure ~attempts owner failure =
+  let file, path =
+    match failure with
+    | File_rejected { file; path; _ } -> file, path
+    | State_missing _ -> Snapshot, snapshot_path_of_owner owner
+  in
+  File_rejected
+    { file
+    ; path
+    ; cause = Coherence_failure
+    ; detail =
+        Printf.sprintf
+          "event queue state kept changing during read-only validation keeper=%s after %d attempts; try again once the other process stops writing: %s"
+          (keeper_name_of_owner owner)
+          attempts
+          (state_failure_to_string failure)
+    ; cleanup_failure = None
+    }
+;;
+
+type settled_read_step =
+  | Settled of (State.t, state_failure) result
+  | Retry_after_concurrent_change of state_failure
+
+let read_existing_attempt_unlocked ?after_read owner =
+  let sample () =
+    regular_file_identity (snapshot_path_of_owner owner),
+    regular_file_identity (transition_wal_path_of_owner owner)
+  in
+  let same_file before after =
+    match before, after with
+    | Ok before, Ok after -> same_file_identity before after
+    | Error (), Error () -> true
+    | Ok _, Error () | Error (), Ok _ -> false
+  in
+  let snapshot_before, wal_before = sample () in
+  match read_state_read_only_classified_unlocked ?after_read ~require_existing:true owner with
+  | Ok _ as read -> Settled read
+  | Error failure ->
+    let snapshot_after, wal_after = sample () in
+    let snapshot_changed = not (same_file snapshot_before snapshot_after) in
+    let wal_changed = not (same_file wal_before wal_after) in
+    if settled_failure_may_reflect_concurrent_write ~snapshot_changed ~wal_changed failure
+    then Retry_after_concurrent_change failure
+    else Settled (Error failure)
+;;
+
+let read_existing_settled ?after_read ~before_reread owner =
+  let max_attempts = max_settled_read_retries + 1 in
+  let rec loop attempt =
+    match
+      Owner_lock.with_durable_lock owner (fun () ->
+        read_existing_attempt_unlocked ?after_read owner)
+    with
+    | Settled result -> result
+    | Retry_after_concurrent_change failure ->
+      if attempt >= max_attempts
+      then Error (settled_retry_exhausted_failure ~attempts:attempt owner failure)
+      else (
+        (match Eio_guard.execution_context () with
+         | Eio_guard.Eio_fiber -> Eio.Fiber.yield ()
+         | Eio_guard.Non_eio -> ());
+        before_reread ();
+        loop (attempt + 1))
+  in
+  loop 1
+;;
+
+let validate_existing_state_with ?after_read ~before_reread ~base_path ~keeper_name () =
   match resolve_owner ~base_path ~keeper_name with
   | Error detail -> Error (Owner_unresolved detail)
   | Ok owner ->
     (try
-       Owner_lock.with_durable_lock owner (fun () ->
-         read_state_read_only_classified_unlocked ~require_existing:true owner
-         |> Result.map_error (fun failure -> State_failed failure))
+       read_existing_settled ?after_read ~before_reread owner
+       |> Result.map_error (fun failure -> State_failed failure)
      with
      | Eio.Cancel.Cancelled _ as exn -> raise exn
      | exn ->
@@ -1042,6 +1144,10 @@ let validate_existing_state_read_only_classified_result ~base_path ~keeper_name 
                (keeper_name_of_owner owner)
                (snapshot_path_of_owner owner)
                (Printexc.to_string exn))))
+;;
+
+let validate_existing_state_read_only_classified_result ~base_path ~keeper_name =
+  validate_existing_state_with ~before_reread:ignore ~base_path ~keeper_name ()
 ;;
 
 let validate_existing_state_read_only_result ~base_path ~keeper_name =
@@ -1754,6 +1860,14 @@ let enqueue_stimulus_if_absent_result
         next, Enqueued)
 ;;
 
+let enqueue_tool_results ~after_commit ~base_path ~keeper_name results =
+  let open Result.Syntax in
+  let arrived_at = Time_compat.now () in
+  let* owner = resolve_owner ~base_path ~keeper_name in
+  commit_transform_for_owner ~strict_snapshot_durability:true owner ~after_commit (fun state ->
+    State.admit_tool_results ~arrived_at ~admitted_at:(Unix.gettimeofday ()) results state)
+;;
+
 module Admission = Keeper_event_queue_transition_laws.Admission
 
 (* Both group routing and intake consult the same pending entries,
@@ -2021,9 +2135,9 @@ let plan_first_projection ~owner ~history ~current ~next ~result (transfer : acc
     Keeper_verdict_receipt.plan_incoming ~owner ~directory:(keeper_runtime_dir_of_owner owner)
       ~retained_verdict:history.retained_verdict ~current ~next ~inserted transfer
   | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
-  | Tool_result_ready _ | Fusion_completed _ | Connector_attention _ | Hitl_resolved _
+  | Tool_result_ready _ | Connector_attention _ | Hitl_resolved _
   | Ask_answered _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-  | Composition_completed _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ -> Ok (fun () -> Ok ())
+  | Composition_completed _ | Check_run_finished _ | Fork_completed _ -> Ok (fun () -> Ok ())
 ;;
 
 let check_fresh_transfer_result ~history ~base_path ~keeper_name ~transfer =
@@ -2118,6 +2232,21 @@ let ack_selection ~selection state =
   if is_scheduled_source selection.source then
     Error "acknowledging a scheduled occurrence requires a terminal receipt"
   else Ok (next, ())
+
+(* The state is loaded and written once for all of them. One row that cannot
+   leave keeps them all, so the error names it. *)
+let ack_all_pending_result ?(after_commit = fun _ -> ()) ~base_path ~keeper_name ~selections () =
+  let open Result.Syntax in
+  let* owner = resolve_owner ~base_path ~keeper_name in
+  commit_transform_for_owner owner ~after_commit (fun state ->
+    List.fold_left
+      (fun acked (selection : State.pending_selection) ->
+         let* state, () = acked in
+         ack_selection ~selection state
+         |> Result.map_error (fun detail -> selection.source.post_id ^ ": " ^ detail))
+      (Ok (state, ()))
+      selections)
+;;
 
 let ack_pending_with ~before_write
       ?(after_commit = fun _ -> ())
@@ -2674,6 +2803,11 @@ module For_testing = struct
       ~rename:Fs_compat.rename_noreplace ~before_clear:ignore
       ~base_path ~keeper_name ~rejected_path_of
     |> Result.map (fun _ -> ())
+  ;;
+
+  let validate_existing_state_with_interleave ~after_read ~before_reread ~base_path ~keeper_name =
+    validate_existing_state_with ~after_read ~before_reread ~base_path ~keeper_name ()
+    |> Result.map_error read_only_failure_to_string
   ;;
 
   let enqueue_verdict_with_confirmation ~confirm_snapshot ~base_path ~keeper_name stimulus =

@@ -80,8 +80,9 @@ let test_native_receipt_preserves_unspent_grant () =
     Chat.load_all ~base_dir:base_path ~keeper_name
     |> List.filter (fun (message : Chat.chat_message) ->
       match message.approval_lifecycle with
-      | Some lifecycle -> lifecycle.approval_id = approval_id
-        && Chat.approval_lifecycle_is_continuation lifecycle.phase
+      | Some { approval_id = id; phase = Approval_continuation_recorded | Approval_continuation_failed; _ } ->
+        id = approval_id
+      | Some _ -> false
       | None -> false)
   in
   Alcotest.(check int) "one native continuation row" 1 (List.length rows);

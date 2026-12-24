@@ -1,3 +1,0 @@
-(test
- (name test_tool_async_laws)
- (libraries alcotest masc.tool_async_laws))

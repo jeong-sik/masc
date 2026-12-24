@@ -8,8 +8,9 @@ val state_dir : base_path:string -> keeper_name:string -> (string, string) resul
 val outbox_dir : base_path:string -> keeper_name:string -> (string, string) result
 
 val consumed_results_dir : base_path:string -> keeper_name:string -> (string, string) result
-(** Original results whose delivery was acknowledged. They remain durable
-    artifact owners and are not loaded as pending deliveries. *)
+(** Original results that name a blob or an attachment and whose delivery was
+    acknowledged. They remain durable owners of what they name and are not
+    loaded as pending deliveries. *)
 
 type tool_result_source
 (** One exact direct file path in a Keeper's pending or consumed result directory.

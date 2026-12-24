@@ -2,7 +2,6 @@
 # monitor-system-health.sh — 60s 반복 시스템 헬스 모니터.
 # 시스템 전체 FD / swap / free RAM / loadavg / disk 사용량을 측정하고
 # 임계치 위반 시 macOS notification + terminal bell 을 띄운다.
-# Docker playground FD hotspot 은 기존 docker-playground-fd-status.sh 를 위임 호출한다.
 #
 # Trigger background (default):
 #   nohup scripts/monitor-system-health.sh --base-path /absolute/workspace >/dev/null 2>&1 & disown
@@ -14,9 +13,6 @@
 #   pkill -f monitor-system-health.sh
 
 set -euo pipefail
-
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 ONCE=0
 NOTIFY=1
@@ -81,9 +77,6 @@ Pressure flag (consumed by the masc server):
 
 Platform:
   macOS only (sysctl, vm_stat, osascript, lsof). On Linux this script exits early.
-
-Related:
-  scripts/docker-playground-fd-status.sh   one-shot docker FD hotspot (called on FD warn)
 EOF
 }
 
@@ -174,13 +167,6 @@ fd_top5() {
     | sort -rn | sed -n '1,5p' | awk '{printf "%s[%s]:%d ", $2, $3, $1}'
 }
 
-docker_playground_summary() {
-  local helper="$REPO_ROOT/scripts/docker-playground-fd-status.sh"
-  [ -x "$helper" ] || return 0
-  "$helper" --root "$BASE_PATH/.masc/playground/docker" --limit 3 2>/dev/null \
-    | sed -n '1,20p' | tr '\n' ' ' || true
-}
-
 json_string_escape() {
   local s="$1"
   s=${s//\\/\\\\}
@@ -251,7 +237,7 @@ iteration() {
   echo "$ts fd=${num_files}(${fd_pct}%) swap=${swap_gb}G free=${free_gb}G load=${load} root=${root_pct}% data=${data_pct}% docker=${docker_n} ollama=${ollama_n} keeper=${keeper_n}" >> "$LOG"
 
   if [ "$fd_pct" -ge "$FD_PCT_CRIT" ]; then
-    notify fd_total CRIT "FD ${fd_pct}%" "${num_files}/${FD_MAX} top: $(fd_top5) | docker-playground: $(docker_playground_summary)"
+    notify fd_total CRIT "FD ${fd_pct}%" "${num_files}/${FD_MAX} top: $(fd_top5)"
     pressure_level="CRIT"; pressure_kinds="${pressure_kinds}fd_total,"
     pressure_summary="${pressure_summary}fd=${fd_pct}% "
   elif [ "$fd_pct" -ge "$FD_PCT_WARN" ]; then

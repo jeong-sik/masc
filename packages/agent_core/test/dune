@@ -134,7 +134,6 @@
   test_mcp_coverage
   test_mcp_deep
   test_mcp_integration
-  test_metrics
   test_model_catalog_default
   test_model_catalog_composition
   test_request_pricing_snapshot
@@ -160,8 +159,6 @@
   test_raw_trace
   test_raw_trace_deep
   test_retry
-  test_session
-  test_session_advanced
   test_session_resume
   test_skill_document
   test_stream_accumulator
@@ -182,7 +179,6 @@
   test_tool_schema_decode_boundary
   test_tracing
   test_trajectory
-  test_trajectory_unit
   test_turn_params
   test_usage_accumulation
   test_types
@@ -249,7 +245,6 @@
   test_mcp_coverage
   test_mcp_deep
   test_mcp_integration
-  test_metrics
   test_model_catalog_default
   test_model_catalog_composition
   test_request_pricing_snapshot
@@ -275,8 +270,6 @@
   test_raw_trace
   test_raw_trace_deep
   test_retry
-  test_session
-  test_session_advanced
   test_session_resume
   test_skill_document
   test_stream_accumulator
@@ -297,7 +290,6 @@
   test_tool_schema_decode_boundary
   test_tracing
   test_trajectory
-  test_trajectory_unit
   test_turn_params
   test_usage_accumulation
   test_types
@@ -627,13 +619,6 @@
  (name test_event_integration)
  (modules test_event_integration)
  (libraries agent_core_test_deps agent_core alcotest cohttp-eio eio eio_main unix yojson))
-
-(tests
- (names test_runtime_types)
- (modules test_runtime_types)
- (libraries agent_core_test_deps agent_core alcotest unix yojson)
- (action
-  (run %{test})))
 
 (test
  (name test_streaming_cut_cleanup)

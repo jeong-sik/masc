@@ -1,0 +1,5 @@
+(include_subdirs no)
+
+(library
+ (name masc_result_list)
+ (public_name masc.result_list))

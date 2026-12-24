@@ -341,19 +341,459 @@ let competing_rename_keeps_the_newer_primary () =
     check bool "late settlement keeps the already decoded newer primary" true
       (Option.fold ~none:false ~some:(( == ) latest) !newer))
 
+let message_path config seq =
+  let file = Printf.sprintf "%09d_sender%s" seq Workspace_utils.committed_message_suffix in
+  Filename.concat (Workspace_utils.messages_dir config) file
+
+let write_message ?(timestamp = "2022-01-01T00:00:00Z") config seq content =
+  let message : Masc_domain.message =
+    { request_id = Printf.sprintf "message-%d" seq
+    ; seq; from_agent = "sender"; sender_origin = None; msg_type = "broadcast"; content
+    ; mention = None; routing = Resolve_mentions []; workspace_only = false
+    ; mention_delivery = Mention_passive; timestamp
+    ; trace_context = None; expires_at = None }
+  in
+  let path = message_path config seq in
+  let json = Masc_domain.message_to_yojson message in
+  match config.backend with
+  | Memory backend -> put_memory config backend path (Yojson.Safe.to_string json)
+  | FileSystem _ -> Workspace_utils.write_json config path json
+
+let with_message_backends f =
+  with_workspace (fun _env filesystem ->
+    let memory, backend = memory_config filesystem in
+    let state = Workspace_utils.state_path filesystem in
+    put_memory memory backend state (In_channel.with_open_bin state In_channel.input_all);
+    copy_initial_backlog filesystem memory backend;
+    write_message memory 1 "memory-only";
+    write_message filesystem 2 "disk-only";
+    f filesystem memory)
+
+let contents = List.map (fun (m : Masc_domain.message) -> m.content)
+
+let one_backend_per_message_window () =
+  with_message_backends (fun filesystem memory ->
+    let newest config = contents (Workspace.get_messages_raw config ~since_seq:0 ~limit:1) in
+    check (list string) "local window" ["disk-only"] (newest filesystem);
+    check (list string) "missing mirror still committed" ["memory-only"] (newest memory);
+    check (list string) "memory did not poison the file cache" ["disk-only"] (newest filesystem))
+
+let memory_message_cursors () =
+  with_message_backends (fun _ memory ->
+    write_message memory 3 "later";
+    let all = Workspace.get_all_messages_raw memory ~since_seq:0 in
+    check (list string) "ascending by committed sequence" ["memory-only"; "later"] (contents all);
+    check (list string) "filter sees all memory keys" ["memory-only"]
+      (contents (Workspace.get_messages_matching memory ~since_seq:0 ~limit:1
+                   ~keep:(fun row -> row.seq = 1)));
+    check (list string) "exclusive cursor" ["later"]
+      (contents (Workspace.get_all_messages_raw memory ~since_seq:1)))
+
+let memory_message_overview () =
+  with_message_backends (fun _ memory ->
+    match Workspace.observe_overview ~message_limit:1 memory with
+    | Workspace_absent _ -> fail "initialized Memory backend reported absent"
+    | Workspace_observed { recent_messages; _ } ->
+        check (list string) "overview selects the backend before the window" ["memory-only"]
+          (contents recent_messages))
+
+let replacement_while_expiring () =
+  let t = Backend.Memory.create () in
+  let key = "messages:1" in
+  let store value =
+    match Backend.Memory.set t key value with
+    | Ok () -> ()
+    | Error error -> fail (Backend_types.show_error error)
+  in
+  store "old";
+  store "replacement";
+  check bool "changed document retained" false (Backend.Memory.delete_if_value t key ~expected:"old");
+  check bool "current snapshot removable" true (Backend.Memory.delete_if_value t key ~expected:"replacement");
+  check bool "absence is not a deletion" false (Backend.Memory.delete_if_value t key ~expected:"replacement")
+
+let gc_uses_the_selected_store () =
+  with_message_backends (fun filesystem memory ->
+    write_message filesystem 1 "different document at the same path";
+    write_message memory 3 "without a local mirror";
+    let path = message_path memory 4 in
+    write_message memory 4 "has a local mirror";
+    Workspace_utils.write_json memory path (Workspace_utils.read_json memory path);
+    check bool "dual writer created the mirror" true (Sys.file_exists path);
+    ignore (Workspace.gc memory ~days:1 ());
+    check (list string) "authoritative old messages gone" []
+      (contents (Workspace.get_all_messages_raw memory ~since_seq:0));
+    check bool "matching mirror removed" false (Sys.file_exists path);
+    check (list string) "local-only and conflicting files retained"
+      ["different document at the same path"; "disk-only"]
+      (contents (Workspace.get_all_messages_raw filesystem ~since_seq:0)))
+
+let archive_requires_a_recorded_instant () =
+  with_workspace (fun _env config ->
+    let recent = create_task config "recent at minus nine" in
+    let old = create_task config "old at plus nine" in
+    let now = Time_compat.now () in
+    let instant hours zone =
+      let local = Masc_domain.iso8601_of_unix_seconds (now -. float_of_int hours *. 3600.) in
+      String.sub local 0 (String.length local - 1) ^ zone
+    in
+    let finish (t : Masc_domain.task) =
+      let completed_at =
+        if t.id = recent then instant 29 "-09:00" (* 20 hours ago *)
+        else if t.id = old then instant 19 "+09:00" (* 28 hours ago *)
+        else fail "unexpected task"
+      in
+      { t with task_status = Done {assignee = "keeper"; completed_at; notes = None} }
+    in
+    let backlog = read_backlog config in
+    Workspace.write_backlog config { backlog with tasks = List.map finish backlog.tasks };
+    ignore (Workspace_gc.archive_terminal_tasks config ~days:1 ());
+    let live = read_backlog config in
+    check (list bool) "recent stays, old leaves"
+      [true; false] (List.map (has_task live) [recent; old]))
+
+let gc_requires_a_message_and_recorded_time () =
+  with_workspace (fun _env config ->
+    write_message config 1 "eligible";
+    write_message ~timestamp:"0" config 2 "no recorded instant";
+    let path = Filename.concat (Workspace_utils.messages_dir config) "unrelated.json" in
+    let payload = Workspace_utils.read_json config (message_path config 1) in
+    Workspace_utils.write_json config path payload;
+    let mismatched = message_path config 3 in
+    Workspace_utils.write_json config mismatched payload;
+    let linked = message_path config 4 in
+    Unix.symlink path linked;
+    let ambiguous = message_path config 5 in
+    (match payload with
+     | `Assoc fields ->
+         let stamp = List.assoc "timestamp" fields in
+         let fields = List.remove_assoc "seq" fields in
+         Workspace_utils.write_json config ambiguous
+           (`Assoc (("seq", `Int 5) :: ("timestamp", stamp) :: fields))
+     | _ -> fail "expected message");
+    write_message config 6 "corrupted!";
+    let corrupted = message_path config 6 in
+    let bytes = In_channel.with_open_bin corrupted In_channel.input_all in
+    Out_channel.with_open_bin corrupted (fun oc ->
+      Out_channel.output_string oc (String.map (function '!' -> '\xff' | c -> c) bytes));
+    ignore (Workspace.gc config ~days:1 ());
+    check bool "repaired text retained" true (Sys.file_exists corrupted);
+    check bool "identity mismatch retained" true (Sys.file_exists mismatched);
+    check bool "duplicate time retained" true (Sys.file_exists ambiguous);
+    check string "link retained" path (Unix.readlink linked);
+    check bool "committed old message removed" false (Sys.file_exists (message_path config 1));
+    check bool "invalid time is not evidence of age" true (Sys.file_exists (message_path config 2));
+    check bool "unrelated JSON retained" true (Sys.file_exists path))
+
+let gc_retains_delivery_evidence config =
+  let module B = Workspace_broadcast in
+  let deliveries = ref 0 in
+  let previous = B.For_testing.replace_on_broadcast_mention (fun _ ->
+    incr deliveries;
+    B.Deferred Handler_unavailable)
+  in
+  Fun.protect ~finally:(fun () -> B.set_on_broadcast_mention previous) (fun () ->
+    let receipt = Workspace.broadcast ~audience:B.System_record config
+        ~from_agent:"sender" ~content:"@gemini retain the receipt" |> Result.get_ok in
+    let only_message () =
+      match Workspace.get_all_messages_raw config ~since_seq:0 with
+      | [message] -> message
+      | _ -> fail "a single committed message is required"
+    in
+    let message = only_message () in
+    check bool "pending" true (message.mention_delivery = Mention_pending);
+    let path = match Workspace_utils.list_dir config (Workspace_utils.messages_dir config)
+                     |> List.filter (fun name -> Option.is_some (Workspace_utils.message_seq_of_filename name)) with
+      | [name] -> Filename.concat (Workspace_utils.messages_dir config) name
+      | _ -> fail "no unique committed filename"
+    in
+    (* A crash after writing the terminal status but before removing the
+       older outbox marker must not turn a rejection into a second delivery. *)
+    let old = {message with timestamp = "2022-01-01T00:00:00Z"; mention_delivery = Mention_rejected} in
+    Workspace_utils.write_json config path (Masc_domain.message_to_yojson old);
+    deliveries := 0;
+    let reconcile () = B.reconcile_pending_mentions config |> Result.get_ok in
+    let marker = Filename.concat
+        (Filename.concat (Workspace_utils.masc_dir config) B.mention_outbox_dirname)
+        (receipt.request_id ^ ".json") in
+    let pending = {message with timestamp = old.timestamp} in
+    let set_marker value = Workspace_utils.write_json config marker (Masc_domain.message_to_yojson value) in
+    check int "same id, other submission time" 1 (reconcile ()).corrupt_rows;
+    set_marker {pending with routing = Exact_keeper};
+    check int "a different recorded route cannot be discarded" 1 (reconcile ()).corrupt_rows;
+    set_marker pending;
+    ignore (Workspace.gc config ~days:1 ());
+    let report = reconcile () in
+    check int "the original marker is settled" 1 report.outbox_rows;
+    check int "no second delivery" 0 !deliveries;
+    let kept = only_message () in
+    check string "the actual receipt" receipt.request_id kept.request_id;
+    check bool "rejected" true (kept.mention_delivery = Mention_rejected);
+    check int "marker cleared" 0 (reconcile ()).outbox_rows;
+    check bool "matching local marker is gone" false (Sys.file_exists marker);
+    ignore (Workspace.gc config ~days:1 ());
+    check (list string) "settled history can expire" []
+      (contents (Workspace.get_all_messages_raw config ~since_seq:0)))
+
+let gc_with_memory f =
+  with_workspace (fun _env filesystem ->
+    let memory, backend = memory_config filesystem in
+    let state = Workspace_utils.state_path filesystem in
+    put_memory memory backend state (In_channel.with_open_bin state In_channel.input_all);
+    copy_initial_backlog filesystem memory backend;
+    f memory)
+
+let disputed_marker conflict config =
+  let module B = Workspace_broadcast in
+  let deliveries = ref 0 in
+  let previous = B.For_testing.replace_on_broadcast_mention (fun _ ->
+    incr deliveries;
+    B.Deferred Handler_unavailable) in
+  Fun.protect ~finally:(fun () -> B.set_on_broadcast_mention previous) (fun () ->
+    let from_agent = "sender_with_names" and content = "@gemini already delivered" in
+    let request_id = Workspace_request_id.(create () |> to_string) in
+    let send () = B.broadcast_once ~request_id config ~from_agent ~content in
+    ignore (send () |> Result.get_ok);
+    let messages () = Workspace.get_all_messages_raw config ~since_seq:0 in
+    let pending = match messages () with
+      | [message] -> message
+      | _ -> fail "one committed message" in
+    let dir = Workspace_utils.messages_dir config in
+    let path = match Workspace_utils.list_dir config dir
+        |> List.filter (fun name -> Option.is_some (Workspace_utils.message_seq_of_filename name)) with
+      | [name] -> Filename.concat dir name
+      | _ -> fail "one committed filename" in
+    let marker = Filename.concat
+      (Filename.concat (Workspace_utils.masc_dir config) B.mention_outbox_dirname)
+      (request_id ^ ".json") in
+    let rejected = {pending with mention_delivery = Mention_rejected} in
+    let changed, committed = match conflict with
+      | `Number -> {pending with seq = pending.seq + 1}, rejected
+      | `Sender -> {pending with from_agent = "other"}, rejected
+      | `Passive -> pending, {pending with mention_delivery = Mention_passive}
+      | `Origin ->
+          let tagged = {pending with sender_origin = Some External_request} in
+          {tagged with routing = Routing_unrecorded}, {tagged with routing = Exact_keeper}
+      | `Retry -> {pending with routing = Exact_keeper}, pending
+    in
+    let save file message =
+      Workspace_utils.write_json_result config file (Masc_domain.message_to_yojson message)
+      |> Result.get_ok in
+    save path committed;
+    save marker changed;
+    deliveries := 0;
+    let report = B.reconcile_pending_mentions config |> Result.get_ok in
+    check int "recovery left the disputed delivery alone" 0 !deliveries;
+    ignore (send ());
+    check int "no disputed wake" 0 !deliveries;
+    check int "reported conflict" 1 report.corrupt_rows;
+    check bool "no new row or status overwrite" true (messages () = [committed]);
+    check int "disputed marker retained" 1
+      (B.reconcile_pending_mentions config |> Result.get_ok).outbox_rows)
+
+let terminal_replay config =
+  let module B = Workspace_broadcast in
+  let initially = ref true and wakes = ref 0 and projected = ref 0 in
+  let previous = B.For_testing.replace_on_broadcast_mention (fun delivery ->
+      if !initially then B.Rejected Target_not_configured
+      else match delivery.mention_delivery with
+        | Rejected _ -> incr projected; delivery.mention_delivery
+        | Pending | Accepted | Already_accepted | Deferred _ | Passive ->
+            incr wakes; B.Accepted) in
+  Fun.protect ~finally:(fun () -> B.set_on_broadcast_mention previous) (fun () ->
+    let id () = Workspace_request_id.(create () |> to_string) in
+    let primary = id () and extra = id () and exact = id () in
+    let from_agent = "sender" in
+    let check_rejected result =
+      let delivery : B.broadcast_delivery = Result.get_ok result in
+      match delivery.mention_delivery with
+      | Rejected _ -> ()
+      | Accepted | Already_accepted | Deferred _ | Pending | Passive ->
+          fail "a rejected request changed its decision" in
+    let send () =
+      let named = Keeper_id.Keeper_name.of_string "alpha" |> Result.get_ok in
+      B.broadcast_once ~request_id:primary config ~from_agent ~content:"@alpha hello"
+      |> check_rejected;
+      B.broadcast_once ~request_id:extra config ~from_agent ~content:"@alpha @beta hello"
+      |> check_rejected;
+      B.broadcast_once_to_keeper ~request_id:exact ~recipient:named config ~from_agent ~content:"hello"
+      |> check_rejected in
+    send ();
+    initially := false;
+    send ();
+    check int "a later registration cannot revive an old rejection" 0 !wakes;
+    check int "the context recipient still has a projection" 1 !projected)
+
+let disputed_predecessor config =
+  let module B = Workspace_broadcast in
+  let wakes = ref [] in
+  let previous = B.For_testing.replace_on_broadcast_mention (fun receipt ->
+    wakes := receipt.request_id :: !wakes;
+    B.Deferred Handler_unavailable) in
+  Fun.protect ~finally:(fun () -> B.set_on_broadcast_mention previous) (fun () ->
+    let from_agent = "sender" in
+    let send request_id content =
+      B.broadcast_once ~request_id config ~from_agent ~content |> Result.get_ok in
+    let id () = Workspace_request_id.(create () |> to_string) in
+    let first = id () and second = id () in
+    ignore (send first "@alpha first");
+    let row = match Workspace.get_all_messages_raw config ~since_seq:0 with
+      | [message] -> message
+      | _ -> fail "one pending row" in
+    let marker = Filename.concat
+      (Filename.concat (Workspace_utils.masc_dir config) B.mention_outbox_dirname)
+      (first ^ ".json") in
+    let changed = {row with mention = Some "beta"; seq = row.seq + 2} in
+    Workspace_utils.write_json_result config marker (Masc_domain.message_to_yojson changed)
+    |> Result.get_ok;
+    wakes := [];
+    ignore (send second "@alpha later");
+    ignore (send second "@alpha later");
+    ignore (send (id ()) "@beta later");
+    check (list string) "neither disputed recipient can be overtaken" [] !wakes;
+    let third = id () in
+    ignore (send third "@gamma independent");
+    check (list string) "unrelated recipient can proceed" [third] !wakes)
+
+let tied_pending_requests config =
+  let module B = Workspace_broadcast in
+  let called = ref [] in
+  let first = "wmsg-" ^ String.make 32 'a' and second = "wmsg-" ^ String.make 32 'b' in
+  let previous = B.For_testing.replace_on_broadcast_mention (fun receipt ->
+    called := receipt.request_id :: !called;
+    B.Deferred Handler_unavailable) in
+  Fun.protect ~finally:(fun () -> B.set_on_broadcast_mention previous) (fun () ->
+    let send request_id = B.broadcast_once ~request_id config
+        ~from_agent:"sender" ~content:"@alpha one slot" |> Result.get_ok in
+    ignore (send first);
+    let original = match Workspace.get_all_messages_raw config ~since_seq:0 with
+      | [message] -> message
+      | _ -> fail "one pending row" in
+    let copy = Masc_domain.message_to_yojson {original with request_id = second} in
+    let marker = Filename.concat
+      (Filename.concat (Workspace_utils.masc_dir config) B.mention_outbox_dirname)
+      (second ^ ".json") in
+    let committed = Filename.concat (Workspace_utils.messages_dir config)
+        (Printf.sprintf "%09d_sender_%s%s" original.seq second Workspace_utils.committed_message_suffix) in
+    List.iter (fun path -> Workspace_utils.write_json_result config path copy |> Result.get_ok)
+      [marker; committed];
+    called := [];
+    let outcome = send second in
+    check (list string) "only the earlier request runs on retry" [first] !called;
+    check bool "second waits" true (outcome.mention_delivery = B.Deferred Predecessor_pending);
+    called := [];
+    ignore (B.reconcile_pending_mentions config |> Result.get_ok);
+    check (list string) "full reconciliation chooses the same predecessor" [first] !called)
+
+let dispute_cases =
+  List.concat_map (fun (name, conflict) ->
+    [ test_case (name ^ " in memory") `Quick (fun () -> gc_with_memory (disputed_marker conflict))
+    ; test_case (name ^ " on disk") `Quick (fun () ->
+        with_workspace (fun _ config -> disputed_marker conflict config))
+    ])
+    ["other sequence", `Number; "other sender", `Sender; "passive receipt", `Passive;
+     "text address at retry", `Origin; "direct retry", `Retry]
+
+let settle_with_divergent_mirror () =
+  gc_with_memory (fun config ->
+    let module B = Workspace_broadcast in
+    let dir = Filename.concat (Workspace_utils.masc_dir config) B.mention_outbox_dirname in
+    let file id = Filename.concat dir (id ^ ".json") in
+    let replaced = "independent document" in
+    let previous = B.For_testing.replace_on_broadcast_mention (fun receipt ->
+      Out_channel.with_open_bin (file receipt.request_id) (fun oc -> output_string oc replaced);
+      B.Accepted) in
+    let receipt = Fun.protect ~finally:(fun () -> B.set_on_broadcast_mention previous)
+        (fun () -> Workspace.broadcast ~audience:B.System_record config ~from_agent:"sender"
+          ~content:"@gemini retain other bytes" |> Result.get_ok) in
+    check int "authoritative marker cleared" 0
+      (B.reconcile_pending_mentions config |> Result.get_ok).outbox_rows;
+    check string "different local bytes remain" replaced
+      (In_channel.with_open_bin (file receipt.request_id) In_channel.input_all))
+
+let gc_keeps_open_task_messages () =
+  gc_with_memory (fun config ->
+    let task_id = create_task config "retain the evidence" in
+    let text = "keep this for " ^ task_id in
+    let recent = contents (Workspace.get_all_messages_raw config ~since_seq:0) in
+    write_message config 2 text;
+    write_message config 3 "unrelated old record";
+    ignore (Workspace.gc config ~days:1 ());
+    check (list string) "the open task's evidence and recent announcements" (recent @ [text])
+      (contents (Workspace.get_all_messages_raw config ~since_seq:0)))
+
+let gc_rejects_ambiguous_message_locations () =
+  gc_with_memory (fun config ->
+    let directory = Workspace_utils.messages_dir config in
+    let target = directory ^ ".other" in
+    write_message config 1 "confirmed";
+    let path = message_path config 1 in
+    Workspace_utils.write_json config path (Workspace_utils.read_json config path);
+    Unix.rename directory target;
+    Unix.symlink target directory;
+    Fun.protect ~finally:(fun () -> Unix.unlink directory; Unix.rename target directory) (fun () ->
+      ignore (Workspace.gc config ~days:1 ());
+      check bool "local message preserved" true (Sys.file_exists path);
+      check (list string) "a refused directory is not an absent mirror" ["confirmed"]
+        (contents (Workspace.get_all_messages_raw config ~since_seq:0))))
+
+let gc_skips_disputed_names_and_interrupted_removals () =
+  with_workspace (fun _env config ->
+    write_message config 1 "disputed";
+    write_message config 2 "incomplete";
+    write_message config 3 "ordinary";
+    let id = Workspace_request_id.create () |> Workspace_request_id.to_string in
+    let dir = Workspace_utils.messages_dir config in
+    let disputed = Filename.concat dir ("000000001_sender_" ^ id ^ Workspace_utils.committed_message_suffix) in
+    Unix.rename (message_path config 1) disputed;
+    let incomplete = message_path config 2 in
+    let held = Filename.chop_suffix incomplete Workspace_utils.committed_message_suffix ^ ".retiring" in
+    Fs_compat.save_file held "interrupted";
+    ignore (Workspace.gc config ~days:1 ());
+    check bool "a current filename cannot authorize someone else's message" true (Sys.file_exists disputed);
+    check bool "public message retained" true (Sys.file_exists incomplete);
+    check string "previous capture unchanged" "interrupted" (Fs_compat.load_file held);
+    check bool "unrelated expiry can still finish" false (Sys.file_exists (message_path config 3)))
+
+let gc_in_linked_workspace () =
+  with_workspace (fun _env config ->
+    let root = Workspace_utils.masc_dir config in
+    let runtime = Filename.concat config.base_path "runtime" in
+    Unix.rename root runtime;
+    Unix.symlink runtime root;
+    Fun.protect ~finally:(fun () -> Unix.unlink root; Unix.rename runtime root) (fun () ->
+      write_message config 1 "in linked workspace";
+      let path = message_path config 1 in
+      check bool "record written" true (Sys.file_exists path);
+      ignore (Workspace.gc config ~days:1 ());
+      check bool "expired at the recorded root" false (Sys.file_exists path);
+      check string "workspace link unchanged" runtime (Unix.readlink root)))
+
+let initialization_observes_external_removal () =
+  with_workspace (fun _env config ->
+    let path = Workspace_utils.state_path config in
+    check bool "initialized before rename" true (Workspace_utils.is_initialized config);
+    Sys.rename path (path ^ ".saved");
+    check bool "immediately absent" false (Workspace_utils.is_initialized config))
+
+let initialization_observes_external_publication () =
+  with_workspace (fun _env config ->
+    let path = Workspace_utils.state_path config in
+    Sys.rename path (path ^ ".saved");
+    check bool "absent before publish" false (Workspace_utils.is_initialized config);
+    Sys.rename (path ^ ".saved") path;
+    check bool "immediately present" true (Workspace_utils.is_initialized config))
+
 let initialization_gate_uses_the_selected_backend () =
   with_workspace (fun _env filesystem ->
     let empty_memory, _ = memory_config filesystem in
     let initialized_memory, backend = memory_config filesystem in
     put_memory initialized_memory backend (Workspace_utils.state_path filesystem) "{}";
-    Workspace_utils.invalidate_initialized_cache ();
     check bool "filesystem is initialized" true (Workspace_utils.is_initialized filesystem);
     check bool "empty memory is not initialized after filesystem" false
       (Workspace_utils.is_initialized empty_memory);
     (match Workspace_utils.ensure_initialized empty_memory with
      | () -> fail "empty memory passed the initialization gate"
      | exception Workspace_utils.Not_initialized -> ());
-    Workspace_utils.invalidate_initialized_cache ();
     check bool "empty memory remains uninitialized" false (Workspace_utils.is_initialized empty_memory);
     check bool "filesystem is initialized after memory" true (Workspace_utils.is_initialized filesystem);
     check bool "second memory instance is initialized" true (Workspace_utils.is_initialized initialized_memory);
@@ -377,6 +817,35 @@ let () =
       ; test_case "prepared reads follow the cached filesystem snapshot" `Quick
           prepared_reads_follow_the_cached_filesystem_snapshot
       ]
+    ; "messages",
+      dispute_cases @
+      [ test_case "terminal replay in memory" `Quick (fun () -> gc_with_memory terminal_replay)
+      ; test_case "terminal replay on disk" `Quick
+          (fun () -> with_workspace (fun _ config -> terminal_replay config))
+      ; test_case "same sequence in memory" `Quick (fun () -> gc_with_memory tied_pending_requests)
+      ; test_case "same sequence on disk" `Quick
+          (fun () -> with_workspace (fun _ config -> tied_pending_requests config))
+      ; test_case "disputed ordering in memory" `Quick (fun () -> gc_with_memory disputed_predecessor)
+      ; test_case "disputed ordering on disk" `Quick
+          (fun () -> with_workspace (fun _ config -> disputed_predecessor config))
+      ; test_case "latest from the selected store" `Quick one_backend_per_message_window
+      ; test_case "cursor and filter" `Quick memory_message_cursors
+      ; test_case "dashboard observation" `Quick memory_message_overview
+      ; test_case "changed message retained" `Quick replacement_while_expiring
+      ; test_case "retention follows the selected store" `Quick gc_uses_the_selected_store
+      ; test_case "independent outbox mirror" `Quick settle_with_divergent_mirror
+      ; test_case "outbox receipt in memory" `Quick (fun () -> gc_with_memory gc_retains_delivery_evidence)
+      ; test_case "outbox receipt on disk" `Quick (fun () -> with_workspace (fun _ config -> gc_retains_delivery_evidence config))
+      ; test_case "messages for open tasks" `Quick gc_keeps_open_task_messages
+      ; test_case "refused mirror directory" `Quick gc_rejects_ambiguous_message_locations
+      ; test_case "disputed filename and prior capture" `Quick gc_skips_disputed_names_and_interrupted_removals
+      ; test_case "linked workspace" `Quick gc_in_linked_workspace
+      ; test_case "task retention uses recorded instants" `Quick archive_requires_a_recorded_instant
+      ; test_case "expiry requires a committed time" `Quick gc_requires_a_message_and_recorded_time
+      ]
     ; "initialization",
-      [ test_case "gate follows the selected backend" `Quick initialization_gate_uses_the_selected_backend ]
+      [ test_case "gate follows the selected backend" `Quick initialization_gate_uses_the_selected_backend
+      ; test_case "external removal" `Quick initialization_observes_external_removal
+      ; test_case "external publication" `Quick initialization_observes_external_publication
+      ]
     ]

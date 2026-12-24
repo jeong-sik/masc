@@ -3,7 +3,7 @@ rfc: "lane-row-offers-actions-filled-from-its-own-fields"
 title: "lane 결과 행은 자기 값으로 채운 동작을 내고, 사람은 남은 칸만 채운다"
 status: Active
 created: 2026-11-13
-updated: 2026-11-16
+updated: 2026-12-23
 author: claude
 supersedes: []
 superseded_by: null
@@ -310,7 +310,7 @@ L6 은 2026-11-15 에 더했다. L1~L4 와 따로 열고, 설치 양식만 바�
 | L3a | #51874 | lib: 판정 다시 읽기(`snapshot_of_json`), 행 값으로 채우기(`fill`), readings 의 타입 있는 이유 | 판정을 쓰고 다시 읽은 값이 같음, 채우기의 네 이유 |
 | L3b | #51876 | TUI 행 동작: 동작 목록, 대상 instance, 보낼 때 행 다시 읽기, 패키지의 동작 도구 이름 | 보낸 요청의 `action` 과 instance, 바뀐 행의 거절 |
 | L4 | #51892 | operator-quiz 0.3.3, 안내서 | `addons/tests` 의 schema·projection 시험, 라이브에서 이의 한 번 |
-| L5 | | 대시보드 동작 판 (방향) | 따로 RFC 또는 PR |
+| L5 | #62068 | 대시보드: 행 동작을 선언한 lane 의 행 목록과 단추, 남은 칸만 묻는 창. 행 값이 칸 schema 에 맞지 않는 경우(§2.4)는 아직 보낸 뒤에 서버가 거절한다 | 보낸 요청의 `action` 과 instance, 값이 바뀐 행의 거절, 새로고침 실패 뒤에도 남는 글 |
 | L6 | #52328 (이슈 #52310) | TUI 설치 양식: 갈래마다 이름이 다른 바인딩의 뿌리를 갈래마다 편다(§2.5) | 초안 TOML 의 `binding` 이 고른 갈래의 값, 갈래를 바꾼 뒤의 초안, 갈래 없는 바인딩과 묶지 않는 바인딩의 초안이 그대로 |
 
 ## 4. hard cut

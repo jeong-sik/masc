@@ -5,21 +5,17 @@ type failure = {
 
 type status =
   | Working
-  | Input_required
   | Completed of Yojson.Safe.t
   | Failed of failure
-  | Cancelled
 
 let status_wire_name = function
   | Working -> "working"
-  | Input_required -> "input_required"
   | Completed _ -> "completed"
   | Failed _ -> "failed"
-  | Cancelled -> "cancelled"
 
 let is_terminal = function
-  | Working | Input_required -> false
-  | Completed _ | Failed _ | Cancelled -> true
+  | Working -> false
+  | Completed _ | Failed _ -> true
 
 type owner = {
   workspace : string;
@@ -58,7 +54,7 @@ let error_to_string = function
     Printf.sprintf "MCP task %s record is unreadable: %s" task_id reason
 
 let default_poll_interval_ms = 1000
-let schema = "masc.mcp_task.v1"
+let schema = "masc.mcp_task.v2"
 let id_prefix = "mcptask-"
 let id_hex_bytes = 16
 
@@ -84,16 +80,17 @@ let store_dir ~base_path =
 let record_path ~base_path task_id =
   Filename.concat (store_dir ~base_path) (task_id ^ ".json")
 
+let work_lock_path ~base_path task_id =
+  Filename.concat (store_dir ~base_path) (task_id ^ ".lock")
+
 (* --- codec --------------------------------------------------------------- *)
 
 let status_to_json = function
   | Working -> `Assoc [ "kind", `String "working" ]
-  | Input_required -> `Assoc [ "kind", `String "input_required" ]
   | Completed result -> `Assoc [ "kind", `String "completed"; "result", result ]
   | Failed { code; message } ->
     `Assoc
       [ "kind", `String "failed"; "code", `Int code; "message", `String message ]
-  | Cancelled -> `Assoc [ "kind", `String "cancelled" ]
 
 let record_to_json r =
   `Assoc
@@ -127,8 +124,6 @@ let status_of_json ~corrupt json =
     let* kind = string_field ~corrupt fields "kind" in
     (match kind with
      | "working" -> Ok Working
-     | "input_required" -> Ok Input_required
-     | "cancelled" -> Ok Cancelled
      | "completed" ->
        (match field fields "result" with
         | Some result -> Ok (Completed result)
@@ -148,7 +143,9 @@ let record_of_json ~task_id json =
   | `Assoc fields ->
     let* stored_schema = string_field ~corrupt fields "schema" in
     if not (String.equal stored_schema schema) then
-      Error (corrupt (Printf.sprintf "unknown schema %S" stored_schema))
+      (* Another shape of this record is not carried over. Its id answers like
+         one that was never issued. *)
+      Error (Not_found task_id)
     else
       let* stored_id = string_field ~corrupt fields "task_id" in
       if not (String.equal stored_id task_id) then
@@ -247,9 +244,34 @@ let read_owned ~base_path ~owner task_id =
   let* () = authorize_owner ~owner r in
   Ok r
 
+(* --- work lock ------------------------------------------------------------ *)
+
+let remove_work_lock ~base_path task_id =
+  match Unix.unlink (work_lock_path ~base_path task_id) with
+  | () | (exception Unix.Unix_error (Unix.ENOENT, _, _)) -> ()
+  | exception Unix.Unix_error (err, fn, arg) ->
+    Log.Mcp.warn "MCP task %s lock file not removed: %s" task_id
+      (error_to_string (filesystem_error err fn arg))
+
+let hold_work_lock ~sw ~base_path task_id =
+  let lock_path = work_lock_path ~base_path task_id in
+  match
+    Unix.close
+      (Unix.openfile lock_path
+         [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL; Unix.O_CLOEXEC ]
+         0o600)
+  with
+  | exception Unix.Unix_error (err, fn, arg) -> Error (filesystem_error err fn arg)
+  | () ->
+    (match File_lock_eio.acquire_liveness_lock ~sw ~lock_path with
+     | Ok () -> Ok ()
+     | Error e ->
+       remove_work_lock ~base_path task_id;
+       Error (Storage_failed (File_lock_eio.durable_lock_error_to_string e)))
+
 (* --- operations ---------------------------------------------------------- *)
 
-let create ~base_path ~owner ~tool_name ~now =
+let create ~sw ~base_path ~owner ~tool_name ~now =
   let r =
     { task_id = id_prefix ^ Random_id.hex ~bytes:id_hex_bytes
     ; owner
@@ -262,46 +284,19 @@ let create ~base_path ~owner ~tool_name ~now =
     }
   in
   let* () = prepare_store ~base_path in
-  with_store_lock ~base_path (fun () ->
-    match read_record ~base_path r.task_id with
-    | Error (Not_found _) -> write_record ~base_path r
-    | Ok _ -> Error (Storage_failed "MCP task id already exists")
-    | Error (Invalid_task_id _ | Already_terminal _ | Storage_failed _ | Corrupt_record _)
-      as failure -> failure)
+  let* () = hold_work_lock ~sw ~base_path r.task_id in
+  let created =
+    with_store_lock ~base_path (fun () ->
+      match read_record ~base_path r.task_id with
+      | Error (Not_found _) -> write_record ~base_path r
+      | Ok _ -> Error (Storage_failed "MCP task id already exists")
+      | Error (Invalid_task_id _ | Already_terminal _ | Storage_failed _ | Corrupt_record _)
+        as failure -> failure)
+  in
+  if Result.is_error created then remove_work_lock ~base_path r.task_id;
+  created
 
 let get ~base_path ~owner task_id = read_owned ~base_path ~owner task_id
-
-let list ~base_path ~owner =
-  let dir = store_dir ~base_path in
-  match Sys.readdir dir with
-  | exception Sys_error _ when not (Sys.file_exists dir) -> Ok []
-  | exception Sys_error reason -> Error (Storage_failed reason)
-  | names ->
-    let ids =
-      Array.to_list names
-      |> List.filter_map (fun name ->
-        match Filename.chop_suffix_opt ~suffix:".json" name with
-        | None -> None
-        | Some id ->
-          (match validate_task_id id with
-           | Ok id -> Some id
-           | Error _ -> None))
-    in
-    let rec collect acc = function
-      | [] -> Ok acc
-      | id :: rest ->
-        let* r = read_record ~base_path id in
-        if owner_equal r.owner owner then collect (r :: acc) rest
-        else collect acc rest
-    in
-    let* records = collect [] ids in
-    Ok
-      (List.sort
-         (fun a b ->
-            match String.compare b.created_at a.created_at with
-            | 0 -> String.compare a.task_id b.task_id
-            | c -> c)
-         records)
 
 let update ~base_path ~task_id ~authorize ~now ?status_message status =
   let* task_id = validate_task_id task_id in
@@ -315,33 +310,73 @@ let update ~base_path ~task_id ~authorize ~now ?status_message status =
         { r with status; status_message; updated_at = now })
 
 let transition ~base_path ~task_id ?status_message ~now status =
-  update ~base_path ~task_id ~authorize:(fun _ -> Ok ()) ~now ?status_message status
+  let* r =
+    update ~base_path ~task_id ~authorize:(fun _ -> Ok ()) ~now ?status_message status
+  in
+  (* Only a finished record may lose its lock file: a missing one means that
+     nobody is working. *)
+  if is_terminal r.status then remove_work_lock ~base_path r.task_id;
+  Ok r
 
-let cancel ~base_path ~owner ~task_id ~now =
+let interrupted =
+  Failed
+    { code = Mcp_error_code.to_wire_code Mcp_error_code.Internal_error
+    ; message = "The server could not record a result. The work may have run."
+    }
+
+let poll ~base_path ~owner ~now task_id =
+  let* r = read_owned ~base_path ~owner task_id in
+  if is_terminal r.status then Ok r
+  else
+    let task_id = r.task_id in
+    let end_abandoned () =
+      match transition ~base_path ~task_id ~now interrupted with
+      | Ok _ as failed -> failed
+      | Error (Already_terminal _) ->
+        (* The work finished after the first read. The check made this lock
+           file again. *)
+        remove_work_lock ~base_path task_id;
+        read_owned ~base_path ~owner task_id
+      | Error (Invalid_task_id _ | Not_found _ | Storage_failed _ | Corrupt_record _) as e ->
+        e
+    in
+    match
+      File_lock_eio.try_with_liveness_lock
+        ~lock_path:(work_lock_path ~base_path task_id)
+        end_abandoned
+    with
+    | Ok File_lock_eio.Held_elsewhere -> Ok r
+    | Ok (File_lock_eio.Claimed outcome) -> outcome
+    | Error e ->
+      (* A task that finishes during the check takes its lock file away, which
+         the check reports as an error. Only the record tells that apart. *)
+      let* again = read_owned ~base_path ~owner task_id in
+      if is_terminal again.status then Ok again
+      else Error (Storage_failed (File_lock_eio.durable_lock_error_to_string e))
+
+let cancel_requested_message =
+  "Cancellation received. The work is not stopped; its actual result will be recorded here."
+
+let request_cancel ~base_path ~owner ~task_id ~now =
   update ~base_path ~task_id ~authorize:(authorize_owner ~owner) ~now
-    ~status_message:"cancelled by the client" Cancelled
+    ~status_message:cancel_requested_message Working
 
-type result_view =
-  | Result_ready of Yojson.Safe.t
-  | Result_error of failure
-  | Result_cancelled
-  | Result_pending of status
-
-let result_view r =
-  match r.status with
-  | Completed result -> Result_ready result
-  | Failed failure -> Result_error failure
-  | Cancelled -> Result_cancelled
-  | (Working | Input_required) as status -> Result_pending status
-
-let to_task_json r =
-  `Assoc
-    ([ "taskId", `String r.task_id; "status", `String (status_wire_name r.status) ]
-     @ (match r.status_message with
-       | None -> []
-       | Some m -> [ "statusMessage", `String m ])
-     @ [ "createdAt", `String r.created_at
-       ; "lastUpdatedAt", `String r.updated_at
-       ; "ttl", `Null
-       ; "pollInterval", `Int r.poll_interval_ms
-       ])
+let task_fields r =
+  let status_message, outcome =
+    match r.status with
+    | Working -> r.status_message, []
+    | Completed result -> r.status_message, [ "result", result ]
+    | Failed { code; message } ->
+      ( Some (Option.value r.status_message ~default:message)
+      , [ "error", `Assoc [ "code", `Int code; "message", `String message ] ] )
+  in
+  [ "taskId", `String r.task_id; "status", `String (status_wire_name r.status) ]
+  @ (match status_message with
+     | None -> []
+     | Some m -> [ "statusMessage", `String m ])
+  @ [ "createdAt", `String r.created_at
+    ; "lastUpdatedAt", `String r.updated_at
+    ; "ttlMs", `Null
+    ; "pollIntervalMs", `Int r.poll_interval_ms
+    ]
+  @ outcome

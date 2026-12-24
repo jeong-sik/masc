@@ -116,22 +116,6 @@ val stats : store -> Yojson.Safe.t
     [backend = "jsonl"].  Consumed by the operator
     dashboard's at-a-glance health card. *)
 
-(** {1 JSONL row decoders} *)
-
-val visibility_of_string : string -> visibility option
-(** Re-export of {!Board_core_classify.visibility_of_string}.
-    Pinned at this layer so callers reach it via the
-    {!Board} facade unchanged. *)
-
-val post_of_yojson : Yojson.Safe.t -> post option
-(** Decodes one row emitted by the current {!post_to_yojson} writer.  Returns
-    [None] unless the field set, JSON types, identifiers, derived values, and
-    optional typed objects match that current wire shape exactly. *)
-
-val comment_of_yojson : Yojson.Safe.t -> comment option
-(** Decodes one row emitted by the current {!comment_to_yojson} writer, with
-    the same exact current-wire contract as {!post_of_yojson}. *)
-
 (** {1 Mutation helpers} *)
 
 val set_pinned :

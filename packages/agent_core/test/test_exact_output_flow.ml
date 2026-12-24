@@ -1878,7 +1878,7 @@ let test_measured_token_capacity_admits_and_rejects () =
     cases
 ;;
 
-let test_measurement_receipt_codec_and_transition () =
+let test_measurement_receipt_codec () =
   let response =
     {|{"id":"msg-flow","type":"message","role":"assistant","model":"flow","content":[{"type":"text","text":"{\"name\":\"accepted\"}"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}|}
   in
@@ -1966,59 +1966,16 @@ let test_measurement_receipt_codec_and_transition () =
     (EO.measurement_receipt_catalog_evidence_sha256 decoded_terminal);
   check
     bool
-    "first callback is dispatch intent"
+    "the first callback carries the committed dispatch intent"
     true
-    (match EO.classify_measurement_receipt_transition ~previous:None ~incoming:intent with
-     | EO.Measurement_dispatch_intent -> true
-     | _ -> false);
+    (intent.phase = EO.Measurement_fence_committed
+     && intent.dispatch = EO.Measurement_dispatch_unknown
+     && Option.is_none intent.outcome);
   check
     bool
-    "same dispatch intent is idempotent"
+    "the second callback carries the terminal outcome"
     true
-    (match
-       EO.classify_measurement_receipt_transition
-         ~previous:(Some intent)
-         ~incoming:decoded_intent
-     with
-     | EO.Measurement_idempotent_replay -> true
-     | _ -> false);
-  check
-    bool
-    "terminal callback advances the same operation"
-    true
-    (match
-       EO.classify_measurement_receipt_transition
-         ~previous:(Some decoded_intent)
-         ~incoming:decoded_terminal
-     with
-     | EO.Measurement_terminal_advance -> true
-     | _ -> false);
-  check
-    bool
-    "same terminal evidence is idempotent"
-    true
-    (match
-       EO.classify_measurement_receipt_transition
-         ~previous:(Some terminal)
-         ~incoming:decoded_terminal
-     with
-     | EO.Measurement_idempotent_replay -> true
-     | _ -> false);
-  check
-    bool
-    "terminal to intent is a typed monotonicity conflict"
-    true
-    (match
-       EO.classify_measurement_receipt_transition
-         ~previous:(Some terminal)
-         ~incoming:intent
-     with
-     | EO.Measurement_transition_conflict
-         (EO.Measurement_phase_regression
-            { previous_phase = EO.Measurement_terminal
-            ; incoming_phase = EO.Measurement_fence_committed
-            }) -> true
-     | _ -> false);
+    (terminal.phase = EO.Measurement_terminal && Option.is_some terminal.outcome);
   let rewrite_field encoded name replacement =
     match Yojson.Safe.from_string encoded with
     | `Assoc fields ->
@@ -2065,18 +2022,6 @@ let test_measurement_receipt_codec_and_transition () =
   (match EO.measurement_receipt_snapshot_of_string future with
    | Error (EO.Measurement_receipt_snapshot_unsupported_version 2) -> ()
    | Ok _ | Error _ -> fail "future receipt version did not fail closed");
-  check
-    bool
-    "terminal evidence cannot initialize a dispatch journal"
-    true
-    (match
-       EO.classify_measurement_receipt_transition
-         ~previous:None
-         ~incoming:decoded_terminal
-     with
-     | EO.Measurement_transition_conflict
-         (EO.Measurement_invalid_commit_phase EO.Measurement_terminal) -> true
-     | _ -> false);
   let rewrite_with_integrity encoded name replacement =
     match Yojson.Safe.from_string encoded with
     | `Assoc fields ->
@@ -2101,139 +2046,7 @@ let test_measurement_receipt_codec_and_transition () =
   in
   (match EO.measurement_receipt_snapshot_of_string inconsistent with
    | Error (EO.Measurement_receipt_snapshot_invalid_field "receipt_state") -> ()
-   | Ok _ | Error _ -> fail "internally inconsistent receipt did not fail closed");
-  let other_operation =
-    rewrite_with_integrity intent_encoded "operation_id" (`String "other-operation")
-    |> decode "other operation"
-  in
-  check
-    bool
-    "operation mismatch is typed"
-    true
-    (match
-       EO.classify_measurement_receipt_transition
-         ~previous:(Some intent)
-         ~incoming:other_operation
-     with
-     | EO.Measurement_transition_conflict EO.Measurement_operation_mismatch -> true
-     | _ -> false);
-  let other_binding =
-    rewrite_with_integrity
-      intent_encoded
-      "candidate_binding_sha256"
-      (`String (String.make 64 'a'))
-    |> decode "other binding"
-  in
-  check
-    bool
-    "operation binding mismatch is typed"
-    true
-    (match
-       EO.classify_measurement_receipt_transition
-         ~previous:(Some intent)
-         ~incoming:other_binding
-     with
-     | EO.Measurement_transition_conflict EO.Measurement_operation_binding_mismatch ->
-       true
-     | _ -> false);
-  let check_catalog_binding_conflict label field replacement =
-    let incoming =
-      rewrite_with_integrity intent_encoded field (`String replacement) |> decode label
-    in
-    check
-      bool
-      label
-      true
-      (match
-         EO.classify_measurement_receipt_transition ~previous:(Some intent) ~incoming
-       with
-       | EO.Measurement_transition_conflict EO.Measurement_operation_binding_mismatch ->
-         true
-       | _ -> false)
-  in
-  check_catalog_binding_conflict
-    "catalog generation mismatch is binding conflict"
-    "catalog_generation_fingerprint"
-    (String.make 64 'b');
-  check_catalog_binding_conflict
-    "catalog evidence mismatch is binding conflict"
-    "catalog_evidence_sha256"
-    (String.make 64 'c');
-  let wire_started =
-    intent_encoded
-    |> fun encoded ->
-    rewrite_with_integrity encoded "phase" (`String "wire_started")
-    |> fun encoded ->
-    rewrite_with_integrity encoded "dispatch" (`String "dispatch_started")
-    |> decode "wire started"
-  in
-  let no_dispatch_intent =
-    rewrite_with_integrity intent_encoded "dispatch" (`String "no_dispatch")
-    |> decode "no-dispatch fence"
-  in
-  let check_invalid_previous label previous expected_phase expected_dispatch =
-    check
-      bool
-      label
-      true
-      (match
-         EO.classify_measurement_receipt_transition
-           ~previous:(Some previous)
-           ~incoming:terminal
-       with
-       | EO.Measurement_transition_conflict
-           (EO.Measurement_invalid_previous_boundary { phase; dispatch; outcome = None })
-         -> phase = expected_phase && dispatch = expected_dispatch
-       | _ -> false)
-  in
-  check_invalid_previous
-    "wire-started previous boundary fails closed"
-    wire_started
-    EO.Measurement_wire_started
-    EO.Measurement_dispatch_started;
-  check_invalid_previous
-    "no-dispatch fence previous boundary fails closed"
-    no_dispatch_intent
-    EO.Measurement_fence_committed
-    EO.No_measurement_dispatch;
-  check
-    bool
-    "wire-started incoming snapshot is not a durable commit"
-    true
-    (match
-       EO.classify_measurement_receipt_transition
-         ~previous:(Some intent)
-         ~incoming:wire_started
-     with
-     | EO.Measurement_transition_conflict
-         (EO.Measurement_invalid_commit_phase EO.Measurement_wire_started) -> true
-     | _ -> false);
-  let conflicting_terminal =
-    rewrite_with_integrity terminal_encoded "outcome" (`String "cancelled")
-    |> decode "conflicting terminal"
-  in
-  check
-    bool
-    "terminal evidence conflict fails closed"
-    true
-    (match
-       EO.classify_measurement_receipt_transition
-         ~previous:(Some terminal)
-         ~incoming:conflicting_terminal
-     with
-     | EO.Measurement_transition_conflict EO.Measurement_evidence_conflict -> true
-     | _ -> false);
-  let conflicting_intent =
-    rewrite_with_integrity intent_encoded "dispatch" (`String "no_dispatch")
-    |> decode "conflicting intent"
-  in
-  match
-    EO.classify_measurement_receipt_transition
-      ~previous:(Some intent)
-      ~incoming:conflicting_intent
-  with
-  | EO.Measurement_transition_conflict EO.Measurement_evidence_conflict -> ()
-  | _ -> fail "same-phase conflicting evidence was not typed"
+   | Ok _ | Error _ -> fail "internally inconsistent receipt did not fail closed")
 ;;
 
 let test_measurement_fence_rejection_is_terminal_without_wire () =
@@ -6908,9 +6721,9 @@ let () =
             `Quick
             test_measured_token_capacity_admits_and_rejects
         ; test_case
-            "measurement receipt codec and monotonic transition"
+            "measurement receipt codec"
             `Quick
-            test_measurement_receipt_codec_and_transition
+            test_measurement_receipt_codec
         ; test_case
             "measurement fence rejection is terminal without wire"
             `Quick

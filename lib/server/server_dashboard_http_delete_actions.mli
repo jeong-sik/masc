@@ -4,7 +4,8 @@
     Extracted from {!Server_routes_http_routes_dashboard}. Registers
     admin-only routes:
     - [/api/v1/dashboard/board/delete] — delete one board post
-    - [/api/v1/dashboard/tasks/delete] — delete one task
+    - [/api/v1/dashboard/tasks/delete] — delete one task. The same request
+      for a task that is already deleted finishes the cleanup it left behind.
     - [/api/v1/dashboard/agents/purge] — delete an exact agent or accept a
       durable Keeper purge operation. Its optional [expected_workspace] body
       field contains the canonical [base_path] and [masc_root]: a mismatch

@@ -44,7 +44,7 @@ dune build --root . bin/masc_tui.exe
 ```
 
 `.masc/` must live directly below `--base-path`. Point the TUI at the same
-workspace root and port (`--port`, default `8935`) as the MASC server.
+workspace root as the MASC server; the port then follows.
 
 ## Options
 
@@ -52,7 +52,7 @@ Run `masc-tui --help` for the exact CLI flags (`lib/masc_tui/app/cli_args.ml`):
 
 | Flag | Default / Purpose |
 |---|---|
-| `--port <int>` | MASC server port (`1..65535`; default `8935`, falls back to `MASC_HTTP_PORT` / `MASC_PORT`) |
+| `--port <int>` | MASC server port (`1..65535`; without it: `MASC_HTTP_PORT`, then the port saved for the workspace, then `8935`) |
 | `--host <host>` | MASC server host (default `127.0.0.1`, falls back to `MASC_HOST`) |
 | `--url <http(s)://host[:port]>` | Full server base URL (no path or query) |
 | `--base-path <path>` (`--base`) | Workspace base path containing `.masc/` (without it: a current directory holding `.masc/config`, then the recorded default; with neither, the current directory) |
@@ -535,9 +535,9 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    - **Orders**: the models to try, first to last. Each model has one dot per
      account, and the one that answers now is marked. A resting model says when
      it returns. Orders nobody uses are folded into one line.
-   - **Accounts**: each service with its accounts in the order they are called,
-     their 5-hour and weekly use, when a resting account returns, and how long
-     ago an account that needs you refused.
+   - **Shared model accounts**: each service with its accounts in the order they
+     are called, their 5-hour and weekly use, when a resting account returns, and
+     how long ago an account that needs you refused.
    - **Internal jobs**: the models for work that is not a Keeper's answer. A job
      without models of its own follows the default order. `Enter` on that line
      copies the models of the order that can do the job into it, `+` gives it
@@ -553,35 +553,50 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    | `Enter` | Change the selected model, or open the settings of the order, account or job |
    | `+` | Add a model after the last one |
    | `<` / `>` | Move the model or the account earlier / later |
-   | `m` | Replace this model everywhere it is used |
-   | `d` | Take the model or the account out, or remove the order |
+   | `e` | Replace this model everywhere it is used |
+   | `d` | Take the model out, disconnect the account, or remove the order |
    | `x` | Stop sending the values set on this model, such as a temperature |
    | `n` | Make a new order |
    | `w` | Move Keepers to another order |
-   | `a` | Connect an account |
-   | `l` | Sign in to the account again, or replace its key |
+   | `a` | Connect a model account |
+   | `l` | Sign in to the account again, or see the command that does it, or replace its key |
    | `t` | Ask the models of the order, or the account, for one short answer |
    | `u` | Undo the last change |
 
    Models, Keepers and orders are picked from a list, and typing narrows it.
-   A change is saved at once. One that is refused stays on its line with the
-   reason. If somebody else saved first, the screen reads the new settings and
-   offers the same change again. When the list of models misses one, its line
-   `Find more on …` asks the server of that account which models it has.
+   A change is saved at once. When one is refused, the list it was chosen in
+   opens again with the reason. If somebody else saved first, the screen reads
+   the new settings and offers the same change again. While a list or a field is
+   open, what you paste goes into it or nowhere. When the list of models misses
+   one, its line `Find more on …` asks the server of that account which models it
+   has. For a model nobody describes, the window asks how large its context is,
+   and lets you say whether it reads images.
 
    `a` lists what can be connected: first the logins, keys and model servers
    that are on this computer already, which `Enter` connects, and then every
    service. A client's login opens in the window, or the window names the
-   command that signs in. A key is pasted there. The first account makes the
-   first order too, and every Keeper goes by it. Later, when no order calls the
-   service yet, the window asks where to put it. The new account is asked for one
-   short answer right away. The window says what came of it and what calls the
-   account now, and `u` takes the connection back. A login that was made here
-   stays on this computer when its account is taken out: `a` lists it again, and
-   `Ctrl+D` on it removes it.
+   command that signs in. A key is pasted there. When nothing comes of it, the
+   window says why and still holds what you wrote. While no Keeper is answered
+   yet, the first account makes the first order too, and every Keeper goes by it.
+   Later, when no order would call the new account, the window asks where to put
+   it. The new account is asked for one short answer right away. The window says
+   what came of it and what calls the account now, and `u` takes the connection
+   back. When steps call nothing but an account you take out, the window lists
+   them, and `y` takes them out with it. A login that was made here stays on this
+   computer when its account is taken out: `a` lists it again, and `Ctrl+D` on it
+   removes it.
 
    The screen reads `Query.modelSettings` and `Query.modelConnections`, and
-   writes under `/api/v1/runtime/models`, for operators only.
+   writes under `/api/v1/runtime/models`. A login goes to
+   `/api/v1/setup/host-accounts/login`, and another key for an account to
+   `/api/v1/setup/credential`. All of it is for operators only.
+
+   | Before | Now |
+   |---|---|
+   | Runtime → Quotas & Credits | **Shared model accounts** on this screen |
+   | Runtime → Failover Lanes | **Orders** and **Internal jobs** on this screen, and **Internal job runs** for the runs |
+   | `/lane` | The keys above, for an order and for an internal job |
+   | Settings → Providers & Models, Routing & Failover | This screen. For anything it does not show `runtime.toml`: press `,` and then `Ctrl+E` |
 2. **Efficiency & Spend**: 4-KPI summary strip, 24h **Prompt Cache Hit Rate
    (%)** Braille chart, 24h dual-axis throughput/spend chart, and group/keeper
    cost efficiency table (live updates via view-scoped `models/metrics/stream`
@@ -611,8 +626,9 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      (GraphQL `Query.gateToolEvents`), and per-keeper waiting inventory
      (GraphQL `Query.keeperWaitingInventory`).
    - **Prompts & Presets**: 4-section manager (`< / >`) for system
-     **Prompts** (`e` override, `x` reset), **Presets** (`n` create, `a`
-     restore, `x` delete), **Runtime Params** (`e` set, `x` clear; the list is
+     **Prompts** (`e` override, `x` reset), **Presets** (`n` create, `x`
+     delete, `a` opens the detail and asks, a second `a` there restores),
+     **Runtime Params** (`e` set, `x` clear; the list is
      GraphQL `Query.runtimeParams`), and live
      **Async Requests** (GraphQL `Query.asyncRequests`).
 5. **Connectors**: dedicated 3-pane screen (`Tab` switches panes). Left top:
@@ -885,8 +901,8 @@ reflects the **actual** data mode of the active view in the top bar and footer:
   1. `Stream_observer`: `GET /api/v1/auth/events` (dataset invalidations,
      heartbeats, turn completions, tool calls, approvals, board/memory/config
      notifications).
-  2. `Stream_fleet`: `GET /api/v1/stream/fleet` (live fleet roster/status
-     updates).
+  2. `Stream_fleet`: `GET /api/v1/stream/fleet` (live fleet counts, and
+     whether an operator has to act).
 - **At Most 1 View-Scoped SSE Stream (`max_view_scoped_streams = 1`, total cap
   `max_streams = 3`)** — reconciled automatically whenever you switch workspace
   or sub-tab:

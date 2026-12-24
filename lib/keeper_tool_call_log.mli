@@ -9,8 +9,7 @@ val max_output_len : int
 (** Bytes of a record's serialized output that reach disk; the rest is cut with
     a [...(truncated)] suffix. Exposed because payload builders order their
     fields against it — an unbounded field placed before a diagnostic one takes
-    the diagnostic away with it (see
-    [Keeper_tool_composition_surface.failure_payload]). *)
+    the diagnostic away with it. *)
 
 type written = { canonical_masc_root : string; keeper_name : string }
 
@@ -548,6 +547,15 @@ val read_between :
     {!Keeper_tool_call_index.rows_between} over the same store and index as
     {!read_recent}, with the same failure. An unconfigured store is a window
     with no rows and no [ledger_from]. *)
+
+val fold_spans :
+  start:(ledger_from:float option -> Keeper_tool_call_index.span list * 'a) ->
+  wants:(keeper_name:string -> tool:string -> bool) ->
+  f:('a -> keeper_name:string -> Yojson.Safe.t -> 'a) ->
+  ('a, index_error) result
+(** Fold rows by {!Keeper_tool_call_index.fold_spans}, whose rules for [start],
+    [wants] and [f] hold here. An unconfigured store has no [ledger_from] and
+    folds nothing. *)
 
 val file_change_tally :
   ?keeper_name:string ->

@@ -1,0 +1,42 @@
+(** What a reviewer may read before an answer is released. The adapter keeps
+    the wire payload and file data. *)
+
+type destination = private Public of string | Private
+
+val destination : string -> destination
+(** Public web destinations retain their path and ordinary parameters.
+    Credentials, signed values and private resource paths stay out. *)
+
+type block =
+  | Link of { destination : destination; title : string; description : string option }
+  | Image of { destination : destination; caption : string option }
+  | Audio of { message_text : string }
+
+type part =
+  | Block of block
+  | Embed of
+      { link : destination option
+      ; image : destination option
+      ; title : string
+      ; description : string option
+      ; fields : (string * string) list
+      }
+  | File of
+      { name : string option
+      ; title : string option
+      ; media_type : string
+      ; bytes : int
+      ; stand_in : block option
+      }
+  | Unavailable
+
+val hide_refs : string list -> string -> string
+(** Hide the references observed in this delivery, including a playback
+    token repeated outside its URL. *)
+
+val map_block : (string -> string) -> block -> block
+val text : string -> string
+(** Show public destinations and labels in requests and drafts while hiding
+    private resources, stored file identifiers and credentials. *)
+
+val draft : private_refs:string list -> text:string -> parts:part list -> string

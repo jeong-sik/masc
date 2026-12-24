@@ -30,6 +30,18 @@ val collect :
   Dashboard_labels.workspace_snapshot list ->
   attention_item list
 
+type task_evidence =
+  | Current of { pending_count : int; operator_tasks : Operator_task_attention.item list }
+  | Incomplete of string
+
+val collect_work :
+  roster:Dashboard_labels.roster ->
+  incomplete_roster:bool ->
+  tasks:task_evidence ->
+  attention_item list
+(** Recommend task actions only for a current backlog. A recovery snapshot
+    can be displayed while signalling that its assignments may be stale. *)
+
 val detect_operator_tasks :
   Operator_task_attention.item list -> attention_item list
 (** An unavailable Keeper route and an unreadable Keeper record are both

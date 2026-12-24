@@ -36,9 +36,19 @@ type account =
   ; enabled : bool
   ; billing : billing
   ; login : string option
+  ; login_command : string option
+    (** What a person types at a terminal of this computer to sign in again,
+        when masc opens no login window for the account. [None] when it opens
+        one, and when signing in changes nothing: the account spends a key, or
+        is a server called at its address. *)
   ; same_login_as : string list
     (** The other accounts of the file signed in as the same person: they
         spend one limit. *)
+  ; scope_id : string option
+    (** Which login of a client it is, as an id that tells nothing of it. A login
+        is sent with it, and refused once the file has another one there. [None]
+        for an account that is called at its address, and when the home of a
+        client cannot be told. *)
   ; standing : Runtime_standing.standing option
     (** [None] when no order calls it. *)
   ; account_fact_noted_at : float option
@@ -58,7 +68,7 @@ type t =
   ; accounts : account list
   ; undecided : bool
     (** Several accounts are on and the file does not say which answer. *)
-  ; offers : Runtime_model_offers.t list
+  ; offers : Runtime_model_offers.service
   }
 
 val in_catalog : Runtime_service.t -> bool

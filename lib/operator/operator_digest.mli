@@ -14,14 +14,6 @@ type attention_item = {
   evidence : Yojson.Safe.t;
 }
 
-type recommended_action = {
-  action : Operator_action_catalog.t;
-  target_id : string option;
-  severity : operator_severity;
-  reason : string;
-  suggested_payload : Yojson.Safe.t;
-}
-
 val keeper_attention_summary :
   name:string ->
   reason:Keeper_attention_reason.t ->
@@ -41,14 +33,10 @@ val health_from_attention_items : attention_item list -> string
     answered yet -- leaves health at "ok": it is the runtime working, and an
     amber reading on it spends the operator's attention on nothing. *)
 val compare_attention : attention_item -> attention_item -> int
-val compare_recommendation : recommended_action -> recommended_action -> int
 
 val attention_item_to_yojson : attention_item -> Yojson.Safe.t
-val recommended_action_to_yojson : actor:string -> recommended_action -> Yojson.Safe.t
 
 val summary_of_attention_items : attention_item list -> Yojson.Safe.t
-val dedup_recommendations : recommended_action list -> recommended_action list
-val summary_of_recommendations : actor:string -> recommended_action list -> Yojson.Safe.t
 
 val build_workspace_attention_observation :
   now:float -> Workspace.config -> attention_item list * float option
@@ -65,9 +53,9 @@ val observe :
   ?target_id:string ->
   ?include_workers:bool ->
   'a Operator_pending_confirm.context ->
-  (Dashboard_projection_cache.digest_observation, string) result
+  (Dashboard_projection_read.observation, string) result
 (** Read current store/ring inputs once and retain their policy deadlines
-    (active judgment expiry). No actor projection TTL is consulted here. *)
+    (pending confirmation expiry). No actor projection TTL is consulted here. *)
 
 val digest_json :
   ?actor:string ->
@@ -76,3 +64,6 @@ val digest_json :
   ?include_workers:bool ->
   'a Operator_pending_confirm.context ->
   (Yojson.Safe.t, string) result
+(** {!observe} as the answer of the route and the tool.
+    [projection_diagnostics.read_completeness] is ["partial"] when a Keeper
+    could not be read: the rows and [health] are then those of the others. *)

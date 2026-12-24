@@ -62,6 +62,11 @@ val promote_file_edit :
 val id_of : declaration -> string
 
 val all : unit -> declaration list
-(** Sorted by id, so two screens list them the same way. *)
+(** Sorted by id, so two screens list them the same way.
+
+    With runtime directories configured, the list is read once and kept until
+    a file in one of them is added, changed or removed: a call looks at the
+    directories and opens no file. A list with an [Unreadable] declaration is
+    not kept, so the next call tries that file again. *)
 
 val find : string -> declaration option

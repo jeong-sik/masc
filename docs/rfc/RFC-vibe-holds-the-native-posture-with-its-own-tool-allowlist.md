@@ -75,7 +75,7 @@ Vibe 는 묻지 않고 실행하는 호출이 있다. 그래서 `none` 인 Keepe
 - 커넥터 도구도 같은 목록으로 거른다(`vibe/app_server/connector_catalog.py`). 이 줄은 소스로만 확인했다.
 
 - 환경 변수를 쓰는 이유(헌법 `env_var_sprawl`): MASC 가 새로 만드는 설정이 아니다. Vibe 가 문서로 정한 설정 덮어쓰기 길이다.
-- 운영자의 `~/.vibe/config.toml` 은 다른 세션과 같이 쓰는 파일이라 고치지 않는다. 별도 `VIBE_HOME` 을 주면 운영자 로그인과 설정이 끊긴다.
+- 운영자의 `~/.vibe/config.toml` 은 다른 세션과 같이 쓰는 파일이라 고치지 않는다. 별도 `VIBE_HOME` 은 로그인과 설정을 링크해야 이어진다. 이어 갈 대화가 없는 실행은 그렇게 한다(`RFC-a-walk-runs-on-a-runtime-that-asks-first` §4).
 - 환경 변수는 설정 파일의 `enabled_tools` 를 이긴다(실험 B4).
 - 3.1.5 의 goal 도구 셋은 3.1.0 에 없던 도구다. 허용 목록은 이것도 껐다. 거부 목록이었다면 켜진 채로 왔다.
 

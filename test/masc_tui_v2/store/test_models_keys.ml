@@ -33,7 +33,9 @@ let enter = plain Enter
 let tab = plain Tab
 let down = plain Down
 let up = plain Up
-let on row settings = Models_store.stand_on row (opened settings)
+let on spot settings = Models_store.stand_on spot (opened settings)
+let on_order name = on (Line (Order name))
+let on_step order step = on (Number { owner = In_order order; step })
 
 let open_now (store : Models_store.t) =
   match store.panel with
@@ -79,7 +81,7 @@ let test_a_new_order_takes_the_name_of_its_model () =
 let test_one_model_after_another () =
   let settings = Fixture.settings in
   let keys = letters "+" @ letters "grok-4.7" @ letters "+" in
-  let store, requests = press keys (on (Order "main") settings) in
+  let store, requests = press keys (on_order "main" settings) in
   let steps = specs settings "main" @ [ plain_spec "openrouter" "x-ai/grok-4.7" ] in
   Alcotest.check sent "the first one is saved at once"
     (writes [ Set_order { order = "main"; steps; max_context = None } ])
@@ -89,7 +91,7 @@ let test_one_model_after_another () =
 
 let test_a_job_leaves_the_default_order () =
   let settings = Fixture.settings and job = "workspace_memory_curator" in
-  let follows = on (Follows_default job) settings in
+  let follows = on (Line (Follows_default job)) settings in
   let _, requests = press [ enter ] follows in
   Alcotest.check sent "with the models of the order"
     (writes [ Set_job_steps { job; steps = Some (specs settings "main") } ])
@@ -108,18 +110,17 @@ let test_a_job_is_first_told_how_long_its_answers_may_be () =
     else j
   in
   let settings = { Fixture.settings with jobs = List.map waits Fixture.settings.jobs } in
-  let store = on (Job name) settings in
+  let store = on (Line (Job name)) settings in
   let _, requests = press ((enter :: letters "8k") @ [ enter ]) store in
   Alcotest.check sent "one number is all it waits for"
-    (writes [ Setting (Limit_job { job = name; max_output_tokens = 8_000 }) ])
+    (writes [ Setting (Limit_job { job = name; max_output_tokens = Some 8_000 }) ])
     requests;
   Alcotest.(check bool) "before that no model is added to it" true
     (Models_keys.press ~page:10 (plain (Char "+")) store = None)
 
 let test_the_values_of_a_step_go_with_one_key () =
   let settings = Fixture.settings in
-  let row = Models_rows.Step { owner = In_order "quick-answers"; step = 0 } in
-  let _, requests = press (letters "x") (on row settings) in
+  let _, requests = press (letters "x") (on_step "quick-answers" 0 settings) in
   let steps =
     match specs settings "quick-answers" with
     | own :: rest -> { own with request = [] } :: rest
@@ -139,15 +140,15 @@ let test_a_keeper_goes_to_another_order () =
 let test_several_keepers_go_together () =
   let settings = Fixture.settings in
   let keys = letters "w" @ [ tab; tab; enter ] @ letters "long" in
-  let store, _ = press keys (on (Order "quick-answers") settings) in
+  let store, _ = press keys (on_order "quick-answers" settings) in
   let subject = Models_panel.Keepers_go [ "discord-host"; "radio-host" ] in
   Alcotest.(check bool) "the Keepers of the order the person stood on are marked" true
-    (open_now store = Orders { subject; query = "long"; cursor = 0 })
+    (open_now store = Orders { subject; query = "long"; chosen = None })
 
 let test_an_account_moves_in_its_service () =
   let settings = Fixture.settings in
   let row = Models_rows.Account { service = "claude-code"; account = "claude-home" } in
-  let _, requests = press (letters ">") (on row settings) in
+  let _, requests = press (letters ">") (on (Line row) settings) in
   Alcotest.check sent "the account kept aside stays aside"
     (writes
        [
@@ -162,20 +163,19 @@ let test_an_account_moves_in_its_service () =
 
 let test_an_order_somebody_uses_is_not_just_removed () =
   let settings = Fixture.settings in
-  let store, requests = press (letters "d") (on (Order "긴 글") settings) in
+  let store, requests = press (letters "d") (on_order "긴 글" settings) in
   Alcotest.check sent "nothing is removed yet" [] requests;
   let _, requests = press (letters "main" @ [ enter ]) store in
   Alcotest.check sent "its Keeper goes first"
     (writes [ Assign { keepers = [ "novelist" ]; order = None }; Remove_order { order = "긴 글" } ])
     requests;
-  let store, requests = press (letters "d") (on (Order "reviewers") settings) in
+  let store, requests = press (letters "d") (on_order "reviewers" settings) in
   Alcotest.check sent "Fusion names this one, so it stays" [] requests;
   Alcotest.(check bool) "and the reason is said" true (Option.is_some store.told)
 
 let test_the_last_model_stays () =
   let settings = Fixture.settings in
-  let row = Models_rows.Step { owner = In_order "spare"; step = 0 } in
-  let store, requests = press (letters "d") (on row settings) in
+  let store, requests = press (letters "d") (on_step "spare" 0 settings) in
   Alcotest.check sent "an order without a model is not a thing" [] requests;
   Alcotest.(check bool) "and the reason is said" true (Option.is_some store.told)
 
@@ -184,7 +184,7 @@ let test_a_letter_is_text_where_text_is_written () =
   Alcotest.check sent "nothing is saved" [] requests;
   let subject : Models_panel.keepers_of = { order = Some "main"; marked = [] } in
   Alcotest.(check bool) "every letter is in the search" true
-    (open_now store = Keepers { subject; query = "nud+<"; cursor = 0 })
+    (open_now store = Keepers { subject; query = "nud+<"; chosen = None })
 
 let test_a_whole_name_stands_first () =
   let named name (k : keeper) = { k with name } in
@@ -217,7 +217,7 @@ let test_nothing_is_picked_before_an_account () =
     [ enter; plain (Char "@"); plain Escape ]
 
 let test_the_other_keys_stay_the_apps () =
-  let store = on (Order "main") Fixture.settings in
+  let store = on_order "main" Fixture.settings in
   List.iter
     (fun key ->
       Alcotest.(check bool) "the screen leaves it" true
@@ -226,7 +226,7 @@ let test_the_other_keys_stay_the_apps () =
 
 let test_a_change_that_was_not_saved_waits_for_one_key () =
   let settings = Fixture.settings in
-  let store, _ = press (letters "d") (on (Step { owner = In_order "main"; step = 2 }) settings) in
+  let store, _ = press (letters "d") (on_step "main" 2 settings) in
   let reason = Masc_tui_core.Say.literal "connection refused" in
   let store, _ = Models_store.answered (Error { reason; may_be_saved = false }) store in
   let steps =
@@ -258,10 +258,11 @@ let test_a_job_waits_for_an_order () =
   Alcotest.(check (list bool)) "nobody can stand on one that the first order brings a model"
     [ false; false ]
     (List.map
-       (fun name -> List.mem (Models_rows.Job name) (lines { settings with orders = [] }))
+       (fun name ->
+         List.mem (Models_rows.Job name) (lines { settings with orders = []; keepers = [] }))
        [ exact; memory ]);
   let opens_something name =
-    Option.is_some (Models_keys.press ~page:10 enter (on (Job name) settings))
+    Option.is_some (Models_keys.press ~page:10 enter (on (Line (Job name)) settings))
   in
   Alcotest.(check bool) "with an order that is not the default it takes its own" true
     (opens_something exact);
@@ -272,24 +273,109 @@ let test_down_reaches_every_line () =
   let store = opened Fixture.settings in
   let rows = List.length (Models_store.rows store) in
   let store, _ = press (List.init (rows - 1) (fun _ -> down)) store in
-  Alcotest.(check int) "the last line" (rows - 1) store.index;
+  Alcotest.(check int) "the last line" (rows - 1) store.place.index;
   let middle, _ = press [ up; up ] store in
   let last, _ = press [ plain End ] middle in
-  Alcotest.(check int) "End goes there from any line" (rows - 1) last.index;
+  Alcotest.(check int) "End goes there from any line" (rows - 1) last.place.index;
   let first, _ = press [ plain Home ] middle in
-  Alcotest.(check int) "and Home to the first" 0 first.index
+  Alcotest.(check int) "and Home to the first" 0 first.place.index
 
-let test_a_line_that_is_gone_leaves_its_part_open () =
-  let settings = Fixture.settings in
-  let without gone =
-    let stays (o : order) = not (String.equal o.name gone) in
-    { settings with orders = List.filter stays settings.orders }
+(* The settings after the step was taken out of the order. *)
+let without_step (settings : Wire_models.t) name step =
+  let orders =
+    List.map
+      (fun (o : order) ->
+        if String.equal o.name name then
+          { o with steps = List.filteri (fun i _ -> not (Int.equal i step)) o.steps }
+        else o)
+      settings.orders
   in
-  let after gone = (read (without gone) (on (Order gone) settings)).row in
-  Alcotest.(check bool) "the order that took its place" true
-    (after "trial" = Some (Order "old-main"));
-  Alcotest.(check bool) "after the last order, the order before it and no account" true
-    (after "old-main" = Some (Step { owner = In_order "trial"; step = 0 }))
+  { settings with revision = "r2"; orders }
+
+let is_on order step (settings : Wire_models.t) (store : Models_store.t) =
+  let was = List.nth (specs settings order) step in
+  store.place.row = Some (Step { owner = In_order order; step; was })
+
+let test_the_last_step_taken_out_twice () =
+  let settings = Fixture.settings in
+  let store, _ = press (letters "d") (on_step "긴 글" 1 settings) in
+  let store, _ =
+    Models_store.answered
+      (Ok (Saved { revision = "r2"; undo = None; keys_left = []; warnings = []; connected = None }))
+      store
+  in
+  let left = without_step settings "긴 글" 1 in
+  let store = read left store in
+  Alcotest.(check bool) "the person is on the last step that is left" true
+    (is_on "긴 글" 0 left store);
+  let store, requests = press (letters "d") store in
+  Alcotest.check sent "and the order below it stays" [] requests;
+  Alcotest.(check bool) "with the reason" true (Option.is_some store.told)
+
+let test_a_step_somebody_else_took_out () =
+  let settings = Fixture.settings in
+  let left = without_step settings "main" 1 in
+  Alcotest.(check bool) "the same step is found at its new place" true
+    (is_on "main" 1 left (read left (on_step "main" 2 settings)));
+  let store = read left (on_step "main" 1 settings) in
+  Alcotest.(check bool) "nothing is chosen in the place of the one that is gone" true
+    (store.place.row = None);
+  let store, requests = press (enter :: letters "d+") store in
+  Alcotest.check sent "so no key changes the step that is there now" [] requests;
+  Alcotest.(check bool) "and none opens a window over it" true
+    (store.panel = None && Option.is_some store.told);
+  Alcotest.(check bool) "until the person goes to it" true
+    (is_on "main" 1 left (fst (press [ down ] store)))
+
+let test_the_other_step_with_the_same_model () =
+  let steps (o : order) =
+    match o.steps with
+    | [ sol; opus; glm ] ->
+        let less = { opus with spec = { opus.spec with effort = Some Effort_low } } in
+        [ opus; glm; less; sol ]
+    | _ -> Alcotest.fail "the fixture's order has three steps"
+  in
+  let both (o : order) = if String.equal o.name "main" then { o with steps = steps o } else o in
+  let settings =
+    { Fixture.settings with orders = List.map both Fixture.settings.orders }
+  in
+  let left = without_step settings "main" 2 in
+  Alcotest.(check bool) "it is not the one somebody else took out" true
+    ((read left (on_step "main" 2 settings)).place.row = None);
+  let store, _ = press (letters "d") (on_step "main" 2 settings) in
+  let store, _ =
+    Models_store.answered
+      (Ok (Saved { revision = "r2"; undo = None; keys_left = []; warnings = []; connected = None }))
+      store
+  in
+  Alcotest.(check bool) "nor the next to go when the person takes one out" true
+    (is_on "main" 2 left (read left store))
+
+let test_a_question_is_about_the_line_it_was_asked_of () =
+  let asked = letters "+glm-6" @ [ enter ] and written = letters "262k" @ [ enter ] in
+  let sent_with between =
+    snd (press (asked @ between @ written) (on_order "main" Fixture.settings))
+  in
+  Alcotest.(check bool) "the size is saved with the model" true (sent_with [] <> []);
+  Alcotest.check sent "and the list behind the question does not move" (sent_with [])
+    (sent_with [ down; down; plain End; up ])
+
+let test_a_menu_item_that_is_gone () =
+  let settings = Fixture.settings in
+  let store, _ = press [ enter; down ] (on_order "reviewers" settings) in
+  Alcotest.(check bool) "the person is about to make it the default" true
+    (open_now store
+    = Menu
+        {
+          row = Order "reviewers";
+          chosen = Some (Save (Set (Set_default { order = "reviewers" })));
+        });
+  let theirs = { settings with revision = "r2"; default_order = Some "reviewers" } in
+  let store, requests = press [ enter ] (read theirs store) in
+  Alcotest.check sent "somebody did, and the item that took its place is not chosen" []
+    requests;
+  Alcotest.(check bool) "the menu waits for another choice" true
+    (Option.is_some store.panel)
 
 let () =
   let case name test = Alcotest.test_case name `Quick test in
@@ -319,7 +405,11 @@ let () =
         [
           case "a change that was not saved" test_a_change_that_was_not_saved_waits_for_one_key;
           case "every line" test_down_reaches_every_line;
-          case "a line that is gone" test_a_line_that_is_gone_leaves_its_part_open;
+          case "the last step, taken out twice" test_the_last_step_taken_out_twice;
+          case "a step somebody else took out" test_a_step_somebody_else_took_out;
+          case "two steps with one model" test_the_other_step_with_the_same_model;
+          case "a question over the list" test_a_question_is_about_the_line_it_was_asked_of;
+          case "a menu item that is gone" test_a_menu_item_that_is_gone;
           case "a job before its order" test_a_job_waits_for_an_order;
         ] );
     ]

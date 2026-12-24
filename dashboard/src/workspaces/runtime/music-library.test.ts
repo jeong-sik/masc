@@ -9,6 +9,8 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
+const createPlayer = () => ({ play() {}, change() {}, move() {}, stop() {}, close() {} })
+
 const clip = (id: string) => ({
   id, title: id, kind: 'audio', revision: 'r1', source: { name: id + '.wav' },
   audio: { sampleRate: 8000, channels: 1, frames: 2, peaks: [[0, 0], [0, 0]],
@@ -42,14 +44,15 @@ describe('Music Studio workspace', () => {
       req.op === 'list' ? { projects: [a, b] } : req.id === a.id ? a : b
     const host = document.createElement('div')
     document.body.append(host)
-    unmount = mountStudio(host, { command, project: a.id, signal: new AbortController().signal,
+    unmount = mountStudio(host, { command, createPlayer, project: a.id, signal: new AbortController().signal,
       keeperAccess: { list, set }, recall: () => undefined, remember: vi.fn() })
     const menu = host.querySelector<HTMLDetailsElement>('[data-el=keeperMenu]')!
     const openMenu = () => {
       menu.open = true
       menu.dispatchEvent(new Event('toggle'))
     }
-    await vi.waitFor(() => expect(menu.hidden).toBe(false))
+    // The first recording also loads the module that edits it.
+    await vi.waitFor(() => expect(menu.hidden).toBe(false), { timeout: 10_000 })
     openMenu()
     await vi.waitFor(() => expect(list).toHaveBeenCalledWith(a.id, 0, expect.anything()))
     const library = host.querySelector<HTMLSelectElement>('[data-el=library]')!
@@ -97,7 +100,7 @@ describe('Music Studio workspace', () => {
     }
     const host = document.createElement('div')
     document.body.append(host)
-    unmount = mountStudio(host, { command, project: song.id, signal: new AbortController().signal,
+    unmount = mountStudio(host, { command, createPlayer, project: song.id, signal: new AbortController().signal,
       recall: () => undefined, remember: vi.fn() })
     const field = <T extends HTMLElement>(key: string) => host.querySelector<T>('[data-a=' + key + ']')!
     await vi.waitFor(() => expect(field('play')).toBeTruthy())
@@ -135,7 +138,7 @@ describe('Music Studio workspace', () => {
     const host = document.createElement('div')
     document.body.append(host)
     const wav = 'UklGRigAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQQAAAAAAAAA'
-    unmount = mountStudio(host, { command, signal: new AbortController().signal, project: 'linked',
+    unmount = mountStudio(host, { command, createPlayer, signal: new AbortController().signal, project: 'linked',
       recall: () => undefined, remember: vi.fn(), encode: (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)) })
     const field = <T extends HTMLElement>(key: string) => host.querySelector<T>('[data-el=' + key + ']')!
     expect(command.mock.calls.map(([request]) => request.op)).toEqual(['list', 'open'])
@@ -172,7 +175,7 @@ describe('Music Studio workspace', () => {
       request.op === 'list' ? lists.shift()!.promise : remembered.promise)
     const host = document.createElement('div')
     document.body.append(host)
-    unmount = mountStudio(host, { command, lastProject: 'remembered', signal: new AbortController().signal,
+    unmount = mountStudio(host, { command, createPlayer, lastProject: 'remembered', signal: new AbortController().signal,
       recall: () => undefined, remember: vi.fn() })
     const input = host.querySelector<HTMLInputElement>('[data-el=file]')!
     const chooser = vi.spyOn(input, 'click').mockImplementation(() => {})
@@ -194,18 +197,4 @@ describe('Music Studio workspace', () => {
     await Promise.resolve()
     expect(host.childElementCount).toBe(0)
   })
-})
-
-it('auditions the full written gate across tempo changes at the source MIDI resolution', async () => {
-  const engine = await import('@coderline/alphatab')
-  const { studioNotePreview } = await import('./music-preview')
-  const preview = studioNotePreview(engine, 2, 33, 52, 90, {
-    ppq: 480, tick: 480, duration: 720,
-    tempos: [{ tick: 0, bpm: 120 }, { tick: 480, bpm: 100 }, { tick: 960, bpm: 60 }, { tick: 1200, bpm: 80 }],
-  })
-  expect(preview.division).toBe(480)
-  expect(preview.events.filter(e => e instanceof engine.midi.TempoChangeEvent)
-    .map(e => [e.tick, e.beatsPerMinute])).toEqual([[0, 100], [480, 60]])
-  expect(preview.events.filter(e => e instanceof engine.midi.NoteOnEvent || e instanceof engine.midi.NoteOffEvent)
-    .map(e => e.tick)).toEqual([0, 720])
 })

@@ -15,7 +15,6 @@ module FC = Patchbay_first_class
 
 let examples_dir = "../docs/examples/patches"
 let scenarios_dir = "fixtures/patchbay_scenarios"
-let slack_guest_example = "slack-guest-answer-patch.toml"
 
 let patch_names dir =
   Sys.readdir dir |> Array.to_list
@@ -95,7 +94,7 @@ let addons_the_patch_expects (doc : Toml.patch_doc) :
                  match Patchbay_jack_rings.source cable.from_jack with
                  | Patchbay_jack_rings.Addon_output output_id -> Some output_id
                  | Patchbay_jack_rings.Observer
-                 | Patchbay_jack_rings.Guest_inbox
+                 | Patchbay_jack_rings.Connector_path
                  | Patchbay_jack_rings.Utility_output
                  | Patchbay_jack_rings.Addon_action _
                  | Patchbay_jack_rings.Addon_any ->
@@ -206,32 +205,6 @@ let test_the_work_reaches_its_end_and_no_cable_is_cut_off () =
         (file ^ ": cables that nothing reaches") [] cut_off)
     scenarios
 
-(* The Slack guide hands this patch to an operator who changes the Keeper's
-   name and turns it on. The walk laws take it as it then stands, and it
-   names its walk for that Keeper's guests. *)
-let test_the_slack_guest_example_answers_once_turned_on () =
-  let keeper = "concierge" in
-  let doc = parse_patch "../docs/examples" slack_guest_example in
-  Alcotest.(check bool) "handed out turned off" false doc.Toml.enabled;
-  let turned_on = { doc with Toml.enabled = true } in
-  Alcotest.(check (list string))
-    "refusals" []
-    (Patchbay_walks.check
-       ~is_operator_keeper:(String.equal keeper)
-       [ (turned_on.id, turned_on.walks, turned_on.cables) ]
-     |> List.map Patchbay_walks.refusal_to_string);
-  (match Toml.parse_toml ~id:doc.Toml.id (Toml.to_toml_string turned_on) with
-   | Ok reparsed ->
-       Alcotest.(check bool) "reads back as written" true (reparsed = turned_on)
-   | Error error ->
-       Alcotest.failf "the written patch does not parse: %s"
-         (Toml.parse_error_to_string error));
-  Alcotest.(check (option string))
-    "the walk that answers" (Some "answer")
-    (Patchbay_walks.guest_walk ~keeper turned_on.walks turned_on.cables
-     |> Option.map (fun (walk : Patchbay_walks.walk) ->
-            FC.slug_to_string walk.Patchbay_walks.id))
-
 let suite_for label dir =
   ( label
   , [ Alcotest.test_case "the directory holds patches" `Quick
@@ -256,9 +229,5 @@ let () =
         ; Alcotest.test_case
             "the work reaches its end and no cable is cut off" `Quick
             test_the_work_reaches_its_end_and_no_cable_is_cut_off
-        ] )
-    ; ( "Slack guests"
-      , [ Alcotest.test_case "the guide's patch answers once turned on" `Quick
-            test_the_slack_guest_example_answers_once_turned_on
         ] )
     ]

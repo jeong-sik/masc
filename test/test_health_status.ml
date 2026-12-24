@@ -32,13 +32,8 @@ let test_max_string_canonicalizes_through_ssot () =
    not what the producer meant. Adding a producer word without deciding where
    it belongs breaks this list. *)
 let producer_vocabulary =
-  [ (* channel_gate_metrics.health_of_counts now returns Health_status.t, so
-       these words come back out of to_string rather than being spelled by
-       hand. They stay listed because the wire still carries them and a reader
-       decoding an older payload must land where the producer meant. *)
+  [ (* server_typesafeai_health, typed: the words come back out of to_string. *)
     "idle", Some Health_status.Idle
-  ; "healthy", Some Health_status.Ok
-  ; "failing", Some Health_status.Error
   ; "degraded", Some Health_status.Degraded
     (* keeper_reaction_ledger: the fleet summary reader turns an
        unrecognized word into unavailable, so this one is decided. *)
@@ -54,7 +49,8 @@ let producer_vocabulary =
 
 (* [Idle] and [Ok] both rank 0, so neither reads as trouble, but they are not
    the same fact: [Ok] says work happened and succeeded, [Idle] says none
-   arrived. Collapsing them would let a dead channel read as a working one. *)
+   arrived. Collapsing them would let a section nobody asked read as a working
+   one. *)
 let test_idle_is_not_ok () =
   check bool "idle and ok are distinct" false
     (Health_status.equal Health_status.Idle Health_status.Ok);
@@ -71,16 +67,6 @@ let test_producer_vocabulary_membership () =
         (Option.is_some expected)
         (Option.is_some (Health_status.of_string_opt raw)))
     producer_vocabulary
-;;
-
-let test_failing_outranks_degraded () =
-  (* The producer ladder puts `failing` (no successes, or >=50%% errors) above
-     `degraded`. Before `failing` was declared here both ranked 2. *)
-  Alcotest.(check bool)
-    "failing is more severe than degraded"
-    true
-    (Health_status.rank (Health_status.of_string "failing")
-     > Health_status.rank (Health_status.of_string "degraded"))
 ;;
 
 let test_initializing_is_not_at_risk () =
@@ -138,7 +124,6 @@ let () =
       ( "producer vocabulary",
         [
           test_case "membership is declared" `Quick test_producer_vocabulary_membership;
-          test_case "failing outranks degraded" `Quick test_failing_outranks_degraded;
           test_case "initializing is not at risk" `Quick
             test_initializing_is_not_at_risk;
           test_case "undeclared word is distinguishable" `Quick

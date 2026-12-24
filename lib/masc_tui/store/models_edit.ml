@@ -9,6 +9,7 @@ type description = {
   max_context : int;
   tools_support : bool option;
   efforts : effort list option;
+  images_support : bool option;
 }
 
 type call = { spec : spec; describe : description option }
@@ -45,6 +46,7 @@ type obstacle =
   | Step_missing of at
   | Service_missing of string
   | Account_missing of { service : string; account : string }
+  | Settings_moved_on
 
 let ( let* ) = Result.bind
 let some_or error = function Some value -> Ok value | None -> Error error
@@ -56,10 +58,12 @@ let without index items = List.filteri (fun i _ -> not (Int.equal i index)) item
 let replaced index value items =
   List.mapi (fun i item -> if Int.equal i index then value else item) items
 
+let target index = function Earlier -> index - 1 | Later -> index + 1
+
 (* The item at [index] one place earlier or later. [None] where the list
    ends. *)
 let moved index by items =
-  let target = match by with Earlier -> index - 1 | Later -> index + 1 in
+  let target = target index by in
   match List.nth_opt items index with
   | Some item when target >= 0 && target < List.length items ->
       let rest = without index items in
@@ -131,6 +135,36 @@ let locate specs (at : at) =
 let place settings (at : at) =
   Result.to_option (Result.bind (specs settings at.owner) (fun specs -> locate specs at))
 
+let number settings (at : at) = 1 + Option.value ~default:at.step (place settings at)
+
+let number_now settings edit owner step =
+  match edit with
+  | Move_step { at; by } when at.owner = owner -> (
+      match place settings at with
+      | Some was when Int.equal step (target was by) -> was
+      | Some was when Int.equal step was -> target was by
+      | Some _ | None -> step)
+  | Remove_step at when at.owner = owner -> (
+      match place settings at with
+      | Some gone when step >= gone -> step + 1
+      | Some _ | None -> step)
+  | Set _ | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _
+  | New_order _ | Limit_order _ | Remove_order _ | Put_keepers _ | For_everybody _
+  | Replace_model _ | Move_account _ | Keep_aside _ | Put_in_order _ | Start_from _
+  | Leave_default _ | Follow_default _ ->
+      step
+
+let takes_away edit (at : at) =
+  let is_it (other : at) = other.owner = at.owner && equal_spec other.was at.was in
+  match edit with
+  | Change_step { at = other; _ } | Drop_values other | Remove_step other -> is_it other
+  | Replace_model { service; model; _ } ->
+      String.equal at.was.service service && String.equal at.was.model model
+  | Set _ | Add_step _ | Move_step _ | New_order _ | Limit_order _
+  | Remove_order _ | Put_keepers _ | For_everybody _ | Move_account _ | Keep_aside _
+  | Put_in_order _ | Start_from _ | Leave_default _ | Follow_default _ ->
+      false
+
 let set settings owner specs =
   match owner with
   | In_order order ->
@@ -159,8 +193,21 @@ let account_order (s : service) =
       if in_order then Some a.name else None)
     s.accounts
 
+let asked (s : service) accounts = Option.value ~default:(account_order s) accounts
+
+let called (s : service) accounts =
+  let asked = asked s accounts in
+  List.filter_map
+    (fun (a : account) -> if a.enabled && List.mem a.name asked then Some a.name else None)
+    s.accounts
+
 let service_named settings name =
   List.find_opt (fun (s : service) -> String.equal s.name name) settings.services
+
+let account_number settings ~service ~account =
+  Option.bind (service_named settings service) (fun s ->
+      List.find_index (String.equal account) (account_order s))
+  |> Option.map succ
 
 let on_account settings ~service ~account edit =
   let* s = some_or (Service_missing service) (service_named settings service) in
@@ -175,8 +222,12 @@ let on_account settings ~service ~account edit =
 
 let describing ~service ~model = function
   | None -> []
-  | Some { max_context; tools_support; efforts } ->
-      [ Setting (Describe_model { service; model; max_context; tools_support; efforts }) ]
+  | Some { max_context; tools_support; efforts; images_support } ->
+      [
+        Setting
+          (Describe_model
+             { service; model; max_context; tools_support; efforts; images_support });
+      ]
 
 let ordering settings name =
   match service_named settings name with
@@ -196,29 +247,39 @@ let calling settings { spec; describe } =
 
 (* {1 What a job takes over from the default order} *)
 
-(* MASC writes the request of an internal job itself. Of what a step sends
-   along, a job takes only which providers a router may go to. *)
+(* MASC writes the request of an internal job itself. Of what a step sends along, a
+   job takes only which providers a router may go to. The job that checks finished work
+   takes all of it. *)
 let routing = [ "provider-only"; "provider-ignore" ]
+let checks_finished_work = "verifier_exact"
 
-let for_a_job settings (spec : spec) =
-  let takes (key, _) =
-    match service_named settings spec.service with
-    | Some { kind = Api; _ } -> List.mem key routing
-    | Some { kind = Client; _ } | None -> false
-  in
-  { spec with request = List.filter takes spec.request }
+let takes settings ~job (spec : spec) (key, _) =
+  match service_named settings spec.service with
+  | Some { kind = Api; _ } -> String.equal job checks_finished_work || List.mem key routing
+  | Some { kind = Client; _ } | None -> false
 
+(* Each with the values the job does not take. *)
 let taken_over settings name ~without =
   let* job = job_named settings name in
   match job.steps with
   | Own _ | No_steps -> Ok []
   | Followed steps ->
+      let for_the_job (spec : spec) =
+        let request, left = List.partition (takes settings ~job:name spec) spec.request in
+        ({ spec with request }, left)
+      in
       Ok
         (List.filter_map
            (fun ({ spec; _ } : step) ->
              if List.mem (spec.service, spec.model) without then None
-             else Some (for_a_job settings spec))
+             else Some (for_the_job spec))
            steps)
+
+let left_out settings ~job ~without =
+  let add values value = if List.mem value values then values else values @ [ value ] in
+  match taken_over settings job ~without with
+  | Error _ -> []
+  | Ok steps -> List.fold_left add [] (List.concat_map snd steps)
 
 (* {1 The request} *)
 
@@ -239,6 +300,8 @@ let assigned settings keep =
       if (not k.follows_default) && keep k then Some k.name else None)
     settings.keepers
 
+let set_apart settings = assigned settings (fun _ -> true)
+
 (* The Keepers that follow a default which is not an order. *)
 let led_elsewhere settings =
   List.filter_map
@@ -255,23 +318,27 @@ let moves_default settings keepers =
 
 let for_everybody settings order =
   Setting (Set_default { order })
-  :: assign ~default:(Some order) (assigned settings (fun _ -> true)) order
+  :: assign ~default:(Some order) (set_apart settings) order
 
 let first_order = "main"
 
-let new_order (settings : Wire_models.t) name spec =
+let answers_everybody (settings : Wire_models.t) =
+  settings.orders = []
+  && not (List.exists (fun (k : keeper) -> k.outside_orders) settings.keepers)
+
+let keeps_old_ways (settings : Wire_models.t) =
+  settings.orders = [] && not (answers_everybody settings)
+
+let new_order settings name spec =
   Set_order { order = name; steps = [ spec ]; max_context = None }
-  :: (match settings.orders with
-      | [] -> for_everybody settings name
-      | _ :: _ -> [])
+  ::
+  (if answers_everybody settings then [ Setting (Set_default { order = name }) ] else [])
 
 let plain ~service ({ model; effort } : Wire_model_connections.suggestion) : spec =
   { service; model; effort; thinking = None; accounts = None; request = [] }
 
-let begun_with (settings : Wire_models.t) spec =
-  match settings.orders with
-  | [] -> new_order settings first_order spec
-  | _ :: _ -> []
+let begun_with settings spec =
+  if answers_everybody settings then new_order settings first_order spec else []
 
 let put_keepers settings keepers order =
   let moves_default = moves_default settings keepers in
@@ -364,7 +431,7 @@ let changes settings = function
       let* steps = taken_over settings job ~without in
       match steps with
       | [] -> Ok []
-      | _ :: _ -> Ok [ Set_job_steps { job; steps = Some steps } ])
+      | _ :: _ -> Ok [ Set_job_steps { job; steps = Some (List.map fst steps) } ])
   | Follow_default name -> (
       let* job = job_named settings name in
       match job.steps with
@@ -384,3 +451,29 @@ let passing_over settings unable = function
   | Replace_model _ | Move_account _ | Keep_aside _ | Put_in_order _ | Start_from _
   | Follow_default _ ->
       None
+
+let agreed_to_lose = function
+  | Set (Disconnect_account { account = _; with_steps }) -> with_steps
+  | Set
+      ( Rename_order _ | Set_default _ | Set_spare _ | Set_context_cap _ | Describe_model _
+      | Forget_model _ | Enable_account _ | Label_account _ | Limit_account _ | Enable_job _
+      | Limit_job _ )
+  | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _ | New_order _
+  | Limit_order _ | Remove_order _ | Put_keepers _ | For_everybody _ | Replace_model _
+  | Move_account _ | Keep_aside _ | Put_in_order _ | Start_from _ | Follow_default _
+  | Leave_default _ ->
+      []
+
+let afresh = function
+  | Leave_default { job; without = _ } -> Leave_default { job; without = [] }
+  | Set (Disconnect_account { account; with_steps = _ }) ->
+      Set (Disconnect_account { account; with_steps = [] })
+  | ( Set
+        ( Rename_order _ | Set_default _ | Set_spare _ | Set_context_cap _
+        | Describe_model _ | Forget_model _ | Enable_account _ | Label_account _
+        | Limit_account _ | Enable_job _ | Limit_job _ )
+    | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _ | New_order _
+    | Limit_order _ | Remove_order _ | Put_keepers _ | For_everybody _ | Replace_model _
+    | Move_account _ | Keep_aside _ | Put_in_order _ | Start_from _ | Follow_default _ ) as
+    edit ->
+      edit

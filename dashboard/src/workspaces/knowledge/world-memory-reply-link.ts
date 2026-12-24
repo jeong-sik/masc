@@ -92,7 +92,7 @@ export function WorldMemoryLinkContext({
   }
 
   return html`
-    <section className="wm-reply-link" ref=${railRef} tabIndex="-1" aria-label="연결된 월드 메모리">
+    <section className="wm-reply-link" ref=${railRef} tabIndex="-1" aria-label="연결된 공유 기억">
       <div className="wm-reply-link-content">
         <h4>답변에 쓰인 기억</h4>
         <p className="wm-reply-link-versions">
@@ -116,7 +116,7 @@ export function WorldMemoryLinkContext({
         ${link.version && html`<button type="button" className="btn-ghost" disabled=${read === 'loading'} onClick=${openChange}>
           ${read === 'loading' ? '변경 기록을 불러오는 중…' : read === 'retry' ? '연결된 변경 다시 조회' : '연결된 변경 열기'}
         </button>`}
-        <button type="button" className="wm-reply-link-dismiss" aria-label="연결된 월드 메모리 닫기" onClick=${() => {
+        <button type="button" className="wm-reply-link-dismiss" aria-label="연결된 공유 기억 닫기" onClick=${() => {
           inFlight.current?.abort()
           onClose()
         }}>×</button>

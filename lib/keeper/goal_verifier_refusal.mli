@@ -67,6 +67,9 @@ val view : Lane_addon_request_progress.phase -> phase
 (** Total: every Progress phase maps to exactly one Goal-side phase, so a
     consumer never sees a phase it cannot handle. *)
 
+val scope : string
+(** The owner scope Goal proof reviews are kept in. Field errors name it. *)
+
 val run_end_label : run_end -> string
 val run_end_of_label : string -> (run_end, string) result
 

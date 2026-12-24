@@ -6,6 +6,7 @@ type error =
   | Invalid_package of string
   | Docker_failed of { operation : string; detail : string }
   | Engine_failed of { runtime : runtime; operation : string; detail : string }
+  | Control_timed_out of { runtime : runtime; operation : string; timeout_sec : float }
   | Engine_fault of { runtime : runtime; fault : Lane_addon_lifecycle.engine_fault }
   | Lifecycle of Lane_addon_lifecycle.failure
   | Protocol_failed of string
@@ -29,6 +30,11 @@ let error_to_string = function
       Printf.sprintf "Add-on Docker %s failed: %s" operation detail
   | Engine_failed { runtime; operation; detail } ->
       Printf.sprintf "Add-on %s %s failed: %s" (runtime_to_string runtime) operation detail
+  | Control_timed_out { runtime = Docker; operation; timeout_sec } ->
+      Printf.sprintf "Add-on Docker %s failed: timed out after %.3g seconds" operation timeout_sec
+  | Control_timed_out { runtime = Apple_container; operation; timeout_sec } ->
+      Printf.sprintf "Add-on %s %s failed: timed out after %.3g seconds"
+        (runtime_to_string Apple_container) operation timeout_sec
   | Engine_fault { runtime; fault = Lane_addon_lifecycle.Unreachable detail } ->
       Printf.sprintf "Add-on %s engine is unreachable: %s" (runtime_to_string runtime) detail
   | Engine_fault { runtime; fault = Lane_addon_lifecycle.Identity_unreadable detail } ->
@@ -46,7 +52,7 @@ let start_failure = function
   | Lifecycle failure -> failure
   | Engine_fault { fault = Lane_addon_lifecycle.Unreachable detail; _ } ->
       Lane_addon_lifecycle.Engine_unreachable detail
-  | (Invalid_package _ | Docker_failed _ | Engine_failed _
+  | (Invalid_package _ | Docker_failed _ | Engine_failed _ | Control_timed_out _
     | Engine_fault { fault = Lane_addon_lifecycle.Identity_unreadable _; _ }
     | Protocol_failed _ | Host_refusal _ | Invalid_observation _ | Stopped) as error ->
       Lane_addon_lifecycle.Worker_failed (error_to_string error)
@@ -55,7 +61,7 @@ let cleanup_failure = function
   | Lifecycle failure -> failure
   | Engine_fault { fault = Lane_addon_lifecycle.Unreachable detail; _ } ->
       Lane_addon_lifecycle.Engine_unreachable detail
-  | (Invalid_package _ | Docker_failed _ | Engine_failed _
+  | (Invalid_package _ | Docker_failed _ | Engine_failed _ | Control_timed_out _
     | Engine_fault { fault = Lane_addon_lifecycle.Identity_unreadable _; _ }
     | Protocol_failed _ | Host_refusal _ | Invalid_observation _ | Stopped) as error ->
       Lane_addon_lifecycle.Cleanup_unconfirmed (error_to_string error)
@@ -135,7 +141,7 @@ let run_control ~clock ~timeout_sec ~mgr ~runtime ~command ~operation args =
   match Eio.Time.with_timeout clock timeout_sec (fun () -> Ok (run ())) with
   | Ok result -> result
   | Error `Timeout ->
-      error (Printf.sprintf "timed out after %.3g seconds" timeout_sec)
+      Error (Control_timed_out { runtime; operation; timeout_sec })
 
 (* The engine answers [info] or it does not. The exit status decides, so a
    daemon that is down is [Unreachable] without reading its error text. *)
@@ -154,23 +160,6 @@ let read_engine ~clock ~control_timeout_sec ~mgr ~runtime
     read_engine_with ~run runtime
     |> Result.map_error (fun fault -> Engine_fault { runtime; fault })
 
-(* A container that requires an image label starts only from an image that
-   carries it. [image] is the identity the start creates from, so the image
-   checked is the image that runs. *)
-let check_image_label ~run (container : container) image =
-  match container.image_label with
-  | None -> Ok ()
-  | Some required ->
-      let failed = engine_error container.runtime ~operation:"image label" in
-      let* arguments = Engine.image_label_arguments image |> Result.map_error failed in
-      let* raw = run ~operation:"image label" arguments in
-      let* found = Engine.image_label_of_inspect ~name:required.label_key raw |> Result.map_error failed in
-      match found with
-      | Some value when String.equal value required.label_value -> Ok ()
-      | Some _ | None ->
-          Error (failed (Printf.sprintf "image %s has label %s = %s, and this installation requires %s"
-            container.image required.label_key (Option.value found ~default:"(none)") required.label_value))
-
 let inspect_image ~clock ~control_timeout_sec ~mgr ~(package : package)
     ?(docker_command="docker") ?(container_command="container") () =
   if not (Float.is_finite control_timeout_sec) || control_timeout_sec <= 0. then
@@ -182,10 +171,8 @@ let inspect_image ~clock ~control_timeout_sec ~mgr ~(package : package)
   let command = command_for runtime ~docker_command ~container_command in
   let run = run_control ~clock ~timeout_sec:control_timeout_sec ~mgr ~runtime ~command in
   let* raw = run ~operation:"image inspect" (Engine.image_arguments runtime container.image) in
-  let* image = Engine.image_of_inspect runtime raw
-    |> Result.map_error (engine_error runtime ~operation:"image inspect") in
-  let* () = check_image_label ~run container image in
-  Ok image
+  Engine.image_of_inspect runtime raw
+  |> Result.map_error (engine_error runtime ~operation:"image inspect")
 
 let validate_package (package : package) =
   let* container = Lane_addon_types.container package
@@ -335,7 +322,6 @@ let start ~sw ~clock ~control_timeout_sec ~mgr ~installation_id ~instance_id ~(p
   let* raw_image = run ~operation:"image inspect" (Engine.image_arguments runtime container.image) in
   let* image = Engine.image_of_inspect runtime raw_image
     |> Result.map_error (engine_error runtime ~operation:"image inspect") in
-  let* () = check_image_label ~run container image in
   let* () = match state_owner with
     | Some owner when not (Lane_addon_worker_state.belongs_to owner ~package_id:package.id) ->
         Error (Invalid_package "persistent state owner names a different package")
@@ -464,7 +450,7 @@ let start ~sw ~clock ~control_timeout_sec ~mgr ~installation_id ~instance_id ~(p
                  ~args:(Engine.start_arguments runtime id)
                  ~stderr:(stderr_w :> Eio.Flow.sink_ty Eio.Resource.t)
                  ~max_response_bytes:(Lane_addon_types.max_reply_bytes package)
-                 ?sampling_handler ())
+                 ~offload:Protocol.message_offload ?sampling_handler ())
           |> Result.map_error protocol_error in
         Eio.Promise.resolve set_connected client;
         let* () = Protocol.initialize protocol client |> protocol_result in

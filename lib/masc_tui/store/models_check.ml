@@ -9,12 +9,13 @@ type since =
   | Connected of {
       suggested : Wire_model_connections.suggestion option;
       places : Wire_models_answer.places;
-      began : bool;
+      put : Models_save.put;
+      saved_as : string;
     }
   | Got_into
 
 type line = { spec : spec; outcome : Wire_model_check.outcome option }
-type progress = Asking | Over | Broken of Say.t
+type progress = Asking | Over | Broken of { why : Say.t; may_be_asked : bool }
 
 type t = {
   attempt : int;
@@ -50,9 +51,9 @@ let of_step settings (at : Models_edit.at) =
 
 (* A model of the service that a step could call. A server on a computer of one's
    own has what was put there, which the catalog does not know. *)
-let first_usable (service : service) : Wire_model_connections.suggestion option =
+let first_usable (service : service) (account : account) =
   let is_there (offer : offer) =
-    match service.billing with
+    match account.billing with
     | Local -> offer.described
     | Subscription | Api_key -> true
   in
@@ -76,9 +77,11 @@ let of_account settings suggested name =
   | None -> (
       match Models_words.account_named settings name with
       | None -> []
-      | Some (service, _) ->
+      | Some (service, account) ->
           let model =
-            match suggested with Some _ -> suggested | None -> first_usable service
+            match suggested with
+            | Some _ -> suggested
+            | None -> first_usable service account
           in
           Option.to_list
             (Option.map
@@ -114,8 +117,11 @@ let heard ({ step; outcome } : Wire_model_check.event) t =
   in
   { t with lines = List.mapi hear t.lines }
 
-let ended result t =
-  { t with progress = (match result with Ok () -> Over | Error why -> Broken why) }
+let ended ~may_be_asked result t =
+  let progress =
+    match result with Ok () -> Over | Error why -> Broken { why; may_be_asked }
+  in
+  { t with progress }
 
 let move by t =
   let last = List.length t.lines - 1 in
@@ -128,8 +134,8 @@ let current t = List.nth_opt t.lines t.cursor
 let account_of line =
   match line.outcome, line.spec.accounts with
   | Some (Answered { account; _ } | Silent { account; _ }), _ -> Some account
-  | (Some (Cannot_be_asked _) | None), Some [ account ] -> Some account
-  | (Some (Cannot_be_asked _) | None), (Some ([] | _ :: _ :: _) | None) -> None
+  | (Some (Cannot_be_asked _ | Unread _) | None), Some [ account ] -> Some account
+  | (Some (Cannot_be_asked _ | Unread _) | None), (Some ([] | _ :: _ :: _) | None) -> None
 
 let may_get_in line =
   match line.outcome with
@@ -137,7 +143,7 @@ let may_get_in line =
       match why with
       | Signed_out | Not_allowed | Key_refused | No_such_model | Unreachable | Unnamed -> true
       | Client_missing | Used_up | Timed_out | Tools_unused | Not_started -> false)
-  | Some (Answered _ | Cannot_be_asked _) | None -> false
+  | Some (Answered _ | Cannot_be_asked _ | Unread _) | None -> false
 
 type follow_up = Nothing_left | First_order | Into_order of string
 

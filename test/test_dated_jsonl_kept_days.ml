@@ -212,6 +212,74 @@ let test_earlier_file_replaced_during_fold () =
     check (list string) "replacement visible on a new read" [ "4"; "2" ]
       (rows (refresh store ~days Kept.empty)))
 
+(* A write gives a file its new times before its new length. The writer here
+   stops between the two, still holding the append mutex, until the reader has
+   inspected the file. [starts_at] is the row whose fold starts the writer. *)
+let check_append_while_reading ~starts_at () =
+  with_store (fun location store ->
+    let earlier = fixed_now -. Kept.seconds_per_day in
+    write_line location ~ts:earlier "1";
+    write_line location ~ts:fixed_now "2";
+    let days = Kept.days_between ~since:earlier ~until:fixed_now in
+    let path = (Dated_jsonl.Store.dated_path location ~ts:earlier).path in
+    let times_changed = Semaphore.Binary.make false in
+    let inspected = Semaphore.Binary.make false in
+    let append () =
+      Storage_lock_path.(Append.with_canonical (canonical path)) (fun () ->
+        let before = Unix.stat path in
+        Unix.utimes path before.st_atime (before.st_mtime +. 1.);
+        Semaphore.Binary.release times_changed;
+        Semaphore.Binary.acquire inspected;
+        write_line location ~ts:earlier "3")
+    in
+    let writer = ref None in
+    let start_append rows entry =
+      (match entry, !writer with
+       | Dated_jsonl.Parsed (`Int row), None when row = starts_at ->
+         writer := Some (Thread.create append ());
+         Semaphore.Binary.acquire times_changed
+       | (Dated_jsonl.Parsed _ | Dated_jsonl.Malformed_json _), _ -> ());
+      collect rows entry
+    in
+    let release_writer () =
+      if Option.is_some !writer then Semaphore.Binary.release inspected
+    in
+    let result =
+      Fun.protect
+        ~finally:(fun () -> release_writer (); Option.iter Thread.join !writer)
+        (fun () ->
+          Dated_jsonl.For_testing.with_after_inspection ~path ~inspected:release_writer (fun () ->
+            Kept.refresh store ~days ~init:[] ~f:start_append Kept.empty))
+    in
+    match result with
+    | Error error ->
+      fail ("an append during the read refused it: " ^ Dated_jsonl.read_error_to_string error)
+    | Ok kept ->
+      check (list string) "the rows the read started with" [ "1"; "2" ] (rows kept);
+      check (list string) "the next read takes the appended row" [ "1"; "3"; "2" ]
+        (rows (refresh store ~days kept)))
+
+(* What an append never does to a file: change bytes and leave its length, or
+   make it shorter. *)
+let check_edit_while_reading edit () =
+  with_store (fun location store ->
+    write_line location ~ts:fixed_now "1";
+    let path = (Dated_jsonl.Store.dated_path location ~ts:fixed_now).path in
+    let edit_once = lazy (edit path) in
+    let fold rows entry = Lazy.force edit_once; collect rows entry in
+    match Kept.refresh store ~days:[ Kept.day_of fixed_now ] ~init:[] ~f:fold Kept.empty with
+    | Error (Dated_jsonl.Io_error { operation = Dated_jsonl.Check_selection; _ }) -> ()
+    | Error error -> fail (Dated_jsonl.read_error_to_string error)
+    | Ok _ -> fail "a changed file was read as if rows had been appended")
+
+let rewrite_same_length path =
+  let before = Unix.stat path in
+  Out_channel.with_open_gen [ Open_wronly; Open_binary ] 0o644 path (fun oc ->
+    output_string oc "9\n");
+  Unix.utimes path before.st_atime (before.st_mtime +. 1.)
+
+let cut_short path = Unix.truncate path 0
+
 let test_selected_and_direct_errors () =
   with_store (fun location _ ->
     let path = (Dated_jsonl.Store.dated_path location ~ts:fixed_now).path in
@@ -263,6 +331,11 @@ let () =
         ; test_case "distinguish a moved selection from path and kind errors" `Quick
             test_selected_and_direct_errors
         ; test_case "a later fold replaces an earlier file" `Quick test_earlier_file_replaced_during_fold
+        ; test_case "an append to the file being read" `Quick (check_append_while_reading ~starts_at:1)
+        ; test_case "an append to a file already read" `Quick (check_append_while_reading ~starts_at:2)
+        ; test_case "a same-length edit still ends the read" `Quick
+            (check_edit_while_reading rewrite_same_length)
+        ; test_case "a cut file still ends the read" `Quick (check_edit_while_reading cut_short)
         ; test_case "days left out are dropped" `Quick test_days_left_out_are_dropped
         ] )
     ]

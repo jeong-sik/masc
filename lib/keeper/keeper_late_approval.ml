@@ -9,21 +9,75 @@ module String_map = Map.Make (String)
    is reaped before it can be answered, because an answer that late is not
    about the moment the operator was shown. *)
 
+(* Structured origin scope of a late approval. Carried explicitly on every v3
+   journal row and in-memory record so Slack vs non-Slack and outside-text
+   isolation never depend on string prefixes or free-form actor labels. *)
+type ask_scope =
+  | Plain
+  | Outside_text
+  | Slack
+  | Outside_text_slack
+[@@deriving enumerate]
+
+let ask_scope_to_string = function
+  | Plain -> "plain"
+  | Outside_text -> "outside_text"
+  | Slack -> "slack"
+  | Outside_text_slack -> "outside_text_slack"
+;;
+
+let ask_scope_of_string raw =
+  List.find_opt (fun scope -> String.equal (ask_scope_to_string scope) raw) all_of_ask_scope
+;;
+
+let equal_ask_scope left right =
+  match left, right with
+  | Plain, Plain
+  | Outside_text, Outside_text
+  | Slack, Slack
+  | Outside_text_slack, Outside_text_slack -> true
+  | (Plain | Outside_text | Slack | Outside_text_slack),
+    (Plain | Outside_text | Slack | Outside_text_slack) -> false
+;;
+
+let ask_scope_of_inputs ~scope ~slack_registration =
+  match scope, slack_registration with
+  | None, None -> Plain
+  | Some _, None -> Outside_text
+  | None, Some _ -> Slack
+  | Some _, Some _ -> Outside_text_slack
+;;
+
+(* Mandatory owner binding for Slack asks; invalid Slack-without-owner or
+   non-Slack-with-owner states are unrepresentable. *)
+type ask_binding =
+  | Plain_ask
+  | Outside_text_ask
+  | Slack_ask of { owner_fingerprint : string }
+  | Outside_text_slack_ask of { owner_fingerprint : string }
+
+let ask_scope_of_binding = function
+  | Plain_ask -> Plain
+  | Outside_text_ask -> Outside_text
+  | Slack_ask _ -> Slack
+  | Outside_text_slack_ask _ -> Outside_text_slack
+;;
+
 type expired_ask =
   { expired_base_path : string
   ; expired_keeper_name : string
   ; expired_tool_call_id : string
   ; expired_approval_id : string
   ; expired_tool_name : string
+  ; expired_binding : ask_binding
   ; expired_args_fingerprint : string
   ; expired_noted_at : float
   }
 
 (* An operator's answer to an expired ask, keyed by the call rather than the
    call id: the retry carries a fresh tool_call_id, so identity here is
-   (keeper, tool, canonical-args fingerprint) — the same fingerprint the
-   durable approval rules use
-   ({!Keeper_approval_request_fingerprint.request_fingerprint}).
+   workspace, Keeper, tool, scope and the fingerprint of the canonical
+   arguments scoped to the original owner registration for Slack.
 
    [remembered_answered_at] is what keeps a 180-second-window human decision
    from becoming a permanent credential: past [ttl_sec] the entry is stale
@@ -33,11 +87,13 @@ type remembered = {
   remembered_base_path : string
 ; remembered_keeper_name : string
 ; remembered_tool_name : string
+; remembered_scope : ask_scope
 ; remembered_args_fingerprint : string
 ; remembered_decision : Registry.decision
   (* The authenticated caller who made the decision, recorded at the HTTP
      boundary (task-1662). *)
 ; remembered_decision_actor : string
+; remembered_reviewer : Outside_text_writer.identity option
 ; remembered_answered_at : float
 }
 
@@ -65,7 +121,11 @@ type journal_error = Corrupt_journal of string | Journal_unavailable of string
 type uncertain_attempt =
   { consume_id : string; base_path : string; keeper_name : string
   ; tool_name : string; args_fingerprint : string; consumed_at : float }
-let journal_schema = "masc.late_approval.v2"
+type tracked_uncertain =
+  { attempt : uncertain_attempt
+  ; scope : ask_scope
+  }
+let journal_schema = "masc.late_approval.v3"
 
 (* The journal's row kinds. Every row is written and replayed in this module;
    [journal_op_to_string] is the "op" value on disk. *)
@@ -92,7 +152,7 @@ let journal_op_of_string raw =
 type t =
   { mutable expired : expired_ask list
   ; mutable remembered : remembered list
-  ; mutable uncertain : uncertain_attempt list
+  ; mutable uncertain : tracked_uncertain list
   ; mutable journal_error : journal_error option
   ; mutable journal_path : string option
   ; mutable skipped_rows : int
@@ -120,8 +180,29 @@ let with_store t f = Eio_guard.run_in_systhread ~label:"late-approval-store" (fu
 let shared_store = create ()
 let shared () = shared_store
 
-let fingerprint_of (args : Yojson.Safe.t) =
-  Keeper_approval_request_fingerprint.request_fingerprint args
+(* Keep the private registration off disk and out of operator-facing
+   uncertainty records. Scope isolation is enforced structurally via
+   [ask_scope] in addition to incorporating the scope/registration inputs
+   into the canonical digest. *)
+let owner_fingerprint registration =
+  Keeper_approval_request_fingerprint.request_fingerprint
+    (`Assoc [ "slack_owner", `String registration ])
+
+let fingerprint_of ?scope ~slack_registration (args : Yojson.Safe.t) =
+  let fingerprint = Keeper_approval_request_fingerprint.request_fingerprint in
+  match scope, slack_registration with
+  | None, None -> fingerprint args
+  | None, Some registration ->
+    fingerprint (`Assoc [ "slack_registration", `String registration; "args", args ])
+  | Some scope, None ->
+    fingerprint (`Assoc [ "outside_text_scope", scope; "args", args ])
+  | Some scope, Some registration ->
+    fingerprint
+      (`Assoc
+         [ "outside_text_scope", scope
+         ; "slack_registration", `String registration
+         ; "args", args
+         ])
 
 (* Journal plumbing (design D2). The store itself stays the in-memory
    authority it was; the journal is the crash boundary under it. [bind] is
@@ -142,12 +223,14 @@ type journal_identity =
   { row_base_path : string
   ; row_keeper : string
   ; row_tool : string
+  ; row_scope : ask_scope
   ; row_fingerprint : string
   }
 
 type journal_row =
   | Row_note_timed_out of
       { identity : journal_identity
+      ; binding : ask_binding
       ; tool_call_id : string
       ; approval_id : string
       ; at : float
@@ -158,6 +241,7 @@ type journal_row =
       ; approval_id : string
       ; decision : Registry.decision
       ; actor : string
+      ; reviewer : Outside_text_writer.identity option
       ; at : float
       }
   | Row_consume of
@@ -187,19 +271,29 @@ let decode_records records =
     let op = match journal_op_of_string (string "op") with
       | Some op -> op
       | None -> bad "unknown late approval operation" in
-    let names = ["schema";"op";"base_path";"keeper";"tool";"fingerprint";"at"] @
+    let scope = match ask_scope_of_string (string "scope") with
+      | Some scope -> scope
+      | None -> bad "invalid late approval scope" in
+    let names = ["schema";"op";"base_path";"keeper";"tool";"scope";"fingerprint";"at"] @
       (match op with
-       | Note_timed_out -> ["tool_call_id"; "approval_id"]
-       | Remember_late -> ["tool_call_id";"approval_id";"decision";"actor"]
+       | Note_timed_out ->
+         ["tool_call_id"; "approval_id"]
+         @ (match scope with
+            | Plain | Outside_text -> []
+            | Slack | Outside_text_slack -> ["slack_owner_fingerprint"])
+       | Remember_late ->
+         ["tool_call_id";"approval_id";"decision";"actor"]
+         @ (if List.mem_assoc "reviewer" fields then ["reviewer"] else [])
        | Consume | Deliver | Ack_uncertain -> ["consume_id"]) in
     if List.sort String.compare (List.map fst fields) <> List.sort String.compare names then
       bad "missing, duplicate or unknown journal fields";
     if string "schema" <> journal_schema then bad "unknown journal schema";
-    let (base_path, keeper, tool, fingerprint) as identity_key =
+    let base_path, keeper, tool, fingerprint =
       string "base_path", string "keeper", string "tool", string "fingerprint" in
+    let identity_key = (base_path, keeper, tool, scope, fingerprint) in
     let identity =
       { row_base_path = base_path; row_keeper = keeper; row_tool = tool
-      ; row_fingerprint = fingerprint } in
+      ; row_scope = scope; row_fingerprint = fingerprint } in
     let at = match List.assoc "at" fields with
       | `Float value when Float.is_finite value -> value
       | `Int value -> float_of_int value
@@ -212,14 +306,32 @@ let decode_records records =
        | _ -> bad "closure does not name an open exact consume");
       id in
     match op with
-    | Note_timed_out -> Row_note_timed_out { identity; tool_call_id = string "tool_call_id"; approval_id = string "approval_id"; at }
+    | Note_timed_out ->
+        let binding =
+          match scope with
+          | Plain -> Plain_ask
+          | Outside_text -> Outside_text_ask
+          | Slack -> Slack_ask { owner_fingerprint = string "slack_owner_fingerprint" }
+          | Outside_text_slack ->
+            Outside_text_slack_ask { owner_fingerprint = string "slack_owner_fingerprint" }
+        in
+        Row_note_timed_out
+          { identity; binding; tool_call_id = string "tool_call_id"
+          ; approval_id = string "approval_id"; at }
     | Remember_late ->
         let tool_call_id = string "tool_call_id" in
         let actor = string "actor" in
+        let reviewer =
+          Option.map (fun value ->
+            match Outside_text_writer.identity_of_json value with
+            | Ok identity -> identity
+            | Error detail -> bad detail)
+            (List.assoc_opt "reviewer" fields)
+        in
         let decision = match Registry.decision_of_string (string "decision") with
           | Some decision -> decision
           | None -> bad "invalid decision" in
-        Row_remember_late { identity; tool_call_id; approval_id = string "approval_id"; decision; actor; at }
+        Row_remember_late { identity; tool_call_id; approval_id = string "approval_id"; decision; actor; reviewer; at }
     | Consume ->
         let id = string "consume_id" in
         if String_map.mem id !attempts then bad "duplicate consume attempt";
@@ -264,7 +376,7 @@ let bind_to_journal ?now ~base_path t =
            line must not fence the whole store. It stays in the journal
            (never cleaned) and lands in the log, so skipping loses no
            evidence. Only rows carrying this schema's tag reach
-           [decode_records] — an unverifiable v2 row cannot be told
+           [decode_records] — an unverifiable v3 row cannot be told
            apart from a tampered one, so those still fail the restore. *)
         let skipped = ref 0 in
         let records =
@@ -315,22 +427,24 @@ let bind_to_journal ?now ~base_path t =
           String.equal existing.remembered_base_path identity.row_base_path
           && String.equal existing.remembered_keeper_name identity.row_keeper
           && String.equal existing.remembered_tool_name identity.row_tool
+          && equal_ask_scope existing.remembered_scope identity.row_scope
           && String.equal existing.remembered_args_fingerprint identity.row_fingerprint
         in
         List.iter
           (function
-            | Row_note_timed_out { identity; tool_call_id; approval_id; at } ->
+            | Row_note_timed_out { identity; binding; tool_call_id; approval_id; at } ->
                 live_asks :=
                   { expired_base_path = identity.row_base_path
                   ; expired_keeper_name = identity.row_keeper
                   ; expired_tool_call_id = tool_call_id
                   ; expired_approval_id = approval_id
                   ; expired_tool_name = identity.row_tool
+                  ; expired_binding = binding
                   ; expired_args_fingerprint = identity.row_fingerprint
                   ; expired_noted_at = at
                   }
                   :: !live_asks
-            | Row_remember_late { identity; tool_call_id; approval_id; decision; actor; at } ->
+            | Row_remember_late { identity; tool_call_id; approval_id; decision; actor; reviewer; at } ->
                 (* The ask leaves [live] — it was answered — and any
                    earlier memory of the same identity is the operator's
                    superseded answer, exactly what [remember_late]
@@ -348,9 +462,11 @@ let bind_to_journal ?now ~base_path t =
                   { remembered_base_path = identity.row_base_path
                   ; remembered_keeper_name = identity.row_keeper
                   ; remembered_tool_name = identity.row_tool
+                  ; remembered_scope = identity.row_scope
                   ; remembered_args_fingerprint = identity.row_fingerprint
                   ; remembered_decision = decision
                   ; remembered_decision_actor = actor
+                  ; remembered_reviewer = reviewer
                   ; remembered_answered_at = at
                   }
                   :: List.filter
@@ -370,16 +486,17 @@ let bind_to_journal ?now ~base_path t =
                     !remembered;
                 consumed :=
                   ( consume_id, identity.row_base_path, identity.row_keeper
-                  , identity.row_tool, identity.row_fingerprint, at )
+                  , identity.row_tool, identity.row_scope, identity.row_fingerprint, at )
                   :: !consumed
             | Row_deliver { identity; consume_id } ->
                 consumed :=
                   List.filter
-                    (fun (cid, cbp, ck, ctl, cf, _) ->
+                    (fun (cid, cbp, ck, ctl, csc, cf, _) ->
                       not
                         (String.equal cbp identity.row_base_path
                         && String.equal ck identity.row_keeper
                         && String.equal ctl identity.row_tool
+                        && equal_ask_scope csc identity.row_scope
                         && String.equal cf identity.row_fingerprint
                         && String.equal cid consume_id))
                     !consumed
@@ -391,19 +508,20 @@ let bind_to_journal ?now ~base_path t =
                    authorized. The acked consume leaves the count. *)
                 acked :=
                   ( consume_id, identity.row_base_path, identity.row_keeper
-                  , identity.row_tool, identity.row_fingerprint, at )
+                  , identity.row_tool, identity.row_scope, identity.row_fingerprint, at )
                   :: !acked)
           rows;
         (* An ack closes only its exact consume attempt under the same scope.
            Its timestamp cannot settle another attempt of the same input. *)
         let acked_consumes =
           List.filter
-            (fun (cid, cbp, ck, ctl, cf, _) ->
+            (fun (cid, cbp, ck, ctl, csc, cf, _) ->
                List.exists
-                 (fun (aid, abp, ak, atl, af, _) ->
+                 (fun (aid, abp, ak, atl, asc, af, _) ->
                     String.equal cbp abp
                     && String.equal ck ak
                     && String.equal ctl atl
+                    && equal_ask_scope csc asc
                     && String.equal cf af
                     && String.equal cid aid)
                  !acked)
@@ -420,8 +538,10 @@ let bind_to_journal ?now ~base_path t =
            separate "never delivered" from "delivered, outcome unwritten".
            It is surfaced as [late_uncertain] until its exact attempt is
            acknowledged. Authorization TTL does not expire uncertain evidence. *)
-        t.uncertain <- List.map (fun (consume_id, base_path, keeper_name, tool_name, args_fingerprint, consumed_at) ->
-          {consume_id; base_path; keeper_name; tool_name; args_fingerprint; consumed_at}) open_consumes;
+        t.uncertain <- List.map (fun (consume_id, base_path, keeper_name, tool_name, scope, args_fingerprint, consumed_at) ->
+          { attempt = { consume_id; base_path; keeper_name; tool_name; args_fingerprint; consumed_at }
+          ; scope
+          }) open_consumes;
         (* Newest-first, matching the order [note_timed_out] and
            [remember_late] keep in memory. *)
         t.expired <- !live_asks;
@@ -474,7 +594,12 @@ let journal_skipped t = with_store t (fun () -> t.skipped_rows)
 let uncertain_attempts t ~base_path = with_store t (fun () ->
   match t.journal_error with
   | Some error -> Error error
-  | None -> Ok (List.filter (fun entry -> String.equal entry.base_path base_path) t.uncertain))
+  | None ->
+    Ok
+      (List.filter_map
+         (fun ({ attempt; scope = _ } : tracked_uncertain) ->
+           if String.equal attempt.base_path base_path then Some attempt else None)
+         t.uncertain))
 
 let append_record_locked t record =
   if Option.is_some t.journal_error then Error ()
@@ -512,40 +637,67 @@ let append_record_locked t record =
 (* NDT-OK: wall-clock default at this boundary; the gate passes its own
    clock's reading so ages are measured against the same clock family the
    wait ran on, and tests inject [~now]. *)
-let note_timed_out t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
-    ~tool_call_id ~approval_id ~tool_name ~args () =
-  let entry =
-    { expired_base_path = base_path
-    ; expired_keeper_name = keeper_name
-    ; expired_tool_call_id = tool_call_id
-    ; expired_approval_id = approval_id
-    ; expired_tool_name = tool_name
-    ; expired_args_fingerprint = fingerprint_of args
-    ; expired_noted_at = now
-    }
+let note_timed_out t ?scope ?(now = Unix.gettimeofday ()) ?slack_registration
+    ?slack_owner_registration ~base_path ~keeper_name ~tool_call_id ~approval_id ~tool_name ~args () =
+  (* The writer of a guest request and its reviewer have distinct bindings. *)
+  let binding_opt =
+    match scope, slack_registration, slack_owner_registration with
+    | None, None, None -> Some Plain_ask
+    | Some _, None, None -> Some Outside_text_ask
+    | None, Some _, Some owner ->
+      Some (Slack_ask { owner_fingerprint = owner_fingerprint owner })
+    | Some _, Some _, Some owner ->
+      Some (Outside_text_slack_ask { owner_fingerprint = owner_fingerprint owner })
+    | (None | Some _), Some _, None | (None | Some _), None, Some _ -> None
   in
-  with_store t (fun () ->
-      reap_locked t ~now;
-      let appended =
-        append_record_locked t
-          [ ("op", `String (journal_op_to_string Note_timed_out))
-          ; ("base_path", `String base_path)
-          ; ("keeper", `String keeper_name)
-          ; ("tool_call_id", `String tool_call_id)
-          ; ("approval_id", `String approval_id)
-          ; ("tool", `String tool_name)
-          ; ("fingerprint", `String entry.expired_args_fingerprint)
-          ; ("at", `Float now)
-          ]
-      in
-      (* The memory holds only what the journal acknowledged: a failed
-         append means the ask survives restarts as nothing, so the retry is
-         asked about again — losing a re-ask is the cheap failure, keeping
-         an unjournaled one is not (a crash could then resurrect an ask the
-         journal never acknowledged). *)
-      if appended = Ok () then t.expired <- entry :: t.expired)
+  match binding_opt with
+  | None ->
+    Log.Keeper.warn ~keeper_name "Skipped a late approval without paired Slack registrations"
+  | Some binding ->
+    let entry =
+      { expired_base_path = base_path
+      ; expired_keeper_name = keeper_name
+      ; expired_tool_call_id = tool_call_id
+      ; expired_approval_id = approval_id
+      ; expired_tool_name = tool_name
+      ; expired_binding = binding
+      ; expired_args_fingerprint = fingerprint_of ?scope ~slack_registration args
+      ; expired_noted_at = now
+      }
+    in
+    let scope_name = ask_scope_to_string (ask_scope_of_binding binding) in
+    let owner_fields =
+      match binding with
+      | Plain_ask | Outside_text_ask -> []
+      | Slack_ask { owner_fingerprint }
+      | Outside_text_slack_ask { owner_fingerprint } ->
+        [ "slack_owner_fingerprint", `String owner_fingerprint ]
+    in
+    with_store t (fun () ->
+        reap_locked t ~now;
+        let appended =
+          append_record_locked t
+            ([ ("op", `String (journal_op_to_string Note_timed_out))
+            ; ("base_path", `String base_path)
+            ; ("keeper", `String keeper_name)
+            ; ("tool_call_id", `String tool_call_id)
+            ; ("approval_id", `String approval_id)
+            ; ("tool", `String tool_name)
+            ; ("scope", `String scope_name)
+            ; ("fingerprint", `String entry.expired_args_fingerprint)
+            ; ("at", `Float now)
+            ] @ owner_fields)
+        in
+        (* The memory holds only what the journal acknowledged: a failed
+           append means the ask survives restarts as nothing, so the retry is
+           asked about again — losing a re-ask is the cheap failure, keeping
+           an unjournaled one is not (a crash could then resurrect an ask the
+           journal never acknowledged). *)
+        if appended = Ok () then t.expired <- entry :: t.expired)
 
 type remember_outcome =
+  | Reviewer_unauthorized
+  | Review_pending
   | Remembered of { tool_name : string }
   | No_matching_ask
 
@@ -556,26 +708,51 @@ let same_ask (ask : expired_ask) ~base_path ~keeper_name ~tool_call_id ~approval
   && String.equal ask.expired_approval_id approval_id
 
 let same_identity (left : remembered) ~base_path ~keeper_name ~tool_name
-    ~args_fingerprint =
+    ~scope ~args_fingerprint =
   String.equal left.remembered_base_path base_path
   && String.equal left.remembered_keeper_name keeper_name
   && String.equal left.remembered_tool_name tool_name
+  && equal_ask_scope left.remembered_scope scope
   && String.equal left.remembered_args_fingerprint args_fingerprint
 
-let remember_late t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
-    ~tool_call_id ~approval_id ~actor decision () =
-  with_store t (fun () ->
-      reap_locked t ~now;
-      (* The workspace, Keeper, call ID and immutable approval ID must all
-         name the question the operator saw. A recycled call ID never lets
-         its newest ask inherit an older question's answer. *)
-      match
-        List.find_opt
-          (fun ask -> same_ask ask ~base_path ~keeper_name ~tool_call_id ~approval_id)
-          t.expired
-      with
-      | None -> No_matching_ask
-      | Some ask -> (
+let check_late_reviewer ask reviewer =
+  match ask.expired_binding, reviewer with
+  | (Plain_ask | Outside_text_ask), (Some _ | None) -> Ok ()
+  | (Slack_ask _ | Outside_text_slack_ask _), None -> Error Reviewer_unauthorized
+  | (Slack_ask { owner_fingerprint = expected }
+    | Outside_text_slack_ask { owner_fingerprint = expected }), Some reviewer ->
+    let keeper = ask.expired_keeper_name in
+    let module Writer = Outside_text_writer in
+    let facts = Writer.read_facts (Runtime_account_access.keeper_access_environment ()) ~keeper in
+    match Writer.slack_review_authority facts ~keeper reviewer with
+    | Slack_app_verifying | Authority_unavailable -> Error Review_pending
+    | Not_slack_owner -> Error Reviewer_unauthorized
+    | Slack_owner registration ->
+      if String.equal expected (owner_fingerprint registration) then Ok ()
+      else Error No_matching_ask
+;;
+
+let remember_late t ?reviewer ?(claim = fun () -> true) ?(now = Unix.gettimeofday ())
+    ~base_path ~keeper_name ~tool_call_id ~approval_id ~actor decision () =
+  let candidate = with_store t (fun () ->
+    reap_locked t ~now;
+    List.find_opt
+      (fun ask -> same_ask ask ~base_path ~keeper_name ~tool_call_id ~approval_id)
+      t.expired)
+  in
+  (* Authority reads can yield. Neither the account lookup nor a Slack
+     prompt claim belongs inside the journal transaction. *)
+  match candidate with
+  | None -> No_matching_ask
+  | Some ask ->
+    match check_late_reviewer ask reviewer with
+    | Error refusal -> refusal
+    | Ok () when not (claim ()) -> No_matching_ask
+    | Ok () ->
+      with_store t (fun () ->
+        if not (List.exists (fun current -> current == ask) t.expired) then No_matching_ask
+        else (
+          let scope = ask_scope_of_binding ask.expired_binding in
           let record =
             [ ("op", `String (journal_op_to_string Remember_late))
             ; ("base_path", `String base_path)
@@ -583,11 +760,15 @@ let remember_late t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
             ; ("tool_call_id", `String tool_call_id)
             ; ("approval_id", `String approval_id)
             ; ("tool", `String ask.expired_tool_name)
+            ; ("scope", `String (ask_scope_to_string scope))
             ; ("fingerprint", `String ask.expired_args_fingerprint)
             ; ("decision", `String (Registry.decision_to_string decision))
             ; ("actor", `String actor)
             ; ("at", `Float now)
             ]
+            @ (match reviewer with
+               | None -> []
+               | Some person -> ["reviewer", Outside_text_writer.identity_to_json person])
           in
           match append_record_locked t record with
           | Error () ->
@@ -608,9 +789,11 @@ let remember_late t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
                 { remembered_base_path = base_path
                 ; remembered_keeper_name = ask.expired_keeper_name
                 ; remembered_tool_name = ask.expired_tool_name
+                ; remembered_scope = scope
                 ; remembered_args_fingerprint = ask.expired_args_fingerprint
                 ; remembered_decision = decision
                 ; remembered_decision_actor = actor
+                ; remembered_reviewer = reviewer
                 ; remembered_answered_at = now
                 }
               in
@@ -625,13 +808,15 @@ let remember_late t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
                          (same_identity existing ~base_path
                             ~keeper_name:entry.remembered_keeper_name
                             ~tool_name:entry.remembered_tool_name
+                            ~scope:entry.remembered_scope
                             ~args_fingerprint:entry.remembered_args_fingerprint))
                      t.remembered;
               Remembered { tool_name = ask.expired_tool_name }))
 
-let take t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name ~tool_name
+let take_reviewed t ?scope ?(now = Unix.gettimeofday ()) ?slack_registration ~base_path ~keeper_name ~tool_name
     ~args () =
-  let args_fingerprint = fingerprint_of args in
+  let scope_tag = ask_scope_of_inputs ~scope ~slack_registration in
+  let args_fingerprint = fingerprint_of ?scope ~slack_registration args in
   with_store t (fun () ->
       (* A stale entry is reaped before the lookup, so an aged memory reads
          as no memory and the call is asked about again. *)
@@ -640,12 +825,13 @@ let take t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name ~tool_name
         if Option.is_some t.journal_error then None else List.find_opt
           (fun entry ->
             same_identity entry ~base_path ~keeper_name ~tool_name
-              ~args_fingerprint)
+              ~scope:scope_tag ~args_fingerprint)
           t.remembered
       with
       | None -> None
       | Some entry -> (
           let consume_id = Random_id.uuid_v7 () in
+          let scope_name = ask_scope_to_string scope_tag in
           (* Consume-before-return (design D2, reviewer boundary 2): the
              decision is durably spent before it reaches the caller. If the
              append fails, nothing changes in memory — the restart
@@ -658,6 +844,7 @@ let take t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name ~tool_name
               ; ("base_path", `String base_path)
               ; ("keeper", `String keeper_name)
               ; ("tool", `String entry.remembered_tool_name)
+              ; ("scope", `String scope_name)
               ; ("fingerprint", `String args_fingerprint)
               ; ("at", `Float now)
               ]
@@ -680,7 +867,7 @@ let take t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name ~tool_name
                   (fun existing ->
                     not
                       (same_identity existing ~base_path ~keeper_name
-                         ~tool_name ~args_fingerprint))
+                         ~tool_name ~scope:scope_tag ~args_fingerprint))
                   t.remembered;
               (* Record delivery intent before returning. This is not external
                  effect completion. If this append fails the decision still
@@ -692,15 +879,21 @@ let take t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name ~tool_name
                    ; ("base_path", `String base_path)
                    ; ("keeper", `String keeper_name)
                    ; ("tool", `String entry.remembered_tool_name)
+                   ; ("scope", `String scope_name)
                    ; ("fingerprint", `String args_fingerprint)
                    ; ("at", `Float now)
                    ]
                with
               | Ok () -> ()
               | Error () -> t.uncertain <-
-                  {consume_id; base_path; keeper_name; tool_name; args_fingerprint; consumed_at=now}
+                  { attempt = { consume_id; base_path; keeper_name; tool_name; args_fingerprint; consumed_at = now }
+                  ; scope = scope_tag
+                  }
                   :: t.uncertain);
-              Some entry.remembered_decision))
+              Some (entry.remembered_decision, entry.remembered_reviewer)))
+
+let take t ?now ?slack_registration ~base_path ~keeper_name ~tool_name ~args () =
+  take_reviewed t ?now ?slack_registration ~base_path ~keeper_name ~tool_name ~args () |> Option.map fst
 
 (* The D4/§7 operator acknowledgement of one consume-only tail. Nothing is
    re-applied and nothing is restored — the ack only closes the warning, so
@@ -715,19 +908,23 @@ type ack_outcome =
 
 let ack_uncertain t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
     ~consume_id () : ack_outcome =
-  let matches entry = entry.consume_id = consume_id && entry.base_path = base_path
-    && entry.keeper_name = keeper_name in
+  let matches ({ attempt; scope = _ } : tracked_uncertain) =
+    attempt.consume_id = consume_id
+    && attempt.base_path = base_path
+    && attempt.keeper_name = keeper_name
+  in
   with_store t (fun () ->
     if Option.is_some t.journal_error then Ack_not_journaled
     else match List.find_opt matches t.uncertain with
     | None -> Not_uncertain
-    | Some entry ->
+    | Some { attempt; scope } ->
         match append_record_locked t
           ["op", `String (journal_op_to_string Ack_uncertain); "consume_id", `String consume_id;
            "base_path", `String base_path; "keeper", `String keeper_name;
-           "tool", `String entry.tool_name; "fingerprint", `String entry.args_fingerprint;
+           "tool", `String attempt.tool_name; "scope", `String (ask_scope_to_string scope);
+           "fingerprint", `String attempt.args_fingerprint;
            "at", `Float now] with
         | Error () -> Ack_not_journaled
         | Ok () ->
-            t.uncertain <- List.filter (fun attempt -> not (matches attempt)) t.uncertain;
+            t.uncertain <- List.filter (fun tracked -> not (matches tracked)) t.uncertain;
             Acked)

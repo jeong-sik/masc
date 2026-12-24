@@ -50,12 +50,6 @@ let obligation = function
   | Librarian | Verifier | Candle_appraiser | Librarian_memory | Workspace_memory_curator -> Optional
 ;;
 
-(* Interactive chat turns reserve [Priority]. Standalone verdicts
-   ([Verifier], [Hitl_auto_judge], [Board_attention], [Candle_appraiser]) run
-   as [Standard] so judgment loops never contend at interactive chat priority,
-   while [Librarian], [Librarian_memory], and [Workspace_memory_curator] run as
-   [Background]. Background service remains bounded by the provider's declared
-   run limit. *)
 let admission_class : t -> Llm_provider.Admission_class.t = function
   | Librarian | Librarian_memory | Workspace_memory_curator -> Background
   | Verifier | Hitl_auto_judge | Board_attention | Candle_appraiser -> Standard
@@ -63,10 +57,13 @@ let admission_class : t -> Llm_provider.Admission_class.t = function
 
 type caller_lane =
   | Interactive_chat
+  | Keeper_work
+  | Lane_addon
   | Standalone of t
 
 let admission_class_of_caller : caller_lane -> Llm_provider.Admission_class.t = function
   | Interactive_chat -> Priority
+  | Keeper_work | Lane_addon -> Standard
   | Standalone lane -> admission_class lane
 ;;
 

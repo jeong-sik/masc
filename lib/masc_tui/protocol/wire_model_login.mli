@@ -4,7 +4,8 @@
 type into =
   | New_account of string
       (** Of this service. It is connected once somebody signed in. *)
-  | Account of string  (** One that is connected. *)
+  | Account of { account : string; scope_id : string option }
+      (** One that is connected, with its {!Wire_models.account.scope_id}. *)
 
 type start = { into : into; rows : int; columns : int }
 (** The client writes for a screen of this size. *)
@@ -25,6 +26,18 @@ type told =
 (** What the server says while the login runs, one event at a time. *)
 
 val decode : event:string -> Yojson.Safe.t -> (told, string) result
+
+type state =
+  | Still_runs
+  | Somebody_got_in
+  | Nobody_got_in
+  | Nobody_knows
+      (** It was stopped, or the server itself was. The client can have kept a login
+          before that. *)
+(** What the server knows of a login whose end was not told. *)
+
+val state_path : login:string -> string
+val decode_state : Yojson.Safe.t -> (state, string) result
 
 type request =
   | Write of Wire_runtime.setup_login_input

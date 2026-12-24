@@ -6,7 +6,7 @@
 
 [#54760](https://github.com/jeong-sik/masc/pull/54760)은 Discord 메시지를 받을 때 길드·채널·스레드 좌표와 당시 닉네임을 남기고, Librarian에 발화자 ID와 원본 대화·메시지 좌표를 전달한다. [Memory OS](../spec/12-memory-systems.md)의 현재 fact ID는 문장의 정확한 바이트에 대한 SHA-256이다. 모델이 같은 문장을 두 계정의 선호로 제안하면 저장소에서 그 두 사실을 기계적으로 구분할 필드가 필요하다.
 
-[Lane Add-on 소스](../../lib/lane_addon/lane_addon_sources.mli)는 현재 명시적으로 연결된 파일, Fusion, 머신·브라우저 관측, 다른 Lane 출력을 읽는다. 계정별 Memory를 읽는 소스는 이 설계의 후속 단계에 추가한다.
+[Lane Add-on 소스](../../lib/lane_addon/lane_addon_sources.mli)는 현재 명시적으로 연결된 파일, 머신·브라우저 관측, 다른 Lane 출력을 읽는다. 계정별 Memory를 읽는 소스는 이 설계의 후속 단계에 추가한다.
 
 ## 식별자와 범위
 

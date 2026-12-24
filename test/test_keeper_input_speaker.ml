@@ -6,7 +6,9 @@
    2. Classification: no entry is Absent (a message from before the speaker
       existed), two entries are Duplicate.
    3. The entry survives an AGENT_CORE checkpoint round trip unchanged.
-   4. An Ask answer's speaker comes from its responder's surface. *)
+   4. An Ask answer's speaker comes from its responder's surface.
+   5. A guest keeps its own kind through JSON and the Librarian header, so a
+      stored guest line is never read back as an ordinary chat speaker. *)
 
 open Alcotest
 
@@ -26,11 +28,15 @@ let external_speaker =
   S.External
     { S.channel = "slack"; user_id = Some "U042"; user_name = Some "Kim Lee" }
 
+let guest_fields = { S.channel = "slack"; user_id = Some "U042"; user_name = Some "Kim Lee" }
+
 let all_speakers =
   [ S.Person S.Owner
   ; S.Person (S.Keeper (keeper_id "beta"))
   ; S.Person external_speaker
   ; S.Person (S.External { S.channel = "discord"; user_id = None; user_name = None })
+  ; S.Person (S.Guest guest_fields)
+  ; S.Person (S.Guest { S.channel = "slack"; user_id = Some "U043"; user_name = None })
   ; S.Person (S.Agent_session "codex-session")
   ; S.Host_prompt (S.Autonomous_wake { answered_asks = [] })
   ; S.Host_prompt S.Official_client_resume
@@ -59,6 +65,8 @@ let test_invalid_json_is_rejected () =
     (`Assoc [ "kind", `String "keeper"; "keeper_id", `String "Beta" ]);
   rejected "missing external user fields"
     (`Assoc [ "kind", `String "external"; "channel", `String "slack" ]);
+  rejected "missing guest user fields"
+    (`Assoc [ "kind", `String "guest"; "channel", `String "slack" ]);
   rejected "agent session without a name" (`Assoc [ "kind", `String "agent_session" ]);
   rejected "unknown host prompt"
     (`Assoc
@@ -123,6 +131,21 @@ let test_checkpoint_round_trip () =
          (classification_label (S.classify second.metadata))
      | messages -> failf "expected two messages, got %d" (List.length messages))
 
+(* The same account written as a guest and as an ordinary chat speaker are
+   two different speakers, on the wire and in the header the model reads. *)
+let test_guest_keeps_its_kind () =
+  let guest = S.Person (S.Guest guest_fields) in
+  let ordinary = S.Person (S.External guest_fields) in
+  check bool "a guest is not the same speaker as an ordinary chat speaker" false
+    (S.equal guest ordinary);
+  check string "wire kind" "guest"
+    Yojson.Safe.Util.(S.to_json guest |> member "kind" |> to_string);
+  check string "header" {|guest{channel="slack",user_id="U042",user_name="Kim Lee"}|}
+    (S.header_value (S.Present guest));
+  check string "an ordinary chat speaker keeps its header"
+    {|external{channel="slack",user_id="U042",user_name="Kim Lee"}|}
+    (S.header_value (S.Present ordinary))
+
 let test_ask_responder () =
   let responder surface =
     { Masc.Keeper_ask.surface; actor_id = Some "actor-1"; display_name = Some "Park" }
@@ -142,6 +165,7 @@ let () =
       , [ test_case "every speaker round-trips" `Quick test_json_round_trip
         ; test_case "invalid payloads are rejected" `Quick test_invalid_json_is_rejected
         ; test_case "classify" `Quick test_classify
+        ; test_case "a guest keeps its kind" `Quick test_guest_keeps_its_kind
         ] )
     ; ( "checkpoint"
       , [ test_case "the entry survives a checkpoint round trip" `Quick

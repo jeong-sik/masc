@@ -37,7 +37,7 @@ describe('readKeeperToolApprovals', () => {
         {
           approvalId: 'ap-7',
           toolCallId: 'tc-7',
-          keeper: 'code-reviewer',
+          keeperName: 'code-reviewer',
           tool: 'masc_git_push',
           args: '{"remote":"origin"}',
           question: 'Allow push?',

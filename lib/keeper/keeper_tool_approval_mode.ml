@@ -184,6 +184,78 @@ let state_of_rows rows =
   }
 ;;
 
+(* Under the writer lock: the store and then the registry. *)
+let store_mode t ~base_path ~actor ~keeper_name rows mode =
+  let changed_at = Masc_domain.now_iso () in
+  (* [Auto] removes the row rather than storing it: the file is then
+     also the list of keepers an operator has actually moved, and a
+     screen showing it does not have to filter. *)
+  let rows =
+    let without =
+      List.filter (fun o -> not (String.equal o.keeper_name keeper_name)) rows
+    in
+    match mode with
+    | Auto -> without
+    | Yolo -> without @ [ { keeper_name; mode = Yolo; actor; changed_at } ]
+  in
+  match
+    try
+      Fs_compat.mkdir_p (Keeper_gate_path.dir ~base_path);
+      Ok ()
+    with
+    | Sys_error detail ->
+      Error (Printf.sprintf "tool approval mode store mkdir failed: %s" detail)
+  with
+  | Error _ as error -> error
+  | Ok () ->
+    (match
+       Fs_compat.save_file_atomic
+         (Keeper_gate_path.tool_approval_modes ~base_path)
+         (Yojson.Safe.pretty_to_string (file_json rows))
+     with
+     | Error detail ->
+       Error (Printf.sprintf "tool approval mode store write failed: %s" detail)
+     | Ok () ->
+       Atomic.set t.state (state_of_rows rows);
+       Ok changed_at)
+;;
+
+(* The stance stands durably and in memory by now; if its companion audit
+   record fails, report [Applied_audit_failed _] rather than an error so callers
+   do not mistake an applied permission change for a rolled-back failure. *)
+let record_applied ~base_path ~actor ~keeper_name mode changed_at =
+  try
+    Audit_log.log_action
+      (Workspace.default_config base_path)
+      ~agent_id:actor
+      ~action:(Audit_log.Custom "keeper_tool_approval_mode_set")
+      ~details:
+        (`Assoc
+           [ "keeper_name", `String keeper_name
+           ; ( "mode"
+             , match mode with
+               | Auto -> `Null
+               | Yolo -> `String "yolo" )
+           ; "changed_at", `String changed_at
+           ; "actor", `String actor
+           ])
+      ~outcome:Audit_log.Success
+      ();
+    Applied
+  with
+  | Fs_compat.Append_io_error { detail; _ } | Sys_error detail ->
+    Applied_audit_failed (Printf.sprintf "tool approval mode audit failed: %s" detail)
+  | Unix.Unix_error (code, operation, argument) ->
+    (* Creating the dated directory can report a Unix error before the
+       append attempts to open the day file. *)
+    Applied_audit_failed
+      (Printf.sprintf
+         "tool approval mode audit failed: %s(%s): %s"
+         operation
+         argument
+         (Unix.error_message code))
+;;
+
 let set t ~base_path ~actor ~keeper_name mode =
   (* The writer lock spans the whole read-modify-write, not just the memory
      part: the file and the registry are one logical state, so two in-process
@@ -218,88 +290,36 @@ let set t ~base_path ~actor ~keeper_name mode =
           in
           Atomic.set t.state { overrides; restore_error = Some detail };
           Error returned_error
-        | Ok rows ->
-          let changed_at = Masc_domain.now_iso () in
-          (* [Auto] removes the row rather than storing it: the file is then
-             also the list of keepers an operator has actually moved, and a
-             screen showing it does not have to filter. *)
-          let rows =
-            let without =
-              List.filter
-                (fun o -> not (String.equal o.keeper_name keeper_name))
-                rows
-            in
-            match mode with
-            | Auto -> without
-            | Yolo -> without @ [ { keeper_name; mode = Yolo; actor; changed_at } ]
-          in
-          (match
-             try
-               Fs_compat.mkdir_p (Keeper_gate_path.dir ~base_path);
-               Ok ()
-             with
-             | Sys_error detail ->
-               Error
-                 (Printf.sprintf "tool approval mode store mkdir failed: %s" detail)
-           with
-           | Error _ as error -> error
-           | Ok () ->
-             match
-               Fs_compat.save_file_atomic
-                 (Keeper_gate_path.tool_approval_modes ~base_path)
-                 (Yojson.Safe.pretty_to_string (file_json rows))
-             with
-             | Error detail ->
-               Error
-                 (Printf.sprintf "tool approval mode store write failed: %s" detail)
-             | Ok () ->
-               Atomic.set t.state (state_of_rows rows);
-               Ok changed_at))
+        | Ok rows -> store_mode t ~base_path ~actor ~keeper_name rows mode)
   in
   (* Readers answer from memory, which a failed write can change too: a
      revoke to [Auto] still drops the override, and the store error is kept
      for [last_restore_error]. *)
   Keeper_tool_approval_broadcast.mode_changed ~keeper_name;
-  match result with
-  | Error _ as error -> error
-  | Ok changed_at ->
-    (* The stance stands durably and in memory from here; if its companion
-       audit record fails, report [Ok (Applied_audit_failed _)] rather than
-       [Error _] so callers do not mistake an applied permission change for
-       a rolled-back failure. *)
-    (try
-       Audit_log.log_action
-         (Workspace.default_config base_path)
-         ~agent_id:actor
-         ~action:(Audit_log.Custom "keeper_tool_approval_mode_set")
-         ~details:
-           (`Assoc
-              [ "keeper_name", `String keeper_name
-              ; ( "mode"
-                , match mode with
-                  | Auto -> `Null
-                  | Yolo -> `String "yolo" )
-              ; "changed_at", `String changed_at
-              ; "actor", `String actor
-              ])
-         ~outcome:Audit_log.Success
-         ();
-       Ok Applied
-     with
-     | Fs_compat.Append_io_error { detail; _ } | Sys_error detail ->
-       Ok
-         (Applied_audit_failed
-            (Printf.sprintf "tool approval mode audit failed: %s" detail))
-     | Unix.Unix_error (code, operation, argument) ->
-       (* Creating the dated directory can report a Unix error before the
-          append attempts to open the day file. *)
-       Ok
-         (Applied_audit_failed
-            (Printf.sprintf
-               "tool approval mode audit failed: %s(%s): %s"
-               operation
-               argument
-               (Unix.error_message code))))
+  Result.map (record_applied ~base_path ~actor ~keeper_name mode) result
+;;
+
+let set_if_current t ~base_path ~actor ~keeper_name ~expected mode =
+  let result =
+    Cross_context_mutex.with_durable_lock t.writer (fun () ->
+      match keeper_overrides ~base_path with
+      | Error _ as error -> error
+      | Ok rows ->
+        let stored =
+          match List.find_opt (fun row -> String.equal row.keeper_name keeper_name) rows with
+          | Some row -> row.mode
+          | None -> Auto
+        in
+        if stored = expected
+        then
+          store_mode t ~base_path ~actor ~keeper_name rows mode |> Result.map Option.some
+        else Ok None)
+  in
+  Result.map
+    (Option.map (fun changed_at ->
+       Keeper_tool_approval_broadcast.mode_changed ~keeper_name;
+       record_applied ~base_path ~actor ~keeper_name mode changed_at))
+    result
 ;;
 
 let bind ~base_path t =

@@ -15,7 +15,6 @@ import type {
   RuntimeAssignment,
   RuntimeLaneSnapshot,
   RuntimeResolution,
-  SetupAccountEmail,
 } from './types'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 import { tokenTotals } from './quotas-tokens-model'
@@ -297,8 +296,8 @@ describe('quota-scope-view', () => {
         last_success: null,
       },
     ]
-    const accountEmails = new Map<string, SetupAccountEmail>([
-      ['codex_b', { integration_id: 'codex_b', state: 'read', email: 'ops-b@example.com', plan: ['plus'] }],
+    const accountEmails = new Map([
+      ['codex_b', 'ops-b@example.com'],
     ])
 
     const enriched = enrichQuotaScopes({
@@ -623,13 +622,47 @@ describe('quota-scope-view', () => {
           }),
         ],
       }),
-      // 5. Kimi 5h 100% + display-only booster credit balance -> the server defers the account until the window resets
+      // 5. Kimi 5h 100% + display-only booster credit -> the server defers the account until the window resets
       makeScope({
         scope: 'provider:kimi_spent',
         scope_id: 'kimi_spent',
         credential_state: 'configured',
         standing: standingOf('deferred', 'window', NOW + 3600),
         providers: [{ id: 'kimi_spent', display_name: 'Kimi' }],
+        windows: [
+          makeWindow({ utilization: { unit: 'percent', value: 100 }, role: 'gates_model_calls', source: 'kimi_coding.usages' }),
+          makeWindow({
+            window: { kind: 'provider_label', label: 'booster credit balance' },
+            utilization: { unit: 'credit_balance', currency: 'CNY', total: 100, remaining: 50 },
+            role: 'display_only_credit',
+            resets_at: null,
+            source: 'kimi_coding.usages',
+          }),
+        ],
+      }),
+      // 5b. Display-only booster classification is driven by typed role, never by window label text
+      makeScope({
+        scope: 'provider:kimi_renamed',
+        scope_id: 'kimi_renamed',
+        credential_state: 'configured',
+        standing: standingOf('deferred', 'window', NOW + 3600),
+        providers: [{ id: 'kimi_renamed', display_name: 'Kimi Renamed' }],
+        windows: [
+          makeWindow({ utilization: { unit: 'percent', value: 100 }, role: 'gates_model_calls', source: 'kimi_coding.usages' }),
+          makeWindow({
+            window: { kind: 'provider_label', label: 'renamed promo wallet' },
+            utilization: { unit: 'credit_balance', currency: 'CNY', total: 100, remaining: 50 },
+            role: 'display_only_credit',
+            resets_at: null,
+            source: 'kimi_coding.usages',
+          }),
+        ],
+      }),
+      makeScope({
+        scope: 'provider:booster_label_bypass',
+        scope_id: 'booster_label_bypass',
+        credential_state: 'configured',
+        providers: [{ id: 'booster_label_bypass', display_name: 'Booster Label Bypass' }],
         windows: [
           makeWindow({ utilization: { unit: 'percent', value: 100 }, role: 'gates_model_calls', source: 'kimi_coding.usages' }),
           makeWindow({
@@ -761,6 +794,13 @@ describe('quota-scope-view', () => {
     expect(byId.get('or_spend')!.apiUnreportedKind).toBe('spend_only')
     expect(byId.get('or_cap')!.classification.badge).toBe('$5.00 남음')
     expect(byId.get('kimi_spent')!.usability).toEqual({ kind: 'held_back', standing: standingOf('deferred', 'window', NOW + 3600) })
+    expect(byId.get('kimi_spent')!.classification.kind).toBe('exhausted_zero')
+    expect(byId.get('kimi_renamed')!.classification.kind).toBe('exhausted_zero')
+    expect(byId.get('booster_label_bypass')!.classification).toMatchObject({
+      kind: 'amount',
+      amount: 50,
+      currency: 'CNY',
+    })
     expect(byId.get('ollama_reset')!.isUsable).toBe(true)
     expect(byId.get('local_token')!.isLocalOnly).toBe(true)
     expect(byId.get('cli_unrep')!.apiUnreportedKind).toBe('client_managed')

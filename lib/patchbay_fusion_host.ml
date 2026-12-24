@@ -148,8 +148,8 @@ let ending_of_outcome :
           (( Fusion_types.Timeout | Fusion_types.Provider_error _
            | Fusion_types.Empty_response _ | Fusion_types.Empty_result
            | Fusion_types.Build_error _ | Fusion_types.Parse_error _
-           | Fusion_types.Unknown_route _ | Fusion_types.Route_unavailable _
-           | Fusion_types.Internal_error _ ) as failure) ->
+           | Fusion_types.Unknown_route _ | Fusion_types.Route_unavailable _ )
+           as failure) ->
           Degraded (ES.Judge_failed_terminal failure))
 
 let owed (receipt : FR.receipt) ~port ~evidence_revision_digest ~ended_at :
@@ -269,8 +269,8 @@ let conclude ~masc_dir ~emit ~request_id ending =
    This runs on a fiber of the server switch, where an escaping exception
    would end more than this one deliberation. A run the server's stop cancels
    keeps its receipt as it is, and [recover] closes it at the next start. *)
-let run ~config ~masc_dir ~emit ~(ground : ground) ~headline ~graph ~patch_id
-    ~cable_id ~preset_slug ~request_id ~event first rest =
+let run ~config ~masc_dir ~emit ~(ground : ground) ~headline ~graph
+    ~preset_slug ~request_id ~event first rest =
   try
     let ending =
       try
@@ -288,11 +288,8 @@ let run ~config ~masc_dir ~emit ~(ground : ground) ~headline ~graph ~patch_id
                    detail = Patchbay_fusion_brief.cause_to_string cause;
                  })
         | Ok prompt -> (
-            (* The run of a cable: the profile's own roster, no web tools, at
-               the top depth, asked for by the operator who wrote the patch. *)
             match
-              FR.build_invocation ~request_id ~patch_id ~cable_id ~preset_slug
-                ~prompt
+              FR.build_invocation ~request_id ~preset_slug ~prompt
             with
             | Ok invocation ->
                 ending_of_outcome (ground.compute ~graph invocation)
@@ -365,8 +362,7 @@ let dispatch_deliberate ~ground ~(config : Workspace.config) ~emit ~headline
                       let request_id = receipt.request_id in
                       ground.fork (fun () ->
                           run ~config ~masc_dir ~emit ~ground ~headline ~graph
-                            ~patch_id ~cable_id ~preset_slug ~request_id
-                            ~event:envelope first rest);
+                            ~preset_slug ~request_id ~event:envelope first rest);
                       (Patchbay_passage.Delivered { row_id = Some request_id }, [])
                 in
                 publish_listed ~masc_dir ~emit

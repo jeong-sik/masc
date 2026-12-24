@@ -1,5 +1,5 @@
 (** The local operator's sign-in to the masc on this computer, the path the
-    TUI takes (lib/masc_tui/app/cmd_executor.ml try_local_login_refresh):
+    TUI takes (lib/masc_tui/app/local_operator_login.ml try_local_login_refresh):
     the key of [<workspace>/.masc/auth/local-operator.key] goes to
     [POST api/v1/auth/local-login], and the answer is a session cookie and
     its CSRF token (RFC-native-keeper-chat-clients D3). masc takes the

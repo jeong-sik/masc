@@ -142,12 +142,6 @@ let validate store =
   creation_receipts store.rules
 ;;
 
-let exact_fields expected fields =
-  if List.sort String.compare (List.map fst fields) = List.sort String.compare expected
-  then Ok ()
-  else Error "rule application store has missing, duplicate or unknown fields"
-;;
-
 let required_string fields key =
   match List.assoc_opt key fields with
   | Some (`String value) when String.trim value <> "" -> Ok value
@@ -164,9 +158,14 @@ let expiry_of_json = function
 
 let receipt_of_json = function
   | `Assoc fields ->
-    let* () = exact_fields
-      [ "approval_id"; "resolution_sequence"; "rule_id"; "settlement"; "keeper_name"; "tool_name"
-      ; "request_fingerprint"; "expires_at"; "actor" ] fields in
+    let* () =
+      Json_decode_fields.object_members
+        ~context:"rule application receipt"
+        ~required:
+          [ "approval_id"; "resolution_sequence"; "rule_id"; "settlement"; "keeper_name"; "tool_name"
+          ; "request_fingerprint"; "expires_at"; "actor" ]
+        fields
+    in
     let* approval_id = required_string fields "approval_id" in
     let* resolution_sequence = match List.assoc "resolution_sequence" fields with
       | `Int sequence when sequence > 0 -> Ok sequence
@@ -205,7 +204,12 @@ let decode_list decode entries =
 
 let of_yojson = function
   | `Assoc fields ->
-    let* () = exact_fields [ "schema_version"; "rules"; "applications" ] fields in
+    let* () =
+      Json_decode_fields.object_members
+        ~context:"rule application store"
+        ~required:[ "schema_version"; "rules"; "applications" ]
+        fields
+    in
     (match List.assoc "schema_version" fields, List.assoc "rules" fields,
            List.assoc "applications" fields with
      | `Int 1, `List rules, `List applications ->

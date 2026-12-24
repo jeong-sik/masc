@@ -218,6 +218,34 @@ let test_purge_stops_on_an_unreadable_tool_approval_store () =
   purge_exn config purged
 ;;
 
+(* A purge can stop part way and leave the name free to start again. The
+   record of who wrote the conversation goes last, so no turn is left without
+   it. *)
+let test_a_stopped_purge_takes_the_turns_before_their_writers () =
+  with_base_path @@ fun config base_path ->
+  with_registry ~base_path @@ fun registry store ->
+  set_mode registry ~base_path purged Approval.Yolo;
+  let turns =
+    Masc.Keeper_canonical_turn_store.db_path
+      ~keepers_dir:(Config_dir_resolver.keepers_dir_for_base_path ~base_path)
+      ~keeper_id:purged
+  in
+  let writers =
+    Masc.Keeper_session_record.(path (place ~base_path ~keeper_name:purged))
+  in
+  write turns "turns";
+  write writers "writers";
+  write store "not json";
+  (match purge config purged with
+   | Ok () -> fail "the purge passed a tool approval store it could not read"
+   | Error (_ : string) -> ());
+  check bool "the turns are gone" false (Sys.file_exists turns);
+  check bool "their writers are still there" true (Sys.file_exists writers);
+  Sys.remove store;
+  purge_exn config purged;
+  check bool "a finished purge takes the writers too" false (Sys.file_exists writers)
+;;
+
 let test_purge_plan_includes_rules_and_identity_secrets () =
   let plan =
     Shutdown.dashboard_purge_artifact_plan
@@ -733,6 +761,10 @@ let () =
             "stops on an unreadable tool approval store"
             `Quick
             test_purge_stops_on_an_unreadable_tool_approval_store
+        ; test_case
+            "a stopped purge takes the turns before their writers"
+            `Quick
+            test_a_stopped_purge_takes_the_turns_before_their_writers
         ; test_case
             "plan includes Always Allowed rules and identity/secrets"
             `Quick

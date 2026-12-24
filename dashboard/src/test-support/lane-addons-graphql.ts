@@ -1,3 +1,5 @@
+import { parseGraphqlRequest } from './graphql-request'
+
 export interface LaneAddonFixtureDeclaration {
   readonly id: string
   readonly source_path: string
@@ -29,36 +31,12 @@ export interface LaneAddonFixturePayload {
 }
 
 export function isLaneAddonsRelayUrl(url: string): boolean {
-  return url.includes('/graphql') && url.includes('LaneAddonsRelayQuery')
+  return parseGraphqlRequest(url)?.op === 'LaneAddonsRelayQuery'
 }
 
 export function laneAddonsIncludeRetainedFromRequest(url: string, init?: RequestInit): boolean | undefined {
-  try {
-    const parsed = new URL(url, 'http://localhost')
-    const rawVars = parsed.searchParams.get('variables')
-    if (rawVars !== null) {
-      const vars = JSON.parse(rawVars) as unknown
-      if (vars && typeof vars === 'object' && typeof (vars as Record<string, unknown>).includeRetained === 'boolean') {
-        return (vars as Record<string, unknown>).includeRetained as boolean
-      }
-    }
-  } catch {
-    // ignore malformed query variables
-  }
-  if (typeof init?.body === 'string') {
-    try {
-      const body = JSON.parse(init.body) as unknown
-      if (body && typeof body === 'object') {
-        const vars = (body as Record<string, unknown>).variables
-        if (vars && typeof vars === 'object' && typeof (vars as Record<string, unknown>).includeRetained === 'boolean') {
-          return (vars as Record<string, unknown>).includeRetained as boolean
-        }
-      }
-    } catch {
-      // ignore non-JSON body
-    }
-  }
-  return undefined
+  const retained = parseGraphqlRequest(url, init)?.vars.includeRetained
+  return typeof retained === 'boolean' ? retained : undefined
 }
 
 export function laneAddonsRelayData(

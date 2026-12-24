@@ -432,7 +432,7 @@ let handle_post_list ~reader ~tool_name ~start_time args : Tool_result.result =
         (* A listing does not read threads; the stored count is its only
            source for how many replies each post has. *)
         let fmt (post : Board.post) =
-          let intake = Board_dispatch.comment_intake post in
+          let intake = Board.comment_intake post in
           if compact
           then
             Board_tool_format.format_post_compact ~replies:post.reply_count ~intake post
@@ -542,7 +542,7 @@ let handle_post_get ~reader ~result_boundary ~tool_name ~start_time args : Tool_
           [comment_offset] past 0, [after_comment_id]) names the post in one
           line: most of those reads come from a reader that read the post
           before. *)
-       let intake = Board_dispatch.comment_intake post in
+       let intake = Board.comment_intake post in
        let full_post () =
          let body =
            Board_tool_format.format_post

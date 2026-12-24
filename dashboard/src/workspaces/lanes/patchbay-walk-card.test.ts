@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render, within } from '@testing-library/react'
 import { h } from '../../lib/html'
 import type { PatchbayWalk } from './patchbay-model'
-import { WALK_CARD_TEXT, WalkCard, onlyReviews, walkCardFacts, walkMemory } from './patchbay-walk-card'
+import { WALK_CARD_TEXT, WalkCard, isReviewer, onlyReviews, walkCardFacts, walkMemory } from './patchbay-walk-card'
 
 afterEach(cleanup)
 
@@ -54,23 +54,32 @@ describe('walkCardFacts', () => {
 
 describe('onlyReviews', () => {
   it('is true of a walk another walk names as its reviewer and that names none itself', () => {
-    expect(onlyReviews(checks, walks)).toBe(true)
-    expect(onlyReviews(answers, walks)).toBe(false)
+    expect(onlyReviews(checks, walks, [])).toBe(true)
+    expect(onlyReviews(answers, walks, [])).toBe(false)
   })
 
   // A patch that is switched off is not held to the walk laws, so these shapes reach the screen.
   it('is false of a walk that reviews itself, and of one that is reviewed while it reviews', () => {
     const self = { ...answers, review: answers.id }
-    expect(onlyReviews(self, [self])).toBe(false)
+    expect(onlyReviews(self, [self], [])).toBe(false)
 
     const first = { ...answers, id: 'first', review: 'middle' }
     const middle = { ...answers, id: 'middle', review: 'last' }
     const last = { ...checks, id: 'last' }
     const chain = [first, middle, last]
-    expect(chain.map((walk) => onlyReviews(walk, chain))).toEqual([false, false, true])
+    expect(chain.map((walk) => onlyReviews(walk, chain, []))).toEqual([false, false, true])
 
     const each = [{ ...answers, id: 'a', review: 'b' }, { ...answers, id: 'b', review: 'a' }]
-    expect(each.map((walk) => onlyReviews(walk, each))).toEqual([false, false])
+    expect(each.map((walk) => onlyReviews(walk, each, []))).toEqual([false, false])
+  })
+
+  it('is true of a walk a guest answer cable names as its reviewer', () => {
+    const lone = { ...checks, id: 'guest-answer-check' }
+    const reviewed = [{ review: 'guest-answer-check' }]
+    expect(isReviewer(lone, [lone], reviewed)).toBe(true)
+    expect(onlyReviews(lone, [lone], reviewed)).toBe(true)
+    expect(isReviewer(lone, [lone], [{ review: null }])).toBe(false)
+    expect(onlyReviews(lone, [lone], [{ review: null }])).toBe(false)
   })
 })
 

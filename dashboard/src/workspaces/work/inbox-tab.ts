@@ -1,8 +1,9 @@
 /**
  * `2 Work > Unified Inbox` Tab (`inbox-tab.ts`)
  *
- * - Single authoritative HITL surface combining Tool Approvals, Keeper Asks,
- *   Channel Gate, Goal Confirmations, failed schedule dispatches, and 24h Decisions Audit Log (`DataTable`).
+ * - What waits for the operator on the dashboard, longest wait first: Tool Approvals, Keeper Asks,
+ *   Channel Gate, Goal Confirmations and failed schedule dispatches, with the 24h decisions log (`DataTable`).
+ *   The TUI builds its own queue (`Attention`): approvals come first there and it has no schedule failures.
  * - Role-gated under unified RBAC (`canAccessMemberWorkspace` for inbox reads & asks, `canAccessAdmin` for tool approvals & goal confirmations).
  * - Strict `decodeGoalConfirmation()` + per-effect `AbortController` race guard.
  * - Full Keeper Ask draft clearing (text clear + deselecting last multi-choice cleanly clears the question draft).
@@ -10,6 +11,7 @@
  */
 
 import { html } from '../../lib/html'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import {
@@ -54,7 +56,7 @@ import { isMobileViewport, refreshPendingHitl, rereadHitlAfterDecision, visibleI
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
 import { readOpenKeeperAsks } from '../../api/keeper-asks-read'
 import { askReturnNote } from '../../lib/ask-return-note'
-import { readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
+import { readKeeperToolApprovals, toolApprovalRefusalMessage } from '../../api/keeper-tool-approvals'
 import {
   mapRelayApprovalQueuePhase,
   mapRelayDecisionKind,
@@ -76,7 +78,7 @@ import {
   setExternalGateMode,
   setGateMode,
 } from '../../api/dashboard-gate'
-import { approvalPhaseView, decisionSourceBadge, gateDecisionLabel, judgeLaneText } from '../../lib/gate-approval-labels'
+import { approvalPhaseView, decisionSourceBadge, gateDecisionLabel, judgeModelText } from '../../lib/gate-approval-labels'
 import { orderByWait, QueueWait, waitingSinceAskedAt, waitingSinceGateRead } from './inbox-queue'
 import { formatDuration, formatRelativeTime } from '../../lib/format-time'
 import type {
@@ -91,6 +93,8 @@ import { DataTable, type DataTableColumn } from '../../components/primitives/dat
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { ApprovalInputPreview } from './approval-input-preview'
+import { approvalRuleLabel } from '../lanes/patchbay-approval-labels'
+import { outsideTextQuestion } from './outside-text-question'
 import './inbox.css'
 import { answersOf, AskQuestionEditor, EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskDraft } from './ask-question-editor'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
@@ -186,6 +190,12 @@ async function readOpenKeeperAsksRelay(signal: AbortSignal): Promise<Result<Keep
   return ok(out)
 }
 
+/** A call held for others' text that the judge may not answer, while the workspace mode lets it answer such calls. */
+function personAnswersDespiteMode(item: GatePendingItem, mode: GateMode | null): boolean {
+  return item.outsideText !== null && item.phase === 'queued' && item.waitsForPerson
+    && (mode === 'auto_judge' || mode === 'always_allow')
+}
+
 /** A Gate mode in the words a person reads; the server keeps its own name. */
 function gateModeLabel(mode: GateMode): string {
   switch (mode) {
@@ -194,6 +204,16 @@ function gateModeLabel(mode: GateMode): string {
     case 'always_allow': return '모두 자동으로 허용합니다'
   }
 }
+
+/** When the server files a held call for a person only. It decides once, as the
+ *  call is filed, and the row does not say which case it was. */
+const PERSON_ONLY_CASES: readonly string[] = [
+  '손님이 시킨 일일 때',
+  '대화에 글쓴이를 확인하지 못한 글이 있을 때',
+  'Slack 에서 받은 일이 승인을 요구할 때',
+  `요청이 올라올 때 승인 방식이 「${gateModeLabel('manual')}」였거나, 승인 방식을 읽지 못했을 때`,
+  'Patchbay 의 승인 규칙을 읽지 못했을 때',
+]
 
 function isBlockedDisposition(
   disposition: GatePendingItem['disposition'],
@@ -307,10 +327,12 @@ export function mapRelayDashboardGateToInbox(
             id,
             keeper,
             toolName,
+            outsideText: outsideTextQuestion(toolName, inputPreview),
             inputPreview,
             waitingSec: asFiniteNumber(row.waitingSec),
             requestedAt: asFiniteNumber(row.requestedAt),
             phase: mapRelayApprovalQueuePhase(row.phase),
+            waitsForPerson: row.waitsForPerson,
             disposition: mapRelaySummaryAttemptDisposition(row.summaryAttemptDisposition),
             inputHash: asNonEmptyString(row.inputHash),
             exactAttempt: row.exactAttempt
@@ -371,7 +393,8 @@ export function mapRelayDashboardGateToInbox(
           rows.push({
             id,
             keeper,
-            toolName,
+            // An outside-text review is recorded under its own operation.
+            toolName: asNonEmptyString(row.heldTool) ?? toolName,
             decision,
             decisionSource: row.decisionSource ? mapRelayDecisionSource(row.decisionSource) : null,
             reason,
@@ -617,6 +640,13 @@ export function gatePhaseLabel(phase: ApprovalQueuePhase | null): string {
   return phase === null ? '● 단계 확인 불가' : approvalPhaseView(phase).label
 }
 
+/** A queued row no judge will start reads as one a person answers. */
+function gateRowPhase(item: GatePendingItem): { readonly label: string; readonly detail: string } {
+  if (item.phase === null) return { label: gatePhaseLabel(null), detail: '서버 응답에서 단계를 읽을 수 없음' }
+  if (item.phase === 'queued' && item.waitsForPerson) return { label: '● 사람 답 대기', detail: '사람의 답을 기다립니다' }
+  return approvalPhaseView(item.phase)
+}
+
 export function gateDispositionText(disposition: GatePendingItem['disposition']): string {
   if (disposition === null) return '확인 불가'
   return 'operator_detail' in disposition ? `${disposition.code} · ${disposition.operator_detail}` : disposition.code
@@ -650,16 +680,11 @@ const INBOX_SOURCE_READS: Readonly<Record<InboxSource, readonly ServerRead[]>> =
 }
 
 /**
- * The raw Keeper events whose payload names one Inbox row: the row shows that it changed, and its action keeps
- * the revision the event carried, until the list is read again. Only the approval queue's events carry a row's
- * id. The tool-approval, ask and waiting-inventory events name the Keeper alone, so they mark no row.
- * The notices above decide every reread; these events do not (RFC §3.9).
+ * The raw event that says a Channel Gate request was decided, by anyone. A request's id, input and sequence never
+ * change while it waits, so the other approval events change nothing an operator is about to answer.
+ * The notices above decide every reread; this event does not (RFC §3.9).
  */
-const INBOX_ROW_EVENTS: Readonly<Record<string, { readonly source: InboxSource; readonly idField: string }>> = {
-  'approval:pending': { source: 'channel_gate', idField: 'id' },
-  'approval:resolved': { source: 'channel_gate', idField: 'id' },
-  'approval:summary_updated': { source: 'channel_gate', idField: 'id' },
-}
+const GATE_DECIDED_EVENT = 'approval:resolved'
 
 const keyPrefixBySource: Readonly<Record<InboxSource, string>> = {
   tool_approval: 'tool', keeper_ask: 'ask', channel_gate: 'gate', goal_confirmation: 'goal', schedule_failure: 'schedule',
@@ -794,12 +819,13 @@ function inboxEntryMatchesSearch(entry: InboxEntry, normalizedSearch: string): b
         entry.item.id,
         entry.item.keeper,
         entry.item.toolName,
+        entry.item.outsideText?.tool,
         entry.item.taskId,
         entry.item.goalId,
         entry.item.summaryText,
         entry.item.rationale,
         entry.item.inputPreview,
-        gatePhaseLabel(entry.item.phase),
+        gateRowPhase(entry.item).label,
         gateDispositionText(entry.item.disposition),
         'channel gate',
         ...entry.item.keyQuestions,
@@ -829,6 +855,9 @@ function inboxEntryMatchesSearch(entry: InboxEntry, normalizedSearch: string): b
       ], normalizedSearch)
   }
 }
+
+/** The tool the row holds. A row whose request cannot be read keeps its operation. */
+const heldToolName = (item: GatePendingItem) => item.outsideText?.tool ?? item.toolName
 
 function auditRowMatchesSearch(row: GateResolvedAuditRow, normalizedSearch: string): boolean {
   return matchesSearchText([
@@ -937,9 +966,11 @@ export function InboxTab(props: WorkspaceViewProps) {
   const [detailVisible, setDetailVisible] = useState(false)
   const leaveLinkedItem = () => { if (linkedKey) props.onNavigate(ROUTE.workInbox) }
 
-  const [liveRevisionByKey, setLiveRevisionByKey] = useState<Record<string, string | number>>({})
-  const liveRevisionRef = useRef(liveRevisionByKey)
-  liveRevisionRef.current = liveRevisionByKey
+  // A decided request never waits again, so a list read before its decision does not open it either.
+  const [decidedGates, setDecidedGates] = useState<ReadonlySet<string>>(new Set())
+  const markGateDecided = useCallback((id: string) => {
+    setDecidedGates((previous) => previous.has(id) ? previous : new Set(previous).add(id))
+  }, [])
 
   const [gateRejectReason, setGateRejectReason] = useState('')
   const [gateRememberRule, setGateRememberRule] = useState(false)
@@ -948,12 +979,10 @@ export function InboxTab(props: WorkspaceViewProps) {
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; message: string } | null>(null)
   const goalConfAbortRef = useRef<AbortController | null>(null)
-  const entryKeysRef = useRef<ReadonlySet<string>>(new Set())
   const rejectedSourceEpoch = useRef(new Map<InboxSource, number>())
 
   const loadInbox = useCallback(async (reason: FetchReason, sources = availableSources) => {
     if (!isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return
-    const revisionsAtStart = liveRevisionRef.current
     await Promise.all(sources.map(async (source) => {
       const rejected = rejectedSourceEpoch.current
       if (reason === 'sse' && rejected.get(source) === epoch) return
@@ -961,27 +990,11 @@ export function InboxTab(props: WorkspaceViewProps) {
       if (!isEpochCurrent(epoch)) return
       if (result.kind === 'failed' && result.error.status === 401) rejected.set(source, epoch)
       if (result.kind === 'value') rejected.delete(source)
-      if (reason === 'sse' || source === 'goal_confirmation' || !isCurrent(result)) return
-      if (source === 'channel_gate' && result.kind === 'value'
-        && isRecord(result.data) && result.data.queueError !== null) return
-
-      // An explicit successful read may unlock just its own rows.
-      // Drift observed while that read was in flight still requires review.
-      setLiveRevisionByKey((previous) => {
-        const next = { ...previous }
-        let changed = false
-        for (const key of Object.keys(previous)) {
-          if (!key.startsWith(`${keyPrefixBySource[source]}:`) || previous[key] !== revisionsAtStart[key]) continue
-          delete next[key]
-          changed = true
-        }
-        return changed ? next : previous
-      })
     }))
   }, [availableSources, epoch])
 
   useEffect(() => {
-    setLiveRevisionByKey({})
+    setDecidedGates(new Set())
     setBusy(false)
     setFeedback(null)
     setAskDrafts({})
@@ -1008,16 +1021,9 @@ export function InboxTab(props: WorkspaceViewProps) {
     const unsub = subscribeObserverFrames((frame) => {
       if (!isEpochCurrent(epoch)) return
       const data = isRecord(frame.data) ? frame.data : null
-      const type = asNonEmptyString(data?.type)
-      const rowEvent = type !== null && Object.hasOwn(INBOX_ROW_EVENTS, type) ? INBOX_ROW_EVENTS[type] : undefined
-      if (rowEvent === undefined || !availableSources.includes(rowEvent.source)) return
-      const payload = isRecord(data?.payload) ? data.payload : data
-      const targetId = asNonEmptyString(payload?.[rowEvent.idField])
-      if (targetId === null) return
-      const key = `${keyPrefixBySource[rowEvent.source]}:${targetId}`
-      if (!entryKeysRef.current.has(key)) return
-      const revision = asNonEmptyString(payload?.revision) ?? asSafeInt(payload?.sequence) ?? `sse-${Date.now()}`
-      setLiveRevisionByKey((prev) => ({ ...prev, [key]: revision }))
+      if (data?.type !== GATE_DECIDED_EVENT || !isRecord(data.payload)) return
+      const id = asNonEmptyString(data.payload.id)
+      if (id !== null) markGateDecided(id)
     })
     const followed = [...new Set(availableSources.flatMap((source) => INBOX_SOURCE_READS[source]))]
     const stopFollowing = followReads(followed, (due, cause) => {
@@ -1037,7 +1043,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       stopFollowing()
       if (timer !== null) clearTimeout(timer)
     }
-  }, [availableSources, epoch, loadInbox])
+  }, [availableSources, epoch, loadInbox, markGateDecided])
 
   const gateReadAtMs = gateObs.kind === 'value' ? gateObs.updatedAt : null
   const entries = useMemo<readonly InboxEntry[]>(() => {
@@ -1062,7 +1068,6 @@ export function InboxTab(props: WorkspaceViewProps) {
     }
     return orderByWait(list)
   }, [approvals, asks, gates, goals, scheduleFailures, gateReadAtMs])
-  entryKeysRef.current = useMemo(() => new Set(entries.map((e) => e.key)), [entries])
 
   const baseEntries = useMemo(() => {
     if (filter === 'all') return entries
@@ -1153,15 +1158,13 @@ export function InboxTab(props: WorkspaceViewProps) {
   const goalConfCurrent = selectedGoalRead?.kind === 'value'
     && selectedGoalRead.planning === goalsObs && isCurrent(goalsObs)
 
-  const loadGoalConf = useCallback(async (goalId: string, planning: Observed<readonly GoalItem[]>, explicit = false) => {
+  const loadGoalConf = useCallback(async (goalId: string, planning: Observed<readonly GoalItem[]>) => {
     if (!canAccessAdmin(authSession.peek()) || !isEpochCurrent(epoch) || !isCurrent(planning)) return
     goalConfAbortRef.current?.abort()
     const controller = new AbortController()
     goalConfAbortRef.current = controller
     const signal = controller.signal
     const owner = { epoch, goalId, planning }
-    const key = `goal:${goalId}`
-    const revisionAtStart = liveRevisionRef.current[key]
     const retainEvidence = (previous: GoalEvidenceRead | null): GoalConfirmationEvidence | null =>
       previous?.epoch === epoch && previous.goalId === goalId ? previous.evidence : null
     const isTransientFailure = (kind: string): boolean =>
@@ -1208,14 +1211,6 @@ export function InboxTab(props: WorkspaceViewProps) {
       return
     }
     setGoalRead({ ...owner, kind: 'value', evidence: decoded.value })
-    if (explicit && resourceCache.peek(inboxReads.goal_confirmation.key) === planning) {
-      setLiveRevisionByKey((previous) => {
-        if (previous[key] === undefined || previous[key] !== revisionAtStart) return previous
-        const next = { ...previous }
-        delete next[key]
-        return next
-      })
-    }
   }, [epoch, canDecideAdmin])
 
   useEffect(() => {
@@ -1252,7 +1247,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     if (!isEpochCurrent(epoch)) return
     setBusy(false)
     if (!res.ok) {
-      setFeedback({ kind: 'err', message: `도구 승인 처리 실패: ${res.error.message}` })
+      setFeedback({ kind: 'err', message: toolApprovalRefusalMessage(res.error) ?? `도구 승인 처리 실패: ${res.error.message}` })
       return
     }
     const receipt = isRecord(res.value) ? res.value : null
@@ -1281,7 +1276,8 @@ export function InboxTab(props: WorkspaceViewProps) {
     const body: Record<string, unknown> = {
       id: item.id,
       decision,
-      remember_rule: decision === 'approve' ? gateRememberRule : false,
+      // The server refuses to remember an answer about text others wrote.
+      remember_rule: decision === 'approve' && item.outsideText === null ? gateRememberRule : false,
     }
     if (decision === 'reject') body.reason = gateRejectReason.trim()
     const res = await apiMutate<unknown>('POST', '/api/v1/dashboard/gate/resolve', body)
@@ -1291,6 +1287,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       setFeedback({ kind: 'err', message: `Gate 결정 실패: ${res.error.message}` })
       return
     }
+    markGateDecided(item.id)
     setGateRejectReason('')
     setGateRememberRule(false)
     const receipts = isRecord(res.value) && Array.isArray(res.value.audit_receipts)
@@ -1300,8 +1297,8 @@ export function InboxTab(props: WorkspaceViewProps) {
     setFeedback({
       kind: auditFailed ? 'err' : 'ok',
       message: auditFailed
-        ? `Gate ${item.id} (${item.toolName}) → ${gateDecisionLabel(decision)}됨 · 감사 기록 저장 실패`
-        : `Gate ${item.id} (${item.toolName}) → ${gateDecisionLabel(decision)}됨`,
+        ? `Gate ${item.id} (${heldToolName(item)}) → ${gateDecisionLabel(decision)}됨 · 감사 기록 저장 실패`
+        : `Gate ${item.id} (${heldToolName(item)}) → ${gateDecisionLabel(decision)}됨`,
     })
     rereadHitlAfterDecision(['gate'])
     await loadInbox('manual', ['channel_gate'])
@@ -1670,6 +1667,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       <div ref=${inboxRootRef} className="wk-scroll-body">
         ${chipsBar}
         ${decisionErrorNotice}
+        <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.inbox)}</h1>
         <div className="wk-pane-head">
           <h2 className="wk-pane-title">24시간 결정 <span className="wk-chip-count">(${shown.audit && !gate?.auditPartial ? audit.length : '—'})</span></h2>
           <div className="wk-pane-status-slot" data-testid="inbox-audit-sync-slot">
@@ -1715,13 +1713,13 @@ export function InboxTab(props: WorkspaceViewProps) {
   const masterPane = html`
     <div className="wk-pane-col">
       ${mobile ? html`
-        <h2 className="sr-only">Unified HITL Queue (${queueCount})</h2>
+        <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.inbox)} (${queueCount})</h1>
         ${syncSlot}
       ` : html`
         <div className="wk-pane-head">
-          <h2 className="wk-pane-title">Unified HITL Queue
+          <h1 className="wk-pane-title">${resolveCopy(NAV_SUBTAB_COPY.inbox)}
             <span className="wk-chip-count">(${queueCount})</span>
-          </h2>
+          </h1>
           ${syncSlot}
         </div>
       `}
@@ -1756,7 +1754,7 @@ export function InboxTab(props: WorkspaceViewProps) {
             : entry.kind === 'keeper_ask'
               ? entry.item.questions[0]?.header ?? entry.item.askId
               : entry.kind === 'channel_gate'
-                ? `${entry.item.toolName} · ${gatePhaseLabel(entry.item.phase)}`
+                ? `${heldToolName(entry.item)} · ${gateRowPhase(entry.item).label}`
                 : entry.kind === 'goal_confirmation'
                   ? entry.goal.title
                   : `${entry.item.scheduleId} — ${entry.item.error}`
@@ -1788,7 +1786,7 @@ export function InboxTab(props: WorkspaceViewProps) {
               </div>
               <div className="wk-row-meta">
                 <${KeeperBadge} id=${keeper} />
-                ${liveRevisionByKey[entry.key] !== undefined && html`<span className="wk-badge wk-badge--err">SSE 변경 감지됨</span>`}
+                ${entry.kind === 'channel_gate' && decidedGates.has(entry.item.id) && html`<span className="wk-badge wk-badge--ok">결정됨</span>`}
                 <${QueueWait} entry=${entry} />
               </div>
             </button>
@@ -1836,7 +1834,6 @@ export function InboxTab(props: WorkspaceViewProps) {
                 requestId: selectedEntry.item.approvalId,
                 revision: selectedEntry.item.revision,
               }}
-              currentRevision=${liveRevisionByKey[selectedEntry.key] ?? selectedEntry.item.revision}
               lockedEpoch=${epoch}
               onRefresh=${() => void loadInbox('manual', ['tool_approval'])}
             >
@@ -1876,7 +1873,6 @@ export function InboxTab(props: WorkspaceViewProps) {
                 requestId: selectedEntry.item.askId,
                 revision: selectedEntry.item.revision,
               }}
-              currentRevision=${liveRevisionByKey[selectedEntry.key] ?? selectedEntry.item.revision}
               lockedEpoch=${epoch}
               onRefresh=${() => void loadInbox('manual', ['keeper_ask'])}
             >
@@ -1889,17 +1885,39 @@ export function InboxTab(props: WorkspaceViewProps) {
           ${selectedEntry.kind === 'channel_gate' && html`
             <div className="wk-section-head">
               <div className="wk-min-w-0">
-                <span className="wk-badge wk-badge--warn">Channel Gate · ${gatePhaseLabel(selectedEntry.item.phase)}</span>
-                <h2 className="wk-heading">${selectedEntry.item.toolName}</h2>
+                <span className="wk-badge wk-badge--warn">Channel Gate · ${gateRowPhase(selectedEntry.item).label}</span>
+                <h2 className="wk-heading">${heldToolName(selectedEntry.item)}</h2>
               </div>
               <${KeeperBadge} id=${selectedEntry.item.keeper} variant="persona" portrait=${true} />
             </div>
             <div className="wk-kv-grid">
+              ${selectedEntry.item.outsideText && html`
+                ${selectedEntry.item.outsideText.effect && html`
+                  <div className="wk-kv">
+                    <span className="wk-kv-k">하려는 일</span>
+                    <span className="wk-kv-v">${approvalRuleLabel(selectedEntry.item.outsideText.effect)}</span>
+                  </div>
+                `}
+                ${selectedEntry.item.outsideText.sources.length > 0 && html`
+                  <div className="wk-kv">
+                    <span className="wk-kv-k">이 대화에서 읽은 글</span>
+                    <span className="wk-kv-v">${selectedEntry.item.outsideText.sources.join(' · ')}</span>
+                  </div>
+                `}
+              `}
               <div className="wk-kv">
                 <span className="wk-kv-k">상태</span>
-                <span className="wk-kv-v">${selectedEntry.item.phase === null ? '서버 응답에서 단계를 읽을 수 없음' : approvalPhaseView(selectedEntry.item.phase).detail}</span>
+                <span className="wk-kv-v">${gateRowPhase(selectedEntry.item).detail}</span>
               </div>
             </div>
+            ${personAnswersDespiteMode(selectedEntry.item, gate?.gateMode ?? null) && html`
+              <div className="wk-notice wk-notice--info" data-testid="inbox-gate-person-only">
+                자동 승인을 켜 두어도 이 요청은 사람이 답합니다. 다음 가운데 하나일 때 그렇습니다.
+                <ul className="wk-notice-cases">
+                  ${PERSON_ONLY_CASES.map((text) => html`<li key=${text}>${text}</li>`)}
+                </ul>
+              </div>
+            `}
             <details className="ap-disclosure">
               <summary className="ap-disclosure-trigger">
                 <span>판정 세부 정보</span>
@@ -1912,8 +1930,8 @@ export function InboxTab(props: WorkspaceViewProps) {
                     <span className="wk-kv-v mono">${gateDispositionText(selectedEntry.item.disposition)}</span>
                   </div>
                   <div className="wk-kv">
-                    <span className="wk-kv-k">판정 lane</span>
-                    <span className="wk-kv-v mono">${gate?.judgeLane ? judgeLaneText(gate.judgeLane) : '판정 lane 확인 불가'}</span>
+                    <span className="wk-kv-k">판정 모델</span>
+                    <span className="wk-kv-v mono">${gate?.judgeLane ? judgeModelText(gate.judgeLane) : '읽지 못했습니다'}</span>
                   </div>
                 </div>
               </div>
@@ -1934,55 +1952,62 @@ export function InboxTab(props: WorkspaceViewProps) {
                 testId="inbox-gate-input"
               />
             `}
-            <div className="wk-field">
-              <label htmlFor="gate-reject-reason">거절 사유 (Reject 시 필수)</label>
-              <input
-                id="gate-reject-reason"
-                type="text"
-                className="wk-input"
-                value=${gateRejectReason}
-                onInput=${(e: SyntheticEvent) => setGateRejectReason((e.target as HTMLInputElement).value)}
-              />
-            </div>
-            <label className="wk-check-label">
-              <input
-                type="checkbox"
-                checked=${gateRememberRule}
-                onChange=${(e: SyntheticEvent) => setGateRememberRule((e.target as HTMLInputElement).checked)}
-              />
-              동일 요청 규칙 기억하기
-            </label>
-            <${TargetLockedAction}
-              target=${{
-                workspaceId: wsId,
-                keeper: selectedEntry.item.keeper,
-                requestId: selectedEntry.item.id,
-                revision: selectedEntry.item.sequence,
-              }}
-              currentRevision=${liveRevisionByKey[selectedEntry.key] ?? selectedEntry.item.sequence}
-              lockedEpoch=${epoch}
-              onRefresh=${() => void loadInbox('manual', ['channel_gate'])}
-            >
-              <button type="button" className="wk-btn-ok" disabled=${actionDisabled} onClick=${() => void handleGateResolve(selectedEntry.item, 'approve')}>
-                승인 (Approve)
-              </button>
-              <button type="button" className="wk-btn-danger" disabled=${actionDisabled} onClick=${() => void handleGateResolve(selectedEntry.item, 'reject')}>
-                거절 (Reject)
-              </button>
-              ${isBlockedDisposition(selectedEntry.item.disposition)
-                && selectedEntry.item.inputHash
-                && selectedEntry.item.exactAttempt
-                && html`
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    disabled=${actionDisabled}
-                    onClick=${() => void handleGateRetryAutoJudge(selectedEntry.item)}
-                  >
-                    Auto-Judge 재시도
-                  </button>
-                `}
-            <//>
+            ${decidedGates.has(selectedEntry.item.id) ? html`
+              <div className="wk-notice wk-notice--ok" role="status" data-testid="inbox-gate-decided">
+                결정이 끝난 요청입니다. 결과는 「24시간 결정」에 있습니다.
+              </div>
+            ` : html`
+              <div className="wk-field">
+                <label htmlFor="gate-reject-reason">거절 사유 (Reject 시 필수)</label>
+                <input
+                  id="gate-reject-reason"
+                  type="text"
+                  className="wk-input"
+                  value=${gateRejectReason}
+                  onInput=${(e: SyntheticEvent) => setGateRejectReason((e.target as HTMLInputElement).value)}
+                />
+              </div>
+              ${selectedEntry.item.outsideText === null && html`
+                <label className="wk-check-label">
+                  <input
+                    type="checkbox"
+                    checked=${gateRememberRule}
+                    onChange=${(e: SyntheticEvent) => setGateRememberRule((e.target as HTMLInputElement).checked)}
+                  />
+                  동일 요청 규칙 기억하기
+                </label>
+              `}
+              <${TargetLockedAction}
+                target=${{
+                  workspaceId: wsId,
+                  keeper: selectedEntry.item.keeper,
+                  requestId: selectedEntry.item.id,
+                  revision: selectedEntry.item.sequence,
+                }}
+                lockedEpoch=${epoch}
+                onRefresh=${() => void loadInbox('manual', ['channel_gate'])}
+              >
+                <button type="button" className="wk-btn-ok" disabled=${actionDisabled} onClick=${() => void handleGateResolve(selectedEntry.item, 'approve')}>
+                  승인 (Approve)
+                </button>
+                <button type="button" className="wk-btn-danger" disabled=${actionDisabled} onClick=${() => void handleGateResolve(selectedEntry.item, 'reject')}>
+                  거절 (Reject)
+                </button>
+                ${isBlockedDisposition(selectedEntry.item.disposition)
+                  && selectedEntry.item.inputHash
+                  && selectedEntry.item.exactAttempt
+                  && html`
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      disabled=${actionDisabled}
+                      onClick=${() => void handleGateRetryAutoJudge(selectedEntry.item)}
+                    >
+                      Auto-Judge 재시도
+                    </button>
+                  `}
+              <//>
+            `}
           `}
 
           ${selectedEntry.kind === 'schedule_failure' && html`
@@ -2056,10 +2081,9 @@ export function InboxTab(props: WorkspaceViewProps) {
                   requestId: goalConfEvidence.requestId,
                   revision: goalConfEvidence.criterionRevision,
                 }}
-                currentRevision=${liveRevisionByKey[selectedEntry.key] ?? goalConfEvidence.criterionRevision}
                 lockedEpoch=${epoch}
                 onRefresh=${() => {
-                  if (isCurrent(goalsObs)) void loadGoalConf(selectedEntry.goal.id, goalsObs, true)
+                  if (isCurrent(goalsObs)) void loadGoalConf(selectedEntry.goal.id, goalsObs)
                   else void loadInbox('manual', ['goal_confirmation'])
                 }}
               >
@@ -2075,12 +2099,12 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const gateAdminControls = canDecideAdmin
     && gate
-    && filter === 'channel_gate'
+    && (filter === 'channel_gate' || filter === 'all')
     && (gate.gateMode !== null || gate.gateModeError !== null || gate.externalGateMode !== null || gate.externalGateModeError !== null || gate.approvalRules.length > 0 || gate.rulesError !== null)
     ? html`
         <details className="ap-disclosure wk-inset" data-testid="inbox-gate-controls">
           <summary>
-            Gate 모드 & 저장된 승인 규칙 (${gate.approvalRules.length})
+            승인 방식: ${gate.gateMode === null ? '확인 불가' : gateModeLabel(gate.gateMode)} · 외부 서비스: ${gate.externalGateMode === null ? '확인 불가' : gateModeLabel(gate.externalGateMode)} · 저장된 규칙 ${gate.approvalRules.length}
           </summary>
           <div className="wk-stack-1 wk-mt-1">
             ${gate.gateModeError !== null && html`

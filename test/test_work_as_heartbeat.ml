@@ -53,17 +53,6 @@ let test_keeper_turn_record_freshness_tracks_cadence () =
        ~keepalive_interval_s:300.0)
 ;;
 
-let test_keeper_metric_freshness_tracks_runtime_cadence () =
-  check (float 0.1) "short cadence preserves telemetry floor" 300.0
-    (Telemetry_unified.source_freshness_slo_s
-       ~keeper_keepalive_interval_s:30.0
-       Telemetry_unified.Keeper_metric);
-  check (float 0.1) "keeper metric receives full-cycle slack" 420.0
-    (Telemetry_unified.source_freshness_slo_s
-       ~keeper_keepalive_interval_s:300.0
-       Telemetry_unified.Keeper_metric)
-;;
-
 (* An unrecovered coverage gap outranks freshness: a store can be current
    about the window it did record and still be missing an hour of it. A gap
    the store has caught up past is history, and that half is what kept two
@@ -313,8 +302,6 @@ let () =
       test_case "interval positive" `Quick test_keepalive_interval_positive;
       test_case "turn-record freshness tracks cadence" `Quick
         test_keeper_turn_record_freshness_tracks_cadence;
-      test_case "keeper metric freshness tracks runtime cadence" `Quick
-        test_keeper_metric_freshness_tracks_runtime_cadence;
       test_case "live turn keeps record source healthy" `Quick
         test_live_turn_keeps_turn_record_source_healthy;
       test_case "an unrecovered gap outranks freshness" `Quick

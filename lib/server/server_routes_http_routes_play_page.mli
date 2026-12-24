@@ -63,15 +63,17 @@
     for its response after the atomic session departure has been acknowledged.
 
     [GET /api/v1/play/seat] needs [CanPlayMachine] from a bearer and answers
-    [{name, connected, machine, controller, controller_recoverable, saves_name}]: the bearer's name,
+    [{name, connected, machine, controller, turn, can_move, saves_name}]: the bearer's name,
     its durable handoff eligibility, whether a machine is loaded, who holds the DOS controller ([null] when
-    free), whether the holder has authoritatively departed, and the loaded
-    program's saves name (the pad layout's key).
+    free), whose turn that makes it, whether the bearer may move the machine
+    now, and the loaded program's saves name (the pad layout's key). [turn] is
+    ["nobody"], ["you"], ["departed"] (the holder has gone, and the next to move
+    takes the controller) or ["another"], and [null] without a machine.
     The attached shared DOS Add-on is asked before the Play seat lock ({!Play_participation.with_lock}) is
-    taken, so a slow worker never holds it; under the lock the seat reads the
-    caller's participation and
-    judges the observed holder's departure with
-    {!Keeper_machine_controller_authority.holder_left}. The read does not
+    taken, so a slow worker never holds it; under the lock
+    {!Machine_pad_laws.screen_for} answers with the facts of
+    {!Keeper_machine_controller_authority.eyes}. The rules that admit a move
+    give the same answer, and the page only shows it. The read does not
     release a controller; the next actual move rechecks departure through
     its own host admission. A missing or unreadable worker answers
     [503 {code: "machine_unavailable"}]; a worker with no loaded machine

@@ -14,7 +14,7 @@
 
 import type { MouseEvent as ReactMouseEvent } from 'react'
 import { html } from '../../lib/html'
-import { humanToolName, type PatchbayWalk } from './patchbay-model'
+import { humanToolName, type PatchbayCable, type PatchbayWalk } from './patchbay-model'
 import './patchbay-walk-card.css'
 
 /** The walk's `memory` key. The server sends the key's value as text; a value this screen does not know is
@@ -85,11 +85,26 @@ export function walkCardFacts(walk: PatchbayWalk, walks: readonly PatchbayWalk[]
   }
 }
 
-/** Whether the walk does nothing but review: another walk of the patch names it as its reviewer, and it names none
- *  itself. A patch that is switched off is not held to the walk laws, so a walk may review itself, or be reviewed
- *  while it reviews; neither is such a walk, and each keeps a card of its own. */
-export function onlyReviews(walk: PatchbayWalk, walks: readonly PatchbayWalk[]): boolean {
-  return walk.review === null && walks.some((other) => other.id !== walk.id && other.review === walk.id)
+/** Whether something of the patch names the walk as its reviewer: another walk, or a cable that carries a Keeper's
+ *  answer back to the channel. Such a walk is in use though no cable touches it. */
+export function isReviewer(
+  walk: PatchbayWalk,
+  walks: readonly PatchbayWalk[],
+  cables: readonly Pick<PatchbayCable, 'review'>[],
+): boolean {
+  return walks.some((other) => other.id !== walk.id && other.review === walk.id)
+    || cables.some((cable) => cable.review === walk.id)
+}
+
+/** Whether the walk does nothing but review: something of the patch names it as its reviewer (`isReviewer`), and
+ *  it names none itself. A patch that is switched off is not held to the walk laws, so a walk may review itself, or
+ *  be reviewed while it reviews; neither is such a walk, and each keeps a card of its own. */
+export function onlyReviews(
+  walk: PatchbayWalk,
+  walks: readonly PatchbayWalk[],
+  cables: readonly Pick<PatchbayCable, 'review'>[],
+): boolean {
+  return walk.review === null && isReviewer(walk, walks, cables)
 }
 
 export const WALK_CARD_TEXT = {

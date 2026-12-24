@@ -12,12 +12,6 @@ type tool_profile = Mcp_server_eio_types.tool_profile =
   | Operator_remote
   | Seat
 
-(* Delegate to the single canonical definition rather than re-declaring the
-   exception→severity match (it previously drifted as a verbatim copy in two
-   modules; [Mcp_server_eio_execute] already delegates the same way). The
-   severity is derived from the exception class — see
-   [Mcp_server_eio_helpers.mcp_exn_level_and_tag]. *)
-
 (* A result's model-visible blocks when it has them. [None] is a text-only
    result, whose message is the whole content. *)
 let content_blocks_of_result : Tool_result.result -> Llm_provider.Types.content_block list option =
@@ -402,7 +396,7 @@ let record_runtime_mcp_keeper_trajectory
 let retain_runtime_mcp_observation ~keeper_entry ~tool_name ~arguments ~start_time result =
   match keeper_entry, Tool_schemas_misc.misc_operation_of_tool_name tool_name with
   | Some (entry : Keeper_registry.registry_entry), Some Tool_schemas_misc.Misc_browser_read ->
-      Tool_misc_browser_lane.retain_read_result ~base_path:entry.base_path
+      Browser_addon_tools.retain_read_result ~base_path:entry.base_path
         ~tool_name ~start_time arguments result
   | (None | Some _), None
   | None, Some Tool_schemas_misc.Misc_browser_read

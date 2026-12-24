@@ -290,8 +290,40 @@ let test_batched_remove_regular_files_chunks_and_errors () =
         | Some () -> ()
         | None -> Alcotest.fail "retry root disappeared"))
 
+let test_remove_requires_the_same_owned_document () =
+  let root = fresh () in
+  let name = "record" in
+  let path = Filename.concat root name in
+  let sibling = Filename.concat root "replacement" in
+  write path;
+  bound root (fun held ->
+    let remove (record : Unix.stats) expected =
+      Directory.remove_if_unchanged held name ~capture:"reserved" ~owner_uid:record.st_uid
+        ~device:record.st_dev ~inode:record.st_ino ~expected in
+    let original = Unix.lstat path in
+    let unchanged = remove original in
+    Alcotest.(check bool) "same inode and size but different bytes" false (unchanged "abcdefgh");
+    Alcotest.(check string) "document restored" "sentinel" (In_channel.with_open_bin path In_channel.input_all);
+    write sibling;
+    Unix.rename sibling path;
+    Alcotest.(check bool) "identical bytes at a replaced name" false (unchanged "sentinel");
+    let current = remove (Unix.lstat path) in
+    Unix.link path sibling;
+    Alcotest.(check bool) "shared file retained" false (current "sentinel");
+    Unix.unlink sibling;
+    let reserved = Filename.concat root "reserved" in
+    write reserved;
+    Alcotest.(check bool) "previous capture never overwritten" false (current "sentinel");
+    check_exists "prior capture" true reserved;
+    Unix.unlink reserved;
+    Alcotest.(check bool) "exact private document" true (current "sentinel");
+    Alcotest.(check bool) "already gone" false (current "sentinel"));
+  Alcotest.(check (list string)) "no capture left" [] (Array.to_list (Sys.readdir root));
+  Unix.rmdir root
+
 let () = Alcotest.run "physical retention containment"
   ["owned pruning", [
+    Alcotest.test_case "conditional removal compares the captured bytes and identity" `Quick test_remove_requires_the_same_owned_document;
     Alcotest.test_case "checked removals acknowledge actual effects" `Quick test_checked_removals_acknowledge_only_actual_effects;
     Alcotest.test_case "batched remove_regular_files chunks and isolates errors" `Quick test_batched_remove_regular_files_chunks_and_errors;
     Alcotest.test_case "mtime, links and FIFO" `Quick test_regular_mtime_and_special_entries;

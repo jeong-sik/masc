@@ -14,7 +14,7 @@ let short_hash = Text_util.short_hash
 
 let format_age = Memory_instant.age
 
-let wrap_lines = Knowledge_store.wrap_lines
+let wrap_lines = Knowledge_memory_reading.wrap_lines
 
 let put_clipped ~grid ~clip ~x ~y ~max_w ~style s =
   if max_w <= 0 then 0
@@ -132,40 +132,40 @@ let draw_observed_notice ~grid ~(rect : Rect.t) ~(theme : Theme.t)
     | Observed.Value _ -> ()
 
 let activity_kind_spec ~lang = function
-  | Wire_knowledge.Activity_created ->
+  | Wire_keeper_memory.Activity_created ->
       ("+", say lang ~ko:"생성" ~en:"Created", Theme.Status_ok)
-  | Wire_knowledge.Activity_reobserved ->
+  | Wire_keeper_memory.Activity_reobserved ->
       ("↻", say lang ~ko:"재관측" ~en:"Reobserved", Theme.Status_active)
-  | Wire_knowledge.Activity_revised ->
+  | Wire_keeper_memory.Activity_revised ->
       ("~", say lang ~ko:"수정" ~en:"Revised", Theme.Status_active)
-  | Wire_knowledge.Activity_absorbed ->
+  | Wire_keeper_memory.Activity_absorbed ->
       ("⊕", say lang ~ko:"흡수" ~en:"Absorbed", Theme.Status_ai)
-  | Wire_knowledge.Activity_retracted ->
+  | Wire_keeper_memory.Activity_retracted ->
       ("-", say lang ~ko:"철회" ~en:"Retracted", Theme.Status_critical)
-  | Wire_knowledge.Activity_removed ->
+  | Wire_keeper_memory.Activity_removed ->
       ("✕", say lang ~ko:"삭제" ~en:"Removed", Theme.Status_critical)
-  | Wire_knowledge.Activity_invalidated ->
+  | Wire_keeper_memory.Activity_invalidated ->
       ("!", say lang ~ko:"무효화" ~en:"Invalidated", Theme.Status_attention)
-  | Wire_knowledge.Activity_relation_unavailable ->
+  | Wire_keeper_memory.Activity_relation_unavailable ->
       ("?", say lang ~ko:"관계 미확인" ~en:"Relation N/A", Theme.Status_attention)
 
 let relation_label ~lang = function
-  | Wire_knowledge.Revision -> say lang ~ko:"개정" ~en:"rev"
-  | Wire_knowledge.Program_revision -> say lang ~ko:"규칙 개정" ~en:"prog-rev"
-  | Wire_knowledge.Program_absorption -> say lang ~ko:"흡수" ~en:"absorb"
+  | Wire_memory_diff.Revision -> say lang ~ko:"개정" ~en:"rev"
+  | Wire_memory_diff.Program_revision -> say lang ~ko:"규칙 개정" ~en:"prog-rev"
+  | Wire_memory_diff.Program_absorption -> say lang ~ko:"흡수" ~en:"absorb"
 
 let heat_badge = function
-  | Wire_knowledge.Heat_hot -> ("HOT", Theme.Status_attention)
-  | Wire_knowledge.Heat_warm -> ("WARM", Theme.Status_active)
-  | Wire_knowledge.Heat_cold -> ("COLD", Theme.Status_historical)
-  | Wire_knowledge.Heat_never_retrieved -> ("0x", Theme.Status_historical)
+  | Wire_memory_diff.Heat_hot -> ("HOT", Theme.Status_attention)
+  | Wire_memory_diff.Heat_warm -> ("WARM", Theme.Status_active)
+  | Wire_memory_diff.Heat_cold -> ("COLD", Theme.Status_historical)
+  | Wire_memory_diff.Heat_never_retrieved -> ("0x", Theme.Status_historical)
 
 let retrieval_unavailable lang =
   say lang ~ko:"조회 기록 확인 불가" ~en:"Retrieval unavailable"
 
 let retrieval_badge ~lang = function
   | None -> say lang ~ko:"조회 불가" ~en:"Unavailable", Theme.Status_attention
-  | Some ({ heat; retrieval_count; _ } : Wire_knowledge.fact_retrieval) ->
+  | Some ({ heat; retrieval_count; _ } : Wire_memory_diff.fact_retrieval) ->
       let label, tone = heat_badge heat in
       Printf.sprintf "%s %dx" label retrieval_count, tone
 
@@ -185,13 +185,13 @@ let json_kv_summary = function
 (* --- Full Reading Renderer (scrollable word-wrapped detail) --- *)
 
 let style_of_reading_tone ~theme ~bg = function
-  | Knowledge_store.Reading_anchor -> Typography.anchor ~bg theme
-  | Knowledge_store.Reading_primary -> Typography.primary ~bg theme
-  | Knowledge_store.Reading_structure { bold } ->
+  | Knowledge_memory_reading.Reading_anchor -> Typography.anchor ~bg theme
+  | Knowledge_memory_reading.Reading_primary -> Typography.primary ~bg theme
+  | Knowledge_memory_reading.Reading_structure { bold } ->
       Typography.structure ~bg ~bold theme
-  | Knowledge_store.Reading_whisper { italic } ->
+  | Knowledge_memory_reading.Reading_whisper { italic } ->
       Typography.whisper ~bg ~italic theme
-  | Knowledge_store.Reading_status { tone; bold } ->
+  | Knowledge_memory_reading.Reading_status { tone; bold } ->
       Typography.status ~bg ~bold theme tone
 
 let render_full_reading ~grid ~(rect : Rect.t) ~(theme : Theme.t)
@@ -225,7 +225,7 @@ let render_full_reading ~grid ~(rect : Rect.t) ~(theme : Theme.t)
            hint);
     if not (Rect.is_empty body_rect) then begin
       let lines =
-        Knowledge_store.project_memory_reading_lines ~theme ~width:body_rect.w ~lang
+        Knowledge_memory_reading.project_memory_reading_lines ~theme ~width:body_rect.w ~lang
           ~now_unix entry
       in
       let vis_h = Int.max 1 body_rect.h in
@@ -234,7 +234,7 @@ let render_full_reading ~grid ~(rect : Rect.t) ~(theme : Theme.t)
       let y = ref body_rect.y in
       let bottom = Rect.bottom body_rect in
       List.iter
-        (fun (ln : Knowledge_store.reading_line) ->
+        (fun (ln : Knowledge_memory_reading.reading_line) ->
           if !y < bottom then begin
             let tx =
               match ln.rail with
@@ -271,7 +271,7 @@ let render_full_reading ~grid ~(rect : Rect.t) ~(theme : Theme.t)
 (* --- Interactive Memory Diagram Renderer (Pele SVG / Mermaid / Formation Tree) --- *)
 
 let render_memory_diagram ~grid ~(rect : Rect.t) ~(theme : Theme.t)
-    ~(lang : Say.lang) ~now ~(diagram : Knowledge_store.memory_diagram_state) =
+    ~(lang : Say.lang) ~now ~(diagram : Knowledge_state.memory_diagram_state) =
   if Rect.is_empty rect then ()
   else
     let bg = Color.of_rgb theme.surface_1 in
@@ -282,52 +282,52 @@ let render_memory_diagram ~grid ~(rect : Rect.t) ~(theme : Theme.t)
       ();
     let kind_lbl =
       match diagram.kind with
-      | Knowledge_store.Diagram_pele_card ->
+      | Knowledge_state.Diagram_pele_card ->
           say lang ~ko:"Pele/Mermaid 카드" ~en:"Pele/Mermaid Card"
-      | Knowledge_store.Diagram_formation_tree ->
+      | Knowledge_state.Diagram_formation_tree ->
           say lang ~ko:"기억 형성 트리" ~en:"Formation Tree"
-      | Knowledge_store.Diagram_category_graph ->
+      | Knowledge_state.Diagram_category_graph ->
           say lang ~ko:"카테고리 그래프" ~en:"Category Graph"
-      | Knowledge_store.Diagram_merge_pipeline ->
+      | Knowledge_state.Diagram_merge_pipeline ->
           say lang ~ko:"병합 파이프라인" ~en:"Merge Pipeline"
-      | Knowledge_store.Diagram_merge_metrics ->
+      | Knowledge_state.Diagram_merge_metrics ->
           say lang ~ko:"병합 지표 차트" ~en:"Merge Metrics"
-      | Knowledge_store.Diagram_world_graph ->
+      | Knowledge_state.Diagram_world_graph ->
           say lang ~ko:"월드 메모리 그래프" ~en:"World Memory Graph"
     in
     let mode_lbl =
       match diagram.mode with
-      | Knowledge_store.Diagram_mode_auto -> (
-          match Knowledge_store.memory_diagram_rendered diagram with
-          | Some (Knowledge_store.Diagram_pele_png { format_label; _ }) ->
+      | Knowledge_state.Diagram_mode_auto -> (
+          match Knowledge_memory_store.memory_diagram_rendered diagram with
+          | Some (Knowledge_state.Diagram_pele_png { format_label; _ }) ->
               "Auto · " ^ format_label
-          | Some (Knowledge_store.Diagram_text _) | None -> "Auto")
-      | Knowledge_store.Diagram_mode_mermaid -> "Mermaid"
-      | Knowledge_store.Diagram_mode_tree -> "Tree"
+          | Some (Knowledge_state.Diagram_text _) | None -> "Auto")
+      | Knowledge_state.Diagram_mode_mermaid -> "Mermaid"
+      | Knowledge_state.Diagram_mode_tree -> "Tree"
     in
     let title =
       match diagram.kind with
-      | Knowledge_store.Diagram_world_graph ->
+      | Knowledge_state.Diagram_world_graph ->
           Printf.sprintf "%s · %d%s [%s]" kind_lbl diagram.revision
             (say lang ~ko:"주장" ~en:" claims")
             mode_lbl
-      | Knowledge_store.Diagram_pele_card
-      | Knowledge_store.Diagram_formation_tree
-      | Knowledge_store.Diagram_category_graph
-      | Knowledge_store.Diagram_merge_pipeline
-      | Knowledge_store.Diagram_merge_metrics ->
+      | Knowledge_state.Diagram_pele_card
+      | Knowledge_state.Diagram_formation_tree
+      | Knowledge_state.Diagram_category_graph
+      | Knowledge_state.Diagram_merge_pipeline
+      | Knowledge_state.Diagram_merge_metrics ->
           Printf.sprintf "%s · r%d [%s]" kind_lbl diagram.revision mode_lbl
     in
     let hint =
       match diagram.kind with
-      | Knowledge_store.Diagram_world_graph ->
+      | Knowledge_state.Diagram_world_graph ->
           say lang ~ko:"[v] Pele/Mermaid/Tree · [y] 복사 · [Esc] 닫기"
             ~en:"[v] Pele/Mermaid/Tree · [y] Copy · [Esc] Close"
-      | Knowledge_store.Diagram_pele_card
-      | Knowledge_store.Diagram_formation_tree
-      | Knowledge_store.Diagram_category_graph
-      | Knowledge_store.Diagram_merge_pipeline
-      | Knowledge_store.Diagram_merge_metrics ->
+      | Knowledge_state.Diagram_pele_card
+      | Knowledge_state.Diagram_formation_tree
+      | Knowledge_state.Diagram_category_graph
+      | Knowledge_state.Diagram_merge_pipeline
+      | Knowledge_state.Diagram_merge_metrics ->
           say lang ~ko:"[t] 유형 · [v] Pele/Mermaid/Tree · [y] 복사 · [Esc] 닫기"
             ~en:"[t] Type · [v] Pele/Mermaid/Tree · [y] Copy · [Esc] Close"
     in
@@ -380,7 +380,7 @@ let render_memory_diagram ~grid ~(rect : Rect.t) ~(theme : Theme.t)
         end
       in
       match diagram.render with
-      | Knowledge_store.Diagram_rendered (Knowledge_store.Diagram_pele_png { fallback_lines; _ }) ->
+      | Knowledge_state.Diagram_rendered (Knowledge_state.Diagram_pele_png { fallback_lines; _ }) ->
           if Memory_diagram.can_render_png_in_rect ~content_rect:rect diagram
           then
             (* Clean surface canvas so Kitty/iTerm2 pixel overlay paints without text bleed *)
@@ -393,14 +393,14 @@ let render_memory_diagram ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                  ~en:"Viewport narrow · showing text fallback");
             draw_text_lines fallback_lines
           end
-      | Knowledge_store.Diagram_rendered (Knowledge_store.Diagram_text { lines; note }) ->
+      | Knowledge_state.Diagram_rendered (Knowledge_state.Diagram_text { lines; note }) ->
           (match note with
           | Some n when not (String.equal (String.trim n) "") -> draw_note n
           | Some _ | None -> ());
           draw_text_lines lines
-      | Knowledge_store.Diagram_rendering { phase; started_at } ->
+      | Knowledge_state.Diagram_rendering { phase; started_at } ->
           let stage = match phase with
-            | Knowledge_store.Preparing_diagram ->
+            | Knowledge_state.Preparing_diagram ->
                 say lang ~ko:"다이어그램 준비 중" ~en:"Preparing diagram"
             | Starting_renderer ->
                 say lang ~ko:"Pele 시작 중" ~en:"Starting Pele"
@@ -421,7 +421,7 @@ let render_memory_diagram ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                ~max_w:body_rect.w
                ~style:(Typography.whisper ~bg theme)
                msg)
-      | Knowledge_store.Diagram_render_failed reason ->
+      | Knowledge_state.Diagram_render_failed reason ->
           (* Same notice a failed read draws, so the screen reads as before. *)
           if not (Rect.is_empty body_rect) then
             let cy = body_rect.y + Int.min 1 (Int.max 0 (body_rect.h / 2)) in
@@ -432,22 +432,22 @@ let render_memory_diagram ~grid ~(rect : Rect.t) ~(theme : Theme.t)
 (* --- Mode Switch Pills Bar --- *)
 
 let draw_mode_pills ~grid ~(rect : Rect.t) ~(theme : Theme.t) ~(lang : Say.lang)
-    ~bg ~(k : Knowledge_store.t) ~keeper =
+    ~bg ~(k : Knowledge_state.t) ~keeper =
   if Rect.is_empty rect then ()
   else
     let ev_cnt =
       match
-        Observed.to_option (Knowledge_store.keeper_memory_activity_for ~keeper k)
+        Observed.to_option (Knowledge_memory_store.keeper_memory_activity_for ~keeper k)
       with
       | Some act -> Printf.sprintf " (%d)" (List.length act.events)
       | None -> ""
     in
     let win_s =
       match k.memory_diff_window with
-      | Knowledge_store.Window_24h -> "24h"
-      | Knowledge_store.Window_7d -> "7d"
-      | Knowledge_store.Window_30d -> "30d"
-      | Knowledge_store.Window_revs { from_rev; to_rev } ->
+      | Knowledge_state.Window_24h -> "24h"
+      | Knowledge_state.Window_7d -> "7d"
+      | Knowledge_state.Window_30d -> "30d"
+      | Knowledge_state.Window_revs { from_rev; to_rev } ->
           Printf.sprintf "r%d..%d" from_rev to_rev
     in
     let pills =
@@ -455,26 +455,26 @@ let draw_mode_pills ~grid ~(rect : Rect.t) ~(theme : Theme.t) ~(lang : Say.lang)
         ( Printf.sprintf "[e] %s%s"
             (say lang ~ko:"변천" ~en:"Evolution")
             ev_cnt
-        , Knowledge_store.equal_memory_view_mode k.memory_view_mode
-            Knowledge_store.View_evolution
+        , Knowledge_state.equal_memory_view_mode k.memory_view_mode
+            Knowledge_state.View_evolution
         , Theme.Status_active );
         ( Printf.sprintf "[f] %s"
             (say lang ~ko:"기억과 대화" ~en:"Memories & turns")
-        , Knowledge_store.equal_memory_view_mode k.memory_view_mode
-            Knowledge_store.View_facts
+        , Knowledge_state.equal_memory_view_mode k.memory_view_mode
+            Knowledge_state.View_facts
         , Theme.Status_ok );
         ( Printf.sprintf "[d] %s (%s)"
             (say lang ~ko:"기간 비교" ~en:"Diff")
             win_s
-        , Knowledge_store.equal_memory_view_mode k.memory_view_mode
-            Knowledge_store.View_diff
+        , Knowledge_state.equal_memory_view_mode k.memory_view_mode
+            Knowledge_state.View_diff
         , Theme.Status_ai );
       ]
     in
     let right_hint =
       match k.memory_view_mode with
-      | Knowledge_store.View_evolution | Knowledge_store.View_facts -> ""
-      | Knowledge_store.View_diff ->
+      | Knowledge_state.View_evolution | Knowledge_state.View_facts -> ""
+      | Knowledge_state.View_diff ->
           say lang ~ko:"[w] 기간 · [M] 흐름/총량 · [.] 다이어그램"
             ~en:"[w] Window · [M] Flow/Net · [.] Diagram"
     in
@@ -527,7 +527,7 @@ let draw_mode_pills ~grid ~(rect : Rect.t) ~(theme : Theme.t) ~(lang : Say.lang)
            right_hint)
 
 let draw_keeper_memory_notice ~grid ~(rect : Rect.t) ~theme ~lang ~bg ~keeper k =
-  match Knowledge_store.health_row_for_keeper ~keeper k with
+  match Knowledge_memory_store.health_row_for_keeper ~keeper k with
   | None -> 0
   | Some row ->
       let notice =
@@ -567,7 +567,7 @@ let draw_keeper_memory_notice ~grid ~(rect : Rect.t) ~theme ~lang ~bg ~keeper k 
 
 let render_keeper_health_charts ~grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) ~keeper =
-  match Knowledge_store.memory_health_for_keeper ~keeper model.knowledge with
+  match Knowledge_memory_store.memory_health_for_keeper ~keeper model.knowledge with
   | Some row when row.snapshot_present && Option.is_none row.read_error
                   && rect.h >= 3 && not (Rect.is_empty rect) ->
       let chart_h = Int.min 5 rect.h in
@@ -596,16 +596,16 @@ let render_keeper_health_charts ~grid ~(rect : Rect.t) ~(theme : Theme.t)
 (* --- Evolution (Activity) Table View --- *)
 
 let render_evolution_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
-    ~(lang : Say.lang) ~now_unix ~bg ~keeper ~(k : Knowledge_store.t) ~focused =
+    ~(lang : Say.lang) ~now_unix ~bg ~keeper ~(k : Knowledge_state.t) ~focused =
   if Rect.is_empty rect then ()
   else
-    match Knowledge_store.keeper_memory_activity_for ~keeper k with
+    match Knowledge_memory_store.keeper_memory_activity_for ~keeper k with
     | Observed.Value { data = act; _ } as obs ->
         begin
           let stale = Observed.is_stale obs in
           let y = ref rect.y in
           let bottom = Rect.bottom rect in
-          let events = Knowledge_store.filtered_memory_activity_events ~keeper k in
+          let events = Knowledge_memory_store.filtered_memory_activity_events ~keeper k in
           let filtering = not (String.equal (String.trim k.filter_query) "") in
           let show_journal_limit = act.journal_lines = act.limit && rect.h > 1 in
           if !y < bottom
@@ -692,7 +692,7 @@ let render_evolution_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                 ~selected:(Some sel)
             in
             List.iteri
-              (fun local_i (ev : Wire_knowledge.memory_activity_event) ->
+              (fun local_i (ev : Wire_keeper_memory.memory_activity_event) ->
                 let abs_i = start + local_i in
                 if !y < bottom then begin
                   let is_sel = Int.equal abs_i sel in
@@ -727,7 +727,7 @@ let render_evolution_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                   let primary_preview =
                     let first_claim xs =
                       List.find_map
-                        (fun (f : Wire_knowledge.memory_activity_fact) ->
+                        (fun (f : Wire_keeper_memory.memory_activity_fact) ->
                           match f.claim with
                           | Some c when not (String.equal (String.trim c) "") ->
                               Some (sanitize_single_line c)
@@ -816,22 +816,22 @@ let render_evolution_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
 (* --- Full Facts Explorer View --- *)
 
 let render_facts_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
-    ~(lang : Say.lang) ~now_unix ~bg ~keeper ~(k : Knowledge_store.t) ~capture_state ~focused =
+    ~(lang : Say.lang) ~now_unix ~bg ~keeper ~(k : Knowledge_state.t) ~capture_state ~focused =
   if Rect.is_empty rect then ()
   else
-    match Knowledge_store.keeper_memory_facts_for ~keeper k with
+    match Knowledge_memory_store.keeper_memory_facts_for ~keeper k with
     | Observed.Value { data = mf; _ } as obs ->
         begin
           let stale = Observed.is_stale obs in
           let y = ref rect.y in
           let bottom = Rect.bottom rect in
           let captures = Observed.to_option capture_state in
-          let scoped = Option.fold ~none:false ~some:(fun (page : Wire_keeper_context.prompt_capture_index) -> page.pci_entries <> []) captures
+          let scoped = Option.fold ~none:false ~some:(fun (page : Wire_prompt_capture.prompt_capture_index) -> page.pci_entries <> []) captures
             && Memory_turns.measured_searches mf.search_history in
           let limit = Memory_turns.limit k.memory_turn_window in
           let sort = match k.memory_facts_sort with
-            | Knowledge_store.Sort_recency -> say lang ~ko:"최근" ~en:"Recent"
-            | Knowledge_store.Sort_retrieved -> say lang ~ko:"자주 찾음" ~en:"Most retrieved" in
+            | Knowledge_state.Sort_recency -> say lang ~ko:"최근" ~en:"Recent"
+            | Knowledge_state.Sort_retrieved -> say lang ~ko:"자주 찾음" ~en:"Most retrieved" in
           let scope = match captures with
             | Some page when String.equal page.pci_keeper keeper ->
                 let retained = Int.min limit (List.length page.pci_entries) in
@@ -846,14 +846,14 @@ let render_facts_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
             end in
           notice (sort ^ " [s] · " ^ scope ^ " [w] · " ^ say lang ~ko:"[Enter] 원문 · [.] 관계" ~en:"[Enter] Read · [.] Relations"
                   ^ (if stale then " " ^ Glyph.to_utf8 Glyph.Transport_stale else ""));
-          (match mf.ordinary with Wire_knowledge.Memory_store_read_error e -> notice e
+          (match mf.ordinary with Wire_keeper_memory.Memory_store_read_error e -> notice e
            | Memory_store_absent | Memory_store_present _ -> ());
-          (match mf.source_bound with Wire_knowledge.Memory_store_read_error e -> notice e
+          (match mf.source_bound with Wire_keeper_memory.Memory_store_read_error e -> notice e
            | Memory_store_absent | Memory_store_present _ -> ());
           (match captures with
            | Some page ->
                let entries = List.take limit page.pci_entries in
-               let missing = List.exists (fun (e : Wire_keeper_context.prompt_index_entry) ->
+               let missing = List.exists (fun (e : Wire_prompt_capture.prompt_index_entry) ->
                  Option.is_none e.pie_ordinary_memory_ids) entries in
                if missing || page.pci_skipped_rows > 0 then notice (say lang ~ko:"일부 턴의 기억 포함 기록이 없습니다." ~en:"Memory inclusion is unrecorded for some turns.")
                else if entries = [] then notice (say lang ~ko:"보존된 턴 캡처 없음" ~en:"No retained turn captures.")
@@ -864,7 +864,7 @@ let render_facts_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                 | Observed.Absent | Observed.Unreported | Observed.Value _ ->
                     notice (say lang ~ko:"턴 캡처 미확인" ~en:"Turn captures unavailable.")));
           (match mf.search_history with
-           | Some Wire_knowledge.Search_partial -> notice (say lang ~ko:"조회 이력 일부만 확인됨" ~en:"Partial search history")
+           | Some Wire_keeper_memory.Search_partial -> notice (say lang ~ko:"조회 이력 일부만 확인됨" ~en:"Partial search history")
            | Some (Search_absent | Search_unavailable) | None -> notice (say lang ~ko:"턴별 조회 이력 미확인. 누적 조회를 표시합니다." ~en:"Per-turn searches unavailable. Showing cumulative retrievals.")
            | Some Search_available -> ());
           (match mf.events_read_error with
@@ -875,7 +875,7 @@ let render_facts_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                    (Glyph.to_utf8 Glyph.Warning_triangle ^ " events: " ^ err));
               incr y
           | Some _ | None -> ());
-          let rows = Knowledge_store.filtered_memory_fact_rows ?captures ~keeper k in
+          let rows = Knowledge_memory_store.filtered_memory_fact_rows ?captures ~keeper k in
           if rows = [] then begin
             if !y < bottom then
               let msg =
@@ -903,7 +903,7 @@ let render_facts_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                 ~selected:(Some sel)
             in
             List.iteri
-              (fun local_i (row : Knowledge_store.memory_fact_row) ->
+              (fun local_i (row : Knowledge_state.memory_fact_row) ->
                 let abs_i = start + local_i in
                 if !y < bottom then begin
                   let is_sel = Int.equal abs_i sel in
@@ -913,7 +913,7 @@ let render_facts_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                   in
                   let tone, left_meta, right_meta, claim_txt =
                     match row with
-                    | Knowledge_store.Fact_ordinary { fact; turns; _ } ->
+                    | Knowledge_state.Fact_ordinary { fact; turns; _ } ->
                         let detail = match turns with
                           | (turn : Memory_turns.t) :: _ ->
                               let label = if turn.included && turn.searches > 0 then say lang ~ko:"입력·조회" ~en:"in input and search"
@@ -928,20 +928,20 @@ let render_facts_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                             retrieval_unavailable lang
                           else
                             let n = match fact.events.retrieval with
-                              | Wire_knowledge.Never_retrieved -> 0 | Retrieved { count; _ } -> count in
+                              | Wire_keeper_memory.Never_retrieved -> 0 | Retrieved { count; _ } -> count in
                             Printf.sprintf (match lang with Say.Lang_ko -> "누적 조회 %d회" | Say.Lang_en -> "%d lifetime retrievals") n in
                         (Theme.Status_active, detail, count, sanitize_single_line fact.claim)
-                    | Knowledge_store.Fact_source sf ->
+                    | Knowledge_state.Fact_source sf ->
                         let age_s = format_age ~now_unix sf.first_seen_unix in
                         ( Theme.Status_ai
                         , "[source] " ^ sf.path
                         , age_s
                         , sanitize_single_line sf.claim )
-                    | Knowledge_store.Fact_source_invalidation inv ->
+                    | Knowledge_state.Fact_source_invalidation inv ->
                         let age_s = format_age ~now_unix inv.invalidated_at_unix in
                         ( Theme.Status_attention
                         , "! [source-inv] "
-                          ^ Wire_knowledge.source_invalidation_reason_to_string
+                          ^ Wire_keeper_memory.source_invalidation_reason_to_string
                               inv.reason
                         , age_s
                         , inv.source_path )
@@ -1014,7 +1014,7 @@ type diff_visual_row =
     }
 
 let build_diff_visual_rows ~theme ~bg ~lang ~now_unix ~wrap_w ~selected_idx
-    (items : Knowledge_store.memory_diff_item list) : diff_visual_row list =
+    (items : Knowledge_state.memory_diff_item list) : diff_visual_row list =
   let acc = ref [] in
   let push r = acc := r :: !acc in
   let push_wrapped ~rail ~style ~selected ~prefix text =
@@ -1031,7 +1031,7 @@ let build_diff_visual_rows ~theme ~bg ~lang ~now_unix ~wrap_w ~selected_idx
     (fun idx item ->
       let selected = Int.equal idx selected_idx in
       match item with
-      | Knowledge_store.Keeper_added f ->
+      | Knowledge_state.Keeper_added f ->
           let heat_lbl, heat_tone = retrieval_badge ~lang f.retrieval in
           let age = format_age ~now_unix f.first_seen_unix in
           let left_txt = Printf.sprintf "+ [%s] %s" f.category f.origin in
@@ -1048,12 +1048,12 @@ let build_diff_visual_rows ~theme ~bg ~lang ~now_unix ~wrap_w ~selected_idx
                });
           push_wrapped ~rail:Theme.Status_ok
             ~style:(Typography.primary ~bg theme) ~selected ~prefix:"" f.text
-      | Knowledge_store.Keeper_updated u ->
+      | Knowledge_state.Keeper_updated u ->
           let heat_lbl, heat_tone = retrieval_badge ~lang u.after.retrieval in
           let hdr =
             Printf.sprintf "~ [%s] %s %s" u.after.category
               (relation_label ~lang u.relation)
-              (Knowledge_store.memory_change_time ~rev:u.at_rev ~at:u.at_unix)
+              (Knowledge_memory_reading.memory_change_time ~rev:u.at_rev ~at:u.at_unix)
           in
           push
             (Diff_header_right
@@ -1072,14 +1072,14 @@ let build_diff_visual_rows ~theme ~bg ~lang ~now_unix ~wrap_w ~selected_idx
           push_wrapped ~rail:Theme.Status_active
             ~style:(Typography.status ~bg theme Theme.Status_ok) ~selected
             ~prefix:"+ " u.after.text
-      | Knowledge_store.Keeper_retracted r ->
+      | Knowledge_state.Keeper_retracted r ->
           let why =
             match r.drop_reason with Some s -> " · " ^ s | None -> ""
           in
           let hdr =
             Printf.sprintf "- [%s] %s %s · %s%s" r.category
               (say lang ~ko:"대체/철회" ~en:"retracted")
-              (Knowledge_store.memory_change_time ~rev:r.removed_at_rev ~at:r.at_unix) (Option.value ~default:"" r.removed_by) why
+              (Knowledge_memory_reading.memory_change_time ~rev:r.removed_at_rev ~at:r.at_unix) (Option.value ~default:"" r.removed_by) why
           in
           push
             (Diff_plain
@@ -1091,10 +1091,10 @@ let build_diff_visual_rows ~theme ~bg ~lang ~now_unix ~wrap_w ~selected_idx
                });
           push_wrapped ~rail:Theme.Status_critical
             ~style:(Typography.whisper ~bg theme) ~selected ~prefix:"- " r.text
-      | Knowledge_store.Keeper_invalidated inv ->
+      | Knowledge_state.Keeper_invalidated inv ->
           let prems = String.concat ", " inv.missing_premise_ids in
           let hdr =
-            Printf.sprintf "! [invalidated] %s missing: %s" (Knowledge_store.memory_change_time ~rev:inv.at_rev ~at:inv.at_unix) prems
+            Printf.sprintf "! [invalidated] %s missing: %s" (Knowledge_memory_reading.memory_change_time ~rev:inv.at_rev ~at:inv.at_unix) prems
           in
           push
             (Diff_plain
@@ -1106,10 +1106,10 @@ let build_diff_visual_rows ~theme ~bg ~lang ~now_unix ~wrap_w ~selected_idx
                });
           push_wrapped ~rail:Theme.Status_attention
             ~style:(Typography.whisper ~bg theme) ~selected ~prefix:"- " inv.text
-      | Knowledge_store.World_current c ->
+      | Knowledge_state.World_current c ->
           push_wrapped ~rail:Theme.Status_active ~style:(Typography.primary ~bg theme)
             ~selected ~prefix:"" c.claim
-      | Knowledge_store.World_added e ->
+      | Knowledge_state.World_added e ->
           let ts =
             match String.index_opt e.recorded_at 'T' with
             | Some i when i + 9 <= String.length e.recorded_at ->
@@ -1137,7 +1137,7 @@ let build_diff_visual_rows ~theme ~bg ~lang ~now_unix ~wrap_w ~selected_idx
             (push_wrapped ~rail:Theme.Status_ok
                ~style:(Typography.primary ~bg theme) ~selected ~prefix:"+ ")
             e.claim_text
-      | Knowledge_store.World_updated u ->
+      | Knowledge_state.World_updated u ->
           let ts =
             match String.index_opt u.recorded_at 'T' with
             | Some i when i + 9 <= String.length u.recorded_at ->
@@ -1184,7 +1184,7 @@ let build_diff_visual_rows ~theme ~bg ~lang ~now_unix ~wrap_w ~selected_idx
             push_wrapped ~rail:Theme.Status_active
               ~style:(Typography.status ~bg theme Theme.Status_ok) ~selected
               ~prefix:"+ " a_s
-      | Knowledge_store.World_retracted r ->
+      | Knowledge_state.World_retracted r ->
           let ts =
             match String.index_opt r.recorded_at 'T' with
             | Some i when i + 9 <= String.length r.recorded_at ->
@@ -1317,26 +1317,26 @@ let draw_diff_rows ~grid ~content ~y ~bottom ~(theme : Theme.t) ~bg ~scroll
     (Store_scroll.drop skip rows)
 
 let render_keeper_diff_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
-    ~(lang : Say.lang) ~now_unix ~bg ~keeper ~(k : Knowledge_store.t) ~focused
+    ~(lang : Say.lang) ~now_unix ~bg ~keeper ~(k : Knowledge_state.t) ~focused
     ~diff_scroll =
   if Rect.is_empty rect then ()
   else
     match
-      Knowledge_store.memory_diff_for ~keeper:(Some keeper)
+      Knowledge_memory_store.memory_diff_for ~keeper:(Some keeper)
         ~window:k.memory_diff_window k
     with
     | Observed.Value { data = diff; _ } -> (
         match diff.scope, diff.body with
-        | Wire_knowledge.Scope_keeper kp, Wire_knowledge.Keeper_diff { counts; _ }
+        | Wire_memory_diff.Scope_keeper kp, Wire_memory_diff.Keeper_diff { counts; _ }
           when String.equal kp keeper ->
             let y = ref rect.y in
             let bottom = Rect.bottom rect in
             let win_str =
               match k.memory_diff_window with
-              | Knowledge_store.Window_24h -> "24h"
-              | Knowledge_store.Window_7d -> "7d"
-              | Knowledge_store.Window_30d -> "30d"
-              | Knowledge_store.Window_revs { from_rev; to_rev } ->
+              | Knowledge_state.Window_24h -> "24h"
+              | Knowledge_state.Window_7d -> "7d"
+              | Knowledge_state.Window_30d -> "30d"
+              | Knowledge_state.Window_revs { from_rev; to_rev } ->
                   Printf.sprintf "rev %d→%d" from_rev to_rev
             in
             let rev_range =
@@ -1378,7 +1378,7 @@ let render_keeper_diff_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                let ranges = coverage.missing_sequences
                  |> List.map (fun (first, last) -> Printf.sprintf "%d–%d" first last) |> String.concat ", " in
                let limit_name = function
-                 | Wire_knowledge.Live_rows -> say lang ~ko:"live 행" ~en:"live rows"
+                 | Wire_memory_diff.Live_rows -> say lang ~ko:"live 행" ~en:"live rows"
                  | Live_bytes -> say lang ~ko:"live 바이트" ~en:"live bytes"
                  | Archive_rows -> say lang ~ko:"보관 행" ~en:"archive rows"
                  | Archive_bytes -> say lang ~ko:"보관 바이트" ~en:"archive bytes"
@@ -1448,7 +1448,7 @@ let render_keeper_diff_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
             if flow_h > 0 then begin
               let flow_r = Rect.make ~x:rect.x ~y:!y ~w:rect.w ~h:flow_h in
               let flow_inp =
-                Knowledge_store.memory_flow_input_of_diff diff
+                Knowledge_memory_store.memory_flow_input_of_diff diff
                   k.memory_diff_window
               in
               Memory_flow.draw grid ~rect:flow_r ~theme ~caps:default_caps ~lang
@@ -1460,7 +1460,7 @@ let render_keeper_diff_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
               end
             end;
             let items =
-              Knowledge_store.filtered_memory_diff_items_for
+              Knowledge_memory_store.filtered_memory_diff_items_for
                 ~keeper_opt:(Some keeper) k
             in
             if items = [] then begin
@@ -1481,8 +1481,8 @@ let render_keeper_diff_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
               in
               draw_diff_rows ~grid ~content:rect ~y ~bottom ~theme ~bg
                 ~scroll:diff_scroll ~focused rows
-        | ( (Wire_knowledge.Scope_keeper _ | Wire_knowledge.Scope_world)
-          , (Wire_knowledge.Keeper_diff _ | Wire_knowledge.World_diff _) ) ->
+        | ( (Wire_memory_diff.Scope_keeper _ | Wire_memory_diff.Scope_world)
+          , (Wire_memory_diff.Keeper_diff _ | Wire_memory_diff.World_diff _) ) ->
             let msg =
               say lang
                 ~ko:
@@ -1515,14 +1515,14 @@ let render_keeper_memory ~grid ~(rect : Rect.t) ~(theme : Theme.t)
     let bg = Color.of_rgb theme.surface_1 in
     match k.memory_diagram with
     | Some diagram
-      when Knowledge_store.memory_diagram_matches_scope
+      when Knowledge_memory_store.memory_diagram_matches_scope
              ~keeper_opt:(Some keeper) diagram ->
         render_memory_diagram ~grid ~rect ~theme ~lang
           ~now:model.freshness.last_mono ~diagram
     | Some _ | None -> (
         match k.memory_reading with
         | Some entry
-          when Knowledge_store.memory_reading_matches_scope
+          when Knowledge_memory_reading.memory_reading_matches_scope
                  ~keeper_opt:(Some keeper) entry ->
             render_full_reading ~grid ~rect ~theme ~lang ~now_unix ~entry
               ~scroll:k.memory_reading_scroll
@@ -1539,18 +1539,18 @@ let render_keeper_memory ~grid ~(rect : Rect.t) ~(theme : Theme.t)
               in
               let _, list_rect = Rect.split_v body_rect ~top_h:notice_rows in
               match k.memory_view_mode with
-              | Knowledge_store.View_evolution ->
+              | Knowledge_state.View_evolution ->
                   render_evolution_view ~grid ~rect:list_rect ~theme ~lang
                     ~now_unix ~bg ~keeper ~k ~focused
-              | Knowledge_store.View_facts ->
+              | Knowledge_state.View_facts ->
                   render_facts_view ~grid ~rect:list_rect ~theme ~lang ~now_unix
                     ~bg ~keeper ~k ~capture_state:(Model.memory_prompt_captures ~keeper model) ~focused
-              | Knowledge_store.View_diff ->
+              | Knowledge_state.View_diff ->
                   render_keeper_diff_view ~grid ~rect:list_rect ~theme ~lang
                     ~now_unix ~bg ~keeper ~k ~focused ~diff_scroll
             end)
 
-let draw_world_stories ~grid ~(rect : Rect.t) ~theme ~lang ~bg ~(k : Knowledge_store.t) ~focused =
+let draw_world_stories ~grid ~(rect : Rect.t) ~theme ~lang ~bg ~(k : Knowledge_state.t) ~focused =
   let y = ref rect.y in
   let bottom = Rect.bottom rect in
   let notice text =
@@ -1560,7 +1560,7 @@ let draw_world_stories ~grid ~(rect : Rect.t) ~theme ~lang ~bg ~(k : Knowledge_s
       incr y
     end in
   let order = match k.world_order with
-    | Knowledge_store.World_recent -> say lang ~ko:"최근 변화" ~en:"Latest changes"
+    | Knowledge_state.World_recent -> say lang ~ko:"최근 변화" ~en:"Latest changes"
     | World_changes -> say lang ~ko:"자주 바뀐 기억" ~en:"Frequently changed"
     | World_contributors -> say lang ~ko:"현재 참여 키퍼순" ~en:"Most current participants" in
   notice (order ^ " [s] · [Enter] " ^ say lang ~ko:"기록 · [.] 관계" ~en:"Record · [.] Relations");
@@ -1571,18 +1571,18 @@ let draw_world_stories ~grid ~(rect : Rect.t) ~theme ~lang ~bg ~(k : Knowledge_s
     | Observed.Value {freshness = Observed.Stale; _} -> notice (say lang ~ko:"마지막 조회 표시 중" ~en:"Showing last read")
     | Observed.Value {freshness = Observed.Fresh; _} -> () in
   coverage k.world_memory;
-  let diff = Knowledge_store.memory_diff_for ~keeper:None ~window:k.memory_diff_window k in
+  let diff = Knowledge_memory_store.memory_diff_for ~keeper:None ~window:k.memory_diff_window k in
   coverage diff;
-  (match Option.map (fun (d : Wire_knowledge.memory_diff) -> d.body) (Observed.to_option diff) with
-   | Some (Wire_knowledge.World_diff {history = Some h; _})
+  (match Option.map (fun (d : Wire_memory_diff.memory_diff) -> d.body) (Observed.to_option diff) with
+   | Some (Wire_memory_diff.World_diff {history = Some h; _})
      when h.missing_evidence > 0 || Option.fold ~none:false ~some:(fun rev -> rev > 1) h.retained_from_seq ->
        notice (say lang ~ko:"보존된 변경 기록 기준" ~en:"Retained change records")
-   | Some (Wire_knowledge.World_diff {history = Some _ | None; _} | Wire_knowledge.Keeper_diff _)
+   | Some (Wire_memory_diff.World_diff {history = Some _ | None; _} | Wire_memory_diff.Keeper_diff _)
    | None -> ());
-  let stories = Knowledge_store.world_stories k in
+  let stories = Knowledge_memory_store.world_stories k in
   if stories = [] then
     notice (match k.world_order with
-      | Knowledge_store.World_changes ->
+      | Knowledge_state.World_changes ->
           say lang ~ko:"조회한 기록에 수정·지지 변화·철회가 없습니다." ~en:"No revisions, support changes or retractions in the records read."
       | World_recent | World_contributors ->
           say lang ~ko:"표시할 공유 기억이 없습니다." ~en:"No shared memories to display.")
@@ -1594,13 +1594,13 @@ let draw_world_stories ~grid ~(rect : Rect.t) ~theme ~lang ~bg ~(k : Knowledge_s
     let sel = Store_scroll.clamp_index total k.selected_diff_index in
     let start, _ = Table.compute_viewport ~total_rows:total ~viewport_rows:(Int.max 1 count)
         ~scroll:k.diff_scroll_offset ~selected:(Some sel) in
-    List.drop start stories |> List.take count |> List.iteri (fun i (story : Knowledge_store.world_story) ->
+    List.drop start stories |> List.take count |> List.iteri (fun i (story : Knowledge_state.world_story) ->
       let chosen = sel = start + i && focused in
       let row_bg = if chosen then theme.Theme.selection_bg else theme.surface_1 in
       let br = Color.of_rgb row_bg in
       if chosen then paint_selected_row ~grid ~clip:rect
         ~row_rect:(Rect.make ~x:rect.x ~y:!y ~w:rect.w ~h:row_h) ~theme ();
-      let kind = Knowledge_store.world_change_label ~lang story.latest in
+      let kind = Knowledge_memory_reading.world_change_label ~lang story.latest in
       ignore (put_clipped ~grid ~clip:rect ~x:(rect.x + 2) ~y:!y ~max_w:(rect.w - 2)
         ~style:(if chosen then Typography.anchor ~bg:br theme else Typography.primary ~bg:br theme)
         (sanitize_single_line (kind ^ " · " ^ story.claim)));
@@ -1614,8 +1614,8 @@ let draw_world_stories ~grid ~(rect : Rect.t) ~theme ~lang ~bg ~(k : Knowledge_s
           | None -> [] in
         let changes = if story.changes = 0 then [] else
           [Printf.sprintf (match lang with Say.Lang_ko -> "기간 내 변화 %d건" | Say.Lang_en -> "%d changes in period") story.changes] in
-        let authors = if Knowledge_store.String_set.is_empty story.authors then [] else
-          [say lang ~ko:"기록 작성 " ~en:"Recorded by " ^ String.concat ", " (Knowledge_store.String_set.elements story.authors)] in
+        let authors = if Knowledge_state.String_set.is_empty story.authors then [] else
+          [say lang ~ko:"기록 작성 " ~en:"Recorded by " ^ String.concat ", " (Knowledge_state.String_set.elements story.authors)] in
         let meta = String.concat " · " (participants @ changes @ authors @ Option.to_list story.recorded_at) in
         ignore (put_clipped ~grid ~clip:rect ~x:(rect.x + 2) ~y:!y ~max_w:(rect.w - 2)
           ~style:(Typography.structure ~bg:br theme) (sanitize_single_line meta));
@@ -1623,20 +1623,20 @@ let draw_world_stories ~grid ~(rect : Rect.t) ~theme ~lang ~bg ~(k : Knowledge_s
       end)
 
 let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
-    ~(lang : Say.lang) ~now ~now_unix ~(k : Knowledge_store.t) ~focused ~diff_scroll
+    ~(lang : Say.lang) ~now ~now_unix ~(k : Knowledge_state.t) ~focused ~diff_scroll
     =
   if Rect.is_empty rect then ()
   else
     let bg = Color.of_rgb theme.surface_1 in
     match k.memory_diagram with
     | Some diagram
-      when Knowledge_store.memory_diagram_matches_scope ~keeper_opt:None diagram
+      when Knowledge_memory_store.memory_diagram_matches_scope ~keeper_opt:None diagram
       ->
         render_memory_diagram ~grid ~rect ~theme ~lang ~now ~diagram
     | Some _ | None -> (
     match k.memory_reading with
     | Some entry
-      when Knowledge_store.memory_reading_matches_scope ~keeper_opt:None entry
+      when Knowledge_memory_reading.memory_reading_matches_scope ~keeper_opt:None entry
       ->
         render_full_reading ~grid ~rect ~theme ~lang ~now_unix ~entry
           ~scroll:k.memory_reading_scroll
@@ -1644,21 +1644,21 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
         draw_world_stories ~grid ~rect ~theme ~lang ~bg ~k ~focused
     | Some _ | None -> (
         match
-          Knowledge_store.memory_diff_for ~keeper:None
+          Knowledge_memory_store.memory_diff_for ~keeper:None
             ~window:k.memory_diff_window k
         with
         | Observed.Value { data = diff; _ } -> (
             match diff.scope, diff.body with
-            | ( Wire_knowledge.Scope_world
-              , Wire_knowledge.World_diff { counts; history; _ } ) ->
+            | ( Wire_memory_diff.Scope_world
+              , Wire_memory_diff.World_diff { counts; history; _ } ) ->
                 let y = ref rect.y in
                 let bottom = Rect.bottom rect in
                 let win_str =
                   match k.memory_diff_window with
-                  | Knowledge_store.Window_24h -> "24h"
-                  | Knowledge_store.Window_7d -> "7d"
-                  | Knowledge_store.Window_30d -> "30d"
-                  | Knowledge_store.Window_revs { from_rev; to_rev } ->
+                  | Knowledge_state.Window_24h -> "24h"
+                  | Knowledge_state.Window_7d -> "7d"
+                  | Knowledge_state.Window_30d -> "30d"
+                  | Knowledge_state.Window_revs { from_rev; to_rev } ->
                       Printf.sprintf "rev %d→%d" from_rev to_rev
                 in
                 if !y < bottom then begin
@@ -1773,7 +1773,7 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                 if flow_h > 0 then begin
                   let flow_r = Rect.make ~x:rect.x ~y:!y ~w:rect.w ~h:flow_h in
                   let flow_inp =
-                    Knowledge_store.memory_flow_input_of_diff diff
+                    Knowledge_memory_store.memory_flow_input_of_diff diff
                       k.memory_diff_window
                   in
                   Memory_flow.draw grid ~rect:flow_r ~theme ~caps:default_caps
@@ -1785,7 +1785,7 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                   incr y
                 end;
                 let items =
-                  Knowledge_store.filtered_memory_diff_items_for
+                  Knowledge_memory_store.filtered_memory_diff_items_for
                     ~keeper_opt:None k
                 in
                 if items = [] then begin
@@ -1815,8 +1815,8 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                   in
                   draw_diff_rows ~grid ~content:rect ~y ~bottom ~theme ~bg
                     ~scroll:diff_scroll ~focused rows
-            | ( (Wire_knowledge.Scope_world | Wire_knowledge.Scope_keeper _)
-              , (Wire_knowledge.World_diff _ | Wire_knowledge.Keeper_diff _) )
+            | ( (Wire_memory_diff.Scope_world | Wire_memory_diff.Scope_keeper _)
+              , (Wire_memory_diff.World_diff _ | Wire_memory_diff.Keeper_diff _) )
               ->
                 let msg =
                   say lang

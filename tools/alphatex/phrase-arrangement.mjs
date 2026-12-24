@@ -1,6 +1,7 @@
 import { newProject, validateProject } from './sequencer-project.mjs'
 import { projectMidi } from './sequencer-files.mjs'
-import { importMidiSource, exportMidiSource, validateMidiSource, midiSourcePattern, tempoEvent, meterEvent } from './midi-source.mjs'
+import { importMidiSource, exportMidiSource, midiSourcePattern, tempoEvent, meterEvent } from './midi-source.mjs'
+import { validateSourceDocument } from './midi-source-document.mjs'
 import { newArrangement, validateArrangement, arrangementID, editArrangement } from './arrangement.mjs'
 import { isDeepStrictEqual } from 'node:util'
 
@@ -26,7 +27,7 @@ export function phraseDocument(project, assetID) {
 export function importPhraseDocument(project, document) {
   validateArrangement(project)
   let source, phrase
-  if (document?.kind === 'midi-source') source = structuredClone(validateMidiSource(document))
+  if (document?.kind === 'midi-source') source = structuredClone(validateSourceDocument(document))
   else {
     if (document?.kind !== undefined) throw new Error('Choose a phrase or original MIDI document')
     phrase = structuredClone(validateProject(document))
@@ -51,7 +52,7 @@ export function arrangementFromPhrase(phrase) {
 // Keep the original performance (tempo map, expression, channels and SMF2
 // pattern) in its own source clock. Project beats only locate the whole clip.
 export function arrangementFromMidiSource(document, { pattern } = {}) {
-  validateMidiSource(document)
+  validateSourceDocument(document)
   const performance = midiSourcePattern(document, { pattern })
   const tempo = performance.events.filter(event => event.kind === 'meta' && event.type === 0x51 && event.tick === 0).at(-1)
   const meter = performance.events.filter(event => event.tick === 0).map(meterEvent).filter(Boolean).at(-1)

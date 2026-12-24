@@ -9,14 +9,17 @@ let texts values : Yojson.Safe.t = `List (List.map (fun value -> `String value) 
 (* --- A save that landed --- *)
 
 (* The folder of the key files serves every workspace of the computer, and
-   another one may use the key: its file stays, and the answer says so. *)
+   another one may use the key: its file stays, and the answer names the
+   account. Each screen says it in its own language. *)
 let keys_left ~before ~after =
   let files (config : Runtime_schema.config) =
     List.filter_map
       (fun (account : Runtime_schema.provider) ->
-         match account.transport, account.credentials with
-         | Http _, Some (File path) -> Some (path, account.display_name)
-         | Http _, (Some (Env _ | Inline _) | None) | Cli _, (Some _ | None) -> None)
+         match account.credentials, Runtime_schema.service_of_provider account with
+         | Some (File path), (Claude_code | Http _) -> Some (path, account.display_name)
+         (* The file of an ACP client is the login it keeps for itself, and
+            Codex takes none. *)
+         | Some (File _), (Codex | Acp _) | (Some (Env _ | Inline _) | None), _ -> None)
       config.providers
   in
   let kept = files after in
@@ -25,7 +28,7 @@ let keys_left ~before ~after =
 
 (* What the save left behind the file. The write itself has landed. *)
 let left_behind
-      ({ receipt; unapplied; comments_lost; before; after; undo = _ } : Runtime.models_edit)
+      ({ receipt; unapplied; comments_lost; before = _; after = _; undo = _ } : Runtime.models_edit)
   =
   let comments =
     if comments_lost
@@ -34,15 +37,6 @@ let left_behind
          change back does not bring them back."
       ]
     else []
-  in
-  let keys =
-    List.map
-      (fun label ->
-         Printf.sprintf
-           "The key of %s is still on this computer. If nothing else uses it, revoke it where \
-            it was made."
-           label)
-      (keys_left ~before ~after)
   in
   let disk =
     match receipt.durability with
@@ -56,7 +50,7 @@ let left_behind
           "The lock on the file may still be held: " ^ detail)
       receipt.lock_warnings
   in
-  comments @ keys @ disk @ locks @ unapplied
+  comments @ disk @ locks @ unapplied
 ;;
 
 let saved ~warnings (edit : Runtime.models_edit) =
@@ -69,6 +63,7 @@ let saved ~warnings (edit : Runtime.models_edit) =
         ~none:`Null
         ~some:(fun changes -> `List (List.map Wire.change_to_yojson changes))
         edit.undo )
+  ; "keys_left", texts (keys_left ~before:edit.before ~after:edit.after)
   ; "warnings", texts (left_behind edit @ warnings)
   ]
 ;;
@@ -84,13 +79,35 @@ let places_calling (account : Runtime_schema.provider) config =
     (Runtime_schema.steps_by_place config)
 ;;
 
+let said write : _ -> Yojson.Safe.t = Option.fold ~none:`Null ~some:write
+let flag value = `Bool value
+
+let said_of_model ({ id; context; tools; _ } : Runtime_model_discovery.model) : fields =
+  [ "model", `String id
+  ; "window", said (fun tokens -> `Int tokens) context
+  ; "takes_tools", said flag tools
+  ]
+;;
+
 let listed models : Yojson.Safe.t =
-  let model ({ id; context; tools; _ } : Runtime_model_discovery.model) : Yojson.Safe.t =
+  `List (List.map (fun model -> `Assoc (said_of_model model)) models)
+;;
+
+let listed_by_account models : Yojson.Safe.t =
+  let level effort = `String (Llm_provider.Reasoning_effort.to_string effort) in
+  let model
+        ((model : Runtime_model_discovery.model), ({ efforts; switch } : Runtime_model_thinking.t))
+    : Yojson.Safe.t
+    =
     `Assoc
-      [ "model", `String id
-      ; "window", Option.fold ~none:`Null ~some:(fun tokens -> `Int tokens) context
-      ; "takes_tools", Option.fold ~none:`Null ~some:(fun takes -> `Bool takes) tools
-      ]
+      (said_of_model model
+       @ [ "takes_images", said flag model.supports_image_input
+         ; ( "efforts"
+           , said
+               (fun levels -> `List (List.map level levels))
+               (Runtime_model_thinking.offered efforts) )
+         ; "thinking_switch", `Bool switch
+         ])
   in
   `List (List.map model models)
 ;;
@@ -140,13 +157,17 @@ let not_connected : Connection.failure -> Refusal.t = function
     let because ?(fields = []) code message =
       settings_refused [ `Assoc (("code", `String code) :: fields) ] message
     in
+    let absent what = because "not_on_this_computer" ~fields:[ "missing", `String what ] in
     (match refusal with
      | Login_not_finished -> because "login_not_finished" "the login has not signed anybody in"
      | Not_on_this_computer what ->
-       because
-         "not_on_this_computer"
-         ~fields:[ "missing", `String what ]
-         (Printf.sprintf "%s is not on this computer" what)
+       absent what (Printf.sprintf "%s is not on this computer" what)
+     | Variable_unset name ->
+       absent
+         name
+         (Printf.sprintf
+            "%s is not set where MASC runs; a server has the environment it was started with"
+            name)
      | Not_a_key -> because "not_a_key" "a key is one line of text"
      | Key_refused -> because "key_refused" "the server asks for a key, or does not take this one"
      | Not_a_model_server detail ->

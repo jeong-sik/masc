@@ -144,7 +144,7 @@ let skill_snapshot_documents ~deferred =
   ; "gate-mixed", mixed_composition_document
   ] @ if deferred then ["gate-result", {|---
 name: gate-result
-description: Read a selected original job result.
+description: Read a selected check run.
 ---
 ```toml composition
 [[compositions]]
@@ -152,19 +152,19 @@ name = "gate-result"
 execution = "inline"
 defer_loading = true
 [[compositions.params]]
-name = "job_id"
+name = "run_id"
 type = "string"
-description = "Original selected job"
+description = "Selected check run"
 [[compositions.nodes]]
 id = "result"
-tool = "keeper_job_result"
+tool = "keeper_check_status"
 [compositions.nodes.input]
 kind = "object"
 [[compositions.nodes.input.fields]]
-name = "job_id"
+name = "run_id"
 [compositions.nodes.input.fields.value]
 kind = "param"
-name = "job_id"
+name = "run_id"
 ```
 |}] else []
 ;;
@@ -370,7 +370,6 @@ let with_bundle_tools
            ~tool_descriptors:(Keeper_tool_descriptor.all_descriptors ()
              @ List.map Keeper_lane_addon_descriptor.create addon_exports)
            ~tool_deny
-           ~sandbox_profile:Masc.Keeper_types_profile.Docker
            ~skill_names
            ~global_skill_catalog:skill_catalog
            ~skill_inventory:(Keeper_skill_inventory.of_snapshot inventory_snapshot)
@@ -732,6 +731,74 @@ let test_per_candidate_image_projection () =
       check bool "eager fallback retains delegated analysis" true
         (List.exists (fun (tool : Agent_core.Tool.t) -> tool.schema.name="keeper_analyze_image")
            view.agent_core_tools))
+    (fun _ _ _ _ _ _ -> ())
+;;
+
+(* One account makes images and its key file is gone. The seat names the
+   account, or nothing does. Either way a Keeper has the tool, and the answer
+   names the account and says why it makes no image. *)
+let test_an_image_account_without_its_key_says_why () =
+  let settings = {|[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "writer", model = "words" }]
+[providers.writer]
+protocol = "openai-compatible-http"
+endpoint = "https://writer.example/v1"
+[runtime.services.writer.models.words]
+max-context = 4096
+tools-support = true
+[providers.painter]
+protocol = "openai-compatible-http"
+endpoint = "https://painter.example/v1"
+[providers.painter.credentials]
+type = "file"
+path = "/nowhere/no-such-key"
+|} in
+  with_bundle_tools ~install_eio_context:true
+    ~check_bundle:(fun config bundle _net _sw ->
+      let previous = Runtime.For_testing.snapshot () in
+      let path = Filename.concat config.Workspace.base_path "image-account-runtime.toml" in
+      let offered source =
+        Out_channel.with_open_text path (fun out -> output_string out source);
+        (match Runtime.init_default_degraded_report ~config_path:path with
+         | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
+         | Error error -> fail (Runtime.strict_init_error_to_string error));
+        let runtime = match Runtime.get_runtime_by_id "writer.words" with
+          | Some runtime -> runtime | None -> fail "the account of the Keeper is not loaded" in
+        let view = bundle.Keeper_tools_agent_core.project_for_runtime ~runtime ~carried:[] in
+        List.find_opt (fun (tool : Agent_core.Tool.t) ->
+          tool.schema.name = "keeper_generate_image") view.tools in
+      Fun.protect ~finally:(fun () -> Runtime.For_testing.restore previous) (fun () ->
+        check bool "without a model that makes images there is no tool" true
+          (Option.is_none (offered settings));
+        List.iter (fun (place, model) ->
+          match offered (settings ^ model) with
+          | None -> failf "%s: the tool is not offered" place
+          | Some tool ->
+            List.iter (fun (asked_for, said) ->
+              let answer =
+                run_tool tool (`Assoc (("prompt", `String "a lighthouse") :: asked_for)) in
+              check bool (Printf.sprintf "%s: %s" place answer) true
+                (contains ~needle:(said ^ " painter.paint: the API key file is missing") answer))
+              [ [], "No account that makes images can be called:"
+              ; ["runtime_id", `String "painter.paint"], "The requested runtime cannot be called:" ])
+          [ ( "the seat names it"
+            , {|[runtime.media]
+image_generator = { service = "painter", model = "paint" }
+[runtime.services.painter.models.paint]
+max-context = 4096
+tools-support = false
+[runtime.services.painter.models.paint.capabilities]
+supports-image-output = true
+|} )
+          ; ( "nothing names it"
+            , {|[models.paint]
+max-context = 4096
+[models.paint.capabilities]
+supports-image-output = true
+[painter.paint]
+|} ) ]))
     (fun _ _ _ _ _ _ -> ())
 ;;
 
@@ -1269,7 +1336,6 @@ let test_bundle_matches_expected_projection () =
         ~tool_delivery:Keeper_effective_tool_surface.Tools_delivered
         ~native_posture:None
         ~tool_deny:[]
-        ~sandbox_profile:Masc.Keeper_types_profile.Docker
         ~skill_names:None
         ~current_task_id:(Some "task-001")
         ~tool_authority:None
@@ -1339,6 +1405,8 @@ let () =
             test_addon_exports_load_into_the_running_agent
         ; test_case "materialized image admission bounds each candidate tool view" `Quick
             test_per_candidate_image_projection
+        ; test_case "an image account without its key is offered and says why" `Quick
+            test_an_image_account_without_its_key_says_why
         ; test_case "real HTTP candidate changes retain captured image tool admission" `Quick
             test_driver_image_projection_candidate_change
         ; test_case "effect contracts survive bundle construction" `Quick

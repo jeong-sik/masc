@@ -98,7 +98,7 @@ type held_autosave =
     survives there, and no consent is asked. A restore of [autosave_slot] or
     [autosave_prev_slot] continues that file's history and discards nothing,
     so it is never asked either. *)
-type previous_autosave_consent =
+type previous_autosave_consent = Dos_save_laws.consent =
   | Keep_previous_autosave
       (** Refuse with {!error.Would_discard_previous_autosave} when starting
           would discard the previous autosave: both files are there, readable
@@ -106,13 +106,6 @@ type previous_autosave_consent =
   | Discard_previous_autosave
       (** The caller was told what the previous autosave holds and lets the
           start replace it. *)
-
-(** The two files a start would touch: [previous] is what it would discard,
-    [current] is the autosave that moves into its place. *)
-type discard =
-  { previous : held_autosave
-  ; current : held_autosave
-  }
 
 type error =
   | Activity_disabled
@@ -124,13 +117,18 @@ type error =
           [masc_dos_restore] when one exists. *)
   | Invalid_request of string  (** the caller's arguments *)
   | Unreadable of string
-      (** a file that is there and will not read. A path that does not exist
+      (** a file that is there and will not read, or one that will not be
+          written or removed. Nothing was changed. A path that does not exist
           is [Invalid_request] — the caller named it. *)
   | Held_by of string
       (** another caller holds the controller; nothing was done. *)
   | Guest_fault of string
       (** the program ran an instruction the emulator does not implement.
           The machine stays loaded, stopped at that instruction. *)
+  | Mark_gone of string
+      (** {!load} or {!restore} failed before it replaced the machine, and
+          {!resume_mark_path} is not there: the call had removed it by then,
+          or it was never set. The machine that was loaded goes on. *)
   | Unsaveable of string
       (** {!save} found the machine in a state a checkpoint cannot carry
           (a value outside the snapshot's ranges, or two fields that
@@ -142,16 +140,22 @@ type error =
   | Other_program of { expected : string; loaded : string }
       (** {!press_into} was asked for the program kept under [expected], and
           the one loaded is kept under [loaded]; nothing was pressed. *)
-  | Would_discard_previous_autosave of discard
+  | Would_discard_previous_autosave of held_autosave Dos_save_laws.discard
       (** {!load} or {!restore} was called with {!Keep_previous_autosave} and
-          starting the machine would replace the previous autosave. Nothing
-          was done and both files are as they were. *)
+          starting the machine would replace the previous autosave: [previous]
+          is what it would discard, [current] the autosave that would move into
+          its place. Nothing was done and both files are as they were. *)
   | No_room of Machine_checkpoint.no_room
       (** {!save} under a new name found the cap's worth of named slots
           kept, or could not count them. Nothing was written and nothing was
           removed. *)
 
 val error_to_string : error -> string
+
+val reach : error -> Machine_pad_laws.reach
+(** How far the call got that failed with this error. What becomes of the
+    controller, and what the caller is told of the effect, both follow from it
+    ({!Machine_pad_laws.ending_of}). *)
 
 val install_activity_observer : (unit -> Machine_configuration.activity) option -> unit
 (** Install the published Runtime observer. [None] means unobserved, so new
@@ -222,19 +226,22 @@ type ran = {
       (** keys this call delivered. {!step} and {!load} press nothing, so it
           is zero there. Below the number {!press} or {!type_text} was given,
           the sequence stopped without a settling observation, ran in
-          [until_ready=false] mode, or reached its step ceiling. The remaining
+          [until_ready=false] mode, reached its step ceiling, or met a key that
+          the input ledger did not take ({!ran.unsaved} says so). The remaining
           suffix was not recorded and never entered the ring. Read the screen
           before deciding whether to send it; delivery is not guest acceptance. *)
   unsaved : string list;
-      (** files the program wrote during this call that did not reach the
-          saves directory, one line each with the reason. Empty when every
-          save is on disk. The call itself happened: the guest moved either
-          way, so this is not a reason to send the same keys again. *)
+      (** What did not reach disk during this call, one line each with the
+          reason. A file the program wrote is no reason to send the same keys
+          again: they went in, and the guest moved. The other line there can be
+          is the first key that the input ledger did not take after an earlier
+          one went in. That key and the ones after it were not pressed, and may
+          be sent once the screen has been read. *)
   autosave : autosave;
       (** what the checkpoint written at the end of this call did. Only a call
-          that ran to an answer writes one: a fault, a refusal and an
-          unreadable ledger leave the previous autosave as it was, because the
-          machine they leave is not one worth resuming. *)
+          that ran to an answer writes one: a fault and a refusal leave the
+          previous autosave as it was, because the machine they leave is not
+          one worth resuming. *)
 }
 
 type boot_fault =
@@ -321,7 +328,9 @@ val load :
     [checkpoint_dir], so when both that and the autosave are there the load is
     {!Would_discard_previous_autosave} unless [previous_autosave] is
     {!Discard_previous_autosave}, and nothing changes. The check happens in
-    {!prepare_load}, before the machine is built. The loader is
+    {!prepare_load}, before the machine is built. A ledger that cannot be
+    started leaves the current machine and its controller as they are, without
+    the resume mark ([Mark_gone]). The loader is
     chosen by the image's own bytes — an MZ signature is an EXE, anything
     else is a COM — not by the file name, so a misnamed image still boots the
     way DOS would boot it.
@@ -472,8 +481,10 @@ val entry_json : entry -> Yojson.Safe.t
     are on it. {!load}, {!eject}, {!step}, {!press}, {!click} and
     {!type_text} from anyone but the holder are refused with [Held_by] before
     anything happens; reading ({!screen}, {!capture}, {!peek}) needs no
-    controller. A free controller goes to whoever next moves the machine
-    successfully, and {!load} gives the new machine's to its loader. *)
+    controller. A free controller goes to whoever next moves the machine, and
+    stays with that caller when the run breaks off: the machine may have moved
+    ({!reach}). A call that changed nothing takes no controller. {!load} gives
+    the new machine's to its loader. *)
 
 val pass :
   who:string -> to_:string option -> announce:(unit -> unit) ->
@@ -566,12 +577,9 @@ val checkpoint_format : int
 type named_slot
 (** A slot name a caller chose: never one the lane writes itself. *)
 
-type slot =
-  | Named of named_slot
-  | Current_autosave  (** {!autosave_slot}, in any letter case *)
-  | Previous_autosave  (** {!autosave_prev_slot}, in any letter case *)
-
-val classify_slot : Machine_checkpoint.slot -> slot
+val classify_slot : Machine_checkpoint.slot -> named_slot Dos_save_laws.slot
+(** {!autosave_slot} and {!autosave_prev_slot} are the lane's own in any letter
+    case. *)
 
 type replaced =
   | Fresh_slot
@@ -664,15 +672,17 @@ val restore :
     uninterrupted machine does. The machine restored from
     {!autosave_prev_slot} already holds what its first autosave replaces. A
     slot that does not exist is not asked about; the read reports it. A
-    commit refuses when the previous autosave was replaced since
-    {!prepare_restore}. The slot is classified once ({!classify_slot}, without
+    commit asks again with the files as they are then, and refuses when the
+    previous autosave was replaced since {!prepare_restore}. The slot is
+    classified once ({!classify_slot}, without
     case): a lane-owned slot reads and counts its own file however it was
     spelled, so [AUTOSAVE] restores {!autosave_slot}'s file and never a file
     by that spelling.
 
     Everything is read and checked first; on any error the current machine,
-    its ledger and its controller are untouched. [announce] runs under the
-    machine's lock, as {!load}'s does. *)
+    its ledger and its controller are untouched. The resume mark is removed
+    last, before the ledger takes its place; a failure after that is
+    [Mark_gone]. [announce] runs under the machine's lock, as {!load}'s does. *)
 
 val checkpoints :
   Machine_checkpoint.listing ->
@@ -720,11 +730,15 @@ val resume_mark_path : dir:string -> string
     successful autosave. It is removed when the autosave stops holding what
     the machine is: a {!load}, a {!restore} of any slot but {!autosave_slot},
     an exited program, a failed autosave, a run that ends without an autosave
-    (a guest fault, a ledger that will not take a line, an exception), and
-    {!eject}. A load, such a restore and an eject that cannot remove it are
-    refused with [Unreadable] and change nothing; the other removals that
-    fail are reported in the call's answer ({!ran.autosave}, the error) or,
-    for an exception, on {!recent_activity}. No checkpoint listing shows it. *)
+    (a guest fault, an exception), and {!eject}. A load, such a restore and an
+    eject that cannot remove it are refused with [Unreadable] and change
+    nothing; the other removals that fail are reported in the call's answer
+    ({!ran.autosave}, the error) or, for an exception, on {!recent_activity}.
+    A {!step}, {!press}, {!click} or {!type_text} that broke off says the same
+    way that the mark is gone. A load or a restore that fails after the removal
+    says so too ([Mark_gone]); the machine that goes on writes the mark again
+    with its next autosave. No checkpoint
+    listing shows it. *)
 
 (** What {!resume_autosave} found and did. *)
 type resume =

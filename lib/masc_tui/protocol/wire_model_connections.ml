@@ -3,7 +3,7 @@ open Wire_models_reader
 module G = Model_settings_graphql_t
 
 type source =
-  | Own_login
+  | Own_login of { variable : string option }
   | Kept_login of string
   | Environment of string
   | Local_server
@@ -52,7 +52,7 @@ let source path (f : G.found_account) =
       (path ^ ".source") f.source
   in
   match kind with
-  | `Own -> Ok Own_login
+  | `Own -> Ok (Own_login { variable = f.variable })
   | `Kept ->
       let* login = given (path ^ ".keptLogin") ~for_:f.source f.kept_login in
       Ok (Kept_login login)

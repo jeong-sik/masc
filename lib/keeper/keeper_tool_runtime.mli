@@ -23,7 +23,7 @@ type context =
   ; mcp_session_id : string option
   ; continuation_channel : Keeper_continuation_channel.t option
     (** Originating connector conversation of the current turn;
-        lets async tools (masc_fusion) route completion wakes back. *)
+        lets async tools route completion wakes back. *)
   ; principal : Outside_text_writer.principal option
     (** Whom the turn works for, fixed when the turn opened
         ({!Keeper_turn_principal}) and given to the tool bundle the turn
@@ -47,7 +47,7 @@ type context =
   ; trace_id : string option
   ; source_context : Keeper_tool_call_log_context.turn_context option
     (** Immutable context captured for this invocation. None means unavailable;
-        job ownership never substitutes the Keeper current task. *)
+        the Keeper current task never substitutes for it. *)
   ; execution_scope : Keeper_execution_scope_id.t option
     (** The chat execution this call runs for: the one whose turn would end on
         a wait the call asks for. [None] on callers that serve no chat

@@ -226,6 +226,17 @@ evidence does not require an `act` contribution.
 An action result requires `status`, an object-valued `result`, and `output`. Its status is one of
 `confirmed`, `failed_before_effect`, or `outcome_unknown`. The package must state
 what it checked in `result` and return the corresponding observation evidence.
+
+- A worker reporting `confirmed` must include a valid observation packet.
+- With `failed_before_effect` or `outcome_unknown`, a worker unable to observe
+  the resulting state may explicitly send `"output": null`. The host records
+  the receipt and preserves the current rows and observation sequence.
+- A packet with empty `rows` and `coverage` is an observed empty state and
+  advances the sequence. Omitting `output` is a protocol error in every state.
+
+An older host treats a null packet as a lost worker reply and records an
+unknown outcome without advancing the view. Update the host first to retain
+the package result and its explicit refusal or uncertainty.
 Raw observations do not gain semantic confidence or inferred causal claims.
 
 ## Qualification boundary

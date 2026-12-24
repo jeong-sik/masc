@@ -35,26 +35,44 @@ Dashboard의 **New TOML / Edit TOML**과 Keeper의 선언 편집 도구도 같�
 
 설치 선언의 필수 최상위 필드는 `id`, `run_id`, `[binding]`과 패키지를 고르는 필드 하나다.
 패키지는 `manifest_path`나 `package` 중 하나로 고른다. 둘 다 적거나 둘 다 빠지면 거절한다.
-선택적인 `tool_hooks`와 `exact_outputs`는 아래에서 각각 설정한다.
+선택적인 `arguments`, `tool_hooks`와 `exact_outputs`는 아래에서 각각 설정한다.
 선택 필드 `max_exact_in_flight`는 host가 이 설치의 exact 요청을 함께 실행하는 수다. 1 이상의 정수이고,
 없으면 1이다. 이 수를 바꿔도 worker는 다시 뜨지 않는다. 이 키를 모르는 서버 빌드는 그 선언을
 거절하므로, 그 선언 파일을 읽는 서버가 모두 이 키를 아는 빌드일 때 넣고 되돌릴 때는 키부터 지운다.
 패키지의 `lane.toml`은 image·command·contributions·worker 자원 한도를 정의하는 별도 문서다.
 설치 선언의 `id`는 유지할 설치의 식별자이며, 패키지 ID나 실행 인스턴스 ID와 구분한다.
 
+### 설치마다 다른 실행 인자
+
+포트나 파일 경로처럼 이 컴퓨터에서만 맞는 값은 최상위 `arguments`에 적는다.
+서버는 이 문자열들을 패키지 `command` 뒤에 그대로 붙여 워커를 띄운다.
+
+```toml
+package = "camera"
+arguments = ["--port", "19500"]
+```
+
+값을 바꾸려고 패키지를 복사하지 않는다. 복사한 패키지는 masc를 새로 깔아도 옛 워커로 돈다.
+합친 명령은 manifest의 `command`와 같은 규칙을 지킨다. 빈 문자열은 거절하고, `{state_dir}`는 전체에 하나뿐이다.
+어떤 인자를 받는지는 워커가 정한다. 같은 옵션을 두 번 받는 방법도 워커마다 다르다.
+값이 바뀌면 revision이 바뀌어 워커를 새로 띄운다. 비밀값은 적지 않고 그 값을 담은 파일의 경로를 적는다.
+이 키를 모르는 서버 빌드는 그 선언을 거절한다.
+
 ### 서버가 가진 패키지
 
 `package = "candle-appraiser"`처럼 이름을 적으면 서버 빌드가 함께 가진 패키지를 쓴다.
-이름은 일곱이다.
+이름은 아홉이다.
 
 | 이름 | 실행 방식 | 싣는 파일 |
 |---|---|---|
-| `candle-appraiser` | Docker 컨테이너 | `addons/<이름>/` 아래 `.toml`·`.json`·`.py` 파일과 `Dockerfile` |
+| `candle-appraiser` | `host_process`, `masc-addon-worker candle-appraiser` | `addons/candle-appraiser/lane.toml`과 `schemas/` 아래 `.json` 파일 |
 | `dos-machine-host`, `msx-machine-host` | `host_process` | `addons/dos-machine/`·`addons/msx-machine/`의 `lane.host.toml`과 `skills/` 아래 `.md` 파일 |
 | `webhook` | `host_process`, `masc-addon-worker webhook` | `addons/webhook/lane.toml` |
 | `camera` | `host_process`, `masc-addon-worker camera` | `addons/camera/lane.toml` |
 | `operator-quiz` | `host_process`, `masc-addon-worker operator-quiz` | `addons/operator-quiz/lane.toml`과 `schemas/` 아래 `.json` 파일 |
 | `signal-triggers` | `host_process`, `masc-addon-worker signal-triggers` | `addons/signal-triggers/lane.toml` |
+| `trpg-table` | `host_process`, `masc-addon-worker trpg-table` | `addons/trpg-table/lane.toml`과 `schemas/` 아래 `.json`, `skills/` 아래 `.md` 파일 |
+| `vst-phrase` | `host_process`, `masc-addon-worker vst-phrase` | `addons/vst-phrase/lane.toml` |
 
 서버는 이름을 `<base-path>/.masc/packages/<이름>-<revision>-<digest>/` 폴더로 바꿔 읽는다.
 `<revision>`은 그 서버 빌드가 가진 manifest의 값이다.
@@ -62,9 +80,9 @@ Dashboard의 **New TOML / Edit TOML**과 Keeper의 선언 편집 도구도 같�
 그래서 revision을 올리지 않은 변경도 새 폴더를 쓴다. 내용이 같은 업그레이드는 같은 폴더를 그대로 쓴다.
 서버는 폴더가 이 빌드가 가진 파일과 같을 때만 선언을 받는다.
 
-`masc carried-addon-setup --base-path <base-path>`가 그 폴더를 쓴다. 컨테이너 패키지는 manifest가 적은
-Docker 이미지도 만든다. `scripts/install-local-build.sh`는 설치 끝에 이 명령을 부른다.
-`--declared`를 주면 workspace의 선언이 `package`로 부르는 package와 `masc-addon-worker`가 도는 네 package를
+`masc carried-addon-setup --base-path <base-path>`가 그 폴더를 쓴다.
+`scripts/install-local-build.sh`는 설치 끝에 이 명령을 부른다.
+`--declared`를 주면 workspace의 선언이 `package`로 부르는 package와 `masc-addon-worker`가 도는 일곱 package를
 설치한다. 선언은 서버와 같은 규칙으로 읽고, 폴더가 아직 없어도 이름은 센다. 릴리스 설치(`scripts/install.sh`)는
 설치마다 이렇게 부른다.
 
@@ -82,32 +100,23 @@ Docker 이미지도 만든다. `scripts/install-local-build.sh`는 설치 끝에
 등록 파일을 두지 않은 워크스페이스는 기존 패키지 설치만 수행한다.
 
 - 폴더가 없을 때만 쓴다. 이미 있는 폴더는 다시 쓰지 않는다. 파일이 다른 폴더는 그 파일 이름을 적어 알린다.
-- 이미지는 `Dockerfile`과 공용 모듈 `exact_worker.py`·`protocol.py`로 만든다. package 자기 파일은 이미지에
-  넣지 않고 worker가 폴더를 `/addon`으로 마운트해 읽는다.
-- 이미지에 위 세 파일의 digest를 label `masc.lane.carried.digest`로 붙인다. 같은 label의 이미지가 있으면
-  다시 만들지 않는다.
-- Docker가 없거나 빌드가 실패하면 그 package만 실패로 알리고 나머지는 계속한다. 선언은 쓰지 않는다.
+- 폴더를 쓰지 못하면 그 package만 실패로 알리고 나머지는 계속한다. 선언은 쓰지 않는다.
 - DOS·MSX `host_process` 패키지는 `--host-packages`를 줄 때만 쓴다. `scripts/install-local-build.sh`는 DOS·MSX
   worker를 masc 옆에 깐 실행에서만 이 옵션을 준다. 옵션이 없으면 이름만 한 줄 적고 건너뛴다.
   worker를 깔지 않은 설치가 새 패키지를 옛 worker와 짝짓지 않게 하려는 것이다.
-- `webhook`·`camera`·`operator-quiz`·`signal-triggers`는 옵션 없이 쓴다. 이 넷을 도는 `masc-addon-worker`는 설치마다 같은 빌드에서 masc 옆에 깔린다.
-- 이 넷은 `--declared`에서도 선언이 없어도 쓴다. 그래서 대시보드에서 처음 만든 webhook·신호 모듈도 폴더를 찾는다.
+- 나머지 일곱은 옵션 없이 쓴다. 이 일곱을 도는 `masc-addon-worker`는 설치마다 같은 빌드에서 masc 옆에 깔린다.
+- 이 일곱은 `--declared`에서도 선언이 없어도 쓴다. 그래서 대시보드에서 처음 만든 webhook·신호 모듈도 폴더를 찾는다.
 
 - 폴더가 없으면 패키지가 설치되지 않았다고 거절한다.
 - 파일이 빠졌거나, 더 있거나, 바이트가 다르면 그 파일 이름을 적어 거절한다.
 - 폴더 안의 심볼릭 링크도 다른 파일로 보고 거절한다.
 - 서버가 모르는 이름이면 서버가 가진 이름을 나열해 거절한다.
-- worker를 띄울 때 manifest의 이미지 이름이 가리키는 이미지 ID를 풀고, 그 ID의 label
-  `masc.lane.carried.digest`가 이 서버의 digest와 같은지 본다. 다르거나 없으면 붙지 않는다.
-  다른 masc 판의 `masc carried-addon-setup`이 같은 태그로 이미지를 다시 만든 경우다.
-  이 서버의 `masc carried-addon-setup`을 다시 돌리면 맞는 이미지가 생긴다.
-- `host_process` 패키지의 worker는 masc 실행 파일 옆에서만 찾는다. `PATH`는 보지 않는다.
+- 이 패키지들의 worker는 masc 실행 파일 옆에서만 찾는다. `PATH`는 보지 않는다.
   옆에 없으면 붙지 않고, 「is not installed beside MASC」로 알린다. 다른 판의 worker가 `PATH`에
   있어도 쓰지 않는다.
-- `host_process` 패키지는 다른 `host_process` 선언처럼 운영자 설정의 선언에서만 뜬다. Keeper가 저장한 선언은
+- 다른 `host_process` 선언처럼 운영자 설정의 선언에서만 뜬다. Keeper가 저장한 선언은
   「host_process execution requires operator configuration」으로 거절한다.
-- 이 확인들은 `package` 선언에만 있다. `manifest_path` 선언은 label을 보지 않고 worker를 `PATH`에서 찾으며,
-  revision도 그대로다.
+- 이 확인들은 `package` 선언에만 있다. `manifest_path` 선언은 worker를 `PATH`에서 찾는다.
   같은 폴더라도 `manifest_path`를 `package`로 바꾸면 revision이 바뀌어 worker를 새로 띄운다.
 
 `package` 키를 모르는 서버 빌드는 그 선언을 거절한다. 그런 서버로 되돌릴 때는 선언의 `package`를
@@ -118,10 +127,7 @@ Docker 이미지도 만든다. `scripts/install-local-build.sh`는 설치 끝에
 `operator_authority = true`가 없는 선언의 `manifest_path`는 심볼릭 링크를 해석한 실제 경로도
 workspace(`<base-path>`) 안에 있어야 한다. workspace 밖의 패키지가 필요한 경우 운영자가 대상
 manifest를 확인한 뒤 설치 선언 최상위에 `operator_authority = true`를 추가한다.
-현재 source 종류는 `snapshot_file`, `msx_capture`, `browser_document`, `lane_output`, `fusion_run`이다.
-`fusion_run`은 정확한 Fusion run ID의 현재 상태와 Board 근거를 호스트에서 캡처한다.
-Fusion 상태 갱신 시 해당 run을 연결한 설치만 다시 관측한다. 모델 계산·인증·기존 전달 수명은 바꾸지 않는다.
-결과는 발표 시점의 보존 캡처이며 Board 카드의 나중 편집을 자동 추적하지 않는다.
+현재 source 종류는 `snapshot_file`, `msx_capture`, `dos_capture`, `browser_document`, `lane_output`이다.
 `lane_output`은 같은 run의 다른 설치가 완료한 출력을 읽는다. `browser_document`는 이미 열린
 정확한 Browser 대상을 요구하며, 선언을 추가한다고 새 세션이나 탭을 만들지 않는다.
 `browser_document`의 `installation_id`에는 문서를 읽을 browser Add-on 설치의 선언 `id`(예: `browser-ego`)를
@@ -148,7 +154,7 @@ Apple에서는 정수 vCPU와 정확한 MiB 단위 메모리를 사용하고 `pi
 
 `runtime = "host_process"`는 설치한 MCP stdio 실행 파일을 호스트에서 실행한다. 운영자만 설치 선언의 최상위에 `operator_authority = true`를 추가할 수 있으며, 이 표시가 있어야 host process가 붙는다.
 기록 grant나 작업 공간 밖 스냅샷에 운영자 읽기 권한이 필요한 선언도 표시가 필요하다. Keeper 전용 선언의 읽기 권한은 표시가 있어도 해당 Keeper로 유지된다.
-Keeper 전용 가시성을 위층 Lane 출력에서만 물려받는 선언도 표시가 필요하다. 그 Keeper의 Fusion run을 직접 읽는 선언은 표시 없이 그 Keeper 권한으로 붙는다.
+한 Keeper만 읽는 선언도 표시가 필요하다. 웹훅이 그 Keeper의 신원을 쓰거나, 그 Keeper만 읽는 위층 Lane 출력을 읽는 선언이다.
 표시가 있는 파일은 운영자 것이다. Keeper나 인증 없는 호출자는 그 파일을 덮어써 저장하거나 Detach로 지울 수 없다.
 표시를 지우면 다음 reconcile에서 host process가 멈춘다. 같은 바퀴에 선언을 적용하지 못해도 멈춘다.
 기존 browser 선언은 setup이 수정하지 않는다. setup 출력에 표시된 파일을 검토한 뒤 운영자가 필요한 표시를 추가한다.
@@ -440,6 +446,13 @@ Keeper가 이전 연결로 보낸 요청이 실행 전에 거절되면 현재 �
 `readOnlyHint = true`와 두 연결의 비공개 `lane_tool_effects` 응답에서 확인한
 `reads_only` 선언이 모두 필요하다. 설치가 사라졌거나 이름이 충돌하면 호출을 넘기지 않는다.
 
+호스트는 연결할 때 `initialize`와 `tools/list`를 처리한 뒤 도구를 Keeper에게 내준다.
+`tools/list`의 `lane_tool_effects` 도구가 action이나 export 이름에 포함되지 않고
+`inputSchema`에 `"x-io.github.jeong-sik/masc.observation-effects": {"version": 1}`을
+선언하면, 호스트는 도구를 내주기 전에 `lane_tool_effects`도 호출한다.
+이 핸드셰이크로 준비를 확인하는 작업자는 현재 컨트롤러에 응답을 보낸 뒤에 Keeper를 부른다.
+연결이 바뀌면 새 컨트롤러의 핸드셰이크를 기다린다.
+
 조회는 새 작업자가 응답한다. 다른 도구는 먼저 `scope`에 지정한 필드만으로 조회한다.
 새 작업자의 `structuredContent` 최상위에 있는 리비전과 요청의 리비전이 다르거나 누락되면
 원래 동작을 실행하지 않고 조회 내용을 돌려준다. Keeper는 대기열을 확인하고 필요할 때만
@@ -491,18 +504,85 @@ worker 요청의 선택적인 `schema` JSON object를 모델 요구사항으로 
 
 ```toml
 [runtime.addon_exact_lanes.operator-quiz.author]
-slots = ["glm-coding.glm-5-3", "claude-code"]
+steps = [
+  { service = "glm-coding", model = "glm-5.3" },
+  { service = "claude-code", model = "claude-haiku-5-5" },
+]
 max_output_tokens = 8192
 ```
 
 - 첫 키는 설치 선언의 `id`, 둘째 키는 출력 이름이다. 선언 `id` 가 bare key 가 아니면 따옴표로 감싼다.
-- 표의 키와 규칙은 `[runtime.exact_output_lanes.<lane>]` 와 같다. `enabled`, `steps`, `slots`, `max_output_tokens`, `thinking` 을 쓰고, body deadline 이 없는 provider 의 slot 은 같은 방식으로 거절된다. ACP host 처럼 output-schema 채널이 없는 CLI slot 은 받는다. 스키마 안내문을 프롬프트 끝에 붙이고 답의 JSON 을 엄격하게 읽는다.
-- `steps` 에는 `{ service = "claude-code", model = "claude-haiku-5-5" }` 처럼 서비스와 모델을 적는다. 칸의 키는 [순서의 칸](../RUNTIME-TOML-REFERENCE.md)과 같다. `slots` 나 `thinking` 과 같은 표에 적으면 로드가 거절한다.
-- `slots` 에는 HTTP runtime id 와 공식 클라이언트 runtime id 를 함께 적는다. 적힌 순서대로 걷는다. HTTP slot 인지 CLI slot 인지는 id 가 가리키는 runtime 이 정한다. `cli_slots` 키가 있는 표는 로드가 거절한다.
-- CLI slot 이 부르는 계정은 `[providers.<계정>]` 에 `max-concurrent` 를 적는다. CLI slot 하나는 이 기계에서 뜨는 프로세스라서, lane 은 적힌 수만큼만 띄운다. 없으면 로드가 거절된다.
+- 표의 키와 규칙은 `[runtime.exact_output_lanes.<작업>]` 과 같다([참고 문서](../RUNTIME-TOML-REFERENCE.md#runtimeaddon_exact_lanesdeclarationoutput)). `enabled`, `steps`, `max_output_tokens` 를 쓴다.
+- `steps` 는 답할 모델의 순서다. 칸마다 서비스와 모델을 적고, 그 서비스의 계정이 적힌 순서대로 답한다. `steps` 가 없는 표는 기본 순서를 따른다.
+- 공식 클라이언트 계정은 `[providers.<계정>]` 에 `max-concurrent` 를 적는다. 부를 때마다 이 기계에 프로세스가 하나 뜨기 때문에, 적힌 수만큼만 띄운다. 없으면 로드가 거절된다.
+- HTTP 계정은 `exact-body-timeout-s` 를 적는다. 없는 계정을 새로 부르게 하는 저장은 거절된다.
+- 출력 스키마를 따로 받지 못하는 ACP 클라이언트도 부를 수 있다. 스키마 안내문을 프롬프트 끝에 붙이고 답의 JSON 을 엄격하게 읽는다.
 - add-on lane 은 필수가 아니다. `enabled = false` 로 꺼도 서버는 시작하고, 그 lane 은 `Exact_lane_off` 로 답한다.
 - `runtime.toml` 은 설치 선언보다 먼저 읽힌다. 그래서 선언에 없는 이름의 표도 로드된다. 선언된 출력에 표가 없으면 그 lane 은 `Exact_lane_unconfigured` 로 답한다.
-- 계정을 제거하면 이 표의 slot 도 함께 빠지고, 켜진 lane 을 비우는 제거는 거절된다. 칸이 `accounts` 에 적은 계정은 그 칸을 먼저 고쳐야 제거된다. prompt preset 은 `slots` 를 쓰는 표를 저장하고 되돌리며, `steps` 를 쓰는 표는 건드리지 않는다.
+- 계정 연결을 끊으면 이 표의 칸에서도 그 계정이 빠지고, 그 계정만 부르던 칸은 칸째 빠진다. 화면은 같이 빠질 칸을 보여 주고 한 번 묻는다. 칸이 하나도 안 남은 표는 기본 순서를 따른다. prompt preset 은 이 표의 `steps`, `enabled`, `max_output_tokens` 를 저장하고 되돌린다.
+
+### 플러그인의 역할별 모델 배정
+
+한 역할에서 여러 모델의 전원 합의를 지원하려면 모델마다 독립적인 Exact 출력을 선언한다.
+설치에서는 각 역할의 첫 출력부터 순서대로 허용한다. 예를 들어 `check`, `check_peer`,
+`check_third` 중 앞의 두 개만 허용하면 단독 또는 두 모델의 합의를 고를 수 있다.
+세 번째만 추가해도 두 번째를 건너뛰지 않는다. 한 출력의 여러 슬롯은 대체 순서이며 한 표로 센다.
+
+플러그인의 비공개 `lane_operator` 입력 스키마에서 `properties.tool.enum`에
+`review_panel_v1`을 포함한다. 대시보드는 관리자용 `/api/v1/lane-addons/operator`에서
+설치의 `instance_id`와 `expected_incarnation`을 지정하고 `describe`로 지원 여부를 확인한다.
+`invoke`의 `arguments`에 다음 요청 중 하나를 보낸다.
+
+```json
+{"tool":"review_panel_v1","arguments":{"operation":"read"}}
+```
+
+```json
+{
+  "tool": "review_panel_v1",
+  "arguments": {
+    "operation": "save",
+    "expected_revision": "r1",
+    "plan": {
+      "check": [
+        {"output": "check", "model": "model-a", "slots": ["one.a", "two.a"]},
+        {"output": "check_peer", "model": "model-b", "slots": ["three.b"]}
+      ]
+    }
+  }
+}
+```
+
+조회와 저장이 성공하면 워커는 `status`가 `confirmed`인 응답의 `result`에 아래 형식을 돌려준다.
+이 예시는 저장 전 단독 배정이다. 저장 후에는 새 `revision`과 저장한 전체 `plan`을 읽어서 답한다.
+
+```json
+{
+  "protocol": "masc.lane.review-panel.v1",
+  "agreement": "all",
+  "revision": "r1",
+  "roles": [{
+    "id": "check", "title": "설계 검수", "task": "설계와 근거를 검토합니다.",
+    "images": false, "seats": ["check", "check_peer", "check_third"]
+  }],
+  "outputs": {"draft_ready": "초안 검토"},
+  "plan": {}
+}
+```
+
+- `roles[].id`는 첫 출력과 같고 모든 역할 사이에서 출력 이름을 공유하지 않는다.
+  `images`는 이 역할에 그림 입력이 필요한지 표시한다. `outputs`는 Patchbay에 보내는 신호의 표시 이름이다.
+- `plan`에는 팀과 단독 고정 역할을 넣는다. `single_model_guard: true`를 지원하는 워커에서
+  단독 모델을 고정할 때는 한 명만 넣고 그 항목에 `pinned: true`를 지정한다.
+  현재 경로를 따르는 단독 배정으로 되돌릴 때는 그 역할을 뺀 전체 명단을 저장한다.
+  각 표의 `model`은 실제 API 모델 ID이고 `slots`는 그 모델의 서로 겹치지 않는 대체 경로다.
+  계정과 추론 강도를 바꿔 같은 모델의 표를 늘릴 수 없다.
+- 워커는 저장 전에 `expected_revision`과 현재 버전을 비교하고 잘못된 명단이나 중복을 거절한다.
+  기존 의뢰의 명단은 보존한다. 모든 검수자에게 같은 자료를 보내고 개별 답을 확인한 후
+  전원 동의했을 때만 다음 단계로 넘기는 일은 워커가 맡는다.
+- 대시보드는 현재 설치와 실행 중인 설정을 재확인하고 변경된 모델 경로를 먼저 저장한다.
+  서버의 활성 경로를 대조한 뒤에 워커에 명단을 저장한다. 경로 저장과 명단 저장은 별개다.
+  권한이 줄어든 팀은 자동 축소하지 않는다. [모델 배정과 복구 방법](web-lane-addons.md#누가-검수하고-누가-다음-작업을-맡는지-정하기)을 참고한다.
 
 ### host 에게 요청하기
 
@@ -514,7 +594,7 @@ host가 호출하지 않는다.
 - `lane_host_requests`: 패키지가 기다리는 요청 전부를 `{"requests": [...]}` 로 돌려준다. 첫 호출에는 인자가 없다.
   - manifest 의 `[world]` 테이블에 `host_request_pages = true` 가 있는 패키지는 여러 장으로 답한다. 한 장은 기다리는 요청을 request id 가 커지는 바이트 순서로, 답 하나의 frame 에 들어가는 만큼 싣는다. 답의 모양은 같은 `{"requests": [...]}` 다.
   - host 는 장의 마지막 request id 를 `{"after": "id"}` 인자로 넘겨 다음 장을 받고, 빈 장을 받으면 멈춘다. id 가 `after` 보다 크지 않거나 앞 id 보다 크지 않은 장이 오면 그 목록을 거절한다.
-  - 장의 첫 요청이 혼자서도 frame 에 들어가지 않으면 패키지는 오류로 답한다. 그 요청을 건너뛰지 않는다.
+  - 혼자서도 frame 에 들어가지 않는 요청은 장에 싣지 않고 다음 요청으로 넘어간다. 패키지는 그 요청에 「너무 큼」 판정을 적어, 묻는 쪽이 끝없이 기다리지 않게 한다.
   - 선언이 없는 패키지는 `after` 인자를 받지 않는다. host 는 한 번만 묻는다.
 - `lane_host_result`: `{"request_id", "result"}` 를 받고 `{"accepted": bool}` 로 답한다. 결과를 소비하는 기록을 패키지가 디스크에 쓴 뒤에만 `true` 로 답한다.
 
@@ -543,6 +623,23 @@ host가 호출하지 않는다.
                           {"role": "assistant", "text": "이전 모델 응답"}]}
 ```
 
+- 특정 모델과 경로를 고정하려면 요청 최상위에
+  `"route_guard": {"model": "model-a", "slots": ["one.a", "two.a"]}`를 추가한다.
+  호스트는 실행 직전 확보한 슬롯 목록과 순서, 각 슬롯이 사용할 API 모델 ID를 대조한다.
+  슬롯은 비어 있거나 중복될 수 없다. 가드는 기존 경로만 제한한다. 생략하면 현재 경로를 따른다.
+  HTTP 연결에서 이 검사는 전송할 모델 ID와 연결에 적용된다. 제공자가 내부에서 어느
+  모델로 실행했는지까지 확인할 수는 없다.
+  ACP 연결에서는 세션을 열 때부터 첫 질문을 보낼 때까지 모델 변경 알림도 확인한다.
+  모델 ID에 강도가 포함돼 있으면 해당 강도를 더 낮게 골라 검수하지 않는다.
+  팀 요청에 `"unconfigured": "refuse"`를 함께 쓰면 경로 불일치 시 다른 모델을 호출하지 않고
+  거절 결과를 돌려준다. 일시적인 할당량 대기나 레지스트리 조회 장애에는 대기할 수 있다.
+  고정한 경로의 모든 CLI 슬롯에서 지정한 모델을 선택할 수 없거나 응답이 다른 모델을
+  보고하면 `input_refused`의 사유로 `guarded_model_unavailable`을 돌려준다. 다른 슬롯이
+  사용 중이거나 일시 오류를 겪고 있으면 해당 슬롯에 다시 시도할 수 있다.
+  Codex가 입력을 받은 뒤 같은 스레드의 해당 턴에서 `model/rerouted`를 알리면
+  `input_refused`와 `guarded_turn_rerouted`를 기록하고 검수를 멈춘다. 다른 연결로
+  재전송하지 않는다. 같은 요청 번호로 다시 읽어도 판정을 내리지 않는다.
+  이 시점에는 그림과 본문이 전달되어 비용이 발생했을 수 있다.
 - 각 메시지는 `role`(`user` 또는 `assistant`)과 문자열 `text`를 갖는다. System
   지시는 선택적인 `system` 필드로 보낸다. 도구 발화·모르는 역할과 중복 키는 거절한다.
 - `user` 메시지에만 비어 있지 않은 `images` 배열을 더할 수 있다. 각 항목에는
@@ -551,11 +648,13 @@ host가 호출하지 않는다.
   외부 URL은 받지 않는다. 이미지는 원래 요청에 보관되고 해당 출력에 설정한
   모델 제공자에게 전송될 수 있다. 목록 응답 전체에 `max_reply_bytes`가 적용된다.
 - 호스트는 발화 역할과 순서, 한 발화 안의 이미지 배열 순서를 보존한다. 글과
-  그림의 전송 형식은 제공자마다 다르다. 그림 검수에는 이미지 입력을 지원하는
-  HTTP 슬롯을 지정한다. 그림을
-  받을 수 없는 HTTP 슬롯은 실행 기록의 `excluded`에 남는다. CLI one-shot은
-  사용자의 글만 순서대로 합칠 수 있어 그림이나 assistant 이력이 있으면 건너뛴다.
-  보낼 수 있는 슬롯이 없으면 설정 거절로 남고 설정 변경 후 같은 요청을 다시 낼 수 있다.
+  그림의 전송 형식은 제공자마다 다르다. 한 번의 `user` 발화에 질문과 그림을
+  함께 담으면 이미지를 읽는 모델을 HTTP 서비스와 공식 클라이언트 어느 쪽 칸으로든 적을 수 있다.
+  검수 패널의 해당 역할은 `images: true`와 `single_user_message: true`를 함께 선언한다.
+  그림이 여러 발화에 걸치거나 assistant 이력이 있으면 호스트가 공식 클라이언트를 건너뛴다.
+  이때 그림을 받을 수 있는 HTTP 서비스의 칸이 필요하다. 그림을 받을 수 없는 HTTP 부름은
+  실행 기록의 `excluded`에 남고, 공식 클라이언트가 그림을 뺀 질문으로 대신 답하는 일은 없다.
+  부를 수 있는 것이 없으면 설정 거절로 남고 설정 변경 후 같은 요청을 다시 낼 수 있다.
 - 독자 시험에서는 정답이나 제작 기록을 빼고 같은 화면의 조작 전후 그림과 질문을
   한 요청에 담는다. 다른 화면 폭이나 수정본은 새 요청으로 보낸다. 역할, 그림 내용,
   순서를 포함해 요청을 식별하므로 같은 ID로 그림을 바꾸면 `request_id_reused`다.
@@ -568,7 +667,7 @@ host가 호출하지 않는다.
 - 한 주기는 목록을 받아 순서대로 처리한다. host 가 이미 최종 결과를 가진 요청은 모델을 부르지 않고 그 결과를 준다. 없으면 한 번 시도하고, 결과가 최종이면 준다. 최종이 아니면 다음 사건까지 기다린다. 목록의 요청이 모두 끝난 뒤, 결과를 준 목록이면 다시 목록을 받고 아무것도 주지 않은 목록이면 끝난다. 끝나면 관측을 한 번 한다.
 - `exact_output` 요청은 걷는 자리 옆에서 실행한다. 실행 중인 exact 요청이 설치 선언의 `max_exact_in_flight` 개면 하나가 끝날 때까지 다음 요청으로 가지 않는다. 1이면 요청마다 끝나기를 기다린다. 그 밖의 요청은 걷는 자리에서 처리한다.
 - 같은 주기에 이미 준 요청이 다시 나오면 주기를 끝내고 `relisted_delivered_request` 를 보인다.
-- 결과를 담은 전체 인자가 `max_reply_bytes` 보다 크면 원래 결과 JSON 바이트와 요청·instance·현재 grant 권한을 먼저 디스크에 저장한다. 성공한 뒤에만 `{"status": "result_exceeds_frame", "original_request_id", "source_id", "retained_sha256", "bytes", "encoding": "json-utf8", "complete": false}` 를 준다. 기록 페이지의 `next_cursor` 도 이 응답에 남는다. 저장 실패는 instance 의 `result_delivery_failed` 이며 참조를 보내지 않는다.
+- 결과를 담은 전체 인자가 `max_reply_bytes` 보다 크면 원래 결과 JSON 바이트와 요청·주인·현재 선언과 grant 권한을 먼저 디스크에 저장한다. 주인은 `[world.state] mode = "persistent"` 패키지면 설치이고, 그 밖의 패키지면 instance 다. 성공한 뒤에만 `{"status": "result_exceeds_frame", "original_request_id", "source_id", "retained_sha256", "bytes", "encoding": "json-utf8", "complete": false}` 를 준다. 기록 페이지의 `next_cursor` 도 이 응답에 남는다. 저장 실패는 instance 의 `result_delivery_failed` 이며 참조를 보내지 않는다.
 - 최종 결과의 `status` 는 `answered`(`output`, `slot`, 선택 `usage`), `invalid_output`, `input_refused`(`kind`), `outcome_unknown`, `not_allowed`, `request_id_reused` 다. 자세한 뜻은 [운영자 퀴즈 RFC](../rfc/RFC-operator-quiz-lane.md) §4.3–4.4 에 있다.
 - 요청 ID와 body의 동일성은 출력 허용 여부보다 먼저 확인한다. 새 거절도 최종 결과로
   보관하므로, 거절된 ID를 허용된 다른 body에 재사용하면 `request_id_reused`다.
@@ -579,7 +678,7 @@ host가 호출하지 않는다.
   이 취소는 worker 전체를 먼저 닫지 않으므로 브라우저 Retire와 자원 정리를 계속할 수 있다.
 - 마지막 주기는 Inspect 의 instance 마다 `host_requests` 로 보인다: 주기 수, 최종이 아니어서 기다리는 요청과 그 이유, 주기를 멈춘 이유.
 
-큰 결과는 다음 요청으로 이어 읽는다. `source_id` 는 원래 기록·파일 요청의 값이고 `exact_output`, `ask`, `withdraw_ask` 이면 `null` 이다. SHA만 아는 것으로 다른 instance 나 요청의 결과를 읽을 수 없다.
+큰 결과는 다음 요청으로 이어 읽는다. `source_id` 는 원래 기록·파일 요청의 값이고 `exact_output`, `ask`, `withdraw_ask` 이면 `null` 이다. SHA만 아는 것으로 다른 주인이나 요청의 결과를 읽을 수 없다. persistent 패키지는 서버 재시작 등으로 worker 가 바뀌어도 나머지를 이어 읽는다. 그래서 persistent 패키지는 worker 가 바뀐 뒤에도 이미 쓴 `request_id` 를 다른 요청에 다시 쓰지 않아야 한다.
 
 ```json
 {"kind": "read_result", "request_id": "r-17-part-0", "original_request_id": "r-17",
@@ -669,7 +768,7 @@ visibilities = ["public", "unlisted"]
 ```
 
 - `kind` 는 지금 `board`, `repository`, `wiki`, `github_pulls` 다(아래). `board` 는 `visibilities` 가 꼭 있어야 하고 Board 의 값(`public`, `unlisted`, `internal`, `direct`)을 소문자로 쓴다. 기본값은 없다. `direct` 는 적었을 때만 읽는다.
-- 이 visibility 의 글은 패키지의 exact output 에 묶인 slot 의 provider 에게 갈 수 있다. `internal` 을 넣기 전에 그 provider 가 내부 글을 받아도 되는지 확인한다.
+- 이 visibility 의 글은 패키지의 exact output 에 답하는 서비스에게 갈 수 있다. `internal` 을 넣기 전에 그 서비스가 내부 글을 받아도 되는지 확인한다.
 - 요청은 `{"kind": "read_records", "request_id", "source_id", "after"}` 다. `after` 는 이전 결과의 `next_cursor` 이거나, 처음부터 읽을 때는 없거나 `null` 이다.
 - 아직 커서가 없는 패키지는 `after` 대신 `since`(Unix 시각, 초)를 보내 그때부터 만든 기록만 읽는다. Board 는 글·댓글을 쓴 시각, `repository` 는 커밋 시각, `github_pulls` 는 그 PR 을 merge 한 커밋의 커밋 시각, `wiki` 는 `log.md` 에 찍힌 분으로 판다. `after` 에 커서를 적고 `since` 도 보내면 그 요청은 잘못된 요청이다. `after` 가 `null` 이면 `since` 와 같이 보내도 된다. 그 시각 뒤로 기록이 없으면 `records` 는 비고 `next_cursor` 는 `null` 이다. 다만 `github_pulls` 는 기록을 내지 않는 커밋을 지나쳤으면 지나친 마지막 커밋을 `next_cursor` 로 준다(아래).
 - 결과는 `{"status": "records", "source_id", "records", "next_cursor", "complete", "sha256"}` 다. 오래된 것부터, frame 에 들어가는 만큼 담는다. 도중에 읽을 수 없는 커밋이나 pull request 를 만나면 그 앞까지 `complete: false` 로 준다. Board 기록은 글(id, 작성자, 작성·수정 시각, visibility, 제목, 본문)과 그 글의 댓글(id, 글 id, 작성자, 작성 시각, 본문)이다.

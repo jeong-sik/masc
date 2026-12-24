@@ -30,6 +30,8 @@
   failure_observation
   failure_effect
   fact_cell_laws
+  connector_laws
+  connector_notice
   fact_cell
   file_system_named
   eio_guard
@@ -54,12 +56,12 @@
   list_util
   set_util
   read_drop_reason
-  eval_tool_selector
   heap_roots
   alloc_profile
   file_version_cache
   single_flight)
  (libraries
+  masc.byte_ring
   masc.sample_rank
   (re_export masc_storage_locking)
   (re_export masc_string_util)

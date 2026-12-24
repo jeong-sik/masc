@@ -1,10 +1,6 @@
 From MascToolBatch Require Import ToolBatchLaws.
 From MascToolBatch Require Composition.
 
-Print Assumptions effective_limit_none_iff_all_none.
-Print Assumptions effective_limit_some_least.
-Print Assumptions effective_limit_some_member.
-Print Assumptions effective_limit_some_positive.
 Print Assumptions scopes_conflict_exact.
 Print Assumptions make_node_predecessors_decreasing.
 Print Assumptions make_node_conflict_predecessor.

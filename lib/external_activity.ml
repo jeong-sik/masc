@@ -1,6 +1,7 @@
 open Result.Syntax
 module Sql = Keeper_sqlite_observation_io
 module Scopes = Map.Make (String)
+module Uploads = External_activity_upload
 
 type owner = Installation | Keeper of { name : string; principal : string }
 type channel =
@@ -343,7 +344,7 @@ let is_kept = function
   | Webhook { delivery = Received | Rejected _ | Acknowledged _ | Not_dispatched | Unknown _; _ }
   | Chat _ -> false
 
-let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source ?webhook_run event =
+let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source ?(uploads = []) ?webhook_run event =
   let service, kind, state, label, installation, http, tenant_id = fields event in
   let visibility = scope owner in
   (* Provider event ids can recur in different workspaces. The reader
@@ -378,6 +379,15 @@ let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source ?webhook_ru
           (Log.Keeper.warn "external activity chat source left out: it does not belong to a %s %s row" service kind;
            None)
         else Some source in
+  let batches =
+    match event with
+    | Chat { channel = Slack _; interaction = Reply _ | Post _; _ } ->
+      Uploads.encode Slack uploads
+    | Chat { channel = Discord _; interaction = Reply _ | Post _; _ } ->
+      Uploads.encode Discord uploads
+    | Chat { channel = Slack _ | Discord _; interaction = Message | Ambient; _ }
+    | Chat { channel = Telegram | Imessage; _ } | Webhook _ -> None
+  in
   if not valid_scope || key = "" || not (Float.is_finite at) then Error Unavailable
   else
     with_store ~base_path ~write:true ~missing:(Error Unavailable) (fun db ->
@@ -423,6 +433,16 @@ let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source ?webhook_ru
             statement db ~operation "INSERT INTO webhook_kept(event_key) VALUES (?)" (fun st ->
               let* () = bind db st [text event_key] in
               Sql.done_ ~error:storage_failure db st ~operation) in
+        (* File evidence and the answer must come from the same first
+           observation, even when that observation had no chat source. *)
+        let* () = match batches with
+          | Some reports when inserted ->
+            let* () = exec db ~operation:"prepare upload receipts" Uploads.ddl in
+            let operation = "record upload receipts" in
+            statement db ~operation Uploads.insert (fun st ->
+              let* () = bind db st [text reports; text event_key] in
+              Sql.done_ ~error:storage_failure db st ~operation)
+          | Some _ | None -> Ok () in
         (* A retry keeps the first row, and with it the first row's source. *)
         match source with
         | Some source when inserted ->
@@ -439,9 +459,9 @@ let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source ?webhook_ru
           ignore (exec db ~operation:"rollback record" "ROLLBACK" : (unit, error) result);
           err)
 
-let observe ~base_path ~owner ~key ~at ?receipt_id ?detail ?source ?webhook_run event =
+let observe ~base_path ~owner ~key ~at ?receipt_id ?detail ?source ?uploads ?webhook_run event =
   let warn () = Log.Keeper.warn "external activity observation unavailable" in
-  match write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source ?webhook_run event with
+  match write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source ?uploads ?webhook_run event with
   | Ok () -> ()
   | Error (Unavailable | Invalid_cursor) -> warn ()
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
@@ -561,7 +581,8 @@ let gate_identities ~base_path requests =
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
     | exception _ -> Log.Keeper.warn "Gate service labels unavailable"; []
 
-type view = Receipts of webhook_visibility | Linked of string | Decisions | Latest
+type link = History of string | Single_chat of string
+type view = Receipts of webhook_visibility | Linked of link | Decisions | Latest
 
 let table = function Receipts _ | Linked _ | Latest -> "activity" | Decisions -> "tool_decisions"
 let schema_name = function
@@ -649,8 +670,10 @@ let row_json scopes st =
       | Sqlite3.Data.INT 0L -> []
       | INT 1L -> ["kept", `Bool true]
       | NONE | NULL | INT _ | FLOAT _ | TEXT _ | BLOB _ -> raise (Sqlite3.Error "invalid kept mark") in
-    Ok (`Assoc (["id", `String (col 0); "keeper", keeper; "ts", `Float at;
-      "service", `String (col 3); "kind", `String (col 4); "state", `String (col 5);
+    let service = col 3 and kind = col 4 in
+    let uploads = Uploads.fields ~service ~kind (Sqlite3.column st 13) in
+    Ok (`Assoc (uploads @ ["id", `String (col 0); "keeper", keeper; "ts", `Float at;
+      "service", `String service; "kind", `String kind; "state", `String (col 5);
       "label", optional_string 6; "installation", optional_string 7; "http_status", http;
       "receipt_id", optional_string 9; "detail", optional_string 10;
       "tenant_id", optional_string 11] @ kept))
@@ -687,7 +710,16 @@ let selection ~schema ~view db scopes =
   match view with
   | Decisions | Latest -> Ok (scopes, ("", []), unbounded)
   | Receipts mode -> Ok (scopes, (webhook_clause mode, []), unbounded)
-  | Linked id ->
+  | Linked (Single_chat id) ->
+      let* key, owner = locate db scopes ~table:(table view) ~columns:""
+          ~where:" AND service IN (?,?)"
+          ~params:[text (fst (origin (Slack { team_id = None })));
+                   text (fst (origin (Discord { guild_id = None })))] id
+          (fun _ key owner -> key, owner) in
+      (match owner with
+       | Installation -> Error Invalid_cursor
+       | Keeper _ -> Ok (Scopes.singleton key owner, (" AND id=?", [text id]), unbounded))
+  | Linked (History id) ->
       let tenant = match schema with V2 -> ",tenant_id" | V1 | V0 -> "" in
       locate db scopes ~table:(table view) ~columns:(",service,installation,label" ^ tenant)
         ~where:"" ~params:[] id (fun st key owner ->
@@ -714,10 +746,13 @@ let details ~view ~schema db scopes page =
   let kept = if marked
     then ",EXISTS(SELECT 1 FROM webhook_kept k WHERE k.event_key=activity.event_key)"
     else ",0" in
+  let* present = match view, page with
+    | Decisions, _ | (Receipts _ | Linked _ | Latest), [] -> Ok false
+    | (Receipts _ | Linked _ | Latest), _ :: _ -> has_table db Uploads.count_table in
   let sql, decode = match view with
     | Receipts _ | Linked _ | Latest ->
       ("SELECT id,scope,at,service,kind,state,label,installation,http,"
-       ^ extra ^ kept ^ " FROM activity WHERE id=?"), row_json
+       ^ extra ^ kept ^ Uploads.select_suffix ~present), row_json
     | Decisions ->
       "SELECT id,scope,at,asked_at,approval_id,tool,outcome FROM tool_decisions WHERE id=?",
       settlement_json in
@@ -863,7 +898,9 @@ let read_page ~view ~base_path ~readers ~before =
 
 let page_with_visibility ~webhooks = read_page ~view:(Receipts webhooks)
 let page = page_with_visibility ~webhooks:All
-let from_receipt ~id = read_page ~view:(Linked id)
+let from_receipt ~id = read_page ~view:(Linked (History id))
+let chat_receipt ~id ~base_path ~readers =
+  read_page ~view:(Linked (Single_chat id)) ~base_path ~readers ~before:None
 let settlements = read_page ~view:Decisions
 let latest ~base_path ~readers = read_page ~view:Latest ~base_path ~readers ~before:None
 

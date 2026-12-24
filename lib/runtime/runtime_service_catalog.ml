@@ -1,57 +1,5 @@
 module Snapshot = Llm_provider.Catalog_snapshot
 module Client = Runtime_client_models
-module Effort = Llm_provider.Reasoning_effort
-
-(* --- The names a client gives a model --- *)
-
-let strip_prefix_opt ~prefix s =
-  if String.starts_with ~prefix s
-  then Some (String.sub s (String.length prefix) (String.length s - String.length prefix))
-  else None
-;;
-
-let strip_suffix_opt ~suffix s =
-  if String.ends_with ~suffix s && String.length s > String.length suffix
-  then Some (String.sub s 0 (String.length s - String.length suffix))
-  else None
-;;
-
-let normalized_official_model_candidates (raw : string) : string list =
-  let trimmed = String.trim raw in
-  if trimmed = "" then []
-  else
-    let add_unique acc s =
-      let s = String.trim s in
-      if s = "" || List.exists (String.equal s) acc then acc else acc @ [ s ]
-    in
-    let prefixes =
-      [ "kimi-code/"; "google/"; "anthropic/"; "openai/"; "mistral/"; "opencode_go/" ]
-    in
-    let suffixes =
-      [ "-thinking"; "-highspeed"; "-xhigh"; "-high"; "-medium"; "-low"; "-max"; "-256k" ]
-    in
-    let base_forms =
-      List.fold_left
-        (fun acc prefix ->
-           match strip_prefix_opt ~prefix trimmed with
-           | Some stripped -> add_unique acc stripped
-           | None -> acc)
-        [ trimmed ]
-        prefixes
-    in
-    let strip_all_suffixes form =
-      let rec loop acc cur =
-        match List.find_map (fun suffix -> strip_suffix_opt ~suffix cur) suffixes with
-        | Some next -> loop (add_unique acc next) next
-        | None -> acc
-      in
-      loop [ form ] form
-    in
-    List.fold_left
-      (fun acc form -> List.fold_left add_unique acc (strip_all_suffixes form))
-      []
-      base_forms
-;;
 
 (* --- The rows that describe a client's models --- *)
 
@@ -80,6 +28,98 @@ let client_providers : Runtime_service.t -> (Llm_provider.Provider_kind.t * stri
     ]
   | Acp Grok_build -> [ Llm_provider.Provider_kind.OpenAI_compat, "xai" ]
   | Http _ -> []
+;;
+
+(* --- The names a client gives a model --- *)
+
+let strip_prefix_opt ~prefix s =
+  if String.starts_with ~prefix s
+  then Some (String.sub s (String.length prefix) (String.length s - String.length prefix))
+  else None
+;;
+
+let strip_suffix_opt ~suffix s =
+  if String.ends_with ~suffix s && String.length s > String.length suffix
+  then Some (String.sub s 0 (String.length s - String.length suffix))
+  else None
+;;
+
+let wire_vendor_prefixes : Llm_provider.Provider_kind.t -> string list = function
+  | Llm_provider.Provider_kind.Anthropic ->
+    [ Llm_provider.Provider_kind.to_string Llm_provider.Provider_kind.Anthropic ^ "/" ]
+  | Llm_provider.Provider_kind.Gemini ->
+    [ "google/"
+    ; Llm_provider.Provider_kind.to_string Llm_provider.Provider_kind.Gemini ^ "/"
+    ]
+  | Llm_provider.Provider_kind.Kimi ->
+    [ Llm_provider.Provider_kind.to_string Llm_provider.Provider_kind.Kimi ^ "/" ]
+  | Llm_provider.Provider_kind.Ollama ->
+    [ Llm_provider.Provider_kind.to_string Llm_provider.Provider_kind.Ollama ^ "/" ]
+  | Llm_provider.Provider_kind.Glm ->
+    [ Llm_provider.Provider_kind.to_string Llm_provider.Provider_kind.Glm ^ "/" ]
+  | Llm_provider.Provider_kind.OpenAI_compat -> []
+;;
+
+let official_model_prefixes : string list =
+  let add_unique acc s =
+    if String.equal s "" || List.exists (String.equal s) acc then acc else acc @ [ s ]
+  in
+  List.fold_left
+    (fun acc service ->
+       let service_name = Runtime_service.name service in
+       let hyphen_name =
+         String.map (fun c -> if Char.equal c '_' then '-' else c) service_name
+       in
+       let acc = add_unique acc (service_name ^ "/") in
+       let acc = add_unique acc (hyphen_name ^ "/") in
+       List.fold_left
+         (fun acc (wire, provider_id) ->
+            let acc = add_unique acc (provider_id ^ "/") in
+            List.fold_left add_unique acc (wire_vendor_prefixes wire))
+         acc
+         (client_providers service))
+    []
+    Runtime_service.clients
+;;
+
+let official_model_suffixes : string list =
+  let effort_suffixes =
+    List.map (fun value -> "-" ^ value) Llm_provider.Reasoning_effort.all_wire_values
+  in
+  [ "-thinking"; "-highspeed"; "-256k" ] @ effort_suffixes
+;;
+
+let normalized_official_model_candidates (raw : string) : string list =
+  let trimmed = String.trim raw in
+  if trimmed = "" then []
+  else
+    let add_unique acc s =
+      let s = String.trim s in
+      if s = "" || List.exists (String.equal s) acc then acc else acc @ [ s ]
+    in
+    let base_forms =
+      List.fold_left
+        (fun acc prefix ->
+           match strip_prefix_opt ~prefix trimmed with
+           | Some stripped -> add_unique acc stripped
+           | None -> acc)
+        [ trimmed ]
+        official_model_prefixes
+    in
+    let strip_all_suffixes form =
+      let rec loop acc cur =
+        match
+          List.find_map (fun suffix -> strip_suffix_opt ~suffix cur) official_model_suffixes
+        with
+        | Some next -> loop (add_unique acc next) next
+        | None -> acc
+      in
+      loop [ form ] form
+    in
+    List.fold_left
+      (fun acc form -> List.fold_left add_unique acc (strip_all_suffixes form))
+      []
+      base_forms
 ;;
 
 let published_row ~providers model =
@@ -168,29 +208,4 @@ let recommended_temperature snapshot (service : Runtime_service.t) ~model =
   match service with
   | Http provider -> Client.recommended_temperature_in_snapshot ~provider snapshot model
   | Claude_code | Codex | Acp _ -> None
-;;
-
-let efforts snapshot (service : Runtime_service.t) ~model ~stated =
-  let said in_catalog =
-    match stated with
-    | Some (_ : Effort.t list) -> stated
-    | None -> in_catalog
-  in
-  match service with
-  | Claude_code ->
-    (* The client has a flag for each level it takes, so those bound any list.
-       A model without a list takes them all but [none]: most models it runs
-       always think, and the flag does not stop them. *)
-    let said = said (Client.efforts_in_snapshot ~client:Claude_code snapshot model) in
-    let takes effort =
-      Runtime_claude_code.takes_effort effort
-      &&
-      match said with
-      | Some levels -> List.exists (Effort.equal effort) levels
-      | None -> not (Effort.equal effort None_)
-    in
-    Some (List.filter takes Effort.all)
-  | Codex -> said (Client.efforts_in_snapshot ~client:Codex snapshot model)
-  | Http name -> said (Client.efforts_in_snapshot ~provider:name snapshot model)
-  | Acp _ -> stated
 ;;

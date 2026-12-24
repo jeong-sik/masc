@@ -126,7 +126,7 @@ Path(os.environ['COMMAND_RECEIPT']).write_text(json.dumps({
             base = str(unusual / 'workspace')
             variables = {'DEST': str(binary), 'DASHBOARD_ASSETS_DIR': assets,
                          'BASE_PATH': base,
-                         'VERSION': 'v9.9.9', 'MASC_PORT': '9876'}
+                         'VERSION': 'v9.9.9', 'MASC_HTTP_PORT': '9876'}
             body = '\n' + ''.join(key + '=' + shlex.quote(value) + '\n'
                                   for key, value in variables.items())
             for mode, expected_argv in (
@@ -185,7 +185,7 @@ else:
 ''')
             binary.chmod(0o755)
             variables = {'DEST': str(binary), 'DASHBOARD_ASSETS_DIR': str(root / 'assets'),
-                         'BASE_PATH': base, 'VERSION': 'v9.9.9', 'MASC_PORT': '9876'}
+                         'BASE_PATH': base, 'VERSION': 'v9.9.9', 'MASC_HTTP_PORT': '9876'}
             body = ('\nMODEL_STEP=screens\n'
                     + ''.join(key + '=' + shlex.quote(value) + '\n' for key, value in variables.items()))
             result, _ = run_shell(body + '\nfinish_model_step\nprint_install_summary\n', timeout=60)
@@ -252,7 +252,7 @@ print('init complete')
             binary = Path(temporary) / 'masc'
             binary.write_text('#!/bin/sh\n[ -t 0 ] && [ -t 1 ] && [ -t 2 ] || exit 7\nprintf "journey=%s\\n" "$*"\n')
             binary.chmod(0o755)
-            body = ('\nDRY_RUN=0\nDEST=' + shlex.quote(str(binary)) + '\nMASC_PORT=9876\n'
+            body = ('\nDRY_RUN=0\nDEST=' + shlex.quote(str(binary)) + '\nMASC_HTTP_PORT=9876\n'
                     'plan_model_step\n'
                     '[ "$MODEL_STEP" = screens ] || exit 8\n'
                     'finish_model_step\n')
@@ -294,8 +294,13 @@ print('init complete')
         self.assertIn('workspace=/fixture', result.stdout)
 
     def test_without_a_terminal_only_what_needs_no_choice_is_connected(self):
-        login = {'service': 'claude-code', 'label': 'Claude Code', 'source': 'OWN_LOGIN'}
-        key = {'service': 'deepseek', 'label': 'DeepSeek', 'source': 'ENVIRONMENT'}
+        login = {'service': 'claude-code', 'label': 'Claude Code', 'source': 'OWN_LOGIN',
+                 'account': 'claude-code', 'sameLoginAs': []}
+        other_login = dict(login, service='codex', label='Codex', account='codex')
+        key = {'service': 'deepseek', 'label': 'DeepSeek', 'source': 'ENVIRONMENT', 'account': None,
+               'sameLoginAs': []}
+        other_key = dict(key, service='openrouter', label='OpenRouter')
+        its_key = dict(key, service='claude', label='Claude API', sameLoginAs=['claude-code'])
         server = {'service': 'ollama', 'label': 'Ollama', 'source': 'LOCAL_SERVER'}
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -304,7 +309,12 @@ print('init complete')
 import json, os, sys
 from pathlib import Path
 if sys.argv[1:3] == ['models', 'found']:
-    print(json.dumps({'found': json.loads(os.environ['FOUND'])}))
+    # A new workspace calls these two already.
+    first = {'claude-code': 'Claude Code', 'codex': 'Codex'}
+    print(json.dumps({
+        'found': json.loads(os.environ['FOUND']),
+        'accounts': [{'name': name, 'label': label} for name, label in first.items()],
+        'default': {'calls': [{'accounts': [name]} for name in first]}}))
 else:
     Path(os.environ['COMMAND_RECEIPT']).write_text(json.dumps(sys.argv[1:]))
     sys.exit(int(os.environ['SETUP_STATUS']))
@@ -312,8 +322,13 @@ else:
             binary.chmod(0o755)
             for wizard, provider, found, status, connected, code in (
                 ('auto', '', [login, server], 0, 'claude-code', 0),
-                ('auto', '', [login, key], 0, None, 0),
-                ('1', '', [login, key], 0, None, 1),
+                ('auto', '', [login, its_key], 0, 'claude-code', 0),
+                ('auto', '', [key, other_key], 0, None, 0),
+                ('1', '', [key, other_key], 0, None, 1),
+                # Several, and Keepers call one of them already.
+                ('1', '', [login, other_login], 0, 'check-default', 0),
+                ('1', '', [login, key], 0, 'check-default', 0),
+                ('1', '', [login, key], 1, 'check-default', 1),
                 ('auto', '', [server], 0, None, 0),
                 ('auto', '', [key], 1, 'deepseek', 0),
                 ('auto', 'codex', [login, key], 0, 'codex', 0),
@@ -330,7 +345,9 @@ else:
                         + 'plan_model_step\nfinish_model_step\n')
                     self.assertEqual(result.returncode, code, result.stderr)
                     called = json.loads(receipt.read_text())[:3] if receipt.exists() else None
-                    self.assertEqual(called, connected and ['setup', '--connect', connected])
+                    expected = (['models', 'check-default', '--base-path'] if connected == 'check-default'
+                                else connected and ['setup', '--connect', connected])
+                    self.assertEqual(called, expected)
 
     def test_a_workspace_that_was_here_keeps_its_models_unless_the_run_asks(self):
         for provider, seed, step, code in (('', 1, 'none', 0), ('codex', 1, 'connect', 0), ('codex', 0, None, 1)):

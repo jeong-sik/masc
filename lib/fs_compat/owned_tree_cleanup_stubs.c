@@ -121,11 +121,12 @@ static int clear_directory(int fd, struct cleanup_directory *chain, size_t count
   return fsync(fd);
 }
 
-CAMLprim value caml_masc_owned_tree_remove(value v_chain)
+CAMLprim value caml_masc_owned_tree_remove_observed(value v_chain)
 {
   CAMLparam1(v_chain);
   size_t count = Wosize_val(v_chain);
   struct cleanup_directory *chain = calloc(count, sizeof *chain);
+  int absent = 0;
   int saved = count < 2 ? EINVAL : (chain == NULL ? ENOMEM : 0);
   if (chain != NULL) {
     for (size_t i = 0; i < count; ++i) chain[i].fd = -1;
@@ -143,7 +144,6 @@ CAMLprim value caml_masc_owned_tree_remove(value v_chain)
   }
   caml_enter_blocking_section();
   if (!saved) {
-    int absent = 0;
     for (size_t i = 0; i < count; ++i) {
       if (i == 0) {
         chain[i].fd = open(chain[i].path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -182,5 +182,5 @@ CAMLprim value caml_masc_owned_tree_remove(value v_chain)
   }
   caml_leave_blocking_section();
   if (saved) { errno = saved; uerror("owned_tree_cleanup", Nothing); }
-  CAMLreturn(Val_unit);
+  CAMLreturn(Val_bool(!absent));
 }

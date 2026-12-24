@@ -6,9 +6,8 @@
     work. [Eio.Cancel.Cancelled] is re-raised unchanged because the
     switch may need to honor cancellation.
 
-    [log_server_fiber_crash] / [log_dashboard_fiber_crash] are the
-    two standard [on_error] adapters that print a fiber-crash line
-    to the [Log.Server] / [Log.Dashboard] streams.
+    [log_server_fiber_crash] is its [on_error] adapter that prints a
+    fiber-crash line to the [Log.Server] stream.
 
     [run_steps] runs the named steps of one pass of a serial loop.
     A step that raises is that step's failure: it goes to [on_error]
@@ -35,10 +34,6 @@ let fork_logged_fiber ~sw ~on_error run =
 
 let log_server_fiber_crash name exn =
   Log.Server.error "%s fiber crashed: %s" name (Printexc.to_string exn)
-;;
-
-let log_dashboard_fiber_crash name exn =
-  Log.Dashboard.error "%s fiber crashed: %s" name (Printexc.to_string exn)
 ;;
 
 let run_steps ~on_error steps =

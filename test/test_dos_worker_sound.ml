@@ -33,9 +33,7 @@ let quiet = "\xb4\x00\xcd\x16\xcd\x20"
    222 KB in the reply) does not fit, large enough for the screen. *)
 let max_reply_bytes = 65_536
 let long_move = 2_000_000
-(* [Dos_worker_sound.most_samples ~max_reply_bytes]: the samples the worker
-   keeps before an observation, which alone fill a reply of this size. *)
-let kept_before_fit = ((max_reply_bytes * 3) + 15) / 16
+let kept_before_fit = Machine_worker_observation.most_samples ~max_reply_bytes
 
 let rec remove_tree path =
   match (Unix.lstat path).Unix.st_kind with

@@ -47,18 +47,6 @@ let default_record ~goal_id =
   ; updated_at = Masc_domain.now_iso ()
   }
 
-(* Strict wire-boundary parsing: reject unknown and duplicate fields. *)
-let object_fields label allowed = function
-  | `Assoc fields ->
-      let names = List.map fst fields in
-      (match List.find_opt (fun name -> not (List.mem name allowed)) names with
-       | Some name -> Error (label ^ ": unknown field " ^ name)
-       | None ->
-         if List.length names <> List.length (List.sort_uniq String.compare names)
-         then Error (label ^ ": duplicate field")
-         else Ok (`Assoc fields))
-  | _ -> Error (label ^ ": expected object")
-
 let required_string json key =
   match Json_util.assoc_member_opt key json with
   | Some (`String value) when String.trim value <> "" -> Ok value
@@ -70,7 +58,10 @@ let authority_to_yojson authority =
     ; "actor", `String (Masc_domain.completion_authority_actor authority) ]
 
 let authority_of_yojson json =
-  let* json = object_fields "goal_verification.authority" [ "kind"; "actor" ] json in
+  let* _ =
+    Json_decode_fields.object_fields ~context:"goal_verification.authority"
+      ~required:[ "kind"; "actor" ] json
+  in
   let* actor = required_string json "actor" in
   match Json_util.assoc_member_opt "kind" json with
   | Some (`String "human_operator") -> Ok (Masc_domain.Human_operator { operator_id = actor })
@@ -91,9 +82,14 @@ let verdict_to_yojson (v : verdict) =
     ; "recorded_at", `String v.recorded_at ])
 
 let verdict_of_yojson json =
-  let* json = object_fields "goal_verification.verdict"
-    [ "outcome"; "reason"; "request_id"; "criterion"; "verification_run_id";
-      "authority"; "evidence"; "recorded_at" ] json in
+  let* _ =
+    Json_decode_fields.object_fields ~context:"goal_verification.verdict"
+      ~required:
+        [ "outcome"; "reason"; "request_id"; "criterion"
+        ; "verification_run_id"; "authority"; "evidence"; "recorded_at"
+        ]
+      json
+  in
   let* request_id = required_string json "request_id" in
   let* criterion = Goal_store.criterion_of_yojson (Yojson.Safe.Util.member "criterion" json) in
   let* verification_run_id = required_string json "verification_run_id" in
@@ -127,7 +123,10 @@ let completion_state_to_yojson = function
 let completion_state_of_yojson json =
   match Json_util.assoc_member_opt "state" json with
   | Some (`String "human_confirmed") ->
-      let* json = object_fields "goal_verification.confirmed" ["state"; "verdict"; "operator_id"; "confirmed_at"] json in
+      let* _ =
+        Json_decode_fields.object_fields ~context:"goal_verification.confirmed"
+          ~required:[ "state"; "verdict"; "operator_id"; "confirmed_at" ] json
+      in
       let* verdict = verdict_of_yojson (Yojson.Safe.Util.member "verdict" json) in
       let* operator_id = required_string json "operator_id" in
       let* confirmed_at = required_string json "confirmed_at" in
@@ -135,22 +134,33 @@ let completion_state_of_yojson json =
        | Proven -> Ok (Human_confirmed (verdict, {operator_id; confirmed_at}))
        | Refuted _ -> Error "refuted proof cannot be human confirmed")
   | Some (`String "idle") ->
-      let* _ = object_fields "goal_verification.idle" [ "state" ] json in
+      let* _ =
+        Json_decode_fields.object_fields ~context:"goal_verification.idle"
+          ~required:[ "state" ] json
+      in
       Ok Completion_idle
   | Some (`String "proof_pending") ->
-      let* json = object_fields "goal_verification.pending"
-        [ "state"; "requested_at"; "request_id"; "criterion" ] json in
+      let* _ =
+        Json_decode_fields.object_fields ~context:"goal_verification.pending"
+          ~required:[ "state"; "requested_at"; "request_id"; "criterion" ] json
+      in
       let* requested_at = required_string json "requested_at" in
       let* request_id = required_string json "request_id" in
       let* criterion = Goal_store.criterion_of_yojson (Yojson.Safe.Util.member "criterion" json) in
       Ok (Proof_pending { requested_at; request_id; criterion })
   | Some (`String "proof_proven") ->
-      let* _ = object_fields "goal_verification.proven" [ "state"; "verdict" ] json in
+      let* _ =
+        Json_decode_fields.object_fields ~context:"goal_verification.proven"
+          ~required:[ "state"; "verdict" ] json
+      in
       let* verdict = verdict_of_yojson (Yojson.Safe.Util.member "verdict" json) in
       (match verdict.outcome with Proven -> Ok (Proof_proven verdict)
        | Refuted _ -> Error "goal_verification: proven state has refuted verdict")
   | Some (`String "proof_refuted") ->
-      let* _ = object_fields "goal_verification.refuted" [ "state"; "verdict" ] json in
+      let* _ =
+        Json_decode_fields.object_fields ~context:"goal_verification.refuted"
+          ~required:[ "state"; "verdict" ] json
+      in
       let* verdict = verdict_of_yojson (Yojson.Safe.Util.member "verdict" json) in
       (match verdict.outcome with Refuted _ -> Ok (Proof_refuted verdict)
        | Proven -> Error "goal_verification: refuted state has proven verdict")
@@ -269,8 +279,10 @@ let record_to_yojson_for_goal ?(with_confirmation_timing = false) ~goal record =
                "updated_at", `String record.updated_at ]
 
 let record_of_yojson json =
-  let* json = object_fields "goal_verification.record"
-    [ "goal_id"; "completion"; "submitted_evidence"; "updated_at" ] json in
+  let* _ =
+    Json_decode_fields.object_fields ~context:"goal_verification.record"
+      ~required:[ "goal_id"; "completion"; "submitted_evidence"; "updated_at" ] json
+  in
   let* goal_id = required_string json "goal_id" in
   let* updated_at = required_string json "updated_at" in
   let* completion = completion_state_of_yojson (Yojson.Safe.Util.member "completion" json) in
@@ -292,7 +304,10 @@ let state_to_yojson (state : state) =
 
 let state_of_yojson = function
   | `Assoc _ as json -> (
-      let* json = object_fields "goal_verification.state" [ "version"; "updated_at"; "records" ] json in
+      let* _ =
+        Json_decode_fields.object_fields ~context:"goal_verification.state"
+          ~required:[ "version"; "updated_at"; "records" ] json
+      in
       match
         ( Json_util.assoc_member_opt "version" json
         , Json_util.assoc_member_opt "updated_at" json

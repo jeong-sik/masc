@@ -4,6 +4,7 @@
  (name masc_tui_app)
  (wrapped true)
  (libraries masc.mcp_transport_protocol
+  masc.http_client
   masc_tui_core
   masc_tui_term
   masc_tui_keymap
@@ -15,6 +16,7 @@
   masc.server_lifecycle
   masc.config
   masc.config_dir_resolver
+  masc.workspace_connection
   masc.cli_editor
   masc.sse_wire
   masc.build_version

@@ -271,9 +271,10 @@ let test_a_recorded_answer_is_a_success () =
 ;;
 
 module Wake = Keeper_ask_answer_wake
+module Followup = Keeper_ask_followup
 module Queue = Keeper_registry_event_queue
 
-let with_persistence f =
+let with_persistence_clock f =
   let base_path = Filename.temp_file "masc-ask-answer-wake-" "" in
   Unix.unlink base_path;
   Unix.mkdir base_path 0o700;
@@ -299,7 +300,11 @@ let with_persistence f =
       List.iter (Keeper_registry.For_testing.unregister ~base_path) !owners;
       Fs_compat.clear_fs ();
       remove base_path)
-    (fun () -> f config ensure_keeper)
+    (fun () -> f (Eio.Stdenv.clock env) config ensure_keeper)
+;;
+
+let with_persistence f =
+  with_persistence_clock (fun _clock -> f)
 ;;
 
 (* Run the real SDK handler: input preparation changes the run carrier after
@@ -413,8 +418,8 @@ let pending_asks ~base_path ~keeper_name =
           match source.payload with
           | Keeper_event_queue.Ask_answered payload -> Some (source, payload)
           | Keeper_event_queue.Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
-          | Fusion_completed _ | Composition_completed _ | Schedule_due _
-          | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _
+          | Composition_completed _ | Schedule_due _
+          | Tool_result_ready _ | Check_run_finished _ | Fork_completed _
           | Connector_attention _ | Hitl_resolved _ | Completion_authority_rejected _
           | Task_outcome _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
           | Patchbay_event _ -> None)
@@ -448,7 +453,15 @@ let answer_as_the_route ~base_path ~keeper_name ~ask_id ~now =
 (* [turn_kind] is what the run sets before its first request: a Discord
    chat operation's turn is [Direct], a turn the event queue woke is
    [Autonomous]. *)
-let ask_call_in_turn ~config ~keeper_name ?continuation_channel ?turn_kind () =
+let deploy_question ~mode =
+  `Assoc
+    [ "header", `String "deploy"; "prompt", `String "Deploy now?"; "mode", `String mode
+    ; "choices", `List [ `Assoc [ "label", `String "yes" ]; `Assoc [ "label", `String "no" ] ]
+    ]
+;;
+
+let ask_call_in_turn ~config ~keeper_name ?continuation_channel ?turn_kind
+    ?(questions = [ deploy_question ~mode:"single" ]) () =
   let publication_recovery : Keeper_publication_recovery_availability.turn_context =
     { provider = Keeper_publication_recovery_availability.non_runtime_provider; keeper_name } in
   let source_context () =
@@ -463,15 +476,11 @@ let ask_call_in_turn ~config ~keeper_name ?continuation_channel ?turn_kind () =
       ~ctx_snapshot:(Keeper_context_runtime.create ~eio:false ~system_prompt:"Ask channel fixture")
       ~keeper_turn_id:(fun () -> Some 1) ~source_context
       ?continuation_channel () in
-  handler (`Assoc
-      [ "questions", `List [ `Assoc
-          [ "header", `String "deploy"; "prompt", `String "Deploy now?"; "mode", `String "single"
-          ; "choices", `List [ `Assoc [ "label", `String "yes" ]; `Assoc [ "label", `String "no" ] ]
-          ] ] ])
+  handler (`Assoc [ "questions", `List questions ])
 ;;
 
-let ask_result_in_turn ~config ~keeper_name ?continuation_channel ?turn_kind () =
-  let result = ask_call_in_turn ~config ~keeper_name ?continuation_channel ?turn_kind () in
+let ask_result_in_turn ~config ~keeper_name ?continuation_channel ?turn_kind ?questions () =
+  let result = ask_call_in_turn ~config ~keeper_name ?continuation_channel ?turn_kind ?questions () in
   check bool "the question is recorded" true (Tool_result.is_success result);
   Tool_result.message result |> Yojson.Safe.from_string
 ;;
@@ -498,37 +507,8 @@ let channel_after_answer ~base_path ~keeper_name ~ask_id =
   match List.filter (fun (_, (payload : Keeper_event_queue.ask_answered)) ->
       String.equal payload.ask_id ask_id) (pending_asks ~base_path ~keeper_name) with
   | [ source, _ ] ->
-    Keeper_unified_turn.continuation_channel_of_wake (Keeper_registry.Woken [ source.payload ])
+    Keeper_unified_turn.continuation_channel_of_wake ~keeper_name (Keeper_registry.Woken [ source.payload ])
   | _ -> fail "the recorded answer has no single pointer"
-;;
-
-let test_an_answer_returns_to_the_slack_conversation_that_asked () =
-  with_persistence @@ fun config ensure_keeper ->
-  ensure_keeper "alpha";
-  ignore (Masc_test_deps.init_unified_tool_registry ());
-  let base_path = config.Workspace.base_path in
-  let thread = Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some "T1")
-      ~direct_messages_team_id:"T1" ~team_id:(Some "T1") ~channel_id:"D1"
-      ~thread_ts:(Some "1765960000.000100") ~user_id:"U1" |> Result.get_ok in
-  let ask_id = ask_in_turn ~config ~keeper_name:"alpha" ~continuation_channel:thread () in
-  let status = Mcp_tool_runtime_ask.handle_ask_status ~tool_name:"masc_ask_status"
-      ~start_time:(Tool_timing.start ())
-      { Mcp_tool_runtime_ask.config; agent_name = "alpha"; arguments = `Assoc [ "ask_id", `String ask_id ] }
-    |> Option.get |> Tool_result.message |> Yojson.Safe.from_string in
-  check bool "the status names the Slack thread" true
-    (match Yojson.Safe.Util.(status |> member "asks" |> to_list) with
-     | [ row ] -> Yojson.Safe.equal (Yojson.Safe.Util.member "continuation" row)
-                    (Keeper_continuation_channel.to_yojson thread)
-     | _ -> false);
-  match channel_after_answer ~base_path ~keeper_name:"alpha" ~ask_id with
-  | None -> fail "the woken turn has no channel"
-  | Some channel ->
-    check bool "the woken turn is in the Slack thread that asked" true
-      (Keeper_continuation_channel.same_route channel thread);
-    check bool "and hears how to post there" true
-      (String_util.contains_substring
-         (Keeper_wake_reply_delivery.render ~origin_channel:(Some channel))
-         "keeper_surface_post with surface slack")
 ;;
 
 (* Only a Slack or Discord answer gets a turn of its conversation alone, so
@@ -565,6 +545,68 @@ let slack_thread () =
     ~thread_ts:(Some "1765960000.000100") ~user_id:"U1" |> Result.get_ok
 ;;
 
+let test_slack_answer_requires_the_original_post () =
+  with_persistence @@ fun config ensure_keeper ->
+  let keeper_name = "alpha" in
+  ensure_keeper keeper_name;
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  let base_path = config.Workspace.base_path in
+  let ask_id = ask_in_turn ~config ~keeper_name ~continuation_channel:(slack_thread ()) () in
+  let ask = List.hd (Keeper_ask_store.open_asks ~base_path ~keeper_name) in
+  let body, blocks = Keeper_ask_slack_message.interactive ~redaction:Keeper_secret_redaction.empty ask
+    |> Option.get in
+  check bool "a plain text section shows the title without Markdown marks" true
+    (String.starts_with ~prefix:"deploy\n\n" body);
+  let row = List.nth blocks 1 in
+  let field = Yojson.Safe.Util.member in
+  let button = List.hd (Yojson.Safe.Util.to_list (field "elements" row)) in
+  let action = `Assoc (("block_id", field "block_id" row) :: Yojson.Safe.Util.to_assoc button) in
+  let message_id = "1765960001.000200" in
+  let press = Slack_ask_choice.decode (`Assoc
+    [ "type", `String "block_actions"; "team", `Assoc [ "id", `String "T1" ]
+    ; "user", `Assoc [ "id", `String "U1"; "team_id", `String "T1" ]
+    ; "container", `Assoc [ "type", `String "message"; "channel_id", `String "D0ALPHA1"
+                          ; "message_ts", `String message_id ]
+    ; "message", `Assoc [ "user", `String "UBOT"; "ts", `String message_id; "blocks", `List blocks
+                        ; "thread_ts", `String "1765960000.000100" ]
+    ; "actions", `List [ action ] ]) |> Option.get in
+  let module A = Keeper_ask_interaction in
+  let press_as ?(bot = "UBOT") role =
+    A.slack ~base_path ~keeper_name ~app_team_id:"T1" ~bot_user_id:(Some bot) ~role ~now:200. press
+  in
+  let submit ?bot role = press_as ?bot (fun _ -> Ok role)
+  in
+  let remember message_id =
+    Keeper_ask_store.remember_delivery ~base_path ~keeper_name ~ask_id ~message_id |> Result.get_ok
+  in
+  check bool "message identity required" true (submit Owner = Not_this_message);
+  remember "1765960001.000300";
+  check bool "other post in same thread" true (submit Owner = Not_this_message);
+  remember message_id;
+  check bool "other bot" true (submit ~bot:"UOTHER" Owner = Not_this_message);
+  check bool "code guests cannot decide" true (submit Code_guest = Not_authorized);
+  check bool "no approval for an outsider" true (submit Outside = Not_authorized);
+  let change_before_admission next =
+    let current = ref (Ok Connector_laws.Owner) in
+    press_as (fun _ -> let before = !current in current := next; before)
+  in
+  check bool "revoked while waiting for intake" true
+    (change_before_admission (Ok Outside) = Not_authorized);
+  check bool "unreadable while waiting for intake" true
+    (change_before_admission (Error ()) = Retry);
+  check int "withdrawn authority leaves the question open" 1
+    (Keeper_ask_store.open_ask_count ~base_path ~keeper_name);
+  check int "no pointer yet" 0 (List.length (pending_asks ~base_path ~keeper_name));
+  check bool "first owner answer" true (submit Owner = Recorded);
+  check bool "duplicate" true (submit Owner = Already_answered);
+  check int "one pointer" 1 (List.length (pending_asks ~base_path ~keeper_name));
+  match Keeper_ask_store.settled ~base_path ~keeper_name ~ask_id with
+  | Some (Answered_by { answers = [ { response = Chose { choice_ids = [ id ] }; _ } ]; responder; _ }) ->
+    check string "recorded choice ID" "c1" id;
+    check (option string) "clicker's identity" (Some "U1") responder.actor_id
+  | _ -> fail "answer did not survive the log"
+;;
+
 let pending_posts ~base_path =
   match Keeper_approval_queue.list_pending_entries_for_workspace ~base_path with
   | Ok entries -> List.map (fun (entry : Keeper_approval_queue_rules_types.pending_approval) -> entry.input) entries
@@ -583,12 +625,16 @@ let holding_every_post config f =
     f ())
 ;;
 
-let with_slack_app ~keeper_name f =
+let with_slack_app ?(team_id = "T1") ~keeper_name f =
+  let previous = Env_config_slack.connector_state () in
+  Env_config_slack.configure_connector Enabled;
   Slack_apps.set_keeper_apps ~folder_problems:[]
     [ keeper_name, Slack_apps.Starting { bot_token = "test-bot-token" } ];
-  Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] []) (fun () ->
+  Fun.protect ~finally:(fun () ->
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Env_config_slack.configure_connector previous) (fun () ->
     let bot : Slack_app.bot_identity =
-      { bot_user_id = "UALPHABOT"; team_id = "T1"; bot_app_id = "AALPHA1"; bot_name = None
+      { bot_user_id = "UALPHABOT"; team_id; bot_app_id = "AALPHA1"; bot_name = None
       ; team_name = None } in
     (match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
      | Ok () -> ()
@@ -596,18 +642,94 @@ let with_slack_app ~keeper_name f =
     f ())
 ;;
 
-let test_a_question_asked_in_slack_goes_to_that_thread_through_the_gate () =
-  with_persistence @@ fun config ensure_keeper ->
-  ensure_keeper "alpha";
-  ignore (Masc_test_deps.init_unified_tool_registry ());
+let with_slack_owner f =
+  with_persistence_clock @@ fun clock config ensure_keeper ->
+  let keeper = "alpha" in
   let base_path = config.Workspace.base_path in
+  Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ keeper ] @@ fun fixture ->
+  let link = Masc_test_rbac_fixture.register_slack_owner ~app_id:"AALPHA1" fixture ~keeper
+      ~owner:fixture.admin_user_id ~team:"T1" ~user:"U1" in
+  ensure_keeper keeper;
+  ignore (Masc_test_deps.init_unified_tool_registry ());
   holding_every_post config @@ fun () ->
-  with_slack_app ~keeper_name:"alpha" @@ fun () ->
+  with_slack_app ~keeper_name:keeper @@ fun () ->
+  f clock config fixture link
+;;
+
+let registered_thread fixture =
+  let registration =
+    Masc_test_rbac_fixture.slack_owner_link fixture ~keeper:"alpha" |> Authz_record.Hash.to_hex in
+  Keeper_continuation_channel.with_slack_registration (slack_thread ()) registration
+  |> Result.get_ok
+;;
+
+let test_an_answer_returns_to_the_slack_conversation_that_asked () =
+  with_slack_owner @@ fun _clock config fixture _link ->
+  let keeper_name = "alpha" and base_path = config.Workspace.base_path in
+  let thread = registered_thread fixture in
+  let ask_id = ask_in_turn ~config ~keeper_name ~continuation_channel:thread () in
+  let row = ask_status_row ~config ~keeper_name ~ask_id in
+  check bool "status identifies the conversation without disclosing the registration" true
+    (Yojson.Safe.equal (Yojson.Safe.Util.member "continuation" row)
+       (Keeper_continuation_channel.to_yojson (slack_thread ())));
+  match channel_after_answer ~base_path ~keeper_name ~ask_id with
+  | None -> fail "the woken turn has no channel"
+  | Some channel ->
+    check bool "the answer keeps the original private route" true
+      (Keeper_continuation_channel.same_route channel thread);
+    let module Delivery = Keeper_wake_reply_delivery in
+    let origin = Delivery.origin ~keeper_name channel in
+    check bool "the owner hears how to post to the same thread" true
+      (String_util.contains_substring (Delivery.render ~origin_channel:(Some origin))
+         "keeper_surface_post with surface slack");
+    (match Delivery.origin ~keeper_name (slack_thread ()) with
+     | Takes_no_posts _ -> ()
+     | Takes_posts _ -> fail "an unregistered route inherited the owner's instructions")
+;;
+
+let test_slack_answer_waits_for_the_verified_app () =
+  with_slack_owner @@ fun clock _config fixture _link ->
+  let keeper_name = "alpha" in
+  let channel = registered_thread fixture in
+  let bot, bot_token = Slack_apps.open_keeper_bot ~keeper_name |> Option.get in
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [ keeper_name, Slack_apps.Bot_checked { bot_token; bot } ];
+  let answer channel =
+    Keeper_event_queue.Ask_answered { ask_id = "answered"; channel }
+  in
+  let route clock payloads =
+    Keeper_unified_turn.await_continuation_channel_of_wake ~keeper_name ~clock
+      (Keeper_registry.Woken payloads)
+  in
+  let wake = [ answer channel ] in
+  check bool "a pending hello leaves the wake queued without a clock" true
+    (route None wake = Error `Verification_pending);
+  check bool "unrelated origins never wait for this hello" true
+    (route None (answer (slack_thread ()) :: wake) = Ok None);
+  Eio.Switch.run @@ fun sw ->
+  let reply = Eio.Fiber.fork_promise ~sw (fun () -> route (Some clock) wake) in
+  Eio.Fiber.yield ();
+  check bool "reply delivery has not been decided yet" false (Eio.Promise.is_resolved reply);
+  (match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+   | Ok () -> ()
+   | Error _ -> fail "the app did not return");
+  match Eio.Promise.await_exn reply with
+  | Ok (Some origin) ->
+    check bool "the answer keeps its registration" true
+      (Keeper_continuation_channel.same_route channel origin);
+    check bool "the owner can post to the recovered thread" true
+      (Keeper_chat_writer.takes_posts ~keeper_name (Some origin) = Ok ())
+  | Ok None | Error `Verification_pending -> fail "the verified thread was lost"
+;;
+
+let test_a_question_asked_in_slack_goes_to_that_thread_through_the_gate () =
+  with_slack_owner @@ fun _clock config fixture _link ->
+  let base_path = config.Workspace.base_path in
   let open Yojson.Safe.Util in
   (* A chat turn, as the Slack connector starts one: its kind is set, so a
      Discord origin read off this conversation would refuse the question. *)
   let result =
-    ask_result_in_turn ~config ~keeper_name:"alpha" ~continuation_channel:(slack_thread ())
+    ask_result_in_turn ~config ~keeper_name:"alpha" ~continuation_channel:(registered_thread fixture)
       ~turn_kind:Turn_record.Direct () in
   check bool "no Discord post for a Slack question" true (member "discord_post" result = `Null);
   let outcome = member "slack_post" result in
@@ -617,13 +739,263 @@ let test_a_question_asked_in_slack_goes_to_that_thread_through_the_gate () =
   (match pending_posts ~base_path with
    | [ input ] ->
      check string "to the conversation that asked" "D0ALPHA1" (input |> member "channel_id" |> to_string);
+     check string "approved question carries its identity" (member "ask_id" result |> to_string)
+       (member "ask_id" input |> to_string);
      check string "in its thread" "1765960000.000100" (input |> member "thread_ts" |> to_string);
-     check string "the question as it was recorded"
-       "질문이 있어요. 대시보드에서 답해 주세요.\n\n**deploy**\n\nDeploy now?\n\n- yes\n- no"
-       (input |> member "content" |> to_string)
+     check bool "the registered owner gets native controls" true
+       (Option.is_some (Slack_ask_choice.first_action_id (member "blocks" input)))
    | inputs -> fail (Printf.sprintf "expected one held post, got %d" (List.length inputs)));
   check int "the question is open meanwhile" 1
     (Keeper_ask_store.open_ask_count ~base_path ~keeper_name:"alpha")
+;;
+
+let replay_held_question ?slack_question_edit ~config ~slack_send () =
+  let module Approval = Keeper_approval_queue in
+  let base_path = config.Workspace.base_path in
+  let pending = match Approval.list_pending_entries_for_workspace ~base_path with
+    | Ok [ entry ] -> entry
+    | Ok _ | Error _ -> fail "expected one held question"
+  in
+  let id = pending.id and continuation_channel = pending.continuation_channel in
+  let replay =
+    match Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input pending.input with
+    | Ok replay -> replay
+    | Error detail -> fail detail
+  in
+  (match Approval.resolve_with_policy ~base_path ~id
+      ~decision:Keeper_approval_queue_rules_types.Decision.Approve
+      ~source:Keeper_approval_queue_rules_types.Human_operator () with
+   | Ok _ -> ()
+   | Error error -> fail (Approval.resolve_error_to_string error));
+  let gate_grant =
+    Keeper_gate.cycle_grant_of_resolution
+      { approval_id = id; decision = Keeper_event_queue.Hitl_approved; channel = continuation_channel }
+    |> Option.get
+  in
+  let result = Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+      ~config ~meta ~continuation_channel ~gate_grant ~slack_send ?slack_question_edit replay in
+  check bool "the exact approval reached replay" true
+    (Approval.approved_resolution_state ~base_path ~id = Ok Keeper_approval_queue_result.Resolution_consumed);
+  result
+;;
+
+let test_slack_fallback_needs_the_current_owner_and_workspace () =
+  let run change =
+    with_slack_owner @@ fun _clock config fixture link ->
+    let base_path = config.Workspace.base_path and keeper_name = "alpha" in
+    let questions = [ deploy_question ~mode:"single"; deploy_question ~mode:"multi" ] in
+    let result = ask_result_in_turn ~config ~keeper_name ~questions
+        ~continuation_channel:(registered_thread fixture) ~turn_kind:Turn_record.Direct () in
+    let open Yojson.Safe.Util in
+    check string "fallback is held for approval" "waiting_for_approval"
+      (result |> member "slack_post" |> member "state" |> to_string);
+    (match pending_posts ~base_path with
+     | [ input ] ->
+       check bool "the whole question needs the dashboard" true
+         (Option.is_none (Slack_ask_choice.first_action_id (member "blocks" input)))
+     | _ -> fail "expected one held Slack post");
+    let replay () =
+      let sent = ref false in
+      let result = replay_held_question ~config
+          ~slack_send:(fun ~thread_ts:_ ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
+            sent := true;
+            Ok (Some "1765960001.000200")) () in
+      match change, result.disposition, result.failure_effect_disposition with
+      | `Unchanged, Tool_result.Completed (), _ ->
+        check bool "the authorised fallback was posted" true !sent
+      | (`Unlinked | `Moved), Tool_result.Failed Tool_result.Policy_rejection, Proven_pre_effect ->
+        check bool "the stale approval sent nothing" false !sent
+      | _ -> failf "unexpected fallback replay result: %s" result.raw_output
+    in
+    (match change with
+     | `Unchanged -> replay ()
+     | `Moved -> with_slack_app ~team_id:"T2" ~keeper_name replay
+     | `Unlinked ->
+       (match Authz_slack_link.unlink fixture.zone ~person:fixture.admin_user_id link with
+        | Ok () -> ()
+        | Error error -> fail (Authz_write.error_to_string error));
+       replay ());
+    check int "the question stays open" 1 (Keeper_ask_store.open_ask_count ~base_path ~keeper_name)
+  in
+  List.iter run [ `Unchanged; `Unlinked; `Moved ]
+;;
+
+let test_post_history_survives_a_missing_receipt ~replace () =
+  with_slack_owner @@ fun _clock config fixture _link ->
+  let base_path = config.Workspace.base_path and keeper_name = "alpha" in
+  let ask_id = ask_in_turn ~config ~keeper_name ~continuation_channel:(registered_thread fixture)
+    ~turn_kind:Turn_record.Direct () in
+  let blocked = Filename.concat (Common.masc_dir_from_base_path ~base_path) "keeper_ask/delivery" in
+  Fs_compat.save_file blocked "a regular file, not a directory";
+  let posted = ref None and updates = ref [] in
+  let result = replay_held_question ~config
+    ~slack_send:(fun ~thread_ts:_ ~channel:_ ~content ~blocks ~mention_user_ids:_ ->
+      check bool "the question is only sent once" true (Option.is_none !posted);
+      check bool "the original had controls" true
+        (Option.is_some (Slack_ask_choice.first_action_id (`List blocks)));
+      posted := Some content;
+      if replace then
+        List.iter (fun app_id ->
+            ignore (Masc_test_rbac_fixture.register_slack_owner ~app_id fixture ~keeper:keeper_name
+                ~owner:fixture.admin_user_id ~team:"T1" ~user:"U1"))
+          [ "AREPLACED"; "AALPHA1" ];
+      Ok (Some "1765960001.000400"))
+    ~slack_question_edit:(fun ~channel_id ~ts ~text:_ ~blocks ->
+      updates := (channel_id, ts, Slack_ask_choice.first_action_id (`List blocks))
+        :: !updates;
+      Ok ()) () in
+  check bool "only the original registration may remove controls on the confirmed message" true
+    (!updates = if replace then [] else [ "D0ALPHA1", "1765960001.000400", None ]);
+  check bool "delivery cannot be retried" true
+    (result.failure_effect_disposition = Tool_result.Proven_post_effect);
+  let rows = Keeper_chat_store.load ~base_dir:base_path ~keeper_name in
+  check bool "the posted row remains in the timeline" true
+    (List.exists (fun (r : Keeper_chat_store.chat_message) -> !posted = Some r.content) rows);
+  check bool "dashboard can still answer" true
+    (Keeper_ask_store.settled ~base_path ~keeper_name ~ask_id = Some Open)
+;;
+
+let test_slack_control_recovery_respects_authority_and_rate_limits () =
+  let check_failure ~revoke error =
+    let allowed = ref true and sent = ref 0 and notices = ref 0 in
+    let removed =
+      Keeper_ask_slack_message.retire_controls
+        ~edit:(fun ~channel_id:_ ~ts:_ ~text:_ ~blocks:_ -> incr sent; Error error)
+        ~token:"test" ~authorize:(fun () -> !allowed)
+        ~channel_id:"D0ALPHA1" ~ts:"1765960001.000400" ~body:"question" ~notice:"status"
+        ~on_failure:(fun () -> incr notices; if revoke then allowed := false) ()
+    in
+    check bool "no confirmed removal" false removed;
+    check int "no further request" 1 !sent;
+    check int "one private notice" 1 !notices
+  in
+  check_failure ~revoke:true (Slack_rest_client.refusal_of_code "invalid_blocks");
+  check_failure ~revoke:false
+    (Slack_rest_client.Http_status { code = Slack_rest_client.http_too_many_requests; body = "" })
+;;
+
+let test_slack_owner_submission_uses_the_posted_message () =
+  with_slack_owner @@ fun clock config fixture _link ->
+  let module Gateway = Server_slack_in_process_gateway in
+  let module Gw = Slack_gateway_state in
+  let open Yojson.Safe.Util in
+  let base_path = config.Workspace.base_path and keeper_name = "alpha" in
+  let ask_id =
+    ask_result_in_turn ~config ~keeper_name ~questions:[ deploy_question ~mode:"multi" ]
+      ~continuation_channel:(registered_thread fixture) ~turn_kind:Turn_record.Direct ()
+    |> member "ask_id" |> to_string
+  in
+  let message_id = "1765960001.000200" in
+  let sent = ref None in
+  let result = replay_held_question ~config
+      ~slack_send:(fun ~thread_ts ~channel ~content:_ ~blocks ~mention_user_ids:_ ->
+        sent := Some (channel, thread_ts, blocks);
+        Ok (Some message_id)) () in
+  check bool "posted with a receipt" true (result.disposition = Tool_result.Completed ());
+  let channel, thread_ts, blocks = Option.get !sent in
+  let row = List.nth blocks 1 in
+  let block_id = member "block_id" row in
+  let menu, button = match member "elements" row |> to_list with
+    | [ menu; button ] -> menu, button
+    | _ -> fail "missing multi-select and submit"
+  in
+  let action = `Assoc (("block_id", block_id) :: to_assoc button) in
+  let edits = ref [] and notices = ref [] in
+  Eio.Switch.run @@ fun sw ->
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> fail "ingress failed") () in
+  let context_cache = Slack_context_cache.create ~max_entries:1 () in
+  let app : Gateway.gateway_app = { keeper_name; team_id = "T1"; bot_token = "test-bot-token" } in
+  let event ~ts selected =
+    let state = `Assoc [ "values", `Assoc [ to_string block_id,
+      `Assoc [ to_string (member "action_id" menu),
+        `Assoc [ "type", member "type" menu; "selected_options", `List selected ] ] ] ] in
+    Gw.decode_interactive (`Assoc
+      [ "type", `String "block_actions"; "team", `Assoc [ "id", `String app.team_id ]
+      ; "user", `Assoc [ "id", `String "U1"; "team_id", `String "T1" ]
+      ; "container", `Assoc [ "type", `String "message"; "channel_id", `String channel
+                            ; "message_ts", `String ts ]
+      ; "message", `Assoc [ "user", `String "UALPHABOT"; "ts", `String ts; "blocks", `List blocks
+                          ; "thread_ts", `String (Option.get thread_ts) ]
+      ; "actions", `List [ action ]; "state", state ])
+  in
+  let broken_ui = ref false and recovered = ref [] in
+  let last_notice_authority = ref None in
+  let submit ~ts selected =
+    Gateway.For_testing.submit_event ~app ~bot_user_id:"UALPHABOT" ~context_cache
+      ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
+        edits := (channel_id, ts, Slack_ask_choice.first_action_id (`List blocks)) :: !edits;
+        if !broken_ui && blocks <> [] then Error "edit unavailable"
+        else (
+          if !broken_ui then recovered := text :: !recovered;
+          Ok ()))
+      ~post_ephemeral:(fun ~authorize ~channel_id ~user_id ?thread_ts ~text () ->
+        last_notice_authority := Some authorize;
+        if authorize () then notices := (channel_id, user_id, thread_ts, text) :: !notices;
+        if !broken_ui then failwith "private notice unavailable";
+        Ok ())
+      ingress ~dispatch_for_delivery:(fun _ -> fail "the submission started a new chat")
+      ~clock ~base_dir:base_path (event ~ts selected)
+  in
+  let options = member "options" menu |> to_list in
+  let attempts = ref 0 in
+  let failed_after_ack host =
+    let after_ack = Gateway.For_testing.after_question_ack
+        ~app ~clock ~bot_user_id:(Some "UALPHABOT")
+        ~post_ephemeral:(fun ~authorize ~channel_id ~user_id ?thread_ts ~text () ->
+          if authorize () then notices := (channel_id, user_id, thread_ts, text) :: !notices;
+          Ok ())
+        (fun _ -> incr attempts; host ()) in
+    check bool "an acknowledged click cannot be requested again" true
+      (after_ack (event ~ts:message_id options) = Ok (Gw.Intentionally_ignored Gw.Observational_event));
+    check bool "only the presser receives a neutral status" true
+      (!notices = [ channel, "U1", thread_ts, Keeper_ask_interaction.notice Unconfirmed ]);
+    notices := []
+  in
+  failed_after_ack (fun () -> failwith "private host diagnostic");
+  failed_after_ack (fun () -> Error (Gw.Retryable_refusal "private diagnostic"));
+  check int "exactly one host attempt per click" 2 !attempts;
+  let refused ~ts selected outcome =
+    check bool "no answer committed" true
+      (submit ~ts selected = Ok (Gw.Intentionally_ignored Gw.Observational_event));
+    check bool "private refusal to the owner" true
+      (!notices = [ channel, "U1", thread_ts, Keeper_ask_interaction.notice outcome ]);
+    notices := [];
+    check bool "the message is unchanged" true (!edits = []);
+    check int "no wake" 0 (List.length (pending_asks ~base_path ~keeper_name))
+  in
+  refused ~ts:"1765960001.000300" options Not_this_message;
+  refused ~ts:message_id [] Invalid_answer;
+  (* The socket already acknowledged the click. During an account outage
+     only the presser should learn that this attempt saved no answer. *)
+  let retry_authority =
+    Masc_test_rbac_fixture.with_unreadable_zone (fun () ->
+      refused ~ts:message_id options Retry;
+      check int "a retry leaves the question open" 1
+        (Keeper_ask_store.open_ask_count ~base_path ~keeper_name);
+      Option.get !last_notice_authority)
+  in
+  broken_ui := true;
+  check bool "a failed edit and notice cannot undo the answer" true
+    (submit ~ts:message_id options = Ok Gw.Durable_accepted);
+  check bool "one compact edit, no second notice or answer" true
+    (!edits = [ channel, message_id, None; channel, message_id, None ]
+     && !notices = [ channel, "U1", thread_ts, Keeper_ask_interaction.notice Recorded ]
+     && !recovered = [ Keeper_ask_interaction.notice Recorded ]);
+  broken_ui := false;
+  edits := [];
+  notices := [];
+  check bool "a repeated click only closes the UI" true
+    (submit ~ts:message_id options = Ok (Gw.Intentionally_ignored Gw.Observational_event));
+  check bool "controls removed only from the original message" true
+    (!edits = [ channel, message_id, None ] && !notices = []);
+  check int "one wake" 1 (List.length (pending_asks ~base_path ~keeper_name));
+  (match Keeper_ask_store.settled ~base_path ~keeper_name ~ask_id with
+  | Some (Answered_by { answers = [ { response = Chose { choice_ids }; _ } ]; responder; _ }) ->
+    check (list string) "both choices" [ "c1"; "c2" ] choice_ids;
+    check (option string) "the registered owner" (Some "U1") responder.actor_id
+  | _ -> fail "the answer was not persisted");
+  with_slack_app ~team_id:"T2" ~keeper_name (fun () ->
+    check bool "a new installation cannot send the old retry" false (retry_authority ()))
 ;;
 
 let test_a_question_slack_cannot_show_is_still_recorded () =
@@ -722,7 +1094,9 @@ let test_an_answer_returns_to_the_discord_conversation_that_asked () =
       (Keeper_continuation_channel.same_route channel conversation);
     check bool "and hears how to post there" true
       (String_util.contains_substring
-         (Keeper_wake_reply_delivery.render ~origin_channel:(Some channel))
+         (Keeper_wake_reply_delivery.render
+            ~origin_channel:
+              (Some (Keeper_wake_reply_delivery.origin ~keeper_name:"alpha" channel)))
          "keeper_surface_post with surface discord")
 ;;
 
@@ -770,7 +1144,7 @@ let test_a_question_asked_in_discord_goes_to_that_channel_through_the_gate () =
     fail ("the post does not wait for an operator: " ^ Yojson.Safe.to_string outcome);
   check bool "and for which approval" true (member "approval_id" outcome <> `Null);
   check bool "the Slack field stays out" true (member "slack_post" result = `Null);
-  let text = "질문이 있어요. 대시보드에서 답해 주세요.\n\n**deploy**\n\nDeploy now?\n\n- yes\n- no" in
+  let text = "**deploy**\n\nDeploy now?\n\n- yes\n- no" in
   (match pending_posts ~base_path with
    | [ input ] ->
      check string "to the conversation that asked" discord_channel_id
@@ -778,6 +1152,8 @@ let test_a_question_asked_in_discord_goes_to_that_channel_through_the_gate () =
      check string "as a reply to the message that led to it" discord_message
        (input |> member "reply_to_message_id" |> to_string);
      check string "the question as it was recorded" text (input |> member "content" |> to_string);
+     check int "Components V2 in the reviewed request" Discord_question.components_v2 (member "flags" input |> to_int);
+     check bool "buttons accompany the question" true (List.length (member "components" input |> to_list) > 1);
      check string "marked as that question's post" ask_id (input |> member "ask_id" |> to_string);
      check bool "naming no one" true (input |> member "mention_user_ids" = `List []);
      (match Keeper_connector_post_replay.connector_post_replay_of_gate_input input with
@@ -794,6 +1170,140 @@ let test_a_question_asked_in_discord_goes_to_that_channel_through_the_gate () =
    | inputs -> fail (Printf.sprintf "expected one held post, got %d" (List.length inputs)));
   check int "the question is open meanwhile" 1
     (Keeper_ask_store.open_ask_count ~base_path ~keeper_name:"alpha")
+;;
+
+let discord_click ~components ~message_id ~guild ~actor ~interaction_id ~index:position =
+  let open Yojson.Safe.Util in
+  let buttons = List.nth (to_list components) 1 |> member "components" |> to_list in
+  let button = List.nth buttons position in
+  `Assoc [
+    "type", `Int 3; "guild_id", `String guild; "channel_id", `String discord_channel_id
+  ; "id", `String interaction_id; "application_id", `String "555"; "token", `String "fixture"
+  ; "member", `Assoc [ "user", `Assoc [ "id", `String actor ] ]
+  ; "data", `Assoc [ "component_type", member "type" button; "custom_id", member "custom_id" button ]
+  ; "message", `Assoc [ "id", `String message_id; "channel_id", `String discord_channel_id
+                      ; "author", `Assoc [ "id", `String "333" ]; "components", components ] ]
+;;
+
+let test_discord_click_has_one_author_and_one_answer () =
+  with_persistence @@ fun config ensure_keeper ->
+  let keeper_name = "alpha" in
+  ensure_keeper keeper_name;
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  let base_path = config.Workspace.base_path in
+  holding_every_post config @@ fun () ->
+  with_discord_binding config @@ fun () ->
+  let ask_id = ask_in_turn ~config ~keeper_name ~continuation_channel:(discord_conversation ())
+    ~turn_kind:Turn_record.Direct () in
+  let input = List.hd (pending_posts ~base_path) in
+  let components = Yojson.Safe.Util.member "components" input in
+  let message_id = "7777" in
+  let submit ?(guild = "523456789012345678") ?(bound = fun () -> Ok true) actor =
+    let payload = discord_click ~components ~message_id ~guild ~actor ~interaction_id:"8001" ~index:0 in
+    match Discord_question.parse ~bot_user_id:"333" payload with
+    | Some (Defer s) -> Keeper_ask_interaction.discord ~base_path ~keeper_name ~bound ~now:200. s
+    | _ -> fail "message not recognized"
+  in
+  check bool "unposted" true (submit discord_asker = Not_this_message);
+  Keeper_ask_store.remember_delivery ~base_path ~keeper_name ~ask_id ~message_id |> Result.get_ok;
+  check bool "not the opener" true (submit "999" = Not_authorized);
+  check bool "different guild" true (submit ~guild:"999" discord_asker = Not_this_message);
+  let rebound next =
+    let state = ref (Ok true) in
+    let bound () = let previous = !state in state := next; previous in
+    submit ~bound discord_asker
+  in
+  check bool "rebound while waiting for intake" true (rebound (Ok false) = Not_this_message);
+  check bool "lost binding while waiting for intake" true (rebound (Error ()) = Retry);
+  check int "a stale route cannot answer" 1
+    (Keeper_ask_store.open_ask_count ~base_path ~keeper_name);
+  check int "no premature pointer" 0 (List.length (pending_asks ~base_path ~keeper_name));
+  check bool "accepted" true (submit discord_asker = Recorded);
+  check bool "repeat" true (submit discord_asker = Already_answered);
+  check int "canonical pointer" 1 (List.length (pending_asks ~base_path ~keeper_name));
+  match Keeper_ask_store.settled ~base_path ~keeper_name ~ask_id with
+  | Some (Answered_by { responder; _ }) ->
+    check (option string) "opener" (Some discord_asker) responder.actor_id
+  | _ -> fail "no canonical answer"
+;;
+
+let test_discord_ack_loss_and_overlapping_answers () =
+  with_persistence @@ fun config ensure_keeper ->
+  let base_path = config.Workspace.base_path and keeper_name = "alpha" in
+  ensure_keeper keeper_name;
+  with_discord_binding config @@ fun () ->
+  let ask_id = "discord-overlap" and message_id = "7777" in
+  let ask = Keeper_ask.ask ~ask_id ~keeper_name ~asked_at:100.
+      ~questions:[question ~id:"q1" ~header:"deploy" ~choices:[
+        choice ~id:"c1" ~label:"yes"; choice ~id:"c2" ~label:"no"]]
+      ~continuation:(discord_conversation ()) ~discord_origin:(Triggered_by discord_asker) ()
+    |> Result.get_ok in
+  Keeper_ask_store.record_ask ~base_path ask |> Result.get_ok;
+  Keeper_ask_store.remember_delivery ~base_path ~keeper_name ~ask_id ~message_id |> Result.get_ok;
+  let components =
+    match Keeper_ask_discord_message.interactive ~redaction:Keeper_secret_redaction.empty ask with
+    | Some message -> `List (Discord_question.components message)
+    | None -> fail "Discord did not offer the recorded choices"
+  in
+  let click interaction_id index =
+    discord_click ~components ~message_id ~guild:"523456789012345678" ~actor:discord_asker
+      ~interaction_id ~index
+    |> Discord_interaction.receive ~application_id:"555" ~bot_user_id:"333" |> Option.get
+  in
+  let acknowledge = Discord_interaction.For_testing.acknowledge in
+  let lost = click "8001" 0 and sent = ref [] in
+  let send body = sent := body :: !sent; Error "connection lost after callback" in
+  check bool "a lost ACK returns no submission" true (acknowledge ~send lost = Unconfirmed);
+  check bool "the defer callback was sent once" true (!sent = [`Assoc ["type", `Int 6]]);
+  check bool "an already acknowledged response cannot confirm the lost callback" true
+    (acknowledge ~send:(fun _ -> Ok (400, {|{"code":40060}|})) lost = Unconfirmed);
+  check int "no pointer without a confirmed callback" 0 (List.length (pending_asks ~base_path ~keeper_name));
+  let submit ~now ~bound interaction =
+    match acknowledge ~send:(fun _ -> Ok (204, "")) interaction with
+    | Deferred submission -> Keeper_ask_interaction.discord ~base_path ~keeper_name ~bound ~now submission
+    | Complete | Unconfirmed -> fail "the click was not deferred"
+  in
+  (* [bound] runs after reading the question, before acquiring the queue
+     owner lock. Hold the first reader's open snapshot until a different
+     click has committed its choice, then let it contend with stale data. *)
+  let reading, entered = Eio.Promise.create () and committed, release = Eio.Promise.create () in
+  let first () =
+    let bound () =
+      if not (Eio.Promise.is_resolved reading) then Eio.Promise.resolve entered ();
+      Eio.Promise.await committed;
+      Ok true
+    in
+    let result = submit ~now:200. ~bound (click "8002" 0) in
+    if not (Eio.Promise.is_resolved reading) then fail "first reader did not enter validation";
+    result
+  in
+  let second () =
+    Eio.Promise.await reading;
+    check int "both clicks see the open question" 1 (Keeper_ask_store.open_ask_count ~base_path ~keeper_name);
+    let result = submit ~now:201. ~bound:(fun () -> Ok true) (click "8003" 1) in
+    Eio.Promise.resolve release ();
+    result
+  in
+  let late, winner = Eio.Fiber.pair first second in
+  check bool "only the second click commits" true (winner = Recorded && late = Already_answered);
+  check (list string) "one durable wake for the original question" [ask_id]
+    (List.map (fun (_, (p : Keeper_event_queue.ask_answered)) -> p.ask_id)
+       (pending_asks ~base_path ~keeper_name));
+  (* The folded view hides a second terminal entry. Check the log itself. *)
+  let answer_rows =
+    In_channel.with_open_bin (Keeper_ask_store.log_path ~base_path ~keeper_name) In_channel.input_lines
+    |> List.filter_map (fun row ->
+      match Keeper_ask.event_of_json (Yojson.Safe.from_string row) with
+      | Ok (Answered { ask_id; _ }) -> Some ask_id
+      | Ok (Asked _ | Withdrawn _) -> None
+      | Error detail -> fail detail)
+  in
+  check (list string) "no duplicate terminal entry" [ask_id] answer_rows;
+  match Keeper_ask_store.settled ~base_path ~keeper_name ~ask_id with
+  | Some (Answered_by { answers = [{ response = Chose { choice_ids }; _ }]; answered_at; _ }) ->
+    check (list string) "the late click cannot replace the choice" ["c2"] choice_ids;
+    check (float 0.) "the winning submission time survives" 201. answered_at
+  | _ -> fail "the competing answers were not settled"
 ;;
 
 let test_a_question_discord_cannot_show_is_still_recorded () =
@@ -1076,216 +1586,71 @@ let test_withdrawn_question_has_a_distinct_conflict_receipt () =
   | Ok _ -> fail "answer was recorded after the question was withdrawn"
 ;;
 
-let test_followup_publishes_sources_before_join () =
-  with_persistence @@ fun config ensure_keeper ->
-  let base_path=config.Workspace.base_path and keeper_name="alpha" in
-  ensure_keeper keeper_name;
-  let task_id = match Workspace_task_create.add_task_with_result config ~created_by:keeper_name
-      ~title:"original streamed Task" ~priority:3 ~description:"source delivery fixture" with
-    | Ok created -> created.task_id
-    | Error error -> fail (Workspace_task_create.add_task_error_to_string error) in
-  let ask = persist_answer ~base_path ~keeper_name ~ask_id:"streamed-original" ~task_id () in
-  let resolution = match Keeper_ask_store.rows_result ~base_path ~keeper_name with
-    | Ok (Keeper_ask_store.Stored_rows rows) -> snd (List.assoc ask.ask_id rows)
-    | Ok Missing_log | Error _ -> fail "stream source lost its canonical answer" in
-  let task_ready,task_resolve = Eio.Promise.create () in
-  let release,release_resolve = Eio.Promise.create () in
-  let started = ref None and joined = ref false in
-  let observed,_ = Eio.Fiber.pair
-      (fun () ->
-        let result = Wake.observe_followup ~base_path ~keeper_name ~ask ~resolution
-            ~on_started:(fun identity ->
-              check bool "one canonical answer capture starts the source stream" true (Option.is_none !started);
-              started := Some identity)
-            ~on_source:(fun identity source ->
-              (match !started with
-               | Some original -> check bool "every source retains the original answer" true
-                   (original=identity)
-               | None -> fail "source preceded canonical identity");
-              match source with
-              | Wake.Reaction_evidence _ -> Eio.Promise.await release
-              | Tool_results _ -> ()
-              | Linked_task (Wake.Task_observed value) ->
-                check string "early Task belongs to the original question" task_id value.task_id;
-                Eio.Promise.resolve task_resolve ()
-              | Linked_task (Task_unlinked | Task_missing _ | Task_unavailable _) ->
-                fail "original streamed Task was unavailable") () in
-        joined := true;
-        result)
-      (fun () ->
-        Eio.Promise.await task_ready;
-        check bool "a usable Task source arrives before the aggregate settles" false !joined;
-        Eio.Promise.resolve release_resolve ()) in
-  check bool "all source readers still settle the aggregate" true (Result.is_ok observed);
-  check int "streaming observations create no wake" 0 (List.length (pending_asks ~base_path ~keeper_name))
+let turn_name : Followup.turn -> string = function
+  | Not_started -> "not started"
+  | Taken_without_turn _ -> "taken without a turn"
+  | Started _ -> "started"
+  | Finished { disposition; at = _ } ->
+    "finished: " ^ Keeper_reaction_ledger.Turn_disposition.to_string disposition
+  | Cancelled _ -> "cancelled"
 ;;
 
-let test_followup_reads_exact_source_without_waking () =
+let test_the_turn_after_an_answer_is_that_answers_own () =
   with_persistence @@ fun config ensure_keeper ->
   let base_path = config.Workspace.base_path and keeper_name = "alpha" in
   ensure_keeper keeper_name;
   let ask = record_open_ask ~base_path ~keeper_name ~ask_id:"followup-original" () in
-  (match answer_as_the_route ~base_path ~keeper_name ~ask_id:ask.ask_id ~now:200. with
+  let answered_at = 200. in
+  (match answer_as_the_route ~base_path ~keeper_name ~ask_id:ask.ask_id ~now:answered_at with
    | Ok _ -> () | Error failure -> fail (refusal_text failure));
-  let resolution = match Keeper_ask_store.rows_result ~base_path ~keeper_name with
-    | Ok (Keeper_ask_store.Stored_rows rows) -> snd (List.assoc ask.ask_id rows)
-    | Ok Missing_log -> fail "canonical answer disappeared"
-    | Error error -> fail (Keeper_ask_store.read_error_to_string error) in
-  let observe () = Wake.observe_followup ~base_path ~keeper_name ~ask ~resolution ()
-      |> function Ok value -> value | Error detail -> fail detail in
-  let before = observe () in
-  check bool "no turn is invented from recording the answer" true
-    (Yojson.Safe.Util.member "turn_started_at"
-       (Yojson.Safe.Util.member "reaction_evidence" (Wake.followup_to_json before)) = `Null);
+  let observed () = Followup.turn ~base_path ~keeper_name ~ask ~answered_at in
+  let turn label expected =
+    check (result string string) label (Ok expected) (Result.map turn_name (observed ())) in
+  turn "recording an answer starts no turn" "not started";
   let source = match pending_asks ~base_path ~keeper_name with
     | [source, _] -> source | _ -> fail "the answer's pointer did not persist exactly once" in
-  check string "the followup source is the queued pointer"
-    (Keeper_reaction_ledger.stimulus_id_of_event_queue source) before.stimulus_id;
   Keeper_reaction_ledger.record_event_queue_turn_started ~base_path ~keeper_name source;
-  let entered = observe () |> Wake.followup_to_json in
-  check bool "original source turn entry is observed" true
-    (Yojson.Safe.Util.member "turn_started_at" (Yojson.Safe.Util.member "reaction_evidence" entered) <> `Null);
-  let left, right = Eio.Fiber.pair observe observe in
-  check string "concurrent native reader results retain the same exact source"
-    left.stimulus_id right.stimulus_id;
+  turn "the turn that took the answer" "started";
   let other_payload = {Keeper_event_queue.ask_id="other-question"; channel=ask.continuation} in
   let other = {source with post_id=Keeper_event_queue.ask_answered_post_id other_payload;
       payload=Keeper_event_queue.Ask_answered other_payload} in
-  Keeper_reaction_ledger.record_event_queue_turn_finished ~base_path ~keeper_name
-    ~disposition:Keeper_reaction_ledger.Turn_disposition.Completed other;
-  let unrelated = observe () |> Wake.followup_to_json in
-  check bool "another question cannot supply a turn boundary" true
-    (Yojson.Safe.Util.member "turn_finished_at" (Yojson.Safe.Util.member "reaction_evidence" unrelated) = `Null);
-  Keeper_reaction_ledger.record_event_queue_turn_finished ~base_path ~keeper_name
-    ~disposition:Keeper_reaction_ledger.Turn_disposition.Completed source;
-  let finished = observe () |> Wake.followup_to_json in
-  check bool "the original turn boundary is observed" true
-    (Yojson.Safe.Util.member "turn_finished_at" (Yojson.Safe.Util.member "reaction_evidence" finished) <> `Null);
-  check int "repeated observation never duplicates the pending source" 1
-    (List.length (pending_asks ~base_path ~keeper_name));
-  check bool "another Keeper cannot inherit this question's source" true
-    (Result.is_error (Wake.observe_followup ~base_path ~keeper_name:"beta" ~ask ~resolution ()));
-  List.iter (fun field -> check bool "followup metadata carries no human content or invented action" true
-    (Yojson.Safe.Util.member field finished = `Null)) ["answers";"questions";"responder";"tool_action";"quarantine_reason"];
+  let finish disposition source =
+    Keeper_reaction_ledger.record_event_queue_turn_finished ~base_path ~keeper_name
+      ~disposition source in
+  finish Keeper_reaction_ledger.Turn_disposition.Completed other;
+  turn "another question's turn does not end this one" "started";
+  finish Keeper_reaction_ledger.Turn_disposition.Failed source;
+  turn "how the turn ended" "finished: failed";
+  Keeper_reaction_ledger.record_event_queue_turn_started ~base_path ~keeper_name source;
+  turn "a failed turn is tried again" "started";
+  finish Keeper_reaction_ledger.Turn_disposition.Completed source;
+  turn "the second try's end" "finished: completed";
+  check int "reading queues nothing" 1 (List.length (pending_asks ~base_path ~keeper_name));
+  let stimulus_id = Keeper_reaction_ledger.stimulus_id_of_event_queue source in
   Dated_jsonl.append (Dated_jsonl.open_store (Keeper_reaction_ledger.location ~base_path ~keeper_name))
-    (`Assoc ["stimulus_id", `String left.stimulus_id; "record_kind", `String "reaction"]);
-  let quarantined = observe () |> Wake.followup_to_json in
-  check bool "quarantined matching row marks evidence incomplete" false
-    (Yojson.Safe.Util.member "evidence_complete" (Yojson.Safe.Util.member "reaction_evidence" quarantined) |> Yojson.Safe.Util.to_bool);
-  check bool "quarantined matching row exposes its quarantine reason code" true
-    (match Yojson.Safe.Util.member "quarantine_reason" (Yojson.Safe.Util.member "reaction_evidence" quarantined) with
-     | `String reason -> String.length reason > 0
-     | _ -> false)
+    (`Assoc ["stimulus_id", `String stimulus_id; "record_kind", `String "reaction"]);
+  check bool "a damaged row for this answer is not read past" true (Result.is_error (observed ()))
 ;;
 
-let test_followup_keeps_original_task_through_archive_and_read_failure () =
-  with_persistence @@ fun config ensure_keeper ->
-  let base_path = config.Workspace.base_path and keeper_name = "alpha" in
-  ensure_keeper keeper_name;
-  let create title = match Workspace_task_create.add_task_with_result config
-      ~title ~priority:3 ~description:"private Task description" with
-    | Ok created -> created.task_id
-    | Error error -> fail (Workspace_task_create.add_task_error_to_string error) in
-  let original_id = create "original question Task" in
-  let unrelated_id = create "a later unrelated Task" in
-  let backlog () = Workspace_backlog.read_backlog_r config |> Result.get_ok in
-  let original = List.find (fun (task : Masc_domain.task) -> task.id = original_id) (backlog ()).tasks in
-  let unrelated = List.find (fun (task : Masc_domain.task) -> task.id = unrelated_id) (backlog ()).tasks in
-  let replace tasks = Workspace_utils.with_file_lock config (Workspace_backlog.backlog_lock_path config)
-      (fun () -> Workspace_backlog.write_backlog config {(backlog ()) with tasks}) in
-  let at = "2026-10-17T00:00:00Z" in
-  let done_status : Masc_domain.task_status = Done {assignee="other-worker";completed_at=at;notes=Some "private notes"} in
-  let in_progress : Masc_domain.task_status = InProgress {assignee="replacement-worker";started_at=at} in
-  replace [{original with task_status=in_progress};{unrelated with task_status=done_status}];
-  let ask = persist_answer ~base_path ~keeper_name ~ask_id:"original-task" ~task_id:original_id () in
-  let resolution ask = match Keeper_ask_store.rows_result ~base_path ~keeper_name with
-    | Ok (Keeper_ask_store.Stored_rows rows) -> snd (List.assoc ask.Keeper_ask.ask_id rows)
-    | Ok Missing_log -> fail "canonical answer disappeared"
-    | Error error -> fail (Keeper_ask_store.read_error_to_string error) in
-  let observe ask = match Wake.observe_followup ~base_path ~keeper_name ~ask ~resolution:(resolution ask) () with
-    | Ok value -> value | Error detail -> fail detail in
-  let check_status label location status = match (observe ask).linked_task with
-    | Wake.Task_observed value ->
-        check string (label ^ " original Task") original_id value.task_id;
-        check bool (label ^ " phase and source") true
-          (value.location=location && value.status=status && Float.is_finite value.observed_at)
-    | Task_unlinked | Task_missing _ | Task_unavailable _ -> fail (label ^ ": Task not observed") in
-  check_status "different worker and unrelated Done" Workspace_query.Task_backlog in_progress;
-  let submitted : Masc_domain.task_status = AwaitingVerification
-      {assignee="replacement-worker";started_at=at;submitted_at=at;verification_id="verification-original"} in
-  replace [{original with task_status=submitted}];
-  check_status "submission is awaiting verification" Workspace_query.Task_backlog submitted;
-  let archived = {original with task_status=done_status} in
-  Workspace_task_id.append_archive_tasks config [archived] |> Result.get_ok;
-  replace [{unrelated with task_status=done_status}];
-  let done_metadata : Masc_domain.task_status = Done {assignee="other-worker";completed_at=at;notes=None} in
-  check_status "archived original" Workspace_query.Task_archive done_metadata;
-  let wire = Wake.followup_to_json (observe ask) |> Yojson.Safe.to_string in
-  List.iter (fun secret -> check bool "free text excluded" false (contains wire secret))
-    ["private notes";"private Task description";"original question Task"];
-  let cancelled : Masc_domain.task_status = Cancelled {cancelled_by="operator";cancelled_at=at;reason=None} in
-  Workspace_task_id.append_archive_tasks config [{original with task_status=cancelled}] |> Result.get_ok;
-  check_status "archive rewrite invalidates index" Workspace_query.Task_archive cancelled;
-  Workspace_task_id.drop_archive_tasks config ~ids:[original_id] |> Result.get_ok;
-  check bool "missing remains unobserved" true
-    (match (observe ask).linked_task with Task_missing id -> id=original_id
-     | Task_unlinked | Task_observed _ | Task_unavailable _ -> false);
-  let write_archive rows = Workspace_utils.write_json config (Workspace_utils.archive_path config)
-      (`Assoc ["tasks",`List rows;"last_updated",`String at]) in
-  let original_json = Masc_domain.task_to_yojson archived in
-  write_archive [original_json;`Assoc ["id",`String unrelated_id;"status",`String "corrupt"]];
-  check_status "unrelated known-id corrupt row" Workspace_query.Task_archive done_metadata;
-  write_archive [original_json;original_json];
-  check bool "duplicate original identity is unavailable" true
-    (match (observe ask).linked_task with Task_unavailable {task_id;_} -> task_id=original_id
-     | Task_unlinked | Task_observed _ | Task_missing _ -> false);
-  write_archive [`Assoc ["status",`String "done"]];
-  check bool "unidentified row cannot prove absence" true
-    (match (observe ask).linked_task with Task_unavailable _ -> true
-     | Task_unlinked | Task_observed _ | Task_missing _ -> false);
-  replace [{original with task_status=in_progress}];
-  Workspace_task_id.drop_archive_tasks config ~ids:[original_id] |> Result.get_ok;
-  check_status "restored primary" Workspace_query.Task_backlog in_progress;
-  replace [{original with task_status=done_status}];
-  write_archive [original_json];
-  Workspace_utils.write_json config (Workspace_backlog.backlog_path config) (`String "broken primary");
-  check bool "recovery and archive cannot replace unreadable primary" true
-    (match (observe ask).linked_task with Task_unavailable _ -> true
-     | Task_unlinked | Task_observed _ | Task_missing _ -> false);
-  let unlinked = persist_answer ~base_path ~keeper_name ~ask_id:"no-task" () in
-  check bool "unlinked question does not need Task storage" true
-    (match (observe unlinked).linked_task with Task_unlinked -> true
-     | Task_unavailable _ | Task_observed _ | Task_missing _ -> false);
-  check int "observation never enqueued an answer" 0 (List.length (pending_asks ~base_path ~keeper_name))
-;;
-
-let test_followup_queue_settlement_does_not_invent_a_turn () =
+let test_a_settled_queue_entry_is_not_a_turn () =
   with_persistence @@ fun config ensure_keeper ->
   let base_path = config.Workspace.base_path and keeper_name = "alpha" in
   ensure_keeper keeper_name;
   let ask = record_open_ask ~base_path ~keeper_name ~ask_id:"queue-only" () in
   (match answer_as_the_route ~base_path ~keeper_name ~ask_id:ask.ask_id ~now:200. with
    | Ok _ -> () | Error failure -> fail (refusal_text failure));
-  let resolution = match Keeper_ask_store.rows_result ~base_path ~keeper_name with
-    | Ok (Keeper_ask_store.Stored_rows rows) -> snd (List.assoc ask.ask_id rows)
-    | Ok Missing_log -> fail "answer disappeared"
-    | Error error -> fail (Keeper_ask_store.read_error_to_string error) in
   let selection = match select_queue_entry ~base_path ~keeper_name ~now:300. ~ready:(fun _ -> true) with
     | Ok (Some selection) -> selection
     | Ok None -> fail "original wake not selected" | Error detail -> fail detail in
   (match Queue.terminalize_pending_turn_completed_result ~base_path keeper_name ~applied_at:301. ~selection with
    | Ok (Queue.Turn_source_acked _) -> ()
    | Ok Queue.Turn_selection_withdrawn -> fail "original selection withdrawn" | Error detail -> fail detail);
-  let observed = match Wake.observe_followup ~base_path ~keeper_name ~ask ~resolution () with
-    | Ok observed -> Wake.followup_to_json observed | Error detail -> fail detail in
-  check bool "queue settlement is an independent positive fact" true
-    (Yojson.Safe.Util.member "queue_settled_at" (Yojson.Safe.Util.member "reaction_evidence" observed) <> `Null);
-  check bool "queue settlement supplies neither turn entry nor boundary" true
-    (Yojson.Safe.Util.member "turn_started_at" (Yojson.Safe.Util.member "reaction_evidence" observed) = `Null
-     && Yojson.Safe.Util.member "turn_finished_at" (Yojson.Safe.Util.member "reaction_evidence" observed) = `Null)
+  check (result string string) "the entry left the queue and no turn is recorded"
+    (Ok "taken without a turn")
+    (Result.map turn_name (Followup.turn ~base_path ~keeper_name ~ask ~answered_at:200.))
 ;;
 
-let test_followup_matches_committed_answer_input_tool_rows () =
+let test_tool_results_belong_to_the_answer_in_the_input () =
   with_persistence @@ fun config ensure_keeper ->
   Eio.Switch.run @@ fun sw ->
   Keeper_tool_call_log.reset_for_testing ();
@@ -1295,16 +1660,11 @@ let test_followup_matches_committed_answer_input_tool_rows () =
     Keeper_tool_call_log.reset_for_testing ());
   let base_path = config.Workspace.base_path and keeper_name = "alpha" in
   ensure_keeper keeper_name;
-  let task_id = match Workspace_task_create.add_task_with_result config ~created_by:keeper_name
-      ~title:"original followup Task" ~priority:3 ~description:"independent observation fixture" with
-    | Ok created -> created.task_id
-    | Error error -> fail (Workspace_task_create.add_task_error_to_string error) in
-  let ask = persist_answer ~base_path ~keeper_name ~ask_id:"tool-source" ~task_id () in
-  let answers, answered_at, resolution = match Keeper_ask_store.rows_result ~base_path ~keeper_name with
+  let ask = persist_answer ~base_path ~keeper_name ~ask_id:"tool-source" () in
+  let answers, answered_at = match Keeper_ask_store.rows_result ~base_path ~keeper_name with
     | Ok (Keeper_ask_store.Stored_rows rows) ->
         (match snd (List.assoc ask.ask_id rows) with
-         | Keeper_ask.Answered_by ({answers;answered_at;_} as answer) ->
-             answers, answered_at, Keeper_ask.Answered_by answer
+         | Keeper_ask.Answered_by {answers;answered_at;_} -> answers, answered_at
          | Keeper_ask.Open | Keeper_ask.Withdrawn_because _ -> fail "answer was not canonical")
     | Ok Missing_log -> fail "canonical answer disappeared"
     | Error error -> fail (Keeper_ask_store.read_error_to_string error) in
@@ -1314,19 +1674,23 @@ let test_followup_matches_committed_answer_input_tool_rows () =
     | Keeper_world_observation.Ask_answered_row {answer_source_id=Some source;_} -> source
     | Ask_answered_row {answer_source_id=None;_}
     | Board_post_created _ | Board_post_updated _ | Board_comment_added _
-    | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
-    | Delegate_completed _ | Composition_completed | Owned_job_completed _ | Fork_completed _
+    | Board_reaction_changed _ | Board_vote_cast _
+    | Delegate_completed _ | Composition_completed | Fork_completed _
     | Schedule_due _ | External_attention _ | Completion_authority_rejected _
     | Task_outcome _ | Task_cancelled _ | Work_event _ ->
       fail "canonical answer input did not retain its exact source" in
   let other_source = Keeper_ask.answer_source_id ~ask_id:ask.ask_id ~answered_at:(answered_at+.1.)
       |> Option.get in
   Keeper_tool_call_log.init ~base_path ();
-  let observe () = match Wake.observe_followup ~base_path ~keeper_name ~ask ~resolution () with
-    | Ok value -> value | Error detail -> fail detail in
-  let actions () = match (observe ()).tool_actions with
-    | Ok actions -> actions | Error detail -> fail detail in
-  check int "an initialized ledger does not invent a Tool result" 0 (actions ()).observed_count;
+  let observed () =
+    Followup.tool_results ~base_path ~keeper_name ~ask_id:ask.ask_id ~answered_at in
+  let results () = match observed () with
+    | Ok results -> results | Error detail -> fail detail in
+  let counts () =
+    let (r : Followup.tool_results) = results () in
+    [ r.succeeded; r.failed; r.unconfirmed ] in
+  let counted = check (list int) in
+  counted "an empty log holds no result" [0; 0; 0] (counts ());
   let original = Keeper_tool_call_log.create_turn_ctx_cell ()
   and interleaved = Keeper_tool_call_log.create_turn_ctx_cell () in
   Keeper_tool_call_log.set_turn_context ~cell:original ~trace_id:"original-trace"
@@ -1341,56 +1705,25 @@ let test_followup_matches_committed_answer_input_tool_rows () =
       ~tool_use_id:"repeated-provider-id" ~turn:(Sys.opaque_identity 1)
       ~schedule:{planned_index=0;batch_index=0;batch_size=1;execution_mode=Serial}
       ~completion:Agent_core.Tool_contract.Continue_after_success in
-  let emit ?disposition ~invocation ~cell ~keeper_name ~execution_id ~wire_outcome () =
+  let emit ?disposition ?(tool_name="Read") ~invocation ~cell ~keeper_name ~execution_id ~wire_outcome () =
     let context = Keeper_tool_call_log_context.get_turn_context_record ~cell () in
-    Keeper_tool_call_log.log_call ~keeper_name ~tool_name:"Read"
+    Keeper_tool_call_log.log_call ~keeper_name ~tool_name
       ~input:(`Assoc []) ~output_text:"private result" ~duration_ms:1. ~wire_outcome ?disposition
       ~execution_id:(Ids.Execution_id.of_string execution_id)
       ~physical_execution_id:(Keeper_tool_call_log.invocation_execution_id ~invocation)
       ?trace_id:context.trace_id ?keeper_turn_id:context.keeper_turn_id
       ~answer_source_ids:context.answer_source_ids ~on_committed:(fun () -> ()) () in
-  let original_invocation = invocation () in
-  emit ~invocation:original_invocation ~cell:original ~keeper_name ~execution_id:"original-tool" ~wire_outcome:Tool_result.Ok ();
+  emit ~invocation:(invocation ()) ~cell:original ~keeper_name ~execution_id:"original-tool" ~wire_outcome:Tool_result.Ok ();
   emit ~invocation:(invocation ()) ~cell:interleaved ~keeper_name ~execution_id:"other-answer-time" ~wire_outcome:Tool_result.Ok ();
   emit ~invocation:(invocation ()) ~cell:original ~keeper_name:"beta" ~execution_id:"other-keeper" ~wire_outcome:Tool_result.Ok ();
-  let observed = actions () in
-  check int "only the original canonical answer input supplies a Tool result" 1 observed.observed_count;
-  (match observed.latest with
-   | Some action ->
-       check string "the original logical identity survives interleaved context" "original-tool" action.execution_id;
-       check string "the physical invocation survives repeated access"
-         (Ids.Execution_id.to_string (Keeper_tool_call_log.invocation_execution_id ~invocation:original_invocation))
-         action.physical_execution_id;
-       check string "the original input turn remains exact" "original-trace" action.trace_id;
-       check int "the original Keeper turn remains exact" 17 action.keeper_turn_id
-   | None -> fail "physical Tool identity was lost");
-  let reaction_path = Keeper_reaction_ledger.store_dir ~base_path ~keeper_name in
-  let detached = reaction_path ^ ".fixture-detached" in
-  let had_reactions = Sys.file_exists reaction_path in
-  if had_reactions then Unix.rename reaction_path detached;
-  Fs_compat.mkdir_p (Filename.dirname reaction_path);
-  Fun.protect ~finally:(fun () ->
-      Unix.unlink reaction_path;
-      if had_reactions then Unix.rename detached reaction_path) (fun () ->
-    Out_channel.with_open_bin reaction_path (fun channel -> output_string channel "unreadable reaction directory\n");
-    let partial = observe () in
-    check bool "reaction storage failure stays explicit" true (Result.is_error partial.reactions);
-    check int "reaction storage failure cannot hide a committed Tool result" 1
-      (match partial.tool_actions with Ok actions -> actions.observed_count | Error detail -> fail detail);
-    check bool "reaction storage failure cannot hide the original Task" true
-      (match partial.linked_task with
-       | Wake.Task_observed value -> value.task_id=task_id && value.status=Masc_domain.Todo
-       | Task_unlinked | Task_missing _ | Task_unavailable _ -> false);
-    let wire = Wake.followup_to_json partial in
-    check bool "reaction failure is an unavailable branch, not empty turn evidence" true
-      (Yojson.Safe.Util.member "reaction_evidence" wire = `Assoc ["state", `String "unavailable"]);
-    check int "partial evidence observation does not enqueue a wake" 0
-      (List.length (pending_asks ~base_path ~keeper_name)));
+  counted "only a call that read this answer counts" [1; 0; 0] (counts ());
   let failed_invocation = invocation () in
-  emit ~invocation:failed_invocation ~cell:original ~keeper_name ~execution_id:"failed-tool" ~wire_outcome:Tool_result.Error ();
-  check int "observed errors are results, not proof of successful effects" 2 (actions ()).observed_count;
+  emit ~tool_name:"Bash" ~invocation:failed_invocation ~cell:original ~keeper_name ~execution_id:"failed-tool" ~wire_outcome:Tool_result.Error ();
+  counted "a failed call" [1; 1; 0] (counts ());
+  check (option string) "the last call" (Some "Bash")
+    (Option.map (fun (call : Followup.tool_call) -> call.tool) (results ()).latest);
   emit ~invocation:(invocation ()) ~cell:original ~keeper_name ~execution_id:"failed-tool" ~wire_outcome:Tool_result.Ok ();
-  check int "a fresh recheck of one logical node is a distinct physical result" 3 (actions ()).observed_count;
+  counted "a second run of one step is a second call" [2; 1; 0] (counts ());
   emit ~disposition:(Tool_result.Completed ()) ~invocation:(invocation ()) ~cell:original
     ~keeper_name ~execution_id:"typed-completed" ~wire_outcome:Tool_result.Error ();
   emit ~disposition:(Tool_result.Deferred ()) ~invocation:(invocation ()) ~cell:original
@@ -1414,35 +1747,21 @@ let test_followup_matches_committed_answer_input_tool_rows () =
   let channel = open_out_gen [Open_wronly;Open_append;Open_binary] 0o600 path in
   Fun.protect ~finally:(fun () -> close_out channel) (fun () ->
     output_string channel (Yojson.Safe.to_string malformed ^ "\n"));
-  let classified = actions () in
-  check int "every original physical result remains observed" 8 classified.observed_count;
-  check int "typed completion wins over a failed wire delivery" 3 classified.outcomes.succeeded;
-  check int "typed and wire failures remain failures" 2 classified.outcomes.failed;
-  check int "typed deferral is not flattened into wire failure" 1 classified.outcomes.deferred;
-  check int "unknown outcome remains separate" 1 classified.outcomes.unsettled;
-  check int "malformed outcome retains its physical observation" 1 classified.outcomes.malformed;
-  check bool "Tool outcomes cannot advance the original Task" true
-    (match (observe ()).linked_task with
-     | Wake.Task_observed value -> value.task_id=task_id && value.status=Masc_domain.Todo
-     | Task_unlinked | Task_missing _ | Task_unavailable _ -> false);
+  counted "the typed end wins over the wire's, and an end the row does not say stays apart"
+    [3; 2; 3] (counts ());
   Keeper_tool_call_log.log_call ~keeper_name ~tool_name:"native-operand"
     ~input:(`Assoc []) ~output_text:"logical value" ~duration_ms:0. ~wire_outcome:Tool_result.Ok
     ~execution_id:(Ids.Execution_id.of_string "logical-only")
     ~answer_source_ids:[source] ~on_committed:(fun () -> ()) ();
-  check int "a logical-only row neither invents a call nor hides known physical results" 8 (actions ()).observed_count;
-  check int "observing Tool rows does not enqueue an answer again" 0
-    (List.length (pending_asks ~base_path ~keeper_name));
+  counted "a value kept under the answer without a run is no call" [3; 2; 3] (counts ());
   emit ~invocation:failed_invocation ~cell:original ~keeper_name ~execution_id:"failed-tool" ~wire_outcome:Tool_result.Error ();
-  check bool "duplicate execution evidence cannot become a confident count" true
-    (Result.is_error (observe ()).tool_actions);
+  check bool "a repeated execution is not counted" true (Result.is_error (observed ()));
   let path = Keeper_tool_call_log.current_log_path () |> Option.get in
   Fs_compat.save_file path "";
   emit ~invocation:(invocation ()) ~cell:interleaved ~keeper_name ~execution_id:"replacement-unrelated" ~wire_outcome:Tool_result.Ok ();
-  check int "ledger shrink rebuilds source membership instead of inheriting stale offsets" 0
-    (actions ()).observed_count;
+  counted "a replaced log is read from its start" [0; 0; 0] (counts ());
   Keeper_tool_call_log.init ~base_path:(Filename.concat base_path "other-workspace") ();
-  check bool "another workspace cannot supply a Tool observation" true
-    (Result.is_error (observe ()).tool_actions)
+  check bool "another workspace's log is not read" true (Result.is_error (observed ()))
 ;;
 
 let () =
@@ -1452,16 +1771,12 @@ let () =
             test_ask_producer_keeps_frozen_source_through_answer
         ; test_case "original question input uses canonical store and preserves absent bindings" `Quick
             test_original_question_input_uses_canonical_store_and_keeps_unlinked_state
-        ; test_case "original linked Task survives archive and read failure" `Quick
-            test_followup_keeps_original_task_through_archive_and_read_failure
-        ; test_case "Tool followup binds exact canonical answer inputs and committed rows" `Quick
-            test_followup_matches_committed_answer_input_tool_rows
-        ; test_case "queue settlement does not invent a turn" `Quick
-            test_followup_queue_settlement_does_not_invent_a_turn
-        ; test_case "followup reads exact source without waking" `Quick
-            test_followup_reads_exact_source_without_waking
-        ; test_case "followup publishes original Task source before aggregate join" `Quick
-            test_followup_publishes_sources_before_join
+        ; test_case "tool results belong to the answer in the input" `Quick
+            test_tool_results_belong_to_the_answer_in_the_input
+        ; test_case "a settled queue entry is not a turn" `Quick
+            test_a_settled_queue_entry_is_not_a_turn
+        ; test_case "the turn after an answer is that answer's own" `Quick
+            test_the_turn_after_an_answer_is_that_answers_own
         ; test_case "the wake survives the queue" `Quick test_the_wake_survives_the_queue
         ; test_case "the wake is keyed by the question" `Quick
             test_the_wake_is_keyed_by_the_question
@@ -1469,12 +1784,26 @@ let () =
             test_a_recorded_answer_is_a_success
         ; test_case "an answer commits its pointer with it" `Quick
             test_an_answer_commits_its_pointer_with_it
+        ; test_case "Slack answer is bound to the actor and posted message" `Quick
+            test_slack_answer_requires_the_original_post
         ; test_case "an answer returns to the Slack conversation that asked" `Quick
             test_an_answer_returns_to_the_slack_conversation_that_asked
+        ; test_case "a Slack answer waits for its app to reopen" `Quick
+            test_slack_answer_waits_for_the_verified_app
         ; test_case "an answer from elsewhere returns to the Keeper" `Quick
             test_an_answer_from_elsewhere_returns_to_the_keeper
         ; test_case "a question asked in Slack goes to that thread through the Gate" `Quick
             test_a_question_asked_in_slack_goes_to_that_thread_through_the_gate
+        ; test_case "dashboard fallback verifies the owner and workspace after approval" `Quick
+            test_slack_fallback_needs_the_current_owner_and_workspace
+        ; test_case "Slack owner receives private refusals and answers the original post" `Quick
+            test_slack_owner_submission_uses_the_posted_message
+        ; test_case "post history survives a receipt failure" `Quick
+            (test_post_history_survives_a_missing_receipt ~replace:false)
+        ; test_case "receipt recovery cannot edit a prior registration's post" `Quick
+            (test_post_history_survives_a_missing_receipt ~replace:true)
+        ; test_case "Slack controls respect revocation and rate limits on recovery" `Quick
+            test_slack_control_recovery_respects_authority_and_rate_limits
         ; test_case "a question Slack cannot show is still recorded" `Quick
             test_a_question_slack_cannot_show_is_still_recorded
         ; test_case "a question asked elsewhere is not posted" `Quick
@@ -1485,6 +1814,10 @@ let () =
             test_a_woken_turn_asks_in_discord_for_no_one
         ; test_case "a question asked in Discord goes to that channel through the Gate" `Quick
             test_a_question_asked_in_discord_goes_to_that_channel_through_the_gate
+        ; test_case "Discord binds a click to a post and its opening user" `Quick
+            test_discord_click_has_one_author_and_one_answer
+        ; test_case "Discord loses an ACK and two fresh clicks overlap" `Quick
+            test_discord_ack_loss_and_overlapping_answers
         ; test_case "a question Discord cannot show is still recorded" `Quick
             test_a_question_discord_cannot_show_is_still_recorded
         ; test_case "the message shows the whole question" `Quick

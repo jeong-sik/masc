@@ -82,7 +82,6 @@ type accepted_transfer = Keeper_event_queue_state.accepted_transfer =
   }
 
 type source_terminal_receipt = Keeper_event_queue_state.source_terminal_receipt =
-  | Fusion_terminal of Keeper_event_queue.fusion_completion
   | Hitl_terminal of Keeper_event_queue.hitl_resolution
   | Turn_completed
 
@@ -101,12 +100,17 @@ type transition = Keeper_event_queue_state.transition =
 type transition_receipt = Keeper_event_queue_state.transition_receipt
 type outbox_entry = Keeper_event_queue_state.outbox_entry
 
+(** What was still to do when a committed transition stopped short. *)
+type followup_stage = [ `Checkpoint | `Wal_compaction | `Projection ]
+
+val followup_stage_to_string : followup_stage -> string
+
 type transition_result =
   | Transition_applied of transition_receipt
   | Transition_already_applied of transition_receipt
   | Transition_committed_followup_failed of
       { receipt : transition_receipt
-      ; stage : [ `Checkpoint | `Wal_compaction | `Projection ]
+      ; stage : followup_stage
       ; detail : string
       }
 
@@ -201,6 +205,16 @@ val ack_pending_result :
 (** A bare ACK can remove a transient hint. Scheduled wakes must
     instead record their terminal transition before leaving the queue. *)
 
+val ack_all_pending_result :
+  ?after_commit:(Keeper_event_queue.t -> unit) ->
+  base_path:string ->
+  keeper_name:string ->
+  selections:Keeper_event_queue_state.pending_selection list ->
+  unit ->
+  (unit, string) result
+(** {!ack_pending_result} for each of [selections] in one commit. When one of
+    them cannot leave, none does. *)
+
 type 'kept guarded_ack =
   | Ack_committed
   | Ack_withheld of 'kept
@@ -263,6 +277,7 @@ val discover_keeper_names_with_durable_state :
     Dangling file links remain candidates for the authoritative reader to
     reject. [issues] preserves failed entry inspection and invalid directory
     names separately. [read_error] renders those same issues for diagnostics. *)
+
 val load_selections_with_errors :
   base_path:string -> keeper_name:string -> selections_with_errors
 (** The durable queue read with typed read errors, projected through
@@ -427,6 +442,15 @@ module For_testing : sig
   (** Interleave the authoritative snapshot read and its identity check under
       the same lock and admission policy used by explicit quarantine. *)
 
+  val validate_existing_state_with_interleave :
+    after_read:(unit -> unit) ->
+    before_reread:(unit -> unit) ->
+    base_path:string -> keeper_name:string ->
+    (Keeper_event_queue_state.t, string) result
+  (** Interleave another process's writes with the production validation:
+      [after_read] runs between decoding a snapshot and checking its identity,
+      [before_reread] before each repeated read. *)
+
   val enqueue_stimulus_once_with_confirmation :
     confirm_snapshot:(string -> Keeper_event_queue_state.t -> (unit, string) result) ->
     already_delivered:(unit -> (bool, string) result) ->
@@ -563,7 +587,16 @@ val validate_existing_state_read_only_classified_result :
     including its original read/parse/content cause and any independent
     descriptor cleanup failure, so a boot refusal names the file that failed.
     No diagnostic re-read supplies this cause. The string form is
-    [read_only_failure_to_string] of this one. *)
+    [read_only_failure_to_string] of this one.
+
+    The caller may be another process than the server that writes the queue. A
+    read that fails while that server replaces the failing file (or advances
+    the snapshot before WAL replay) is repeated a bounded number of times,
+    releasing the in-process owner lock and yielding cooperatively between
+    attempts. If the files keep changing across every attempt, validation fails
+    closed with [Coherence_failure]. Failures over unchanged failing files,
+    [Quarantine_incomplete], and descriptor cleanup failures are returned at
+    once. *)
 
 type moved_aside =
   { path : string  (** The rejected file, as the read under the lock found it. *)
@@ -763,6 +796,13 @@ val enqueue_stimulus_if_absent_result :
     full durable state, pending and transition outbox. Retry a visible but
     unconfirmed write through the same strict snapshot and publication path.
     A new scheduled entry also needs a fresh occurrence at this owner. *)
+
+val enqueue_tool_results :
+  after_commit:(Keeper_event_queue.t -> unit) ->
+  base_path:string -> keeper_name:string -> Keeper_event_queue.tool_result_ready list ->
+  (Keeper_event_queue_state.result_wakes, string) result
+(** Confirm one durable snapshot for the whole discovery pass. The caller
+    may publish a wake only after strict confirmation, including on retry. *)
 
 val unique_delivery_seen_result :
   already_delivered:(unit -> (bool, string) result) ->

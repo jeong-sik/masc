@@ -157,6 +157,12 @@ provider_name = "own"
 base = "openai_chat"
 max_context_tokens = 32768
 supports_image_input = true
+
+[[models]]
+model_id = "unranked"
+provider_name = "own"
+base = "openai_chat_extended"
+max_context_tokens = 131072
 |}
 ;;
 
@@ -260,6 +266,18 @@ let step_testable = testable Schema.pp_order_step Schema.equal_order_step
 let claude = Runtime_service.Claude_code
 let own = Runtime_service.Http "own"
 
+(* A model on the server of the file. *)
+let describe ?efforts ?images_support ?(tools_support = true) model ~max_context =
+  Edit.Describe_model
+    { service = own
+    ; model
+    ; max_context = Some max_context
+    ; tools_support = Some tools_support
+    ; efforts
+    ; images_support
+    }
+;;
+
 let give ?effort ?thinking ?request service model : Edit.replacement =
   { service = Runtime_service.of_name service; model; effort; thinking; request }
 ;;
@@ -307,14 +325,18 @@ let one_of_each : (string * Edit.change list) list =
       ] )
   ; ( "a service the file has no table for"
     , [ Set_service { service = own; accounts = Some [ "own" ]; start = Fixed } ] )
-  ; ( "describe a model"
-    , [ Describe_model
-          { service = own; model = "new/one"; max_context = Some 64000; tools_support = Some true }
+  ; "describe a model", [ describe "new/one" ~max_context:64000 ]
+  ; "describe a model again", [ describe "small" ~max_context:16000 ~tools_support:false ]
+  ; ( "say which levels a model takes, and that it reads images"
+    , [ describe
+          "small"
+          ~max_context:32768
+          ~efforts:(Some [ Low; High ])
+          ~images_support:(Some true)
       ] )
-  ; ( "describe a model again"
-    , [ Describe_model
-          { service = own; model = "small"; max_context = Some 16000; tools_support = Some false }
-      ] )
+  ; "say that a model does not think", [ describe "small" ~max_context:32768 ~efforts:(Some []) ]
+  ; ( "say that nobody knows how a model thinks"
+    , [ describe "big/model:1" ~max_context:262144 ~efforts:None ] )
   ; "forget a model", [ Forget_model { service = own; model = "small" } ]
   ; ( "change an account"
     , [ Set_account
@@ -339,6 +361,8 @@ let one_of_each : (string * Edit.change list) list =
     , [ set_job "librarian_exact" ~max_output_tokens:(Some 4000) ] )
   ; ( "a job of an add-on, not on yet"
     , [ set_job "operator-quiz/author" ~steps:(Some [ step "own" "small" ]) ~enabled:false ] )
+  ; ( "a job of an add-on that follows the default from the start"
+    , [ set_job "operator-quiz/author" ~steps:None ] )
   ; ( "a model for a media seat"
     , [ Set_media { seat = Reads_images; step = Some (step "own" "big/model:1") } ] )
   ; ( "an account without a word for it"
@@ -467,7 +491,17 @@ let test_a_job_of_an_add_on_outlives_its_last_word () =
     let off = saved ~path ~read "it is turned off" [ set_job grade ~enabled:false ] in
     check bool "it is off" false (follows (read ()));
     let (_ : Runtime.models_edit) = saved ~path ~read "and back on" (Option.get off.undo) in
-    check bool "and follows the default order as before" true (follows (read ())))
+    check bool "and follows the default order as before" true (follows (read ()));
+    let gone =
+      saved
+        ~path
+        ~read
+        "its empty table goes"
+        [ Edit.Forget_job (Option.get (Schema.exact_lane_owner_of_key grade)) ]
+    in
+    check bool "it has no job" false (follows (read ()));
+    let (_ : Runtime.models_edit) = saved ~path ~read "and comes back" (Option.get gone.undo) in
+    check bool "and follows the default order again" true (follows (read ())))
 ;;
 
 (* What cannot run with nothing said of it is not left so. *)
@@ -573,7 +607,11 @@ let test_a_change_is_the_same_in_json () =
          check bool "and is the same one" true (read = change)
        | Ok _ -> fail "one change came back as several"
        | Error message -> failf "%s: %s" (Yojson.Safe.to_string json) message)
-    (Edit.Disconnect_account { account = "second"; with_steps = true }
+    (Edit.Disconnect_account
+       { account = "second"
+       ; with_steps =
+           [ Order "main", 1; Job (Builtin Librarian), 0; Seat Reads_images, 0 ]
+       }
      :: List.concat_map snd one_of_each
      @ undos)
 ;;
@@ -592,6 +630,9 @@ let test_a_key_nobody_knows_is_refused () =
       )
     ; ( "an effort nobody knows"
       , {|[{"change":"set_order","order":"x","max_context":null,"steps":[{"service":"own","model":"small","effort":"huge"}]}]|}
+      )
+    ; ( "a level nobody knows among those of a model"
+      , {|[{"change":"describe_model","service":"own","model":"small","max_context":null,"efforts":["low","huge"]}]|}
       )
     ; "a start nobody knows", {|[{"change":"set_service","service":"own","accounts":["own"],"start":"best"}]|}
     ; "a default left out", {|[{"change":"set_default"}]|}
@@ -612,6 +653,10 @@ let test_a_key_nobody_knows_is_refused () =
       , {|[{"change":"replace_model","service":"own","model":"small","effort":null,"with":{"service":"own","model":"big/model:1"}}]|}
       )
     ; "a job nobody knows", {|[{"change":"set_job","job":"nobody","enabled":true}]|}
+    ; ( "an account that goes with steps nobody named"
+      , {|[{"change":"disconnect_account","account":"own","with_steps":true}]|} )
+    ; ( "an order that goes, among the steps that go"
+      , {|[{"change":"disconnect_account","account":"own","with_steps":[{"order":"main"}]}]|} )
     ; "a job neither on nor off", {|[{"change":"set_job","job":"librarian_exact","enabled":null}]|}
     ; ( "a media seat nobody knows"
       , {|[{"change":"set_media","seat":"hears_sounds","step":null}]|} )
@@ -717,9 +762,9 @@ let test_what_stands_is_not_a_change () =
     [ "the default it has", Edit.Set_default "main"
     ; "the order a Keeper walks", assign [ "keeper-b" ] (Some "main")
     ; "an account that is on", turned "first" true
-    ; ( "a model as it is described"
-      , Describe_model
-          { service = own; model = "small"; max_context = Some 32768; tools_support = Some true } )
+    ; "a model as it is described", describe "small" ~max_context:32768
+    ; ( "a model that is said not to think"
+      , describe "big/model:1" ~max_context:262144 ~efforts:(Some []) )
     ; ( "the steps an order has"
       , Set_order { id = "spare"; steps = [ step "own" "big/model:1" ]; max_context = Some 200000 }
       )
@@ -926,6 +971,34 @@ let test_a_refusal_names_the_job_or_the_seat () =
           (planned ~text:file_with_jobs [ set_job "verifier_exact" ~steps:(Some [ codex ]) ]).undo))
 ;;
 
+let test_a_name_that_differs_only_in_case () =
+  let differs named name known = Edit.Differs_only_in_case { named; name; known } in
+  let order id steps = Edit.Set_order { id; steps; max_context = None } in
+  refused
+    "an order"
+    [ order "Main" [ step "own" "small" ] ]
+    [ differs Order "Main" "main" ];
+  refused
+    "a model the file describes"
+    [ order "third" [ step "own" "Small" ] ]
+    [ differs (Model own) "Small" "small" ];
+  refused
+    "a model this request names twice"
+    [ order "third" [ step "own" "fresh"; step "own" "Fresh" ] ]
+    [ differs (Model own) "Fresh" "fresh" ];
+  let accepted ?text changes = ignore (planned ?text changes : Edit.plan) in
+  accepted [ Rename_order { order = "main"; name = "Main" } ];
+  let has_both =
+    file ^ "\n[runtime.orders.Spare]\nsteps = [{ service = \"own\", model = \"Small\" }]\n"
+  in
+  accepted ~text:has_both [ order "third" [ step "own" "Small"; step "own" "small" ] ];
+  check
+    string
+    "what a screen reads"
+    {|{"code":"differs_only_in_case","kind":"model","service":"own","name":"Small","known":"small"}|}
+    (Yojson.Safe.to_string (Wire.refusal_to_yojson (differs (Model own) "Small" "small")))
+;;
+
 (* The fields both screens read a place from. *)
 let test_a_place_in_json () =
   let written (refusal : Edit.refusal) = Yojson.Safe.sort (Wire.refusal_to_yojson refusal) in
@@ -1012,7 +1085,7 @@ endpoint = "https://example.invalid/v1"
   let made =
     planned
       ~text
-      [ Describe_model { service = own; model = "small"; max_context = Some 32768; tools_support = Some true }
+      [ describe "small" ~max_context:32768
       ; Set_order { id = "main"; steps = [ step "own" "small" ]; max_context = None }
       ; Set_default "main"
       ; assign [ "keeper-a" ] (Some "main")
@@ -1041,9 +1114,6 @@ endpoint = "https://example.invalid/v1"
 
 |}
   in
-  let described name =
-    Edit.Describe_model { service = own; model = name; max_context = Some 64000; tools_support = Some true }
-  in
   let inline =
     own_account
     ^ {|[runtime.services.own]
@@ -1065,7 +1135,7 @@ main.steps = [{ service = "own", model = "small" }]
     [ Set_order { id = "main"; steps = [ step "own" "small" ]; max_context = Some 16000 } ]
     [ no_section "runtime.orders.main" "changed" ];
   check bool "a model written into an inline table stays there" true
-    ((planned ~text:inline [ described "new" ]).undo = None);
+    ((planned ~text:inline [ describe "new" ~max_context:64000 ]).undo = None);
   let apart =
     own_account
     ^ {|[runtime.services.own.models.small]
@@ -1233,7 +1303,7 @@ steps = [
 |}
   in
   let key name = Runtime_new_account.Key_variable name in
-  let leaves account = Edit.Disconnect_account { account; with_steps = true } in
+  let leaves account = Edit.Disconnect_account { account; with_steps = [] } in
   let deepseek = step ~effort:High "deepseek" "deepseek-flash" in
   match
     connected
@@ -1255,19 +1325,27 @@ steps = [
 ;;
 
 let test_an_account_leaves () =
-  let leaves account ~with_steps = [ Edit.Disconnect_account { account; with_steps } ] in
-  let gone = planned (leaves "first" ~with_steps:false) in
+  let leaves account with_steps = [ Edit.Disconnect_account { account; with_steps } ] in
+  let main index = Schema.Order "main", index in
+  let spare index = Schema.Order "spare", index in
+  let gone = planned (leaves "first" []) in
   check (option string) "the other one still answers"
     (answered_by (In_order [ "second" ]))
     (accounts_of_service gone.text claude);
   check bool "no order changes" true (steps_of gone.text "main" = steps_of file "main");
   check bool "no change brings a login back" true (gone.undo = None);
-  refused "the only account of two orders" (leaves "own" ~with_steps:false)
+  refused "no step goes with it" (leaves "first" [ main 0 ])
+    [ Invalid
+        { path = "runtime.orders.main.steps.1"
+        ; message = {|no step here goes with account "first"|}
+        }
+    ];
+  refused "the only account of two orders" (leaves "own" [])
     [ Nobody_answers { place = Order "main"; step = Some 1 }
     ; Nobody_answers { place = Order "spare"; step = Some 0 }
     ; Nobody_answers { place = Order "spare"; step = None }
     ];
-  refused "with its steps, it leaves an order empty" (leaves "own" ~with_steps:true)
+  refused "with its steps, it leaves an order empty" (leaves "own" [ main 1; spare 0 ])
     [ Nobody_answers { place = Order "spare"; step = None } ];
   let opus = step "claude-code" "claude-opus-5-6" in
   let shared =
@@ -1284,13 +1362,22 @@ let test_an_account_leaves () =
        ])
       .text
   in
-  let left = (planned ~text:shared (leaves "own" ~with_steps:true)).text in
+  let lost : Edit.refusal list =
+    [ Nobody_answers { place = Order "main"; step = Some 1 }
+    ; Nobody_answers { place = Order "spare"; step = Some 0 }
+    ]
+  in
+  refused ~text:shared "one more step goes than was agreed to" (leaves "own" [ main 1 ]) lost;
+  refused ~text:shared "a step that stays was agreed to"
+    (leaves "own" [ main 1; spare 0; spare 1 ])
+    lost;
+  let left = (planned ~text:shared (leaves "own" [ spare 0; main 1 ])).text in
   check (list step_testable) "the steps it alone answered are gone"
     [ { opus with accounts = Some [ "second"; "first" ] }; { opus with accounts = Some [ "first" ] } ]
     (steps_of left "spare");
   check bool "and what the file said of its models" false
     (Toml_line_editor.has_table left ~path:"runtime.services.own.models.small");
-  let left = (planned ~text:shared (leaves "first" ~with_steps:true)).text in
+  let left = (planned ~text:shared (leaves "first" [ spare 2 ])).text in
   check (list step_testable) "a step that names it calls the others it names"
     [ step "own" "small"; { opus with accounts = Some [ "second" ] } ]
     (steps_of left "spare");
@@ -1299,10 +1386,80 @@ let test_an_account_leaves () =
        [ Set_order { id = "spare"; steps = [ opus ]; max_context = None }; turned "own" false ])
       .text
   in
-  refused ~text:off "one that is off, whose service nobody else has" (leaves "own" ~with_steps:false)
+  refused ~text:off "one that is off, whose service nobody else has" (leaves "own" [])
     [ Nobody_answers { place = Order "main"; step = Some 1 } ];
-  let left = (planned ~text:off (leaves "own" ~with_steps:true)).text in
-  check int "its step goes with it" 1 (List.length (steps_of left "main"))
+  let left = (planned ~text:off (leaves "own" [ main 1 ])).text in
+  check int "its step goes with it" 1 (List.length (steps_of left "main"));
+  let by_name =
+    (planned
+       [ Set_order
+           { id = "spare"
+           ; steps = [ opus; { (step "own" "small") with accounts = Some [ "own" ] } ]
+           ; max_context = None
+           }
+       ; Set_service { service = own; accounts = Some []; start = Fixed }
+       ])
+      .text
+  in
+  refused ~text:by_name "one only a step calls by name, whose service goes with it"
+    (leaves "own" [ spare 1 ])
+    [ Nobody_answers { place = Order "main"; step = Some 1 }
+    ; Nobody_answers { place = Order "spare"; step = Some 1 }
+    ];
+  let left = (planned ~text:by_name (leaves "own" [ main 1; spare 1 ])).text in
+  check bool "and so does what a save said of the service in dotted keys" false
+    (String_util.contains_substring left "services.own")
+;;
+
+(* A person may write an account and its service without a header of their own. *)
+let test_an_account_written_otherwise_leaves () =
+  let file ~account ~service =
+    Printf.sprintf
+      {|[providers]
+%s
+
+[providers.codex]
+protocol = "codex-app-server"
+command = "codex"
+
+[runtime]
+default = "main"
+
+[runtime.services]
+%s
+
+[runtime.orders.main]
+steps = [
+  { service = "codex", model = "gpt-6.2-sol" },
+  { service = "own", model = "small" },
+]
+|}
+      account
+      service
+  in
+  let alone = [ step "codex" "gpt-6.2-sol" ] in
+  List.iter
+    (fun (how, account, service) ->
+       let left =
+         (planned
+            ~text:(file ~account ~service)
+            [ Disconnect_account { account = "own"; with_steps = [ Order "main", 1 ] } ])
+           .text
+       in
+       check (list step_testable) (how ^ ": its step goes") alone (steps_of left "main");
+       check bool (how ^ ": nothing else names it") false
+         (String_util.contains_substring left "own"))
+    [ ( "inline"
+      , {|own = { protocol = "openai-compatible-http", endpoint = "https://example.invalid/v1" }|}
+      , {|own = { start = "by_keeper", models = { small = { max-context = 32768, tools-support = true } } }|}
+      )
+    ; ( "dotted keys"
+      , {|own.protocol = "openai-compatible-http"
+own.endpoint = "https://example.invalid/v1"|}
+      , {|own.accounts = ["own"]
+own.models.small = { max-context = 32768, tools-support = true }|}
+      )
+    ]
 ;;
 
 let test_an_account_leaves_the_jobs_and_the_seats () =
@@ -1318,13 +1475,16 @@ let test_an_account_leaves_the_jobs_and_the_seats () =
        ])
       .text
   in
-  let leaves ~with_steps = [ Edit.Disconnect_account { account = "own"; with_steps } ] in
-  refused ~text "the only account of two jobs and a seat" (leaves ~with_steps:false)
+  let leaves with_steps = [ Edit.Disconnect_account { account = "own"; with_steps } ] in
+  refused ~text "the only account of two jobs and a seat" (leaves [])
     [ Nobody_answers { place = Job (Builtin Librarian); step = Some 0 }
     ; Nobody_answers { place = Job (Builtin Hitl_auto_judge); step = Some 0 }
     ; Nobody_answers { place = Seat Reads_images; step = Some 0 }
     ];
-  let left = loaded (planned ~text (leaves ~with_steps:true)).text in
+  let all : (Schema.step_place * int) list =
+    [ Job (Builtin Librarian), 0; Job (Builtin Hitl_auto_judge), 0; Seat Reads_images, 0 ]
+  in
+  let left = loaded (planned ~text (leaves all)).text in
   let steps_of_job lane =
     List.find_map
       (fun (job : Schema.exact_output_lane_decl) ->
@@ -1483,6 +1643,8 @@ let test_an_undo_no_save_takes_is_not_offered () =
        ; model = "claude-opus-5-6"
        ; max_context = Some 500000
        ; tools_support = None
+       ; efforts = None
+       ; images_support = None
        })
 ;;
 
@@ -1541,7 +1703,7 @@ let test_a_save_is_on_the_revision_it_was_made_on () =
       match edit ~on:file narrow with
       | Ok { receipt; undo; comments_lost; unapplied; before = _; after = _ } ->
         check bool "no comment is lost" false comments_lost;
-        check int "a process that serves no internal job says so" 1 (List.length unapplied);
+        check (list string) "a process that runs no internal job has none to report" [] unapplied;
         check
           string
           "the receipt names the text on disk"
@@ -1701,6 +1863,426 @@ let test_a_job_needs_the_seats_of_its_clients () =
       (called ()))
 ;;
 
+let names_of : Runtime_model_thinking.levels -> string list option = function
+  | Takes levels -> Some (List.map Llm_provider.Reasoning_effort.to_string levels)
+  | Unsaid -> None
+  | Unasked reason -> failf "no account could be asked: %s" reason
+;;
+
+let levels_of text service ~model =
+  let { Runtime_model_thinking.efforts; switch = _ } =
+    Runtime_model_thinking.at_service
+      (Llm_provider.Catalog_snapshot.current ())
+      (loaded text)
+      service
+      ~model
+  in
+  names_of efforts
+;;
+
+let levels = option (list string)
+
+let ask_for_high service model : Edit.change =
+  Set_order { id = "main"; steps = [ step service model ~effort:High ]; max_context = None }
+;;
+
+(* Nobody says what a model on a server of one's own takes. One save says it and
+   asks the model for a level. *)
+let test_a_model_is_given_its_levels () =
+  Eio_main.run
+  @@ fun _ ->
+  let known = describe "new/one" ~max_context:64000 in
+  with_file (planned [ known ]).text (fun ~path ~write:_ ~read ->
+    let before = read () in
+    check levels "nobody says which levels it takes" None (levels_of before own ~model:"new/one");
+    let made =
+      saved
+        ~path
+        ~read
+        "its levels, and a step that asks for one"
+        [ describe
+            "new/one"
+            ~max_context:64000
+            ~efforts:(Some [ Low; High ])
+            ~images_support:(Some true)
+        ; ask_for_high "own" "new/one"
+        ]
+    in
+    check levels "it takes the levels it was given" (Some [ "low"; "high" ])
+      (levels_of (read ()) own ~model:"new/one");
+    (match
+       save
+         ~path
+         ~on:(read ())
+         [ Set_order
+             { id = "main"
+             ; steps = [ step "own" "new/one" ~effort:Max; step "own" "small" ]
+             ; max_context = None
+             }
+         ]
+     with
+     | Error
+         (Models_refused
+            [ Step_at_fault (Step_refused { fault = Effort_not_taken [ Low; High ]; _ }) ]) -> ()
+     | Error error -> failf "another level was refused otherwise: %s" (failure error)
+     | Ok _ -> fail "a level the model was not given was saved");
+    let (_ : Runtime.models_edit) = saved ~path ~read "taken back" (Option.get made.undo) in
+    check bool "the table is as it was" true (settings (read ()) = settings before))
+;;
+
+(* What the screen saves where nobody says which levels a model takes: all of
+   them, and the step that asks for one. *)
+let every_level_and_a_step service model : Edit.change list =
+  [ Describe_model
+      { service = Runtime_service.of_name service
+      ; model
+      ; max_context = Some 200000
+      ; tools_support = Some true
+      ; efforts = Some (Some Llm_provider.Reasoning_effort.all)
+      ; images_support = None
+      }
+  ; ask_for_high service model
+  ]
+;;
+
+(* The word in the body of a request that a turn on this runtime sends. *)
+let said_in_a_request ~runtime field =
+  match Runtime.get_runtime_by_id runtime with
+  | None -> failf "there is no runtime %s" runtime
+  | Some { execution = Codex_app_server _ | Claude_code _ | Acp _; _ } ->
+    failf "%s is not called over an API" runtime
+  | Some { execution = Agent_core sealed; model; _ } ->
+    let config =
+      Runtime_thinking_seed.(apply (of_model model)) (Runtime_account_access.api_declaration sealed)
+    in
+    (match
+       Llm_provider.Complete_common.serialize_http_request_body
+         ~stream:false
+         ~config
+         ~messages:[]
+         ~tools:[]
+     with
+     | Error (_ : Llm_provider.Http_client.http_error) -> failf "%s has no request" runtime
+     | Ok body ->
+       Yojson.Safe.from_string body
+       |> Yojson.Safe.Util.path field
+       |> Fun.flip Option.bind Yojson.Safe.Util.to_string_option)
+;;
+
+(* The catalog has a row for the model and leaves its levels out. A level is
+   refused until the table lists it. *)
+let test_a_model_of_the_catalog_is_given_its_levels () =
+  Eio_main.run
+  @@ fun _ ->
+  with_file file (fun ~path ~write:_ ~read ->
+    check levels "nobody says which levels it takes" None (levels_of file own ~model:"unranked");
+    let beside_another : Edit.change =
+      Set_order
+        { id = "main"
+        ; steps = [ step "own" "unranked" ~effort:High; step "own" "small" ]
+        ; max_context = None
+        }
+    in
+    (match save ~path ~on:file [ beside_another ] with
+     | Error (Models_refused [ Step_at_fault (Step_refused { fault = Request_refused _; _ }) ]) ->
+       ()
+     | Error error -> failf "the level was refused otherwise: %s" (failure error)
+     | Ok _ -> fail "a level nobody lists was saved");
+    let (_ : Runtime.models_edit) =
+      saved ~path ~read "every level" (every_level_and_a_step "own" "unranked")
+    in
+    check
+      (option string)
+      "the request asks for the level"
+      (Some "high")
+      (said_in_a_request ~runtime:"own.unranked-high" [ "reasoning_effort" ]))
+;;
+
+(* Claude's API takes a level in a field of its own, as soon as the table lists
+   it. A table that says the model thinks, where nobody says how it is told to,
+   has a step with a level refused. That line is a person's, and a save leaves it
+   to them. *)
+let test_a_level_goes_out_to_claude's_api () =
+  Eio_main.run
+  @@ fun _ ->
+  let module Effort = Llm_provider.Reasoning_effort in
+  let service = Runtime_service.Http "claude" in
+  let model = "claude-unheard-of" in
+  let but_off = List.filter (fun level -> not (Effort.equal level None_)) Effort.all in
+  let takes_levels label ~read =
+    check
+      levels
+      (label ^ " takes every level but the one that turns thinking off")
+      (Some (List.map Effort.to_string but_off))
+      (levels_of (read ()) service ~model);
+    check
+      (option string)
+      (label ^ " is asked for the level")
+      (Some "high")
+      (said_in_a_request
+         ~runtime:(Printf.sprintf "claude.%s-high" model)
+         [ "output_config"; "effort" ])
+  in
+  let text =
+    file
+    ^ {|
+[providers.claude]
+protocol = "messages-http"
+endpoint = "https://api.anthropic.com"
+|}
+  in
+  with_file text (fun ~path ~write:_ ~read ->
+    check levels "nobody says which levels it takes" None (levels_of text service ~model);
+    let (_ : Runtime.models_edit) =
+      saved ~path ~read "every level" (every_level_and_a_step "claude" model)
+    in
+    takes_levels "a model without a table" ~read;
+    let silent =
+      saved
+        ~path
+        ~read
+        "no level"
+        [ Describe_model
+            { service
+            ; model
+            ; max_context = Some 200000
+            ; tools_support = Some true
+            ; efforts = Some (Some [])
+            ; images_support = None
+            }
+        ; Set_order { id = "main"; steps = [ step "claude" model ]; max_context = None }
+        ]
+    in
+    check levels "it takes none" (Some []) (levels_of (read ()) service ~model);
+    let (_ : Runtime.models_edit) =
+      saved ~path ~read "the levels again" (Option.get silent.undo)
+    in
+    takes_levels "a model that was said not to think" ~read);
+  let thinking =
+    text
+    ^ {|
+[runtime.services.claude.models.claude-unheard-of]
+max-context = 200000
+tools-support = true
+thinking-support = true
+|}
+  in
+  with_file thinking (fun ~path ~write:_ ~read ->
+    (match save ~path ~on:thinking (every_level_and_a_step "claude" model) with
+     | Error (Models_refused [ Invalid { path = line; message = _ } ]) ->
+       check
+         string
+         "the line in the way"
+         "runtime.services.claude.models.claude-unheard-of.thinking-support"
+         line
+     | Error error -> failf "the levels were refused otherwise: %s" (failure error)
+     | Ok _ -> fail "levels were saved over the word of a person");
+    check string "nothing is written" thinking (read ()));
+  let told_how =
+    thinking
+    ^ {|
+[runtime.services.claude.models.claude-unheard-of.capabilities]
+anthropic-thinking-control = "always_adaptive"
+|}
+  in
+  with_file told_how (fun ~path ~write:_ ~read ->
+    let (_ : Runtime.models_edit) =
+      saved ~path ~read "every level" (every_level_and_a_step "claude" model)
+    in
+    takes_levels "a model that the table says how to tell" ~read;
+    let still_thinks (table : Schema.service) =
+      Runtime_service.equal table.name service
+      && List.exists
+           (fun (described : Schema.service_model) ->
+              Option.equal Bool.equal described.spec.thinking_support (Some true))
+           table.models
+    in
+    check bool "the line of a person stays" true
+      (List.exists still_thinks (loaded (read ())).orders.services))
+;;
+
+let test_levels_nothing_carries_are_refused () =
+  let text =
+    file
+    ^ {|
+[providers.local]
+display-name = "Local"
+protocol = "ollama-http"
+endpoint = "http://127.0.0.1:11434"
+|}
+  in
+  List.iter
+    (fun (label, service, tools_support) ->
+       let change =
+         Edit.Describe_model
+           { service
+           ; model = "new"
+           ; max_context = Some 64000
+           ; tools_support
+           ; efforts = Some (Some [ High ])
+           ; images_support = None
+           }
+       in
+       match Edit.plan ~content:text (loaded text) [ change ] with
+       | Error [ Invalid _ ] -> ()
+       | Error refusals -> failf "%s was refused otherwise: %s" label (refusals_text refusals)
+       | Ok _ -> failf "%s was given levels" label)
+    [ "a client", claude, None
+    ; "an API with no field for every level", Http "local", Some true
+    ]
+;;
+
+(* The account a connection would make. *)
+let account_of (row : Runtime_model_services.t) =
+  let entry : Runtime_new_account.entry =
+    match row.way with
+    | Key _ -> Key_variable "MASC_TEST_A_KEY_NOBODY_SET"
+    | Login | Open -> Unstated
+  in
+  match Runtime_new_account.of_service (loaded file) row ~label:None entry with
+  | Ok account -> Runtime_new_account.table account
+  | Error detail -> failf "no account of %s: %s" (Runtime_service.name row.service) detail
+;;
+
+(* A screen describes a model it offers with what it was told: the window, the
+   tools, and every level where nobody says which the model takes. What it
+   leaves out stays as it was known, the switch of a model without levels too. *)
+let test_a_model_is_described_as_it_is_offered () =
+  let module Effort = Llm_provider.Reasoning_effort in
+  let but_off names = List.filter (fun name -> name <> Effort.to_string None_) names in
+  let turning_on_and_off (row : Runtime_model_services.t) =
+    let service = row.service in
+    let offers text =
+      (Runtime_model_offers.of_service
+         (Llm_provider.Catalog_snapshot.current ())
+         (loaded text)
+         service)
+        .models
+    in
+    let described (offer : Runtime_model_offers.t) : Edit.change =
+      Describe_model
+        { service
+        ; model = offer.model
+        ; max_context = Some (Option.value offer.window ~default:200000)
+        ; tools_support = Some offer.takes_tools
+        ; efforts =
+            (match offer.efforts with
+             | Unsaid -> Some (Some Effort.all)
+             | Takes _ | Unasked _ -> None)
+        ; images_support = None
+        }
+    in
+    let before = file ^ "\n" ^ account_of row in
+    let offered = offers before in
+    let after = (planned ~text:before (List.map described offered)).text in
+    List.iter2
+      (fun (was : Runtime_model_offers.t) (now : Runtime_model_offers.t) ->
+         let label = Printf.sprintf "%s at %s" was.model (Runtime_service.name service) in
+         check string (label ^ " is offered in its place") was.model now.model;
+         check bool (label ^ " turns on and off as it did") was.thinking_switch now.thinking_switch;
+         match names_of was.efforts with
+         | Some _ as known -> check levels (label ^ " takes what it took") known (names_of now.efforts)
+         | None ->
+           check
+             levels
+             (label ^ " takes the levels it was given")
+             (Some (but_off (List.map Effort.to_string Effort.all)))
+             (Option.map but_off (names_of now.efforts)))
+      offered
+      (offers after);
+    List.exists (fun (offer : Runtime_model_offers.t) -> offer.thinking_switch) offered
+  in
+  let over_an_api (row : Runtime_model_services.t) =
+    match row.service with
+    | Http _ -> true
+    | Claude_code | Codex | Acp _ -> false
+  in
+  let rows = List.filter over_an_api (Runtime_model_services.shipped ()).services in
+  check bool "one of them only turns on and off" true
+    (List.mem true (List.map turning_on_and_off rows))
+;;
+
+(* No list has a name that somebody types. A screen offers it the levels its
+   service says, or where nobody says any, all of them beside a table that lists
+   them. A save takes what the screen then sends, and nothing it left out. *)
+let test_a_typed_model_takes_what_its_service_says () =
+  Eio_main.run
+  @@ fun _ ->
+  let module Effort = Llm_provider.Reasoning_effort in
+  let model = "typed/by-hand" in
+  let but_off = List.filter (fun level -> not (Effort.equal level None_)) Effort.all in
+  let answer_of (row : Runtime_model_services.t) =
+    let service = Runtime_service.name row.service in
+    let before = file ^ "\n" ^ account_of row in
+    with_file before (fun ~path ~write ~read:_ ->
+      let known efforts : Edit.change =
+        Describe_model
+          { service = row.service
+          ; model
+          ; max_context = Some 64000
+          ; tools_support = Some true
+          ; efforts
+          ; images_support = None
+          }
+      in
+      let asked levels : Edit.change =
+        Set_order
+          { id = "main"
+          ; steps = List.map (fun effort -> step service model ~effort) levels
+          ; max_context = None
+          }
+      in
+      let is_saved changes =
+        write before;
+        match save ~path ~on:before changes with
+        | Ok (_ : Runtime.models_edit) -> true
+        | Error (Models_refused (_ : Edit.refusal list)) -> false
+        | Error ((Models_edit_failed _ | Models_source_conflict _) as error) ->
+          failf "%s: %s" service (failure error)
+      in
+      let all_levels = Some (Some Effort.all) in
+      match
+        Runtime_model_thinking.efforts_of_unknown_model
+          (Llm_provider.Catalog_snapshot.current ())
+          (loaded before)
+          row.service
+      with
+      | Unasked reason -> failf "%s could not be asked: %s" service reason
+      | Unsaid ->
+        check bool (service ^ " takes any of them, once listed") true
+          (is_saved [ known all_levels; asked but_off ]);
+        `Nobody_says
+      | Takes [] ->
+        check bool (service ^ " has no list of levels") false (is_saved [ known all_levels ]);
+        check bool (service ^ " takes no level") false (is_saved [ known None; asked [ High ] ]);
+        `Takes_none
+      | Takes (_ :: _ as listed) ->
+        List.iter
+          (fun level ->
+             let is_listed = List.exists (Effort.equal level) listed in
+             check
+               bool
+               (Printf.sprintf "%s and %s" service (Effort.to_string level))
+               is_listed
+               (is_saved [ known None; asked [ level ] ]))
+          but_off;
+        `Lists_them)
+  in
+  let answers =
+    List.filter_map
+      (fun (row : Runtime_model_services.t) ->
+         match row.service with
+         | Http _ -> Some (answer_of row)
+         | Claude_code | Codex | Acp _ -> None)
+      (Runtime_model_services.shipped ()).services
+  in
+  check
+    (list bool)
+    "there are services of each kind"
+    [ true; true; true ]
+    (List.map (fun answer -> List.mem answer answers) [ `Nobody_says; `Takes_none; `Lists_them ])
+;;
+
 let () =
   run
     "runtime_models_edit"
@@ -1740,6 +2322,10 @@ let () =
             "a refusal names the job or the seat"
             `Quick
             test_a_refusal_names_the_job_or_the_seat
+        ; test_case
+            "a name that differs only in case"
+            `Quick
+            test_a_name_that_differs_only_in_case
         ; test_case "a place in JSON" `Quick test_a_place_in_json
         ; test_case
             "an account may leave a step empty"
@@ -1756,6 +2342,16 @@ let () =
             `Quick
             test_one_save_puts_new_accounts_in_place_of_the_first
         ; test_case "an account leaves" `Quick test_an_account_leaves
+        ; test_case "an account written otherwise leaves" `Quick
+            test_an_account_written_otherwise_leaves
+        ; test_case
+            "levels nothing carries are refused"
+            `Quick
+            test_levels_nothing_carries_are_refused
+        ; test_case
+            "a model is described as it is offered"
+            `Quick
+            test_a_model_is_described_as_it_is_offered
         ; test_case
             "an account leaves the jobs and the seats"
             `Quick
@@ -1773,6 +2369,19 @@ let () =
             "an undo no save takes is not offered"
             `Quick
             test_an_undo_no_save_takes_is_not_offered
+        ; test_case "a model is given its levels" `Quick test_a_model_is_given_its_levels
+        ; test_case
+            "a model of the catalog is given its levels"
+            `Quick
+            (with_catalog test_a_model_of_the_catalog_is_given_its_levels)
+        ; test_case
+            "a level goes out to Claude's API"
+            `Quick
+            test_a_level_goes_out_to_claude's_api
+        ; test_case
+            "a typed model takes what its service says"
+            `Quick
+            test_a_typed_model_takes_what_its_service_says
         ; test_case "a refusal says where" `Quick test_a_refusal_says_where
         ; test_case "a job may wait for its account" `Quick test_a_job_may_wait_for_its_account
         ; test_case

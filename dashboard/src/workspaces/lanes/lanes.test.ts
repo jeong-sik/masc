@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import {
@@ -300,6 +301,7 @@ function snapshotOf(over: Partial<PatchbaySnapshot>): PatchbaySnapshot {
     unresolvedKeepers: [],
     patches: [],
     refusedPatches: [],
+    shutGuestPaths: [],
     templates: [],
     refusedTemplates: [],
     availableTools: [],
@@ -329,6 +331,21 @@ function waitingFor(count: number, head: { readonly what: string; readonly next_
 }
 
 describe('buildLanesList: the Keepers that get a card, and the counts above them', () => {
+  it('shows no id for what a Keeper calls, as nothing here tells an order from a model', () => {
+    const snap = buildLanesList({
+      keepers: [
+        makeKeeper('shared', { runtime_id: 'main', ownership: { kind: 'operator' }, active_turn: runningTurn({ taskId: null, tail: '' }) }),
+        makeKeeper('mine', { runtime_id: 'person_5f2c.sol', ownership: { kind: 'person', ownerAccountId: 'someone' }, active_turn: runningTurn({ taskId: null, tail: '' }) }),
+      ],
+      tasks: [], goals: [], rack: null,
+    })
+    const where = (name: string) => snap.keepers.find((keeper) => keeper.name === name)?.whereText
+    expect(where('shared')).toBeDefined()
+    expect(where('shared')).not.toContain('main')
+    expect(where('mine')).toBeDefined()
+    expect(where('mine')).not.toContain('person_5f2c')
+  })
+
   it('gives a card to a Keeper that runs a turn or holds work, and none to one that only waits', () => {
     const snap = buildLanesList({
       keepers: [
@@ -418,7 +435,7 @@ describe('buildLanesList: the Keepers that get a card, and the counts above them
     const card = (name: string) => list.keepers.find(k => k.name === name)!
     expect(card('mixed').statusLabel).toContain('조회 오류 2')
     expect(card('mixed').whatText).toBe(failure.what)
-    expect(card('limited').statusLabel).toContain('경로 제한 1건')
+    expect(card('limited').statusLabel).toContain('모델 제한 1건')
     expect(card('limited').whatText).toBe(limited.what)
     expect(card('limited').noteText).toBe('대기 2건')
     expect(card('missing-head').whatText).not.toContain(message.what)
@@ -764,6 +781,7 @@ function relayPatch(
     },
     toml: `[patch]\nname = "${name}"\n`,
     utilities: [],
+    outsideText: [],
     walks: [],
     cables: (over.cables ?? []).map((cable, i) => ({
       id: `c-${i}`,
@@ -776,7 +794,7 @@ function relayPatch(
       gate: null,
       lastSubjectKey: cable.lastSubjectKey ?? null,
       lastFiredAt: cable.lastFiredAt ?? null,
-      passage: { undelivered: [], waiting: cable.waiting ?? { rowCount: 0, oldestAt: null } },
+      passage: { undelivered: [], waiting: { ...(cable.waiting ?? { rowCount: 0, oldestAt: null }), turns: [] } },
     })),
     selfRunningLoop: null,
   }
@@ -795,6 +813,7 @@ function patchbayResponse(patches: readonly ReturnType<typeof relayPatch>[], ove
         unresolvedKeepers: [],
         patches,
         refusedPatches: [],
+        shutGuestPaths: [],
         templates: (over.templates ?? []).map((template) => ({ groups: [], card: null, ...template })),
         refusedTemplates: [],
         availableTools: [],
@@ -803,6 +822,10 @@ function patchbayResponse(patches: readonly ReturnType<typeof relayPatch>[], ove
         goalThroughput: { linkedGoalIds: [] },
         passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
         configuredKeeperNames: over.configuredKeeperNames ?? [],
+        outsideTextWriters: [],
+        outsideTextEffects: [],
+        outsideTextReadable: true,
+        outsideTextProblems: [],
         walkToolNames: [],
         walkMemoryNames: [],
         walkHostKeeperNames: [],
@@ -879,13 +902,13 @@ function graphqlTaskRow(row: unknown) {
   const assignee = typeof rec.assignee === 'string' ? rec.assignee : 'keeper'
   const status = typeof rec.status === 'string' ? rec.status.toLowerCase() : 'todo'
   const lifecycle = status === 'inprogress' || status === 'in_progress'
-    ? { __typename: 'TaskInProgress', assignee }
+    ? { __typename: 'TaskInProgress', assigneeName: assignee }
     : status === 'claimed'
-      ? { __typename: 'TaskClaimed', assignee }
+      ? { __typename: 'TaskClaimed', assigneeName: assignee }
       : status === 'awaitingverification' || status === 'awaiting_verification'
-        ? { __typename: 'TaskAwaitingVerification', assignee, verificationId: 'vr-1' }
+        ? { __typename: 'TaskAwaitingVerification', assigneeName: assignee, verificationId: 'vr-1' }
         : status === 'done'
-          ? { __typename: 'TaskDone', assignee }
+          ? { __typename: 'TaskDone', assigneeName: assignee }
           : status === 'cancelled'
             ? { __typename: 'TaskCancelled', cancelledBy: 'admin', reason: null }
             : { __typename: 'TaskTodo', todo: true }
@@ -922,7 +945,7 @@ function stubServer(server: StubServer = {}): void {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     if (server.gatewayDown?.() === true) return new Response('Bad Gateway', { status: 502 })
     if (url.startsWith('/graphql')) {
-      const asked = `${url} ${typeof init?.body === 'string' ? init.body : ''}`
+      const asked = graphqlOperation(url, init)
       if (isKeepersRosterGqlUrl(url, init)) {
         const status = server.keepersStatus?.()
         if (status !== undefined) return new Response('roster unavailable', { status })
@@ -931,8 +954,8 @@ function stubServer(server: StubServer = {}): void {
       if (isKeepersTurnsGqlUrl(url, init)) {
         return server.turns?.() ?? jsonResponse(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
       }
-      if (asked.includes('PatchbayRelayQuery')) return server.patchbay?.(init?.signal ?? undefined) ?? patchbayResponse([])
-      if (asked.includes('TaskSourcesExecutionQuery')) {
+      if (asked === 'PatchbayRelayQuery') return server.patchbay?.(init?.signal ?? undefined) ?? patchbayResponse([])
+      if (asked === 'TaskSourcesExecutionQuery') {
         if (server.tasksDown?.() === true) return new Response('Bad Gateway', { status: 502 })
         return tasksResponse(await (server.tasks?.() ?? []))
       }
@@ -1633,8 +1656,8 @@ describe('WorkflowsTab DOM integration', () => {
     let mode: 'ok' | 'http_500' | 'incomplete_200' = 'ok'
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      const asked = `${url} ${typeof init?.body === 'string' ? init.body : ''}`
-      if (url.startsWith('/graphql') && asked.includes('WorkflowsTabQuery')) {
+      const asked = graphqlOperation(url, init)
+      if (asked === 'WorkflowsTabQuery') {
         workflowsQueryCalls += 1
         if (mode === 'http_500') return jsonResponse({ error: 'boom' }, 500)
         // An answer without `planning` leaves the evicted field missing: the store stays short of what the query asks.
@@ -1643,7 +1666,7 @@ describe('WorkflowsTab DOM integration', () => {
       }
       if (isKeepersRosterGqlUrl(url, init)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
       if (isKeepersTurnsGqlUrl(url, init)) return jsonResponse(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
-      if (url.startsWith('/graphql') && asked.includes('TaskSourcesExecutionQuery')) return tasksResponse()
+      if (asked === 'TaskSourcesExecutionQuery') return tasksResponse()
       if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData(NO_ADDONS))
       if (url.startsWith('/graphql')) return patchbayResponse([])
       return jsonResponse({})
@@ -1729,14 +1752,14 @@ describe('WorkflowsTab DOM integration', () => {
     let workflowsQueryCalls = 0
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      const asked = `${url} ${typeof init?.body === 'string' ? init.body : ''}`
-      if (url.startsWith('/graphql') && asked.includes('WorkflowsTabQuery')) {
+      const asked = graphqlOperation(url, init)
+      if (asked === 'WorkflowsTabQuery') {
         workflowsQueryCalls += 1
         return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot' } } })
       }
       if (isKeepersRosterGqlUrl(url, init)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
       if (isKeepersTurnsGqlUrl(url, init)) return jsonResponse(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
-      if (url.startsWith('/graphql') && asked.includes('TaskSourcesExecutionQuery')) return tasksResponse()
+      if (asked === 'TaskSourcesExecutionQuery') return tasksResponse()
       if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData(NO_ADDONS))
       if (url.startsWith('/graphql')) return patchbayResponse([])
       return jsonResponse({})
@@ -1775,10 +1798,10 @@ describe('WorkflowsTab DOM integration', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url.startsWith('/graphql')) {
-        const asked = `${url} ${typeof init?.body === 'string' ? init.body : ''}`
+        const asked = graphqlOperation(url, init)
         if (isKeepersRosterGqlUrl(url, init)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [rosterRow('k-rack')] }))
         if (isKeepersTurnsGqlUrl(url, init)) return jsonResponse(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
-        if (asked.includes('PatchbayRelayQuery')) {
+        if (asked === 'PatchbayRelayQuery') {
           return patchbayResponse([], {
             groups: [{
               id: 'builders',
@@ -1795,8 +1818,8 @@ describe('WorkflowsTab DOM integration', () => {
             configuredKeeperNames: ['k-rack'],
           })
         }
-        if (asked.includes('TaskSourcesExecutionQuery')) return tasksResponse()
-        if (asked.includes('WorkflowsTabQuery')) {
+        if (asked === 'TaskSourcesExecutionQuery') return tasksResponse()
+        if (asked === 'WorkflowsTabQuery') {
           workflowsQueryCalls += 1
           if (workflowsQueryCalls === 1) return pendingGraphql
         }

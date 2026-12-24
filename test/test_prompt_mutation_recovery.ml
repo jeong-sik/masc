@@ -141,11 +141,28 @@ let test_waiting_mutation_is_cancellable () =
   Alcotest.(check bool) "cancelled mutation never entered" false !entered;
   Alcotest.(check int) "subsequent mutation enters" 7 (locked (fun () -> 7))
 
+let test_import_does_not_overwrite_a_later_edit () =
+  with_registry @@ fun ~base_path ~path:_ ->
+  let apply expected =
+    match Prompt_registry.set_override_persisted_if_current ~base_path ~expected key "imported" with
+    | Ok changed -> changed
+    | Error (Validation_error detail | Persistence_error detail) -> Alcotest.fail detail
+  in
+  set_persisted base_path "previewed";
+  set_persisted base_path "edited by another operator";
+  Alcotest.(check bool) "stale import conflicts" false (apply (Some "previewed"));
+  Prompt_registry.restore_overrides base_path;
+  Alcotest.(check string) "the intervening edit is durable" "edited by another operator"
+    (Prompt_registry.get_prompt key);
+  Alcotest.(check bool) "matching import commits" true (apply (Some "edited by another operator"))
+
 let () =
   Printexc.record_backtrace true;
   Alcotest.run "prompt-mutation-recovery"
     [ "recovery",
-      [ Alcotest.test_case "raising observer preserves commit and future writes"
+      [ Alcotest.test_case "import compares the saved text" `Quick
+          test_import_does_not_overwrite_a_later_edit
+      ; Alcotest.test_case "raising observer preserves commit and future writes"
           `Quick test_observer_failure_keeps_committed_restore_and_allows_next_write
       ; Alcotest.test_case "observer can persist a followup" `Quick
           test_observer_can_persist_a_followup

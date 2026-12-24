@@ -479,7 +479,7 @@ let test_layer2_witness_dedup_chat_mirrors () =
     ~user_attachments:[] ~speaker ~turn_ref:other_turn_ref ~assistant_content:"other-turn reply" ();
   Masc.Keeper_chat_store.append_assistant_message ~base_dir ~keeper_name ~content:"extra assistant" ~turn_ref ();
   Masc.Keeper_chat_store.append_assistant_message_once ~base_dir ~keeper_name
-    ~delivery_key:(Keeper_chat_delivery_identity.Fusion_run (req_id "fusion-1"))
+    ~delivery_key:(Keeper_chat_delivery_identity.Workspace_message (req_id "broadcast-1"))
     ~content:"a-mirror" () |> require;
   let chat_end = size chat_path in
   (* No transcript witness: fail-safe retention keeps every chat row. *)
@@ -496,12 +496,12 @@ let test_layer2_witness_dedup_chat_mirrors () =
     (read_text stores (span (Announced_reset { cause = Cleared; segment = segment ~chat:(range 0 chat_end) () })));
   (* Internal assistant witness with text "a-mirror" only: drops the matching
      "a-mirror" assistant mirror while keeping non-matching assistant rows
-     ("other-turn reply", "extra assistant"), Fusion_run conclusion even with
+     ("other-turn reply", "extra assistant"), a workspace broadcast even with
      the same text, and all user/tool rows. *)
   History.persist_message ~keeper_name ~turn_ref ~source:Masc.Keeper_types_support.Internal_assistant session
     (message ~role:Assistant "a-mirror");
   let internal_end = size (Fragments.path ~session_dir Internal) in
-  check (list string) "internal assistant witness drops only exact text match and preserves Fusion/unmatched"
+  check (list string) "internal assistant witness drops only exact text match and preserves broadcast/unmatched"
     [ "reset 0 chat u-mirror"
     ; "reset 1 chat tool read_file(tc-1)"
     ; "reset 2 chat tool read_file(tc-other)"
@@ -545,9 +545,9 @@ let test_layer2_witness_dedup_chat_mirrors () =
                    ~chat:(range 0 chat_with_write_end) ()
              })));
   (* Checkpoint witness with User "u-mirror", ToolUse id="tc-1", Assistant
-     "a-mirror": drops only exact matches ("u-mirror", "tc-1", non-Fusion
+     "a-mirror": drops only exact matches ("u-mirror", "tc-1", the reply
      "a-mirror"), while preserving different call_id ("tc-other"), other-turn
-     user ("other-turn user"), unmatched assistant rows, and Fusion_run. *)
+     user ("other-turn user"), unmatched assistant rows, and the broadcast. *)
   let tool_msg : Types.message =
     { origin = Llm_provider.Types.Conversation
     ; role = Types.Assistant

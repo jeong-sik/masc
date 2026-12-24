@@ -202,11 +202,11 @@ let transition_done config ~agent_name ~task_id ~notes =
   | Error err -> Masc_domain.masc_error_to_string err
 ;;
 
-let audit_has_entry entries ~agent_id ~action_pred ~details =
+let audit_has_entry entries ~agent_id ~action ~details =
   List.exists
-    (fun (entry : Audit_log.audit_entry) ->
+    (fun (entry : Masc_test_deps.Audit_rows.row) ->
        String.equal entry.agent_id agent_id
-       && action_pred entry.action
+       && Masc_test_deps.Audit_rows.has_action action entry
        && detail_matches entry.details details)
     entries
 ;;
@@ -1175,16 +1175,14 @@ let test_join_leave_emit_observability () =
     let gemini = find_agent_name_by_prefix config "gemini" in
     let leave_result = Workspace.end_session config ~agent_name:gemini in
     Alcotest.(check bool) "leave succeeds" true (contains_check leave_result);
-    let audit_entries = Audit_log.read_entries ~n:50 config in
+    let audit_entries = Masc_test_deps.Audit_rows.read config in
     Alcotest.(check bool)
       "audit join recorded"
       true
       (audit_has_entry
          audit_entries
          ~agent_id:gemini
-         ~action_pred:(function
-           | Audit_log.Custom "agent_session_bound" -> true
-           | _ -> false)
+         ~action:(Audit_log.Custom "agent_session_bound")
          ~details:[ "event_family", "agent_lifecycle"; "event_kind", "session_bound" ]);
     Alcotest.(check bool)
       "audit leave recorded"
@@ -1192,9 +1190,7 @@ let test_join_leave_emit_observability () =
       (audit_has_entry
          audit_entries
          ~agent_id:gemini
-         ~action_pred:(function
-           | Audit_log.Custom "agent_session_ended" -> true
-           | _ -> false)
+         ~action:(Audit_log.Custom "agent_session_ended")
          ~details:[ "event_family", "agent_lifecycle"; "event_kind", "session_ended" ]);
     let telemetry_events = Telemetry_eio.read_all_events config in
     let has_bound =
@@ -1299,16 +1295,14 @@ let test_task_transitions_emit_observability () =
        Alcotest.failf
          "transition_task_r done failed: %s"
          (Masc_domain.show_masc_error err));
-    let audit_entries = Audit_log.read_entries ~n:50 config in
+    let audit_entries = Masc_test_deps.Audit_rows.read config in
     Alcotest.(check bool)
       "audit claim recorded"
       true
       (audit_has_entry
          audit_entries
          ~agent_id:claude
-         ~action_pred:(function
-           | Audit_log.ClaimTask -> true
-           | _ -> false)
+         ~action:Audit_log.ClaimTask
          ~details:
            [ "event_family", "task_transition"
            ; "transition", "claim"
@@ -1320,9 +1314,7 @@ let test_task_transitions_emit_observability () =
       (audit_has_entry
          audit_entries
          ~agent_id:claude
-         ~action_pred:(function
-           | Audit_log.StartTask -> true
-           | _ -> false)
+         ~action:Audit_log.StartTask
          ~details:
            [ "event_family", "task_transition"
            ; "transition", "start"
@@ -1334,9 +1326,7 @@ let test_task_transitions_emit_observability () =
       (audit_has_entry
          audit_entries
          ~agent_id:claude
-         ~action_pred:(function
-           | Audit_log.Custom "task_submit_for_verification" -> true
-           | _ -> false)
+         ~action:(Audit_log.Custom "task_submit_for_verification")
          ~details:
            [ "event_family", "task_transition"
            ; "transition", "submit_for_verification"
@@ -1348,7 +1338,7 @@ let test_task_transitions_emit_observability () =
       (audit_has_entry
          audit_entries
          ~agent_id:claude
-         ~action_pred:(function Audit_log.DoneTask -> true | _ -> false)
+         ~action:Audit_log.DoneTask
          ~details:
            [ "event_family", "task_transition"
            ; "transition", "done"
@@ -1359,10 +1349,7 @@ let test_task_transitions_emit_observability () =
       "no approval is synthesised for a done transition"
       false
       (List.exists
-         (fun (entry : Audit_log.audit_entry) ->
-            match entry.action with
-            | Audit_log.Custom "task_approve" -> true
-            | _ -> false)
+         (Masc_test_deps.Audit_rows.has_action (Audit_log.Custom "task_approve"))
          audit_entries);
     let telemetry_events = Telemetry_eio.read_all_events config in
     let has_started =
@@ -1503,7 +1490,7 @@ let test_transition_done_from_claimed_emits_observability () =
         ~notes:"claim-to-done path"
     in
     Alcotest.(check bool) "claimed done succeeds" true (contains_check done_result);
-    let audit_entries = Audit_log.read_entries ~n:50 config in
+    let audit_entries = Masc_test_deps.Audit_rows.read config in
     (* The done transition is recorded under the acting agent. Nothing
        synthesises a board-keeper approval: [Approve] is not a task action
        ([Masc_domain.task_action] is Claim | Start | Done_action | Cancel |
@@ -1518,9 +1505,7 @@ let test_transition_done_from_claimed_emits_observability () =
       (audit_has_entry
          audit_entries
          ~agent_id:claude
-         ~action_pred:(function
-           | Audit_log.Custom "task_submit_for_verification" -> true
-           | _ -> false)
+         ~action:(Audit_log.Custom "task_submit_for_verification")
          ~details:
            [ "event_family", "task_transition"
            ; "transition", "submit_for_verification"
@@ -1530,10 +1515,7 @@ let test_transition_done_from_claimed_emits_observability () =
       "no approval is synthesised for a done transition"
       false
       (List.exists
-         (fun (entry : Audit_log.audit_entry) ->
-            match entry.action with
-            | Audit_log.Custom "task_approve" -> true
-            | _ -> false)
+         (Masc_test_deps.Audit_rows.has_action (Audit_log.Custom "task_approve"))
          audit_entries);
     let telemetry_events = Telemetry_eio.read_all_events config in
     let has_completed =
@@ -1574,16 +1556,14 @@ let test_claim_next_while_holding_does_not_emit_release_observability () =
      | Workspace.Claim_next_claimed { task_id; _ } ->
        Alcotest.(check string) "claims the next task" "task-002" task_id
      | _ -> Alcotest.fail "expected a second claim from claim_next_r");
-    let audit_entries = Audit_log.read_entries ~n:50 config in
+    let audit_entries = Masc_test_deps.Audit_rows.read config in
     Alcotest.(check bool)
       "audit release not recorded"
       false
       (audit_has_entry
          audit_entries
          ~agent_id:claude
-         ~action_pred:(function
-           | Audit_log.ReleaseTask -> true
-           | _ -> false)
+         ~action:Audit_log.ReleaseTask
          ~details:
            [ "event_family", "task_transition"
            ; "transition", "release"
@@ -2313,7 +2293,7 @@ let gc_done_task id =
 
 (* The backlog commit is the point after which an archived task lives only in
    the archive, so a crash right after it loses whatever the archive does not
-   hold yet. [on_task_mutation_fn] runs when the backlog commit settles: read
+   hold yet. [install_committed_observer] runs when the backlog commit settles: read
    the archive there. *)
 (* The restored task is in the backlog before the archive copy is dropped. An
    archive that stops being readable in between makes the pass fail, leaves the
@@ -2337,11 +2317,10 @@ let test_gc_stops_when_the_archive_cannot_be_read_to_drop_a_restored_task () =
     let path = Workspace_utils_paths_backend.archive_path config in
     let archive_before = Fs_compat.load_file path in
     let broken = "this is not json" in
-    let previous = Atomic.get Workspace_hooks.on_task_mutation_fn in
-    Atomic.set Workspace_hooks.on_task_mutation_fn (fun () ->
+    Workspace_backlog.install_committed_observer (fun ~base_path:_ ->
       Fs_compat.save_file path broken);
     Fun.protect
-      ~finally:(fun () -> Atomic.set Workspace_hooks.on_task_mutation_fn previous)
+      ~finally:(fun () -> Workspace_backlog.install_committed_observer (fun ~base_path:_ -> ()))
       (fun () ->
         match Workspace.gc config ~days:1 () with
         | (_ : string) -> Alcotest.fail "the pass finished although the archive could not be read"
@@ -2364,13 +2343,12 @@ let test_gc_archives_before_it_commits_the_backlog () =
   with_test_env (fun config ->
     write_tasks config [ gc_done_task "task-920"; gc_done_task "task-921" ];
     let archive_ids_at_commit = ref [] in
-    let previous = Atomic.get Workspace_hooks.on_task_mutation_fn in
-    Atomic.set Workspace_hooks.on_task_mutation_fn (fun () ->
+    Workspace_backlog.install_committed_observer (fun ~base_path:_ ->
       archive_ids_at_commit :=
         List.sort Int.compare (Workspace.read_archive_task_ids config)
         :: !archive_ids_at_commit);
     Fun.protect
-      ~finally:(fun () -> Atomic.set Workspace_hooks.on_task_mutation_fn previous)
+      ~finally:(fun () -> Workspace_backlog.install_committed_observer (fun ~base_path:_ -> ()))
       (fun () -> ignore (Workspace.gc config ~days:1 ()));
     (match !archive_ids_at_commit with
      | [ ids ] ->
@@ -2872,11 +2850,10 @@ let test_gc_rechecks_rows_before_dropping_a_restored_task () =
     let orphan = gc_make_task ~id ~created_at:gc_ancient_ts ~status:Masc_domain.Todo in
     append_archive config [orphan];
     let disputed = List.map Masc_domain.task_to_yojson [orphan; gc_done_task id] in
-    let previous = Atomic.get Workspace_hooks.on_task_mutation_fn in
-    Atomic.set Workspace_hooks.on_task_mutation_fn (fun () ->
+    Workspace_backlog.install_committed_observer (fun ~base_path:_ ->
       Workspace.write_json config (archive_file config) (`Assoc ["tasks", `List disputed]));
     Fun.protect
-      ~finally:(fun () -> Atomic.set Workspace_hooks.on_task_mutation_fn previous)
+      ~finally:(fun () -> Workspace_backlog.install_committed_observer (fun ~base_path:_ -> ()))
       (fun () ->
         match Workspace.archive_terminal_tasks config ~days:1 () with
         | _ -> Alcotest.fail "a late duplicate must stop the drop"
@@ -3095,11 +3072,10 @@ let test_gc_restore_holds_backlog_lock_through_archive_cleanup () =
     let archive_path = Workspace_utils_paths_backend.archive_path config in
     let backlog_path = Workspace_backlog.backlog_lock_path config in
     let committed, resolve_committed = Eio.Promise.create () in
-    let previous = Atomic.get Workspace_hooks.on_task_mutation_fn in
-    Atomic.set Workspace_hooks.on_task_mutation_fn (fun () ->
+    Workspace_backlog.install_committed_observer (fun ~base_path:_ ->
       Eio.Promise.resolve resolve_committed ());
     Fun.protect
-      ~finally:(fun () -> Atomic.set Workspace_hooks.on_task_mutation_fn previous)
+      ~finally:(fun () -> Workspace_backlog.install_committed_observer (fun ~base_path:_ -> ()))
       (fun () ->
         Eio.Switch.run (fun sw ->
           Workspace_utils.with_file_lock config archive_path (fun () ->

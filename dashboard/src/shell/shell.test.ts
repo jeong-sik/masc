@@ -41,6 +41,7 @@ import { IncidentsOverlayBody } from './incidents-overlay'
 import { MobileNav } from './mobile-nav'
 import { NavRail } from './nav-rail'
 import { QueueContextOverlayBody } from './queue-context-overlay'
+import type { PendingVerificationItem } from './shell-state'
 import {
   activeOverlay,
   buildConnectionInfo,
@@ -55,8 +56,6 @@ import {
   inboxPendingCount,
   installShellObservers,
   openInspectDrawer,
-  parseKeeperAsksPayload,
-  parsePendingVerificationsPayload,
   pendingApprovals,
   pendingAsks,
   visibleInboxAsk,
@@ -83,6 +82,7 @@ import {
   makeSignedOutSession,
 } from '../test-support/auth-session'
 import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from '../test-support/keeper-tool-approvals'
+import { graphqlOperation, parseGraphqlRequest } from '../test-support/graphql-request'
 import {
   gqlKeeperAsk,
   gqlKeeperAsksListData,
@@ -94,7 +94,6 @@ import {
   isDashboardGateQueueRead,
   isKeeperAsksOpenRead,
   isScheduledAutomationPageRead,
-  parseGateGraphqlRequest,
 } from '../test-support/gate-graphql'
 import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 
@@ -159,7 +158,7 @@ async function shellOnNotices() {
       for (const listener of [...frames]) listener({ id: null, event: 'message', raw: '', data })
       await vi.advanceTimersByTimeAsync(1_000)
       return fetchImpl.mock.calls
-        .map(([url]) => parseGateGraphqlRequest(String(url))?.op ?? '')
+        .map(([url]) => parseGraphqlRequest(String(url))?.op ?? '')
         .filter((op) => WAITING_LIST_OPS.has(op))
         .sort()
     },
@@ -492,7 +491,8 @@ describe('Proposal A+ Shell components', () => {
       ['Fusion', '/lanes?view=patchbay'],
       ['퓨전', '/lanes?view=patchbay'],
       ['디스크', '/observability/sandboxes?section=storage'],
-      ['설정 페일오버', '/settings?section=routing'],
+      ...['lane', '레인', 'failover', '페일오버', 'routing', '라우팅', 'provider', '제공자', 'runtime', '런타임']
+        .map((word) => [word, '/models'] as const),
     ] as const) {
       const result = search.search(term).find(match => match.item.destination === path)
       expect(result?.item.locked).toBe(false)
@@ -557,17 +557,6 @@ describe('Proposal A+ Shell components', () => {
       fireEvent.click(dismissBtn)
     })
     expect(historicalIncidents.value[0]?.dismissed).toBe(true)
-  })
-
-  it('parseKeeperAsksPayload filters live resolution.state (excludes answered/withdrawn, keeps open)', () => {
-    const parsed = parseKeeperAsksPayload({
-      asks: [
-        { ask_id: 'ask-open', keeper: 'k1', resolution: { state: 'open' }, question: 'Continue?' },
-        { ask_id: 'ask-ans', keeper: 'k1', resolution: { state: 'answered' }, question: 'Done?' },
-        { ask_id: 'ask-wd', keeper: 'k2', resolution: { state: 'withdrawn' }, question: 'Cancelled?' },
-      ],
-    }, 'default')
-    expect(parsed.map((a) => a.askId)).toEqual(['ask-open'])
   })
 
   it('MobileNav renders 4 primary tabs + More sheet with 44px touch-target classes', async () => {
@@ -638,12 +627,10 @@ describe('Proposal A+ Shell components', () => {
     const goals = [
       { goalId: 'goal-1', title: 'Release v0.83', updatedAt: '2026-11-25T00:00:00Z', workspaceId: 'default', pushedToOperator: null },
     ]
-    const verifs = parsePendingVerificationsPayload(
-      { requests: [{ request_id: 'vr-1', task_id: 't-1', task_title: 'Verify fix', submitted_by: 'dreamer' }] },
-      'default',
-    )
-    expect(goals).toHaveLength(1)
-    expect(verifs[0]?.worker).toBe('dreamer')
+    const verifs: PendingVerificationItem[] = [{
+      requestId: 'vr-1', taskId: 't-1', title: 'Verify fix', worker: 'dreamer',
+      waitingSinceMs: null, review: { kind: 'absent' }, workspaceId: 'default',
+    }]
 
     pendingGateApprovals.value = gates
     pendingGoalConfirmations.value = goals
@@ -664,10 +651,10 @@ describe('Proposal A+ Shell components', () => {
     expect(container.textContent).toContain('Release v0.83')
 
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const json = (d: unknown) => new Response(JSON.stringify(d), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.startsWith('/graphql') && url.includes('QueueContextOverlayShellQuery')) {
+      if (graphqlOperation(url, init) === 'QueueContextOverlayShellQuery') {
         return json({ data: { dashboardShell: { counts: { keepers: 3, tasks: 7, agents: 2 } } } })
       }
       if (isScheduledAutomationPageRead(url)) {
@@ -783,9 +770,9 @@ describe('Proposal A+ Shell components', () => {
     const json = (d: unknown) =>
       new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json' } })
 
-    const hangingFetch = vi.fn((input: RequestInfo | URL) => {
+    const hangingFetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.includes('ShellVerificationRequestsQuery')) {
+      if (graphqlOperation(url, init) === 'ShellVerificationRequestsQuery') {
         // Simulate a hung endpoint that never responds (even ignores AbortSignal)
         return new Promise<Response>(() => {})
       }
@@ -793,7 +780,7 @@ describe('Proposal A+ Shell components', () => {
         return Promise.resolve(json({
           data: keeperToolApprovalsData([{
             approvalId: 'apr-fast-1',
-            keeper: 'sangsu',
+            keeperName: 'sangsu',
             toolCallId: 'tc-1',
             tool: 'git_push',
             args: '{}',
@@ -807,7 +794,7 @@ describe('Proposal A+ Shell components', () => {
           data: gqlKeeperAsksListData([
             gqlKeeperAsk({
               askId: 'ask-fast-1',
-              keeper: 'sangsu',
+              keeperName: 'sangsu',
               questions: [
                 {
                   questionId: 'q1',
@@ -849,7 +836,7 @@ describe('Proposal A+ Shell components', () => {
     await refreshPendingHitl(fetchImpl)
     fetchImpl.mockClear()
     await refreshPendingHitl(fetchImpl, { sources: ['asks', 'approvals'] })
-    expect(fetchImpl.mock.calls.map(([url]) => parseGateGraphqlRequest(String(url))?.op)).toEqual(['KeeperAsksOpenQuery'])
+    expect(fetchImpl.mock.calls.map(([url]) => parseGraphqlRequest(String(url))?.op)).toEqual(['KeeperAsksOpenQuery'])
     reject = false
     await refreshPendingHitl(fetchImpl)
     fetchImpl.mockClear()
@@ -871,7 +858,7 @@ describe('Proposal A+ Shell components', () => {
           ? hitlJson({ error: 'approval store offline' }, 503)
           : hitlJson({ data: keeperToolApprovalsData([{ approvalId: 'apr-after-outage' }]) })
       })
-      const operations = () => fetchImpl.mock.calls.map(([url]) => parseGateGraphqlRequest(String(url))?.op)
+      const operations = () => fetchImpl.mock.calls.map(([url]) => parseGraphqlRequest(String(url))?.op)
       await refreshPendingHitl(fetchImpl)
       expect(hitlSourceStatus.value).toMatchObject({ approvals: { kind: 'failed' }, asks: { kind: 'failed' } })
       fetchImpl.mockClear()
@@ -1063,7 +1050,7 @@ describe('Proposal A+ Shell components', () => {
       authMethods: AUTH_METHODS,
     })
     const requestedUrls: string[] = []
-    const unifiedFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const unifiedFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       requestedUrls.push(url)
       const json = (d: unknown) => new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -1071,7 +1058,7 @@ describe('Proposal A+ Shell components', () => {
         return json({
           data: keeperToolApprovalsData([{
             approvalId: 'apr-worker-view',
-            keeper: 'sangsu',
+            keeperName: 'sangsu',
             toolCallId: 'tc-w1',
             tool: 'git_push',
             args: '{}',
@@ -1083,7 +1070,7 @@ describe('Proposal A+ Shell components', () => {
       if (isKeeperAsksOpenRead(url)) return json({ data: gqlKeeperAsksListData() })
       if (isScheduledAutomationPageRead(url)) return json(EMPTY_ACTIVE_SCHEDULES)
       if (isDashboardGateQueueRead(url)) return json({ data: gqlDashboardGateQueueData() })
-      if (url.includes('/graphql') && url.includes('QueueContextOverlayShellQuery')) {
+      if (graphqlOperation(url, init) === 'QueueContextOverlayShellQuery') {
         return json({ data: { dashboardShell: { counts: { keepers: 2, tasks: 4, agents: 1 } } } })
       }
       if (url.includes('/graphql')) {
@@ -1118,13 +1105,13 @@ describe('Proposal A+ Shell components', () => {
     // 3. Source failure surfaces explicit (조회 실패) in Quick-Peek & FastApprovalStrip
     resetShellStateForTests()
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
-    const failFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const failFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const json = (d: unknown) => new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json' } })
       if (isKeeperToolApprovalsRead(url)) {
         return new Response(JSON.stringify({ error: 'approval store offline' }), { status: 503, headers: { 'content-type': 'application/json' } })
       }
-      if (url.includes('/graphql') && url.includes('QueueContextOverlayShellQuery')) {
+      if (graphqlOperation(url, init) === 'QueueContextOverlayShellQuery') {
         return json({ data: { dashboardShell: { counts: { keepers: 2, tasks: 4, agents: 1 } } } })
       }
       if (isScheduledAutomationPageRead(url)) return json(EMPTY_ACTIVE_SCHEDULES)
@@ -1167,15 +1154,16 @@ describe('Proposal A+ Shell components', () => {
       unreadableTotal: 2,
       awaitingUnresolvedTotal: 0,
     }
-    const verifFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const verifFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.includes('/graphql') && url.includes('QueueContextOverlayShellQuery')) {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'QueueContextOverlayShellQuery') {
         return json({ data: { dashboardShell: { counts: { keepers: 1, tasks: 2, agents: 1 } } } })
       }
       if (isScheduledAutomationPageRead(url)) {
         return json(EMPTY_ACTIVE_SCHEDULES)
       }
-      if (url.includes('ShellVerificationRequestsQuery')) {
+      if (operation === 'ShellVerificationRequestsQuery') {
         return json({ data: { verificationRequests: verifPayload } })
       }
       for (const [prefix, body] of Object.entries(EMPTY_HITL)) {
@@ -1506,7 +1494,7 @@ describe('Proposal A+ Shell components', () => {
         await act(async () => { render(h(QueueContextOverlayBody, {}), { container }) })
         await waitFor(() => expect(reads).toHaveLength(1))
         expect(reads[0]?.url.startsWith('/ws/alpha/graphql?')).toBe(true)
-        expect(parseGateGraphqlRequest(reads[0]!.url)).toEqual({
+        expect(parseGraphqlRequest(reads[0]!.url)).toEqual({
           op: 'ScheduledAutomationPageQuery',
           vars: { activeOnly: true, payloadTarget: null, cursor: null },
         })
@@ -1520,7 +1508,7 @@ describe('Proposal A+ Shell components', () => {
         expect(reads[1]?.signal?.aborted).toBe(true)
         await waitFor(() => expect(reads).toHaveLength(3))
         expect(reads[2]?.url.startsWith('/ws/beta/graphql?')).toBe(true)
-        expect(parseGateGraphqlRequest(reads[2]!.url)).toEqual({
+        expect(parseGraphqlRequest(reads[2]!.url)).toEqual({
           op: 'ScheduledAutomationPageQuery',
           vars: { activeOnly: true, payloadTarget: null, cursor: null },
         })
@@ -1779,9 +1767,9 @@ describe('Proposal A+ Shell components', () => {
 
     const picker = container.querySelector<HTMLSelectElement>('[data-testid="mobile-subtabs"] select')!
     expect(picker.value).toBe('/observability/quotas')
-    fireEvent.change(picker, { target: { value: '/observability/model-lanes' } })
-    expect(currentRoute.value.path).toBe('/observability/model-lanes')
-    expect(picker.value).toBe('/observability/model-lanes')
+    fireEvent.change(picker, { target: { value: '/observability/tools' } })
+    expect(currentRoute.value.path).toBe('/observability/tools')
+    expect(picker.value).toBe('/observability/tools')
     // Non-Admin member sees Infra pointing to Repos in the mobile picker.
     authSession.value = makeSignedInSession({ role: 'worker', authMethods: AUTH_METHODS })
     await act(async () => { await Promise.resolve() })
@@ -2001,7 +1989,7 @@ describe('Proposal A+ Shell components', () => {
     expect(container.querySelectorAll('[data-testid="account-l2-bar"] [role="radio"]')).toHaveLength(5)
   })
 
-  it('renders single visible desktop Keeper L2 bar in TopBar, translates Connector Timeline, and hides rail kbd from SR', async () => {
+  it('leaves the Keeper L2 bar to the Keeper header on a wide screen, translates Connector Timeline, and hides rail kbd from SR', async () => {
     const { setUiLang } = await import('../lib/copy')
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     viewportWidth.value = 1280
@@ -2012,14 +2000,10 @@ describe('Proposal A+ Shell components', () => {
       render(h('div', {}, h(NavRail, {}), h(TopBar, {})), { container })
     })
 
-    const l2Bar = container.querySelector('[data-testid="keeper-l2-bar"]')!
-    expect(l2Bar).not.toBeNull()
-    expect(l2Bar.textContent).toContain('런타임 설정')
-    expect(l2Bar.textContent).toContain('프롬프트')
-    expect(l2Bar.textContent).toContain('외부 연결 · 시크릿')
-
-    fireEvent.click(container.querySelector('[data-testid="keeper-l2-prompt"]')!)
-    expect(currentRoute.value.path).toBe('/keepers/alpha/prompt')
+    expect(container.querySelector('[data-testid="keeper-l2-bar"]')).toBeNull()
+    // The Keeper header hides its own copy of these five at every width, so they have to be here.
+    expect([...container.querySelectorAll('nav[data-keeper-detail-nav] .ap-subtab')].map(tab => tab.textContent))
+      .toEqual(['대화', '기억', '작업공간', '초상화 · 캔들', '설정'])
 
     // NavRail shortcut keycap badges are hidden from screen readers.
     expect(container.querySelector('.ap-rail-kbd')?.getAttribute('aria-hidden')).toBe('true')
@@ -2197,7 +2181,7 @@ describe('Proposal A+ Shell components', () => {
     expect(hitlSourceStatus.value.approvals.kind).toBe('failed')
   })
 
-  it('blocks admin-only palette actions and settings/infra keyboard shortcuts for non-admin workers while allowing workspace-read defaults', async () => {
+  it('blocks admin-only palette actions and settings/infra keyboard shortcuts for non-admin workers', async () => {
     authSession.value = makeSignedInSession({
       accountId: 'u-worker',
       email: 'worker@example.com',
@@ -2210,38 +2194,17 @@ describe('Proposal A+ Shell components', () => {
     const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       seenUrls.push(url)
-      if (url.startsWith('/graphql?') && url.includes('runtimeDefaults')) {
-        return hitlJson({
-          data: {
-            runtimeDefaults: {
-              generatedAt: '2026-12-07T00:00:00Z',
-              configPath: null,
-              defaultRuntimeId: 'claude-code',
-              defaultModel: null,
-              defaultMaxContext: null,
-              runtimes: [],
-              media: { visionReader: null, imageGenerator: null },
-            },
-          },
-        })
-      }
       return hitlJson({})
     })
     vi.stubGlobal('fetch', fetchSpy)
 
     const cmds = buildPaletteCommands(authSession.value)
     const digestCmd = cmds.find((c) => c.id === 'action:operator-snapshot-check')!
-    const defaultsCmd = cmds.find((c) => c.id === 'action:runtime-defaults-check')!
     expect(digestCmd.locked).toBe(true)
-    expect(Boolean(defaultsCmd.locked)).toBe(false)
 
     await digestCmd.run()
     expect(seenUrls.some((u) => u.includes('/api/v1/operator/digest'))).toBe(false)
     expect(shellToasts.value.some((t) => t.tone === 'info' && t.message.includes('관리자 전용'))).toBe(true)
-
-    await defaultsCmd.run()
-    expect(seenUrls.some((u) => u.startsWith('/graphql?') && u.includes('runtimeDefaults'))).toBe(true)
-    expect(shellToasts.value.some((t) => t.tone === 'success' && t.message.includes('Default runtime: claude-code (0 configured)'))).toBe(true)
 
     resetShellStateForTests()
     navigate('/work/inbox')
@@ -2276,7 +2239,7 @@ describe('Proposal A+ Shell components', () => {
     await adminDigestCmd.run()
     expect(seenUrls.filter((u) => u === '/api/v1/operator/digest')).toHaveLength(1)
 
-    // Player cannot access operator/digest, PATs, runtime-defaults, or refreshPendingHitl
+    // Player cannot access operator/digest, PATs, or refreshPendingHitl
     seenUrls.length = 0
     const playerSession = makePlayerSession()
     authSession.value = playerSession
@@ -2284,7 +2247,6 @@ describe('Proposal A+ Shell components', () => {
     expect(playerCmds.find((c) => c.id === 'action:operator-snapshot-check')!.locked).toBe(true)
     expect(playerCmds.find((c) => c.id === 'account:pats')!.locked).toBe(true)
     expect(playerCmds.find((c) => c.id === 'action:refresh-hitl')).toBeUndefined()
-    expect(playerCmds.find((c) => c.id === 'action:runtime-defaults-check')).toBeUndefined()
     await playerCmds.find((c) => c.id === 'action:operator-snapshot-check')!.run()
     await refreshPendingHitl(fetchSpy as unknown as typeof fetch)
     // The boot watch asks the public /health/ready when the stubbed session
@@ -2387,7 +2349,7 @@ describe('Proposal A+ Shell components', () => {
       })
       await new Promise((r) => setTimeout(r, 20))
       expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/shell'))).toBe(false)
-      expect(requestedUrls.some((u) => u.includes('QueueContextOverlayShellQuery'))).toBe(false)
+      expect(requestedUrls.some((u) => graphqlOperation(u) === 'QueueContextOverlayShellQuery')).toBe(false)
       expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/scheduled-automation'))).toBe(false)
       expect(container.querySelector('[data-testid="inbox-pill"]')?.textContent).not.toContain('?')
       expect(buildPaletteCommands(authSession.value).some((c) => c.id === 'action:queue-context')).toBe(false)
@@ -2441,7 +2403,7 @@ describe('Proposal A+ Shell components', () => {
           init?.signal?.addEventListener('abort', onAbort, { once: true })
           void firstApprovalsGate.then(() => {
             resolve(okJson({
-              data: keeperToolApprovalsData([{ approvalId: 'apr-inflight', keeper: 'k1', toolCallId: 'tc-1', tool: 'bash' }]),
+              data: keeperToolApprovalsData([{ approvalId: 'apr-inflight', keeperName: 'k1', toolCallId: 'tc-1', tool: 'bash' }]),
             }))
           })
         })
@@ -2508,13 +2470,13 @@ describe('Proposal A+ Shell components', () => {
             init?.signal?.addEventListener('abort', onAbort, { once: true })
             void firstApprovalsGate.then(() => {
               resolve(okJson({
-                data: keeperToolApprovalsData([{ approvalId: 'apr-first', keeper: 'k1', toolCallId: 'tc-1', tool: 'bash' }]),
+                data: keeperToolApprovalsData([{ approvalId: 'apr-first', keeperName: 'k1', toolCallId: 'tc-1', tool: 'bash' }]),
               }))
             })
           })
         }
         return okJson({
-          data: keeperToolApprovalsData([{ approvalId: 'apr-trailing', keeper: 'k1', toolCallId: 'tc-2', tool: 'bash' }]),
+          data: keeperToolApprovalsData([{ approvalId: 'apr-trailing', keeperName: 'k1', toolCallId: 'tc-2', tool: 'bash' }]),
         })
       }
       return okJson({ ok: true })
@@ -2540,7 +2502,7 @@ describe('Proposal A+ Shell components', () => {
 
   it.each([false, true])('does not bring a decided approval back after an older read (shared with Inbox: %s)', async shared => {
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
-    const undecided = [{ approvalId: 'apr-1', keeper: 'k1', toolCallId: 'tc-1', tool: 'bash' }]
+    const undecided = [{ approvalId: 'apr-1', keeperName: 'k1', toolCallId: 'tc-1', tool: 'bash' }]
     let decided = false
     let approvalsCalls = 0
     let releaseOlderRead: () => void = () => {}
@@ -2652,7 +2614,7 @@ describe('Proposal A+ Shell components', () => {
           })
         }
         return okJson({
-          data: keeperToolApprovalsData([{ approvalId: 'apr-retried', keeper: 'k1', toolCallId: 'tc-9', tool: 'bash' }]),
+          data: keeperToolApprovalsData([{ approvalId: 'apr-retried', keeperName: 'k1', toolCallId: 'tc-9', tool: 'bash' }]),
         })
       }
       if (isKeeperAsksOpenRead(url)) return okJson({ data: gqlKeeperAsksListData() })

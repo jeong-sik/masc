@@ -353,12 +353,6 @@ let test_compact_terminal kind () =
   let source, receipt =
     match kind with
     | `Turn -> stimulus "completed" 1., State.Turn_completed
-    | `Fusion ->
-      let result : Queue.fusion_completion =
-        { run_id = "one"; terminal = Fusion_succeeded "done"; board_post_id = "post"; channel }
-      in
-      { (stimulus "fusion-run:one" 1.) with payload = Fusion_completed result },
-      State.Fusion_terminal result
     | `Hitl ->
       let result : Queue.hitl_resolution =
         { approval_id = "one"; decision = Hitl_approved; channel }
@@ -374,7 +368,7 @@ let test_compact_terminal kind () =
       | State.Turn_completed ->
         Keeper_event_queue_operation_id.turn ~admitted_revision:source_incarnation
           ~source_ref:(State.source_snapshot_ref source)
-      | Fusion_terminal _ | Hitl_terminal _ -> id
+      | Hitl_terminal _ -> id
     in
     let source_terminal : State.accepted_source_terminal =
       { source; source_incarnation; operator_operation_id; source_receipt }
@@ -413,7 +407,7 @@ let test_compact_terminal kind () =
   reject "transition_ref" (`String (String.make 64 'a'));
   match kind with
   | `Turn -> ()
-  | `Hitl | `Fusion ->
+  | `Hitl ->
     reject "disposition" (`Assoc [ "kind", `String "turn_completed" ])
 ;;
 
@@ -1666,6 +1660,220 @@ let test_locked_quarantine_preserves_changed_snapshot () =
         (Sys.file_exists (snapshot ^ ".rejected-changed")))) [false; true]
 ;;
 
+let test_a_check_beside_a_live_writer_reads_again () =
+  let with_queue name f =
+    with_temp_dir name (fun base_path ->
+      let keeper_name = "live-writer" in
+      let dir = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name in
+      Fs_compat.mkdir_p dir;
+      let write file bytes =
+        let path = Filename.concat dir file in
+        Out_channel.with_open_bin path (fun oc -> output_string oc bytes);
+        path
+      in
+      let healthy = State.to_yojson State.empty |> Yojson.Safe.to_string in
+      let snapshot = write Persistence.snapshot_filename healthy in
+      Persistence.For_testing.reset_snapshot_cache_for_testing ();
+      let rereads = ref 0 in
+      let validate ~after_read ~before_reread =
+        Persistence.For_testing.validate_existing_state_with_interleave ~base_path ~keeper_name
+          ~after_read ~before_reread:(fun () ->
+            incr rereads;
+            if !rereads > 1 then failwith "the queue was read again without another write";
+            before_reread ())
+      in
+      let classified () =
+        Persistence.validate_existing_state_read_only_classified_result ~base_path ~keeper_name
+      in
+      f ~write ~healthy ~snapshot ~rereads ~validate ~classified)
+  in
+  let damaged = "{invalid-wal\n" in
+  with_queue "keeper-queue-check-snapshot"
+    (fun ~write ~healthy ~snapshot ~rereads ~validate ~classified:_ ->
+    let replacement = write "replacement" healthy in
+    let replaced = ref false in
+    let result =
+      validate
+        ~after_read:(fun () ->
+          if not !replaced then (
+            replaced := true;
+            Unix.rename replacement snapshot))
+        ~before_reread:ignore
+    in
+    (match result with
+     | Ok _ -> ()
+     | Error detail ->
+       Alcotest.fail ("a snapshot replaced during the read was refused: " ^ detail));
+    Alcotest.(check int) "the replaced snapshot was read once more" 1 !rereads);
+  with_queue "keeper-queue-check-wal"
+    (fun ~write ~healthy:_ ~snapshot:_ ~rereads ~validate ~classified:_ ->
+    let wal = ref None in
+    let result =
+      validate
+        ~after_read:(fun () ->
+          if Option.is_none !wal
+          then wal := Some (write Persistence.transition_wal_filename damaged))
+        ~before_reread:(fun () -> Option.iter Unix.unlink !wal)
+    in
+    (match result with
+     | Ok _ -> ()
+     | Error detail ->
+       Alcotest.fail ("a WAL that moved during the read was judged: " ^ detail));
+    Alcotest.(check int) "the moved WAL was read once more" 1 !rereads);
+  with_queue "keeper-queue-check-still"
+    (fun ~write ~healthy:_ ~snapshot:_ ~rereads ~validate ~classified ->
+    let (_ : string) = write Persistence.transition_wal_filename damaged in
+    (match validate ~after_read:ignore ~before_reread:ignore with
+     | Error _ -> ()
+     | Ok _ -> Alcotest.fail "a damaged WAL was accepted");
+    Alcotest.(check int) "files that stay still are read once" 0 !rereads;
+    match classified () with
+    | Error failure ->
+      Alcotest.(check bool) "their damage keeps its verdict" true
+        (Persistence.recovery_decision failure = Persistence.Start_quarantine)
+    | Ok _ -> Alcotest.fail "a damaged WAL was accepted")
+;;
+
+let test_settled_validation_bounds_retries_and_skips_unrelated_or_quarantine_failures () =
+  let healthy = State.to_yojson State.empty |> Yojson.Safe.to_string in
+  let damaged = "{invalid-wal\n" in
+  let write path bytes = Out_channel.with_open_bin path (fun oc -> output_string oc bytes) in
+  (* 1. Continuous concurrent snapshot replacement terminates in a bounded
+        number of retries instead of spinning forever. *)
+  with_temp_dir "keeper-queue-bounded-retries" (fun base_path ->
+    let keeper_name = "bounded-retries" in
+    let dir = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name in
+    Fs_compat.mkdir_p dir;
+    let snapshot = Filename.concat dir Persistence.snapshot_filename in
+    write snapshot healthy;
+    Persistence.For_testing.reset_snapshot_cache_for_testing ();
+    let rereads = ref 0 in
+    let step = ref 0 in
+    let result =
+      Persistence.For_testing.validate_existing_state_with_interleave
+        ~base_path
+        ~keeper_name
+        ~after_read:(fun () ->
+          incr step;
+          let replacement = Filename.concat dir (Printf.sprintf "replacement-%d" !step) in
+          write replacement healthy;
+          Unix.rename replacement snapshot)
+        ~before_reread:(fun () -> incr rereads)
+    in
+    (match result with
+     | Ok _ -> Alcotest.fail "continuously changing snapshot must fail closed"
+     | Error _ -> ());
+    Alcotest.(check int) "retries are bounded at 8" 8 !rereads;
+    Alcotest.(check int) "total read attempts are bounded at 9" 9 !step);
+  (* 2. An unchanged failing snapshot is never retried when only the WAL moves. *)
+  with_temp_dir "keeper-queue-unchanged-snapshot" (fun base_path ->
+    let keeper_name = "unchanged-snapshot" in
+    let dir = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name in
+    Fs_compat.mkdir_p dir;
+    let snapshot = Filename.concat dir Persistence.snapshot_filename in
+    let wal = Filename.concat dir Persistence.transition_wal_filename in
+    (* Valid JSON so [read_json_if_present] reaches [after_read], then fails
+       schema decode with [Invalid_content] while [snapshot] itself never moves. *)
+    write snapshot "{}";
+    Persistence.For_testing.reset_snapshot_cache_for_testing ();
+    let rereads = ref 0 in
+    let result =
+      Persistence.For_testing.validate_existing_state_with_interleave
+        ~base_path
+        ~keeper_name
+        ~after_read:(fun () -> write wal "")
+        ~before_reread:(fun () -> incr rereads)
+    in
+    (match result with
+     | Ok _ -> Alcotest.fail "unchanged failing snapshot was accepted"
+     | Error _ -> ());
+    Alcotest.(check int)
+      "unchanged failing snapshot is never retried when only WAL moves"
+      0
+      !rereads);
+  (* 3. Quarantine_incomplete is never retried even when WAL changes during read. *)
+  with_temp_dir "keeper-queue-no-quarantine-retry" (fun base_path ->
+    let keeper_name = "no-quarantine-retry" in
+    let dir = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name in
+    Fs_compat.mkdir_p dir;
+    let snapshot = Filename.concat dir Persistence.snapshot_filename in
+    let wal = Filename.concat dir Persistence.transition_wal_filename in
+    let intent = Filename.concat dir "event-queue-quarantine-v1.json" in
+    write snapshot healthy;
+    write wal damaged;
+    (match
+       Persistence.For_testing.move_aside_with_sync
+         ~base_path
+         ~keeper_name
+         ~rejected_path_of:(fun p -> p ^ ".rejected-q")
+         ~sync_intent:(fun _ -> Error "stop before moving")
+     with
+     | Error _ -> ()
+     | Ok () -> Alcotest.fail "expected paused quarantine staging");
+    let journal = Fs_compat.load_file intent in
+    Unix.unlink intent;
+    Unix.unlink wal;
+    Persistence.For_testing.reset_snapshot_cache_for_testing ();
+    let rereads = ref 0 in
+    let result =
+      Persistence.For_testing.validate_existing_state_with_interleave
+        ~base_path
+        ~keeper_name
+        ~after_read:(fun () ->
+          write wal "";
+          write intent journal)
+        ~before_reread:(fun () -> incr rereads)
+    in
+    (match result with
+     | Ok _ -> Alcotest.fail "Quarantine_incomplete must be rejected"
+     | Error _ -> ());
+    Alcotest.(check int) "Quarantine_incomplete is never retried" 0 !rereads);
+  (* 4. Eio retry releases the owner lock and yields cooperatively between attempts. *)
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  with_temp_dir "keeper-queue-retry-yield" (fun base_path ->
+    let keeper_name = "retry-yield" in
+    let dir = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name in
+    Fs_compat.mkdir_p dir;
+    let snapshot = Filename.concat dir Persistence.snapshot_filename in
+    let replacement = Filename.concat dir "replacement" in
+    write snapshot healthy;
+    write replacement healthy;
+    Persistence.For_testing.reset_snapshot_cache_for_testing ();
+    let start_sibling, resolve_start_sibling = Eio.Promise.create () in
+    let sibling_done, resolve_sibling_done = Eio.Promise.create () in
+    let sibling_scheduled = ref false in
+    let replaced = ref false in
+    Eio.Switch.run @@ fun sw ->
+    Eio.Fiber.fork ~sw (fun () ->
+      Eio.Promise.await start_sibling;
+      sibling_scheduled := true;
+      let (_ : State.t) =
+        Persistence.load_state_result ~base_path ~keeper_name
+        |> require_ok "sibling load acquired owner lock during retry"
+      in
+      Eio.Promise.resolve resolve_sibling_done ());
+    let result =
+      Persistence.For_testing.validate_existing_state_with_interleave
+        ~base_path
+        ~keeper_name
+        ~after_read:(fun () ->
+          if not !replaced then (
+            replaced := true;
+            Unix.rename replacement snapshot;
+            Eio.Promise.resolve resolve_start_sibling ()))
+        ~before_reread:(fun () ->
+          Alcotest.(check bool)
+            "cooperative yield scheduled sibling fiber before retry"
+            true
+            !sibling_scheduled;
+          Eio.Time.with_timeout_exn clock 5.0 (fun () -> Eio.Promise.await sibling_done))
+    in
+    match result with
+    | Ok _ -> ()
+    | Error detail -> Alcotest.fail ("expected settled validation to succeed: " ^ detail))
+;;
+
 let test_a_later_journal_cannot_erase_a_read_failure () =
   with_temp_dir "keeper-queue-guard-precedence" (fun base_path ->
     let keeper_name = "guard-precedence" in
@@ -2593,6 +2801,54 @@ let register_restart ~base_path name meta =
   | Error (_ : Masc.Keeper_registry.register_restarting_error) -> Refused_otherwise
 ;;
 
+let test_registered_queue_publishes_committed_priority () =
+  Eio_main.run @@ fun _ ->
+  with_temp_dir "keeper-commit-priority" (fun base_path ->
+    let base_path = Unix.realpath base_path in
+    let keeper_name = "commit-priority" in
+    let require = function Ok value -> value | Error detail -> Alcotest.fail detail in
+    (match register_offline ~base_path keeper_name (registration_meta keeper_name) with
+     | Registered -> ()
+     | Refused_queue_unavailable | Refused_otherwise -> Alcotest.fail "registration refused");
+    let enqueue source =
+      require (Registry_event_queue.enqueue_durable_result ~base_path keeper_name source)
+    in
+    let resolution : Queue.hitl_resolution =
+      { approval_id = "approved"; decision = Hitl_approved
+      ; channel = Keeper_continuation_channel.unrouted "priority test" }
+    in
+    let urgent : Queue.stimulus =
+      { post_id = Queue.hitl_resolution_post_id resolution
+      ; urgency = Immediate; arrived_at = 2.; payload = Hitl_resolved resolution }
+    in
+    enqueue (stimulus "older" 1.);
+    enqueue urgent;
+    let check_published () =
+      let durable = require (Persistence.load_result ~base_path ~keeper_name) in
+      let registered = require (Registry_event_queue.snapshot_result ~base_path keeper_name) in
+      Alcotest.(check (list string)) "resolution precedes older normal work"
+        [ urgent.post_id; "older" ] (post_ids durable);
+      Alcotest.(check (list string)) "the live queue follows the committed order"
+        (post_ids durable) (post_ids registered);
+      List.iter
+        (fun queue ->
+           match Queue.peek queue with
+           | Some source when Queue.stimulus_identity_equal source urgent -> ()
+           | Some _ | None -> Alcotest.fail "the original decision was replaced")
+        [ durable; registered ]
+    in
+    check_published ();
+    enqueue urgent;
+    check_published ();
+    let conflict =
+      { urgent with payload = Hitl_resolved { resolution with decision = Hitl_rejected "later" } }
+    in
+    Alcotest.(check bool) "reject a different decision with the same id" true
+      (Result.is_error
+         (Registry_event_queue.enqueue_durable_result ~base_path keeper_name conflict));
+    check_published ())
+;;
+
 let check_registration_sees_a_commit_before_its_install ~label ~with_prior register =
   Eio_main.run @@ fun env ->
   with_temp_dir ("keeper-registration-race-" ^ label) (fun base_path ->
@@ -3219,6 +3475,8 @@ let () =
     [ ( "registration"
       , [ Alcotest.test_case "a commit before the install reaches the entry" `Quick
             test_registration_sees_a_commit_before_its_install
+        ; Alcotest.test_case "publish committed urgency on delivery and replay" `Quick
+            test_registered_queue_publishes_committed_priority
         ; Alcotest.test_case "a commit before a restart install reaches the entry" `Quick
             test_restart_registration_sees_a_commit_before_its_install
         ] )
@@ -3275,7 +3533,6 @@ let () =
             `Quick
             test_changed_selected_snapshot_fails_closed
         ; Alcotest.test_case "compact completed turn" `Quick (test_compact_terminal `Turn)
-        ; Alcotest.test_case "compact Fusion result" `Quick (test_compact_terminal `Fusion)
         ; Alcotest.test_case "compact HITL resolution" `Quick (test_compact_terminal `Hitl)
         ; Alcotest.test_case
             "turn completed receipt preserves exact source"
@@ -3320,6 +3577,10 @@ let () =
             `Quick test_classified_absence_intent_and_inspection_are_distinct
         ; Alcotest.test_case "locked quarantine preserves a changed snapshot"
             `Quick test_locked_quarantine_preserves_changed_snapshot
+        ; Alcotest.test_case "a check beside a live writer reads a moved queue again"
+            `Quick test_a_check_beside_a_live_writer_reads_again
+        ; Alcotest.test_case "settled validation bounds retries and skips quarantine or unrelated moves"
+            `Quick test_settled_validation_bounds_retries_and_skips_unrelated_or_quarantine_failures
         ; Alcotest.test_case "a later journal cannot erase an original read failure"
             `Quick test_a_later_journal_cannot_erase_a_read_failure
         ; Alcotest.test_case

@@ -329,20 +329,21 @@ let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (served : Browser_c
     match Browser_addon_owner.mark_ego_space_missing owner ~space:space.name ~space_id:space.id ~observed_at with
     | Error detail -> Log.Server.warn "browser Add-on could not publish the missing ego task space: %s" detail
     | Ok () ->
-      (match admission with
-       | Browser_configuration.Profiled_space _ ->
+      (match Browser_space_laws.open_again admission with
+       | By_its_name _ ->
          Log.Server.warn "browser Add-on ego connection ended: ego no longer lists task space %d (%S); take_over with lane=live and no clientId asks for the declared Space again"
            space.id space.name
-       | Agent_space _ | Claim_operator_space _ ->
+       | Its_number_is_gone _ ->
          Log.Server.warn "browser Add-on ego connection ended: ego no longer lists task space %d (%S); this worker names that Space by its number, so change the declared Space"
            space.id space.name) in
   (* One claim: a fresh session reclaims the Space whose task ended while the
      operator held it, then the supervisor cycle below reconnects. The claim
      answers the request that asked for it, the reconnection follows on its
      own. *)
-  let claim ids = match ids with
-    | [] -> Error "the refused ego task space was observed without its id"
-    | [space_id] ->
+  let claim ids = match Browser_space_laws.to_claim admission ids with
+    | No_number -> Error "the refused ego task space was observed without its id"
+    | Not_declared -> Error "this worker's declaration does not name that ego task space as the operator's, so it was not claimed"
+    | Claim space_id ->
       let* directory = capture_directory () in
       let removed () = Eio.Cancel.protect (fun () -> remove_capture_directory directory)
         |> Result.map_error (fun detail -> "the ego screenshot directory was not removed: " ^ detail) in
@@ -360,7 +361,7 @@ let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (served : Browser_c
           | Error detail, Error removal -> Error (detail ^ "; " ^ removal)
           | Error detail, Ok () | Ok _, Error detail -> Error detail
           | Ok claimed_id, Ok () -> Ok claimed_id))
-    | _ :: _ :: _ ->
+    | Several ->
       Error "several ego task spaces share the refused name, so one is not chosen for the operator" in
   (* A user-owned Space is claimed back. A missing one is opened again
      only by its configured name: a configured number names a Space
@@ -370,9 +371,9 @@ let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (served : Browser_c
       claim ids |> Result.map (fun (space_id, space_name) ->
         Browser_addon_owner.Reclaimed {space_id; space_name})
     | Ego_space_missing _ ->
-      (match admission with
-       | Browser_configuration.Profiled_space {name; _} -> Ok (Browser_addon_owner.Reopening {space=name})
-       | Agent_space id | Claim_operator_space id ->
+      (match Browser_space_laws.open_again admission with
+       | By_its_name name -> Ok (Browser_addon_owner.Reopening {space=name})
+       | Its_number_is_gone id ->
          Error (Printf.sprintf "ego task space %d is gone and this worker's declaration names that Space by its number, so it cannot be opened again; change the declared Space" id)) in
   (* Attach the recovery for the record about to be published and return
      its wake. The hook runs in the caller's fiber; a later record replaces
@@ -408,15 +409,14 @@ let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (served : Browser_c
      | Peer.Listing_unavailable detail ->
        Log.Server.warn "browser Add-on could not inspect ego task space %s: %s" label detail
      | Peer.No_user_owned_match | Peer.User_owned_matches _ -> ());
-    ended @@ match admission,observation with
-    | Browser_configuration.Claim_operator_space _,Peer.User_owned_matches ids ->
+    ended @@ match Browser_space_laws.before_opening admission observation with
+    | Wait_for_a_claim ids ->
       Ok (User_owned_name {space=label; ids; observed_at=Eio.Time.now (Eio.Stdenv.clock env)})
-    | (Profiled_space _ | Agent_space _),Peer.User_owned_matches _ ->
+    | The_operators ->
       Error (Printf.sprintf "ego task space %s belongs to the operator; declare it with operator_space_id so the Keeper can claim it" label)
-    | (Agent_space _ | Claim_operator_space _),Peer.Listing_unavailable detail ->
+    | Owner_not_known detail ->
       Error (Printf.sprintf "ego task space %s was not opened: ego's task space listing could not be read (%s), and opening a Space the operator owns by its number ends the ego process" label detail)
-    | (Profiled_space _ | Agent_space _ | Claim_operator_space _),Peer.No_user_owned_match
-    | Profiled_space _,Peer.Listing_unavailable _ ->
+    | Go_on ->
     let* peer = Peer.open_space ~admission ~version ~capture_directory:directory ~downloads
         ~now:(fun () -> Eio.Time.now (Eio.Stdenv.clock env))
         ~run:(runner session) ~run_native:(native_runner session) in

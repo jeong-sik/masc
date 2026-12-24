@@ -14,8 +14,10 @@
 
 import { KeeperDetailTabs } from './keeper-detail-tabs'
 import { useKeeperCreateFocus } from './use-keeper-create-focus'
+import { currentUiLang, NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
-import { focusNavigationControl, isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { focusNavigationControl, isDismissEscape } from '../../lib/keyboard'
+import { listNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import {
   type ReactNode,
@@ -58,6 +60,7 @@ import {
   type SignedInAccountSession,
 } from './keeper-access'
 import { PersonalKeeperChatPanel } from './personal-keeper-chat'
+import { askedName } from '../provider-credentials/account-facts'
 import { INTEGRATIONS_KEY, loadIntegrations } from '../provider-credentials/integrations-read'
 import { useFollowReads } from '../provider-credentials/stream-refresh'
 import { PROVIDER_ACCOUNTS_READS } from '../account/provider-accounts-read'
@@ -269,9 +272,11 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
 
   const runtimes = providerData?.runtimes ?? []
   const integrationsObs = resourceCache.observe<MultiAccountIntegrationsResponse>(INTEGRATIONS_KEY).value
+  // The names in the list are in the language of the screen.
+  const lang = currentUiLang()
   const runtimeView = useMemo(
     () => runtimeList(providerData, integrationsObs.kind === 'value' ? integrationsObs.data.integrations ?? [] : null),
-    [providerData, integrationsObs],
+    [providerData, integrationsObs, lang],
   )
   const runtimeById = useMemo(() => {
     const map = new Map<string, PersonalRuntimeOption>()
@@ -287,7 +292,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       return (
         k.keeper_id.toLowerCase().includes(q)
         || (k.runtime_id?.toLowerCase().includes(q) ?? false)
-        || (rt?.model?.toLowerCase().includes(q) ?? false)
+        || (rt ? askedName(rt).toLowerCase().includes(q) : false)
         || (rt?.integration_id?.toLowerCase().includes(q) ?? false)
       )
     })
@@ -328,46 +333,29 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   useEffect(() => {
     if (typeof window === 'undefined') return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isImeComposing(event)) return
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-      if (isEditableTarget(event.target)) return
-      if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]') !== null) return
+      const inRosterList = event.target instanceof Element && Boolean(event.target.closest('.kp-roster-list'))
+      const action = listNavDelta(event, {
+        arrows: inRosterList ? 'never' : 'always', homeEnd: 'always', extraContainerSelector: '[role="toolbar"]',
+      })
+      if (action === null || action === 'enter') return
       if (filteredKeepers.length === 0) return
       const root = rosterRef.current
       if (!root) return
       if (typeof window.getComputedStyle === 'function' && window.getComputedStyle(root).display === 'none') return
       if (isMobileViewport.peek() && Boolean(entityId)) return
-      if (event.target instanceof Element && event.target.closest('[role="tablist"], [role="toolbar"], [role="menu"], [role="listbox"], [role="radiogroup"]') !== null) return
-      const inRosterList = event.target instanceof Element && Boolean(event.target.closest('.kp-roster-list'))
+      const lastIdx = filteredKeepers.length - 1
       const currentIdx = activeKeeper ? filteredKeepers.findIndex((k) => k.keeper_id === activeKeeper.keeper_id) : -1
-      const selectAndScroll = (keeperId: string) => {
-        event.preventDefault()
-        handleSelectKeeper(keeperId)
-        for (const btn of root.querySelectorAll<HTMLElement>('[data-keeper]')) {
-          if (btn.getAttribute('data-keeper') === keeperId) {
-            btn.scrollIntoView?.({ block: 'nearest' })
-            break
-          }
+      const next = filteredKeepers[action === 'home' ? 0
+        : action === 'end' ? lastIdx
+          : Math.max(0, Math.min(lastIdx, currentIdx + action))]
+      if (!next) return
+      event.preventDefault()
+      handleSelectKeeper(next.keeper_id)
+      for (const btn of root.querySelectorAll<HTMLElement>('[data-keeper]')) {
+        if (btn.getAttribute('data-keeper') === next.keeper_id) {
+          btn.scrollIntoView?.({ block: 'nearest' })
+          break
         }
-      }
-      if (event.code === 'KeyJ' || event.key === 'j' || (!inRosterList && event.key === 'ArrowDown')) {
-        const next = filteredKeepers[currentIdx < 0 ? 0 : Math.min(filteredKeepers.length - 1, currentIdx + 1)]
-        if (next) selectAndScroll(next.keeper_id)
-        return
-      }
-      if (event.code === 'KeyK' || event.key === 'k' || (!inRosterList && event.key === 'ArrowUp')) {
-        const next = filteredKeepers[currentIdx <= 0 ? 0 : currentIdx - 1]
-        if (next) selectAndScroll(next.keeper_id)
-        return
-      }
-      if (event.key === 'Home') {
-        const first = filteredKeepers[0]
-        if (first) selectAndScroll(first.keeper_id)
-        return
-      }
-      if (event.key === 'End') {
-        const last = filteredKeepers[filteredKeepers.length - 1]
-        if (last) selectAndScroll(last.keeper_id)
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -426,10 +414,12 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       ),
     )
     setAssignErrorState(null)
+    const held = heldRuntime(res.value.runtime_id, runtimeView)
+    const name = held.kind === 'offered' ? held.label : res.value.runtime_id
     pushShellToast(
       res.value.record === 'existing'
-        ? `${res.value.keeper_id}는 이미 ${res.value.runtime_id}에 연결되어 있습니다.`
-        : `${res.value.keeper_id}에 런타임 ${res.value.runtime_id}을(를) 연결했습니다.`,
+        ? resolveCopy({ ko: `${res.value.keeper_id}의 모델은 이미 ${name}입니다.`, en: `${res.value.keeper_id} is already on ${name}.` })
+        : resolveCopy({ ko: `${res.value.keeper_id}의 모델을 ${name}(으)로 바꿨습니다.`, en: `${res.value.keeper_id} is now on ${name}.` }),
       'success',
     )
   }
@@ -547,7 +537,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
     <div className="kp-ma-runtime-bar" data-testid=${`${testIdPrefix}-runtime-bar`}>
       <select
         className="kp-input kp-ma-runtime-select"
-        aria-label="개인 Keeper 런타임 선택"
+        aria-label=${resolveCopy({ ko: '개인 Keeper의 모델', en: 'Model of the personal Keeper' })}
         data-testid=${`${testIdPrefix}-runtime-select`}
         disabled=${assignBusy || runtimeView.menu.kind === 'empty'}
         value=${selectedRuntimeDraft}
@@ -573,7 +563,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       >
         ${assignBusy
           ? html`<${InlineSpinner} size="xs" /> 연결 중…`
-          : keeper.runtime_id ? '런타임 변경' : '런타임 연결'}
+          : keeper.runtime_id ? resolveCopy({ ko: '모델 바꾸기', en: 'Change model' }) : resolveCopy({ ko: '모델 연결', en: 'Connect model' })}
       </button>
       ${menu.connect && html`
         <button
@@ -581,7 +571,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
           className="btn-ghost"
           onClick=${() => props.onNavigate(ROUTE.accountProviders)}
         >
-          Account → 제공자 계정에서 계정 연결
+          ${resolveCopy({ ko: 'Account → 모델 계정에서 계정 연결', en: 'Connect an account in Account → Model Accounts' })}
         </button>
       `}
       ${held.reason !== null && html`
@@ -674,7 +664,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
               <span className="kp-pill" data-tone="info">${session.role}</span>
             </div>
 
-            ${search('개인 Keeper, 런타임 검색…')}
+            ${search(resolveCopy({ ko: '개인 Keeper, 모델 검색…', en: 'Search Keepers and models…' }))}
             ${matchCount}
           `}
         </div>
@@ -774,7 +764,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                 `}
                 ${providerError && html`
                   <div className="ap-error" role="alert" data-testid="ma-provider-accounts-error">
-                    개인 런타임 목록 조회 실패: ${providerError}
+                    ${resolveCopy({ ko: `내 모델 목록을 읽지 못했습니다: ${providerError}`, en: `Your models could not be read: ${providerError}` })}
                   </div>
                 `}
 
@@ -797,19 +787,19 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
 
                 ${activeTab === 'config' && html`
                   <div className="kp-scroll-pane" data-keeper-tab="config">
-                    <section className="kp-card" aria-label="개인 Keeper 런타임 연결">
+                    <section className="kp-card" aria-label=${resolveCopy({ ko: '개인 Keeper의 모델 연결', en: 'Model of the personal Keeper' })}>
                       <div className="kp-card-head">
-                        <h3>Personal Runtime Assignment</h3>
+                        <h3>${resolveCopy({ ko: '이 Keeper의 모델', en: 'Model of this Keeper' })}</h3>
                         <button
                           type="button"
                           className="btn-ghost"
                           onClick=${() => props.onNavigate(ROUTE.accountProviders)}
                         >
-                          Account → 제공자 계정 →
+                          ${resolveCopy({ ko: 'Account → 모델 계정 →', en: 'Account → Model Accounts →' })}
                         </button>
                       </div>
                       <p className="kp-roster-sub kp-wrap-text">
-                        개인 Keeper는 본인 소유의 런타임(<code>/api/v1/auth/provider-accounts</code>)을 연결해 실행합니다.
+                        ${resolveCopy({ ko: '개인 Keeper는 내가 연결한 계정의 모델로 답합니다.', en: 'A personal Keeper answers with a model of an account you connected.' })}
                       </p>
                       ${renderRuntimeAssignmentSection(activeKeeper, 'ma-config')}
                     </section>
@@ -865,7 +855,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                       <p className="kp-roster-sub kp-wrap-text">
                         Keeper TOML 설정 스키마 CAS, 쓰기 전용 시크릿 환경변수(<code>/api/v1/keepers/:k/secrets</code>),
                         OAuth 연결 도구(<code>/api/v1/keepers/oauth/attached-tools</code>)는 Operator Fleet Keeper에서 관리합니다.
-                        개인 모델 자격 증명은 <strong>Account → 제공자 계정</strong>에서 관리하세요.
+                        ${resolveCopy({ ko: '내 구독과 API 키는 Account → 모델 계정에서 관리하세요.', en: 'Your subscriptions and API keys are in Account → Model Accounts.' })}
                       </p>
                       <div className="kp-lifecycle-bar">
                         <button
@@ -930,7 +920,7 @@ function operatorFleetTabDetails(tab: 'memory' | 'portrait-candle' | 'work-sandb
         title: `Memory OS · ${keeperId}`,
         description:
           '개인 Keeper의 Memory OS는 소유자 전용 개인 컨텍스트로 관리되며, Operator Fleet 메모리 관리(/api/v1/keepers/:k/memory-*)는 Operator Fleet에서 확인할 수 있습니다.',
-        secondary: { label: 'World Memory →', path: ROUTE.knowledgeMemory },
+        secondary: { label: `${resolveCopy(NAV_SUBTAB_COPY.memory)} →`, path: ROUTE.knowledgeMemory },
       }
     case 'portrait-candle':
       return {
@@ -1126,7 +1116,10 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
     setBusy(false)
     if (assignFailureMessage !== null) {
       pushShellToast(
-        `개인 Keeper "${madeRes.value.keeper_id}"를 생성했지만 런타임 연결에 실패했습니다: ${assignFailureMessage}`,
+        resolveCopy({
+          ko: `개인 Keeper "${madeRes.value.keeper_id}"를 만들었지만 모델을 연결하지 못했습니다: ${assignFailureMessage}`,
+          en: `The personal Keeper "${madeRes.value.keeper_id}" was made, but no model was connected: ${assignFailureMessage}`,
+        }),
         'info',
       )
     } else {
@@ -1182,10 +1175,10 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
           </label>
 
           <label className="kp-kv-box">
-            <span className="kp-kv-k">초기 연결 런타임 (선택)</span>
+            <span className="kp-kv-k">${resolveCopy({ ko: '처음에 쓸 모델 (선택)', en: 'First model (optional)' })}</span>
             <select
               className="kp-input"
-              aria-label="초기 연결 런타임"
+              aria-label=${resolveCopy({ ko: '처음에 쓸 모델', en: 'First model' })}
               disabled=${busy || props.menu.kind === 'empty'}
               value=${runtimeId}
               onChange=${(e: SyntheticEvent) => setRuntimeId((e.currentTarget as HTMLSelectElement).value)}
@@ -1198,11 +1191,11 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
           </label>
 
           ${props.menu.kind === 'empty' && !menu.connect && html`
-            <div className="kp-notice" data-tone="info" role="note">${menu.placeholder}. 런타임은 만든 뒤에 연결합니다.</div>
+            <div className="kp-notice" data-tone="info" role="note">${menu.placeholder}. ${resolveCopy({ ko: '모델은 만든 뒤에 연결합니다.', en: 'Connect a model after making the Keeper.' })}</div>
           `}
           ${menu.connect && html`
             <div className="kp-notice" data-tone="info" role="note">
-              ${menu.placeholder}. 만든 뒤 <strong>Account → 제공자 계정</strong>에서 계정을 연결하고 검증합니다.
+              ${menu.placeholder}. ${resolveCopy({ ko: '만든 뒤 Account → 모델 계정에서 계정을 연결하고 검증하세요.', en: 'After making the Keeper, connect and check an account in Account → Model Accounts.' })}
               <button
                 type="button"
                 className="btn-ghost"
@@ -1211,7 +1204,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
                   props.onNavigate(ROUTE.accountProviders)
                 }}
               >
-                Account → 제공자 계정 이동
+                ${resolveCopy({ ko: 'Account → 모델 계정으로 가기', en: 'Go to Account → Model Accounts' })}
               </button>
             </div>
           `}

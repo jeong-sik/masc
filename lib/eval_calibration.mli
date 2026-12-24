@@ -157,20 +157,3 @@ val select_examples : base_path:string -> max_examples:int -> calibration_exampl
 val format_few_shot_block : calibration_example list -> string
 (** Format examples into a text block for prompt injection.
     Returns [""] for an empty list. *)
-
-(** {1 Statistics} *)
-
-val calibration_stats :
-  ?since:string -> ?until:string -> base_path:string -> unit -> Yojson.Safe.t
-(** Compute summary statistics: verdict counts, gate distribution,
-    false positive/negative rates, agreement rate. [distinct_runtime_rate]
-    compares recorded runtime identifiers and is [null] when no pair was
-    recorded. [model_identity_observation] separately compares the captured
-    submitting-response/verdict-response provider and reported-model
-    identities, retaining observed
-    and unobserved coverage and causes. Its rate is [null] without a complete
-    pair. Submission identity does not identify every model or collaborator
-    that authored an artifact; identity diversity does not establish weight
-    differences or statistical independence. [unreadable_record_count] is the
-    number of rows in the window that {!stored_record_of_json} refused; no
-    other count includes them. *)

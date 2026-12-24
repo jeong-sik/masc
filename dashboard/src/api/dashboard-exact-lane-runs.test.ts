@@ -144,6 +144,18 @@ describe('fetchExactLaneRuns', () => {
     expect(requests[1]!.laneId ?? null).toBeNull()
   })
 
+  it('lists a run of a lane this build has no words for under its id', async () => {
+    const run = {
+      runKind: 'EXACT_OUTPUT', runId: 'sample', lane: 'lane_of_a_newer_server', subjectId: null,
+      actor: 'fixture', startedAt: 100, cursor: encodeLaneRunCursor({ startedAt: 100, runId: 'sample' }),
+      status: 'RUNNING', failure: null, elapsedSeconds: null, selectedSlot: null, completionOrigin: null,
+      usage: null, persistenceFailure: null, slotObservations: null,
+    }
+    const laneRunsPage = { generatedAt: '2026-09-08T00:00:00Z', count: 1, total: 1, hasMore: false, nextCursor: null, runs: [run] }
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: { laneRunsPage } })))
+    expect((await fetchExactLaneRuns()).runs[0]?.lane).toBe('lane_of_a_newer_server')
+  })
+
   it.each([null, 0, 0.125])('preserves usage with costUsd=%s on both GraphQL reads', async costUsd => {
     const usage = { inputTokens: 7, outputTokens: 4, cacheCreationInputTokens: 2, cacheReadInputTokens: 1 }
     const run = {
@@ -224,19 +236,6 @@ describe('parseExactLaneRunsResponse', () => {
       status: 'succeeded',
       selectedSlot: 'auto-judge-primary',
     })
-  })
-
-  it('rejects an unknown lane instead of guessing', () => {
-    expect(() => parseExactLaneRunsResponse({
-      generated_at: '2026-08-06T00:00:00Z',
-      count: 1,
-      total: 1,
-      has_more: false,
-      runs: [{
-        run_kind: 'exact_output', run_id: 'x', lane: 'mystery', subject_id: 's', actor: 'a',
-        started_at: 1, status: 'running',
-      }],
-    })).toThrow('unknown value')
   })
 
   // A listing row carries no payload at all, so a payload field appearing in

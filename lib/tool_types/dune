@@ -3,8 +3,7 @@
 ; dependency.
 ;
 ; Typed model content uses the leaf llm_provider types; no Agent Core runtime
-; dependency is introduced. (Tool_args.mli's Tool_local_runtime_core reference
-; is a single OCamldoc cross-reference comment, not a code dep).
+; dependency is introduced.
 ; (wrapped false) keeps bare `Tool_args` / `Tool_result` so all
 ; 1156 external refs (Tool_args 161 bare + 4 wrapped, Tool_result
 ; 969 bare + 22 wrapped) need only the 26 wrapped refs sed'd to bare.

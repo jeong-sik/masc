@@ -104,9 +104,37 @@ let owner = function
 
 let step_of which step =
   let list = owner which in
-  Say.make
-    ~ko:(Printf.sprintf "%s %d번" list.ko (step + 1))
-    ~en:(Printf.sprintf "number %d of %s" (step + 1) list.en)
+  match which with
+  | Wire_models_write.In_seat _ -> list
+  | In_order _ | In_job _ ->
+      Say.make
+        ~ko:(Printf.sprintf "%s %d번" list.ko (step + 1))
+        ~en:(Printf.sprintf "number %d of %s" (step + 1) list.en)
+
+let lone_step : Wire_models_write.lone_step -> Say.t = function
+  | In_an_order { order; step } -> step_of (In_order order) step
+  | In_a_job { job; step } -> step_of (In_job job) step
+  | In_a_seat seat -> owner (In_seat seat)
+
+let place ({ owner = which; step } : Wire_models_answer.place) =
+  match which, step with
+  | None, _ -> None
+  | Some which, None -> Some (owner which)
+  | Some which, Some step -> Some (step_of which step)
+
+(* As many as a person still reads one by one. *)
+let most_places = 3
+
+let places ?(most = most_places) all =
+  let count = List.length all in
+  let said = if count > most then List.take (most - 1) all else all in
+  let names = Say.concat ~sep:", " said in
+  match count - List.length said with
+  | 0 -> names
+  | rest ->
+      Say.make
+        ~ko:(Printf.sprintf "%s 외 %d곳" names.ko rest)
+        ~en:(Printf.sprintf "%s and %d more" names.en rest)
 
 let service (settings : Wire_models.t) name =
   List.find_map
@@ -122,11 +150,36 @@ let account_named (settings : Wire_models.t) name =
         (List.find_opt (fun (a : account) -> String.equal a.name name) s.accounts))
     settings.services
 
+let scope_of settings name =
+  Option.bind (account_named settings name) (fun (_, (account : account)) -> account.scope_id)
+
 let account settings name =
   Option.fold ~none:name ~some:(fun (_, (a : account)) -> a.label)
     (account_named settings name)
 
 let joined names = String.concat " " (List.map (fun name -> "「" ^ name ^ "」") names)
+
+let spread_over_accounts =
+  Say.make ~ko:"Keeper를 이 계정들에 나눠 둡니다." ~en:"Keepers are spread over these accounts."
+
+let key_left account =
+  Say.make
+    ~ko:
+      (Printf.sprintf
+         "「%s」 계정의 키는 이 컴퓨터에 남아 있습니다. 다른 곳에서 쓰지 않으면 키를 만든 곳에서 폐기하세요."
+         account)
+    ~en:
+      (Printf.sprintf
+         "The key of “%s” is still on this computer. If nothing else uses it, revoke it where \
+          it was made."
+         account)
+
+let only_where_chosen =
+  Say.make ~ko:"이 계정을 직접 고른 칸에서만 부릅니다." ~en:"Only steps that name it call it."
+
+let choose_again =
+  Say.make ~ko:"고르던 것이 없어졌습니다. ↑↓ 로 다시 고르세요."
+    ~en:"What you had chosen is gone. Choose again with ↑↓."
 
 let contains text word =
   let last = String.length text - String.length word in
@@ -176,29 +229,52 @@ let tokens count =
     Printf.sprintf "%.0fk" (Float.of_int count /. Float.of_int thousand)
   else string_of_int count
 
+(* The particle goes by how the last letter is read. *)
+let to_tokens count =
+  if count >= million then tokens count ^ "으로"
+  else if count >= thousand then tokens count ^ "로"
+  else tokens count ^ " 토큰으로"
+
+let rec without_last_zeros digits =
+  let last = String.length digits - 1 in
+  if last >= 0 && Char.equal digits.[last] '0' then
+    without_last_zeros (String.sub digits 0 last)
+  else digits
+
+(* The point moves over the digits as they are written. Multiplied as a float,
+   2.01M would not be a whole number. *)
 let read_tokens text =
   let text = String.trim text in
   let text = String.concat "" (String.split_on_char ',' text) in
   let last = String.length text - 1 in
-  let digits, scale =
-    if last < 0 then (text, 1)
+  let number, places =
+    if last < 0 then (text, 0)
     else
       match text.[last] with
-      | 'k' | 'K' -> (String.sub text 0 last, thousand)
-      | 'm' | 'M' -> (String.sub text 0 last, million)
-      | _ -> (text, 1)
+      | 'k' | 'K' -> (String.sub text 0 last, 3)
+      | 'm' | 'M' -> (String.sub text 0 last, 6)
+      | _ -> (text, 0)
   in
-  let plain =
-    digits <> ""
-    && String.for_all (function '0' .. '9' | '.' -> true | _ -> false) digits
+  let whole, part =
+    match String.index_opt number '.' with
+    | None -> (number, "")
+    | Some point ->
+        ( String.sub number 0 point
+        , without_last_zeros
+            (String.sub number (point + 1) (String.length number - point - 1)) )
   in
-  match if plain then float_of_string_opt digits else None with
-  | None -> None
-  | Some value ->
-      let count = value *. Float.of_int scale in
-      if Float.is_integer count && count > 0.0 && count <= Float.of_int max_int
-      then Some (Float.to_int count)
-      else None
+  let digits = whole ^ part in
+  let zeros = places - String.length part in
+  let is_digit = function '0' .. '9' -> true | _ -> false in
+  if zeros < 0 || not (String.for_all is_digit digits) then None
+  else
+    match int_of_string_opt (digits ^ String.make zeros '0') with
+    | Some count when count > 0 -> Some count
+    | Some _ | None -> None
+
+let exact_tokens count =
+  let short = tokens count in
+  if read_tokens short = Some count then short else string_of_int count
 
 type clock = { now : float; tz_offset_sec : int }
 
@@ -209,14 +285,23 @@ let seconds_per_day = 86_400.0
 let english_months =
   [| "Jan"; "Feb"; "Mar"; "Apr"; "May"; "Jun"; "Jul"; "Aug"; "Sep"; "Oct"; "Nov"; "Dec" |]
 
-let at { now; tz_offset_sec } time =
-  let local unix = unix +. Float.of_int tz_offset_sec in
-  let day unix = Float.to_int (Float.floor (local unix /. seconds_per_day)) in
-  let target = Unix.gmtime (local time) in
+let local { tz_offset_sec; _ } unix = unix +. Float.of_int tz_offset_sec
+
+(* 0 for a time today, -1 for one yesterday. *)
+let days_ahead clock time =
+  let day unix = Float.to_int (Float.floor (local clock unix /. seconds_per_day)) in
+  day time - day clock.now
+
+let is_today clock time = Int.equal (days_ahead clock time) 0
+
+let at clock time =
+  let days = days_ahead clock time in
+  let target = Unix.gmtime (local clock time) in
   let clock = Printf.sprintf "%02d:%02d" target.tm_hour target.tm_min in
-  match day time - day now with
+  match days with
   | 0 -> Say.literal clock
   | 1 -> Say.make ~ko:("내일 " ^ clock) ~en:("tomorrow " ^ clock)
+  | -1 -> Say.make ~ko:("어제 " ^ clock) ~en:("yesterday " ^ clock)
   | _ ->
       Say.make
         ~ko:(Printf.sprintf "%d월 %d일 %s" (target.tm_mon + 1) target.tm_mday clock)

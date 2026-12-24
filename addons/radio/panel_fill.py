@@ -34,7 +34,7 @@ def offers(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float, key
             return
         if not timed_only and air._late_panel_report(ch, key, now, preparing=question):
             report = air._report(ch, now, room.material, use=ReportUse.OBSERVE if view.observe else ReportUse.PLAYOUT)
-            if report and (room.material is None or report.duration <= room.material):
+            if report:
                 yield report
                 return
     if timed_only:

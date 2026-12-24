@@ -63,7 +63,6 @@ let receipt_kind (receipt : State.transition_receipt) =
   | State.Ack_source_terminal value ->
     (match value.source_receipt with
      | State.Turn_completed -> "ack_turn_completed"
-     | State.Fusion_terminal _ -> "ack_fusion_terminal"
      | State.Hitl_terminal _ -> "ack_hitl_terminal")
 
 let receipt_to_json (receipt : State.transition_receipt) =

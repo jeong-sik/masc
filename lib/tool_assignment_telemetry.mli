@@ -14,8 +14,9 @@
     base path in force when an event is emitted. A server's base path never
     moves; when a test executable's does, the store is reopened under the new
     base path and the index below starts over with it.
-    In-memory index: immutable atomic agent_id → latest assignment_id snapshot
-    (survives lookups but not server restarts; rebuild via [warm_up]). *)
+    In-memory index: immutable atomic agent_id → latest assignment_id
+    snapshot. It starts empty with the process; a call links to an assignment
+    emitted since. *)
 
 type assignment_id = string
 
@@ -26,36 +27,6 @@ type error_kind = Telemetry_eio.error_kind
 val error_kind_of_string : string -> error_kind option
 (** Convert a wire/log label into an internal error-kind value; [None] for a
     blank label. *)
-
-val error_kind_to_string : error_kind -> string
-(** Convert an internal error-kind value back to the public wire label. *)
-
-type tool_event =
-  | Assigned of {
-      assignment_id : assignment_id;
-      agent_id : string;
-      profile : string;
-      tool_list : string list;
-      config_hash : string;
-      reason : string;
-      timestamp : float;
-    }
-  | Called of {
-      assignment_id : assignment_id;
-      tool_name : string;
-      arguments_hash : string;
-      source : string;
-      timestamp : float;
-    }
-  | Completed of {
-      assignment_id : assignment_id;
-      tool_name : string;
-      success : bool;
-      duration_ms : float;
-      error_kind : error_kind option;
-      timestamp : float;
-    }
-
 
 (** Emit an [Assigned] event, update the in-memory agent→assignment index,
     and return the generated [assignment_id].
@@ -94,14 +65,6 @@ val emit_completed :
 
 (** Look up the most recent [assignment_id] for an agent. *)
 val find_latest_assignment_id : agent_id:string -> assignment_id option
-
-(** Read up to [n] recent events from disk (newest first). *)
-val read_recent : n:int -> (tool_event list, string) Result.t
-
-(** Rebuild the in-memory agent→assignment index from existing disk records.
-    Runtime startup currently relies on fresh assignment events; callers that
-    need historical linkage must invoke this function explicitly. *)
-val warm_up : unit -> unit
 
 (** Clear in-memory state (for testing). Does not touch disk. *)
 val reset_for_testing : unit -> unit

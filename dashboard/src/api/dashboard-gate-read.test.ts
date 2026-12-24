@@ -24,13 +24,13 @@ import {
   readDashboardGateQueue,
   readDashboardGateRaw,
 } from './dashboard-gate-read'
+import { parseGraphqlRequest } from '../test-support/graphql-request'
 import {
   gqlDashboardGateData,
   gqlDashboardGatePendingItem,
   gqlDashboardGateResolvedItem,
   gqlDashboardGateQueueData,
   gqlDashboardGateQueueUnavailableData,
-  parseGateGraphqlRequest,
 } from '../test-support/gate-graphql'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -156,7 +156,7 @@ describe('Query.dashboardGate Relay contract', () => {
     let seenVars: Record<string, unknown> = {}
     const sha = 'a'.repeat(64)
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      seenVars = parseGateGraphqlRequest(input, init)?.vars ?? {}
+      seenVars = parseGraphqlRequest(input, init)?.vars ?? {}
       return jsonResponse({
         data: gqlDashboardGateData({
           approvalQueue: {

@@ -13,7 +13,6 @@
 
 type operation =
   | Agent_card
-  | Agent_fitness
   | Get_metrics
 [@@deriving enumerate]
 (** Closed vocabulary routed by [Tool_agent.dispatch]. *)

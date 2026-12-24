@@ -261,6 +261,24 @@ let test_authored_name_and_directory_binding () =
     ]
 ;;
 
+(* The sentence is what the Skills screens print. *)
+let test_a_diagnostic_prints_names_as_written () =
+  List.iter
+    (fun (declared, directory, expected) ->
+      Alcotest.(check string)
+        expected
+        expected
+        (Skill_document.diagnostic_to_string
+           (Skill_document.Name_mismatch { declared; directory })))
+    [ ( "검토-절차"
+      , "노트"
+      , {|SKILL.md name "검토-절차" does not match directory "노트"|} )
+    ; ( "a\"b\nc"
+      , "d\\e"
+      , {|SKILL.md name "a\"b\nc" does not match directory "d\\e"|} )
+    ]
+;;
+
 let test_authored_keeps_document_validation () =
   List.iter
     (fun contents ->
@@ -341,6 +359,10 @@ let () =
             "authored keeps document validation"
             `Quick
             test_authored_keeps_document_validation
+        ; Alcotest.test_case
+            "a diagnostic prints names as written"
+            `Quick
+            test_a_diagnostic_prints_names_as_written
         ; Alcotest.test_case "blank values" `Quick test_blank_values
         ] ) ]
 ;;

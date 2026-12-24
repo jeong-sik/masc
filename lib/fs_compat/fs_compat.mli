@@ -522,6 +522,19 @@ val load_file : string -> string
     names for one inode do not share a mutex. *)
 val load_file_locked : string -> string
 
+(** [Unix.lstat] under that same mutex, so no append of this process is half
+    done: a write gives a file its new times before its new length, and a
+    plain [lstat] between the two reads like a same-length edit. Appends made
+    by another process are not waited for. Dispatch and cancellation follow
+    {!load_file_locked}; raises [Unix.Unix_error] as [lstat] does. *)
+val lstat_between_appends : string -> Unix.stats
+
+module Lstat_between_appends_for_testing : sig
+  val with_before_lock : (string -> unit) -> (unit -> 'a) -> 'a
+  (** Call the first argument with the path each time {!lstat_between_appends}
+      is about to take the append mutex, on the caller. *)
+end
+
 (** Read binary physical lines to EOF under that same mutex, in reverse file
     order. The final unterminated line is included; no JSON parsing, blank-line
     filtering, history cap or missing-file default is applied. Uses
@@ -1131,58 +1144,6 @@ val create_capability_directory_exclusive
 
 val capability_write_error_to_string : capability_write_error -> string
 
-type create_file_failure =
-  | Target_rejected of capability_publication_target_error
-  | Registry_failed of Publication_recovery.registry_error
-  | Lane_failed of Publication_recovery.lane_open_error
-  | Publication_failed of capability_write_error
-  | Lane_release_failed of {
-      value : (unit, capability_write_error) result;
-      release_failure : Publication_recovery.lane_release_failure;
-    }
-
-type create_file_error =
-  | Create_failed of create_file_failure
-  | Boundary_failed of {
-      observed : (unit, create_file_failure) result option;
-      failure : Eio.Exn.with_bt;
-    }
-
-val create_file_error_target_effect
-  : create_file_error -> capability_write_target_effect option
-(** [None] means no target-effect evidence was received. Preparation errors do
-    not establish the destination's state. Original publication results remain
-    available through lane-release and subsequent path-boundary failures. *)
-
-val create_file_error_to_string : create_file_error -> string
-
-type create_file_cancellation
-val create_file_cancellation : exn -> create_file_cancellation option
-(** Structural cancellation evidence retaining the original exception, including
-    nested publication/recovery/cleanup failures. This does not consume it. *)
-
-val create_file_cancellation_effect
-  : create_file_cancellation -> capability_write_target_effect option
-(** [None] is unobserved, never proof of an unchanged destination. *)
-
-val create_file_cancellation_to_string : create_file_cancellation -> string
-
-(** Path boundary for standalone file exports. The existing destination parent
-    owns the durable [fs-publication-recovery] registry. [owner] is a stable
-    caller identity reused on restart; recovery precedes publication. This uses
-    the same mandatory recovery access and staged exclusive writer as capability
-    callers. Recovery records are retained on uncertain outcomes, and cancellation
-    propagates with the original backtrace. A returned write or lane-release
-    failure is preserved even if later path cleanup fails. The destination
-    parent is not created by this function. *)
-val create_file_exclusive
-  : fs:Eio.Fs.dir_ty Eio.Path.t
-  -> owner:string
-  -> path:string
-  -> permissions:int
-  -> string
-  -> (unit, create_file_error) result
-
 val capability_write_operation_to_string : capability_write_operation -> string
 val capability_write_stage_to_string : capability_write_stage -> string
 
@@ -1432,12 +1393,6 @@ val fold_jsonl_lines
     [len], so one call never scales with file size. *)
 val read_slice : path:string -> from:int -> len:int -> string
 
-(** A slice under the same append mutex, only when the opened descriptor
-    is a regular file with the observed device and inode. Missing or replaced
-    entries return [None] without reading them. *)
-val read_slice_for_file :
-  file:Unix.stats -> path:string -> from:int -> len:int -> string option
-
 (** [fold_appended_lines ~path ~from ~init ~f] folds [f] over the raw
     non-blank, newline-terminated lines whose bytes start at offset
     [from], returning [(acc, boundary)] where [boundary] is the offset
@@ -1461,6 +1416,14 @@ val fold_appended_lines
 
 (** Whether the two observations can describe the same append-only file. *)
 val jsonl_append_only_successor : Unix.stats -> Unix.stats -> bool
+
+(** Whether the later look at this path is [prior] with rows appended. A new
+    time on an unchanged length is either an edit in place or an append caught
+    before its length was published. Only then is the file inspected again with
+    {!lstat_between_appends}: the append has its length by that time and the
+    edit still does not. The caller must not hold the append mutex. Raises
+    [Unix.Unix_error] when that second inspection fails. *)
+val jsonl_appended_since : string -> prior:Unix.stats -> Unix.stats -> bool
 
 type 'a appended_read =
   | Append_missing

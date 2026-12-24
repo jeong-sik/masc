@@ -9,6 +9,12 @@ type place = {
   step : int option;
 }
 
+(** What a name is of. *)
+type named =
+  | Order_name
+  | Account_name
+  | Model_name of { service : string }
+
 type places = {
   orders : string list;
   jobs : string list;
@@ -53,6 +59,11 @@ type refusal =
   | Order_exists of { order : string }
   | Order_absent of { order : string }
   | Model_in_use of { service : string; model : string; places : places }
+  | Differs_only_in_case of {
+      named : named;
+      name : string;
+      known : string;  (** The one the settings had, or the earlier of two new ones. *)
+    }
   | Already_connected of { account : string }
       (** The login, the key or the address belongs to this account. *)
   | Login_not_finished
@@ -73,11 +84,17 @@ type answer =
       revision : string;
       undo : undo option;
           (** [None] when no change can take the save back. *)
+      keys_left : string list;
+          (** The accounts that are gone while their key is still in its file. *)
       warnings : string list;  (** The server's own sentences. *)
       connected : connected option;  (** Of a [Connect]. *)
     }
   | Refused of refusal list
   | Revision_conflict  (** The file is not the one the change was made on. *)
+
+val renumber : (owner -> int -> int) -> refusal -> refusal
+(** The server numbers the steps of the lists it was sent. This gives the step it means
+    another number. *)
 
 val decode_saved : changes -> Yojson.Safe.t -> (answer, string) result
 (** The body of a 200 to these changes. *)

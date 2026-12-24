@@ -21,7 +21,7 @@ let decide = function
       (( Gate.Human_requested | Gate.Judge_requested | Gate.Auto_judge_unavailable _
        | Gate.Mode_state_invalid _ ) as reason) -> Run (Walk_declaration reason)
   | Gate.Would_be_unavailable
-      (( Gate.Queue_storage_unavailable _ | Gate.Approval_grant_unavailable _
+      (( Gate.Human_review_required | Gate.Queue_storage_unavailable _ | Gate.Approval_grant_unavailable _
        | Gate.Approval_grant_consumption_in_progress _ ) as reason) -> Refuse reason
 ;;
 

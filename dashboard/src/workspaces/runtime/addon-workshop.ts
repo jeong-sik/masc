@@ -1,10 +1,12 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type SyntheticEvent } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { formatTimestampKo } from '../../lib/format-time'
-import { costNote, matchesQuestion, steps, submissionNote, workshopRuns, type Progress, type WorkshopRun } from './addon-workshop-model'
+import { costNote, matchesQuestion, sameTopic, steps, submissionNote, workshopRuns, type Progress, type WorkshopRun } from './addon-workshop-model'
 import { requestKey, useQuestionRequest, useWriting, type QuestionTarget } from './addon-workshop-request'
 import { LibraryPanel, libraryOf, matches } from './addon-library'
 import './addon-workshop.css'
+import { WorkshopChecks } from './addon-workshop-checks'
+import { WorkshopDeliverySteps, WorkshopLinks, WorkshopPreviews } from './addon-workshop-preview'
 
 const stepNames = { intake: '접수', plan: '기획', make: '제작', review: '검수', result: '결과' }
 const stageNames = { waiting: '대기', assigned: '배정됨', processing: '처리 중', checking: '검수 중',
@@ -12,57 +14,150 @@ const stageNames = { waiting: '대기', assigned: '배정됨', processing: '처�
 const milestones = { started: '접수', review: '검수', repair: '수정', filed: '결과' }
 const deliveries = { pending: '알림 대기', reserved: '발송 확인 전', queued: '전송 대기열 접수', posted: '발송 확인' }
 
-function ProgressCard({ progress }: { readonly progress: Progress }) {
-  const discord = progress.discord
+function statusLabel({ step, kind, delivery }: Progress) {
+  if (kind !== 'checking') return stageNames[kind]
+  if (step === 'plan') return '조사·설계 검토 중'
+  if (step === 'make') return '초안 검사 중'
+  if (step === 'review' && delivery) return delivery.gate === 'passed' ? '완성본 검수 중' : '자동 검사 중'
+  return stageNames[kind]
+}
+
+function ProgressCard({ progress, target, run }: { progress: Progress; target: QuestionTarget; run: string | null }) {
+  const { discord, delivery } = progress
   return html`
     <section className="lw-progress" data-state=${progress.failed ? 'failed' : progress.kind} aria-label="진행 상황">
-      <div className="lw-row">
+      <div className="lw-row" role="status" aria-live="polite" aria-atomic="true">
         <b>${progress.headline}</b>
-        <span className="lw-status">${stageNames[progress.kind]}</span>
+        <span className="sr-only"> · 현재 단계 ${stepNames[progress.step]} · </span>
+        <span className="lw-status">${statusLabel(progress)}</span>
       </div>
-      <ol className="lw-steps" aria-label="현재 단계">
+      ${delivery ? html`<${WorkshopDeliverySteps} delivery=${delivery} failed=${progress.failed} closed=${progress.kind === 'closed'} />`
+      : progress.deliveryUnreadable ? html`<p className="lw-warning" role="status">업로드·게시 상태를 읽지 못했어요.</p>`
+      : html`<ol className="lw-steps" aria-label="현재 단계">
         ${steps.map((step, i) => html`
           <li key=${step} aria-current=${step === progress.step ? 'step' : undefined}>
             <span aria-hidden="true">${i + 1}</span>${stepNames[step]}
           </li>
         `)}
-      </ol>
+      </ol>`}
       <p>${progress.detail}</p>
-      ${progress.href && html`
-        <a className="lw-link" href=${progress.href} target="_blank" rel="noopener noreferrer">
-          공개 페이지 열기 · ${new URL(progress.href).hostname} ↗
-        </a>
-      `}
+      ${run && (progress.deliveryUnreadable || progress.deliveryConflict) && html`
+        <details><summary>서버 기록과 대조할 작업 번호</summary><code>${run}</code></details>`}
+      ${delivery?.service === 'disabled' && progress.kind !== 'closed' && html`
+        <p className="lw-warning">이 작업은 서버 제출이 꺼져 있어요. 진행 기록과 결과를 서버에 전송하지 않아요.</p>`}
+      <${WorkshopLinks} progress=${progress} run=${run} />
       ${discord && html`<p className="lw-delivery">Discord · ${milestones[discord.milestone]} ${deliveries[discord.delivery]}</p>`}
+      ${run && progress.checks && html`<${WorkshopChecks} target=${target} run=${run} checks=${progress.checks} />`}
     </section>
   `
 }
 
-function RecentRuns({ runs, current }: { readonly runs: readonly WorkshopRun[]; readonly current: string | null }) {
+// Native details hide their contents without unmounting them. Closing either history level
+// must release private records and cancel any read still in flight.
+function HistoryDetails({ summary, children }: { summary: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const toggle = (event: SyntheticEvent<HTMLDetailsElement>) => {
+    if (event.target === event.currentTarget) setOpen(event.currentTarget.open)
+  }
+  return html`<details onToggle=${toggle}>${summary}${open && children}</details>`
+}
+
+// The receipt and the confirmation always use the original text. Only a
+// question already in the work list gets a short heading.
+function questionTitle(topic: string) {
+  return topic.trim().split(/\r?\n|(?<=[?？])\s+/u, 1)[0]!
+}
+
+function OriginalQuestion({ topic }: { topic: string }) {
+  if (questionTitle(topic) === topic.trim()) return null
+  return html`
+    <details className="lw-original">
+      <summary>질문 전체</summary>
+      <p>${topic}</p>
+    </details>
+  `
+}
+
+// Keep the work number off unique summaries. The observation time changes
+// on refresh and cannot distinguish two questions reliably.
+function workNumbers(runs: readonly WorkshopRun[]) {
+  const groups = new Map<string, string[]>()
+  for (const { topic, progress, id } of runs) {
+    const key = JSON.stringify([questionTitle(topic), progress.kind, progress.headline]).normalize('NFC').replace(/\s+/gu, ' ')
+    const ids = groups.get(key)
+    if (ids) ids.push(id)
+    else groups.set(key, [id])
+  }
+  const labels = new Map<string, string>()
+  for (const ids of groups.values()) {
+    if (ids.length < 2) continue
+    const ends = ids.map(id => Array.from(id).slice(-8).join(''))
+    const distinct = new Set(ends).size === ends.length
+    ids.forEach((id, i) => labels.set(id, distinct && ends[i] !== id ? `…${ends[i]}` : id))
+  }
+  return labels
+}
+
+function WorkNumber({ label }: { label?: string }) {
+  return label ? html`<small>작업 번호 · ${label}</small>` : null
+}
+
+function RunList({ runs, target, numbers }: {
+  runs: readonly WorkshopRun[]; target: QuestionTarget; numbers: ReadonlyMap<string, string>
+}) {
+  return html`
+    <ul className="lw-list lw-runs">
+      ${runs.map(({ id, topic, progress }) => html`
+        <li key=${id}>
+          <${HistoryDetails} summary=${html`
+            <summary className="lw-run-summary">
+              <b>${questionTitle(topic)}</b>
+              <small data-attention=${progress.failed || progress.kind === 'blocked' || undefined}>
+                ${statusLabel(progress)} · ${progress.headline}${progress.preview && ' · 제작본 있음'}
+              </small>
+              <${WorkNumber} label=${numbers.get(id)} />
+            </summary>
+          `}>
+            <${OriginalQuestion} topic=${topic} />
+            <${ProgressCard} progress=${progress} target=${target} run=${id} />
+          <//>
+        </li>
+      `)}
+    </ul>
+  `
+}
+
+function RecentRuns({ runs, current, target }: { runs: readonly WorkshopRun[]; current: string | null; target: QuestionTarget }) {
   const others = runs.filter(run => run.id !== current)
   if (!others.length) return null
-  const active = others.find(run => run.progress.kind !== 'closed') ?? others[0]!
-  const showCurrent = current === null
-  const list = others.filter(run => !showCurrent || run.id !== active.id)
+  const numbers = workNumbers(others)
+  const active = others.filter(run => run.progress.kind !== 'closed')
+  const featured = current === null ? active[0] ?? others[0] : null
+  const pending = active.filter(run => run !== featured)
+  const closed = others.filter(run => run !== featured && run.progress.kind === 'closed')
+  const saved = closed.filter(run => run.progress.preview).length
   return html`
     <div className="lw-recent">
-      ${showCurrent && html`
-        <div className="lw-row"><h3>최근 작업</h3><small>${formatTimestampKo(active.observedAt)} 기준</small></div>
-        <b className="lw-topic">${active.topic}</b>
-        <${ProgressCard} progress=${active.progress} />
+      ${featured && html`
+        <div className="lw-row">
+          <h3>${active.length ? '진행 중인 작업' : '최근 종료한 작업'}</h3>
+          <small>${formatTimestampKo(featured.observedAt)} 기준</small>
+        </div>
+        <div key=${`topic:${featured.id}`}>
+          <b className="lw-topic">${questionTitle(featured.topic)}</b>
+          <${WorkNumber} label=${numbers.get(featured.id)} />
+          <${OriginalQuestion} topic=${featured.topic} />
+        </div>
+        <${ProgressCard} key=${`progress:${featured.id}`} progress=${featured.progress} target=${target} run=${featured.id} />
       `}
-      ${list.length > 0 && html`
-        <details>
-          <summary>${showCurrent ? '다른 작업' : '최근 작업'} ${list.length}건</summary>
-          <ul className="lw-list">
-            ${list.map(run => html`<li key=${run.id}>
-              <details>
-                <summary><b>${run.topic}</b><small>${run.progress.headline}</small></summary>
-                <${ProgressCard} progress=${run.progress} />
-              </details>
-            </li>`)}
-          </ul>
-        </details>
+      ${pending.length > 0 && html`
+        ${!featured && html`<h3>진행 중인 다른 작업</h3>`}
+        <${RunList} numbers=${numbers} runs=${pending} target=${target} />
+      `}
+      ${closed.length > 0 && html`
+        <${HistoryDetails} summary=${html`<summary>종료한 작업 ${closed.length}건${saved > 0 && ` · 제작본 ${saved}건`}</summary>`}>
+          <${RunList} numbers=${numbers} runs=${closed} target=${target} />
+        <//>
       `}
     </div>
   `
@@ -95,12 +190,21 @@ function WorkshopSession(props: Props) {
   const runId = receipt?.state === 'confirmed' || receipt?.state === 'unknown' ? receipt.run : null
   const current = runId ? runs.find(row => row.id === runId) : undefined
   const conflict = !!current && !!attempt && !matchesQuestion(current, attempt.request)
-  const progress = conflict ? null : current?.progress ?? (receipt?.state === 'confirmed' ? receipt.archived : null)
+  // A conflicting receipt cannot resolve the request. The same question's
+  // local work can still be inspected without presenting a transfer or link.
+  const localOnly = conflict && current && attempt && sameTopic(current.topic, attempt.request.action.topic) &&
+    (current.progress.deliveryUnreadable || current.progress.deliveryConflict)
+  const progress = conflict && !localOnly ? null : current?.progress ?? (receipt?.state === 'confirmed' ? receipt.archived : null)
   const ended = progress?.kind === 'closed'
   const editing = !attempt && !reviewing
   const browsing = page === 'library'
   const sources = props.coverage?.filter(item => item.incarnation === library?.origin)
   const stale = library && (!sources || sources.length !== 1 || sources[0]?.complete !== true)
+  // The snapshot also includes other installations and their input sources.
+  // Only the host's status for this instance describes its last observation.
+  const observations = props.coverage?.filter(item =>
+    item.source_id === instance.instance_id && item.incarnation === instance.instance_id)
+  const observed = observations?.length === 1 && observations[0]?.complete === true
   const history = page === 'history'
   const composing = !browsing && !history
   const related = library && draft.trim() && editing ? matches(library, draft).filter(item => item.href).slice(0, 3) : []
@@ -156,9 +260,14 @@ function WorkshopSession(props: Props) {
   const pending = runs.filter(run => run.progress.kind !== 'closed').length
   return html`
     <section className="lw-shell" aria-label="질문 작업실" data-testid="addon-workshop">
+      <${WorkshopPreviews} target=${props} current=${conflict ? null : runId} progress=${progress} runs=${runs}>
       <div className="lw-hero">
         <div className="lw-row">
-          <span className="lw-name">${instance.title}</span>
+          <div className="lw-name">${instance.title}
+            <small data-disabled=${offer.scope === 'external_review_only' || undefined}>
+              ${offer.scope === 'external_review_only' ? '새 의뢰 · 서버 제출 꺼짐' : '새 의뢰 · 서버 제출 켜짐'}
+            </small>
+          </div>
           <button type="button" className="lw-link" onClick=${props.showSettings}>연결과 설정 ↓</button>
         </div>
         <div role="group" aria-label="작업실 메뉴" className="lw-switch">
@@ -166,20 +275,27 @@ function WorkshopSession(props: Props) {
           <button type="button" aria-pressed=${composing}
             onClick=${() => setPage('make')}>${attempt ? '내 질문' : '새로 만들기'}</button>
           <button type="button" aria-pressed=${history} onClick=${() => setPage('history')}>진행 상황
-            ${pending > 0 && html`<span className="lw-count">${pending}</span>`}
+            ${observed && pending > 0 && html`<span className="lw-count">${pending}</span>`}
           </button>
         </div>
         ${props.unavailable && html`<p className="lw-warning" role="status">${props.unavailable}</p>`}
         ${stale && (browsing || related.length > 0) && html`<p role="status" className="lw-warning">최근 문서를 모두 확인하지 못했습니다. 이전 목록을 표시합니다.</p>`}
+        ${!browsing && !observed && (history || !attempt || !!current || (!library && runs.length > 0)) && html`
+          <div className="lw-row">
+            <p className="lw-warning" aria-live="polite">${runs.length
+              ? '최신 작업 목록을 확인하지 못했습니다. 마지막으로 확인한 기록만 표시합니다.'
+              : '작업 목록을 확인하지 못했습니다. 같은 질문을 다시 의뢰하기 전에 목록을 다시 읽어 주세요.'}</p>
+            ${!history && html`<button type="button" className="btn-ghost" onClick=${props.refresh}>작업 목록 다시 읽기</button>`}
+          </div>`}
         ${browsing ? html`<${LibraryPanel} library=${library} query=${query} change=${setQuery}
           refresh=${props.refresh} draft=${enabled && editing ? begin : null} />`
-        : history && !attempt ? html`
+        : history ? html`
           <div className="lw-row">
             <h2>진행 상황</h2>
             <button type="button" className="btn-ghost" onClick=${props.refresh}>다시 읽기</button>
           </div>
-          <p>${runs.length ? `진행·확인 대기 ${pending}건 · 종료 ${runs.length - pending}건`
-            : '지금 표시할 작업이 없습니다. 새로 만들기에서 질문을 작성하세요.'}</p>
+          ${observed && runs.length > 0 ? html`<p>진행·확인 대기 ${pending}건 · 종료 ${runs.length - pending}건</p>`
+            : observed && html`<p>이번 조회에 표시할 작업 기록이 없습니다.</p>`}
         ` : editing ? html`
           <form onSubmit=${(e: FormEvent) => { e.preventDefault(); if (canReview) setReviewing(true) }}>
             <h2><label htmlFor=${inputId}>${offer.title}</label></h2>
@@ -232,8 +348,8 @@ function WorkshopSession(props: Props) {
           <b className="lw-topic">${attempt.request.action.topic}</b>
           <div role="status" aria-atomic="true">
             ${message && html`<p>${message}</p>`}
-            ${progress && html`<${ProgressCard} progress=${progress} />`}
           </div>
+          ${progress && html`<${ProgressCard} progress=${progress} target=${props} run=${runId} />`}
           <details><summary>요청 번호 확인</summary><code>${attempt.request.request_id}</code>
             ${runId && html`<div>작업 <code>${runId}</code></div>`}
           </details>
@@ -262,7 +378,8 @@ function WorkshopSession(props: Props) {
           </button>
         </li>`)}</ul>
       </section>`}
-      ${!browsing && (history || !library) && html`<${RecentRuns} runs=${runs} current=${runId} />`}
+      ${!browsing && (history || !library) && html`<${RecentRuns} runs=${runs} current=${history ? null : runId} target=${props} />`}
+      <//>
     </section>
   `
 }

@@ -304,10 +304,6 @@ let add_routes ~sw ~clock router =
 
   |> Server_connector_inputs.add_routes
 
-  (* What one Keeper is waiting on a human for. *)
-  |> Server_route.get (Server_route.Tool { tool_name = "masc_ask_status" }) "/api/v1/keepers/asks" (fun state request reqd ->
-         Server_routes_http_keeper_asks.handle_keeper_asks_list ~sw ~clock state request reqd)
-
   (* Answers a Keeper's question. D4: Person Keeper Owner-only (Admin DENIED);
      Operator Keeper Admin-only. *)
   |> Server_route.post (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/ask-answer"
@@ -613,22 +609,6 @@ let add_routes ~sw ~clock router =
                    ~sw ~clock state req reqd body_str
                )
              ) request reqd
-       | Keeper_api.Keeper_post_fusion ->
-           let handle state _actor req reqd =
-             Http.Request.read_body_async reqd (fun body_str ->
-               Keeper_api.handle_keeper_fusion_post state req reqd body_str)
-           in
-           (match keeper_name_of_subpath path with
-            | Some keeper ->
-              Server_auth_gate_wrappers.with_keeper_subpath_auth
-                ~scope:Server_auth_context.Private_mutate
-                ~keeper
-                handle
-                request reqd
-            | None ->
-              Server_auth_gate_wrappers.with_tool_auth ~tool_name:"masc_fusion"
-                (fun state req reqd -> handle state "" req reqd)
-                request reqd)
        | Keeper_api.Keeper_post_operator_note ->
            with_subpath_keeper_or_admin
              ~scope:Server_auth_context.Operator_admin

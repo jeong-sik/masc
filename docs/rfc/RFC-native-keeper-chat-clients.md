@@ -207,7 +207,7 @@ Dashboard·TUI 를 생성 타입으로 옮기는 일은 이 RFC 밖이다(§3).
 - 처음 실행할 때 사람이 서버 URL 과 자격을 넣는다. 자격은 둘 중 하나다.
   - **이 컴퓨터의 masc 작업 폴더.** 앱은 `<작업 폴더>/.masc/auth/local-operator.key` 로 `POST /api/v1/auth/local-login` 을 불러 세션 쿠키(`__Host-masc_session`)와 `csrf_token` 을 받는다.
     - 요청마다 쿠키와 `Origin` 을 보내고, 바꾸는 요청에는 `x-masc-csrf-token` 도 보낸다.
-    - TUI 와 같은 길이다(`lib/masc_tui/app/cmd_executor.ml` `try_local_login_refresh`, `lib/masc_tui/net/http_client.ml`). CSRF 값은 TUI 처럼 계산하지 않고 local-login 응답의 `csrf_token` 을 쓴다(`lib/auth/login_routes.ml`).
+    - TUI 와 같은 길이다(`lib/masc_tui/app/local_operator_login.ml` `try_local_login_refresh`, `lib/masc_tui/net/http_client.ml`). CSRF 값은 TUI 처럼 계산하지 않고 local-login 응답의 `csrf_token` 을 쓴다(`lib/auth/login_routes.ml`).
     - local-login 은 loopback 연결만 받는다(`lib/auth/login_routes.ml` `local_request`). 앱은 주소가 loopback 이 아니면 키를 보내지 않는다.
     - 세션은 메모리에만 둔다. 401 이면 한 번 다시 로그인한다.
   - **토큰(bearer).** 운영자 Keeper 대화에는 쓸 수 없다(§1.1). 사람 Keeper 와 이 컴퓨터 밖의 클라이언트는 §5 Q6 이다.

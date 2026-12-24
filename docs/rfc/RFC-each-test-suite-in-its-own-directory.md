@@ -60,7 +60,6 @@ dune 은 어느 stanza 의 `(modules ...)` 에도 없는 `.ml` 을 경고 없이
 ### 옮길 때 걸리는 것
 
 - **같이 쓰는 모듈**: `test/dune:524` 의 347개 묶음은 `test_keeper_state_machine_preconditions` 와 `test_operator_control_confirm` 을 묶음 안 이름들이 같이 써요. `test/stanzas/test_oidc_id_token_signature.inc` 의 묶음은 `oidc_id_token_vectors` 를 같이 써요. 디렉터리를 나누면 이 모듈은 library 가 돼야 해요.
-- **lib 모듈 복사**: `test/dune:2284-2285` 가 `../lib/server/server_full_health_refresh_state.ml(i)` 를 `test/` 로 복사하고, `test_server_runtime_bootstrap` 이 그 모듈을 자기 `(modules ...)` 에 넣어요(`test/dune:2289`).
 - **실행 디렉터리**: dune 은 시험을 그 stanza 의 디렉터리(sandbox 안의 `default/test`)에서 돌려요. `test/<name>/` 로 옮기면 작업 디렉터리가 한 단계 내려가요. deps 가 있는 이름이 674개이고, 코드에 `"../`·`"fixtures/`·`"./` 로 시작하는 경로 문자열이 있는 시험 파일이 144개예요. 이 144개를 다 읽지는 않았어요.
 - **다른 stanza 가 시험 실행 파일을 부르는 곳**: `test/dune` 의 rule 이 `%{exe:test_runtime_verification.exe}`, `%{exe:test_keeper_codex_current_context.exe}` 처럼 시험 실행 파일을 인자와 함께 돌려요. 옮기면 경로가 `test_x/test_x.exe` 로 바뀌어요.
 - **`(env)`**: `test/dune:487` 의 `(env (_ ...))` 는 하위 디렉터리에도 적용돼요. 장난감 프로젝트에서 `test/sub/` 의 시험이 `test/dune` 의 env-vars 를 받는 것을 확인했어요. 옮겨도 그대로예요.

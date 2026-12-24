@@ -33,29 +33,13 @@ let test_native_operation_roundtrip () =
   check bool "another captured turn has distinct tool ordinals" false
     (Identity.delivery_key_equal key (Identity.Operation_native {operation_id; continuation_id=other}))
 
-let test_fusion_roundtrip () =
-  let request_id =
-    Identity.Request_id.of_string "fus-async-test" |> expect_ok
-  in
-  let key = Identity.Fusion_run request_id in
-  let decoded =
-    Identity.delivery_key_to_yojson key
-    |> Identity.delivery_key_of_yojson
-    |> expect_ok
-  in
-  check bool "Fusion identity roundtrips" true
-    (Identity.delivery_key_equal key decoded);
-  check bool "Fusion namespace differs from operation" false
-    (Identity.delivery_key_equal key (Identity.Operation request_id))
-;;
-
 let test_connector_original_identity () =
   let event_id = Identity.Request_id.of_string "original-attention-event" |> expect_ok in
   let key = Identity.Connector_message event_id in
   let decoded = Identity.delivery_key_to_yojson key |> Identity.delivery_key_of_yojson |> expect_ok in
   check bool "same original connector event" true (Identity.delivery_key_equal key decoded);
   List.iter (fun other -> check bool "separate producer authority" false (Identity.delivery_key_equal key other))
-    [Identity.Operation event_id; Identity.Workspace_message event_id; Identity.Fusion_run event_id];
+    [Identity.Operation event_id; Identity.Workspace_message event_id];
   match Identity.delivery_key_of_yojson (`Assoc ["kind",`String "connector_message";
     "event_id",`String "original-attention-event"; "event_id",`String "changed"]) with
   | Error _ -> ()
@@ -247,7 +231,7 @@ let test_delivery_key_order_respects_identity () =
   let keys =
     List.concat_map (fun id ->
       let operation_id = request id in
-      [ Identity.Operation operation_id; Identity.Fusion_run operation_id
+      [ Identity.Operation operation_id
       ; Identity.Workspace_message operation_id; Identity.Connector_message operation_id
       ; Identity.Approval_lifecycle operation_id; Identity.Operator_reply operation_id
       ; Identity.Autonomous_turn (Ids.Turn_ref.make ~trace_id:id ~absolute_turn:1)
@@ -275,10 +259,6 @@ let () =
         ; test_case "delivery ordering respects identity" `Quick test_delivery_key_order_respects_identity
         ; test_case "operator reply row" `Quick test_operator_reply_row
         ; test_case "native operation roundtrip" `Quick test_native_operation_roundtrip
-        ; test_case
-            "Fusion run roundtrip"
-            `Quick
-            test_fusion_roundtrip
         ; test_case "connector original identity" `Quick test_connector_original_identity
         ; test_case
             "approval lifecycle roundtrip"

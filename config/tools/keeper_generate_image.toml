@@ -6,7 +6,8 @@ Generate one or more images from a text prompt using the active runtime or \
 an available image-generation backend (including auto-derived sibling provider \
 image endpoints). Persists every generated image to the unified attachment store, \
 returns attachment_id and url, and attaches the image pixels natively. Offered \
-only when at least one image-generation target is available."""
+when the settings declare an account that makes images; if none can be called, \
+the error names each one and why."""
 
 [[params]]
 name = "prompt"

@@ -109,6 +109,7 @@ let display_file_float value =
 ;;
 
 let unset_display = "(none)"
+let derived_display = "(derived)"
 
 let display_string_option = function
   | Some value -> value
@@ -125,6 +126,7 @@ let is_unset_display (raw : string) : bool =
   let trimmed = String.trim raw in
   String.equal trimmed ""
   || String.equal trimmed unset_display
+  || String.equal trimmed derived_display
   || String.equal trimmed provider_default_display
 ;;
 
@@ -283,19 +285,6 @@ let all =
       ~consumers:[ "Keeper_msg_async submit lane" ]
       ~category:Turn
       "Seconds a submit waits for its lane before reporting it unavailable"
-  ; shipped_file_setting
-      ~range:(float_range ~min:0.05 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float
-                (Env_config_keeper.KeeperBootstrap.keeper_listener_retry_interval_sec ())))
-      ~env_name:Env_config_keeper.KeeperBootstrap.keeper_listener_retry_interval_sec_env
-      ~toml_key:Env_config_keeper.KeeperBootstrap.keeper_listener_retry_interval_sec_toml_key
-      ~value_kind:(Float Number_unit.Seconds_between)
-      ~consumers:[ "Server_bootstrap_loops lifecycle-listener retry" ]
-      ~category:Bootstrap
-      "Keeper lifecycle-listener retry interval in seconds"
   ; shipped_file_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_keeper.KeeperReactive.enabled ())))
       ~env_name:Env_config_keeper.KeeperReactive.enabled_env
@@ -589,26 +578,6 @@ let all =
       ~category:Operator
       "Maximum bytes the IDE workspace file endpoint serves in one response"
   ; shipped_file_setting
-      ~range:
-        (float_range
-           ~min:Env_config_runtime_services.Operator.refresh_interval_min_sec
-           ~max:Env_config_runtime_services.Operator.refresh_interval_max_sec
-           ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float (Env_config_runtime_services.Operator.refresh_interval_sec ())))
-      ~env_name:Env_config_runtime_services.Operator.refresh_interval_env
-      ~toml_key:Env_config_runtime_services.Operator.refresh_interval_toml_key
-      ~value_kind:(Float Number_unit.Seconds_between)
-      ~consumers:
-        [ "Server_dashboard_http_core_operator.operator_refresh_interval_s"
-        ; "Server_dashboard_http_core_snapshot_refresh"
-        ; "Server_dashboard_http_core_digest_refresh"
-        ]
-      ~category:Operator
-      "Failure-only retry interval for operator snapshot and digest loops, in seconds"
-  ; shipped_file_setting
       ~range:(float_range ~min:0.0 ())
       ~effective:
         (Reader
@@ -644,9 +613,9 @@ let all =
       ~env_name:Env_config_keeper.KeeperTurn.batch_limit_env
       ~toml_key:Env_config_keeper.KeeperTurn.batch_limit_toml_key
       ~value_kind:(Integer Number_unit.Count)
-      ~consumers:[ "Keeper_config.keeper_batch_limit"; "Keeper unified turn" ]
+      ~consumers:[ "Keeper_config.keeper_batch_limit"; "Server transition outbox recovery" ]
       ~category:Turn
-      "Maximum batch size processed by one keeper cycle"
+      "Keeper queues one server maintenance pass recovers deliveries for; it does not size a turn"
   ; shipped_file_setting
       ~range:
         (float_range
@@ -772,40 +741,6 @@ let all =
       ~category:Turn
       "Maximum durable queue selections admitted into one turn; the rest stay pending for a later turn (#29365)"
   ; shipped_file_setting
-      ~range:(int_range ~min:Env_config_keeper.KeeperSlackGuests.value_floor ())
-      ~effective:
-        (Reader
-           (fun () -> display_int (Env_config_keeper.KeeperSlackGuests.history_exchanges ())))
-      ~env_name:Env_config_keeper.KeeperSlackGuests.history_exchanges_env_key
-      ~toml_key:Env_config_keeper.KeeperSlackGuests.history_exchanges_toml_key
-      ~value_kind:(Integer Number_unit.Count)
-      ~consumers:[ "Slack guest walk runner"; "Keeper_slack_guest_conversation.recent" ]
-      ~category:Turn
-      "Newest exchanges of a Slack guest conversation one guest walk receives"
-  ; shipped_file_setting
-      ~range:(int_range ~min:Env_config_keeper.KeeperSlackGuests.value_floor ())
-      ~effective:
-        (Reader
-           (fun () -> display_int (Env_config_keeper.KeeperSlackGuests.history_bytes ())))
-      ~env_name:Env_config_keeper.KeeperSlackGuests.history_bytes_env_key
-      ~toml_key:Env_config_keeper.KeeperSlackGuests.history_bytes_toml_key
-      ~value_kind:(Integer Number_unit.Bytes)
-      ~consumers:[ "Slack guest walk runner"; "Keeper_slack_guest_conversation.recent" ]
-      ~category:Turn
-      "Bytes of a Slack guest conversation's newest exchanges one guest walk receives"
-  ; shipped_file_setting
-      ~range:(int_range ~min:Env_config_keeper.KeeperSlackGuests.value_floor ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_int (Env_config_keeper.KeeperSlackGuests.max_concurrent_walks ())))
-      ~env_name:Env_config_keeper.KeeperSlackGuests.max_concurrent_walks_env_key
-      ~toml_key:Env_config_keeper.KeeperSlackGuests.max_concurrent_walks_toml_key
-      ~value_kind:(Integer Number_unit.Count)
-      ~consumers:[ "Slack guest walk runner" ]
-      ~category:Turn
-      "Slack guest walks that run at once in this server"
-  ; shipped_file_setting
       ~range:(int_range ~min:Env_config_keeper.KeeperPatchWalks.value_floor ())
       ~effective:
         (Reader (fun () -> display_int (Env_config_keeper.KeeperPatchWalks.max_concurrent ())))
@@ -930,6 +865,24 @@ let all =
       ~consumers:[ "Env_config_keeper.KeeperMemoryOs"; "Keeper memory commits" ]
       ~category:Memory
       "Rendered current facts size in bytes that triggers a Keeper memory molt"
+  ; shipped_file_setting
+      ~range:(int_range ~min:1 ())
+      ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperMemoryOs.read_max_turns ())))
+      ~env_name:Env_config_keeper.KeeperMemoryOs.read_max_turns_env_key
+      ~toml_key:Env_config_keeper.KeeperMemoryOs.read_max_turns_toml_key
+      ~value_kind:(Integer Number_unit.Count)
+      ~consumers:[ "Env_config_keeper.KeeperMemoryOs"; "Librarian questions" ]
+      ~category:Memory
+      "Most unread turns one Librarian question carries; the rest are asked right after"
+  ; shipped_file_setting
+      ~range:(int_range ~min:1 ())
+      ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperMemoryOs.digest_max_bytes ())))
+      ~env_name:Env_config_keeper.KeeperMemoryOs.digest_max_bytes_env_key
+      ~toml_key:Env_config_keeper.KeeperMemoryOs.digest_max_bytes_toml_key
+      ~value_kind:(Integer Number_unit.Bytes)
+      ~consumers:[ "Env_config_keeper.KeeperMemoryOs"; "Keeper_memory_digest" ]
+      ~category:Memory
+      "Most bytes of a Keeper's own facts its turn is given; the rest are found by memory search"
   ; shipped_file_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_keeper.KeeperWikiContents.enabled ())))
       ~env_name:Env_config_keeper.KeeperWikiContents.enabled_env_key
@@ -1176,10 +1129,28 @@ let all =
       ~value_kind:(Float Number_unit.Seconds)
       ~consumers:
         [ "Keeper_chat_slack files of a Keeper's reply"
-        ; "Keeper_tool_in_process_runtime files a Keeper posts to Slack"
+        ; "Keeper_tool_surface_runtime files a Keeper posts to Slack"
         ]
       ~category:Transport
       "Seconds each request of a Slack file upload may take"
+  ; shipped_file_setting
+      ~range:(float_above 0.0)
+      ~effective:(Reader (fun () -> display_file_float (Env_config_discord.download_deadline_sec ())))
+      ~env_name:Env_config_discord.download_deadline_store_name
+      ~toml_key:Env_config_discord.download_deadline_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:[ "Server_discord_inbound_media files of an inbound Discord message" ]
+      ~category:Transport
+      "Seconds all the files of one inbound Discord message may take to be found and downloaded"
+  ; shipped_file_setting
+      ~range:(float_above 0.0)
+      ~effective:(Reader (fun () -> display_file_float (Env_config_discord.upload_timeout_sec ())))
+      ~env_name:Env_config_discord.upload_timeout_store_name
+      ~toml_key:Env_config_discord.upload_timeout_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:[ "Discord_rest_client files and voice messages in replies and approved posts" ]
+      ~category:Transport
+      "Seconds each Discord file or voice message request may take"
   ; shipped_file_setting
       (* Slack sends an event again when no acknowledgement comes in 3 s. *)
       ~range:(float_above ~max:3.0 0.0)
@@ -1319,7 +1290,7 @@ let all =
       ~env_name:Env_config_core.http_base_url_name
       ~exposure:(Toml_only Env_config_core.http_base_url_toml_key)
       ~value_kind:String
-      ~default:"(derived)"
+      ~default:derived_display
       ~consumers:
         [ "Server_bootstrap_http listener config"
         ; "Server_accounts login client preflight"
@@ -1489,34 +1460,6 @@ let all =
         (Reader
            (fun () ->
               display_file_float
-                (Env_config_runtime.Dashboard.full_health_refresh_timeout_sec_live ())))
-      ~env_name:(Env_setting.Float_knob.env_name Env_setting.Float_knob.Full_health_refresh_timeout_sec)
-      ~toml_key:(Env_setting.Float_knob.toml_key Env_setting.Float_knob.Full_health_refresh_timeout_sec)
-      ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:[ "Env_config_runtime.Dashboard"; "Server_routes_http_runtime" ]
-      ~category:Maintenance
-      "Timeout for a /health?full=1 cache refresh in seconds; floored at 1s"
-  ; shipped_file_setting
-      ~range:(int_range ~min:1 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_int
-                (Env_config_runtime.Dashboard.full_health_critical_failure_threshold_live ())))
-      ~env_name:
-        (Env_setting.Int_knob.env_name Env_setting.Int_knob.Full_health_critical_failure_threshold)
-      ~toml_key:
-        (Env_setting.Int_knob.toml_key Env_setting.Int_knob.Full_health_critical_failure_threshold)
-      ~value_kind:(Integer Number_unit.Count)
-      ~consumers:[ "Env_config_runtime.Dashboard"; "Server_routes_http_runtime" ]
-      ~category:Maintenance
-      "Consecutive /health?full=1 refresh failures before the critical counter fires; floored at 1"
-  ; shipped_file_setting
-      ~range:(float_range ~min:1.0 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float
                 (Env_config_runtime_services.ScheduleRunner.interval_sec_live ())))
       ~env_name:Env_config_runtime_services.ScheduleRunner.interval_env
       ~toml_key:Env_config_runtime_services.ScheduleRunner.interval_toml_key
@@ -1651,6 +1594,17 @@ let all =
       ~consumers:[ "Channel_gate.max_content_length" ]
       ~category:Transport
       "Largest inbound connector message in bytes; floored at 1"
+  ; shipped_file_setting
+      ~range:(float_above 0.0)
+      ~effective:
+        (Reader (fun () ->
+           display_file_float (Env_config_runtime.Transport.connector_preview_interval_sec ())))
+      ~env_name:Env_config_runtime.Transport.connector_preview_interval_store_name
+      ~toml_key:Env_config_runtime.Transport.connector_preview_interval_toml_key
+      ~value_kind:(Float Number_unit.Seconds_between)
+      ~consumers:[ "Keeper_chat_discord"; "Keeper_chat_slack" ]
+      ~category:Transport
+      "Seconds between coalesced message previews on Slack and Discord"
   ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:(Reader (fun () -> display_int (Env_config_runtime.Transport.max_body_bytes ())))
@@ -1856,7 +1810,7 @@ let all =
       ~env_name:"MASC_KEEPER_MICROVM_DNS"
       ~exposure:(Toml_only "sandbox.microvm_dns")
       ~value_kind:String
-      ~default:"(the host's first resolver)"
+      ~default:unset_display
       ~consumers:[ "Keeper_turn_sandbox_runtime microvm boot" ]
       ~category:Sandbox
       "Nameserver (an IP address) handed to a microVM guest on the default network. \
@@ -1870,7 +1824,6 @@ let all =
       ~value_kind:(Integer Number_unit.Count)
       ~consumers:
         [ "Keeper_turn_sandbox_runtime_start"
-        ; "Keeper_owned_job_backend"
         ; "Keeper_sandbox_read_backend"
         ; "Keeper_sandbox_control"
         ]
@@ -1882,7 +1835,7 @@ let all =
       ~env_name:Env_config_sandbox.Hardening.nofile_limit_env
       ~toml_key:Env_config_sandbox.Hardening.nofile_limit_toml_key
       ~value_kind:(Integer Number_unit.Count)
-      ~consumers:[ "Keeper_sandbox_runtime_setup"; "Keeper_owned_job_backend" ]
+      ~consumers:[ "Keeper_sandbox_runtime_setup" ]
       ~category:Sandbox
       "Soft and hard nofile limit inside hardened keeper containers"
   ; shipped_file_setting
@@ -1892,7 +1845,6 @@ let all =
       ~value_kind:String
       ~consumers:
         [ "Keeper_turn_sandbox_runtime_start"
-        ; "Keeper_owned_job_backend"
         ; "Keeper_sandbox_read_backend"
         ; "Keeper_sandbox_control"
         ]
@@ -1905,7 +1857,6 @@ let all =
       ~value_kind:String
       ~consumers:
         [ "Keeper_turn_sandbox_runtime_start"
-        ; "Keeper_owned_job_backend"
         ; "Keeper_sandbox_read_backend"
         ; "Keeper_sandbox_control"
         ]
@@ -2238,12 +2189,9 @@ let all =
       ~env_name:Env_config_runtime.Dashboard.keeper_action_stale_env
       ~toml_key:Env_config_runtime.Dashboard.keeper_action_stale_toml_key
       ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:
-        [ "Dashboard_execution_builders.build_continuity_briefs"
-        ; "Dashboard_execution_builders.next_policy_change_unix"
-        ]
+      ~consumers:[ "Server_dashboard_http_composite_claims" ]
       ~category:Dashboard
-      "Seconds after a live Keeper's last action at which the execution surface warns"
+      "Seconds a waiting Keeper with pending work may go without progress before a probe is advised"
   ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:
@@ -2268,33 +2216,6 @@ let all =
       ~category:Dashboard
       "How many tool-call rows one activity summary reads for one Keeper"
   ; shipped_file_setting
-      ~range:(float_range ~min:5.0 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float (Env_config_runtime.Dashboard.execution_timeout_sec ())))
-      ~env_name:Env_config_runtime.Dashboard.execution_timeout_env
-      ~toml_key:Env_config_runtime.Dashboard.execution_timeout_toml_key
-      ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:
-        [ "Server_dashboard_http_execution_surfaces"; "Dashboard_cache.max_wait_sec" ]
-      ~category:Dashboard
-      "Seconds one execution surface compute may take"
-  ; shipped_file_setting
-      ~range:(float_range ~min:1.0 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float
-                (Env_config_runtime.Dashboard.execution_trust_timeout_sec ())))
-      ~env_name:Env_config_runtime.Dashboard.execution_trust_timeout_env
-      ~toml_key:Env_config_runtime.Dashboard.execution_trust_timeout_toml_key
-      ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:
-        [ "Server_dashboard_http_execution_surfaces"; "Dashboard_cache.max_wait_sec" ]
-      ~category:Dashboard
-      "Seconds one execution-trust compute may take"
-  ; shipped_file_setting
       ~range:(float_range ~min:1.0 ())
       ~effective:
         (Reader
@@ -2303,52 +2224,9 @@ let all =
       ~env_name:Env_config_runtime.Dashboard.shell_timeout_env
       ~toml_key:Env_config_runtime.Dashboard.shell_timeout_toml_key
       ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:
-        [ "Server_dashboard_http_core"; "Server_dashboard_http_namespace_truth"
-        ; "Server_dashboard_snapshot_sources"; "Dashboard_cache.max_wait_sec" ]
+      ~consumers:[ "Server_dashboard_snapshot_sources" ]
       ~category:Dashboard
       "Seconds one full shell render may take"
-  ; shipped_file_setting
-      ~range:(float_range ~min:0.5 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float
-                (Env_config_runtime.Dashboard.shell_light_timeout_sec ())))
-      ~env_name:Env_config_runtime.Dashboard.shell_light_timeout_env
-      ~toml_key:Env_config_runtime.Dashboard.shell_light_timeout_toml_key
-      ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:[ "Server_dashboard_http_core"; "Dashboard_cache.max_wait_sec" ]
-      ~category:Dashboard
-      "Seconds one light shell render may take"
-  ; shipped_file_setting
-      ~range:(float_range ~min:1.0 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float
-                (Env_config_runtime.Dashboard.shell_prewarm_inner_timeout_sec ())))
-      ~env_name:Env_config_runtime.Dashboard.shell_prewarm_inner_timeout_env
-      ~toml_key:Env_config_runtime.Dashboard.shell_prewarm_inner_timeout_toml_key
-      ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:
-        [ "Server_dashboard_http_execution_surfaces.warm_shell_cache"
-        ; "Dashboard_cache.max_wait_sec" ]
-      ~category:Dashboard
-      "Seconds the shell pre-warm's render may take"
-  ; shipped_file_setting
-      ~range:(float_range ~min:5.0 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float
-                (Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_sec ())))
-      ~env_name:Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_env
-      ~toml_key:Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_toml_key
-      ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:[ "Server_runtime_bootstrap shell pre-warm" ]
-      ~category:Dashboard
-      "Seconds the whole shell pre-warm may take"
   ]
 ;;
 

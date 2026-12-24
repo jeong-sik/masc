@@ -175,23 +175,23 @@ val keeper_turn_summary :
     Otherwise the current task, or the activation mode. *)
 
 val goal_phase_badge :
-  Wire_work.goal_phase -> Glyph.t * Theme.status_token * Say.t
+  Wire_goals.goal_phase -> Glyph.t * Theme.status_token * Say.t
 
-val task_badge : Wire_work.task -> Glyph.t * Theme.status_token * Say.t
+val task_badge : Wire_tasks.task -> Glyph.t * Theme.status_token * Say.t
 (** The badge a Task's row shows: its status, or "rejected" while its latest
     verdict is a rejection nobody has answered. A rejected Task is InProgress
     again, and the status badge alone would read as work under way. *)
 
-val task_assignee_opt : Wire_work.task_status -> string option
-val task_started_at_opt : Wire_work.task_status -> string option
-val task_is_active : Wire_work.task_status -> bool
-val task_is_done : Wire_work.task_status -> bool
+val task_assignee_opt : Wire_tasks.task_status -> string option
+val task_started_at_opt : Wire_tasks.task_status -> string option
+val task_is_active : Wire_tasks.task_status -> bool
+val task_is_done : Wire_tasks.task_status -> bool
 
 val review_state_badge :
-  Wire_work.review_observation_state -> Glyph.t * Theme.status_token * Say.t
+  Wire_verification.review_observation_state -> Glyph.t * Theme.status_token * Say.t
 
 val schedule_status_badge :
-  Wire_work.schedule_status -> Glyph.t * Theme.status_token * Say.t
+  Wire_schedules.schedule_status -> Glyph.t * Theme.status_token * Say.t
 
 val wake_disposition_text :
-  lang:Say.lang -> Wire_work.wake_disposition -> string * Theme.status_token
+  lang:Say.lang -> Wire_schedules.wake_disposition -> string * Theme.status_token

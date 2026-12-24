@@ -54,14 +54,15 @@ type execution =
     composition after success. Terminal concurrent execution is not
     representable. *)
 
+val execution_to_string : execution -> string
+
 (** Closed execution-semantics classification of one tool call: whether the
     call is itself a multi-call execution unit. [Atomic_tool] runs
     one capability per call. [Composition_tool] runs one fixed, validated
     catalog plan inline. [Async_composition_tool] covers durable async
-    composition submissions and their status/cancel controls, plus owned-job
-    Start/Status/Cancel/Read_result actions. This axis is orthogonal to
-    {!execution}: kind classifies what a call contains, execution classifies
-    how that call runs. *)
+    composition submissions and their status/cancel controls. This
+    axis is orthogonal to {!execution}: kind classifies what a call contains,
+    execution classifies how that call runs. *)
 type tool_kind =
   | Atomic_tool
   | Composition_tool
@@ -137,16 +138,11 @@ type runtime_handler =
   | Tool_masc_schedule_dispatch
   | Tool_keeper_fork_dispatch
   | Tool_keeper_check_dispatch
-  | Tool_keeper_job_dispatch
   | Tool_keeper_code_query_dispatch
   | Tool_receipt_wait
   | Tool_masc_keeper_dispatch
-  | Tool_masc_fusion_dispatch
-  | Tool_masc_fusion_status
-  | Tool_masc_fusion_decision
   | Tool_masc_file_dispatch
   | Tool_masc_wiki_dispatch
-  | Tool_masc_local_runtime_dispatch
   | Tool_analyze_image
   | Tool_read_image
   | Tool_generate_image
@@ -167,6 +163,9 @@ type policy =
           a sandbox-scoped read-only tool appears. *)
   }
 
+(** What the schema check found for one input schema. *)
+type schema_check
+
 type t =
   { id : string
   ; capability_id : string
@@ -176,6 +175,9 @@ type t =
   ; internal_name : string
   ; description : string
   ; input_schema : Yojson.Safe.t
+  ; schema_check : schema_check
+  (** {!check_input_schema} of [input_schema]. {!model_schema_errors} reads it
+      while it belongs to [input_schema], and checks a replaced schema again. *)
   ; model_output_projection : Tool_output.model_projection
   ; execution : execution
   ; tool_kind : tool_kind
@@ -247,6 +249,9 @@ val model_input_schema_errors
   :  tool_name:string
   -> Yojson.Safe.t
   -> string list
+
+val check_input_schema : tool_name:string -> Yojson.Safe.t -> schema_check
+(** {!model_input_schema_errors}, kept with the schema it was read from. *)
 
 (** Objective schema-shape errors that prevent model projection. Empty means
     the descriptor has a resolved object schema whose structural fields are

@@ -621,6 +621,7 @@ type api_error_code =
   | Answer_unrecorded
   | Conversation_not_deleted
   | Deletion_refused
+  | Runtime_account_changed
   | Other_code of string
 
 type api_error = {
@@ -651,6 +652,7 @@ let api_error_code_of_string = function
   | "answer_unrecorded" -> Answer_unrecorded
   | "conversation_not_deleted" -> Conversation_not_deleted
   | "deletion_refused" -> Deletion_refused
+  | "runtime_account_changed" -> Runtime_account_changed
   | other -> Other_code other
 
 let api_error_code_to_string = function
@@ -672,6 +674,7 @@ let api_error_code_to_string = function
   | Answer_unrecorded -> "answer_unrecorded"
   | Conversation_not_deleted -> "conversation_not_deleted"
   | Deletion_refused -> "deletion_refused"
+  | Runtime_account_changed -> "runtime_account_changed"
   | Other_code s -> s
 
 let api_error_code_tag = function
@@ -693,7 +696,8 @@ let api_error_code_tag = function
   | Answer_unrecorded -> 15
   | Conversation_not_deleted -> 16
   | Deletion_refused -> 17
-  | Other_code _ -> 18
+  | Runtime_account_changed -> 18
+  | Other_code _ -> 19
 
 let equal_api_error_code a b =
   Int.equal (api_error_code_tag a) (api_error_code_tag b)
@@ -732,3 +736,39 @@ let decode_api_error json =
       observed_instance;
       observed_workspace_sha256;
     }
+
+let optional_nonnegative_count_field json key =
+  match optional_int_field json key with
+  | Ok (Some n) when n < 0 -> Error (Printf.sprintf "field %S must be >= 0, got %d" key n)
+  | (Ok _ | Error _) as result -> result
+
+let optional_nonnegative_count json key =
+  Result.map (Option.value ~default:0) (optional_nonnegative_count_field json key)
+
+let nonnegative ~what n =
+  if n < 0 then Error (Printf.sprintf "%s must not be negative" what) else Ok n
+
+let required_text ~what text =
+  if String.equal (String.trim text) "" then
+    Error (Printf.sprintf "%s must not be blank" what)
+  else Ok text
+
+let nonblank_text text =
+  match String.trim text with "" -> None | trimmed -> Some trimmed
+
+let int_or_0_kc json key =
+  match optional_int_field json key with Ok (Some n) -> n | Ok None | Error _ -> 0
+
+let float_or_0_kc json key =
+  match optional_finite_float json key with
+  | Ok (Some f) -> f
+  | Ok None | Error _ -> 0.0
+
+type expected_workspace = {
+  base_path : string;
+  masc_root : string;
+}
+
+let encode_expected_workspace (ws : expected_workspace) =
+  `Assoc
+    [ ("base_path", `String ws.base_path); ("masc_root", `String ws.masc_root) ]

@@ -57,13 +57,6 @@ type refusal =
   | Author_is_not_an_admin of Principal.t
   | Not_a_registration_author of Author.t
 
-let author_label : Author.t -> string = function
-  | Author.Authenticated principal -> "the principal " ^ Principal.to_string principal
-  | Author.Local_operator -> "the local operator"
-  | Author.System_cron -> "the system cron"
-  | Author.System_maintenance -> "the system maintenance"
-;;
-
 let refusal_to_string = function
   | Already_registered id ->
     Printf.sprintf "the registration %s was written before" (Registration_id.to_string id)
@@ -79,7 +72,7 @@ let refusal_to_string = function
     Printf.sprintf
       "the principal %s is not an Admin, and only an Admin writes the allowlist"
       (Principal.to_string principal)
-  | Not_a_registration_author author -> author_label author ^ " does not write the allowlist"
+  | Not_a_registration_author author -> Author.label author ^ " does not write the allowlist"
 ;;
 
 let register t ~is_bound ~registrar ~registration_id ~identity =

@@ -23,24 +23,13 @@
     is dropped to ['_']. *)
 type phase =
   | Cache_lookup
-  | Cache_compute
-  | Projection_status
-  | Projection_agents
-  | Projection_tasks
-  | Projection_keepers
-  | Projection_configured_keepers
-  | Projection_config_resolution
-  | Projection_runtime_resolution
-  | Project_snapshot_runtime
   | Tools_compute
-  | Telemetry_query
-  | Telemetry_summary_aggregate
   | Health_build_identity (** Request-local [Build_identity.current]. *)
   | Health_paths (** Request-local base-path diagnostics. *)
   | Health_dashboard_surface (** Dashboard artifact health JSON. *)
   | Health_response
       (** Entire request health JSON builder, overlapping its child phases;
-          excludes JSON serialization and background full-health refresh. *)
+          excludes JSON serialization. *)
   | Json_serialize
   | Mcp_identity (** Canonical actor and internal Keeper verification. *)
   | Mcp_dispatch (** Protocol handler elapsed time; excludes response serialization. *)

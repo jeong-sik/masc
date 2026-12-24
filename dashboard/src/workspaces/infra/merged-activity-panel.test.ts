@@ -94,7 +94,7 @@ describe('MergedActivityPanel', () => {
                       severity: 'WARN',
                       observedAt: 1_760_000_050,
                       keeper: null,
-                      title: '웹훅 · github-pr (webhook_rejected/rejected)',
+                      title: 'github-pr (webhook_rejected/rejected)',
                       detailCode: 'signature_invalid',
                       correlationId: 'webhook:abc123',
                       routeHref: '#/lanes/addons/github-pr',
@@ -130,16 +130,14 @@ describe('MergedActivityPanel', () => {
                   { source: 'FORK_WALK', count: 0 },
                   { source: 'PATCHBAY_ADDON', count: 0 },
                   { source: 'HITL', count: 0 },
-                  { source: 'SYSTEM_LOG', count: 0 },
                 ]
               : [
                   { source: 'CONNECTOR', count: 1 },
                   { source: 'FORK_WALK', count: 0 },
                   { source: 'PATCHBAY_ADDON', count: 1 },
                   { source: 'HITL', count: 0 },
-                  { source: 'SYSTEM_LOG', count: 0 },
                 ],
-            degradedSources: ['system_log:admin_required', 'external_activity:window_truncated'],
+            degradedSources: ['fork_walk:admin_required', 'external_activity:window_truncated'],
           },
         },
       })
@@ -151,8 +149,8 @@ describe('MergedActivityPanel', () => {
       expect(view.getAllByTestId('merged-activity-row')).toHaveLength(1)
       expect(view.getByTestId('merged-source-CONNECTOR').textContent).toContain('(1)')
     })
-    expect(view.getByTestId('merged-activity-degraded').textContent).toContain('관리자 권한 필요')
-    expect(view.getByTestId('merged-activity-degraded').textContent).toContain('최근 100건 창만 표시됨')
+    expect(view.getByTestId('merged-activity-degraded').textContent).toContain('Fork·Walk는 운영자만 볼 수 있습니다')
+    expect(view.getByTestId('merged-activity-degraded').textContent).toContain('최근 100건까지 보입니다')
     expect(view.getByText('discord · general (message/received)')).toBeTruthy()
 
     await act(async () => {
@@ -318,8 +316,8 @@ describe('MergedActivityPanel', () => {
     await view.findByText('row start')
     phase = 'filtered'
     fireEvent.input(view.getByLabelText('Keeper 필터'), { target: { value: ' atlas ' } })
-    fireEvent.input(view.getByLabelText('통합 활동 검색'), { target: { value: ' Case ' } })
-    fireEvent.click(view.getByRole('button', { name: '적용' }))
+    fireEvent.input(view.getByLabelText('활동 기록 검색'), { target: { value: ' Case ' } })
+    fireEvent.click(view.getByRole('button', { name: '찾기' }))
     await view.findByText('row filtered')
     expect(view.queryByText('row start')).toBeNull()
     fireEvent.click(view.getByTestId('merged-activity-load-more'))

@@ -93,6 +93,7 @@ function edgeLabel(cable: PatchbayCable, count: number, groupNameById: ReadonlyM
   const parts = [count === 1 ? `${from} → ${to}` : `케이블 ${count}개`]
   if (filter !== '' && filter !== 'any') parts.push(humanFilterLabel(filter))
   if (hasGate(cable.gate)) parts.push(humanGateLabel(cable.gate, groupNameById))
+  if (cable.review) parts.push(`검토 ${cable.review}`)
   if (cable.excludeActor) parts.push('행위자 제외')
   return parts.join(' · ')
 }

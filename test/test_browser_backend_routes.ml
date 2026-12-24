@@ -429,6 +429,49 @@ let a_caller_that_leaves_while_its_worker_starts_leaves_nothing () =
       check bool "the next caller opens the Space" true
         (again.client.client_id=mine.client_id && not again.already_open))
 
+(* A Detach that stops a worker before it answers its start leaves the
+   worker's directory to two sides: the start, which then fails, and the
+   Detach. Here the start comes to the directory while the Detach has recorded
+   that it removes it and has not yet read what it holds. [wait_for] is
+   bounded because the start never gets that far while the Detach has the
+   directory to itself. It runs on a system thread. *)
+let a_detach_and_the_start_it_ends_do_not_clean_together () =
+  let declared=opened_client 6 "Slow space" in
+  run_opening ~opened:[{F.name="Slow space";profile="Default";client=declared}] [one Ego [ego]]
+    (fun ~config ~own ~attached ->
+      let source=only_worker attached in
+      source.F.hold_space "Slow space";
+      let detach_removes=Atomic.make false and start_ended=Atomic.make false in
+      let wait_for flag=
+        let rec wait left=if Atomic.get flag || left=0 then () else (Unix.sleepf 0.001;wait (left-1)) in
+        wait 2000 in
+      let cleanup_of_the_start ~admission ~directory ~kept_root=
+        wait_for detach_removes;
+        Browser_addon_socket.cleanup ~admission ~directory ~kept_root in
+      let cleanup_of_the_detach=Browser_addon_socket.For_testing.cleanup ~save:(fun file text ->
+        let saved=Fs_compat.save_file_atomic_strict file text in
+        if not (Atomic.exchange detach_removes true) then wait_for start_ended;
+        saved) in
+      let operate operation id=Lane_addon_runtime.dispatch ~caller:"backend-routes"
+        ~access:Lane_addon_sources.Operator_configuration ~config ~operation (`Assoc ["instance_id",`String id])
+        |> Result.map_error Lane_addon_runtime.error_to_string in
+      let id=Lane_addon_runtime.For_testing.with_browser_cleanup cleanup_of_the_start (fun () ->
+        source.F.declare_space ~name:"Slow space" ~profile:"Default") in
+      eventually "the held worker has its process" (fun () ->
+        let open Yojson.Safe.Util in
+        require (operate Lane_addon_runtime.Inspect id) |> member "instances" |> to_list
+        |> List.exists (fun instance -> member "resource" instance<>`Null));
+      Eio.Fiber.both
+        (fun () ->
+          Lane_addon_runtime.For_testing.await_run_stopped ~config ~instance_id:id;
+          Atomic.set start_ended true)
+        (fun () -> match Lane_addon_runtime.For_testing.with_browser_cleanup cleanup_of_the_detach (fun () ->
+            operate Lane_addon_runtime.Detach id) with
+          | Ok (_:Yojson.Safe.t) -> ()
+          | Error detail -> fail ("the Detach must confirm its cleanup: " ^ detail));
+      check (list string) "nothing of it is left installed" own (installations ~config);
+      answers ~config ego)
+
 (* The host waits while another installation comes up before it reads the
    connections. A caller cancelled in that wait leaves nothing it attached. *)
 let a_caller_that_leaves_while_the_host_reads_leaves_nothing () =
@@ -585,6 +628,8 @@ let () = run "browser backend routes" ["one worker per source",[
   test_case "a lost reply does not end the installation" `Slow a_lost_reply_does_not_end_the_installation;
   test_case "a caller that leaves while its worker starts leaves nothing" `Slow
     a_caller_that_leaves_while_its_worker_starts_leaves_nothing;
+  test_case "a Detach and the start it ends do not clean together" `Slow
+    a_detach_and_the_start_it_ends_do_not_clean_together;
   test_case "a caller that leaves while the host reads leaves nothing" `Slow
     a_caller_that_leaves_while_the_host_reads_leaves_nothing;
   test_case "an operator's installation is left to the operator" `Slow an_operators_installation_is_left_to_the_operator;

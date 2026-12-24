@@ -4,7 +4,7 @@
  */
 
 import { signal } from '@preact/signals-react'
-import type { DragEvent } from 'react'
+import type { DragEvent, KeyboardEvent } from 'react'
 import type { ChainRef } from './model-types'
 
 export type Dragged =
@@ -26,10 +26,13 @@ export function letGo(): void {
   dragged.value = null
 }
 
-/** The props of an element that can be dragged. `text` is what lands when it is dropped outside the screen. */
-export function dragProps(what: Dragged, text: string) {
+/**
+ * The props of an element that can be dragged. `text` is what lands when it is dropped outside the screen. One that
+ * cannot be taken now still hears the end of a drag that began before.
+ */
+export function dragProps(what: Dragged, text: string, canDrag: boolean) {
   return {
-    draggable: true,
+    draggable: canDrag,
     onDragStart: (event: DragEvent) => {
       event.dataTransfer.effectAllowed = 'move'
       event.dataTransfer.setData('text/plain', text)
@@ -37,6 +40,16 @@ export function dragProps(what: Dragged, text: string) {
     },
     onDragEnd: letGo,
   }
+}
+
+/** Moves what has the focus along its list of `count` with Alt and an arrow key. In a text field those keys are the text's. */
+export function moveByKeys(event: KeyboardEvent, runs: 'across' | 'down', from: number, count: number, onMove: (from: number, to: number) => void): void {
+  if (event.target instanceof HTMLInputElement || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  const [back, on] = runs === 'across' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown']
+  const to = event.key === back ? from - 1 : event.key === on ? from + 1 : from
+  if (to === from) return
+  event.preventDefault()
+  if (to >= 0 && to < count) onMove(from, to)
 }
 
 /** Whether the pointer is past the middle of the element, along the way its list runs. */

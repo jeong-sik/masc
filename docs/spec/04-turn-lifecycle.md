@@ -10,7 +10,7 @@ status: reference
 
 Each Keeper owns one durable FIFO lane. Board mentions, Task/Goal changes,
 Channel and Connector messages, Scheduler events, Job completions, Gate
-resolutions, Fusion results, and operator messages enter that lane as typed
+resolutions, Patchbay events, and operator messages enter that lane as typed
 stimuli with correlation and source-space identity.
 
 Direct operator/user chat has priority over autonomous observation turns when a
@@ -54,10 +54,10 @@ stops (the `Refusal` stop reason vs an `Empty_completion` failure). Empty termin
 without visible text or tool effects is recorded as an explicit empty-completion
 observation unless the active lane contract permits quiet completion (such as
 thinking-only turns that completed their side effect via
-tools). Provider/model errors return as typed observations. They may cause the
-Keeper to choose a fallback runtime on a later action, but they do not
-increment a policy strike, create a cooldown, pause the Keeper, or stop its
-lane.
+tools). Provider/model errors return as typed observations. A turn that has used
+no tool goes on to the next account of its order
+([Accounts, orders and models](../guides/models.md)). The error does not
+increment a policy strike, pause the Keeper, or stop its lane.
 
 ## 4. Tool dispatch and Gate
 
@@ -92,10 +92,7 @@ The Keeper remains free to perform unrelated work while a request is pending.
 
 ## 5. Long-running work
 
-Long-running Tool, Connector, Scheduler, and Fusion activity becomes a Job.
-Keepers also own isolated Docker jobs (`keeper_job_start`, `keeper_job_status`,
-`keeper_job_result`, `keeper_job_cancel`) journaled under
-`.masc/keeper_msg_requests/owned_jobs/<job_id>`.
+Long-running Tool, Connector, and Scheduler activity becomes a Job.
 A group's members run the group's checks on the checker box a check names
 (`keeper_check_start`, `keeper_check_status`, `keeper_check_cancel`), recorded
 in `.masc/keeper-check-runs.jsonl`. One run of the same Task, definition and
@@ -109,8 +106,8 @@ patchbay jack of the group and of that Keeper (`out.check_passed`,
 end goes through is decided from the event alone, never from the record. A
 reason the end has is not in the event: a Keeper a cable tells of the end reads
 it in its queue row's `outcome`, and a deliberation reads the run in the record.
-Submitting a Job returns its durable handle, and owned-job waits yield back to
-the lane. Completion or failure appends a typed stimulus to the origin lane.
+Submitting a Job returns its durable handle. Completion or failure appends a
+typed stimulus to the origin lane.
 Polling is allowed when the external system has no callback, but polling state
 is Job-local and never holds the Keeper fiber or a fleet-wide slot.
 

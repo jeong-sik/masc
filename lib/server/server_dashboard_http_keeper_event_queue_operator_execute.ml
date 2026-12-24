@@ -35,12 +35,7 @@ let transition_result_json = function
     `Assoc
       [ "status", `String "committed_followup_failed"
       ; "transition_id", `String receipt.transition_id
-      ; ( "stage"
-        , `String
-            (match stage with
-             | `Checkpoint -> "checkpoint"
-             | `Wal_compaction -> "wal_compaction"
-             | `Projection -> "projection") )
+      ; "stage", `String (Keeper_event_queue_persistence.followup_stage_to_string stage)
       ; "detail", `String detail
       ]
 ;;
@@ -227,7 +222,6 @@ let prior_transfer_for_request
        Ok (Some (Transfer_projected witness))
      | Keeper_event_queue_state.Projected_cancel _
      | Keeper_event_queue_state.Projected_transfer _
-     | Keeper_event_queue_state.Projected_fusion_terminal
      | Keeper_event_queue_state.Projected_hitl_terminal
      | Keeper_event_queue_state.Projected_turn_completed ->
        Error

@@ -3,23 +3,25 @@ module Catalog = Runtime_service_catalog
 module Services = Runtime_toml_services
 module Effort = Llm_provider.Reasoning_effort
 module Refusal = Runtime_config_error
+module Validation = Runtime_config_validation
 
-let window_fault made : Refusal.step_fault option =
-  List.find_map
-    (fun runtime ->
-       Option.map
-         (fun window ->
-            Refusal.Window_below_client_floor
-              { window; floor = Runtime_claude_code.autocompact_window_floor_tokens })
-         (Runtime_config_validation.window_below_client_floor runtime))
-    made
+(* The accounts that call the model of a step, and how. *)
+type calls = (provider * Validation.call) list
+
+let window_fault (calls : calls) : Refusal.step_fault option =
+  List.find_map (fun (_, call) -> Validation.window_below_client_floor call) calls
+  |> Option.map (fun window ->
+    Refusal.Window_below_client_floor
+      { window; floor = Runtime_claude_code.autocompact_window_floor_tokens })
 ;;
 
 (* What the step says about thinking, first against the efforts the model is
    known to take and then as the request it comes to. A step that says nothing
    leaves the service to its own default. A step that only turns reasoning off
    has no level, so only the request can say whether the wire has a switch. *)
-let thinking_fault ~takes ~made (step : order_step) : Refusal.step_fault option =
+let thinking_fault ~snapshot config (calls : calls) (step : order_step)
+  : Refusal.step_fault option
+  =
   let table = Services.model_path step.service step.model in
   let capability reason key =
     Printf.sprintf
@@ -29,16 +31,12 @@ let thinking_fault ~takes ~made (step : order_step) : Refusal.step_fault option 
       table
       Runtime_number_key.capabilities_table
   in
-  match reasoning_of_step step, takes with
-  | (Some level, (Some _ | None)), Some takes when not (List.exists (Effort.equal level) takes) ->
-    Some (Refusal.Effort_not_taken takes)
-  | (None, None), (Some _ | None) -> None
-  | ((Some _, (Some _ | None)) | (None, Some _)), (Some _ | None) ->
-    List.find_map Runtime_config_validation.request_refusal made
+  let request_fault () =
+    List.find_map (fun (_, call) -> Validation.request_refusal call) calls
     |> Option.map (fun refusal ->
       Refusal.Request_refused
         (match refusal with
-         | Runtime_config_validation.Reasoning_unsaid ->
+         | Validation.Reasoning_unsaid ->
            Printf.sprintf
              "nothing says whether %S reasons; state its %s in [%s]"
              step.model
@@ -49,30 +47,45 @@ let thinking_fault ~takes ~made (step : order_step) : Refusal.step_fault option 
          | Control_unsaid reason ->
            capability reason Runtime_toml_models.thinking_control_format_key
          | Not_taken reason -> reason ^ "; leave it out of the step"))
+  in
+  match reasoning_of_step step with
+  | None, None -> None
+  | None, Some (_ : bool) -> request_fault ()
+  | Some level, (Some (_ : bool) | None) ->
+    (match
+       Runtime_model_thinking.levels_of_step snapshot config step ~answered_by:(List.map fst calls)
+     with
+     | Takes levels when not (List.exists (Effort.equal level) levels) ->
+       Some (Refusal.Effort_not_taken levels)
+     | Unasked reason ->
+       Some
+         (Refusal.Request_refused
+            (Printf.sprintf
+               "no request for %S can be made at %s: %s"
+               step.model
+               (Runtime_service.name step.service)
+               reason))
+     | Takes (_ : Effort.t list) | Unsaid -> request_fault ())
 ;;
 
-let step_faults ~snapshot ~knows ~described ~made (step : order_step) : Refusal.step_fault list =
-  let stated read = Option.bind described (fun (model : service_model) -> read model.spec) in
+let described (config : config) (step : order_step) =
+  List.find_opt
+    (fun (service : service) -> Runtime_service.equal service.name step.service)
+    config.orders.services
+  |> Fun.flip Option.bind (fun service -> described_model service step.model)
+;;
+
+let step_faults ~snapshot config ~knows calls (step : order_step) : Refusal.step_fault list =
   if not (knows step.service)
   then [ Unknown_service ]
   else (
     match
-      ( stated (fun spec -> spec.max_context)
+      ( Option.bind (described config step) (fun (model : service_model) -> model.spec.max_context)
       , Catalog.max_context snapshot step.service ~model:step.model )
     with
     | None, None -> [ Unknown_window ]
     | Some _, (Some _ | None) | None, Some _ ->
-      let takes =
-        Catalog.efforts
-          snapshot
-          step.service
-          ~model:step.model
-          ~stated:
-            (stated (fun spec ->
-               Option.bind spec.capabilities (fun capabilities ->
-                 capabilities.accepted_reasoning_efforts)))
-      in
-      List.filter_map Fun.id [ window_fault made; thinking_fault ~takes ~made step ])
+      List.filter_map Fun.id [ window_fault calls; thinking_fault ~snapshot config calls step ])
 ;;
 
 type verdict =
@@ -108,20 +121,30 @@ let knows_service config service =
   knows ~snapshot:(Llm_provider.Catalog_snapshot.current ()) config service
 ;;
 
+(* The catalog says the window of a model by its other names too. The account
+   asks for it by the one name, so its call can still come to no window. *)
+let faults_at_account config provider (call : Validation.call) step =
+  let snapshot = Llm_provider.Catalog_snapshot.current () in
+  let faults = step_faults ~snapshot config ~knows:(knows ~snapshot config) [ provider, call ] step in
+  match faults, call.window with
+  | [], None -> [ Refusal.Unknown_window ]
+  | [], Some (_ : int) | _ :: _, (Some _ | None) -> faults
+;;
+
 let judged_steps ~snapshot (config : config) (runtimes : Runtime_instance.t list) =
   let knows = knows ~snapshot config in
-  let services = config.orders.services in
-  let described (step : order_step) =
-    List.find_opt (fun (service : service) -> Runtime_service.equal service.name step.service) services
-    |> Fun.flip Option.bind (fun service -> described_model service step.model)
-  in
   let of_step place index ({ step; calls; start = _ } : answered_step) =
     let asked_for = List.map (fun (call : step_call) -> call.runtime_id) calls in
     let made =
       List.filter (fun (runtime : Runtime_instance.t) -> List.mem runtime.id asked_for) runtimes
     in
+    let calls =
+      List.map
+        (fun (runtime : Runtime_instance.t) -> runtime.provider, Validation.call_of_runtime runtime)
+        made
+    in
     let verdict =
-      match step_faults ~snapshot ~knows ~described:(described step) ~made step, made with
+      match step_faults ~snapshot config ~knows calls step, made with
       | (_ :: _ as faults), ([] | _ :: _) -> Refused faults
       | [], [] -> Silent
       | [], _ :: _ ->

@@ -40,7 +40,7 @@
 #   MASC_VERSION   Same as --version
 #   MASC_PREFIX    Same as --prefix
 #   MASC_REPO      Override repo (default: jeong-sik/masc)
-#   MASC_PORT      Port used in the post-install local-start hint (default: 8935)
+#   MASC_HTTP_PORT Port of the workspace's server (default: 8935)
 #   MASC_ALLOW_UNVERIFIED=1  Same as --allow-unverified
 #   MASC_RELEASE_BASE_URL  Override the release asset base URL (mirror or
 #                  air-gapped install; file:// works). Defaults to
@@ -64,7 +64,7 @@ REPO="${MASC_REPO:-jeong-sik/masc}"
 RELEASE_BASE_URL="${MASC_RELEASE_BASE_URL:-https://github.com/$REPO/releases/download}"
 VERSION="${MASC_VERSION:-}"
 PREFIX="${MASC_PREFIX:-$HOME/.local/bin}"
-MASC_PORT="${MASC_PORT:-8935}"
+MASC_HTTP_PORT="${MASC_HTTP_PORT:-8935}"
 BASE_PATH=""
 SEED_CONFIG=1
 FORCE=0
@@ -80,7 +80,8 @@ WIZARD="${MASC_WIZARD:-auto}"
 WIZARD_PROVIDER=""
 SHELL_PATH_MODE=auto
 # What is left to do about models once the bundle is committed: `screens` opens
-# setup in the terminal, `connect` connects one service without a screen.
+# setup in the terminal, `connect` connects one service without a screen, and
+# `connected` leaves nothing to do.
 MODEL_STEP=none
 # Whether the config root was already here before this run. This is what makes
 # setup a first-time step rather than one that runs on every install.
@@ -112,7 +113,7 @@ print_workspace_command() {
   if [ "${MASC_RUNTIME_EVENTS+x}" = x ]; then
     printf ' %q' "MASC_RUNTIME_EVENTS=$MASC_RUNTIME_EVENTS"
   fi
-  printf ' %q' "$DEST" "$@" --base-path "$BASE_PATH" --port "$MASC_PORT"
+  printf ' %q' "$DEST" "$@" --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT"
   printf '\n'
 }
 
@@ -124,7 +125,7 @@ print_install_summary() {
     printf 'Open this workspace or continue setup:\n  '
     print_workspace_command
   else
-    printf 'Next: choose a model and sandbox, then open the Patchbay:\n  '
+    printf 'Next: choose a %ssandbox, then open the Patchbay:\n  ' "$([ "$MODEL_STEP" = connected ] || echo 'model and ')"
     print_workspace_command setup
   fi
   printf '\nSetup guides CLI sign-in or API credentials and sandbox preparation.\n'
@@ -157,33 +158,50 @@ plan_model_step() {
 }
 
 # Connects the service of --provider. Without one, the only login or key of this
-# computer needs no choice; with none or several the choice is a person's.
+# computer needs no choice; with none or several the choice is a person's. A key
+# that a client here runs on is found for its API too, and is one choice. Where
+# Keepers call one of several already, as in a new workspace, nothing has to be
+# connected: one account that answers is enough.
 connect_model() {
-  local service="$WIZARD_PROVIDER" status=0 found here
+  local service="$WIZARD_PROVIDER" status=0 found called here
   if [ -z "$service" ]; then
     # A refusal is JSON as well, and says why.
-    found=$("$DEST" models found --base-path "$BASE_PATH" --port "$MASC_PORT") || true
-    here=$(printf '%s' "$found" | python3 -c '
+    found=$("$DEST" models found --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT") || true
+    found=$(printf '%s' "$found" | python3 -c '
 import json, sys
 answer = json.load(sys.stdin)
 if "error" in answer:
     sys.exit("warn: " + answer["error"])
-here = [row for row in answer["found"] if row["source"] != "LOCAL_SERVER"]
+rows = [row for row in answer["found"] if row["source"] != "LOCAL_SERVER"]
+accounts = {row["account"] for row in rows}
+here = [row for row in rows if not accounts.intersection(row["sameLoginAs"])]
+labels = {row["name"]: row["label"] for row in answer["accounts"]}
+calls = answer["default"]["calls"] if answer["default"] else []
+called = dict.fromkeys(step["accounts"][0] for step in calls if step["accounts"][0] in accounts)
 print(here[0]["service"] if len(here) == 1 else "")
+print(", then ".join(labels[account] for account in called))
 print(", ".join(row["label"] for row in here) or "no login and no key")') || return 1
-    log "found here: ${here#*$'\n'}"
-    service="${here%%$'\n'*}"
-    if [ -z "$service" ]; then
+    { IFS= read -r service; IFS= read -r called; IFS= read -r here; } <<<"$found"
+    log "found here: $here"
+    if [ -z "$service" ] && [ -n "$called" ]; then
+      log "Keepers already call $called; connect another with --provider, or in a terminal with masc setup"
+      if [ "${MASC_INSTALL_NO_PING:-}" != 1 ]; then
+        "$DEST" models check-default --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" </dev/null || return 1
+      fi
+      MODEL_STEP=connected
+      return 0
+    elif [ -z "$service" ]; then
       log "nothing was connected: name a service with --provider, or choose in a terminal with masc setup"
       return 1
     fi
   fi
   # An installer read from a pipe is this program's standard input.
-  "$DEST" setup --connect "$service" --base-path "$BASE_PATH" --port "$MASC_PORT" </dev/null || status=$?
+  "$DEST" setup --connect "$service" --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" </dev/null || status=$?
   if [ "$status" -eq "$MASC_SETUP_NO_ANSWER" ]; then
     warn "$service is connected and gave no answer yet; Keepers ask it again at their first turn"
-    return 0
+    status=0
   fi
+  [ "$status" -ne 0 ] || MODEL_STEP=connected
   return "$status"
 }
 
@@ -193,7 +211,7 @@ finish_model_step() {
     # The screens need the terminal the workspace check already borrows: an
     # installer read from a pipe leaves this child reading the pipe, and setup
     # reports a cancellation nobody asked for.
-    screens) if with_terminal_input "$DEST" setup --base-path "$BASE_PATH" --port "$MASC_PORT" >&2; then return 0; fi ;;
+    screens) if with_terminal_input "$DEST" setup --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" >&2; then return 0; fi ;;
     connect)
       if connect_model; then return 0; fi
       # Nobody asked this run for a model. The summary names the command that

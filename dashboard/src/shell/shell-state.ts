@@ -28,7 +28,7 @@ import {
 import { graphql, readInlineData } from 'relay-runtime'
 import { readDashboardGateQueue } from '../api/dashboard-gate-read'
 import { readOpenKeeperAsks } from '../api/keeper-asks-read'
-import { readKeeperToolApprovals, type KeeperToolApprovalRow } from '../api/keeper-tool-approvals'
+import { readKeeperToolApprovals, toolApprovalRefusalMessage, type KeeperToolApprovalRow } from '../api/keeper-tool-approvals'
 import { fetchRelayQuery } from '../core/relay-environment'
 import { apiGet, apiMutate, type ApiError } from '../core/transport'
 import { goalStoreUnavailableSummary } from '../lib/goal-store-unavailable-labels'
@@ -51,11 +51,6 @@ import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER
 import type { ReviewObservation } from '../lib/review-observation'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
 import { clearShellNotifications } from './notifications/store'
-
-export {
-  parseKeeperAsksPayload,
-  parsePendingVerificationsPayload,
-} from './hitl-parsers'
 
 const shellAwaitingGoalFragment = graphql`
   fragment ShellAwaitingGoal_goal on Goal @inline {
@@ -1660,7 +1655,7 @@ export async function submitFastToolApproval(
   item: PendingApprovalItem,
   decision: 'approve' | 'deny',
   fetchImpl?: typeof fetch,
-): Promise<{ readonly ok: boolean; readonly message: string }> {
+): Promise<{ readonly ok: boolean; readonly message: string; readonly error?: ApiError }> {
   const cur = authSession.peek()
   if (!canAccessAdmin(cur)) {
     return { ok: false, message: '도구 승인 결정은 관리자 세션에서만 실행할 수 있습니다.' }
@@ -1687,7 +1682,7 @@ export async function submitFastToolApproval(
       summary: `${decision === 'approve' ? '승인' : '거절'} 실패 (${item.keeper}/${item.tool || item.approvalId})`,
       detail: res.error.message,
     })
-    return { ok: false, message: res.error.message }
+    return { ok: false, message: toolApprovalRefusalMessage(res.error) ?? res.error.message, error: res.error }
   }
   const receipt = isRecord(res.value) ? res.value : null
   const settled = receipt?.settled === true

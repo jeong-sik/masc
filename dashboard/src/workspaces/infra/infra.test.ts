@@ -1,5 +1,7 @@
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
 import { act, render } from '@testing-library/react'
+import { renderInShell } from '../../test-support/relay-shell'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   activeViewStreamKey,
@@ -33,7 +35,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function isReposGql(url: string): boolean {
-  return url.startsWith('/graphql') && url.includes('operationName=ReposReadsRepositoriesQuery')
+  return graphqlOperation(url) === 'ReposReadsRepositoriesQuery'
 }
 
 function sandboxesGqlResponse(data: Record<string, unknown>, status = 200): Response {
@@ -41,7 +43,7 @@ function sandboxesGqlResponse(data: Record<string, unknown>, status = 200): Resp
 }
 
 function isPullsGql(url: string): boolean {
-  return url.startsWith('/graphql') && url.includes('operationName=ReposReadsRepositoryPullsQuery')
+  return graphqlOperation(url) === 'ReposReadsRepositoryPullsQuery'
 }
 
 function gqlReposResponse(repositories: readonly unknown[]): Response {
@@ -770,7 +772,7 @@ describe('workspaces/infra', () => {
     const action = table()?.querySelector<HTMLButtonElement>('button.v2-sandbox-row-btn')
     expect(action?.textContent).toContain('runtime.toml')
     action?.click()
-    expect(navigateTo).toHaveBeenCalledWith('/observability/config')
+    expect(navigateTo).toHaveBeenCalledWith('/settings?section=toml')
   })
 
   it('names the endpoint a Keeper asks for when the endpoint settings do not have it', async () => {
@@ -1042,6 +1044,44 @@ describe('workspaces/infra', () => {
     else expect(container.textContent).not.toContain('표시할 로그가 없습니다.')
   })
 
+  it('keeps the chosen log view in the address, and names what it shows', async () => {
+    authSession.value = makeSignedInSession({
+      accountId: 'operator-1',
+      email: 'operator@example.com',
+      displayName: 'Operator',
+      role: 'admin',
+      csrfToken: 'fixture-csrf',
+    })
+    setObserverSseInstanceId('inst-log-views')
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => String(input).includes('/dashboard/logs/stream')
+      ? pendingSseResponse()
+      : jsonResponse(logsReadFromLegacy({ entries: [] }))) as typeof fetch
+    navigate('/observability/logs')
+    const view = renderInShell(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const tab = (name: string) => view.getByRole('tab', { name })
+
+    expect(view.getAllByRole('heading', { level: 1 }).map((heading) => heading.textContent)).toEqual(['로그'])
+    expect(tab('서버 로그').getAttribute('aria-selected')).toBe('true')
+    expect(view.queryByTestId('merged-activity-panel')).toBeNull()
+    await vi.waitFor(() => expect(activeViewStreamKey.value).toBe('infra-logs'))
+
+    await act(async () => { tab('활동 기록').click() })
+    expect(window.location.hash).toBe('#/observability/logs?mode=activity')
+    expect(tab('활동 기록').getAttribute('aria-selected')).toBe('true')
+    expect(view.getByTestId('merged-activity-panel')).toBeTruthy()
+    expect(view.queryByTestId('logs-stream-status')).toBeNull()
+    expect(activeViewStreamKey.value).toBeNull()
+
+    await act(async () => { tab('서버 로그').click() })
+    expect(window.location.hash).toBe('#/observability/logs')
+    expect(view.getByTestId('logs-stream-status')).toBeTruthy()
+
+    // A link opens its view directly.
+    await act(async () => { navigate('/observability/logs?mode=activity') })
+    expect(tab('활동 기록').getAttribute('aria-selected')).toBe('true')
+    expect(view.getByTestId('merged-activity-panel')).toBeTruthy()
+  })
+
   it('virtualizes 300+ Activity & Logs rows under <1,000 DOM nodes and holds single infra-logs view stream', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     const entries = Array.from({ length: 300 }, (_, i) => ({
@@ -1103,6 +1143,7 @@ describe('workspaces/infra', () => {
     render(html`${inspectPayload?.render?.()}`, { container: drawerHost })
     expect(drawerHost.querySelector('[data-testid="logs-kv-inspector"]')).not.toBeNull()
     expect(drawerHost.textContent).toContain('Structured K/V Details')
+    expect(drawerHost.textContent).toMatch(/keeper=sangsu · turn=\d+/)
 
     // Pause toggle pauses live updates and buffers incoming events until resumed
     const pauseBtn = container.querySelector('[data-testid="logs-pause-toggle"]') as HTMLButtonElement

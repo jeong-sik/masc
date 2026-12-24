@@ -10,6 +10,7 @@ module Grant = Addon_records.Grant
 module Json = Addon_records.Json
 module Read_result = Addon_records.Read_result
 module Request = Addon_records.Request
+module Course = Quiz_course_laws
 open Operator_quiz_parts
 
 type t = Store.t
@@ -18,19 +19,11 @@ type error = Addon_records.Errors.t
 
 let ( let* ) = Result.bind
 let create = Store.create
+let with_writes = Store.with_writes
 let log_path = Store.log_path
 let sessions = Store.sessions
 let listing = Listing.listing
-
-let all read items =
-  let rec go done_ = function
-    | [] -> Ok (List.rev done_)
-    | item :: rest -> let* item = read item in go (item :: done_) rest in
-  go [] items
-
-let rec last = function [] -> None | [ only ] -> Some only | _ :: rest -> last rest
-
-(* -- The binding. -- *)
+let load_grade = Store.load_grade
 
 let invalid_binding text = Error (`Invalid_binding text)
 
@@ -47,84 +40,12 @@ let no_sources binding =
   | Some (`List (_ :: _) | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _), _ | None, _ ->
     invalid_binding "binding.sources must be empty: this package reads binding.records and follows no lesson"
 
-(* -- Compose. -- *)
-
-(* Whether a compose asks for this answered question's grade again: after a
-   final failure, or when a written answer has no grading at all. *)
-let needs_grade grading response =
-  match last grading with
-  | Some (Event.Grade_failed _) -> true
-  | Some (Event.Grade_requested _ | Event.Judged _ | Event.Disputed _) -> false
-  | None -> (match response with Response.Wrote _ -> true | Response.Chose _ | Response.Skipped -> false)
-
-let response (answer : Event.Answer_received.t) question_id =
-  match Grading.response_to answer question_id with
-  | Some response -> Ok response
-  | None -> Error (`Log_error (Printf.sprintf "the answer to %s gives no response to %s" answer.ask_id question_id))
-
-let grade_again store (session : Session.t) =
-  match session.state with
-  | Session.Answered answer ->
-    let* events = all (fun (posed : Event.Posed.t) ->
-        let* response = response answer posed.question_id in
-        if needs_grade (Session.grading_of session posed.question_id) response then
-          Store.request_grade store session posed response ~dispute:None
-        else Ok []) session.posed in
-    Ok (List.concat events)
-  | Session.Writing | Session.Asked | Session.Failed _ | Session.Superseded _ -> Ok []
-
 let compose store ~action_request_id ~questions ~binding ~opened_at =
   let* grants = Grant.of_binding binding in
   let* language = language_of_binding binding in
-  let session_id = Bodies.session_id_of action_request_id in
-  let* sessions = sessions store in
-  if List.exists (fun (session : Session.t) -> String.equal session.session_id session_id) sessions then Ok session_id
-  else
-    (* A grade that ended in a final failure is asked again here, once per
-       compose (§6.2), and so is a written answer that has no grading. *)
-    let* again = all (grade_again store) sessions in
-    let opened = Event.Session_opened { session_id; action_request_id; questions; grants; language; opened_at } in
-    let* () = Store.append store (opened :: List.concat again) in
-    Ok session_id
+  Operator_quiz_actions.compose store ~action_request_id ~questions ~grants ~language ~opened_at
 
-(* -- Dispute. -- *)
-
-(* The grade request a dispute action was written with. *)
-let rec written_with action_request_id = function
-  | Event.Disputed disputed :: rest when String.equal disputed.action_request_id action_request_id ->
-    Some (match rest with
-      | Event.Grade_requested requested :: _ -> Ok requested.request_id
-      | (Event.Judged _ | Event.Grade_failed _ | Event.Disputed _) :: _ | [] ->
-        Error (`Log_error (Printf.sprintf "dispute %s has no grade request after it" action_request_id)))
-  | (Event.Disputed _ | Event.Grade_requested _ | Event.Judged _ | Event.Grade_failed _) :: rest ->
-    written_with action_request_id rest
-  | [] -> None
-
-let dispute store ~action_request_id ~ask_id ~question_id ~note =
-  let* sessions = sessions store in
-  match List.find_map (fun (session : Session.t) -> written_with action_request_id session.grading) sessions with
-  | Some request_id -> request_id
-  | None ->
-    let refused text = Error (`Dispute_refused text) in
-    let not_answered = Printf.sprintf "%s/%s is not an answered question of this package" ask_id question_id in
-    if Json.is_blank note then refused "a dispute says what is wrong with the grade"
-    else
-      (* An ask belongs to one session (the log refuses a second). *)
-      match List.find_opt (fun session -> Session.ask_id session = Some ask_id) sessions with
-      | None -> refused not_answered
-      | Some session ->
-        (match Session.dispute_standing session question_id with
-         | Session.Not_answered -> refused not_answered
-         | Session.Grade_waiting _ -> refused (Printf.sprintf "a grade request for %s/%s is still waiting" ask_id question_id)
-         | Session.Disputable { posed; answer } ->
-           let* response = response answer question_id in
-           let* prior = Grading.verdict posed response (Session.judgments_of session question_id) in
-           let* records = Store.record_texts store sessions posed.sources in
-           let disputed = Event.Grading (Event.Disputed { ask_id; question_id; note; action_request_id }) in
-           let* requested = Store.request_grade store session posed response
-               ~dispute:(Some { Bodies.note; prior; records }) in
-           let* () = Store.append store (disputed :: requested) in
-           Ok (Bodies.grade_request_id session posed))
+let dispute = Operator_quiz_actions.dispute
 
 (* -- Consuming results. -- *)
 
@@ -140,12 +61,14 @@ let deliver_read store sessions (session : Session.t) request result =
   (* A file a commit deleted is not a file at that commit, and the host does
      not read a file larger than it captures. Such a refusal is kept as read
      and skipped; any other refusal ends the session. *)
-  let refused = match parsed, Request.kind request with
-    | Read_result.Answer (Read_result.Refused { reason }), (Request.Kind.Read_records | Request.Kind.Read_result) ->
-      Some reason
-    | Read_result.Answer (Read_result.Refused _), Request.Kind.Read_file
-    | ( (Read_result.Answer (Read_result.Page _ | Read_result.File _) | Read_result.Retained _ | Read_result.Piece _),
-        (Request.Kind.Read_records | Request.Kind.Read_file | Request.Kind.Read_result) ) -> None in
+  let kind = match Request.kind request with
+    | Request.Kind.Read_records -> Course.A_page
+    | Request.Kind.Read_file -> Course.A_file
+    | Request.Kind.Read_result -> Course.A_piece in
+  let refused = match parsed with
+    | Read_result.Answer (Read_result.Refused { reason }) when Course.refusal_ends_it kind -> Some reason
+    | Read_result.Answer (Read_result.Refused _ | Read_result.Page _ | Read_result.File _)
+    | Read_result.Retained _ | Read_result.Piece _ -> None in
   match refused with
   | Some reason -> Store.append store [ read; failed session (Failure.Not_allowed { request_id; reason }) ]
   | None ->
@@ -160,12 +83,9 @@ let deliver_read store sessions (session : Session.t) request result =
     | None ->
       let* history = Store.history after sessions in
       let* records = Store.material store after ~history in
-      (match records, history with
-       | [], [] ->
-         (* With no new record the author can still ask again an item asked
-            before (§7); only a workspace with neither has nothing to ask. *)
-         Store.append store [ read; failed session Failure.No_material ]
-       | _ :: _, _ | [], _ :: _ ->
+      (match Course.when_all_is_read records history with
+       | Course.Nothing_to_ask -> Store.append store [ read; failed session Failure.No_material ]
+       | Course.Ask_for_questions ->
          let* requested = Store.request_author store after ~history ~scope:History_scope.All records in
          Store.append store (read :: requested))
 
@@ -174,19 +94,11 @@ let deliver_read store sessions (session : Session.t) request result =
 let reduce store sessions session ~request_id body refusal =
   let* payload = Bodies.author_payload body in
   let* history = Store.history session sessions in
-  let narrower = match payload.history_scope with
-    | History_scope.All -> List.exists (fun item -> not (Grading.open_debt item)) history
-    | History_scope.Open_debt_only -> false in
-  let request scope records =
+  match Course.after_a_refusal Grading.open_debt history payload.history_scope payload.material with
+  | Some (scope, records) ->
     let* requested = Store.request_author store session ~history ~scope records in
-    Store.append store requested in
-  if narrower then request History_scope.Open_debt_only payload.material
-  else
-    match payload.material with
-    | _ :: _ :: _ ->
-      let dropped = List.length payload.material / 2 in
-      request payload.history_scope (List.filteri (fun index _ -> index >= dropped) payload.material)
-    | [] | [ _ ] -> Store.append store [ failed session (Failure.Author_input_refused { request_id; refusal }) ]
+    Store.append store requested
+  | None -> Store.append store [ failed session (Failure.Author_input_refused { request_id; refusal }) ]
 
 let deliver_drafts store sessions (session : Session.t) ~request_id body questions =
   let* payload = Bodies.author_payload body in
@@ -194,37 +106,35 @@ let deliver_drafts store sessions (session : Session.t) ~request_id body questio
   let known item_id = List.find_opt (fun (item : Grading.item) -> String.equal item.item_id item_id) history in
   let session_id = session.session_id in
   let ask_id = session_id ^ "-ask" in
-  let rec go index rejected (posed : Event.Posed.t list) = function
-    | [] -> Ok (List.rev rejected, List.rev posed)
-    | value :: rest ->
-      let reject reason =
-        go (index + 1) (Event.Draft_rejected { session_id; request_id; index; reason } :: rejected) posed rest in
-      let* draft = Result.map_error (fun detail -> `Invalid_result (Printf.sprintf
-          "question %d does not have the author schema's shape: %s" index detail)) (Draft.of_json value) in
-      match Draft.check draft ~material:payload.material ~known with
-      | Error reason -> reject reason
-      | Ok { sources; reask } ->
-        if List.length posed = session.questions then
-          reject (Printf.sprintf "the session asked for %d questions" session.questions)
-        else
-          match reask with
-          | Some item_id when List.exists (fun (earlier : Event.Posed.t) -> String.equal earlier.item_id item_id) posed ->
-            reject (item_id ^ " is already asked in this session")
-          | Some _ | None ->
-            let item_id = match reask with Some item_id -> item_id | None -> Draft.item_id ~session_id ~index in
-            let question_id = Printf.sprintf "q%d" (List.length posed + 1) in
-            let event = Draft.posed draft ~session_id ~ask_id ~question_id ~item_id sources in
-            (* The log's own decoder decides what it can keep; a draft it
-               would refuse is dropped alone, not the whole author result. *)
-            (match Operator_quiz_log.unreadable (Event.Posed event) with
-             | Some problem -> reject ("the log cannot keep it: " ^ problem)
-             | None -> go (index + 1) rejected (event :: posed) rest) in
-  let* rejected, posed = go 0 [] [] questions in
-  let ending = match posed with
-    | [] -> [ failed session Failure.No_question_passed ]
-    | _ :: _ when not (Store.fits store (Bodies.ask ~ask_id posed)) ->
-      [ failed session (Failure.Ask_request_exceeds_frame { request_id = ask_id }) ]
-    | _ :: _ -> List.map (fun posed -> Event.Posed posed) posed in
+  let* drafts = Masc_result_list.mapi (fun index value ->
+      Result.map_error (fun detail -> `Invalid_result (Printf.sprintf
+          "question %d does not have the author schema's shape: %s" index detail)) (Draft.of_json value)) questions in
+  let look index draft = match Draft.check draft ~material:payload.material ~known with
+    | Error reason -> Course.Unfit reason
+    | Ok { sources; reask } ->
+      let item_id = match reask with Some item_id -> item_id | None -> Draft.item_id ~session_id ~index in
+      Course.Fits (item_id, sources) in
+  (* The log's own decoder decides what it can keep; a draft it would refuse
+     is dropped alone, not the whole author result. *)
+  let make number item_id sources draft =
+    let question_id = Printf.sprintf "q%d" number in
+    let event = Draft.posed draft ~session_id ~ask_id ~question_id ~item_id sources in
+    match Operator_quiz_log.unreadable (Event.Posed event) with
+    | Some problem -> Course.Unreadable problem
+    | None -> Course.Readable event in
+  let refused, asked = Course.choose String.equal look make session.questions 0 1 [] drafts in
+  let rejected = List.map (fun (index, why) ->
+      let reason = match why with
+        | Course.Is_unfit reason -> reason
+        | Course.One_too_many -> Printf.sprintf "the session asked for %d questions" session.questions
+        | Course.Asked_already item_id -> item_id ^ " is already asked in this session"
+        | Course.Is_unreadable problem -> "the log cannot keep it: " ^ problem in
+      Event.Draft_rejected { session_id; request_id; index; reason }) refused in
+  let posed = List.map snd asked in
+  let ending = match Course.when_chosen (fun posed -> Store.fits store (Bodies.ask ~ask_id posed)) posed with
+    | Course.No_question_left -> [ failed session Failure.No_question_passed ]
+    | Course.Too_large_to_ask -> [ failed session (Failure.Ask_request_exceeds_frame { request_id = ask_id }) ]
+    | Course.Ask_them -> List.map (fun posed -> Event.Posed posed) posed in
   Store.append store (rejected @ ending)
 
 let deliver_author store sessions session ~request_id body fields status =
@@ -241,17 +151,18 @@ let deliver_ask store (session : Session.t) ~ask_id fields status =
   match outcome with
   | Results.Ask_failed failure -> Store.append store [ failed session failure ]
   | Results.Answered received ->
-    let* grades = all (fun (posed : Event.Posed.t) ->
+    let* grades = Masc_result_list.map (fun (posed : Event.Posed.t) ->
         match Grading.response_to received posed.question_id with
-        | Some (Response.Wrote _ as response) -> Store.request_grade store session posed response ~dispute:None
-        | Some (Response.Chose _ | Response.Skipped) | None -> Ok []) session.posed in
+        | Some response when Grading.wants_a_grade session posed.question_id response ->
+          Store.request_grade store session posed response ~dispute:None
+        | Some _ | None -> Ok []) session.posed in
     Store.append store (Event.Answer_received received :: List.concat grades)
 
 let deliver store ~request_id result =
   let* fields, status = Results.status result in
   let* sessions = sessions store in
-  let* listed = Listing.listed store sessions in
-  match List.find_opt (fun listed -> String.equal (Listing.request_id listed) request_id) listed with
+  let* found = Listing.find store sessions ~request_id in
+  match found with
   | None -> Ok false
   | Some found ->
     let* () = match found with

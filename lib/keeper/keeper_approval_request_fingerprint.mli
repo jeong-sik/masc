@@ -1,5 +1,8 @@
 (** Canonical identity for exact approval requests. *)
 
+val canonical_request_json : Yojson.Safe.t -> Yojson.Safe.t
+(** The stable field order used for both review display and fingerprinting. *)
+
 val request_fingerprint : Yojson.Safe.t -> string
 (** SHA-256 of JSON with recursively sorted object fields. Array order and
     scalar values remain unchanged. *)

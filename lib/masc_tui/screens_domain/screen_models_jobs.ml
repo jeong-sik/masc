@@ -59,7 +59,8 @@ let seat view columns ({ seat; step } : media) =
   @
   match step with
   | Some step ->
-      Screen_models_steps.alone view columns (Step { owner = In_seat seat; step = 0 }) step
+      let row = Models_rows.Step { owner = In_seat seat; step = 0; was = step.spec } in
+      Screen_models_steps.alone view columns row step
   | None ->
       selectable view (Empty_seat seat)
         (T.line
@@ -90,4 +91,4 @@ let lines view =
     @ List.map (seat view columns) view.settings.media
   with
   | [] -> []
-  | _ :: _ as works -> (head :: between view) @ spaced view works
+  | _ :: _ as works -> head @ between view @ spaced view works

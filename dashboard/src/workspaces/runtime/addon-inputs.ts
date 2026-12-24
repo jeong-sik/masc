@@ -182,7 +182,7 @@ export function visibilityNarrowingNotice(
         case 'operator':
           return '이 출력을 이으면 읽기 범위가 shared 에서 operator 로 좁아져 Keeper·일반 구성원에게 행과 도구가 숨겨지며, 선언에 operator_authority = true 가 필요합니다.'
         case 'keeper':
-          return `이 출력을 이으면 읽기 범위가 shared 에서 Keeper ${producer.keeper} 전용으로 좁아지며, ${producer.keeper} 의 fusion_run 을 직접 읽지 않는 선언에는 operator_authority = true 가 필요합니다.`
+          return `이 출력을 이으면 읽기 범위가 shared 에서 Keeper ${producer.keeper} 전용으로 좁아지며, 선언에 operator_authority = true 가 필요합니다.`
       }
     case 'keeper':
       switch (producer.kind) {
@@ -208,7 +208,6 @@ export const NON_LANE_SOURCE_KINDS: readonly NonLaneSourceKind[] = [
   'snapshot_file',
   'msx_capture',
   'dos_capture',
-  'fusion_run',
   'browser_document',
 ]
 
@@ -216,7 +215,6 @@ const KIND_DEFAULT_BASE: Readonly<Record<NonLaneSourceKind, string>> = {
   snapshot_file: 'snapshot',
   msx_capture: 'msx',
   dos_capture: 'dos',
-  fusion_run: 'fusion',
   browser_document: 'browser',
 }
 
@@ -252,7 +250,6 @@ export type SourceSpec =
   | { readonly kind: 'snapshot_file'; readonly path: string }
   | { readonly kind: 'msx_capture' }
   | { readonly kind: 'dos_capture' }
-  | { readonly kind: 'fusion_run'; readonly runId: string }
   | {
       readonly kind: 'browser_document'
       readonly installationId: string
@@ -285,8 +282,6 @@ export function sourceSpecFromEntry(entry: string): SourceSpec | null {
       return { kind: 'msx_capture' }
     case 'dos_capture':
       return { kind: 'dos_capture' }
-    case 'fusion_run':
-      return typeof raw.run_id === 'string' ? { kind: 'fusion_run', runId: raw.run_id } : null
     case 'browser_document': {
       if (
         typeof raw.installation_id !== 'string'
@@ -506,8 +501,6 @@ function sourceFields(spec: SourceSpec): Record<string, string | number> {
       return { kind: 'msx_capture' }
     case 'dos_capture':
       return { kind: 'dos_capture' }
-    case 'fusion_run':
-      return { kind: 'fusion_run', run_id: spec.runId }
     case 'browser_document':
       return {
         kind: 'browser_document',

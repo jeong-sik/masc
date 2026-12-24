@@ -126,14 +126,12 @@ masc keeper-create --name=runner-desk \
   Do not set `observation_run = "guest_local"` either: that box writes
   wherever the account can, `write_roots` included, and its result counts as
   allowed without the judge.
-- **Runtime route.** Background commands need a route that can receive
-  tool-result receipts. Give the Keeper a runtime assignment in
-  `[runtime.assignments]` of `runtime.toml`
-  ([Keeper manual](../KEEPER-USER-MANUAL.md)). Every candidate on its route,
-  spill candidates included, has to be in the runtime catalog. Otherwise every
-  background start is refused with "run_in_background needs a runtime route
-  that can receive tool-result receipts", whichever runtime is running at the
-  moment (`lib/keeper/keeper_client_tool_outbox_wake.ml`,
+- **Models.** The result of a background command comes back to the Keeper
+  through the order it uses: the one on the Models screen, or the default order
+  ([Accounts, orders and models](models.md)). When the server has not loaded that
+  order, every background start is refused with "run_in_background needs a
+  runtime route that can receive tool-result receipts"
+  (`lib/keeper/keeper_client_tool_outbox_wake.ml`,
   `lib/keeper/keeper_execute_background.ml`).
 
 ## 4. The three box commands
@@ -201,6 +199,10 @@ cannot learn a folder name from it; the id is how wait and status find the run.
      runner result is not a success. It asks the operator;
    - a runner timeout or error: it writes the reason and asks the operator
      whether to run again.
+
+If a background result is missing or `unfinished`, check the same run with
+`<status> <run-id>` before starting another one. A page may already be live.
+See [missing results and delayed notifications](../KEEPER-USER-MANUAL.md#when-something-is-wrong).
 
 The Keeper reads the runner's output and decides. The engine does not compare
 runner output text.

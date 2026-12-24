@@ -9,24 +9,26 @@
 
 type t
 
-val create : state:string -> Operator_quiz_worker_manifest.t -> now:(unit -> float) -> t
+val create : ?fsync:(Unix.file_descr -> unit) -> state:string -> Operator_quiz_worker_manifest.t -> now:(unit -> float) -> t
 (** A worker over [<state>/operator-quiz/]. [now] is the wall clock, in
     Unix seconds: a compose opens its session then, and an export's
-    measures row is observed then. *)
+    measures row is observed then. [fsync] defaults to [Unix.fsync] for
+    every action. *)
 
 val max_reply_bytes : t -> int
 
-val observe : t -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
+val observe : ?id:Mcp_protocol.Jsonrpc.id -> t -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
 (** [lane_observe]: the context, the binding and the sources, exactly. The
     binding names its grants, a language and an IANA time zone, and an
     empty [sources]; [sources] is an array. The output is the observation
-    of the log. [Error] is the refusal's text. *)
+    of the log. A waiting grade may include a delivery issue when the
+    observation still fits the caller's frame. [Error] is the refusal's text. *)
 
 val act : t -> Yojson.Safe.t -> Yojson.Safe.t
-(** [lane_act]: compose, dispute or export. Every refusal is an answer of
-    status [failed_before_effect] whose result names the reason and the
-    request id, never an error: the host reads an error as a broken
-    protocol.
+(** [lane_act] returns a receipt, including on refusal. The result names
+    the reason and request id on failure. A failed action that started
+    writing a body or the log has an unknown outcome, even if that write
+    is already visible to readers.
 
     The observation that comes with the answer is read after the action.
     A compose or a dispute is written by then, so when that observation
@@ -37,13 +39,12 @@ val act : t -> Yojson.Safe.t -> Yojson.Safe.t
     an export whose observation cannot be read is [failed_before_effect],
     as it was in the Python worker. *)
 
-val host_requests : t -> Yojson.Safe.t -> (Yojson.Safe.t list, string) result
-(** [lane_host_requests]: the requests to list, each one kept when the
-    reply line that lists it with those before it
-    ([Operator_quiz_worker_reply.bytes]) fits the frame. A request that
-    does not fit is left for a later listing, not a stop. The flow's own
-    frame check, which ends a request that cannot fit even alone, measures
-    the same line. *)
+val host_requests :
+  ?id:Mcp_protocol.Jsonrpc.id -> t -> Yojson.Safe.t -> (Yojson.Safe.t list, string) result
+(** Keep the requests that fit with those already selected. Measure the
+    current reply with the actual [id] when available. A nonempty backlog
+    in which none fits is an error. Before storing a new request the
+    flow reserves space for any future integer id. *)
 
 val host_result : t -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
 (** [lane_host_result]: [{"accepted": bool}]. A result this package cannot

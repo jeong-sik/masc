@@ -1,11 +1,6 @@
-(** Workspace [[1] Pulse] — Executive Cockpit & World Pulse.
-
-    Renders the authoritative 4-KPI Hero Band (owning Fleet health/turns,
-    Cache/spend, Tasks/verification, and World Memory claims/conflicts/failure
-    reason plus unattributed Candle alerts across Wide, Standard, and Compact
-    layouts), the 1-line Runtime usability strip, the collapsible Needs
-    Attention queue, the Autonomous Companies roster, Goals & Verification,
-    and signal-only World Pulse Board threads. *)
+(** Workspace [[1] Pulse]: the headline numbers, the one-line runtime strip,
+    Needs Attention, the autonomous companies, Goals and verification, and the
+    Board threads, laid out for Wide, Standard and Compact widths. *)
 
 val render :
   model:Masc_tui_store.Model.t ->

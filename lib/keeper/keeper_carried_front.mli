@@ -233,8 +233,8 @@ type seed_read =
             "records unreadable", not "no record". *)
   ; boundary_error : string option
         (** The turn log, which defines the current history generation, could
-            not be read: the file, a line that does not decode, or a line out
-            of order. Kept separate from [unreadable], whose count is only
+            not be read: the file, or a line the read passed that does not
+            decode. Kept separate from [unreadable], whose count is only
             for TurnRecord rows. A boundary error admits no seed. *)
   }
 
@@ -297,22 +297,34 @@ val read_seed
     (RFC librarian-call-only-proposes §11.2). That boundary is set by the
     last [Reset] of this trace (its [after.trace]) whose cause is
     [Announced Cleared] or [Unannounced]; an [Announced Recovered] reset
-    keeps the history and sets none. It is the highest turn number, read
-    from the [Opened] line's [turn_ref], among this trace's turns closed
-    before that [Reset], whatever their outcome: the same [absolute_turn]
+    keeps the history and sets none. It is the number, read from the
+    [Opened] line's [turn_ref], of the last turn this trace closed before
+    that [Reset], whatever its outcome: the same [absolute_turn]
     coordinate as TurnRecord, never a wall-clock comparison. A turn that
     closes after the [Reset] is above it, the turn whose tool cleared the
     history among them. With no such [Reset], or no turn closed before it,
     there is no boundary. Unobserved rows do not hide an older seed within
     that generation. Storage order also resolves direct retries that reuse a
     turn number. Unreadable rows visited before the match are counted; rows
-    older than the match or generation boundary are not read. A turn log
-    that cannot be read, holds a line that does not decode, or breaks the
-    line order ({!Keeper_turn_log.step}) returns no seed and is reported in
-    [boundary_error]. The seed and refusal found are read against
-    [openings] as {!seed_reader} says. Reads on the calling fiber; the turn
-    driver calls it once per provider attempt, and only while the pair has no
-    ledger. *)
+    older than the match or generation boundary are not read. The turn log is
+    read back from its end, down to a turn before the oldest record visited.
+    When it cannot be read, or a line on that way does not decode, there is no
+    seed and [boundary_error] says why. The seed and refusal found are read
+    against [openings] as {!seed_reader} says. The files are read and decoded
+    on the pool; the turn driver calls it once per provider attempt, and only
+    while the pair has no ledger. *)
+
+val recorded_front_message
+  :  config:Workspace.config
+  -> keeper_name:string
+  -> trace_id:string
+  -> (int option, string) result
+(** The message of the stored history {!read_seed}'s seed stands on, asked
+    before a history is in hand: the message that opens the recorded front's
+    atom, or the last atom before an empty range. An empty history's front
+    stands on message 0. [None] when no record names a place. [Error] says
+    why the turn log gave no generation boundary, where {!read_seed} reads no
+    seed. *)
 
 val for_history
   :  digest_at:(int -> string option)

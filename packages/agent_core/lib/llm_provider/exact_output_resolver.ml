@@ -455,12 +455,20 @@ let endpoint_result ~target_ref =
     Target_endpoint_invalid { target_ref = target_ref_id target_ref; cause })
 ;;
 
-let validate_base_url ~target_ref value =
-  Binding.validate_base_url value |> endpoint_result ~target_ref
+let validate_address ~kind ~base_url ~request_path =
+  let* () = Binding.validate_base_url base_url in
+  Binding.validate_request_path ~kind request_path
 ;;
 
-let validate_request_path ~target_ref ~kind value =
-  Binding.validate_request_path ~kind value |> endpoint_result ~target_ref
+let binding_address_error (binding : PC.t) =
+  match
+    validate_address
+      ~kind:binding.PC.kind
+      ~base_url:binding.PC.base_url
+      ~request_path:binding.PC.request_path
+  with
+  | Ok () -> None
+  | Error cause -> Some cause
 ;;
 
 let validate_model_path ~target_ref kind model_id =
@@ -712,16 +720,13 @@ let load_resolver_snapshot
   let catalog = base in
   let model_entries = Model_catalog.model_entries base in
   let target_declarations = base_targets @ declared_targets in
+  (* A target is asked for by its id as written, and the ids a caller declares
+     are names somebody chose. Two of them that differ only in case are two. *)
   let* () =
-    let rec unique seen = function
-      | [] -> Ok ()
-      | (target : target_declaration) :: rest ->
-        let identity = target_ref_id target.target_ref |> String.lowercase_ascii in
-        if String_set.mem identity seen
-        then Error (Catalog_collision Duplicate_target_identity)
-        else unique (String_set.add identity seen) rest
-    in
-    unique String_set.empty target_declarations
+    ensure_unique
+      ~collision:Duplicate_target_identity
+      ~key:(fun (target : target_declaration) -> target_ref_id target.target_ref)
+      target_declarations
   in
 
   let* structural, rejected_target_bindings =
@@ -812,9 +817,9 @@ let load_resolver_snapshot
                   boundary failure this change is about. *)
                binding.PC.reasoning_uncontrolled )
          in
-         let* () = validate_base_url ~target_ref:target.target_ref base_url in
          let* () =
-           validate_request_path ~target_ref:target.target_ref ~kind request_path
+           validate_address ~kind ~base_url ~request_path
+           |> endpoint_result ~target_ref:target.target_ref
          in
          let* () =
            validate_model_path ~target_ref:target.target_ref kind target.model_id

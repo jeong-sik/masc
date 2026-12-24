@@ -1,12 +1,13 @@
 import { expect, it } from 'vitest'
-import { glm, makeAccount, makeExample, makeJob, makeOrder, makeService, makeSettings, makeStep, opus, sol } from '../../test-support/model-settings'
+import { glm, makeAccount, makeExample, makeJob, makeOffer, makeOrder, makeService, makeSettings, makeStep, opus, sol } from '../../test-support/model-settings'
 import { moveAccount } from './account-edits'
+import { writtenOf } from './also-changed'
 import { addSteps, moveStep, putStep, removeSteps, stepAt, type StepAt } from './chain-edits'
 import { setJob, setSeat } from './job-edits'
 import { stepsOf, type ModelStep } from './model-types'
 import { placesOfModel } from './parts'
-import { replaceModel } from './replace-edit'
-import { draftOf, usesTools, withModel } from './step-draft'
+import { mergedBy, replaceModel } from './replace-edit'
+import { ALL_EFFORTS, alsoChanged, draftOf, isUnfinished, usesTools, withAdded, withDraft, withModel, type StepDraft } from './step-draft'
 import { assignKeepers } from './who-uses-edits'
 
 const MAIN = { kind: 'order', name: 'main' } as const
@@ -125,9 +126,97 @@ it('writes the accounts of a service in their new order and leaves the ones set 
   expect(drawn && edit.changes(drawn, before)).toEqual([{ change: 'set_service', service: 'codex', accounts: ['b', 'a'], start: 'first' }])
 })
 
+it.each<[string, string | null, string | null, string, readonly string[] | undefined]>([
+  ['names every effort with the first one that is chosen for a model whose efforts nobody has named', null, null, 'high', ALL_EFFORTS],
+  ['says nothing of them when the step only keeps the one it has', 'high', null, 'high', undefined],
+  ['names them when the server refuses the step for the one it has', 'high', 'as the server wrote it', 'high', ALL_EFFORTS],
+])('%s', (_, was, refusal, effort, efforts) => {
+  const nova = makeStep('router', 'nova', { effort: was, refusal })
+  const before = makeSettings({
+    services: [makeService('router', [], { kind: 'API', offers: [makeOffer('nova', { efforts: null })] })], orders: [makeOrder('main', [nova])],
+  })
+  const edit = putStep(MAIN, place([nova], 0), draftOf(before, nova), { ...draftOf(before, nova), effort, accounts: ['a'] })
+  const drawn = edit.draw(before)
+  const described = drawn && edit.changes(drawn, before).find(({ change }) => change === 'describe_model')
+  expect(described).toEqual(efforts && { change: 'describe_model', service: 'router', model: 'nova', max_context: null, tools_support: true, efforts })
+})
+
+it.each<[string, readonly string[] | null, string | null, readonly string[] | undefined]>([
+  ['sends every effort along for a typed model when nobody knows which ones it takes', null, 'high', ALL_EFFORTS],
+  ['leaves the efforts out for a typed model of a service that has named them', ['low', 'high'], 'high', undefined],
+  ['drops the effort for a typed model of a service that has no place for one', [], null, undefined],
+])('%s', (_, unknownModelEfforts, effort, efforts) => {
+  const before = makeExample({ services: [makeService('router', [makeAccount('r', 0)], { kind: 'API', unknownModelEfforts })] })
+  const typed = { ...withModel(before, draftOf(before, opus), { service: 'router', model: 'nova' }), described: { window: 200_000, tools: true } }
+  const edit = addSteps(MAIN, [typed])
+  const drawn = edit.draw(before)
+  const described = drawn && edit.changes(drawn, before).find(({ change }) => change === 'describe_model')
+  expect([typed.effort, described]).toEqual([
+    effort, { change: 'describe_model', service: 'router', model: 'nova', max_context: 200_000, tools_support: true, ...(efforts && { efforts }) },
+  ])
+})
+
+it('leaves the efforts out when only the context of a model is changed that has a switch and no efforts', () => {
+  const nova = makeStep('router', 'nova', { thinking: true })
+  const offer = makeOffer('nova', { efforts: [], thinkingSwitch: true, described: true })
+  const before = makeSettings({ services: [makeService('router', [], { kind: 'API', offers: [offer] })], orders: [makeOrder('main', [nova])] })
+  const was = draftOf(before, nova)
+  const edit = putStep(MAIN, place([nova], 0), was, { ...was, described: { window: 100_000, tools: true } })
+  const drawn = edit.draw(before)
+  expect(drawn && edit.changes(drawn, before)[0]).toEqual({ change: 'describe_model', service: 'router', model: 'nova', max_context: 100_000, tools_support: true })
+})
+
+it('writes down what an account said of a model it listed, and asks for the rest', () => {
+  const before = makeExample({ services: [makeService('router', [makeAccount('r', 0)], { kind: 'API' })] })
+  const listed = { model: 'nova', window: 262_144, takesTools: true, takesImages: true, efforts: ['low', 'high'], thinkingSwitch: false }
+  const nova = withModel(before, draftOf(before, opus), { service: 'router', model: 'nova', listed })
+  const edit = addSteps(MAIN, [nova])
+  const drawn = edit.draw(before)
+  expect(drawn && edit.changes(drawn, before)[0]).toEqual({
+    change: 'describe_model', service: 'router', model: 'nova', max_context: 262_144, tools_support: true, images_support: true,
+  })
+  expect(isUnfinished(withModel(before, null, { service: 'router', model: 'nova', listed: { ...listed, window: null } }))).toBe(true)
+})
+
+it('describes a model once when two steps of one list call it', () => {
+  const before = makeExample({ services: [makeService('router', [makeAccount('r', 0)], { kind: 'API' })] })
+  const [nova] = withAdded(before, [], { service: 'router', model: 'nova' })
+  if (!nova) throw new Error('nothing was added')
+  const described = withDraft([nova], 0, { ...nova, described: { window: 128_000, tools: true } })
+  const both = withDraft(withAdded(before, described, nova), 1, { ...nova, effort: 'high', described: { window: 64_000, tools: true } })
+  const edit = addSteps(MAIN, both)
+  const drawn = edit.draw(before)
+  const sent = drawn ? edit.changes(drawn, before).filter(({ change }) => change === 'describe_model') : []
+  expect([withAdded(before, described, nova).some(isUnfinished), sent]).toMatchObject([false, [{ max_context: 64_000 }]])
+})
+
+it('finds what else changes when a person describes a model, and nothing while they describe none', () => {
+  const settings = makeExample({ jobs: [makeJob('judge', [sol, opus, glm], { followsDefault: true }), makeJob('notes', [opus])] })
+  const draft = draftOf(settings, opus)
+  const described = { ...draft, described: { window: 100_000, tools: true } }
+  expect(alsoChanged(settings, draft, MAIN)).toEqual([])
+  expect(alsoChanged(settings, described, MAIN)).toEqual([{ kind: 'order', name: 'review' }, { kind: 'job', name: 'notes' }])
+})
+
+it('names what a save writes down of a model, and nothing that is so already', () => {
+  const settings = makeExample({ services: [makeService('router', [makeAccount('r', 0)], { kind: 'API', offers: [makeOffer('old', { window: 200_000, efforts: null, described: true })] })] })
+  const old = { service: 'router', model: 'old' }
+  const written = (over: Partial<StepDraft>) => writtenOf(settings, addSteps(MAIN, [{ ...withModel(settings, null, old), ...over }]), old)
+  expect(written({})).toEqual([])
+  expect(written({ described: { window: 128_000, tools: true } })).toEqual(['size'])
+  expect(written({ described: { window: 200_000, tools: false } })).toEqual(['tools'])
+  expect(written({ effort: 'high' })).toEqual(['efforts'])
+})
+
+it('counts the steps that become one when a model is replaced', () => {
+  const before = makeExample({ orders: [makeOrder('main', [opus, { ...opus, model: 'sonnet' }, glm]), makeOrder('review', [opus])] })
+  const edit = replaceModel(before, { service: 'claude', model: 'opus' }, { ...draftOf(before, opus), model: 'sonnet' }, {})
+  expect([mergedBy(edit, before), models(edit.draw(before)?.orders[0]?.steps)]).toEqual([1, ['sonnet', 'glm']])
+})
+
 it('replaces a model everywhere and leaves out the effort each step keeps', () => {
   const before = makeExample()
-  const edit = replaceModel({ service: 'claude', model: 'opus' }, { ...draftOf(before, opus), model: 'sonnet' }, {})
+  const edit = replaceModel(before, { service: 'claude', model: 'opus' }, { ...draftOf(before, opus), model: 'sonnet' }, {})
   const drawn = edit.draw(before)
   expect(drawn?.orders.map((order) => models(order.steps))).toEqual([['sol', 'sonnet', 'glm'], ['sonnet']])
   expect(drawn && edit.changes(drawn, before)).toEqual([
@@ -137,20 +226,23 @@ it('replaces a model everywhere and leaves out the effort each step keeps', () =
 
 it('takes the request values along within a service, unless the person drops them', () => {
   const before = makeExample()
-  const values = (sets: Parameters<typeof replaceModel>[2]) =>
-    replaceModel({ service: 'glm', model: 'glm' }, { ...draftOf(before, glm), model: 'flash' }, sets).draw(before)?.orders[0]?.steps.at(-1)?.request
+  const values = (sets: Parameters<typeof replaceModel>[3]) =>
+    replaceModel(before, { service: 'glm', model: 'glm' }, { ...draftOf(before, glm), model: 'flash' }, sets).draw(before)?.orders[0]?.steps.at(-1)?.request
   expect([values({}), values({ request: null })]).toEqual([glm.request, []])
 })
 
 it('leaves the accounts and request values of a step with the service it goes away from', () => {
   const before = makeExample()
-  const drawn = replaceModel({ service: 'codex', model: 'sol' }, draftOf(before, opus), {}).draw(before)
+  const drawn = replaceModel(before, { service: 'codex', model: 'sol' }, draftOf(before, opus), {}).draw(before)
   expect(drawn?.orders[0]?.steps[0]).toMatchObject({ service: 'claude', ownAccounts: null, request: [] })
-  expect(withModel(before, draftOf(before, sol), 'claude', 'opus')).toMatchObject({ accounts: null, request: [] })
+  expect(withModel(before, draftOf(before, sol), { service: 'claude', model: 'opus' })).toMatchObject({ accounts: null, request: [] })
 })
 
 it('asks whether a model nobody lists uses tools, but not for a Keeper, who cannot do without', () => {
   const settings = makeSettings({ services: [makeService('router', [makeAccount('r', 0)], { kind: 'API' })] })
-  const unlisted = withModel(settings, null, 'router', 'nova')
+  const unlisted = withModel(settings, null, { service: 'router', model: 'nova' })
   expect([usesTools(settings, unlisted, ['job']), usesTools(settings, unlisted, ['job', 'order'])]).toEqual([null, true])
+  // Nor in a job, once an order calls it too.
+  const called = { ...settings, orders: [makeOrder('main', [makeStep('router', 'nova')])] }
+  expect(usesTools(called, unlisted, ['job'])).toBe(true)
 })

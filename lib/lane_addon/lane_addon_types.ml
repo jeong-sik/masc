@@ -48,8 +48,7 @@ let check_resources ?(runtime = Docker) r =
         Error (Printf.sprintf "Apple microVM memory_bytes must be at least %Ld MiB"
           apple_container_minimum_memory_mib)
       else Ok ()
-type image_label = { label_key : string; label_value : string }
-type container = { runtime : runtime; image : string; resources : resources; image_label : image_label option }
+type container = { runtime : runtime; image : string; resources : resources }
 type command_lookup = As_written | Beside_masc
 type execution =
   | Container of container
@@ -143,12 +142,6 @@ open Result.Syntax
 let string value = `String value
 let optional f = function None -> `Null | Some value -> f value
 let strings values = `List (List.map string values)
-let object_fields expected = function
-  | `Assoc fields ->
-      let names = List.map fst fields |> List.sort String.compare in
-      if names = List.sort String.compare expected then Ok fields
-      else Error ("expected exactly fields: " ^ String.concat ", " expected)
-  | _ -> Error "expected an object"
 let field fields name = List.assoc name fields
 let text name = function
   | `String value when String.trim value <> "" -> Ok value
@@ -171,13 +164,13 @@ let finite = function
 let evidence_to_json (e : evidence) =
   `Assoc ["uri", string e.uri; "sha256", optional string e.sha256]
 let evidence_of_json json =
-  let* fields = object_fields ["uri"; "sha256"] json in
+  let* fields = Json_decode_fields.object_fields ~context:"evidence" ~required:["uri"; "sha256"] json in
   let* uri = text "uri" (field fields "uri") in
   let* sha256 = nullable (text "sha256") (field fields "sha256") in
   Ok { uri; sha256 }
 let clock_to_json (c : clock) = `Assoc ["domain", string c.domain; "value", string c.value]
 let clock_of_json json =
-  let* fields = object_fields ["domain"; "value"] json in
+  let* fields = Json_decode_fields.object_fields ~context:"clock" ~required:["domain"; "value"] json in
   let* domain = text "domain" (field fields "domain") in
   let* value = text "value" (field fields "value") in
   Ok { domain; value }
@@ -193,8 +186,9 @@ let row_to_json (r : row) =
     "fields", `Assoc r.fields; "evidence", `List (List.map evidence_to_json r.evidence);
     "related_ids", strings r.related_ids]
 let row_of_json json =
-  let* f = object_fields ["id"; "lane_id"; "kind"; "title"; "observed_at";
-    "subject_id"; "clock"; "actor"; "fields"; "evidence"; "related_ids"] json in
+  let* f = Json_decode_fields.object_fields ~context:"row"
+    ~required:["id"; "lane_id"; "kind"; "title"; "observed_at";
+      "subject_id"; "clock"; "actor"; "fields"; "evidence"; "related_ids"] json in
   let* id = text "id" (field f "id") in
   let* lane_id = text "lane_id" (field f "lane_id") in
   let* kind = kind_of_json (field f "kind") in
@@ -218,7 +212,8 @@ let coverage_to_json (c : coverage) =
     "cursor", optional string c.cursor; "complete", `Bool c.complete;
     "detail", optional string c.detail]
 let coverage_of_json json =
-  let* f = object_fields ["source_id"; "incarnation"; "cursor"; "complete"; "detail"] json in
+  let* f = Json_decode_fields.object_fields ~context:"coverage"
+    ~required:["source_id"; "incarnation"; "cursor"; "complete"; "detail"] json in
   let* source_id = text "source_id" (field f "source_id") in
   let* incarnation = text "incarnation" (field f "incarnation") in
   let* cursor = nullable (text "cursor") (field f "cursor") in
@@ -230,7 +225,7 @@ let output_fields (o : output) =
    "coverage", `List (List.map coverage_to_json o.coverage)]
 let output_to_json (o : output) = `Assoc (output_fields o)
 let output_of_json json =
-  let* f = object_fields ["rows"; "coverage"] json in
+  let* f = Json_decode_fields.object_fields ~context:"output" ~required:["rows"; "coverage"] json in
   let* rows = list row_of_json (field f "rows") in
   let* coverage = list coverage_of_json (field f "coverage") in
   let ids = List.map (fun (r : row) -> r.id) rows in
@@ -249,7 +244,8 @@ let phase_of_json = function
   | `Assoc ["kind", `String "detaching"] -> Ok Detaching
   | `Assoc ["kind", `String "detached"] -> Ok Detached
   | `Assoc fields ->
-      let* f = object_fields ["kind"; "message"] (`Assoc fields) in
+      let* f = Json_decode_fields.object_fields ~context:"Lane phase"
+        ~required:["kind"; "message"] (`Assoc fields) in
       (match field f "kind", field f "message" with
        | `String "failed", `String message -> Ok (Failed message)
        | _ -> Error "invalid Lane phase")
@@ -305,16 +301,14 @@ let package_to_json (p : package) =
          refresh_policy = _; model_access = _; binding_schema = _; presentation = _;
          skills_directory = _; exact_outputs = _; operator_asks = _; web_search = _;
          shared_storage = _; host_request_listing = _ } : package) = p in
-  (* runtime, image_label, command_lookup, exact_outputs, operator_asks and
+  (* runtime, command_lookup, exact_outputs, operator_asks and
      host_request_pages are written only when they differ from what a package without
      the key means, so such a package keeps its revision. *)
   let runtime, image, resources = match p.execution with
     | Container container ->
         (match container.runtime with Docker -> []
           | Apple_container -> ["runtime", string (runtime_to_string container.runtime)]),
-        ["image", string container.image]
-        @ (match container.image_label with None -> []
-           | Some label -> ["image_label", `Assoc ["key", string label.label_key; "value", string label.label_value]]),
+        ["image", string container.image],
         `Assoc ["cpus", `Float container.resources.cpus;
           "memory_bytes", `Intlit (Int64.to_string container.resources.memory_bytes);
           "pids", optional (fun value -> `Int value) container.resources.pids;

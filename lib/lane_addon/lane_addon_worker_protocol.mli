@@ -18,6 +18,9 @@ val contract : action_tool:string option ->
   host_requests:bool ->
   (contract, error) result
 val contract_of_package : Lane_addon_types.package -> (contract, error) result
+val message_offload : Agent_core.Mcp.offload
+(** Where both execution owners parse and print this worker's MCP messages: a
+    thread of the system-thread host. An observation can carry a whole screen. *)
 type t
 val create : instance_id:string -> contract:contract ->
   ?artifact_store:Lane_addon_store.t -> ?sampling_broker:Lane_addon_sampling.t ->

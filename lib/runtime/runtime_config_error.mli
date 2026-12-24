@@ -18,13 +18,16 @@ type drop_reason =
           checked, as an unused [providers.x] row is not. *)
   | Execution_unbuildable of string
   | Passed_over
+  | Account_unread of Runtime_account_fault.unread
       (** Why a binding did not become a runtime. Closed so consumers decide per
           case instead of matching the rendered text: the [*_not_declared] pair
           is a dangling reference (an operator typo, fatal at
           {!Runtime.load_list}), while a disabled binding or provider is a choice the
           operator wrote down and [Execution_unbuildable] is an adapter
           capability limit — both non-fatal. [Passed_over] is a step that a save
-          refuses and a server that comes up goes past. *)
+          refuses and a server that comes up goes past. [Account_unread] is a
+          binding of an account nothing can call that the table can do without
+          ({!Runtime_account_admission.left_out}). *)
 
 val string_of_drop_reason : drop_reason -> string
 (** Operator-facing rendering. Single source for the wording, so a reason read
@@ -162,6 +165,9 @@ type order_refusal =
 val error_of_order_refusal : order_refusal -> Runtime_toml.parse_error
 (** The refusal at the key to repair. *)
 
+val error_of_account_fault : string * Runtime_account_fault.t -> Runtime_toml.parse_error
+(** The fault of the account of that provider id, at the key to repair. *)
+
 type load_failure =
   | Toml_unparsable of Runtime_toml.parse_error list
   | Undeclared_bindings of (string * drop_reason) list
@@ -214,6 +220,15 @@ type load_failure =
           A gap the file already has does not refuse the save; a load keeps
           every gap as degraded state ({!exact_slot_degradation}) and the
           exact-output registry leaves those slots out. *)
+  | Accounts_unusable of (string * Runtime_account_fault.t) list
+      (** By their provider ids, the accounts at fault that a save would have
+          called ({!Runtime_account_admission.added}), and the ones a strict load
+          finds that nothing can call and that more than a seat of Fusion names.
+          A server that comes up goes past them
+          ({!Runtime.accounts_passed_over}). *)
+  | Names_differ_only_in_case of Runtime_name_case.t list
+      (** The names a save would add ({!Runtime_name_case.added}). A load takes
+          them. *)
   | Exact_lane_cli_slot_seats_undeclared of exact_lane_cli_slot_seats_undeclared
       (** Why {!Runtime.load_list} refused a configuration. Closed, so a consumer
           decides per case instead of matching rendered text — the contract
@@ -229,8 +244,8 @@ val to_diagnostic_text : config_path:string -> load_failure -> string
 
 val to_operator_text : config_path:string -> load_failure -> string
 (** The same account with the parser's own text withheld: {!Toml_unparsable}
-    renders as a count and a pointer at [masc runtime-probe], every other case
-    identically to {!to_diagnostic_text}. *)
+    renders as a count and where that text goes, every other case identically to
+    {!to_diagnostic_text}. *)
 
 
 val dangling_reference_reason : drop_reason -> string option

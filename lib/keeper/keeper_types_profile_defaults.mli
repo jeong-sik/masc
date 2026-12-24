@@ -42,7 +42,7 @@ type keeper_profile_defaults = {
           keeper through [tool_deny]. *)
   tool_deny : string list;
       (** Built-in tools this keeper never offers the model, named by their
-          model-visible name (e.g. ["keeper_job_start";
+          model-visible name (e.g. ["keeper_fork";
           "masc_keeper_delegate"]). Absent and explicit [] both deny nothing,
           so unlike [skill_names] this is a plain list. The capability
           surface drops the descriptor entirely: the tool is neither listed
@@ -60,6 +60,12 @@ type keeper_profile_defaults = {
 }
 
 val empty_keeper_profile_defaults : keeper_profile_defaults
+
+val default_telemetry_feedback_window_hours : int
+(** What [telemetry_feedback_window_hours] is when the key is absent. *)
+
+val max_telemetry_feedback_window_hours : int
+(** The longest window a turn summarizes: one week. *)
 
 val normalize_keeper_group : string option -> string option
 (** Trim a configured group name. A missing or blank group is [None]. *)

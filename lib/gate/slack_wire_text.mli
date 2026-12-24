@@ -48,6 +48,10 @@ val escape : string -> string
     changed, so it holds no escape. [render ~user (escape s) = s] for every
     [s]. *)
 
+val decode_entities : string -> string
+(** The inverse: [decode_entities (escape s) = s]. The address of a link in a
+    block carries entities as [text] does; the words of a block do not. *)
+
 val without_mentions : string -> string
 (** Markdown a Keeper wrote, with every [<@] and [<!] opened as [&lt;]: no
     person, group or channel is called by it. The rest of the text, links and
@@ -62,6 +66,9 @@ val pieces : string -> piece list
 
 val user_ids : string -> string list
 (** The user ids the text mentions, in first-mention order, each once. *)
+
+val markdown_link : url:string -> label:string option -> string
+(** A link as {!render} writes it. *)
 
 val render :
   user:(user_id:string -> label:string option -> string option) ->

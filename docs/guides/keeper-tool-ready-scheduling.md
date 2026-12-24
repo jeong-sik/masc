@@ -25,19 +25,16 @@ Ignoring setup and scheduling overhead, the old completion bound is
 not measured durations. There is no benefit when the actual critical path is
 unchanged. A dense conflict graph can still have quadratically many edges.
 
-## Declared concurrency limits
+## Waiting on a predecessor
 
-The minimum declared limit in a scoped group bounds running handlers through
-observer settlement. Undeclared groups retain their existing parallelism.
-For input A(X), B(X), C(Y) with two slots, A and C can start. B waits on A's
-settlement without taking a worker. Counting B as a worker could block C
-indefinitely if A needed C to make progress.
+For input A(X), B(X), C(Y), A and C start together. B waits on A's
+settlement and does not hold back C, so A may need C to make progress.
 
 The coordinator keeps each waiting call on its first unsettled predecessor.
 On settlement it resumes checking that call's remaining edges. All initial
 roots are queued before newly ready successors. The coordinator drains
 available settlements before dispatching more work, so a queued successor
-can lose admission if an observer fails while capacity is occupied.
+can lose admission if an observer failure settles first.
 
 Every earlier conflicting call is a predecessor, including one that is itself
 waiting. Settlement includes the existing observers and journal boundaries, not
@@ -71,9 +68,9 @@ invocation lifecycle evidence to infer start/finish order.
 The Agent Core resource-scoped execution tests cover a multi-resource successor chain overlapping
 an unrelated root, suppression after a known peer failure, preservation of a
 successor started before a later failure, and cancellation of predecessor waiters.
-The bounded scenario uses actual dependencies between handlers. A regression
-that consumes a slot while waiting prevents the independent handler from
-releasing its peer.
+One scenario uses actual dependencies between handlers. A regression that lets
+a waiting call hold back an independent one keeps that handler from releasing
+its peer.
 
 A future matched comparison should freeze the same Tool inputs, resource
 bindings, hooks, persistence and provider conditions. Join actual start/finish

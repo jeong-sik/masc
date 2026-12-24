@@ -9,11 +9,12 @@
     declares none. One installation serves one Space. Nothing here grants
     takeover authority beyond what a declaration says. *)
 
-type profiled = { name : string; profile_id : string }
+type profiled = Browser_space_laws.profiled = { name : string; profile_id : string }
 [@@deriving show, eq]
 
-(** How the worker comes to hold one Space. *)
-type admission =
+(** How the worker comes to hold one Space. What each form allows is decided by
+    the proved rules of [proofs/browser_space]. *)
+type admission = Browser_space_laws.admission =
   | Agent_space of int
       (** [agent_space_id = 9]: an existing agent Space, resumed by its
           number. A Space the operator owns is refused, never claimed. *)

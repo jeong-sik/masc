@@ -1,12 +1,5 @@
 open Result.Syntax
 
-let exact_fields expected = function
-  | `Assoc fields as json ->
-      if List.sort String.compare (List.map fst fields) = List.sort String.compare expected
-      then Ok json
-      else Error "missing, duplicate, or unexpected fields"
-  | _ -> Error "expected an object"
-
 let require_string json name =
   match Yojson.Safe.Util.member name json with
   | `String value -> Ok value
@@ -39,7 +32,9 @@ let to_json = function
              ; "id", `String (Uuidm.to_string value) ]
 
 let of_json json =
-  let* json = exact_fields [ "kind"; "id" ] json in
+  let* _ =
+    Json_decode_fields.object_fields ~context:"execution scope" ~required:[ "kind"; "id" ] json
+  in
   let* kind = require_string json "kind" in
   let* value = require_string json "id" in
   match kind with

@@ -20,21 +20,14 @@ module Registry_test_connector_a = struct
     ; imessage_config = None
     ; runtime = Channel_gate_connector.Polling Config_disabled
     ; details = []
-    ; descriptor_details = []
     }
   let status_json () = Channel_gate_connector.snapshot_status_json ~channel (snapshot ())
-  let connector_json () =
-    Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name
-      ~channel (snapshot ())
   let connected () = false
 end
 module Registry_test_connector_b = struct
   include Registry_test_connector_a
 
   let display_name = "Registry Test B"
-  let connector_json () =
-    Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name
-      ~channel (snapshot ())
 end
 let with_env name value f =
   let previous = Sys.getenv_opt name in
@@ -97,6 +90,18 @@ let test_bot_token_accessor_trims_and_feeds_status_consumer () =
       (json |> U.member "available" |> U.to_bool);
     check string "trimmed token has no missing-token error" ""
       (json |> U.member "error" |> U.to_string)))
+
+let test_rotated_transport_refuses_a_pending_send () =
+  with_temp_dir @@ fun dir ->
+  with_discord_paths dir @@ fun () ->
+  with_env "DISCORD_BOT_TOKEN" (Some "prior") @@ fun () ->
+  let current () = Discord_state.current_installation ~base_path:dir ~token:"prior" in
+  check bool "the original transport is current" true (current ());
+  let authorize () = Unix.putenv "DISCORD_BOT_TOKEN" "replacement"; Ok () in
+  (match Discord_state.send_message ~authorize ~channel_id:"123" ~content:"held" () with
+   | Error (Discord_state.Rest_error Discord_rest_client.Delivery_withdrawn) -> ()
+   | Error _ | Ok _ -> fail "the token changed while checking the binding");
+  check bool "the old transport stays retired" false (current ())
 
 let test_status_json_reports_in_process_gateway_status () =
   with_temp_dir @@ fun dir ->
@@ -289,40 +294,6 @@ let test_conditional_unbind_preserves_reassigned_binding () =
     | Ok None -> fail "conditional unbind removed the binding"
     | Error detail -> fail (Discord_state.binding_lookup_error_to_string detail))
 
-let test_connectors_json_advertises_gate_connector_descriptor () =
-  with_temp_dir @@ fun dir ->
-  with_discord_paths dir (fun () ->
-    Connector_trigger_params.set_discord_configured Discord_gateway_state.All;
-    ignore
-      (Discord_state.bind ~channel_id:"1234567890" ~keeper_name:"luna"
-         ~actor_name:"dashboard");
-    Channel_gate_connector.register_rows (module Discord_state);
-    let json = Channel_gate_connector.connectors_json () in
-    let connectors = json |> U.member "connectors" |> U.to_list in
-    check int "one connector" 1 (List.length connectors);
-    let connector = List.hd connectors in
-    check string "connector id" "discord"
-      (connector |> U.member "connector_id" |> U.to_string);
-    check string "display name" "Discord"
-      (connector |> U.member "display_name" |> U.to_string);
-    check string "leaf trigger policy" "all"
-      (connector |> U.member "trigger_policy" |> U.to_string);
-    (match json with
-     | `Assoc fields ->
-       check bool "aggregate has no Discord-specific field" false
-         (List.mem_assoc "discord_trigger_policy" fields)
-     | _ -> fail "expected connector aggregate object");
-    check bool "bindings capability exposed" true
-      (connector |> U.member "capabilities" |> U.to_list
-       |> List.exists (function
-            | `String "bindings" -> true
-            | _ -> false));
-    check string "status source surfaced" "in_process_gateway"
-      (connector |> U.member "status_source" |> U.to_string);
-    check bool "gateway state surfaced" true
-      (connector |> U.member "gateway_state" |> U.to_string
-       |> String.trim |> String.length > 0))
-
 let test_registry_register_replaces_and_all_snapshots () =
   Channel_gate_connector.register (module Registry_test_connector_a);
   (match Channel_gate_connector.find Registry_test_connector_a.connector_id with
@@ -345,64 +316,13 @@ let test_registry_register_replaces_and_all_snapshots () =
     check string "snapshot sees replacement" "Registry Test B" C.display_name
   | _ -> fail "unexpected registry snapshot"
 
-let test_connectors_json_uses_one_typed_observation () =
-  let reads = ref 0 in
-  let module Observed = struct
-    include Registry_test_connector_a
-
-    let display_name = "Single-read connector"
-    let channel = "single-read-channel"
-    let snapshot () =
-      incr reads;
-      { (Registry_test_connector_a.snapshot ()) with
-        available = !reads mod 2 = 1
-      }
-    (* The inherited connector_json closes over A's identity and snapshot.
-       The registry must render this module's constants and typed observation. *)
-  end in
-  (* The aggregate also renders the built-in Discord connector, which reads its
-     binding store. The store is placed in a temp directory as in the cases
-     above; without it the read resolves against a workspace this test has not
-     chosen. *)
-  with_temp_dir @@ fun dir ->
-  with_discord_paths dir @@ fun () ->
-  Fun.protect
-    ~finally:(fun () ->
-      Channel_gate_connector.register (module Registry_test_connector_b))
-    (fun () ->
-      Channel_gate_connector.register (module Observed);
-      let aggregate = Channel_gate_connector.connectors_json () in
-      let connectors = aggregate |> U.member "connectors" |> U.to_list in
-      let observed =
-        List.find
-          (fun json ->
-            json |> U.member "connector_id" |> U.to_string
-            |> String.equal Observed.connector_id)
-          connectors
-      in
-      check int "one observation supplies both descriptor and count" 1 !reads;
-      check string "descriptor uses the registered module's identity"
-        Observed.display_name (observed |> U.member "display_name" |> U.to_string);
-      check string "channel uses the registered module's identity"
-        Observed.channel (observed |> U.member "channel" |> U.to_string);
-      check bool "the first typed observation is rendered" true
-        (observed |> U.member "available" |> U.to_bool);
-      let rendered_active =
-        List.fold_left
-          (fun count json ->
-            if json |> U.member "available" |> U.to_bool then count + 1 else count)
-          0 connectors
-      in
-      check int "active count describes the rendered observations" rendered_active
-        (aggregate |> U.member "active_count" |> U.to_int))
-
 (* A channel row's audit line keeps an empty [guild_id]: dashboards read that
    shape. A server row fills it. *)
 let test_bind_audit_carries_constant_empty_guild_id () =
   with_temp_dir @@ fun dir ->
   with_discord_paths dir (fun () ->
     match
-      Discord_state.bind ~channel_id:"unknown" ~keeper_name:"luna"
+      Discord_state.bind ~channel_id:"5001" ~keeper_name:"luna"
         ~actor_name:"dashboard"
     with
     | Error err -> fail err
@@ -415,41 +335,42 @@ let test_resolve_keeper_for_thread_parent_binding () =
   with_temp_dir @@ fun dir ->
   with_discord_paths dir (fun () ->
     ignore
-      (Discord_state.bind ~channel_id:"parent-1" ~keeper_name:"luna"
+      (Discord_state.bind ~channel_id:"5002" ~keeper_name:"luna"
          ~actor_name:"dashboard");
     Discord_state.register_thread
-      ~thread_id:"thread-1"
-      ~parent_channel_id:"parent-1";
+      ~thread_id:"5003"
+      ~parent_channel_id:"5002";
     match
-      Discord_state.resolve_keeper_for_channel_result ~channel_id:"thread-1"
+      Discord_state.resolve_keeper_for_channel_result ~channel_id:"5003"
         ~guild_id:None
     with
     | Error _ | Ok None -> fail "expected registered parent binding to resolve"
     | Ok (Some resolution) ->
         check string "keeper" "luna" resolution.keeper_name;
-        check string "incoming" "thread-1" resolution.incoming_channel_id;
-        check string "bound" "parent-1" (Discord_binding.target_id resolution.bound);
+        check string "incoming" "5003" resolution.incoming_channel_id;
+        check string "bound" "5002" (Discord_binding.target_id resolution.bound);
         check string "matched the parent" "thread_parent"
           (Discord_binding.matched_by_to_string resolution.matched_by))
 
 let test_resolve_keeper_exact_binding_wins_over_parent () =
   with_temp_dir @@ fun dir ->
   with_discord_paths dir (fun () ->
+    Discord_state.register_thread ~thread_id:"5003" ~parent_channel_id:"5002";
     ignore
-      (Discord_state.bind ~channel_id:"parent-1" ~keeper_name:"luna"
+      (Discord_state.bind ~channel_id:"5002" ~keeper_name:"luna"
          ~actor_name:"dashboard");
     ignore
-      (Discord_state.bind ~channel_id:"thread-1" ~keeper_name:"alpha"
+      (Discord_state.bind ~channel_id:"5003" ~keeper_name:"alpha"
          ~actor_name:"dashboard");
     match
-      Discord_state.resolve_keeper_for_channel_result ~channel_id:"thread-1"
+      Discord_state.resolve_keeper_for_channel_result ~channel_id:"5003"
         ~guild_id:None
     with
     | Error _ | Ok None -> fail "expected exact binding to resolve"
     | Ok (Some resolution) ->
         check string "keeper" "alpha" resolution.keeper_name;
-        check string "incoming" "thread-1" resolution.incoming_channel_id;
-        check string "bound" "thread-1" (Discord_binding.target_id resolution.bound);
+        check string "incoming" "5003" resolution.incoming_channel_id;
+        check string "bound" "5003" (Discord_binding.target_id resolution.bound);
         check string "matched itself" "channel"
           (Discord_binding.matched_by_to_string resolution.matched_by))
 
@@ -537,6 +458,45 @@ let test_binding_file_is_decoded_strictly () =
     {|[{"target":{"kind":"channel","id":"1"},"keeper_name":"k","unmentioned":"wake"},
        {"target":{"kind":"channel","id":"1"},"keeper_name":"j","unmentioned":"wake"}]|}
 
+let test_invalid_bind_and_removal () =
+  with_temp_dir @@ fun dir ->
+  with_discord_paths dir (fun () ->
+    let recorded =
+      {|[{"target":{"kind":"server","id":"G1"},"keeper_name":"luna","trigger":"user_only:0","unmentioned":"ignore"},
+         {"target":{"kind":"channel","id":"1001"},"keeper_name":"luna","trigger":"user_only:U1","unmentioned":"passive"}]|}
+    in
+    Fs_compat.save_file (bindings_file dir) recorded;
+    let refused target trigger =
+      let result =
+        Discord_state.bind_target ~target ~keeper_name:"other"
+          ~stance:{ trigger; unmentioned = Ignore } ~actor_name:"operator"
+      in
+      check bool "new bind refused" true (Result.is_error result)
+    in
+    refused (Server "G1") None;
+    refused (Channel "0") None;
+    refused (Channel "1001") (Some (User_only "0"));
+    check string "refused writes leave rows intact" recorded
+      (Fs_compat.load_file (bindings_file dir));
+    let targets () =
+      Discord_state.status_json () |> U.member "configured_targets" |> U.to_list
+      |> List.map (fun row ->
+           U.member "target_id" row |> U.to_string, U.member "trigger" row |> U.to_string)
+    in
+    check (list (pair string string)) "stored IDs remain visible with their restrictions"
+      [ "1001", "user_only:U1"; "G1", "user_only:0" ] (targets ());
+    let remove target =
+      match Discord_state.unbind_target ~target ~expected_keeper_name:"luna"
+              ~actor_name:"operator" () with
+      | Ok _ -> ()
+      | Error detail -> fail detail
+    in
+    remove (Server "G1");
+    check (list (pair string string)) "another row keeps its restriction"
+      [ "1001", "user_only:U1" ] (targets ());
+    remove (Channel "1001");
+    check bool "all rows removed" true (targets () = []))
+
 let test_server_bind_is_audited_with_its_guild () =
   with_temp_dir @@ fun dir ->
   let path () = Filename.concat dir "server-bindings.json" in
@@ -552,7 +512,7 @@ let test_server_bind_is_audited_with_its_guild () =
     | Error error ->
       fail (Channel_gate_binding_store.mutation_error_to_string error)
   in
-  let target = Discord_binding.Server "guild-1" in
+  let target = Discord_binding.Server "6001" in
   ok
     (Discord_binding.bind store ~target ~keeper_name:"luna"
        ~stance:{ trigger = None; unmentioned = Ignore } ~actor_name:"operator");
@@ -567,7 +527,7 @@ let test_server_bind_is_audited_with_its_guild () =
      |> Result.map_error Channel_gate_binding_store.binding_store_error_to_string);
   let entries = Channel_gate_binding_store.read_recent_audit store ~limit:10 in
   check (list (list string)) "newest first, keyed by guild"
-    [ [ "unbind"; "guild-1"; ""; "ignore" ]; [ "bind"; "guild-1"; ""; "ignore" ] ]
+    [ [ "unbind"; "6001"; ""; "ignore" ]; [ "bind"; "6001"; ""; "ignore" ] ]
     (List.map
        (fun entry ->
           List.map
@@ -586,10 +546,10 @@ let test_status_lists_every_row_with_its_stance () =
       | Error error -> fail error
     in
     ok
-      (Discord_state.bind ~channel_id:"channel-1" ~keeper_name:"luna"
+      (Discord_state.bind ~channel_id:"5001" ~keeper_name:"luna"
          ~actor_name:"operator");
     ok
-      (Discord_state.bind_target ~target:(Discord_binding.Server "guild-1")
+      (Discord_state.bind_target ~target:(Discord_binding.Server "6001")
          ~keeper_name:"alpha"
          ~stance:{ trigger = Some Discord_gateway_state.All; unmentioned = Ignore }
          ~actor_name:"operator");
@@ -605,24 +565,24 @@ let test_status_lists_every_row_with_its_stance () =
              [ "target_kind"; "target_id"; "keeper_name"; "trigger"; "unmentioned" ])
     in
     check (list (list string)) "channels first, then servers, each with its stance"
-      [ [ "channel"; "channel-1"; "luna"; "null"; "passive" ]
-      ; [ "server"; "guild-1"; "alpha"; "all"; "ignore" ]
+      [ [ "channel"; "5001"; "luna"; "null"; "passive" ]
+      ; [ "server"; "6001"; "alpha"; "all"; "ignore" ]
       ]
       (rows "configured_targets");
-    check (list string) "the shared list names only channels" [ "channel-1" ]
+    check (list string) "the shared list names only channels" [ "5001" ]
       (status |> U.member "configured_bindings" |> U.to_list
        |> List.map (fun row -> U.member "channel_id" row |> U.to_string));
     ok
       (match
          Discord_state.unbind_target ~expected_keeper_name:"luna"
-           ~target:(Discord_binding.Server "guild-1") ~actor_name:"operator" ()
+           ~target:(Discord_binding.Server "6001") ~actor_name:"operator" ()
        with
        | Ok _ -> Error "a server row owned by another Keeper must stay"
        | Error "binding changed" -> Ok (`Null : Yojson.Safe.t)
        | Error other -> Error other);
     ok
       (Discord_state.unbind_target ~expected_keeper_name:"alpha"
-         ~target:(Discord_binding.Server "guild-1") ~actor_name:"operator" ());
+         ~target:(Discord_binding.Server "6001") ~actor_name:"operator" ());
     check int "only the channel row is left" 1
       (Discord_state.status_json () |> U.member "configured_targets" |> U.to_list
        |> List.length))
@@ -635,13 +595,13 @@ let test_binding_store_failures_are_not_empty_state () =
       | Error _ -> ()
       | Ok _ -> fail label
     in
-    Discord_state.resolve_keeper_for_channel_result ~channel_id:"channel-1"
+    Discord_state.resolve_keeper_for_channel_result ~channel_id:"5001"
       ~guild_id:None
     |> expect_error "lookup reduced malformed store to unbound";
-    Discord_state.bind ~channel_id:"channel-1" ~keeper_name:"luna"
+    Discord_state.bind ~channel_id:"5001" ~keeper_name:"luna"
       ~actor_name:"dashboard"
     |> expect_error "bind overwrote malformed store";
-    Discord_state.unbind ~channel_id:"channel-1" ~actor_name:"dashboard"
+    Discord_state.unbind ~channel_id:"5001" ~actor_name:"dashboard"
     |> expect_error "unbind overwrote malformed store";
     Discord_state.bound_channels_result ~keeper_name:"luna"
     |> expect_error "presence reduced malformed store to empty")
@@ -663,16 +623,37 @@ let test_bind_on_former_object_shape_is_refused_without_rewriting () =
 
 let test_recorded_thread_without_registry () =
   with_temp_dir (fun dir -> with_discord_paths dir (fun () ->
-    let thread = "recorded-thread" in
+    let thread = "5011" in
     Discord_state.unregister_thread ~thread_id:thread;
     check bool "bind recorded parent" true
-      (Result.is_ok (Discord_state.bind ~channel_id:"recorded-parent" ~keeper_name:"parent-keeper"
+      (Result.is_ok (Discord_state.bind ~channel_id:"5010" ~keeper_name:"parent-keeper"
         ~actor_name:"operator"));
     let current_keeper () =
       Discord_state.resolve_keeper_for_recorded_channel_result ~channel_id:thread
-        ~parent_channel_id:(Some "recorded-parent") ~guild_id:None
+        ~parent_channel_id:(Some "5010") ~guild_id:None
       |> Result.map (Option.map (fun binding -> binding.Discord_state.keeper_name))
     in
+    let recipient ~base_path keeper_name =
+      Discord_state.current_recipient ~base_path ~keeper_name ~channel_id:thread
+        ~parent_channel_id:(Some "5010") ~guild_id:None in
+    let check_route () =
+      Discord_state.check_recipient ~base_path:dir ~keeper_name:"parent-keeper"
+        ~channel_id:thread ~parent_channel_id:(Some "5010") ~guild_id:None
+    in
+    let saved = Fs_compat.load_file (bindings_file dir) in
+    Fun.protect ~finally:(fun () ->
+      Out_channel.with_open_bin (bindings_file dir) (fun ch -> output_string ch saved))
+      (fun () ->
+        Out_channel.with_open_bin (bindings_file dir) (fun ch -> output_string ch "{private");
+        check bool "a parse failure does not prove withdrawal" true
+          (check_route () = Error Discord_rest_client.Unverifiable);
+        check bool "a new post requires readable evidence too" true
+          (Discord_state.check_post_location ~base_path:dir ~keeper_name:"parent-keeper"
+             ~channel_id:thread = Error Discord_rest_client.Unverifiable));
+    check bool "archived thread retains its original parent" true
+      (recipient ~base_path:dir "parent-keeper");
+    check bool "a different workspace cannot write through this thread" false
+      (recipient ~base_path:(Filename.dirname dir) "parent-keeper");
     check (option string) "recorded parent survives an empty thread registry"
       (Some "parent-keeper") (Result.get_ok (current_keeper ()));
     check bool "bind exact thread" true
@@ -680,9 +661,19 @@ let test_recorded_thread_without_registry () =
         ~actor_name:"operator"));
     check (option string) "exact channel overrides the recorded parent"
       (Some "thread-keeper") (Result.get_ok (current_keeper ()));
-    Discord_state.register_thread ~thread_id:thread ~parent_channel_id:"different-parent";
+    check bool "a confirmed change withdraws the reply" true
+      (check_route () = Error Discord_rest_client.Withdrawn);
+    check bool "a new exact binding retires the previous reply" false
+      (recipient ~base_path:dir "parent-keeper");
+    check bool "a fresh post uses the current recipient" true
+      (Discord_state.current_post_target ~base_path:dir ~channel_id:thread ~keeper_name:"thread-keeper");
+    check bool "a stale post cannot use the parent" false
+      (Discord_state.current_post_target ~base_path:dir ~channel_id:thread ~keeper_name:"parent-keeper");
+    Discord_state.register_thread ~thread_id:thread ~parent_channel_id:"5012";
     Fun.protect ~finally:(fun () -> Discord_state.unregister_thread ~thread_id:thread)
       (fun () ->
+        check bool "a moved thread refuses a prior delivery, even for the same Keeper" false
+          (recipient ~base_path:dir "thread-keeper");
         check (option string) "conflicting live topology refuses the reply"
           None (Result.get_ok (current_keeper ())))))
 
@@ -1033,6 +1024,70 @@ let test_thread_registry_round_trip () =
     (Discord_state.is_known_thread ~channel_id:thread_id);
   check int "count restored" before (Discord_state.registered_thread_count ())
 
+let test_multibyte_mention_post () =
+  let content = String.concat "" (List.init 1994 (fun _ -> "한")) in
+  let chunks = Discord_state.For_testing.message_chunks_with_mentions ~limit:2000
+    ~content ~mention_user_ids:["21"] in
+  match chunks with
+  | [message] ->
+    check string "mention uses six characters including newline"
+      ("<@21>\n" ^ content) message.content;
+    check (list string) "only the supplied ID" ["21"] message.allowed_user_mentions
+  | _ -> fail "a Korean message fitting the character limit was split"
+;;
+
+let test_no_prefix_for_unpostable_upload ~clock () =
+  let module R = Discord_rest_client in
+  let ok = function Ok x -> x | Error message -> fail message in
+  let pair f = f "one.bin", [f "two.bin"] in
+  let half = String.make (R.max_message_request_bytes / 2) 'x' in
+  let media_type = "application/octet-stream" in
+  let info filename = ok (R.upload_metadata ~filename ~media_type (String.length half)) in
+  let content = String.make (R.message_content_limit + 10) 't' in
+  check bool "the prefix is not a receipt for a too-large last chunk" true
+    (Result.is_error (Discord_state.preflight_files ~content ~mention_user_ids:[]
+      ~files:(pair info) ()));
+  with_temp_dir @@ fun dir ->
+  with_discord_paths dir @@ fun () ->
+  with_env "DISCORD_BOT_TOKEN" (Some "test") @@ fun () ->
+  let attempts = ref 0 in
+  let authorize () = incr attempts; Error Discord_rest_client.Withdrawn in
+  let files = pair (fun filename -> ok (R.upload ~filename ~media_type half)) in
+  (match Discord_state.send_files ~authorize ~clock ~channel_id:"123" ~content ~files () with
+   | Error (Discord_state.Rest_error (R.Request_refused _)) -> ()
+   | Error _ | Ok _ -> fail "the invalid upload reached the first text write");
+  let clip = ok (R.voice_clip ~duration_secs:1. ~waveform:"\001" ("OggS" ^ half ^ half)) in
+  (match Discord_state.send_voice_message ~authorize ~clock ~channel_id:"123" ~content ~clip () with
+   | Error (Discord_state.Send_failed (Discord_state.Rest_error (R.Request_refused _))) -> ()
+   | Error _ | Ok _ -> fail "the invalid voice message reached the caption");
+  check int "neither the prefix nor the caption started" 0 !attempts
+;;
+
+let test_invalid_caption_sends_nothing ~clock () =
+  let module R = Discord_rest_client in
+  let ok = function Ok x -> x | Error message -> fail message in
+  let file = ok (R.upload ~filename:"a.png" ~media_type:"image/png" "pixels") in
+  let clip = ok (R.voice_clip ~duration_secs:1. ~waveform:"\001" "OggS") in
+  let chunk = String.make R.message_content_limit 'a' in
+  with_temp_dir @@ fun dir ->
+  with_discord_paths dir @@ fun () ->
+  with_env "DISCORD_BOT_TOKEN" (Some "test") @@ fun () ->
+  let attempts = ref 0 in
+  let authorize () = incr attempts; Error Discord_rest_client.Withdrawn in
+  List.iter (fun content ->
+    check bool "invalid caption refused before the file chunk is selected" true
+      (Result.is_error (Discord_state.preflight_files ~content ~mention_user_ids:[]
+        ~files:(R.metadata_of_upload file, []) ()));
+    (match Discord_state.send_files ~authorize ~clock ~channel_id:"123" ~content ~files:(file, []) () with
+     | Error (Discord_state.Rest_error (R.Request_refused _)) -> ()
+     | Error _ | Ok _ -> fail "invalid file caption reached dispatch");
+    match Discord_state.send_voice_message ~authorize ~clock ~channel_id:"123" ~content ~clip () with
+    | Error (Discord_state.Send_failed (Discord_state.Rest_error (R.Request_refused _))) -> ()
+    | Error _ | Ok _ -> fail "invalid voice caption reached dispatch")
+    [ "\xff" ^ chunk; chunk ^ "\xe2\x82" ];
+  check int "no caption prefix or attachment reached authorization" 0 !attempts
+;;
+
 let test_large_mention_allowlist_keeps_tokens_whole () =
   let user_ids =
     List.init 100 (fun index -> Printf.sprintf "12345678901234%04d" index)
@@ -1087,7 +1142,8 @@ let test_ready_and_directory_refresh_announce () =
   check int "a directory refresh that ends announces" 3 !heard
 
 let () =
-  Eio_main.run @@ fun _env ->
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
   run "channel_gate_discord_state"
     [
       ( "status",
@@ -1096,6 +1152,8 @@ let () =
             test_bot_token_accessor_unset_and_whitespace;
           test_case "bot token accessor trims for status consumer" `Quick
             test_bot_token_accessor_trims_and_feeds_status_consumer;
+          test_case "rotation during a binding read" `Quick
+            test_rotated_transport_refuses_a_pending_send;
           test_case "in-process gateway status" `Quick
             test_status_json_reports_in_process_gateway_status;
           test_case "surfaces binding store failure" `Quick
@@ -1116,12 +1174,8 @@ let () =
             test_binding_store_failures_are_not_empty_state;
           test_case "bind on former object shape is refused without rewriting" `Quick
             test_bind_on_former_object_shape_is_refused_without_rewriting;
-          test_case "connectors json advertises connector descriptor" `Quick
-            test_connectors_json_advertises_gate_connector_descriptor;
           test_case "registry register replaces and all snapshots" `Quick
             test_registry_register_replaces_and_all_snapshots;
-          test_case "connector aggregate uses one typed observation" `Quick
-            test_connectors_json_uses_one_typed_observation;
         ] );
       ( "audit_wire",
         [
@@ -1137,6 +1191,8 @@ let () =
             test_server_binding_answers_after_channel_and_parent;
           test_case "the binding file is decoded strictly" `Quick
             test_binding_file_is_decoded_strictly;
+          test_case "invalid binds fail and stored rows can still be removed" `Quick
+            test_invalid_bind_and_removal;
           test_case "a server bind is audited with its guild" `Quick
             test_server_bind_is_audited_with_its_guild;
           test_case "status lists every row with its stance" `Quick
@@ -1174,6 +1230,12 @@ let () =
         ] );
       ( "message_chunks",
         [
+          test_case "Korean text with a mention in a single message" `Quick
+            test_multibyte_mention_post;
+          test_case "unpostable upload has no prefix" `Quick
+            (test_no_prefix_for_unpostable_upload ~clock);
+          test_case "invalid file and voice captions send no prefix" `Quick
+            (test_invalid_caption_sends_nothing ~clock);
           test_case "large mention allowlist keeps tokens whole" `Quick
             test_large_mention_allowlist_keeps_tokens_whole;
         ] );

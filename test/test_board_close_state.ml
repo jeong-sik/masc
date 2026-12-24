@@ -312,147 +312,70 @@ let test_close_rejects_self_as_successor () =
   | Error (Board.Validation_error _) -> ()
   | Error e -> Alcotest.fail (Board.show_board_error e)
 
-(* task-1758/#39356 scope extension (Board p-89d779f1 c-0542e7f5): a post
-   that reaches [Limits.comment_count_cap] comments stops growing. The
-   cap-th comment still lands -- the boundary is inclusive of the cap, not
-   exclusive -- and the very next one is refused at the write boundary
-   with a message naming the cap and pointing at opening a successor
-   post, the same shape the closed-post refusal uses but for size instead
-   of an explicit close. *)
-let fill_comments ~post_id count =
-  let rec fill n =
-    if n = 0
-    then ()
-    else (
-      match
-        Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator ~post_id ~author:"cap-filler"
-          ~content:(Printf.sprintf "filler %d" n) ()
-      with
-      | Ok _ -> fill (n - 1)
-      | Error e ->
-        Alcotest.failf "filler comment %d must succeed: %s" n
-          (Board.show_board_error e))
-  in
-  fill count
-
-let fill_to_the_cap ~post_id =
-  fill_comments ~post_id Board.Limits.comment_count_cap
-
-let test_comment_past_the_cap_is_refused_with_successor_hint () =
+(* The number of comments a thread already holds never refuses the next one. *)
+let test_a_long_thread_takes_the_next_comment () =
   let post =
-    create_post_exn ~author:"cap-thread-author" ~content:"fill me to the cap"
+    create_post_exn ~author:"long-thread-author" ~content:"keep talking"
   in
   let post_id = Board.Post_id.to_string post.id in
-  let cap = Board.Limits.comment_count_cap in
-  fill_to_the_cap ~post_id;
-  (match
-     Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator ~post_id ~author:"latecomer"
-       ~content:"one past the cap" ()
-   with
-   | Error (Board.Validation_error msg) ->
-     Alcotest.(check bool) "refusal names the cap value" true
-       (Astring.String.is_infix ~affix:(string_of_int cap) msg);
-     Alcotest.(check bool) "refusal points at a successor post" true
-       (Astring.String.is_infix ~affix:"successor" msg)
-   | Ok _ -> Alcotest.fail "a comment past the cap must not succeed"
-   | Error e ->
-     Alcotest.fail ("expected Validation_error, got " ^
-                     Board.show_board_error e));
-  (match Board_dispatch.get_comments ~reader:Masc_board_handlers.Board_access.Operator ~post_id with
-   | Ok comments ->
-     Alcotest.(check int) "no row landed past the cap" cap
-       (List.length comments)
-   | Error e -> Alcotest.fail (Board.show_board_error e));
-  Alcotest.(check int) "reply_count frozen at the cap" cap
-    (get_post_exn post_id).reply_count
+  let count = Board.Limits.max_comment_page_limit + 1 in
+  for n = 1 to count do
+    match
+      Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator
+        ~post_id ~author:"long-thread-writer"
+        ~content:(Printf.sprintf "comment %d" n) ()
+    with
+    | Ok _ -> ()
+    | Error e ->
+      Alcotest.failf "comment %d must land: %s" n (Board.show_board_error e)
+  done;
+  match
+    Board_dispatch.get_comments ~reader:Masc_board_handlers.Board_access.Operator
+      ~post_id
+  with
+  | Error e -> Alcotest.fail (Board.show_board_error e)
+  | Ok comments ->
+    Alcotest.(check int) "every comment is stored" count (List.length comments);
+    let page = Board.Comment_page.newest comments in
+    Alcotest.(check int) "a prompt leaves out the oldest one" 1 page.offset;
+    Alcotest.(check int) "and carries the rest"
+      Board.Limits.max_comment_page_limit (List.length page.items)
 
-let intake_exn post_id = Board_dispatch.comment_intake (get_post_exn post_id)
+let intake_exn post_id = Board.comment_intake (get_post_exn post_id)
 
-let require_takes_comments label = function
-  | Board.Takes_comments -> ()
-  | Board.Closed_to_comments _ ->
-    Alcotest.failf "%s: expected Takes_comments, got Closed_to_comments" label
-  | Board.Comment_cap_reached { cap } ->
-    Alcotest.failf "%s: expected Takes_comments, got Comment_cap_reached %d" label cap
-
-let require_cap_reached label = function
-  | Board.Comment_cap_reached { cap } ->
-    Alcotest.(check int) (label ^ ": cap") Board.Limits.comment_count_cap cap
-  | Board.Takes_comments ->
-    Alcotest.failf "%s: expected Comment_cap_reached, got Takes_comments" label
-  | Board.Closed_to_comments _ ->
-    Alcotest.failf "%s: expected Comment_cap_reached, got Closed_to_comments" label
-
-(* The intake a read reports and the answer the comment write gives are one
-   decision: one comment under the cap both accept, at the cap both refuse. *)
-let test_comment_intake_answers_what_the_write_does () =
-  let post =
-    create_post_exn ~author:"intake-author" ~content:"read before writing"
-  in
-  let post_id = Board.Post_id.to_string post.id in
-  let add content =
-    Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator
-      ~post_id ~author:"intake-writer" ~content ()
-  in
-  fill_comments ~post_id (Board.Limits.comment_count_cap - 1);
-  require_takes_comments "one under the cap" (intake_exn post_id);
-  (match add "the last one that fits" with
-   | Ok _ -> ()
-   | Error e ->
-     Alcotest.failf "the comment that fills the thread must land: %s"
-       (Board.show_board_error e));
-  require_cap_reached "at the cap" (intake_exn post_id);
-  match add "one past the cap" with
-  | Error (Board.Validation_error _) -> ()
-  | Ok _ -> Alcotest.fail "a comment past the cap must not succeed"
-  | Error e ->
-    Alcotest.fail ("expected Validation_error, got " ^ Board.show_board_error e)
-
-(* Closed comes before the cap, as the comment write checks them: a full post
-   that is closed reports the close and its successor. *)
-let test_comment_intake_reports_the_close_before_the_cap () =
+let test_comment_intake_follows_the_close () =
   let create content =
     Board.Post_id.to_string
       (create_post_exn ~author:"intake-closer" ~content).id
   in
   let successor_id = create "continues here" in
-  let close post_id =
-    match
-      Board_votes.set_closed (store ()) ~post_id ~closed_by:"intake-closer"
-        ~successor:(Board.Successor successor_id)
-        ~summary:"moved to the successor" ()
-    with
-    | Ok () -> ()
-    | Error e -> Alcotest.fail (Board.show_board_error e)
-  in
-  let reopen post_id =
-    match Board_votes.reopen (store ()) ~post_id with
-    | Ok () -> ()
-    | Error e -> Alcotest.fail (Board.show_board_error e)
-  in
-  let require_closed label post_id =
+  let post_id = create "a thread" in
+  let require_takes_comments label =
     match intake_exn post_id with
-    | Board.Closed_to_comments closed ->
-      Alcotest.(check (option string)) (label ^ ": successor") (Some successor_id)
-        (Option.map Board.Post_id.to_string closed.successor_id)
-    | Board.Takes_comments ->
-      Alcotest.failf "%s: expected Closed_to_comments, got Takes_comments" label
-    | Board.Comment_cap_reached _ ->
-      Alcotest.failf "%s: expected Closed_to_comments, got Comment_cap_reached" label
+    | Board.Takes_comments -> ()
+    | Board.Closed_to_comments _ ->
+      Alcotest.failf "%s: expected Takes_comments, got Closed_to_comments" label
   in
-  let short_id = create "a short thread" in
-  close short_id;
-  require_closed "a closed post" short_id;
-  reopen short_id;
-  require_takes_comments "reopened" (intake_exn short_id);
-  let full_id = create "a full thread" in
-  fill_to_the_cap ~post_id:full_id;
-  close full_id;
-  require_closed "a full post that is closed" full_id;
-  reopen full_id;
-  require_cap_reached "a full post reopened" (intake_exn full_id)
+  require_takes_comments "open";
+  (match
+     Board_votes.set_closed (store ()) ~post_id ~closed_by:"intake-closer"
+       ~successor:(Board.Successor successor_id)
+       ~summary:"moved to the successor" ()
+   with
+   | Ok () -> ()
+   | Error e -> Alcotest.fail (Board.show_board_error e));
+  (match intake_exn post_id with
+   | Board.Closed_to_comments closed ->
+     Alcotest.(check (option string)) "closed: successor" (Some successor_id)
+       (Option.map Board.Post_id.to_string closed.successor_id)
+   | Board.Takes_comments ->
+     Alcotest.fail "closed: expected Closed_to_comments, got Takes_comments");
+  (match Board_votes.reopen (store ()) ~post_id with
+   | Ok () -> ()
+   | Error e -> Alcotest.fail (Board.show_board_error e));
+  require_takes_comments "reopened"
 
-(* The same refusals through [masc_board_comment]. A full thread, a closed
+(* The same refusals through [masc_board_comment]. A closed
    thread and a body that names an unsupported broadcast selector refuse the
    call the same way each time it is repeated, and the message names the way
    on (the successor post, other text). They are workflow rejections. They
@@ -480,13 +403,6 @@ let test_tool_answers_a_refused_comment_as_a_workflow_rejection () =
     | Tool_result.Completed _ | Tool_result.Deferred _ ->
       Alcotest.failf "%s must be refused" label
   in
-  let full =
-    create_post_exn ~author:"cap-tool-author" ~content:"fill me to the cap"
-  in
-  let full_id = Board.Post_id.to_string full.id in
-  fill_to_the_cap ~post_id:full_id;
-  require_workflow_rejection ~label:"a comment past the cap" ~affix:"successor"
-    (comment ~post_id:full_id "one past the cap");
   let closed =
     create_post_exn ~author:"closed-tool-author" ~content:"no more replies"
   in
@@ -635,14 +551,11 @@ let () =
             "close rejects self as successor" `Quick
             (with_eio test_close_rejects_self_as_successor)
         ; Alcotest.test_case
-            "comment past the cap is refused with the successor hint" `Quick
-            (with_eio test_comment_past_the_cap_is_refused_with_successor_hint)
+            "a long thread takes the next comment" `Quick
+            (with_eio test_a_long_thread_takes_the_next_comment)
         ; Alcotest.test_case
-            "comment intake answers what the write does" `Quick
-            (with_eio test_comment_intake_answers_what_the_write_does)
-        ; Alcotest.test_case
-            "comment intake reports the close before the cap" `Quick
-            (with_eio test_comment_intake_reports_the_close_before_the_cap)
+            "comment intake follows the close" `Quick
+            (with_eio test_comment_intake_follows_the_close)
         ; Alcotest.test_case
             "tool answers a refused comment as a workflow rejection" `Quick
             (with_eio test_tool_answers_a_refused_comment_as_a_workflow_rejection)

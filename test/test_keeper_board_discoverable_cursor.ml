@@ -323,10 +323,10 @@ let test_replayed_comment_discovery_respects_parent_visibility () =
                  { kind = Keeper_event_queue.Comment_added identity; _ } ->
                String.equal identity.comment_id (Board.Comment_id.to_string comment.id)
              | Keeper_event_queue.Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
-             | Fusion_completed _ | Schedule_due _ | Connector_attention _
+             | Schedule_due _ | Connector_attention _
              | Hitl_resolved _ | Ask_answered _ | Completion_authority_rejected _
              | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-             | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _
+             | Composition_completed _ | Tool_result_ready _ | Check_run_finished _ | Fork_completed _
              | Task_outcome _ | Patchbay_event _ -> false)
            |> List.length in
        ignore (Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta);
@@ -697,11 +697,11 @@ let queued_payload_kinds config keeper_name =
       match stimulus.payload with
       | Keeper_event_queue.Board_routing_pending _ -> "routing pending"
       | Keeper_event_queue.Board_signal _ -> "delivered"
-      | Keeper_event_queue.Board_attention _ | Bootstrap | Fusion_completed _
+      | Keeper_event_queue.Board_attention _ | Bootstrap
       | Schedule_due _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
       | Tool_result_ready _ | Completion_authority_rejected _ | Task_outcome _
       | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-      | Composition_completed _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ -> "other")
+      | Composition_completed _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ -> "other")
 ;;
 
 (* A retained route and the delivered row are one queue identity. The retained

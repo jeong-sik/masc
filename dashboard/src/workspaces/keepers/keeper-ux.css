@@ -76,7 +76,7 @@
 }
 
 /* ── Keeper Config Mode Switcher & Progressive Disclosure ── */
-/* Avoid duplicate radiogroup when the shell renders the unified Keeper L2 bar. */
+/* Avoid duplicate radiogroup when the Keeper header or the phone shell renders the unified Keeper L2 bar. */
 .ap-shell:has([data-keeper-detail-l2="config"]) .kp-config-mode-bar {
   display: none;
 }

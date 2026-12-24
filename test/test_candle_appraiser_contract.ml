@@ -21,6 +21,12 @@ let intent =
       grades=[grade,"Connected feature"]}) |> unwrap
 let submit = Candle_appraisal_intent.submit_arguments intent
 let read = Candle_appraisal_intent.read_arguments intent
+(* The built masc-addon-worker, which test/dune copies beside this executable. *)
+let worker state = [Filename.concat (Filename.dirname Sys.executable_name) "masc-addon-worker";
+  "candle-appraiser"; "--state-dir"; state]
+let initialize = `Assoc ["method", `String "initialize"; "params", `Assoc [
+  "protocolVersion", `String "2025-06-18"; "capabilities", `Assoc [];
+  "clientInfo", `Assoc ["name", `String "contract-test"; "version", `String "1"]]]
 let answer = `Assoc ["status", `String "answered";
   "output", `Assoc ["grade", `String "medium"]; "slot", `String "scripted-original"]
 
@@ -35,7 +41,7 @@ let test_real_package_contract () =
     let state = Filename.temp_dir "candle-host-contract-" "" in
     Fun.protect ~finally:(fun () -> Fs_compat.remove_tree state) (fun () ->
       let operations = [
-        `Assoc ["method", `String "initialize"; "params", `Assoc []];
+        initialize;
         `Assoc ["method", `String "tools/list"];
         admitted submit; call "lane_host_requests" (`Assoc []);
         call "lane_host_result" (`Assoc ["request_id", `String (Candle_appraisal_intent.request_id intent); "result", answer]);
@@ -45,8 +51,7 @@ let test_real_package_contract () =
         Yojson.Safe.to_string (`Assoc (["jsonrpc", `String "2.0";
           "id", `Int (index + 1)] @ fields))) operations |> String.concat "\n" in
       let status, stdout, stderr = Process_eio.run_argv_with_stdin_and_status_split
-        ~stdin_content:(stdin_content ^ "\n")
-        ["python3"; Filename.concat package.directory "server.py"; "--state"; state] in
+        ~stdin_content:(stdin_content ^ "\n") (worker state) in
       (match status with Unix.WEXITED 0 -> ()
         | Unix.WEXITED code -> failf "worker exited %d: %s" code stderr
         | Unix.WSIGNALED signal | Unix.WSTOPPED signal -> failf "worker signal %d" signal);
@@ -99,16 +104,18 @@ let test_real_worker_resumes_the_server_consumer () =
       let state = Filename.concat base_path "worker" in
       Fs_compat.mkdir_p state;
       let rpc operation =
-        let input = `Assoc (["jsonrpc", `String "2.0"; "id", `Int 1] @ Json.to_assoc operation)
-          |> Yojson.Safe.to_string in
+        let input = List.mapi (fun index operation -> Yojson.Safe.to_string
+            (`Assoc (["jsonrpc", `String "2.0"; "id", `Int index] @ Json.to_assoc operation)) ^ "\n")
+          [initialize; operation] |> String.concat "" in
         let status, stdout, stderr = Process_eio.run_argv_with_stdin_and_status_split
-          ~stdin_content:(input ^ "\n")
-          ["python3"; Filename.concat package.directory "server.py"; "--state"; state] in
+          ~stdin_content:input (worker state) in
         (match status with Unix.WEXITED 0 -> ()
          | Unix.WEXITED code -> failf "worker exited %d: %s" code stderr
          | Unix.WSIGNALED signal | Unix.WSTOPPED signal -> failf "worker signal %d" signal);
         check string "no worker diagnostics" "" stderr;
-        Json.member "result" (Yojson.Safe.from_string (String.trim stdout)) in
+        match String.split_on_char '\n' (String.trim stdout) with
+        | [_; reply] -> Json.member "result" (Yojson.Safe.from_string reply)
+        | replies -> failf "expected two replies, got %d" (List.length replies) in
       let tool = rpc (`Assoc ["method", `String "tools/list"])
         |> member "tools" |> Json.to_list
         |> List.map (fun raw -> Mcp_protocol.Mcp_types.tool_of_yojson raw |> unwrap)

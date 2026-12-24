@@ -32,7 +32,7 @@ type account =
   ; blocked : blocked option
   }
 
-(** Why the account of a Runtime cannot be asked for its model now. *)
+(** Why the account of a Runtime cannot be asked now for what its record says. *)
 type unread =
   | Unread_configuration_unavailable  (** The runtime.toml could not be read. *)
   | Unread_template_not_declared
@@ -40,14 +40,12 @@ type unread =
   | Unread_not_materialized
       (** {!Runtime_person_template.question} refuses what the record says. *)
 
-type model =
-  | Model of string
-  | Unread of unread
-
 type runtime =
   { runtime_id : string
   ; provider_account_id : string
-  ; model : model
+  ; asked : Authz_runtime_event.asked
+      (** The model, the effort and the thinking switch of its record. *)
+  ; unread : unread option  (** [None]: the account can be asked for it. *)
   }
 
 type t =
@@ -83,7 +81,7 @@ val error_message : error -> string
 (** {!load} for the person [user_id] the way the REST list reads it: the
     namespace of their admission names the runtime root under [base_path],
     and the runtime.toml of the workspace is read from [base_path] ([None]
-    when it could not be read, so every model is unread). *)
+    when it could not be read, so every Runtime is unread). *)
 val load_of_person
   :  base_path:string
   -> Authz_state.t

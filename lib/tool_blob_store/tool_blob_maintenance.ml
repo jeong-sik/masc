@@ -385,20 +385,10 @@ let add_references
          ; offset = 0
          ; detail
          })
+  (* However its preview is escaped: rows written before previews kept their
+     UTF-8 (#60643) hold the same reference in other bytes. *)
   | Tool_output.Decoded reference ->
-    let canonical =
-      Tool_output.encode_for_agent_core (Tool_output.Stored reference)
-    in
-    if String.equal text canonical
-    then Ok (Live_reference_set.add (Artifact reference) references)
-    else
-      Error
-        (Malformed_artifact_reference
-           { path
-           ; line
-           ; offset = 0
-           ; detail = "artifact marker is not in canonical wire form"
-           })
+    Ok (Live_reference_set.add (Artifact reference) references)
 ;;
 
 type route_scan_context =
@@ -446,10 +436,6 @@ let durable_context =
   }
 ;;
 
-let exact_fields names fields =
-  List.sort String.compare names = List.sort String.compare (List.map fst fields)
-;;
-
 let unique_fields fields =
   let names = List.map fst fields in
   List.length names = List.length (List.sort_uniq String.compare names)
@@ -466,11 +452,19 @@ let is_string_field name fields = Option.is_some (string_field name fields)
 let captured_tool_payload_fields fields =
   match string_field "kind" fields with
   | Some "tool_use"
-    when exact_fields ["kind";"id";"name";"input"] fields
+    when Result.is_ok
+          (Json_decode_fields.object_members
+             ~context:"captured tool_use"
+             ~required:["kind";"id";"name";"input"]
+             fields)
          && is_string_field "id" fields && is_string_field "name" fields ->
     ["input"]
   | Some "tool_result"
-    when exact_fields ["kind";"tool_use_id";"content";"outcome";"json";"content_blocks"] fields
+    when Result.is_ok
+          (Json_decode_fields.object_members
+             ~context:"captured tool_result"
+             ~required:["kind";"tool_use_id";"content";"outcome";"json";"content_blocks"]
+             fields)
          && is_string_field "tool_use_id" fields && is_string_field "content" fields ->
     (* This projects the capture codec's arbitrary field, not the validity of
        its sibling blocks. [json] carries []/[value] to preserve Some Null;
@@ -482,9 +476,18 @@ let captured_tool_payload_fields fields =
     let outcome_valid = match List.assoc "outcome" fields with
       | `Assoc outcome ->
         (match string_field "kind" outcome with
-         | Some "succeeded" -> exact_fields ["kind"] outcome
+         | Some "succeeded" ->
+           Result.is_ok
+             (Json_decode_fields.object_members
+                ~context:"captured outcome"
+                ~required:["kind"]
+                outcome)
          | Some "failed" ->
-           exact_fields ["kind";"failure_kind";"error_class"] outcome
+           Result.is_ok
+             (Json_decode_fields.object_members
+                ~context:"captured outcome"
+                ~required:["kind";"failure_kind";"error_class"]
+                outcome)
            && (match string_field "failure_kind" outcome with
                | Some ("validation_error" | "recoverable_tool_error" | "non_retryable_tool_error"
                  | "reported_tool_error" | "unattributed_tool_error"
@@ -557,7 +560,11 @@ let official_message fields =
       ( "result_time" :: names
       , (match List.assoc_opt "result_time" fields with Some (`Assoc _) -> true | _ -> false) )
     | Some (Agent_core_base.Types.System | User | Assistant) | None -> names, true in
-  exact_fields names fields
+  Result.is_ok
+    (Json_decode_fields.object_members
+       ~context:"official message"
+       ~required:names
+       fields)
   && Option.is_some role
   && result_time_valid
   && Option.is_some (Option.bind (string_field "origin" fields) Agent_core_base.Types.message_origin_of_string)
@@ -570,8 +577,6 @@ let official_tool_result fields =
   (* Keeper_official_client_context_codec.content_block_to_json, reached only
      through that codec's versioned message envelope. This identifies only the
      arbitrary structured_content field; content remains a separate scan. *)
-  let required = ["type";"tool_use_id";"content";"is_error"] in
-  let allowed = required @ ["structured_content";"failure_kind";"error_class"] in
   let provenance_valid = match List.assoc_opt "is_error" fields with
     | Some (`Bool false) ->
       not (List.mem_assoc "failure_kind" fields || List.mem_assoc "error_class" fields)
@@ -583,8 +588,12 @@ let official_tool_result fields =
           | Some json -> Result.is_ok (Agent_core_base.Types.tool_error_class_of_yojson json)
           | None -> true)
     | Some _ | None -> false in
-  unique_fields fields && List.for_all (fun name -> List.mem_assoc name fields) required
-  && List.for_all (fun (name,_) -> List.mem name allowed) fields
+  Result.is_ok
+    (Json_decode_fields.object_members
+       ~context:"official tool_result"
+       ~required:["type";"tool_use_id";"content";"is_error"]
+       ~optional:["structured_content";"failure_kind";"error_class"]
+       fields)
   && string_field "type" fields = Some "tool_result"
   && is_string_field "tool_use_id" fields
   && (match List.assoc "content" fields with `String _ | `List _ -> true | _ -> false)
@@ -756,6 +765,19 @@ let rec references_in_json
     Ok references
 ;;
 
+let names_a_blob ~base_path ~path json =
+  match
+    references_in_json
+      ?tool_result_source:(Keeper_official_client_paths.tool_result_source ~base_path ~path)
+      ~path
+      ~line:1
+      Live_reference_set.empty
+      json
+  with
+  | Ok references -> not (Live_reference_set.is_empty references)
+  | Error (_ : error) -> true
+;;
+
 let references_in_file ?context ~mode ~ownership_root path =
   match Fs_compat.load_owned_regular_file ~ownership_root path with
   | Error error ->
@@ -802,7 +824,7 @@ let references_in_file ?context ~mode ~ownership_root path =
                   with
                   | Yojson.Json_error detail ->
                     (* The registered durable sources admit JSON documents,
-                       JSONL rows, or an exact canonical marker row. A row we
+                       JSONL rows, or a row that is one marker. A row we
                        cannot decode is not evidence of an empty reference set. *)
                     (match Tool_output.decode_from_agent_core line with
                      | Tool_output.Not_marker ->

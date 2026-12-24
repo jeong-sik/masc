@@ -762,6 +762,11 @@ let referenced_attachment_sha256s text =
     (Media_ref_scan.extract_bare_media_digests text)
 ;;
 
+let names_stored_bytes ~base_path ~path json =
+  Tool_blob_maintenance.names_a_blob ~base_path ~path json
+  || not (String_set.is_empty (referenced_attachment_sha256s (Yojson.Safe.to_string json)))
+;;
+
 let scan_file_for_attachments ~base_path path (live, scanned) =
   match Fs_compat.load_owned_regular_file ~ownership_root:base_path path with
   | Ok (Some payload) ->

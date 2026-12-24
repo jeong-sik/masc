@@ -272,7 +272,7 @@ turn, and latency values remain observations.
 
 ### 7.2 Eval Harness (`lib/eval_harness.ml`)
 
-시나리오 기반 행동 평가. `scenario`·grader·metric 타입과 pass@k 요약(`summarize_runs`)을 정의한다. grader(`Deterministic`, `ModelBased`)는 적용하지 않는다. 점수(`weighted_score`)와 `passed` 는 호출자가 만든 run 에 담겨 오고, `summarize_runs` 는 그 평균과 pass@k 를 낸다. 호출자는 `test/coding_eval_report.ml` 하나다. tool expectation 검사 함수는 정의돼 있고 부르는 곳이 없다.
+코딩 평가의 실행 기록 타입과 pass@k 요약(`summarize_runs`), 글 보고서(`report_to_string`)를 정의한다. 점수(`weighted_score`)와 `passed` 는 호출자가 만든 run 에 담겨 오고, `summarize_runs` 는 그 평균과 pass@k 를 낸다. 호출자는 `test/coding_eval_report.ml` 하나다.
 
 ### 7.3 Trajectory (`lib/trajectory/trajectory.ml`)
 
@@ -305,9 +305,6 @@ agent core Agent.run의 hook lifecycle에 keeper 동작을 주입:
 
 - **Deferred tool loading (`keeper_tool_search`)**: 지연 로드 대상 도구를 검색해
   현재 턴/세션의 모델 가시 도구 표면에 추가.
-- **Keeper-owned isolated job tools (`keeper_job_start`, `keeper_job_status`,
-  `keeper_job_result`, `keeper_job_cancel`)**: Keeper 소유의
-  장기 실행 격리 Docker 잡 제어.
 - **Group check tools (`keeper_check_start`, `keeper_check_status`,
   `keeper_check_cancel`)**: 그룹 구성원이 그룹이 정한 검사를 그 검사의 검사 상자에서
   돌리고, 시작한 Keeper 가 실행을 읽거나 끊는다. 같은 Task·정의·경로의 실행은 한 번에
@@ -389,16 +386,16 @@ switch로 올라가지 않는다. 취소나 메모리 부족처럼 예약된 예
 
 ## 9. Configuration
 
-### 9.1 keeper_config.ml 핵심 파라미터
+### 9.1 핵심 파라미터
 
-모든 환경변수는 `MASC_KEEPER_` 접두사를 사용한다. 전체 목록은 `lib/keeper/keeper_config.ml` 참조.
+모든 환경변수는 `MASC_KEEPER_` 접두사를 사용한다. 전체 목록은 `lib/config/keeper_runtime_setting_registry.ml` 참조.
 
 
 **Unified Turn**: runtime/provider capabilities determine temperature and output
 token intent. MASC observes turn/token/cost usage but does not impose a
 Keeper work budget.
 
-**Other**: `DEBUG`(0), `BOOTSTRAP_PROACTIVE_WARMUP_SEC`(60)
+**Other**: `MASC_KEEPER_DEBUG`
 
 **Context capacity**: handoff decisions are typed capacity signals. They do not classify model text or infer goals; semantic decisions remain at the model boundary.
 

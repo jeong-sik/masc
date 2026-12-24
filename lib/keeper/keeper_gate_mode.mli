@@ -50,6 +50,16 @@ val status_json_external : base_path:string -> Yojson.Safe.t
 val set_external :
   Workspace.config -> actor:string -> t -> (change, string) result
 
+val set_if_current :
+  Workspace.config -> actor:string -> expected:t -> t -> (change option, string) result
+(** {!set} when the mode in force is still [expected]. [Ok None]: another mode
+    is in force, and nothing was written. A mode that cannot be read is an
+    [Error]. The comparison and the change are under the lock {!set} takes. *)
+
+val set_external_if_current :
+  Workspace.config -> actor:string -> expected:t -> t -> (change option, string) result
+(** The same for {!set_external}. *)
+
 val change_json : change -> [ `Assoc of (string * Yojson.Safe.t) list ]
 (** Closed object projection; callers can extend its fields without an
     impossible non-object branch. *)

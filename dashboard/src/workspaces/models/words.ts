@@ -2,7 +2,8 @@
 
 import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from '../../lib/format-time'
-import type { ChainRef, ModelAccount, ModelSettings, ModelStep, SeatName } from './model-types'
+import { seatName, type Caller, type ChainRef, type ModelAccount, type ModelMediaSeat, type ModelSettings, type ModelStep, type SeatName } from './model-types'
+import type { PlaceIn } from './parts'
 
 /** A sentence in the language of the screen. A component that calls it follows the language. */
 export const say = (ko: string, en: string): string => resolveCopy({ ko, en })
@@ -11,6 +12,15 @@ export const say = (ko: string, en: string): string => resolveCopy({ ko, en })
 export const counted = (count: number, one: string): string => `${count} ${one}${count === 1 ? '' : 's'}`
 
 const same = (text: string): BilingualCopy => ({ ko: text, en: text })
+
+/** Said of what a person was changing when somebody else has removed it. */
+export const GONE: BilingualCopy = { ko: '바꾸려던 것이 그 사이에 없어졌습니다.', en: 'What you were changing is gone.' }
+
+/** Said of a save that got no answer, while the settings cannot be read either. */
+export const UNHEARD: BilingualCopy = {
+  ko: '저장됐는지 아직 모릅니다. 서버와 다시 이어지거나 [다시 읽기]를 누르면 확인합니다.',
+  en: 'It is not known yet whether this was saved. It is checked when the server is back, or when you press Read again.',
+}
 
 /** Who goes by an order, as the subject of a sentence. `null` when nobody does. */
 export function usersWords(keepers: number, jobs: number): BilingualCopy | null {
@@ -26,14 +36,13 @@ export function effortWords(effort: string | null): BilingualCopy {
   return effort === null ? { ko: '서비스에 맡기기', en: 'Up to the service' } : same(effort)
 }
 
-export function thinkingWords(thinking: boolean): BilingualCopy {
-  return thinking ? { ko: '생각 켬', en: 'thinking on' } : { ko: '생각 끔', en: 'thinking off' }
-}
+/** The effort that turns thinking off. */
+export const NO_EFFORT = 'none'
 
 /** What is said after a model's name: how hard it thinks, when the step sets that. */
-export function modelManner(step: { readonly effort?: string | null; readonly thinking?: boolean | null }): BilingualCopy | null {
-  if (typeof step.effort === 'string') return same(step.effort)
-  return typeof step.thinking === 'boolean' ? thinkingWords(step.thinking) : null
+export function modelManner({ effort, thinking }: { readonly effort?: string | null; readonly thinking?: boolean | null }): BilingualCopy | null {
+  if (effort === NO_EFFORT || thinking === false) return { ko: '생각 끔', en: 'thinking off' }
+  return typeof effort === 'string' ? same(effort) : null
 }
 
 export function modelWords(step: { readonly model: string; readonly effort?: string | null; readonly thinking?: boolean | null }): BilingualCopy {
@@ -45,6 +54,12 @@ export function modelWords(step: { readonly model: string; readonly effort?: str
 export function leftBehindWords(values: ModelStep['request']): string {
   const list = [...new Set(values.map(({ key, valueJson }) => `${key} ${valueJson}`))].join(', ')
   return say(`함께 보내던 값(${list})은 새 서비스로 가져가지 않습니다.`, `The values sent along (${list}) do not go to another service.`)
+}
+
+/** Said of the accounts some steps name, which are of the service they go away from. */
+export function accountsLeftWords(labels: readonly string[]): string {
+  const list = [...new Set(labels)].join(', ')
+  return say(`칸에 따로 적은 계정(${list})은 새 서비스로 가져가지 않습니다.`, `The accounts that steps name (${list}) do not go to another service.`)
 }
 
 /** What an account costs, by who sends the bill. */
@@ -108,14 +123,16 @@ export function jobWords(id: string): Named {
         about: { ko: '끝난 일의 보상을 매깁니다.', en: 'Sets the reward for finished work.' },
       }
     default: {
-      const [addon, output] = id.split('/')
-      return addon && output
-        ? { name: same(output), about: { ko: `Add-on 「${addon}」 작업입니다.`, en: `A job of the Add-on “${addon}”.` } }
-        : { name: same(id), about: null }
+      // The id of an Add-on can have slashes of its own, the name of its job cannot.
+      const slash = id.lastIndexOf('/')
+      if (slash === -1) return { name: same(id), about: null }
+      const addon = id.slice(0, slash)
+      return { name: same(id.slice(slash + 1)), about: { ko: `Add-on 「${addon}」 작업입니다.`, en: `A job of the Add-on “${addon}”.` } }
     }
   }
 }
 
+/** What a model that deals with images is called for. */
 export function seatWords(seat: SeatName): { readonly name: BilingualCopy; readonly about: BilingualCopy } {
   switch (seat) {
     case 'reads_images':
@@ -129,6 +146,53 @@ export function seatWords(seat: SeatName): { readonly name: BilingualCopy; reado
         about: { ko: 'Keeper가 그림을 그릴 때 부릅니다.', en: 'Called when a Keeper draws.' },
       }
   }
+}
+
+/** The same by the server's name of the seat. One this build does not know is shown as the server names it. */
+export function seatKindWords(kind: ModelMediaSeat['seat']): Named {
+  const seat = seatName(kind)
+  return seat === null ? { name: same(kind), about: null } : seatWords(seat)
+}
+
+/** A seat of Fusion by its key in the settings. */
+function fusionSeatWords(key: string): BilingualCopy | null {
+  switch (key) {
+    case 'panel':
+      return { ko: '패널', en: 'panel' }
+    case 'judges':
+      return { ko: '1차 심판', en: 'first judges' }
+    case 'judge':
+      return { ko: '심판', en: 'judge' }
+    default:
+      return null
+  }
+}
+
+/** Seats of Fusion, by the preset they are in. The server names one `trio.panel`, and one this build does not know is shown as that. */
+export function fusionWords(seats: readonly string[]): BilingualCopy {
+  const inPresets = new Map<string, BilingualCopy[]>()
+  const unknown: BilingualCopy[] = []
+  for (const seat of seats) {
+    const dot = seat.lastIndexOf('.')
+    const words = fusionSeatWords(seat.slice(dot + 1))
+    const preset = seat.slice(0, Math.max(dot, 0))
+    if (words === null || preset === '') unknown.push(same(`Fusion ${seat}`))
+    else inPresets.set(preset, [...(inPresets.get(preset) ?? []), words])
+  }
+  const all: readonly BilingualCopy[] = [
+    ...[...inPresets].map(([preset, words]) => ({
+      ko: `Fusion 「${preset}」의 ${words.map(({ ko }) => ko).join('과 ')}`,
+      en: `the ${words.map(({ en }) => en).join(' and ')} of Fusion “${preset}”`,
+    })),
+    ...unknown,
+  ]
+  return { ko: all.map(({ ko }) => ko).join(', '), en: all.map(({ en }) => en).join(', ') }
+}
+
+/** Said of the order they go by. */
+export function fusionUses(seats: readonly string[]): BilingualCopy {
+  const { ko, en } = fusionWords(seats)
+  return { ko: `${ko}도 이 순서를 씁니다.`, en: `Also used by ${en}.` }
 }
 
 /** An account by its service and the name a person gave it: several services can have one of the same name. */
@@ -151,6 +215,27 @@ export function chainWords(chain: ChainRef): BilingualCopy {
   }
 }
 
+export function callerWords(caller: Caller): BilingualCopy {
+  if (caller.kind !== 'seat') return chainWords(caller)
+  const { ko, en } = seatWords(caller.seat).name
+  return { ko: `「${ko}」`, en: `“${en}”` }
+}
+
+/** One step by where it stands: `「main」 순서 2번`. */
+export function placeWords(place: PlaceIn): BilingualCopy {
+  const { ko, en } = callerWords(place)
+  return place.kind === 'seat' ? { ko, en } : { ko: `${ko} ${place.step + 1}번`, en: `number ${place.step + 1} of ${en}` }
+}
+
+/** How many names one sentence takes. Of more, the rest are counted. */
+const NAMES_LISTED = 3
+
+export function listWords(names: readonly string[]): string {
+  const named = names.length > NAMES_LISTED ? names.slice(0, NAMES_LISTED - 1) : names
+  const rest = names.length - named.length
+  return `${named.join(', ')}${rest > 0 ? say(` 외 ${rest}곳`, ` and ${rest} more`) : ''}`
+}
+
 const THOUSAND = 1_000
 const MILLION = 1_000_000
 
@@ -158,6 +243,18 @@ const MILLION = 1_000_000
 export function tokenWords(tokens: number): string {
   if (tokens >= MILLION) return `${Number((tokens / MILLION).toFixed(2))}M`
   return tokens >= THOUSAND ? `${Math.round(tokens / THOUSAND)}k` : String(tokens)
+}
+
+/** The Korean of `to` a size, as it is said aloud: `262k로`, `1M으로`. */
+export const toTokens = (tokens: number): string => {
+  const text = tokenWords(tokens)
+  return `${text}${/[036M]$/.test(text) ? '으로' : '로'}`
+}
+
+/** The same as a person would type it: `readTokens` reads the very number again, where the short form is rounded. */
+export function tokenText(tokens: number): string {
+  const short = tokenWords(tokens)
+  return readTokens(short) === tokens ? short : String(tokens)
 }
 
 /** Reads what a person types for a window: `200k`, `1M`, `262,144`. `null` when it is no positive whole number of tokens. */
@@ -169,15 +266,20 @@ export function readTokens(text: string): number | null {
   return Number.isInteger(tokens) && tokens > 0 ? tokens : null
 }
 
-/** A clock time as seen from `now`, both in Unix seconds: `14:20`, `내일 09:00`, `12월 26일 09:00`. */
+/** How many days of the calendar lie between two times in Unix seconds: 0 on the same day, 1 when `at` is the day after `now`. */
+export function daysAhead(at: number, now: number): number {
+  const midnight = (seconds: number) => new Date(seconds * 1000).setHours(0, 0, 0, 0) / 1000
+  return Math.round((midnight(at) - midnight(now)) / SECONDS_PER_DAY)
+}
+
+/** A clock time as seen from `now`, both in Unix seconds: `14:20`, `어제 21:10`, `내일 09:00`, `12월 26일 09:00`. */
 export function clockWords(at: number, now: number): BilingualCopy {
   const target = new Date(at * 1000)
-  const today = new Date(now * 1000)
   const time = `${String(target.getHours()).padStart(2, '0')}:${String(target.getMinutes()).padStart(2, '0')}`
-  const midnight = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
-  const days = Math.round((midnight(target) - midnight(today)) / 86_400_000)
+  const days = daysAhead(at, now)
   if (days === 0) return same(time)
   if (days === 1) return { ko: `내일 ${time}`, en: `tomorrow ${time}` }
+  if (days === -1) return { ko: `어제 ${time}`, en: `yesterday ${time}` }
   return {
     ko: `${target.getMonth() + 1}월 ${target.getDate()}일 ${time}`,
     en: `${target.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} ${time}`,

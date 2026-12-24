@@ -6,8 +6,9 @@ scripts/ci/pr_source_changes.py.
 The `rocq-proofs` job of .github/workflows/pr-type-check.yml runs only when
 this answer is `true`, so a path the verifier reads that answers `false`
 skips the proofs, and the skipped check still satisfies the ruleset. The
-radio web tests in the `changes` job are gated the same way by `radio-web`,
-and the `graphql-schema-check` job by `graphql-schema`.
+radio web tests in the `changes` job and the radio recording tests in
+`type-check` are gated the same way by `radio-web`, and the
+`graphql-schema-check` job by `graphql-schema`.
 """
 
 from __future__ import annotations
@@ -51,14 +52,6 @@ class RocqInputs(unittest.TestCase):
             "scripts/ci/tests/test_rocq_report.py",
             ".github/workflows/pr-type-check.yml",
             "scripts/ci/pr_source_changes.py",
-            "addons/trpg-table/rules.py",
-            "addons/trpg-table/rulesets.py",
-            "addons/trpg-table/strict.py",
-            "addons/trpg-table/campaigns.py",
-            "addons/trpg-table/endings.py",
-            "addons/trpg-table/rounds.py",
-            "addons/records.py",
-            "addons/trpg-table/rulesets/basic.json",
         ):
             with self.subTest(path=path):
                 self.assertTrue(SOURCES.needs_rocq_check([path]))
@@ -74,8 +67,6 @@ class RocqInputs(unittest.TestCase):
             "docs/guides/ROCQ-VERIFICATION.md",
             "changelog.d/60490.md",
             ".github/workflows/test.yml",
-            "addons/trpg-table/flow.py",
-            "addons/trpg-table/rulesets.json",
         ):
             with self.subTest(path=path):
                 self.assertFalse(SOURCES.needs_rocq_check([path]))
@@ -94,12 +85,19 @@ class RadioWebInputs(unittest.TestCase):
             "addons/protocol.py",
             "addons/tests/test_radio_web.py",
             "addons/tests/test_radio_receiver_version.py",
+            "addons/tests/test_radio_recording_decider.py",
+            "addons/tests/test_radio_canonical_recordings.py",
             "addons/tests/radio_player.test.cjs",
             "addons/tests/radio_report.test.cjs",
             "addons/tests/radio_ci_requirements.txt",
             "scripts/ci/run_tests_without_skips.py",
             "scripts/install-radio.py",
+            "scripts/lib/stable_executable.py",
             "scripts/radio-ctl.py",
+            "lib/radio_recording/radio_recording.ml",
+            "lib/radio_recording_laws/radio_recording_laws.ml",
+            "lib/radio_recording_wire/radio_recording_wire.ml",
+            "bin/masc_radio_recording.ml",
             ".github/workflows/pr-type-check.yml",
             "scripts/ci/pr_source_changes.py",
         ):
@@ -108,12 +106,9 @@ class RadioWebInputs(unittest.TestCase):
 
     def test_paths_the_radio_tests_do_not_read(self) -> None:
         for path in (
-            "addons/trpg-table/rules.py",
             "addons/tests/test_radio_broadcast_station.py",
             "addons/tests/radio_weather.test.cjs",
-            "addons/records.py",
             "lib/radio.ml",
-            "scripts/install-trpg.py",
             "docs/radio.md",
         ):
             with self.subTest(path=path):
@@ -121,7 +116,7 @@ class RadioWebInputs(unittest.TestCase):
 
     def test_radio_test_imports_are_covered_by_radio_inputs(self) -> None:
         discovered: set[str] = set()
-        queue = ["addons/tests/test_radio_web.py", "addons/tests/test_radio_receiver_version.py"]
+        queue = list(SOURCES.RADIO_TESTS)
         visited: set[str] = set()
         while queue:
             test_rel = queue.pop(0)

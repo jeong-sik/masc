@@ -13,10 +13,11 @@
     in step with the value.
 
     [Booting] and [Retired] are {!Librarian_writer.status}'s. An ask reads at
-    the width the writer's narrowing gives ({!Librarian_width}, §7.6). At one
-    item the bottom decides ({!Librarian_bottom}, §7.4): the item alone, a
-    skip, or [Refused_at_bottom]. An item read alone is followed by the
-    question that makes room.
+    the width the writer's narrowing gives, within
+    [memory_os.read_max_turns] ({!Librarian_width}, §7.6). At one item the
+    bottom decides ({!Librarian_bottom}, §7.4): the item alone, a skip, or
+    [Refused_at_bottom]. An item read alone is followed by the question that
+    makes room.
 
     {b The proofs.} [proofs/writer_progress/README.md] (RFC §21.3) maps the
     retired [LibrarianWriter] model's 31 configurations to the verified Rocq
@@ -91,7 +92,8 @@ type declared =
 type asked =
   | Read of Librarian_read_result.asked
   (** [Read_range]: the width it reads at, {!Librarian_width.next} of the
-      narrowing when it started; a refusal goes onto the level this names.
+      narrowing when it started, within [memory_os.read_max_turns]; a refusal
+      goes onto the level this names.
       [Read_item_alone]: the head item alone, asked only on the bottom's
       verdict. *)
   | Room of Librarian_room_result.asked
@@ -290,8 +292,8 @@ type event =
     lane value the writer is [Idle] with that version. Otherwise the turn log
     is read from the tail ({!Librarian_unread.read} up to the first unit
     with items): something unread is [Asking] with a fresh ticket following
-    [last_ask], at the width {!Librarian_width.next} gives, with the size
-    facts held; nothing is [Idle] with the version read first, so a turn
+    [last_ask], at the width {!Librarian_width.next} gives within
+    [memory_os.read_max_turns], with the size facts held; nothing is [Idle] with the version read first, so a turn
     appended during the read is not counted as seen. The head item alone is
     asked the same way, only on the bottom's verdict below.
 

@@ -51,7 +51,7 @@ let schema = action_tool_schema ["steps",obj ["type",str "integer";"minimum",`In
 let output : Types.output = {rows=[{id="state";lane_id="state";kind=Types.Event;
   title="Observed state";observed_at=1.;subject_id="owned-fixture";clock=None;
   actor=None;fields=[];evidence=[];related_ids=[]}];coverage=[]}
-type outcome = Confirm | Refuse | Unknown | Lost_reply
+type outcome = Confirm | Refuse | Unknown | Lost_reply | Reply of Yojson.Safe.t
 (* A long request id would inflate the committed observation past a small
    declared bound, so the fixture echoes only its digest. *)
 let echoed request_id = if String.length request_id > 256 then Store.digest request_id else request_id
@@ -79,13 +79,14 @@ let backend fixture : Runtime.For_testing.backend = {
         Option.iter Eio.Promise.await !(fixture.barrier);
         match !(fixture.outcome) with
         | Lost_reply -> Error "transport closed after dispatch"
+        | Reply document -> Action.decode_result ~store:(Store.of_config fixture.config) document
         | Confirm | Refuse | Unknown as outcome ->
             let status = match outcome with Confirm -> Action.Package_confirmed
               | Refuse -> Action.Package_failed_before_effect
-              | Unknown -> Action.Package_outcome_unknown | Lost_reply -> assert false in
+              | Unknown -> Action.Package_outcome_unknown | Lost_reply | Reply _ -> assert false in
             let output = {output with rows=List.map (fun (row:Types.row) ->
               {row with fields=["action_request",str (echoed (text "request_id" arguments))]}) output.rows} in
-            Ok {Action.status;result=obj ["calls",`Int !(fixture.calls)];output});
+            Ok {Action.status;result=obj ["calls",`Int !(fixture.calls)];output=Some output});
       stop=(fun () -> Ok (Masc.Lane_addon_lifecycle.Released {engine=Masc.Lane_addon_lifecycle.Docker_engine "fixture-engine";container_id=Some (Store.digest instance_id)}))} in
     ignore (on_authority (Masc.Lane_addon_lifecycle.Container_authority {runtime=Masc.Lane_addon_types.Docker;engine=Masc.Lane_addon_lifecycle.Docker_engine "fixture-engine"}));
     on_created connection; Ok connection);
@@ -324,6 +325,45 @@ let test_held_action_preserves_other_activity () = with_fixture (fun clock fixtu
   check int "undispatched queued request has no effect" 1 !(fixture.calls);
   detach clock fixture observer)
 
+let test_receipt_without_observation () = with_fixture (fun clock fixture ->
+  let id = attach clock fixture ~acting:true in
+  let store = Store.of_config fixture.config in
+  let seq () = number "observation_seq" (inspect fixture id) in
+  let rows () =
+    let observation = Store.read_observation ~instance_id:id ~seq:(seq ()) ~max_bytes:65536 store |> unwrap in
+    observation.rows in
+  let before = seq () and original = rows () in
+  check bool "attached with evidence" true (original <> []);
+  let commits = ref 0 in
+  let observe ~base_path:_ = function
+    | Runtime.Observation_commit -> incr commits
+    | Runtime.Configuration_changed | Runtime.Retained_changed -> () in
+  let payload = obj ["reason", str "read failed"] in
+  let answer status output = obj ["status", str status; "result", payload; "output", output] in
+  let send request_id state observation =
+    fixture.outcome := Reply (answer state observation);
+    ignore (act fixture id request_id (`Int 1) |> unwrap);
+    let receipt = await_state clock fixture id request_id state in
+    check bool "retain the worker result" true (Yojson.Safe.equal payload (member "result" receipt));
+    ignore (act fixture id request_id (`Int 1) |> unwrap) in
+  Runtime.For_testing.with_inventory_change_observer observe (fun () ->
+    List.iter (fun state ->
+      send state state `Null;
+      check int "no new observation" before (seq ());
+      check int "no commit notification" 0 !commits;
+      check bool "retained rows are unchanged" true (rows () = original))
+      ["outcome_unknown"; "failed_before_effect"];
+    send "empty" "outcome_unknown" (obj ["rows", `List []; "coverage", `List []]);
+    check int "an observed empty table is a commit" (before + 1) (seq ());
+    check int "the empty observation notifies once" 1 !commits;
+    check bool "empty table is visible" true (rows () = []);
+    check int "repeated requests did not dispatch" 3 !(fixture.calls));
+  List.iter (fun doc ->
+    check bool "a confirmation needs output and failures must name the field" true
+      (Result.is_error (Action.decode_result ~store doc)))
+    [answer "confirmed" `Null; obj ["status", str "outcome_unknown"; "result", payload]];
+  detach clock fixture id)
+
 let test_outcomes_are_not_inferred () = with_fixture (fun clock fixture ->
   let id = attach clock fixture ~acting:true in
   List.iter (fun (request_id,outcome,expected) ->
@@ -333,7 +373,7 @@ let test_outcomes_are_not_inferred () = with_fixture (fun clock fixture ->
     (match outcome with
      | Lost_reply -> check bool "unknown outcome permits no received result" true
          (member "result" retained = `Null)
-     | Confirm | Refuse | Unknown -> ());
+     | Confirm | Refuse | Unknown | Reply _ -> ());
     ignore (act fixture id request_id (`Int 1) |> unwrap))
     ["refused",Refuse,"failed_before_effect";
      "unknown",Unknown,"outcome_unknown";"lost-reply",Lost_reply,"outcome_unknown"];
@@ -1338,6 +1378,7 @@ let test_replay_rejects_replaced_session_identity () =
 let () = run "Lane action workflow" ["canonical request identity",[
   test_case "retained bytes, digest and original refusal order" `Quick test_canonical_request_identity];
   "optional world actions",[
+  test_case "an unavailable observation keeps the previous rows" `Quick test_receipt_without_observation;
   test_case "a private read keeps the last observation" `Quick test_private_read_does_not_publish_an_observation;
   test_case "machine live announces only changed evidence" `Quick test_machine_live_announces_only_changed_evidence;
   test_case "observation commit announces Lane inventory and its instance" `Quick test_observation_commit_announces_lane_inventory;

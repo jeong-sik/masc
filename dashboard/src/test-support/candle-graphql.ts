@@ -1,59 +1,22 @@
 /**
  * Test doubles for `Query.candleLedger` and `Query.goalCandle`.
  */
-
-export interface ParsedCandleGraphqlRequest {
-  readonly op: string
-  readonly vars: Record<string, unknown>
-}
-
-export function parseCandleGraphqlRequest(
-  input: RequestInfo | URL,
-  init?: RequestInit,
-): ParsedCandleGraphqlRequest | null {
-  const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-  const u = new URL(raw, 'http://local')
-  if (!u.pathname.endsWith('/graphql')) return null
-  if (typeof init?.body === 'string' && init.body) {
-    try {
-      const body = JSON.parse(init.body) as { operationName?: unknown; variables?: unknown }
-      return {
-        op: typeof body.operationName === 'string' ? body.operationName : '',
-        vars: body.variables && typeof body.variables === 'object'
-          ? (body.variables as Record<string, unknown>)
-          : {},
-      }
-    } catch {
-      return { op: '', vars: {} }
-    }
-  }
-  let vars: Record<string, unknown> = {}
-  const varsRaw = u.searchParams.get('variables')
-  if (varsRaw) {
-    try {
-      const parsed = JSON.parse(varsRaw) as unknown
-      if (parsed && typeof parsed === 'object') vars = parsed as Record<string, unknown>
-    } catch {
-      vars = {}
-    }
-  }
-  return { op: u.searchParams.get('operationName') ?? '', vars }
-}
+import { parseGraphqlRequest } from './graphql-request'
 
 export function isCandleTabLedgerRead(input: RequestInfo | URL, init?: RequestInit): boolean {
-  return parseCandleGraphqlRequest(input, init)?.op === 'CandleTabLedgerQuery'
+  return parseGraphqlRequest(input, init)?.op === 'CandleTabLedgerQuery'
 }
 
 export function isGoalCandleObservationRead(input: RequestInfo | URL, init?: RequestInit): boolean {
-  return parseCandleGraphqlRequest(input, init)?.op === 'GoalCandleObservationQuery'
+  return parseGraphqlRequest(input, init)?.op === 'GoalCandleObservationQuery'
 }
 
 export function isPulseCandleLedgerRead(input: RequestInfo | URL, init?: RequestInit): boolean {
-  return parseCandleGraphqlRequest(input, init)?.op === 'PulseCandleLedgerQuery'
+  return parseGraphqlRequest(input, init)?.op === 'PulseCandleLedgerQuery'
 }
 
 export function isKeeperCandleLedgerRead(input: RequestInfo | URL, init?: RequestInit): boolean {
-  return parseCandleGraphqlRequest(input, init)?.op === 'KeeperCandleLedgerQuery'
+  return parseGraphqlRequest(input, init)?.op === 'KeeperCandleLedgerQuery'
 }
 
 export function gqlCandleLedgerReady(

@@ -478,7 +478,8 @@ let test_saving_refuses_the_patch_that_closes_a_loop () =
       let save doc =
         Patchbay_toml.save_atomic ~config_root ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator"))
           ~existing:None ~group_members:apart
-          ~is_operator_keeper:(fun (_ : string) -> false) doc
+          ~is_operator_keeper:(fun (_ : string) -> false)
+          ~receiver:(Alcotest.failf "asked whose Keeper %s is") doc
       in
       let there =
         read_patch ~id:"there"

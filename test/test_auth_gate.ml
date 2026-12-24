@@ -86,13 +86,13 @@ let join zone ~sub ~token =
 let session zone ~user_id ~id =
   match Bs.issue zone ~user_id ~draw:(drawing [ id ]) ~replaces:None with
   | Ok cookie -> Bs.Cookie.to_value cookie
-  | Error error -> Alcotest.failf "no session: %s" (Bs.error_to_string error)
+  | Error error -> Alcotest.failf "no session: %s" (Authz_write.error_to_string error)
 ;;
 
 let pat zone ~user_id ~id ~scope =
   match Authz_pat.issue zone ~user_id ~draw:(drawing [ id ]) ~scope ~expires_at_ms:None with
   | Ok token -> "Bearer " ^ T.Pat.to_string token
-  | Error error -> Alcotest.failf "no PAT: %s" (Authz_pat.error_to_string error)
+  | Error error -> Alcotest.failf "no PAT: %s" (Authz_write.error_to_string error)
 ;;
 
 type credentials =
@@ -164,7 +164,7 @@ let with_credentials f =
             with
             | Ok token -> "Bearer " ^ T.Service_credential.to_string token
             | Error error ->
-              Alcotest.failf "no credential: %s" (Authz_service_credential.error_to_string error)
+              Alcotest.failf "no credential: %s" (Authz_write.error_to_string error)
           in
           let player_credential =
             match
@@ -177,7 +177,7 @@ let with_credentials f =
             with
             | Ok token -> "Bearer " ^ T.Player_credential.to_string token
             | Error error ->
-              Alcotest.failf "no player credential: %s" (Authz_player_credential.error_to_string error)
+              Alcotest.failf "no player credential: %s" (Authz_write.error_to_string error)
           in
           let credentials =
             { admin_session = session zone ~user_id:admin ~id:"session-admin"

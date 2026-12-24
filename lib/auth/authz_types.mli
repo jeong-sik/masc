@@ -99,6 +99,9 @@ module Slack_guest_grant_id : Authz_id.S
     Slack writes its ids in that alphabet, so nothing else is one. *)
 module Slack_team_id : Authz_id.S
 
+(** A verified installation's Slack App ID. *)
+module Slack_app_id : Authz_id.S
+
 (** The id Slack gives a user: [U...] or [W...]. The same alphabet and length
     as {!Slack_team_id}. *)
 module Slack_user_id : Authz_id.S
@@ -107,6 +110,10 @@ module Slack_user_id : Authz_id.S
     for a private one, [D...] for a direct message. The same alphabet and
     length as {!Slack_team_id}. *)
 module Slack_channel_id : Authz_id.S
+
+(** A file reference retained for a Slack upload receipt. Uses the same
+    alphabet and length bound as {!Slack_team_id}. *)
+module Slack_file_id : Authz_id.S
 
 (** The generation of the key of a key account (the same RFC, 3.2 and 3.7).
     The key a person registers is the first. The path of a key file names its

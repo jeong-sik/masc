@@ -19,8 +19,15 @@ val request_id : t -> string
 val to_json : t -> Yojson.Safe.t
 (** The request object the host reads. *)
 
+val find :
+  Operator_quiz_store.t -> Session.t list -> request_id:string ->
+  (t option, [> Addon_records.Errors.t ]) result
+(** Resolve only the named request. A broken body on that request is an
+    error, never a successful acknowledgement of a missing request. *)
+
 val listed : Operator_quiz_store.t -> Session.t list -> (t list, [> Addon_records.Errors.t ]) result
-(** Every request the sessions wait for. *)
+(** The available requests in host priority order. If a body cannot be
+    verified and none are available, return the first such error. *)
 
 val listing : Operator_quiz_store.t -> (Yojson.Safe.t list, [> Addon_records.Errors.t ]) result
 (** {!listed} over the log's sessions, as the host reads it. *)

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { normalizeDashboardGate, resolveGateApproval } from '../../api/dashboard-gate'
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
-import { readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
+import { readKeeperToolApprovals, toolApprovalRefusalMessage } from '../../api/keeper-tool-approvals'
 import { authSession, canManageWorkspaceContent, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { followReads, type ServerRead } from '../../core/observer-notice'
@@ -16,16 +16,20 @@ import { approvalRow, askRow, inputRow, decisionPage, gatePage, settlementPage, 
 import { readTimelineAsks } from './connector-questions'
 
 type ReadSource = DecisionSource | 'history'
-const topics = {
+const topics: Readonly<Record<ReadSource, readonly string[]>> = {
   inputs: [inputTopic],
-  history: ['tool_approval', 'keeper_tool_approval_waits_changed'],
+  history: [],
   asks: ['ask', 'keeper_ask', 'keeper_asks_changed'],
-  approvals: ['tool_approval', 'keeper_tool_approval_waits_changed', 'keeper_waiting_inventory_changed'],
+  approvals: [],
   gate: ['approval:pending', 'approval:resolved', 'approval:summary_updated'],
 }
-/** The server reads a source follows by the notices that name them. The Gate list is the Gate queue. */
+/**
+ * The server reads a source follows by the notices that name them. The Gate list is the Gate queue. The server
+ * sends `tool_approval_waits` when a wait changes and again once its decision is recorded, so the waits and the
+ * decision history both follow it. The alias `tool_approval` also comes with every change of a Keeper's queue.
+ */
 const followedReads: Readonly<Record<ReadSource, readonly ServerRead[]>> = {
-  inputs: [], history: [], asks: [], approvals: [], gate: ['gate_queue'],
+  inputs: [], history: ['tool_approvals'], asks: [], approvals: ['tool_approvals'], gate: ['gate_queue'],
 }
 const labels = { inputs: 'MCP 입력', history: '도구 결정', asks: 'AskUser', approvals: '도구 승인', gate: 'Gate' }
 
@@ -42,7 +46,7 @@ async function load(source: ReadSource, readers: ReadonlySet<string>, personal: 
     }
     case 'asks': {
       const asks = await readTimelineAsks(signal)
-      return decisionPage(asks.filter(ask => readers.has(ask.keeper)).map(askRow))
+      return decisionPage(asks.filter(ask => readers.has(ask.keeperName)).map(askRow))
     }
     case 'approvals': {
       const res = await readKeeperToolApprovals({ signal })
@@ -216,7 +220,8 @@ async function send({ decision, keeper, requestId }: TimelineDecision, submissio
     const res = await apiMutate<unknown>('POST', '/api/v1/keepers/tool-approval', {
       name: keeper, approval_id: requestId, tool_call_id: decision.item.toolCallId, decision: submission.decision,
     })
-    if (!res.ok || !isRecord(res.value) || res.value.decision !== submission.decision) return unconfirmed
+    if (!res.ok) return { ok: false, message: toolApprovalRefusalMessage(res.error) ?? unconfirmed.message }
+    if (!isRecord(res.value) || res.value.decision !== submission.decision) return unconfirmed
     const { settled, remembered } = res.value
     const verb = submission.decision === 'approve' ? '승인' : '거절'
     if (settled === true && remembered === false) return { ok: true, message: `도구 호출을 ${verb}했습니다.` }
@@ -316,7 +321,8 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
     read.refresh.current()
     if (row.source === 'approvals') history.refresh.current()
     if (row.source === 'inputs') return
-    resourceCache.invalidateTopic(topics[row.source][0]!)
+    // The server's `tool_approval_waits` notice marks the lists of approvals stale.
+    if (row.source !== 'approvals') resourceCache.invalidateTopic(topics[row.source][0]!)
     // Shell Gate refreshes read the entire workspace, including unrelated requests.
     if (row.source === 'gate') return
     rereadHitlAfterDecision([row.source])

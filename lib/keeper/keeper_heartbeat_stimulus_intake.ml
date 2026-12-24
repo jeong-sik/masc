@@ -12,12 +12,6 @@
 open Keeper_meta_contract
 open Keeper_types_profile
 
-let stimulus_urgency_to_string = function
-  | Keeper_event_queue.Immediate -> "immediate"
-  | Keeper_event_queue.Normal -> "normal"
-  | Keeper_event_queue.Low -> "low"
-;;
-
 let pending_board_event_of_stimulus ~base_path ~meta_after_triage stim =
   Keeper_world_observation.pending_board_event_of_stimulus ~base_path ~meta:meta_after_triage stim
 ;;
@@ -31,7 +25,6 @@ type stimulus_intake_result =
   | Stimulus_ask_missing of string
   | Stimulus_ask_not_answered of string
   | Stimulus_fork_unavailable of string * string
-  | Stimulus_job_unavailable of Keeper_owned_job_identity.Job_id.t * Keeper_owned_job_store.error
   | Stimulus_completion_rejection_obsolete
   | Stimulus_completion_rejection_retry_later of string
   | Stimulus_invalid_verdict of string
@@ -43,7 +36,6 @@ type event_queue_intake_error =
   | Connector_item_missing of string
   | Ask_read_failed of Keeper_ask_store.read_error
   | Fork_result_unavailable of string * string
-  | Job_result_unavailable of Keeper_owned_job_identity.Job_id.t * Keeper_owned_job_store.error
   | Completion_rejection_read_failed of string
   | Invalid_verdict of string
 
@@ -62,9 +54,6 @@ let event_queue_intake_error_to_string = function
   | Completion_rejection_read_failed detail ->
     "completion rejection authority intake retry: " ^ detail
   | Fork_result_unavailable (id,detail) -> "fork result unavailable " ^ id ^ ": " ^ detail
-  | Job_result_unavailable (job_id,error) ->
-    "job result unavailable " ^ Keeper_owned_job_identity.Job_id.to_string job_id ^ ": "
-    ^ Keeper_owned_job_store.error_to_string error
 ;;
 
 let event_queue_intake_error_reason_label = function
@@ -80,7 +69,6 @@ let event_queue_intake_error_reason_label = function
   | Invalid_verdict _ -> "event_queue_invalid_verdict"
   | Completion_rejection_read_failed _ -> "event_queue_completion_rejection_read_failed"
   | Fork_result_unavailable _ -> "event_queue_fork_result_unavailable"
-  | Job_result_unavailable _ -> "event_queue_job_result_unavailable"
 ;;
 
 let event_queue_intake_error_counts_as_cycle_failure = function
@@ -88,7 +76,7 @@ let event_queue_intake_error_counts_as_cycle_failure = function
   | Connector_read_failed _ | Connector_item_missing _
   | Board_unavailable _ | Ask_read_failed _
   | Completion_rejection_read_failed _ | Invalid_verdict _
-  | Job_result_unavailable _ | Fork_result_unavailable _ -> false
+  | Fork_result_unavailable _ -> false
 ;;
 
 let classify_pending_board_event_result = function
@@ -133,14 +121,9 @@ let pending_board_events_of_checked_stimulus ~(config : Workspace_utils.config) 
          [ Keeper_world_observation.pending_board_event_of_fork
              ~keeper_name:meta_after_triage.name ~arrived_at:stim.arrived_at completion ~pocket ]
      | Error detail -> Stimulus_fork_unavailable (completion.fk_id, detail))
-  | Keeper_event_queue.Owned_job_completed completion ->
-    (match Keeper_world_observation.pending_board_event_of_owned_job_completion
-       ~base_path ~keeper_name:meta_after_triage.name ~arrived_at:stim.arrived_at completion with
-     | Ok event -> Stimulus_observed [event]
-     | Error error -> Stimulus_job_unavailable (completion.oj_job_id,error))
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _ | Keeper_event_queue.Board_attention _
   | Keeper_event_queue.Tool_result_ready _
-  | Keeper_event_queue.Bootstrap | Keeper_event_queue.Fusion_completed _
+  | Keeper_event_queue.Bootstrap
   | Keeper_event_queue.Schedule_due _ | Keeper_event_queue.Connector_attention _
   | Keeper_event_queue.Hitl_resolved _ | Keeper_event_queue.Ask_answered _
   | Keeper_event_queue.Task_outcome _
@@ -230,6 +213,8 @@ type heartbeat_event_intake = {
   diagnostic_selection : Keeper_event_queue_state.pending_selection option;
   event_queue_intake_error : event_queue_intake_error option;
   event_queue_triggers : Keeper_world_observation.event_queue_trigger list;
+  waiting_for_slack : bool;
+      (** This snapshot held work pending app verification. *)
 }
 
 let recorded_attention_item_by_event_id ~base_path ~keeper_name ~event_id =
@@ -260,10 +245,9 @@ let event_queue_trigger_of_stimulus (stim : Keeper_event_queue.stimulus) =
     Some Keeper_world_observation.Hitl_resolved_stimulus
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
   | Keeper_event_queue.Board_attention _
-  | Keeper_event_queue.Fusion_completed _
   | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _
-  | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
+  | Keeper_event_queue.Check_run_finished _
   | Keeper_event_queue.Fork_completed _ ->
     (* No dedicated turn_reason: like the other async-completion wakes, the
        stimulus itself forces the keeper to re-run its cycle and proceed on its
@@ -301,20 +285,6 @@ let observe_single_heartbeat_stimulus
   let intake_result =
     match stim.payload with
     | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _ | Keeper_event_queue.Board_attention _ ->
-      pending_board_events_of_stimulus_result ~config:ctx.config ~meta_after_triage stim
-    | Keeper_event_queue.Fusion_completed c ->
-      (* An async fusion deliberation finished and woke this keeper.
-         Surface the resolved answer as a pending_board_event so this turn acts
-         on it (a non-empty list, unlike Bootstrap which injects nothing). *)
-      let terminal =
-        match c.terminal with
-        | Keeper_event_queue.Fusion_succeeded _ -> "succeeded"
-        | Keeper_event_queue.Fusion_failed _ -> "failed"
-        | Keeper_event_queue.Fusion_cancelled -> "cancelled"
-      in
-      Log.Keeper.info
-        "turn entry: fusion result observed run_id=%s terminal=%s (keeper=%s)"
-        c.run_id terminal meta_after_triage.name;
       pending_board_events_of_stimulus_result ~config:ctx.config ~meta_after_triage stim
     | Keeper_event_queue.Schedule_due sw ->
       Log.Keeper.info
@@ -405,9 +375,9 @@ let observe_single_heartbeat_stimulus
         meta_after_triage.name;
       Stimulus_observed []
     | Keeper_event_queue.Delegate_completed dc ->
-      (* Same shape as [Fusion_completed]: a turn this Keeper asked another to
-         run has ended, and the answer is surfaced as a pending_board_event so
-         this turn acts on it. *)
+      (* A turn this Keeper asked another to run has ended. The answer is
+         surfaced as a pending_board_event so this turn acts on it (a non-empty
+         list, unlike Bootstrap which injects nothing). *)
       (* The level comes from the outcome: a delegation the asker is still
          waiting on that could not finish is not routine. *)
       (match dc.dc_terminal with
@@ -423,7 +393,7 @@ let observe_single_heartbeat_stimulus
          | Keeper_event_queue.Delegate_failed _ -> "failed")
         meta_after_triage.name;
       pending_board_events_of_stimulus_result ~config:ctx.config ~meta_after_triage stim
-    | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+    | Keeper_event_queue.Tool_result_ready _
     | Keeper_event_queue.Fork_completed _ ->
       pending_board_events_of_stimulus_result ~config:ctx.config ~meta_after_triage stim
     | Keeper_event_queue.Composition_completed cc ->
@@ -476,7 +446,7 @@ let observe_single_heartbeat_stimulus
   | Stimulus_ask_retry_later _ | Stimulus_ask_missing _
   | Stimulus_completion_rejection_obsolete | Stimulus_completion_rejection_retry_later _
   | Stimulus_invalid_verdict _
-  | Stimulus_ask_not_answered _ | Stimulus_job_unavailable _ | Stimulus_fork_unavailable _ -> intake_result
+  | Stimulus_ask_not_answered _ | Stimulus_fork_unavailable _ -> intake_result
   | Stimulus_observed _ ->
     Otel_metric_store.inc_counter
       Keeper_metrics.(to_string StimulusObserved)
@@ -486,10 +456,40 @@ let observe_single_heartbeat_stimulus
       "turn entry: observed stimulus stimulus_id=%s post_id=%s urgency=%s class=%s (keeper=%s)"
       (Keeper_reaction_ledger.stimulus_id_of_event_queue stim)
       stim.post_id
-      (stimulus_urgency_to_string stim.urgency)
+      (Keeper_event_queue.urgency_to_string stim.urgency)
       class_str
       meta_after_triage.name;
     intake_result
+;;
+
+module Slack_locations = Set.Make (struct
+  type t = Keeper_continuation_channel.slack_location
+  let compare = Stdlib.compare
+end)
+
+(* The queue already ranked these rows. Hold a verifying conversation before
+   it can claim an approval batch or a turn, including older rows without a
+   registration at that same destination. No row moves or receives an ACK. *)
+let available_rows ~keeper_name ~source rows =
+  let scope row =
+    let (item : Keeper_event_queue.stimulus) = source row in
+    match Keeper_event_queue.continuation_channel_of_payload item.payload with
+    | Some (Slack { registration; _ } as route) ->
+      Option.map
+        (fun location ->
+          location, Option.is_some registration && Keeper_event_queue_time.finite item)
+        (Keeper_continuation_channel.slack_location route)
+    | None | Some (Dashboard _ | Discord _ | Imessage _ | Telegram _ | Gate _ | Keeper _
+                  | Unrouted _) -> None
+  in
+  Connector_laws.available_wakes scope Slack_locations.empty Slack_locations.add
+    Slack_locations.mem (Slack_apps.verification_pending ~keeper_name) rows
+;;
+
+let available_selections ~base_path ~keeper_name =
+  Keeper_registry_event_queue.intake_selections_result ~base_path keeper_name
+  |> Result.map (available_rows ~keeper_name
+        ~source:(fun (s : Keeper_event_queue_state.pending_selection) -> s.source))
 ;;
 
 let stimulus_ready_for_intake ~base_path (stimulus : Keeper_event_queue.stimulus) =
@@ -521,7 +521,6 @@ let stimulus_ready_for_intake ~base_path (stimulus : Keeper_event_queue.stimulus
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
   | Keeper_event_queue.Board_attention _
   | Keeper_event_queue.Bootstrap
-  | Keeper_event_queue.Fusion_completed _
   | Keeper_event_queue.Schedule_due _
   | Keeper_event_queue.Connector_attention _
   | Keeper_event_queue.Completion_authority_rejected _
@@ -529,7 +528,7 @@ let stimulus_ready_for_intake ~base_path (stimulus : Keeper_event_queue.stimulus
   | Keeper_event_queue.Workspace_message _
   | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _
-  | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
+  | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
   | Keeper_event_queue.Fork_completed _
   | Keeper_event_queue.Task_outcome _
   | Keeper_event_queue.Patchbay_event _ ->
@@ -590,6 +589,7 @@ let ready_hitl_resolution_peek ~base_path ~keeper_name =
   match Keeper_registry_event_queue.snapshot_result ~base_path keeper_name with
   | Error _ -> None
   | Ok pending ->
+    let pending, _ = available_rows ~keeper_name ~source:Fun.id (Keeper_event_queue.to_list pending) in
     List.find_map
       (fun (stimulus : Keeper_event_queue.stimulus) ->
          match stimulus.payload with
@@ -603,7 +603,6 @@ let ready_hitl_resolution_peek ~base_path ~keeper_name =
          | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
          | Keeper_event_queue.Board_attention _
          | Keeper_event_queue.Bootstrap
-         | Keeper_event_queue.Fusion_completed _
          | Keeper_event_queue.Schedule_due _
          | Keeper_event_queue.Connector_attention _
          | Keeper_event_queue.Ask_answered _
@@ -612,11 +611,11 @@ let ready_hitl_resolution_peek ~base_path ~keeper_name =
          | Keeper_event_queue.Workspace_message _
          | Keeper_event_queue.Delegate_completed _
          | Keeper_event_queue.Composition_completed _
-         | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
+         | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
          | Keeper_event_queue.Fork_completed _
          | Keeper_event_queue.Task_outcome _
          | Keeper_event_queue.Patchbay_event _ -> None)
-      (Keeper_event_queue.to_list pending)
+      pending
 ;;
 
 (* A selection can be ready to intake and still have nothing left for a turn to
@@ -634,11 +633,10 @@ type spent_selection_reconciliation =
       ; absence : Keeper_approval_queue_result.resolution_absence
       }
 
-(* What a [Tool_result_ready] row is checked against: the unowned receipts, or
-   a route that cannot consume them at all. *)
+(* Route support and the wake status of the receipts a turn can read. *)
 type tool_result_outbox_view =
   | Route_cannot_consume
-  | Unowned_receipts of Keeper_client_tool_outbox.snapshot
+  | Unowned_receipts of Keeper_client_tool_outbox_wake.automatic_wakes
 
 (* One read of the Keeper's meta and unowned outbox, kept for one turn entry.
    A row is enqueued only after its receipt is retained ([notify] loads the
@@ -654,10 +652,8 @@ let tool_result_outbox_reader ~config ~keeper_name =
     match meta with
     | Some meta when Keeper_client_tool_outbox_wake.route_can_consume meta ->
       let* snapshot =
-        Keeper_client_tool_outbox.load
-          ~base_path:config.Workspace_utils.base_path
-          ~keeper_name
-          ~viewer:Keeper_client_tool_outbox.Unowned_only
+        Keeper_client_tool_outbox_wake.automatic_wakes
+          ~base_path:config.Workspace_utils.base_path ~keeper_name
       in
       Ok (Unowned_receipts snapshot)
     | Some _ | None -> Ok Route_cannot_consume
@@ -682,31 +678,31 @@ let recheck_ask_pointer ~base_path ~keeper_name ~ask_id () =
      | Some (_, (Keeper_ask.Open | Keeper_ask.Withdrawn_because _)) | None -> Ok None)
 ;;
 
-let reconcile_spent_selection_with
-      ~tool_result_outbox
+(* The receipt of a result row that opens no turn, and why it opens none. One
+   whose route cannot consume results is retired without a look at the store:
+   unreadable evidence stays untouched while unrelated work proceeds, and
+   Codex re-entry resumes authoritative receipt reads. *)
+let spent_result_row view selection =
+  match Keeper_client_tool_outbox_wake.selected_result selection with
+  | None -> None
+  | Some receipt_id ->
+    (match view with
+     | Route_cannot_consume -> Some (receipt_id, "route_not_ready")
+     | Unowned_receipts wakes ->
+       (match Keeper_client_tool_outbox_wake.eligibility wakes ~receipt_id with
+        | Can_wake -> None
+        | Held -> Some (receipt_id, "held_after_failure")
+        | No_unowned_result -> Some (receipt_id, "no_unowned_result")))
+;;
+
+let reconcile_spent_source
       ~config
       ~keeper_name
       (selection : Keeper_event_queue_state.pending_selection)
   =
   match selection.source.Keeper_event_queue.payload with
-  | Tool_result_ready { tr_receipt_id = receipt_id; tr_channel = _ } ->
-    let open Result.Syntax in
-    let base_path = config.Workspace_utils.base_path in
-    let retire_hint () =
-      let* () = Keeper_registry_event_queue.ack_pending_result ~base_path keeper_name ~selection in
-      Ok Tool_result_hint_retired
-    in
-    let* view = tool_result_outbox () in
-    (match view with
-     | Unowned_receipts snapshot ->
-       if Keeper_client_tool_outbox.contains_receipt snapshot ~receipt_id then
-         Ok Selection_actionable
-       else retire_hint ()
-     | Route_cannot_consume ->
-       (* Route retirement must not depend on a store that this client cannot
-          consume. Even unreadable evidence stays untouched while unrelated
-          work proceeds; Codex re-entry resumes authoritative receipt reads. *)
-       retire_hint ())
+  (* Its receipt waits to be read: a spent result row is retired before. *)
+  | Tool_result_ready _
   | Schedule_due _ -> Ok Selection_actionable
   | Hitl_resolved {approval_id; decision=Keeper_event_queue.Hitl_approved; _}
     when Keeper_approval_queue.continuation_settled_chat_projection_present
@@ -883,7 +879,6 @@ let reconcile_spent_selection_with
   | Board_routing_pending _ | Board_signal _
   | Board_attention _
   | Bootstrap
-  | Fusion_completed _
   | Connector_attention _
   | Completion_authority_rejected _
   (* A committed approval cannot be un-committed, so the selection stays worth
@@ -900,10 +895,45 @@ let reconcile_spent_selection_with
   | Delegate_completed _
   (* A settled composition cannot un-settle, so the selection stays worth a
      turn. *)
-  | Composition_completed _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _
+  | Composition_completed _ | Check_run_finished _ | Fork_completed _
   (* The event happened; nothing settles the row elsewhere. *)
   | Patchbay_event _ ->
     Ok Selection_actionable
+;;
+
+let reconcile_spent_selection_with ~tool_result_outbox ~config ~keeper_name ~behind selection =
+  let open Result.Syntax in
+  let* spent =
+    match Keeper_client_tool_outbox_wake.selected_result selection with
+    | None -> Ok (fun _ -> None)
+    | Some _ -> Result.map spent_result_row (tool_result_outbox ())
+  in
+  match spent selection with
+  | None ->
+    let+ reconciled = reconcile_spent_source ~config ~keeper_name selection in
+    reconciled, behind
+  | Some first ->
+    let retired, behind =
+      List.partition_map
+        (fun row ->
+           match spent row with
+           | Some why -> Either.Left (row, why)
+           | None -> Either.Right row)
+        behind
+    in
+    let+ () =
+      Keeper_registry_event_queue.ack_all_pending_result
+        ~base_path:config.Workspace_utils.base_path
+        keeper_name
+        ~selections:(selection :: List.map fst retired)
+    in
+    List.iter
+      (fun (receipt_id, reason) ->
+         Log.Keeper.info ~keeper_name
+           "turn entry: retired inactive tool result hint keeper=%s receipt=%s reason=%s"
+           keeper_name receipt_id reason)
+      (first :: List.map snd retired);
+    Tool_result_hint_retired, behind
 ;;
 
 let reconcile_spent_selection ~config ~keeper_name selection =
@@ -911,7 +941,9 @@ let reconcile_spent_selection ~config ~keeper_name selection =
     ~tool_result_outbox:(tool_result_outbox_reader ~config ~keeper_name)
     ~config
     ~keeper_name
+    ~behind:[]
     selection
+  |> Result.map fst
 ;;
 
 (* A Slack or Discord conversation gets a turn of its own, so the woken turn
@@ -948,10 +980,10 @@ let source_scope (selection : Keeper_event_queue_state.pending_selection) =
   | Keeper_event_queue.Tool_result_ready { tr_channel; _ }
     when not (Keeper_continuation_channel.is_routable tr_channel) -> General_sources
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _ | Board_attention _ | Bootstrap
-  | Fusion_completed _ | Connector_attention _
+  | Connector_attention _
   | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
   | Workspace_message _ | Delegate_completed _ | Composition_completed _
-  | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Task_outcome _ | Patchbay_event _ ->
+  | Tool_result_ready _ | Check_run_finished _ | Task_outcome _ | Patchbay_event _ ->
     match Keeper_event_queue.continuation_channel_of_payload selection.source.payload with
     | None -> General_sources
     | Some channel -> routed_scope ~approval:false channel
@@ -1037,7 +1069,6 @@ let intake
     | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
     | Keeper_event_queue.Board_attention _
     | Keeper_event_queue.Bootstrap
-    | Keeper_event_queue.Fusion_completed _
     | Keeper_event_queue.Schedule_due _
     | Keeper_event_queue.Hitl_resolved _
     | Keeper_event_queue.Ask_answered _
@@ -1046,7 +1077,7 @@ let intake
     | Keeper_event_queue.Workspace_message _
     | Keeper_event_queue.Delegate_completed _
     | Keeper_event_queue.Composition_completed _
-    | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
+    | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
     | Keeper_event_queue.Fork_completed _
     | Keeper_event_queue.Task_outcome _
     | Keeper_event_queue.Patchbay_event _ ->
@@ -1083,7 +1114,6 @@ let intake
            | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
            | Keeper_event_queue.Board_attention _
            | Keeper_event_queue.Bootstrap
-           | Keeper_event_queue.Fusion_completed _
            | Keeper_event_queue.Schedule_due _
            | Keeper_event_queue.Connector_attention _
            | Keeper_event_queue.Ask_answered _
@@ -1092,7 +1122,7 @@ let intake
            | Keeper_event_queue.Workspace_message _
            | Keeper_event_queue.Delegate_completed _
            | Keeper_event_queue.Composition_completed _
-           | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
+           | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
            | Keeper_event_queue.Fork_completed _
            | Keeper_event_queue.Task_outcome _
            | Keeper_event_queue.Patchbay_event _ ->
@@ -1125,7 +1155,6 @@ let intake
     | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _ | Keeper_event_queue.Board_attention _ -> true
     | Keeper_event_queue.Ask_answered _
     | Keeper_event_queue.Bootstrap
-    | Keeper_event_queue.Fusion_completed _
     | Keeper_event_queue.Schedule_due _
     | Keeper_event_queue.Connector_attention _
     | Keeper_event_queue.Hitl_resolved _
@@ -1134,7 +1163,7 @@ let intake
     | Keeper_event_queue.Workspace_message _
     | Keeper_event_queue.Delegate_completed _
     | Keeper_event_queue.Composition_completed _
-    | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
+    | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
     | Keeper_event_queue.Fork_completed _
     | Keeper_event_queue.Task_outcome _
     | Keeper_event_queue.Patchbay_event _ -> false
@@ -1223,6 +1252,7 @@ let intake
              ~tool_result_outbox
              ~config:ctx.config
              ~keeper_name
+             ~behind:rest
              selection
          with
          | Error message ->
@@ -1230,16 +1260,15 @@ let intake
            , List.rev selections_rev
            , first_withdrawn
            , Some (selection, Pending_selection_failed message) )
-         | Ok Spent_grant_replay_acknowledged ->
+         | Ok (Spent_grant_replay_acknowledged, rest) ->
            Log.Keeper.info
              "turn entry: acknowledged spent Gate grant replay without a turn \
               keeper=%s"
              keeper_name;
            loop remaining observations_rev selections_rev first_withdrawn rest
-         | Ok Tool_result_hint_retired ->
-           Log.Keeper.info "turn entry: retired inactive tool result hint keeper=%s" keeper_name;
-           loop remaining observations_rev selections_rev first_withdrawn rest
-         | Ok (Absent_grant_retired { approval_id; absence }) ->
+         | Ok (Tool_result_hint_retired, behind) ->
+           loop remaining observations_rev selections_rev first_withdrawn behind
+         | Ok (Absent_grant_retired { approval_id; absence }, rest) ->
            Log.Keeper.warn
              "turn entry: retired approved Gate resolution without a durable \
               record keeper=%s approval=%s store=%s"
@@ -1247,7 +1276,7 @@ let intake
              approval_id
              (Keeper_approval_queue_result.resolution_absence_to_string absence);
            loop remaining observations_rev selections_rev first_withdrawn rest
-         | Ok Selection_actionable ->
+         | Ok (Selection_actionable, rest) ->
            let connector_attention_items =
              match connector_attention_event_id selection.source with
              | None -> None
@@ -1322,11 +1351,11 @@ let intake
                    snapshot in
                Some snapshot
              | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _ | Keeper_event_queue.Board_attention _
-             | Keeper_event_queue.Bootstrap | Keeper_event_queue.Fusion_completed _
+             | Keeper_event_queue.Bootstrap
              | Keeper_event_queue.Schedule_due _ | Keeper_event_queue.Connector_attention _
              | Keeper_event_queue.Hitl_resolved _ | Keeper_event_queue.Completion_authority_rejected _
              | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
-             | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
+             | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
              | Keeper_event_queue.Fork_completed _
              | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Patchbay_event _ -> None
            in
@@ -1382,13 +1411,6 @@ let intake
                      ("failed to acknowledge obsolete completion rejection: " ^ message)) ))
             | Stimulus_fork_unavailable (id,detail) ->
               retain_for_retry (Fork_result_unavailable (id,detail))
-            | Stimulus_job_unavailable (job_id,error) ->
-              let error = Job_result_unavailable (job_id,error) in
-              Log.Keeper.warn "turn entry: retaining unavailable job result keeper=%s: %s"
-                keeper_name (event_queue_intake_error_to_string error);
-              let first_withdrawn = match first_withdrawn with
-                | None -> Some (selection,error) | Some _ as kept -> kept in
-              loop remaining observations_rev selections_rev first_withdrawn rest
             | Stimulus_board_unavailable unavailable ->
               let error = Board_unavailable unavailable in
               Log.Keeper.warn "turn entry: retaining unavailable Board stimulus keeper=%s: %s"
@@ -1452,21 +1474,18 @@ let intake
       , observed_selections
       , first_withdrawn
       , hard_error
-      , connector_items )
+      , connector_items
+      , waiting_for_slack )
     =
-    match
-      Keeper_registry_event_queue.intake_selections_result
-        ~base_path
-        keeper_name
-    with
+    match available_selections ~base_path ~keeper_name with
     | Error message ->
       Log.Keeper.error
         "turn entry: event queue selection failed keeper=%s: %s"
         keeper_name
         message;
       [], [], None
-      , Some (None, Pending_selection_failed message), []
-    | Ok pending ->
+      , Some (None, Pending_selection_failed message), [], false
+    | Ok (pending, waiting) ->
       let batch = ready_batch pending in
       let observations, selections, withdrawn, error, connector_items =
         observe_batch batch
@@ -1475,7 +1494,8 @@ let intake
       , selections
       , withdrawn
       , Option.map (fun (selection, error) -> Some selection, error) error
-      , connector_items )
+      , connector_items
+      , waiting )
   in
   let source_batch =
     Keeper_heartbeat_source_batch.of_selections ~connector_items observed_selections
@@ -1533,7 +1553,6 @@ let intake
             | Keeper_world_observation.Board_comment_added _
             | Keeper_world_observation.Board_reaction_changed _
             | Keeper_world_observation.Board_vote_cast _
-            | Keeper_world_observation.Fusion_completed
             | Keeper_world_observation.External_attention _
             | Keeper_world_observation.Completion_authority_rejected _
             | Keeper_world_observation.Task_outcome _
@@ -1542,7 +1561,7 @@ let intake
             | Keeper_world_observation.Delegate_completed _
             | Keeper_world_observation.Ask_answered_row _
             | Keeper_world_observation.Composition_completed
-            | Keeper_world_observation.Owned_job_completed _ | Keeper_world_observation.Fork_completed _ ->
+            | Keeper_world_observation.Fork_completed _ ->
               Log.Keeper.info
                 "turn entry: promoted queued observation post_id=%s keeper=%s"
                 event.Keeper_world_observation.post_id
@@ -1556,6 +1575,7 @@ let intake
   ; diagnostic_selection
   ; event_queue_intake_error
   ; event_queue_triggers
+  ; waiting_for_slack
   }
 ;;
 

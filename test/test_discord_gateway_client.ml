@@ -36,6 +36,7 @@ let test_reader_continues_after_non_close_inputs () =
     ; "parse_error", State.Frame_parse_error "bad json"
     ; "heartbeat_tick", State.Heartbeat_tick
     ; "heartbeat_ack_timeout", State.Heartbeat_ack_timeout
+    ; "hello_timeout", State.Hello_timeout
     ; "backoff_elapsed", State.Backoff_elapsed
     ; "status_change", State.Status_change State.Online
     ]
@@ -476,7 +477,7 @@ let test_heartbeat_and_resume_while_dispatch_is_blocked () =
             Client.For_testing.run_with_transport ~transport ~dispatch_capacity:1
               ~sw ~env ~token:"test-token" ~intents:[]
               ~trigger_policy:(fun () -> State.Mention_only)
-              ~on_event ~on_ambient ~on_phase_change:ignore ())
+              ~on_event ~on_ambient ~on_interaction:ignore ~on_phase_change:ignore ())
           (fun () ->
             let socket = connect () in
             ignore (hello ~heartbeat_interval_ms:1_000 socket State.Op_identify : State.frame);
@@ -541,7 +542,7 @@ let test_dispatch_failure_is_gateway_local () =
                 ~sw ~env ~token:"test-token" ~intents:[]
                 ~trigger_policy:(fun () -> State.All)
                 ~on_event:(fun _ -> raise Callback_failed)
-                ~on_ambient:ignore ~on_phase_change:ignore ()
+                ~on_ambient:ignore ~on_interaction:ignore ~on_phase_change:ignore ()
             with
             | () -> fail "the gateway returned without the callback exception"
             | exception Callback_failed -> ())
@@ -553,6 +554,64 @@ let test_dispatch_failure_is_gateway_local () =
       Eio.Switch.check sw;
       check bool "ended gateway no longer reports a live connection" true
         (State.same_phase (Client.connection_state ()) State.Disconnected);
+      Client.set_presence State.Online))
+;;
+
+let test_initial_awaiting_hello_times_out_and_reconnects () =
+  Eio_main.run (fun env ->
+    Eio.Switch.run (fun sw ->
+      let transport, connect = fake_gateway () in
+      Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10. (fun () ->
+        Eio.Fiber.first
+          (fun () ->
+            Client.For_testing.run_with_transport ~hello_timeout_s:0.05
+              ~transport ~dispatch_capacity:1
+              ~sw ~env ~token:"test-token" ~intents:[]
+              ~trigger_policy:(fun () -> State.Mention_only)
+              ~on_event:ignore ~on_ambient:ignore ~on_interaction:ignore
+              ~on_phase_change:ignore ())
+          (fun () ->
+            let silent_initial = connect () in
+            (* Never send Op_hello: heartbeat_ms remains None, yet the explicit
+               hello deadline must close this socket and trigger reconnect. *)
+            Eio.Promise.await silent_initial.closed;
+            let replacement = connect () in
+            ignore (hello replacement State.Op_identify : State.frame)))))
+;;
+
+let test_terminal_failed_exits_cleanly () =
+  Eio_main.run (fun env ->
+    Eio.Switch.run (fun sw ->
+      let transport, connect = fake_gateway () in
+      let ready, signal_ready = Eio.Promise.create () in
+      let on_event = function
+        | Client.Ready _ -> Eio.Promise.resolve signal_ready ()
+        | Message_create _ | Reaction_add _ | Thread_tracked _
+        | Threads_bulk_tracked _ | Thread_removed _ | Ignored _ -> ()
+      in
+      Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
+        Eio.Fiber.both
+          (fun () ->
+            Client.For_testing.run_with_transport ~transport ~dispatch_capacity:1
+              ~sw ~env ~token:"test-token" ~intents:[]
+              ~trigger_policy:(fun () -> State.Mention_only)
+              ~on_event ~on_ambient:ignore ~on_interaction:ignore
+              ~on_phase_change:ignore ())
+          (fun () ->
+            let socket = connect () in
+            ignore (hello ~heartbeat_interval_ms:200 socket State.Op_identify : State.frame);
+            send_ready socket;
+            Eio.Promise.await ready;
+            Eio.Stream.add socket.incoming
+              (Discord_wss_connection.Closed
+                 { code = 4014; reason = "disallowed intents" });
+            Eio.Promise.await socket.closed));
+      Eio.Switch.check sw;
+      (match Client.connection_state () with
+       | State.Failed _ -> ()
+       | State.Disconnected | State.Awaiting_hello | State.Identifying
+       | State.Resuming | State.Connected _ | State.Reconnect_pending _ ->
+         fail "expected Failed connection_state after fatal Discord close");
       Client.set_presence State.Online))
 ;;
 
@@ -582,6 +641,10 @@ let () =
             test_heartbeat_and_resume_while_dispatch_is_blocked
         ; test_case "callback failure ends only the gateway" `Quick
             test_dispatch_failure_is_gateway_local
+        ; test_case "initial Awaiting_hello times out before first Op_hello and reconnects"
+            `Quick test_initial_awaiting_hello_times_out_and_reconnects
+        ; test_case "terminal Failed exits drive, ticker and dispatch cleanly"
+            `Quick test_terminal_failed_exits_cleanly
         ] )
     ; ( "ingress_lanes"
       , [ test_case

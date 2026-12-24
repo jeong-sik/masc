@@ -5,7 +5,7 @@
 open Masc_tui_protocol
 open Masc_tui_store
 
-let request ?state id : Wire_work.verification_request =
+let request ?state id : Wire_verification.verification_request =
   {
     request_id = id;
     task_id = "task-" ^ id;
@@ -14,11 +14,11 @@ let request ?state id : Wire_work.verification_request =
     created_at_unix = None;
     completion_contract = [];
     required_artifacts = [];
-    submitted_evidence = Wire_work.Submitted [];
+    submitted_evidence = Wire_verification.Submitted [];
     evidence_projection_error = None;
     review_observation =
       Option.map
-        (fun state -> { Wire_work.state; detail = ""; actor = "verifier" })
+        (fun state -> { Wire_verification.state; detail = ""; actor = "verifier" })
         state;
   }
 
@@ -34,7 +34,7 @@ let counts =
 (* The state after each state, in the order the wire type lists them. The
    match is exhaustive, so a state added to the wire type does not compile
    here until it is given a place in the chain; [all_states] walks the chain. *)
-let state_after : Wire_work.review_observation_state -> Wire_work.review_observation_state option =
+let state_after : Wire_verification.review_observation_state -> Wire_verification.review_observation_state option =
   function
   | Review_unobserved -> Some Review_running
   | Review_running -> Some Review_approved
@@ -49,16 +49,16 @@ let state_after : Wire_work.review_observation_state -> Wire_work.review_observa
   | Review_cancelled -> Some Review_superseded
   | Review_superseded -> None
 
-let all_states : Wire_work.review_observation_state list =
+let all_states : Wire_verification.review_observation_state list =
   let rec walk state =
     state :: (match state_after state with Some next -> walk next | None -> [])
   in
-  walk Wire_work.Review_unobserved
+  walk Wire_verification.Review_unobserved
 
 (* The record with one request in the count its outcome names. Which outcome
-   a state has is [Wire_work.verification_outcome]'s to say, and its own test
+   a state has is [Wire_verification.verification_outcome]'s to say, and its own test
    pins that; here the store must put the request in that count and no other. *)
-let one_in : Wire_work.verification_outcome -> Work_store.verification_counts = function
+let one_in : Wire_verification.verification_outcome -> Work_store.verification_counts = function
   | Verification_passed -> { Work_store.no_verifications with passed = 1 }
   | Verification_rejected -> { Work_store.no_verifications with rejected = 1 }
   | Verification_pending -> { Work_store.no_verifications with pending = 1 }
@@ -72,11 +72,11 @@ let test_no_requests_count_nothing () =
 let test_a_review_that_stopped_is_counted () =
   let requests =
     [
-      request ~state:Wire_work.Review_approved "a";
-      request ~state:Wire_work.Review_rejected "b";
+      request ~state:Wire_verification.Review_approved "a";
+      request ~state:Wire_verification.Review_rejected "b";
       request "c";
-      request ~state:Wire_work.Review_unavailable "d";
-      request ~state:Wire_work.Review_commit_failed "e";
+      request ~state:Wire_verification.Review_unavailable "d";
+      request ~state:Wire_verification.Review_commit_failed "e";
     ]
   in
   Alcotest.check counts "one count per outcome"
@@ -89,7 +89,7 @@ let test_a_superseded_review_is_not_a_stopped_one () =
   Alcotest.check counts "superseded"
     { Work_store.no_verifications with superseded = 1 }
     (Work_store.count_verification_outcomes
-       [ request ~state:Wire_work.Review_superseded "late" ])
+       [ request ~state:Wire_verification.Review_superseded "late" ])
 
 let test_the_counts_add_up_to_the_requests () =
   let requests =
@@ -108,7 +108,7 @@ let test_each_request_is_in_the_count_its_outcome_names () =
     (fun state ->
       let only = request ~state "only" in
       Alcotest.check counts "state"
-        (one_in (Wire_work.verification_outcome only))
+        (one_in (Wire_verification.verification_outcome only))
         (Work_store.count_verification_outcomes [ only ]))
     all_states
 

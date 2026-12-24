@@ -1,0 +1,8 @@
+;; Pure Rocq-extracted rules for the keys and the disk of the shared MSX machine
+;; (proofs/msx_play/MsxPlayLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_msx_play_laws)
+ (public_name masc.msx_play_laws)
+ (wrapped false))

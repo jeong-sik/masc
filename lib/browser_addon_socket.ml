@@ -323,7 +323,7 @@ let check_retained ~instance_id ~slot context = protect (fun () ->
     | Missing|Acquired _|Cleaning _ ->
     let* _=decode_context (root,fields) in
     Ok ())
-let cleanup ~admission ~directory ~kept_root = protect (fun () ->
+let cleanup_with ~(save:string -> string -> (unit, string) result) ~admission ~directory ~kept_root = protect (fun () ->
   let* directory=slot admission directory in
   let* status=Native_addon_lease.status admission |> Result.map_error Native_addon_lease.error_to_string in
   let* ()=match status with
@@ -345,7 +345,7 @@ let cleanup ~admission ~directory ~kept_root = protect (fun () ->
     let* _,source=decode_context (root,fields) in
     let release ()=
       sync (Filename.dirname root);
-      Fs_compat.save_file_atomic_strict file (Yojson.Safe.to_string (`Assoc ["state",`String "released"])) in
+      save file (Yojson.Safe.to_string (`Assoc ["state",`String "released"])) in
     match Unix.lstat root with
       | info ->
         let* ()=private_root root info in
@@ -372,7 +372,7 @@ let cleanup ~admission ~directory ~kept_root = protect (fun () ->
           | Missing|Retained _|Released -> Ok None in
         let confirmed=match identity with Cleaning _ -> true | Missing|Acquired _|Retained _|Released -> false in
         let confirm ()=if confirmed then Ok () else
-          Fs_compat.save_file_atomic_strict file
+          save file
             (Yojson.Safe.to_string (acquired_json admission root info ~state:"cleaning")) in
         let source=match identity with Missing -> None | Acquired _|Cleaning _|Retained _|Released -> Some source in
         let finish ()=
@@ -385,6 +385,8 @@ let cleanup ~admission ~directory ~kept_root = protect (fun () ->
         (* No source starts a browser of its own, so an allocation acquired
            and gone holds nothing to settle. *)
         let* ()=release () in Ok Cleanup_released)
+let cleanup ~admission ~directory ~kept_root =
+  cleanup_with ~save:Fs_compat.save_file_atomic_strict ~admission ~directory ~kept_root
 type retain_error = Retain_refused of string | Retained_record_unconfirmed of string
 (* What [retain] decided before writing anything. *)
 type retain_plan =
@@ -446,5 +448,6 @@ let retain_with ~(save:string -> string -> (unit, Fs_compat.atomic_replace_failu
     | exception ((Unix.Unix_error _|Sys_error _) as exn) -> Error (Retained_record_unconfirmed (Printexc.to_string exn))
 let retain ~admission ~directory = retain_with ~save:Fs_compat.save_file_atomic_strict_staged ~admission ~directory
 module For_testing = struct
+  let cleanup = cleanup_with
   let retain = retain_with
 end

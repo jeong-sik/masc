@@ -74,14 +74,11 @@ let test_status_json_has_only_keeper_app_fields () =
     open_sol ();
     let keys json = U.keys json |> List.sort String.compare in
     let status_keys =
-      [ "available"; "capabilities"; "channel"; "config_state"; "connected"; "enabled"
+      [ "available"; "channel"; "config_state"; "connected"; "enabled"
       ; "error"; "gateway_state"; "pid"; "slack_apps"; "status"; "status_source"
       ; "trigger_policy"; "updated_at"; "workspace_ids" ]
     in
     check (list string) "status_json keys" status_keys (keys (State.status_json ()));
-    check (list string) "connector_json keys"
-      (List.sort String.compare ("connector_id" :: "display_name" :: status_keys))
-      (keys (State.connector_json ()));
     check (list string) "slack_apps keys" [ "apps"; "folder_error"; "stray_files" ]
       (keys (State.status_json () |> U.member "slack_apps"));
     List.iter
@@ -168,6 +165,20 @@ let test_startup_error_still_offline_with_reason () =
 let test_a_startup_failure_refuses_keeper_app_tokens () =
   with_apps [ "sol", Slack_apps.Starting { bot_token = "xoxb-sol" } ] (fun () ->
     open_sol ();
+    let open_bot () = Option.is_some (Slack_apps.open_keeper_bot ~keeper_name:"sol") in
+    check bool "verified bot is available" true (open_bot ());
+    let permit token =
+      Slack_apps.permits_delivery ~keeper_name:"sol" ~token
+        (fun ~app_workspace -> String.equal app_workspace sol_bot.team_id)
+    in
+    check bool "a stale token cannot deliver" false (permit "old-token");
+    check bool "the current app's token can deliver" true (permit "xoxb-sol");
+    Env_config_slack.configure_connector Env_config_slack.Disabled;
+    check bool "disabled connector hides the open bot" false (open_bot ());
+    Env_config_slack.configure_connector (Env_config_slack.Invalid_configuration "invalid fixture");
+    check bool "invalid configuration hides the open bot" false (open_bot ());
+    Env_config_slack.configure_connector Env_config_slack.Enabled;
+    check bool "the same bot is available again" true (open_bot ());
     check (result string string) "an open app gives its token" (Ok "xoxb-sol")
       (Slack_apps.bot_token_for ~keeper_name:"sol"
        |> Result.map_error Slack_app.token_error_to_string);
@@ -179,8 +190,44 @@ let test_a_startup_failure_refuses_keeper_app_tokens () =
      | Ok _ -> fail "a startup failure gave out a Keeper app's token"
      | Error (Slack_app.Slack_disabled | Slack_app.App_unreachable _) ->
        fail "expected Slack_config_invalid");
-    check bool "and no open bot is read" true
-      (Option.is_none (Slack_apps.open_keeper_bot ~keeper_name:"sol")))
+    check bool "a startup error hides the open bot" false (open_bot ());
+    check bool "a startup failure suspends delivery" false (permit "xoxb-sol"))
+;;
+
+let test_installation_changes () =
+  with_apps [] (fun () ->
+    Eio_main.run @@ fun _ ->
+    Eio.Switch.run @@ fun sw ->
+    let heard = ref 0 in
+    Eio.Fiber.fork_daemon ~sw (fun () ->
+      Slack_apps.watch_installations (fun () -> incr heard));
+    let change label ~expected write =
+      let before = !heard in
+      write ();
+      check int "a writer never calls the reader" before !heard;
+      Eio.Fiber.yield ();
+      check int label (if expected then before + 1 else before) !heard
+    in
+    let keeper_name = "sol" in
+    let install () =
+      Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token = "xoxb-sol" })
+    in
+    change "installed" ~expected:true install;
+    change "hello opens an app" ~expected:true open_sol;
+    change "same app reconnects" ~expected:false (fun () ->
+      Slack_apps.set_connection ~keeper_name Disconnected;
+      Slack_apps.set_connection ~keeper_name Connected);
+    change "scope observation" ~expected:false (fun () ->
+      Slack_apps.set_granted_scopes ~keeper_name (Some ["chat:write"]));
+    change "startup error hides the app" ~expected:true (fun () ->
+      Slack_apps.set_startup_error (Some "unavailable"));
+    change "startup recovers" ~expected:true (fun () -> Slack_apps.set_startup_error None);
+    let close () = Slack_apps.set_connection ~keeper_name (Failed Slack_app.Gateway_unavailable) in
+    change "failure closes the app" ~expected:true close;
+    change "reinstallation opens the app" ~expected:true (fun () -> install (); open_sol ());
+    change "a rapid close and reopen still refreshes readers" ~expected:true (fun () ->
+      close (); install (); open_sol ());
+    change "app removed" ~expected:true (fun () -> Slack_apps.remove_keeper_app ~keeper_name))
 ;;
 
 (* A startup error decides availability, so a change of it tells readers and a
@@ -331,7 +378,7 @@ let test_upsert_and_remove_keeper_app_announces_and_resets_stale_state () =
          check int "second remove does not announce again" (before_remove + 1) !heard))
 ;;
 
-let test_write_and_delete_keeper_app_file_0600_and_redaction () =
+let with_app_directory f =
   let base_path =
     Filename.concat
       (Filename.get_temp_dir_name ())
@@ -351,11 +398,19 @@ let test_write_and_delete_keeper_app_file_0600_and_redaction () =
     ~finally:(fun () ->
       Slack_apps.set_keeper_apps ~folder_problems:[] [];
       rm_rf base_path)
-    (fun () ->
+    (fun () -> f base_path)
+
+let app_config base_path : Workspace_utils.config =
+  { base_path; workspace_path = base_path; lock_expiry_minutes = 2
+  ; backend_config = Workspace_utils.backend_config_for base_path
+  ; backend = Workspace_utils.Memory (Backend.Memory.create ()) }
+
+let test_write_and_delete_keeper_app_file_0600_and_redaction () =
+  with_app_directory (fun base_path ->
        let app_token = "xapp-1-secret-atomic-test" in
        let bot_token = "xoxb-" ^ "secret-atomic-test" in
        (match
-          Server_slack_keeper_apps.write_app_file ~base_path ~keeper_name:"sol"
+          Server_slack_keeper_apps.write_app_file ~base_path ~keeper_name:"sol" ~app_id:"ASOL"
             ~app_token ~bot_token
         with
         | Ok () -> ()
@@ -382,26 +437,87 @@ let test_write_and_delete_keeper_app_file_0600_and_redaction () =
        check string "newly written app file tokens are immediately redacted"
          "leaked [REDACTED] and [REDACTED]" redacted;
        (match
-          Server_slack_keeper_apps.find_duplicate_token ~base_path ~except_keeper:"luna"
+          Server_slack_keeper_apps.check_files ~base_path ~except_keeper:"luna"
             { Server_slack_keeper_apps.app_token; bot_token = "xoxb-" ^ "other-unique" }
         with
-        | Ok (Some "sol") -> ()
-        | _ -> fail "expected duplicate app_token on disk to name sol");
+        | Ok (Token_conflict "sol") -> ()
+        | Ok (Token_conflict _ | Other_reservations _) | Error _ ->
+          fail "expected duplicate app_token on disk to name sol");
        (match
-          Server_slack_keeper_apps.find_duplicate_token ~base_path ~except_keeper:"sol"
+          Server_slack_keeper_apps.check_files ~base_path ~except_keeper:"sol"
             { Server_slack_keeper_apps.app_token; bot_token }
         with
-        | Ok None -> ()
-        | _ -> fail "expected same keeper rotation to not conflict with itself");
-       (match Server_slack_keeper_apps.delete_app_file ~base_path ~keeper_name:"sol" with
+        | Ok (Other_reservations []) -> ()
+        | Ok (Token_conflict _ | Other_reservations (_ :: _)) | Error _ ->
+          fail "expected same keeper rotation to not conflict with itself");
+       (match
+          Server_slack_keeper_apps.check_files ~base_path ~except_keeper:"luna"
+            { app_token = "rotated-app"; bot_token = "rotated-bot" }
+        with
+        | Ok (Other_reservations [ "sol", "ASOL" ]) -> ()
+        | Ok (Token_conflict _ | Other_reservations _) | Error _ ->
+          fail "saved app ID must survive both tokens rotating");
+       let config = app_config base_path in
+       let remove keeper_name =
+         Server_slack_keeper_apps.delete_app_file ~config ~keeper_name ~removal:Orphan_only
+       in
+       let unsafe name = check bool ("refuse " ^ name) true (remove name = Ok false) in
+       let write_file name contents =
+         Out_channel.with_open_bin (Filename.concat dir name) (fun oc -> output_string oc contents)
+       in
+       write_file "unknown.toml" "unrelated = true";
+       Unix.symlink path (Filename.concat dir "link.toml");
+       Unix.mkfifo (Filename.concat dir "pipe.toml") 0o600;
+       Unix.mkdir (Filename.concat dir "folder.toml") 0o700;
+       List.iter unsafe [ "Sol"; "../sol"; "."; ".."; "link"; "pipe"; "folder"; "unknown" ];
+       check bool "links and FIFOs do not interfere with token rotation" true
+         (Server_slack_keeper_apps.check_files ~base_path ~except_keeper:"sol" { app_token; bot_token }
+          = Ok (Other_reservations []));
+       check bool "unrecognized file still present" true (Sys.file_exists (Filename.concat dir "unknown.toml"));
+       check bool "symlink still present" true ((Unix.lstat (Filename.concat dir "link.toml")).st_kind = Unix.S_LNK);
+       check bool "real file still present" true (Sys.file_exists path);
+       (match remove "sol" with
         | Ok true -> ()
         | Ok false -> fail "expected delete_app_file to report removal"
-        | Error detail -> fail ("delete_app_file failed: " ^ detail));
+        | Error _ -> fail "delete_app_file failed");
        check bool "app file removed from disk" false (Sys.file_exists path);
-       (match Server_slack_keeper_apps.delete_app_file ~base_path ~keeper_name:"sol" with
+       (match remove "sol" with
         | Ok false -> ()
         | Ok true -> fail "expected second delete_app_file to report absent"
-        | Error detail -> fail ("second delete_app_file failed: " ^ detail)))
+        | Error _ -> fail "second delete_app_file failed"))
+
+let test_orphan_inventory_uses_declared_keeper_names () =
+  with_app_directory @@ fun base_path ->
+  let config = app_config base_path in
+  let module Apps = Server_slack_keeper_apps in
+  let keeper_name = "ghost" in
+  Apps.write_app_file ~base_path ~keeper_name ~app_id:"A" ~app_token:"xapp-fixture"
+    ~bot_token:"xoxb-fixture" |> Result.get_ok;
+  let orphans () = Apps.orphan_apps ~config |> Result.get_ok in
+  let files = orphans () in
+  check (list (pair string string)) "canonical orphan" [ "ghost", "ghost.toml" ] files;
+  let stale_request () = Apps.delete_app_file ~config ~keeper_name ~removal:Orphan_only in
+  let lease =
+    Keeper_lifecycle_reservation.acquire ~base_path ~keeper_name ~purpose:Configuration_removal
+    |> Result.get_ok
+  in
+  Fun.protect
+    ~finally:(fun () -> ignore (Keeper_lifecycle_reservation.release lease))
+    (fun () -> check bool "reserved lifecycle refuses cleanup" true
+       (stale_request () = Error Apps.Keeper_conflict));
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  Fs_compat.mkdir_p keepers_dir;
+  Out_channel.with_open_bin (Filename.concat keepers_dir "ghost.toml") (fun out ->
+    output_string out "[keeper]\ninstructions = \"restored\"\n");
+  check (list (pair string string)) "TOML-only Keeper is no longer an orphan" [] (orphans ());
+  check bool "restored Keeper keeps the app" true (stale_request () = Error Apps.Keeper_conflict);
+  let loaded = Apps.load ~config |> Result.get_ok in
+  check (list (pair string string)) "one discovery snapshot includes its reservation"
+    [ keeper_name, "A" ] loaded.reservations;
+  Slack_apps.set_keeper_apps ~folder_problems:[ Stray_file "ghost.toml"; Stray_file "other" ] [];
+  Slack_apps.remove_keeper_app ~keeper_name;
+  check (list string) "clears only the removed file's warning" [ "other" ]
+    (Slack_apps.snapshot ()).stray_files
 
 let test_gateway_enabled_tracks_connector_state () =
   let previous = Env_config_slack.connector_state () in
@@ -425,37 +541,23 @@ let test_gateway_enabled_tracks_connector_state () =
            status_of (fun _ ->
              Env_config_slack.configure_connector Env_config_slack.Enabled;
              let status = State.status_json () in
-             let connector = State.connector_json () in
              check bool "status_json emits enabled=true when Enabled" true
                (bool_field status "enabled");
-             check bool "connector_json emits enabled=true when Enabled" true
-               (bool_field connector "enabled");
              check_config_state "status Enabled" status
-               ~expected_state:"enabled" ~expected_reason:None;
-             check_config_state "connector Enabled" connector
                ~expected_state:"enabled" ~expected_reason:None;
              Env_config_slack.configure_connector Env_config_slack.Disabled;
              let status = State.status_json () in
-             let connector = State.connector_json () in
              check bool "status_json emits enabled=false when Disabled" false
                (bool_field status "enabled");
-             check bool "connector_json emits enabled=false when Disabled" false
-               (bool_field connector "enabled");
              check_config_state "status Disabled" status
-               ~expected_state:"disabled" ~expected_reason:None;
-             check_config_state "connector Disabled" connector
                ~expected_state:"disabled" ~expected_reason:None;
              (* Stdio path: Invalid_configuration without a recorded startup error. *)
              Env_config_slack.configure_connector
                (Env_config_slack.Invalid_configuration "slack.enabled must be a boolean");
              let status = State.status_json () in
-             let connector = State.connector_json () in
              check bool "status_json emits enabled=false when Invalid_configuration" false
                (bool_field status "enabled");
              check_config_state "status Invalid_configuration (stdio)" status
-               ~expected_state:"invalid"
-               ~expected_reason:(Some "slack.enabled must be a boolean");
-             check_config_state "connector Invalid_configuration (stdio)" connector
                ~expected_state:"invalid"
                ~expected_reason:(Some "slack.enabled must be a boolean");
              (* Startup path: Invalid_configuration also records startup_error,
@@ -581,7 +683,7 @@ let test_connector_credentials_store_0600_redaction_and_no_echo () =
        check bool "parse_imessage_runtime_config rejects newline in chat_db_path" true
          (Result.is_error
             (Server_connector_credentials.parse_imessage_runtime_config bad_imessage_toml));
-       (* iMessage connector_json masks self_chat_guid PII and exposes self_chat_guid_configured. *)
+       (* iMessage status_json masks self_chat_guid PII and exposes self_chat_guid_configured. *)
        let prev_im_cfg = Env_config_imessage.runtime_config () in
        let raw_guid = "iMessage;-;+821077776666" in
        Fun.protect
@@ -595,7 +697,7 @@ let test_connector_credentials_store_0600_redaction_and_no_echo () =
                base path, which is not this test's base path. *)
             let json_str =
               Masc_test_deps.with_workspace base_path (fun () ->
-                Yojson.Safe.to_string (Channel_gate_imessage_state.connector_json ()))
+                Yojson.Safe.to_string (Channel_gate_imessage_state.status_json ()))
             in
             let contains_substr ~needle s =
               let n = String.length needle and h = String.length s in
@@ -604,9 +706,9 @@ let test_connector_credentials_store_0600_redaction_and_no_echo () =
               in
               n = 0 || at 0
             in
-            check bool "imessage connector_json masks raw self_chat_guid" false
+            check bool "imessage status_json masks raw self_chat_guid" false
               (contains_substr ~needle:"+821077776666" json_str);
-            check bool "imessage connector_json sets self_chat_guid_configured=true" true
+            check bool "imessage status_json sets self_chat_guid_configured=true" true
               (contains_substr ~needle:"\"self_chat_guid_configured\":true" json_str)))
 ;;
 
@@ -657,65 +759,6 @@ let test_an_app_row_carries_the_scopes_slack_named () =
              check bool "a new token starts with no scopes" true
                (U.member "granted_scopes" (sol_row ()) = `Null)))
 
-(* The guest card of a Keeper's owner reads where the Keeper meets Slack:
-   the workspace of the Keeper's own app, and the channels that app's bot is
-   in, by name. Another Keeper's channels are not shown, a Keeper with no
-   open app is not reached, and the operator's connector name store is not
-   read. *)
-let test_guest_reach_names_the_channels_of_the_keepers_own_app () =
-  let engine keeper_name =
-    match Authz_types.Engine_name.of_string keeper_name with
-    | Ok engine_name -> engine_name
-    | Error _ -> fail ("engine name refused: " ^ keeper_name)
-  in
-  let shown keeper_name =
-    match Server_slack_guest_reach.of_keeper (engine keeper_name) with
-    | Slack_guest_routes.Reached { team_id; channels } ->
-      Authz_types.Slack_team_id.to_string team_id
-      :: List.map
-           (fun (channel_id, name) -> Authz_types.Slack_channel_id.to_string channel_id ^ "=" ^ name)
-           channels
-    | Slack_guest_routes.Not_reached -> [ "not reached" ]
-    | Slack_guest_routes.Unreadable -> [ "unreadable" ]
-  in
-  let forget keeper_name =
-    Keeper_slack_channel_names.learn ~keeper_name ~fetch_page:(fun ~types:_ ~cursor:_ ->
-      Ok { Slack_rest_client.channels = []; next_cursor = None })
-  in
-  let own = "sol-guest-reach" in
-  let other = "mars-guest-reach" in
-  let no_app = "luna-guest-reach" in
-  with_temp_base (fun () ->
-    Fun.protect
-      ~finally:(fun () ->
-        forget own;
-        forget other;
-        Slack_apps.set_keeper_apps ~folder_problems:[] [])
-      (fun () ->
-         Keeper_connector_names.remember ~base_dir:(Env_config_core.base_path ())
-           ~connector:State.channel ~scope:Keeper_connector_names.Channel ~id:"C9DECOY"
-           ~name:"operator-only" ();
-         Slack_apps.set_keeper_apps ~folder_problems:[]
-           [ own, Slack_apps.Starting { bot_token = "xoxb-sol" } ];
-         check (list string) "an own app still opening reaches nobody" [ "not reached" ] (shown own);
-         let bot : Slack_app.bot_identity =
-           { bot_user_id = "USOL"; team_id = "TSOL"; bot_app_id = "ASOL"; bot_name = None; team_name = None }
-         in
-         (match Slack_apps.claim_keeper_hello ~keeper_name:own ~bot ~app_id:(Some "ASOL") with
-          | Ok () -> ()
-          | Error _ -> fail "expected the hello to open the own app");
-         Keeper_slack_channel_names.remember ~keeper_name:own ~channel_id:"C2RANDOM" ~name:"random";
-         Keeper_slack_channel_names.remember ~keeper_name:own ~channel_id:"C1DEV" ~name:"dev";
-         Keeper_slack_channel_names.remember ~keeper_name:other ~channel_id:"C4HR" ~name:"hr";
-         check (list string) "the own app's workspace and every channel its bot is in, by name"
-           [ "TSOL"; "C1DEV=dev"; "C2RANDOM=random" ] (shown own);
-         check (list string) "a Keeper with no app file is not reached" [ "not reached" ]
-           (shown no_app);
-         Keeper_slack_channel_names.remember ~keeper_name:own ~channel_id:"c5lower" ~name:"lower";
-         check (list string) "a channel id that does not parse is said, not dropped" [ "unreadable" ]
-           (shown own)))
-;;
-
 let () =
   run "channel_gate_slack_state"
     [ ( "availability"
@@ -741,6 +784,8 @@ let () =
     ; ( "announcements"
       , [ test_case "a changed startup error announces once" `Quick
             test_a_changed_startup_error_announces_once
+        ; test_case "installation readers see app changes, including a rapid reopen" `Quick
+            test_installation_changes
         ] )
     ; ( "reach"
       , [ test_case "of_keeper tracks own app lifecycle and not-started reason" `Quick
@@ -753,10 +798,10 @@ let () =
             test_upsert_and_remove_keeper_app_announces_and_resets_stale_state
         ; test_case "atomic 0o600 app file write/delete and immediate redaction" `Quick
             test_write_and_delete_keeper_app_file_0600_and_redaction
+        ; test_case "orphan app inventory and restoration" `Quick
+            test_orphan_inventory_uses_declared_keeper_names
         ; test_case "an app row carries the scopes Slack named" `Quick
             test_an_app_row_carries_the_scopes_slack_named
-        ; test_case "the guest card names the channels of the Keeper's own app" `Quick
-            test_guest_reach_names_the_channels_of_the_keepers_own_app
         ] )
     ]
 ;;

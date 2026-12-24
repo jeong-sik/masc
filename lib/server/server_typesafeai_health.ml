@@ -124,14 +124,3 @@ let health_json () =
     ~configured:(configured_destinations ())
     ~outcomes:(Client.destination_outcomes ())
 ;;
-
-let health_placeholder ~status =
-  `Assoc
-    [ "schema", `String schema
-    ; "status", `String (Health_status.to_string status)
-    ; "operator_action_required", `Bool false
-    ; "operator_action_reasons", `List []
-    ; "status_reasons", `List []
-    ; "destinations", `List []
-    ]
-;;

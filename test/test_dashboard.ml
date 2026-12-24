@@ -9,27 +9,18 @@ let contains str substr =
     true
   with Not_found -> false
 
-let test_dir () =
-  let tmp = Filename.temp_file "masc_dashboard_test" "" in
-  Sys.remove tmp;
-  Unix.mkdir tmp 0o755;
-  tmp
+let with_scratch f =
+  Eio_main.run @@ fun env ->
+  let fs = Eio.Stdenv.fs env in
+  Fs_compat.set_fs fs;
+  Workspace_utils.with_scratch_config ~fs f
 
-let cleanup_dir dir =
-  let rec rm path =
-    if Sys.is_directory path then begin
-      Sys.readdir path |> Array.iter (fun f -> rm (Filename.concat path f));
-      Unix.rmdir path
-    end else
-      Sys.remove path
-  in
-  if Sys.file_exists dir then rm dir
+let with_workspace f =
+  with_scratch @@ fun config ->
+  ignore (Lib.Workspace.init config ~agent_name:(Some "test-agent"));
+  f config
 
-let setup_workspace config =
-  (* Use Workspace.init to properly initialize MASC *)
-  ignore (Lib.Workspace.init config ~agent_name:(Some "test-agent"))
-
-(* ===== format_section Tests ===== *)
+(* ===== Section formatting ===== *)
 
 let test_format_section () =
   let section = Dashboard.{
@@ -66,65 +57,150 @@ let test_parse_timestamp_invalid () =
 (* ===== generate Tests ===== *)
 
 let test_generate_compact () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let dir = test_dir () in
-  let config = Workspace_utils.default_config dir in
-  setup_workspace config;
+  with_workspace @@ fun config ->
   let output = Dashboard.generate_compact config in
   Alcotest.(check bool) "contains MASC" true (contains output "MASC");
   Alcotest.(check bool) "contains ATTENTION" true (contains output "ATTENTION:");
   Alcotest.(check bool) "contains AGENTS" true (contains output "AGENTS:");
-  Alcotest.(check bool) "contains TASKS" true (contains output "TASKS:");
-  cleanup_dir dir
+  Alcotest.(check bool) "contains TASKS" true (contains output "TASKS:")
+
+let test_generate_lock_evidence () =
+  with_workspace @@ fun config ->
+  let store operation =
+    match operation with
+    | Ok value -> value
+    | Error error -> Alcotest.fail (Backend.show_error error)
+  in
+  let acquire key =
+    let leased = store (Workspace_utils.backend_acquire_lock config ~key ~owner:"me" ~ttl_seconds:60) in
+    Alcotest.(check bool) "acquired" true leased
+  in
+  acquire "released";
+  Alcotest.(check bool) "released" true
+    (store (Workspace_utils.backend_release_lock config ~key:"released" ~owner:"me"));
+  acquire "jobs:running.flock";
+  let write key value =
+    store (Workspace_utils.backend_set config ~key:(Backend_file_key.lease key) ~value)
+  in
+  write "expired" {|{"owner":"old","acquired_at":0,"expires_at":1}|};
+  write "malformed" "{}";
+  let full = Dashboard.generate config in
+  Alcotest.(check bool) "only the current lease holds the key" true
+    (contains full "Locks: 1 held / 1 expired / 1 malformed")
+
+let test_generate_task_states () =
+  with_workspace @@ fun config ->
+  let module W = Lib.Workspace in
+  let module D = Masc_domain in
+  let at = "2026-01-01T00:00:00Z" in
+  let add title = ignore (W.add_task config ~title ~priority:1 ~description:title) in
+  List.iter add [ "unclaimed"; "held"; "started"; "submitted" ];
+  let backlog = W.read_backlog config in
+  let tasks =
+    List.map (fun (task : D.task) ->
+      let assignee = "external-session" in
+      let task_status = match task.title with
+        | "held" -> D.Claimed { assignee; claimed_at = at }
+        | "started" -> D.InProgress { assignee; started_at = at }
+        | "submitted" -> D.AwaitingVerification
+            { assignee; started_at = at; submitted_at = at; verification_id = "v-test" }
+        | _ -> task.task_status
+      in
+      { task with task_status }) backlog.tasks
+  in
+  W.write_backlog config { backlog with tasks };
+  let compact = Dashboard.generate_compact config in
+  List.iter (fun state ->
+    Alcotest.(check bool) state true (contains compact ("1 " ^ state)))
+    [ "pending"; "claimed"; "in progress"; "awaiting verification" ];
+  Alcotest.(check bool) "claimed work does not prove a blockage" false (contains compact "blocked");
+  let full = Dashboard.generate config in
+  Alcotest.(check bool) "assignment phase retained" true
+    (contains full "held (@external-session, claimed)")
+
+let test_generate_roster_failure () =
+  with_workspace @@ fun config ->
+  let source = Workspace_hooks.runtime_agents_fn in
+  let previous = Atomic.exchange source (fun _ -> failwith "private fixture details") in
+  Fun.protect ~finally:(fun () -> Atomic.set source previous) @@ fun () ->
+  let compact = Dashboard.generate_compact config in
+  let full = Dashboard.generate config in
+  Alcotest.(check bool) "compact reports partial coverage" true (contains compact "AGENTS (partial)");
+  Alcotest.(check bool) "full roster failure reaches attention" true (contains full "Agent roster incomplete");
+  Alcotest.(check bool) "backend exception is kept out of the display" false
+    (contains full "private fixture details" || contains compact "private fixture details")
+
+let test_generate_partial_records () =
+  with_workspace @@ fun config ->
+  let dir = Lib.Workspace.agents_dir config in
+  Lib.Workspace.mkdir_p dir;
+  Lib.Workspace.write_json config (Filename.concat dir "private-agent.json") (`Assoc []);
+  let compact = Dashboard.generate_compact config in
+  let full = Dashboard.generate config in
+  Alcotest.(check bool) "an unreadable record makes the roster partial" true (contains compact "AGENTS (partial)");
+  Alcotest.(check bool) "full warning" true (contains full "Agent roster incomplete");
+  Alcotest.(check bool) "no record details" false
+    (contains full "private-agent.json" || contains compact "private-agent.json")
+
+let damage_backlog config =
+  Lib.Workspace.write_json config (Lib.Workspace.backlog_path config) (`List []);
+  Lib.Workspace.invalidate_backlog_cache config
+
+let test_recovered_tasks () =
+  with_workspace @@ fun config ->
+  let module W = Lib.Workspace in
+  ignore (W.add_task config ~title:"preserved-task" ~priority:1 ~description:"recoverable");
+  let version = (W.read_backlog config).version in
+  damage_backlog config;
+  let compact = Dashboard.generate_compact config in
+  let full = Dashboard.generate config in
+  let label = Printf.sprintf "recovery snapshot r%d" version in
+  Alcotest.(check bool) "the compact count names the recovered revision" true
+    (contains compact label && contains compact "1 pending");
+  Alcotest.(check bool) "recovered tasks retain their source" true
+    (contains full label && contains full "preserved-task");
+  Alcotest.(check bool) "the alert survives a tight task budget" true
+    (contains (Dashboard.generate config ~max_bytes:1) label);
+  Alcotest.(check bool) "display does not repair the primary" true (Result.is_error (W.read_backlog_r config))
+
+let test_unavailable_tasks () =
+  with_workspace @@ fun config ->
+  let module W = Lib.Workspace in
+  damage_backlog config;
+  W.write_json config (W.backlog_recovery_path config) (`List []);
+  let compact = Dashboard.generate_compact config in
+  let full = Dashboard.generate config in
+  Alcotest.(check bool) "missing evidence cannot give a zero count" true
+    (contains compact "tasks unavailable" && not (contains compact "0 tasks"));
+  Alcotest.(check bool) "other sections survive" true
+    (contains full "Tasks unavailable" && not (contains full "(no tasks)") && contains full "Locks:");
+  Alcotest.(check bool) "no storage path in the warning" false
+    (contains full config.base_path || contains compact config.base_path)
 
 let test_generate_full () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let dir = test_dir () in
-  let config = Workspace_utils.default_config dir in
-  setup_workspace config;
+  with_workspace @@ fun config ->
   let output = Dashboard.generate config in
   Alcotest.(check bool) "contains MASC Dashboard" true (contains output "MASC Dashboard");
   Alcotest.(check bool) "contains Attention section" true (contains output "Attention Required");
   Alcotest.(check bool) "contains Agents section" true (contains output "Agents");
-  Alcotest.(check bool) "contains Tempo footer" true (contains output "Tempo:");
-  cleanup_dir dir
+  Alcotest.(check bool) "contains Tempo footer" true (contains output "Tempo:")
 
 (* ===== Section Tests ===== *)
 
 let test_agents_section_empty () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let dir = test_dir () in
-  let config = Workspace_utils.default_config dir in
-  setup_workspace config;
   let section = Dashboard.agents_section (Unix.gettimeofday ()) [] in
   Alcotest.(check string) "title" "Agents" section.title;
-  Alcotest.(check string) "empty_msg" "(no agents)" section.empty_msg;
-  cleanup_dir dir
+  Alcotest.(check string) "empty_msg" "(no agents)" section.empty_msg
 
 let test_tasks_section_empty () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let dir = test_dir () in
-  let config = Workspace_utils.default_config dir in
-  setup_workspace config;
   let section = Dashboard.tasks_section [] in
   Alcotest.(check string) "title" "Tasks" section.title;
-  Alcotest.(check string) "empty_msg" "(no tasks)" section.empty_msg;
-  cleanup_dir dir
+  Alcotest.(check string) "empty_msg" "(no tasks)" section.empty_msg
 
 let test_messages_section_empty () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let dir = test_dir () in
-  let config = Workspace_utils.default_config dir in
-  setup_workspace config;
   let section = Dashboard.messages_section [] in
   Alcotest.(check string) "title" "Recent Messages" section.title;
-  Alcotest.(check string) "empty_msg" "(no messages)" section.empty_msg;
-  cleanup_dir dir
+  Alcotest.(check string) "empty_msg" "(no messages)" section.empty_msg
 
 let make_test_meta name =
   match
@@ -147,9 +223,8 @@ let test_keepers_section_empty () =
   Alcotest.(check int) "no content" 0 (List.length section.content)
 
 let test_keepers_section_with_entry () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let dir = test_dir () in
+  with_scratch @@ fun config ->
+  let dir = config.base_path in
   Lib.Keeper_registry.For_testing.clear ();
   ignore
     (Lib.Keeper_registry.For_testing.register ~base_path:dir "alpha"
@@ -162,43 +237,27 @@ let test_keepers_section_with_entry () =
   Alcotest.(check bool) "contains keeper name" true (contains line "alpha");
   Alcotest.(check bool) "contains phase" true (contains line "running");
   Alcotest.(check bool) "contains seq" true (contains line "seq=");
-  Lib.Keeper_registry.For_testing.clear ();
-  cleanup_dir dir
+  Lib.Keeper_registry.For_testing.clear ()
 
 let test_generate_full_contains_keepers () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let dir = test_dir () in
-  let config = Workspace_utils.default_config dir in
-  setup_workspace config;
+  with_workspace @@ fun config ->
   let output = Dashboard.generate config in
-  Alcotest.(check bool) "contains Keepers section" true (contains output "Keepers");
-  cleanup_dir dir
+  Alcotest.(check bool) "contains Keepers section" true (contains output "Keepers")
 
 let test_generate_compact_contains_keepers () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let dir = test_dir () in
-  let config = Workspace_utils.default_config dir in
-  setup_workspace config;
+  with_workspace @@ fun config ->
   let output = Dashboard.generate_compact config in
-  Alcotest.(check bool) "contains KEEPERS line" true (contains output "KEEPERS:");
-  cleanup_dir dir
+  Alcotest.(check bool) "contains KEEPERS line" true (contains output "KEEPERS:")
 
 let test_generate_compact_shows_exact_librarian_facts () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let dir = test_dir () in
-  let config = Workspace_utils.default_config dir in
-  setup_workspace config;
+  with_workspace @@ fun config ->
   let key = Env_config.KeeperMemoryOs.librarian_env_key in
   let prev = Sys.getenv_opt key in
   Fun.protect
     ~finally:(fun () ->
       (match prev with
        | Some value -> Unix.putenv key value
-       | None -> Unix.putenv key "");
-      cleanup_dir dir)
+       | None -> Unix.putenv key ""))
     (fun () ->
       Unix.putenv key "false";
       let disabled_output = Dashboard.generate_compact config in
@@ -226,9 +285,8 @@ let test_generate_compact_shows_exact_librarian_facts () =
 
 
 let test_keepers_section_with_error_truncated () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let dir = test_dir () in
+  with_scratch @@ fun config ->
+  let dir = config.base_path in
   Lib.Keeper_registry.For_testing.clear ();
   ignore
     (Lib.Keeper_registry.For_testing.register ~base_path:dir "echo"
@@ -246,8 +304,7 @@ let test_keepers_section_with_error_truncated () =
      so the total line cannot contain the full 130-char error verbatim. *)
   Alcotest.(check bool) "long error body is not verbatim"
     false (contains line "ellipsis");
-  Lib.Keeper_registry.For_testing.clear ();
-  cleanup_dir dir
+  Lib.Keeper_registry.For_testing.clear ()
 
 (* ===== Tasks row cap ===== *)
 
@@ -297,17 +354,12 @@ let test_render_within () =
     (Dashboard.render_within ~limit:1 ~row_count:10 render)
 
 let test_generate_max_bytes_keeps_the_other_sections () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let dir = test_dir () in
-  let config = Workspace_utils.default_config dir in
-  setup_workspace config;
+  with_workspace @@ fun config ->
   let output = Dashboard.generate ~max_bytes:1 config in
   Alcotest.(check bool) "header stays" true (contains output "MASC Dashboard");
   Alcotest.(check bool) "attention section stays" true (contains output "Attention Required");
   Alcotest.(check bool) "agents section stays" true (contains output "Agents");
-  Alcotest.(check bool) "footer stays" true (contains output "Tempo:");
-  cleanup_dir dir
+  Alcotest.(check bool) "footer stays" true (contains output "Tempo:")
 
 let count_of text substr =
   let rec from position found =
@@ -321,11 +373,7 @@ let count_of text substr =
    the whole text: the Tasks section gives up rows from its tail, says how many,
    and the other sections stay. A limit above the text changes nothing. *)
 let test_generate_max_bytes_cuts_the_task_rows () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let dir = test_dir () in
-  let config = Workspace_utils.default_config dir in
-  setup_workspace config;
+  with_workspace @@ fun config ->
   for index = 1 to 4 do
     ignore
       (Lib.Workspace.add_task config
@@ -345,8 +393,7 @@ let test_generate_max_bytes_cuts_the_task_rows () =
   Alcotest.(check int) "a limit above the text keeps every task row"
     (count_of full "(pending)") (count_of roomy "(pending)");
   Alcotest.(check bool) "and adds no line about rows left out" false
-    (contains roomy "more not shown");
-  cleanup_dir dir
+    (contains roomy "more not shown")
 
 (* ===== Test Suite ===== *)
 
@@ -363,6 +410,12 @@ let timestamp_tests = [
 let generate_tests = [
   "generate compact", `Quick, test_generate_compact;
   "generate full", `Quick, test_generate_full;
+  "held, expired and malformed leases", `Quick, test_generate_lock_evidence;
+  "task status counts", `Quick, test_generate_task_states;
+  "recoverable backlog", `Quick, test_recovered_tasks;
+  "unavailable backlog", `Quick, test_unavailable_tasks;
+  "roster record failure", `Quick, test_generate_partial_records;
+  "incomplete runtime roster", `Quick, test_generate_roster_failure;
 ]
 
 let task_cap_tests = [

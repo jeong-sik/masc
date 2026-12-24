@@ -5,8 +5,7 @@
     an OTel counter for dashboard visibility.
 
     Payloads are intentionally not persisted here: the same bus is fully
-    persisted by {!Keeper_event_bridge} into [.masc/agent-core-events/], the
-    store {!Telemetry_unified} reads.
+    persisted by {!Keeper_event_bridge} into [.masc/agent-core-events/].
 
     MASC deliberately does not deserialize provider/model-bearing AGENT_CORE
     telemetry; concrete runtime identity belongs to AGENT_CORE.
@@ -54,8 +53,6 @@ let spawn_subscriber ~sw ~clock ~bus =
               | Agent_core.Event_bus.TurnStarted _
               | Agent_core.Event_bus.TurnReady _
               | Agent_core.Event_bus.TurnCompleted _
-              | Agent_core.Event_bus.HandoffRequested _
-              | Agent_core.Event_bus.HandoffCompleted _
               | Agent_core.Event_bus.ElicitationCompleted _
               | Agent_core.Event_bus.ToolApprovalCompleted _
               | Agent_core.Event_bus.InferenceTelemetry _

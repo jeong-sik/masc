@@ -5,6 +5,9 @@
 type t = Optional | Required
 type reason = Model_tools_disabled | Binding_tools_unsupported | No_tools_supplied
   | Native_tools_cannot_be_disabled
+  | Installed_client_keeps_native_tools of string
+      (** The client can run without its own tools, and the installed version
+          did not. The client's own sentence, which says what to do. *)
 [@@deriving yojson]
 type failure = { runtime_id : string; reason : reason } [@@deriving yojson]
 val check_surface

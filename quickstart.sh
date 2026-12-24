@@ -17,8 +17,6 @@
 #   ./quickstart.sh --no-start            # seed only; do not start the server
 #
 # Env:
-#   OLLAMA_CLOUD_API_KEY  Read from your shell when a seeded Keeper needs it.
-#                         Never prompted for, and never written to disk.
 #   MASC_QUICKSTART_HOME  Default base path when --base-path is omitted.
 
 set -euo pipefail
@@ -55,17 +53,20 @@ done
 DASHBOARD_URL="http://127.0.0.1:${PORT}/dashboard"
 MASC_EXE="$SCRIPT_DIR/_build/default/bin/main_eio.exe"
 
-# ---- provider key ------------------------------------------------------------
-# There is no prompt and no file. A provider key is read from the environment
-# the server is started in, which is the one place the running server looks --
-# writing a copy to .masc/config/.env.local only created a second source of
-# truth that had to be kept in step and chmod'd by hand.
-report_api_key() {
-  if [ -n "${OLLAMA_CLOUD_API_KEY:-}" ]; then
-    log "OLLAMA_CLOUD_API_KEY found in environment (len ${#OLLAMA_CLOUD_API_KEY})"
+# ---- default runtime ---------------------------------------------------------
+# config/runtime.toml seeds [runtime.orders.main] over claude-code and codex.
+# Official clients use their own sign-ins; connect another provider via
+# `masc setup` or `masc models connect`.
+report_default_runtime() {
+  local found=()
+  if command -v claude >/dev/null 2>&1; then found+=("claude"); fi
+  if command -v codex >/dev/null 2>&1; then found+=("codex"); fi
+  if [ "${#found[@]}" -gt 0 ]; then
+    log "seeded [runtime.orders.main] uses claude-code / codex (found on PATH: ${found[*]})"
   else
-    log "OLLAMA_CLOUD_API_KEY is unset; a seeded Keeper on the default flash"
-    log "  model will have no runtime until you export it and restart the server"
+    log "seeded [runtime.orders.main] uses claude-code / codex, neither found on PATH;"
+    log "  sign in with Claude Code or Codex, or connect another provider via"
+    log "  masc setup / masc models connect"
   fi
 }
 
@@ -175,7 +176,7 @@ run_quickstart() {
   seed_catalogs "$BASE_PATH"
 
   if [ "$TEAM" != "none" ]; then
-    report_api_key
+    report_default_runtime
     step "Seed Keeper team ('$TEAM')"
     bash scripts/seed-team.sh --preset "$TEAM" --base-path "$BASE_PATH"
   else

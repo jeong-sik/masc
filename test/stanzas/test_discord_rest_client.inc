@@ -4,4 +4,4 @@
 (test
  (name test_discord_rest_client)
  (modules test_discord_rest_client)
- (libraries alcotest eio eio_main yojson masc.gate masc.string_util))
+ (libraries alcotest eio eio_main yojson masc.config masc.http_client masc.masc_core masc.gate masc.string_util))

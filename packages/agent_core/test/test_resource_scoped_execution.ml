@@ -85,8 +85,8 @@ let results = function
 let contents rows = List.map (fun (row : Agent_tools.tool_execution_result) -> row.content) rows
 
 let prepared_tool ?(parameters = []) ?(call_effect = Tool.(Always Effect_possible))
-    ?max_concurrency ~name prepare fallback =
-  Tool.create ~descriptor:(Tool.ordinary_descriptor_scoped_with_limit ?max_concurrency ~call_effect ~prepare ())
+    ~name prepare fallback =
+  Tool.create ~descriptor:(Tool.ordinary_descriptor_scoped ~call_effect ~prepare)
     ~name ~description:"fixture owned resource effect" ~parameters fallback
 ;;
 
@@ -845,76 +845,30 @@ let test_cancellation_closes_resource_predecessor_waiters () =
     ["child";"parent"] (List.sort String.compare !released)
 ;;
 
-let observe_maximum maximum active =
-  let current = Atomic.get active in
-  if current > Atomic.get maximum then Atomic.set maximum current
-;;
-
-let test_legacy_scoped_constructor_compatibility () =
-  let descriptor = Tool.ordinary_descriptor_scoped
-      ~call_effect:Tool.(Always Effect_possible)
-      ~prepare:(fun ~sw:_ _ -> Ok None) in
-  let tool = Tool.create ~descriptor ~name:"legacy-scoped"
-      ~description:"legacy scoped constructor" ~parameters:[]
-      (fun _ -> output "legacy") in
-  check (option int) "legacy scoped constructor stays unbounded" None (Tool.max_concurrency tool)
-;;
-
-let test_concurrency_limit_validation_and_wrappers () =
-  let tool =
-    Tool.create
-      ~descriptor:(Tool.ordinary_descriptor ~max_concurrency:2 Tool_contract.Concurrent)
-      ~name:"limited" ~description:"limited" ~parameters:[]
-      (fun _ -> output "limited")
-  in
-  check (option int) "producer limit is readable" (Some 2) (Tool.max_concurrency tool);
-  check (option int) "defaults preserve the limit" (Some 2)
-    (Tool.max_concurrency (Tool.with_defaults [] tool));
-  check (option int) "handler mapping preserves the limit" (Some 2)
-    (Tool.max_concurrency (Tool.map_handler Fun.id tool));
-  let scoped = prepared_tool ~max_concurrency:1 ~name:"scoped-limited"
-      (fun ~sw:_ _ -> Ok None) (fun _ -> output "fallback") in
-  check (option int) "scoped descriptor carries the limit" (Some 1) (Tool.max_concurrency scoped);
-  List.iter
-    (fun limit ->
-       match Tool.ordinary_descriptor ~max_concurrency:limit Tool_contract.Concurrent with
-       | _ -> fail "non-positive concurrency limit was accepted"
-       | exception Invalid_argument _ -> ())
-    [ 0; -1 ]
-;;
-
-let test_plain_concurrency_uses_the_smallest_declared_limit () =
+let test_plain_concurrent_batch_runs_every_call_together () =
   Eio_main.run @@ fun env ->
-  let active = Atomic.make 0 and maximum = Atomic.make 0 in
-  let make name max_concurrency =
-    Tool.create ~descriptor:(Tool.ordinary_descriptor ?max_concurrency Tool_contract.Concurrent)
+  let names = [ "one"; "two"; "three" ] in
+  let started = ref 0 in
+  let all_started, signal_all = Eio.Promise.create () in
+  let make name =
+    Tool.create ~descriptor:(Tool.ordinary_descriptor Tool_contract.Concurrent)
       ~name ~description:name ~parameters:[] (fun _ ->
-        Atomic.incr active;
-        observe_maximum maximum active;
-        Eio.Time.sleep (Eio.Stdenv.clock env) 0.03;
-        Atomic.decr active;
+        incr started;
+        if !started = List.length names then Eio.Promise.resolve signal_all ();
+        Eio.Promise.await all_started;
         output name)
   in
-  let tools = [ make "two" (Some 2); make "four" (Some 4); make "legacy" None ] in
-  let rows = execute env tools (List.map call [ "two"; "four"; "legacy" ]) |> results in
-  check int "every call completes" 3 (List.length rows);
-  check (list string) "results retain provider order" [ "two"; "four"; "legacy" ] (contents rows);
-  check bool "the minimum declared limit bounds actual handlers" true (Atomic.get maximum <= 2);
-  Atomic.set active 0;
-  Atomic.set maximum 0;
-  let legacy_tools = List.map (fun name -> make name None) [ "one"; "two"; "three" ] in
-  let rows = execute env legacy_tools (List.map call [ "one"; "two"; "three" ]) |> results in
-  check int "legacy calls complete" 3 (List.length rows);
-  check bool "all-undeclared batches retain concurrent execution" true (Atomic.get maximum > 1)
+  let rows = execute env (List.map make names) (List.map call names) |> results in
+  check (list string) "every call overlaps and results retain provider order" names (contents rows)
 ;;
 
-let test_blocked_call_leaves_capacity_for_an_independent_root () =
+let test_waiting_call_does_not_hold_back_an_independent_root () =
   Eio_main.run @@ fun env ->
   let peer_started, signal_peer = Eio.Promise.create () in
   let first_started, signal_first = Eio.Promise.create () in
   let first_finished = ref false in
   let make name key run =
-    prepared_tool ~max_concurrency:2 ~name (fun ~sw:_ _ ->
+    prepared_tool ~name (fun ~sw:_ _ ->
       Ok (Some (Tool.scoped_call ~scope:(scope key) (fun _ _ ->
         run ();
         output name))))
@@ -933,7 +887,7 @@ let test_blocked_call_leaves_capacity_for_an_independent_root () =
   in
   let rows = execute env ~on_tool_execution_finished [first; waiting; peer]
       (List.map call ["first"; "waiting"; "peer"]) |> results in
-  check (list string) "a blocked conflict leaves the other slot free"
+  check (list string) "a waiting conflict does not hold back its peer"
     ["first"; "waiting"; "peer"] (contents rows);
   check (list int) "hook coordinates stay in the original plan" [0; 1; 0]
     (List.map (fun (row : Agent_tools.tool_execution_result) ->
@@ -944,7 +898,7 @@ let test_ready_successor_stops_on_settled_peer_failure () =
   Eio_main.run @@ fun env ->
   let effects = ref [] in
   let make name key =
-    prepared_tool ~max_concurrency:1 ~name (fun ~sw:_ _ ->
+    prepared_tool ~name (fun ~sw:_ _ ->
       Ok (Some (Tool.scoped_call ~scope:(scope key) (fun _ _ ->
         effects := name :: !effects;
         output name))))
@@ -1011,28 +965,6 @@ let test_worker_cancellation_preserves_reason () =
   check int "all prepared resources close" 2 !released
 ;;
 
-let test_scoped_concurrency_limit_preserves_order_without_overlap () =
-  Eio_main.run @@ fun env ->
-  let active = Atomic.make 0 and maximum = Atomic.make 0 and effects = ref [] in
-  let make name occupied = prepared_tool ~max_concurrency:1 ~name (fun ~sw:_ _ ->
-      Ok (Some (Tool.scoped_call ~scope:occupied (fun _ _ ->
-        Atomic.incr active;
-        observe_maximum maximum active;
-        Eio.Time.sleep (Eio.Stdenv.clock env) 0.03;
-        effects := name :: !effects;
-        Atomic.decr active;
-        output name))))
-      (fun _ -> fail "unprepared effect dispatched") in
-  let first = make "first" (scope "first") in
-  let second = make "second" (scope "second") in
-  let third = make "third" (scope "first") in
-  let rows = execute env [ first; second; third ] (List.map call [ "first"; "second"; "third" ]) |> results in
-  check int "one scoped effect runs at a time" 1 (Atomic.get maximum);
-  check (list string) "scoped results retain provider order" [ "first"; "second"; "third" ] (contents rows);
-  check (list string) "conflicts retain their actual execution order" [ "first"; "second"; "third" ]
-    (List.rev !effects)
-;;
-
 let () =
   run "resource-scoped execution"
     [ "actual batch execution",
@@ -1057,11 +989,10 @@ let () =
       ; test_case "replacement handler invalidates stale preparation" `Quick test_replaced_handler_cannot_reuse_old_preparation
       ; test_case "unattempted sibling preserves original wave" `Quick test_unattempted_sibling_preserves_original_wave
       ; test_case "durable truth precedes current preparation" `Quick test_durable_truth_precedes_current_preparation
-      ; test_case "legacy scoped constructor compatibility" `Quick test_legacy_scoped_constructor_compatibility
-      ; test_case "concurrency limit validation and wrappers" `Quick test_concurrency_limit_validation_and_wrappers
-      ; test_case "plain concurrency uses smallest declared limit" `Quick test_plain_concurrency_uses_the_smallest_declared_limit
-      ; test_case "a blocked conflict leaves capacity for a ready peer" `Quick
-          test_blocked_call_leaves_capacity_for_an_independent_root
+      ; test_case "plain concurrent batch runs every call together" `Quick
+          test_plain_concurrent_batch_runs_every_call_together
+      ; test_case "a waiting conflict does not hold back a ready peer" `Quick
+          test_waiting_call_does_not_hold_back_an_independent_root
       ; test_case "settled peer failure stops a queued successor" `Quick
           test_ready_successor_stops_on_settled_peer_failure
       ; test_case "cancelled admission cannot start a singleton effect" `Quick
@@ -1070,5 +1001,4 @@ let () =
           test_cancelled_serial_call_has_no_effect
       ; test_case "worker cancellation preserves its original cause" `Quick
           test_worker_cancellation_preserves_reason
-      ; test_case "scoped concurrency limit preserves order" `Quick test_scoped_concurrency_limit_preserves_order_without_overlap
       ] ]

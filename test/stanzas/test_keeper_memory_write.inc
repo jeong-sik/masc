@@ -6,4 +6,4 @@
 (test
  (name test_keeper_memory_write)
  (modules test_keeper_memory_write)
- (libraries masc_test_deps masc masc_tool_blob_store alcotest base64))
+ (libraries closed_turns_fixture masc_test_deps masc masc_tool_blob_store alcotest base64))

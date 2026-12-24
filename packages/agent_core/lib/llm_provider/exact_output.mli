@@ -110,7 +110,8 @@ type resolver_catalog_input =
   | Embedded_with_targets of declared_target list
       (** The embedded catalog for provider and model facts, plus the slots the
           caller declares. The embedded catalog carries no [[targets]] rows of
-          its own, so these are the whole target set. *)
+          its own, so these are the whole target set. Their ids are told apart
+          as written, upper and lower case included. *)
   | Full_replacement of catalog_document
 
 type target_ref_error =
@@ -480,27 +481,6 @@ type measurement_receipt_snapshot_decode_error =
   | Measurement_receipt_snapshot_invalid_field of string
   | Measurement_receipt_snapshot_integrity_mismatch
 
-type measurement_receipt_transition_conflict =
-  | Measurement_operation_mismatch
-  | Measurement_operation_binding_mismatch
-  | Measurement_invalid_commit_phase of measurement_receipt_phase
-  | Measurement_invalid_previous_boundary of
-      { phase : measurement_receipt_phase
-      ; dispatch : measurement_dispatch_fact
-      ; outcome : measurement_outcome option
-      }
-  | Measurement_phase_regression of
-      { previous_phase : measurement_receipt_phase
-      ; incoming_phase : measurement_receipt_phase
-      }
-  | Measurement_evidence_conflict
-
-type measurement_receipt_transition =
-  | Measurement_dispatch_intent
-  | Measurement_terminal_advance
-  | Measurement_idempotent_replay
-  | Measurement_transition_conflict of measurement_receipt_transition_conflict
-
 type candidate_rejection_receipt
 
 type admitted_flow_candidate =
@@ -568,6 +548,12 @@ val load_resolver_snapshot
   -> ?catalog:resolver_catalog_input
   -> unit
   -> (resolver_snapshot, resolver_snapshot_error) result
+
+(** What [load_resolver_snapshot] refuses in the base URL and the request path
+    of a binding. One such target costs the caller the whole snapshot, so a
+    deployment asks this of a binding before it declares it. A model name that
+    makes no Gemini path is refused there too and not said here. *)
+val binding_address_error : Provider_config.t -> resolver_endpoint_error option
 
 val resolver_catalog_generation : resolver_snapshot -> catalog_generation
 val resolver_catalog_evidence : resolver_snapshot -> catalog_evidence
@@ -880,15 +866,6 @@ val measurement_receipt_snapshot_of_string
 val measurement_receipt_snapshot_decode_error_to_string
   :  measurement_receipt_snapshot_decode_error
   -> string
-
-(** Classify durable callback evidence for one operation. A first snapshot must
-    be the committed dispatch intent; only a later terminal snapshot advances
-    it. Equal evidence is an idempotent replay. Intermediate live observations
-    are not durable callback boundaries and therefore conflict. *)
-val classify_measurement_receipt_transition
-  :  previous:measurement_receipt_snapshot option
-  -> incoming:measurement_receipt_snapshot
-  -> measurement_receipt_transition
 
 val target_selection_error_disposition
   :  target_selection_error

@@ -25,7 +25,6 @@ type agent_status =
 [@@deriving show { with_path = false }]
 
 val agent_status_to_string : agent_status -> string
-val string_of_agent_status : agent_status -> string
 
 val agent_status_of_string_opt : string -> agent_status option
 val agent_status_to_yojson : agent_status -> Yojson.Safe.t

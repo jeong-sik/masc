@@ -378,13 +378,15 @@ let retained_address (reference : evidence) =
       && reference.uri = retained_uri kind hash -> Ok (kind, hash)
   | _ -> Error "evidence is not retained in this Lane store"
 type read_budget = { mutable remaining : int }
-type bounded_read_error = Read_limit_exceeded | Read_failed of string
+type bounded_read_error = Read_limit_exceeded | Read_missing of string | Read_failed of string
 let read_budget ~max_bytes = { remaining = max 0 max_bytes }
 let bounded_protect f =
   match protect (fun () -> Ok (f ())) with
   | Ok result -> result | Error detail -> Error (Read_failed detail)
 let read_file_bounded ~budget ~ownership_root path = bounded_protect (fun () ->
-  let before = Unix.lstat path in
+  match Unix.lstat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Error (Read_missing "retained evidence is missing")
+  | before ->
   let size = before.Unix.st_size in
   if before.Unix.st_kind <> Unix.S_REG || before.Unix.st_nlink <> 1 then
     Error (Read_failed "retained evidence is not a unique regular file")
@@ -396,7 +398,7 @@ let read_file_bounded ~budget ~ownership_root path = bounded_protect (fun () ->
       |> Result.map_error (fun error -> Read_failed
         (Fs_compat.owned_regular_file_read_error_to_string error)) in
     match contents with
-    | None -> Error (Read_failed "retained file disappeared during read")
+    | None -> Error (Read_missing "retained file disappeared during read")
     | Some contents ->
         let after = Unix.lstat path in
         let snapshot = contents.snapshot in
@@ -422,7 +424,7 @@ let read_blob_bounded ~budget t reference =
         |> Result.map_error (fun detail -> Read_failed detail) in
       (match kind with
        | Fs_compat.Exact_kind Unix.S_REG -> read path
-       | Fs_compat.Exact_missing -> Error (Read_failed "retained sequence is missing")
+       | Fs_compat.Exact_missing -> Error (Read_missing "retained sequence is missing")
        | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_DIR | Unix.S_CHR
            | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
            Error (Read_failed "retained sequence is not a regular file"))
@@ -432,8 +434,14 @@ let read_blob_bounded ~budget t reference =
         |> Result.map_error (fun detail -> Read_failed detail) in
       (match kind with
        | Fs_compat.Exact_kind Unix.S_REG -> read path
-       | Fs_compat.Exact_missing | Fs_compat.Exact_kind Unix.S_DIR ->
+       | Fs_compat.Exact_missing -> read (recovery_blob_path format hash)
+       | Fs_compat.Exact_kind Unix.S_DIR ->
+           (* A directory holds the blob's own address, so a missing recovery
+              copy is a damaged store, not an absent blob. *)
            read (recovery_blob_path format hash)
+           |> Result.map_error (function
+             | Read_missing _ -> Read_failed "retained evidence is not a regular file"
+             | (Read_limit_exceeded | Read_failed _) as error -> error)
        | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_CHR | Unix.S_BLK
            | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
            Error (Read_failed "retained evidence is not a regular file"))
@@ -441,7 +449,13 @@ let read_blob ?(max_bytes=max_int) t reference =
   read_blob_bounded ~budget:(read_budget ~max_bytes) t reference
   |> Result.map_error (function
     | Read_limit_exceeded -> "retained evidence exceeds the source envelope"
-    | Read_failed detail -> detail)
+    | Read_missing detail | Read_failed detail -> detail)
+let png_blob_reference_of_uri uri =
+  match retained_kind_of_uri uri, String.index_opt uri ':' with
+  | Some (Blob Png), Some colon ->
+      let hash = String.sub uri (colon + 1) (String.length uri - colon - 1) in
+      if is_sha256_hex hash then Some (blob_reference_of_hash Png hash) else None
+  | (Some (Blob (Json | Png | Wav) | Sequence) | None), (Some _ | None) -> None
 let read_png_blob ?max_bytes t reference =
   let* kind, _ = retained_address reference in
   match kind with

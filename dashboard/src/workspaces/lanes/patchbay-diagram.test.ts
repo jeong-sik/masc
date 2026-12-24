@@ -193,6 +193,29 @@ describe('patchDiagram', () => {
     expect(parse(drawing.overview.text).edges.map(edge => edge.line)).toEqual(['-.'])
   })
 
+  it('draws incoming messages and outgoing answers separately even when both have the same writer filter', () => {
+    const whenFilter = 'writer:guest,linked_person'
+    const channel = [
+      cable('in', 'keeper:imp.out.connector_message', 'keeper:imp.in.connector_turn', { whenFilter }),
+      cable('out', 'keeper:imp.out.connector_answer', 'keeper:imp.in.connector_reply', { whenFilter, review: 'check' }),
+    ]
+    const rack: PatchbayRackLayout = {
+      bays: [{ index: 0, bayId: 'desk', title: '채널', pinned: false,
+        modules: [{ address: 'keeper:imp', kind: 'KEEPER', slotIndex: 0 }] }],
+      cables: channel.map(({ id }) => ({
+        cableId: id, geometry: 'INTRA_BAY', fromBay: 0, fromSlot: 0, toBay: 0, toSlot: 0,
+      })),
+    }
+    const patch = { cables: channel, utilities: [] }
+    const diagram = patchDiagram(patch, rack, new Map())
+    expect(diagram.kind === 'text' && diagram.overview).toBeNull()
+    const { svg } = expectDiagramOf(patch, rack)
+    const words = squeeze(drawnText(svg))
+    for (const label of ['채널 메시지 → 채널 턴', '채널 답변 → 채널로 답장', '초대받은 손님 또는 연결된 사람', '검토 check']) {
+      expect(words).toContain(squeeze(label))
+    }
+  })
+
   it('keeps the complete source and the order and membership of the folded lines', () => {
     const extra = cable('c-more', 'domain:tasks.out.task_submitted', 'group:builders.in.dispatch_one')
     const patch = { cables: [extra, ...cables], utilities }

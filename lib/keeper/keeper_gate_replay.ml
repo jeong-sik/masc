@@ -885,6 +885,20 @@ let approved_resolution_fragment ~approval_id ~tool_name ~input =
            [ Printf.sprintf "- approval_id: %s" approval_id
            ; Printf.sprintf "- operation: %s" tool_name
            ])
+  | None when Keeper_gate_types.is_scoped_review tool_name ->
+    (* The host cannot run this call itself. Its approval is spent only when
+       the Keeper makes the call in the turn it woke. *)
+    let reviewed_call = Yojson.Safe.to_string input in
+    render_gate_replay_prompt
+      Prompt_names.keeper_gate_replay_resolution_reviewed_call
+      [ "approval_id", approval_id; "reviewed_call", reviewed_call ]
+      ~fallback:
+        (String.concat
+           "\n"
+           [ Printf.sprintf "- approval_id: %s" approval_id
+           ; "- decision: approved, not run yet"
+           ; reviewed_call
+           ])
   | None ->
     let exact_input = Yojson.Safe.to_string input in
     render_gate_replay_prompt
@@ -944,6 +958,10 @@ let message_for_stored_resolution ~base_path ~user_message = function
          ~journal:Replay_journal_already_recorded
          replay_outcome
        |> append_model_evidence ~approval_id ~user_message
+     | Ok { request; state = Keeper_approval_queue_result.Resolution_consumed
+          ; replay_outcome = None } when Keeper_gate_types.is_scoped_review request.tool_name ->
+       (* Retiring a review records no tool outcome and grants no new call. *)
+       plain_model_message user_message
      | Ok
          { request
          ; state = Keeper_approval_queue_result.Resolution_consumed
@@ -1207,6 +1225,9 @@ let replay_approved_effect_with_receipt_using
          ~journal:Replay_journal_already_recorded
          ?terminal_effect_receipt
          replay_outcome)
+  | Ok { request; state = Keeper_approval_queue_result.Resolution_consumed
+       ; replay_outcome = None } when Keeper_gate_types.is_scoped_review request.tool_name ->
+    replay_execution Not_applicable
   | Ok
       { request
       ; state = Keeper_approval_queue_result.Resolution_consumed

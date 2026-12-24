@@ -53,10 +53,6 @@ const goalEvidenceReferenceFragment = graphql`
       reference
       postId
     }
-    ... on EvidenceFusionRun {
-      reference
-      runId
-    }
     ... on EvidenceTask {
       reference
       taskId
@@ -94,8 +90,6 @@ function GoalEvidenceReference(props: {
       />`
     case 'EvidenceArtifact':
       return html`<span title=${evidence.reference}>산출물 파일 <span className="mono">${evidence.path}</span></span>`
-    case 'EvidenceFusionRun':
-      return html`<span title=${evidence.reference}>Fusion 실행 <span className="mono">${evidence.runId}</span></span>`
     case 'EvidenceNote':
       return html`<span title=${evidence.reference}>메모 · ${evidence.text}</span>`
     default: {

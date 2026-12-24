@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, render, fireEvent, waitFor } from '@testing-library/react'
 import { h } from '../../lib/html'
@@ -594,9 +595,9 @@ describe('MarkdownContent workspace media & rich embeds', () => {
   it('enriches multiple wiki & artifact embed cards with batched slug lookups and skips fetches when unauthenticated', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
     const artId = `artifact-${'d'.repeat(32)}`
-    const fetchMock = vi.fn<typeof globalThis.fetch>((input) => {
-      const url = String(input)
-      if (url.startsWith('/graphql') && url.includes('MarkdownEmbedRuntimeWikiPagesQuery')) {
+    const fetchMock = vi.fn<typeof globalThis.fetch>((input, init) => {
+      const operation = graphqlOperation(input, init)
+      if (operation === 'MarkdownEmbedRuntimeWikiPagesQuery') {
         return Promise.resolve(new Response(JSON.stringify({
           data: {
             wikiPages: [
@@ -607,7 +608,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
           },
         }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
       }
-      if (url.startsWith('/graphql') && url.includes('MarkdownEmbedRuntimeArtifactsQuery')) {
+      if (operation === 'MarkdownEmbedRuntimeArtifactsQuery') {
         return Promise.resolve(new Response(JSON.stringify({
           data: {
             publishedArtifacts: {
@@ -661,8 +662,8 @@ describe('MarkdownContent workspace media & rich embeds', () => {
         expect(artCard?.textContent).toContain('HTML · rev 3')
       })
 
-      const wikiCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('MarkdownEmbedRuntimeWikiPagesQuery'))
-      const artCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('MarkdownEmbedRuntimeArtifactsQuery'))
+      const wikiCalls = fetchMock.mock.calls.filter(([input, init]) => graphqlOperation(input, init) === 'MarkdownEmbedRuntimeWikiPagesQuery')
+      const artCalls = fetchMock.mock.calls.filter(([input, init]) => graphqlOperation(input, init) === 'MarkdownEmbedRuntimeArtifactsQuery')
       expect(wikiCalls).toHaveLength(1)
       expect(artCalls).toHaveLength(1)
     } finally {
@@ -674,9 +675,9 @@ describe('MarkdownContent workspace media & rich embeds', () => {
   it('enriches an artifact embed card for a multi-account member', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
     const artId = `artifact-${'e'.repeat(32)}`
-    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>((input) => {
-      const url = String(input)
-      if (url.startsWith('/graphql') && url.includes('MarkdownEmbedRuntimeArtifactsQuery')) {
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>((input, init) => {
+      const operation = graphqlOperation(input, init)
+      if (operation === 'MarkdownEmbedRuntimeArtifactsQuery') {
         return Promise.resolve(new Response(JSON.stringify({
           data: {
             publishedArtifacts: {
@@ -718,9 +719,9 @@ describe('MarkdownContent workspace media & rich embeds', () => {
     let nowMs = 1_700_000_000_000
     vi.spyOn(Date, 'now').mockImplementation(() => nowMs)
 
-    const fetchMock = vi.fn<typeof globalThis.fetch>((input) => {
-      const url = String(input)
-      if (url.startsWith('/graphql') && url.includes('MarkdownEmbedRuntimeWikiPagesQuery')) {
+    const fetchMock = vi.fn<typeof globalThis.fetch>((input, init) => {
+      const operation = graphqlOperation(input, init)
+      if (operation === 'MarkdownEmbedRuntimeWikiPagesQuery') {
         const pages = includeNewItems
           ? [wikiPageRow({ slug: 'brand-new-doc', title: 'Brand New Doc', summary: 'Freshly saved', revision: wikiRevision })]
           : [null]
@@ -728,7 +729,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
           data: { wikiPages: pages },
         }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
       }
-      if (url.startsWith('/graphql') && url.includes('MarkdownEmbedRuntimeArtifactsQuery')) {
+      if (operation === 'MarkdownEmbedRuntimeArtifactsQuery') {
         const artifacts = includeNewItems
           ? [{ artifactId: artId, latestRevision: { title: 'Fresh Artifact', summary: 'Just published', format: 'MARKDOWN', revision: 1 } }]
           : []

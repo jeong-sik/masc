@@ -26,7 +26,3 @@ val section_json :
 val health_json : unit -> Yojson.Safe.t
 (** {!section_json} over {!Typesafeai_config.lane_destinations} and
     {!Typesafeai_client.destination_outcomes}. *)
-
-val health_placeholder : status:Health_status.t -> Yojson.Safe.t
-(** The section before the background snapshot has run: no destination
-    observed, the snapshot's own grade. *)

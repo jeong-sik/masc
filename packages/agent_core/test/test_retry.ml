@@ -702,10 +702,6 @@ let test_zai_glm_error_codes_require_glm_codec () =
   in
   List.iter
     (fun code ->
-       check bool (Printf.sprintf "Backend_glm.is_quota_code %s" code) true
-         (Glm.is_quota_code code);
-       check bool (Printf.sprintf "Backend_glm.is_context_overflow_code %s" code) false
-         (Glm.is_context_overflow_code code);
        let body = Printf.sprintf {|{"error":{"code":%S,"message":"quota exhausted"}}|} code in
        (match Glm.check_glm_error body with
         | Some { error_class = Some Glm.Glm_quota_exceeded; _ } -> ()
@@ -717,9 +713,6 @@ let test_zai_glm_error_codes_require_glm_codec () =
        | None -> ()
        | Some _ -> failf "Z.AI code %s read by the shared structured classifier" code)
     quota_codes;
-  check bool "Backend_glm.is_context_overflow_code 1261" true
-    (Glm.is_context_overflow_code "1261");
-  check bool "Backend_glm.is_quota_code 1261" false (Glm.is_quota_code "1261");
   (match
      Retry.classify_structured_refusal
        ~retry_after_header:None
@@ -741,11 +734,10 @@ let test_zai_glm_error_codes_require_glm_codec () =
    | Some _ -> fail "Z.AI code 1261 read by the shared structured classifier");
   List.iter
     (fun code ->
-       check bool (Printf.sprintf "non-quota transient Z.AI code %s" code) false
-         (Glm.is_quota_code code);
-       check bool (Printf.sprintf "non-overflow Z.AI code %s" code) false
-         (Glm.is_context_overflow_code code);
        let body = Printf.sprintf {|{"error":{"code":%S,"message":"transient"}}|} code in
+       (match Glm.check_glm_error body with
+        | Some { error_class = Some Glm.Glm_rate_limited; _ } -> ()
+        | Some _ | None -> failf "GLM codec must read Z.AI code %s as a rate limit" code);
        match Retry.classify_structured_refusal ~retry_after_header:None ~status:429 ~body with
        | None -> ()
        | Some _ -> failf "transient Z.AI code %s must not classify as hard quota" code)
@@ -813,6 +805,35 @@ let test_structured_json_signals_and_status_optional_ssot () =
    with
    | None -> ()
    | Some _ -> fail "Muse ACP kind=modelError carries no overflow, quota or auth class");
+  (* The same kind over a spent subscription adds [error.quota]. Shape from a
+     live [muse acp] 1.5.1 refusal (2026-12-23). [limitKind] is an open list. *)
+  let muse_quota quota =
+    parse
+      (Printf.sprintf
+         {|{"error":{"kind":"modelError","message":"spent","retryable":false,"quota":%s}}|}
+         quota)
+  in
+  List.iter
+    (fun kind ->
+       match
+         Retry.classify_structured_json
+           (muse_quota (Printf.sprintf {|{"limitKind":%S,"resetsAtMs":1798416000000}|} kind))
+       with
+       | Some
+           (Retry.Signal_hard_quota
+             { message = "spent"; retry_after = None; resets_at = Some 1798416000. }) -> ()
+       | _ -> failf "Muse ACP quota of kind %s must be a hard quota with its reset" kind)
+    [ "tierLimit"; "a kind added later" ];
+  List.iter
+    (fun quota ->
+       match Retry.classify_structured_json (muse_quota quota) with
+       | None -> ()
+       | Some _ -> failf "Muse ACP quota %s does not state a limit and its reset" quota)
+    [ "null"
+    ; {|{"limitKind":"tierLimit"}|}
+    ; {|{"resetsAtMs":1798416000000}|}
+    ; {|{"limitKind":"tierLimit","resetsAtMs":0}|}
+    ];
   (match
      Retry.classify_structured_json
        (parse {|{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","retryAfter":15,"message":"rpm"}}|})
@@ -850,15 +871,15 @@ let test_structured_json_signals_and_status_optional_ssot () =
    with
    | None -> ()
    | Some _ -> fail "prose-only JSON without structured codes must stay unclassified (None)");
-  (* 5. structured_refusal_of_json matches classify_structured_refusal without re-serializing *)
+  (* 5. The Retry-After header reaches a structured refusal *)
   (match
-     Retry.structured_refusal_of_json
-       ~retry_after:30.0
+     Retry.classify_structured_refusal
+       ~retry_after_header:(Some 30.0)
        ~status:429
-       (parse {|{"error":{"type":"GoUsageLimitError","message":"monthly limit"}}|})
+       ~body:{|{"error":{"type":"GoUsageLimitError","message":"monthly limit"}}|}
    with
    | Some (Retry.Structured_account_quota { retry_after = Some 30.0; message = "monthly limit" }) -> ()
-   | _ -> fail "structured_refusal_of_json must match GoUsageLimitError");
+   | _ -> fail "GoUsageLimitError must keep its message and the header delay");
   (* 6. P1 fixes: outer-object + nested error merge, flat-string error message, status-field overflow/quota *)
   (match
      Retry.classify_structured_json
@@ -880,9 +901,10 @@ let test_structured_json_signals_and_status_optional_ssot () =
    | Some (Retry.Signal_rate_limited { message = "too many concurrent requests"; _ }) -> ()
    | _ -> fail "flat-string error field must preserve message");
   (match
-     Retry.structured_refusal_of_json
+     Retry.classify_structured_refusal
+       ~retry_after_header:None
        ~status:400
-       (parse {|{"error":"Your credit balance is too low"}|})
+       ~body:{|{"error":"Your credit balance is too low"}|}
    with
    | None -> ()
    | Some _ -> fail "a flat-string billing description must not classify HTTP 400");
@@ -913,10 +935,10 @@ let test_structured_json_signals_and_status_optional_ssot () =
    | Some (Retry.Signal_rate_limited { retry_after = None; _ }) -> ()
    | _ -> fail "non-finite caller retry_after must sanitize to None");
   (match
-     Retry.structured_refusal_of_json ~retry_after:(-5.0) ~status:402 (`Assoc [])
+     Retry.classify_structured_refusal ~retry_after_header:(Some (-5.0)) ~status:402 ~body:"{}"
    with
    | Some (Retry.Structured_account_quota { retry_after = None; _ }) -> ()
-   | _ -> fail "negative caller retry_after must sanitize to None");
+   | _ -> fail "negative Retry-After header must sanitize to None");
   (match
      Retry.classify_structured_json
        ~http_status:200
@@ -939,6 +961,7 @@ let test_structured_json_signals_and_status_optional_ssot () =
     ; detail_reasons = []
     ; messages = []
     ; n_ctx = None
+    ; quota_resets_at = None
     }
   in
   check bool "trimmed insufficient_quota recognized" true
@@ -973,81 +996,21 @@ let test_structured_json_signals_and_status_optional_ssot () =
    with
    | None -> ()
    | Some _ -> fail "a billing description must not classify the structured HTTP 400");
-  (* 9. classify_embedded_json and classify_machine_tokens SSOT *)
+  (* 9. Array envelopes and quoted JSON *)
   (match
-     Retry.classify_embedded_json
-       {|upstream failure: {"error":{"code":"context_length_exceeded","n_ctx":128000}} (aborted)|}
-   with
-   | Some (Retry.Signal_context_overflow { limit = Some 128000; _ }) -> ()
-   | _ -> fail "classify_embedded_json must extract balanced JSON with trailing text");
-  (match
-     Retry.classify_embedded_json
-       {|{unbalanced prefix {"error":{"code":"context_length_exceeded","n_ctx":64000}}|}
-   with
-   | Some (Retry.Signal_context_overflow { limit = Some 64000; _ }) -> ()
-   | _ -> fail "classify_embedded_json must survive an unbalanced '{' prefix");
-  (match
-     Retry.classify_embedded_json
-       {|[{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"rpm"}}]|}
+     Retry.classify_structured_json
+       (parse {|[{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"rpm"}}]|})
    with
    | Some (Retry.Signal_rate_limited _) -> ()
-   | _ -> fail "classify_embedded_json must classify bare Gemini JSON-array error envelope");
+   | _ -> fail "a bare Gemini JSON-array error envelope must classify");
   (match
-     Retry.classify_embedded_json
-       {|{"message":"user quoted {\"error\":{\"code\":429}} in prose"}|}
+     Retry.classify_structured_json
+       (parse {|{"message":"user quoted {\"error\":{\"code\":429}} in prose"}|})
    with
    | None -> ()
-   | Some _ -> fail "classify_embedded_json must not re-scan prose strings inside a valid JSON object");
-  (match Retry.classify_machine_tokens "http: HTTP 429" with
-   | Some (Retry.Signal_rate_limited _) -> ()
-   | _ -> fail "http prefix within 12 bytes must not mask subsequent HTTP 429");
-  (match Retry.classify_machine_tokens "http-gw: HTTP 503" with
-   | Some (Retry.Signal_provider_unavailable _) -> ()
-   | _ -> fail "http-gw prefix within 12 bytes must not mask subsequent HTTP 503");
-  (match Retry.classify_machine_tokens "exceeded_current_quota_error: credits exhausted" with
-   | Some (Retry.Signal_hard_quota _) -> ()
-   | _ -> fail "exact token exceeded_current_quota_error must classify as hard quota");
-  (match Retry.classify_machine_tokens "RESOURCE_EXHAUSTED: slow down" with
-   | Some (Retry.Signal_rate_limited _) -> ()
-   | _ -> fail "RESOURCE_EXHAUSTED alone must classify as rate limited");
-  (match Retry.classify_machine_tokens "RESOURCE_EXHAUSTED: QUOTA_EXCEEDED" with
-   | Some (Retry.Signal_hard_quota _) -> ()
-   | _ -> fail "RESOURCE_EXHAUSTED + QUOTA_EXCEEDED must classify as hard quota");
-  (match Retry.classify_machine_tokens "HTTP 429 Too Many Requests: request too large" with
-   | Some (Retry.Signal_rate_limited _) -> ()
-   | _ -> fail "HTTP 429 must classify as rate limited");
-  (match Retry.classify_machine_tokens "HTTP/1.1 503 Service Unavailable" with
-   | Some (Retry.Signal_provider_unavailable _) -> ()
-   | _ -> fail "HTTP/1.1 503 must classify as provider unavailable");
-  (match Retry.classify_machine_tokens "HTTP/2 401 Unauthorized" with
-   | Some (Retry.Signal_auth_error _) -> ()
-   | _ -> fail "HTTP/2 401 must classify as auth error");
-  (match Retry.classify_machine_tokens "context_length_exceeded: max input" with
-   | Some (Retry.Signal_context_overflow _) -> ()
-   | _ -> fail "exact token context_length_exceeded must classify as overflow");
-  (* Zero English prose false positives *)
-  List.iter
-    (fun prose ->
-       match Retry.classify_machine_tokens prose with
-       | None -> ()
-       | Some _ -> failf "free-form prose must stay unclassified: %S" prose)
-    [ "permission denied reading /tmp/file"
-    ; "forbidden character in tool argument"
-    ; "prompt exceeds maximum context length"
-    ; "token limit discussed in user message"
-    ; "service throttled or overloaded in simulation"
-    ; "port 429 refused connection on line 503"
-    ; "HTTP request on port 429 failed"
-    ; "HTTP 400 Bad Request"
-    ; "HTTP 500-byte chunk"
-    ; "HTTP 403/404 ratio"
-    ; "HTTP 4290 malformed code"
-    ; "bare QUOTA_EXHAUSTED prose without reason= key"
-    ; "my_reason=QUOTA_EXHAUSTED wrong key prefix"
-    ; "reason=QUOTA_EXHAUSTED_EXTRA suffix"
-    ];
+   | Some _ -> fail "JSON quoted inside a message string must not classify");
   (* 10. Cross-model review hardening: google.rpc.RetryInfo, 400/422 parity,
-     HTTP 413 separation, reason=QUOTA_EXHAUSTED, and Retry.classify_text SSOT *)
+     and HTTP 413 separation *)
   check (option (float 0.001)) "google.rpc.RetryInfo integer retryDelay parsed" (Some 39.0)
     (Retry.retry_after_of_json
        (parse
@@ -1091,53 +1054,6 @@ let test_structured_json_signals_and_status_optional_ssot () =
    with
    | Some (Retry.Signal_request_body_too_large _) -> ()
    | _ -> fail "HTTP 413 must classify as Signal_request_body_too_large, not context overflow");
-  (match Retry.classify_text {|HTTP 413 Payload Too Large: {"error":{"code":"request_too_large"}}|} with
-   | Some (Retry.Signal_request_body_too_large _) -> ()
-   | _ -> fail "HTTP 413 text must classify as Signal_request_body_too_large");
-  (* P1 invariant: HTTP 429/401/402/403 in text NEVER downgraded to Signal_context_overflow *)
-  (match
-     Retry.classify_text
-       {|HTTP 429 Too Many Requests: {"error":{"code":"request_too_large"}}|}
-   with
-   | Some (Retry.Signal_rate_limited _) -> ()
-   | _ -> fail "HTTP 429 in message text must take precedence over embedded request_too_large JSON");
-  (match
-     Retry.classify_text
-       {|HTTP 403 Forbidden: {"error":{"code":"context_length_exceeded"}}|}
-   with
-   | Some (Retry.Signal_authorization_error _) -> ()
-   | _ -> fail "HTTP 403 in message text must not misclassify as context overflow");
-  (* Leading unrelated JSON object must not mask later quota JSON under caller HTTP 429 *)
-  (match
-     Retry.classify_text
-       ~http_status:429
-       {|{"requestId":"req-1"} {"error":{"details":[{"reason":"QUOTA_EXCEEDED"}]}}|}
-   with
-   | Some (Retry.Signal_hard_quota _) -> ()
-   | _ -> fail "leading unrelated JSON must not prevent later quota JSON promotion under HTTP 429");
-  (* Exact reason=QUOTA_EXHAUSTED vs bare RESOURCE_EXHAUSTED boundary + RetryInfo preservation *)
-  (match
-     Retry.classify_text
-       "You have exhausted your capacity on this model. Your quota will reset after 4h41m7s. reason=QUOTA_EXHAUSTED"
-   with
-   | Some (Retry.Signal_hard_quota _) -> ()
-   | _ -> fail "exact key=value reason=QUOTA_EXHAUSTED must classify as Signal_hard_quota");
-  (match
-     Retry.classify_text
-       {|{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"39s"}]}} reason=QUOTA_EXHAUSTED|}
-   with
-   | Some (Retry.Signal_hard_quota { retry_after = Some 39.0; _ }) -> ()
-   | _ -> fail "reason=QUOTA_EXHAUSTED with RetryInfo must preserve 39.0s retry_after");
-  check (option int) "http_status_of_machine_tokens extracts 429 and rejects 4290" (Some 429)
-    (Retry.http_status_of_machine_tokens "HTTP 429 Too Many Requests");
-  check (option int) "http_status_of_machine_tokens rejects 4290" None
-    (Retry.http_status_of_machine_tokens "HTTP 4290 invalid");
-  (* 16 KiB boundary truncation must not synthesize a partial prefix wire token
-     (use non-whitespace '.' filler so String.trim does not strip the prefix). *)
-  let boundary_payload = String.make 16366 '.' ^ "insufficient_quota_unrelated_suffix" in
-  (match Retry.classify_machine_tokens boundary_payload with
-   | None -> ()
-   | Some _ -> fail "16 KiB token boundary must not fabricate insufficient_quota from truncated suffix");
   (* 11. HTTP classify_error / classify_structured_refusal behavioral invariance:
      wider non-HTTP/ACP codes (prompt_too_long, payment_required, status-field
      matches, outer-object merges) must NOT alter existing HTTP classify_error
@@ -1174,12 +1090,9 @@ let test_structured_json_signals_and_status_optional_ssot () =
    with
    | Some (Retry.Signal_context_overflow _) -> ()
    | _ -> fail "non-HTTP classify_structured_json must still classify code=prompt_too_long");
-  (* 12. Regression checks: CONTEXT_OVERFLOW wire/JSON parity, structured
-     details[].reason = QUOTA_EXHAUSTED, split-array embedded JSON merging,
+  (* 12. Regression checks: structured code context_overflow, structured
+     details[].reason = QUOTA_EXHAUSTED, split-array JSON merging,
      and resolve_retry_after delegating to retry_after_of_json. *)
-  (match Retry.classify_machine_tokens "CONTEXT_OVERFLOW" with
-   | Some (Retry.Signal_context_overflow _) -> ()
-   | _ -> fail "CONTEXT_OVERFLOW machine token must classify as Signal_context_overflow");
   (match
      Retry.classify_structured_json
        (parse {|{"error":{"code":"context_overflow","message":"too large"}}|})
@@ -1193,11 +1106,11 @@ let test_structured_json_signals_and_status_optional_ssot () =
    | Some (Retry.Signal_hard_quota _) -> ()
    | _ -> fail "structured details[].reason=QUOTA_EXHAUSTED must classify as Signal_hard_quota");
   (match
-     Retry.classify_embedded_json
-       {|[{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"39s"}]|}
+     Retry.classify_structured_json
+       (parse {|[{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"39s"}]|})
    with
    | Some (Retry.Signal_rate_limited { retry_after = Some 39.0; _ }) -> ()
-   | _ -> fail "classify_embedded_json must merge sibling array objects with RetryInfo");
+   | _ -> fail "sibling array objects must merge with RetryInfo");
   check (option (float 0.001)) "resolve_retry_after parses google.rpc.RetryInfo" (Some 39.0)
     (Retry.resolve_retry_after
        ~body:{|{"error":{"code":429,"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"39s"}]}}|}

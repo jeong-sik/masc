@@ -173,12 +173,6 @@ let unique_fields ~surface (json : Yojson.Safe.t) =
       check [] fields
   | _ -> Error (surface ^ " must be an object")
 
-let object_fields ~surface ~allowed json =
-  let* fields = unique_fields ~surface json in
-  match List.find_opt (fun (key, _) -> not (List.mem key allowed)) fields with
-  | None -> Ok fields
-  | Some (key, _) -> Error (surface ^ ": unknown field " ^ key)
-
 let required parse ~field fields =
   match List.assoc_opt field fields with
   | None -> Error (field ^ " is required")
@@ -219,7 +213,12 @@ let parse_boundary = function
   | _ -> Error "unknown task terminal boundary"
 
 let usage_of_json json =
-  let* fields = object_fields ~surface:"usage" ~allowed:["total_tokens";"tool_uses";"duration_ms"] json in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"usage"
+      ~required:["total_tokens";"tool_uses";"duration_ms"]
+      json
+  in
   let* total_tokens = required Shared_types.Json_safe_integer.of_json ~field:"total_tokens" fields in
   let* tool_uses = required Shared_types.Json_safe_integer.of_json ~field:"tool_uses" fields in
   let* duration_ms = required Shared_types.Json_safe_integer.of_json ~field:"duration_ms" fields in
@@ -230,29 +229,40 @@ let event_of_json json =
      exact fields are checked below before any record is constructed. *)
   let* fields = unique_fields ~surface:"event" json in
   let* kind = required parse_string ~field:"kind" fields in
-  let exact allowed = object_fields ~surface:"event" ~allowed:("kind" :: allowed) json in
+  let event_fields = Json_decode_fields.object_fields ~context:"event" in
   match kind with
   | "registered" ->
-      let* fields = exact ["subagent_type";"is_backgrounded";"skip_transcript";"ambient"] in
+      let* fields =
+        event_fields ~required:["kind"]
+          ~optional:["subagent_type";"is_backgrounded";"skip_transcript";"ambient"] json
+      in
       let* subagent_type = optional_field parse_string ~field:"subagent_type" fields in
       let* is_backgrounded = optional_field parse_bool ~field:"is_backgrounded" fields in
       let* skip_transcript = optional_field parse_bool ~field:"skip_transcript" fields in
       let* ambient = optional_field parse_bool ~field:"ambient" fields in
       Ok (Task_registered {subagent_type;is_backgrounded;skip_transcript;ambient})
   | "patched" ->
-      let* fields = exact ["status";"is_backgrounded";"end_time";"total_paused_ms"] in
+      let* fields =
+        event_fields ~required:["kind"]
+          ~optional:["status";"is_backgrounded";"end_time";"total_paused_ms"] json
+      in
       let* status = optional_field parse_status ~field:"status" fields in
       let* is_backgrounded = optional_field parse_bool ~field:"is_backgrounded" fields in
       let* end_time = optional_field Shared_types.Json_safe_integer.of_json ~field:"end_time" fields in
       let* total_paused_ms = optional_field Shared_types.Json_safe_integer.of_json ~field:"total_paused_ms" fields in
       Ok (Task_patched {status;is_backgrounded;end_time;total_paused_ms})
   | "progress_reported" ->
-      let* fields = exact ["usage";"last_tool_name"] in
+      let* fields =
+        event_fields ~required:["kind";"usage"] ~optional:["last_tool_name"] json
+      in
       let* usage = required usage_of_json ~field:"usage" fields in
       let* last_tool_name = optional_field parse_string ~field:"last_tool_name" fields in
       Ok (Task_progress_reported {usage;last_tool_name})
   | "terminal_reported" ->
-      let* fields = exact ["outcome";"reason";"usage";"skip_transcript";"ambient"] in
+      let* fields =
+        event_fields ~required:["kind";"outcome"]
+          ~optional:["reason";"usage";"skip_transcript";"ambient"] json
+      in
       let* outcome = required parse_terminal ~field:"outcome" fields in
       let* reason = optional_field parse_reason ~field:"reason" fields in
       let* usage = optional_field usage_of_json ~field:"usage" fields in
@@ -266,17 +276,32 @@ let source_of_json json =
   let* kind = required parse_string ~field:"kind" fields in
   match kind with
   | "operation" ->
-      let* fields = object_fields ~surface:"source" ~allowed:["kind";"operation_id"] json in
+      let* fields =
+        Json_decode_fields.object_fields
+          ~context:"source"
+          ~required:["kind";"operation_id"]
+          json
+      in
       let* operation_id = required parse_string ~field:"operation_id" fields in
       Ok (Operation {operation_id})
   | "autonomous_turn" ->
-      let* fields = object_fields ~surface:"source" ~allowed:["kind";"turn_ref"] json in
+      let* fields =
+        Json_decode_fields.object_fields
+          ~context:"source"
+          ~required:["kind";"turn_ref"]
+          json
+      in
       let* turn_ref = required parse_string ~field:"turn_ref" fields in
       Ok (Autonomous_turn {turn_ref})
   | _ -> Error "unknown native task source kind"
 
 let attempt_of_json json =
-  let* fields = object_fields ~surface:"attempt" ~allowed:["routing_run_id";"runtime_id";"lane_attempt_index"] json in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"attempt"
+      ~required:["routing_run_id";"runtime_id";"lane_attempt_index"]
+      json
+  in
   let* routing_run_id = required parse_string ~field:"routing_run_id" fields in
   let* runtime_id = required parse_string ~field:"runtime_id" fields in
   let* lane_attempt_index = required Shared_types.Json_safe_integer.of_json ~field:"lane_attempt_index" fields in
@@ -284,14 +309,24 @@ let attempt_of_json json =
   else Ok {routing_run_id;runtime_id;lane_attempt_index}
 
 let invocation_of_json json =
-  let* fields = object_fields ~surface:"invocation" ~allowed:["receiver_generation";"session_id";"client_uuid"] json in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"invocation"
+      ~required:["receiver_generation";"session_id";"client_uuid"]
+      json
+  in
   let* receiver_generation = required parse_string ~field:"receiver_generation" fields in
   let* session_id = required parse_string ~field:"session_id" fields in
   let* client_uuid = required parse_string ~field:"client_uuid" fields in
   Ok {receiver_generation;session_id;client_uuid}
 
 let native_call_of_json json =
-  let* fields = object_fields ~surface:"native_call" ~allowed:["session_id";"call_id";"call_envelope_uuid";"call_ordinal"] json in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"native_call"
+      ~required:["session_id";"call_id";"call_envelope_uuid";"call_ordinal"]
+      json
+  in
   let* session_id = required parse_string ~field:"session_id" fields in
   let* call_id = required parse_string ~field:"call_id" fields in
   let* call_envelope_uuid = required parse_string ~field:"call_envelope_uuid" fields in
@@ -299,8 +334,13 @@ let native_call_of_json json =
   Ok {session_id;call_id;call_envelope_uuid;call_ordinal}
 
 let origin_of_json json =
-  let* fields = object_fields ~surface:"origin" ~allowed:["keeper_name";"source";"attempt";
-    "invocation";"native_call";"task_id";"run_id"] json in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"origin"
+      ~required:["keeper_name";"source";"attempt";
+      "invocation";"native_call";"task_id";"run_id"]
+      json
+  in
   let* keeper_name = required parse_string ~field:"keeper_name" fields in
   let* source = required source_of_json ~field:"source" fields in
   let* attempt = required attempt_of_json ~field:"attempt" fields in
@@ -311,8 +351,12 @@ let origin_of_json json =
   Ok {keeper_name;source;attempt;invocation;native_call;task_id;run_id}
 
 let of_json json =
-  let* fields = object_fields ~surface:"native task observation"
-    ~allowed:["schema";"origin";"uuid";"event";"boundary"] json in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"native task observation"
+      ~required:["schema";"origin";"uuid";"event";"boundary"]
+      json
+  in
   let* received_schema = required parse_string ~field:"schema" fields in
   let* () = if received_schema = schema then Ok ()
     else Error "unsupported native task observation schema" in

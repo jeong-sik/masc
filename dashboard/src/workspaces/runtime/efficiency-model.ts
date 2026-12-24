@@ -51,8 +51,10 @@ export function matchesModelWindow(
 interface AggregatedModelBucket {
   readonly ts: number
   readonly entries: number
+  /** The sum over the models that reported a cost; null when none did. */
   readonly costUsd: number | null
-  readonly costCoverage: 'reported' | 'partial' | 'unreported'
+  /** A model answered here without saying what it cost, so `costUsd` is short of the whole. */
+  readonly costShort: boolean
   readonly cacheHitPct: number | null
   readonly cacheReportedSamples: number | null
   readonly cacheExpectedSamples: number | null
@@ -65,7 +67,7 @@ export function aggregateModelBuckets(payload: ModelsMetricsPayload | null): rea
     entries: number
     cost: number
     costReports: number
-    costUnknown: number
+    costShort: boolean
     modelBuckets: number
     pairedInputTokens: number
     pairedCacheReadTokens: number
@@ -79,7 +81,7 @@ export function aggregateModelBuckets(payload: ModelsMetricsPayload | null): rea
         entries: 0,
         cost: 0,
         costReports: 0,
-        costUnknown: 0,
+        costShort: false,
         modelBuckets: 0,
         pairedInputTokens: 0,
         pairedCacheReadTokens: 0,
@@ -93,8 +95,8 @@ export function aggregateModelBuckets(payload: ModelsMetricsPayload | null): rea
       if (typeof b.total_cost_usd === 'number' && Number.isFinite(b.total_cost_usd)) {
         cur.cost += b.total_cost_usd
         cur.costReports += 1
-      } else {
-        cur.costUnknown += 1
+      } else if (b.success_count > 0) {
+        cur.costShort = true
       }
       if (b.cached_input) {
         cur.pairedInputTokens += b.cached_input.input_tokens
@@ -112,10 +114,8 @@ export function aggregateModelBuckets(payload: ModelsMetricsPayload | null): rea
     .map(([ts, agg]) => ({
       ts,
       entries: agg.entries,
-      // Keep a gap if any model bucket did not report a cost. Older servers
-      // may still report partial sums, so the chart describes reported cost.
-      costUsd: agg.costReports > 0 && agg.costUnknown === 0 ? agg.cost : null,
-      costCoverage: agg.costReports === 0 ? 'unreported' : agg.costUnknown > 0 ? 'partial' : 'reported',
+      costUsd: agg.costReports > 0 ? agg.cost : null,
+      costShort: agg.costShort,
       // Paired totals combine exactly across models, including partial
       // telemetry. Old wires lack those totals, so only a single model ratio
       // can be shown without inventing a cross-model weighting.
@@ -154,29 +154,14 @@ export function pairedCacheCoverage(models: ModelsMetricsPayload['models']) {
   }
 }
 
-export function modelCostCoverage(models: ModelsMetricsPayload['models']) {
-  let reportedUsd = 0
-  let reportedSuccessModels = 0
-  let successModels = 0
-  let unknownSuccessModels = 0
-  for (const model of models) {
-    const successes = model.success_count
-    if (typeof successes !== 'number' || !Number.isSafeInteger(successes) || successes < 0) {
-      unknownSuccessModels += 1
-      continue
-    }
-    if (successes === 0) continue
-    successModels += 1
-    if (typeof model.total_cost_usd !== 'number' || !Number.isFinite(model.total_cost_usd)) continue
-    reportedUsd += model.total_cost_usd
-    reportedSuccessModels += 1
-  }
+/** The window's cost, added up from the same buckets the chart draws. The
+ *  server gives a model no total once one of its answers has no cost, and that
+ *  would leave out the hours it did report. */
+export function reportedCost(buckets: readonly AggregatedModelBucket[]) {
+  const priced = buckets.filter((bucket) => bucket.costUsd !== null)
   return {
-    reportedUsd,
-    reportedSuccessModels,
-    successModels,
-    unknownSuccessModels,
-    hasReported: reportedSuccessModels > 0,
+    usd: priced.length > 0 ? priced.reduce((sum, bucket) => sum + bucket.costUsd!, 0) : null,
+    shortBuckets: buckets.filter((bucket) => bucket.costShort).length,
   }
 }
 
@@ -186,8 +171,8 @@ export function cacheBucketCoverageLabel(buckets: readonly AggregatedModelBucket
   if (pairedBuckets.length > 0) {
     const reported = pairedBuckets.reduce((sum, bucket) => sum + (bucket.cacheReportedSamples ?? 0), 0)
     const expected = pairedBuckets.reduce((sum, bucket) => sum + (bucket.cacheExpectedSamples ?? 0), 0)
-    return `paired 보고가 있는 구간 내 ${reported}/${expected} 샘플${legacyBuckets > 0 ? ` · 구형 단일 모델 버킷 ${legacyBuckets}개` : ''}`
+    return `샘플 ${reported}/${expected}${legacyBuckets > 0 ? ` · 샘플 수를 모르는 구간 ${legacyBuckets}개` : ''}`
   }
-  if (legacyBuckets > 0) return `구형 단일 모델 비율 ${legacyBuckets}개 · 표본 커버리지 미확인`
-  return 'paired 입력 없음 · 복수 모델의 구형 비율은 합산하지 않음'
+  if (legacyBuckets > 0) return `샘플 수를 모르는 구간 ${legacyBuckets}개`
+  return '보고한 샘플 없음'
 }

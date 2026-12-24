@@ -33,16 +33,20 @@ let undelivered_json (cable : Patchbay_runtime.undelivered_cable) =
    Keeper a cable names, so it runs on the IO pool. Whose Keeper that is comes
    from [trusted], the records that judged this request. *)
 let patch_json ~base_path ~trusted ~writer (doc : T.patch_doc) =
+  let reading = Runtime_account_access.reading_of_trusted trusted in
   let undelivered =
-    Patchbay_runtime.undelivered_cables
-      ~config:(Workspace.default_config base_path)
-      ~reading:(Runtime_account_access.reading_of_trusted trusted)
-      doc
+    Patchbay_runtime.undelivered_cables ~config:(Workspace.default_config base_path) ~reading doc
   in
   let editable =
     match writer with
     | None -> false
-    | Some caller -> Result.is_ok (T.authorize_write ~caller ~existing:(Some doc) ~candidate:doc)
+    | Some caller ->
+      Result.is_ok
+        (T.authorize_write
+           ~receiver:(Patchbay_runtime.keeper_receiver_in reading)
+           ~caller
+           ~existing:(Some doc)
+           ~candidate:doc)
   in
   let authority =
     match doc.T.authority with
@@ -56,13 +60,14 @@ let patch_json ~base_path ~trusted ~writer (doc : T.patch_doc) =
       in
       [ "authority", `String "owned"; "owner", `String (T.Owner.to_string owner); "mine", `Bool mine ]
   in
+  let toml = T.to_toml_string doc in
   `Assoc
     ([ "patch_id", `String doc.T.id; "name", `String doc.T.name; "enabled", `Bool doc.T.enabled ]
      @ authority
      @ [ "editable", `Bool editable
        ; "undelivered_cables", `List (List.map undelivered_json undelivered)
-       ; "revision", `String (Store.revision doc)
-       ; "toml", `String (T.to_toml_string doc)
+       ; "revision", `String (Store.revision_of_canonical_toml toml)
+       ; "toml", `String toml
        ])
 ;;
 
@@ -142,29 +147,32 @@ let save_over ~base_path ~trusted who ~patch_id ~toml ~replaces =
 ;;
 
 let save ~base_path ~trusted who ~patch_id ~toml ~create_only ~expected_revision =
-  let save_over replaces = save_over ~base_path ~trusted who ~patch_id ~toml ~replaces in
-  match create_only, expected_revision with
-  | true, Some (_ : string) ->
+  match Store.replacement ~create_only ~expected_revision with
+  | None ->
     error
       R.Bad_request_400
       "create_only is for a patch that was never saved, and expected_revision for one you read: send one of them."
-  | true, None -> save_over Store.Nothing
-  | false, Some revision -> save_over (Store.Revision revision)
-  | false, None -> save_over Store.Whatever_is_stored
+  | Some replaces -> save_over ~base_path ~trusted who ~patch_id ~toml ~replaces
 ;;
 
-let delete ~base_path who ~patch_id =
+let delete ~base_path who ~patch_id ~expected_revision =
   let caller = Patchbay_caller.writer who in
   let config = Workspace.default_config base_path in
   match
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        Store.delete ~config ~caller ~id:patch_id)
+        Store.delete ~config ~caller ~id:patch_id ~expected_revision)
   with
   | Store.Deleted deleted_id ->
     announce_stored ();
     R.json R.Ok_200 [ "patch_id", `String deleted_id ]
   | Store.Delete_not_found missing_id ->
     error R.Not_found_404 (Printf.sprintf "patch '%s' is not stored" missing_id)
+  | Store.Delete_revision_conflict changed_id ->
+    error
+      R.Conflict_409
+      (Printf.sprintf
+         "Patch '%s' changed. Read it again with masc_my_patches before deleting."
+         changed_id)
   | Store.Delete_authority_denied reason -> error R.Forbidden_403 reason
   | Store.Delete_validation_failure reason -> error R.Bad_request_400 reason
   | Store.Delete_storage_failure failure ->
@@ -173,21 +181,28 @@ let delete ~base_path who ~patch_id =
       (Store.storage_failure_reason ~via:"masc_my_patch_delete" ~caller ~outcome:`Deleted failure)
 ;;
 
-(* A jack as a cable names it, or its port alone. [produced] says something
-   sends on an out jack outside a patch; [operator_only] says only a patch
-   with operator authority saves a cable from the out jack or into the in
-   jack. *)
-let out_row (key, text) (view : Offered.out_jack_view) =
-  `Assoc
-    [ key, `String text
-    ; "produced", `Bool view.Offered.produced
-    ; "operator_only", `Bool (Offered.out_jack_operator_only view.Offered.jack)
-    ]
+(* Whose patch saves a cable from an out jack or into an in jack. At a jack
+   that takes a patch vouching for its Keeper, a person's patch names only
+   that person's own Keepers. *)
+let authority_fields (authority : Patchbay_first_class.port_authority) =
+  let operator_only, own_keeper_only =
+    match authority with
+    | Patchbay_first_class.Any_patch -> false, false
+    | Patchbay_first_class.Vouching_patch -> false, true
+    | Patchbay_first_class.Operator_patch -> true, false
+  in
+  [ "operator_only", `Bool operator_only; "own_keeper_only", `Bool own_keeper_only ]
 ;;
 
-let in_row (key, text) ~operator_only =
-  `Assoc [ key, `String text; "operator_only", `Bool operator_only ]
+(* A jack as a cable names it, or its port alone. [produced] says something
+   sends on an out jack outside a patch. *)
+let out_row (key, text) (view : Offered.out_jack_view) =
+  `Assoc
+    ([ key, `String text; "produced", `Bool view.Offered.produced ]
+     @ authority_fields (Offered.out_jack_authority view.Offered.jack))
 ;;
+
+let in_row (key, text) ~authority = `Assoc ((key, `String text) :: authority_fields authority)
 
 let jacks_fields (jacks : In_jacks.jacks) =
   [ ( "out_jacks"
@@ -202,7 +217,7 @@ let jacks_fields (jacks : In_jacks.jacks) =
            (fun (view : In_jacks.in_jack_view) ->
               in_row
                 ("jack", Patchbay_first_class.in_jack_to_string view.In_jacks.in_jack)
-                ~operator_only:view.In_jacks.operator_only)
+                ~authority:view.In_jacks.authority)
            jacks.In_jacks.in_jacks) )
   ; ( "in_jack_forms"
     , `List
@@ -210,7 +225,7 @@ let jacks_fields (jacks : In_jacks.jacks) =
            (fun form ->
               in_row
                 ("form", In_jacks.in_jack_form_to_string form)
-                ~operator_only:(In_jacks.in_jack_form_operator_only form))
+                ~authority:(In_jacks.in_jack_form_authority form))
            jacks.In_jacks.in_jack_forms) )
   ]
 ;;
@@ -239,7 +254,7 @@ let module_group_json (group : In_jacks.module_group) =
                 in_row
                   ( "port"
                   , In_jacks.in_port_to_string view.In_jacks.in_jack.Patchbay_first_class.port )
-                  ~operator_only:view.In_jacks.operator_only)
+                  ~authority:view.In_jacks.authority)
              jacks.In_jacks.in_jacks) )
     ; ( "in_port_forms"
       , `List
@@ -247,7 +262,7 @@ let module_group_json (group : In_jacks.module_group) =
              (fun form ->
                 in_row
                   ("form", In_jacks.in_port_form_to_string form)
-                  ~operator_only:(In_jacks.in_jack_form_operator_only form))
+                  ~authority:(In_jacks.in_jack_form_authority form))
              jacks.In_jacks.in_jack_forms) )
     ]
 ;;

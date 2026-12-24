@@ -80,10 +80,10 @@ let parse_schedule_repeat raw =
     |> List.filter (fun w -> not (String.equal w ""))
   in
   match words with
-  | [ "once" ] -> Ok Wire_work.Repeat_once
+  | [ "once" ] -> Ok Wire_schedules.Repeat_once
   | [ "every"; delay ] ->
       Result.map
-        (fun interval_sec -> Wire_work.Repeat_every { interval_sec })
+        (fun interval_sec -> Wire_schedules.Repeat_every { interval_sec })
         (parse_schedule_delay delay)
   | _ ->
       Error
@@ -208,7 +208,7 @@ let submit_inline_modal ~now (m : Model.t) =
               in
               match
                 List.find_opt
-                  (fun (v : Wire_work.verification_request) ->
+                  (fun (v : Wire_verification.verification_request) ->
                     String.equal v.request_id verification_id)
                   (Work_store.verifications_list m.work)
               with
@@ -235,7 +235,7 @@ let submit_inline_modal ~now (m : Model.t) =
                                   {
                                     task_id = v.task_id;
                                     verification_id;
-                                    verdict = Wire_work.Verdict_reject { reason };
+                                    verdict = Wire_verification.Verdict_reject { reason };
                                     notes;
                                   };
                             };
@@ -246,7 +246,7 @@ let submit_inline_modal ~now (m : Model.t) =
                   (Model.modal_field_value ~key:"verdict" modal)
               in
               let reason = Model.modal_field_value ~key:"reason" modal in
-              if not (Wire_work.is_valid_notes_hash notes_hash) then
+              if not (Wire_verification.is_valid_notes_hash notes_hash) then
                 set_modal_error
                   "notes_hash must be 64 lowercase hex characters"
               else
@@ -306,7 +306,7 @@ let submit_inline_modal ~now (m : Model.t) =
                             Cmd.Post_goal_transition
                               {
                                 goal_id;
-                                action = Wire_work.Drop;
+                                action = Wire_goals.Drop;
                                 note = Some note;
                                 expected_workspace;
                               };
@@ -503,7 +503,7 @@ let submit_inline_modal ~now (m : Model.t) =
               with
               | Some expected_workspace, Some inst_id
                 when not (String.equal (String.trim inst_id) "") ->
-                  let req : Wire_work.goal_confirmation_request =
+                  let req : Wire_goals.goal_confirmation_request =
                     {
                       goal_id;
                       criterion_revision;
@@ -539,17 +539,17 @@ let submit_inline_modal ~now (m : Model.t) =
               let arg = Model.modal_field_value ~key:"memory_arg" modal in
               let parsed_act =
                 match act_raw with
-                | "resume" -> Ok Wire_knowledge.Act_resume
+                | "resume" -> Ok Wire_world_memory.Act_resume
                 | "adopt" ->
                     if String.equal arg "" then
                       Error "Observed value is required for adopt"
-                    else Ok (Wire_knowledge.Act_adopt { observed = arg })
+                    else Ok (Wire_world_memory.Act_adopt { observed = arg })
                 | "restart_reading" ->
                     if String.equal arg "" then
                       Error "Observed value is required for restart_reading"
                     else
                       Ok
-                        (Wire_knowledge.Act_restart_reading { observed = arg })
+                        (Wire_world_memory.Act_restart_reading { observed = arg })
                 | "skip_item" -> (
                     match String.rindex_opt arg ':' with
                     | None ->
@@ -564,14 +564,14 @@ let submit_inline_modal ~now (m : Model.t) =
                         match int_of_string_opt line_s with
                         | Some line
                           when line >= 1 && not (String.equal turn_log "") ->
-                            Ok (Wire_knowledge.Act_skip_item { turn_log; line })
+                            Ok (Wire_world_memory.Act_skip_item { turn_log; line })
                         | Some _ | None ->
                             Error
                               "skip_item requires <turn_log>:<positive_line>"))
                 | "skip_line" -> (
                     match int_of_string_opt arg with
                     | Some offset when offset >= 0 ->
-                        Ok (Wire_knowledge.Act_skip_line { offset })
+                        Ok (Wire_world_memory.Act_skip_line { offset })
                     | Some _ | None ->
                         Error "skip_line requires a non-negative byte offset")
                 | _ ->
@@ -617,9 +617,9 @@ let submit_inline_modal ~now (m : Model.t) =
                     , base.source
                     , base.tags )
                 | Some _ | None ->
-                    (None, None, Wire_knowledge.Source_observation, [])
+                    (None, None, Wire_wiki.Source_observation, [])
               in
-              let request : Wire_knowledge.wiki_put_request =
+              let request : Wire_wiki.wiki_put_request =
                 {
                   expected_revision;
                   expected_sha256;
@@ -638,7 +638,7 @@ let submit_inline_modal ~now (m : Model.t) =
                        ~en:("Saving wiki page: " ^ slug))
                   {
                     m with
-                    knowledge = Knowledge_store.end_wiki_edit m.knowledge;
+                    knowledge = Knowledge_documents_store.end_wiki_edit m.knowledge;
                   }
               , [
                   Cmd.Http_put
@@ -647,46 +647,6 @@ let submit_inline_modal ~now (m : Model.t) =
                       req = Cmd.Put_wiki_page { page = slug; request };
                     };
                 ] )
-          | Nav.Setup_account_key_form -> (
-              let integration_id =
-                String.trim
-                  (Model.modal_field_value ~key:"setup_key_integration" modal)
-              in
-              let key =
-                String.trim (Model.modal_field_value ~key:"setup_key_secret" modal)
-              in
-              match Observed.to_option m.runtime.runtime_config_raw with
-              | None ->
-                  let next, _ =
-                    set_modal_error
-                      "The settings are still being read. Press Enter again in a moment."
-                  in
-                  ( next
-                  , [
-                      Cmd.Http_get
-                        { epoch = next.epoch; req = Cmd.Get_runtime_config_raw };
-                    ] )
-              | Some meta ->
-                  ( close_with_inflight_toast
-                      ~msg:
-                        (Say.make
-                           ~ko:("API 키 등록 요청 중: " ^ integration_id)
-                           ~en:("Registering API key for " ^ integration_id))
-                      m
-                  , [
-                      Cmd.Http_post
-                        {
-                          epoch = m.epoch;
-                          req =
-                            Cmd.Post_setup_account_key
-                              {
-                                integration_id;
-                                key;
-                                source_revision = meta.source_revision;
-                                expected_scope_id = modal.setup_key_scope_id;
-                              };
-                        };
-                    ] ))
           | Nav.Github_token_form keeper ->
               let token = Model.modal_field_value ~key:"token" modal in
               let hostname_raw = Model.modal_field_value ~key:"hostname" modal in
@@ -818,20 +778,20 @@ let submit_inline_modal ~now (m : Model.t) =
               let notes_raw =
                 String.trim (Model.modal_field_value ~key:"task_notes" modal)
               in
-              match Wire_work.task_transition_action_of_string action_raw with
+              match Wire_tasks.task_transition_action_of_string action_raw with
               | None ->
                   set_modal_error
                     "Action must be one of: claim, start, release, submit_for_verification"
               | Some action -> (
                   match action with
-                  | Wire_work.Task_submit_for_verification
+                  | Wire_tasks.Task_submit_for_verification
                     when String.equal notes_raw "" ->
                       set_modal_error
                         "Notes are required when submitting a task for verification"
-                  | Wire_work.Task_claim
-                  | Wire_work.Task_start
-                  | Wire_work.Task_release
-                  | Wire_work.Task_submit_for_verification ->
+                  | Wire_tasks.Task_claim
+                  | Wire_tasks.Task_start
+                  | Wire_tasks.Task_release
+                  | Wire_tasks.Task_submit_for_verification ->
                       let notes =
                         if String.equal notes_raw "" then None
                         else Some notes_raw
@@ -854,18 +814,18 @@ let submit_inline_modal ~now (m : Model.t) =
               let assignable_res =
                 match
                   List.find_opt
-                    (fun (t : Wire_work.task) -> String.equal t.id task_id)
+                    (fun (t : Wire_tasks.task) -> String.equal t.id task_id)
                     (Work_store.tasks m.work)
                 with
                 | Some tk -> (
                     match tk.status with
-                    | Wire_work.Done _ | Wire_work.Cancelled _ ->
+                    | Wire_tasks.Done _ | Wire_tasks.Cancelled _ ->
                         Error "Finished or cancelled tasks cannot be linked to a goal"
-                    | Wire_work.Todo
-                    | Wire_work.Claimed _
-                    | Wire_work.InProgress _
-                    | Wire_work.AwaitingVerification _ ->
-                        Wire_work.check_goal_link_assignable tk)
+                    | Wire_tasks.Todo
+                    | Wire_tasks.Claimed _
+                    | Wire_tasks.InProgress _
+                    | Wire_tasks.AwaitingVerification _ ->
+                        Wire_tasks.check_goal_link_assignable tk)
                 | None -> Ok ()
               in
               match assignable_res with
@@ -925,7 +885,7 @@ let submit_inline_modal ~now (m : Model.t) =
                         else measure_kind
                       in
                       Result.map Option.some
-                        (Wire_work.parse_goal_measure_input
+                        (Wire_goals.parse_goal_measure_input
                            ~kind:effective_kind ~spec:measure_spec)
                 in
                 match measure_res with
@@ -1000,7 +960,7 @@ let submit_inline_modal ~now (m : Model.t) =
               in
               let ws_pair =
                 Option.map
-                  (fun (ws : Wire_work.expected_workspace) ->
+                  (fun (ws : Wire_common.expected_workspace) ->
                     (ws.base_path, ws.masc_root))
                   (expected_workspace_of m)
               in
@@ -1189,13 +1149,11 @@ let submit_inline_modal ~now (m : Model.t) =
                               };
                         };
                     ] ))
-          | Nav.Setup_login_input_form { login_id } -> (
-              (* The input goes to the route that started this login. *)
-              match Runtime_store.setup_login_owner ~login_id m.runtime with
-              | None ->
-                  set_modal_error
-                    "This login is no longer the latest one — start it again"
-              | Some owner ->
+          | Nav.Setup_login_input_form { login_id }
+            when not (Runtime_store.is_setup_login ~login_id m.runtime) ->
+              set_modal_error
+                "This login is no longer the latest one — start it again"
+          | Nav.Setup_login_input_form { login_id } ->
               let trimmed =
                 String.trim
                   (Model.modal_field_value ~key:"setup_login_input" modal)
@@ -1226,9 +1184,9 @@ let submit_inline_modal ~now (m : Model.t) =
                   Cmd.Http_post
                     {
                       epoch = m.epoch;
-                      req = Cmd.Post_setup_login_input { owner; login_id; input };
+                      req = Cmd.Post_setup_login_input { login_id; input };
                     };
-                ] ))
+                ] )
           | Nav.Keeper_control_confirm { keeper; action } -> (
               let typed = String.trim (Model.modal_field_value ~key:"confirm" modal) in
               if not (String.equal typed keeper) then
@@ -1653,7 +1611,7 @@ let submit_inline_modal ~now (m : Model.t) =
               | exception Yojson.Json_error msg ->
                   set_modal_error
                     ("Invalid action JSON: "
-                    ^ Chat_transcript.scrub_secrets_in_text msg))
+                    ^ Chat_secrets.scrub_secrets_in_text msg))
           | Nav.Browser_interact_form { client_id; tab_id; expected_url } ->
               let action =
                 String.lowercase_ascii (Model.modal_field_value ~key:"action" modal)
@@ -1705,35 +1663,6 @@ let submit_inline_modal ~now (m : Model.t) =
                                 };
                           };
                       ] ))
-          | Nav.Setup_login_start_form -> (
-              let integration_id =
-                String.trim
-                  (Model.modal_field_value ~key:"setup_login_integration" modal)
-              in
-              let attempt, runtime = Runtime_store.begin_setup_login m.runtime in
-                ( close_with_inflight_toast
-                    ~msg:
-                      (Say.make
-                         ~ko:("계정 로그인 시작 요청 중: " ^ integration_id)
-                         ~en:("Starting official CLI login for " ^ integration_id))
-                    { m with runtime }
-                , [
-                    Cmd.Http_post
-                      {
-                        epoch = m.epoch;
-                        req =
-                          Cmd.Post_setup_login_start
-                            {
-                              owner = Wire_runtime.Setup_login_person;
-                              attempt;
-                              integration_id;
-                              expected_scope_id = None;
-                              terminal_size =
-                                Wire_runtime.clamp_setup_login_terminal_size
-                                  ~rows:m.viewport.rows ~columns:m.viewport.cols;
-                            };
-                      };
-                  ] ))
           | Nav.Ma_provider_login_form ->
               let integration_id =
                 String.trim
@@ -1756,10 +1685,8 @@ let submit_inline_modal ~now (m : Model.t) =
                         req =
                           Cmd.Post_setup_login_start
                             {
-                              owner = Wire_runtime.Setup_login_person;
                               attempt;
                               integration_id;
-                              expected_scope_id = None;
                               terminal_size =
                                 Wire_runtime.clamp_setup_login_terminal_size
                                   ~rows:m.viewport.rows ~columns:m.viewport.cols;
@@ -1842,32 +1769,33 @@ let submit_inline_modal ~now (m : Model.t) =
                           Cmd.Delete_ma_setup_account_key { provider_account_id };
                       };
                   ] )
-          | Nav.Ma_provider_verify_form { provider_account_id; integration_id } ->
-              let model =
-                String.trim
-                  (Model.modal_field_value ~key:"ma_verify_model" modal)
+          | Nav.Ma_provider_verify_form { provider_account_id; integration_id } -> (
+              let to_choose =
+                Account_check_form.to_choose (Account_store.offer_of ~integration_id m.account)
               in
-              if String.equal model "" then
-                set_modal_error "Model name is required"
-              else (
+              match
+                Result.bind to_choose (fun models -> Account_check_form.chosen ~models modal)
+              with
+              | Error reason -> set_modal_error (Say.resolve m.lang reason)
+              | Ok { model; effort; thinking } -> (
                 match Account_store.begin_verification
-                        ~provider_account_id ~integration_id ~model m.account with
-                | None -> set_modal_error "The provider account changed or is unavailable"
+                        ~provider_account_id ~integration_id ~model ~effort ~thinking m.account with
+                | None -> set_modal_error "The account changed or is unavailable"
                 | Some (request, account) ->
                     ( close_with_inflight_toast
                         ~msg:
                           (Say.make
                              ~ko:
-                               (Printf.sprintf "프로바이더 검증 요청 중 (%s · %s)..."
+                               (Printf.sprintf "계정 검증 요청 중 (%s · %s)..."
                                   provider_account_id model)
                              ~en:
-                               (Printf.sprintf "Verifying provider account (%s · %s)..."
+                               (Printf.sprintf "Checking account (%s · %s)..."
                                   provider_account_id model))
                         { m with account }
                     , [
                         Cmd.Http_post
                           { epoch = m.epoch; req = Cmd.Post_setup_account_verify request };
-                      ] ))
+                      ] )))
           | Nav.Ma_keeper_create_form -> (
               let raw_id = Model.modal_field_value ~key:"ma_keeper_id" modal in
               match Wire_personal_keepers.validate_keeper_id raw_id with
@@ -1898,10 +1826,10 @@ let submit_inline_modal ~now (m : Model.t) =
                       ~msg:
                         (Say.make
                            ~ko:
-                             (Printf.sprintf "런타임 배정 중: %s -> %s" keeper_id
+                             (Printf.sprintf "모델 연결 중: %s -> %s" keeper_id
                                 runtime_id)
                            ~en:
-                             (Printf.sprintf "Assigning runtime: %s -> %s"
+                             (Printf.sprintf "Connecting model: %s -> %s"
                                 keeper_id runtime_id))
                       m
                   , [

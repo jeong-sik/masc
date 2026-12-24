@@ -5,11 +5,21 @@
     slot as a flow of its one candidate, a CLI slot as a one-shot official
     client, and an answer that does not match the schema advances to the next
     slot. A full slot gives its turn to the next slot with a free seat. HTTP
-    preserves each user/assistant role and ordered images. Only HTTP
-    targets advertising image input can take pictures. The one-shot CLI
-    requires text-only user turns. A lane with no usable target reports a
+    preserves each user/assistant role and ordered images. A one-shot CLI
+    can take text-only user turns or a single user turn with pictures.
+    Both transports require image input capability for pictures. A lane
+    with no usable target reports a
     configuration refusal. A future event can retry the original request
     through a newly configured target.
+
+    A [route_guard] compares the ordered admitted slots and the API model of
+    every frozen target before measurement or generation. A mismatch yields
+    [No_admitted_slots] under the request's unconfigured policy.
+    When every slot fails explicit model selection or reports a different
+    model, a guarded request that opted into refusal ends with
+    [Guarded_model_unavailable]. Mixed failures keep their retry semantics.
+    A reroute of an already dispatched guarded turn ends the request with
+    [Guarded_turn_rerouted] without trying another connection.
 
     How the call ends:
     - a slot's answer matches the schema: [answered];
@@ -48,4 +58,14 @@ val authorize_request : base_path:string -> Lane_addon_exact.execution_authority
 
 module For_testing : sig
   val runner : base_path:string -> cli_runner:Keeper_lane_cli_oneshot.runner -> Lane_addon_exact.runner
+  val runner_with_images :
+    base_path:string ->
+    cli_runner:(images:Fusion_official_client.image_input list -> Keeper_lane_cli_oneshot.runner) ->
+    Lane_addon_exact.runner
+  val runner_with_selection :
+    base_path:string ->
+    cli_runner:(images:Fusion_official_client.image_input list ->
+                on_refusal:(string -> Fusion_official_client.model_refusal -> unit) ->
+                Keeper_lane_cli_oneshot.runner) ->
+    Lane_addon_exact.runner
 end

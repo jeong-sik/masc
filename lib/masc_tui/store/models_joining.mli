@@ -17,20 +17,25 @@ val login_told : attempt:int -> Wire_model_login.told -> step
     account is connected, or the one it was for is asked for an answer. *)
 
 val login_ended : attempt:int -> (unit, Say.t) result -> step
-(** No more is told of it. *)
+(** No more is told of it. When its end was not, the server is asked for it once. *)
 
-val login_took : attempt:int -> (unit, Say.t) result -> step
+val login_known :
+  attempt:int -> login:string -> (Wire_model_login.state, Say.t) result -> step
+(** What the server said when it was asked, or why it could not be. *)
+
+val login_took :
+  attempt:int -> Wire_runtime.setup_login_input -> (unit, Say.t) result -> step
 (** Whether what was written reached the client. *)
 
-val login_removed : (unit, Say.t) result -> step
+val login_removed : attempt:int -> service:string -> (unit, Say.t) result -> step
 (** One no account was on, or what kept the server from removing it. The list is
     read again either way: it may be gone by now, or somebody connected it. *)
 
 (** {1 A key and an answer} *)
 
-val key_replaced : account:string -> (unit, Say.t) result -> step
+val key_replaced : attempt:int -> (unit, Say.t) result -> step
 val check_told : attempt:int -> Wire_model_check.event -> step
-val check_ended : attempt:int -> (unit, Say.t) result -> step
+val check_ended : attempt:int -> may_be_asked:bool -> (unit, Say.t) result -> step
 
 (** {1 The models of a server} *)
 

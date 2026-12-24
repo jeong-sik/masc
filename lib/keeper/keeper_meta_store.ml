@@ -61,8 +61,9 @@ let evict_cached_parsed_meta ~path =
 ;;
 
 (** The one durable snapshot write: normal serializer plus atomic durable
-    commit.  The Owner write path ([replace_snapshot]) is its only caller;
-    every reader in this module decodes and never writes. *)
+    commit.  The Owner write path ([replace_snapshot]) is its only caller, and
+    [Keeper_owner_reducer] has refused a meta that would not read back; every
+    reader in this module decodes and never writes. *)
 let snapshot_payload meta = meta |> meta_to_json |> Yojson.Safe.pretty_to_string
 
 let persist_snapshot ?ownership_root path meta =
@@ -349,7 +350,13 @@ let validate_current_meta_file_result path : (unit, current_meta_rejection) resu
        | Error detail -> Error (Not_current detail))
 ;;
 
+(* The Keeper directory also holds each Keeper's databases, locks and logs, so
+   a listing is many times longer than the roster it yields. Reading the names
+   and picking the roster out of them is one pool job: on a fiber of the main
+   domain both would hold every other fiber for as long as the directory is
+   long. The read-only listings below are pool jobs for the same reason. *)
 let persisted_keeper_names_result config =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let dir = keeper_dir config in
   match Safe_ops.list_dir_safe dir with
   | Error e ->
@@ -430,12 +437,14 @@ let persisted_keeper_names_of_entries entries =
 ;;
 
 let persisted_keeper_names_read_only_result config =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
   let* _, entries = retained_root_entries_read_only_result config in
   Ok (persisted_keeper_names_of_entries entries)
 ;;
 
 let persisted_keeper_names_in_base_path_read_only_result ~base_path =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
   let* _, entries =
     retained_root_entries_in_dir_read_only_result
@@ -445,6 +454,7 @@ let persisted_keeper_names_in_base_path_read_only_result ~base_path =
 ;;
 
 let retained_keeper_names_read_only_result config =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
   let* dir, entries = retained_root_entries_read_only_result config in
   let* names =
@@ -569,6 +579,7 @@ let persisted_keeper_for_mention_target config ~mention_target =
 ;;
 
 let configured_keeper_names config =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   Keeper_types_profile.discover_keepers_toml
     (Config_dir_resolver.keepers_dir_for_base_path
        ~base_path:config.Workspace.base_path)
@@ -595,18 +606,17 @@ let declarative_autoboot_enabled_by_default config name =
   with
   | Error _ -> false
   | Ok defaults ->
-    (match defaults.activation_mode with
-     | Some Keeper_activation_mode.Manual -> false
-     | Some (On_demand | Autonomous) | None -> true)
+    Keeper_activation_mode.(
+      restore_owner (effective ~declared:defaults.activation_mode ~stored:None))
 ;;
 
 let autoboot_from_defaults defaults meta =
   match defaults with
   | Error _ -> false
   | Ok (defaults : keeper_profile_defaults) ->
-    (match defaults.activation_mode with
-     | Some mode -> Keeper_activation_mode.restore_owner mode
-     | None -> Keeper_activation_mode.restore_owner meta.activation_mode)
+    Keeper_activation_mode.(
+      restore_owner
+        (effective ~declared:defaults.activation_mode ~stored:(Some meta.activation_mode)))
 ;;
 
 let effective_autoboot_enabled config name meta =

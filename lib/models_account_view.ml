@@ -30,7 +30,9 @@ type account =
   ; enabled : bool
   ; billing : billing
   ; login : string option
+  ; login_command : string option
   ; same_login_as : string list
+  ; scope_id : string option
   ; standing : Runtime_standing.standing option
   ; account_fact_noted_at : float option
   ; usage : usage list
@@ -44,7 +46,7 @@ type t =
   ; start : Runtime_lane.order
   ; accounts : account list
   ; undecided : bool
-  ; offers : Runtime_model_offers.t list
+  ; offers : Runtime_model_offers.service
   }
 
 let is_paid_by_plan (known : Known.t option) =
@@ -70,6 +72,13 @@ let billing_of known (provider : Runtime_schema.provider) login =
       | None ) ) -> Subscription
 ;;
 
+(* Signing in changes nothing for an account that spends a key. *)
+let login_command billing provider =
+  match billing with
+  | Subscription -> Runtime_setup_login_client.terminal_sign_in provider
+  | Api_key | Local -> None
+;;
+
 let amount_of (window : Usage.window) =
   match window.utilization with
   | Fraction used -> Some (Used used)
@@ -82,12 +91,14 @@ let amount_of (window : Usage.window) =
 ;;
 
 (* A limit on something other than model calls says nothing about whether the
-   account answers, except the money it has left. *)
+   account answers, except the money it has left. Display-only booster credit
+   balances sit beside gating limits without keeping calls open when those
+   limits are spent. *)
 let bears_on_calls (role : Usage.window_role) amount =
   match role, amount with
   | (Gates_model_calls | Unclassified_limit), (Used _ | Remaining _) | Counts_other_use, Remaining _
     -> true
-  | Counts_other_use, Used _ -> false
+  | Counts_other_use, Used _ | Display_only_credit, (Used _ | Remaining _) -> false
 ;;
 
 (* A window that has ended since it was reported says what was used before. *)
@@ -146,18 +157,13 @@ let in_catalog (service : Runtime_service.t) =
   | Http name -> Option.is_some (Agent_core.Provider_runtime_binding.find name)
 ;;
 
-(* The services file leaves out some of the services the catalog knows. A server
-   connected by its address is in neither, and is called what its account is
-   called. *)
-let label_of known (service : Runtime_service.t) accounts =
-  match known, accounts with
-  | Some (row : Known.t), _ -> row.label
-  | None, (account : account) :: _ when not (in_catalog service) -> account.label
-  | None, ([] | _ :: _) ->
-    (match Runtime_service.label service with
-     | Some label -> label
-     | None ->
-       Runtime_http_provider_addition.display_name_of_catalog_id (Runtime_service.name service))
+(* A server connected by its address is neither in the services file nor in the
+   catalog, and is called what its account is called. *)
+let label_of known service accounts =
+  match accounts with
+  | (account : account) :: _ when Option.is_none known && not (in_catalog service) ->
+    account.label
+  | [] | _ :: _ -> Known.label service
 ;;
 
 type logins = (string * (Email.account, Email.missing) result) list
@@ -198,17 +204,24 @@ let load ~now (config : Runtime_schema.config) =
   in
   let account_of known places (provider : Runtime_schema.provider) =
     let login = List.assoc_opt provider.id logins in
+    let billing = billing_of known provider login in
     let read = read_of provider.id in
     { name = provider.id
     ; label = provider.display_name
     ; place = place_of places provider.id
     ; enabled = provider.enabled
-    ; billing = billing_of known provider login
+    ; billing
     ; login =
         (match login with
          | Some (Ok { Email.email; _ }) -> Some (Email.to_string email)
          | Some (Error _) | None -> None)
+    ; login_command = login_command billing provider
     ; same_login_as = same_login_as provider.id
+    ; scope_id =
+        (* As [Server_setup_account_login] works it out from the file. *)
+        Option.map
+          Runtime_quota_window.scope_id
+          (Runtime_credential_selection.account_scope provider)
     ; standing =
         Option.bind read (fun (account : Runtime_accounts_view.account) -> account.standing)
     ; account_fact_noted_at =
@@ -242,7 +255,7 @@ let load ~now (config : Runtime_schema.config) =
        ; start = service.start
        ; accounts
        ; undecided = is_undecided service.accounts
-       ; offers = Runtime_model_offers.of_service snapshot service
+       ; offers = Runtime_model_offers.of_service snapshot config service.name
        })
     config.orders.services
 ;;

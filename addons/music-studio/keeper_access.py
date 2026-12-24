@@ -5,9 +5,7 @@ from pathlib import Path
 import sqlite3
 import time
 
-
-# Matches the project's paged track and library views.
-PAGE_SIZE = 20
+from studio_pages import PAGE_SIZE, page_window
 
 
 def enable_wal(db, timeout=5.0):
@@ -85,13 +83,11 @@ class KeeperAccess:
     def _page(self, selected, matched, value, offset):
         with self._reader() as db:
             if db is None:
-                return {"total": 0, "offset": offset, "next_offset": None, "items": []}
+                return page_window([], offset, 0)
             # Both queries must see the same committed set of grants.
             db.execute("BEGIN")
             total, = db.execute(f"SELECT COUNT(*) FROM grants WHERE {matched} = ?", (value,)).fetchone()
             cursor = db.execute(f"SELECT {selected} FROM grants WHERE {matched} = ? "
                                 f"ORDER BY {selected} LIMIT ? OFFSET ?", (value, PAGE_SIZE, offset))
             items = [row[0] for row in cursor]
-        following = offset + len(items)
-        return {"total": total, "offset": offset, "next_offset": following if following < total else None,
-                "items": items}
+        return page_window(items, offset, total)

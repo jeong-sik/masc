@@ -36,10 +36,10 @@ let ( let* ) = Result.bind
 (* A member named twice is not an answer to read one way or the other. *)
 let member key = function
   | `Assoc fields ->
-    (match List.filter_map (fun (name, value) -> if String.equal name key then Some value else None) fields with
-     | [] -> Ok None
-     | [ value ] -> Ok (Some value)
-     | _ :: _ :: _ -> Error (Printf.sprintf "%S appears more than once" key))
+    (match String_assoc.find key fields with
+     | Missing -> Ok None
+     | One value -> Ok (Some value)
+     | Duplicate -> Error (Printf.sprintf "%S appears more than once" key))
   | _ -> Error "not an object"
 
 let required_string key json =
@@ -93,14 +93,14 @@ let contents_of_json json =
   | Some _, Some _ -> Error "a content entry has both text and blob"
   | None, None -> Error "a content entry has neither text nor blob"
 
+let rec read_rows_rev ~read acc = function
+  | [] -> Ok acc
+  | row :: rest ->
+    let* value = read row in
+    read_rows_rev ~read (value :: acc) rest
+
 let all read = function
-  | `List rows ->
-    List.fold_right
-      (fun row acc ->
-        let* acc = acc in
-        let* value = read row in
-        Ok (value :: acc))
-      rows (Ok [])
+  | `List rows -> Result.map List.rev (read_rows_rev ~read [] rows)
   | _ -> Error "not a list"
 
 let prompt_argument_of_json json =

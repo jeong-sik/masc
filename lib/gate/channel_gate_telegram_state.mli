@@ -1,6 +1,15 @@
 (** Telegram connector state owned by the native poll loop; no sidecar status
     file or heartbeat age is used as liveness. Bindings use the shared store. *)
 include Channel_gate_connector.ROWS
+
+val bind_if :
+  still:(Channel_gate_binding_store.binding option -> bool) ->
+  channel_id:string ->
+  keeper_name:string ->
+  actor_name:string ->
+  (unit, Channel_gate_binding_store.mutation_error) result
+(** {!bind} when [still] holds for the channel's row, as
+    {!Channel_gate_binding_store.bind} asks it. *)
 val resolve_keeper_for_channel_result : channel_id:string -> (string option, Channel_gate_binding_store.binding_store_error) result
 val current_bot_user_id : unit -> int64 option
 (** The authenticated bot which owns the current polling cursor, when polling. *)

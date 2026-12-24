@@ -6,20 +6,57 @@ import { orderNamed, type ModelJob } from './model-types'
 import { useModels } from './models-view'
 import { clockWords, jobWords, say } from './words'
 
+interface Gap {
+  readonly says: string
+  /** What fills it: steps of its own, or the length of its answers. `null` where nothing in the row does. */
+  readonly act: { readonly fills: 'steps' | 'length'; readonly words: BilingualCopy } | null
+}
+
+/** What a job needs before it runs, and waiting does not bring. */
+function lackOf({ followsDefault, lacks }: ModelJob): Gap | null {
+  switch (lacks) {
+    case 'OUTPUT_LIMIT':
+      return {
+        says: say('지금은 돌지 않습니다. 답 길이 한도를 적으면 돕니다.', 'It does not run now. It will once its answers have a limit.'),
+        act: { fills: 'length', words: { ko: '답 길이 정하기', en: 'Set the length' } },
+      }
+    case 'MODEL':
+      return {
+        says: say('지금은 돌지 않습니다. 모델을 정하면 돕니다.', 'It does not run now. It will once it has a model.'),
+        act: { fills: 'steps', words: { ko: '모델 고르기', en: 'Choose a model' } },
+      }
+    case 'ABLE_ACCOUNT':
+      return {
+        says: followsDefault
+          ? say('이 순서에는 이 일을 맡을 수 있는 계정이 없습니다.', 'No account in this order can do this job.')
+          : say('이 일을 맡을 수 있는 계정이 없습니다.', 'No account can do this job.'),
+        act: null,
+      }
+    case null:
+    case undefined:
+      return null
+    default: {
+      const unnamed: '%future added value' = lacks
+      void unnamed
+      return {
+        says: say('이 화면이 모르는 까닭으로 돌지 않습니다. 화면을 새로 고치세요.', 'It does not run, for a reason this page does not know. Reload the page.'),
+        act: null,
+      }
+    }
+  }
+}
+
 /**
- * A job that is on and that nobody does now. Either an account comes back, or
- * none of those it calls can do the job, and then waiting does not help. When
- * nothing in the default order answers, the card of that order says so.
+ * A job that is on and that nobody does now: it lacks something, or an account
+ * comes back. When nothing in the default order answers, the card of that order
+ * says so, and while the server runs no settings, the headline does.
  */
 export function StuckLine({ job }: { readonly job: ModelJob }) {
   const { stored, now } = useModels()
   const saved = stored.jobs.find((entry) => entry.name === job.name)
-  if (!saved?.enabled || saved.answersNow || saved.steps.length === 0) return null
-  if (saved.lacks === 'ABLE_ACCOUNT') {
-    return html`<p className="mdl-stuck">${saved.followsDefault
-      ? say('이 순서에는 이 일을 할 수 있는 모델이 없습니다.', 'No model in this order can do this job.')
-      : say('이 일을 할 수 있는 모델이 없습니다. 다른 모델을 더하세요.', 'None of these models can do this job. Add another one.')}</p>`
-  }
+  if (!saved?.enabled || saved.answersNow || saved.steps.length === 0 || !stored.running) return null
+  const lack = lackOf(saved)
+  if (lack) return html`<p className="mdl-stuck">${lack.says}</p>`
   const order = typeof stored.defaultOrder === 'string' ? orderNamed(stored, stored.defaultOrder) : undefined
   if (saved.followsDefault && !order?.answersNow) return null
   const back = typeof saved.resumesAt === 'number' ? clockWords(saved.resumesAt, now) : null
@@ -31,45 +68,12 @@ export function StuckLine({ job }: { readonly job: ModelJob }) {
   `
 }
 
-interface Gap {
-  readonly says: string
-  /** What fills it: steps of its own, or the length of its answers. */
-  readonly fill: 'steps' | 'length'
-  readonly act: BilingualCopy
-}
-
-/**
- * What a job without steps of its own goes by, or what it needs before it runs. `null` until the server has said it.
- * With no order to go by, a job that needs a limit needs a model before that: the server takes no limit without one.
- */
+/** What a job without steps of its own goes by, or what it lacks. `null` until the server has said it. */
 function gapOf(job: ModelJob, order: string | null | undefined): Gap | null {
-  if (job.followsDefault) {
-    return {
-      says: say(`「${order}」 순서를 따릅니다.`, `Follows “${order}”.`),
-      fill: 'steps',
-      act: { ko: '따로 정하기', en: 'Choose its own' },
-    }
-  }
-  const lack = job.lacks === 'OUTPUT_LIMIT' && typeof order !== 'string' ? 'MODEL' : job.lacks
-  switch (lack) {
-    case 'OUTPUT_LIMIT':
-      return {
-        says: say('답 길이 한도를 적으면 돕니다.', 'It runs once its answers have a limit.'),
-        fill: 'length',
-        act: { ko: '답 길이 정하기', en: 'Set the length' },
-      }
-    case 'MODEL':
-      return { says: say('모델을 정하면 돕니다.', 'It runs once it has a model.'), fill: 'steps', act: { ko: '모델 고르기', en: 'Choose a model' } }
-    // Said of steps, and this job has none.
-    case 'ABLE_ACCOUNT':
-    case null:
-    case undefined:
-      return null
-    default: {
-      const unnamed: '%future added value' = lack
-      void unnamed
-      return null
-    }
+  if (!job.followsDefault) return lackOf(job)
+  return {
+    says: say(`「${order}」 순서를 따릅니다.`, `Follows “${order}”.`),
+    act: { fills: 'steps', words: { ko: '따로 정하기', en: 'Choose its own' } },
   }
 }
 
@@ -81,20 +85,21 @@ export function JobGap({ job, writes, onChoose, onLength, register }: {
   readonly onLength: () => void
   readonly register: (element: HTMLElement | null) => void
 }) {
-  const { shown, editable } = useModels()
+  const { shown, mayChange } = useModels()
   const gap = gapOf(job, shown.defaultOrder)
   if (!gap) return null
   const { name } = jobWords(job.name)
-  const asksLength = gap.fill === 'length'
+  const { says, act } = gap
+  const asksLength = act?.fills === 'length'
   return html`
     <div className="mdl-unset">
-      <span className="mdl-hint">${gap.says}</span>
-      ${editable && html`
+      <span className="mdl-hint">${says}</span>
+      ${mayChange && act && html`
         <button
           ref=${register} type="button" className="btn-ghost btn-sm" aria-expanded=${asksLength ? (writes ? 'true' : 'false') : undefined}
-          aria-label=${say(`「${name.ko}」 ${gap.act.ko}`, `${gap.act.en}: “${name.en}”`)}
+          aria-label=${say(`「${name.ko}」 ${act.words.ko}`, `${act.words.en}: “${name.en}”`)}
           onClick=${asksLength ? onLength : onChoose}
-        >${resolveCopy(gap.act)}</button>
+        >${resolveCopy(act.words)}</button>
       `}
     </div>
   `

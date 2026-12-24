@@ -5,7 +5,9 @@
 open Wire_models
 
 type source =
-  | Own_login  (** Of the person who runs the server. *)
+  | Own_login of { variable : string option }
+      (** Of the person who runs the server. With a [variable] the client goes by
+          what that variable of the server holds, and by no login. *)
   | Kept_login of string
       (** Signed in to through MASC, and no account is on it. *)
   | Environment of string  (** The variable that holds the key. *)

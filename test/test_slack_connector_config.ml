@@ -74,7 +74,7 @@ let test_disabled_blocks_outbound () =
           adopt this test's root. *)
        let status =
          Adopted_workspace.with_adopted (Some config_root)
-           (fun () -> State.connector_json ())
+           (fun () -> State.status_json ())
        in
        let field key = Yojson.Safe.Util.member key status in
        check
@@ -89,7 +89,7 @@ let test_disabled_blocks_outbound () =
          (Yojson.Safe.Util.to_bool (field "available"));
        check
          string
-         "connector projection explains disable policy"
+         "status explains the disable policy"
          "Slack connector disabled by [slack] enabled=false"
          (Yojson.Safe.Util.to_string (field "error")))
 ;;

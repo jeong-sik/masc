@@ -53,6 +53,11 @@ val private_mutation_subject : admission -> keeper:string -> string option
     Return the immutable Keeper principal from that same snapshot. A reader
     of a shared Keeper, a PAT or an expired browser session is insufficient. *)
 
+val gate_reviewer : admission -> keeper:string -> Authz_types.User_id.t option
+(** The signed-in human authorized to decide a Gate request. Recheck the
+    original browser request, [CanAdmin] and [Private_mutate] against one
+    current zone snapshot for the Keeper named by the stored request. *)
+
 val manages_operator : admission -> keeper:string -> bool
 (** Judge the initiating request again against the current admin and
     operator Keeper rules in a single published snapshot. *)

@@ -6,7 +6,7 @@ type origin = {
 
 type target = { keeper : string; chat_id : string; origin : origin }
 
-type refusal = Binding_changed | Discord_unconfigured | Discord_rejected
+type refusal = Binding_changed | Discord_unconfigured | Local_request_refused | Discord_rejected
 type state = Sending | Delivered of string | Refused of refusal | Outcome_unknown
 
 val max_files : int
@@ -58,6 +58,6 @@ val decode_origin : message:Yojson.Safe.t -> surface:Yojson.Safe.t -> origin opt
 val equal_target : target -> target -> bool
 val path : request -> string
 val identity : request -> target * string
-val encode : workspace:Wire_work.expected_workspace -> request -> Yojson.Safe.t
+val encode : workspace:Wire_common.expected_workspace -> request -> Yojson.Safe.t
 val decode : request -> Yojson.Safe.t -> (state, string) result
 (** Rejects a receipt that names any other operation, Keeper, row, or origin. *)

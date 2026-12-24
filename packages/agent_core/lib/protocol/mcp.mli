@@ -51,6 +51,12 @@ type t
 type sampling_handler = Mcp_protocol.Sampling.create_message_params ->
   (Mcp_protocol.Sampling.create_message_result, string) result
 
+(** Where a connection parses and prints its messages. The host passes a runner
+    that leaves the calling domain, so a large message does not hold the
+    domain's other fibers. The work is CPU-only, and an exception it raises
+    reaches the caller. Without one the calling fiber does it. *)
+type offload = { offload : 'a. (unit -> 'a) -> 'a }
+
 (** MCP over a caller-owned duplex byte stream. The caller owns process or
     remote-session lifetime, cancellation, and closing both flows. This module
     neither spawns nor signals a process and does not invent a process ID.
@@ -63,6 +69,7 @@ module Channel : sig
     output:Eio.Flow.sink_ty Eio.Resource.t ->
     ?max_response_bytes:int ->
     ?sampling_handler:sampling_handler ->
+    ?offload:offload ->
     unit -> (t, string) result
   (** [input] carries server stdout; [output] carries server stdin.
       A nonpositive byte limit is rejected before using either flow.
@@ -94,6 +101,7 @@ val connect
   -> ?max_response_bytes:int
   -> ?stderr:Eio.Flow.sink_ty Eio.Resource.t
   -> ?sampling_handler:sampling_handler
+  -> ?offload:offload
   -> unit
   -> (t, Error.t) result
 

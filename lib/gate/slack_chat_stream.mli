@@ -12,7 +12,7 @@
 
 (** The agent-session state a call leaves the thread in
     ([agents.sessions.setStatus], [chat.stopStream]'s [session_status]). *)
-type session_status =
+type session_status = Connector_laws.session_status =
   | Session_processing
   | Session_active
   | Session_suspended
@@ -72,6 +72,10 @@ type error =
       (** No Slack verdict: the request failed, the status was not 2xx, or
           the body was not Slack's JSON. *)
 
+val parse_response : Masc_http_client.response -> (Gate_rest_json.t, error) result
+(** A malformed response retains delivery uncertainty. Only an explicit
+    refusal can signal a stopped stream or permit another attempt. *)
+
 val pp_error : Format.formatter -> error -> unit
 
 val keeper_reason : error -> string
@@ -86,6 +90,8 @@ type rate_limit_wait = Slack_rest_client.rate_limit_wait =
   | Return_at_once
 
 val start :
+  ?on_post:(Slack_rest_client.post_state -> unit) ->
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   wait:rate_limit_wait ->
@@ -102,6 +108,7 @@ val start :
     Returns the stream message's [ts]. *)
 
 val append :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   wait:rate_limit_wait ->
@@ -114,6 +121,8 @@ val append :
 (** [chat.appendStream] onto the stream message [ts]. *)
 
 val stop :
+  ?on_post:(Slack_rest_client.post_state -> unit) ->
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   wait:rate_limit_wait ->
@@ -130,6 +139,7 @@ val stop :
     [session_status]. *)
 
 val set_session_status :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   wait:rate_limit_wait ->
@@ -144,6 +154,7 @@ val set_session_status :
     session to [status], optionally setting [title] when creating a session. *)
 
 val rename_session :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   wait:rate_limit_wait ->
@@ -156,36 +167,12 @@ val rename_session :
 (** [agents.sessions.rename] (scope [chat:write]): set the recall title for
     an agent session thread. *)
 
-(** One starter prompt shown in Slack's [agent_view] Messages tab
-    ([assistant.threads.setSuggestedPrompts]). *)
-type suggested_prompt =
-  { title : string
-  ; message : string
-  }
-
-val max_suggested_prompts : int
-(** Maximum number of prompts Slack accepts in one
-    [assistant.threads.setSuggestedPrompts] call (4). *)
-
-val set_suggested_prompts :
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  ?timeout_sec:float ->
-  wait:rate_limit_wait ->
-  token:string ->
-  channel_id:string ->
-  ?title:string ->
-  prompts:suggested_prompt list ->
-  unit ->
-  (unit, error) result
-(** [assistant.threads.setSuggestedPrompts]: set up to {!max_suggested_prompts}
-    dynamic starter prompts for [channel_id], omitting [thread_ts] per Slack's
-    [agent_view] contract. Rejects an empty prompt list without making an HTTP
-    request. *)
+val normalize_session_title : string -> (string, string) result
+(** Canonical single-line session title. Rejects an oversized rename. *)
 
 val session_title_of_prompt : string -> string option
-(** Derive a compact single-line agent session title (at most 80 UTF-8
-    codepoints) from an opening user message. [None] when the message has no
-    non-whitespace text. *)
+(** A single-line opening title up to {!Slack_limits.session_title_chars}.
+    An omitted suffix is marked with an ellipsis. *)
 
 val build_set_session_status_body :
   channel_id:string ->
@@ -211,14 +198,4 @@ module For_testing : sig
     channel_id:string -> thread_ts:string -> title:string -> Yojson.Safe.t
   (** Pure [agents.sessions.rename] JSON payload builder, exposed for unit
       tests. *)
-
-  val build_set_suggested_prompts_body :
-    channel_id:string ->
-    ?title:string ->
-    prompts:suggested_prompt list ->
-    unit ->
-    Yojson.Safe.t
-  (** Pure [assistant.threads.setSuggestedPrompts] JSON payload builder, exposed
-      for unit tests. Omits [thread_ts] and keeps at most
-      {!max_suggested_prompts} non-empty prompts. *)
 end

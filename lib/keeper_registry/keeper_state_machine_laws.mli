@@ -82,3 +82,32 @@ type 'p turn_plan =
 val plan_turn :
   ('a2 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a2) -> (unit -> 'a1 option) ->
   'a2 turn_plan
+
+module Advice :
+ sig
+  type activity =
+  | In_progress
+  | Waiting_empty
+  | Waiting_queued of bool
+  | Not_running
+
+  type blocker =
+  | Effect
+  | Setup
+  | Operator
+
+  type response =
+  | Inspect_effect
+  | Inspect_setup
+  | Inspect_operator_action
+  | Inspect_stop
+  | Inspect_idle
+  | Inspect_stall
+  | Inspect_mismatch
+  | No_response
+
+  val assess : phase -> activity -> response
+
+  val recommend :
+    phase option -> activity -> bool -> bool -> blocker option -> response
+ end

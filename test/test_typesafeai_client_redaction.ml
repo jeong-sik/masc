@@ -102,6 +102,26 @@ let test_failure_bodies_omit_configured_credentials () =
     ; `OK, String.make 1 (Char.chr 255) ]
 ;;
 
+let test_capacity_requires_one_code_at_every_destination () =
+  let module Client = Masc.Typesafeai_client in
+  let refused body : Client.attempt =
+    let destination_uri = "https://example.test" in
+    { destination_uri; model = "m"
+    ; refusal = Http_response_failure { status = 400; destination_uri; body; detail = "" } }
+  in
+  let full = refused {|{"detail":{"error_type":"max_tokens_exceeded"}}|} in
+  let capacity later_attempts =
+    Client.failure_kind {first_attempt = full; later_attempts} = Client.Capacity_refused
+  in
+  Alcotest.(check bool) "every destination reported a full request" true (capacity [full]);
+  List.iter (fun body ->
+    Alcotest.(check bool) "ambiguous or missing capacity evidence" false
+      (capacity [refused body]))
+    [ {|{"detail":{"error_type":"max_tokens_exceeded"},"detail":{}}|}
+    ; {|{"detail":{"error_type":"max_tokens_exceeded","error_type":"max_tokens_exceeded"}}|}
+    ; {|{"detail":{}}|} ]
+;;
+
 let () =
   Alcotest.run
     "typesafeai_client_redaction"
@@ -110,6 +130,8 @@ let () =
             test_transport_diagnostics_preserve_cause_without_configured_credentials
         ; Alcotest.test_case "failure bodies omit configured credentials" `Quick
             test_failure_bodies_omit_configured_credentials
+        ; Alcotest.test_case "capacity needs unique evidence from each destination" `Quick
+            test_capacity_requires_one_code_at_every_destination
         ] )
     ]
 ;;

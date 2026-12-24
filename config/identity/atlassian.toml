@@ -45,3 +45,19 @@ renew_before_sec = 600
 # discovery, so every provider gets it without saying so.
 [authorize_params]
 audience = "api.atlassian.com"
+
+# No url: a call names the site by its cloud id, which is not an address.
+[[works_on]]
+label = "티켓"
+id = "{issueIdOrKey}"
+
+# Confluence. `contentId` is what the v2 server calls it and `pageId` the older one.
+[[works_on]]
+label = "문서"
+id = "{contentId}"
+opaque = true
+
+[[works_on]]
+label = "문서"
+id = "{pageId}"
+opaque = true

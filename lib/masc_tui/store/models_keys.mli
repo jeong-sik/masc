@@ -22,5 +22,9 @@ val press :
 val scroll : int -> Models_store.t -> Models_store.t
 (** Moves by lines, in the list or in what is open over it. *)
 
-val paste : string -> Models_store.t -> Models_store.t
-(** Written where a letter would be written. *)
+type pasted =
+  | Nothing_open  (** Over the list, which takes no text. *)
+  | Taken of Models_store.t  (** Written where a letter would be written. *)
+  | Not_taken  (** What is open takes no text now. *)
+
+val paste : string -> Models_store.t -> pasted

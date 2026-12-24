@@ -5,6 +5,6 @@
 (test
  (name test_msx_worker_sound)
  (modules test_msx_worker_sound)
- (libraries masc.machine_checkpoint masc_test_deps masc.msx_worker masc.msx_lane masc.machine_observation_packet
+ (libraries masc.machine_worker_observation masc.machine_checkpoint masc_test_deps masc.msx_worker masc.msx_lane masc.machine_observation_packet
   masc.machine_configuration masc.lane_addon_call_context
   mcp_protocol mcp_protocol.eio eio eio_main eio.unix yojson unix alcotest ocaml-msx.msx))

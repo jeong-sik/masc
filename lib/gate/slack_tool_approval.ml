@@ -113,19 +113,15 @@ let truncate_codepoints ~limit s =
        | Some cut -> String.sub s 0 cut ^ "…"
        | None -> s)
 
-(* Redact JSON arguments structurally first when valid JSON so sensitive keys
-   are masked leaf-by-leaf before any truncation, then pass through text
-   pattern redaction. *)
+(* The person who presses the button decides on this text, so a mask must not
+   run on into the command behind a secret. *)
+let redact_text = Approval_text_mask.redact ~redact_text:Secret_patterns.redact_text
+
 let redact_args args =
   let trimmed = String.trim args in
   if String.equal trimmed "" then ""
   else
-    match Yojson.Safe.from_string trimmed with
-    | exception Yojson.Json_error _ -> Secret_patterns.redact_text trimmed
-    | json ->
-      Secret_patterns.redact_json_strings json
-      |> Yojson.Safe.to_string
-      |> Secret_patterns.redact_text
+    Approval_text_mask.redact_arguments ~redact_text:Secret_patterns.redact_text trimmed
 
 (* Prevent embedded triple-backticks (including runs of 5+ backticks) in tool
    args from breaking out of a fenced Slack mrkdwn code block and injecting
@@ -193,13 +189,13 @@ let prompt_blocks ~keeper_name ~approval_id ~tool_call_name ~args ~question ~bec
         |> truncate_codepoints ~limit:max_tool_name_codepoints
       in
       let question_clean =
-        Secret_patterns.redact_text question
+        redact_text question
         |> String.trim
         |> escape_mrkdwn
         |> truncate_codepoints ~limit:max_question_codepoints
       in
       let because_clean =
-        Secret_patterns.redact_text because
+        redact_text because
         |> String.trim
         |> escape_mrkdwn
         |> truncate_codepoints ~limit:max_because_codepoints
@@ -238,7 +234,7 @@ let prompt_fallback_text ~tool_call_name ~question =
     |> truncate_codepoints ~limit:max_tool_name_codepoints
   in
   let question_clean =
-    Secret_patterns.redact_text question
+    redact_text question
     |> String.trim
     |> truncate_codepoints ~limit:160
   in
@@ -330,9 +326,6 @@ type refusal =
   | Not_an_operator_keeper
   | No_clicking_user
   | Presser_not_allowed of string
-  | No_user_only_operator
-  | Blank_user_only_operator
-  | Not_the_user_only_operator of { clicking : string; operator_id : string }
 
 type authorization =
   | Authorized
@@ -342,33 +335,20 @@ let refusal_to_string = function
   | Not_an_operator_keeper -> "Slack tool approval is restricted to Operator Keepers"
   | No_clicking_user -> "missing clicking Slack user id"
   | Presser_not_allowed code -> "the presser's Slack link does not allow it: " ^ code
-  | No_user_only_operator ->
-    "Slack tool approval requires [slack] trigger_policy = user_only:<USER_ID>"
-  | Blank_user_only_operator -> "configured user_only operator id is empty"
-  | Not_the_user_only_operator { clicking; operator_id } ->
-    Printf.sprintf "clicking user %s is not the configured user_only operator %s" clicking
-      operator_id
 
 type presser =
-  | Links_not_in_force
   | Linked_and_allowed
   | Not_allowed of string
 
-let authorize_actor ~presser ~only_user_id ~operator_keeper_authorized ~clicking_user_id =
+let authorize_actor ~presser ~operator_keeper_authorized ~clicking_user_id =
   if not operator_keeper_authorized then Unauthorized Not_an_operator_keeper
   else
     let clicking = String.trim clicking_user_id in
     if String.equal clicking "" then Unauthorized No_clicking_user
     else
-      match presser, only_user_id with
-      | Linked_and_allowed, (Some _ | None) -> Authorized
-      | Not_allowed code, (Some _ | None) -> Unauthorized (Presser_not_allowed code)
-      | Links_not_in_force, None -> Unauthorized No_user_only_operator
-      | Links_not_in_force, Some operator_id ->
-        let operator_id = String.trim operator_id in
-        if String.equal operator_id "" then Unauthorized Blank_user_only_operator
-        else if String.equal clicking operator_id then Authorized
-        else Unauthorized (Not_the_user_only_operator { clicking; operator_id })
+      match presser with
+      | Linked_and_allowed -> Authorized
+      | Not_allowed code -> Unauthorized (Presser_not_allowed code)
 
 (* ---- Active prompt registry ---- *)
 
@@ -376,14 +356,15 @@ module String_map = Map.Make (String)
 
 type prompt_settlement =
   | Open
-  | Timed_out_pending_late of { expires_at : float }
+  | Timed_out_pending_late of { expires_at : float; opened : active_prompt }
   | Settled_via_slack of
       { actor : string
       ; outcome_label : string
       }
 
-type active_prompt =
+and active_prompt =
   { approval_id : string
+  ; registration : string option
   ; tool_call_id : string
   ; keeper_name : string
   ; tool_call_name : string
@@ -405,14 +386,15 @@ let reap_expired ~now map =
   String_map.filter
     (fun _ entry ->
        match entry.settlement with
-       | Timed_out_pending_late { expires_at } -> now <= expires_at
+       | Timed_out_pending_late { expires_at; _ } -> now <= expires_at
        | Open | Settled_via_slack _ -> true)
     map
 
 let register_prompt ~approval_id ~tool_call_id ~keeper_name ~tool_call_name
-    ~channel_id ?thread_ts ?message_ts ?now () =
+    ~channel_id ?registration ?thread_ts ?message_ts ?now () =
   let entry =
     { approval_id
+    ; registration
     ; tool_call_id
     ; keeper_name
     ; tool_call_name
@@ -440,32 +422,21 @@ let attach_message_ts ~approval_id ~message_ts =
 let find_prompt ~now ~approval_id =
   match String_map.find_opt approval_id (Atomic.get prompts) with
   | None -> None
-  | Some ({ settlement = Timed_out_pending_late { expires_at }; _ } as entry) ->
+  | Some ({ settlement = Timed_out_pending_late { expires_at; _ }; _ } as entry) ->
     if now <= expires_at then Some entry else None
   | Some ({ settlement = Open | Settled_via_slack _; _ } as entry) -> Some entry
 
-let claim_slack_settlement ~approval_id ~actor ~outcome_label =
+let claim_slack_settlement ~prompt ~actor ~outcome_label =
+  let approval_id = prompt.approval_id in
   cas_update (fun map ->
     match String_map.find_opt approval_id map with
-    | Some ({ settlement = Open; _ } as entry) ->
+    | Some ({ settlement = Open; _ } as entry) when entry == prompt ->
       let updated =
         { entry with settlement = Settled_via_slack { actor; outcome_label } }
       in
       String_map.add approval_id updated map, true
-    | None
-    | Some { settlement = Timed_out_pending_late _ | Settled_via_slack _; _ } ->
+    | None | Some { settlement = Open | Timed_out_pending_late _ | Settled_via_slack _; _ } ->
       map, false)
-
-let update_slack_settlement ~approval_id ~actor ~outcome_label =
-  cas_update (fun map ->
-    match String_map.find_opt approval_id map with
-    | Some ({ settlement = Settled_via_slack _; _ } as entry) ->
-      let updated =
-        { entry with settlement = Settled_via_slack { actor; outcome_label } }
-      in
-      String_map.add approval_id updated map, ()
-    | None | Some { settlement = Open | Timed_out_pending_late _; _ } ->
-      map, ())
 
 let mark_timed_out ~now ~ttl_sec ~approval_id =
   cas_update (fun map ->
@@ -476,7 +447,7 @@ let mark_timed_out ~now ~ttl_sec ~approval_id =
       if ttl_sec > 0.0 then
         let updated =
           { entry with
-            settlement = Timed_out_pending_late { expires_at = now +. ttl_sec }
+            settlement = Timed_out_pending_late { expires_at = now +. ttl_sec; opened = entry }
           }
         in
         String_map.add approval_id updated map, Some entry
@@ -486,12 +457,19 @@ let mark_timed_out ~now ~ttl_sec ~approval_id =
     | Some ({ settlement = Timed_out_pending_late _; _ } as entry) ->
       map, Some entry)
 
-let claim_late_settlement ~now ~approval_id =
+let claim_late_settlement ~now ~prompt =
+  let approval_id = prompt.approval_id in
   cas_update (fun map ->
     let map = reap_expired ~now map in
     match String_map.find_opt approval_id map with
-    | Some { settlement = Timed_out_pending_late { expires_at }; _ }
-      when now <= expires_at ->
+    (* Only the journal can establish that a click belongs to a timeout.
+       The adapter may or may not have observed that timeout yet. Retain
+       the open snapshot across precisely that transition, never a new
+       publication with identical coordinates. *)
+    | Some ({ settlement = Open; _ } as entry) when entry == prompt ->
+      String_map.remove approval_id map, true
+    | Some ({ settlement = Timed_out_pending_late { opened; _ }; _ } as entry)
+      when entry == prompt || opened == prompt ->
       String_map.remove approval_id map, true
     | None
     | Some

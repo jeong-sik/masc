@@ -66,27 +66,27 @@ let test_other_connectors_refuse_discord_fields () =
 ;;
 
 let test_discord_channel_form_keeps_the_default_stance () =
-  check string "legacy body" "channel:C1 -> luna (trigger=inherit unmentioned=passive)"
-    (bind ~connector:discord {|{"channel_id":"C1","keeper_name":"luna"}|});
-  check string "kind and id" "channel:C1 -> luna (trigger=inherit unmentioned=passive)"
+  check string "legacy body" "channel:1001 -> luna (trigger=inherit unmentioned=passive)"
+    (bind ~connector:discord {|{"channel_id":"1001","keeper_name":"luna"}|});
+  check string "kind and id" "channel:1001 -> luna (trigger=inherit unmentioned=passive)"
     (bind ~connector:discord
-       {|{"target_kind":"channel","target_id":"C1","keeper_name":"luna"}|})
+       {|{"target_kind":"channel","target_id":"1001","keeper_name":"luna"}|})
 ;;
 
 let test_discord_server_row_with_a_stance () =
-  check string "server" "server:G1 -> luna (trigger=mention_only unmentioned=ignore)"
+  check string "server" "server:2001 -> luna (trigger=mention_only unmentioned=ignore)"
     (bind ~connector:discord
-       {|{"target_kind":"server","target_id":"G1","keeper_name":"luna","trigger":"mention_only","unmentioned":"ignore"}|});
-  check string "channel with a trigger" "channel:C1 -> luna (trigger=all unmentioned=passive)"
-    (bind ~connector:discord {|{"channel_id":"C1","keeper_name":"luna","trigger":"all"}|});
-  check string "wake is asked for by name" "channel:C1 -> luna (trigger=inherit unmentioned=wake)"
-    (bind ~connector:discord {|{"channel_id":"C1","keeper_name":"luna","unmentioned":"wake"}|});
-  check string "passive by name" "server:G1 -> luna (trigger=inherit unmentioned=passive)"
+       {|{"target_kind":"server","target_id":"2001","keeper_name":"luna","trigger":"mention_only","unmentioned":"ignore"}|});
+  check string "channel with a trigger" "channel:1001 -> luna (trigger=all unmentioned=passive)"
+    (bind ~connector:discord {|{"channel_id":"1001","keeper_name":"luna","trigger":"all"}|});
+  check string "wake is asked for by name" "channel:1001 -> luna (trigger=inherit unmentioned=wake)"
+    (bind ~connector:discord {|{"channel_id":"1001","keeper_name":"luna","unmentioned":"wake"}|});
+  check string "passive by name" "server:2001 -> luna (trigger=inherit unmentioned=passive)"
     (bind ~connector:discord
-       {|{"target_kind":"server","target_id":"G1","keeper_name":"luna","unmentioned":"passive"}|});
-  check string "null and blank inherit" "server:G1 -> luna (trigger=inherit unmentioned=passive)"
+       {|{"target_kind":"server","target_id":"2001","keeper_name":"luna","unmentioned":"passive"}|});
+  check string "null and blank inherit" "server:2001 -> luna (trigger=inherit unmentioned=passive)"
     (bind ~connector:discord
-       {|{"target_kind":"server","target_id":"G1","keeper_name":"luna","trigger":null,"unmentioned":" "}|})
+       {|{"target_kind":"server","target_id":"2001","keeper_name":"luna","trigger":null,"unmentioned":" "}|})
 ;;
 
 let test_discord_refuses_what_it_cannot_read () =
@@ -94,23 +94,44 @@ let test_discord_refuses_what_it_cannot_read () =
     check string body ("error: " ^ expected) (bind ~connector:discord body)
   in
   refused "channel_id cannot be combined with target_kind"
-    {|{"channel_id":"C1","target_kind":"server","target_id":"G1","keeper_name":"luna"}|};
+    {|{"channel_id":"1001","target_kind":"server","target_id":"2001","keeper_name":"luna"}|};
   refused "target_kind is required with target_id"
-    {|{"target_id":"G1","keeper_name":"luna"}|};
+    {|{"target_id":"2001","keeper_name":"luna"}|};
   refused "target_id is required" {|{"target_kind":"server","keeper_name":"luna"}|};
   refused "target_kind must be channel or server"
-    {|{"target_kind":"guild","target_id":"G1","keeper_name":"luna"}|};
+    {|{"target_kind":"guild","target_id":"2001","keeper_name":"luna"}|};
   refused "unmentioned must be ignore, passive or wake"
-    {|{"channel_id":"C1","keeper_name":"luna","unmentioned":"silent"}|};
+    {|{"channel_id":"1001","keeper_name":"luna","unmentioned":"silent"}|};
   refused "channel_id is required" {|{"keeper_name":"luna"}|};
-  refused "keeper_name is required" {|{"channel_id":"C1"}|};
+  refused "keeper_name is required" {|{"channel_id":"1001"}|};
   refused "channel_id must be a string" {|{"channel_id":12,"keeper_name":"luna"}|};
-  refused "body must be a JSON object" {|["C1"]|};
-  match Request.parse_bind ~connector_id:discord (json {|{"channel_id":"C1","keeper_name":"luna","trigger":"sometimes"}|}) with
+  refused "body must be a JSON object" {|["1001"]|};
+  match Request.parse_bind ~connector_id:discord (json {|{"channel_id":"1001","keeper_name":"luna","trigger":"sometimes"}|}) with
   | Error message ->
     check bool "trigger error names the field" true
       (String.length message > 8 && String.equal (String.sub message 0 8) "trigger:")
   | Ok _ -> fail "an unknown trigger must be refused"
+;;
+
+let test_discord_bind_checks_snowflakes () =
+  let rejected body =
+    check bool (Yojson.Safe.to_string body) true
+      (Result.is_error (Request.parse_bind ~connector_id:discord body))
+  in
+  let body fields = `Assoc (("keeper_name", `String "luna") :: fields) in
+  List.iter
+    (fun id ->
+      rejected (body [ "channel_id", `String id ]);
+      List.iter
+        (fun kind ->
+          rejected (body [ "target_kind", `String kind; "target_id", `String id ]))
+        [ "channel"; "server" ];
+      rejected (body [ "channel_id", `String "1001"; "trigger", `String ("user_only:" ^ id) ]))
+    [ "0"; "001"; "C1"; "-1"; "18446744073709551616" ];
+  check string "maximum unsigned ID is exact"
+    "channel:18446744073709551615 -> luna (trigger=user_only:18446744073709551615 unmentioned=passive)"
+    (bind ~connector:discord
+       {|{"channel_id":" 18446744073709551615 ","keeper_name":"luna","trigger":"user_only:18446744073709551615"}|})
 ;;
 
 let test_unbind_forms () =
@@ -135,6 +156,7 @@ let () =
         ; test_case "Discord channel form keeps the default stance" `Quick test_discord_channel_form_keeps_the_default_stance
         ; test_case "Discord server row with a stance" `Quick test_discord_server_row_with_a_stance
         ; test_case "Discord refuses what it cannot read" `Quick test_discord_refuses_what_it_cannot_read
+        ; test_case "Discord checks target and trigger snowflakes" `Quick test_discord_bind_checks_snowflakes
         ] )
     ; "unbind", [ test_case "forms" `Quick test_unbind_forms ]
     ]

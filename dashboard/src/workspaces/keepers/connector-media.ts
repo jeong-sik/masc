@@ -2,12 +2,15 @@ import { decodeAttachmentRef, type AttachmentRef } from '../../api/attachments'
 import { asRecord, asString } from '../../lib/json-coerce'
 import {
   attachmentUrlForId, isWorkspaceAttachmentId, parseWorkspaceRasterMime,
-  WORKSPACE_MEDIA_MAX_BYTES, type WorkspaceRasterMime,
+  type WorkspaceRasterMime,
 } from '../../lib/keeper-media'
 import {
   hasError, operations, serviceLink, type AttachmentResult, type ImageResult, type InlineImage,
   type Registration, type Row, type Template,
 } from './connector-model'
+
+// How many decoded bytes of inline images one result shows.
+const INLINE_IMAGES_MAX_BYTES = 50 * 1024 * 1024
 
 // Reuse the recorded-image decoder and byte ceiling for embedded document
 // artwork and avatars. A URL and a declared media type are not image bytes.
@@ -63,7 +66,7 @@ export function userAudience(block: Row): 'show' | 'skip' | 'invalid' {
 // private MCP envelopes, artifact dereferences or local path interpretation.
 export function inlineImages(entries: unknown[], drive = false): ImageResult | null {
   const images: InlineImage[] = []
-  let remaining = WORKSPACE_MEDIA_MAX_BYTES
+  let remaining = INLINE_IMAGES_MAX_BYTES
   for (const raw of entries) {
     const row = asRecord(raw)
     if (!row || hasError(row)) return null
@@ -104,7 +107,7 @@ function attachment(raw: unknown, browser: boolean, music: boolean) {
     || (row.sha256 !== undefined && row.sha256 !== id.slice(4))
     || (row.artifact !== undefined && row.artifact !== id.slice(4) && row.artifact !== id)) return null
   const ref = decodeAttachmentRef({ ...row, url })
-  if (!ref || ref.bytes <= 0 || ref.bytes > WORKSPACE_MEDIA_MAX_BYTES) return null
+  if (!ref || ref.bytes <= 0) return null
   if (music) {
     const mime = ref.mime_type.toLowerCase()
     if (row.output === 'midi' && mime === 'audio/midi') return { ...ref, filename: 'score.mid' }

@@ -271,6 +271,9 @@ DASHBOARD_BUILD_INPUT_PATHSPECS = (
     "package.json",
     "scripts/build-dashboard-if-needed.sh",
     "scripts/run-local-executable-binding.py",
+    # The music player: its rules, and the arithmetic that cargo builds.
+    "tools/music-rules",
+    "tools/sound",
 )
 
 

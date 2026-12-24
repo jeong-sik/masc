@@ -1,12 +1,4 @@
 
-(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
-
-let existsb f =
-  let rec existsb0 = function
-  | [] -> false
-  | a :: l0 -> (||) (f a) (existsb0 l0)
-  in existsb0
-
 (** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
 
 let filter f =
@@ -241,36 +233,6 @@ module Slot =
        | Leave _ -> (prior, false))
  end
 
-module Handoff =
- struct
-  type 'name decision =
-  | Available
-  | Empty
-  | Duplicate of 'name
-  | Conflict of 'name
-
-  (** val check :
-      ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1 -> bool) -> 'a1 list -> 'a1 list ->
-      'a1 decision **)
-
-  let check equal blank reserved =
-    let rec check0 seen = function
-    | [] -> Available
-    | n :: rest ->
-      if equal n blank
-      then Empty
-      else if existsb (equal n) seen
-           then Duplicate n
-           else if reserved n then Conflict n else check0 (n :: seen) rest
-    in check0
-
-  (** val validate :
-      ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1 -> bool) -> 'a1 list -> 'a1 decision **)
-
-  let validate equal blank reserved =
-    check equal blank reserved []
- end
-
 module Fork =
  struct
   (** val evidence :
@@ -298,7 +260,6 @@ module Authority =
   type use =
   | Pipeline
   | Reply
-  | Delegate
 
   (** val permitted :
       ('a1 -> 'a1 -> bool) -> use -> 'a1 option -> 'a1 option -> bool **)
@@ -312,11 +273,9 @@ module Authority =
     | None ->
       (match calling with
        | Some _ -> false
-       | None ->
-         (match purpose with
-          | Pipeline -> true
-          | Reply -> false
-          | Delegate -> false))
+       | None -> (match purpose with
+                  | Pipeline -> true
+                  | Reply -> false))
 
   type ('sink, 'journal) target =
   | Memory

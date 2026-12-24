@@ -22,19 +22,13 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
         (Say.make ~ko:"사서 기억 복구 (/memory/act)" ~en:"Memory Recovery Act")
   | Nav.Wiki_edit_form ->
       Say.resolve lang (Say.make ~ko:"위키 문서 편집" ~en:"Edit Wiki Page")
-  | Nav.Setup_account_key_form ->
-      Say.resolve lang
-        (Say.make ~ko:"프로바이더 API 키 등록" ~en:"Register Provider API Key")
-  | Nav.Setup_login_start_form ->
-      Say.resolve lang
-        (Say.make ~ko:"공식 CLI 계정 로그인" ~en:"Start Official CLI Login")
   | Nav.Ma_provider_login_form ->
       Say.resolve lang
         (Say.make ~ko:"다중 계정 CLI 로그인" ~en:"Multi-Account CLI Login")
   | Nav.Ma_provider_key_add_form ->
       Say.resolve lang
-        (Say.make ~ko:"개인 프로바이더 API 키 등록"
-           ~en:"Register Personal Provider API Key")
+        (Say.make ~ko:"API 키로 내 계정 연결"
+           ~en:"Connect Your Account with an API Key")
   | Nav.Ma_provider_key_replace_form { provider_account_id; integration_id } ->
       Say.resolve lang
         (Say.make
@@ -57,10 +51,10 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
       Say.resolve lang
         (Say.make
            ~ko:
-             (Printf.sprintf "프로바이더 계정 검증 · %s (%s)" integration_id
+             (Printf.sprintf "계정 검증 · %s (%s)" integration_id
                 provider_account_id)
            ~en:
-             (Printf.sprintf "Verify Provider Account · %s (%s)" integration_id
+             (Printf.sprintf "Check Account · %s (%s)" integration_id
                 provider_account_id))
   | Nav.Ma_keeper_create_form ->
       Say.resolve lang
@@ -68,8 +62,8 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
   | Nav.Ma_keeper_assign_form { keeper_id } ->
       Say.resolve lang
         (Say.make
-           ~ko:("런타임 배정 · " ^ keeper_id)
-           ~en:("Assign Runtime · " ^ keeper_id))
+           ~ko:("모델 연결 · " ^ keeper_id)
+           ~en:("Connect Model · " ^ keeper_id))
   | Nav.Ma_keeper_turn_form { keeper_id; expected_conversation_id } ->
       let target =
         match expected_conversation_id with
@@ -424,8 +418,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Nav.Goal_confirmation_proof
     | Nav.Memory_act_form
     | Nav.Wiki_edit_form
-    | Nav.Setup_account_key_form
-    | Nav.Setup_login_start_form
     | Nav.Ma_provider_login_form
     | Nav.Ma_provider_key_add_form
     | Nav.Ma_provider_key_replace_form _
@@ -536,8 +528,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Goal_confirmation_proof
       | Nav.Memory_act_form
       | Nav.Wiki_edit_form
-      | Nav.Setup_account_key_form
-      | Nav.Setup_login_start_form
       | Nav.Ma_provider_login_form
       | Nav.Ma_provider_key_add_form
       | Nav.Ma_provider_key_replace_form _
@@ -656,7 +646,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                        ~style:crit_st
                        (Grapheme.truncate_to_width ~max_width:padded.w
                           (Glyph.to_utf8 Glyph.Live_failing ^ " "
-                           ^ Chat_transcript.scrub_secrets_in_text err)))
+                           ^ Chat_secrets.scrub_secrets_in_text err)))
               | Some _ | None -> ())
           | Drafts.Btw_sending { keeper; prompt; _ } ->
               draw_btw_header ~style:acc_st ~max_s:0 ("Q: " ^ prompt);
@@ -688,7 +678,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 ignore
                   (Markdown.draw grid ~rect:md_r ~theme ~scroll
                      ~osc8:caps.osc8_hyperlinks
-                     (Chat_transcript.scrub_secrets_in_text buffer))
+                     (Chat_secrets.scrub_secrets_in_text buffer))
               end
           | Drafts.Btw_answered { keeper; prompt; reply } ->
               let max_s = Update_nav.btw_max_scroll model in
@@ -706,7 +696,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 ignore
                   (Markdown.draw grid ~rect:md_r ~theme ~scroll
                      ~osc8:caps.osc8_hyperlinks
-                     (Chat_transcript.scrub_secrets_in_text reply))
+                     (Chat_secrets.scrub_secrets_in_text reply))
               end
           | Drafts.Btw_failed { keeper; prompt; reason } ->
               draw_btw_header ~style:acc_st ~max_s:0 ("Q: " ^ prompt);
@@ -717,7 +707,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                      (Grapheme.truncate_to_width ~max_width:padded.w
                         (Printf.sprintf "%s @%s: %s"
                            (Glyph.to_utf8 Glyph.Live_failing) keeper
-                           (Chat_transcript.scrub_secrets_in_text reason)))))
+                           (Chat_secrets.scrub_secrets_in_text reason)))))
       | Nav.Gate_reject _
       | Nav.Verification_reject _
       | Nav.Harness_overrule _
@@ -731,8 +721,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Goal_confirmation_proof
       | Nav.Memory_act_form
       | Nav.Wiki_edit_form
-      | Nav.Setup_account_key_form
-      | Nav.Setup_login_start_form
       | Nav.Ma_provider_login_form
       | Nav.Ma_provider_key_add_form
       | Nav.Ma_provider_key_replace_form _
@@ -801,8 +789,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             | Nav.Goal_confirmation_proof
             | Nav.Memory_act_form
             | Nav.Wiki_edit_form
-            | Nav.Setup_account_key_form
-            | Nav.Setup_login_start_form
             | Nav.Btw_query
                 | Nav.Gate_reject _
                 | Nav.Verification_reject _
@@ -934,7 +920,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                       let sample =
                         goals
                         |> List.filteri (fun i _ -> i < 4)
-                        |> List.map (fun (g : Wire_work.goal) -> g.id)
+                        |> List.map (fun (g : Wire_goals.goal) -> g.id)
                         |> String.concat ", "
                       in
                       "Goals: " ^ sample
@@ -963,8 +949,8 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   | [] ->
                       Say.resolve lang
                         (Say.make
-                           ~ko:"보유 런타임 없음 ([@] 계정에서 프로바이더 연결 또는 직접 입력)"
-                           ~en:"No owned runtimes loaded (press [@] Account or enter runtime_id)")
+                           ~ko:"고를 수 있는 내 모델이 없습니다 ([@] 계정에서 계정을 연결하세요)"
+                           ~en:"You have no model to choose (connect an account in [@] Account)")
                   | xs ->
                       let sample =
                         xs
@@ -973,7 +959,9 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                                r.runtime_id)
                         |> String.concat ", "
                       in
-                      "[←→] Runtimes: " ^ sample
+                      Say.resolve lang
+                        (Say.make ~ko:("[←→] 내 모델: " ^ sample)
+                           ~en:("[←→] My models: " ^ sample))
                 in
                 ignore
                   (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y
@@ -1025,7 +1013,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                       let line =
                         String.map
                           (function '\r' | '\n' | '\t' -> ' ' | c -> c)
-                          (Chat_transcript.scrub_secrets_in_text line)
+                          (Chat_secrets.scrub_secrets_in_text line)
                       in
                       ignore
                         (Cell_grid.put_text ~clip:er grid ~x:er.x
@@ -1048,7 +1036,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                       | first :: rest ->
                           let n = 1 + List.length rest in
                           let sanitized =
-                            Chat_transcript.scrub_secrets_in_text first
+                            Chat_secrets.scrub_secrets_in_text first
                             |> String.map (function
                                  | '\r' | '\n' | '\t' -> ' '
                                  | c -> c)
@@ -1069,8 +1057,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             | Nav.Goal_confirmation_proof
             | Nav.Memory_act_form
             | Nav.Wiki_edit_form
-            | Nav.Setup_account_key_form
-            | Nav.Setup_login_start_form
             | Nav.Btw_query
                 | Nav.Gate_reject _
                 | Nav.Verification_reject _
@@ -1117,7 +1103,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             match modal.error with
             | Some err ->
                 let clean_err =
-                  Masc_tui_store.Chat_transcript.scrub_secrets_in_text err
+                  Masc_tui_store.Chat_secrets.scrub_secrets_in_text err
                 in
                 ignore
                   (Cell_grid.put_text ~clip:sr grid ~x:padded.x ~y:sy
@@ -1145,7 +1131,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   let glyph =
                     (match kind with
                     | Nav.Keeper_operator_note_form _ ->
-                        Masc_tui_store.Chat_transcript.progress_glyph model
+                        Masc_tui_store.Chat_live_phase.progress_glyph model
                     | _ -> Glyph.Live_working) [@warning "-4"]
                   in
                   ignore

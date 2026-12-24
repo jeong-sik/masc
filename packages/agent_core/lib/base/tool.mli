@@ -72,7 +72,6 @@ val effect_of : effect_contract -> Yojson.Safe.t -> call_effect
 type descriptor
 
 val ordinary_descriptor :
-  ?max_concurrency:int ->
   ?call_effect:effect_contract ->
   Tool_contract.execution_mode ->
   descriptor
@@ -83,24 +82,14 @@ val ordinary_descriptor :
     [Effect_possible].
 
     @since 0.233.0 *)
-val ordinary_descriptor_concurrent_when : ?max_concurrency:int -> (Yojson.Safe.t -> bool) -> descriptor
+val ordinary_descriptor_concurrent_when : (Yojson.Safe.t -> bool) -> descriptor
 
 val ordinary_descriptor_scoped
   :  call_effect:effect_contract
   -> prepare:(sw:Eio.Switch.t -> Yojson.Safe.t -> (scoped_call option, Types.tool_error) result)
   -> descriptor
-
-val ordinary_descriptor_scoped_with_limit
-  :  ?max_concurrency:int
-  -> call_effect:effect_contract
-  -> prepare:(sw:Eio.Switch.t -> Yojson.Safe.t -> (scoped_call option, Types.tool_error) result)
-  -> unit
-  -> descriptor
-(** An ordinary call with independent resource and effect contracts. This
-    bounded variant accepts a positive optional [max_concurrency]. The
-    compatibility constructor [ordinary_descriptor_scoped] delegates with no
-    declared limit. The producer's [call_effect] must cover both its prepared
-    and fallback handlers;
+(** An ordinary call with independent resource and effect contracts. The
+    producer's [call_effect] must cover both its prepared and fallback handlers;
     resource Read claims alone do not prove the whole call read-only.
     Its pure execution mode remains Serial.
     Batch preparation may resolve a scope, then schedule disjoint calls in
@@ -217,11 +206,6 @@ val execute_prepared
     Direct {!execute} retains its ordinary handler and admission behavior. *)
 
 val descriptor : t -> descriptor option
-
-val max_concurrency : t -> int option
-(** The producer-owned positive bound for one call, or [None] for legacy
-    unbounded execution. A batch uses the smallest declared bound without
-    changing durable schedule coordinates. This is not execution permission. *)
 
 (** Execution mode for this call, or [Serial] when no descriptor exists.
 

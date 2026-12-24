@@ -158,18 +158,16 @@ let autoboot_exclusion_reason_of_reads
   match meta, profile with
   | Some { paused = true; _ }, _ -> Some Paused
   | (Some _ | None), Error _ -> None
-  | Some meta, Ok defaults ->
-    (match defaults.activation_mode with
-     | Some (Keeper_activation_mode.On_demand | Autonomous) -> None
-     | Some Keeper_activation_mode.Manual -> Some Declarative_autoboot_disabled
-     | None ->
-       if Keeper_activation_mode.restore_owner meta.activation_mode
-       then None
-       else Some Autoboot_disabled)
-  | None, Ok defaults ->
-    (match defaults.activation_mode with
-     | Some Keeper_activation_mode.Manual -> Some Declarative_autoboot_disabled
-     | Some (Keeper_activation_mode.On_demand | Autonomous) | None -> None)
+  | (Some _ | None), Ok defaults ->
+    let declared = defaults.activation_mode in
+    let stored =
+      Option.map (fun (meta : Keeper_meta_contract.keeper_meta) -> meta.activation_mode) meta
+    in
+    if Keeper_activation_mode.(restore_owner (effective ~declared ~stored))
+    then None
+    else if Option.is_some declared
+    then Some Declarative_autoboot_disabled
+    else Some Autoboot_disabled
 ;;
 
 let autoboot_exclusion_reason ?profile_snapshot config name =
@@ -224,7 +222,6 @@ let autoboot_excluded_keeper_reasons config =
 let apply_default opt current = match opt with Some v -> v | None -> current
 
 (** Same as [apply_default] but both TOML and meta are option-typed. *)
-let apply_default_opt opt current = match opt with Some _ -> opt | None -> current
 
 let profile_defaults_boot_error ~keeper_name error =
   boot_meta_error ~config_error:error Config_invalid
@@ -344,7 +341,8 @@ let ensure_keeper_meta_and_defaults config name =
     (* Re-sync ALL declarative keeper fields from profile/env defaults on bootstrap.
        Persisted meta may have stale values from a previous session;
        Keeper config plus explicit env overrides are the source of truth.
-       Fields where TOML has [Some v] are overwritten; [None] keeps runtime value. *)
+       What each field takes when its key is absent is [declared_or_live]'s
+       answer for the optional ones. *)
     let defaults_result =
       profile_defaults_result_for_config config meta.name
     in
@@ -393,26 +391,26 @@ let ensure_keeper_meta_and_defaults config name =
     | Some e -> Error e
     | None ->
     let target_sandbox_image =
-      apply_default_opt defaults.sandbox_image meta.sandbox_image in
+      declared_or_live defaults defaults.sandbox_image meta.sandbox_image in
     let target_network_mode =
       apply_default defaults.network_mode
         (Keeper_types_profile.default_network_mode_for_profile target_sandbox_profile) in
 
     (* --- Telemetry Feedback --- *)
     let target_tf_enabled =
-      apply_default_opt defaults.telemetry_feedback_enabled meta.telemetry_feedback_enabled in
+      declared_or_live defaults defaults.telemetry_feedback_enabled meta.telemetry_feedback_enabled in
     let target_tf_window =
-      apply_default_opt defaults.telemetry_feedback_window_hours meta.telemetry_feedback_window_hours in
+      declared_or_live defaults defaults.telemetry_feedback_window_hours meta.telemetry_feedback_window_hours in
 
     (* --- Always Approve --- *)
     let target_always_allow =
-      apply_default_opt defaults.always_allow meta.always_allow
+      declared_or_live defaults defaults.always_allow meta.always_allow
     in
     let target_voice_always_allow =
-      apply_default_opt defaults.voice_always_allow meta.voice_always_allow
+      declared_or_live defaults defaults.voice_always_allow meta.voice_always_allow
     in
     let target_masc_tools_enabled =
-      apply_default_opt defaults.masc_tools_enabled meta.masc_tools_enabled
+      declared_or_live defaults defaults.masc_tools_enabled meta.masc_tools_enabled
     in
     let overlayed =
       { meta with

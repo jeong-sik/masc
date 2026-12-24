@@ -297,13 +297,14 @@ let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?ask_discord_origin 
       Some (match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
         Lane_addon_subscription.handle ~access:lane_access ?keeper_caller ~config:ctx.config ~caller:lane_caller args) with
         | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
-        | Error message when Auth_gate.is_keeper_policy_message message ->
+        | Error (Lane_addon_subscription.Policy_rejected message) ->
             Tool_result.make_err ~tool_name:name ~start_time:start
               ~class_:Tool_result.Policy_rejection
               ~effect_disposition:Tool_result.Proven_pre_effect
               message
-        | Error message -> Tool_result.make_err ~tool_name:name ~start_time:start
-            ~class_:Tool_result.Workflow_rejection message)
+        | Error (Lane_addon_subscription.Request_rejected message) ->
+            Tool_result.make_err ~tool_name:name ~start_time:start
+              ~class_:Tool_result.Workflow_rejection message)
   | Some (Tool_schemas_misc.Misc_candle_balance | Tool_schemas_misc.Misc_candle_catalog
       | Tool_schemas_misc.Misc_candle_purchase
       | Tool_schemas_misc.Misc_candle_equip

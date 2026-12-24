@@ -20,4 +20,5 @@ Extraction "keeper_state_machine_laws.ml"
   derive_phase
   update_conditions
   entry_actions_for
-  apply_event.
+  apply_event
+  Advice.recommend.

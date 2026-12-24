@@ -1630,7 +1630,7 @@ let test_codex_resume_overflow_restarts_with_the_address_form () =
    address form in its first request: the fixture refuses the inline form, so
    one thread and one injection show the switch came before any refusal (RFC
    retained-results-carrier-shrinks-to-an-address 5.5). The record is the one
-   a Gate continuation's refused resume leaves ([recovery_failure_of_attempt]),
+   a Gate continuation's refused resume leaves ([session_failure_of_attempt]),
    which the retained receipts that resume injected can cause. *)
 let test_a_codex_start_superseding_a_size_refusal_carries_the_address_form () =
   with_fixture ~overflow_over_injected_bytes:carrier_window_bytes @@ fun ~run ~capture ~reports:_ ->

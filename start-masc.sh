@@ -1,6 +1,6 @@
 #!/bin/bash
 # MASC MCP Server (OCaml) - Shared/full-runtime start script (HTTP/SSE default)
-# Usage: ./start-masc.sh [--print-port] [--stdio] [--http] [--host HOST] [--port PORT] [--base-path PATH|--path PATH]
+# Usage: ./start-masc.sh [--stdio] [--http] [--host HOST] [--port PORT] [--base-path PATH|--path PATH]
 # For dir-local local-dev startup, prefer scripts/run-local.sh.
 
 set -e
@@ -401,6 +401,7 @@ is_worktree_checkout() {
     return 1
 }
 
+# A worktree gets a port of its own. Elsewhere the server resolves its port.
 default_port_for_path() {
     local path="$1"
     local checksum port_range_start port_range_size
@@ -410,10 +411,7 @@ default_port_for_path() {
         port_range_start=9100
         port_range_size=900
         echo $((port_range_start + (checksum % port_range_size)))
-        return 0
     fi
-
-    echo 8935
 }
 
 load_env_file() {
@@ -449,7 +447,7 @@ REPO_ENV_ROOT="$(resolve_repo_env_root)"
 # Caller-provided env must win over repo-local .env/.env.local files.
 for env_name in \
     MASC_KEEPER_AUTONOMOUS_ENABLED \
-    MASC_PORT \
+    MASC_HTTP_PORT \
     MASC_HOST
 do
     preserve_env_override "$env_name"
@@ -466,7 +464,7 @@ fi
 
 for env_name in \
     MASC_KEEPER_AUTONOMOUS_ENABLED \
-    MASC_PORT \
+    MASC_HTTP_PORT \
     MASC_HOST
 do
     restore_env_override "$env_name"
@@ -497,25 +495,20 @@ raise_open_file_limit() {
 
 
 # Default arguments
-PORT="${MASC_PORT:-8935}"
+PORT="${MASC_HTTP_PORT:-}"
 PORT_EXPLICIT=0
-PRINT_PORT_ONLY=0
 WORKTREE_PORT_HINT=""
 HTTP_MODE="true"
 BASE_PATH=""
 HOST="${MASC_HOST:-127.0.0.1}"
 
-if [ -n "${MASC_PORT:-}" ]; then
+if [ -n "$PORT" ]; then
     PORT_EXPLICIT=1
 fi
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
     case $1 in
-        --print-port)
-            PRINT_PORT_ONLY=1
-            shift
-            ;;
         --http)
             HTTP_MODE="true"
             shift
@@ -539,7 +532,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         *)
             echo "Unknown option: $1" >&2
-            echo "Usage: $0 [--print-port] [--stdio] [--http] [--host HOST] [--port PORT] [--base-path PATH|--path PATH]" >&2
+            echo "Usage: $0 [--stdio] [--http] [--host HOST] [--port PORT] [--base-path PATH|--path PATH]" >&2
             echo "Dir-local local-dev launcher: scripts/run-local.sh" >&2
             exit 1
             ;;
@@ -554,14 +547,9 @@ fi
 
 if [ "$PORT_EXPLICIT" != "1" ]; then
     PORT="$(default_port_for_path "$SCRIPT_DIR")"
-    if [ "$PORT" != "8935" ]; then
-        WORKTREE_PORT_HINT="Using worktree-derived default port $PORT for $(basename "$SCRIPT_DIR") (override with MASC_PORT or --port)."
+    if [ -n "$PORT" ]; then
+        WORKTREE_PORT_HINT="Using worktree-derived default port $PORT for $(basename "$SCRIPT_DIR") (override with MASC_HTTP_PORT or --port)."
     fi
-fi
-
-if [ "$PRINT_PORT_ONLY" = "1" ]; then
-    echo "$PORT"
-    exit 0
 fi
 
 if [ -n "$WORKTREE_PORT_HINT" ]; then
@@ -725,7 +713,7 @@ wait_for_port() {
         waited=$((waited + 1))
     done
 }
-if [ "$HTTP_MODE" = "true" ]; then
+if [ "$HTTP_MODE" = "true" ] && [ -n "$PORT" ]; then
     if ! wait_for_port "$PORT"; then
         exit 1
     fi
@@ -738,13 +726,13 @@ else
 fi
 
 # Port guard: abort if another process already holds the port (unless MASC_ALLOW_PORT_REUSE=1).
-if [ "$HTTP_MODE" = "true" ] && [ "${MASC_ALLOW_PORT_REUSE:-0}" != "1" ]; then
+if [ "$HTTP_MODE" = "true" ] && [ -n "$PORT" ] && [ "${MASC_ALLOW_PORT_REUSE:-0}" != "1" ]; then
     existing_pid=$(lsof -ti "tcp:$PORT" -sTCP:LISTEN 2>/dev/null | head -1)
     if [ -n "$existing_pid" ]; then
         existing_cmd=$(ps -p "$existing_pid" -o comm= 2>/dev/null || echo "unknown")
         echo "Error: port $PORT already in use by PID $existing_pid ($existing_cmd)." >&2
         echo "  Kill it first:  kill $existing_pid" >&2
-        echo "  Or use another port:  MASC_PORT=8936 $0" >&2
+        echo "  Or use another port:  MASC_HTTP_PORT=8936 $0" >&2
         exit 1
     fi
 fi
@@ -766,7 +754,7 @@ launch_from_base_path() {
 if [ "$HTTP_MODE" = "true" ]; then
     echo "Starting MASC MCP server (HTTP mode)..." >&2
     echo "  Host: $HOST" >&2
-    echo "  Port: $PORT" >&2
+    echo "  Port: ${PORT:-chosen by the workspace}" >&2
     echo "  Base path: $RESOLVED_BASE_PATH" >&2
     if [ "$RESOLVED_BASE_PATH" != "$BASE_PATH" ]; then
         echo "  Base path (input): $BASE_PATH" >&2
@@ -775,7 +763,7 @@ if [ "$HTTP_MODE" = "true" ]; then
     echo "  MASC dir: $RESOLVED_BASE_PATH/.masc" >&2
     echo "  MCP endpoint: /mcp (absolute origin: transport.http_base_url of runtime.toml)" >&2
     echo "  MCP Accept: application/json, text/event-stream" >&2
-    launch_from_base_path "$SELECTED_EXE" start --host="$HOST" --port="$PORT" --base-path="$RESOLVED_BASE_PATH"
+    launch_from_base_path "$SELECTED_EXE" start --host="$HOST" ${PORT:+--port="$PORT"} --base-path="$RESOLVED_BASE_PATH"
 else
     echo "Starting MASC MCP server (stdio mode)..." >&2
     echo "  Base path: $RESOLVED_BASE_PATH" >&2

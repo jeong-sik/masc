@@ -9,7 +9,6 @@
     [runtimeObservables : RuntimeObservablesSnapshot!],
     [mcpClients : McpClientsSnapshot!],
     [cacheStats : DashboardCacheStats!],
-    [runtimeDefaults : RuntimeDefaultsSnapshot!],
     [taskLoop(window: TaskLoopWindow!) : TaskLoopResult!],
     [harnessHealth(since: String, until: String) : HarnessHealthSnapshot!],
     [tasks : TasksResult!], and [patchbay : PatchbaySnapshot!]) and [Mutation]
@@ -239,6 +238,9 @@ val handle_query :
      bucket_minutes:int ->
      (Model_inference_metrics.aggregate, string) result) ->
   ?reads_keeper:(string -> bool) ->
+  ?keeper_turn_census:
+    (Workspace.config ->
+     (Server_keeper_waiting_inventory.turns_waiting_typed, string) result) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
@@ -283,6 +285,9 @@ val handle_query :
     [Mutation.registerSharedStoragePreset] and [Mutation.removeSharedStorage]
     operate on workspace installations and server-approved host presets
     independently of Keepers.
+    [keeper_turn_census] reads the Keeper census with waiting summaries that
+    [Query.keeperTurns] and [Keeper.activeTurn] answer from; it defaults to
+    {!Server_keeper_waiting_inventory.keeper_turns_by_name}.
     [board_reader] is the caller's Board reader;
     when it is omitted, queries selecting [Query.boardHearths],
     [Query.boardSubBoards], [Query.boardPost], or [Query.boardPosts] fail
@@ -337,6 +342,9 @@ val handle_query_http :
      bucket_minutes:int ->
      (Model_inference_metrics.aggregate, string) result) ->
   ?reads_keeper:(string -> bool) ->
+  ?keeper_turn_census:
+    (Workspace.config ->
+     (Server_keeper_waiting_inventory.turns_waiting_typed, string) result) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
@@ -375,6 +383,9 @@ val handle_request_http :
      bucket_minutes:int ->
      (Model_inference_metrics.aggregate, string) result) ->
   ?reads_keeper:(string -> bool) ->
+  ?keeper_turn_census:
+    (Workspace.config ->
+     (Server_keeper_waiting_inventory.turns_waiting_typed, string) result) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
@@ -404,6 +415,9 @@ val handle_request :
      bucket_minutes:int ->
      (Model_inference_metrics.aggregate, string) result) ->
   ?reads_keeper:(string -> bool) ->
+  ?keeper_turn_census:
+    (Workspace.config ->
+     (Server_keeper_waiting_inventory.turns_waiting_typed, string) result) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
@@ -421,8 +435,8 @@ module For_testing : sig
   val with_memo_load_observer : (string -> unit) -> (unit -> 'a) -> 'a
   (** Observe per-request memoization cache misses ([label] is one of
       ["goals"], ["tasks"], ["task_goal_map"], ["verification_runs"],
-      ["goal_verification_runs"], ["keeper_groups"]). Production never installs
-      an observer. *)
+      ["goal_verification_runs"], ["keeper_groups"], ["keeper_reader"]).
+      Production never installs an observer. *)
 
   val response_cache_hit_count : unit -> int
   (** Total number of generation-stamped response cache hits since process

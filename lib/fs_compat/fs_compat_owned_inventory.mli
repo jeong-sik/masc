@@ -6,22 +6,8 @@ open Fs_compat_owned_file
 
 module Retention_directory :
   sig
-    type t = Fs_compat_internal.Retention_directory.t
-    type io =
-      Fs_compat_internal.Retention_directory.io = {
-      run : 'a. (unit -> 'a) -> 'a;
-    }
-    val with_child : t -> string -> (t -> 'a) -> 'a option
-    val names : t -> string list
-    val fold_children : t -> init:'a -> f:('a -> string -> t -> 'a) -> 'a
-    val descend : t -> string list -> (t -> int) -> int
-    val remove_regular_file : ?older_than:float -> t -> string -> bool
-    val remove_regular_files : ?older_than:float -> t -> string list -> int
-    val unlink_entry : t -> string -> bool
-    val remove_empty_child_checked : t -> string -> bool
-    val remove_empty_child : t -> string -> unit
+    include module type of struct include Fs_compat_internal.Retention_directory end
     val blocking_io : io
-    val with_root : ?io:io -> string -> (t -> 'a) -> 'a option
   end
 
 type owned_inventory_root =

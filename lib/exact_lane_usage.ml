@@ -16,13 +16,12 @@ let to_yojson (usage : t) =
 
 let of_yojson json : (t, string) result =
   let ( let* ) = Result.bind in
-  let module Json = Run_registry_core.Json in
-  let* fields = Json.object_fields json in
-  let* () =
-    Json.exact_fields
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"usage"
       ~required:[ "input_tokens"; "output_tokens"; "cache_creation_input_tokens"; "cache_read_input_tokens" ]
       ~optional:[ "cost_usd" ]
-      fields
+      json
   in
   let int_field name =
     match List.assoc_opt name fields with

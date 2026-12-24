@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decodeActionFeed, decodeSeat, isSeatChange, readWav, screenFit, seatLine, wavChannel } from './machine-spectator-facts'
+import { decodeActionFeed, decodeSeat, isSeatChange, readWav, screenFit, seatLine, wavChannel, type Turn } from './machine-spectator-facts'
 
 describe('decodeActionFeed', () => {
   it('tells a machine without a feed from a feed it cannot read', () => {
@@ -25,26 +25,28 @@ describe('decodeActionFeed', () => {
 })
 
 describe('seat', () => {
-  const read = (controller: string | null, recoverable = false) =>
-    decodeSeat({ name: 'operator', machine: true, controller, controller_recoverable: recoverable, connected: true })
+  const read = (controller: string | null, turn: Turn) =>
+    decodeSeat({ name: 'operator', machine: true, controller, turn, can_move: turn !== 'another', connected: true })
 
   it('names who moves next the way the game room does', () => {
-    expect(seatLine(read(null))).toBe('조종권이 비어 있습니다. 먼저 누르는 사람이 가져갑니다.')
-    expect(seatLine(read('operator'))).toBe('내 차례입니다 (operator)')
-    expect(seatLine(read('goo-yang-bong'))).toBe('goo-yang-bong 님 차례입니다')
-    expect(seatLine(read('goo-yang-bong', true))).toBe('goo-yang-bong 님이 떠났습니다. 먼저 누르는 사람이 이어받습니다.')
+    expect(seatLine(read(null, 'nobody'))).toBe('조종권이 비어 있습니다. 먼저 누르는 사람이 가져갑니다.')
+    expect(seatLine(read('operator', 'you'))).toBe('내 차례입니다 (operator)')
+    expect(seatLine(read('goo-yang-bong', 'another'))).toBe('goo-yang-bong 님 차례입니다')
+    expect(seatLine(read('goo-yang-bong', 'departed'))).toBe('goo-yang-bong 님이 떠났습니다. 먼저 누르는 사람이 이어받습니다.')
   })
 
   it('says when this name left the game room and cannot press', () => {
-    expect(seatLine(decodeSeat({ name: 'operator', machine: true, controller: null, controller_recoverable: false, connected: false })))
+    expect(seatLine(decodeSeat({ name: 'operator', machine: true, controller: null, turn: 'nobody', can_move: false, connected: false })))
       .toBe('이 계정은 게임룸에서 조종 연결을 끊어 누를 수 없습니다.')
   })
 
   it('says nothing before a read or without a machine, and says when the read failed', () => {
     expect(seatLine({ kind: 'unread' })).toBeNull()
-    expect(seatLine(decodeSeat({ name: 'operator', machine: false, controller: null, controller_recoverable: false, connected: true })))
+    expect(seatLine(decodeSeat({ name: 'operator', machine: false, controller: null, turn: null, can_move: false, connected: true })))
       .toBeNull()
-    expect(seatLine(decodeSeat({ name: 'operator', machine: true, controller: 3, controller_recoverable: false, connected: true })))
+    expect(seatLine(decodeSeat({ name: 'operator', machine: true, controller: 3, turn: 'another', can_move: false, connected: true })))
+      .toBe('조종권을 확인하지 못했습니다.')
+    expect(seatLine(decodeSeat({ name: 'operator', machine: true, controller: 'goo-yang-bong', turn: 'mine', can_move: true, connected: true })))
       .toBe('조종권을 확인하지 못했습니다.')
   })
 })

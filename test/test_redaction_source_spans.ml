@@ -249,6 +249,49 @@ let test_token_incremental_source_spans_and_utf8 () =
   check string "1-byte incremental output matches redact_text"
     (S.redact_text input) (S.render_pieces !all_pieces)
 
+(* A character outside ASCII written right against a token, with no space
+   between. Behind it: an ellipsis, a Korean particle, a middle dot, an
+   accented letter. In front of it: characters that end in the three bytes
+   Latin-1 has letters for (0xB5, 0xAA, 0xBA). The token is masked and the
+   character stays whole, in one pass and when the text arrives byte by byte. *)
+let test_a_character_right_against_a_token () =
+  let tokens =
+    [ "sk-abc-123"; "sk-" ^ "ant-api03-ab_cd-ef_12"; "sk_" ^ "test_abc123"; "xoxb-" ^ "1-abc"
+    ; "ghp_abcDEF123"; "mpat_id.0af3"; "AKIA" ^ "IOSFODNN7EXAMPLE"; "ASIA" ^ "IOSFODNN7EXAMPLE" ]
+  in
+  let in_front = [ "값 "; "통"; "ª"; "º" ] in
+  let behind = [ "…"; "이에요"; "·끝"; "é"; "“인용”" ] in
+  let byte_by_byte redaction input =
+    let state = R.create_stream_state ~mode:R.Token_incremental redaction in
+    let streamed = List.concat_map (fun byte ->
+      (R.redact_stream_chunk_mapped state (String.make 1 byte)).pieces)
+      (List.of_seq (String.to_seq input)) in
+    S.render_pieces (streamed @ (R.redact_stream_finish_mapped state).pieces)
+  in
+  List.iter (fun token ->
+    List.iter (fun front ->
+      List.iter (fun text ->
+        let label = front ^ token ^ text in
+        let input = label ^ "\n" in
+        let expected = front ^ "[REDACTED]" ^ text ^ "\n" in
+        let first = String.length front in
+        check string (label ^ " in one pass") expected (S.redact_text input);
+        check mask_testable (label ^ " owns the token's own bytes")
+          [first, first + String.length token, "[REDACTED]"] (masks (S.redact_text_mapped input));
+        check string (label ^ " byte by byte") expected (byte_by_byte R.empty input))
+        behind)
+      in_front)
+    tokens;
+  let header = "통Authorization: " in
+  check string "a header name behind a character" (header ^ "[REDACTED]\n")
+    (S.redact_text (header ^ "Basic opaque-value\n"));
+  (* An exact value is matched on its own bytes, Korean ones included. *)
+  let secret = "비밀-문구-하나-둘" in
+  with_secrets [ secret ] (fun redaction ->
+    let input = "암호는 " ^ secret ^ "이에요\n" and expected = "암호는 [REDACTED]이에요\n" in
+    check string "a Korean exact value in one pass" expected (R.redact_text redaction input);
+    check string "a Korean exact value byte by byte" expected (byte_by_byte redaction input))
+
 let () = run "redaction source spans" ["source authority",[
   test_case "named prefix and Unicode byte offsets" `Quick test_named_prefix_and_unicode;
   test_case "ordered replacements and literal markers" `Quick test_ordered_composition_and_literal_marker;
@@ -257,4 +300,5 @@ let () = run "redaction source spans" ["source authority",[
   test_case "stream watermark and split secret" `Quick test_stream_watermark_across_secret_chunks;
   test_case "bounded exact matches advance the actual cursor" `Quick test_bounded_release_consumes_the_entire_crossing_secret;
   test_case "UTF-8 chunk ownership and bounded release" `Quick test_utf8_chunk_and_bounded_release;
-  test_case "token incremental spans, UTF-8, and PEM+header composition" `Quick test_token_incremental_source_spans_and_utf8]]
+  test_case "token incremental spans, UTF-8, and PEM+header composition" `Quick test_token_incremental_source_spans_and_utf8;
+  test_case "a character right against a token" `Quick test_a_character_right_against_a_token]]

@@ -195,6 +195,8 @@ let rec slot_visits visits = function
 
 let stop_detail : (Librarian_answer.rejection, no_callback_error) Exact_lane_slots.stop -> string =
   function
+  | Exact_lane_slots.Cli_rerouted { runtime_id; _ } ->
+    runtime_id ^ ": the client rerouted the requested turn"
   | Exact_lane_slots.Http_unstartable { slot_id; reason } -> slot_id ^ ": " ^ reason
   | Exact_lane_slots.Http_stopped
       { slot_id; error = Exact.Flow_execution_terminal { cause; prior_rejections = _ } } ->
@@ -358,12 +360,6 @@ let ask_room env (input : room_input) =
   | Lane_unanswered slots -> Ok (Room_result.Room_not_answered { question = room.question; slots })
 ;;
 
-let failed_kind : Read_result.failed -> string = function
-  | Raised -> "raised"
-  | Flow_stopped -> "flow_stopped"
-  | Read_failed -> "read_failed"
-;;
-
 (* The failure's text goes to the structured log; the result carries its
    kind. *)
 let finished ~(place : Librarian_machine.place) ~what ~failed asked =
@@ -372,7 +368,7 @@ let finished ~(place : Librarian_machine.place) ~what ~failed asked =
       ~keeper_name:place.keeper_id
       "librarian %s failed (%s): %s"
       what
-      (failed_kind failure)
+      (Read_result.failed_to_string failure)
       detail;
     failed failure
   in

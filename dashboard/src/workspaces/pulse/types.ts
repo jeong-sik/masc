@@ -2,7 +2,7 @@
  * Pulse Workspace wire models.
  */
 
-import type { DashboardShellGroup } from '../../types/dashboard-execution'
+import type { DashboardShellGroup } from '../../types/keeper-group'
 import type { KeeperGroupName } from '../../lib/keeper-group'
 import type { Observed } from '../../core/resource-cache'
 import type uPlot from 'uplot'
@@ -56,7 +56,8 @@ export interface PulseKeeperRow {
   readonly health: string
   readonly paused: boolean
   readonly keepalive_running: boolean
-  readonly runtime_id: string
+  /** The model order it goes by, or the runtime a person picked. */
+  readonly runtime_id: string | null
   readonly sandbox_profile: string | null
   readonly context_ratio: number | null
   readonly context_tokens: number | null
@@ -111,6 +112,9 @@ export interface PulseShellSnapshot {
 
 export interface PulseKeeperCostRow {
   readonly keeper_name: string
+  /** Some or all of the Keeper's turn records could not be read, so the sums
+   *  leave them out. */
+  readonly records_missing: boolean
   readonly total_cost_usd: number | null
   readonly cost_reported_samples: number
   readonly cost_unreported_samples: number

@@ -170,7 +170,6 @@ let test_a_confirmation_announcement_drops_the_cache () =
     Server_pending_confirm_expiry.For_testing.invalidate_with
       ~enqueue:(fun ~base_path:_ ->
         cached_when_published := Some (Option.is_some (Operator_control_snapshot_cache.peek key)))
-      ~restore:(fun ~base_path:_ -> ())
       ~base_path:"confirm-announce";
     Alcotest.(check (option bool)) "the publication found it dropped" (Some false)
       !cached_when_published)

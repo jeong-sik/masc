@@ -72,7 +72,7 @@ let test_duplicate_snapshot_keys_cannot_replace_host_evidence () = with_store (f
   let path = Filename.concat dir "duplicate.json" in
   let forged = `List [`Assoc ["uri", `String "forged";
     "sha256", `String (String.make 64 'a')]] in
-  let observation = `Assoc ["kind", `String "fusion_run";
+  let observation = `Assoc ["kind", `String "deployment";
     "evidence", `List []; "evidence", forged] in
   let duplicate_observation = envelope "deployment" [observation] in
   let duplicate_root = match envelope "deployment" [] with
@@ -686,7 +686,6 @@ let test_misc_tools_name_the_source_they_move () =
     | Sources.Machine_changed Masc.Machine_lane.Msx -> "msx"
     | Sources.Machine_changed Masc.Machine_lane.Dos -> "dos"
     | Sources.Browser_changed -> "browser"
-    | Sources.Fusion_changed _ -> "fusion"
     | Sources.Tool_completed -> "tool" in
   let activity operation = label (Sources.activity_of_misc_operation operation) in
   check string "stepping the MSX moves its capture" "msx"
@@ -735,255 +734,6 @@ let test_built_in_lanes_offer_what_parse_accepts () =
   check bool "a live document source with its client is accepted" true
     (Result.is_ok (Sources.parse (document Browser_lane.Lane_name.Live)))
 
-let test_fusion_capture_retains_exact_state_across_terminal_change () =
-  with_store (fun dir store ->
-    let reset () =
-      Masc.Board_dispatch.reset_for_test ();
-      Masc.Board.reset_global_for_test () in
-    Masc_test_deps.with_workspace dir @@ fun () ->
-    Fun.protect ~finally:reset
-      (fun () ->
-        reset ();
-        let registry = Fusion_run_registry.create ~path:(Filename.concat dir "fusion-runs.jsonl") () in
-        (match Fusion_run_registry.install_global registry with
-         | Ok () -> () | Error _ -> fail "source fixture registry already installed");
-        let run_id = "fusion-capture-" ^ Store.digest dir in
-        Fusion_run_registry.register_running registry ~run_id
-          ~keeper:"fixture" ~preset:"default" ~roster:Fusion_types.preset_roster
-          ~topology:Fusion_types.Simple ~started_at:1.;
-        let read () = require (Sources.acquire ~read_browser_document:no_browser ~access:(Sources.Keeper "fixture") ~store ~package:(package dir 16384)
-          ~resolve_machine_output:(fun _ -> Error "no attached machine fixture") ~resolve_lane_output:(fun ~installation_id:_ -> Error "unused")
-          ~binding:(binding [`Assoc ["source_id",`String "fusion";
-            "kind",`String "fusion_run";"run_id",`String run_id]]))
-          |> list |> List.hd |> member "observations" |> list |> List.hd in
-        List.iter (fun access ->
-        let denied = require (Sources.acquire ~read_browser_document:no_browser ~access
-          ~store ~package:(package dir 16384)
-          ~resolve_machine_output:(fun _ -> Error "no attached machine fixture") ~resolve_lane_output:(fun ~installation_id:_ -> Error "unused")
-          ~binding:(binding [`Assoc ["source_id",`String "fusion";
-            "kind",`String "fusion_run";"run_id",`String run_id]]))
-          |> list |> List.hd in
-        check bool "another Keeper cannot capture a Fusion run" false
-          (member "complete" denied |> Yojson.Safe.Util.to_bool);
-        check int "denied source exposes no run or Board evidence" 0
-          (member "observations" denied |> list |> List.length))
-          [Sources.Keeper "another-keeper"; Sources.Unauthenticated];
-        let authorize run_id = Sources.authorize ~access:(Sources.Keeper "another-keeper")
-          (binding [`Assoc ["source_id",`String "fusion";"kind",`String "fusion_run";
-            "run_id",`String run_id]]) in
-        check (result unit string) "foreign and unknown Fusion IDs have one denial"
-          (authorize run_id) (authorize (run_id ^ "-missing"));
-        let first = read () in
-        let rejected_store = Store.create ~root:(Filename.concat dir "rejected-envelope") in
-        let detail_bytes = String.length (Yojson.Safe.to_string (member "detail" first)) in
-        check int "array serialization reserves exactly the detail plus brackets"
-          (detail_bytes + String.length "[]")
-          (String.length (Yojson.Safe.to_string (`List [member "detail" first])));
-        let rejected = require (Sources.acquire ~read_browser_document:no_browser ~access:(Sources.Keeper "fixture")
-          ~store:rejected_store ~package:(package dir
-            (String.length (Yojson.Safe.to_string (`List [member "detail" first]))))
-          ~resolve_machine_output:(fun _ -> Error "no attached machine fixture") ~resolve_lane_output:(fun ~installation_id:_ -> Error "unused")
-          ~binding:(binding [`Assoc ["source_id",`String "fusion";
-            "kind",`String "fusion_run";"run_id",`String run_id]]))
-          |> list |> List.hd in
-        check bool "whole envelope that cannot fit remains incomplete" false
-          (member "complete" rejected |> Yojson.Safe.Util.to_bool);
-        check string "detail fits but its enclosing observation is refused"
-          "Fusion observation exceeds the available source ingress envelope"
-          (member "detail" rejected |> text);
-        check bool "rejected envelope writes no orphan capture blob" false
-          (Sys.file_exists (Filename.concat (Store.root rejected_store) "evidence"));
-        let reference = member "evidence" first |> list |> List.hd |> own_reference in
-        let frozen = require (Store.read_blob store reference) in
-        check string "captures exact registered run" run_id
-          (first |> member "detail" |> member "run" |> member "run_id" |> text);
-        Fusion_run_registry.mark_completed registry ~run_id
-          ~outcome:(Fusion_run_registry.Failed {reason="fixture failure";code="fixture"});
-        let terminal = read () in
-        check string "captures terminal failure" "failed"
-          (terminal |> member "detail" |> member "run" |> member "status" |> text);
-        for index = 1 to Fusion_run_registry.max_completed_retained do
-          let newer = run_id ^ "/newer/" ^ string_of_int index in
-          Fusion_run_registry.register_running registry ~run_id:newer ~keeper:"foreign"
-            ~preset:"default" ~roster:Fusion_types.preset_roster ~topology:Fusion_types.Simple
-            ~started_at:(float_of_int index +. 10.);
-          Fusion_run_registry.mark_completed registry ~run_id:newer ~outcome:Fusion_run_registry.Succeeded
-        done;
-        check bool "delayed source target has left the recent cache" true
-          (Option.is_none (Fusion_run_registry.get registry ~run_id));
-        let delayed_terminal = read () in
-        check string "delayed observer reads durable exact terminal failure" "failed"
-          (delayed_terminal |> member "detail" |> member "run" |> member "status" |> text);
-        check string "durable fallback retains original owner" "fixture"
-          (delayed_terminal |> member "detail" |> member "run" |> member "keeper" |> text);
-        check bool "eviction does not transfer access to a foreign Keeper" true
-          (Result.is_error (authorize run_id));
-        Fusion_run_registry.register_running registry ~run_id ~keeper:"replacement-owner"
-          ~preset:"default" ~roster:Fusion_types.preset_roster ~topology:Fusion_types.Simple
-          ~started_at:1000.;
-        check bool "reused id denies former owner's retained source access" true
-          (Result.is_error (Sources.authorize ~access:(Sources.Keeper "fixture")
-            (binding [`Assoc ["source_id",`String "fusion";"kind",`String "fusion_run";
-              "run_id",`String run_id]])));
-        check string "old running capture is still frozen" frozen
-          (require (Store.read_blob store reference));
-        check bool "observed actor is not the requested Keeper" true
-          (member "actor" terminal=`Null);
-        List.iteri (fun index (producer, author) ->
-          let reused_run = run_id ^ "/reused/" ^ string_of_int index in
-          let origin : Masc.Board.post_origin = {turn_ref=None;source=Some "fusion";
-            fusion_run_id=Some reused_run;fusion_producer = Some (Result.get_ok (Masc.Board.Agent_id.of_string producer))} in
-          let post = match Masc.Board_dispatch.create_post_once_by_fusion_run_id
-              ~fusion_run_id:reused_run ~author:producer ~content:"private foreign transcript"
-              ~meta_json:(`Assoc ["prompt",`String "private foreign prompt"])
-              ~post_kind:Masc.Board.System_post ~visibility:Masc.Board.Unlisted ~ttl_hours:0 ~origin () with
-            | Ok (Masc.Board.Post_created creation) -> creation.post
-            | Ok (Masc.Board.Post_already_present _) -> fail "fresh fixture reused an existing Fusion post"
-            | Error error -> fail (Masc.Board.Post_publication_failure.to_string error) in
-          let transferred = match Masc.Board_dispatch.update_post
-              ~post_id:(Masc.Board.Post_id.to_string post.id) ~editor:producer
-              ~content:"private foreign transcript" ~new_author:author () with
-            | Ok post -> post
-            | Error error -> fail (Masc.Board.show_board_error error) in
-          check string "public transfer reaches the intended current author" author
-            (Masc.Board.Agent_id.to_string transferred.author);
-          check (option string) "public transfer retains the original producer"
-            (Some producer)
-              (Option.bind transferred.origin (fun origin ->
-                   Option.map Masc.Board.Agent_id.to_string origin.fusion_producer));
-          Fusion_run_registry.register_running registry ~run_id:reused_run
-            ~keeper:"fixture" ~preset:"default" ~roster:Fusion_types.preset_roster
-            ~topology:Fusion_types.Simple ~started_at:2.;
-          let captured = require (Sources.acquire ~read_browser_document:no_browser ~access:(Sources.Keeper "fixture")
-            ~store ~package:(package dir 16384)
-            ~resolve_machine_output:(fun _ -> Error "no attached machine fixture") ~resolve_lane_output:(fun ~installation_id:_ -> Error "unused")
-            ~binding:(binding [`Assoc ["source_id",`String "fusion";
-              "kind",`String "fusion_run";"run_id",`String reused_run]])) |> list |> List.hd in
-          check bool "foreign Board provenance refuses host capture" false
-            (member "complete" captured |> Yojson.Safe.Util.to_bool);
-          check int "no foreign prompt or transcript crosses package boundary" 0
-            (member "observations" captured |> list |> List.length))
-          ["foreign", "fixture"; "fixture", "foreign"];
-        (* A missing producer with a run ID is rejected at creation and by the
-           persisted decoder. Test that boundary without inventing a stored row. *)
-        let rejected_run = run_id ^ "/missing-producer" in
-        let origin : Masc.Board.post_origin = {turn_ref=None;source=Some "fusion";
-          fusion_run_id=Some rejected_run;fusion_producer=None} in
-        let path = Masc.Board.persist_path (Masc.Board.global ()) in
-        let bytes () = In_channel.with_open_bin path In_channel.input_all in
-        let before = bytes () in
-        (match Masc.Board_dispatch.create_post ~author:"fixture"
-            ~content:"private foreign transcript"
-            ~meta_json:(`Assoc ["prompt",`String "private foreign prompt"])
-            ~post_kind:Masc.Board.System_post ~visibility:Masc.Board.Unlisted ~ttl_hours:0 ~origin () with
-         | Ok _ -> fail "missing producer unexpectedly published a post"
-         | Error failure ->
-           (match Masc.Board.Post_publication_failure.cause failure with
-            | Masc.Board.Post_publication_failure.Board_error (Masc.Board.Validation_error _) -> ()
-            | Board_error error -> fail (Masc.Board.show_board_error error)
-            | Raised error -> fail (Printexc.to_string error));
-           (match Masc.Board.Post_publication_failure.effect_disposition failure with
-            | Failure_effect.Proven_pre_effect -> ()
-            | Proven_post_effect | Effect_outcome_unknown ->
-              fail "missing producer refusal lost its pre-effect proof");
-           check bool "missing producer has no committed publication receipt" true
-             (Option.is_none (Masc.Board.Post_publication_failure.committed failure)));
-        check string "missing producer preserves actual posts bytes" before (bytes ());
-        check bool "missing producer creates no origin-index entry" true
-          (Option.is_none (Masc.Board_dispatch.find_post_by_run_id ~reader:Masc_board_handlers.Board_access.Operator ~run_id:rejected_run)) ))
-
-let test_fusion_binding_targets_only_exact_run () =
-  let source run_id = `Assoc ["source_id",`String "fusion";
-    "kind",`String "fusion_run";"run_id",`String run_id] in
-  let interest = require (Sources.refresh_interest (binding [source "run-one"])) in
-  check bool "exact update wakes this source" true
-    (Sources.interested interest (Sources.Fusion_changed "run-one"));
-  check bool "another run does not wake this source" false
-    (Sources.interested interest (Sources.Fusion_changed "run-two"));
-  check bool "tool completions do not wake Fusion" false
-    (Sources.interested interest Sources.Tool_completed);
-  let file_interest = require (Sources.refresh_interest (binding [`Assoc [
-    "source_id",`String "file";"kind",`String "snapshot_file";
-    "path",`String "/retained/snapshot.json"]])) in
-  check bool "Fusion updates do not wake unrelated file watchers" false
-    (Sources.interested file_interest (Sources.Fusion_changed "run-one"));
-  check bool "generic tool activity still refreshes files" true
-    (Sources.interested file_interest Sources.Tool_completed);
-  let bad = `Assoc ["source_id",`String "fusion";"kind",`String "fusion_run";
-    "run_id",`String "run-one";"path",`String "/guessed"] in
-  check bool "unknown fields rejected" true
-    (Result.is_error (Sources.parse (binding [bad])));
-  check bool "unknown run is unavailable, not fabricated" true
-    (with_store (fun dir store ->
-       let sources = require (Sources.acquire ~read_browser_document:no_browser ~access:Sources.Operator_configuration ~store ~package:(package dir 16384)
-         ~resolve_machine_output:(fun _ -> Error "no attached machine fixture") ~resolve_lane_output:(fun ~installation_id:_ -> Error "unused")
-         ~binding:(binding [source "definitely-unregistered-fusion-run"])) in
-       match list sources with
-       | [captured] -> member "complete" captured = `Bool false
-           && member "observations" captured = `List []
-       | _ -> false))
-
-let test_fusion_envelope_overflow_does_not_retain_or_remove_blobs () =
-  with_store (fun dir store ->
-    let reset () =
-      Masc.Board_dispatch.reset_for_test ();
-      Masc.Board.reset_global_for_test () in
-    Masc_test_deps.with_workspace dir @@ fun () ->
-    Fun.protect ~finally:reset
-      (fun () ->
-        reset ();
-        let registry = Fusion_run_registry.global () in
-        let run_id = "fusion-envelope-" ^ Store.digest dir in
-        Fusion_run_registry.register_running registry ~run_id
-          ~keeper:"fixture" ~preset:"default" ~roster:Fusion_types.preset_roster
-          ~topology:Fusion_types.Simple ~started_at:1.;
-        let change_reason marker = Fusion_run_registry.mark_completed registry ~run_id
-          ~outcome:(Fusion_run_registry.Failed {reason=String.make 4096 marker;code="fixture"}) in
-        change_reason 'a';
-        let read cap = require (Sources.acquire ~read_browser_document:no_browser ~access:(Sources.Keeper "fixture")
-          ~store ~package:(package dir cap)
-
-          ~resolve_machine_output:(fun _ -> Error "no attached machine fixture") ~resolve_lane_output:(fun ~installation_id:_ -> Error "unused")
-          ~binding:(binding [`Assoc ["source_id",`String "fusion";
-            "kind",`String "fusion_run";"run_id",`String run_id]])) in
-        let admitted = read 16384 |> list |> List.hd in
-        let observation = member "observations" admitted |> list |> List.hd in
-        let reference = member "evidence" observation |> list |> List.hd |> own_reference in
-        let frozen = require (Store.read_blob store reference) in
-        check bool "preflight and persisted content addresses agree" true
-          (Store.blob_reference frozen = reference);
-        let inner_size = String.length frozen in
-        let cap = inner_size + 2 in
-        check bool "only full envelope exceeds the single source array capacity" true
-          (String.length (Yojson.Safe.to_string admitted) + 2 > cap);
-        let blob_names () =
-          let rec walk acc dir =
-            Array.fold_left (fun acc name ->
-              let full = Filename.concat dir name in
-              if Sys.is_directory full then walk acc full
-              else name :: acc)
-              acc (Sys.readdir dir)
-          in
-          walk [] (Filename.concat (Store.root store) "evidence")
-          |> List.sort String.compare in
-        let before = blob_names () in
-        List.iter (fun marker ->
-          (* Equal-sized changes guarantee distinct detail blobs without a clock
-             sleep, even when all acquisitions occur in the same second. *)
-          change_reason marker;
-          let result = read cap in
-          check bool "unavailable fallback still fits the complete ingress envelope" true
-            (String.length (Yojson.Safe.to_string result) <= cap);
-          let rejected = list result |> List.hd in
-          check bool "an oversized source is explicitly unavailable" true
-            (member "complete" rejected = `Bool false && member "observations" rejected = `List []);
-          check string "inner detail fits but complete capture is refused before retention"
-            "Fusion observation exceeds the available source ingress envelope"
-            (member "detail" rejected |> text);
-          check (Alcotest.list string) "rejected captures create no orphan blobs" before (blob_names ());
-          check string "previous retained evidence remains readable" frozen
-            (require (Store.read_blob store reference))) ['a';'b';'c']))
-
 let () = run "Lane source provenance" ["acquisition", [
   test_case "machine sources require a current attached worker" `Quick test_machine_source_requires_current_worker;
   test_case "a PNG blob is a .png file named lane-png" `Quick test_png_blob_is_a_png_file;
@@ -992,12 +742,6 @@ let () = run "Lane source provenance" ["acquisition", [
   test_case "a machine capture requires a declared sound" `Quick test_machine_capture_requires_a_declared_sound;
   test_case "completed input identity preserves output, mapping and failure" `Quick
     test_completed_port_refresh_identity_preserves_status_and_output;
-  test_case "Fusion envelope overflow creates no orphan and preserves existing evidence" `Quick
-    test_fusion_envelope_overflow_does_not_retain_or_remove_blobs;
-  test_case "Fusion captures retain earlier state across terminal updates" `Quick
-    test_fusion_capture_retains_exact_state_across_terminal_change;
-  test_case "Fusion bindings target exact run updates and preserve unavailable coverage" `Quick
-    test_fusion_binding_targets_only_exact_run;
   test_case "activity follows declared typed sources" `Quick test_source_activity_does_not_infer_ownership;
   test_case "native input ledger is captured and retained with frame identity" `Quick test_native_input_history_is_frozen_with_capture;
   test_case "DOS capture retains the machine's history" `Quick test_dos_capture_retains_the_machines_history;

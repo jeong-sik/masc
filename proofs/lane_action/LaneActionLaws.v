@@ -35,6 +35,23 @@ Inductive package_status :=
   | Package_failed_before_effect
   | Package_outcome_unknown.
 
+(** What a worker observed about the writes or sends of one action.
+    A successful read, or replay of a recorded result, needs no new
+    transfer. A write is complete only after the required syncs. *)
+Inductive transfer :=
+  | Not_attempted
+  | Started
+  | Completed.
+
+(** [has_result] means the requested answer is available. A prepared
+    answer cannot confirm a transfer that did not finish. *)
+Definition worker_status (io : transfer) (has_result : bool) : package_status :=
+  match io, has_result with
+  | Not_attempted, false => Package_failed_before_effect
+  | Started, _ | Completed, false => Package_outcome_unknown
+  | Not_attempted, true | Completed, true => Package_confirmed
+  end.
+
 (** What can happen to a stored receipt.
 
     - [Dispatch_recorded]: the Running record is on disk. The worker is called
@@ -160,6 +177,27 @@ Definition confirmed_answer : event := Package_answered Package_confirmed.
 Definition no_effect_answer : event := Package_answered Package_failed_before_effect.
 
 (** * What holds *)
+
+Theorem no_effect_requires_no_transfer io answer :
+  worker_status io answer = Package_failed_before_effect <->
+  io = Not_attempted /\ answer = false.
+Proof. destruct io, answer; simpl; intuition congruence. Qed.
+
+Theorem confirmed_requires_answer_and_finished_io io answer :
+  worker_status io answer = Package_confirmed <->
+  answer = true /\ io <> Started.
+Proof. destruct io, answer; simpl; intuition congruence. Qed.
+
+Theorem an_interrupted_transfer_leaves_an_unknown_receipt answer :
+  next Running (Package_answered (worker_status Started answer)) =
+    Some Outcome_unknown.
+Proof. destruct answer; reflexivity. Qed.
+
+Theorem a_lost_result_after_a_transfer_is_unknown io :
+  io <> Not_attempted ->
+  next Running (Package_answered (worker_status io false)) =
+    Some Outcome_unknown.
+Proof. destruct io; intros H; [contradiction | reflexivity | reflexivity]. Qed.
 
 Theorem only_a_request_without_a_receipt_is_taken kept same_caller same_input :
   admission_of kept same_caller same_input = Take_new <-> kept = false.

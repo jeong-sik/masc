@@ -434,23 +434,37 @@ let private_file_transaction_map f = function
     Private_file_failed_with_cleanup_failure { error; cleanup_failure }
 ;;
 
+(* A lock belongs to the open file, and a child that this process has forked
+   but that has not reached exec yet holds a copy of every descriptor. Close
+   alone would leave the lock with that copy, and the next try-lock on the
+   same path would be refused as if another process held it. An unlock that
+   fails leaves what close alone did before. *)
+let private_jsonl_unlock_and_close ~close_fd fd =
+  (try Storage_file_lock.unlock fd with Unix.Unix_error _ -> ());
+  close_fd fd
+;;
+
 let private_jsonl_with_fd_outcome ~close_operation ~close_fd fd f =
+  let close () =
+    private_jsonl_capture close_operation (fun () ->
+      private_jsonl_unlock_and_close ~close_fd fd)
+  in
   match f () with
   | Ok value ->
-    (match private_jsonl_capture close_operation (fun () -> close_fd fd) with
+    (match close () with
      | Ok () -> Private_file_succeeded value
      | Error cleanup_failure ->
        Private_file_succeeded_with_cleanup_failure
          { value; cleanup_failure })
   | Error error ->
-    (match private_jsonl_capture close_operation (fun () -> close_fd fd) with
+    (match close () with
      | Ok () -> Private_file_failed error
      | Error cleanup_failure ->
        Private_file_failed_with_cleanup_failure
          { error; cleanup_failure })
   | exception exception_ ->
     let backtrace = Printexc.get_raw_backtrace () in
-    (match private_jsonl_capture close_operation (fun () -> close_fd fd) with
+    (match close () with
      | Ok () -> Printexc.raise_with_backtrace exception_ backtrace
      | Error cleanup_failure ->
        let combined, combined_backtrace =
@@ -701,7 +715,7 @@ let private_jsonl_validate_open_binding ~operation ~path fd =
 let try_lock_whole_file fd = Storage_file_lock.try_lock fd Exclusive
 
 (* The caller owns the canonical data-path mutex. The stable descriptor
-   keeps the file lock until the transaction closes it. *)
+   keeps the file lock until the transaction unlocks and closes it. *)
 let private_jsonl_with_stable_lock_fd_under_mutex ?wait_and_revalidate ~io ~success ~dir ~path f =
   let lock_path = private_jsonl_lock_path path in
   match private_jsonl_open_stable_lock lock_path with

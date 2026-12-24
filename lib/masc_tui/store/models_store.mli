@@ -4,6 +4,13 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+type setback = {
+  what : Models_setback.t;
+  is_earlier : bool;  (** Of something chosen before the panel was opened. *)
+}
+
+type connected = { account : string; since : Models_check.since }
+
 type t = private {
   settings : Wire_models.t Observed.t;
   read_at : float option;
@@ -11,21 +18,31 @@ type t = private {
   wake_at : float option;
       (** When the first resting thing comes back, in Unix seconds. No notice
           comes then, so the settings are read once. *)
-  folds : Models_rows.folds;
-  row : Models_rows.t option;  (** [None] on a list with no line. *)
-  index : int;  (** Where [row] is, for when it is gone. *)
+  place : Models_place.t;
   panel : Models_panel.t option;
+  setback : setback option;
+      (** Said in [panel] and gone with it. Without a panel to say it in, the
+          change stops in [save]. *)
   told : Say.t option;  (** Why the last key changed nothing. *)
   save : Models_save.t;
-  sent_from : Models_panel.t option;
-      (** What the change on its way was made in. It is opened again, as it
-          was, when the change is refused. *)
+  asked : Models_asked.t;
+      (** The changes that are not on the screen yet. *)
+  unseen : connected option;
+      (** The account that was connected last, while the settings that have it
+          could not be read. *)
   numbered : int;
-      (** The number of the last login, or of the last time models were asked
-          for an answer. What comes for an earlier one is late. *)
+      (** The number of the last login, key or request for an answer. What comes
+          for an earlier one is late. *)
+  workspace : Wire_common.workspace_identity option;
+      (** Whose settings these are, whichever process of its server answers. *)
 }
 
 val empty : t
+
+val in_workspace : Wire_common.workspace_identity -> t -> t
+(** The server is one of this workspace. What stands here from another one is
+    dropped: a change that waits to be sent and the key in it, and what takes the
+    last one back. *)
 
 (** {1 Reading} *)
 
@@ -43,6 +60,12 @@ val arrived :
 
 val failed : Observed.failure -> t -> t
 
+val could_not_read : t -> bool
+(** The settings that are shown are from before a read that failed. *)
+
+val why_not_read : t -> string option
+(** What went wrong with that read. *)
+
 val due : now:float -> t -> t option
 (** The settings are due to be read again because something comes back. [None]
     before then, and once it was said. *)
@@ -54,16 +77,34 @@ val answered :
   t ->
   t * Models_request.t list
 
+val line_refused :
+  Wire_models.t ->
+  Models_save.action ->
+  on:string ->
+  Wire_models_answer.refusal ->
+  Models_rows.spot option
+(** Where the refusal is in the list. [None] when it is of nothing there, or of
+    settings that have changed since. *)
+
 val lost : reason:Say.t -> t -> t
 val ask : Models_save.action -> t -> t * Models_request.t list
 
 val ask_from :
   Models_panel.t option -> Models_save.action -> t -> t * Models_request.t list
 (** Closes what is open and saves what was chosen in it. The panel is what is
-    opened again when that is refused. *)
+    opened again when that is refused.
+
+    An account takes as long to connect as its server takes to answer, so a window
+    that waits for it stays open meanwhile. The panel is opened again whatever
+    keeps the account from being connected, with all that was written in it. *)
 
 val go_on : t -> t * Models_request.t list
-val let_go : t -> t
+val let_go : t -> t * Models_request.t list
+
+(** {1 Asking for an answer} *)
+
+val number : t -> int * t
+(** The number of something that is asked for now. *)
 
 val try_out :
   Models_check.since -> Models_check.about -> t -> t * Models_request.t list
@@ -75,15 +116,22 @@ val sign_in :
 
 (** {1 Where the person is} *)
 
+(** {!Models_place} on the settings that were read last. *)
+
 val rows : t -> Models_rows.t list
-val stand_on : Models_rows.t -> t -> t
+val near : t -> Models_rows.t option
+val stand_on : Models_rows.spot -> t -> t
 val move : int -> t -> t
-
 val jump : int -> t -> t
-(** To the first line so many parts of the screen on, going around. *)
-
 val fold : Models_rows.folds -> t -> t
+
 val show : Models_panel.t -> t -> t
+(** Opens it. What came to nothing in the panel before it is not said here. *)
+
+val change : Models_panel.t -> t -> t
+(** The panel that is open, as the person goes on in it. What was refused of one
+    model is not said of the next. *)
+
 val close : t -> t
 val tell : Say.t -> t -> t
 val hush : t -> t

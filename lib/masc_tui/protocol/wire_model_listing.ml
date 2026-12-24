@@ -5,6 +5,7 @@ type model = {
   model : string;
   window : int option;
   takes_tools : bool option;
+  takes_images : bool option;
   efforts : effort list option;
   thinking_switch : bool;
 }
@@ -25,9 +26,10 @@ let model json =
   let* model = required_string_field json "model" in
   let* window = required_nullable_int_field json "window" in
   let* takes_tools = required_nullable_bool_field json "takes_tools" in
+  let* takes_images = required_nullable_bool_field json "takes_images" in
   let* efforts = efforts json in
   let* thinking_switch = required_bool_field json "thinking_switch" in
-  Ok { model; window; takes_tools; efforts; thinking_switch }
+  Ok { model; window; takes_tools; takes_images; efforts; thinking_switch }
 
 let decode json =
   let* items = required_list_field json "models" in

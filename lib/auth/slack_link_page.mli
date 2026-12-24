@@ -34,13 +34,13 @@ val page : routes -> nonce:Csp_nonce.t -> Login_routes.answer
 (** The 200 page of a linked account. It moves the browser to the screen the
     link started from, with a same-site navigation, which carries the
     [SameSite=Strict] session cookie that Slack's redirect did not. Each
-    screen is a constant path of this module: {!page_path}, or the Slack tab
-    of the dashboard ([/dashboard#/account/slack]). The choice is closed, so
-    no caller can hand this page a place to go. *)
+    screen is a closed choice. A Keeper registration goes back to its
+    connection settings and confirms ownership. The other screens report
+    only a personal link. *)
 val linked : return_to:Oidc_login_transaction.Slack_link.return_to -> Login_routes.answer
 
-(** A refused callback: the status and the sentence of the failure, and a
-    link back to [back], mapped as {!linked} maps its screen. *)
+(** A refused callback keeps the failure status, tells the person which
+    operation failed and links back to the screen selected by [back]. *)
 val refused
   :  back:Oidc_login_transaction.Slack_link.return_to
   -> Slack_link_failure.t

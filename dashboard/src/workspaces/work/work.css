@@ -183,12 +183,6 @@
   padding-inline-start: 1.25em;
 }
 
-.wk-caption-inline {
-  margin-left: var(--sp-2);
-  font-size: var(--fs-12);
-  color: var(--fg-3);
-}
-
 .wk-stack-1 {
   display: flex;
   flex-direction: column;
@@ -894,6 +888,7 @@
 .wk-notice--ok { border-color: var(--ok-border); background: var(--ok-soft); color: var(--ok-fg); }
 .wk-notice--warn { border-color: var(--warn-border); background: var(--warn-soft); color: var(--warn-fg); }
 .wk-notice--info { border-color: var(--info-border); background: var(--info-soft); color: var(--info-fg); }
+.wk-notice-cases { margin: var(--sp-1) 0 0; padding-inline-start: 1.25em; list-style: disc; }
 
 .wk-kv-grid {
   display: grid;

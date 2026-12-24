@@ -13,7 +13,6 @@ type t =
   | Keeper_clear
   | Keeper_delegate
   | Keeper_delegate_cancel
-  | Keeper_delegate_list
   | Keeper_delegate_status
   | Keeper_delegate_status_many
   | Keeper_delegate_targets
@@ -33,7 +32,6 @@ let to_string = function
   | Keeper_clear -> "masc_keeper_clear"
   | Keeper_delegate -> "masc_keeper_delegate"
   | Keeper_delegate_cancel -> "masc_keeper_delegate_cancel"
-  | Keeper_delegate_list -> "masc_keeper_delegate_list"
   | Keeper_delegate_status -> "masc_keeper_delegate_status"
   | Keeper_delegate_status_many -> "masc_keeper_delegate_status_many"
   | Keeper_delegate_targets -> "masc_keeper_delegate_targets"
@@ -57,7 +55,6 @@ let is_destructive = function
   | Keeper_audit
   | Keeper_delegate
   | Keeper_delegate_cancel
-  | Keeper_delegate_list
   | Keeper_delegate_status
   | Keeper_delegate_status_many
   | Keeper_delegate_targets

@@ -1,13 +1,6 @@
-(* fact-retention harness, deterministic half.
-
-   Proves the *mechanism*: every fact planted in a lane is reachable
-   through the actual local surface-read handler and its physical cursor, at the expected
-   page depth, with one call per page. The non-deterministic half —
-   whether a live keeper chooses to walk — is the live runner
-   (scripts/harness/fact-retention.sh) and is gated outside CI.
-
-   Fixture is formula-generated (no Random): reproducible by
-   construction. *)
+(* Every fact planted in a lane is reachable through the surface-read handler
+   and its physical cursor, at the expected page depth, with one call per page.
+   The fixture comes from a formula, so each run reads the same rows. *)
 
 module K = Masc.Keeper_chat_store
 module H = Masc.Keeper_tool_in_process_runtime
@@ -128,7 +121,7 @@ let read ~base_dir ?cursor ?(limit = 100) () =
   let args = ["surface", `String "discord"; "limit", `Int limit]
     @ (match cursor with None -> [] | Some cursor -> ["cursor", `String cursor]) in
   H.handle_surface_read_with_outcome
-    ~config:(Masc.Workspace.default_config base_dir) ~meta:(make_meta ())
+    ~continuation_channel:None ~config:(Masc.Workspace.default_config base_dir) ~meta:(make_meta ())
     ~principal:Outside_text_laws.Nobody
     ~args:(`Assoc args)
 

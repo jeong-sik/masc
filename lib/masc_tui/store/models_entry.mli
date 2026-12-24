@@ -27,8 +27,9 @@ type login = {
 }
 
 type way =
-  | Key of { text : string; page : string option; is_sent : bool }
-      (** [page] is where a key is made. *)
+  | Key of { text : string; page : string option; attempt : int option }
+      (** [page] is where a key is made. [attempt] is the number the key of a
+          connected account went out with, until its answer comes. *)
   | Command of string
       (** The person runs it in another terminal, and says when it is done. *)
   | Login of login
@@ -56,8 +57,16 @@ val type_text : string -> t -> t
 val backspace : t -> t
 val without_text : t -> t
 
-val sent : bool -> t -> t
-(** Whether the key is on its way. Nothing is written meanwhile. *)
+val paste : string -> t -> t
+(** A key takes the place of the one that is there. *)
+
+val sent : int option -> t -> t
+(** The number the key goes out with, or [None] once it is answered. Nothing is
+    written meanwhile. *)
+
+val not_taken : Wire_runtime.setup_login_input -> login -> login
+(** What did not reach the client is in the field again, before what was written
+    since. *)
 
 (** {1 What the server says of a login} *)
 
@@ -70,6 +79,9 @@ val wrote : is_screen:bool -> string -> login -> login
 
 val shown : login -> string list
 (** The last lines the client wrote that are not blank. *)
+
+val with_page : string option -> t -> t
+(** Where a key is made, for an entry that asks for one. *)
 
 val page_of : t -> string option
 (** The page a person needs: where a key is made, or where to sign in. *)

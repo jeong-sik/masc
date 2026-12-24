@@ -320,6 +320,27 @@ let test_mkdir_p_eio_rejects_regular_file_and_accepts_dir_symlink () =
   check bool "created subdir via symlink under Eio" true (Sys.is_directory under_link)
 ;;
 
+(* A caller registers the removal of a directory it made on the line after
+   [mkdir_p]. Cancelled while the directory is being made, it still has to get
+   there. *)
+let test_mkdir_p_eio_returns_to_a_caller_cancelled_meanwhile () =
+  with_tmp_dir
+  @@ fun base ->
+  let dir = Filename.concat base "made" in
+  let returned = ref false in
+  (match
+     Eio.Cancel.sub (fun context ->
+       Eio.Fiber.both
+         (fun () ->
+            Fs_compat.mkdir_p dir;
+            returned := true)
+         (fun () -> Eio.Cancel.cancel context Exit))
+   with
+   | () | (exception Eio.Cancel.Cancelled _) -> ());
+  check bool "the directory is there" true (Sys.is_directory dir);
+  check bool "and its maker knows" true !returned
+;;
+
 let test_remove_tree_does_not_shell_inject () =
   Fs_compat.clear_fs ();
   with_tmp_dir
@@ -1696,6 +1717,12 @@ let () =
             (with_optional_read_fs
                (Some (Eio.Stdenv.fs env))
                test_mkdir_p_eio_rejects_regular_file_and_accepts_dir_symlink)
+        ; test_case
+            "Eio returns to a caller cancelled meanwhile"
+            `Quick
+            (with_optional_read_fs
+               (Some (Eio.Stdenv.fs env))
+               test_mkdir_p_eio_returns_to_a_caller_cancelled_meanwhile)
         ] )
     ; ( "subdirectory_names"
       , [ test_case

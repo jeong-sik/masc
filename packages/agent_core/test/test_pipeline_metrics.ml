@@ -226,7 +226,7 @@ let test_agent_turn_span_carries_options_trace_link () =
   Eio_main.run
   @@ fun env ->
   let agent_turn_span_name =
-    Printf.sprintf "%s/agent_turn" (Otel_tracer.span_kind_to_string Tracing.Agent_run)
+    Printf.sprintf "%s/agent_turn" (Tracing.span_kind_to_string Tracing.Agent_run)
   in
   let agent_turn_links trace_link =
     let inst = Otel_tracer.create_instance_eio () in

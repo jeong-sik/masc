@@ -78,16 +78,18 @@ let escape s =
   Buffer.contents b
 
 let without_mentions s =
-  let last = String.length s - 1 in
-  let b = Buffer.create (String.length s) in
-  String.iteri
-    (fun i c ->
-      match c with
-      | '<' when i < last && (s.[i + 1] = '@' || s.[i + 1] = '!') ->
-        Buffer.add_string b "&lt;"
-      | c -> Buffer.add_char b c)
-    s;
-  Buffer.contents b
+  if not (String.contains s '<') then s
+  else
+    let last = String.length s - 1 in
+    let b = Buffer.create (String.length s) in
+    String.iteri
+      (fun i c ->
+        match c with
+        | '<' when i < last && (s.[i + 1] = '@' || s.[i + 1] = '!') ->
+          Buffer.add_string b "&lt;"
+        | c -> Buffer.add_char b c)
+      s;
+    Buffer.contents b
 
 let is_id_char c = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 let is_id s = (not (String.equal s "")) && String.for_all is_id_char s
@@ -214,6 +216,11 @@ let broadcast_text = function
   | Channel_members -> "@channel"
   | Everyone -> "@everyone"
 
+let markdown_link ~url ~label =
+  match label with
+  | Some label when not (String.equal label url) -> Printf.sprintf "[%s](%s)" label url
+  | Some _ | None -> url
+
 let render ~user ~channel ~usergroup text =
   pieces text
   |> List.map (function
@@ -234,8 +241,6 @@ let render ~user ~channel ~usergroup text =
       | None -> raw)
     | Broadcast range -> broadcast_text range
     | Date { fallback } -> fallback
-    | Link { url; label = None } -> url
-    | Link { url; label = Some label } when String.equal label url -> url
-    | Link { url; label = Some label } -> Printf.sprintf "[%s](%s)" label url
+    | Link { url; label } -> markdown_link ~url ~label
     | Unknown_special raw -> raw)
   |> String.concat ""

@@ -264,7 +264,7 @@ describe('S3 / Cloudflare R2 shared storage UI', () => {
     ['CONNECTION_FAILED', 'timeout', /연결하지 못했습니다.*timeout/],
     ['UNCONFIRMED', null, /연결 결과를 확인할 수 없습니다/],
   ] as const)('reports honest failure on %s without retrying and keeps form open', async (outcome, detail, pattern) => {
-    const server = setupHost([])
+    const server = setupHost([r2Folder])
     server.connectReply = () => reply({ registerSharedStorageS3: { outcome, detail } })
     const view = render(html`<${SharedStoragePanel} />`)
     fireEvent.click(await view.findByRole('button', { name: /버킷 연결 추가/ }))
@@ -275,7 +275,10 @@ describe('S3 / Cloudflare R2 shared storage UI', () => {
     fireEvent.input(form.getByLabelText('Secret Access Key'), { target: { value: 'test-secret-fail-0001' } })
     fireEvent.click(form.getByRole('button', { name: '연결 테스트 및 등록' }))
 
-    expect((await view.findByRole('alert')).textContent).toMatch(pattern)
+    const alert = await view.findByRole('alert')
+    expect(alert.textContent).toMatch(pattern)
+    // The reason is beside the form, not above the folders that are already connected.
+    expect(view.getByRole('heading', { name: '폴더 연결하기' }).nextElementSibling).toBe(alert)
     expect(view.getByRole('form', { name: 'S3 버킷 연결 설정' })).toBeTruthy()
     expect(server.writes).toHaveLength(1)
   })

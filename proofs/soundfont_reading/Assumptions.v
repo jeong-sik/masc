@@ -1,0 +1,14 @@
+(** The proof verification script counts one "Closed under the global context"
+    line per theorem below: none of them may depend on any axiom. *)
+
+From MascSoundfontReading Require Import SoundfontReadingLaws.
+
+Print Assumptions a_file_cut_short_is_refused.
+Print Assumptions compressed_recordings_are_refused.
+Print Assumptions a_font_has_what_it_names.
+Print Assumptions a_number_finds_its_recording.
+Print Assumptions a_key_gets_recordings_inside_the_file.
+Print Assumptions picking_is_zone_by_zone.
+Print Assumptions a_setting_keeps_to_its_limits.
+Print Assumptions the_numbers_fit.
+Print Assumptions a_moved_place_fits.

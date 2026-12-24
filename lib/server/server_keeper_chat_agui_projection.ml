@@ -191,10 +191,12 @@ let native_tool_to_json ?progress ?completion (tool : Keeper_chat_events.native_
      @ json_opt "progress" (Option.map Runtime_native_tools.progress_to_json progress))
 
 let kind_of_mime mime =
-  let m = String.lowercase_ascii (String.trim mime) in
-  if String.starts_with ~prefix:"image/" m then "image"
-  else if String.starts_with ~prefix:"audio/" m then "audio"
-  else "document"
+  let kind =
+    match Attachment_store.mime_of_string mime with
+    | Some supported -> Attachment_store.media_kind_of_mime supported
+    | None -> Attachment_store.Document
+  in
+  Attachment_store.media_kind_to_string kind
 
 let attachment_event_json
     ?base_path
@@ -580,9 +582,11 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
   | Status_block _
   | Audio_block _
   | Tool_context_block _ -> state, []
-  | Event_error { message } ->
+  | Event_error { message; issue } ->
       let state, closed = close_open_items ~timestamp state in
-      let value = `Assoc [ "message", `String message; "code", `String public_error_code ] in
+      let value =
+        `Assoc [ "message", `String message; "code", `String (Keeper_chat_notice.to_wire issue) ]
+      in
       ( { state with open_turn = None }
       , closed @ [ custom ~timestamp state Keeper_chat_wire_t.Keeper_turn_failed value ] )
   | Run_finished { run_id } ->

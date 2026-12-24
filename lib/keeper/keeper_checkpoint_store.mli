@@ -303,8 +303,8 @@ val load_agent_core_history_file :
     without saved history; they are told apart because the first save of the
     second replaces the old file. Every other failed read is not a start: the
     saved history was not seen and may still be there. *)
-type turn_history =
-  | Saved_history of Agent_core.Checkpoint.t
+type 'history turn_history =
+  | Saved_history of 'history
   | No_saved_history
   | Saved_history_superseded of { expected : int; got : int }
 
@@ -313,8 +313,8 @@ type turn_history =
     ({!Keeper_context_core.load_context_from_checkpoint_classified}) and the
     next-request forecast decide through it. *)
 val turn_history_of_load :
-  (Agent_core.Checkpoint.t, checkpoint_load_error) result ->
-  (turn_history, checkpoint_load_error) result
+  ('history, checkpoint_load_error) result ->
+  ('history turn_history, checkpoint_load_error) result
 
 (** Load the canonical AGENT_CORE checkpoint for [session_id]. One read path
     for Eio and non-Eio contexts: the owned-file read distinguishes an absent
@@ -352,38 +352,6 @@ val load_agent_core_tail_for_save :
   session_id:string ->
   from:int ->
   (tail, checkpoint_load_error) result
-
-module Read_observation : sig
-  (** Process-local evidence for reusing a derived read result. The witness
-      retains only file identities and typed graph references, never
-      checkpoint messages, header JSON or bodies. A load witnesses every
-      fully verified object. *)
-  type t
-  type revalidation =
-    | Unchanged
-    | Refreshed of t
-    | Changed
-    | Unavailable of checkpoint_load_error
-
-  val load : session_dir:string -> session_id:string ->
-    (Agent_core.Checkpoint.t * t, checkpoint_load_error) result
-  val revalidate : t -> revalidation
-  (** [Unchanged] permits reuse. [Refreshed witness] also permits reuse after
-      a changed head's complete header, identical session/object graph and
-      all prior object snapshots have been checked; retain the new witness.
-      Otherwise discard the derived result and load the current source,
-      preserving its current errors. *)
-
-  module For_testing : sig
-    val load_after_object_read :
-      after_object_read:(Agent_core.Checkpoint_objects.digest -> unit) ->
-      session_dir:string -> session_id:string ->
-      (Agent_core.Checkpoint.t * t, checkpoint_load_error) result
-    val revalidate_after_object_read :
-      after_object_read:(Agent_core.Checkpoint_objects.digest -> unit) ->
-      t -> revalidation
-  end
-end
 
 (** Drops the proofs the store keeps for [keeper_name]'s checkpoints under
     [session_root], or for every Keeper of that name when [session_root]
@@ -652,6 +620,13 @@ type prefix_error =
 
 val prefix_error_to_string : prefix_error -> string
 
+(** The proof the turn's last load for a save, or its last save, kept for the
+    whole history of [checkpoint]'s session. It proves [checkpoint] only when
+    it covers it ({!Agent_core.Checkpoint_objects.covers}): the caller asks,
+    since the answer compares every message. Nothing is read. *)
+val whole_history_proof :
+  session_dir:string -> Agent_core.Checkpoint.t -> Agent_core.Checkpoint_objects.proof option
+
 (** [value_shows_prefix ~session_dir checkpoint ~messages ~chain]: [true]
     when the turn's kept proof of the whole history covers [checkpoint] and
     the stored bytes it read give [chain] over the first [messages] messages,
@@ -878,8 +853,13 @@ val require_confirmed_installation : checkpoint_installation ->
     Observer, release-lock, and unwind failures after durable commit remain
     typed [auxiliary] facts beside the exact installed reference; they
     never become install failures or retry signals. An exception before commit
-    is re-raised with its original raw backtrace. *)
+    is re-raised with its original raw backtrace.
+
+    [keeper_name] names the Keeper whose turn goes on from [candidate]. The
+    turn then holds the installed head's messages, so their proof is kept for
+    its next save, as {!save_agent_core_for_keeper} keeps one. *)
 val save_agent_core_if_source :
+  ?keeper_name:string ->
   session_dir:string ->
   expected_source_ref:Keeper_checkpoint_ref.t ->
   boundary:Agent_core.Checkpoint_objects.boundary ->
@@ -891,6 +871,7 @@ val save_agent_core_if_source :
     [Source_changed]; corrupt/unreadable existing bytes are never overwritten.
     Installation and durability semantics match [save_agent_core_if_source]. *)
 val save_agent_core_if_absent :
+  ?keeper_name:string ->
   session_dir:string ->
   boundary:Agent_core.Checkpoint_objects.boundary ->
   Agent_core.Checkpoint.t ->

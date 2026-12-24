@@ -135,6 +135,7 @@ type validation_severity =
 type validation_issue_kind =
   | Invalid_schema_version
   | Unknown_key
+  | Retired_key
   | Type_mismatch
   | Out_of_range
 
@@ -189,9 +190,36 @@ let is_direct_namespace_child key =
 
 (* Keys another reader owns inside a table that also holds Keeper settings.
    scripts/memory_os_judge_eval.py reads [memory_os] judge, the model its
-   value eval asks; no Keeper setting reads it. Every other key in such a
-   table must still be a Keeper setting, so a misspelt one is refused. *)
-let keys_other_readers_own = [ "memory_os.judge" ]
+   value eval asks. The existing Slack connector parsers own [slack] enabled
+   and trigger_policy. The retired [slack] poll_enabled and poll_interval_sec
+   keys are still ignored for compatibility with existing files. Every other
+   key in such a table must be a Keeper setting, so a misspelt one is refused. *)
+let keys_other_readers_own =
+  [ "memory_os.judge"
+  ; "slack.enabled"
+  ; "slack.trigger_policy"
+  ; "slack.poll_enabled"
+  ; "slack.poll_interval_sec"
+  ]
+;;
+
+(* Settings the shipped runtime.toml used to carry and nothing reads any more.
+   A file that still holds one is accepted with a warning, so an installation
+   made from an earlier shipped file starts after an upgrade. A setting that
+   moved to another key does not belong here: ignoring it would silently put
+   the operator's value back to the default. *)
+let retired_keys =
+  [ "bootstrap.listener_retry_interval_sec"
+  ; "dashboard.execution_timeout_sec"
+  ; "dashboard.execution_trust_timeout_sec"
+  ; "dashboard.shell_light_timeout_sec"
+  ; "dashboard.shell_prewarm_inner_timeout_sec"
+  ; "dashboard.shell_prewarm_outer_timeout_sec"
+  ; "operator.refresh_interval_sec"
+  ]
+;;
+
+let is_retired_key key = List.exists (String.equal key) retired_keys
 
 let is_owned_key key =
   (not (List.exists (String.equal key) keys_other_readers_own))
@@ -390,7 +418,15 @@ let validate_doc doc =
   let issues =
     List.fold_left
       (fun issues (key, value) ->
-         if String.equal key schema_version_key || not (is_owned_key key)
+         if is_retired_key key
+         then
+           validation_issue
+             ~key
+             ~kind:Retired_key
+             ~severity:Warning
+             "no longer used; the line can be deleted"
+           :: issues
+         else if String.equal key schema_version_key || not (is_owned_key key)
          then issues
          else
            match Keeper_runtime_setting_registry.find_by_toml_key key with
@@ -454,6 +490,7 @@ let validation_severity_label = function
 let validation_issue_kind_label = function
   | Invalid_schema_version -> "invalid_schema_version"
   | Unknown_key -> "unknown_key"
+  | Retired_key -> "retired_key"
   | Type_mismatch -> "type_mismatch"
   | Out_of_range -> "out_of_range"
 ;;
@@ -778,6 +815,15 @@ let workspace_string ~base_path key =
        Result.Error
          { kind = Validate; message = Printf.sprintf "%s: %s: expected a string" path key })
 
+let validation_warnings report =
+  List.filter_map
+    (fun issue ->
+       match issue.severity with
+       | Warning -> Some (Printf.sprintf "%s: %s" issue.key issue.detail)
+       | Error -> None)
+    report.issues
+;;
+
 (* The file [load_and_apply] reads, judged as it judges the file before storing
    any value: [Ok None] when there is no file. *)
 let admitted_document ~base_path =
@@ -792,13 +838,14 @@ let admitted_document ~base_path =
          { kind = Validate
          ; message = Printf.sprintf "%s: %s: %s" path issue.key issue.detail
          }
-     | None -> Ok (Some doc))
+     | None -> Ok (Some (path, doc, validation_warnings report)))
 
 let load_and_apply_document ~base_path =
   match admitted_document ~base_path with
   | Result.Error failure -> Result.Error failure
   | Ok None -> Ok 0
-  | Ok (Some doc) ->
+  | Ok (Some (path, doc, warnings)) ->
+    List.iter (fun warning -> Log.Keeper.warn "%s: %s" path warning) warnings;
     Eio_guard.with_mutex apply_sequence_mutex (fun () ->
       let typed_pairs =
         List.filter_map

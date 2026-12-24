@@ -3,6 +3,6 @@
 (library
  (name msx_lane)
  (public_name masc.msx_lane)
- (libraries ocaml-msx.msx ocaml-msx.core-identity unix yojson base64  masc.agent_core.digest masc.masc_random_id masc.machine_live_publication masc.machine_configuration masc.time_codec masc.fs_compat masc.machine_checkpoint)
+ (libraries ocaml-msx.msx ocaml-msx.core-identity unix yojson base64  masc.agent_core.digest masc.masc_random_id masc.machine_pcm masc.machine_live_publication masc.machine_configuration masc.time_codec masc.fs_compat masc.machine_checkpoint masc.msx_play_laws)
  (preprocess
   (pps ppx_deriving_yojson ppx_enumerate)))

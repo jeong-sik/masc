@@ -1,0 +1,68 @@
+(** The path a Keeper's connector users take through the patches (RFC
+    connector-requests-and-human-approval §3.1).
+
+    The engine routes no event through the connector jacks. For each connector message,
+    and for each answer to one, the host reads the patches and follows the one
+    cable that carries it. *)
+
+type path =
+  | Carried of {
+      patch : Patchbay_toml.patch_doc;  (** The enabled patch that holds it. *)
+      cable : Patchbay_signal.cable;
+    }
+  | Turned_off of Patchbay_toml.patch_doc
+      (** Only patches that are off wire a connector jack of the Keeper
+          ({!Patchbay_toml.connector_path_keepers}). The first of them. *)
+  | Not_wired  (** No patch wires one. *)
+
+val message_path : keeper_name:string -> Patchbay_toml.patch_doc list -> path
+(** The cable out of [keeper:<keeper_name>.out.connector_message] in the
+    [active_patches] of a scan. Each enabled connector path links a request
+    and its answer to one Keeper.
+
+    The enabled patches of a scan hold at most one, and it ends in the same
+    Keeper's [in.connector_turn]. {!Patchbay_toml.scan_dir} sets aside a patch
+    whose cables break either law, and
+    [checked_connector_messages_reach_their_turn_once] of [proofs/patch_walk]
+    proves both for the patches it leaves. *)
+
+val answer_path : keeper_name:string -> Patchbay_toml.patch_doc list -> path
+(** The cable out of [keeper:<keeper_name>.out.connector_answer], as
+    {!message_path} reads the one before the turn. The enabled patches of a
+    scan hold at most one, and it ends in the same Keeper's [in.connector_reply]
+    ([checked_connector_answers_reach_their_reply_once]). The caller tells {!choose} when a cable is required. *)
+
+val read :
+  config_root:string -> keeper_name:string -> writer:Outside_text_laws.standing ->
+  [ `Message | `Answer ] -> (path, unit) result
+(** [Error ()] if the scan cannot rule out a refused cable for this
+    Keeper, direction and writer. [Ok Not_wired] is a known absence. *)
+
+val choose :
+  required:bool -> writer:Outside_text_laws.standing -> path ->
+  Outside_text_laws.connector_choice
+(** A filter selects the writers this cable governs. It cannot admit a writer.
+    A turn that needs a cable stops if none matches. Other writers keep their
+    ordinary routes when a patch does not select them. *)
+
+val answer_reviewer :
+  Patchbay_toml.patch_doc ->
+  Patchbay_signal.cable ->
+  (Patchbay_walks.reviewer, Patchbay_first_class.slug) result
+(** Who reviews the answers a cable of {!answer_path} carries: the walk of the
+    same patch its [review] line names, or no one when the line is empty.
+    [Error id] when the patch declares no walk [id]. The laws refuse such a
+    patch, so a scan leaves none; a caller given one sends nothing. *)
+
+val message_event :
+  writer:Outside_text_laws.standing ->
+  keeper_name:string -> operation_id:string -> Patchbay_signal.trigger_envelope
+(** What the passage record calls one connector message. Its id and its subject
+    are the operation the message is in the Keeper's chat queue. It names
+    the writer's category. Identity and text stay in the queue. *)
+
+val answer_event :
+  writer:Outside_text_laws.standing ->
+  keeper_name:string -> operation_id:string -> Patchbay_signal.trigger_envelope
+(** What the record calls the answer of the turn that ran the operation, named
+    as its message is. It holds nothing of the answer. *)

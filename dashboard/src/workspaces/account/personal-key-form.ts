@@ -1,74 +1,42 @@
-/**
- * The form a member registers a provider API key with. The provider is one of
- * those that take a key (keyConnectableRows); there is no free-text id.
- */
+/** The form a member adds an API key with. It opens in the row of its service. */
 
+import { useId, type ReactElement, type SyntheticEvent } from 'react'
+import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
-import type { ReactElement, SyntheticEvent } from 'react'
-import type { PersonConnectRow } from './person-connect'
-
-export interface PersonalKeyFormValue {
-  readonly providerId: string
-  readonly secret: string
-}
 
 export interface PersonalKeyFormProps {
-  readonly value: PersonalKeyFormValue
-  readonly keyRows: readonly PersonConnectRow[]
+  readonly service: string
+  readonly secret: string
   readonly saving: boolean
-  readonly onProvider: (providerId: string) => void
+  /** Why the last save did not go through. */
+  readonly failure: string | null
   readonly onSecret: (secret: string) => void
   readonly onClose: () => void
   readonly onSubmit: (ev: SyntheticEvent) => void
 }
 
-const INPUT_STYLE = {
-  padding: 'var(--sp-1) var(--sp-2)',
-  background: 'var(--input-bg)',
-  border: '1px solid var(--input-border)',
-  borderRadius: 'var(--radius-sm)',
-}
-
 export function PersonalKeyForm(props: PersonalKeyFormProps): ReactElement {
-  const { value, keyRows } = props
+  const inputId = useId()
   return html`
-    <form className="wka-card" data-testid="personal-key-form" onSubmit=${props.onSubmit} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', borderColor: 'var(--line-2)' }}>
-      <div className="wka-h">
-        <h3>제공자 API 키 등록 / 갱신 (개인 계정)</h3>
-        <button type="button" className="btn-ghost" onClick=${props.onClose}>닫기</button>
-      </div>
-      <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--sp-2)' }}>
-        <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
-          <span>제공자</span>
-          <select
-            className="ap-select"
-            aria-label="API 키로 연결할 제공자"
-            value=${value.providerId}
-            onChange=${(e: SyntheticEvent) => props.onProvider((e.target as HTMLSelectElement).value)}
-            required
-          >
-            <option value="" disabled>${keyRows.length === 0 ? 'API 키로 연결 가능한 제공자가 없습니다' : '제공자를 선택하세요'}</option>
-            ${keyRows.map((row) => html`<option key=${row.integrationId} value=${row.integrationId}>${row.displayName} (${row.integrationId})</option>`)}
-          </select>
-        </label>
-        <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
-          <span>API 키 / 시크릿</span>
-          <input
-            type="password"
-            autoComplete="off"
-            placeholder="sk-..."
-            value=${value.secret}
-            onInput=${(e: SyntheticEvent) => props.onSecret((e.target as HTMLInputElement).value)}
-            style=${INPUT_STYLE}
-            required
-          />
-        </label>
-      </div>
-      <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
+    <form className="ap-key-form" data-testid="personal-key-form" onSubmit=${props.onSubmit}>
+      <label htmlFor=${inputId}>${resolveCopy({ ko: `${props.service} API 키`, en: `API key of ${props.service}` })}</label>
+      <div className="ap-key-form-line">
+        <input
+          id=${inputId}
+          type="password"
+          className="ap-input mono"
+          autoComplete="off"
+          autoFocus
+          value=${props.secret}
+          onInput=${(e: SyntheticEvent) => props.onSecret((e.target as HTMLInputElement).value)}
+          required
+        />
         <button type="submit" className="btn-primary" disabled=${props.saving}>
-          ${props.saving ? '저장 중…' : '저장'}
+          ${props.saving ? resolveCopy({ ko: '저장 중…', en: 'Saving…' }) : resolveCopy({ ko: '저장', en: 'Save' })}
         </button>
+        <button type="button" className="btn-ghost" disabled=${props.saving} onClick=${props.onClose}>${resolveCopy({ ko: '닫기', en: 'Close' })}</button>
       </div>
+      ${props.failure !== null && html`<div className="ap-error" role="alert">${props.failure}</div>`}
     </form>
   `
 }

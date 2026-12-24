@@ -12,12 +12,16 @@ type scope_reading
 (** One read of what holds for a quota scope at [now]: its account facts,
     its rest and the usage report. Every runtime of the scope in one response reads the same one. *)
 
-val read_scope :
-  now:float -> key_missing:bool -> scope:Runtime_quota_window.scope -> scope_reading
-(** [key_missing] is the credential state the caller derived (no key, or no
-    credential declared at all).
+(** What the configuration alone says of the credential. No call notes it. *)
+type declared_credential =
+  | Usable
+  | No_key  (** There is no key, or no credential is declared at all. *)
+  | No_login
+      (** The home of the client cannot be used, and neither can its login. *)
 
-    From the scope refusal table, a refused credential and a refused
+val read_scope :
+  now:float -> credential:declared_credential -> scope:Runtime_quota_window.scope -> scope_reading
+(** From the scope refusal table, a refused credential and a refused
     smallest request are account facts; a refusal without a reason alone is
     not.
 
@@ -34,7 +38,7 @@ val account_fact_noted_at : scope_reading -> float option
 (** When the account last said the cause its [blocked_account] standing names:
     the refusal, or the usage read that found the window spent. It dates the
     cause the law chose, not the newest of several. [None] when no account
-    fact blocks it, and for a missing key, which no call notes. *)
+    fact blocks it, and for a {!declared_credential}, which no call notes. *)
 
 type runtime_reading =
   { standing : standing
@@ -47,10 +51,10 @@ type runtime_reading =
 
 val reader :
   now:float -> rest_sec:(retry_after:float option -> float) ->
-  (key_missing:bool -> scope:Runtime_quota_window.scope ->
+  (credential:declared_credential -> scope:Runtime_quota_window.scope ->
    Runtime_candidate_backpressure.candidate -> runtime_reading)
 (** Create a reader for one response on a single domain. Each scope's quota window and
-    refusal are read once, while each runtime supplies its own key state.
+    refusal are read once, while each runtime supplies its own credential.
     A row's rate evidence, failure and answer share one candidate read.
     Separate stores do not form a transaction. *)
 

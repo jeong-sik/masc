@@ -423,7 +423,7 @@ max-context = 1000000
 let cli_primary_runtime = "claude_code.claude-sonnet-5"
 let cli_secondary_runtime = "claude_code.claude-opus-5-5"
 
-let with_official_client_runtimes f =
+let with_official_client_runtimes ?(config = official_client_runtime_fixture) f =
   let path = Filename.temp_file "cli-lane-runtime" ".toml" in
   Fun.protect
     ~finally:(fun () -> try Sys.remove path with Sys_error _ -> ())
@@ -431,7 +431,7 @@ let with_official_client_runtimes f =
        let channel = open_out path in
        Fun.protect
          ~finally:(fun () -> close_out channel)
-         (fun () -> output_string channel official_client_runtime_fixture);
+         (fun () -> output_string channel config);
        match Runtime.init_default ~config_path:path with
        | Error detail ->
          Alcotest.failf "official-client runtime fixture must initialize: %s" detail

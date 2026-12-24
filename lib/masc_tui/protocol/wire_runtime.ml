@@ -10,31 +10,15 @@ let runtime_config_raw_path = "/api/v1/runtime/config/raw"
 let runtime_config_raw_read_path = Runtime_config_raw_graphql_query.get_path
 let setup_inventory_read_path = Setup_inventory_graphql_query.get_path
 let setup_credential_path = "/api/v1/setup/credential"
-type setup_login_owner = Setup_login_person | Setup_login_operator
 
-let equal_setup_login_owner a b =
-  match (a, b) with
-  | Setup_login_person, Setup_login_person
-  | Setup_login_operator, Setup_login_operator ->
-      true
-  | Setup_login_person, Setup_login_operator
-  | Setup_login_operator, Setup_login_person ->
-      false
+let setup_login_base_path = "/api/v1/setup/accounts/login"
+let setup_login_start_path = setup_login_base_path ^ "?auth_hints=1"
 
-let setup_login_base_path = function
-  | Setup_login_person -> "/api/v1/setup/accounts/login"
-  | Setup_login_operator -> "/api/v1/setup/host-accounts/login"
+let setup_login_status_path ~login_id =
+  setup_login_base_path ^ "/" ^ percent_encode login_id
 
-let setup_login_start_path owner = setup_login_base_path owner ^ "?auth_hints=1"
-
-let setup_login_status_path owner ~login_id =
-  setup_login_base_path owner ^ "/" ^ percent_encode login_id
-
-let setup_login_input_path owner ~login_id =
-  setup_login_status_path owner ~login_id ^ "/input"
-
-let setup_login_cancel_path owner ~login_id =
-  setup_login_status_path owner ~login_id ^ "/cancel"
+let setup_login_input_path ~login_id = setup_login_status_path ~login_id ^ "/input"
+let setup_login_cancel_path ~login_id = setup_login_status_path ~login_id ^ "/cancel"
 
 let keeper_costs_path ~window_minutes =
   Keeper_costs_graphql_query.get_path ~window_minutes:(max 1 window_minutes)
@@ -178,6 +162,7 @@ type usage_window_kind =
 type usage_window_role =
   | Role_gates_model_calls
   | Role_counts_other_use
+  | Role_display_only_credit
   | Role_unclassified_limit
 
 type usage_window_source =
@@ -254,22 +239,13 @@ type account_usage = {
 
 type provider_usage_windows = { accounts : account_usage list }
 
-let is_display_only_booster_credit (w : usage_window) =
-  match w.role with
-  | Role_counts_other_use -> (
-      match w.kind with
-      | Window_provider_label s ->
-          String.equal
-            (String.lowercase_ascii (String.trim s))
-            "booster credit balance"
-      | Window_five_hour | Window_seven_day | Window_duration_minutes _ -> false)
-  | Role_gates_model_calls | Role_unclassified_limit -> false
-
 let has_active_plan_window ~is_elapsed windows =
   List.exists
     (fun (w : usage_window) ->
       match w.role with
-      | Role_counts_other_use | Role_unclassified_limit -> false
+      | Role_counts_other_use | Role_display_only_credit
+      | Role_unclassified_limit ->
+          false
       | Role_gates_model_calls -> (
           match w.utilization with
           | Util_fraction f -> is_elapsed w || (Float.is_finite f && f < 1.0)
@@ -317,7 +293,9 @@ let spent_gating_windows ~is_spent windows =
       (fun (w : usage_window) ->
         match w.role with
         | Role_gates_model_calls -> true
-        | Role_counts_other_use | Role_unclassified_limit -> false)
+        | Role_counts_other_use | Role_display_only_credit
+        | Role_unclassified_limit ->
+            false)
       windows
   in
   let antigravity, other =
@@ -370,7 +348,9 @@ let classify_account_cost_state ?now_unix = function
             if is_elapsed w then false
             else
               match w.role, w.utilization with
-              | (Role_counts_other_use | Role_unclassified_limit), _ -> false
+              | ( Role_counts_other_use | Role_display_only_credit
+                | Role_unclassified_limit ), _ ->
+                  false
               | Role_gates_model_calls, Util_usd { used; limit = Some lim } ->
                   used >= lim
               | Role_gates_model_calls,
@@ -389,13 +369,20 @@ let classify_account_cost_state ?now_unix = function
             else
               match w.utilization with
               | Util_credit_balance { currency; total; remaining }
-                when Float.is_finite remaining && remaining > 0.0 ->
-                  if plan_spent && is_display_only_booster_credit w then None
+                when Float.is_finite remaining && remaining > 0.0 -> (
+                  let excluded =
+                    match w.role with
+                    | Role_display_only_credit -> plan_spent
+                    | Role_gates_model_calls | Role_counts_other_use
+                    | Role_unclassified_limit ->
+                        false
+                  in
+                  if excluded then None
                   else
                     Some
                       ( Format_val.canonicalize_currency currency
                       , total
-                      , remaining )
+                      , remaining ))
               | Util_credit_balance _ | Util_usd _ | Util_fraction _
               | Util_percent _ | Util_credit_unlimited | Util_credit_overage _
               | Util_credit_retracted ->
@@ -480,7 +467,9 @@ let classify_account_cost_state ?now_unix = function
         List.exists
           (fun (w : usage_window) ->
             match w.role, w.utilization with
-            | (Role_counts_other_use | Role_unclassified_limit), _ -> false
+            | ( Role_counts_other_use | Role_display_only_credit
+              | Role_unclassified_limit ), _ ->
+                false
             | Role_gates_model_calls, (Util_fraction _ | Util_percent _) -> true
             | Role_gates_model_calls,
               ( Util_credit_unlimited | Util_credit_overage _
@@ -593,6 +582,7 @@ let usage_role_of_accounts_graphql :
     Accounts_gql.window_role -> usage_window_role = function
   | Accounts_gql.Gates_model_calls -> Role_gates_model_calls
   | Accounts_gql.Counts_other_use -> Role_counts_other_use
+  | Accounts_gql.Display_only_credit -> Role_display_only_credit
   | Accounts_gql.Unclassified_limit -> Role_unclassified_limit
 
 let usage_window_kind_of_accounts_graphql :
@@ -651,12 +641,6 @@ let credential_source_of_accounts_graphql :
       Source_official_client_home { client; home }
   | Accounts_gql.RuntimeAccountCredentialProviderRow { provider } ->
       Source_provider_row provider
-
-let credential_source_line = function
-  | Source_env name -> "env " ^ name
-  | Source_file path -> "file " ^ path
-  | Source_official_client_home { client; home } -> client ^ " " ^ home
-  | Source_provider_row provider -> "row " ^ provider
 
 let standing_of_accounts_graphql (s : Accounts_gql.standing) :
     Wire_runtime_standing.t =
@@ -745,6 +729,7 @@ type keeper_cost_row = {
   tokens_missing_samples : int;
   cost_reported_samples : int;
   cost_missing_samples : int;
+  rows_unread : bool;
 }
 
 type keeper_costs_window = {
@@ -763,15 +748,28 @@ let observed_of_nullable ~observed_at = function
 
 let keeper_cost_row_of_costs_graphql ~observed_at (r : Costs_gql.row) :
     keeper_cost_row =
+  (* A sum of a store that could not be read is a failed reading, not a sum
+     nothing reported. *)
+  let sum value =
+    match r.records_read with
+    | `Complete | `Partial -> observed_of_nullable ~observed_at value
+    | `Failed ->
+        Observed.failed ~reason:"the Keeper's turn records could not be read"
+          ~retryable:true ~at:observed_at
+  in
   {
     keeper_name = r.keeper_name;
     sample_count = r.sample_count;
-    total_tokens = observed_of_nullable ~observed_at r.total_tokens;
-    total_cost_usd = observed_of_nullable ~observed_at r.total_cost_usd;
+    total_tokens = sum r.total_tokens;
+    total_cost_usd = sum r.total_cost_usd;
     tokens_reported_samples = r.tokens_samples.reported;
     tokens_missing_samples = r.tokens_samples.unreported + r.tokens_samples.unread;
     cost_reported_samples = r.cost_samples.reported;
     cost_missing_samples = r.cost_samples.unreported + r.cost_samples.unread;
+    rows_unread =
+      (match r.records_read with
+       | `Complete -> false
+       | `Partial | `Failed -> true);
   }
 
 let decode_keeper_costs_window ~observed_at json =
@@ -2607,8 +2605,12 @@ let decode_skills_snapshot json =
                   | Some package_id -> package_id
                   | None -> rj.source_id
                 in
-                Printf.sprintf "%s: %s" subject
-                  (skill_rejection_kind_token rj.kind))
+                let reason =
+                  match rj.diagnostics with
+                  | [] -> skill_rejection_kind_token rj.kind
+                  | sentences -> String.concat ", " sentences
+                in
+                Printf.sprintf "%s: %s" subject reason)
               r.rejections;
         } : skills_snapshot)
 
@@ -3681,8 +3683,8 @@ type lane_addon_ask_row = {
   ask_id : string;
   asked_at : float;
   context : string option;
-  questions : Wire_work.ask_question list;
-  resolution : Wire_work.ask_resolution;
+  questions : Wire_approvals.ask_question list;
+  resolution : Wire_approvals.ask_resolution;
 }
 
 let decode_lane_addon_ask_row json =
@@ -3693,10 +3695,10 @@ let decode_lane_addon_ask_row json =
   let* context = optional_nonblank_string json "context" in
   let* q_items = required_list_field json "questions" in
   let* questions =
-    decode_list "questions" Wire_work.decode_ask_question q_items
+    decode_list "questions" Wire_approvals.decode_ask_question q_items
   in
   let* res_json = required_object_field json "resolution" in
-  let* resolution = Wire_work.decode_ask_resolution res_json in
+  let* resolution = Wire_approvals.decode_ask_resolution res_json in
   Ok { declaration_id; title; ask_id; asked_at; context; questions; resolution }
 
 let decode_lane_addon_asks json =
@@ -3744,7 +3746,7 @@ let encode_lane_addon_ask_answer ~declaration_id ~ask_id ?session_id ~answers ()
                 `Assoc
                   [
                     ("question_id", `String question_id);
-                    ("response", Wire_work.encode_ask_response response);
+                    ("response", Wire_approvals.encode_ask_response response);
                   ])
               answers) );
      ]
@@ -3845,8 +3847,6 @@ let decode_mcp_clients json =
   in
   Ok { clients; read_failures }
 
-type runtime_config_raw_meta = { source_revision : string }
-
 type runtime_edit_source = {
   path : string;
   revision : string;
@@ -3892,10 +3892,6 @@ let decode_runtime_config_raw_source json =
     Error "runtimeConfigRaw.sourceRevision must not be blank"
   else Ok { path; revision; text = raw.source_text }
 
-let decode_runtime_config_raw_meta json =
-  let* source = decode_runtime_config_raw_source json in
-  Ok { source_revision = source.revision }
-
 let decode_runtime_edit_commit ~path json =
   let* source = decode_runtime_edit_source json in
   let* _, body = unwrap_v2_or_raw json in
@@ -3918,59 +3914,13 @@ let is_lowercase_sha256_hex s =
        (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false)
        s
 
-type setup_integration = {
-  id : string;
-  display_name : string;
-  protocol : string option;
-  origin : string;
-  setup_support : string;
-  enabled : bool;
-  credential_kind : string option;
-  host_login : Setup_inventory_graphql_t.setup_host_login;
-  api_key_writable : bool;
-  configured_runtime_ids : string list;
-}
-
-type setup_account_state =
-  | Account_read of { email : string; plan : string list }
-  | Account_not_read of { cause : string }
-
-type setup_account_email = {
-  integration_id : string;
-  account : setup_account_state;
-}
+type setup_integration = { id : string; configured_runtime_ids : string list }
+type setup_account_email = { integration_id : string; email : string option }
 
 type setup_inventory = {
-  default_runtime_id : string option;
   integrations : setup_integration list;
   account_emails : setup_account_email list;
 }
-
-(* The strings below are the words the TUI's [setup_integration] has always
-   carried. *)
-let setup_support_word = function
-  | Setup_inventory_graphql_t.EXISTING_BINDING -> "existing_binding"
-  | Setup_inventory_graphql_t.NEW_CONNECTION -> "new_connection"
-  | Setup_inventory_graphql_t.UNSUPPORTED -> "unsupported"
-
-let setup_origin_word = function
-  | Setup_inventory_graphql_t.RUNTIME_CONFIG -> "runtime_config"
-  | Setup_inventory_graphql_t.AGENT_CORE_CATALOG -> "agent_core_catalog"
-  | Setup_inventory_graphql_t.MASC_INTEGRATION -> "masc_integration"
-
-let setup_credential_kind_word = function
-  | Setup_inventory_graphql_t.ENV -> "env"
-  | Setup_inventory_graphql_t.FILE -> "file"
-  | Setup_inventory_graphql_t.INLINE -> "inline"
-  | Setup_inventory_graphql_t.NONE -> "none"
-
-(* The word the account line has always shown for each unread cause. *)
-let setup_account_unread_cause_word = function
-  | Setup_inventory_graphql_t.SOURCE_UNAVAILABLE -> "source_unavailable"
-  | Setup_inventory_graphql_t.SOURCE_UNRECOGNIZED -> "source_unrecognized"
-  | Setup_inventory_graphql_t.NOT_REPORTED -> "not_reported"
-  | Setup_inventory_graphql_t.INVALID_EMAIL -> "invalid_email"
-  | Setup_inventory_graphql_t.ENVIRONMENT_CREDENTIAL -> "environment_credential"
 
 let require_nonblank_setup_field field s =
   let trimmed = String.trim s in
@@ -3978,47 +3928,22 @@ let require_nonblank_setup_field field s =
     Error (Printf.sprintf "setup inventory %s must not be blank" field)
   else Ok trimmed
 
-(* [enabled] is declared for a provider in the runtime config only. An
-   integration the config does not declare is offered as enabled. *)
-let decode_setup_integration (row : Setup_inventory_graphql_t.setup_integration)
-    =
+let decode_setup_integration (row : Setup_inventory_graphql_t.setup_integration) =
   let* id = require_nonblank_setup_field "id" row.id in
-  let* display_name =
-    require_nonblank_setup_field "displayName" row.display_name
-  in
-  Ok
-    {
-      id;
-      display_name;
-      protocol = nonblank_opt_str row.protocol;
-      origin = setup_origin_word row.origin;
-      setup_support = setup_support_word row.setup_support;
-      enabled = Option.value row.enabled ~default:true;
-      credential_kind =
-        Option.map setup_credential_kind_word row.credential_kind;
-      host_login = row.host_login;
-      api_key_writable = row.api_key_writable;
-      configured_runtime_ids = row.configured_runtime_ids;
-    }
+  Ok { id; configured_runtime_ids = row.configured_runtime_ids }
 
 let decode_setup_account_email
     (row : Setup_inventory_graphql_t.setup_account_email) =
   let* integration_id =
     require_nonblank_setup_field "integrationId" row.integration_id
   in
-  let* account =
+  let* email =
     match row.account with
     | Setup_inventory_graphql_t.SetupAccountRead read ->
-        let* email = require_nonblank_setup_field "email" read.email in
-        Ok (Account_read { email; plan = read.plan })
-    | Setup_inventory_graphql_t.SetupAccountNotRead not_read ->
-        Ok (Account_not_read { cause = setup_account_unread_cause_word not_read.cause })
+        Result.map Option.some (require_nonblank_setup_field "email" read.email)
+    | Setup_inventory_graphql_t.SetupAccountNotRead _ -> Ok None
   in
-  Ok { integration_id; account }
-
-let setup_account_line = function
-  | Account_read { email; plan } -> String.concat " · " (email :: plan)
-  | Account_not_read { cause } -> "? " ^ cause
+  Ok { integration_id; email }
 
 let decode_setup_inventory json =
   let* data = Planning_graphql_normalize.extract_normalized_data json in
@@ -4042,14 +3967,7 @@ let decode_setup_inventory json =
     decode_list "accountEmails" decode_setup_account_email
       inventory.Setup_inventory_graphql_t.account_emails
   in
-  Ok
-    {
-      default_runtime_id =
-        nonblank_opt_str
-          inventory.Setup_inventory_graphql_t.default_runtime_id;
-      integrations;
-      account_emails;
-    }
+  Ok { integrations; account_emails }
 
 type setup_login_receipt = {
   login_id : string;
@@ -4098,87 +4016,11 @@ let decode_setup_login_receipt json =
   in
   Ok { login_id; integration_id; status; account; account_ref; authentication }
 
-let encode_setup_credential ~provider_id ~secret ~source_revision ?expected_scope_id () =
-  let fields =
+let encode_setup_credential ~provider_id ~secret ~source_revision =
+  `Assoc
     [ ("provider_id", `String provider_id);
       ("secret", `String secret);
       ("source_revision", `String source_revision) ]
-  in
-  `Assoc
-    (match expected_scope_id with
-     | None -> fields
-     | Some id -> fields @ [ ("expected_scope_id", `String id) ])
-
-let setup_account_removal_path = "/api/v1/setup/accounts/removal"
-let setup_account_remove_path = "/api/v1/setup/accounts/remove"
-
-type account_removal_change =
-  | Removal_table of string
-  | Removal_lane_candidate of { lane : string; runtime : string }
-  | Removal_exact_lane_slot of { lane : string; runtime : string }
-  | Removal_media_override of { key : string; runtime : string }
-  | Removal_assignment of { keeper : string; runtime : string }
-
-type account_removal_state =
-  | Removal_removable of {
-      changes : account_removal_change list;
-      login_store : string option;
-    }
-  | Removal_refused of string
-
-type account_removal_preview = {
-  removal_integration_id : string;
-  removal_revision : string;
-  removal_state : account_removal_state;
-}
-
-let decode_account_removal_change json =
-  let* kind = required_nonblank_string json "kind" in
-  match kind with
-  | "table" ->
-      let* path = required_nonblank_string json "path" in
-      Ok (Removal_table path)
-  | "lane_candidate" ->
-      let* lane = required_nonblank_string json "lane" in
-      let* runtime = required_nonblank_string json "runtime" in
-      Ok (Removal_lane_candidate { lane; runtime })
-  | "exact_lane_slot" ->
-      let* lane = required_nonblank_string json "lane" in
-      let* runtime = required_nonblank_string json "runtime" in
-      Ok (Removal_exact_lane_slot { lane; runtime })
-  | "media_override" ->
-      let* key = required_nonblank_string json "key" in
-      let* runtime = required_nonblank_string json "runtime" in
-      Ok (Removal_media_override { key; runtime })
-  | "assignment" ->
-      let* keeper = required_nonblank_string json "keeper" in
-      let* runtime = required_nonblank_string json "runtime" in
-      Ok (Removal_assignment { keeper; runtime })
-  | other -> Error (Printf.sprintf "unknown removal change kind %S" other)
-
-let decode_account_removal_preview json =
-  let* removal_integration_id = required_nonblank_string json "integration_id" in
-  let* removal_revision = required_nonblank_string json "revision" in
-  let* state = required_nonblank_string json "state" in
-  let* removal_state =
-    match state with
-    | "removable" ->
-        let* items = required_list_field json "changes" in
-        let* changes = decode_list "changes" decode_account_removal_change items in
-        let* login_store = optional_nonblank_string json "login_store" in
-        Ok (Removal_removable { changes; login_store })
-    | "refused" ->
-        let* reason = required_nonblank_string json "reason" in
-        Ok (Removal_refused reason)
-    | other -> Error (Printf.sprintf "unknown removal state %S" other)
-  in
-  Ok { removal_integration_id; removal_revision; removal_state }
-
-let encode_account_removal_preview ~integration_id =
-  `Assoc [ ("integration_id", `String integration_id) ]
-
-let encode_account_remove ~integration_id ~revision =
-  `Assoc [ ("integration_id", `String integration_id); ("revision", `String revision) ]
 
 let clamp_setup_login_terminal_size ~rows ~columns =
   let max_dimension = 65535 in
@@ -4204,7 +4046,7 @@ let clamp_setup_login_terminal_size ~rows ~columns =
       let r' = Int.max 1 (Int.min r_scaled (max_cells / c')) in
       Some (r', c')
 
-let encode_setup_account_login_start ~integration_id ?expected_scope_id ?terminal_size () =
+let encode_setup_account_login_start ~integration_id ?terminal_size () =
   let size_fields =
     match
       Option.bind terminal_size (fun (rows, columns) ->
@@ -4214,11 +4056,7 @@ let encode_setup_account_login_start ~integration_id ?expected_scope_id ?termina
         [ ("terminal_size", `Assoc [ ("rows", `Int rows); ("columns", `Int columns) ]) ]
     | None -> []
   in
-  let fields = match expected_scope_id with
-    | None -> size_fields
-    | Some id -> ("expected_scope_id", `String id) :: size_fields
-  in
-  `Assoc (("integration_id", `String integration_id) :: fields)
+  `Assoc (("integration_id", `String integration_id) :: size_fields)
 
 type setup_login_key =
   | Login_key_enter
@@ -5696,6 +5534,18 @@ type presets_listing = {
   unreadable : preset_unreadable list;
 }
 
+type preset_job_lack = Preset_detail_graphql_t.preset_job_lack =
+  | Lacks_output_limit
+  | Lacks_model
+  | Lacks_able_account
+
+type preset_job_back_to_default =
+      Preset_detail_graphql_t.preset_job_back_to_default = {
+  job : string;
+  on_now : bool;
+  lacks : preset_job_lack option;
+}
+
 type preset_detail = {
   name : string;
   description : string;
@@ -5709,15 +5559,29 @@ type preset_detail = {
   keeper_files : string list;
   assignments : (string * string) list;
   lane_ids : string list;
+  jobs_back_to_default : preset_job_back_to_default list option;
 }
+
+type preset_runtime_warning =
+  | Preset_disk_unconfirmed of string
+  | Preset_commit_warning of { code : string; detail : string }
+  | Preset_jobs_kept of string
+  | Preset_jobs_idle of string
+
+type preset_runtime_outcome =
+  | Preset_runtime_unchanged
+  | Preset_runtime_committed of {
+      comments_lost : bool;
+      warnings : preset_runtime_warning list;
+    }
 
 type preset_restore_report = {
   restored : string;
   autosave : string;
-  runtime_status : string;
+  runtime_outcome : preset_runtime_outcome;
   overrides_applied_count : int;
   instructions_applied_count : int;
-  skipped_count : int;
+  skipped : (string * string) list;
 }
 
 let encode_preset_save ~name ~description =
@@ -5876,6 +5740,7 @@ let decode_preset_detail_read json =
              keeper_files;
              assignments;
              lane_ids;
+             jobs_back_to_default = found.jobs_back_to_default;
            })
 
 let decode_preset_detail json =
@@ -5886,6 +5751,61 @@ let decode_preset_detail json =
       Error (Printf.sprintf "preset %S not found" name)
   | Preset_detail_unavailable { name; reason } ->
       Error (Printf.sprintf "preset %S unavailable: %s" name reason)
+
+let preset_commit_warnings runtime =
+  let* commit = required_object_field runtime "commit" in
+  let* durability = required_nonblank_string commit "durability" in
+  let* unconfirmed =
+    match durability with
+    | "durable" -> Ok []
+    | "unconfirmed" ->
+        let* detail = required_nonblank_string commit "durability_detail" in
+        Ok [ Preset_disk_unconfirmed detail ]
+    | other -> Error (Printf.sprintf "commit.durability: unknown value %S" other)
+  in
+  let* rows = required_list_field commit "warnings" in
+  let* warned =
+    decode_list "commit.warnings"
+      (fun row ->
+        let* code = required_nonblank_string row "code" in
+        let* detail = required_nonblank_string row "detail" in
+        Ok (Preset_commit_warning { code; detail }))
+      rows
+  in
+  Ok (unconfirmed @ warned)
+
+let preset_jobs_warnings runtime =
+  let* registry = required_object_field runtime "exact_output_registry" in
+  let* status = required_nonblank_string registry "status" in
+  match status with
+  | "applied" -> Ok []
+  | "kept" ->
+      let* reason = required_nonblank_string registry "reason" in
+      Ok [ Preset_jobs_kept reason ]
+  | "unpublished" ->
+      (* A file without internal jobs has nothing to say. *)
+      let* reason = optional_string_field registry "reason" in
+      Ok (List.map (fun reason -> Preset_jobs_idle reason) (Option.to_list reason))
+  | other ->
+      Error (Printf.sprintf "exact_output_registry.status: unknown value %S" other)
+
+let preset_runtime_outcome rep =
+  let* runtime = required_object_field rep "runtime" in
+  let* status = required_nonblank_string runtime "status" in
+  match status with
+  | "unchanged" -> Ok Preset_runtime_unchanged
+  | "committed" ->
+      let* comments_lost = required_bool_field runtime "comments_lost" in
+      let* of_commit = preset_commit_warnings runtime in
+      let* of_jobs = preset_jobs_warnings runtime in
+      Ok (Preset_runtime_committed { comments_lost; warnings = of_commit @ of_jobs })
+  | other ->
+      Error (Printf.sprintf "runtime.status: a restore does not end in %S" other)
+
+let preset_restore_skip json =
+  let* key = required_nonblank_string json "key" in
+  let* reason = required_nonblank_string json "reason" in
+  Ok (key, reason)
 
 let decode_preset_restore_report json =
   let* _, body = unwrap_v2_or_raw json in
@@ -5901,50 +5821,28 @@ let decode_preset_restore_report json =
     | Ok (Some s) -> s
     | Ok None | Error _ -> "_autosave"
   in
-  let runtime_status =
-    match optional_object_field rep "runtime" with
-    | Ok (Some rt) -> (
-        match optional_nonblank_string rt "status" with
-        | Ok (Some s) -> s
-        | Ok None | Error _ -> "unknown")
-    | Ok None | Error _ -> "unknown"
+  let* runtime_outcome = preset_runtime_outcome rep in
+  let part name =
+    let* part = required_object_field rep name in
+    let* applied = required_list_field part "applied" in
+    let* skipped = required_list_field part "skipped" in
+    let* skipped =
+      decode_list (name ^ ".skipped") preset_restore_skip skipped
+    in
+    Ok (List.length applied, skipped)
   in
-  let part_counts key =
-    match optional_object_field rep key with
-    | Ok (Some obj) ->
-        let app =
-          match optional_list_field obj "applied" with
-          | Ok xs -> List.length xs
-          | Error _ -> 0
-        in
-        let skp =
-          match optional_list_field obj "skipped" with
-          | Ok xs -> List.length xs
-          | Error _ -> 0
-        in
-        (app, skp)
-    | Ok None | Error _ -> (0, 0)
-  in
-  let ov_app, ov_skp = part_counts "prompt_overrides" in
-  let in_app, in_skp = part_counts "instructions" in
-  let sk_lanes =
-    match optional_list_field rep "skipped_lanes" with
-    | Ok xs -> List.length xs
-    | Error _ -> 0
-  in
-  let sk_asgn =
-    match optional_list_field rep "skipped_assignments" with
-    | Ok xs -> List.length xs
-    | Error _ -> 0
+  let* overrides_applied_count, overrides_skipped = part "prompt_overrides" in
+  let* instructions_applied_count, instructions_skipped =
+    part "instructions"
   in
   Ok
     {
       restored;
       autosave;
-      runtime_status;
-      overrides_applied_count = ov_app;
-      instructions_applied_count = in_app;
-      skipped_count = ov_skp + in_skp + sk_lanes + sk_asgn;
+      runtime_outcome;
+      overrides_applied_count;
+      instructions_applied_count;
+      skipped = overrides_skipped @ instructions_skipped;
     }
 
 type runtime_param_item = {

@@ -130,10 +130,7 @@ let launch_supervised_fiber_body
               lifecycle_token
               reg
               (fun current ->
-                { current with
-                  last_failure_reason = Some (Keeper_registry.Exception detail)
-                ; last_failure_at = Some (Time_compat.now ())
-                })
+                Keeper_registry_error_tracking.with_failure_reason current (Some (Keeper_registry.Exception detail)))
             |> Keeper_registry.exact_update_succeeded
                  reg
                  ~site:"supervisor_lane_start_rejected.failure_reason"
@@ -633,10 +630,7 @@ let launch_supervised_fiber
          lifecycle_token
          reg
          (fun current ->
-            { current with
-              last_failure_reason = Some (Keeper_registry.Exception reason)
-            ; last_failure_at = Some (Time_compat.now ())
-            })
+            Keeper_registry_error_tracking.with_failure_reason current (Some (Keeper_registry.Exception reason)))
        |> Keeper_registry.exact_update_succeeded
             reg
             ~site:"supervisor_launch_rejected.failure_reason");

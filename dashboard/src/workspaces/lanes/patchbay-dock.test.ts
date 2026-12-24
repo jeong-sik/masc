@@ -250,7 +250,9 @@ describe('defaultPatchbayTransport dock queries', () => {
           },
           toml: '[patch]\nname = "Draft"\n',
           utilities: [],
+          outsideText: [],
           walks: [],
+          selfRunningLoop: null,
           cables: [
             {
               id: 'c-1',
@@ -260,6 +262,9 @@ describe('defaultPatchbayTransport dock queries', () => {
               whenFilter: 'any',
               excludeActor: false,
               gate: null,
+              fromJackProduced: true,
+              review: null,
+              passage: null,
               lastSubjectKey: null,
               lastFiredAt: null,
             },
@@ -287,6 +292,7 @@ describe('defaultPatchbayTransport dock queries', () => {
     expect(res.ok).toBe(true)
     if (!res.ok || res.value.kind !== 'docked') return
     expect(res.value.focusModule).toBe('keeper:reader')
+    expect(res.value.patch.outsideText).toEqual([])
     expect(res.value.patch.cables.map((c) => [c.fromJack, c.toJack])).toEqual([
       ['keeper:scout.out.turn_closed', 'keeper:reader.in.inbox'],
     ])

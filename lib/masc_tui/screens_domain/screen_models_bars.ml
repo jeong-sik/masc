@@ -13,7 +13,7 @@ let between = 3
 
 let of_account (view : view) = Models_usage.of_account ~now:view.clock.now
 
-let of_service (view : view) (service : Wire_models.service) =
+let of_service ~is_short (view : view) (service : Wire_models.service) =
   let name = function
     | Models_usage.Part { name; _ } -> Some (Say.resolve view.lang name)
     | Balance _ -> None
@@ -21,8 +21,12 @@ let of_service (view : view) (service : Wire_models.service) =
   let names = List.concat_map (fun a -> List.filter_map name (of_account view a)) service.accounts in
   {
     view;
-    names = column ~least:4 ~most:12 names;
-    bar = (if is_wide view then 14 else 10);
+    names = column ~least:4 ~most:24 names;
+    bar =
+      (match is_wide view, is_short with
+       | true, false -> 14
+       | true, true | false, false -> 10
+       | false, true -> 5);
   }
 
 let slot { names; bar; _ } = names + 1 + bar + percent_width + 1 + clock_width
@@ -66,6 +70,8 @@ let rec side_by_side t when_full = function
       let short = Int.max 0 (slot t - T.width pieces) in
       pieces @ (T.gap (short + between) :: side_by_side t when_full rest)
 
+let width t account = T.width (side_by_side t Same_day (of_account t.view account))
+
 type windows = Every | Not_used_up
 
 let from_most t account windows =
@@ -76,10 +82,7 @@ let from_most t account windows =
   in
   match List.filter is_shown (of_account t.view account) with
   | [] -> [ [] ]
-  | first :: _ as every ->
-      [
-        side_by_side t With_day every;
-        side_by_side t Same_day every;
-        side_by_side t Same_day [ first ];
-        [];
-      ]
+  | _ :: _ as every ->
+      (side_by_side t With_day every
+      :: List.map (side_by_side t Same_day) (shorter every))
+      @ [ [] ]

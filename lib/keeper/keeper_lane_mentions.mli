@@ -22,6 +22,11 @@ val mention_ids_of_content : string -> Keeper_identity.Keeper_id.t list
 (** Every ["@name"] token of the content, edge-trimmed, minted to a
     canonical id, deduplicated.  [[]] when the line mentions nobody. *)
 
+val ids_to_json : Keeper_identity.Keeper_id.t list -> Yojson.Safe.t
+val ids_of_json : Yojson.Safe.t -> (Keeper_identity.Keeper_id.t list, string) result
+(** Preserve the writer's order. Reject the whole list for blank names,
+    non-strings or duplicates after canonicalization. *)
+
 type explicit_address =
   | No_explicit_address
   | Targets of Keeper_identity.Keeper_id.t list

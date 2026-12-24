@@ -67,8 +67,7 @@ val error_to_string : error -> string
 (** The directory that holds the host's sessions. *)
 type root
 
-(** [root_of_environment env] mirrors the rule the host states for its home:
-    [$KIMI_CODE_HOME] when it is set and not empty, else [$HOME/.kimi-code].
+(** The [sessions] of the host's folder ({!Runtime_acp_home.folder}).
     [env] is the [KEY=value] array the host was started with. *)
 val root_of_environment : string array -> (root, error) result
 

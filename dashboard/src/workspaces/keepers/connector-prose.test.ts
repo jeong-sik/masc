@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as clipboard from '../../components/common/copyable-code'
 import { html } from '../../lib/html'
+import { ConnectorProse } from './connector-prose'
 import { ConnectorOutput } from './connector-result-cards'
 import { connectorResult } from './connector-results'
 
@@ -39,6 +40,12 @@ describe('Reading connector documents', () => {
     const view = read('github_fetch_file', { ...file, content })
     expect(view.container.querySelector('.cp-prose ' + tag)).toBeTruthy()
     expect(view.container.textContent).toContain('Body')
+  })
+
+  it('writes a heading as a line of text where the page has many short texts', () => {
+    const view = render(html`<${ConnectorProse} source=${'# Report\n\nAll done.'} outline=${false} />`)
+    expect(view.getByText('Report')).toBeTruthy()
+    expect(view.queryByRole('heading')).toBeNull()
   })
 
   it('reads GFM, highlights source, and switches the same file back to plain Markdown', async () => {

@@ -75,10 +75,16 @@ type utility_kind =
 type out_port =
   | Out_all
   | Out_turn_closed
-  | Out_guest_message
-      (** A Slack guest wrote to this Keeper. The guest inbox reads the cable
-          and runs the walk it names; no event is routed for it (RFC
-          a-patch-cable-runs-a-named-keeper-walk §3.9). *)
+  | Out_connector_message
+      (** A connector user's message in this Keeper's chat queue. The host
+          follows its cable to {!In_connector_turn} once for each message; no
+          event is routed for it (RFC
+          connector-requests-and-human-approval §3.1). *)
+  | Out_connector_answer of { review : slug option }
+      (** The answer this Keeper's turn gives a originating conversation. The host
+          follows its cable to {!In_connector_reply}, through the [review] walk
+          when the cable names one (§3.5, §3.6). Only this source has a
+          place for a reviewer. *)
   | Out_approval_requested
   | Out_approval_approved
   | Out_approval_rejected
@@ -185,14 +191,30 @@ type in_port =
   | In_addon_act of string
   | In_utility_trigger
   | In_walk_run
-  | In_guest_reply
-      (** The answer of the walk this Keeper's guest messages run, sent to
-          the guest's thread by the guest inbox. *)
+  | In_connector_turn
+      (** A connector message that reaches it is the input of this Keeper's
+          connector turn (RFC connector-requests-and-human-approval
+          §3.3). *)
+  | In_connector_reply
+      (** An answer that reaches it goes to the originating conversation (§3.7). *)
 
 val in_port_to_string : in_port -> string
 val equal_in_port : in_port -> in_port -> bool
 val compare_in_port : in_port -> in_port -> int
+
+(** Whose patch may end a cable in a port. *)
+type port_authority =
+  | Any_patch
+  | Vouching_patch
+      (** One that vouches for the Keeper's turns: an operator's patch, or a
+          patch that belongs to the Keeper's owner. *)
+  | Operator_patch
+
+val port_authority : in_port -> port_authority
+
 val requires_operator_authority_in_port : in_port -> bool
+(** The port takes an {!Operator_patch} and no other. *)
+
 val required_refs_of_in_port : in_port -> ref_requirement
 
 (** When the receiving Keeper is woken for a cable delivery. *)
@@ -260,6 +282,36 @@ val validate_in_jack :
 val requires_keeper_inbox : out_jack -> bool
 (** Both schedule outputs require a direct Keeper inbox. The running schedule
     supplies the recipient name when it emits an occurrence. *)
+
+(** The jack of a connector path a source is (RFC
+    connector-requests-and-human-approval §3.1). *)
+type connector_source =
+  | Connector_message_source  (** [out.connector_message]: a channel message arrived. *)
+  | Connector_answer_source of slug option
+      (** [out.connector_answer], with the reviewer its cable names. *)
+
+val connector_source_of_port : out_port -> connector_source option
+(** [None] for a source outside a connector path. *)
+
+val port_as_written : out_port -> out_port
+(** [port] as {!out_jack_to_string} writes it. An [out.connector_answer] cable's
+    reviewer is written on the cable, not in the jack, so it is dropped. *)
+
+val connector_review : out_jack -> slug option
+(** The reviewer an [out.connector_answer] cable names. [None] for an answer cable
+    without one and for every other source. *)
+
+val is_connector_source : out_port -> bool
+(** [out.connector_message] or [out.connector_answer]: a jack of a connector path. *)
+
+val is_connector_target : in_port -> bool
+(** [in.connector_turn] or [in.connector_reply]: a jack of a connector path. *)
+
+val with_connector_review : out_jack -> slug -> (out_jack, string) result
+(** [source] with the reviewer a cable's [review] line names. Only
+    [out.connector_answer] has a place for one (RFC
+    connector-requests-and-human-approval §3.6); any other source,
+    or one that already names a reviewer, is an error. *)
 
 val validate_cable_payload_refs :
   out_jack -> in_jack -> (unit, jack_error) result

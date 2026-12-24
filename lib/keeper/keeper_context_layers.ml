@@ -1,5 +1,18 @@
 (** See [keeper_context_layers.mli] for the contract. *)
 
+(* Declared in render order. Prefix-cache ordering: emit larger, more stable
+   sections first so providers can reuse a longer shared prefix across cycles;
+   highly volatile reactive signals stay later in the same user message. [Goal_observations] follows
+   [Active_goals] so each Goal's latest review and measurement read next to
+   the Goals they name, and [Goals_awaiting_proof] names the ones under proof
+   right after. [Current_task] sits directly
+   after them: the claimed task is standing context that changes on
+   claim/release, not per cycle. [Own_board_posts] changes only when the
+   keeper itself publishes, so it sits just ahead of the per-cycle reactive
+   [Board_activity]. [Own_recent_actions] is a window that advances with recorded tool-call turns,
+   so it cannot hold a stable prefix and sits behind the sections that can.
+   [Fleet_messages] carries any keeper's broadcast, so it is the most
+   fleet-volatile section and sits last. *)
 type layer_id =
   | Active_goals
   | Direct_input_source
@@ -24,75 +37,9 @@ type layer_id =
   | Own_recent_actions
   | Recent_work
   | Fleet_messages
+[@@deriving enumerate]
 
-(* Prefix-cache ordering: emit larger, more stable sections first so providers
-   can reuse a longer shared prefix across cycles; highly volatile reactive
-   signals stay later in the same user message. [Goal_observations] follows
-   [Active_goals] so each Goal's latest review and measurement read next to
-   the Goals they name, and [Goals_awaiting_proof] names the ones under proof
-   right after. [Current_task] sits directly
-   after them: the claimed task is standing context that changes on
-   claim/release, not per cycle. [Own_board_posts] changes only when the
-   keeper itself publishes, so it sits just ahead of the per-cycle reactive
-   [Board_activity]. [Own_recent_actions] is a window that advances with recorded tool-call turns,
-   so it cannot hold a stable prefix and sits behind the sections that can.
-   [Fleet_messages] carries any keeper's broadcast, so it is the most
-   fleet-volatile section and sits last. *)
-let ordered =
-  [ Active_goals
-  ; Direct_input_source
-  ; Goal_observations
-  ; Goals_awaiting_proof
-  ; Current_task
-  ; Approval_authority
-  ; Connected_surfaces
-  ; Namespace_state
-  ; Workspace_memory
-  ; Wiki
-  ; Shared_storage
-  ; Lane_updates
-  ; Autonomous_trigger
-  ; Scheduled_automation
-  ; Completion_authority
-  ; Task_cancellations
-  ; Work_events
-  ; Pending_mentions
-  ; Own_board_posts
-  ; Board_activity
-  ; Own_recent_actions
-  ; Recent_work
-  ; Fleet_messages
-  ]
-;;
-
-(* Exhaustive over [layer_id]: adding a variant breaks this match at compile
-   time, forcing both a position here and (via the [content_of] match at the
-   call site) a rendering for the new layer. *)
-let order_index = function
-  | Active_goals -> 0
-  | Direct_input_source -> 1
-  | Goal_observations -> 2
-  | Goals_awaiting_proof -> 3
-  | Current_task -> 4
-  | Approval_authority -> 5
-  | Connected_surfaces -> 6
-  | Namespace_state -> 7
-  | Workspace_memory -> 8
-  | Wiki -> 9
-  | Shared_storage -> 10
-  | Lane_updates -> 11
-  | Autonomous_trigger -> 12
-  | Scheduled_automation -> 13
-  | Completion_authority -> 14
-  | Task_cancellations -> 15
-  | Work_events -> 16
-  | Pending_mentions -> 17
-  | Own_board_posts -> 18
-  | Board_activity -> 19
-  | Own_recent_actions -> 20
-  | Recent_work -> 21
-  | Fleet_messages -> 22
-;;
+let ordered = all_of_layer_id
 
 type author =
   | Host_state

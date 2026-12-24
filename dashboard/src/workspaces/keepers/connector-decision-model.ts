@@ -36,7 +36,6 @@ export interface TimelineDecision {
   readonly connection: { providerId: string; providerLabel: string }
   readonly operation: string
   readonly scopes: readonly ActivityScope[]
-  readonly goalSpecified: boolean
   readonly search: string
   readonly outcome: keyof typeof decisionStates
 }
@@ -56,7 +55,7 @@ function row(source: DecisionSource, decision: Decision, keeper: string, request
   const connection = connections[source]
   const scopes = workScopes(work?.task, work?.goal)
   return {
-    flow: 'decision', source, decision, keeper, requestId, goalSpecified: work !== null && work.goal !== null,
+    flow: 'decision', source, decision, keeper, requestId,
     id: JSON.stringify(['decision', source, keeper, requestId]),
     ts, instant, day: instant ? calendarDay(instant) : '', connection, operation, scopes, outcome,
     search: normalizeActivity(['HITL', '결정', keeper, requestId, operation, connection.providerLabel,
@@ -79,14 +78,14 @@ export function inputRow(item: InputRequest): TimelineDecision {
 }
 
 export function askRow(ask: TimelineAsk): TimelineDecision | null {
-  if (!named(ask.keeper) || !named(ask.askId) || !Number.isFinite(ask.askedAt)
+  if (!named(ask.keeperName) || !named(ask.askId) || !Number.isFinite(ask.askedAt)
     || !ask.questions?.length || !unique(ask.questions.map(q => q.questionId))
     || !ask.questions.every(q => named(q.header) && named(q.prompt)
       && (q.mode === 'SINGLE' || q.mode === 'MULTI') && typeof q.freeText?.allowed === 'boolean'
       && Array.isArray(q.choices) && unique(q.choices.map(c => c.choiceId))
       && q.choices.every(c => named(c.label)) && (q.freeText.allowed || q.choices.length > 0))) return null
   const askEvent = (ts: number, outcome: TimelineDecision['outcome']) =>
-    row('asks', { kind: 'ask', item: ask }, ask.keeper, ask.askId, ts, ask.questions[0]!.header,
+    row('asks', { kind: 'ask', item: ask }, ask.keeperName, ask.askId, ts, ask.questions[0]!.header,
       outcome, { task: ask.taskId, goal: ask.goalId }, ['질문', ask.context,
         ...ask.questions.flatMap(q => [q.header, q.prompt, ...q.choices.map(c => c.label)])])
   const res = ask.resolution
@@ -114,6 +113,7 @@ export const settlementLabels = {
   deny: ['rejected', '이번 호출 거절'],
   remembered_approve: ['approved', '이전 승인 결정을 동일한 호출에 적용'],
   remembered_deny: ['rejected', '이전 거절 결정을 동일한 호출에 적용'],
+  remembered_withheld: ['interrupted', '권한 재확인 중 실행 중단 · 이전 결정은 재사용 불가'],
   timed_out: ['expired', '응답 기한 만료'],
   displaced: ['interrupted', '호출 ID 중복으로 요청 중단'],
   cancelled: ['interrupted', '요청 취소'],

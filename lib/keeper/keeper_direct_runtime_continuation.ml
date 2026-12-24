@@ -208,7 +208,7 @@ let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id =
     let context = Agent_core.Context.copy checkpoint.context ~eio:true in
     Keeper_repetition_scope.save context frame;
     let checkpoint = {checkpoint with Agent_core.Checkpoint.context; messages} in
-    let* () = Checkpoint.save_agent_core_if_source ~session_dir
+    let* () = Checkpoint.save_agent_core_if_source ~keeper_name ~session_dir
         ~expected_source_ref:(Checkpoint.exact_snapshot_reference current)
         ~boundary:Agent_core.Checkpoint_objects.Turn_continues checkpoint
       |> Checkpoint.require_confirmed_installation

@@ -26,6 +26,13 @@ export type Refusal =
       readonly fusionSeats: readonly string[]
     }
   | { readonly code: 'order_exists'; readonly order: string }
+  /** The settings already have `known`, and a name that differs from it only in upper and lower case is taken for it. */
+  | {
+      readonly code: 'differs_only_in_case'
+      readonly what: 'order' | 'model' | 'account'
+      readonly name: string
+      readonly known: string
+    }
   | { readonly code: 'order_absent'; readonly order: string }
   | {
       readonly code: 'model_in_use'
@@ -95,6 +102,12 @@ function readRefusal(raw: Readonly<Record<string, unknown>>): Refusal | null {
     case 'order_exists':
     case 'order_absent':
       return typeof order === 'string' ? { code, order } : null
+    case 'differs_only_in_case': {
+      const { kind: what, name, known } = raw
+      return (what === 'order' || what === 'model' || what === 'account') && typeof name === 'string' && typeof known === 'string'
+        ? { code, what, name, known }
+        : null
+    }
     case 'model_in_use':
       return typeof service === 'string' && typeof model === 'string' && isStringArray(raw.orders) && isStringArray(raw.jobs)
         && Array.isArray(raw.seats) && raw.seats.every(isSeat)
@@ -137,6 +150,7 @@ export function placeOf(refusal: Refusal): RefusedPlace | null {
     case 'accounts_undecided':
     case 'order_in_use':
     case 'order_exists':
+    case 'differs_only_in_case':
     case 'order_absent':
     case 'model_in_use':
     case 'limit_missing':
@@ -164,6 +178,7 @@ export function isOfTheModel({ code }: Refusal): boolean {
     case 'accounts_undecided':
     case 'order_in_use':
     case 'order_exists':
+    case 'differs_only_in_case':
     case 'order_absent':
     case 'model_in_use':
     case 'count_missing':

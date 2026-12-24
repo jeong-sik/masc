@@ -188,7 +188,10 @@ let source_integrity_json = function
 
 let public_operation_json ~redaction (operation : Operation.t) =
   let redact_json = Keeper_secret_redaction.redact_json redaction in
-  let source = redact_json operation.source in
+  let source =
+    Keeper_continuation_channel.public_yojson_at [ "continuation_channel" ] operation.source
+    |> redact_json
+  in
   let integrity = source_integrity ~redaction ~original:operation.source ~redacted:source in
   match Operation.to_public_json
     { operation with source; input = Option.map redact_json operation.input } with
@@ -530,9 +533,8 @@ let turn_events_page ~turn_ref ~turn_state ~since_seq ~redact_text page =
     ~since_seq ~redact_text page
 ;;
 
-(* How long a [follow=true] read waits for the turn's journal to grow. It
-   stays below the TUI's 10 s request timeout ([bin/masc_tui_http.ml]), so a
-   quiet turn's read ends as an empty page rather than a client timeout. It
+(* How long a [follow=true] read waits for the turn's journal to grow. A
+   quiet turn's read ends as an empty page. It
    also ends a read whose client left: with the serving domain off, the
    handler runs on the connection's fiber and cannot see the client go. *)
 let follow_wait_s = 8.0

@@ -1,7 +1,7 @@
 open Masc_tui_protocol
 open Masc_tui_ui
 
-let keeper (row : Wire_knowledge.keeper_memory_health_row) =
+let keeper (row : Wire_keeper_memory_health.keeper_memory_health_row) =
   match row.age_bins with
   | Some bins when row.snapshot_present && row.observed_facts <= row.facts
                    && row.derived_facts = row.facts - row.observed_facts ->
@@ -17,7 +17,7 @@ let fleet rows =
     | [] ->
       Memory_charts.aggregate_fleet_age_bins histograms
       |> Option.map (fun bins -> bins, (observed, derived))
-    | (row : Wire_knowledge.keeper_memory_health_row) :: more ->
+    | (row : Wire_keeper_memory_health.keeper_memory_health_row) :: more ->
       match keeper row with
       | Some bins when row.facts <= Int.max_int - observed - derived ->
         collect (bins :: histograms) (observed + row.observed_facts)

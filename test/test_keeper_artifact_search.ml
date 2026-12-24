@@ -327,8 +327,9 @@ let test_requests_without_search_fields_are_page_reads () =
 
 let test_contains_makes_a_search_with_defaults () =
   match operation_exn (`Assoc [ "sha256", `String sha; "contains", `String "error:" ]) with
-  | R.Search_text { sha256; offset = 0; needle = "error:"; ignore_case = false; max_matches } ->
+  | R.Search_text { sha256; offset = 0; needle = "error:"; ignore_case = false; max_matches; max_bytes } ->
     Alcotest.(check string) "sha256" sha sha256;
+    Alcotest.(check int) "default answer size" R.default_max_bytes max_bytes;
     Alcotest.(check int) "default match limit" S.default_max_matches max_matches
   | R.Search_text _ | R.Read_page _ | R.Filter_whole _ -> Alcotest.fail "expected a search with defaults"
 ;;
@@ -341,10 +342,18 @@ let test_search_options_are_read () =
         ; "contains", `String "x"
         ; "ignore_case", `Bool true
         ; "max_matches", `Int 7
+        ; "max_bytes", `Int 4000
         ; "offset", `Int 123
         ])
   with
-  | R.Search_text { offset = 123; needle = "x"; ignore_case = true; max_matches = 7; sha256 = _ } -> ()
+  | R.Search_text
+      { offset = 123
+      ; needle = "x"
+      ; ignore_case = true
+      ; max_matches = 7
+      ; max_bytes = 4000
+      ; sha256 = _
+      } -> ()
   | R.Search_text _ | R.Read_page _ | R.Filter_whole _ -> Alcotest.fail "expected the options to be read"
 ;;
 
@@ -353,7 +362,10 @@ let refuses ~label field json = names ~label (rejection json) field
 let test_search_requests_are_refused_by_field () =
   let base = [ "sha256", `String sha ] in
   let with_contains extra = `Assoc (base @ (("contains", `String "x") :: extra)) in
-  refuses ~label:"max_bytes with contains" "max_bytes" (with_contains [ "max_bytes", `Int 10 ]);
+  List.iter
+    (fun bad ->
+       refuses ~label:"max_bytes out of range" "max_bytes" (with_contains [ "max_bytes", `Int bad ]))
+    [ R.minimum_max_bytes - 1; R.maximum_max_bytes + 1 ];
   refuses ~label:"ignore_case alone" "ignore_case" (`Assoc (base @ [ "ignore_case", `Bool true ]));
   refuses ~label:"max_matches alone" "max_matches" (`Assoc (base @ [ "max_matches", `Int 3 ]));
   refuses ~label:"empty contains" "contains" (`Assoc (base @ [ "contains", `String "" ]));
@@ -427,7 +439,13 @@ let test_filter_program_replies () =
 (* ---- the response -------------------------------------------------------- *)
 
 let search_request : R.search =
-  { sha256 = sha; offset = 0; needle = "x"; ignore_case = false; max_matches = 100 }
+  { sha256 = sha
+  ; offset = 0
+  ; needle = "x"
+  ; ignore_case = false
+  ; max_matches = 100
+  ; max_bytes = R.default_max_bytes
+  }
 ;;
 
 let member name json = Yojson.Safe.Util.member name json
@@ -491,6 +509,48 @@ let test_response_reports_what_the_scan_found () =
        Alcotest.(check int) "no matches" 0 (member "match_count" json |> Yojson.Safe.Util.to_int))
 ;;
 
+(* Follow [next_offset] the way a caller does, with every answer held to
+   [max_bytes]. Each matching line comes back once, in order. *)
+let test_max_bytes_bounds_the_answer_and_loses_no_line () =
+  let content = "x one\nskip\nx two\nx " ^ String.make 100 'y' ^ "\nx three\n" in
+  let answer ~max_bytes start =
+    R.For_testing.search_page
+      { search_request with offset = start; max_bytes }
+      (scan_exn content (spec ~max_matches:100 ~start "x"))
+  in
+  let offsets ~max_bytes =
+    let rec go start seen =
+      match answer ~max_bytes start with
+      | Error message -> Alcotest.fail message
+      | Ok json ->
+        let text = member "content" json |> Yojson.Safe.Util.to_string in
+        let next = member "next_offset" json |> Yojson.Safe.Util.to_int in
+        Alcotest.(check bool) "content is within max_bytes" true
+          (String.length text <= max_bytes);
+        Alcotest.(check bool) "the search moves forward" true (next > start);
+        let seen =
+          seen
+          @ List.map
+              (fun line -> int_of_string (List.hd (String.split_on_char '\t' line)))
+              (String.split_on_char '\n' text)
+        in
+        if member "eof" json |> Yojson.Safe.Util.to_bool then seen else go next seen
+    in
+    go 0 []
+  in
+  let every_line = List.map (fun (offset, _, _) -> offset) (fst (reference content "x")) in
+  List.iter
+    (fun max_bytes ->
+       Alcotest.(check (list int))
+         (Printf.sprintf "max_bytes %d" max_bytes)
+         every_line
+         (offsets ~max_bytes))
+    [ 30; 60; 200; R.default_max_bytes ];
+  match answer ~max_bytes:1 0 with
+  | Ok _ -> Alcotest.fail "one byte cannot hold a matching line"
+  | Error message -> names ~label:"the size that would do" message "at least 7"
+;;
+
 let () =
   Alcotest.run
     "keeper_artifact_search"
@@ -528,6 +588,8 @@ let () =
             test_response_stays_under_the_wire_ceiling
         ; Alcotest.test_case "reports what the scan found" `Quick
             test_response_reports_what_the_scan_found
+        ; Alcotest.test_case "max_bytes bounds the answer and loses no line" `Quick
+            test_max_bytes_bounds_the_answer_and_loses_no_line
         ] )
     ]
 ;;

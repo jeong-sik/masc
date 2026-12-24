@@ -37,15 +37,46 @@ type decision =
 val decision_to_string : decision -> string
 val decision_of_string : string -> decision option
 
-(** How the wait ended. *)
+type verification = Outside_text_laws.verification = Slack_verification | Authority_snapshot
+
+(** [Unauthorized] and [Verification_pending] leave the question open.
+    [Obsolete] means no reviewer can authorize its original scope. *)
+type reviewer_status = Outside_text_laws.reviewer_status =
+  | Authorized
+  | Unauthorized
+  | Verification_pending of verification
+  | Obsolete
+
 type outcome =
   | Answered of decision
   | Timed_out
+  | Invalidated
+      (** The request changed and no answer could authorize the former call. *)
   | Displaced
       (** A second wait opened on the same tool call id and this one was
           dropped. Reported rather than merged: two waits mean the id is not
           identifying one call, and answering both from one decision would
           approve a call the operator never saw. *)
+
+val await_reviewed :
+  ?base_path:string ->
+  ?check_reviewer:(Outside_text_writer.identity -> reviewer_status) ->
+  ?on_timed_out:(unit -> unit) ->
+  ?timeout_sec:float ->
+  t ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  on_registered:(unit -> unit) ->
+  keeper_name:string ->
+  tool_call_id:string ->
+  approval_id:string ->
+  tool_name:string ->
+  args:string ->
+  question:string ->
+  because:string ->
+  outcome * Outside_text_writer.identity option
+(** Return the authenticated reviewer of the answer which won settlement.
+    An unauthorized answer leaves a current question open. An obsolete
+    question ends with [Invalidated] and no reviewer. *)
 
 val await :
   ?base_path:string ->
@@ -100,18 +131,48 @@ val await :
     {!Keeper_tool_approval_broadcast.waits_changed}; a timeout and an ending
     turn broadcast it after the entry is removed. *)
 
+type settlement =
+  | Settled
+  | Reviewer_unauthorized
+  | Review_pending
+  | Claim_lost
+  | Question_obsolete
+  | No_waiter
+
+val settle_reviewed :
+  ?base_path:string ->
+  ?reviewer:Outside_text_writer.identity ->
+  claim:(unit -> bool) ->
+  t ->
+  keeper_name:string ->
+  tool_call_id:string ->
+  approval_id:string ->
+  decision ->
+  settlement
+(** [Reviewer_unauthorized] and [Review_pending] leave the question open
+    without calling [claim].
+    The reviewer check runs outside the registry lock. If the exact waiter
+    is still present under the lock, [claim] may commit a prompt transition
+    before this call wakes it. It must be atomic and must never perform I/O,
+    block or re-enter the registry. A lost claim consumes nothing.
+    [No_waiter] never calls [claim]. A timed-out question requires a
+    separate check and claim in the late-answer store. *)
+
 val settle :
   ?base_path:string ->
+  ?reviewer:Outside_text_writer.identity ->
   t ->
   keeper_name:string ->
   tool_call_id:string ->
   approval_id:string ->
   decision ->
   bool
-(** Answer the exact wait the operator saw. The optional workspace [base_path],
+(** Answer the exact wait the operator saw. A wait with [check_reviewer] requires
+    the authenticated [reviewer] to pass that check. An unauthorized answer
+    leaves the wait open for the person who can settle it. The optional workspace [base_path],
     Keeper, provider call ID and immutable approval ID are compared under the
     registry lock before removal.
-    Returns [false] for a replacement, timed-out, answered or unknown wait. Callers report that
+    Returns [false] for a replaced, obsolete, timed-out, answered or unknown wait. Callers report that
     rather than treating it as success, so an operator is not told a call was
     approved when nothing was listening. A settled wait broadcasts
     {!Keeper_tool_approval_broadcast.waits_changed} once it is removed. *)
@@ -132,6 +193,11 @@ type pending =
   ; asked_at : float
   ; timeout_sec : float option
   }
+
+val is_pending :
+  t -> base_path:string -> keeper_name:string -> tool_call_id:string -> approval_id:string -> bool
+(** Check the exact workspace and question before displaying a new control.
+    A timeout in progress and a remembered decision have no live waiter. *)
 
 val pending : ?base_path:string -> t -> pending list
 (** Every wait currently open (optionally scoped to [base_path]), oldest first. *)

@@ -1,5 +1,5 @@
 /**
- * Keeper Config → 메신저 연결 (채팅방 대화용) 카드.
+ * Keeper Config → 메신저 연결 카드.
  *
  * Shows which chat connectors (Slack, Discord, Telegram, iMessage) route team
  * conversations directly to this Keeper, reusing the shared
@@ -102,9 +102,9 @@ export function KeeperMessengerCard({ keeperName, routeSection }: KeeperMessenge
   })()
 
   return html`
-    <section className="kp-card" aria-label="메신저 연결 (채팅방 대화용)" data-testid="keeper-messenger-card">
+    <section className="kp-card" aria-label="메신저 연결" data-testid="keeper-messenger-card">
       <div className="kp-card-head">
-        <h3>메신저 연결 (채팅방 대화용)</h3>
+        <h3>메신저 연결</h3>
         ${headerPill}
       </div>
       <p className="kp-roster-sub kp-wrap-text">
@@ -189,12 +189,9 @@ export function KeeperMessengerCard({ keeperName, routeSection }: KeeperMessenge
               <div className="kp-empty kp-messenger-empty" data-testid="keeper-messenger-empty">
                 <p>
                   ${canAdmin
-                    ? '아직 연결된 메신저가 없습니다. Slack 전용 봇이나 Discord 채널을 연결하면 채팅방에서 바로 대화할 수 있습니다.'
+                    ? '아직 연결된 메신저가 없습니다. 메신저와 대화방은 외부 연결에서 잇습니다.'
                     : '아직 연결된 메신저가 없습니다. 메신저 연결 추가·변경은 관리자가 설정할 수 있습니다.'}
                 </p>
-                <a className="btn-ghost btn-sm" href=${allConnectorsHref}>
-                  ${canAdmin ? '메신저 연결하러 가기 →' : '커넥터 상태 보기 →'}
-                </a>
               </div>
             `}
 

@@ -15,7 +15,7 @@ MASC 원천·다른 Lane 출력 사이의 연결을 지정한다.
 
 Webhook 연결이 있는 파일은 **Webhook 설정 → TOML 열기**로 표시된다.
 수신·발신 개수, 연결 이름, 출력과 동작은 저장된 파일 기준이다.
-**커넥터 타임라인**에서 기록 옆의 **Webhook 설정**을 누르면 해당 설치의
+**커넥터 타임라인 → 기록**에서 기록 옆의 **Webhook 설정**을 누르면 해당 설치의
 현재 설정이 상세 맨 위에 나온다. 예전 기록의 설치를 찾을 수 없으면
 다른 파일을 대신 열지 않는다. 연결 설정은 [Webhook 가이드](lane-webhooks.md)를 참고한다.
 
@@ -41,7 +41,7 @@ Lanes → Add-ons 랙에서 모듈을 고르면 선언 카드에 **입력**(`[[b
 - **입력(`[[binding.sources]]`)**: 같은 묶음(`run_id`)에서 돌고 있는 다른 모듈의 출력을
   골라 **잇기**를 누르면 `lane_output` 입력이 파일에 들어간다. 파일에 이미 있는 id를 적으면
   버튼이 **선 옮기기**가 된다. 그 아래 **다른 입력 소스 추가 · 바꾸기**에서 `snapshot_file`,
-  `msx_capture`, `dos_capture`, `fusion_run`, `browser_document`를 추가하거나 바꿀 수 있고,
+  `msx_capture`, `dos_capture`, `browser_document`를 추가하거나 바꿀 수 있고,
   파일에 적힌 비-`lane_output` 줄은 **편집**으로 현재 값을 불러와 고칠 수 있다. 파일에 있는
   모든 입력 줄마다 **빼기**(`remove_source`)가 제공된다.
 - **기록 권한(`[[binding.records]]`)**: **기록 권한 추가 · 바꾸기**에서 `board`

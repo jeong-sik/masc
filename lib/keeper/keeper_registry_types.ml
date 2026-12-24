@@ -106,6 +106,7 @@ type registry_entry =
         its turn for as long as it waits. *)
   ; event_queue : Keeper_event_queue.t Atomic.t
   ; event_queue_owner : Keeper_event_queue_persistence.owner_identity
+  ; held_result_wakes : Set_util.StringSet.t Atomic.t
   ; started_at : float
   ; egress_proxy_port : int option Atomic.t
   ; egress_proxy_auth : string option Atomic.t
@@ -117,6 +118,7 @@ type registry_entry =
   ; last_error : string option
   ; last_failure_reason : failure_reason option
   ; last_failure_at : float option
+  ; failure_precedes_turn : (Keeper_id.Trace_id.t * int) option
   ; turn_failure_streak : turn_failure_streak option
   ; heartbeat_failure : heartbeat_failure option
   ; turn_attempt_state : turn_attempt_state option Atomic.t

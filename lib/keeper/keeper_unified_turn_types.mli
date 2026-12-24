@@ -150,10 +150,10 @@ val turn_event_bus_manifest_decision :
 (** [registry_failure_reason_of_terminal_reason terminal ~raw_error
     ~terminal_error_origin] maps a [Keeper_turn_terminal.t] disposition to
     the corresponding [Keeper_registry.failure_reason], or [None] for benign
-    terminals (Success, External_cancel, timeouts, etc.). [raw_error] is
-    truncated via [Keeper_types_profile.short_preview]. A provider error or
-    an exhausted attempt chain records the runtime [terminal_error_origin]
-    names: the candidate whose error ended the turn. *)
+    terminals. A typed effect keeps its review reason and original code.
+    The display detail uses [Keeper_types_profile.short_preview]. Only the
+    candidate named by [terminal_error_origin] is recorded as the runtime
+    whose error ended the turn. *)
 val registry_failure_reason_of_terminal_reason :
   ?core_error:Agent_core.Error.t ->
   Keeper_turn_terminal.t ->

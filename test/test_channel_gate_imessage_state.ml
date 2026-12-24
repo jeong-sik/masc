@@ -69,11 +69,7 @@ let test_status_redacts_the_self_chat_guid () =
     let status = IMessage_state.status_json () in
     check string "routing prefix kept, address removed"
       "iMessage;-;[redacted]"
-      (status |> U.member "self_chat_guid" |> U.to_string);
-    check string "connector json carries the same redaction"
-      "iMessage;-;[redacted]"
-      (IMessage_state.connector_json () |> U.member "self_chat_guid"
-       |> U.to_string))
+      (status |> U.member "self_chat_guid" |> U.to_string))
 
 let test_poll_publishes_liveness_and_cursor () =
   with_temp_dir @@ fun dir ->

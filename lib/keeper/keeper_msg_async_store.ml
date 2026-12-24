@@ -4,8 +4,10 @@ open Keeper_msg_async_record
 open Keeper_msg_async_state
 open Keeper_msg_async_locks
 
+let requests_dirname = "keeper_msg_requests"
+
 let request_dir ~base_path =
-  Filename.concat (Common.masc_dir_from_base_path ~base_path) "keeper_msg_requests"
+  Filename.concat (Common.masc_dir_from_base_path ~base_path) requests_dirname
 ;;
 
 let active_request_dir ~base_path = Filename.concat (request_dir ~base_path) "active"

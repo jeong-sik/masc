@@ -8,7 +8,7 @@ val librarian_working_context_output_schema : Yojson.Safe.t
     Memory field. *)
 
 val fusion_judge_output_schema : Yojson.Safe.t
-(** JSON object the Fusion judge/refine/meta-judge provider must return. *)
+(** JSON object a Fusion judge must return. *)
 
 val board_attention_judgment_batch_output_schema : Yojson.Safe.t
 (** Strict batch relevance verdict: one [verdicts] array whose items carry the

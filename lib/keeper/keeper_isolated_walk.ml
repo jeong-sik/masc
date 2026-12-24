@@ -1,9 +1,8 @@
 type root =
-  | Slack_guests of { base_path : string; keeper_name : string }
   | Forks of { base_path : string }
   | Patch_walks of { base_path : string }
 
-type kind = Guest | Fork | Patch
+type kind = Fork | Patch
 
 type walk_base = string
 
@@ -11,40 +10,32 @@ let forks_dirname = "keeper-fork-walks"
 
 let walks_dir = function
   | Forks {base_path} ->
-    Ok (Filename.concat (Common.masc_dir_from_base_path ~base_path) forks_dirname)
+    Filename.concat (Common.masc_dir_from_base_path ~base_path) forks_dirname
   (* Under the Patchbay's own records, never under a Keeper's
      folder: a patch walk writes nothing its host Keeper keeps. *)
   | Patch_walks {base_path} ->
-    Ok (Filename.concat
-          (Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.patchbay_dirname)
-          "walk-runs")
-  | Slack_guests {base_path; keeper_name} ->
-    Keeper_id.Keeper_name.of_string keeper_name
-    |> Result.map (fun (_ : Keeper_id.Keeper_name.t) ->
-      Filename.concat
-        (Keeper_slack_guest_conversation.guests_dir ~base_path ~engine_name:keeper_name)
-        "walks")
+    Filename.concat
+      (Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.patchbay_dirname)
+      "walk-runs"
 ;;
 
 let valid_id root walk_id =
   match root with
-  | Slack_guests _ | Patch_walks _ -> Safe_identifier.is_portable_name walk_id
+  | Patch_walks _ -> Safe_identifier.is_portable_name walk_id
   | Forks _ ->
     String.length walk_id = 64
     && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) walk_id
 ;;
 
 let base root ~walk_id =
-  Result.bind (walks_dir root) (fun walks ->
-    if valid_id root walk_id
-    then Ok (Filename.concat walks walk_id)
-    else Error (Safe_identifier.portable_name_error ~field:"walk id"))
+  if valid_id root walk_id
+  then Ok (Filename.concat (walks_dir root) walk_id)
+  else Error (Safe_identifier.portable_name_error ~field:"walk id")
 ;;
 
 let throwaway_keeper_name kind walk_base =
   let hex = Agent_core_sha256.(digest_string walk_base |> to_hex) in
   match kind with
-  | Guest -> "slack-guest-" ^ String.sub hex 0 16
   | Patch -> "patch-walk-" ^ String.sub hex 0 16
   | Fork ->
     let prefix = "fork-" in
@@ -61,25 +52,25 @@ let is_directory_here path =
 ;;
 
 let leftover_walk_bases root =
-  Result.bind (walks_dir root) (fun walks ->
-    try
-      match Unix.lstat walks with
-      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
-      | st ->
-        if st.Unix.st_kind = Unix.S_DIR
-        then
-          Sys.readdir walks
-          |> Array.to_list
-          |> List.filter (valid_id root)
-          |> List.map (Filename.concat walks)
-          |> List.filter is_directory_here
-          |> List.sort String.compare
-          |> Result.ok
-        else Error (Printf.sprintf "%s is not a directory" walks)
-    with
-    | Sys_error detail -> Error detail
-    | Unix.Unix_error (error, _, path) ->
-      Error (Printf.sprintf "%s: %s" path (Unix.error_message error)))
+  let walks = walks_dir root in
+  try
+    match Unix.lstat walks with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
+    | st ->
+      if st.Unix.st_kind = Unix.S_DIR
+      then
+        Sys.readdir walks
+        |> Array.to_list
+        |> List.filter (valid_id root)
+        |> List.map (Filename.concat walks)
+        |> List.filter is_directory_here
+        |> List.sort String.compare
+        |> Result.ok
+      else Error (Printf.sprintf "%s is not a directory" walks)
+  with
+  | Sys_error detail -> Error detail
+  | Unix.Unix_error (error, _, path) ->
+    Error (Printf.sprintf "%s: %s" path (Unix.error_message error))
 ;;
 
 type removal_error =
@@ -267,14 +258,12 @@ type acquisition_error =
   | Not_created of string * string
   | Unresolved of removal_error
 
-let acquire ~after_create workspace =
+let acquire workspace =
   Eio.Fiber.check ();
   Eio.Cancel.protect (fun () ->
     match make_walk_base workspace with
     | Error (path, detail) -> Error (Not_created (path, detail))
-    | Ok () ->
-      after_create ();
-      resolve_walk_base workspace |> Result.map_error (fun e -> Unresolved e))
+    | Ok () -> resolve_walk_base workspace |> Result.map_error (fun e -> Unresolved e))
 ;;
 
 let remove_walk_base resolved =
@@ -286,8 +275,8 @@ let remove_walk_base resolved =
   | exception Sys_error detail -> Error (Walk_base_left { path; detail })
 ;;
 
-(* Config folders first, so a base left behind still names them for
-   {!sweep_leftovers}. *)
+(* Config folders first, so a base left behind still names them for its
+   root's startup sweep. *)
 let remove_walk_files ~config_dir resolved =
   match remove_config_folders ~config_dir resolved with
   | Error (first, rest) -> Error (Config_folders_left (first, rest))
@@ -311,12 +300,7 @@ let evicted evict =
     Error (Eviction_failed (Close_raised (Printexc.to_string exn)))
 ;;
 
-let clean_up_with ~evict ~config_dir resolved =
-  Eio.Cancel.protect (fun () ->
-    Result.bind (evicted evict) (fun () -> remove_walk_files ~config_dir resolved))
-;;
-
-(* A completion review's temporary root has no walk base, but its official
+(* A completion review's root is no walk base, but its official
    client makes the same private folders, named for the root, and an ACP host
    of the review stays pooled under the review's own name after the turn. The
    host is closed first, so no folder is removed under a live host. *)
@@ -330,15 +314,15 @@ let release_review_folders ~config_dir ~keeper_name ~canonical_base =
 ;;
 
 let clean_up ~config_dir ~keeper_name resolved =
-  clean_up_with
-    ~evict:(fun () -> Keeper_acp_runtime.evict_keeper ~keeper_name)
-    ~config_dir
-    resolved
+  Eio.Cancel.protect (fun () ->
+    Result.bind
+      (evicted (fun () -> Keeper_acp_runtime.evict_keeper ~keeper_name))
+      (fun () -> remove_walk_files ~config_dir resolved))
 ;;
 
-let with_workspace ~after_create ~config_dir kind workspace use =
+let with_workspace ~config_dir kind workspace use =
   let keeper_name = throwaway_keeper_name kind workspace in
-  match acquire ~after_create workspace with
+  match acquire workspace with
   | Error _ as error -> Eio.Fiber.check (); error
   | Ok resolved ->
     let cleanup () = clean_up ~config_dir ~keeper_name resolved in
@@ -355,12 +339,4 @@ let with_workspace ~after_create ~config_dir kind workspace use =
        | Error failure -> left (cleanup_failure_to_string failure)
        | exception error -> left (Printexc.to_string error));
       Printexc.raise_with_backtrace exn backtrace
-;;
-
-module For_testing = struct
-  let with_workspace = with_workspace
-end
-
-let with_workspace ~config_dir kind workspace use =
-  with_workspace ~after_create:ignore ~config_dir kind workspace use
 ;;

@@ -50,7 +50,7 @@ val valid_slack_channel_id : string -> bool
 val max_user_mentions : int
 
 val max_rich_blocks : int
-(** Slack chat.postMessage rejects more than this many top-level Block Kit
+(** Slack chat.postMessage rejects more than this many Block Kit
     blocks per message. *)
 
 val user_mentions_of_args :
@@ -62,20 +62,24 @@ val user_mentions_of_args :
     are rejected. Non-empty mentions on dashboard or another surface are
     invalid. *)
 
+type 'error mention_refusal =
+  | Outside_roster of string
+  | Member_lookup_failed of 'error
+
 val validate_user_mentions_against_roster :
   ?additional_user_ids:string list ->
-  ?slack_channel_members:(string list -> (string list, string) result) ->
+  ?slack_channel_members:(string list -> (string list, 'error) result) ->
   target:post_target ->
   messages:Keeper_chat_store.chat_message list ->
   string list ->
-  (unit, string) result
+  (unit, 'error mention_refusal) result
 (** Fail closed unless every requested mention id appears in the resolved
     target's participant roster (for Slack: channel-wide across threads plus
     [additional_user_ids], or a valid [S...] Slack user-group id; for Discord:
     the exact channel roster). For a Slack target, the ids the roster lacks
     are passed to [slack_channel_members], which answers those that are
-    members of the channel, or why it could not tell; that reason ends the
-    rejection. It is not called when the roster holds every id. Stale,
+    members of the channel. A failed lookup preserves its typed reason.
+    It is not called when the roster holds every id. Stale,
     hallucinated, or cross-channel user ids are rejected before any
     effect. *)
 
@@ -173,10 +177,16 @@ val slack_files_of_args :
 (** The tool arguments' {!slack_files}. Slack-only: refuses [as_voice_message]
     on Slack and refuses [attachment_ids] on surfaces outside Slack. *)
 
+val validate_slack_blocks : question:bool -> rich_block list -> (unit, string) result
+(** Validate the full message tree before direct send or approved replay.
+    Only a recorded question may use native question controls. No custom
+    post may impersonate a tool approval or a feedback control. *)
+
 val slack_file_message_blocks_fit : rich_block list -> (unit, string) result
 (** A message that shares files carries [blocks] and no text of its own, so
     its mentions and content are blocks too, and the whole list is counted.
-    Refuses more than {!max_rich_blocks}: Slack would refuse them only after
+    Counts nested layout and container blocks. Refuses more than
+    {!max_rich_blocks} since Slack would refuse them only after
     every file had been uploaded. *)
 
 val slack_files_to_fields : slack_files -> (string * Yojson.Safe.t) list
@@ -187,7 +197,7 @@ val blocks_of_args :
   surface:string -> Yojson.Safe.t -> (rich_block list option, string) result
 (** Decode the optional [blocks] tool argument: Slack Block Kit blocks for
     chat.postMessage. Slack-only. The array must be non-empty, carry at most
-    {!max_rich_blocks} entries, and every entry must be a JSON object with a
+    {!max_rich_blocks} blocks including nested children. Each must be an object with a
     non-empty string ["type"] member. No entry may carry, at any depth, an
     [action_id] that {!Slack_ask_choice} reads as a question button. Content
     stays the notification fallback text. *)

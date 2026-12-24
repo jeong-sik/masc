@@ -63,19 +63,15 @@ let wait_for_active_switch_count clock expected =
    spinning on [Eio.Fiber.yield], which only reschedules fibers already
    runnable in this domain and so handed no time at all to the separate OS
    thread that produces the transition ([Eio_guard.run_in_systhread] in
-   keeper_fs.ml). Sampling on a clock instead would only widen the
-   window; the transition still has to be guessed at from outside.
-
-   Both transitions announce themselves, so wait on the announcement:
+   keeper_fs.ml).
 
    - worker start -- [f] is invoked after the Running status is committed and
      after the request switch is registered, so entering [f] IS the signal.
-   - terminal settlement -- every abort path calls [notify_settled], which is
-     what [~on_worker_settled] receives. The .mli calls it "the single
-     projection boundary for SSE or other live terminal notifications".
+   - cancellation -- a stored terminal status stays, so a late sample still
+     sees it, and sleeping on the clock leaves the time to the OS thread.
 
-   The deadline below is a failure detector, not the wait: without it a signal
-   that never arrives would hang the run instead of failing it. *)
+   The deadline below is a failure detector, not the wait: without it a
+   transition that never comes would hang the run instead of failing it. *)
 let signal_deadline_seconds = 10.0
 
 let await_signal clock ~what promise =
@@ -89,29 +85,28 @@ let await_signal clock ~what promise =
       (Printf.sprintf "%s did not signal within %.0fs" what signal_deadline_seconds)
 ;;
 
-(* [notify_settled] can project more than one settlement for a request; only
-   the first Cancelled one resolves the promise. *)
-let resolve_once flag resolver value =
-  if not (Atomic.exchange flag true) then Eio.Promise.resolve resolver value
-;;
-
-(* Resolves on the first settlement carrying a Cancelled status. Every abort
-   path in keeper_msg_async_submit.ml commits the status and then calls
-   [notify_settled], so this fires after the transition is durable. *)
-let cancelled_signal () =
-  let seen = Atomic.make false in
-  let promise, resolver = Eio.Promise.create () in
-  let observe settlement =
-    match settlement with
-    | Keeper_msg_async.Status_settlement
-        { entry = { Keeper_msg_async.status = Cancelled _; _ } as entry; _ } ->
-      resolve_once seen resolver entry
-    | Keeper_msg_async.Status_settlement _
-    | Keeper_msg_async.Settlement_projection_error _ -> ()
+let await_cancelled clock ~base_path request_id =
+  let rec sample () =
+    match Keeper_msg_async.poll ~base_path ~caller request_id with
+    | Keeper_msg_async.Found ({ status = Cancelled _; _ } as entry) -> entry
+    | Keeper_msg_async.Found _
+    | Keeper_msg_async.Absent
+    | Keeper_msg_async.Unreadable _
+    | Keeper_msg_async.Rejected _ ->
+      Eio.Time.sleep clock 0.01;
+      sample ()
   in
-  promise, observe
+  match
+    Eio.Time.with_timeout clock signal_deadline_seconds (fun () -> Ok (sample ()))
+  with
+  | Ok entry -> entry
+  | Error `Timeout ->
+    failwith
+      (Printf.sprintf
+         "request %s was not cancelled within %.0fs"
+         request_id
+         signal_deadline_seconds)
 ;;
-
 
 (* #30627: a directory that a [Keeper_msg_async] worker writes to is removed
    only after the [Eio.Switch.run] hosting that worker has returned, so the
@@ -669,7 +664,6 @@ let test_keeper_msg_async_running_double_write_failure_is_terminal_in_memory () 
        @@ fun background_sw ->
        let payload_writes = Atomic.make 0 in
        let worker_ran = Atomic.make false in
-       let settlements = ref [] in
        let request_ops =
          Keeper_msg_async.For_testing.make_request_ops
            ~before_durable_write:(fun stage ->
@@ -683,8 +677,6 @@ let test_keeper_msg_async_running_double_write_failure_is_terminal_in_memory () 
        let request_id =
          Keeper_msg_async.For_testing.submit
            request_ops
-           ~on_worker_settled:(fun settlement ->
-             settlements := settlement :: !settlements)
            ~background_sw
            ~base_path
            ~caller
@@ -705,12 +697,10 @@ let test_keeper_msg_async_running_double_write_failure_is_terminal_in_memory () 
        in
        await_terminal 100;
        Alcotest.(check bool) "worker body was not entered" false
-         (Atomic.get worker_ran);
-       Alcotest.(check int) "volatile settlement projected once" 1
-         (List.length !settlements))
+         (Atomic.get worker_ran))
 ;;
 
-let test_keeper_msg_async_running_write_failure_projects_durable_marker_once () =
+let test_keeper_msg_async_running_write_failure_stores_durable_marker () =
   with_eio_env
   @@ fun env ->
   let base_path = temp_dir "keeper-msg-running-write-failure-" in
@@ -719,12 +709,9 @@ let test_keeper_msg_async_running_write_failure_projects_durable_marker_once () 
       Keeper_msg_async.For_testing.clear ();
       rm_rf base_path)
     (fun () ->
-       Eio.Switch.run
-       @@ fun background_sw ->
        let payload_writes = Atomic.make 0 in
        let worker_ran = Atomic.make false in
        let aborts = ref [] in
-       let settlements = ref [] in
        let request_ops =
          Keeper_msg_async.For_testing.make_request_ops
            ~before_durable_write:(fun stage ->
@@ -735,57 +722,42 @@ let test_keeper_msg_async_running_write_failure_projects_durable_marker_once () 
                then failwith "synthetic Running persistence failure"))
            ()
        in
-       let request_id =
-         Keeper_msg_async.For_testing.submit
-           request_ops
-           ~on_worker_aborted:(fun reason ->
-             aborts := reason :: !aborts;
-             Ok ())
-           ~on_worker_settled:(fun settlement ->
-             settlements := settlement :: !settlements)
-           ~background_sw
-           ~base_path
-           ~caller
-           ~keeper_name:"running-write-failure"
-           ~f:(fun _request_sw ->
-             Atomic.set worker_ran true;
-             tr_ok "{}")
-           ()
-         |> accepted_request_id
+       let request_id = Eio.Switch.run (fun background_sw ->
+         let request_id =
+           Keeper_msg_async.For_testing.submit
+             request_ops
+             ~on_worker_aborted:(fun reason ->
+               aborts := reason :: !aborts;
+               Ok ())
+             ~background_sw
+             ~base_path
+             ~caller
+             ~keeper_name:"running-write-failure"
+             ~f:(fun _request_sw ->
+               Atomic.set worker_ran true;
+               tr_ok "{}")
+             ()
+           |> accepted_request_id
+         in
+         let rec await_marker remaining =
+           match Keeper_msg_async.For_testing.load_record ~base_path ~request_id with
+           | Keeper_msg_async.Found { status = Persistence_failed _; _ } -> ()
+           | _ when remaining > 0 ->
+             Eio.Time.sleep (Eio.Stdenv.clock env) 0.01;
+             await_marker (remaining - 1)
+           | _ -> Alcotest.fail "the failure marker was not stored"
+         in
+         await_marker 100;
+         request_id)
        in
-       let rec await_settlement remaining =
-         match !settlements with
-         | _ :: _ -> ()
-         | [] when remaining > 0 ->
-           Eio.Time.sleep (Eio.Stdenv.clock env) 0.01;
-           await_settlement (remaining - 1)
-         | [] -> Alcotest.fail "durable failure marker was not projected"
-       in
-       await_settlement 100;
+       (match Keeper_msg_async.poll ~base_path ~caller request_id with
+        | Keeper_msg_async.Found { status = Persistence_failed _; _ } -> ()
+        | _ -> Alcotest.fail "a poll does not answer the stored failure");
+       (* The closed switch has joined the worker, so a late abort shows. *)
        Alcotest.(check bool) "worker body was not entered" false
          (Atomic.get worker_ran);
        Alcotest.(check int) "abort callback was not misclassified" 0
-         (List.length !aborts);
-       (match !settlements with
-        | [ Keeper_msg_async.Status_settlement
-              { entry = { status = Persistence_failed _; _ }
-              ; durability = Keeper_msg_async.Durable
-              ; origin = Keeper_msg_async.Transition_commit
-              }
-          ] ->
-          ()
-        | [ Keeper_msg_async.Status_settlement { entry; _ } ] ->
-          Alcotest.failf "unexpected settlement status=%s"
-            (Keeper_msg_async.status_to_string entry.status)
-        | [ Keeper_msg_async.Settlement_projection_error _ ] ->
-          Alcotest.fail "unexpected settlement projection error"
-        | settlements ->
-          Alcotest.failf
-            "settlement callback count=%d, expected 1"
-            (List.length settlements));
-       match Keeper_msg_async.poll ~base_path ~caller request_id with
-       | Keeper_msg_async.Found { status = Persistence_failed _; _ } -> ()
-       | _ -> Alcotest.fail "durable failure marker is not polling truth")
+         (List.length !aborts))
 ;;
 
 let test_keeper_msg_async_marks_recovered_inflight_lost () =
@@ -925,33 +897,30 @@ let test_keeper_msg_async_marks_cancelled_worker_cancelled () =
   with_eio_env
   @@ fun env ->
   let clock = Eio.Stdenv.clock env in
-  let cancelled_settlement, observe_cancelled = cancelled_signal () in
   let entered_worker, notify_entered_worker = Eio.Promise.create () in
   let base_path = temp_dir "keeper-msg-async-cancel-" in
-  (* The switch teardown at the end of this block is what cancels the worker.
-     [accepted_request_id] still runs: it asserts the submission was durably
-     accepted. Nothing needs the id any more now that both waits are signals. *)
-  let () =
+  (* The switch teardown at the end of this block is what cancels the worker. *)
+  let request_id =
     Eio.Switch.run
     @@ fun sw ->
     let never, _resolver = Eio.Promise.create () in
-    ignore
-      (Keeper_msg_async.submit
-         ~on_worker_settled:observe_cancelled
-         ~background_sw:sw
-         ~base_path
-         ~caller
-         ~keeper_name:"cancelled"
-         ~f:(fun _request_sw ->
-           Eio.Promise.resolve notify_entered_worker ();
-           Eio.Promise.await never;
-           tr_ok "{}")
-         ()
-       |> accepted_request_id
-        : string);
-    await_signal clock ~what:"worker start" entered_worker
+    let request_id =
+      Keeper_msg_async.submit
+        ~background_sw:sw
+        ~base_path
+        ~caller
+        ~keeper_name:"cancelled"
+        ~f:(fun _request_sw ->
+          Eio.Promise.resolve notify_entered_worker ();
+          Eio.Promise.await never;
+          tr_ok "{}")
+        ()
+      |> accepted_request_id
+    in
+    await_signal clock ~what:"worker start" entered_worker;
+    request_id
   in
-  match await_signal clock ~what:"cancellation settlement" cancelled_settlement with
+  match await_cancelled clock ~base_path request_id with
   | { Keeper_msg_async.status = Cancelled { reason; cancelled_by }; completed_at = Some _; _ } ->
     Alcotest.(check string) "cancelled_by runtime" "runtime" cancelled_by;
     Alcotest.(check bool) "cancelled reason mentions cancellation" true
@@ -970,13 +939,11 @@ let test_keeper_msg_async_operator_cancel_is_terminal_cancelled () =
   Eio.Switch.run
   @@ fun sw ->
   let clock = Eio.Stdenv.clock env in
-  let cancelled_settlement, observe_cancelled = cancelled_signal () in
   let entered_worker, notify_entered_worker = Eio.Promise.create () in
   let base_path = temp_dir "keeper-msg-async-operator-cancel-" in
   let never, _resolver = Eio.Promise.create () in
   let request_id =
     Keeper_msg_async.submit
-      ~on_worker_settled:observe_cancelled
       ~background_sw:sw
       ~base_path
       ~caller
@@ -996,7 +963,7 @@ let test_keeper_msg_async_operator_cancel_is_terminal_cancelled () =
      | Keeper_msg_async.Cancellation_requested
          Keeper_msg_async.Durably_committed -> true
      | _ -> false);
-  (match await_signal clock ~what:"cancellation settlement" cancelled_settlement with
+  (match await_cancelled clock ~base_path request_id with
    | { Keeper_msg_async.status = Cancelled { reason; cancelled_by }; completed_at = Some _; _ } ->
      Alcotest.(check string) "cancelled_by operator" "operator" cancelled_by;
      Alcotest.(check bool) "reason mentions operator" true
@@ -1031,7 +998,6 @@ let test_keeper_msg_async_live_cancel_signals_after_post_publish_failure () =
   with_eio_env
   @@ fun env ->
   let clock = Eio.Stdenv.clock env in
-  let cancelled_settlement, observe_cancelled = cancelled_signal () in
   let entered_worker, notify_entered_worker = Eio.Promise.create () in
   let base_path = temp_dir "keeper-msg-live-cancel-volatile-" in
   let never, _resolver = Eio.Promise.create () in
@@ -1057,7 +1023,6 @@ let test_keeper_msg_async_live_cancel_signals_after_post_publish_failure () =
        let request_id =
          Keeper_msg_async.For_testing.submit
            request_ops
-           ~on_worker_settled:observe_cancelled
            ~background_sw:sw
            ~base_path
            ~caller
@@ -1086,14 +1051,13 @@ let test_keeper_msg_async_live_cancel_signals_after_post_publish_failure () =
             "post-publish cancellation did not preserve volatility: %s"
             (Keeper_msg_async.cancel_result_to_json ~request_id other
              |> Yojson.Safe.to_string));
-       ignore (await_signal clock ~what:"cancellation settlement" cancelled_settlement : Keeper_msg_async.entry))
+       ignore (await_cancelled clock ~base_path request_id : Keeper_msg_async.entry))
 ;;
 
 let test_keeper_msg_async_explicit_cancel_retries_failed_worker_signal () =
   with_eio_env
   @@ fun env ->
   let clock = Eio.Stdenv.clock env in
-  let cancelled_settlement, observe_cancelled = cancelled_signal () in
   let entered_worker, notify_entered_worker = Eio.Promise.create () in
   let base_path = temp_dir "keeper-msg-cancel-signal-retry-" in
   let never, _resolver = Eio.Promise.create () in
@@ -1104,7 +1068,6 @@ let test_keeper_msg_async_explicit_cancel_retries_failed_worker_signal () =
     (fun () ->
        Eio.Switch.run
        @@ fun sw ->
-       let settlements = ref [] in
        let aborts = ref [] in
        let signal_attempts = Atomic.make 0 in
        let request_ops =
@@ -1122,9 +1085,6 @@ let test_keeper_msg_async_explicit_cancel_retries_failed_worker_signal () =
            ~on_worker_aborted:(fun reason ->
              aborts := reason :: !aborts;
              Ok ())
-           ~on_worker_settled:(fun settlement ->
-             settlements := settlement :: !settlements;
-             observe_cancelled settlement)
            ~background_sw:sw
            ~base_path
            ~caller
@@ -1156,8 +1116,6 @@ let test_keeper_msg_async_explicit_cancel_retries_failed_worker_signal () =
        (match Keeper_msg_async.poll ~base_path ~caller request_id with
         | Keeper_msg_async.Found { status = Cancelling _; _ } -> ()
         | _ -> Alcotest.fail "failed signal did not preserve cancelling intent");
-       Alcotest.(check int) "no premature settlement callback" 0
-         (List.length !settlements);
        (match
           Keeper_msg_async.For_testing.cancel
             request_ops
@@ -1173,13 +1131,11 @@ let test_keeper_msg_async_explicit_cancel_retries_failed_worker_signal () =
             "explicit retry did not signal the owned worker: %s"
             (Keeper_msg_async.cancel_result_to_json ~request_id other
              |> Yojson.Safe.to_string));
-       ignore (await_signal clock ~what:"cancellation settlement" cancelled_settlement : Keeper_msg_async.entry);
+       ignore (await_cancelled clock ~base_path request_id : Keeper_msg_async.entry);
        Alcotest.(check int) "worker signal attempted twice" 2
          (Atomic.get signal_attempts);
        Alcotest.(check int) "abort callback projected once" 1
-         (List.length !aborts);
-       Alcotest.(check int) "settlement callback projected once" 1
-         (List.length !settlements))
+         (List.length !aborts))
 ;;
 
 let test_keeper_msg_async_terminal_record_is_durable_without_age_eviction () =
@@ -1548,7 +1504,6 @@ let test_keeper_msg_async_integrity_conflict_projects_canonical_terminal () =
     (fun () ->
        Eio.Switch.run
        @@ fun sw ->
-       let settlements = ref [] in
        let injection : (Keeper_msg_async.entry * string) option Atomic.t =
          Atomic.make None
        in
@@ -1580,8 +1535,6 @@ let test_keeper_msg_async_integrity_conflict_projects_canonical_terminal () =
        let request_id =
          Keeper_msg_async.For_testing.submit
            request_ops
-           ~on_worker_settled:(fun settlement ->
-             settlements := settlement :: !settlements)
            ~background_sw:sw
            ~base_path
            ~caller
@@ -1603,147 +1556,15 @@ let test_keeper_msg_async_integrity_conflict_projects_canonical_terminal () =
        in
        Atomic.set injection (Some (running, request_id));
        Eio.Promise.resolve resolve_release ();
-       let rec await_settlement remaining =
-         match !settlements with
-         | _ :: _ -> ()
-         | [] when remaining > 0 ->
-           Eio.Time.sleep (Eio.Stdenv.clock env) 0.01;
-           await_settlement (remaining - 1)
-         | [] -> Alcotest.fail "canonical integrity settlement was not projected"
-       in
-       await_settlement 100;
-       let callback_body =
-         match !settlements with
-         | [ Keeper_msg_async.Status_settlement
-               { entry = { status = Done { ok = true; body; _ }; _ }
-               ; durability = Keeper_msg_async.Durable
-               ; origin = Keeper_msg_async.Canonical_reconciliation
-               }
-           ] ->
-           body
-         | [ Keeper_msg_async.Status_settlement { entry; _ } ] ->
-           Alcotest.failf
-             "integrity conflict fabricated callback status=%s"
-             (Keeper_msg_async.status_to_string entry.status)
-         | [ Keeper_msg_async.Settlement_projection_error _ ] ->
-           Alcotest.fail "canonical terminal projected an integrity error"
-         | settlements ->
-           Alcotest.failf
-             "integrity conflict settlement count=%d"
-             (List.length settlements)
-       in
-       match Keeper_msg_async.poll ~base_path ~caller request_id with
-       | Keeper_msg_async.Found { status = Done { ok = true; body; _ }; _ } ->
-         Alcotest.(check string) "callback equals canonical poll truth" body
-           callback_body
-       | Keeper_msg_async.Found entry ->
+       match (wait_for_done_with_clock clock ~base_path request_id).status with
+       | Keeper_msg_async.Done { ok = true; body; _ } ->
+         Alcotest.(check string) "the stored terminal record wins"
+           {|{"canonical":"result"}|} body
+       | status ->
          Alcotest.failf
-           "poll disagrees with canonical settlement: %s"
-           (Keeper_msg_async.status_to_string entry.status)
-       | Keeper_msg_async.Absent
-       | Keeper_msg_async.Unreadable _
-       | Keeper_msg_async.Rejected _ ->
-         Alcotest.fail "canonical terminal was not exact polling truth")
+           "poll disagrees with the stored terminal record: %s"
+           (Keeper_msg_async.status_to_string status))
 ;;
-
-let test_keeper_msg_async_integrity_ambiguity_projects_exact_poll_error () =
-  with_eio_env
-  @@ fun env ->
-  let clock = Eio.Stdenv.clock env in
-  let entered_worker, notify_entered_worker = Eio.Promise.create () in
-  let base_path = temp_dir "keeper-msg-integrity-projection-error-" in
-  let release, resolve_release = Eio.Promise.create () in
-  Fun.protect
-    ~finally:(fun () ->
-      Keeper_msg_async.For_testing.clear ();
-      rm_rf base_path)
-    (fun () ->
-       Eio.Switch.run
-       @@ fun sw ->
-       let settlements = ref [] in
-       let request_id =
-         Keeper_msg_async.submit
-           ~on_worker_settled:(fun settlement ->
-             settlements := settlement :: !settlements)
-           ~background_sw:sw
-           ~base_path
-           ~caller
-           ~keeper_name:"integrity-projection-error"
-           ~f:(fun _request_sw ->
-             Eio.Promise.resolve notify_entered_worker ();
-             Eio.Promise.await release;
-             tr_ok "{}")
-           ()
-         |> accepted_request_id
-       in
-       await_signal clock ~what:"worker start" entered_worker;
-       write_request_record
-         ~location:Terminal_record
-         ~keeper_name:"different-terminal-owner"
-         ~base_path
-         ~request_id
-         ~status:"done"
-         ~status_fields:
-           [ "completed_at", `Float 42.0
-           ; "ok", `Bool true
-           ; "body", `String "conflicting"
-           ]
-         ();
-       Eio.Promise.resolve resolve_release ();
-       let rec await_settlement remaining =
-         match !settlements with
-         | _ :: _ -> ()
-         | [] when remaining > 0 ->
-           Eio.Time.sleep (Eio.Stdenv.clock env) 0.01;
-           await_settlement (remaining - 1)
-         | [] -> Alcotest.fail "integrity projection error callback was dropped"
-       in
-       await_settlement 100;
-       let callback_reason, attempted_entry =
-         match !settlements with
-         | [ Keeper_msg_async.Settlement_projection_error
-               { attempted_entry
-               ; poll_result = Keeper_msg_async.Unreadable reason
-               }
-           ] ->
-           reason, attempted_entry
-         | [ Keeper_msg_async.Status_settlement { entry; _ } ] ->
-           Alcotest.failf
-             "ambiguous evidence fabricated status=%s"
-             (Keeper_msg_async.status_to_string entry.status)
-         | [ Keeper_msg_async.Settlement_projection_error _ ] ->
-           Alcotest.fail "ambiguous evidence projected the wrong load result"
-         | settlements ->
-           Alcotest.failf
-             "integrity projection callback count=%d"
-             (List.length settlements)
-       in
-       Alcotest.(check string)
-         "projection error carries request identity"
-         request_id
-         attempted_entry.request_id;
-       Alcotest.(check string)
-         "projection error carries Keeper identity"
-         "integrity-projection-error"
-         attempted_entry.keeper_name;
-       Alcotest.(check string)
-         "projection error carries BasePath identity"
-         base_path
-         attempted_entry.base_path;
-       Alcotest.(check string)
-         "projection error carries owner identity"
-         caller
-         attempted_entry.submitted_by;
-       match Keeper_msg_async.poll ~base_path ~caller request_id with
-       | Keeper_msg_async.Unreadable reason ->
-         Alcotest.(check string) "callback carries exact poll error" reason
-           callback_reason
-       | Keeper_msg_async.Found _
-       | Keeper_msg_async.Absent
-       | Keeper_msg_async.Rejected _ ->
-         Alcotest.fail "callback and poll did not share integrity evidence")
-;;
-
 
 let test_keeper_msg_async_preserves_mismatched_nonterminal_source_identity () =
   with_eio_env
@@ -2490,9 +2311,9 @@ let () =
             `Quick
             test_keeper_msg_async_running_double_write_failure_is_terminal_in_memory
         ; test_case
-            "running write failure projects durable marker once"
+            "running write failure stores durable marker"
             `Quick
-            test_keeper_msg_async_running_write_failure_projects_durable_marker_once
+            test_keeper_msg_async_running_write_failure_stores_durable_marker
         ; test_case
             "recover in-flight request as lost"
             `Quick
@@ -2545,10 +2366,6 @@ let () =
             "persistence marker integrity conflict projects canonical terminal"
             `Quick
             test_keeper_msg_async_integrity_conflict_projects_canonical_terminal
-        ; test_case
-            "integrity ambiguity projects exact poll error"
-            `Quick
-            test_keeper_msg_async_integrity_ambiguity_projects_exact_poll_error
         ; test_case
             "json directory is a typed record error"
             `Quick

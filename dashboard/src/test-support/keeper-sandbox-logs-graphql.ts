@@ -5,17 +5,17 @@
  * (`reason_code`, `instance_id`, lowercase `state`) and builds the GraphQL answer,
  * so a test keeps the payload it always wrote.
  */
+import { graphqlVariables, parseGraphqlRequest } from './graphql-request'
 
 export const KEEPER_SANDBOX_LOGS_GQL_OP = 'KeeperSandboxLogsReadQuery'
 
 export function isKeeperSandboxLogsGqlUrl(url: string): boolean {
-  return url.includes('/graphql') && url.includes(`operationName=${KEEPER_SANDBOX_LOGS_GQL_OP}`)
+  return parseGraphqlRequest(url)?.op === KEEPER_SANDBOX_LOGS_GQL_OP
 }
 
 /** The variables a read sent, or `null` when the URL carries none. */
 export function keeperSandboxLogsVariables(url: string): Record<string, unknown> | null {
-  const raw = new URL(url, 'http://localhost').searchParams.get('variables')
-  return raw === null ? null : (JSON.parse(raw) as Record<string, unknown>)
+  return graphqlVariables(url)
 }
 
 export interface SandboxLogInstanceFixture {

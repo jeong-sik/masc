@@ -252,6 +252,12 @@ val scope_equal : scope -> scope -> bool
 val official_client_home : scope -> string option
 (** The home path of an official-client quota scope, if [scope] names one. *)
 
+val sign_in_in_mac_keychain : scope -> bool
+(** Whether [scope] is an official client that keeps its sign-in in the Mac's
+    keychain, which a process outside the open Mac login cannot read. Codex
+    keeps its sign-in in a file, so its refusal is about the account. A client
+    whose store is not established answers [false]. *)
+
 (** Where a scope's credential lives, for the admin account read. It names a
     reference (a row id, an environment variable, a file, a client home),
     never the secret it holds. *)
@@ -293,10 +299,12 @@ val scope_of_credential :
 val scope_of_claude_code_home : string option -> scope
 val scope_of_codex_home : string option -> scope
 
-val scope_of_acp_driver : driver:Runtime_acp_client.driver -> scope
+val scope_of_acp_client : driver:Runtime_acp_client.driver -> strip_env:string list -> scope
 (** Deterministic non-secret quota scope for an ACP official client whose
     credentials live in the host OS keyring (e.g. Mistral Vibe [vibe-acp])
-    rather than an explicit credential file or isolated account home. *)
+    rather than an explicit credential file or isolated account home. For
+    Kimi Code and Mistral Vibe it names the folder a host started without the
+    variables of [strip_env] signs in from ({!Runtime_acp_home.folder}). *)
 (** Official-client quota identity is the selected CLI home, not the provider
     row id. Two rows selecting the same home share observations; selecting a
     different home under the same row id does not reuse prior observations.

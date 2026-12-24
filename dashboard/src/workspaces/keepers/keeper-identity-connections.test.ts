@@ -264,6 +264,8 @@ describe('Keeper identity connections', () => {
       ['github', 'on'],
       ['slack', 'unreadable'],
     ])
+    const link = view.getByRole('link', { name: /^외부 연결 설정 열기/ })
+    expect(link.getAttribute('href')).toBe('#/keepers/alpha/config?section=oauth')
   })
 
   it('says so on the roster when the read failed', async () => {
@@ -328,7 +330,7 @@ describe('Keeper identity connections', () => {
     render(html`<${Marks} />`)
     await waitFor(() => expect(asked()).toBe(1))
 
-    // No component of the Config tab or the Tools tab is mounted: the call itself marks the read.
+    // No component of the Config tab is mounted: the call itself marks the read.
     vi.mocked(apiMutate).mockResolvedValue(ok({}) as never)
     await setKeeperIdentitySwitch('alpha', 'github', false)
     await waitFor(() => expect(asked()).toBe(2))

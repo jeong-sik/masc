@@ -99,6 +99,10 @@ type window_role = Runtime_provider_usage_types.window_role =
           call: Z.AI's TIME_LIMIT, OpenRouter's free-model daily requests,
           uncapped usage totals, observation-only Credit balances, and
           Ollama's included allowance while purchased Credit pays past it. *)
+  | Display_only_credit
+      (** An auxiliary display-only credit balance (such as Kimi Coding's
+          booster wallet) shown beside gating plan limits that neither gates
+          model calls nor bypasses a spent gating plan window. *)
   | Unclassified_limit
       (** Whether spending it refuses model calls is not known: a Z.AI limit
           type this decoder does not know, and OpenCode Go's three meters,
@@ -171,8 +175,8 @@ val source_of_string : string -> source option
     word. *)
 
 val window_role_to_string : window_role -> string
-(** The wire word for a role: ["gates_model_calls"], ["counts_other_use"]
-    or ["unclassified_limit"]. *)
+(** The wire word for a role: ["gates_model_calls"], ["counts_other_use"],
+    ["display_only_credit"] or ["unclassified_limit"]. *)
 
 val decode_claude_rate_limit_event : Yojson.Safe.t -> (report, decode_error) result
 (** A whole stream-json [rate_limit_event] message.  Plan windows come from
@@ -303,7 +307,11 @@ val decode_muse_usage : Yojson.Safe.t -> (float * report, decode_error) result
     the moment the host took it: [allowance.asOfMs] in epoch seconds, which
     {!record} takes as [observed_at] so a reset is weighed against the host's
     own clock. [schemaVersion] must be 1. A null or absent [allowance] is
-    {!Not_stated} with the answer's [reason]. [allowance.window] is the
+    {!Not_stated} with the answer's [reason], never a report without windows:
+    an account refused as spent until 2026-12-28 answered
+    ["server_sent_no_usage"] at every read of 2026-12-23 and 24 (muse 1.5.1 to
+    1.5.5), so that reason does not say the account has allowance left, and
+    the windows already held stand. [allowance.window] is the
     current window, kept as {!Provider_label} ["window"] because the answer
     states no length, and [allowance.weekly] is {!Seven_day}. Each is
     {!Percent} [usedPercent] (an integer of 0 or more; above 100 is valid

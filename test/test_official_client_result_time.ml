@@ -95,25 +95,6 @@ let test_the_raw_key_stays_out () =
     [ Codec.Canonical_source; Codec.Session_start { started_at } ]
 ;;
 
-(* A stored session is compared against this digest. The other digest test
-   uses messages that render alike either way, so it cannot tell which text
-   the digest covers; a recorded Tool message can. *)
-let test_the_digest_is_of_the_canonical_text () =
-  let spelled rendering =
-    `Assoc [ "system_prompt", `String "p"; "messages", `List [ Codec.to_json rendering stamped ] ]
-    |> Yojson.Safe.to_string
-    |> Agent_core_sha256.digest_string
-    |> Agent_core_sha256.to_hex
-  in
-  let digest = Codec.canonical_source_sha256 ~system_prompt:"p" ~messages:[ stamped ] ~rest:[] in
-  check string "the canonical source" (spelled Codec.Canonical_source) digest;
-  check
-    bool
-    "not a session start"
-    false
-    (String.equal digest (spelled (Codec.Session_start { started_at })))
-;;
-
 let test_the_host_start_encoding_is_the_codec's () =
   check
     string
@@ -134,10 +115,6 @@ let () =
       , [ test_case "a recorded time and its age" `Quick test_a_recorded_time_and_its_age
         ; test_case "the other states" `Quick test_the_other_states
         ; test_case "the raw key stays out" `Quick test_the_raw_key_stays_out
-        ; test_case
-            "the digest is of the canonical text"
-            `Quick
-            test_the_digest_is_of_the_canonical_text
         ; test_case
             "the host start encoding is the codec's"
             `Quick

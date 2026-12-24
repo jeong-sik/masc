@@ -40,7 +40,7 @@ let keeper =
   of_name Kname.of_string (function
     | Kname.Keeper_list | Kname.Keeper_delegate_targets -> known L.Within nothing
     (* A delegation's status carries the other Keeper's answer. *)
-    | Kname.Keeper_status | Kname.Keeper_audit | Kname.Keeper_delegate_list
+    | Kname.Keeper_status | Kname.Keeper_audit
     | Kname.Keeper_delegate_status | Kname.Keeper_delegate_status_many ->
       known L.Within unknown
     | Kname.Keeper_delegate | Kname.Keeper_delegate_cancel | Kname.Keeper_msg
@@ -75,8 +75,8 @@ let board =
   of_name Tool_name.Board_name.of_string (function
     | Tool_name.Board_name.Board_stats -> known L.Within nothing
     | Tool_name.Board_name.Board_list | Tool_name.Board_name.Board_post_get
-    | Tool_name.Board_name.Board_search | Tool_name.Board_name.Board_profile
-    | Tool_name.Board_name.Board_hearths | Tool_name.Board_name.Board_curation_read
+    | Tool_name.Board_name.Board_search
+    | Tool_name.Board_name.Board_hearths
     | Tool_name.Board_name.Board_sub_board_list | Tool_name.Board_name.Board_sub_board_get ->
       known L.Within unknown
     (* Writing the Keeper's own post or sub-board. *)
@@ -87,7 +87,7 @@ let board =
     (* Acting on a post or thread that others wrote in. *)
     | Tool_name.Board_name.Board_comment | Tool_name.Board_name.Board_vote
     | Tool_name.Board_name.Board_comment_vote | Tool_name.Board_name.Board_reaction
-    | Tool_name.Board_name.Board_curation_submit | Tool_name.Board_name.Board_delete
+    | Tool_name.Board_name.Board_delete
     | Tool_name.Board_name.Board_cleanup | Tool_name.Board_name.Board_close
     | Tool_name.Board_name.Board_reopen | Tool_name.Board_name.Board_sub_board_delete ->
       known L.Hands_off unknown)
@@ -112,9 +112,7 @@ let workspace name =
 
 let file =
   of_name Tool_name.File_name.of_string (function
-    | Tool_name.File_name.File_list -> known L.Within unknown
-    | Tool_name.File_name.File_upload -> known L.Sends_to_network nothing
-    | Tool_name.File_name.File_delete -> known L.Writes_outside nothing)
+    | Tool_name.File_name.File_list -> known L.Within unknown)
 ;;
 
 let plan =
@@ -133,8 +131,7 @@ let run =
 
 let agent =
   of_name Tool_schemas_agent.operation_of_tool_name (function
-    | Tool_schemas_agent.Agent_card | Tool_schemas_agent.Agent_fitness
-    | Tool_schemas_agent.Get_metrics ->
+    | Tool_schemas_agent.Agent_card | Tool_schemas_agent.Get_metrics ->
       known L.Within nothing)
 ;;
 
@@ -174,29 +171,12 @@ let check =
     | Tool_schemas_check_run.Status -> known L.Within unknown)
 ;;
 
-let job =
-  of_name Tool_schemas_owned_job.find_definition (fun definition ->
-    match definition.Tool_schemas_owned_job.action with
-    | Tool_schemas_owned_job.Start | Tool_schemas_owned_job.Cancel ->
-      known L.Runs_code nothing
-    (* A status reconciles the job with its container backend. *)
-    | Tool_schemas_owned_job.Status -> known L.Runs_code nothing
-    | Tool_schemas_owned_job.Read_result -> known L.Within workspace_files)
-;;
-
 let wiki =
   of_name Tool_wiki.find_operation (function
     | Tool_schemas_wiki.List_pages | Tool_schemas_wiki.Read_page
     | Tool_schemas_wiki.Search_pages | Tool_schemas_wiki.Lint_pages ->
       known L.Within unknown
     | Tool_schemas_wiki.Create_page | Tool_schemas_wiki.Update_page -> known L.Persists nothing)
-;;
-
-let local_runtime =
-  of_name Tool_local_runtime.find_operation (function
-    | Tool_schemas_local_runtime.Verify | Tool_schemas_local_runtime.Ollama_probe
-    | Tool_schemas_local_runtime.Systemone_decide ->
-      known L.Within nothing)
 ;;
 
 let voice =

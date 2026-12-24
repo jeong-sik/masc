@@ -303,9 +303,9 @@ let an_admission_refusal_records_nothing () =
   (match Keeper_ask_store.answer ~base_path ~keeper_name:keeper ~ask_id:"ask-1"
       ~admit:(fun ask ->
         admitted := ask.Keeper_ask.ask_id :: !admitted;
-        Error "queue unavailable")
+        Error (Queue_unavailable "queue unavailable"))
       ~submissions:[ "q1", Keeper_ask.Chose { choice_ids = [ "a" ] } ] ~responder ~now:1100. with
-   | Error (Keeper_ask_store.Admission_failed "queue unavailable") -> ()
+   | Error (Keeper_ask_store.Admission_failed (Queue_unavailable "queue unavailable")) -> ()
    | Error error -> Alcotest.fail (Keeper_ask_store.answer_failure_to_string error)
    | Ok _ -> Alcotest.fail "a refused admission recorded an answer");
   Alcotest.(check (list string)) "admit saw the recorded ask" [ "ask-1" ] !admitted;

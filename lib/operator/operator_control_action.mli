@@ -1,9 +1,8 @@
-(** Operator_control_action — operator action / judgment helpers.
+(** Operator_control_action — operator action helpers.
 
     Layered between {!Operator_control_snapshot} (state-readonly) and
     {!Operator_control} (exposed dispatcher).  Adds:
 
-    - Judgment surface validation + write/latest JSON dispatchers.
     - {!action_request} record + parsers from raw JSON args.
     - {!generate_confirm_token} (collision-retry with exponential
       backoff).
@@ -11,44 +10,11 @@
 
     {b Include runtime:} starts with [include Operator_control_snapshot]
     so {!Operator_control}'s [include] propagates the snapshot
-    surface (notably the [\\'a context] type) through.  Internal
-    helpers ([normalize_judgment_*], [default_fresh_ttl_sec]) stay
-    private. *)
+    surface (notably the [\\'a context] type) through. *)
 
 include module type of struct
   include Operator_control_snapshot
 end
-
-(** {1 Judgment dispatchers} *)
-
-val judgment_write_json :
-  'a context -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
-(** [judgment_write_json ctx args] records an
-    {!Operator_judgment} entry parsed from [args].  Required fields:
-
-    - [surface]: ["command.namespace"] or ["intervene"].
-    - [target_type]: ["workspace"].
-    - [summary] (non-empty after trim).
-    - [confidence]: a number in 0.0-1.0.
-
-    The judgment's [keeper_name] is the caller's authenticated name.
-
-    Optional: [target_id], [fresh_ttl_sec] (default 60s for
-    command.namespace, 300s for intervene; a value below 1 is an error),
-    [evidence_refs] (string list), [recommended_action] (object),
-    [model_name], [runtime_name], [fallback_used] (bool, default
-    false), [disagreement_with_truth] (bool, default false).
-
-    Returns [Ok \`Assoc \[("status", "ok"); ("judgment", ...)\]] on
-    success, [Error msg] on validation failure. *)
-
-val judgment_latest_json :
-  'a context -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
-(** [judgment_latest_json ctx args] reads the most-recent active
-    judgment matching [(surface, target_type, target_id)].  Required
-    fields: [surface], [target_type].  Optional: [target_id],
-    [require_fresh] (default [true]).  When [require_fresh = true],
-    judgments past their [fresh_until] window are filtered to [None]. *)
 
 (** {1 Action request} *)
 

@@ -110,7 +110,7 @@ let rec sections segments fields =
 (* --- Names --- *)
 
 let free ~taken name ~numbered =
-  let is_taken name = List.exists (String.equal name) taken in
+  let is_taken name = List.exists (Runtime_name_case.equal_but_for_case name) taken in
   let rec next count =
     let name = numbered count in
     if is_taken name then next (count + 1) else name
@@ -160,10 +160,7 @@ let make ~id ~label ~entry ~stated template =
     let* provider = single_row ~path:id providers in
     Ok { provider; table }
   in
-  Result.map_error
-    (fun errors ->
-       String.concat "; " (List.map (fun { path; message } -> path ^ ": " ^ message) errors))
-    made
+  Result.map_error text_of_errors made
 ;;
 
 let of_service config (row : Runtime_model_services.t) ~label entry =

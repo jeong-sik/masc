@@ -325,6 +325,10 @@ val list_failed : t -> (Operation.t list, error) result
 (** Every durable [Failed] record, including settled
     batch members. Re-reading after startup permits interrupted projection
     writes to retry; it is independent of newly running operations. *)
+val running_operation_id : t -> (Operation.Operation_id.t option, error) result
+(** Only the current running leader, if present. Used by the Owner before
+    recovery to hold its identity across an uncertain settlement commit. *)
+
 val inventory : t -> (inventory, error) result
 (** Pure selector receives the contiguous fresh, unbound queued operations
     starting at the claimable head and ending before the next continuation.
@@ -393,13 +397,21 @@ val succeed_running
   -> (Operation.t, error) result
 
 val fail_running
-  :  t
+  :  ?issue:Connector_laws.issue
+  -> t
   -> now:float
   -> operation_id:Operation.Operation_id.t
   -> kind:Operation.failure_kind
   -> detail:string
   -> outcome_ref:string option
   -> (Operation.t, error) result
+(** Commit the failure and its issue for this operation and every batch
+    member. The transaction reads the native receipt. An unknown effect
+    requires [Check_effect] unless [issue] already proves [Already_done].
+    Otherwise the supplied issue is preserved, including [None].
+    In a v3 store without the issue column, the first classified failure adds
+    that column in the same transaction. Older binaries validate the original
+    table definition exactly and will refuse the extended store. *)
 
 (** Durable cooperative checkpoint continuation, independent of provider retry. *)
 val direct_checkpoint : t -> operation_id:Operation.Operation_id.t -> (Keeper_semantic_execution.gate_checkpoint option, error) result
@@ -618,8 +630,10 @@ val settle_running_without_executor_with_journal_terminal :
     {!Keeper_native_call.unknown_effect_disposition} and fails the operation
     as Interrupted_by_restart: nothing read whether the call ended or what it
     did, so it is not run again. After_store_recovery retains its
-    unknown-effect policy. The ungated wrapper above keeps its original
-    immediate requeue contract. *)
+    unknown-effect policy. A new or previously recorded unknown-effect
+    receipt commits [Check_effect] with the failure of the whole batch.
+    A retired or absent call leaves the interruption unclassified.
+    The ungated wrapper above keeps its original immediate requeue contract. *)
 val error_to_string : error -> string
 
 module For_testing : sig
@@ -628,6 +642,9 @@ module For_testing : sig
     | Fail_after_commit
 
   val fail_next_commit : commit_fault -> unit
+  val fail_next_recovery_commit : commit_fault -> unit
+  val fail_next_batch_read : unit -> unit
+  val fail_next_inventory_read : unit -> unit
   val clear_commit_fault : unit -> unit
   val fail_next_runtime_retry_read : unit -> unit
   val clear_runtime_retry_read_fault : unit -> unit
@@ -635,7 +652,6 @@ module For_testing : sig
   val clear_preparation_retry_read_fault : unit -> unit
   val database_file : string
   val database_application_id : int64
-  val table_column_counts : (string * int) list
   val owning_semantic_executions : t -> (Semantic.t list, error) result
   (** The executions a commit's release reads as live, selected partly in SQL. *)
 end

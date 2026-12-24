@@ -5,14 +5,15 @@ import JZZ from 'jzz'
 import midiFiles from 'jzz-midi-smf'
 import { validateProject, sequenceEvents, PPQ } from './sequencer-project.mjs'
 import { validateArrangement } from './arrangement.mjs'
-import { validateMidiSource, exportMidiSource } from './midi-source.mjs'
+import { exportMidiSource } from './midi-source.mjs'
+import { validateSourceDocument } from './midi-source-document.mjs'
 import { restoreArrangementCaptureTimes } from './captured-source-files.mjs'
 import { validateMidiClip } from './midi-clip-source.mjs'
 midiFiles(JZZ)
 const hash = data => createHash('sha256').update(data).digest('hex')
 const validateDocument = document => {
   if (document?.kind === 'arrangement') return validateArrangement(document)
-  if (document?.kind === 'midi-source') return validateMidiSource(document)
+  if (document?.kind === 'midi-source') return validateSourceDocument(document)
   if (document?.kind === 'midi-clip') return validateMidiClip(document)
   if (document?.kind !== undefined) throw new Error('Unsupported musical document')
   return validateProject(document)

@@ -9,10 +9,15 @@ import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
+import { AlsoChanged } from './also-changed'
+import { ContextDrops } from './context-drop'
+import { isHeldBy, type Edit } from './edit'
 import { ModelPicker } from './model-picker'
-import { canServe, type ModelOffer, type StepUse } from './model-types'
+import { useOf, type Caller } from './model-types'
 import { useModels } from './models-view'
-import { asksWindow, withModel, type StepDraft } from './step-draft'
+import { FormNote } from './save-note'
+import { Fields, SaveButton, useSaving, type Save } from './saving'
+import { alsoChanged, isUnfinished, withAdded, withDraft, withKnownTools, withModel, type ModelRef, type StepDraft } from './step-draft'
 import { StepFields } from './step-fields'
 import { useInSight } from './use-in-sight'
 import { leftBehindWords, modelWords, say } from './words'
@@ -21,33 +26,46 @@ export interface StepEditorProps {
   readonly label: string
   readonly first: readonly StepDraft[]
   readonly many: boolean
-  /** What saving this changes for whom, in one sentence. `at` counts from 0 within the drafts. */
-  readonly reach: (at: number) => string
+  /** How many steps stand before the ones that are added. */
+  readonly from?: number
+  /**
+   * What saving this changes for whom, in one sentence, `null` when there is nothing to add. `at` counts from 0 within the
+   * drafts, and `isShared` says that the model itself changes for others too.
+   */
+  readonly reach: (at: number, isShared: boolean) => string | null
   readonly saveLabel: string
-  /** Narrows the list to the models that can do it. */
-  readonly use: StepUse
+  /** Where the steps stand. The list is narrowed to the models that can do what they are called for there. */
+  readonly caller: Caller
   readonly head?: ReactNode
   readonly foot?: ReactNode
-  readonly acts?: ReactNode
+  /** What else can be done with what is edited. */
+  readonly acts?: (save: Save) => ReactNode
   /** `false` while what stands around the steps, such as a name, cannot be saved. */
   readonly isReady?: boolean
-  readonly onSave: (drafts: readonly StepDraft[]) => void
+  /** The change that saving the drafts makes. What it does to an order is said before. */
+  readonly edit: (drafts: readonly StepDraft[]) => Edit | null
+  readonly onSave: (edit: Edit, save: Save) => void
   readonly onClose: () => void
 }
 
-function Picked({ drafts, at, onAt, onDrop }: {
+function Picked({ drafts, unfinished, from, at, onAt, onDrop }: {
   readonly drafts: readonly StepDraft[]
+  /** Those that something is still to be said of. */
+  readonly unfinished: readonly number[]
+  readonly from: number
   readonly at: number
   readonly onAt: (index: number) => void
   readonly onDrop: (index: number) => void
 }) {
   if (drafts.length === 0) return html`<p className="mdl-hint">${say('부를 차례대로 모델을 누르세요.', 'Press the models in the order they should be called.')}</p>`
+  const left = unfinished.filter((index) => index !== at).map((index) => from + index + 1)
   return html`
     <ol className="mdl-picked">
       ${drafts.map((draft, index) => html`
         <li key=${index} data-on=${index === at ? 'true' : undefined}>
           <button type="button" className="mdl-picked-name" aria-pressed=${index === at ? 'true' : 'false'} onClick=${() => onAt(index)}>
-            <span className="mdl-toggle-no tnum">${index + 1}</span>${resolveCopy(modelWords(draft))}
+            <span className="mdl-toggle-no tnum">${from + index + 1}</span>${resolveCopy(modelWords(draft))}
+            ${unfinished.includes(index) && html`<span className="mdl-dot" data-tone="rest" aria-hidden="true" /><span className="sr-only">${say(' 덜 적음', ' not finished')}</span>`}
           </button>
           <button type="button" className="mdl-value-drop" aria-label=${say(`${draft.model} 빼기`, `Take out ${draft.model}`)} onClick=${() => onDrop(index)}>
             <${ShellIcon} name="x" size=${11} />
@@ -55,6 +73,10 @@ function Picked({ drafts, at, onAt, onDrop }: {
         </li>
       `)}
     </ol>
+    ${left.length > 0 && html`<p className="mdl-hint" role="status">${say(
+      `${left.join(', ')}번 모델은 아직 덜 적었습니다. 눌러서 마저 적으세요.`,
+      `Number ${left.join(', ')} is not finished yet. Press it to fill in the rest.`,
+    )}</p>`}
   `
 }
 
@@ -69,29 +91,42 @@ export function Misfit({ reason }: { readonly reason: string }) {
 }
 
 export function StepEditor(props: StepEditorProps) {
-  const { many, isReady = true } = props
-  const { shown } = useModels()
-  const [drafts, setDrafts] = useState(props.first)
+  const { many, from = 0, isReady = true } = props
+  const { stored } = useModels()
+  const saving = useSaving()
+  const [begun] = useState(props.first)
+  const [drafts, setDrafts] = useState(begun)
   const [at, setAt] = useState(0)
   const draft = drafts[at]
+  /** The drafts as they would be saved. */
+  const ready = drafts.map((entry) => withKnownTools(stored, entry, [useOf(props.caller)]))
+  const readyDraft = ready[at]
+  const unfinished = ready.flatMap((entry, index) => (isUnfinished(entry) ? [index] : []))
   const form = useInSight<HTMLFormElement>(draft ? `${draft.service} ${draft.model}` : '')
 
-  const pick = (service: string, model: string) => {
-    if (!many) {
-      // Back at the service it came from, a step has its accounts and values again.
-      const before = [draft, ...props.first].find((entry) => entry?.service === service) ?? draft ?? null
-      return setDrafts([withModel(shown, before, service, model)])
+  const pick = saving.field((ref: ModelRef) => {
+    const { service, model } = ref
+    if (many) {
+      setDrafts(withAdded(stored, drafts, ref))
+      return setAt(drafts.length)
     }
-    setDrafts([...drafts, withModel(shown, null, service, model)])
-    setAt(drafts.length)
-  }
-  const drop = (index: number) => {
+    if (draft?.service === service && draft.model === model) return
+    // Back at the model it came from, a step is what it was. Back at the service, it has its accounts and values again.
+    const [was] = props.first
+    const before = [draft, was].find((entry) => entry?.service === service) ?? draft ?? null
+    setDrafts([was?.service === service && was.model === model ? was : withModel(stored, before, ref)])
+  })
+  const drop = saving.field((index: number) => {
     setDrafts(drafts.filter((_, i) => i !== index))
     setAt(Math.max(0, at > index || at === drafts.length - 1 ? at - 1 : at))
-  }
-  const change = (next: StepDraft) => setDrafts(drafts.map((entry, index) => (index === at ? next : entry)))
-  const unsaid = drafts.find((entry) => asksWindow(shown, entry) && entry.described === null)
-  const canSave = isReady && drafts.length > 0 && unsaid === undefined
+  })
+  const change = saving.field((next: StepDraft) => setDrafts(withDraft(drafts, at, next)))
+  const canSave = isReady && drafts.length > 0 && unfinished.length === 0
+  const edit = drafts.length > 0 ? props.edit(ready) : null
+  // What moves a step, or takes it out, is saved with the press: there is nothing to save or to cancel while the settings
+  // have what is chosen. What a person has begun to say of a model is not in it until all of it is said.
+  const isUntouched = !many && (drafts === begun || unfinished.length === 0) && (edit === null || isHeldBy(stored, edit))
+  const reach = readyDraft && props.reach(at, alsoChanged(stored, readyDraft, props.caller).length > 0)
   const leftBehind = many ? [] : props.first.flatMap((entry) => (draft && entry.service !== draft.service ? entry.request : []))
 
   return html`
@@ -99,7 +134,7 @@ export function StepEditor(props: StepEditorProps) {
       ref=${form} className="mdl-editor" aria-label=${props.label} data-testid="models-step-editor"
       onSubmit=${(event: SyntheticEvent) => {
         event.preventDefault()
-        if (canSave) props.onSave(drafts)
+        if (canSave && edit) props.onSave(edit, saving.save)
       }}
       onKeyDown=${(event: KeyboardEvent) => {
         if (event.key !== 'Escape' || !isUnmodifiedKeyDown(event)) return
@@ -108,24 +143,31 @@ export function StepEditor(props: StepEditorProps) {
         props.onClose()
       }}
     >
-      ${props.head}
+      <${Fields} saving=${saving}>${props.head}<//>
       <div className="mdl-editor-cols">
-        <${ModelPicker}
-          takes=${(offer: ModelOffer) => canServe(offer, props.use)}
-          isPicked=${(service: string, model: string) => drafts.some((entry) => entry.service === service && entry.model === model)}
-          onPick=${pick}
-        />
+        <${Fields} saving=${saving}>
+          <${ModelPicker}
+            uses=${[useOf(props.caller)]}
+            isPicked=${(service: string, model: string) => drafts.some((entry) => entry.service === service && entry.model === model)}
+            onPick=${pick}
+          />
+        <//>
         <div className="mdl-editor-side">
-          ${many && html`<${Picked} drafts=${drafts} at=${at} onAt=${setAt} onDrop=${drop} />`}
-          ${draft && html`<${StepFields} draft=${draft} use=${props.use} onChange=${change} />`}
-          ${leftBehind.length > 0 && html`<p className="mdl-hint">${leftBehindWords(leftBehind)}</p>`}
-          ${props.foot}
-          ${draft && html`<p className="mdl-reach">${props.reach(at)}</p>`}
+          <${Fields} saving=${saving}>
+            ${many && html`<${Picked} drafts=${drafts} unfinished=${unfinished} from=${from} at=${at} onAt=${setAt} onDrop=${drop} />`}
+            ${draft && html`<${StepFields} draft=${draft} use=${useOf(props.caller)} onChange=${change} />`}
+            ${leftBehind.length > 0 && html`<p className="mdl-hint">${leftBehindWords(leftBehind)}</p>`}
+            ${props.foot}
+          <//>
+          ${readyDraft && html`<${AlsoChanged} edit=${edit} model=${readyDraft} here=${props.caller} />`}
+          <${ContextDrops} edit=${edit} />
+          ${reach && html`<p className="mdl-reach">${reach}</p>`}
+          <${FormNote} saving=${saving} />
           <div className="mdl-editor-acts">
-            ${props.acts}
+            ${props.acts?.(saving.save)}
             <span className="mdl-acts-end">
-              <button type="button" className="btn-ghost" onClick=${props.onClose}>${say('취소', 'Cancel')}</button>
-              <button type="submit" className="btn-primary" disabled=${!canSave}>${props.saveLabel}</button>
+              <button type="button" className="btn-ghost" onClick=${props.onClose}>${isUntouched ? say('닫기', 'Close') : say('취소', 'Cancel')}</button>
+              ${!isUntouched && html`<${SaveButton} saving=${saving} label=${props.saveLabel} canSave=${canSave} />`}
             </span>
           </div>
         </div>

@@ -1,0 +1,10 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted rules for the shared DOS machine's autosave: what a new
+;; game may write over, and what a restart brings back
+;; (proofs/dos_saves/DosSaveLaws.v).
+
+(library
+ (name masc_dos_save_laws)
+ (public_name masc.dos_save_laws)
+ (wrapped false))

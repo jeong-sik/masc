@@ -1,5 +1,12 @@
 /* The Models screen: where a step is chosen, and what is said about a change. */
 
+/* While a change is out nothing else can be changed. Most are over before that could be seen, so it shows late. */
+:is(.mdl, .mdl-dialog) button[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; transition: opacity 0s 0.3s; }
+/* Both words of the button lie in one place, so that it keeps its size while it says the other one. */
+.btn-primary.mdl-save { display: inline-grid; place-items: center; }
+.mdl-save > span { grid-area: 1 / 1; }
+.mdl-save > [aria-hidden="true"] { visibility: hidden; }
+
 .mdl-editor {
   container: editor / inline-size;
   padding: var(--sp-3);
@@ -8,6 +15,9 @@
   background: var(--card-inset-bg);
   scroll-margin-block: var(--sp-3) calc(var(--sp-3) + var(--mdl-foot, 0px));
 }
+/* The fields lie in the layout around them. What they hold is on its way, so they wait with it. */
+.mdl-fields { display: contents; }
+.mdl-fields[aria-disabled="true"] > * { opacity: 0.45; pointer-events: none; transition: opacity 0s 0.3s; }
 .mdl-editor-cols { display: grid; grid-template-columns: minmax(220px, 5fr) minmax(0, 7fr); gap: var(--sp-4); }
 .mdl-editor-side { display: flex; flex-direction: column; gap: var(--sp-3); min-inline-size: 0; }
 /* An editor can be taller than the window. The buttons stay in sight at its foot, and what takes the focus stops above them.
@@ -27,15 +37,19 @@
 }
 /* What scrolls here has a padding of its own, and sticking starts inside it. */
 .mdl-dialog .mdl-editor-acts { --edge: var(--sp-4); inset-block-end: calc(-1 * var(--edge)); background: var(--bg-2); }
-:is(.mdl-editor, .mdl-dialog) :is(button, input):not(.mdl-editor-acts *) { scroll-margin-block-end: calc(var(--mobile-touch-target-min) + var(--sp-5) + var(--mdl-foot, 0px)); }
-.mdl-editor-acts [aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+:is(.mdl-editor, .mdl-dialog) :is(button, input, .mdl-note):not(.mdl-editor-acts *) { scroll-margin-block-end: calc(var(--mobile-touch-target-min) + var(--sp-5) + var(--mdl-foot, 0px)); }
 /* Where one row is not enough, the two that end the edit go down together. */
 .mdl-acts-end { display: flex; gap: var(--sp-2); margin-inline-start: auto; }
 .mdl-reach { color: var(--fg-2); font-size: var(--fs-12); line-height: 1.5; }
+.mdl-reach[data-tone="rest"] { color: var(--warn-fg); }
+
+/* What is written so far is no size yet: the 2 of 200k. The place is kept, so that the button does not move when a press on it ends the writing. */
+form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
 
 .mdl-new-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding-block-end: var(--sp-3); }
-.mdl-new-name label { font-size: var(--fs-14); font-weight: 650; }
+.mdl-new-name label:not(.mdl-label) { font-size: var(--fs-14); font-weight: 650; }
 .mdl-new-name .ap-input { flex: 0 1 260px; }
+.mdl-new-name .mdl-tokens { flex: none; }
 .mdl-misfit { padding-block-end: var(--sp-3); }
 .mdl-check { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-13); cursor: pointer; }
 
@@ -90,6 +104,7 @@
 .mdl-option[data-active="true"], button.mdl-option:hover { background: var(--button-ghost-bg-hover); }
 .mdl-option:is([aria-selected="true"], [aria-pressed="true"]) { background: var(--selection-bg); }
 .mdl-option-name { overflow-wrap: anywhere; }
+.mdl-option[data-more="true"] > .mdl-option-name { color: var(--info-fg); }
 .mdl-option-side { display: inline-flex; flex: none; align-items: center; gap: var(--sp-1); color: var(--fg-3); font-size: var(--fs-11); }
 
 /* ── The fields of a step ── */
@@ -131,33 +146,13 @@
 .mdl-picked-name { display: inline-flex; gap: var(--sp-1); min-block-size: 28px; align-items: center; padding: 3px var(--sp-1) 3px var(--sp-2); border: 0; background: none; color: var(--fg-1); font: inherit; font-size: var(--fs-12); text-align: start; cursor: pointer; }
 
 /* ── What is said about a change ── */
-.mdl-note {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2) var(--sp-3);
-  padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--card-border);
-  border-radius: var(--card-inset-radius);
-  background: var(--warn-soft);
-  font-size: var(--fs-12);
-  line-height: 1.5;
-}
-.mdl-note-text { display: flex; flex: 1 1 200px; flex-direction: column; gap: var(--sp-1); min-inline-size: 0; }
-.mdl-note-acts { display: flex; gap: var(--sp-2); }
-.mdl-note .mdl-hint { color: var(--fg-2); }
-
 .mdl-inline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); font-size: var(--fs-12); }
-.mdl-inline .ap-input { flex: 0 1 220px; }
+.mdl-inline .ap-input { flex: 1 1 140px; max-inline-size: 220px; }
 .mdl-inline .mdl-tokens { flex: none; }
-.mdl-inline > p { flex-basis: 100%; }
+.mdl-inline > :is(p, .mdl-note) { flex-basis: 100%; }
 
 .mdl-pop { display: flex; flex-direction: column; gap: var(--sp-3); inline-size: 300px; }
 .mdl-pop.pm-popover { padding: var(--sp-3); }
-/* An item that has to wait says what for. Only its name is dimmed, so that the reason can be read. */
-.mdl .pm-item:disabled { opacity: 1; }
-.mdl .pm-item:disabled .pm-item-label { opacity: 0.45; }
 .mdl-pop-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); color: var(--fg-3); font-size: var(--fs-12); }
 
 /* These lines stand at the foot of the window, over whatever is scrolled there, and below the last card at the end.
@@ -175,8 +170,8 @@
   pointer-events: none;
 }
 .mdl-foot-lines { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); inline-size: min(560px, 100%); }
+.mdl-foot-lines > form { inline-size: 100%; }
 .mdl-foot .mdl-note {
-  inline-size: 100%;
   border-color: var(--line-2);
   border-radius: var(--radius-lg);
   background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--bg-3);
@@ -197,12 +192,13 @@
   pointer-events: auto;
 }
 .mdl-undo .btn-ghost { flex: none; }
-/* Most saves are over before anybody could read this. */
-.mdl-undo--late { padding-inline: var(--sp-4); animation: mdl-late 0.6s step-end; }
-@keyframes mdl-late { from { visibility: hidden; } }
+/* Most saves are over before anybody could read this. It waits by a delay and not by a duration, which the dashboard takes away from whoever wants less motion. */
+.mdl-undo--late { padding-inline: var(--sp-4); animation: mdl-late 1ms 0.3s backwards; }
+@keyframes mdl-late { from, to { visibility: hidden; } }
 
 /* ── Replacing a model ── */
-.mdl-overlay { position: fixed; z-index: var(--z-modal); inset: 0; display: grid; place-items: center; padding: var(--sp-4); background: var(--scrim, rgb(0 0 0 / 50%)); }
+/* It is held at the top: it grows as more is chosen, and what a person is about to press must not move away. */
+.mdl-overlay { position: fixed; z-index: var(--z-modal); inset: 0; display: grid; place-items: start center; padding: clamp(var(--sp-4), 8dvh, 96px) var(--sp-4) var(--sp-4); background: var(--scrim, rgb(0 0 0 / 50%)); }
 .mdl-dialog, .mdl-dialog > form { display: flex; flex-direction: column; gap: var(--sp-4); }
 .mdl-dialog { inline-size: min(760px, 100%); max-block-size: 100%; overflow-y: auto; padding: var(--sp-4); border: 1px solid var(--line-2); border-radius: var(--radius-lg); background: var(--bg-2); color: var(--fg-1); font-size: var(--fs-13); box-shadow: var(--shadow-2); }
 .mdl-dialog :is(h2, p, ul, ol) { margin: 0; }
@@ -227,3 +223,4 @@
 :where(:root:has(.ap-shell[data-mobile="true"])) .mdl-editor-acts button { min-inline-size: var(--mobile-touch-target-min); padding-inline: var(--sp-2); }
 :where(:root:has(.ap-shell[data-mobile="true"])) .mdl-value-drop { min-inline-size: var(--mobile-touch-target-min); align-items: center; justify-content: center; }
 :where(:root:has(.ap-shell[data-mobile="true"])) :is(.mdl-choices, .mdl-inline) > button { min-inline-size: var(--mobile-touch-target-min); }
+:where(:root:has(.ap-shell[data-mobile="true"])) :is(.mdl-undo, .mdl-head-acts) .ap-kbd { display: none; }

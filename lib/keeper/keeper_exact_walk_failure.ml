@@ -293,7 +293,7 @@ let native_cause (cause : Fusion_official_client.failure) =
       ( Runtime_codex_app_server.Invalid_config _
       | Runtime_codex_app_server.Spawn_refused _
       | Runtime_codex_app_server.Reasoning_effort_admission_failed _
-      | Runtime_codex_app_server.Pre_tool_hook_not_in_force _
+      | Runtime_codex_app_server.Thread_not_isolated
       | Runtime_codex_app_server.Account_read_failed _
       | Runtime_codex_app_server.Turn_input_write_failed _
       | Runtime_codex_app_server.Protocol_error _

@@ -48,8 +48,7 @@ let resolve_bound_channel_reference ~names ~bound requested =
 
 let max_user_mentions = 100
 
-(* Slack chat.postMessage rejects more than 50 top-level blocks per message
-   (official Block Kit limit). *)
+(* Count the whole Block Kit tree against the shared message limit. *)
 let max_rich_blocks = Tool_shard_types.max_rich_blocks
 
 let is_ascii_upper_or_digit = function
@@ -75,9 +74,7 @@ let valid_slack_channel_id value =
   && (value.[0] = 'C' || value.[0] = 'D' || value.[0] = 'G')
   && String.for_all is_ascii_upper_or_digit value
 
-let valid_discord_user_id value =
-  value <> ""
-  && String.for_all (function '0' .. '9' -> true | _ -> false) value
+let valid_discord_user_id = Discord_wire.Snowflake.is_valid
 
 let user_mentions_of_args ~surface args =
   let values =
@@ -308,8 +305,30 @@ let slack_files_of_args ~surface args =
      | _ :: _ -> slack_files_of_fields fields)
   | _ -> Error "keeper_surface_post arguments must be an object"
 
+let validate_slack_blocks ~question blocks =
+  let open Result.Syntax in
+  let* count = Slack_block_structure.message_block_count blocks in
+  if count > max_rich_blocks then
+    Error (Printf.sprintf "blocks carries %d blocks including nested children, Slack takes at most %d"
+             count max_rich_blocks)
+  else
+    let reserved action =
+      String.equal action Slack_feedback.action_id
+      || Option.is_some (Slack_tool_approval.button_kind_of_action_id action)
+    in
+    match List.find_mapi (fun index block ->
+      match Slack_block_structure.find_action_id reserved block with
+      | Some id -> Some (Printf.sprintf "blocks[%d] carries reserved Keeper action_id %S" index id)
+      | None when question -> None
+      | None -> Option.map (Printf.sprintf
+          "blocks[%d] carries reserved question action_id %S. Ask with masc_ask" index)
+          (Slack_ask_choice.first_action_id block)) blocks with
+    | None -> Ok ()
+    | Some reason -> Error reason
+
 let slack_file_message_blocks_fit blocks =
-  let count = List.length blocks in
+  let open Result.Syntax in
+  let* count = Slack_block_structure.message_block_count blocks in
   if count <= max_rich_blocks then Ok ()
   else
     Error
@@ -336,46 +355,7 @@ let blocks_of_args ~surface args =
        then Error "blocks is supported only for Slack posts"
        else if items = [] then
          Error "blocks must not be empty; omit it to render content instead"
-       else if List.length items > max_rich_blocks then
-         Error
-           (Printf.sprintf
-              "blocks supports at most %d Block Kit blocks per message"
-              max_rich_blocks)
-       else (
-         let block_type_error =
-           List.find_mapi
-             (fun index item ->
-                match item with
-                | `Assoc block_fields ->
-                  (match List.assoc_opt "type" block_fields with
-                   | Some (`String block_type)
-                     when String.trim block_type <> "" -> None
-                   | Some _ | None ->
-                     Some
-                       (Printf.sprintf
-                          "blocks[%d] must carry a non-empty string \"type\" \
-                           member (Block Kit block)"
-                          index))
-                | _ ->
-                  Some
-                    (Printf.sprintf "blocks[%d] must be a JSON object" index))
-             items
-         in
-         let ask_button_error =
-           List.find_mapi
-             (fun index item ->
-                Option.map
-                  (Printf.sprintf
-                     "blocks[%d] carries action_id %S, which is reserved for the \
-                      buttons of a masc_ask question. Remove that element and \
-                      ask with masc_ask"
-                     index)
-                  (Slack_ask_choice.first_action_id item))
-             items
-         in
-         match block_type_error, ask_button_error with
-         | Some message, _ | None, Some message -> Error message
-         | None, None -> Ok (Some items))
+       else Result.map (fun () -> Some items) (validate_slack_blocks ~question:false items)
      | [ _ ] -> Error "blocks must be an array of Block Kit block objects"
      | _ -> Error "blocks must not be repeated")
   | _ -> Error "keeper_surface_post arguments must be an object"
@@ -481,6 +461,10 @@ let slack_mentionable ?(additional_user_ids = []) ~channel_id ~thread_ts ~asker 
   |> Roster_set.add asker
   |> Roster_set.elements
 
+type 'error mention_refusal =
+  | Outside_roster of string
+  | Member_lookup_failed of 'error
+
 let validate_user_mentions_against_roster
     ?(additional_user_ids = []) ?slack_channel_members ~target ~messages mention_user_ids =
   if mention_user_ids = [] then Ok ()
@@ -496,9 +480,10 @@ let validate_user_mentions_against_roster
     in
     let reject ?(reason = "") ids =
       Error
-        (Printf.sprintf
-           "mention_user_ids are not in the current participant roster for the resolved target: %s%s"
-           (String.concat ", " ids) reason)
+        (Outside_roster
+           (Printf.sprintf
+              "mention_user_ids are not in the current participant roster for the resolved target: %s%s"
+              (String.concat ", " ids) reason))
     in
     match List.filter (fun id -> not (is_allowed id)) mention_user_ids with
     | [] -> Ok ()
@@ -513,8 +498,7 @@ let validate_user_mentions_against_roster
             (match List.filter (fun id -> not (List.mem id members)) missing with
              | [] -> Ok ()
              | _ :: _ as outside -> reject ~reason:" (nor members of the channel)" outside)
-          | Error reason ->
-            reject ~reason:("; the channel's members could not be read: " ^ reason) missing)
+          | Error reason -> Error (Member_lookup_failed reason))
        | To_slack _, None
        | (To_native _ | To_dashboard | To_discord _), (Some _ | None) -> reject missing)
 

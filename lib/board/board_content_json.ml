@@ -39,19 +39,9 @@ let audience_to_yojson = function
    "trace#turn" string), matching the chat-row wire form. *)
 let post_origin_to_yojson (o : post_origin) : Yojson.Safe.t =
   let fields =
-    match o.fusion_producer with
-    | Some producer -> [ "fusion_producer", `String (Agent_id.to_string producer) ]
-    | None -> []
-  in
-  let fields =
-    match o.fusion_run_id with
-    | Some r -> ("fusion_run_id", `String r) :: fields
-    | None -> fields
-  in
-  let fields =
     match o.source with
-    | Some s -> ("source", `String s) :: fields
-    | None -> fields
+    | Some s -> [ "source", `String s ]
+    | None -> []
   in
   let fields =
     match o.turn_ref with
@@ -239,16 +229,12 @@ let optional_attachment_ids = function
 type raw_origin_fields =
   { mutable o_turn_ref : Yojson.Safe.t option
   ; mutable o_source : Yojson.Safe.t option
-  ; mutable o_fusion_run_id : Yojson.Safe.t option
-  ; mutable o_fusion_producer : Yojson.Safe.t option
   }
 
 let extract_origin_fields fields =
   let s =
     { o_turn_ref = None
     ; o_source = None
-    ; o_fusion_run_id = None
-    ; o_fusion_producer = None
     }
   in
   let rec fill = function
@@ -267,18 +253,6 @@ let extract_origin_fields fields =
           | None ->
             s.o_source <- Some value;
             fill rest)
-       | "fusion_run_id" ->
-         (match s.o_fusion_run_id with
-          | Some _ -> None
-          | None ->
-            s.o_fusion_run_id <- Some value;
-            fill rest)
-       | "fusion_producer" ->
-         (match s.o_fusion_producer with
-          | Some _ -> None
-          | None ->
-            s.o_fusion_producer <- Some value;
-            fill rest)
        | _ -> None)
   in
   fill fields
@@ -287,11 +261,11 @@ let extract_origin_fields fields =
 (* An emitted origin is a current typed value, not a repairable
    hint. Absent [origin] remains valid; a present malformed object rejects its
    row at the caller. *)
-let post_origin_of_yojson (json : Yojson.Safe.t) : post_origin decoded =
+let post_origin_of_yojson (json : Yojson.Safe.t) : post_origin option =
   match json with
   | `Assoc fields ->
     (match extract_origin_fields fields with
-     | None -> quiet None
+     | None -> None
      | Some s ->
        let turn_ref =
          match s.o_turn_ref with
@@ -302,39 +276,19 @@ let post_origin_of_yojson (json : Yojson.Safe.t) : post_origin decoded =
             | None -> Error ())
          | Some _ -> Error ()
        in
-       let source = optional_string s.o_source in
-       let fusion_run_id = optional_string s.o_fusion_run_id in
-       let fusion_producer = optional_string s.o_fusion_producer in
-       (match turn_ref, source, fusion_run_id, fusion_producer with
-        | Ok turn_ref, Ok source, Ok fusion_run_id, Ok fusion_producer ->
-          if Option.is_none turn_ref
-             && Option.is_none source
-             && Option.is_none fusion_run_id
-          then quiet None
-          else (match fusion_run_id, fusion_producer with
-            | None, None ->
-                quiet (Some { turn_ref; source; fusion_run_id; fusion_producer = None })
-            | Some _, Some producer ->
-              let parsed = agent_id producer in
-              { value = Option.map (fun producer_id ->
-                  { turn_ref; source; fusion_run_id
-                  ; fusion_producer = Some producer_id }) parsed.value
-              ; diagnostics = parsed.diagnostics
-              }
-            | Some _, None | None, Some _ -> quiet None)
-        | Error (), _, _, _ | _, Error (), _, _ | _, _, Error (), _ | _, _, _, Error () ->
-          quiet None))
-  | _ -> quiet None
+       (match turn_ref, optional_string s.o_source with
+        | Ok None, Ok None -> None
+        | Ok turn_ref, Ok source -> Some { turn_ref; source }
+        | Error (), _ | _, Error () -> None))
+  | _ -> None
 ;;
 
 let optional_origin = function
-  | None -> Ok None, []
+  | None -> Ok None
   | Some json ->
-    let decoded = post_origin_of_yojson json in
-    let value = match decoded.value with
-      | Some origin -> Ok (Some origin)
-      | None -> Error () in
-    value, decoded.diagnostics
+    (match post_origin_of_yojson json with
+     | Some origin -> Ok (Some origin)
+     | None -> Error ())
 ;;
 
 type raw_close_fields =
@@ -641,10 +595,8 @@ let post_without_work_of_yojson (json : Yojson.Safe.t) : post decoded =
      | Some s ->
        let audience, audience_diagnostics = optional_audience s.p_audience in
        let closed, closed_diagnostics = optional_closed s.p_closed in
-       let origin, origin_diagnostics = optional_origin s.p_origin in
-       let nested_diagnostics =
-         audience_diagnostics @ closed_diagnostics @ origin_diagnostics
-       in
+       let origin = optional_origin s.p_origin in
+       let nested_diagnostics = audience_diagnostics @ closed_diagnostics in
        (match
           ( required_string s.p_id
           , required_string s.p_author

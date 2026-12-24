@@ -23,7 +23,9 @@ import {
   isDashboardGateQueueRead,
   isKeeperAsksOpenRead,
 } from './test-support/gate-graphql'
-import { currentRoute, navigate, resetRouterForTests, routeAddress } from './routes/router'
+import { musicStudioPath, ROUTE } from './routes/paths'
+import { addonView } from './workspaces/lanes/addon-route'
+import { currentRoute, navigate, resetRouterForTests, resolveRoute, routeAddress } from './routes/router'
 import {
   WORKSPACE_LOADERS,
   getWorkspaceComponent,
@@ -543,7 +545,8 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     }
   })
 
-  it('keeps the screen that is left on display, at its own address and marked busy, until the code of the next one arrives', async () => {
+  function serveSession(role: 'admin' | 'worker', sessionAnswer?: Promise<void>) {
+    const userId = `u-${role}`
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url === '/health') {
@@ -553,10 +556,11 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         })
       }
       if (url === '/auth/session') {
-        return jsonResponse({ user_id: 'u-worker', csrf_token: 'csrf-1', expires_at_ms: Date.now() + 3_600_000 })
+        if (sessionAnswer) await sessionAnswer
+        return jsonResponse({ user_id: userId, csrf_token: 'csrf-1', expires_at_ms: Date.now() + 3_600_000 })
       }
       if (url === '/api/v1/auth/whoami') {
-        return jsonResponse({ principal: { kind: 'human', id: 'u-worker' }, role: 'worker' })
+        return jsonResponse({ principal: { kind: 'human', id: userId }, role })
       }
       if (url === '/api/v1/auth/events') {
         return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
@@ -567,6 +571,35 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       if (isDashboardGateQueueRead(url)) return jsonResponse({ data: gqlDashboardGateQueueData() })
       return jsonResponse({ ok: true })
     })
+  }
+
+  it('prepares the new view when the address moves between the rack and Studio within Add-ons', async () => {
+    serveSession('admin')
+    resetWorkspaceRegistryForTests()
+    const studioPath = musicStudioPath('my score')
+    const rack = vi.spyOn(addonView(), 'preload').mockResolvedValue(undefined)
+    const studio = vi.spyOn(addonView(resolveRoute(studioPath)), 'preload').mockResolvedValue(undefined)
+    // Hold the workspace code. Only the shell can start either import.
+    vi.spyOn(WORKSPACE_LOADERS.lanes, 'load').mockReturnValue(new Promise(() => {}))
+    window.location.hash = '#' + ROUTE.lanesAddons
+    resetRouterForTests(ROUTE.lanesAddons)
+    try {
+      await act(async () => { render(h(App, {}), { container }) })
+      await waitFor(() => expect(rack).toHaveBeenCalled())
+      expect(studio).not.toHaveBeenCalled()
+      rack.mockClear()
+      await act(async () => { navigate(studioPath) })
+      expect(studio).toHaveBeenCalled()
+      expect(rack).not.toHaveBeenCalled()
+      await act(async () => { navigate(ROUTE.lanesAddons) })
+      expect(rack).toHaveBeenCalled()
+    } finally {
+      resetWorkspaceRegistryForTests()
+    }
+  })
+
+  it('keeps the screen that is left on display, at its own address and marked busy, until the code of the next one arrives', async () => {
+    serveSession('worker')
     // A screen reads what its address names, so drawing it with an address it is not at sends its reads again.
     const lanesDrawnAt = new Set<string>()
     const LanesStub = ({ route }: WorkspaceViewProps) => {
@@ -618,29 +651,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
   })
 
   it('keeps the screen that is left only in the session epoch it was drawn in, so a new epoch does not mount it again', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url === '/health') {
-        return jsonResponse({
-          account_mode: 'Multi_account',
-          auth_methods: { google: true, github: true, local_operator: false },
-        })
-      }
-      if (url === '/auth/session') {
-        return jsonResponse({ user_id: 'u-worker', csrf_token: 'csrf-1', expires_at_ms: Date.now() + 3_600_000 })
-      }
-      if (url === '/api/v1/auth/whoami') {
-        return jsonResponse({ principal: { kind: 'human', id: 'u-worker' }, role: 'worker' })
-      }
-      if (url === '/api/v1/auth/events') {
-        return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
-      }
-      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
-      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
-      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
-      if (isDashboardGateQueueRead(url)) return jsonResponse({ data: gqlDashboardGateQueueData() })
-      return jsonResponse({ ok: true })
-    })
+    serveSession('worker')
     // A screen starts its reads when it mounts.
     let lanesMounts = 0
     const LanesStub = () => {
@@ -691,30 +702,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
   it('keeps the screen that is left only if it was on display, so a first session answer during a move does not mount the screen a gate stood in for', async () => {
     let answerSession = (): void => {}
     const sessionAnswer = new Promise<void>((resolve) => { answerSession = resolve })
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url === '/health') {
-        return jsonResponse({
-          account_mode: 'Multi_account',
-          auth_methods: { google: true, github: true, local_operator: false },
-        })
-      }
-      if (url === '/auth/session') {
-        await sessionAnswer
-        return jsonResponse({ user_id: 'u-worker', csrf_token: 'csrf-1', expires_at_ms: Date.now() + 3_600_000 })
-      }
-      if (url === '/api/v1/auth/whoami') {
-        return jsonResponse({ principal: { kind: 'human', id: 'u-worker' }, role: 'worker' })
-      }
-      if (url === '/api/v1/auth/events') {
-        return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
-      }
-      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
-      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
-      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
-      if (isDashboardGateQueueRead(url)) return jsonResponse({ data: gqlDashboardGateQueueData() })
-      return jsonResponse({ ok: true })
-    })
+    serveSession('worker', sessionAnswer)
     // A screen starts its reads when it mounts.
     let lanesMounts = 0
     const LanesStub = () => {

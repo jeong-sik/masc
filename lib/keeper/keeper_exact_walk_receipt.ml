@@ -51,6 +51,7 @@ type step =
   | Http_unstartable of { slot_id:string; detail:string }
   | Http_flow of { slot_id:string; flow:http_walk; observations:response_observations }
   | Cli_failed of Failure.cli_observation
+  | Cli_rerouted of Failure.cli_observation
   | Cli_unfit of string
   | Cli_seats_unpublished of { runtime_id:string; provider_id:string }
   | Cli_answered of string
@@ -168,7 +169,7 @@ let step_failure_evidence = function
   | Held _ -> Failure.held
   | Seats_full _ -> Failure.of_local_rejection Failure.Seats_full
   | Http_flow {flow;_} -> flow_failure_evidence flow
-  | Cli_failed observation -> Failure.of_cli_observation observation
+  | Cli_failed observation | Cli_rerouted observation -> Failure.of_cli_observation observation
   | Http_unfit _ | Http_unstartable _ | Cli_unfit _ | Cli_seats_unpublished _ | Cli_answered _
   | Stopped_before_visit _ -> Failure.empty
 
@@ -214,15 +215,21 @@ let flow_slot_answers (h : http_walk) =
   @ terminal
 let http_slot_answers receipt = List.concat_map (function
   | Http_flow {flow;_} -> flow_slot_answers flow
-  | Held _ | Seats_full _ | Http_unfit _ | Http_unstartable _ | Cli_failed _ | Cli_unfit _
+  | Held _ | Seats_full _ | Http_unfit _ | Http_unstartable _ | Cli_failed _ | Cli_rerouted _ | Cli_unfit _
   | Cli_seats_unpublished _ | Cli_answered _ | Stopped_before_visit _ -> []) receipt.steps
 let response_observations receipt = List.concat_map (function
   | Http_flow {observations;_} -> observations
-  | Held _ | Seats_full _ | Http_unfit _ | Http_unstartable _ | Cli_failed _ | Cli_unfit _
+  | Held _ | Seats_full _ | Http_unfit _ | Http_unstartable _ | Cli_failed _ | Cli_rerouted _ | Cli_unfit _
   | Cli_seats_unpublished _ | Cli_answered _ | Stopped_before_visit _ -> []) receipt.steps
 let answered_slot receipt = match receipt.ending with
   | Answered slot -> Some slot
   | Exhausted | Stopped _ | Not_walked _ -> None
+let rerouted receipt =
+  List.exists (function
+    | Cli_rerouted _ -> true
+    | Held _ | Seats_full _ | Http_unfit _ | Http_unstartable _ | Http_flow _
+    | Cli_failed _ | Cli_unfit _ | Cli_seats_unpublished _ | Cli_answered _
+    | Stopped_before_visit _ -> false) receipt.steps
 let failure_evidence receipt =
   List.fold_left (fun evidence step -> Failure.combine evidence (step_failure_evidence step))
     Failure.empty receipt.steps
@@ -385,13 +392,13 @@ let step_slot = function
   | Http_flow {slot_id;_} | Cli_unfit slot_id | Cli_answered slot_id
   | Stopped_before_visit slot_id -> slot_id
   | Cli_seats_unpublished {runtime_id;_} -> runtime_id
-  | Cli_failed observation -> Failure.cli_observation_slot observation
+  | Cli_failed observation | Cli_rerouted observation -> Failure.cli_observation_slot observation
 (* Whether the walk asked this slot: an HTTP flow that sent a generation
    request, or an official client it started. A slot passed as held, full or
    unfit, or failed before its client started, was asked nothing. *)
 let step_dispatched = function
   | Http_flow {flow;_} -> flow.generation_sent
-  | Cli_failed observation -> Failure.cli_was_dispatched observation
+  | Cli_failed observation | Cli_rerouted observation -> Failure.cli_was_dispatched observation
   | Cli_answered _ -> true
   | Held _ | Seats_full _ | Http_unfit _ | Http_unstartable _ | Cli_unfit _
   | Cli_seats_unpublished _ | Stopped_before_visit _ -> false
@@ -406,11 +413,11 @@ let last_dispatched_slot receipt =
 let step_kind = function
   | Held _ | Seats_full _ | Stopped_before_visit _ -> None
   | Http_unfit _ | Http_unstartable _ | Http_flow _ -> Some Http
-  | Cli_failed _ | Cli_unfit _ | Cli_seats_unpublished _ | Cli_answered _ -> Some Cli
+  | Cli_failed _ | Cli_rerouted _ | Cli_unfit _ | Cli_seats_unpublished _ | Cli_answered _ -> Some Cli
 type role = Passed | Answer | Stop
 let step_role = function
   | Held _ | Seats_full _ | Http_unfit _ | Cli_failed _ | Cli_unfit _ | Cli_seats_unpublished _ -> Passed
-  | Http_unstartable _ | Stopped_before_visit _ -> Stop
+  | Http_unstartable _ | Stopped_before_visit _ | Cli_rerouted _ -> Stop
   | Cli_answered _ -> Answer
   | Http_flow {flow;_} -> (match flow.terminal with
       | Accepted _ -> Answer
@@ -423,6 +430,8 @@ let validate_step = function
   | Held {slot_id=_;until} -> check (Float.is_finite until) "held slot without a finite time"
   | Http_unfit {detail;_} | Http_unstartable {detail;_} -> check (String.trim detail<>"") "HTTP step without detail"
   | Cli_seats_unpublished {provider_id;_} -> check (String.trim provider_id<>"") "CLI step without provider"
+  | Cli_rerouted observation ->
+    check (Failure.cli_was_dispatched observation) "a reroute requires a dispatched CLI turn"
   | Seats_full _ | Cli_failed _ | Cli_unfit _ | Cli_answered _ | Stopped_before_visit _ -> Ok ()
 let validate receipt =
   let ids=List.map (fun slot -> slot.id) receipt.declared in
@@ -464,6 +473,8 @@ let of_walk ~callback_error_to_string ~rejection_to_string ~declared ~excluded r
     | Exact_lane_walk.Exhausted {passed=before;standing=_} -> passed before,Exhausted
     | Exact_lane_walk.Stopped {slot;stop;passed=before} ->
       let stopped=match stop with
+        | Exact_lane_slots.Cli_rerouted {runtime_id=_;failure} ->
+          [Cli_rerouted (Failure.cli_observation failure)]
         | Exact_lane_slots.Http_unstartable {slot_id;reason} -> [Http_unstartable {slot_id;detail=reason}]
         | Exact_lane_slots.Http_stopped {slot_id;error} ->
           [flow_step slot_id (http_failure ~callback_error_to_string ~rejection_to_string error)]

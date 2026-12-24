@@ -615,16 +615,18 @@ let split_dotted_segments raw =
     acc := strip_quotes (Buffer.contents buf) :: !acc;
     List.rev !acc
 
-(* Settings keeps what the Models screen has no place for: Fusion, and the
-   context limit in a Keeper's own file. *)
-let decode_field_left_to_settings json =
+(* Settings keeps what the Models screen has no place for: Fusion, the context
+   limit in a Keeper's own file, and the order of a Keeper that is not made
+   yet. *)
+let decode_field_left_to_settings target json =
   let* table = required_string_field json "table" in
-  match split_dotted_segments table with
-  | ("fusion" | "keeper") :: _ ->
+  match split_dotted_segments table, target with
+  | ("fusion" | "keeper") :: _, (Target_runtime | Target_keeper _ | Target_keeper_create)
+  | "runtime" :: "assignments" :: _, Target_keeper_create ->
       Result.map Option.some (decode_schema_field_with_meta json)
-  | _ -> Ok None
+  | _, (Target_runtime | Target_keeper _ | Target_keeper_create) -> Ok None
 
-let decode_schema_section_with_meta json =
+let decode_schema_section_with_meta target json =
   let* id = required_nonblank_string json "id" in
   let* home =
     match section_home_of_string id with
@@ -642,7 +644,7 @@ let decode_schema_section_with_meta json =
         Ok (category, decoded)
     | Models_screen ->
         let* left =
-          decode_list "fields" decode_field_left_to_settings field_items
+          decode_list "fields" (decode_field_left_to_settings target) field_items
         in
         Ok (Cat_keepers_companies, List.filter_map Fun.id left)
   in
@@ -679,7 +681,7 @@ let decode_config_schema_with_meta json =
   let* file_sha256 = required_nonblank_string body "file_sha256" in
   let* cat_items = required_list_field body "categories" in
   let* decoded =
-    decode_list "categories" decode_schema_section_with_meta cat_items
+    decode_list "categories" (decode_schema_section_with_meta target) cat_items
   in
   let sections = List.map fst decoded in
   let metas = List.concat_map snd decoded in
@@ -737,6 +739,7 @@ let field_leaf_label ~lang (f : schema_field) =
   | "refresh_ms" -> pick ~ko:"갱신 주기 (ms)" ~en:"Refresh (ms)"
   | "activation_mode" -> pick ~ko:"활성화 모드" ~en:"Activation Mode"
   | "instructions" -> pick ~ko:"시스템 지시문" ~en:"Instructions"
+  | "runtime" -> pick ~ko:"쓸 순서" ~en:"Order"
   | "max_context_override" ->
       pick ~ko:"컨텍스트 크기 (토큰)" ~en:"Context Size (tokens)"
   | "sandbox_profile" -> pick ~ko:"샌드박스 프로필" ~en:"Sandbox Profile"

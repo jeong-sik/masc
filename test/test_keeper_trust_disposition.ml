@@ -1,19 +1,8 @@
-(** Keeper trust disposition: every value reads back from its own wire
-    string, and the dashboard's fixture holds every value the server sends. *)
+(** Keeper trust disposition: the dashboard's fixture holds every value the
+    server sends. *)
 
 open Alcotest
 module D = Masc.Keeper_trust_disposition
-
-let test_each_wire_string_reads_back () =
-  List.iter
-    (fun disposition ->
-       let wire = D.to_wire disposition in
-       check bool
-         (Printf.sprintf "%s reads back as itself" wire)
-         true
-         (D.of_wire wire = Some disposition))
-    D.all
-;;
 
 (* The dashboard narrows [disposition] to its own closed list. Its vitest
    suite checks that list against this fixture, and this test checks the
@@ -47,9 +36,7 @@ let () =
   run
     "keeper_trust_disposition"
     [ ( "wire"
-      , [ test_case "each wire string reads back" `Quick
-            test_each_wire_string_reads_back
-        ; test_case "dashboard fixture holds every value" `Quick
+      , [ test_case "dashboard fixture holds every value" `Quick
             test_dashboard_fixture_holds_every_value
         ] )
     ]

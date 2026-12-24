@@ -24,9 +24,9 @@ type context =
   ; mcp_session_id : string option
   ; continuation_channel : Keeper_continuation_channel.t option
     (* The connector conversation the current turn started from,
-       so async tools (masc_fusion) can route their completion wake back to
-       the originating channel. [None] on non-connector turns and on callers
-       without turn context (AGENT_CORE handler defaults, tests). *)
+       so async tools can route their completion wake back to the originating
+       channel. [None] on non-connector turns and on callers without turn
+       context (AGENT_CORE handler defaults, tests). *)
   ; principal : Outside_text_writer.principal option
   ; gate_context : (unit -> Keeper_gate.causal_context) option
     (* Exact outer-turn evidence for contextual Gate judgment. Runtime handlers
@@ -46,7 +46,7 @@ type context =
   ; trace_id : string option
   ; source_context : Keeper_tool_call_log_context.turn_context option
     (** Immutable context captured for this invocation. None means unavailable;
-        job ownership never substitutes the Keeper current task. *)
+        the Keeper current task never substitutes for it. *)
   ; execution_scope : Keeper_execution_scope_id.t option
     (* The chat execution this call runs for: the one whose turn would end on a
        wait the call asks for. [None] on callers that serve no chat execution
@@ -159,16 +159,11 @@ let handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args =
   | Tool_masc_schedule_dispatch
   | Tool_keeper_fork_dispatch
   | Tool_keeper_check_dispatch
-  | Tool_keeper_job_dispatch
   | Tool_keeper_code_query_dispatch
   | Tool_receipt_wait
   | Tool_masc_keeper_dispatch
-  | Tool_masc_fusion_dispatch
-  | Tool_masc_fusion_status
-  | Tool_masc_fusion_decision
   | Tool_masc_file_dispatch
   | Tool_masc_wiki_dispatch
-  | Tool_masc_local_runtime_dispatch
   | Tool_lane_addon _
   | Tool_analyze_image | Tool_read_image | Tool_generate_image | Tool_music_render -> None
 ;;
@@ -261,16 +256,11 @@ let handle_shell_ir ctx ~(dispatch : Keeper_shell_tool_command.dispatch) ~defer 
   | Tool_masc_schedule_dispatch
   | Tool_keeper_fork_dispatch
   | Tool_keeper_check_dispatch
-  | Tool_keeper_job_dispatch
   | Tool_keeper_code_query_dispatch
   | Tool_receipt_wait
   | Tool_masc_keeper_dispatch
-  | Tool_masc_fusion_dispatch
-  | Tool_masc_fusion_status
-  | Tool_masc_fusion_decision
   | Tool_masc_file_dispatch
   | Tool_masc_wiki_dispatch
-  | Tool_masc_local_runtime_dispatch
   | Tool_lane_addon _
   | Tool_analyze_image | Tool_read_image | Tool_generate_image | Tool_music_render -> None
 ;;
@@ -423,6 +413,7 @@ let handle_in_process ctx descriptor args =
     Some
       (Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
          ~config:ctx.config
+         ~continuation_channel:ctx.continuation_channel
          ~meta:ctx.meta
          ~principal:
            (match ctx.principal with
@@ -592,11 +583,6 @@ let handle_in_process ctx descriptor args =
   | Tool_keeper_check_dispatch ->
     Some (Keeper_check_run_tool.handle ~config:ctx.config ~meta:ctx.meta
       ~continuation_channel:ctx.continuation_channel ~name ~args)
-  | Tool_keeper_job_dispatch ->
-    Some (Keeper_owned_job_runtime.handle ~config:ctx.config ~meta:ctx.meta
-      ~continuation_channel:ctx.continuation_channel
-      ~source_context:ctx.source_context ~tool_use_id:ctx.tool_use_id
-      ~turn_ref:ctx.turn_ref ~trace_id:ctx.trace_id ~name ~args)
   | Tool_keeper_code_query_dispatch ->
     Some
       (Keeper_tool_in_process_runtime.handle_keeper_code_query_with_outcome
@@ -643,47 +629,13 @@ let handle_in_process ctx descriptor args =
          ~name
          ~args
          ())
-  | Tool_masc_fusion_dispatch ->
-    (* sw/net는 핸들러가 Eio_context(서버 root switch + net)에서 직접 해석한다 —
-       턴 스코프 ctx.sw를 쓰면 out-of-band 심의가 턴 종료 시 취소된다. *)
-    Some
-      (Keeper_tool_in_process_runtime.handle_masc_fusion_with_outcome
-         ~config:ctx.config
-         ~meta:ctx.meta
-         ?gate_context:ctx.gate_context
-         ?continuation_channel:ctx.continuation_channel
-         ~args
-         ())
-  | Tool_masc_fusion_decision ->
-    let result =
-      let open Result.Syntax in
-      let* proposal = Fusion_decision.parse args |> Result.map_error (fun detail -> Fusion_decision.Rejected detail) in
-      let* turn_ref = match ctx.turn_ref with
-        | Some turn_ref -> Ok turn_ref
-        | None -> Error (Fusion_decision.Rejected "decision requires exact current turn context") in
-      Fusion_decision.record ~config:ctx.config ~keeper:ctx.meta.name ~turn_ref proposal in
-    Some (match result with
-      | Ok recorded -> Keeper_tool_execution.success_data (`Assoc ["ok", `Bool true; "decision", recorded.event;
-          "cleanup_warning", (match recorded.cleanup_warning with Some detail -> `String detail | None -> `Null)])
-      | Error error -> Keeper_tool_execution.failure ~class_:(Fusion_decision.failure_class error) (Fusion_decision.error_to_string error))
-  | Tool_masc_fusion_status ->
-    (* read-only: reads the in-memory run registry, no server context needed. *)
-    Some
-      (Keeper_tool_execution.success
-         (Keeper_tool_in_process_runtime.handle_masc_fusion_status
-            ~config:ctx.config
-            ~meta:ctx.meta
-            ~args
-            ()))
   | Tool_masc_file_dispatch ->
-    (* sw/net는 핸들러가 Eio_context(서버 root switch + net)에서 직접 해석한다
-       — fusion과 같은 이유로 업로드가 턴 스코프에 묶이면 안 된다. *)
+    (* sw/net는 핸들러가 Eio_context(서버 root switch + net)에서 직접 해석한다. *)
     Some
       (Keeper_tool_in_process_runtime.handle_masc_file_with_outcome
          ~account_request:
            (Runtime_account_access.keeper_tool_request ~keeper_name:ctx.meta.name)
          ~name
-         ~args
          ())
   | Tool_masc_wiki_dispatch ->
     Keeper_tool_registered_runtime.handle_registered_tool_with_outcome
@@ -691,25 +643,14 @@ let handle_in_process ctx descriptor args =
       ~keeper_name:ctx.meta.name
       ~name
       ~args
-  | Tool_masc_local_runtime_dispatch ->
-    Some
-      (Keeper_tool_in_process_runtime.handle_masc_local_runtime_with_outcome
-         ~config:ctx.config
-         ~meta:ctx.meta
-         ?continuation_channel:ctx.continuation_channel
-         ?gate_context:ctx.gate_context
-         ?gate_grant:ctx.gate_grant
-         ~name
-         ~args
-         ())
   | Tool_read_image ->
     Some (Keeper_image_read.handle
       ?turn_sandbox_factory:ctx.turn_sandbox_factory
       ~config:ctx.config ~meta:ctx.meta ~args ())
   | Tool_analyze_image ->
-    (* read-only vision sub-call; needs [net] (like masc_fusion), threaded from
-       the turn-scoped dispatch context. The parent invocation identity rides
-       along so candidate rows join this call (#35456). *)
+    (* read-only vision sub-call; needs [net], threaded from the turn-scoped
+       dispatch context. The parent invocation identity rides along so
+       candidate rows join this call (#35456). *)
     Some
       (Keeper_tool_in_process_runtime.handle_analyze_image_with_outcome
          ~config:ctx.config

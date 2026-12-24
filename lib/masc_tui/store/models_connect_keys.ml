@@ -3,16 +3,34 @@ open Masc_tui_protocol
 open Wire_models
 open Models_binding
 
-let look aim : act =
- fun t -> (Models_store.show (Connect (Reading aim)) t, [ Models_request.Connections ])
+let look : act =
+ fun t -> (Models_store.show (Connect Reading) t, [ Models_request.Connections ])
 
-let again (service : service) account =
-  let ko, en =
-    match service.kind with
-    | Client -> ("다시 로그인", "Sign in again")
-    | Api -> ("키 바꾸기", "Replace its key")
-  in
-  on "l" ~ko ~en (look (Into account))
+(* The field is open at once. Only the page where its keys are made has to be
+   looked up. *)
+let replace_key account : act =
+ fun t ->
+  let entry = Models_entry.key ~page:None (Again account) in
+  (Models_store.show (Get_in { entry; behind = None }) t, [ Models_request.Connections ])
+
+let key_is_elsewhere =
+  Say.make
+    ~ko:
+      "이 계정은 로그인 대신 환경 변수나 키를 씁니다. MASC 서버의 환경 변수나 설정 파일에서 바꾸세요."
+    ~en:
+      "This account uses an environment variable or a key instead of a login. Change it in \
+       the environment of the MASC server or in its settings file."
+
+let again (service : service) (account : account) =
+  let sign_in act = on "l" ~ko:"다시 로그인" ~en:"Sign in again" act in
+  match service.kind, account.login_command, account.billing with
+  | Api, _, _ -> on "l" ~ko:"키 바꾸기" ~en:"Replace its key" (replace_key account.name)
+  | Client, Some command, _ ->
+      let entry = Models_entry.command command (Again account.name) in
+      sign_in (show (Get_in { entry; behind = None }))
+  | Client, None, Subscription ->
+      sign_in (Models_store.sign_in (Again account.name) ~behind:None)
+  | Client, None, (Api_key | Local) -> refuses "l" key_is_elsewhere
 
 let enter ~ko ~en act = on ~key:Enter "Enter" ~ko ~en act
 
@@ -39,7 +57,7 @@ let to_its_account settings service : act =
   let t = Models_store.close t in
   let t =
     Option.fold ~none:t
-      ~some:(fun row -> Models_store.stand_on row t)
+      ~some:(fun row -> Models_store.stand_on (Line row) t)
       (its_account settings service)
   in
   tell one_login t
@@ -86,12 +104,12 @@ let go settings connections page (next : Models_connect.next) =
         (tell (Say.make ~ko:"이미 연결했습니다." ~en:"This is connected already."))
 
 let look_again =
-  on ~key:Tab "Tab" ~ko:"다시 찾기" ~en:"Look again" (look New_account)
+  on ~key:Tab "Tab" ~ko:"다시 찾기" ~en:"Look again" look
 
 let removes connections choosing kept =
   let behind = Models_connect.Open { connections; page = Choosing choosing } in
   on ~key:Delete "Ctrl+D" ~ko:"지우기" ~en:"Remove"
-    (show (Remove_login { kept; behind; is_sent = false }))
+    (show (Remove_login { kept; behind; attempt = None }))
 
 let choosing settings connections choosing =
   let line item =
@@ -109,21 +127,23 @@ let back connections (from : Models_connect.choosing) =
 
 let placing settings connections (placing : Models_connect.placing) =
   let window = Models_connect.Open { connections; page = Placing placing } in
-  let turn by = show (Connect (Models_connect.turn_model by window)) in
+  let turn by = change (Connect (Models_connect.turn_model by window)) in
   let models =
     match Models_connect.models connections placing with
     | [] | [ _ ] -> []
     | _ :: _ :: _ ->
         [ pair "←→" ~ko:"모델" ~en:"Model" [ (Left, turn (-1)); (Right, turn 1) ] ]
   in
-  (go settings connections (Models_connect.Placing placing)
-     (Models_connect.placed settings connections placing)
-  :: models)
-  @ [ back connections placing.from ]
+  let goes =
+    Option.map
+      (go settings connections (Models_connect.Placing placing))
+      (Models_connect.placed settings connections placing)
+  in
+  Option.to_list goes @ models @ [ back connections placing.from ]
 
 let own connections (own : Models_connect.own) =
   let window = Models_connect.Open { connections; page = Own own } in
-  let turn by = show (Connect (Models_connect.turn_field by window)) in
+  let turn by = change (Connect (Models_connect.turn_field by window)) in
   let next =
     match Models_connect.own_joining own with
     | Some joining ->
@@ -131,7 +151,7 @@ let own connections (own : Models_connect.own) =
           (Models_store.ask_from (Some (Connect window)) (Connect joining))
     | None ->
         enter ~ko:"주소 적기" ~en:"Type the address"
-          (show (Connect (Models_connect.on_field Address window)))
+          (change (Connect (Models_connect.on_field Address window)))
   in
   [
     next;
@@ -141,27 +161,30 @@ let own connections (own : Models_connect.own) =
   ]
 
 let connect settings : Models_connect.t -> Models_binding.t list = function
-  | Reading _ -> [ close ~ko:"닫기" ~en:"Close" ]
-  | Unread { aim; _ } ->
-      [ enter ~ko:"다시 읽기" ~en:"Read again" (look aim); close ~ko:"닫기" ~en:"Close" ]
+  | Reading -> [ close ~ko:"닫기" ~en:"Close" ]
+  | Unread _ ->
+      [ enter ~ko:"다시 읽기" ~en:"Read again" look; close ~ko:"닫기" ~en:"Close" ]
   | Open { connections; page = Choosing page } -> choosing settings connections page
   | Open { connections; page = Placing page } -> placing settings connections page
   | Open { connections; page = Own page } -> own connections page
 
 (* {1 Removing a login} *)
 
-let remove_login (kept : Models_connect.kept) ~behind ~is_sent =
-  if is_sent then [ close ~ko:"닫기" ~en:"Close" ]
-  else
-    let remove : act =
-     fun t ->
-      ( Models_store.show (Remove_login { kept; behind; is_sent = true }) t
-      , [ Models_request.Remove_login { service = kept.found.service; login = kept.id } ] )
-    in
-    [
-      enter ~ko:"지우기" ~en:"Remove" remove;
-      on ~key:Escape "Esc" ~ko:"그대로 두기" ~en:"Keep it" (show (Connect behind));
-    ]
+let remove_login (kept : Models_connect.kept) ~behind ~attempt =
+  let remove : act =
+   fun t ->
+    let attempt, t = Models_store.number t in
+    let service = kept.found.service in
+    ( Models_store.show (Remove_login { kept; behind; attempt = Some attempt }) t
+    , [ Models_request.Remove_login { attempt; service; login = kept.id } ] )
+  in
+  match attempt with
+  | Some _ -> [ close ~ko:"닫기" ~en:"Close" ]
+  | None ->
+      [
+        enter ~ko:"지우기" ~en:"Remove" remove;
+        on ~key:Escape "Esc" ~ko:"그대로 두기" ~en:"Keep it" (show (Connect behind));
+      ]
 
 (* {1 Getting in} *)
 
@@ -187,19 +210,26 @@ let key (settings : Wire_models.t) (entry : Models_entry.t) ~behind ~text =
   | key, New fresh ->
       Models_store.ask_from (Some window)
         (Connect (Models_entry.joining fresh (Pasted_key key)))
-  | key, Again account ->
-      fun t ->
-        ( Models_store.show (Get_in { entry = Models_entry.sent true entry; behind }) t
-        , [ Models_request.Replace_key { account; key; revision = settings.revision } ] )
+  | key, Again account -> (
+      match settings.file with
+      (* The account can have another address there, and the key would go to it. *)
+      | Unread { is_running; _ } -> tell (Models_notice.file_unread ~is_running)
+      | Running | Rejected _ ->
+          fun t ->
+            let attempt, t = Models_store.number t in
+            let entry = Models_entry.sent (Some attempt) entry in
+            let revision = settings.revision in
+            ( Models_store.show (Get_in { entry; behind }) t
+            , [ Models_request.Replace_key { attempt; account; key; revision } ] ))
 
-(* Somebody signed in with the client, in another terminal. *)
+(* The person says so. Whether it is true shows when the account answers. *)
 let signed_in (entry : Models_entry.t) ~behind : act =
   match entry.into with
   | New fresh ->
       Models_store.ask_from
         (Some (Get_in { entry; behind }))
         (Connect (Models_entry.joining fresh Own_login))
-  | Again account -> Models_store.try_out Got_into (Account account)
+  | Again account -> Models_store.try_out Asked_for (Account account)
 
 (* What was written goes to the client, and an empty line is its Enter key. *)
 let answer (entry : Models_entry.t) ~behind ~attempt ~login ~text =
@@ -207,7 +237,7 @@ let answer (entry : Models_entry.t) ~behind ~attempt ~login ~text =
     if String.equal text "" then Setup_login_key Login_key_enter else Setup_login_text text
   in
   fun t ->
-    ( Models_store.show (Get_in { entry = Models_entry.without_text entry; behind }) t
+    ( Models_store.change (Get_in { entry = Models_entry.without_text entry; behind }) t
     , [ Models_request.Write_to_login { attempt; login; input } ] )
 
 let login (entry : Models_entry.t) ~behind : Models_entry.login -> Models_binding.t list =
@@ -217,8 +247,9 @@ let login (entry : Models_entry.t) ~behind : Models_entry.login -> Models_bindin
         enter ~ko:"다시 시도" ~en:"Try again" (Models_store.sign_in entry.into ~behind);
         give_up behind;
       ]
-  | { failed = None; id = None; _ } -> [ give_up ~asks_too:[ Hang_up ] behind ]
-  | { failed = None; id = Some login; attempt; text; address; _ } ->
+  (* It is stopped as soon as the server says its name. *)
+  | { failed = None; id = None; _ } -> [ give_up behind ]
+  | { failed = None; id = Some login; attempt; text; address; code; written = _ } ->
       let press key =
         asks (Write_to_login { attempt; login; input = Setup_login_key key })
       in
@@ -233,19 +264,24 @@ let login (entry : Models_entry.t) ~behind : Models_entry.login -> Models_bindin
                 (asks (Copy page));
             ]
       in
-      (pair "↑↓ Enter" ~ko:"보내기" ~en:"Send"
-         [
-           (Enter, answer entry ~behind ~attempt ~login ~text);
-           (Up, press Login_key_up);
-           (Down, press Login_key_down);
-         ]
-      :: page)
+      let sends =
+        [
+          (Enter, answer entry ~behind ~attempt ~login ~text);
+          (Up, press Login_key_up);
+          (Down, press Login_key_down);
+        ]
+      in
+      (match code with
+       | None -> pair "↑↓ Enter" ~ko:"보내기" ~en:"Send" sends
+       (* It still gets them when it asks below for one. *)
+       | Some _ -> { hint = None; keys = sends })
+      :: page
       @ [ give_up ~asks_too:[ Stop_login { attempt; login }; Hang_up ] behind ]
 
 let get_in settings (entry : Models_entry.t) ~behind =
   match entry.way with
-  | Key { is_sent = true; _ } -> [ close ~ko:"닫기" ~en:"Close" ]
-  | Key { text; page; is_sent = false } ->
+  | Key { attempt = Some _; _ } -> [ close ~ko:"닫기" ~en:"Close" ]
+  | Key { text; page; attempt = None } ->
       let page =
         Option.map
           (fun page ->

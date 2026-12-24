@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<6728210743ebeeeb91266c7addf6505f>>
- * @relayHash 68e5d96377341eb6cf2eb0ca69462b6c
+ * @generated SignedSource<<e1b1a0ff1b293924d3fc995818297a66>>
+ * @relayHash eded00fbdcef9986983aa924ccc442b0
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID fce9b5bc40f1f4727d14e1843eac53f99282d38dd7a0d0199670c00a08d8c994
+// @relayRequestID b7b3f80bf72734eff073222f08a0a49cf14ed8a0d3b50480e2525983e2d8f1b9
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperAskMode = "MULTI" | "SINGLE" | "%future added value";
@@ -21,7 +21,7 @@ export type KeeperAsksOpenQuery$data = {
       readonly askId: string;
       readonly askedAt: number;
       readonly context: string | null | undefined;
-      readonly keeper: string;
+      readonly keeperName: string;
       readonly pushedToOperator: boolean | null | undefined;
       readonly questions: ReadonlyArray<{
         readonly choices: ReadonlyArray<{
@@ -97,7 +97,7 @@ v3 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "keeper",
+  "name": "keeperName",
   "storageKey": null
 },
 v4 = {
@@ -281,13 +281,7 @@ v10 = {
 v11 = {
   "kind": "InlineFragment",
   "selections": [
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "keeperName",
-      "storageKey": null
-    },
+    (v3/*:: as any*/),
     (v10/*:: as any*/)
   ],
   "type": "KeeperAsksNotFound",
@@ -408,16 +402,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "68e5d96377341eb6cf2eb0ca69462b6c",
-    "id": "fce9b5bc40f1f4727d14e1843eac53f99282d38dd7a0d0199670c00a08d8c994",
+    "cacheID": "eded00fbdcef9986983aa924ccc442b0",
+    "id": "b7b3f80bf72734eff073222f08a0a49cf14ed8a0d3b50480e2525983e2d8f1b9",
     "metadata": {},
     "name": "KeeperAsksOpenQuery",
     "operationKind": "query",
-    "text": "query KeeperAsksOpenQuery {\n  keeperAsks(includeResolved: false) {\n    __typename\n    ... on KeeperAsksList {\n      asks {\n        askId\n        keeper\n        askedAt\n        pushedToOperator\n        context\n        returnsTo\n        questions {\n          questionId\n          header\n          prompt\n          mode\n          freeText {\n            hint\n          }\n          choices {\n            choiceId\n            label\n            description\n          }\n        }\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n          }\n        }\n        id\n      }\n    }\n    ... on KeeperAsksNotFound {\n      keeperName\n      detail\n    }\n    ... on KeeperAsksUnavailable {\n      detail\n    }\n  }\n}\n"
+    "text": "query KeeperAsksOpenQuery {\n  keeperAsks(includeResolved: false) {\n    __typename\n    ... on KeeperAsksList {\n      asks {\n        askId\n        keeperName\n        askedAt\n        pushedToOperator\n        context\n        returnsTo\n        questions {\n          questionId\n          header\n          prompt\n          mode\n          freeText {\n            hint\n          }\n          choices {\n            choiceId\n            label\n            description\n          }\n        }\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n          }\n        }\n        id\n      }\n    }\n    ... on KeeperAsksNotFound {\n      keeperName\n      detail\n    }\n    ... on KeeperAsksUnavailable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "df095dd19630e90077b57b84a74bd4e6";
+(node as any).hash = "f4c666d0556c6db465783252e74d27a3";
 
 export default node;

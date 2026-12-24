@@ -34,6 +34,10 @@ type t =
                               challenge (MCP 2026-07-28 Scope Challenge
                               Handling). *)
   | Header_mismatch
+  | Missing_required_client_capability
+        (** -32021 — the request needs a capability its own [_meta] does not
+            declare. Fixed by MCP revision 2026-07-28; the response names what
+            is missing in [data.requiredCapabilities]. *)
   | Unsupported_protocol_version
         (** -32022 — the request declared a protocol version this server does
             not implement.

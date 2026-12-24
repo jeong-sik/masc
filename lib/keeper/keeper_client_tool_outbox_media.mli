@@ -23,8 +23,9 @@ val carrier_row : Yojson.Safe.t -> Yojson.Safe.t
     - a Codex receipt's [result.contentItems] [inputImage] whose [imageUrl] is
       a base64 [data:] URL.
 
-    Every other value stays as it is, including a block that does not decode
-    and media named by a URL or file id, which carry no bytes. *)
+    The retained origin is shown as a public route. Its private registration
+    stays in the outbox. Every other field is kept, including user values named
+    [registration], undecodable blocks and media named by URL or file ID. *)
 
 (** What one item of a Codex receipt's [result.contentItems] holds.
     [Runtime_official_client_tool.project_content] writes these items, and the

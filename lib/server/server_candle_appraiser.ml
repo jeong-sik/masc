@@ -79,6 +79,8 @@ let refusal_detail = function
   | Context_overflow -> "Candle appraisal context overflow"
   | Invalid_request -> "Candle appraisal input refused"
   | Request_body_refused -> "Candle appraisal request body refused"
+  | Guarded_model_unavailable -> "Candle appraisal model unavailable"
+  | Guarded_turn_rerouted -> "Candle appraisal turn rerouted"
 let usage (value : Exact.usage) : Runs.usage =
   {input_tokens=value.input_tokens;output_tokens=value.output_tokens;
    cache_creation_input_tokens=0;cache_read_input_tokens=0;cost_usd=None}

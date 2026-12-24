@@ -367,7 +367,7 @@ let ask_room t ~at store ~(declared : declared) ~trace =
   }
 ;;
 
-(* The width memory says how wide; the head item alone is asked only from
+(* The width memory says how wide, up to [memory_os.read_max_turns]; the head item alone is asked only from
    the bottom's verdict. If a chunked per-category molt pass is in progress,
    drain its remaining non-empty categories first; otherwise dispatch any
    latched structural molt request before resuming normal turn reading. *)
@@ -392,7 +392,12 @@ let schedule place t ~at store ~fallback =
 
 let next_ask ?after_empty place t ~at store =
   schedule place t ~at store ~fallback:(fun held ->
-    ask ?after_empty place held ~at store ~asked:(Read_range (Librarian_width.next held.narrowing)))
+    let width =
+      Librarian_width.within
+        ~most:(Env_config.KeeperMemoryOs.read_max_turns ())
+        (Librarian_width.next held.narrowing)
+    in
+    ask ?after_empty place held ~at store ~asked:(Read_range width))
 ;;
 
 (* A pending structural request that arrived during the read has the

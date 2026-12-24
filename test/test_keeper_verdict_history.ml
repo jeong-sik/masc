@@ -756,6 +756,81 @@ let schedule_receipt_retry () =
     Alcotest.(check int) "retry finished the pending transition" 0
       (List.length (Keeper_event_queue_state.transition_outbox (current ()))))
 
+(* [change] runs once, after the newest ledger file was read and before the
+   ledger is listed again: the read opens the older file in between. *)
+let while_reading ~path change lookup =
+  let older = Filename.(concat (concat (dirname (dirname path)) "2020-01") "01.jsonl") in
+  Unix.mkdir (Filename.dirname older) 0o755;
+  Out_channel.with_open_bin older (fun oc -> output_char oc '\n');
+  let once = lazy (change ()) in
+  let result =
+    Dated_jsonl.For_testing.with_before_file_open ~path:older
+      ~before_open:(fun () -> Lazy.force once) lookup in
+  Alcotest.(check bool) "the ledger changed during the read" true (Lazy.is_val once);
+  result
+
+(* A write gives a file its new times before its new length. The writer here
+   stops between the two, holding the append mutex, until the reader is about
+   to wait for that mutex or has given up. *)
+let append_while_reading () =
+  with_transfer (fun ~base_path ~verdict ~path ->
+    let times_changed = Semaphore.Binary.make false in
+    let finish = Semaphore.Binary.make false in
+    let append () =
+      Storage_lock_path.(Append.with_canonical (canonical path)) (fun () ->
+        let before = Unix.stat path in
+        Unix.utimes path before.st_atime (before.st_mtime +. 1.);
+        Semaphore.Binary.release times_changed;
+        Semaphore.Binary.acquire finish;
+        Out_channel.with_open_gen [ Open_append; Open_binary ] 0o600 path (fun oc ->
+          output_char oc '\n')) in
+    let writer = ref None in
+    let start () =
+      writer := Some (Thread.create append ());
+      Semaphore.Binary.acquire times_changed in
+    let release () = if Option.is_some !writer then Semaphore.Binary.release finish in
+    let result =
+      Fun.protect ~finally:(fun () -> release (); Option.iter Thread.join !writer) (fun () ->
+        Fs_compat.Lstat_between_appends_for_testing.with_before_lock (fun _ -> release ())
+          (fun () -> while_reading ~path start (fun () -> lookup ~base_path verdict))) in
+    Alcotest.(check bool) "an append does not refuse the read" true (ok result))
+
+let new_day_while_reading () =
+  with_transfer (fun ~base_path ~verdict ~path ->
+    let newer = Filename.(concat (concat (dirname (dirname path)) "2999-01") "01.jsonl") in
+    let start_day () =
+      Unix.mkdir (Filename.dirname newer) 0o755;
+      Out_channel.with_open_bin newer (fun oc -> output_char oc '\n') in
+    Alcotest.(check bool) "a new day file does not refuse the read" true
+      (ok (while_reading ~path start_day (fun () -> lookup ~base_path verdict))))
+
+let edit_while_reading edit () =
+  with_transfer (fun ~base_path ~verdict ~path ->
+    Alcotest.(check bool) "the changed ledger is refused" true
+      (Result.is_error (while_reading ~path (fun () -> edit path) (fun () ->
+         lookup ~base_path verdict))))
+
+let rewrite_same_length path =
+  let before = Unix.stat path in
+  let text = In_channel.with_open_bin path In_channel.input_all in
+  Out_channel.with_open_gen [ Open_wronly; Open_binary ] 0o600 path (fun oc ->
+    output_string oc (String.map (function '1' -> '2' | c -> c) text));
+  Unix.utimes path before.st_atime (before.st_mtime +. 1.)
+
+let cut_short path = Unix.truncate path 0
+
+let replace path =
+  let text = In_channel.with_open_bin path In_channel.input_all in
+  let staged = Filename.temp_file "verdict-history-" ".replacement" in
+  Out_channel.with_open_bin staged (fun oc -> output_string oc (text ^ text));
+  Unix.rename staged path
+
+(* Older than every file the read lists, so no append can have made it. *)
+let start_older_day path =
+  let older = Filename.(concat (concat (dirname (dirname path)) "2019-12") "31.jsonl") in
+  Unix.mkdir (Filename.dirname older) 0o755;
+  Out_channel.with_open_bin older (fun oc -> output_char oc '\n')
+
 let owner_progress () =
   Sys.set_signal Sys.sigalrm Sys.Signal_default;
   ignore (Unix.alarm 20 : int);
@@ -835,6 +910,14 @@ let () =
       ; Alcotest.test_case "return then project old transfer last" `Quick (schedule_round_trip true)
       ; Alcotest.test_case "return then project completion last" `Quick (schedule_round_trip false)
       ; Alcotest.test_case "confirm a visible schedule receipt before retirement" `Quick schedule_receipt_retry
+      ; Alcotest.test_case "an append during the read" `Quick append_while_reading
+      ; Alcotest.test_case "a new day file during the read" `Quick new_day_while_reading
+      ; Alcotest.test_case "a same-length edit during the read" `Quick
+          (edit_while_reading rewrite_same_length)
+      ; Alcotest.test_case "a cut during the read" `Quick (edit_while_reading cut_short)
+      ; Alcotest.test_case "a replacement during the read" `Quick (edit_while_reading replace)
+      ; Alcotest.test_case "an older day file during the read" `Quick
+          (edit_while_reading start_older_day)
       ; Alcotest.test_case "single shared worker waiting on queue owner" `Quick
           (fun () -> Fresh.check cases () ~within_s:30.
              ~contract:"a retained verdict lookup must progress under the queue lock")

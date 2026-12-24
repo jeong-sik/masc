@@ -707,12 +707,6 @@ let unread_code = function
   | V.Unread_not_materialized -> "not_materialized"
 ;;
 
-(* A model as [model], or [null] and the code of why it was not read. *)
-let model_members = function
-  | V.Model model -> [ "model", `String model ]
-  | V.Unread unread -> [ "model", `Null; "unread", `String (unread_code unread) ]
-;;
-
 let account_json (account : V.account) =
   let of_kind =
     match account.kind with
@@ -726,12 +720,19 @@ let account_json (account : V.account) =
      @ [ "integration_id", `String account.integration_id ])
 ;;
 
-let runtime_json (runtime : V.runtime) =
+let runtime_json
+      ({ runtime_id; provider_account_id; asked = { model; effort; thinking }; unread } : V.runtime)
+  =
+  let stated value to_json = Option.fold value ~none:`Null ~some:to_json in
   `Assoc
-    ([ "runtime_id", `String runtime.runtime_id
-     ; "provider_account_id", `String runtime.provider_account_id
-     ]
-     @ model_members runtime.model)
+    [ "runtime_id", `String runtime_id
+    ; "provider_account_id", `String provider_account_id
+    ; "model", `String model
+    ; ( "effort"
+      , stated effort (fun effort -> `String (Llm_provider.Reasoning_effort.to_string effort)) )
+    ; "thinking", stated thinking (fun on -> `Bool on)
+    ; "unread", stated unread (fun unread -> `String (unread_code unread))
+    ]
 ;;
 
 let provider_accounts ~base_path ~config state { user_id; namespace } =

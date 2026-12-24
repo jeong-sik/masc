@@ -1,4 +1,4 @@
-(** The three agent tools, read from [config/tools/*.toml].
+(** The two agent tools, read from [config/tools/*.toml].
 
     Decoded once at module initialization. A missing file or a declaration that
     does not decode refuses the boot rather than advertising a partial agent
@@ -16,7 +16,6 @@ let schema_of_name = Tool_definition_embedded.schema
 
 type operation =
   | Agent_card
-  | Agent_fitness
   | Get_metrics
 [@@deriving enumerate]
 
@@ -24,7 +23,6 @@ let operations = all_of_operation
 
 let tool_name = function
   | Agent_card -> "masc_agent_card"
-  | Agent_fitness -> "masc_agent_fitness"
   | Get_metrics -> "masc_get_metrics"
 ;;
 

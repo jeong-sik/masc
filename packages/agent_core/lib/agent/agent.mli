@@ -1,4 +1,4 @@
-(** Agent: structured concurrency agent with hooks, tools, and handoffs.
+(** Agent: structured concurrency agent with hooks and tools.
 
     {b type t is abstract.}  Use accessor functions below to inspect
     agent state.  Direct record field access is restricted to
@@ -417,7 +417,7 @@ val retire_uncollected_turn
     OnStop again. A mismatched terminal checkpoint or a persisted tool invocation
     refuses that terminal recovery.
 
-    The same optional value is accepted by regular, streaming, handoff,
+    The same optional value is accepted by regular, streaming,
     single-turn, and [Advanced] run entry points; no parallel durable run
     surface is introduced. One store and directory must be used for exactly one
     API call. A cooperative [Yielded] return is a successful terminal boundary
@@ -425,10 +425,13 @@ val retire_uncollected_turn
 
     A run appending a user message binds its exact history position and
     fingerprint to the execution locator. Restore the matching checkpoint
-    before resume. A missing or different message, a scope-only locator
-    supplied to a prompted run, or a different prompt yields
-    [Config (InvalidConfig _)] before opening the journal. A turn driver
-    supplying no prompt still verifies any binding on the locator.
+    before resume. [first_message] is how many messages of the history come
+    before the agent's first one, 0 when it holds the whole history. The
+    position counts from the history's start, so a run that began on the end
+    of its history can be resumed on all of it. A missing or different
+    message, a scope-only locator supplied to a prompted run, or a different
+    prompt yields [Config (InvalidConfig _)] before opening the journal. A turn
+    driver supplying no prompt still verifies any binding on the locator.
 
     [on_scope_ready], when supplied, must persist the opaque locator before
     provider or Tool effects begin. It is invoked for both fresh and resumed
@@ -470,6 +473,7 @@ val execution_store
   -> ?on_scope_ready:(execution_locator -> (unit, string) result)
   -> ?on_terminal_disposition:(execution_terminal_disposition -> (unit, string) result)
   -> ?host_stop:(exn -> bool)
+  -> ?first_message:int
   -> ?resume:execution_resume
   -> unit
   -> execution_store
@@ -788,33 +792,6 @@ type input_response_error = Agent_types.input_response_error =
 val provide_input
   : t -> Agent_input_request.pending -> Hooks.elicitation_response
   -> (unit, input_response_error) result
-
-(** {1 Handoff} *)
-
-(** Run on the caller's continuation. Handoff targets are available only
-    to this invocation. They cannot replace an eager or deferred tool.
-    Input waits, execution history and lifecycle remain on the caller.
-    After [InputRequired], answer on this agent with {!provide_input}.
-    Continuing with {!run_turn_stream} does not restore the targets.
-    To offer handoffs on a new input, pass the targets again to
-    [run_with_handoffs] or [run_with_handoffs_blocks]. *)
-val run_with_handoffs
-  :  sw:Eio.Switch.t
-  -> ?clock:_ Eio.Time.clock
-  -> ?execution_store:execution_store
-  -> t
-  -> targets:Handoff.handoff_target list
-  -> string
-  -> (Types.api_response, Error.t) result
-
-val run_with_handoffs_blocks
-  :  sw:Eio.Switch.t
-  -> ?clock:_ Eio.Time.clock
-  -> ?execution_store:execution_store
-  -> t
-  -> targets:Handoff.handoff_target list
-  -> Types.content_block list
-  -> (Types.api_response, Error.t) result
 
 (** {1 Checkpoint / Resume} *)
 

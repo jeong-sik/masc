@@ -18,7 +18,10 @@ jobs:
       - name: Build production dashboard once
         run: |
           corepack enable && corepack prepare pnpm@12.26.0 --activate
+          (cd tools/sound && rustup toolchain install --profile minimal)
           scripts/build-dashboard-if-needed.sh --force
+          # Without cargo the dashboard is built without its music player.
+          compgen -G 'assets/dashboard/assets/masc-sound-*.wasm'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-dashboard-${{ github.sha }}-${{ github.run_id }}
@@ -60,12 +63,6 @@ jobs:
       # the same way. They are built with the release binaries and shipped in
       # no asset.
       MASC_TEST_BIN_DIR: _build/default/test
-      # The executables the macOS build links; its notice step reads the same
-      # list. scripts/build-linux-release.sh keeps the Linux one.
-      MASC_MACOS_EXECUTABLES: >-
-        bin/main_eio.exe bin/masc_tui.exe bin/deployment_preflight_helper.exe
-        bin/masc_exec_ssh_bootstrap.exe bin/masc_native_addon_launcher.exe
-        bin/masc_browser_addon_worker.exe bin/masc_addon_worker.exe
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -161,7 +158,14 @@ jobs:
       - name: Build (macOS)
         if: runner.os == 'macOS'
         run: |
-          read -ra binaries <<< "$MASC_MACOS_EXECUTABLES"
+          set -euo pipefail
+          binary_list="$(python3 -c 'import json; print("\n".join(e["build_target"] for e in json.load(open("scripts/release-companions.json"))["executables"] if e["builder"] == "dune"))')"
+          test -n "$binary_list"
+          binaries=()
+          while IFS= read -r target; do
+            [ -n "$target" ] && binaries+=("$target")
+          done <<< "$binary_list"
+          test "${#binaries[@]}" -gt 0
           opam exec -- dune build --release "${binaries[@]}" \
             test/hold_workspace_announcement.exe
 
@@ -233,7 +237,14 @@ jobs:
       - name: Collect OCaml dependency notices (macOS)
         if: runner.os == 'macOS'
         run: |
-          read -ra binaries <<< "$MASC_MACOS_EXECUTABLES"
+          set -euo pipefail
+          binary_list="$(python3 -c 'import json; print("\n".join(e["build_target"] for e in json.load(open("scripts/release-companions.json"))["executables"] if e["macos_notice"]))')"
+          test -n "$binary_list"
+          binaries=()
+          while IFS= read -r target; do
+            [ -n "$target" ] && binaries+=("$target")
+          done <<< "$binary_list"
+          test "${#binaries[@]}" -gt 0
           opam exec -- python3 scripts/collect-ocaml-notices.py \
             --out "$RUNNER_TEMP/masc-ocaml-notices" "${binaries[@]}"
 
@@ -341,34 +352,24 @@ jobs:
           fi
 
       - name: Package binary
+        env:
+          RELEASE_ARCH: ${{ matrix.arch }}
         run: |
-          mkdir -p dist
-          cp "$MASC_BIN_DIR"/main_eio.exe dist/masc-${{ matrix.arch }}
-          cp "$MASC_BIN_DIR"/masc_tui.exe dist/masc-tui-${{ matrix.arch }}
-          cp "$MASC_BIN_DIR"/deployment_preflight_helper.exe \
-            dist/masc-deployment-preflight-helper-${{ matrix.arch }}
-          cp "$MASC_BIN_DIR"/masc_exec_ssh_bootstrap.exe \
-            dist/masc-exec-ssh-bootstrap-${{ matrix.arch }}
-          cp "$MASC_BIN_DIR"/masc_native_addon_launcher.exe \
-            dist/masc-native-addon-launcher-${{ matrix.arch }}
-          cp "$MASC_BIN_DIR"/masc_browser_addon_worker.exe \
-            dist/masc-browser-addon-worker-${{ matrix.arch }}
-          cp "$MASC_BIN_DIR"/masc_addon_worker.exe \
-            dist/masc-addon-worker-${{ matrix.arch }}
-          cp tools/result-filter/target/release/masc-result-filter \
-            dist/masc-result-filter-${{ matrix.arch }}
-          cp scripts/check-runtime-deployment-preflight.sh \
-            dist/masc-check-runtime-deployment-preflight-${{ matrix.arch }}
-          chmod +x dist/masc-${{ matrix.arch }}
-          chmod +x dist/masc-tui-${{ matrix.arch }}
-          chmod +x \
-            dist/masc-deployment-preflight-helper-${{ matrix.arch }} \
-            dist/masc-check-runtime-deployment-preflight-${{ matrix.arch }} \
-            dist/masc-exec-ssh-bootstrap-${{ matrix.arch }} \
-            dist/masc-native-addon-launcher-${{ matrix.arch }} \
-            dist/masc-browser-addon-worker-${{ matrix.arch }} \
-            dist/masc-addon-worker-${{ matrix.arch }} \
-            dist/masc-result-filter-${{ matrix.arch }}
+          python3 - <<'PY'
+          import json, os, shutil
+          from pathlib import Path
+          arch = os.environ['RELEASE_ARCH']
+          bin_dir = Path(os.environ['MASC_BIN_DIR'])
+          dist = Path('dist')
+          dist.mkdir(exist_ok=True)
+          manifest = json.loads(Path('scripts/release-companions.json').read_text(encoding='utf-8'))
+          for entry in manifest['executables']:
+              target = entry['build_target']
+              src = bin_dir / Path(target).name if entry['builder'] == 'dune' else Path(target)
+              dst = dist / f"{entry['asset_name']}-{arch}"
+              shutil.copyfile(src, dst)
+              dst.chmod(dst.stat().st_mode | 0o111)
+          PY
 
       # The build step enforces the floor on what it produced; this enforces it
       # on what actually ships. The two differ if a copy goes wrong, if a step
@@ -377,22 +378,24 @@ jobs:
       # reach users without the build itself failing.
       - name: Assert shipped Linux binaries meet the glibc floor
         if: runner.os == 'Linux'
+        env:
+          RELEASE_ARCH: ${{ matrix.arch }}
         run: |
+          set -euo pipefail
           chmod +x scripts/check-glibc-floor.sh
           # Asked of the build script rather than repeated here. Two literals
           # drift one at a time, and raising only this one checks the shipped
           # assets against a floor nothing was built at, while raising only the
           # other ships below the floor this asserts -- both pass quietly.
           floor="$(bash scripts/build-linux-release.sh --print-floor)"
-          scripts/check-glibc-floor.sh "$floor" \
-            dist/masc-${{ matrix.arch }} \
-            dist/masc-tui-${{ matrix.arch }} \
-            dist/masc-deployment-preflight-helper-${{ matrix.arch }} \
-            dist/masc-exec-ssh-bootstrap-${{ matrix.arch }} \
-            dist/masc-native-addon-launcher-${{ matrix.arch }} \
-            dist/masc-browser-addon-worker-${{ matrix.arch }} \
-            dist/masc-addon-worker-${{ matrix.arch }} \
-            dist/masc-result-filter-${{ matrix.arch }}
+          glibc_bin_list="$(python3 -c 'import json; print("\n".join(e["asset_name"] for e in json.load(open("scripts/release-companions.json"))["executables"] if e["glibc_checked"]))')"
+          test -n "$glibc_bin_list"
+          glibc_bins=()
+          while IFS= read -r name; do
+            [ -n "$name" ] && glibc_bins+=("dist/${name}-${RELEASE_ARCH}")
+          done <<< "$glibc_bin_list"
+          test "${#glibc_bins[@]}" -gt 0
+          scripts/check-glibc-floor.sh "$floor" "${glibc_bins[@]}"
 
       - name: Bundle relocatable macOS libraries and Python
         if: runner.os == 'macOS'
@@ -411,27 +414,30 @@ jobs:
             --ocaml-notices "$RUNNER_TEMP/masc-ocaml-notices"
 
       - name: Package binary-matched dashboard distribution
+        env:
+          RELEASE_ARCH: ${{ matrix.arch }}
         run: |
+          set -euo pipefail
           git diff --exit-code
-          runtime_args=(--runtime-archive "dist/masc-runtime-${{ matrix.arch }}.tar.gz"
+          runtime_args=(--runtime-archive "dist/masc-runtime-${RELEASE_ARCH}.tar.gz"
                         --runtime-root "$RUNNER_TEMP/masc-portable-stage")
+          companions="$(python3 -c 'import json; print("\n".join(e["asset_name"] for e in json.load(open("scripts/release-companions.json"))["executables"] if e["kind"] == "companion"))')"
+          test -n "$companions"
+          companion_args=()
+          while IFS= read -r name; do
+            [ -n "$name" ] && companion_args+=(--companion "$name" "dist/${name}-${RELEASE_ARCH}")
+          done <<< "$companions"
+          test "${#companion_args[@]}" -gt 0
           python3 scripts/release-dashboard-bundle.py package \
-            --binary "dist/masc-${{ matrix.arch }}" \
-            --binary-asset "masc-${{ matrix.arch }}" \
+            --binary "dist/masc-${RELEASE_ARCH}" \
+            --binary-asset "masc-${RELEASE_ARCH}" \
             --assets assets/dashboard \
             --source-commit "$(git rev-parse HEAD)" \
-            --archive "dist/masc-dashboard-${{ matrix.arch }}.tar.gz" \
-            --companion masc-tui "dist/masc-tui-${{ matrix.arch }}" \
-            --companion masc-exec-ssh-bootstrap "dist/masc-exec-ssh-bootstrap-${{ matrix.arch }}" \
-            --companion masc-native-addon-launcher "dist/masc-native-addon-launcher-${{ matrix.arch }}" \
-            --companion masc-browser-addon-worker "dist/masc-browser-addon-worker-${{ matrix.arch }}" \
-            --companion masc-addon-worker "dist/masc-addon-worker-${{ matrix.arch }}" \
-            --companion masc-result-filter "dist/masc-result-filter-${{ matrix.arch }}" \
-            --companion masc-deployment-preflight-helper "dist/masc-deployment-preflight-helper-${{ matrix.arch }}" \
-            --companion masc-check-runtime-deployment-preflight "dist/masc-check-runtime-deployment-preflight-${{ matrix.arch }}" \
+            --archive "dist/masc-dashboard-${RELEASE_ARCH}.tar.gz" \
+            "${companion_args[@]}" \
             ${runtime_args[@]+"${runtime_args[@]}"}
           cp scripts/release-dashboard-bundle.py \
-            "dist/masc-release-dashboard-bundle-${{ matrix.arch }}.py"
+            "dist/masc-release-dashboard-bundle-${RELEASE_ARCH}.py"
 
       # RFC-0427 B-1: the exec shim ships with the server release instead of
       # being built by the operator. It is a static musl binary built in a
@@ -608,22 +614,24 @@ jobs:
 
       - name: Verify advertised release assets
         run: |
+          set -euo pipefail
           mkdir -p release-assets
           cp scripts/install.sh release-assets/install.sh
           cp scripts/install-runtime-setup.py release-assets/install-runtime-setup.py
+          executable_list="$(python3 -c 'import json; print("\n".join(e["asset_name"] for e in json.load(open("scripts/release-companions.json"))["executables"]))')"
+          test -n "$executable_list"
+          executables=()
+          while IFS= read -r name; do
+            [ -n "$name" ] && executables+=("$name")
+          done <<< "$executable_list"
+          test "${#executables[@]}" -gt 0
           for arch in macos-arm64 linux-x64 linux-arm64; do
-            for asset in \
-              "masc-$arch" \
-              "masc-tui-$arch" \
-              "masc-deployment-preflight-helper-$arch" \
-              "masc-check-runtime-deployment-preflight-$arch" \
-              "masc-exec-ssh-bootstrap-$arch" \
-              "masc-native-addon-launcher-$arch" \
-              "masc-browser-addon-worker-$arch" \
-              "masc-addon-worker-$arch" \
-              "masc-result-filter-$arch" \
-              "masc-dashboard-$arch.tar.gz" \
-              "masc-release-dashboard-bundle-$arch.py"; do
+            assets=()
+            for name in "${executables[@]}"; do
+              assets+=("$name-$arch")
+            done
+            assets+=("masc-dashboard-$arch.tar.gz" "masc-release-dashboard-bundle-$arch.py")
+            for asset in "${assets[@]}"; do
               if [ ! -f "dist/$asset" ]; then
                 echo "required release asset missing: $asset"
                 exit 1

@@ -1,74 +1,62 @@
 /** What can be done with an order as a whole: its name, who uses it, and whether it is there at all. */
 
 import { PopoverMenu, type PopoverMenuItem } from '../../components/primitives/popover-menu'
+import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { ShellIcon } from '../../shell/icons'
-import { InlineField, useOpener, type Reading } from './inline-field'
+import { billingsOf, costWords, isAsking, stepsToAsk, type Asking } from './asking'
+import type { Edit } from './edit'
+import { InlineField, useOpener } from './inline-field'
 import { followersOf, keepersOf, orderNamed, type ModelOrder, type ModelSettings } from './model-types'
-import { modelsLine } from './models-read'
-import { isUsable, restingOn, useModels } from './models-view'
+import { useModels } from './models-view'
 import { removeOrder, renameOrder } from './order-edits'
-import { useAsDefault, useAsSpare, useForEverybody } from './who-uses-edits'
-import { say, usersWords } from './words'
+import type { Reading } from './readings'
+import { releasedWords, useAsDefault, useAsSpare, useForEverybody } from './who-uses-edits'
+import { fusionUses, say, usersWords } from './words'
 
 function isUsed(settings: ModelSettings, order: ModelOrder): boolean {
   return keepersOf(settings, order.name).length > 0 || settings.defaultOrder === order.name || order.fusionSeats.length > 0
 }
 
-/** Removes an order. What was changed of it and is not saved goes with it. */
-async function remove(name: string, to: string | null): Promise<void> {
-  const state = await modelsLine.add(removeOrder(name, to))
-  if (state.kind !== 'saved') return
-  for (const entry of restingOn(modelsLine.entries.peek(), { kind: 'order', order: name })) modelsLine.drop(entry.id)
-}
-
-export function OrderMenu({ order, onRename, onRemove }: {
+export function OrderMenu({ order, asking, onRename, onRemove }: {
   readonly order: ModelOrder
+  readonly asking: Asking
   readonly onRename: () => void
   /** Opens the question where its users go. An order nobody uses is removed at once. */
   readonly onRemove: () => void
 }) {
-  const { shown, entries } = useModels()
+  const { stored, shown, canChange, change } = useModels()
   const { name } = order
   const isDefault = shown.defaultOrder === name
   const isSpare = shown.spareOrder === name
   const isEverybodys = isDefault && shown.keepers.every((keeper) => keeper.followsDefault)
-  // What is not saved belongs to the name there is, and would be lost with it.
-  const isUnsaved = restingOn(entries, { kind: 'order', order: name }).length > 0
+  const saves = (edit: Edit) => ({ disabled: !canChange, onSelect: () => { change(edit) } })
+  const saved = orderNamed(stored, name)
+  const released = releasedWords(stored, false)
+  const steps = saved ? stepsToAsk(saved) : []
   const items: readonly PopoverMenuItem[] = [
-    {
-      id: 'rename',
-      label: say('이름 바꾸기', 'Rename'),
-      disabled: isUnsaved,
-      description: isUnsaved ? say('저장하지 않은 변경을 먼저 끝내세요.', 'Save or discard your change first.') : undefined,
-      onSelect: onRename,
-    },
+    ...(steps.length === 0 ? [] : [{
+      id: 'ask', label: say('불러 보기', 'Try it'), description: costWords(steps.length, saved ? billingsOf(stored, saved) : []), disabled: isAsking(asking), onSelect: () => asking.ask(steps),
+    }]),
+    { id: 'rename', label: say('이름 바꾸기', 'Rename'), separatorBefore: steps.length > 0, onSelect: onRename },
     ...(isEverybodys ? [] : [{
-      id: 'everybody',
-      label: say('모든 Keeper가 쓰기', 'Use for every Keeper'),
-      separatorBefore: true,
-      onSelect: () => { void modelsLine.add(useForEverybody(shown, name)) },
+      id: 'everybody', label: say('모든 Keeper가 쓰기', 'Use for every Keeper'), description: released ? resolveCopy(released) : undefined, separatorBefore: true, ...saves(useForEverybody(stored, name)),
     }]),
     ...(isDefault ? [] : [{
-      id: 'default',
-      label: say('따로 정하지 않은 Keeper가 쓰기', 'Make it the default'),
-      onSelect: () => { void modelsLine.add(useAsDefault(shown, name)) },
+      id: 'default', label: say('따로 정하지 않은 Keeper가 쓰기', 'Make it the default'), ...saves(useAsDefault(stored, name)),
     }]),
     {
       id: 'spare',
       label: isSpare ? say('막혔을 때 쓰지 않기', 'Stop using it as the spare') : say('다른 순서가 막혔을 때 쓰기', 'Use when another order fails'),
       separatorBefore: isEverybodys && isDefault,
-      onSelect: () => { void modelsLine.add(useAsSpare(isSpare ? null : name)) },
+      ...saves(useAsSpare(isSpare ? null : name)),
     },
     {
       id: 'remove',
       label: say('지우기', 'Remove'),
       danger: true,
       separatorBefore: true,
-      onSelect: () => {
-        if (isUsed(shown, order)) onRemove()
-        else void remove(name, null)
-      },
+      ...(isUsed(shown, order) ? { onSelect: onRemove } : saves(removeOrder(stored, name, null))),
     },
   ]
   return html`
@@ -86,20 +74,20 @@ export function OrderRename({ name, onClose, onRenamed }: {
   readonly onClose: () => void
   readonly onRenamed: (to: string) => void
 }) {
-  const { shown } = useModels()
+  const { stored } = useModels()
   const read = (text: string): Reading<string> => {
     const to = text.trim()
     if (to === '') return { ok: false, says: null }
-    return to !== name && orderNamed(shown, to)
+    return to !== name && orderNamed(stored, to)
       ? { ok: false, says: say('이미 있는 이름입니다.', 'There is already an order with this name.') }
       : { ok: true, value: to }
   }
   return html`
     <${InlineField}
       label=${say('순서 이름', 'Name of the order')} first=${name} read=${read} onClose=${onClose}
-      onSave=${(to: string) => {
+      onSave=${(to: string, save: (edit: Edit) => void) => {
         onRenamed(to)
-        void modelsLine.add(renameOrder(name, to))
+        save(renameOrder(name, to))
       }}
     />
   `
@@ -107,17 +95,13 @@ export function OrderRename({ name, onClose, onRenamed }: {
 
 /** Asks where the users of an order go. The press that answers it also removes the order. */
 export function OrderRemoval({ order, onClose }: { readonly order: ModelOrder; readonly onClose: () => void }) {
-  const view = useModels()
-  const { shown } = view
+  const { stored, shown, canChange, change } = useModels()
   const giveBack = useOpener()
   const users = usersWords(keepersOf(shown, order.name).length, followersOf(shown, order.name).length)
-  const others = shown.orders.filter((other) => other.name !== order.name && isUsable(view, other.name))
+  const others = shown.orders.filter((other) => other.name !== order.name)
   const isFixed = order.fusionSeats.length > 0
   const question = isFixed
-    ? say(
-        `Fusion의 ${order.fusionSeats.join(', ')} 자리가 이 순서를 씁니다. Fusion 설정에서 먼저 바꾸세요.`,
-        `Fusion uses this order for ${order.fusionSeats.join(', ')}. Change that in the Fusion settings first.`,
-      )
+    ? `${resolveCopy(fusionUses(order.fusionSeats))} ${say('Fusion 설정에서 먼저 바꾸세요.', 'Change that in the Fusion settings first.')}`
     : others.length === 0
       ? say('하나뿐인 순서라 지울 수 없습니다. 새 순서를 먼저 만드세요.', 'This is the only order. Make another one first.')
       : users !== null
@@ -130,10 +114,10 @@ export function OrderRemoval({ order, onClose }: { readonly order: ModelOrder; r
         ${!isFixed && html`
           <div className="mdl-toggles">
             ${others.map((other) => html`
-              <button key=${other.name} type="button" className="mdl-toggle" onClick=${() => {
-                onClose()
-                void remove(order.name, other.name)
-              }}>${other.name}</button>
+              <button
+                key=${other.name} type="button" className="mdl-toggle" aria-disabled=${!canChange}
+                onClick=${() => { if (change(removeOrder(stored, order.name, other.name))) onClose() }}
+              >${other.name}</button>
             `)}
           </div>
         `}

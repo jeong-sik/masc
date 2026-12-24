@@ -83,7 +83,6 @@ let tag_of_runtime_handler
   | Tool_browser_read
   | Tool_browser_session
   | Tool_browser_goto | Tool_browser_act | Tool_browser_interact -> Mod_misc
-  | Tool_masc_local_runtime_dispatch -> Mod_local_runtime
   | Tool_masc_wiki_dispatch -> Mod_wiki
   | Tool_board_dispatch -> Mod_inline
   | Tool_task_dispatch -> Mod_keeper_task
@@ -122,13 +121,9 @@ let tag_of_runtime_handler
   | Tool_ide_annotate
   | Tool_voice_dispatch
   | Tool_masc_keeper_dispatch
-  | Tool_masc_fusion_dispatch
-  | Tool_masc_fusion_status
-  | Tool_masc_fusion_decision
   | Tool_masc_file_dispatch
   | Tool_keeper_fork_dispatch
   | Tool_keeper_check_dispatch
-  | Tool_keeper_job_dispatch
   | Tool_lane_addon _
   | Tool_analyze_image | Tool_read_image | Tool_generate_image | Tool_music_render -> Mod_external
 
@@ -208,14 +203,9 @@ let runtime_schema_for_descriptor
     | Keeper_tool_descriptor.Tool_receipt_wait
     | Keeper_tool_descriptor.Tool_keeper_fork_dispatch
     | Keeper_tool_descriptor.Tool_keeper_check_dispatch
-    | Keeper_tool_descriptor.Tool_keeper_job_dispatch
     | Keeper_tool_descriptor.Tool_masc_keeper_dispatch
-    | Keeper_tool_descriptor.Tool_masc_fusion_dispatch
-    | Keeper_tool_descriptor.Tool_masc_fusion_status
-    | Keeper_tool_descriptor.Tool_masc_fusion_decision
     | Keeper_tool_descriptor.Tool_masc_file_dispatch
     | Keeper_tool_descriptor.Tool_masc_wiki_dispatch
-    | Keeper_tool_descriptor.Tool_masc_local_runtime_dispatch
     | Keeper_tool_descriptor.Tool_analyze_image | Keeper_tool_descriptor.Tool_read_image | Keeper_tool_descriptor.Tool_generate_image
     | Keeper_tool_descriptor.Tool_music_render
     | Keeper_tool_descriptor.Tool_lane_addon _ -> Config.raw_all_tool_schemas

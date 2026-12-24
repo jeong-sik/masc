@@ -136,6 +136,27 @@ let continuation_of_ask ~keeper_name turn_channel =
              invent one for; record why rather than pick a surface. *)
           Keeper_continuation_channel.unrouted detail)
 
+(* Decode the question and identify its owner without recording an ask,
+   generating an id, notifying anyone or posting to a connector. *)
+let prepare_ask ~base_path ~keeper_name ~continuation_channel arguments =
+  (* A question belongs to the Keeper that asked it, and every surface that
+     renders one resolves the Keeper first. A caller that is not a registered
+     Keeper could still write to the log, but nothing could ever read the row
+     back -- it would be a question with no owner, costing an operator's
+     attention for an answer that reaches nobody. Refuse at the write. *)
+  if not (Keeper_registry.is_registered ~base_path keeper_name) then
+    Error
+      (Printf.sprintf
+         "unknown keeper %s: a question from a caller the registry does not hold could not be read back"
+         keeper_name)
+  else
+    let* items = list_field "questions" arguments in
+    match items with
+    | [] -> Error "at least one question is required"
+    | _ :: _ ->
+      let* questions = mapi_results question_of_json items in
+      Ok (questions, continuation_of_ask ~keeper_name continuation_channel)
+
 (* [post_to_slack] and [post_to_discord] show the recorded question in the
    Slack or Discord conversation its answer returns to and say what became of
    that, or [None] when the question has no such conversation. They run after
@@ -160,73 +181,57 @@ let handle_ask ?source_turn_ref ?continuation_channel ?discord_origin ?post_to_s
          detail)
   in
   let base_path = ctx.config.base_path in
-  (* A question belongs to the Keeper that asked it, and every surface that
-     renders one resolves the Keeper first. A caller that is not a registered
-     Keeper could still write to the log, but nothing could ever read the row
-     back -- it would be a question with no owner, costing an operator's
-     attention for an answer that reaches nobody. Refuse at the write. *)
-  if not (Keeper_registry.is_registered ~base_path keeper_name) then
-    reject
-      (Printf.sprintf
-         "unknown keeper %s: a question from a caller the registry does not hold could not be read back"
-         keeper_name)
-  else
-  match list_field "questions" ctx.arguments with
+  match prepare_ask ~base_path ~keeper_name ~continuation_channel ctx.arguments with
   | Error detail -> reject detail
-  | Ok [] -> reject "at least one question is required"
-  | Ok question_items -> (
-      match mapi_results question_of_json question_items with
-      | Error detail -> reject detail
-      | Ok questions -> (
-          let context = string_option_field "context" ctx.arguments in
-          let task_id = string_option_field "task_id" ctx.arguments in
-          let goal_id = string_option_field "goal_id" ctx.arguments in
-          let continuation = continuation_of_ask ~keeper_name continuation_channel in
-          let ask_id = Random_id.prefixed ~prefix:"ask" ~bytes:8 in
-          let asked_at = Time_compat.now () in
-          match
-            Keeper_ask.ask ~ask_id ~keeper_name ~questions ?context ?task_id ?goal_id
-              ?source_turn_ref
-              ~continuation ?discord_origin ~asked_at ()
-          with
-          | Error e -> reject (Keeper_ask.invalid_ask_to_string e)
-          | Ok a -> (
-              match Keeper_ask_store.record_ask ~base_path a with
-              | Error detail ->
-                  Some
-                    (Tool_result.error ~failure_class:Tool_result.Runtime_failure ~tool_name
-                       ~start_time detail)
-              | Ok () ->
-                  (* The reply says how many of this Keeper's questions are now
-                     open. A Keeper that cannot see its own queue growing asks
-                     again instead of waiting, and a human reading a list of
-                     five answers the top one. *)
-                  let open_count =
-                    Keeper_ask_store.open_ask_count ~base_path ~keeper_name
-                  in
-                  (* Recording a question spends an operator's attention
-                     later, so the act is logged where it happens rather than
-                     inferred from the store's file changing. *)
-                  Log.Keeper.info
-                    "keeper_ask: keeper=%s ask_id=%s questions=%d open=%d" keeper_name
-                    a.ask_id (List.length a.questions) open_count;
-                  let posted field post =
-                    match Option.bind post (fun post -> post a) with
-                    | None -> []
-                    | Some outcome -> [ (field, outcome) ]
-                  in
-                  let posts =
-                    posted "slack_post" post_to_slack @ posted "discord_post" post_to_discord
-                  in
-                  let body =
-                    match ask_json a with
-                    | `Assoc fields ->
-                        `Assoc (fields @ (("open_count", `Int open_count) :: posts))
-                    | other -> other
-                  in
-                  Some
-                    (Tool_result.ok ~tool_name ~start_time
-                       (Yojson.Safe.to_string body)))))
+  | Ok (questions, continuation) ->
+    let context = string_option_field "context" ctx.arguments in
+    let task_id = string_option_field "task_id" ctx.arguments in
+    let goal_id = string_option_field "goal_id" ctx.arguments in
+    let ask_id = Random_id.prefixed ~prefix:"ask" ~bytes:8 in
+    let asked_at = Time_compat.now () in
+    match
+      Keeper_ask.ask ~ask_id ~keeper_name ~questions ?context ?task_id ?goal_id
+        ?source_turn_ref
+        ~continuation ?discord_origin ~asked_at ()
+    with
+    | Error e -> reject (Keeper_ask.invalid_ask_to_string e)
+    | Ok a -> (
+        match Keeper_ask_store.record_ask ~base_path a with
+        | Error detail ->
+            Some
+              (Tool_result.error ~failure_class:Tool_result.Runtime_failure ~tool_name
+                 ~start_time detail)
+        | Ok () ->
+            (* The reply says how many of this Keeper's questions are now
+               open. A Keeper that cannot see its own queue growing asks
+               again instead of waiting, and a human reading a list of
+               five answers the top one. *)
+            let open_count =
+              Keeper_ask_store.open_ask_count ~base_path ~keeper_name
+            in
+            (* Recording a question spends an operator's attention
+               later, so the act is logged where it happens rather than
+               inferred from the store's file changing. *)
+            Log.Keeper.info
+              "keeper_ask: keeper=%s ask_id=%s questions=%d open=%d" keeper_name
+              a.ask_id (List.length a.questions) open_count;
+            let posted field post =
+              match Option.bind post (fun post -> post a) with
+              | None -> []
+              | Some outcome -> [ (field, outcome) ]
+            in
+            let posts =
+              posted "slack_post" post_to_slack @ posted "discord_post" post_to_discord
+            in
+            let body =
+              match ask_json a with
+              | `Assoc fields ->
+                  `Assoc (fields @ (("open_count", `Int open_count) :: posts))
+              | other -> other
+            in
+            Some
+              (Tool_result.ok ~tool_name ~start_time
+                 (Yojson.Safe.to_string body)))
 
 (* masc_ask_status: what the Keeper asked and what came back.
 
@@ -299,7 +304,7 @@ let row_json (ask_id, ((a : Keeper_ask.ask), resolution)) =
       ("ask_id", `String ask_id);
       ("asked_at", `Float a.asked_at);
       ("context", match a.context with None -> `Null | Some c -> `String c);
-      ("continuation", Keeper_continuation_channel.to_yojson a.continuation);
+      ("continuation", Keeper_continuation_channel.public_yojson a.continuation);
       ( "discord_origin",
         match a.discord_origin with
         | None -> `Null

@@ -30,6 +30,23 @@ type link =
 
 type t
 
+(** A personal account link may serve more than one Keeper. [owner_link]
+    names the first registration record of the continuous link and app
+    for this Keeper. Replacing the app or relinking the account starts a
+    new set of invitations, even when switching back to a previous app. *)
+type binding =
+  { link_id : Authz_types.Slack_link_id.t
+  ; app_id : Authz_types.Slack_app_id.t
+  ; owner_link : Authz_record.Hash.t
+  }
+
+(** The first verified registration remains reserved even after unlink.
+    Check the live link and the principal before granting any access. *)
+val registration : t -> Authz_types.Engine_name.t -> (binding * link) option
+
+(** The receiving app and its workspace, independent of a guest's home team. *)
+val matches_installation : binding * link -> app_id:string -> team_id:string -> bool
+
 val empty : t
 
 (** Whether a link, live or unlinked, has this id. *)
@@ -58,6 +75,7 @@ val links_of
   -> (Authz_types.Slack_link_id.t * link) list
 
 type refusal =
+  | Owner_registration_refused
   | Link_id_used of Authz_types.Slack_link_id.t
       (** The id names a link, live or unlinked. *)
   | Account_already_linked of Authz_types.Slack_link_id.t
@@ -86,7 +104,9 @@ val refusal_to_string : refusal -> string
 (** What one Slack link record does to the links. [is_active] says whether a
     human principal is there and active. *)
 val apply
-  :  t
+  :  ?manager:(Authz_types.User_id.t -> Authz_types.Engine_name.t -> bool)
+  -> t
+  -> record_hash:Authz_record.Hash.t
   -> author:Authz_records.Author.t
   -> is_active:(Authz_types.User_id.t -> bool)
   -> Authz_slack_link_event.t

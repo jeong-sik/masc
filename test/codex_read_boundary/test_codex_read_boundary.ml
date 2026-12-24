@@ -1,11 +1,13 @@
-(* The read boundary of a Codex Keeper's built-in tools, against a real Codex
-   executable (docs/rfc/RFC-a-keeper-built-in-tool-reads-only-its-own-folder.md
-   §1.2, §3.2). In each turn the model calls one built-in tool on one path: a
-   stand-in provider on loopback answers the first model request with the
-   call, and the next model request carries what the tool gave back.
+(* The built-in tools of a Codex client, against a real Codex executable: what
+   a Keeper's own ones can read
+   (docs/rfc/RFC-a-keeper-built-in-tool-reads-only-its-own-folder.md §1.2,
+   §3.2), and that a run that takes every tool from MASC is offered none
+   (docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md §4). A
+   stand-in provider on loopback answers the first model request with calls,
+   and the next model request carries what the tools gave back.
 
    The executable is the `codex` MASC itself would start
-   ([Codex_asks_first_measure.pinned_codex]). Without one that prints the
+   ([Pinned_codex.executable]). Without one that prints the
    pinned version the cases are skipped, with the reason on stderr; a
    targeted run of the test workflow installs that version. No model is
    called and no login is read. *)
@@ -114,14 +116,17 @@ let field name = function
   | _ -> None
 ;;
 
-(* The output of the call, as the next model request carries it. *)
-let output_of request =
+(* The output of a call, as the next model request carries it. A tool the
+   model calls with text and not with JSON answers under a type of its own. *)
+let output_of ?(call_id = call_id) request =
   match field "input" request with
   | Some (`List items) ->
     List.find_map
       (fun item ->
          match field "type" item, field "call_id" item with
-         | Some (`String "function_call_output"), Some (`String id) when String.equal id call_id ->
+         | ( Some (`String ("function_call_output" | "custom_tool_call_output"))
+           , Some (`String id) )
+           when String.equal id call_id ->
            field "output" item
          | _ -> None)
       items
@@ -150,16 +155,10 @@ let came_back_to_string = function
   | Other json -> "an output this test does not read: " ^ Yojson.Safe.to_string json
 ;;
 
-(* One turn in which the model calls [name] with [arguments]. *)
-let turn ~env ~cli_path layout ~native ~full_shell_boundary ~name ~arguments =
-  let output = ref None in
-  let answer ~index request =
-    if index = 0
-    then [ Provider.Function_call { call_id; name; namespace = None; arguments } ]
-    else (
-      if Option.is_none !output then output := output_of request;
-      [ Provider.Message "done" ])
-  in
+(* One turn against the stand-in provider. [answer] is what the model says to
+   each request, and [account_config] what the account's home configures. *)
+let run_turn ?(model = model) ?(account_config = account_config) ?(dynamic_tools = []) ~env
+    ~cli_path layout ~native ~full_shell_boundary ~answer () =
   Eio.Switch.run (fun sw ->
     match Provider.serve ~sw ~net:(Eio.Stdenv.net env) ~answer with
     | Error detail -> Error detail
@@ -183,6 +182,7 @@ let turn ~env ~cli_path layout ~native ~full_shell_boundary ~name ~arguments =
           Ok
             (Client.run_turn
                ~thread:Client.Ephemeral
+               ~dynamic_tools
                ~mgr:(Eio.Stdenv.process_mgr env)
                ~clock
                ~cwd:Eio.Path.(Eio.Stdenv.fs env / layout.cwd)
@@ -191,17 +191,32 @@ let turn ~env ~cli_path layout ~native ~full_shell_boundary ~name ~arguments =
                ~prompt:"Probe."
                ~images:[]))
       in
-      (match Provider.failures provider, ended, !output with
-       | (_ :: _ as failures), _, _ ->
+      (match Provider.failures provider, ended with
+       | (_ :: _ as failures), _ ->
          Error ("the stand-in provider failed: " ^ String.concat "; " failures)
-       | [], Error `Timeout, _ -> Error "the turn did not end in time"
-       | [], Ok (Error error), _ -> Error (Client.error_to_string error)
-       | [], Ok (Ok (_ : Client.turn_result)), None -> Error "no output came back for the call"
-       | [], Ok (Ok _), Some output -> Ok (came_back_of output)))
+       | [], Error `Timeout -> Error "the turn did not end in time"
+       | [], Ok (Error error) -> Error (Client.error_to_string error)
+       | [], Ok (Ok (_ : Client.turn_result)) -> Ok ()))
+;;
+
+(* One turn in which the model calls [name] with [arguments]. *)
+let turn ~env ~cli_path layout ~native ~full_shell_boundary ~name ~arguments =
+  let output = ref None in
+  let answer ~index request =
+    if index = 0
+    then [ Provider.Function_call { call_id; name; namespace = None; arguments } ]
+    else (
+      if Option.is_none !output then output := output_of request;
+      [ Provider.Message "done" ])
+  in
+  Result.bind (run_turn ~env ~cli_path layout ~native ~full_shell_boundary ~answer ()) (fun () ->
+    match !output with
+    | None -> Error "no output came back for the call"
+    | Some output -> Ok (came_back_of output))
 ;;
 
 let cli_path () =
-  match Codex_asks_first_measure.pinned_codex () with
+  match Pinned_codex.executable () with
   | Error why -> prerr_endline why; skip ()
   | Ok cli_path -> cli_path
 ;;
@@ -238,6 +253,189 @@ let test_the_read_posture_views_only_its_working_folder () =
       | Text _ -> ()
       | (Image | Other _) as other ->
         fail ("an image outside the working folder came back as " ^ came_back_to_string other)))
+;;
+
+(* A made-up ChatGPT login, good for a day. On such a login Codex offers its
+   image tool too, which it does not offer on an API key. Nobody reads it but
+   Codex: every address the configuration below names is the stand-in's. *)
+let chatgpt_login () =
+  let now = Unix.gettimeofday () in
+  let part json =
+    Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet
+      (Yojson.Safe.to_string json)
+  in
+  let token =
+    String.concat
+      "."
+      [ part (`Assoc [ "alg", `String "none"; "typ", `String "JWT" ])
+      ; part
+          (`Assoc
+             [ "exp", `Int (int_of_float now + 86_400)
+             ; "email", `String "made-up@example.invalid"
+             ; ( "https://api.openai.com/auth"
+               , `Assoc
+                   [ "chatgpt_account_id", `String Provider.account_id
+                   ; "chatgpt_user_id", `String "made-up-user"
+                   ; "chatgpt_plan_type", `String "pro"
+                   ] )
+             ])
+      ; part (`String "made-up")
+      ]
+  in
+  let { Unix.tm_year; tm_mon; tm_mday; tm_hour; tm_min; tm_sec; _ } = Unix.gmtime now in
+  Yojson.Safe.to_string
+    (`Assoc
+       [ "auth_mode", `String "chatgpt"
+       ; "OPENAI_API_KEY", `Null
+       ; ( "tokens"
+         , `Assoc
+             [ "id_token", `String token
+             ; "access_token", `String token
+             ; "refresh_token", `String "made-up"
+             ; "account_id", `String Provider.account_id
+             ] )
+       ; ( "last_refresh"
+         , `String
+             (Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02dZ" (tm_year + 1900) (tm_mon + 1)
+                tm_mday tm_hour tm_min tm_sec) )
+       ])
+;;
+
+(* OpenAI's own provider at the stand-in's address. On a ChatGPT login Codex
+   compresses a model request, and the stand-in reads plain JSON. *)
+let chatgpt_config ~base_url =
+  String.concat
+    "\n"
+    [ Printf.sprintf {|openai_base_url = "%s"|} base_url
+    ; Printf.sprintf {|chatgpt_base_url = "%s/backend-api"|} base_url
+    ; "[features]"
+    ; "enable_request_compression = false"
+    ; ""
+    ]
+;;
+
+(* The tools a model request offers: in [tools], and for a model that takes
+   them in its input, in an [additional_tools] item. A namespace holds tools
+   of its own. A tool without a name is one the provider runs, and its type
+   says which. *)
+let offered_by request =
+  let rec names = function
+    | `List tools -> List.concat_map names tools
+    | json ->
+      (match field "tools" json, field "name" json, field "type" json with
+       | Some nested, _, _ -> names nested
+       | None, Some (`String name), _ | None, None, Some (`String name) -> [ name ]
+       | None, _, _ -> [ Yojson.Safe.to_string json ])
+  in
+  let of_field json =
+    match field "tools" json with
+    | None | Some `Null -> []
+    | Some tools -> names tools
+  in
+  of_field request
+  @
+  match field "input" request with
+  | Some (`List items) ->
+    List.concat_map
+      (fun item ->
+         if field "type" item = Some (`String "additional_tools") then of_field item else [])
+      items
+  | Some _ | None -> []
+;;
+
+let agents_mark = "agents-mark-5b7e13"
+
+(* A run that takes every tool from MASC, on a ChatGPT login in a home with an
+   AGENTS.md. The model is offered MASC's tool alone, a call of any other name
+   finds nothing, and the home's AGENTS.md is not in what the model reads. The
+   read posture shows that the same login offers more, so the check can tell. *)
+let test_a_run_with_no_native_tool_is_offered_masc_tools_only () =
+  let cli_path = cli_path () in
+  with_layout (fun layout ->
+    write_file (Filename.concat layout.codex_home "auth.json") (chatgpt_login ());
+    write_file (Filename.concat layout.codex_home "AGENTS.md") agents_mark;
+    let written = Filename.concat layout.cwd "written.txt" in
+    let masc_tool = "masc_verdict" in
+    Eio_main.run (fun env ->
+      let run ~model ~native =
+        let requests = ref [] in
+        let heard = ref 0 in
+        let tool : Client.dynamic_tool =
+          { name = masc_tool
+          ; description = "Record a verdict."
+          ; input_schema = `Assoc [ "type", `String "object" ]
+          ; loading = Runtime_official_client_tool.Upfront
+          ; result_bound = Runtime_official_client_tool.Unbounded
+          ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
+          ; call_effect = Agent_core.Tool.(Always Effect_possible)
+          ; call =
+              (fun ~call_id:_ _ ->
+                incr heard;
+                { success = true
+                ; content = "recorded"
+                ; content_blocks = None
+                ; abort_turn = None
+                ; on_response_sent = None
+                })
+          }
+        in
+        let call call_id name arguments =
+          Provider.Function_call { call_id; name; namespace = None; arguments = `Assoc arguments }
+        in
+        let answer ~index request =
+          requests := request :: !requests;
+          if index > 0
+          then [ Provider.Message "done" ]
+          else
+            [ call "image" "view_image"
+                [ "path", `String (Filename.concat layout.cwd "inside.png") ]
+            ; call "shell" "exec_command"
+                [ "cmd", `String ("cat " ^ Filename.quote (Filename.concat layout.cwd "inside.txt")) ]
+            ; Provider.Custom_call
+                { call_id = "patch"
+                ; name = "apply_patch"
+                ; input =
+                    Printf.sprintf "*** Begin Patch\n*** Add File: %s\n+%s\n*** End Patch\n"
+                      written written_mark
+                }
+            ; call "masc" masc_tool []
+            ]
+        in
+        match
+          run_turn ~model ~account_config:chatgpt_config ~dynamic_tools:[ tool ] ~env ~cli_path
+            layout ~native ~full_shell_boundary:None ~answer ()
+        with
+        | Error detail -> fail ("the turn did not finish: " ^ detail)
+        | Ok () -> List.rev !requests, !heard
+      in
+      List.iter
+        (fun model ->
+           (match run ~model ~native:Runtime_native_tools.Native_none with
+            | (first :: second :: _ as requests), heard ->
+              check (list string) (model ^ " is offered MASC's tool alone") [ masc_tool ]
+                (offered_by first);
+              check int (model ^ ": MASC's tool ran") 1 heard;
+              List.iter
+                (fun call_id ->
+                   match Option.map came_back_of (output_of ~call_id second) with
+                   | Some (Text text) when not (contains ~mark:inside_mark text) -> ()
+                   | Some ((Text _ | Image | Other _) as other) ->
+                     fail (model ^ ": " ^ call_id ^ " came back as " ^ came_back_to_string other)
+                   | None -> fail (model ^ ": nothing came back for " ^ call_id))
+                [ "image"; "shell"; "patch" ];
+              check bool (model ^ ": the patch wrote no file") false (Sys.file_exists written);
+              check bool (model ^ ": no request holds the home's AGENTS.md") false
+                (List.exists
+                   (fun request -> contains ~mark:agents_mark (Yojson.Safe.to_string request))
+                   requests)
+            | requests, _ ->
+              failf "%s: expected two model requests, got %d" model (List.length requests));
+           match run ~model ~native:Runtime_native_tools.Native_read with
+           | first :: _, _ ->
+             check bool (model ^ " is offered more under the read posture") true
+               (List.exists (fun name -> not (String.equal name masc_tool)) (offered_by first))
+           | [], _ -> fail (model ^ ": the read posture made no model request"))
+        [ model; "gpt-5.5" ]))
 ;;
 
 (* A folder that holds the client's install, as the account home [~/.codex]
@@ -313,6 +511,8 @@ let () =
     [ ( "a real Codex executable"
       , [ test_case "the read posture views only its working folder" `Slow
             test_the_read_posture_views_only_its_working_folder
+        ; test_case "a run with no native tool is offered MASC's tools only" `Slow
+            test_a_run_with_no_native_tool_is_offered_masc_tools_only
         ; test_case "the full posture's shell works in its folder and reads no refused one" `Slow
             test_the_full_posture_shell_reads_no_refused_folder
         ] )

@@ -3,10 +3,6 @@ open Keeper_msg_async_types
 open Result.Syntax
 let record_schema_version = 6
 
-let persistence_target_to_string = function
-  | Acceptance_callback -> "acceptance callback"
-  | State_transition status -> status
-
 let persistence_target_to_json = function
   | Acceptance_callback -> `Assoc ["kind",`String "acceptance_callback"]
   | State_transition status -> `Assoc ["kind",`String "state_transition";"status",`String status]
@@ -62,33 +58,6 @@ let access_rejection_to_json = function
       ; "message", `String "request does not belong to the authenticated caller"
       ]
 ;;
-
-let canonical_terminal_error_to_string = function
-  | Canonical_terminal_absent -> "canonical terminal request record is absent"
-  | Canonical_terminal_unreadable reason ->
-    "canonical terminal request record is unreadable: " ^ reason
-  | Canonical_terminal_access_rejected rejection ->
-    "canonical terminal request access rejected: "
-    ^ Yojson.Safe.to_string (access_rejection_to_json rejection)
-  | Canonical_terminal_runtime_active status ->
-    Printf.sprintf
-      "canonical terminal proof rejected process-local status=%s"
-      (status_to_string status)
-  | Canonical_terminal_publication_ambiguous status ->
-    Printf.sprintf
-      "canonical terminal publication is visible but durability is ambiguous status=%s"
-      (status_to_string status)
-  | Canonical_terminal_nonterminal status ->
-    Printf.sprintf
-      "canonical request record is nonterminal status=%s"
-      (status_to_string status)
-  | Canonical_terminal_noncanonical_location status ->
-    Printf.sprintf
-      "terminal request record is outside the canonical terminal partition status=%s"
-      (status_to_string status)
-;;
-
-let durable_terminal_entry proof = proof.terminal_entry
 
 let submit_error_to_json = function
   | Submit_lane_unavailable { lane; wait_budget_sec } ->
@@ -535,13 +504,18 @@ let entry_of_record_json ~base_path ~request_id:expected_request_id json :
     }
 ;;
 
+let background_context_key = "execute_background"
+let background_origin_field = "origin"
+
 let entry_to_fields ~now (e : entry) : (string * Yojson.Safe.t) list =
   let fields =
     [ "request_id", `String e.request_id
     ; "keeper_name", `String e.keeper_name
     ; "submitted_by", `String e.submitted_by
     ; ( "request_context"
-      , Option.fold ~none:`Null ~some:(fun fields -> `Assoc fields)
+      , Option.fold ~none:`Null ~some:(fun fields ->
+          Keeper_continuation_channel.public_yojson_at
+            [ background_context_key; background_origin_field ] (`Assoc fields))
           e.request_context )
     ; "status", `String (status_to_string e.status)
     ; "submitted_at", `Float e.submitted_at

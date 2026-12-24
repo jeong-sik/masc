@@ -3,62 +3,43 @@
 import { useState, type DragEvent } from 'react'
 import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
+import { Answers } from './answers'
+import { useAsking } from './asking'
 import { Chain } from './chain'
-import { chainTarget } from './chain-edits'
 import { dragged, letGo } from './dragging'
-import { EntryNote } from './entry-note'
-import { followersOf, keepersOf, orderNamed, type ModelOrder } from './model-types'
-import { isUsable, restingOn, useModels } from './models-view'
-import { OrderKeepers, moveKeeper } from './order-keepers'
+import { answersIn, followersOf, isAwaited, keepersOf, orderNamed, type ModelOrder } from './model-types'
+import { useModels } from './models-view'
+import { OrderKeepers, useMoveKeeper } from './order-keepers'
 import { OrderMenu, OrderRemoval, OrderRename } from './order-menu'
-import { stepState, toneOf } from './standing-words'
+import { CardNote } from './save-note'
+import { stepState } from './standing-words'
 import { OrderWindow } from './window-choice'
-import { accountName, clockWords, say } from './words'
+import { clockWords, fusionUses, say } from './words'
 
-/**
- * The account a turn ends at while others behind it are ready: it needs a key and has none, and the turn does not go
- * past it. `null` when nobody in the order is ready.
- */
-function stoppedAt({ steps }: ModelOrder): string | null {
-  const calls = steps.flatMap((step) => (step.refusal ? [] : step.calls))
-  if (!calls.some((call) => toneOf(call.enabled, call.standing) === 'ok')) return null
-  return calls.find((call) => call.enabled && call.standing?.cause === 'KEY_MISSING')?.account ?? null
-}
-
-/** What the server says of an order nobody can answer. `null` while somebody can, or while it has not answered yet. */
+/** What the server says of an order nobody can answer. While it runs no settings, that is no account's doing. */
 function StuckLine({ order }: { readonly order: ModelOrder }) {
   const { stored, now } = useModels()
   const saved = orderNamed(stored, order.name)
-  if (!saved || saved.answersNow || saved.steps.length === 0) return null
+  if (!saved || saved.answersNow || saved.steps.length === 0 || !stored.running) return null
   const back = typeof saved.resumesAt === 'number' ? clockWords(saved.resumesAt, now) : null
-  const at = stoppedAt(saved)
-  const stop = at === null ? null : accountName(stored, at)
   const asks = saved.steps.map((step) => stepState(stored, step, now)).find((state) => state.tone === 'bad')
   return html`
     <p className="mdl-stuck">
       ${say('지금은 이 순서로 답할 수 없습니다.', 'Nothing in this order can answer right now.')}
-      ${' '}${back
-        ? say(`${back.ko}에 돌아옵니다.`, `Back ${back.en}.`)
-        : stop !== null
-          ? say(`${stop.ko} 계정에 API 키가 없어 거기서 멈춥니다. 키를 넣거나 계정을 끄세요.`, `A turn stops at the ${stop.en}, which has no API key. Add one, or turn the account off.`)
-          : asks?.words && `${resolveCopy(asks.words)}.`}
+      ${' '}${back ? say(`${back.ko}에 돌아옵니다.`, `Back ${back.en}.`) : asks?.words && `${resolveCopy(asks.words)}.`}
     </p>
   `
 }
 
 /**
- * The orders in use that the spare one is no help to: a turn does not go on to a
- * model that takes less context than it may have used. While another step can take
- * the turn, nothing is lost, and only the reason of a Keeper says so.
+ * The orders in use whose turns do not go on to the spare one, since a model of it takes less context than such a turn
+ * may have used. While a turn goes on to one of them, only the reason of a Keeper says which it goes past.
  */
 function SpareLine({ order }: { readonly order: ModelOrder }) {
   const { stored } = useModels()
-  const spare = stored.spareOrder === order.name ? orderNamed(stored, order.name) : undefined
-  if (!spare) return null
-  const canTake = (unreached: readonly number[]) =>
-    spare.steps.some((step, index) => !unreached.includes(index) && !step.refusal && step.calls.some((call) => call.enabled))
+  if (stored.spareOrder !== order.name) return null
   const left = stored.orders
-    .filter(({ name, spareUnreached }) => spareUnreached.length > 0 && !canTake(spareUnreached) && keepersOf(stored, name).length > 0)
+    .filter(({ name, spareUnreached, goesOnToSpare }) => spareUnreached.length > 0 && !goesOnToSpare && keepersOf(stored, name).length > 0)
     .map(({ name }) => name)
   return left.length > 0 && html`
     <p className="mdl-hint" data-tone="rest">${say(
@@ -68,21 +49,33 @@ function SpareLine({ order }: { readonly order: ModelOrder }) {
   `
 }
 
-export function OrderCard({ order, onRenamed }: { readonly order: ModelOrder; readonly onRenamed: (to: string) => void }) {
-  const view = useModels()
-  const { shown, entries } = view
-  const editable = view.editable && isUsable(view, order.name)
+export function OrderCard({ order, onRenamed, onHold, onNewOrder }: {
+  readonly order: ModelOrder
+  readonly onRenamed: (to: string) => void
+  /** Something was opened in the card, or closed. */
+  readonly onHold: (isHeld: boolean) => void
+  readonly onNewOrder: (keeper: string) => void
+}) {
+  const { shown, mayChange, canChange } = useModels()
+  const moveKeeper = useMoveKeeper()
   const [asks, setAsks] = useState<'name' | 'removal' | null>(null)
   const [isOver, setIsOver] = useState(false)
+  const asking = useAsking()
   const keepers = keepersOf(shown, order.name)
   const chain = { kind: 'order', name: order.name } as const
-  const notes = [...restingOn(entries, chainTarget(chain)), ...restingOn(entries, { kind: 'order_name', order: order.name })]
   const held = dragged.value
-  const takes = editable && held?.kind === 'keeper' && !keepers.some((keeper) => keeper.name === held.name)
-  const close = () => setAsks(null)
+  const takes = canChange && held?.kind === 'keeper' && !keepers.some((keeper) => keeper.name === held.name)
+  const ask = (what: 'name' | 'removal') => {
+    setAsks(what)
+    onHold(true)
+  }
+  const close = () => {
+    setAsks(null)
+    onHold(false)
+  }
   return html`
     <article
-      className="mdl-card" data-testid="models-order" data-drop=${takes && isOver ? 'true' : undefined} data-takes=${takes ? 'true' : undefined}
+      className="mdl-card" data-testid="models-order" data-order=${order.name} data-drop=${takes && isOver ? 'true' : undefined} data-takes=${takes ? 'true' : undefined}
       onDragOver=${(event: DragEvent) => {
         if (!takes) return
         event.preventDefault()
@@ -111,18 +104,19 @@ export function OrderCard({ order, onRenamed }: { readonly order: ModelOrder; re
             </div>
             <${OrderWindow} order=${order} />
           `}
-        ${editable && html`<${OrderMenu} order=${order} onRename=${() => setAsks('name')} onRemove=${() => setAsks('removal')} />`}
+        ${mayChange && html`<${OrderMenu} order=${order} asking=${asking} onRename=${() => ask('name')} onRemove=${() => ask('removal')} />`}
       </header>
       ${asks === 'removal' && html`<${OrderRemoval} order=${order} onClose=${close} />`}
-      <${Chain} chain=${chain} answersNow=${order.answersNow} isAwaited=${keepers.length > 0} />
+      <${Chain}
+        chain=${chain} answersNow=${answersIn(shown, order)} isAwaited=${isAwaited(shown, order.name)}
+        onOpened=${() => onHold(true)} onClosed=${() => onHold(false)}
+      />
+      <${Answers} asking=${asking} namesAccount=${true} />
       <${StuckLine} order=${order} />
       <${SpareLine} order=${order} />
-      ${notes.map((entry) => html`<${EntryNote} key=${entry.id} entry=${entry} />`)}
-      <${OrderKeepers} keepers=${keepers} jobs=${followersOf(shown, order.name).length} />
-      ${order.fusionSeats.length > 0 && html`<p className="mdl-hint">${say(
-        `Fusion의 ${order.fusionSeats.join(', ')} 자리도 이 순서를 씁니다.`,
-        `Fusion also uses it for ${order.fusionSeats.join(', ')}.`,
-      )}</p>`}
+      <${CardNote} spot=${`order ${order.name}`} />
+      <${OrderKeepers} keepers=${keepers} jobs=${followersOf(shown, order.name).length} onNewOrder=${onNewOrder} />
+      ${order.fusionSeats.length > 0 && html`<p className="mdl-hint">${resolveCopy(fusionUses(order.fusionSeats))}</p>`}
     </article>
   `
 }

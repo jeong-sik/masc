@@ -263,19 +263,7 @@ let test_reasoning_metadata_refusal mode =
     (member "input" params |> Yojson.Safe.Util.to_list
      |> List.exists (fun item -> member "type" item = `String "image"))
 
-let test_claude_admission_failure () =
-  with_fixture "valid" @@ fun ~root ~load:_ ~run ~execute:_ ~capture:_ ~fallback_capture ->
-  let command = Filename.concat root "claude-invalid-auth" in
-  let capture = Filename.concat root "claude-args.json" in
-  write command (Printf.sprintf {|#!/usr/bin/env python3
-import json, sys
-with open(%S, 'w') as out:
-    json.dump(sys.argv[1:], out)
-print('{}', flush=True)
-|} capture);
-  Unix.chmod command 0o700;
-  let fallback = Filename.concat root "valid-codex" in
-  let config_text = Printf.sprintf {|
+let claude_then_codex ~claude ~codex = Printf.sprintf {|
 [providers.claude]
 protocol = "claude-code"
 command = %S
@@ -297,9 +285,22 @@ supports-image-input = true
 max-context = 400000
 [runtime.services.codex.models.vision-request-model.capabilities]
 supports-image-input = true
-|} command fallback in
+|} claude codex
+
+let test_claude_admission_failure () =
+  with_fixture "valid" @@ fun ~root ~load:_ ~run ~execute:_ ~capture:_ ~fallback_capture ->
+  let command = Filename.concat root "claude-invalid-auth" in
+  let capture = Filename.concat root "claude-args.json" in
+  write command (Printf.sprintf {|#!/usr/bin/env python3
+import json, sys
+with open(%S, 'w') as out:
+    json.dump(sys.argv[1:], out)
+print('{}', flush=True)
+|} capture);
+  Unix.chmod command 0o700;
+  let fallback = Filename.concat root "valid-codex" in
   let config_path = Filename.concat root "runtime.toml" in
-  write config_path config_text;
+  write config_path (claude_then_codex ~claude:command ~codex:fallback);
   (match Runtime.init_default ~config_path with Ok () -> () | Error detail -> fail detail);
   (match run () with
    | V.Vo_ok reading -> check string "admission failure advances" "fallback.vision-request-model" reading.runtime_id
@@ -312,6 +313,33 @@ supports-image-input = true
   check bool "fallback received actual turn" true
     (List.exists (fun row -> member "method" row = `String "turn/start") (records fallback_capture))
 
+(* Without the key of its file the client is not started, or it would answer on
+   the login of its home. The next account reads the image. *)
+let test_claude_without_the_key_of_its_file () =
+  with_fixture "valid" @@ fun ~root ~load:_ ~run ~execute:_ ~capture:_ ~fallback_capture:_ ->
+  let started = Filename.concat root "claude-started" in
+  let claude = Filename.concat root "claude-without-a-key" in
+  write claude (Printf.sprintf "#!/bin/sh\n: > %s\n" (Filename.quote started));
+  Unix.chmod claude 0o700;
+  let config_path = Filename.concat root "runtime.toml" in
+  write config_path
+    (claude_then_codex ~claude ~codex:(Filename.concat root "valid-codex")
+     ^ "[providers.claude.credentials]\ntype = \"file\"\npath = \"/nowhere/no-such-key\"\n");
+  (match Runtime.init_default_degraded_report ~config_path with
+   | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
+   | Error error -> fail (Runtime.strict_init_error_to_string error));
+  (match run () with
+   | V.Vo_ok reading ->
+     check string "the next account reads it" "fallback.vision-request-model" reading.runtime_id
+   | _ -> fail "an account without its key kept the image from the next one");
+  check bool "the client is not started" false (Sys.file_exists started)
+
+let stored_frame ~root bytes =
+  let sha256 = Agent_core_sha256.(digest_string bytes |> to_hex) in
+  match Attachment_store.get_bytes_by_sha256 (Attachment_store.create ~base_path:root) ~sha256 with
+  | Ok stored -> stored
+  | Error err -> fail (Attachment_store.get_error_to_string err)
+
 let test_frame_store_in_pool () =
   with_fixture "valid" @@
   fun ~root ~load:_ ~run:_ ~execute:_ ~capture:_ ~fallback_capture:_ ->
@@ -321,34 +349,32 @@ let test_frame_store_in_pool () =
     | Ok stored -> stored.V.handle
     | Error detail -> fail detail
   in
-  let store = Attachment_store.create ~base_path:root in
-  let sha256 = Multimodal.Vision_artifact_store.to_string handle in
-  match Attachment_store.get_bytes_by_sha256 store ~sha256 with
-  | Ok (Some stored) ->
-    check string "frame stored in Attachment_store from Eio fiber through installed pool"
-      bytes stored
-  | Ok None -> fail "stored frame missing from Attachment_store"
-  | Error err -> fail (Attachment_store.get_error_to_string err)
+  check string "the handle is the content hash"
+    Agent_core_sha256.(digest_string bytes |> to_hex)
+    (Multimodal.Vision_artifact_store.to_string handle);
+  check (option string)
+    "frame stored in Attachment_store from Eio fiber through installed pool"
+    (Some bytes) (stored_frame ~root bytes)
 
 let test_cancelled_frame_store_does_not_start () =
   with_fixture "valid" @@
-  fun ~root:_ ~load:_ ~run:_ ~execute:_ ~capture:_ ~fallback_capture:_ ->
-  let dir = V.frames_dir ~keeper_name:"vision-fixture" () in
+  fun ~root ~load:_ ~run:_ ~execute:_ ~capture:_ ~fallback_capture:_ ->
+  let bytes = Base64.decode_exn png in
   let cancelled =
     try
       Eio.Cancel.sub (fun context ->
         Eio.Cancel.cancel context (Failure "cancel artifact store");
-        ignore (V.store_frame ~keeper_name:"vision-fixture" (Base64.decode_exn png)));
+        ignore (V.store_frame ~keeper_name:"vision-fixture" bytes));
       false
     with Eio.Cancel.Cancelled _ -> true
   in
   check bool "cancelled caller rejected before pool submission" true cancelled;
-  check bool "cancelled caller did not create a frame directory" false
-    (Sys.file_exists dir)
+  check (option string) "cancelled caller stored no frame" None (stored_frame ~root bytes)
 
 let test_cancelled_queued_frame_store_does_not_start () =
   with_fixture "valid" @@
-  fun ~root:_ ~load:_ ~run:_ ~execute:_ ~capture:_ ~fallback_capture:_ ->
+  fun ~root ~load:_ ~run:_ ~execute:_ ~capture:_ ~fallback_capture:_ ->
+  let bytes = Base64.decode_exn png in
   Eio.Switch.run @@ fun sw ->
   let pool = Option.get (Domain_pool_ref.get ()) in
   let occupied, signal_occupied = Eio.Promise.create () in
@@ -367,7 +393,7 @@ let test_cancelled_queued_frame_store_does_not_start () =
         try
           Eio.Cancel.sub (fun cc ->
             Eio.Promise.resolve signal_context cc;
-            ignore (V.store_frame ~keeper_name:"vision-fixture" (Base64.decode_exn png)));
+            ignore (V.store_frame ~keeper_name:"vision-fixture" bytes));
           false
         with Eio.Cancel.Cancelled _ -> true)
       in
@@ -380,8 +406,8 @@ let test_cancelled_queued_frame_store_does_not_start () =
         (Eio.Promise.await_exn cancelled);
       Eio.Promise.resolve release_worker ();
       Domain_pool.submit_cpu ~name:__FUNCTION__ pool (fun () -> ());
-      check bool "cancelled queued store creates no frame directory" false
-        (Sys.file_exists (V.frames_dir ~keeper_name:"vision-fixture" ())))
+      check (option string) "cancelled queued store stored no frame" None
+        (stored_frame ~root bytes))
 
 let () =
   run "Keeper standalone official-client vision"
@@ -393,7 +419,8 @@ let () =
   ; "selection", [test_case "explicit media membership and fallback" `Quick test_selection]
   ; "transport failure", List.map (fun mode -> test_case mode `Quick (fun () -> test_transport_failure mode))
       ["no-account"; "interrupted"; "exit-before-turn"]
-  ; "admission", [test_case "Claude preflight failure advances" `Quick test_claude_admission_failure]
+  ; "admission", [test_case "Claude preflight failure advances" `Quick test_claude_admission_failure;
+                  test_case "Claude without the key of its file" `Quick test_claude_without_the_key_of_its_file]
   ; "effort admission", List.map (fun mode ->
       test_case mode `Quick (fun () -> test_reasoning_metadata_refusal mode))
       ["effort-empty"; "effort-unknown"]

@@ -293,7 +293,6 @@ let test_enum_exhaustiveness () =
     ; ( "PatchbayToolCategory"
       , [ "PLAN"
         ; "OPERATOR"
-        ; "RUNTIME"
         ; "RUN"
         ; "AGENT"
         ; "TASK"
@@ -815,7 +814,6 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("keeperSandbox", "{ keeperSandbox(keeper: \"alpha\") { __typename } }")
     ; ("workspaceMemoryLedger", "{ workspaceMemoryLedger { status } }")
     ; ("workspaceMemoryContext", "{ workspaceMemoryContext { generatedAt } }")
-    ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("runtimeResolved", "{ runtimeResolved { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")
     ; ("preset", "{ preset(name: \"default\") { __typename } }")
@@ -838,6 +836,8 @@ let test_permission_set_narrowing_denies_reads () =
       , "{ keeperTurnRecords(keeper: \"alpha\") { skippedRows } }" )
     ; ( "keeperFailedTurns"
       , "{ keeperFailedTurns(keepers: [\"alpha\"]) { hiddenKeepers } }" )
+    ; ( "connectorTurns"
+      , "{ connectorTurns(first: 1, keepers: [\"alpha\"]) { hiddenKeepers } }" )
     ; ( "keeperCheckpoints"
       , "{ keeperCheckpoints(keeper: \"alpha\") { keeper } }" )
     ; ( "keeperPromptCaptures"
@@ -852,7 +852,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ( "keeperMetrics"
       , "{ keeperMetrics(keeper: \"alpha\") { keeper } }" )
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
-    ; ("setupInventory", "{ setupInventory { defaultRuntimeId } }")
+    ; ("setupInventory", "{ setupInventory { integrations { id } } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ; ("runtimeConfigRaw", "{ runtimeConfigRaw { path } }")
     ; ("runtimeAccounts", "{ runtimeAccounts { label } }")
@@ -948,7 +948,6 @@ let test_permission_set_narrowing_denies_reads () =
     ; "boardPost"
     ; "boardPosts"
     ; "cacheStats"
-    ; "runtimeDefaults"
     ; "runtimeResolved"
     ; "presets"
     ; "preset"
@@ -1332,20 +1331,76 @@ let test_goal_names_the_keepers_that_hold_its_tasks () =
       | Ok _ -> ()
       | Error err -> Alcotest.fail (Masc_domain.masc_error_to_string err))
     [ "holder"; "visitor" ];
+  (* Decision rows of a later time than any Task or Goal here. The bystander's
+     is the newest and must not count. *)
+  List.iter
+    (fun (keeper, ts_unix, turn_id) ->
+      let path = Masc.Keeper_types_support.keeper_decision_log_path config keeper in
+      Fs_compat.mkdir_p (Filename.dirname path);
+      write_raw path
+        (Yojson.Safe.to_string
+           (`Assoc [ ("ts_unix", `Float ts_unix); ("turn_id", `Int turn_id) ])
+         ^ "\n"))
+    [ ("holder", 4_102_444_800.0, 7); ("bystander", 4_133_980_800.0, 9) ];
   let open Yojson.Safe.Util in
-  let row =
+  let read_goal () =
     exec_ok ~config
       {|{ goals { ... on GoalsSnapshot { goals {
             linkedKeeperNames linkedTaskSummary { total unassigned }
-            activity { __typename } } } } }|}
+            activity { __typename ... on GoalActivityObserved {
+              source lastActivityAt latestKeeperRef latestTurnRef } } } } } }|}
     |> member "data" |> member "goals" |> member "goals" |> to_list |> List.hd
   in
+  let row = read_goal () in
   Alcotest.(check (list string)) "only the Keeper that holds a task" [ "holder" ]
     (row |> member "linkedKeeperNames" |> to_list |> List.map to_string);
   Alcotest.(check int) "both tasks are linked" 2
     (row |> member "linkedTaskSummary" |> member "total" |> to_int);
   Alcotest.(check string) "activity is observed" "GoalActivityObserved"
-    (row |> member "activity" |> member "__typename" |> to_string)
+    (row |> member "activity" |> member "__typename" |> to_string);
+  let activity = row |> member "activity" in
+  Alcotest.(check (triple string string string))
+    "the last activity is the holder's newest decision"
+    ("RUNTIME", "2100-01-01T00:00:00Z", "holder")
+    ( activity |> member "source" |> to_string
+    , activity |> member "lastActivityAt" |> to_string
+    , activity |> member "latestKeeperRef" |> to_string );
+  Alcotest.(check int) "with the turn that decided" 7
+    (activity |> member "latestTurnRef" |> to_int);
+  (* A tool call's row counts too, but its [turn] is the place of the call in
+     the run and not a Keeper turn. *)
+  write_raw
+    (Masc.Keeper_types_support.keeper_decision_log_path config "holder")
+    {|{"event":"tool_exec","ts_unix":4102444860.0,"turn":2}
+|};
+  let activity = read_goal () |> member "activity" in
+  Alcotest.(check string) "a tool call is activity" "2100-01-01T00:01:00Z"
+    (activity |> member "lastActivityAt" |> to_string);
+  Alcotest.(check bool) "its turn is not given" true
+    (activity |> member "latestTurnRef" = `Null);
+  let receipts = Masc.Keeper_types_support.keeper_execution_receipt_store config "holder" in
+  let ended_at = "ended_at", `String "2100-01-01T00:01:00.2509Z" in
+  Dated_jsonl.append receipts (`Assoc [ended_at; "turn_count", `Int 6; "turn_count", `Int 8]);
+  let activity = read_goal () |> member "activity" in
+  Alcotest.(check string) "the receipt keeps its own timestamp"
+    "2100-01-01T00:01:00.2509Z" (activity |> member "lastActivityAt" |> to_string);
+  Alcotest.(check bool) "an ambiguous receipt cannot name a turn" true
+    (activity |> member "latestTurnRef" = `Null);
+  write_raw
+    (Masc.Keeper_types_support.keeper_decision_log_path config "holder")
+    {|{"event":"turn","ts_unix":4102444860.251,"turn_id":10}
+{"event":"tool_exec","ts_unix":1e18}
+|};
+  let activity = read_goal () |> member "activity" in
+  Alcotest.(check int) "the later fraction wins over the receipt" 10
+    (activity |> member "latestTurnRef" |> to_int);
+  Alcotest.(check string) "the displayed time comes from the winning turn"
+    "2100-01-01T00:01:00.251Z" (activity |> member "lastActivityAt" |> to_string);
+  let later = "ended_at", `String "2100-01-02T00:00:00Z" in
+  Dated_jsonl.append receipts (`Assoc [later; later; "turn_count", `Int 12]);
+  let activity = read_goal () |> member "activity" in
+  Alcotest.(check int) "a repeated receipt timestamp is not evidence" 10
+    (activity |> member "latestTurnRef" |> to_int)
 
 (* 9. Corrupt primary goal_task_links.json yields GoalTaskLinksUnavailable while
       still returning core Goal rows in the same single GraphQL response. *)
@@ -1450,7 +1505,6 @@ let goal_measurements config =
                       ... on EvidenceArtifact { reference path }
                       ... on EvidenceNote { reference text }
                       ... on EvidenceBoardPost { reference postId }
-                      ... on EvidenceFusionRun { reference runId }
                       ... on EvidenceTask { reference taskId }
                     }
                   }
@@ -1485,7 +1539,6 @@ let test_goal_measurement_evidence_forms () =
     ; ("goal-note", "note:counted by hand", "EvidenceNote", "text",
        "counted by hand")
     ; ("goal-board", "board:post-17", "EvidenceBoardPost", "postId", "post-17")
-    ; ("goal-fusion", "fusion:run-9", "EvidenceFusionRun", "runId", "run-9")
     ; ("goal-task", "task:task-7", "EvidenceTask", "taskId", "task-7")
     ]
   in
@@ -2288,7 +2341,27 @@ let test_mcp_clients_and_node_roundtrip () =
   in
   Alcotest.(check bool)
     "missing McpClient node is null" true
-    (missing_json |> member "data" |> member "node" = `Null)
+    (missing_json |> member "data" |> member "node" = `Null);
+  write_raw (Filename.concat agents_dir "private-agent.json") "{";
+  let partial = exec_ok ~config query |> member "data" |> member "mcpClients" in
+  let failures = partial |> member "readFailures" |> to_list |> List.map to_string in
+  Alcotest.(check int) "one incomplete source" 1 (List.length failures);
+  Alcotest.(check bool) "no private file path" false
+    (List.exists (fun s -> String_util.contains_substring s "private-agent.json" || String_util.contains_substring s agents_dir) failures);
+  Alcotest.(check bool) "the remaining node is still resolvable" true
+    (partial |> member "clients" |> to_list
+     |> List.exists (fun row -> member "id" row = `String expected_id));
+  let read_node id =
+    exec_ok ~config ~variables_json:(`Assoc [ "id", `String id ])
+      "query RosterNode($id: ID!) { node(id: $id) { id } }"
+  in
+  Alcotest.(check bool) "existing client resolves despite a damaged neighbour" true
+    (read_node expected_id |> member "data" |> member "node" |> member "id" = `String expected_id);
+  let unavailable = read_node missing_id in
+  Alcotest.(check (list string)) "incomplete lookup reports the source failure" failures
+    (unavailable |> member "errors" |> to_list |> List.map (fun err -> member "message" err |> to_string));
+  Alcotest.(check bool) "failed node is null" true
+    (unavailable |> member "data" |> member "node" = `Null)
 
 (* 9. cacheStats fails closed when reader is omitted, projects both union entry
       variants cleanly, and matches live Dashboard_cache.stats_snapshot. *)
@@ -2414,42 +2487,31 @@ steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 max-context = 1000000
 |}
 
-let test_setup_inventory_login_choices () =
+let test_setup_inventory_names_the_runtimes_of_an_account () =
   with_workspace @@ fun ~base_path ~config ->
   let config_path = Masc.Server_runtime_setup_actions.config_path ~base_path in
   mkdir_p (Filename.dirname config_path);
-  write_raw config_path
-    {|[providers.private]
-protocol = "acp"
-driver = "antigravity"
-command = "agy"
-[providers.private.credentials]
-type = "file"
-path = "/fixture/selected/credential"
-[providers.direct]
-protocol = "acp"
-driver = "antigravity"
-command = "agy"
-[providers.claude-code]
-protocol = "claude-code"
-command = "claude"
-[providers.named]
-protocol = "claude-code"
-command = "claude"
-account-home = "/fixture/named/account"
-|};
-  let query = {|{ setupInventory { integrations { id hostLogin } } }|} in
+  write_raw config_path person_integrations_toml;
   let open Yojson.Safe.Util in
-  let data = exec_ok ~config query in
-  Alcotest.(check bool) "host login choices are readable" true (member "errors" data = `Null);
-  let rows = data |> member "data" |> member "setupInventory" |> member "integrations" |> to_list in
-  let action id =
-    List.find (fun row -> member "id" row = `String id) rows |> member "hostLogin" |> to_string in
-  Alcotest.(check string) "private store" "UNAVAILABLE" (action "private");
-  Alcotest.(check string) "host store" "SIGN_IN" (action "direct");
-  Alcotest.(check string) "inherited home" "UNAVAILABLE" (action "claude-code");
-  Alcotest.(check string) "declared home" "SIGN_IN" (action "named");
-  Alcotest.(check string) "official launcher" "ADD_ACCOUNT" (action "codex")
+  let inventory =
+    exec_ok ~config
+      {|{ setupInventory {
+            integrations { id configuredRuntimeIds }
+            accountEmails { integrationId }
+          } }|}
+    |> member "data" |> member "setupInventory"
+  in
+  Alcotest.(check (list (pair string (list string))))
+    "the account and the runtimes that call it"
+    [ "claude_code", [ "claude_code.claude-sonnet-5" ] ]
+    (inventory |> member "integrations" |> to_list
+     |> List.map (fun row ->
+       ( row |> member "id" |> to_string
+       , row |> member "configuredRuntimeIds" |> to_list |> List.map to_string )));
+  Alcotest.(check (list string)) "a login is looked up for the same account"
+    [ "claude_code" ]
+    (inventory |> member "accountEmails" |> to_list
+     |> List.map (fun row -> row |> member "integrationId" |> to_string))
 
 let test_person_integrations_query () =
   with_workspace @@ fun ~base_path ~config ->
@@ -2466,7 +2528,8 @@ let test_person_integrations_query () =
   in
   let query =
     {|{ personIntegrations {
-          integrationId displayName connect models
+          integrationId displayName connect
+          models { model efforts thinkingSwitch }
           calls { __typename }
         } }|}
   in
@@ -2487,9 +2550,19 @@ let test_person_integrations_query () =
   Alcotest.(check (list string)) "a Claude Code provider connects by login and by key"
     [ "LOGIN"; "KEY" ]
     (row |> member "connect" |> to_list |> List.map to_string);
-  Alcotest.(check (list string)) "models"
-    expected.Masc.Person_integrations_view.models
-    (row |> member "models" |> to_list |> List.map to_string);
+  Alcotest.(check (list (triple string (option (list string)) bool)))
+    "each model with what it takes of thinking"
+    (List.map
+       (fun (model : Masc.Person_integrations_view.model) ->
+         ( model.model
+         , Option.map (List.map Llm_provider.Reasoning_effort.to_string) model.efforts
+         , model.thinking_switch ))
+       expected.Masc.Person_integrations_view.models)
+    (row |> member "models" |> to_list
+     |> List.map (fun model ->
+          ( model |> member "model" |> to_string
+          , model |> member "efforts" |> to_option (fun efforts -> to_list efforts |> List.map to_string)
+          , model |> member "thinkingSwitch" |> to_bool )));
   Alcotest.(check string) "calls names the member of the union"
     (match expected.Masc.Person_integrations_view.calls with
      | Masc.Person_integrations_view.Allowed -> "PersonIntegrationCallsAllowed"
@@ -2619,7 +2692,7 @@ let test_personal_keepers_query () =
 let test_provider_accounts_query () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let query =
-    {|{ providerAccounts { accounts { providerAccountId integrationId kind blocked } runtimes { runtimeId providerAccountId model { __typename } } } }|}
+    {|{ providerAccounts { accounts { providerAccountId integrationId kind blocked } runtimes { runtimeId providerAccountId model effort thinking unread } } }|}
   in
   let open Yojson.Safe.Util in
   let ask ?authz_state caller =
@@ -2702,6 +2775,244 @@ let runtime_resolved_toml =
    [runtime.services.codex.models.sol]\n\
    max-context = 400000\n"
 
+let test_runtime_raw_matches_loaded_config () =
+  with_workspace @@ fun ~base_path ~config ->
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  let saved = Runtime.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved)
+    (fun () ->
+      let root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+      mkdir_p root;
+      let config_path = Filename.concat root Config_dir_resolver.runtime_toml_filename in
+      let source model =
+        runtime_resolved_toml
+        ^ Printf.sprintf {|
+[providers.rr_http]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9/v1"
+[models.reader]
+api-name = %S
+max-context = 32000
+[rr_http.reader]
+|} model
+      in
+      let original = source "first" in
+      write_raw config_path original;
+      ok_or_fail "load fixture" (Runtime.init_default ~config_path);
+      let open Yojson.Safe.Util in
+      let resolved = exec_ok ~config
+        {|{ runtimeResolved { runtimes { runtimeId exactBodyDeadlineMissing } } }|}
+      in
+      let missing =
+        resolved |> member "data" |> member "runtimeResolved" |> member "runtimes" |> to_list
+        |> List.filter_map (fun row ->
+          if row |> member "exactBodyDeadlineMissing" |> to_bool
+          then Some (row |> member "runtimeId" |> to_string)
+          else None)
+      in
+      Alcotest.(check (list string)) "only the HTTP slot lacks a body deadline"
+        [ "rr_http.reader" ] missing;
+      let matches () =
+        let raw = exec_ok ~config {|{ runtimeConfigRaw { matchesLoadedConfig } }|} in
+        raw |> member "data" |> member "runtimeConfigRaw" |> member "matchesLoadedConfig" |> to_bool
+      in
+      Alcotest.(check bool) "active source" true (matches ());
+      write_raw config_path ("# comment only\n" ^ original);
+      Alcotest.(check bool) "same declarations" true (matches ());
+      write_raw config_path (source "second");
+      Alcotest.(check bool) "same slot with a pending model change" false (matches ());
+      write_raw config_path "[runtime\n";
+      Alcotest.(check bool) "unreadable source" false (matches ()))
+
+let test_runtime_binding_tables () =
+  with_workspace @@ fun ~base_path ~config ->
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  let saved = Runtime.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) @@ fun () ->
+  let root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  mkdir_p root;
+  let config_path = Filename.concat root Config_dir_resolver.runtime_toml_filename in
+  let source = runtime_resolved_toml ^ {|
+[models.panel-high]
+api-name = "panel"
+max-context = 200000
+[models.panel-max]
+api-name = "panel"
+max-context = 200000
+|} in
+  let shared = source ^ {|
+[rr_claude.panel]
+efforts = ["high", "max"]
+max-concurrent = 3
+|} in
+  write_raw config_path shared;
+  ok_or_fail "load separate models with a shared binding" (Runtime.init_default ~config_path);
+  let open Yojson.Safe.Util in
+  let rows = exec_ok ~config
+    {|{ runtimeResolved { runtimes { runtimeId modelTableId bindingTableKey } } }|}
+    |> member "data" |> member "runtimeResolved" |> member "runtimes" |> to_list in
+  let row id = List.find (fun r -> member "runtimeId" r |> to_string = id) rows in
+  List.iter (fun id ->
+    let r = row ("rr_claude." ^ id) in
+    Alcotest.(check string) "independent model table" id (member "modelTableId" r |> to_string);
+    Alcotest.(check string) "shared binding" "panel" (member "bindingTableKey" r |> to_string))
+    ["panel-high"; "panel-max"];
+  Alcotest.(check bool) "an order does not own an editable binding" true
+    (member "bindingTableKey" (row "rr_codex.sol") = `Null);
+  let matches () =
+    exec_ok ~config {|{ runtimeConfigRaw { matchesLoadedConfig } }|}
+    |> member "data" |> member "runtimeConfigRaw" |> member "matchesLoadedConfig" |> to_bool
+  in
+  Alcotest.(check bool) "the shared table is current" true (matches ());
+  write_raw config_path (source ^ {|
+[rr_claude.panel-high]
+effort = "high"
+max-concurrent = 3
+[rr_claude.panel-max]
+effort = "max"
+max-concurrent = 3
+|});
+  Alcotest.(check bool) "moving the bindings changes the editing target" false (matches ())
+
+let test_runtime_resolved_review_model_catalog () =
+  with_workspace @@ fun ~base_path ~config ->
+  let saved = Runtime.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) @@ fun () ->
+  let config_path = Filename.concat base_path "runtime.toml" in
+  write_raw config_path
+    {|[runtime]
+default = "main"
+
+[providers.agy_rev]
+protocol = "acp"
+driver = "antigravity"
+command = "/usr/bin/true"
+
+[providers.agy_low]
+protocol = "acp"
+driver = "antigravity"
+command = "/usr/bin/true"
+effort = "low"
+
+[providers.http_missing]
+protocol = "messages-http"
+kind = "anthropic"
+endpoint = "https://api.anthropic.com"
+credentials = { type = "env", key = "MASC_TEST_MISSING_REVIEW_KEY_XYZ" }
+
+[runtime.orders.main]
+steps = [
+  { service = "antigravity", model = "gemini-4-neon-high", accounts = ["agy_rev"] },
+  { service = "antigravity", model = "gemini-4-hydrogen-xhigh", accounts = ["agy_rev"] },
+  { service = "antigravity", model = "gemini-4-argon-high", accounts = ["agy_rev"] },
+  { service = "antigravity", model = "gemini-4-carbon-xhigh", accounts = ["agy_rev"] },
+  { service = "antigravity", model = "gemini-4-other", accounts = ["agy_rev"] },
+  { service = "antigravity", model = "default", accounts = ["agy_rev"] },
+  { service = "antigravity", model = "gemini-4-neon", accounts = ["agy_low"] },
+  { service = "antigravity", model = "gemini-4-carbon-high", accounts = ["agy_low"] },
+]
+
+[runtime.services.antigravity.models.gemini-4-neon-high]
+max-context = 1048576
+
+[runtime.services.antigravity.models.gemini-4-hydrogen-xhigh]
+max-context = 1048576
+
+[runtime.services.antigravity.models.gemini-4-argon-high]
+max-context = 1048576
+
+[runtime.services.antigravity.models.gemini-4-carbon-xhigh]
+max-context = 1048576
+
+[runtime.services.antigravity.models.gemini-4-other]
+max-context = 1048576
+
+[runtime.services.antigravity.models.default]
+max-context = 1048576
+
+[runtime.services.antigravity.models.gemini-4-neon]
+max-context = 1048576
+
+[runtime.services.antigravity.models.gemini-4-carbon-high]
+max-context = 1048576
+
+[models.opus]
+api-name = "claude-opus-5-6"
+max-context = 1000000
+
+[http_missing.opus]
+|};
+  ok_or_fail "load review catalog fixture" (Runtime.init_default ~config_path);
+  let open Yojson.Safe.Util in
+  let resolved =
+    exec_ok ~config
+      {|{
+          runtimeResolved {
+            runtimes {
+              runtimeId
+              credentialReady
+              reviewModel {
+                modelIdentity
+                displayLabel
+                effectiveEffort
+                isAntigravity
+                status
+              }
+            }
+            reviewModelCatalog {
+              families { modelIdentity variantModelIds }
+              unspecifiedModels
+            }
+          }
+        }|}
+    |> member "data"
+    |> member "runtimeResolved"
+  in
+  let runtimes = resolved |> member "runtimes" |> to_list in
+  let row id = List.find (fun r -> member "runtimeId" r |> to_string = id) runtimes in
+  let check_rm id ~ready ~identity ~label ~effort ~agy ~status =
+    let r = row id in
+    Alcotest.(check bool) (id ^ " credentialReady") ready (r |> member "credentialReady" |> to_bool);
+    let rm = member "reviewModel" r in
+    Alcotest.(check string) (id ^ " modelIdentity") identity (rm |> member "modelIdentity" |> to_string);
+    Alcotest.(check string) (id ^ " displayLabel") label (rm |> member "displayLabel" |> to_string);
+    Alcotest.(check (option string)) (id ^ " effectiveEffort") effort (rm |> member "effectiveEffort" |> to_string_option);
+    Alcotest.(check bool) (id ^ " isAntigravity") agy (rm |> member "isAntigravity" |> to_bool);
+    Alcotest.(check string) (id ^ " status") status (rm |> member "status" |> to_string)
+  in
+  check_rm "agy_rev.gemini-4-neon-high" ~ready:true ~identity:"gemini-4-neon"
+    ~label:"gemini-4-neon high" ~effort:(Some "high") ~agy:true ~status:"ELIGIBLE";
+  check_rm "agy_rev.gemini-4-hydrogen-xhigh" ~ready:true ~identity:"gemini-4-hydrogen"
+    ~label:"gemini-4-hydrogen xhigh" ~effort:(Some "xhigh") ~agy:true ~status:"ELIGIBLE";
+  check_rm "agy_rev.gemini-4-argon-high" ~ready:true ~identity:"gemini-4-argon"
+    ~label:"gemini-4-argon high" ~effort:(Some "high") ~agy:true ~status:"ELIGIBLE";
+  check_rm "agy_rev.gemini-4-carbon-xhigh" ~ready:true ~identity:"gemini-4-carbon"
+    ~label:"gemini-4-carbon xhigh" ~effort:(Some "xhigh") ~agy:true ~status:"EFFORT_INVALID";
+  check_rm "agy_rev.gemini-4-other" ~ready:true ~identity:"gemini-4-other"
+    ~label:"gemini-4-other" ~effort:None ~agy:true ~status:"MODEL_UNSUPPORTED";
+  check_rm "agy_rev.default" ~ready:true ~identity:"default"
+    ~label:"default" ~effort:None ~agy:true ~status:"MODEL_UNSPECIFIED";
+  check_rm "agy_low.gemini-4-neon" ~ready:true ~identity:"gemini-4-neon"
+    ~label:"gemini-4-neon low" ~effort:(Some "low") ~agy:true ~status:"ELIGIBLE";
+  check_rm "agy_low.gemini-4-carbon-high" ~ready:true ~identity:"gemini-4-carbon"
+    ~label:"gemini-4-carbon high" ~effort:(Some "high") ~agy:true ~status:"EFFORT_INVALID";
+  check_rm "http_missing.opus" ~ready:false ~identity:"claude-opus-5-6"
+    ~label:"claude-opus-5-6" ~effort:None ~agy:false ~status:"ELIGIBLE";
+  let catalog = member "reviewModelCatalog" resolved in
+  let family_ids =
+    catalog |> member "families" |> to_list
+    |> List.map (fun f -> member "modelIdentity" f |> to_string)
+  in
+  List.iter
+    (fun expected ->
+       Alcotest.(check bool) ("catalog family includes " ^ expected) true
+         (List.mem expected family_ids))
+    [ "gemini-4-neon"; "gemini-4-carbon"; "gemini-4-hydrogen"; "gemini-4-argon" ];
+  let unspecified =
+    catalog |> member "unspecifiedModels" |> to_list |> List.map to_string
+  in
+  Alcotest.(check (list string)) "unspecifiedModels" [ "default"; "auto" ] unspecified
+
 let test_runtime_resolved_query () =
   with_workspace @@ fun ~base_path ~config ->
   let saved = Runtime.For_testing.snapshot () in
@@ -2756,8 +3067,17 @@ let test_runtime_resolved_query () =
                 declaredReasoningEffort
                 transport
                 exactSlotKind
+                exactBodyDeadlineMissing
                 isLocal
                 credentialState
+                credentialReady
+                reviewModel {
+                  modelIdentity
+                  displayLabel
+                  effectiveEffort
+                  isAntigravity
+                  status
+                }
                 supportsImageInput
                 supportsImageOutput
                 standing { state cause until { at by } }
@@ -2773,6 +3093,10 @@ let test_runtime_resolved_query () =
               }
               lanes { laneId runtimeIds declared order }
               media { visionReader imageGenerator }
+              reviewModelCatalog {
+                families { modelIdentity variantModelIds }
+                unspecifiedModels
+              }
               exactLanes {
                 __typename
                 ... on RuntimeExactLanesRead {
@@ -2831,9 +3155,17 @@ let test_runtime_resolved_query () =
             (row |> member "transport" |> to_string);
           Alcotest.(check string) (r.runtime_id ^ " exactSlotKind: an official client is a CLI slot") "CLI"
             (row |> member "exactSlotKind" |> to_string);
+          Alcotest.(check bool) (r.runtime_id ^ " CLI slots need no HTTP deadline")
+            false (row |> member "exactBodyDeadlineMissing" |> to_bool);
           Alcotest.(check string) (r.runtime_id ^ " credentialState")
             (String.uppercase_ascii (Runtime_credential_state.to_wire r.credential_state))
             (row |> member "credentialState" |> to_string);
+          Alcotest.(check bool) (r.runtime_id ^ " credentialReady")
+            r.credential_ready
+            (row |> member "credentialReady" |> to_bool);
+          Alcotest.(check string) (r.runtime_id ^ " reviewModel.modelIdentity")
+            r.review_model.model_identity
+            (row |> member "reviewModel" |> member "modelIdentity" |> to_string);
           Alcotest.(check bool) (r.runtime_id ^ " has no API admission") true
             (member "admission" row = `Null);
           Alcotest.(check int) (r.runtime_id ^ " effectiveMaxContext")
@@ -4496,51 +4828,42 @@ let test_skills_query () =
   Alcotest.(check bool) "a catalog member" true
     (List.mem typename [ "SkillCatalogReady"; "SkillCatalogUnready" ])
 
-(* 17. Query.runtimeDefaults returns the live immutable snapshot without
-       raising when uninitialized, and RBAC denies Player on all 3 Wave 3 fields. *)
-let test_runtime_defaults_query () =
-  with_workspace @@ fun ~base_path:_ ~config ->
-  let query =
-    {|{
-        runtimeDefaults {
-          generatedAt
-          configPath
-          defaultRuntimeId
-          defaultModel
-          defaultMaxContext
-          runtimes {
-            runtimeId
-            provider
-            model
-            maxContext
-            isDefault
-            supportsImageInput
-            supportsImageOutput
-          }
-          media {
-            visionReader
-            imageGenerator
-          }
-        }
-      }|}
-  in
+(* A Skill whose SKILL.md the catalog refused is listed with the sentence that
+   says what to fix. *)
+let test_a_rejected_skill_says_why () =
+  with_workspace @@ fun ~base_path ~config ->
+  let folder = Filename.concat base_path "skills/directory-name" in
+  mkdir_p folder;
+  write_raw (Filename.concat folder "SKILL.md")
+    "---\nname: declared-name\ndescription: A Skill in the wrong folder.\n---\nbody";
+  (match
+     Masc.Server_skill_snapshot_runtime.refresh_from_observation ~base_path
+       (Runtime.config_observation
+          ~path:(Filename.concat base_path "runtime.toml")
+          "[skills]\n\
+           resource-read-max-bytes = 16384\n\n\
+           [[skills.sources]]\n\
+           id = \"workspace\"\n\
+           anchor = \"base-path\"\n\
+           path = \"skills\"\n\
+           access = \"read-write\"\n")
+   with
+   | Ok _ -> ()
+   | Error error ->
+       Alcotest.fail (Masc.Server_skill_snapshot_runtime.error_to_string error));
   let open Yojson.Safe.Util in
-  let json = exec_ok ~config ~allow_mutations:false query in
-  Alcotest.(check bool) "no errors" true (member "errors" json = `Null);
-  let snap = json |> member "data" |> member "runtimeDefaults" in
-  Alcotest.(check bool) "generatedAt non-empty" true
-    (String.length (snap |> member "generatedAt" |> to_string) > 0);
-  let runtimes = snap |> member "runtimes" |> to_list in
-  let expected_snap = Runtime.dashboard_runtime_defaults_snapshot () in
-  Alcotest.(check int) "runtimes count matches live snapshot"
-    (List.length expected_snap.runtimes) (List.length runtimes);
-  Alcotest.(check (option string)) "defaultRuntimeId matches live snapshot"
-    (Option.map (fun (rt : Runtime_instance.t) -> rt.id)
-       expected_snap.default_runtime)
-    (snap |> member "defaultRuntimeId" |> to_string_option);
-  Alcotest.(check (option string)) "visionReader matches live snapshot"
-    expected_snap.media.vision_reader
-    (snap |> member "media" |> member "visionReader" |> to_string_option);
+  Alcotest.(check string) "the refused document and its reason"
+    {|[{"sourceId":"workspace","packageId":"directory-name","kind":"DOCUMENT_REJECTED","diagnostics":["SKILL.md name \"declared-name\" does not match directory \"directory-name\""]}]|}
+    (exec_ok ~config ~allow_mutations:false
+       "{ skills { ... on SkillCatalogReady { rejections { sourceId packageId \
+        kind diagnostics } } } }"
+     |> member "data" |> member "skills" |> member "rejections"
+     |> Yojson.Safe.to_string)
+
+(* 17. A Player is refused the reads of the workspace. *)
+let test_player_is_refused_workspace_reads () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
   let player = { worker with Auth_gate.role = Masc_domain.Player } in
   List.iter
@@ -4563,7 +4886,6 @@ let test_runtime_defaults_query () =
     ; ("dashboardGate", "{ dashboardGate { generatedAt } }")
     ; ("sandboxes", "{ sandboxes { __typename } }")
     ; ("keeperSandbox", "{ keeperSandbox(keeper: \"alpha\") { __typename } }")
-    ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("runtimeResolved", "{ runtimeResolved { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")
     ; ("preset", "{ preset(name: \"default\") { __typename } }")
@@ -4586,6 +4908,8 @@ let test_runtime_defaults_query () =
       , "{ keeperTurnRecords(keeper: \"alpha\") { skippedRows } }" )
     ; ( "keeperFailedTurns"
       , "{ keeperFailedTurns(keepers: [\"alpha\"]) { hiddenKeepers } }" )
+    ; ( "connectorTurns"
+      , "{ connectorTurns(first: 1, keepers: [\"alpha\"]) { hiddenKeepers } }" )
     ; ( "keeperCheckpoints"
       , "{ keeperCheckpoints(keeper: \"alpha\") { keeper } }" )
     ; ("laneRuns", "{ laneRuns { runId } }")
@@ -4596,7 +4920,7 @@ let test_runtime_defaults_query () =
     ; ( "keeperPromptCaptures"
       , "{ keeperPromptCaptures(keeper: \"alpha\") { keeper } }" )
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
-    ; ("setupInventory", "{ setupInventory { defaultRuntimeId } }")
+    ; ("setupInventory", "{ setupInventory { integrations { id } } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ; ("prompts", "{ prompts { heldBack { key } } }")
     ; ("repositoryPulls", "{ repositoryPulls { repositoriesError } }")
@@ -5002,6 +5326,94 @@ let test_harness_health_query () =
   in
   Alcotest.(check int) "out-of-range window has 0 verdicts" 0
     (empty_window |> member "calibration" |> member "totalVerdicts" |> to_int)
+
+(* Two runtime names can serve one model, and one name can change its model, so
+   the pairs are compared by the response identities the ledger recorded. A
+   pair with a missing side stays unobserved and leaves the rate alone. *)
+let test_harness_health_model_identity_pairs () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path ~config ->
+  let module Review = Masc.Task.Anti_rationalization in
+  let identity ~actor ~runtime_id ~model_id suffix =
+    ok_or_fail "response identity"
+      (Runtime_response_identity.make ~execution_id:("execution-" ^ suffix)
+         ~actor ~runtime_id ~response_id:("response-" ^ suffix)
+         ~provider_id:"provider" ~model_id ~tool_use_id:("call-" ^ suffix)
+         ~provider_turn:1 ~source_tool_use_ordinal:0)
+  in
+  let producer =
+    identity ~actor:"producer-a" ~runtime_id:"producer-alias"
+      ~model_id:"model-a" "producer"
+  in
+  let same =
+    identity ~actor:"judge" ~runtime_id:"other-alias" ~model_id:"model-a" "same"
+  in
+  let changed =
+    identity ~actor:"judge" ~runtime_id:"producer-alias" ~model_id:"model-b"
+      "changed"
+  in
+  let fallback =
+    identity ~actor:"judge" ~runtime_id:"fallback-winner" ~model_id:"model-b"
+      "fallback"
+  in
+  let record task_id ?producer_execution ?evaluator_execution evaluator_runtime =
+    let req : Review.review_request =
+      { task_title = task_id
+      ; task_description = "desc"
+      ; task_id
+      ; completion_notes = "notes"
+      ; agent_name = "producer-a"
+      ; evidence_refs = []
+      ; evidence_images = []
+      }
+    in
+    let result : Review.review_result =
+      { verdict = Some (Review.Approve "")
+      ; evaluator_runtime
+      ; generator_runtime = None
+      ; evaluator_execution
+      ; gate = Review.Structured_tool
+      ; fallback_reason = None
+      ; retryable_runtimes = []
+      ; model_absent_runtimes = []
+      }
+    in
+    Masc.Eval_calibration.record_verdict ?producer_execution ~base_path ~task_id
+      ~req ~result ()
+  in
+  record "same-model-two-aliases" ~producer_execution:producer
+    ~evaluator_execution:same "other-alias";
+  record "same-alias-changed-model" ~producer_execution:producer
+    ~evaluator_execution:changed "producer-alias";
+  record "fallback-winner" ~producer_execution:producer
+    ~evaluator_execution:fallback "fallback-winner";
+  record "producer-missing" ~evaluator_execution:same "other-alias";
+  record "judge-missing" ~producer_execution:producer "other-alias";
+  record "both-missing" "other-alias";
+  Graphql_api.invalidate_harness_health_cache ~base_path ();
+  let observation =
+    exec_ok ~config ~allow_mutations:false
+      "{ harnessHealth { calibration { modelIdentityObservation { \
+       observedVerdictCount unobservedVerdictCount sameModelIdentityCount \
+       distinctModelIdentityCount distinctModelIdentityRate unobservedCauses { \
+       producer evaluator both } } } } }"
+    |> member "data" |> member "harnessHealth" |> member "calibration"
+    |> member "modelIdentityObservation"
+  in
+  let count name = observation |> member name |> to_int in
+  Alcotest.(check int) "complete pairs" 3 (count "observedVerdictCount");
+  Alcotest.(check int) "incomplete pairs" 3 (count "unobservedVerdictCount");
+  Alcotest.(check int) "one model behind two names" 1
+    (count "sameModelIdentityCount");
+  Alcotest.(check int) "a changed model and a fallback winner" 2
+    (count "distinctModelIdentityCount");
+  Alcotest.(check (float 1e-6)) "the rate is over complete pairs" (2. /. 3.)
+    (observation |> member "distinctModelIdentityRate" |> to_number);
+  List.iter
+    (fun side ->
+      Alcotest.(check int) (side ^ " missing") 1
+        (observation |> member "unobservedCauses" |> member side |> to_int))
+    [ "producer"; "evaluator"; "both" ]
 
 let test_verification_summary_query () =
   let open Yojson.Safe.Util in
@@ -5772,12 +6184,12 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
               lifecycle {
                 __typename
                 ... on TaskTodo { todo }
-                ... on TaskClaimed { assignee claimedAt }
-                ... on TaskInProgress { assignee startedAt }
+                ... on TaskClaimed { assignee { name } assigneeName claimedAt }
+                ... on TaskInProgress { assignee { name } assigneeName startedAt }
                 ... on TaskAwaitingVerification {
-                  assignee startedAt submittedAt verificationId
+                  assignee { name } assigneeName startedAt submittedAt verificationId
                 }
-                ... on TaskDone { assignee completedAt notes }
+                ... on TaskDone { assignee { name } assigneeName completedAt notes }
                 ... on TaskCancelled { cancelledBy cancelledAt reason }
               }
               unansweredRejection {
@@ -5853,8 +6265,17 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
     (r_claimed |> member "goalId" |> to_string_option);
   Alcotest.(check string) "t-claimed lifecycle" "TaskClaimed"
     (r_claimed |> member "lifecycle" |> member "__typename" |> to_string);
-  Alcotest.(check string) "t-claimed assignee" "keeper-a"
-    (r_claimed |> member "lifecycle" |> member "assignee" |> to_string);
+  (* This workspace has no Keeper, so the names stay and the edges are null.
+     test_graphql_keepers reads the edges to real Keepers. *)
+  List.iter
+    (fun (tid, holder) ->
+      let lifecycle = find_row tid |> member "lifecycle" in
+      Alcotest.(check string) (tid ^ " assigneeName") holder
+        (lifecycle |> member "assigneeName" |> to_string);
+      Alcotest.(check bool) (tid ^ " assignee is no Keeper") true
+        (lifecycle |> member "assignee" = `Null))
+    [ ("t-claimed", "keeper-a"); ("t-inprog", "keeper-b"); ("t-await", "keeper-c")
+    ; ("t-done", "keeper-d") ];
   let r_inprog = find_row "t-inprog" in
   Alcotest.(check string) "t-inprog lifecycle" "TaskInProgress"
     (r_inprog |> member "lifecycle" |> member "__typename" |> to_string);
@@ -6884,6 +7305,8 @@ let test_node_answers_like_its_root () =
     | Graphql_node_ref.Lane_addon_ask_node ->
         "{ laneAddonAsks { __typename } }"
     | Graphql_node_ref.Keeper_node -> "{ keepers { __typename } }"
+    | Graphql_node_ref.Keeper_turn_node ->
+        "{ connectorTurns(first: 1) { __typename } }"
   in
   let missing_ref = function
     | Graphql_node_ref.Goal_node -> Graphql_node_ref.Goal "no-such-goal"
@@ -6930,6 +7353,11 @@ let test_node_answers_like_its_root () =
         (match Keeper_id.Keeper_name.of_string "no-such-keeper" with
          | Ok name -> Graphql_node_ref.Keeper name
          | Error reason -> Alcotest.failf "fixture Keeper name: %s" reason)
+    | Graphql_node_ref.Keeper_turn_node ->
+        Graphql_node_ref.Keeper_turn
+          { keeper_name = "no-such-keeper"
+          ; turn_ref = Ids.Turn_ref.make ~trace_id:"no-such-trace" ~absolute_turn:1
+          }
   in
   let errors_of json =
     match gql_member "errors" json with `Null -> [] | errors -> gql_list errors
@@ -7238,25 +7666,32 @@ let test_patchbay_save_create_only () =
   with_workspace @@ fun ~base_path ~config ->
   let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
   let save_mut =
-    {|mutation SavePatch($id: String!, $toml: String!, $createOnly: Boolean) {
-        savePatch(id: $id, toml: $toml, createOnly: $createOnly) {
+    {|mutation SavePatch($id: String!, $toml: String!, $createOnly: Boolean,
+                         $expectedRevision: String) {
+        savePatch(id: $id, toml: $toml, createOnly: $createOnly,
+                  expectedRevision: $expectedRevision) {
           __typename
-          ... on SavePatchSuccess { patch { id name } }
+          ... on SavePatchSuccess { patch { id name revision } }
           ... on PatchAlreadyExists { id }
           ... on PatchValidationFailure { reason }
           ... on PatchAuthorityDenied { reason }
         }
       }|}
   in
-  let run_save ?create_only ~id ~toml () =
+  let run_save ?create_only ?expected_revision ~id ~toml () =
     let flag =
       match create_only with
       | None -> []
       | Some value -> [ ("createOnly", `Bool value) ]
     in
+    let expected =
+      match expected_revision with
+      | None -> []
+      | Some value -> [ ("expectedRevision", value) ]
+    in
     exec_ok ~config ~caller:admin
       ~variables_json:
-        (`Assoc ([ ("id", `String id); ("toml", `String toml) ] @ flag))
+        (`Assoc ([ ("id", `String id); ("toml", `String toml) ] @ flag @ expected))
       save_mut
     |> gql_member "data" |> gql_member "savePatch"
   in
@@ -7278,7 +7713,10 @@ let test_patchbay_save_create_only () =
   in
   let stored id = In_channel.with_open_bin (patch_path id) In_channel.input_all in
   (* A free id is taken by the first createOnly save. *)
-  let first = run_save ~create_only:true ~id:"patch-1" ~toml:(toml_named "First") () in
+  let first =
+    run_save ~create_only:true ~expected_revision:`Null ~id:"patch-1"
+      ~toml:(toml_named "First") ()
+  in
   Alcotest.(check string) "first createOnly save" "SavePatchSuccess" (typename first);
   let first_file = stored "patch-1" in
   (* A second editor that still thinks patch-1 is free is refused, and the
@@ -7291,6 +7729,42 @@ let test_patchbay_save_create_only () =
   Alcotest.(check string)
     "refusal names the id" "patch-1" (gql_string (gql_member "id" second));
   Alcotest.(check string) "stored patch is unchanged" first_file (stored "patch-1");
+  let revision result = gql_string (gql_member "revision" (gql_member "patch" result)) in
+  let edit ?create_only base name =
+    run_save ?create_only ~id:"patch-1" ~expected_revision:(`String (revision base))
+      ~toml:(toml_named name) ()
+  in
+  let refused label result =
+    Alcotest.(check string) label "PatchValidationFailure" (typename result)
+  in
+  refused "create and replace are incompatible" (edit ~create_only:true first "Both");
+  let concurrent = edit first "Concurrent" in
+  Alcotest.(check string) "replace the revision read" "SavePatchSuccess" (typename concurrent);
+  let revised = stored "patch-1" in
+  refused "a stale tab cannot replace the file" (edit first "Old");
+  Alcotest.(check string) "the other edit survives" revised (stored "patch-1");
+  let delete id expected_revision =
+    exec_ok ~config ~caller:admin
+      ~variables_json:
+        (`Assoc [ ("id", `String id); ("expectedRevision", `String expected_revision) ])
+      {|mutation DeletePatch($id: String!, $expectedRevision: String) {
+          deletePatch(id: $id, expectedRevision: $expectedRevision) {
+            __typename
+            ... on DeletePatchSuccess { id }
+            ... on PatchNotFound { id }
+            ... on PatchValidationFailure { reason }
+          }
+        }|}
+    |> gql_member "data" |> gql_member "deletePatch"
+  in
+  refused "stale confirmation cannot delete" (delete "patch-1" (revision first));
+  Alcotest.(check string) "preserved for the other tab" revised (stored "patch-1");
+  Alcotest.(check string) "delete the version shown" "DeletePatchSuccess"
+    (typename (delete "patch-1" (revision concurrent)));
+  Alcotest.(check string) "a repeated delete finds no file" "PatchNotFound"
+    (typename (delete "patch-1" (revision concurrent)));
+  refused "a deleted file stays deleted" (edit concurrent "Recreated");
+  Alcotest.(check bool) "no resurrection" false (Sys.file_exists (patch_path "patch-1"));
   (* Without the flag, and with it false, the same id is replaced as before. *)
   let replaced = run_save ~id:"patch-1" ~toml:(toml_named "Replaced") () in
   Alcotest.(check string) "plain save replaces" "SavePatchSuccess" (typename replaced);
@@ -7303,7 +7777,7 @@ let test_patchbay_save_create_only () =
   Alcotest.(check string)
     "createOnly false replaces" "SavePatchSuccess" (typename replaced_again);
   (* A file that does not parse is missing from the listed patches, and still
-     holds its id. An operator's plain save would replace it. *)
+     holds its id. Repair must account for the unreadable rules. *)
   write_raw (patch_path "patch-2") "this is not a patch\n";
   let over_unreadable =
     run_save ~create_only:true ~id:"patch-2" ~toml:(toml_named "Over") ()
@@ -7312,7 +7786,19 @@ let test_patchbay_save_create_only () =
     "createOnly over an unreadable file is refused" "PatchAlreadyExists"
     (typename over_unreadable);
   Alcotest.(check string)
-    "unreadable file is unchanged" "this is not a patch\n" (stored "patch-2")
+    "unreadable file is unchanged" "this is not a patch\n" (stored "patch-2");
+  List.iter
+    (fun original ->
+      write_raw (patch_path "patch-2") original;
+      let repair toml = run_save ~id:"patch-2" ~toml () in
+      let fixed = toml_named "Fixed" in
+      refused "unreadable file no longer matches" (delete "patch-2" (revision first));
+      Alcotest.(check string) "no deletion without a match" original (stored "patch-2");
+      refused "unknown rules cannot be discarded by omission" (repair fixed);
+      Alcotest.(check string) "preserved for repair" original (stored "patch-2");
+      Alcotest.(check string) "explicit repair" "SavePatchSuccess"
+        (typename (repair ("outside_text = []\n" ^ fixed))))
+    [ "this is not a patch\n"; toml_named "Invalid" ^ "\n[outside_text]\n" ]
 
 (* The [patchbay] notices an observer hears while [f] runs. *)
 let heard_patchbay_notices ~id f =
@@ -7440,7 +7926,6 @@ let test_patchbay_fusion_template_edit_and_save () =
   let runtime = Filename.concat config_root Config_dir_resolver.runtime_toml_filename in
   write_raw runtime {|[fusion]
 enabled = true
-default_preset = "workshop"
 [fusion.presets.workshop]
 panel = ["review-one", "review-two"]
 panel_system_prompt = "Private panel prompt."
@@ -7545,6 +8030,160 @@ let test_patchbay_save_names_the_walk_laws_it_refuses () =
   Alcotest.(check string)
     "the same patch switched off is saved" "SavePatchSuccess"
     (gql_string (gql_member "__typename" (save ~enabled:false)))
+
+(* Whoever may change a Keeper's Slack guests is told that no patch opens the
+   Keeper to them, and nobody else is. *)
+let test_patchbay_shut_guest_paths () =
+  let module F = Masc_test_rbac_fixture in
+  with_workspace @@ fun ~base_path ~config ->
+  F.with_fixture ~base_path ~operator_keepers:[ "luna"; "without-guests"; "removed" ]
+  @@ fun fx ->
+  F.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:"nova-keeper"
+    ~engine_name:"nova";
+  mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path);
+  List.iter
+    (fun keeper ->
+      write_raw
+        (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper)
+        "[keeper]\ninstructions = \"Answers.\"\n")
+    [ "luna"; "without-guests"; "nova" ];
+  let told = ref 0 in
+  let stop_telling =
+    Masc.Patchbay_runtime.subscribe_connector_paths_changed (fun () -> incr told)
+  in
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect
+    ~finally:(fun () ->
+      stop_telling ();
+      Slack_apps.set_keeper_apps ~folder_problems:[] [];
+      Env_config_slack.configure_connector previous)
+  @@ fun () ->
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  Slack_apps.set_keeper_apps ~folder_problems:[] [];
+  (* An open rack reads again only when it is told. *)
+  let tells label change =
+    let before = !told in
+    let answer = change () in
+    Alcotest.(check bool) (label ^ " is told") true (!told > before);
+    answer
+  in
+  let team = "T0TEAM1" in
+  let install keeper_name app_id =
+    let bot : Slack_app.bot_identity =
+      { bot_user_id = "U" ^ app_id; bot_app_id = app_id; team_id = team
+      ; bot_name = None; team_name = None }
+    in
+    Slack_apps.upsert_keeper_app ~keeper_name
+      (Slack_apps.Starting { bot_token = "xoxb-" ^ keeper_name });
+    match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some app_id) with
+    | Ok () -> ()
+    | Error _ -> Alcotest.failf "%s failed to open" keeper_name
+  in
+  let register ~keeper ~owner ~user ~app_id =
+    install keeper app_id;
+    tells ("owner of " ^ keeper) (fun () ->
+        F.register_slack_owner fx ~keeper ~owner ~team ~user ~app_id)
+  in
+  let luna_link = register ~keeper:"luna" ~owner:fx.admin_user_id ~user:"UADMIN" ~app_id:"ALUNA" in
+  ignore (register ~keeper:"removed" ~owner:fx.admin_user_id ~user:"UADMIN" ~app_id:"AOLD");
+  ignore (register ~keeper:"nova" ~owner:fx.worker_user_id ~user:"UWORKER" ~app_id:"ANOVA");
+  let let_in author keeper =
+    tells ("a guest of " ^ keeper) (fun () ->
+        Authz_slack_guest.grant fx.zone ~author
+          ~engine_name:(id_or_fail keeper (Authz_types.Engine_name.of_string keeper))
+          ~subject:
+            (Authz_slack_guest_event.By_code
+               { owner_link = F.slack_owner_link fx ~keeper
+               ; team_id = id_or_fail "team" (Authz_types.Slack_team_id.of_string team)
+               ; slack_user_id = id_or_fail "user" (Authz_types.Slack_user_id.of_string "U0GUEST1")
+               })
+          ~draw:(fun () -> "guest-of-" ^ keeper)
+        |> Result.map_error Authz_write.error_to_string
+        |> ok_or_fail "a guest")
+  in
+  let (_ : Authz_types.Slack_guest_grant_id.t) = let_in fx.admin_user_id "luna" in
+  let (_ : Authz_types.Slack_guest_grant_id.t) = let_in fx.admin_user_id "removed" in
+  let guest_of_nova = let_in fx.worker_user_id "nova" in
+  let signed_in user_id (caller : Auth_gate.authenticated) =
+    { caller with Auth_gate.principal = Authz_types.Principal.Human user_id }
+  in
+  let admin = signed_in fx.admin_user_id (make_admin_caller ~narrowing:Auth.Unnarrowed ()) in
+  let owner = signed_in fx.worker_user_id (make_worker_caller ~narrowing:Auth.Unnarrowed ()) in
+  let another = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let shut caller =
+    exec_ok ~config ~caller
+      "{ patchbay { shutGuestPaths { keeperName reason patchId } } }"
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "shutGuestPaths"
+    |> gql_list
+    |> List.map (fun path ->
+           String.concat " "
+             [ gql_string (gql_member "keeperName" path)
+             ; gql_string (gql_member "reason" path)
+             ; Option.value ~default:"-" (gql_string_opt (gql_member "patchId" path))
+             ])
+  in
+  let path ~enabled ~vouched keeper =
+    Printf.sprintf
+      "[patch]\nname = \"Guests\"\nenabled = %b\n%s\n\n\
+       [[cables]]\nid = \"in\"\nfrom = \"keeper:%s.out.connector_message\"\n\
+       to = \"keeper:%s.in.connector_turn\"\n\n\
+       [[cables]]\nid = \"out\"\nfrom = \"keeper:%s.out.connector_answer\"\n\
+       to = \"keeper:%s.in.connector_reply\"\nreview = \"\"\n"
+      enabled vouched keeper keeper keeper keeper
+  in
+  let save ~caller ~keeper ~enabled ~operator =
+    exec_ok ~config ~caller
+      ~variables_json:
+        (`Assoc
+          [ ("id", `String (keeper ^ "-guests"))
+          ; ( "toml",
+              `String
+                (path ~enabled keeper
+                   ~vouched:(Printf.sprintf "operator_authority = %b" operator)) )
+          ])
+      {|mutation($id: String!, $toml: String!) { savePatch(id: $id, toml: $toml) { __typename } }|}
+    |> gql_member "data" |> gql_member "savePatch" |> gql_member "__typename"
+    |> gql_string
+    |> Alcotest.(check string) (keeper ^ "'s path is saved") "SavePatchSuccess"
+  in
+  Alcotest.(check (list string)) "an admin reads the operator's Keeper that has a file"
+    [ "luna NOT_WIRED -" ] (shut admin);
+  Alcotest.(check (list string)) "a person reads their own"
+    [ "nova NOT_WIRED -" ] (shut owner);
+  Alcotest.(check (list string)) "another person reads none" [] (shut another);
+  save ~caller:admin ~keeper:"luna" ~enabled:true ~operator:true;
+  save ~caller:owner ~keeper:"nova" ~enabled:false ~operator:false;
+  Alcotest.(check (list string)) "a path that is on is not listed" [] (shut admin);
+  Alcotest.(check (list string)) "one that is off names its patch"
+    [ "nova TURNED_OFF nova-guests" ] (shut owner);
+  (* A save refuses a person's patch on an operator's Keeper. One that is
+     stored all the same opens nothing. *)
+  write_raw
+    (Filename.concat
+       (Patchbay_toml.patches_dir
+          ~config_root:(Config_dir_resolver.config_root_path_for_base_path ~base_path))
+       "luna-guests.toml")
+    (path ~enabled:true "luna"
+       ~vouched:
+         (Printf.sprintf "owner = %S" (Authz_types.User_id.to_string fx.worker_user_id)));
+  Alcotest.(check (list string)) "one that may not open the Keeper names its patch"
+    [ "luna NOT_VOUCHED luna-guests" ] (shut admin);
+  install "luna" "AREPLACEMENT";
+  Alcotest.(check (list string)) "another app has no guests" [] (shut admin);
+  install "luna" "ALUNA";
+  Alcotest.(check (list string)) "the original app retains its guests"
+    [ "luna NOT_VOUCHED luna-guests" ] (shut admin);
+  tells "owner unlinked" (fun () ->
+      Authz_slack_link.unlink fx.zone ~person:fx.admin_user_id luna_link
+      |> Result.map_error Authz_write.error_to_string
+      |> ok_or_fail "the owner unlinks Slack");
+  Alcotest.(check (list string)) "an unlinked owner has no guest path" [] (shut admin);
+  tells "a guest let out" (fun () ->
+      Authz_slack_guest.revoke fx.zone ~author:fx.worker_user_id guest_of_nova
+      |> Result.map_error Authz_write.error_to_string
+      |> ok_or_fail "the guest is let out");
+  Alcotest.(check (list string)) "a Keeper with no guest left is not listed" []
+    (shut owner)
 
 let test_patchbay_save_and_delete_patch_authority () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -8113,9 +8752,11 @@ let test_patchbay_available_addons_visibility () =
   in
   let addons_dir = Filename.concat config_root "lane-addons" in
   Fs_compat.mkdir_p addons_dir;
-  let manifest_path = Filename.concat base_path "package.toml" in
-  write_raw manifest_path
-    {|id = "gql-scope-pkg"
+  let package ~name ~world =
+    let path = Filename.concat base_path (name ^ ".toml") in
+    write_raw path
+      (Printf.sprintf
+         {|id = "gql-scope-pkg"
 revision = "1"
 title = "GraphQL Scope Fixture"
 contributions = ["observe"]
@@ -8126,20 +8767,21 @@ cpus = 0.5
 memory_bytes = 67108864
 pids = 16
 max_reply_bytes = 4096
-[world.outputs.report]
+%s[world.outputs.report]
 all_lanes = true
 [world.outputs."report.v1"]
 all_lanes = true
 [world.outputs.all]
 all_lanes = true
-|};
-  let register run_id keeper =
-    Fusion_run_registry.register_running (Fusion_run_registry.global ())
-      ~run_id ~keeper ~preset:"default" ~roster:Fusion_types.preset_roster
-      ~topology:Fusion_types.Simple ~started_at:1.0
+|}
+         world);
+    path
   in
-  register "gql-patchbay-scope-alice" "alice";
-  register "gql-patchbay-scope-bob" "bob";
+  let manifest_path = package ~name:"package" ~world:"" in
+  (* A package that keeps shared storage is the operator's alone to read. *)
+  let storage_manifest_path =
+    package ~name:"storage-package" ~world:"[world]\nshared_storage = true\n"
+  in
   write_raw (Filename.concat addons_dir "shared.toml")
     (Printf.sprintf
        {|id = "shared-addon"
@@ -8157,10 +8799,14 @@ enabled = false
 run_id = "r1"
 manifest_path = %S
 [binding]
-[[binding.sources]]
-source_id = "fa"
-kind = "fusion_run"
-run_id = "gql-patchbay-scope-alice"
+sources = []
+[[webhooks]]
+id = "receive"
+direction = "inbound"
+protocol = "masc_v1"
+identity = { kind = "keeper", keeper = "alice" }
+output_id = "report"
+secret_name = "signing"
 |}
        manifest_path);
   write_raw (Filename.concat addons_dir "operator.toml")
@@ -8171,16 +8817,9 @@ operator_authority = true
 run_id = "r1"
 manifest_path = %S
 [binding]
-[[binding.sources]]
-source_id = "fa"
-kind = "fusion_run"
-run_id = "gql-patchbay-scope-alice"
-[[binding.sources]]
-source_id = "fb"
-kind = "fusion_run"
-run_id = "gql-patchbay-scope-bob"
+sources = []
 |}
-       manifest_path);
+       storage_manifest_path);
   let make_named_worker name =
     let user_id = id_or_fail "user_id" (Authz_types.User_id.of_string name) in
     {
@@ -8331,14 +8970,15 @@ max_reply_bytes = 4096
   write_raw
     (Filename.concat base_path "grade.json")
     {|{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}|};
-  let acting = Filename.concat base_path "acting.toml" in
-  write_raw acting
+  let acting_package ~name ~world =
+    let path = Filename.concat base_path (name ^ ".toml") in
+    write_raw path
     (package ~id:"acting-pkg" ~contributions:{|"observe", "act"|}
        ~world:
          (Printf.sprintf
             {|[world]
 exact_protocol = %d
-[world.outputs.report]
+%s[world.outputs.report]
 all_lanes = true
 [world.exact_outputs.grade]
 schema = "grade.json"
@@ -8347,7 +8987,18 @@ tool = "lane_act"
 [world.tools]
 export = ["lookup"]
 |}
-            Masc.Lane_addon_types.exact_protocol));
+            Masc.Lane_addon_types.exact_protocol world));
+    path
+  in
+  let acting = acting_package ~name:"acting" ~world:"" in
+  (* Who may read a declaration follows its package and binding: one whose
+     package keeps shared storage reads as the operator's alone
+     ([Lane_addon_runtime.declaration_desired_visibility]), and the runtime
+     admits it only with operator_authority. [operator_authority] by itself
+     hides nothing. *)
+  let operator_only =
+    acting_package ~name:"operator-only" ~world:"shared_storage = true\n"
+  in
   let exporting = Filename.concat base_path "exporting.toml" in
   write_raw exporting
     (package ~id:"exporting-pkg" ~contributions:{|"observe"|}
@@ -8363,35 +9014,10 @@ export = ["lookup"]
        ~world:{|[world.tools]
 export = ["publish", "lookup"]
 |});
-  (* Who may read a declaration follows its binding: one that reads two
-     Keepers' Fusion runs reads as the operator's alone
-     ([Lane_addon_runtime.declaration_desired_visibility]), and the runtime
-     admits it only with operator_authority. [operator_authority] by itself
-     hides nothing. *)
-  let register run_id keeper =
-    Fusion_run_registry.register_running (Fusion_run_registry.global ())
-      ~run_id ~keeper ~preset:"default" ~roster:Fusion_types.preset_roster
-      ~topology:Fusion_types.Simple ~started_at:1.0
-  in
-  register "gql-produced-guard-alice" "alice";
-  register "gql-produced-guard-bob" "bob";
   (* Each declaration runs under its own run id. *)
-  let declare ?(operator_only = false) ?(webhook = false) ?(manifest_path = acting) ~id ~enabled ()
+  let declare ?(operator_authority = false) ?(webhook = false) ?(manifest_path = acting) ~id ~enabled ()
       =
-    let binding =
-      if operator_only then
-        {|[binding]
-[[binding.sources]]
-source_id = "fa"
-kind = "fusion_run"
-run_id = "gql-produced-guard-alice"
-[[binding.sources]]
-source_id = "fb"
-kind = "fusion_run"
-run_id = "gql-produced-guard-bob"
-|}
-      else "[binding]\nsources = []\n"
-    in
+    let binding = "[binding]\nsources = []\n" in
     let extension = if webhook then {|[[webhooks]]
 id="external"
 direction="outbound"
@@ -8410,11 +9036,11 @@ operator_authority = %b
 run_id = %S
 manifest_path = %S
 %s|}
-         id enabled (operator_only || webhook) (run_of id) manifest_path (binding ^ extension))
+         id enabled (operator_authority || webhook) (run_of id) manifest_path (binding ^ extension))
   in
   declare ~id:"reports" ~enabled:true ();
   declare ~id:"paused" ~enabled:false ();
-  declare ~id:"guarded" ~enabled:true ~operator_only:true ();
+  declare ~id:"guarded" ~enabled:true ~operator_authority:true ~manifest_path:operator_only ();
   declare ~id:"exporter" ~enabled:true ~manifest_path:exporting ();
   declare ~id:"webhook-plugin" ~enabled:true ~manifest_path:webhook_plugin ~webhook:true ();
   let cable ~id ~from ~to_ =
@@ -11275,15 +11901,23 @@ let test_patchbay_out_jacks_produced () =
   let in_jacks address =
     List.map
       (fun (view : In_jacks.in_jack_view) ->
-        (Patchbay_first_class.in_jack_to_string view.in_jack, view.operator_only))
+        ( Patchbay_first_class.in_jack_to_string view.in_jack,
+          match view.authority with
+          | Patchbay_first_class.Any_patch -> "any patch"
+          | Patchbay_first_class.Vouching_patch -> "a patch that vouches for the Keeper"
+          | Patchbay_first_class.Operator_patch -> "an operator's patch" ))
       (jacks_at address).In_jacks.in_jacks
   in
-  Alcotest.(check (list (pair string bool)))
-    "a Keeper takes an event from anyone, and a guest reply only from the operator"
-    [ ("keeper:alice.in.inbox", false); ("keeper:alice.in.guest_reply", true) ]
+  Alcotest.(check (list (pair string string)))
+    "a Keeper takes an event from anyone, and its guest path from a patch that vouches for it"
+    [
+      ("keeper:alice.in.inbox", "any patch");
+      ("keeper:alice.in.connector_turn", "a patch that vouches for the Keeper");
+      ("keeper:alice.in.connector_reply", "a patch that vouches for the Keeper");
+    ]
     (in_jacks "keeper:alice");
-  Alcotest.(check (option bool))
-    "a group's dispatch is an in jack" (Some false)
+  Alcotest.(check (option string))
+    "a group's dispatch is an in jack" (Some "any patch")
     (List.assoc_opt "group:reviewers.in.dispatch_one" (in_jacks "group:reviewers"));
   match (jacks_at "group:reviewers").In_jacks.in_jack_forms with
   | [ form ] ->
@@ -12307,13 +12941,9 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
                   }
             }
       ; details = []
-      ; descriptor_details = []
       }
     let status_json () =
       Channel_gate_connector.snapshot_status_json ~channel (snapshot ())
-    let connector_json () =
-      Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name
-        ~channel (snapshot ())
     let connected () = true
   end in
   let module Imessage_stub : Channel_gate_connector.ROWS = struct
@@ -12348,7 +12978,6 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
             }
       ; runtime = Channel_gate_connector.Polling (Config_invalid "invalid polling settings")
       ; details = []
-      ; descriptor_details = []
       }
     let rows ?(audit_limit = 10) () : Channel_gate_connector.rows =
       ignore audit_limit;
@@ -12362,10 +12991,6 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
     let status_json () =
       let snapshot, rows = read () in
       Channel_gate_connector.snapshot_status_json ~channel ~rows snapshot
-    let connector_json () =
-      let snapshot, rows = read () in
-      Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name
-        ~channel ~rows snapshot
     let bind ~channel_id:_ ~keeper_name:_ ~actor_name:_ = Ok (`Assoc [])
     let unbind ~channel_id:_ ~actor_name:_ = Ok (`Assoc [])
     let unbind_if_keeper ~channel_id:_ ~expected_keeper_name:_ ~actor_name:_ =
@@ -12526,18 +13151,14 @@ let test_preset_detail_query_union_and_cache () =
               name
               description
               createdAt
-              preservedLaneSettings { lane setting }
-              skippedLanes { lane reason }
               promptOverrides { key value bytes authoredAgainst templateVariables }
               instructions { keeperFile bytes text }
               assignments { keeper runtime }
               lanes {
                 laneId
-                available
                 enabled
-                slots
-                maxOutputTokens { state value }
-                thinking { state value }
+                steps { service model effort thinking ownAccounts request { key valueJson } }
+                maxOutputTokens
               }
             }
           }
@@ -12584,7 +13205,7 @@ let test_preset_detail_query_union_and_cache () =
     (unavail |> member "__typename" |> to_string);
   Alcotest.(check bool) "corrupt preset has non-empty reason" true
     (String.length (unavail |> member "reason" |> to_string) > 0);
-  (* 3. Valid saved preset exercising tri-state saved_setting and cache invalidation *)
+  (* 3. Valid saved preset and cache invalidation *)
   let make_snapshot description : Masc.Prompt_preset.snapshot =
     { name = "night-shift"
     ; description
@@ -12600,17 +13221,26 @@ let test_preset_detail_query_union_and_cache () =
     ; instructions = [ ("alpha.toml", "Focus on tests.") ]
     ; assignments = [ ("alpha", "default-runtime") ]
     ; lanes =
-        [ { owner = Masc.Prompt_preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Librarian)
+        [ { owner = Runtime_schema.Builtin Standalone_lane.Librarian
           ; enabled = true
-          ; slots = [ "slot-a" ]
-          ; max_output_tokens = Masc.Prompt_preset.Recorded (Some 2048)
-          ; thinking = Masc.Prompt_preset.Recorded None
+          ; steps =
+              Some
+                [ { service = Runtime_service.of_name "claude-code"
+                  ; model = "claude-opus-5-6"
+                  ; effort = None
+                  ; thinking = Some true
+                  ; accounts = Some [ "second" ]
+                  ; request = []
+                  }
+                ]
+          ; max_output_tokens = Some 2048
+          ; names_runtimes = false
           }
-        ; { owner = Masc.Prompt_preset.Unavailable_lane "retired_lane"
+        ; { owner = Runtime_schema.Builtin Standalone_lane.Verifier
           ; enabled = false
-          ; slots = []
-          ; max_output_tokens = Masc.Prompt_preset.Unrecorded
-          ; thinking = Masc.Prompt_preset.Unrecorded
+          ; steps = None
+          ; max_output_tokens = None
+          ; names_runtimes = false
           }
         ]
     }
@@ -12627,24 +13257,16 @@ let test_preset_detail_query_union_and_cache () =
   Alcotest.(check string) "v1 description" "v1 description"
     (snap_v1 |> member "description" |> to_string);
   let lanes = snap_v1 |> member "lanes" |> to_list in
-  Alcotest.(check int) "2 lanes" 2 (List.length lanes);
-  let l0 = List.nth lanes 0 in
-  let l1 = List.nth lanes 1 in
-  Alcotest.(check bool) "l0 available" true (l0 |> member "available" |> to_bool);
-  Alcotest.(check string) "l0 maxOutputTokens state" "VALUE"
-    (l0 |> member "maxOutputTokens" |> member "state" |> to_string);
-  Alcotest.(check int) "l0 maxOutputTokens value" 2048
-    (l0 |> member "maxOutputTokens" |> member "value" |> to_int);
-  Alcotest.(check string) "l0 thinking state" "CLEARED"
-    (l0 |> member "thinking" |> member "state" |> to_string);
-  Alcotest.(check bool) "l1 available" false (l1 |> member "available" |> to_bool);
-  Alcotest.(check string) "l1 laneId" "retired_lane" (l1 |> member "laneId" |> to_string);
-  Alcotest.(check string) "l1 maxOutputTokens state" "UNRECORDED"
-    (l1 |> member "maxOutputTokens" |> member "state" |> to_string);
-  Alcotest.(check int) "skippedLanes count" 1
-    (List.length (snap_v1 |> member "skippedLanes" |> to_list));
-  Alcotest.(check int) "preservedLaneSettings count" 2
-    (List.length (snap_v1 |> member "preservedLaneSettings" |> to_list));
+  Alcotest.(check (list string)) "the jobs" [ "librarian_exact"; "verifier_exact" ]
+    (List.map (fun lane -> lane |> member "laneId" |> to_string) lanes);
+  let own = List.nth lanes 0 in
+  let following = List.nth lanes 1 in
+  Alcotest.(check (list string)) "the models of a job that lists steps" [ "claude-opus-5-6" ]
+    (own |> member "steps" |> to_list
+     |> List.map (fun step -> step |> member "model" |> to_string));
+  Alcotest.(check int) "its output limit" 2048 (own |> member "maxOutputTokens" |> to_int);
+  Alcotest.(check bool) "a job that follows the default order has no steps" true
+    (Yojson.Safe.equal (following |> member "steps") `Null);
   (* Overwriting preset invalidates detail cache *)
   ok_or_fail "save preset v2"
     (Masc.Prompt_preset.save ~base_path (make_snapshot "v2 updated"));
@@ -13321,15 +13943,21 @@ let () =
         ; test_case "cacheStats union branches, fail-closed reader, live parity"
             `Quick test_cache_stats_union_and_fail_closed
         ] )
-    ; ( "runtimeDefaults"
-      , [ test_case "live snapshot parity without raising and player RBAC"
-            `Quick test_runtime_defaults_query
+    ; ( "player"
+      , [ test_case "is refused the reads of the workspace"
+            `Quick test_player_is_refused_workspace_reads
         ] )
     ; ( "runtimeResolved"
       , [ test_case "renders the loaded runtimes and lanes typed"
             `Quick test_runtime_resolved_query
         ; test_case "the binding marked is-default is the default"
             `Quick test_runtime_resolved_is_default
+        ; test_case "raw declarations match the active catalogue before editing"
+            `Quick test_runtime_raw_matches_loaded_config
+        ; test_case "model tables and editable binding tables have separate identities"
+            `Quick test_runtime_binding_tables
+        ; test_case "review model identity, labels, effort eligibility and readiness come from server catalog SSOT"
+            `Quick test_runtime_resolved_review_model_catalog
         ] )
     ; ( "worldMemory"
       , [ test_case "renders indexCount, log union, digest counts, claim facets/seq/scrubbed proposals, and edge createdSeq"
@@ -13366,8 +13994,8 @@ let () =
             `Quick test_models_metrics_query
         ] )
     ; ( "setupInventory"
-      , [ test_case "host sign-in uses the credential location and account home"
-            `Quick test_setup_inventory_login_choices
+      , [ test_case "names the runtimes of an account and looks up its login"
+            `Quick test_setup_inventory_names_the_runtimes_of_an_account
         ] )
     ; ( "personIntegrations"
       , [ test_case "answers a member and refuses a Player and a service"
@@ -13384,7 +14012,10 @@ let () =
             `Quick test_provider_accounts_query
         ] )
     ; ( "skills"
-      , [ test_case "answers with a catalog member" `Quick test_skills_query ] )
+      , [ test_case "answers with a catalog member" `Quick test_skills_query
+        ; test_case "a rejected Skill says why" `Quick
+            test_a_rejected_skill_says_why
+        ] )
     ; ( "keeperLateApprovalAttempts"
       , [ test_case "Admin lists the attempts and a Player is refused"
             `Quick test_keeper_late_approval_attempts_query
@@ -13404,6 +14035,8 @@ let () =
     ; ( "harnessHealth"
       , [ test_case "idle/healthy overview, calibration math, closed decision/reason, date window"
             `Quick test_harness_health_query
+        ; test_case "model identity pairs compare recorded responses, not runtime names"
+            `Quick test_harness_health_model_identity_pairs
         ; test_case "strict YYYY-MM-DD validation, one-sided bounds, TTL cache, observer invalidation"
             `Quick test_harness_health_validation_and_cache
         ; test_case "bounded 64-entry cache deterministically evicts oldest entry"
@@ -13490,7 +14123,7 @@ let () =
             `Quick test_patchbay_fusion_template_edit_and_save
         ; test_case "a patchbay mutation announces only what it stores"
             `Quick test_patchbay_mutations_announce_only_what_they_store
-        ; test_case "savePatch createOnly refuses an id a file already holds"
+        ; test_case "patch creation, replacement, repair and deletion respect the version read"
             `Quick test_patchbay_save_create_only
         ; test_case
             "savePatch and deletePatch storage failure is PatchStorageFailure \
@@ -13524,6 +14157,8 @@ let () =
             `Quick test_patchbay_save_keeper_group_requires_identities
         ; test_case "saveKeeperGroup stores, refuses, keeps and clears checks"
             `Quick test_patchbay_save_keeper_group_checks
+        ; test_case "shutGuestPaths tells whoever may change the guests"
+            `Quick test_patchbay_shut_guest_paths
         ; test_case "patchbay field_permissions, RBAC narrowing, GET mutation rejection"
             `Quick test_patchbay_rbac_and_get_mutation_rejection
         ; test_case "configuredKeeperNames, setKeeperGroup"

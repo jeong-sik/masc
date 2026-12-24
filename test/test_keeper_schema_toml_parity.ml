@@ -34,7 +34,7 @@ let test_the_published_order_is_unchanged () =
     (list string)
     "Keeper_schema.schemas in order"
     [ "masc_keeper_audit"; "masc_keeper_clear"; "masc_keeper_delegate";
-      "masc_keeper_delegate_cancel"; "masc_keeper_delegate_list";
+      "masc_keeper_delegate_cancel";
       "masc_keeper_delegate_status"; "masc_keeper_delegate_status_many";
       "masc_keeper_delegate_targets";
       "masc_keeper_down"; "masc_keeper_list";

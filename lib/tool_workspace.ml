@@ -72,8 +72,8 @@ let safe_current_task (ctx : context) ~session_bound =
    one source inside the merge, reported through the returned list, and the
    whole read, caught below. Both used to end at a log line and an empty list,
    which reaches an operator as a roster that is simply short. *)
-let safe_get_agents_observed (ctx : context) =
-  try Workspace.get_active_agents_observed ctx.config with
+let safe_get_agents_observed ~known_state (ctx : context) =
+  try Workspace.get_active_agents_observed ~known_state ctx.config with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->
     let detail = Stdlib.Printexc.to_string exn in
@@ -177,7 +177,7 @@ let status_summary_string (ctx : context) =
   let current_task, task_failures = safe_current_task ctx ~session_bound in
   let prepared = Workspace_backlog.prepare_backlog backlog in
   let active_assignees_by_task_id = prepared.active_assignees_by_task_id in
-  let roster, roster_failures = safe_get_agents_observed ctx in
+  let roster, roster_failures = safe_get_agents_observed ~known_state:state ctx in
   let observation_failures =
     List.concat
       [ state_failures
@@ -448,14 +448,6 @@ let inspect_state ctx =
        Ok { task_claimed; current_task_set })
 ;;
 
-(* ── State check (assertion-based verification) ────────────────── *)
-
-(** Issue #8636: SSOT for [masc_check] assertion vocabulary. Schema
-    enum, handler match, and default fallback used to disagree on
-    which strings were valid. The Variant + helpers below give a
-    single witness that compile-fails when a constructor is added but
-    [assertion_kind_to_string] / [assertion_kind_of_string_lenient]
-    aren't updated. Same shape as #8546 / #8601 / #8592. *)
 let handle_heartbeat ~tool_name ~start_time ctx _args =
   let outcome = Workspace.heartbeat ctx.config ~agent_name:ctx.agent_name in
   let message = Workspace.heartbeat_message outcome in

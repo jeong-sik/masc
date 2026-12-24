@@ -2843,6 +2843,58 @@ let test_docker_preflight_classifies_image_inspect_timeout () =
       Alcotest.(check bool) "not misclassified as image missing" false
         (List.mem "image_missing" preflight.failure_classes)
 
+let fake_docker_security_options_script options_json =
+  Printf.sprintf
+    "#!/bin/sh\n\
+case \"$1\" in\n\
+  info)\n\
+    printf '%%s\\n' %s\n\
+    exit 0\n\
+    ;;\n\
+esac\n\
+printf 'unexpected docker invocation\\n' >&2\n\
+exit 2\n"
+    (Filename.quote options_json)
+
+let test_docker_hardening_parses_security_options_tokens () =
+  (* Substrings in unrelated profile paths or option values must not satisfy
+     the rootless or userns hardening gates. *)
+  let deceptive =
+    fake_docker_security_options_script
+      {|["name=seccomp,profile=/etc/docker/rootless.json","name=apparmor,profile=no-userns","profile=rootless","name=rootless-fake"]|}
+  in
+  with_fake_docker deceptive (fun () ->
+    with_env "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE" "" (fun () ->
+      with_env "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS" "true" (fun () ->
+        with_env "MASC_KEEPER_SANDBOX_REQUIRE_USERNS" "false" (fun () ->
+          match Keeper_sandbox_runtime.ensure_keeper_sandbox_runtime ~timeout_sec:5.0 with
+          | Ok _ ->
+            Alcotest.fail "substring in seccomp profile path must not pass require_rootless"
+          | Error msg ->
+            Alcotest.(check bool) "reports missing rootless" true
+              (String_util.contains_substring msg "rootless")));
+      with_env "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS" "false" (fun () ->
+        with_env "MASC_KEEPER_SANDBOX_REQUIRE_USERNS" "true" (fun () ->
+          match Keeper_sandbox_runtime.ensure_keeper_sandbox_runtime ~timeout_sec:5.0 with
+          | Ok _ ->
+            Alcotest.fail "substring in apparmor profile must not pass require_userns"
+          | Error msg ->
+            Alcotest.(check bool) "reports missing userns" true
+              (String_util.contains_substring msg "userns")))));
+  (* Exact name=rootless / name=userns entries pass, as do bare tokens. *)
+  List.iter
+    (fun (label, payload) ->
+       with_fake_docker (fake_docker_security_options_script payload) (fun () ->
+         with_env "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE" "" (fun () ->
+           with_env "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS" "true" (fun () ->
+             with_env "MASC_KEEPER_SANDBOX_REQUIRE_USERNS" "true" (fun () ->
+               match Keeper_sandbox_runtime.ensure_keeper_sandbox_runtime ~timeout_sec:5.0 with
+               | Ok args -> Alcotest.(check (list string)) (label ^ " passes") [] args
+               | Error msg -> Alcotest.failf "%s should pass hardening: %s" label msg)))))
+    [ "key-value SecurityOptions", {|["name=seccomp,profile=builtin","name=rootless","name=userns"]|}
+    ; "bare SecurityOptions tokens", {|["rootless","userns"]|}
+    ]
+
 let test_read_backend_preserves_image_inspect_timeout () =
   with_fake_docker fake_docker_preflight_image_timeout_script @@ fun () ->
   let base, config, meta = setup_config "acme-sandbox" in
@@ -4591,6 +4643,8 @@ let run_tests ~clock ~fs ~net ~restore () =
             test_docker_preflight_does_not_infer_daemon_state_from_stderr;
           Alcotest.test_case "image inspect timeout has distinct failure class" `Quick
             test_docker_preflight_classifies_image_inspect_timeout;
+          Alcotest.test_case "hardening parses SecurityOptions tokens without substring match" `Quick
+            test_docker_hardening_parses_security_options_tokens;
           Alcotest.test_case "Read preserves the image inspect timeout" `Quick
             test_read_backend_preserves_image_inspect_timeout;
         ] );

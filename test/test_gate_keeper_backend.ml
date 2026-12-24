@@ -189,6 +189,14 @@ let reply_delivery () =
   | Ok text -> String.trim text
   | Error detail -> failwith ("context.reply_delivery did not render: " ^ detail)
 
+let discord_delivery () =
+  let drawing =
+    match Prompt_registry.render_prompt_template Prompt_names.keeper_context_discord_drawing [] with
+    | Ok text -> String.trim text
+    | Error detail -> failwith detail
+  in
+  reply_delivery () ^ "\n\n" ^ drawing
+
 let slack_drawing () =
   match
     Prompt_registry.render_prompt_template
@@ -243,7 +251,7 @@ workspace_id: workspace-9
 user_id: user-42
 user_name: Alice
 
-|} ^ reply_delivery () ^ {|
+|} ^ discord_delivery () ^ {|
 
 [User message]
 hello keeper|})
@@ -301,7 +309,7 @@ discord.guild_id: guild-1
 discord.bound_channel_id: parent-1
 discord.binding_via_parent: true
 
-|} ^ reply_delivery () ^ {|
+|} ^ discord_delivery () ^ {|
 
 [User message]
 hello from a thread|})
@@ -316,7 +324,7 @@ let test_contextualize_message_preserves_content () =
   in
   check string "context remains separate from verbatim message"
     ("[External channel context]\nchannel: discord\nworkspace_id: thread-9\n"
-     ^ "user_id: user-42\nuser_name: Alice\n\n" ^ reply_delivery ()
+     ^ "user_id: user-42\nuser_name: Alice\n\n" ^ discord_delivery ()
      ^ "\n\n[User message]\n" ^ content)
     rendered
 
@@ -329,7 +337,7 @@ let test_contextualize_message_states_reply_delivery_before_the_message () =
       ~channel_workspace_id:"thread-9" ~metadata:[ ("discord.guild_id", "guild-1") ]
       ~quoted:[ "> earlier line" ] ~content:"hello"
   in
-  let delivery = reply_delivery () in
+  let delivery = discord_delivery () in
   check bool "the section opens with its heading" true
     (String.starts_with ~prefix:"[Reply delivery]\n" delivery);
   check bool "the rule comes after the quote and right before the message" true
@@ -4089,6 +4097,7 @@ let test_continuation_preserves_completed_delivery_without_completing_operation 
       turn_id = "yielded-turn"; tool_surface_sha256 = String.make 64 'a';
       frame = Keeper_repetition_snapshot.empty } in
   let execution = Stream.For_testing.operation_execution_of_outcome
+      ~failure_issue:None
       ~operation_state:(fun () -> Ok Keeper_chat_operation.Queued)
       ~pending_continuation:(fun () -> Ok (Some
         (Keeper_direct_gate_continuation.Bound_official_client checkpoint)))
@@ -4745,12 +4754,31 @@ let test_input_speaker_of_request_matches_chat_speaker () =
     | Some keeper_id -> keeper_id
     | None -> fail "keeper id fixture"
   in
+  let not_slack = Slack_turn_admission_laws.Not_slack in
+  let slack_account =
+    { Keeper_input_speaker.channel = "slack"; user_id = Some "U042"; user_name = Some "Crow" }
+  in
+  let slack_payload () =
+    stream_payload_exn ~name:"luna" ~message:"hello" ~channel:"slack"
+      ~channel_user_id:"U042" ~channel_user_name:"Crow" ~channel_workspace_id:"T001" ()
+  in
   let cases =
     [ ( "copilot"
+      , not_slack
       , stream_payload_exn ~name:"luna" ~message:"hello" ~channel:"copilot"
           ~channel_workspace_id:"session-7" ()
       , Keeper_input_speaker.Person Keeper_input_speaker.Owner )
+    ; ( "slack guest"
+      , Slack_turn_admission_laws.Guest
+      , slack_payload ()
+      , Keeper_input_speaker.Person (Keeper_input_speaker.Guest slack_account) )
+    ; ( "slack writer the zone refused"
+      , Slack_turn_admission_laws.Refused
+      , slack_payload ()
+      , Keeper_input_speaker.Person (Keeper_input_speaker.External slack_account) )
+
     ; ( "connector"
+      , not_slack
       , stream_payload_exn ~name:"luna" ~message:"hello" ~channel:"discord"
           ~channel_user_id:"user-42" ~channel_user_name:"Alice"
           ~channel_workspace_id:"workspace-9" ()
@@ -4758,22 +4786,26 @@ let test_input_speaker_of_request_matches_chat_speaker () =
           (Keeper_input_speaker.External
              { Keeper_input_speaker.channel = "discord"; user_id = Some "user-42"; user_name = Some "Alice" }) )
     ; ( "sender keeper"
+      , not_slack
       , stream_payload_exn ~name:"luna" ~message:"please review" ~channel:"agent"
           ~sender:(Server_routes_http_keeper_stream.Sender_keeper keeper_id) ()
       , Keeper_input_speaker.Person (Keeper_input_speaker.Keeper keeper_id) )
     ; ( "agent channel without sender"
+      , not_slack
       , stream_payload_exn ~name:"luna" ~message:"hello" ~channel:"agent" ()
       , Keeper_input_speaker.Person Keeper_input_speaker.Owner )
     ; ( "agent session"
+      , not_slack
       , stream_payload_exn ~name:"luna" ~message:"please review" ~channel:"agent"
           ~sender:(Server_routes_http_keeper_stream.Agent_session "codex-session") ()
       , Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session "codex-session") )
     ]
   in
   List.iter
-    (fun (label, payload, expected) ->
+    (fun (label, chat_writer, payload, expected) ->
        let input_speaker =
-         Server_routes_http_keeper_stream.For_testing.input_speaker_of_request payload
+         Server_routes_http_keeper_stream.For_testing.input_speaker_of_request ~chat_writer
+           payload
        in
        check bool (label ^ " input speaker") true
          (Keeper_input_speaker.equal expected input_speaker);
@@ -4785,7 +4817,8 @@ let test_input_speaker_of_request_matches_chat_speaker () =
          match input_speaker with
          | Keeper_input_speaker.Person Keeper_input_speaker.Owner -> Keeper_chat_store.Owner
          | Keeper_input_speaker.Person (Keeper_input_speaker.Keeper _) -> Keeper_chat_store.Keeper
-         | Keeper_input_speaker.Person (Keeper_input_speaker.External _) ->
+         | Keeper_input_speaker.Person
+             (Keeper_input_speaker.External _ | Keeper_input_speaker.Guest _) ->
            Keeper_chat_store.External
          | Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session _) ->
            Keeper_chat_store.Agent_session

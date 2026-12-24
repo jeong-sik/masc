@@ -260,7 +260,7 @@ type prepared_prompt
 
 val prepare_prompt :
   turn_decision:Keeper_world_observation.keeper_cycle_decision ->
-  origin_channel:Keeper_continuation_channel.t option ->
+  origin_channel:Keeper_wake_reply_delivery.origin option ->
   current_task:Keeper_world_observation_inputs.current_task_observation ->
   ?active_goal_summaries:(goal_summary list, Goal_store.unavailable) result ->
   ?workspace_memory:Workspace_memory_ledger.observation ->
@@ -301,7 +301,7 @@ val project_prompt :
     @param observation Current world snapshot *)
 val build_prompt :
   turn_decision:Keeper_world_observation.keeper_cycle_decision ->
-  origin_channel:Keeper_continuation_channel.t option ->
+  origin_channel:Keeper_wake_reply_delivery.origin option ->
   current_task:Keeper_world_observation_inputs.current_task_observation ->
   ?active_goal_summaries:(goal_summary list, Goal_store.unavailable) result ->
   ?workspace_memory:Workspace_memory_ledger.observation ->
@@ -321,8 +321,8 @@ val build_prompt :
       continues on ({!Keeper_unified_turn}'s [continuation_channel_of_wake]).
       A turn that runs adds a [Reply] line under the trigger: its final text
       stays in the operator view, and with [Some] the line names where the
-      work came from and, for a Discord, Slack, Telegram or iMessage origin,
-      the [keeper_surface_post] surface that posts there.
+      work came from and, for a Discord, Slack, Telegram or iMessage origin
+      that takes posts, the [keeper_surface_post] surface that posts there.
     - [current_task] renders the held task or its explicit missing/unavailable
       state. [No_current_task] omits the layer.
     - [?active_goal_summaries]: the Active Goals layer, the Goals Awaiting

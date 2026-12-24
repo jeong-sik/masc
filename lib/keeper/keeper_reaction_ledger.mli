@@ -10,7 +10,6 @@
 type stimulus_kind =
   | Board_signal
   | Bootstrap
-  | Fusion_completed  (** Async masc_fusion completion wake *)
   | Schedule_due  (** Scheduled automation due wake for a specific keeper *)
   | Connector_attention
       (** Ambient connector message wake *)
@@ -28,7 +27,6 @@ type stimulus_kind =
   | Delegate_completed
   | Composition_completed
   | Fork_completed
-  | Owned_job_completed
   | Check_run_finished
   | Tool_result_ready
   | Patchbay_event
@@ -81,6 +79,12 @@ val iter_all_entries_result :
   (unit, Dated_jsonl.read_error) result
 (** A misplaced ledger makes the observation unavailable. Otherwise use
     {!Dated_jsonl.iter_all_entries_result}, including its partial-read rules. *)
+
+val projected_cancellation :
+  base_path:string -> keeper_name:string -> transition_id:string ->
+  (Keeper_event_queue_state.transition_receipt option, Dated_jsonl.read_error) result
+(** Look up a projected cancellation after its queue receipt was compacted.
+    The caller must check the receipt against the queue's exact witness. *)
 
 val store_dir : base_path:string -> keeper_name:string -> string
 (** Where rows are written and read, generation included. A reader that

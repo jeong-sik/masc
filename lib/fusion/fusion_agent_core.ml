@@ -168,8 +168,6 @@ let trace_event actor (event : Agent_core.Event_bus.event) =
   | Agent_core.Event_bus.TurnStarted _
   | Agent_core.Event_bus.TurnReady _
   | Agent_core.Event_bus.TurnCompleted _
-  | Agent_core.Event_bus.HandoffRequested _
-  | Agent_core.Event_bus.HandoffCompleted _
   | Agent_core.Event_bus.ElicitationCompleted _
   | Agent_core.Event_bus.ToolApprovalCompleted _
   | Agent_core.Event_bus.InferenceTelemetry _
@@ -202,55 +200,15 @@ let provider_error_detail ~runtime_id detail =
   let detail = String.trim detail in
   if String.equal runtime_id "" || String.equal detail "" then detail
   else
-    let unknown_prefix = "Provider 'unknown'" in
-    let runtime_provider_prefix = Printf.sprintf "Provider '%s'" runtime_id in
     let runtime_context_prefix = runtime_id ^ ": " in
-    if String.starts_with ~prefix:unknown_prefix detail then
-      runtime_provider_prefix
-      ^ String.sub detail (String.length unknown_prefix)
-          (String.length detail - String.length unknown_prefix)
-    else if String.starts_with ~prefix:runtime_provider_prefix detail
-            || String.starts_with ~prefix:runtime_context_prefix detail
-    then detail
+    if String.starts_with ~prefix:runtime_context_prefix detail then detail
     else Printf.sprintf "%s: %s" runtime_id detail
-
-let panel_failure_code (failure : Fusion_types.panel_failure) : string =
-  match failure with
-  | Fusion_types.Timeout -> "timeout"
-  | Fusion_types.Bridge_error _ -> "bridge_error"
-  | Fusion_types.Provider_error _ -> "provider_error"
-  | Fusion_types.Invalid_structured_response _ -> "invalid_structured_response"
-  | Fusion_types.Empty_response _ -> "empty_response"
-  | Fusion_types.Invalid_max_output_tokens _ -> "invalid_max_output_tokens"
-  | Fusion_types.Invalid_timeout_s _ -> "invalid_timeout_s"
-  | Fusion_types.Unknown_route _ -> "unknown_route"
-  | Fusion_types.Route_unavailable _ -> "route_unavailable"
 
 let panel_failure_detail ~runtime_id (failure : Fusion_types.panel_failure) : string =
   match failure with
   | Fusion_types.Timeout -> "timeout"
   | Fusion_types.Bridge_error detail -> Printf.sprintf "Bridge error: %s" detail
   | Fusion_types.Provider_error detail -> provider_error_detail ~runtime_id detail
-  | Fusion_types.Invalid_structured_response detail -> detail
-  | Fusion_types.Empty_response detail -> detail
-  | Fusion_types.Invalid_max_output_tokens n ->
-    Printf.sprintf "invalid max_output_tokens %d" n
-  | Fusion_types.Invalid_timeout_s s -> Printf.sprintf "invalid timeout_s %g" s
-  | Fusion_types.Unknown_route route ->
-    Printf.sprintf "route %s does not resolve to a loaded lane or runtime" route
-  | Fusion_types.Route_unavailable detail -> detail
-
-(* 이미 attribution된 실패를 재-attribution 없이 렌더한다. Provider_error의 detail은
-   실패 시점(panel attempt_of_result / build_agent)에 provider_error_detail
-   ~runtime_id:model(raw)로 정규화돼 있으므로, sink가 다시 runtime_id를 입히면
-   panelist(정체성, 예 "skeptic (claude)")가 "Provider '...'" 슬롯에 새거나 중복
-   prefix가 붙는다. panelist는 panel_answer.model/failed_model에만 두고
-   provider attribution은 detail 안에 이미 박혀 있는 raw model을 쓴다. *)
-let panel_failure_text (failure : Fusion_types.panel_failure) : string =
-  match failure with
-  | Fusion_types.Timeout -> "timeout"
-  | Fusion_types.Bridge_error detail -> Printf.sprintf "Bridge error: %s" detail
-  | Fusion_types.Provider_error detail -> detail
   | Fusion_types.Invalid_structured_response detail -> detail
   | Fusion_types.Empty_response detail -> detail
   | Fusion_types.Invalid_max_output_tokens n ->

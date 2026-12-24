@@ -45,19 +45,22 @@ export type ServerRead =
   | 'candle_ledger'
   /** A Keeper's purchase receipts, from the index the receipt worker publishes once it reaches the ledger's tip. */
   | 'candle_shop_receipts'
+  /** The finished turns that used a connected service, `Query.connectorTurns`. */
+  | 'connector_turns'
+  /** What the turn that took an answer did, `KeeperAskAnswered.turn` and `toolResults`. */
+  | 'ask_followup'
 
 type ReadsByName = Readonly<Record<string, readonly ServerRead[]>>
 
 /** `dashboard_observation_topic`: what a commit on the server changed for its readers. */
 export const TOPIC_READS: ReadsByName = {
   logs: [],
-  health: [],
   runtime_probe: [],
   attribution: [],
   keeper_row: ['pulse_keepers'],
   keeper_runtime_trace: [],
   keeper_sandbox: [],
-  keeper_turns: [],
+  keeper_turns: ['connector_turns', 'ask_followup'],
   keeper_memory_health: [],
   // A runtime input or the Keeper roster changed. The account list names the model of each Runtime
   // from runtime.toml.
@@ -75,7 +78,6 @@ export const TOPIC_READS: ReadsByName = {
   published_artifacts: [],
   artifact_checks: [],
   artifact_draft: [],
-  // Also sent when the server invalidates the Task execution snapshot.
   verification_requests: ['verification_requests', 'goals', 'tasks'],
   verification_rocq: [],
   activity: [],

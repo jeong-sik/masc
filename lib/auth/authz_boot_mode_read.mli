@@ -80,16 +80,15 @@ val multi_account_base_path : multi_account -> string
     its zone over this path and the log of {!multi_account_base_path}. *)
 val multi_account_external_store : multi_account -> string
 
-(** The clients that the installation registered at its login providers, as
-    [config.json] names them: the [google], the [github] and the [slack]
-    member, each [None] when the file has no such member. A client names the
-    environment variable of its secret and holds no secret. The [slack]
-    client signs no one in: a signed-in person links a Slack account with
-    it. *)
+(** The clients in [config.json]. A client names the environment variable
+    or file holding its secret. Slack links an account for someone already
+    signed in. [slack_apps] pairs each configured Slack app ID with the
+    client for its Keeper's owner registration. *)
 type login_clients =
   { google : Masc_domain.login_client option
   ; github : Masc_domain.login_client option
   ; slack : Masc_domain.login_client option
+  ; slack_apps : (string * Masc_domain.login_client) list
   }
 
 (** The login clients of the [config.json] that {!boot} judged. They come

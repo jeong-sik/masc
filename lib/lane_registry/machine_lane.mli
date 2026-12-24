@@ -17,3 +17,7 @@ val to_wire : t -> string
 val of_wire : string -> t option
 (** Inverse of {!to_wire}, derived from it over [all]: [None] for a name no
     machine has. A new constructor needs no second spelling here. *)
+
+val screen_tool_name : t -> string
+(** The tool of the machine's worker that reads the screen. Its published
+    answer is what other lanes, the inventory and the spectator show. *)

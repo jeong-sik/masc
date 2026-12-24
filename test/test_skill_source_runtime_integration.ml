@@ -113,6 +113,33 @@ let test_rejected_save_names_key_and_file () =
       (String_util.contains_substring detail "(file: /tmp/live/runtime.toml)")
 ;;
 
+(* The server runs on a file whose [skills] table is refused, and saves of
+   everything else go through on it. *)
+let test_a_save_that_leaves_broken_sources_alone_goes_through () =
+  let root = repo_root_from (Sys.getcwd ()) in
+  let source path =
+    Printf.sprintf
+      "\n[[skills.sources]]\nid = \"wrong\"\nanchor = \"base-path\"\npath = %S\naccess = \"read-only\"\n"
+      path
+  in
+  let seed = read_file (Filename.concat root "config/runtime.toml") in
+  let on_disk = seed ^ source "../escape" in
+  let path = Filename.temp_file "skill-save-" ".toml" in
+  Fun.protect
+    ~finally:(fun () -> Sys.remove path)
+    (fun () ->
+       Out_channel.with_open_bin path (fun out -> output_string out on_disk);
+       let save text = Runtime.validate_config_text ~runtime_config_path:path text in
+       (match save ("# edited\n" ^ on_disk) with
+        | Ok () -> ()
+        | Error detail -> fail ("refused for what the file had already: " ^ detail));
+       match save (seed ^ source "../elsewhere") with
+       | Ok () -> fail "another wrong source was taken"
+       | Error detail ->
+         check bool "the refusal names the sources" true
+           (String_util.contains_substring detail "skills.sources"))
+;;
+
 let with_workspace_dir prefix f =
   let base_path = Filename.temp_file prefix "" in
   Sys.remove base_path;
@@ -249,6 +276,8 @@ let () =
             test_seed_passes_save_precondition
         ; test_case "rejected save names key and file" `Quick
             test_rejected_save_names_key_and_file
+        ; test_case "a save that leaves broken sources alone goes through" `Quick
+            test_a_save_that_leaves_broken_sources_alone_goes_through
         ; test_case "boot warns with reason and file" `Quick
             test_boot_warns_with_reason_and_file
         ; test_case "publication logs each config state change once" `Quick

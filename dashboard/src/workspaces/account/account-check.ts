@@ -2,7 +2,7 @@
 // through the account, with one tool to call, and records a Runtime of the
 // person when the model answered and called it
 // (lib/server/server_setup_account_login.ml, `verify`). A Keeper of the
-// person runs only on such a Runtime. Account → 제공자 계정 sends the check
+// person runs only on such a Runtime. Account → 모델 계정 sends the check
 // (provider-accounts-tab.ts) and reads its answer here.
 
 import { isRecord } from '../../lib/type-guards'
@@ -12,16 +12,21 @@ import contract from './account-check-contract.json'
 
 export const checkPath = contract.path
 export const checkDeadlineMs = contract.waitMs
+/** Every effort a check can ask for, for a model nobody has named the efforts of. */
+export const everyEffort: readonly string[] = contract.efforts
 export type CheckFailure = keyof typeof contract.failures | 'unrecognised'
 
-/** What a check asks of the account (`Runtime_verification_account.request`).
-    A value nobody chose is sent as null. */
-export interface CheckRequest {
-  readonly provider_account_id: string
+/** What a check asks for. `null` leaves the effort or the switch to the service. */
+export interface CheckChoice {
   /** The name the service calls the model. */
   readonly model: string
   readonly effort: string | null
   readonly thinking: boolean | null
+}
+
+/** What a check sends (`Runtime_verification_account.request`). */
+export interface CheckRequest extends CheckChoice {
+  readonly provider_account_id: string
 }
 
 export type Checked =

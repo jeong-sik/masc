@@ -11,7 +11,7 @@ val phase_to_string : Keeper_state_machine_phase.phase -> string
 val phase_of_string :
   string -> Keeper_state_machine_phase.phase option
 val all_phases : Keeper_state_machine_phase.phase list
-type conditions = {
+type conditions = Keeper_state_machine_laws.conditions = {
   launch_pending : bool;
   fiber_alive : bool;
   operator_paused : bool;

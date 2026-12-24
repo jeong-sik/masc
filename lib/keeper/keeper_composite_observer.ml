@@ -54,6 +54,7 @@ type run_state =
     }
   | Waiting of {
       rs_queue_depth : int;
+      rs_head_arrived_at : float option;
       rs_last_skip : last_skip option;
     }
   | Suspended of Keeper_state_machine.phase
@@ -211,9 +212,17 @@ let run_state_of_entry (entry : Keeper_registry.registry_entry) ~last_skip
   | None ->
     match entry.phase with
     | Keeper_state_machine.Running ->
+      let queue = Atomic.get entry.event_queue in
+      let head_arrived_at =
+        match Keeper_event_queue.peek queue with
+        | Some source when source.arrived_at > 0. && Keeper_memory_time.displayable source.arrived_at ->
+          Some source.arrived_at
+        | Some _ | None -> None
+      in
       Waiting
         {
-          rs_queue_depth = Keeper_event_queue.length (Atomic.get entry.event_queue);
+          rs_queue_depth = Keeper_event_queue.length queue;
+          rs_head_arrived_at = head_arrived_at;
           rs_last_skip = last_skip;
         }
     | Offline | Draining | Paused | Stopped | Crashed | Restarting ->
@@ -234,11 +243,12 @@ let run_state_to_json (rs : run_state) : Yojson.Safe.t =
         "started_at", `Float rs_started_at;
         "active_tool_count", `Int rs_active_tool_count;
       ]
-  | Waiting { rs_queue_depth; rs_last_skip } ->
+  | Waiting { rs_queue_depth; rs_head_arrived_at; rs_last_skip } ->
     `Assoc
       [
         "kind", `String "waiting";
         "queue_depth", `Int rs_queue_depth;
+        "queue_head_arrived_at", Json_util.float_opt_to_json rs_head_arrived_at;
         "skip_reasons",
           (match rs_last_skip with
            | Some ls -> `List (List.map (fun r -> `String r) ls.ls_reasons)
@@ -369,7 +379,7 @@ let observe
     idle_seconds =
       (let last = entry.meta.runtime.usage.last_turn_ts in
        if last <= 0.0 then 0
-       else int_of_float (max 0.0 (Time_compat.now () -. last)));
+       else int_of_float (max 0.0 (ts -. last)));
     last_turn_ts = entry.meta.runtime.usage.last_turn_ts;
     fsm_guard_violations =
       Otel_metric_store.metric_total Otel_metric_store.metric_fsm_guard_violation

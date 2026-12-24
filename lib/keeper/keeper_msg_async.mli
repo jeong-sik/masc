@@ -110,30 +110,6 @@ type durable_active_inventory =
   ; record_errors : active_inventory_record_error list
   }
 
-(** Opaque evidence that the exact request's canonical terminal-partition
-    record is durably authoritative.  A proof is never constructed from
-    {!poll}: process memory may contain a visible but unconfirmed terminal
-    publication. *)
-type durable_terminal_proof
-
-type canonical_terminal_error =
-  | Canonical_terminal_absent
-  | Canonical_terminal_unreadable of string
-  | Canonical_terminal_access_rejected of access_rejection
-  | Canonical_terminal_runtime_active of request_status
-      (** The exact request still has process-local nonterminal ownership. *)
-  | Canonical_terminal_publication_ambiguous of request_status
-      (** A terminal value is visible in process memory, but its canonical
-          partition publication was not durably confirmed. *)
-  | Canonical_terminal_nonterminal of request_status
-  | Canonical_terminal_noncanonical_location of request_status
-
-val canonical_terminal_error_to_string : canonical_terminal_error -> string
-
-val durable_terminal_entry : durable_terminal_proof -> entry
-(** Read-only identity/status carried by a proof.  The proof constructor stays
-    private to this module. *)
-
 (** Exact read-time evidence of a canonical active-partition [Queued] record.
     It is not a reservation and does not exclude a later worker transition. *)
 type durable_queued_proof
@@ -265,25 +241,6 @@ type worker_abort_reason =
       ; reason : string
       }
 
-type settlement_durability =
-  | Durable
-  | Volatile_persistence_failure
-
-type settlement_origin =
-  | Transition_commit
-  | Canonical_reconciliation
-
-type worker_settlement =
-  | Status_settlement of
-      { entry : entry
-      ; durability : settlement_durability
-      ; origin : settlement_origin
-      }
-  | Settlement_projection_error of
-      { attempted_entry : entry
-      ; poll_result : load_result
-      }
-
 (** {1 Submit and poll} *)
 
 val server_background_switch : unit -> (Eio.Switch.t, submit_error) result
@@ -331,26 +288,14 @@ val server_background_switch : unit -> (Eio.Switch.t, submit_error) result
     delivery callback succeeds. Callback failures never escape to the server
     root switch.
 
-    [on_worker_settled] is invoked only for terminal truth that exact in-process
-    poll also returns: a durably committed entry, a typed volatile persistence
-    overlay, or an already-existing canonical durable terminal discovered
-    during an integrity conflict. The settlement carries that exact immutable
-    entry, so a projector never has to recover request, Keeper, BasePath, or
-    owner identity from an ambient mutable closure. Ambiguous durable evidence
-    carries the attempted entry beside the exact canonical lookup result; it
-    has no fabricated callback status. This is the single projection boundary
-    for SSE or other live terminal notifications. Projection exceptions are
-    observed and isolated from request truth. Structural cancellation still
-    propagates. After the physical request scope closes, terminal publication
-    and projection retire its switch registration even on exceptional exits.
-    Mutex acquisition for that bookkeeping cleanup is protected from ambient
-    cancellation; cleanup does not replace the canonical result, abort callback
-    or physical release boundary. *)
+    After the physical request scope closes, the terminal write retires its
+    switch registration even on exceptional exits. Mutex acquisition for that
+    cleanup is protected from ambient cancellation; cleanup does not replace
+    the canonical result, abort callback or physical release boundary. *)
 val submit
   :  ?request_context:(string * Yojson.Safe.t) list
   -> ?on_accepted:(string -> (unit, string) result)
   -> ?on_worker_aborted:(worker_abort_reason -> (unit, string) result)
-  -> ?on_worker_settled:(worker_settlement -> unit)
   -> background_sw:Eio.Switch.t
   -> base_path:string
   -> caller:string
@@ -375,7 +320,6 @@ val submit_worker_with_request_id
   :  ?request_context:(string * Yojson.Safe.t) list
   -> ?on_accepted:(string -> (unit, string) result)
   -> ?on_worker_aborted:(worker_abort_reason -> (unit, string) result)
-  -> ?on_worker_settled:(worker_settlement -> unit)
   -> background_sw:Eio.Switch.t
   -> base_path:string
   -> caller:string
@@ -389,7 +333,6 @@ val submit_with_request_id
   :  ?request_context:(string * Yojson.Safe.t) list
   -> ?on_accepted:(string -> (unit, string) result)
   -> ?on_worker_aborted:(worker_abort_reason -> (unit, string) result)
-  -> ?on_worker_settled:(worker_settlement -> unit)
   -> background_sw:Eio.Switch.t
   -> base_path:string
   -> caller:string
@@ -413,8 +356,8 @@ val load_canonical_request : base_path:string -> caller:string -> string -> load
     A live local owner serializes this read with its status publication before
     the request's store-transition lock is acquired. Atomic replacement by that
     owner cannot race the strict canonical file snapshot read.
-    A terminal status here is not proof of canonical terminal publication;
-    use [load_canonical_durable_terminal] before consuming a final result. *)
+    A terminal status here does not prove that the record has reached the
+    terminal directory. *)
 
 (** Read the canonical durable active partition without consulting process
     memory. Every regular [*.json] record uses the strict
@@ -428,31 +371,6 @@ val load_canonical_request : base_path:string -> caller:string -> string -> load
 val read_durable_active_inventory
   :  base_path:string
   -> (durable_active_inventory, active_inventory_store_error) result
-
-(** Exact O(1) canonical-disk lookup for a durably committed terminal request.
-    It checks only the request's terminal/active/legacy filenames; it never
-    inventories a partition.  Process-local nonterminal ownership and a visible
-    but unconfirmed terminal publication are distinct typed failures, so neither
-    can be mistaken for durable truth.  Corrupt, conflicting, nonterminal, and
-    noncanonical records remain in place for lane-local recovery. Like
-    [load_canonical_request], the read serializes with a live local owner's
-    status publication. *)
-val load_canonical_durable_terminal :
-  base_path:string ->
-  caller:string ->
-  string ->
-  (durable_terminal_proof, canonical_terminal_error) result
-
-val with_canonical_durable_terminal :
-  base_path:string ->
-  caller:string ->
-  string ->
-  f:(durable_terminal_proof -> 'a) ->
-  ('a, canonical_terminal_error) result
-(** Read canonical terminal evidence and consume it before releasing the same
-    request store-transition lock. Use this when an effect depends on the
-    observed terminal status, such as retiring a waiting notification.
-    [f] must not re-enter canonical request operations for the same request. *)
 
 val load_canonical_durable_queued :
   base_path:string ->
@@ -523,7 +441,6 @@ val worker_ownership_resolver
 
 (** {1 JSON output} *)
 
-val persistence_target_to_string : persistence_target -> string
 val status_to_string : request_status -> string
 val access_rejection_to_json : access_rejection -> Yojson.Safe.t
 val submit_error_to_json : submit_error -> Yojson.Safe.t
@@ -561,7 +478,6 @@ module For_testing : sig
     -> ?request_context:(string * Yojson.Safe.t) list
     -> ?on_accepted:(string -> (unit, string) result)
     -> ?on_worker_aborted:(worker_abort_reason -> (unit, string) result)
-    -> ?on_worker_settled:(worker_settlement -> unit)
     -> background_sw:Eio.Switch.t
     -> base_path:string
     -> caller:string

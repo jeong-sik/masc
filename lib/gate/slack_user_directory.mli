@@ -52,6 +52,13 @@ val create_with_config :
 val config : t -> config
 (** Resolved cache configuration. *)
 
+val user_info_for_display :
+  t -> user_id:string -> (Slack_rest_client.user_info_ok, Slack_rest_client.error) result option
+(** Like {!display_label}, but keeps the profile so a caller can check the
+    account and workspace before using a name. [Some (Error _)] reports a
+    fresh failure once. [None] means an empty ID or a failure still inside
+    this directory's failure TTL. *)
+
 val display_label : t -> user_id:string -> string option
 (** The user's display label by Slack's documented precedence
     ([profile.display_name], then [profile.real_name], then the legacy
@@ -73,7 +80,7 @@ type self = Connector_self_mention.t =
   | Bound_keeper of { bot_user_id : string; keeper_name : string }
 
 val render_text :
-  t ->
+  t option ->
   self:self ->
   ?known_keeper_of_bot:(string -> string option) ->
   ?remembered:(user_id:string -> string option -> string option) ->
@@ -87,11 +94,12 @@ val render_text :
     [bot_user_id] renders as [@keeper_name], then [known_keeper_of_bot] maps
     other open Keeper apps' bots to their Keeper names (RFC
     a-keeper-has-its-own-slack-app §3.4), before falling back to Slack's
-    supplied label or [users.info]. [remembered] is given what [users.info]
-    answered for a mention, [None] when it named nobody, and returns the name
-    to write: the host keeps the names it saw there and reads one back when
-    the lookup fails. [usergroup] names a group mention Slack left
-    unlabelled. A mention whose id cannot be resolved keeps its wire form. *)
+    supplied label or [users.info]. Without a directory [users.info] is not
+    asked. [remembered] is given what it answered for a mention, [None] when
+    it named nobody, and returns the name to write: the host keeps the names
+    it saw there and reads one back when there is no answer. [usergroup]
+    names a group mention Slack left unlabelled. A mention whose id cannot be
+    resolved keeps its wire form. *)
 
 val label_of_user_info : Slack_rest_client.user_info_ok -> string option
 (** Display precedence over one [users.info] record, exposed for unit

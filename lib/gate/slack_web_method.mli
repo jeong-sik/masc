@@ -8,7 +8,6 @@ type t =
   | Agents_sessions_rename
   | Agents_sessions_set_status
   | Apps_connections_open
-  | Assistant_threads_set_suggested_prompts
   | Auth_test
   | Bots_info
   | Chat_append_stream

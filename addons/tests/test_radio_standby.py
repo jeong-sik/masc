@@ -442,3 +442,84 @@ class StandbyTests(unittest.IsolatedAsyncioTestCase):
                                    track_id=local["id"], now=self.now)
         self.assertEqual((await self.tick(10))["track_id"], local["id"])
         self.assertEqual((await self.tick(30))["track_id"], alternate["id"])
+
+    async def test_restart_spot_streak_counts_only_standby_fill_spots(self):
+        from models import FillSource, PlayPurpose
+        from standby import Standby
+
+        def make_standby():
+            return Standby(
+                "main", self.store, self.config, self.voice,
+                music_dir=None, vault=None,
+                reserved_tracks=lambda *_: set(), recording_ids=lambda ids: ids,
+            )
+
+        t = self.now
+        # Seed a real standby spot first, followed by non-standby SPOT types lacking "station-" prefix.
+        first = self.store.enqueue_segment(kind=SegmentKind.SPOT, duration=5, speaker="station",
+                                           audio_file="standby-0.mp3", now=t)
+        self.store.start_segment(first["id"], t, fill=FillSource.STANDBY)
+        self.store.finish_segment(first["id"], now=t + 5)
+        t += 5
+
+        for idx, (audio, fill, category) in enumerate((
+            ("weather-abc.mp3", None, "weather"),
+            ("traffic-hash.mp3", None, "traffic"),
+            ("handover-1.mp3", None, "handover"),
+            ("theme-1.mp3", None, "opening"),
+            ("chime-seg.mp3", None, None),
+            ("fallback-hash.mp3", FillSource.STATION, "bumper"),
+        )):
+            seg = self.store.enqueue_segment(kind=SegmentKind.SPOT, duration=5, speaker="station",
+                                             audio_file=audio, now=t)
+            started = self.store.start_segment(seg["id"], t, fill=fill)
+            if category is not None:
+                purpose = PlayPurpose.FALLBACK if fill is FillSource.STATION else PlayPurpose.TRANSITION
+                self.store.record_station_play(started, category, None, None, purpose=purpose)
+            self.store.finish_segment(seg["id"], now=t + 5)
+            t += 5
+            self.assertEqual(make_standby().spot_streak, 0, f"non-standby spot {audio} corrupted spot_streak")
+
+        # Two consecutive standby spots at the tail must reconstruct spot_streak == 2.
+        for idx in range(2):
+            seg = self.store.enqueue_segment(kind=SegmentKind.SPOT, duration=5, speaker="station",
+                                             audio_file=f"standby-{idx + 1}.mp3", now=t)
+            self.store.start_segment(seg["id"], t, fill=FillSource.STANDBY)
+            self.store.finish_segment(seg["id"], now=t + 5)
+            t += 5
+        self.assertEqual(make_standby().spot_streak, 2)
+
+    async def test_live_and_restarted_spot_streak_agree_after_fallback_station_id(self):
+        from standby import Standby
+
+        buffer = self.air._buffer("main")
+        st = self.config.station
+        key = self.air._programme_key(st.channel("main"), self.now)
+        buffer.prepare(None, st, self.now, automatic=False, station_id_only=True)
+        await buffer.pending
+        started = buffer.station_id(st, self.now, until=None, programme_key=key, panel_blocks=lambda _: False)
+        self.assertIsNotNone(started)
+        self.assertFalse(started["standby_fill"])
+        reconstructed = Standby(
+            "main", self.store, self.config, self.voice,
+            music_dir=None, vault=None,
+            reserved_tracks=lambda *_: set(), recording_ids=lambda ids: ids,
+        )
+        self.assertEqual(buffer.spot_streak, 0)
+        self.assertEqual(buffer.spot_streak, reconstructed.spot_streak)
+
+    async def test_last_idle_call_records_typed_idle_call_reason(self):
+        from air_playout import IdleCallReason, _IdleCall
+
+        await self.tick()
+        idle_call = self.air._last_idle_call["main"]
+        self.assertIsInstance(idle_call, _IdleCall)
+        self.assertIs(idle_call.reason, IdleCallReason.IDLE)
+
+        await self.air.speak(actor="host-a", channel="main", text="Back again", consent=True)
+        await self.rendered()
+        await self.tick(6)
+        fill_call = self.air._last_idle_call["main"]
+        self.assertIsInstance(fill_call, _IdleCall)
+        self.assertIs(fill_call.reason, IdleCallReason.STATION_FILL)
+        self.assertNotEqual(fill_call.signal_id, idle_call.signal_id)

@@ -3,19 +3,15 @@
 // (lib/server/server_person_integrations.mli, `answer`): each provider of
 // runtime.toml the person may use, how it is connected (`login` through its
 // official client, `key` with an API key), and whether the server refuses its
-// calls. Account → 제공자 계정 lists them above the person's connected
-// accounts, so a person with no account yet sees what to connect instead of an
-// empty list.
+// calls. Account → 모델 계정 lists them below the accounts the person has
+// connected.
 
+import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import type { ReactElement } from 'react'
-import type { MultiAccountIntegration } from '../runtime/types'
+import type { MultiAccountIntegration, PersonIntegrationRefusal } from '../runtime/types'
 
 export type ConnectWay = 'login' | 'key'
-
-export type CallState =
-  | { readonly kind: 'allowed' }
-  | { readonly kind: 'refused'; readonly code: string | null }
 
 export interface PersonConnectRow {
   readonly integrationId: string
@@ -24,7 +20,8 @@ export interface PersonConnectRow {
   readonly ways: readonly ConnectWay[]
   /** Labels the server sent that this page does not know. Shown, not acted on. */
   readonly unknownWays: readonly string[]
-  readonly calls: CallState
+  /** Why the server calls no model with an account of it; null when it does. */
+  readonly refusal: PersonIntegrationRefusal | null
   /** The person already holds an account of this provider. */
   readonly connected: boolean
 }
@@ -38,12 +35,6 @@ function connectWayOf(label: string): ConnectWay | null {
     default:
       return null
   }
-}
-
-function callStateOf(integration: MultiAccountIntegration): CallState {
-  return integration.calls === 'refused'
-    ? { kind: 'refused', code: integration.refusal ?? null }
-    : { kind: 'allowed' }
 }
 
 export function personConnectRows(
@@ -63,34 +54,44 @@ export function personConnectRows(
       displayName: integration.display_name,
       ways,
       unknownWays,
-      calls: callStateOf(integration),
+      refusal: integration.calls === 'refused' ? integration.refusal : null,
       connected: connectedIntegrationIds.has(integration.integration_id),
     }
   })
 }
 
-/** The rows a person can connect with an API key now: the key way is offered
-    and the server does not refuse the provider's calls. */
-export function keyConnectableRows(rows: readonly PersonConnectRow[]): readonly PersonConnectRow[] {
-  return rows.filter((row) => row.calls.kind === 'allowed' && row.ways.includes('key'))
+/** Why the service cannot be connected, and what the person can do about it. */
+export function refusalWords(why: PersonIntegrationRefusal): string {
+  switch (why) {
+    case 'native_unpublished':
+      return resolveCopy({ ko: '서버가 아직 준비되지 않았습니다. 잠시 뒤 새로고침하세요.', en: 'The server is not ready yet. Refresh in a moment.' })
+    case 'native_tools_reach_other_homes':
+    case 'native_tools_reach_person_homes':
+      return resolveCopy({ ko: '이 클라이언트의 내장 도구가 다른 사람의 계정 파일을 읽을 수 있어 개인 계정으로 쓸 수 없습니다.', en: 'It cannot be used with a personal account, because its built-in tools could read the account files of other people.' })
+    case 'person_homes_unread':
+      return resolveCopy({ ko: '서버가 계정 폴더를 읽지 못해 쓸 수 없습니다. 관리자에게 알려 주세요.', en: 'It cannot be used now, because the server could not read the account folders. Tell its administrator.' })
+  }
 }
 
 export function PersonConnectList({
   rows,
   busy,
+  keyForm,
   onLogin,
   onKey,
 }: {
   readonly rows: readonly PersonConnectRow[]
   readonly busy: boolean
+  /** The form for a key, in the row of the service it is for. */
+  readonly keyForm: { readonly integrationId: string; readonly form: ReactElement } | null
   readonly onLogin: (integrationId: string) => void
   readonly onKey: (integrationId: string) => void
 }): ReactElement {
   return html`
     <div data-testid="person-connect-list" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-      <div style=${{ fontWeight: 600, fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>연결할 수 있는 구독</div>
+      <div style=${{ fontWeight: 600, fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>${resolveCopy({ ko: '연결할 수 있는 서비스', en: 'Services you can connect' })}</div>
       ${rows.length === 0
-        ? html`<div className="dtable-absent">이 서버의 runtime.toml 에 연결 가능한 제공자가 없습니다.</div>`
+        ? html`<div className="dtable-absent">${resolveCopy({ ko: '이 서버에는 연결할 수 있는 서비스가 없습니다. 관리자에게 문의하세요.', en: 'This server has no service to connect. Ask its administrator.' })}</div>`
         : rows.map((row) => html`
             <div
               key=${row.integrationId}
@@ -100,18 +101,19 @@ export function PersonConnectList({
               <div>
                 <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${row.displayName}</div>
                 <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                  ${row.integrationId}${row.connected ? ' · 연결됨' : ''}
-                  ${row.calls.kind === 'refused' ? ` · 서버가 호출을 거절합니다${row.calls.code ? ` (${row.calls.code})` : ''}` : ''}
-                  ${row.unknownWays.length > 0 ? ` · 모르는 연결 방식: ${row.unknownWays.join(', ')}` : ''}
+                  ${row.integrationId}${row.connected ? ` · ${resolveCopy({ ko: '연결됨', en: 'Connected' })}` : ''}
+                  ${row.unknownWays.length > 0 ? ` · ${resolveCopy({ ko: '모르는 연결 방식', en: 'Unknown way to connect' })}: ${row.unknownWays.join(', ')}` : ''}
                 </div>
+                ${row.refusal !== null && html`<div className="ap-muted">${refusalWords(row.refusal)}</div>`}
               </div>
-              ${row.calls.kind === 'allowed' && html`
+              ${row.refusal === null && html`
                 <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
                   ${row.ways.map((way) => way === 'login'
-                    ? html`<button key="login" type="button" className="btn-ghost" disabled=${busy} onClick=${() => onLogin(row.integrationId)}>로그인으로 연결</button>`
-                    : html`<button key="key" type="button" className="btn-ghost" disabled=${busy} onClick=${() => onKey(row.integrationId)}>API 키로 연결</button>`)}
+                    ? html`<button key="login" type="button" className="btn-ghost" disabled=${busy} onClick=${() => onLogin(row.integrationId)}>${resolveCopy({ ko: '로그인으로 연결', en: 'Connect by signing in' })}</button>`
+                    : html`<button key="key" type="button" className="btn-ghost" disabled=${busy} onClick=${() => onKey(row.integrationId)}>${resolveCopy({ ko: 'API 키로 연결', en: 'Connect with an API key' })}</button>`)}
                 </div>
               `}
+              ${row.refusal === null && keyForm?.integrationId === row.integrationId && keyForm.form}
             </div>
           `)}
     </div>

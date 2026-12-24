@@ -2614,6 +2614,49 @@ let read_event_log config =
   end else
     []
 
+(* The steps after a verdict's commit can take minutes, and a server that stops
+   during them runs none of the rest. *)
+let test_a_verdict_row_comes_before_its_follow_ups () =
+  with_test_env (fun config ->
+    let verdict_rows () =
+      List.length
+        (List.filter
+           (fun line ->
+             Workspace_task_loop_event.(
+               match of_json (Yojson.Safe.from_string line) with
+               | Event (Verdict _) -> true
+               | Event (Transition _) | Unreadable_loop_row | Not_a_loop_row -> false))
+           (read_event_log config))
+    in
+    let at_first_step = ref [] in
+    let previous =
+      Atomic.exchange Workspace_hooks.task_terminal_committed_fn
+        (fun _config ~actor:_ ~task:_ ->
+          at_first_step := verdict_rows () :: !at_first_step;
+          Workspace_hooks.Task_terminal_delivered)
+    in
+    Fun.protect
+      ~finally:(fun () -> Atomic.set Workspace_hooks.task_terminal_committed_fn previous)
+      (fun () ->
+        let _ = Workspace.add_task config ~title:"Judged Task" ~priority:1 ~description:"" in
+        let _ = Workspace.bind_session config ~agent_name:test_agent_a ~capabilities:[] () in
+        let _ = Workspace.claim_task_r config ~agent_name:test_agent_a ~task_id:"task-001" () in
+        let _ =
+          Workspace.transition_task_r config ~agent_name:test_agent_a ~task_id:"task-001"
+            ~action:Masc_domain.Submit_for_verification ~notes:"evidence attached" ()
+        in
+        let approved =
+          Workspace.commit_verdict_r config
+            ~authority:(Masc_domain.Human_operator { operator_id = "operator-test" })
+            ~verdict:Masc_domain.Verdict_approved
+            ~task_id:"task-001"
+            ~verification_id:(verification_id_for_task config "task-001")
+            ()
+        in
+        Alcotest.(check bool) "approved" true (Result.is_ok approved);
+        Alcotest.(check (list int)) "the row is there at the first step" [ 1 ] !at_first_step;
+        Alcotest.(check int) "the row is written once" 1 (verdict_rows ())))
+
 (** BUG-1: Workspace-scoped rejoin records event log *)
 let test_rejoin_event_log () =
   with_test_env (fun config ->
@@ -2817,6 +2860,14 @@ let with_descriptions description (backlog : Masc_domain.backlog) =
 let stored_descriptions config =
   List.map (fun (task : Masc_domain.task) -> task.description)
     (Workspace.read_backlog config).tasks
+
+let check_recovery_copy_is_current label config =
+  let copy =
+    Fs_compat.load_file (backlog_recovery_path config)
+    |> Yojson.Safe.from_string
+    |> Masc_domain.backlog_of_yojson
+  in
+  Alcotest.(check bool) label true (copy = Ok (Workspace.read_backlog config))
 
 (* Two fibers of one process share [node_id]. The second takes over the
    first's expired lease and commits; the first must not write its stale
@@ -3212,7 +3263,7 @@ let test_backlog_repair_writes_both_copies_inside_the_fence () =
 (* On the Memory backend [publish] is called directly, outside any fence,
    and the recovery write yields. The writer's fiber is cancelled right
    after its primary write. The primary is the commit point, so the
-   recovery copy, the task mutation observer and [after_commit] must all
+   recovery copy, the committed observer and [after_commit] must all
    still run, as they did before the recovery write moved into [publish]. *)
 let test_backlog_commit_settles_when_cancelled_after_primary () =
   with_memory_test_env (fun config ->
@@ -3231,13 +3282,11 @@ let test_backlog_commit_settles_when_cancelled_after_primary () =
       for _ = 1 to 5 do Eio.Fiber.yield () done;
       cancelled_between_copies := !cancel_sent
     in
-    let previous_observer = Atomic.get Workspace_hooks.on_task_mutation_fn in
-    Atomic.set Workspace_hooks.on_task_mutation_fn (fun () ->
-      incr observer_calls;
-      previous_observer ());
+    Workspace_backlog.install_committed_observer (fun ~base_path:_ ->
+      incr observer_calls);
     Fun.protect
       ~finally:(fun () ->
-        Atomic.set Workspace_hooks.on_task_mutation_fn previous_observer)
+        Workspace_backlog.install_committed_observer (fun ~base_path:_ -> ()))
       (fun () ->
         with_copy_writes_hook hook (fun () ->
           match
@@ -3258,12 +3307,8 @@ let test_backlog_commit_settles_when_cancelled_after_primary () =
       1 !hook_calls;
     Alcotest.(check (list string)) "the primary commit is stored"
       [ "committed" ] (stored_descriptions config);
-    (match Workspace.observe_copy_consistency config (Workspace.read_backlog config) with
-     | Workspace.Copies_consistent -> ()
-     | Workspace.Copies_unavailable errors ->
-       Alcotest.failf "the recovery copy was left behind the commit: %s"
-         (String.concat "; " errors));
-    Alcotest.(check int) "the task mutation observer ran once" 1 !observer_calls;
+    check_recovery_copy_is_current "the recovery copy holds the commit" config;
+    Alcotest.(check int) "the committed observer ran once" 1 !observer_calls;
     Alcotest.(check int) "after_commit ran once" 1 !after_commit_calls;
     Alcotest.(check bool)
       "the cancellation arrived while the writer was between its copies"
@@ -3286,16 +3331,14 @@ let test_backlog_repair_settles_when_cancelled_after_copies () =
     let cancel_sent = ref false in
     let observer_calls = ref 0 in
     let observer_completed = ref false in
-    let previous_observer = Atomic.get Workspace_hooks.on_task_mutation_fn in
-    Atomic.set Workspace_hooks.on_task_mutation_fn (fun () ->
+    Workspace_backlog.install_committed_observer (fun ~base_path:_ ->
       incr observer_calls;
       Eio.Promise.resolve observer_started_r ();
       for _ = 1 to 5 do Eio.Fiber.yield () done;
-      observer_completed := true;
-      previous_observer ());
+      observer_completed := true);
     Fun.protect
       ~finally:(fun () ->
-        Atomic.set Workspace_hooks.on_task_mutation_fn previous_observer)
+        Workspace_backlog.install_committed_observer (fun ~base_path:_ -> ()))
       (fun () ->
         match
           Eio.Switch.run (fun sw ->
@@ -3307,16 +3350,10 @@ let test_backlog_repair_settles_when_cancelled_after_copies () =
         with
         | () -> Alcotest.fail "the repair's switch was not cancelled"
         | exception Exit -> ());
-    Alcotest.(check int) "the task mutation observer ran once" 1 !observer_calls;
+    Alcotest.(check int) "the committed observer ran once" 1 !observer_calls;
     Alcotest.(check bool)
       "the observer completed despite the cancellation" true !observer_completed;
-    (match
-       Workspace.observe_copy_consistency config (Workspace.read_backlog config)
-     with
-     | Workspace.Copies_consistent -> ()
-     | Workspace.Copies_unavailable errors ->
-       Alcotest.failf "the recovery copy was left behind the repair: %s"
-         (String.concat "; " errors));
+    check_recovery_copy_is_current "the recovery copy holds the repair" config;
     Alcotest.(check bool) "the cancellation was sent" true !cancel_sent)
 
 (* What separates a malformed backlog from an absent one: the decode was
@@ -3645,6 +3682,8 @@ let () =
     (* === Lifecycle Bug Fix Tests (#1655) === *)
     "lifecycle_bugs", [
       Alcotest.test_case "BUG-1: rejoin event log" `Quick test_rejoin_event_log;
+      Alcotest.test_case "a verdict row comes before its follow-ups" `Quick
+        test_a_verdict_row_comes_before_its_follow_ups;
     ];
 
     (* === BUG-006: Task identity mismatch (unsuffixed keeper name) === *)

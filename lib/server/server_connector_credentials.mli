@@ -38,6 +38,11 @@ val write_discord_bot_token :
 (** Atomically write [bot_token] to {!discord_credentials_file} with [0o600]
     permissions and update {!Env_config_discord.configure_file_token}. *)
 
+val write_discord_bot_token_for_next_start :
+  base_path:string -> bot_token:string -> (unit, write_error) result
+(** Write the same file and tell nobody: this process goes on with the token it
+    has, or with none. *)
+
 val delete_discord_bot_token : base_path:string -> (bool, string) result
 (** Remove {!discord_credentials_file} (ignoring [ENOENT]) and clear
     {!Env_config_discord.configure_file_token}. Returns [Ok true] if a file
@@ -46,6 +51,11 @@ val delete_discord_bot_token : base_path:string -> (bool, string) result
 val read_telegram_bot_token : base_path:string -> (string option, string) result
 val write_telegram_bot_token :
   base_path:string -> bot_token:string -> (unit, write_error) result
+
+val write_telegram_bot_token_for_next_start :
+  base_path:string -> bot_token:string -> (unit, write_error) result
+(** As {!write_discord_bot_token_for_next_start}. *)
+
 val delete_telegram_bot_token : base_path:string -> (bool, string) result
 
 (** Typed boot-time loader errors for [[discord]], [[telegram]], and

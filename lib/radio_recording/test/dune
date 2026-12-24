@@ -1,6 +1,6 @@
 (test
  (name test_radio_recording)
- (libraries alcotest masc.radio_recording))
+ (libraries alcotest masc.radio_recording masc.radio_recording_laws))
 
 (env
  (_

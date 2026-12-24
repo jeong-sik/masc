@@ -5,9 +5,9 @@
     unable to answer, so the save route asks Slack first and changes nothing
     unless both tokens are accepted.
 
-    Each token is asked once, with the call the app itself makes first when it
-    starts: [auth.test] for the bot token, then [apps.connections.open] for
-    the app-level token. Nothing is retried: the caller is an HTTP request. *)
+    Each Slack method runs at most once. Bot identity comes from [auth.test]
+    and [bots.info]. The URL obtained with [apps.connections.open] goes
+    directly to the gateway, where the socket hello still checks the pair. *)
 
 type token =
   | App_token
@@ -21,19 +21,32 @@ type failure =
       (** Nothing from Slack to go by: the network, a rate limit, a failure on
           Slack's side, or an answer that could not be read. *)
 
-(** The two questions, as Slack answers them. *)
 type slack =
-  { ask_bot : bot_token:string -> (unit, Slack_app.slack_call_error) result
-  ; ask_app : app_token:string -> (unit, Slack_app.slack_call_error) result
+  { ask_bot : bot_token:string -> (Server_slack_open_call.checked_bot, Slack_app.slack_call_error) result
+  ; ask_app : app_token:string -> (string, Slack_app.slack_call_error) result
   }
 
-val slack_api : clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> slack
-(** Slack itself: [auth.test] and [apps.connections.open], each bounded by its
-    request timeout. *)
+type checked = private
+  { keeper_name : string
+  ; tokens : Server_slack_keeper_apps.tokens
+  ; bot : Server_slack_open_call.checked_bot
+  ; opening : Slack_socket_client.opening
+  }
+(** One assignment to save and start. Only the two supplied tokens and
+    the app ID verified by Slack belong in the private app file. *)
 
-val check : slack -> app_token:string -> bot_token:string -> (unit, failure) result
-(** Bot token first. The app token is not asked when the bot token already
-    failed. *)
+type refusal =
+  | Token of failure
+  | Already_assigned of string
+  | Identification_pending
+
+val slack_api : clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> slack
+
+val check :
+  ?other_reservations:(string * string) list ->
+  slack -> keeper_name:string -> Server_slack_keeper_apps.tokens -> (checked, refusal) result
+(** Bot token first. A known app conflict cannot open a second socket or
+    replace an unrelated app file. Check again after the network call. *)
 
 val failure_message : failure -> string
 (** One line for an operator. Never contains a token. *)

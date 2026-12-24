@@ -1250,6 +1250,45 @@ let test_scene_raster_retention () =
     (Store.image latest ~version_id:latest_id = Ok ("image/png", "new-raster"))
 ;;
 
+let test_postcard_store_rejects_non_v2_schema () =
+  let module Store = Keeper_memory_postcard_store in
+  with_fixture @@ fun ~base_path ~router:_ ~fx:_ ~admin:_ ~worker:_ ->
+  let memory_id = Types.memory_id_of_claim personal_claim in
+  let version_id = "2b1e39f7-4f86-45dc-95dc-5f0d64652f11" in
+  let store =
+    require_ok (fun _ -> "invalid memory scope")
+      (Store.scope ~base_path ~keeper:keeper_name ~memory_id)
+  in
+  let masc_dir = Common.masc_dir_from_base_path ~base_path in
+  let postcards_dir = Filename.concat masc_dir Store.dirname in
+  let keeper_dir = Filename.concat postcards_dir keeper_name in
+  (try Unix.mkdir postcards_dir 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+  (try Unix.mkdir keeper_dir 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+  let db_path = Filename.concat keeper_dir "editions.sqlite3" in
+  let db = Sqlite3.db_open db_path in
+  Fun.protect
+    ~finally:(fun () -> ignore (Sqlite3.db_close db : bool))
+    (fun () ->
+       match
+         Sqlite3.exec
+           db
+           "CREATE TABLE versions (memory TEXT NOT NULL, version TEXT NOT NULL, mime TEXT NOT NULL, image BLOB NOT NULL, UNIQUE (memory, version));\n\
+            CREATE TABLE selection (memory TEXT PRIMARY KEY NOT NULL, version TEXT NOT NULL);\n\
+            PRAGMA user_version = 1;"
+       with
+       | rc when Sqlite3.Rc.is_success rc -> ()
+       | rc -> fail ("seed v1 db failed: " ^ Sqlite3.Rc.to_string rc));
+  check bool "list rejects non-v2 schema" true (Store.list store = Error Store.Store_failure);
+  check bool "generation_status rejects non-v2 schema" true
+    (Store.generation_status store ~version_id = Error Store.Store_failure);
+  check bool "reserve rejects non-v2 schema without migrating" true
+    (Store.reserve store ~version_id = Error Store.Store_failure);
+  check bool "select rejects non-v2 schema" true
+    (Store.select store ~version_id = Error Store.Store_failure);
+  check bool "image rejects non-v2 schema" true
+    (Store.image store ~version_id = Error Store.Store_failure)
+;;
+
 (* The client says nothing was written only for the codes it names. This holds
    one of them to what the route really answers. *)
 let test_the_terminal_client_reads_a_write_no_writer_got () =
@@ -2244,6 +2283,7 @@ let () =
   run "Keeper personal memory read"
     [ ( "route"
       , [ test_case "scene cache retains charged moment receipts" `Quick test_scene_raster_retention
+        ; test_case "postcard store rejects non-v2 schema" `Quick test_postcard_store_rejects_non_v2_schema
         ; test_case "re-added fact after folding" `Quick test_folded_retraction_on_facts_route
         ; test_case "foreign retraction after start" `Quick (test_disconnected_retraction ~checkpoint:false)
         ; test_case "foreign retraction after checkpoint" `Quick (test_disconnected_retraction ~checkpoint:true)

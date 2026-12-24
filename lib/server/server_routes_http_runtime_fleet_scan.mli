@@ -5,11 +5,6 @@ type paused_keeper_scan = {
   read_errors : (string * string) list;
 }
 val sorted_unique_strings : String.t list -> String.t list
-val effective_autoboot_enabled :
-  ?profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
-  Workspace.config ->
-  string ->
-  Keeper_meta_contract.keeper_meta -> bool
 type pause_kind = Keeper_activation_readiness.pause_kind =
   | Active
   | Operator_paused
@@ -93,7 +88,6 @@ type keeper_phase_snapshot = {
   running_names : string list;
   recovering_names : string list;
   configuration_blocked_names : string list;
-  official_client_recovery_required_names : string list;
 }
 val keeper_phase_snapshot : ?base_path:string -> unit -> keeper_phase_snapshot
 type keeper_execution_owner = {
@@ -131,3 +125,10 @@ val keeper_fleet_safety_health_json :
   Yojson.Safe.t
 (** The active-task owner scan answers from [meta_reading]. [None] is a
     server with no workspace state, which has no backlog to scan. *)
+
+val fleet_stream_reading : Workspace.config -> Fleet_stream.fleet
+(** One measurement of the fleet for the fleet stream: the grade, the counts
+    and the operator flag of {!keeper_fleet_safety_health_json}, without its
+    names, task rows and settings. Profiles come from the directory's shared
+    snapshot rather than each Keeper's live load. Reads files, so it belongs
+    on a pool worker. *)

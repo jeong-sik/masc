@@ -11,13 +11,15 @@ import {
   ownSteps,
   seatName,
   serviceNamed,
+  type Caller,
   type ModelAccount,
   type ModelSettings,
   type ModelStep,
   type SeatName,
 } from './model-types'
 
-export type AccountField = 'enabled' | 'label' | 'max_concurrent'
+/** `there` is whether there is an account of the name. */
+export type AccountField = 'enabled' | 'label' | 'max_concurrent' | 'there'
 
 /** What an edit is about. */
 export type Target =
@@ -46,30 +48,28 @@ export type Part =
   /** Who goes by one order. */
   | { readonly kind: 'users'; readonly order: string }
 
-export function sameTarget(a: Target, b: Target): boolean {
-  return JSON.stringify(a) === JSON.stringify(b)
-}
+/** Where the screen speaks of something: at the card that stands for it, or at the foot of the screen when none does. */
+export type Spot = 'foot' | `${'order' | 'job' | 'seat' | 'service' | 'account'} ${string}`
 
-/**
- * Whether an edit that is not saved stays on the screen. An order, a job, a seat and the accounts of a service are
- * things a person goes on changing, and a refusal names one of their steps: they stay the way the person left them,
- * and the next change goes on top. Any other edit is one choice. It goes back, and the next choice takes its place.
- */
-export function staysOnScreen(target: Target): boolean {
+export function spotOf(target: Target): Spot {
   switch (target.kind) {
     case 'order':
-    case 'job':
-    case 'seat':
-    case 'service':
-      return true
     case 'order_name':
+      return `order ${target.order}`
+    case 'job':
+      return `job ${target.job}`
+    case 'seat':
+      return `seat ${target.seat}`
+    case 'service':
+      return `service ${target.service}`
     case 'account':
+      return `account ${target.account}`
     case 'keepers':
     case 'default':
     case 'spare':
     case 'cap':
     case 'model':
-      return false
+      return 'foot'
   }
 }
 
@@ -93,6 +93,8 @@ function readField(account: ModelAccount, field: AccountField): unknown {
       return account.label
     case 'max_concurrent':
       return account.maxConcurrent
+    case 'there':
+      return true
   }
 }
 
@@ -140,7 +142,7 @@ function readPart(part: Part, settings: ModelSettings): unknown {
     case 'cap':
       return settings.contextCap
     case 'model':
-      return placesOfModel(settings, part.service, part.model)
+      return placesOfModel(settings, part.service, part.model).map((place) => [place.in, stepBody(place.step)])
     case 'offer': {
       const offer = offerOf(settings, part.service, part.model)
       return offer && [offer.window ?? null, offer.takesTools]
@@ -148,27 +150,73 @@ function readPart(part: Part, settings: ModelSettings): unknown {
   }
 }
 
-export interface ModelPlace {
-  readonly in: { readonly kind: 'order' | 'job'; readonly name: string; readonly step: number } | { readonly kind: 'seat'; readonly seat: SeatName }
-  readonly effort: string | null
-  readonly request: ModelStep['request']
+/**
+ * The accounts that go into a part when it is written as it stands in these settings. The server turns down a change that
+ * names an account it does not have.
+ */
+export function accountsNamed(part: Part, settings: ModelSettings): readonly string[] {
+  const own = (steps: readonly ModelStep[]) => steps.flatMap(({ ownAccounts }) => ownAccounts ?? [])
+  switch (part.kind) {
+    case 'account':
+      return [part.account]
+    case 'service': {
+      const service = serviceNamed(settings, part.service)
+      return service ? accountsInOrder(service).map(({ name }) => name) : []
+    }
+    case 'order':
+      return own(orderNamed(settings, part.order)?.steps ?? [])
+    case 'job':
+      return own(settings.jobs.filter(({ name }) => name === part.job).flatMap(ownSteps))
+    case 'seat':
+      return own(settings.media.flatMap(({ seat, step }) => (step && seatName(seat) === part.seat ? [step] : [])))
+    case 'model':
+      return own(placesOfModel(settings, part.service, part.model).map(({ step }) => step))
+    case 'order_name':
+    case 'users':
+    case 'keepers':
+    case 'set_apart':
+    case 'default':
+    case 'spare':
+    case 'cap':
+    case 'offer':
+      return []
+  }
 }
 
-/** Every step that calls one model, in the order the screen shows them. */
-export function placesOfModel(settings: ModelSettings, service: string, model: string): readonly ModelPlace[] {
-  const inChain = (kind: 'order' | 'job') => (chain: { readonly name: string; readonly steps: ModelSettings['orders'][number]['steps'] }) =>
-    chain.steps.flatMap((step, index): ModelPlace[] =>
-      step.service === service && step.model === model
-        ? [{ in: { kind, name: chain.name, step: index }, effort: step.effort ?? null, request: step.request }]
-        : [])
+export type PlaceIn =
+  | { readonly kind: 'order' | 'job'; readonly name: string; readonly step: number }
+  | { readonly kind: 'seat'; readonly seat: SeatName }
+
+/** One step that calls a model, by where it stands. */
+export interface ModelPlace {
+  readonly in: PlaceIn
+  readonly step: ModelStep
+}
+
+/** Every step there is, in the order the screen shows them. */
+export function everyPlace(settings: ModelSettings): readonly ModelPlace[] {
+  const inChain = (kind: 'order' | 'job', name: string, steps: readonly ModelStep[]) =>
+    steps.map((step, index): ModelPlace => ({ in: { kind, name, step: index }, step }))
   return [
-    ...settings.orders.flatMap(inChain('order')),
-    ...settings.jobs.map((job) => ({ name: job.name, steps: ownSteps(job) })).flatMap(inChain('job')),
-    ...settings.media.flatMap((entry): ModelPlace[] => {
-      const seat = seatName(entry.seat)
-      return seat !== null && entry.step?.service === service && entry.step.model === model
-        ? [{ in: { kind: 'seat', seat }, effort: entry.step.effort ?? null, request: entry.step.request }]
-        : []
+    ...settings.orders.flatMap(({ name, steps }) => inChain('order', name, steps)),
+    ...settings.jobs.flatMap((job) => inChain('job', job.name, ownSteps(job))),
+    ...settings.media.flatMap(({ seat: at, step }): ModelPlace[] => {
+      const seat = seatName(at)
+      return seat !== null && step ? [{ in: { kind: 'seat', seat }, step }] : []
     }),
   ]
+}
+
+/** Those that call one model. */
+export const placesOfModel = (settings: ModelSettings, service: string, model: string): readonly ModelPlace[] =>
+  everyPlace(settings).filter(({ step }) => step.service === service && step.model === model)
+
+export const callerSpot = (caller: Caller): Spot => (caller.kind === 'seat' ? `seat ${caller.seat}` : `${caller.kind} ${caller.name}`)
+
+/** What calls one model, each once. */
+export function callersOf(settings: ModelSettings, service: string, model: string): readonly Caller[] {
+  const callers = placesOfModel(settings, service, model).map((place): Caller =>
+    (place.in.kind === 'seat' ? place.in : { kind: place.in.kind, name: place.in.name }))
+  const spots = callers.map(callerSpot)
+  return callers.filter((_, index) => spots.indexOf(spots[index] ?? 'foot') === index)
 }

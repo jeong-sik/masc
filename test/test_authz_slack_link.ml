@@ -191,13 +191,13 @@ let proof account = Slack_account.of_id_token (identity account)
 let link ?(draw = drawing [ "link-1" ]) ?(account = alice_account) t ~person =
   match Sl.link t.zone ~person ~draw (proof account) with
   | Ok link_id -> link_id
-  | Error error -> Alcotest.failf "no link was written: %s" (Sl.error_to_string error)
+  | Error error -> Alcotest.failf "no link was written: %s" (Authz_write.error_to_string error)
 ;;
 
 let unlink t ~person link_id =
   match Sl.unlink t.zone ~person link_id with
   | Ok () -> ()
-  | Error error -> Alcotest.failf "the unlink was refused: %s" (Sl.error_to_string error)
+  | Error error -> Alcotest.failf "the unlink was refused: %s" (Authz_write.error_to_string error)
 ;;
 
 let admin_writes t event =
@@ -248,8 +248,8 @@ let unlink_intent link_id =
 (* The reason the state gave, or a failure for anything else. *)
 let state_refusal = function
   | Ok (_ : Slack_link_id.t) -> Alcotest.fail "the zone took the record"
-  | Error (Sl.Commit_failed (Z.Refused refusal)) -> Authz_state.refusal_to_string refusal
-  | Error error -> Alcotest.failf "another error: %s" (Sl.error_to_string error)
+  | Error (Authz_write.Commit_failed (Z.Refused refusal)) -> Authz_state.refusal_to_string refusal
+  | Error error -> Alcotest.failf "another error: %s" (Authz_write.error_to_string error)
 ;;
 
 let skip_for_superuser () = if Unix.geteuid () = 0 then Alcotest.skip ()
@@ -301,8 +301,8 @@ let an_unlink_frees_the_account () =
     let link_id = link t ~person:t.admin in
     (match Sl.unlink t.zone ~person:member_id link_id with
      | Ok () -> Alcotest.fail "another person unlinked the link"
-     | Error (Sl.Commit_failed (Z.Refused _)) -> ()
-     | Error error -> Alcotest.failf "another error: %s" (Sl.error_to_string error));
+     | Error (Authz_write.Commit_failed (Z.Refused _)) -> ()
+     | Error error -> Alcotest.failf "another error: %s" (Authz_write.error_to_string error));
     unlink t ~person:t.admin link_id;
     Alcotest.(check string) "after the unlink" (refused Sl.Not_linked) (acts t);
     Alcotest.(check bool)
@@ -349,7 +349,7 @@ let a_taken_id_is_drawn_again () =
             ~draw:(drawing [ "link-1"; "link-1"; "link-1" ])
             (proof bob_account)));
     match Sl.link t.zone ~person:t.admin ~draw:(drawing [ "" ]) (proof bob_account) with
-    | Error (Sl.Id_not_drawn Authz_id.Empty) -> ()
+    | Error (Authz_write.Id_not_drawn Authz_id.Empty) -> ()
     | Ok _ | Error _ -> Alcotest.fail "an empty id was not refused")
 ;;
 
@@ -357,6 +357,27 @@ let reopen t =
   match Z.open_at_start ~changes:None ~now_ms ~log_path:t.log_path ~store_path:t.store_path with
   | Ok zone -> { t with zone }
   | Error error -> Alcotest.failf "zone not reopened: %s" (Z.open_error_to_string error)
+;;
+
+let registration_cannot_disappear_on_restore () =
+  with_installation (fun t ->
+    let engine_name = get (Engine_name.of_string "luna") in
+    get (Authz_keeper.register_operator t.zone ~author:Author.Local_operator engine_name);
+    ignore (link t ~person:t.admin);
+    let before = read_file t.log_path in
+    let registration =
+      get (Sl.register_owner t.zone ~person:t.admin ~engine_name
+         ~app_id:(get (Slack_app_id.of_string "A1"))
+        ~guard:(fun _ ~at_ms:_ -> Ok ()) ~draw:(drawing []) (proof alice_account))
+    in
+    Alcotest.(check bool) "registered" true (Result.is_ok registration);
+    let after = reopen t in
+    Alcotest.(check bool) "registered after restart" true
+      (Option.is_some (Authz_state.slack_owner (Z.snapshot after.zone).state engine_name));
+    Out_channel.with_open_bin t.log_path (fun ch -> output_string ch before);
+    let restored = reopen t in
+    Alcotest.(check bool) "pre-registration history cannot be trusted" true
+      (Result.is_error (Z.read restored.zone)))
 ;;
 
 (* An unlink whose record cannot be appended: the log is read-only while the
@@ -373,13 +394,23 @@ let a_blocked_link_acts_as_nobody () =
       (fun () ->
         match Sl.unlink t.zone ~person:t.admin link_id with
         | Ok () -> Alcotest.fail "the read-only log took the record"
-        | Error (_ : Sl.error) -> ());
+        | Error (_ : Authz_write.error) -> ());
     let t = reopen t in
     Alcotest.(check int)
       "live in the state"
       1
       (List.length (Authz_state.slack_links_of (Z.snapshot t.zone).state t.admin));
     Alcotest.(check string) "blocked" (refused (Sl.Link_revocation_pending t.admin)) (acts t);
+    let engine_name = get (Engine_name.of_string "luna") in
+    get (Authz_keeper.register_operator t.zone ~author:Author.Local_operator engine_name);
+    (match Sl.register_owner t.zone ~person:t.admin ~engine_name
+         ~app_id:(get (Slack_app_id.of_string "A1"))
+       ~guard:(fun _ ~at_ms:_ -> Ok ()) ~draw:(drawing []) (proof alice_account) with
+     | Error (Authz_write.Commit_failed (Z.Refused (Authz_state.Revocation_pending (Subject.Slack_link id))))
+       when Slack_link_id.equal link_id id -> ()
+     | Ok _ | Error _ -> Alcotest.fail "pending unlink must block owner registration");
+    Alcotest.(check bool) "no permanent reservation" true
+      (Option.is_none (Authz_slack_link_state.registration (Z.snapshot t.zone).state.slack_links engine_name));
     unlink t ~person:t.admin link_id;
     Alcotest.(check string) "unlinked at last" (refused Sl.Not_linked) (acts t))
 ;;
@@ -428,7 +459,7 @@ let a_stopped_zone_lets_no_account_act () =
       Out_channel.output_string channel "{}\n");
     (match Sl.link t.zone ~person:t.admin ~draw:(drawing [ "link-2" ]) (proof bob_account) with
      | Ok (_ : Slack_link_id.t) -> Alcotest.fail "the zone wrote over a log another writer moved"
-     | Error (_ : Sl.error) -> ());
+     | Error (_ : Authz_write.error) -> ());
     Alcotest.(check int)
       "live in the snapshot"
       1
@@ -462,6 +493,7 @@ let () =
         ; Alcotest.test_case "an unlink" `Quick an_unlink_frees_the_account
         ; Alcotest.test_case "an active owner" `Quick the_owner_must_be_active
         ; Alcotest.test_case "a taken id" `Quick a_taken_id_is_drawn_again
+        ; Alcotest.test_case "restore before registration" `Quick registration_cannot_disappear_on_restore
         ; Alcotest.test_case "a blocked link" `Quick a_blocked_link_acts_as_nobody
         ; Alcotest.test_case "a blocked owner" `Quick the_account_of_a_blocked_owner_acts_as_nobody
         ; Alcotest.test_case "a stopped zone" `Quick a_stopped_zone_lets_no_account_act

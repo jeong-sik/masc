@@ -8,9 +8,9 @@ type key = string * Grant.t option
 
 type t = {
   blobs : Blobs.t;
-  kept : (key, Request.t * Read_result.t) Hashtbl.t;
-  wholes : (key, Read_result.answer) Hashtbl.t;
-  sources : (string, string option) Hashtbl.t;
+  kept : (key, string * Read_result.t) Hashtbl.t;
+  wholes : (key * string list, Read_result.answer) Hashtbl.t;
+  routes : (string, Request.t) Hashtbl.t;
 }
 
 type error =
@@ -18,23 +18,22 @@ type error =
 
 let ( let* ) = Result.bind
 
-let create blobs = { blobs; kept = Hashtbl.create 64; wholes = Hashtbl.create 8; sources = Hashtbl.create 64 }
-
-let all parse items =
-  let rec go read = function
-    | [] -> Ok (List.rev read)
-    | item :: rest -> let* value = parse item in go (value :: read) rest in
-  go [] items
+let create blobs = { blobs; kept = Hashtbl.create 64; wholes = Hashtbl.create 8; routes = Hashtbl.create 64 }
 
 let grant_of grants source = List.find_opt (fun (grant : Grant.t) -> Some grant.source_id = source) grants
 
 (* The fields of a kept read's body. *)
-let kept blobs digest =
-  let* body = Blobs.read blobs digest in
+let fields_of digest encoded =
+  let* body = Blobs.decode encoded in
+  let* () = Blobs.verify encoded body in
   match body with
   | `Assoc fields -> Ok fields
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     Error (`Log_error ("the kept read " ^ digest ^ " is not an object"))
+
+let kept blobs digest =
+  let* encoded = Blobs.load blobs digest in
+  fields_of digest encoded
 
 let field digest fields key =
   match List.assoc_opt key fields with
@@ -45,73 +44,101 @@ let kept_result blobs digest =
   let* fields = kept blobs digest in
   field digest fields "result"
 
-let kept_request blobs digest =
-  let* fields = kept blobs digest in
-  let* request = field digest fields "request" in
-  Request.of_json request
-
-(* A kept body parsed again. It parsed when it was delivered, so one that
-   does not now is not this package's history. *)
-let parsed pages digest grants =
-  let* fields = kept pages.blobs digest in
-  let* request = field digest fields "request" in
-  let* request = Request.of_json request in
+let entry digest encoded =
+  let* fields = fields_of digest encoded in
+  let* raw = field digest fields "request" in
+  let* request = Request.of_json raw in
   let* result = field digest fields "result" in
+  Ok (request, result)
+
+let parse digest grants (request, result) =
   match Read_result.parse request result grants with
   | Ok (parsed, material) -> Ok (request, parsed, material)
   | Error (`Invalid_result problem) -> Error (`Log_error ("the kept read " ^ digest ^ " does not parse: " ^ problem))
 
-let summary pages digest grants =
-  let cached = match Hashtbl.find_opt pages.sources digest with
-    | Some source -> Hashtbl.find_opt pages.kept (digest, grant_of grants source)
-    | None -> None in
-  match cached with
-  | Some kept -> Ok kept
-  | None ->
-    let* request, result, _ = parsed pages digest grants in
-    let source = Request.source_id request in
-    Hashtbl.replace pages.sources digest source;
-    Hashtbl.replace pages.kept (digest, grant_of grants source) (request, result);
-    Ok (request, result)
+let parsed pages digest grants =
+  let* encoded = Blobs.load pages.blobs digest in
+  let* body = entry digest encoded in
+  parse digest grants body
 
 (* What a read whose pieces have all come comes to. The pieces are read again
-   from disk once and dropped; the result is kept under the digest of the
-   whole. *)
-let assembled pages request (retained : Read_result.retained) pieces grants =
-  let key = (retained.sha256, grant_of grants (Request.source_id request)) in
+   from disk once and dropped; the result belongs to this marker and the
+   exact ordered list of verified pieces. *)
+let assembled pages marker request (retained : Read_result.retained) pieces grants =
+  let key = (marker, grant_of grants (Request.source_id request)), pieces in
   match Hashtbl.find_opt pages.wholes key with
   | Some answer -> Ok answer
   | None ->
-    let* results = all (kept_result pages.blobs) pieces in
+    let* results = Masc_result_list.map (kept_result pages.blobs) pieces in
     let* answer, _ = Read_result.whole request retained results grants in
     Hashtbl.replace pages.wholes key answer;
     Ok answer
 
-(* Whether summaries ~kinds makes this read, from its request alone. *)
-let wanted_by pages kinds wanted digest =
-  let* peeked = Blobs.peek_request pages.blobs digest in
-  let* request = match peeked with
-    | Some request -> Request.of_json request
-    | None -> kept_request pages.blobs digest in
+let wanted_by kinds wanted request =
   match request with
-  | Request.Read_result { original_request_id; _ } -> Ok (Hashtbl.mem wanted original_request_id)
+  | Request.Read_result { original_request_id; _ } -> Hashtbl.mem wanted original_request_id
   | Request.Read_records _ | Request.Read_file _ ->
-    if List.mem (Request.kind request) kinds then (Hashtbl.replace wanted (Request.request_id request) (); Ok true)
-    else Ok false
+    if List.mem (Request.kind request) kinds then (Hashtbl.replace wanted (Request.request_id request) (); true)
+    else false
+
+(* A bare digest can be filtered by its leading request. A log reference
+   also carries an ID. Validate the whole entry before accepting the route
+   on a cold read, even when a replacement header claims it is a file.
+   Keep the request and its typed summary, never the record payload. *)
+let selected pages grants kinds wanted (expected, digest) =
+  let source = lazy (
+    let* encoded = Blobs.load pages.blobs digest in
+    Ok (encoded, Blobs.fingerprint encoded)) in
+  let checked = lazy (
+    let* encoded, _ = Lazy.force source in
+    let* request, result = entry digest encoded in
+    Hashtbl.replace pages.routes digest request;
+    Ok (request, result)) in
+  let checked_request () = Result.map fst (Lazy.force checked) in
+  let* request = match Hashtbl.find_opt pages.routes digest, expected, kinds with
+    | Some request, _, _ -> Ok request
+    | None, None, Some _ ->
+      let* peeked = Blobs.peek_request pages.blobs digest in
+      (match peeked with Some raw -> Request.of_json raw | None -> checked_request ())
+    | None, Some _, _ | None, None, None -> checked_request () in
+  let* () = match expected with
+    | Some id when not (String.equal id (Request.request_id request)) ->
+      Error (`Log_error ("the kept read " ^ digest ^ " does not match request " ^ id))
+    | Some _ | None -> Ok () in
+  match kinds with
+  | Some only when not (wanted_by only wanted request) -> Ok None
+  | Some _ | None ->
+    let key = digest, grant_of grants (Request.source_id request) in
+    let cached = Hashtbl.find_opt pages.kept key in
+    (* The active session reuses its verified read facts. Material is
+       fetched separately and checked again when it is actually needed.
+       Choosing a cursor for another session also checks the live bytes. *)
+    match cached, kinds with
+    | Some (_, result), None -> Ok (Some (request, result))
+    | _ ->
+      let* _, fingerprint = Lazy.force source in
+      match cached with
+      | Some (prior, result) when String.equal prior fingerprint -> Ok (Some (request, result))
+      | Some _ | None ->
+        let* body = Lazy.force checked in
+        let* request, result, _ = parse digest grants body in
+        Hashtbl.replace pages.kept key (fingerprint, result);
+        Ok (Some (request, result))
 
 (* A read as summaries first finds it: whole, or the marker of a result too
    large for the frame, whose pieces come later in the session. *)
 type started = Answered of Read_result.answer | Marked of Read_result.retained
 
-let summaries ?kinds pages digests grants =
+let collect reference ?kinds pages digests grants =
   let pieces = Hashtbl.create 8 and wanted = Hashtbl.create 8 in
   let rec scan started = function
     | [] -> Ok (List.rev started)
-    | digest :: rest ->
-      let* take = match kinds with None -> Ok true | Some kinds -> wanted_by pages kinds wanted digest in
-      if not take then scan started rest
-      else begin
-        let* request, result = summary pages digest grants in
+    | item :: rest ->
+      let expected, digest = reference item in
+      let* entry = selected pages grants kinds wanted (expected, digest) in
+      match entry with
+      | None -> scan started rest
+      | Some (request, result) -> begin
         match result, request with
         | Read_result.Piece piece, Request.Read_result { original_request_id; _ } ->
           (match Hashtbl.find_opt pieces original_request_id with
@@ -126,16 +153,22 @@ let summaries ?kinds pages digests grants =
           scan ((digest, request, Answered answer) :: started) rest
       end in
   let* started = scan [] digests in
-  all (fun (digest, request, started) ->
+  Masc_result_list.map (fun (digest, request, started) ->
     match started with
     | Answered answer -> Ok { Read.request; delivery = Read.Whole { answer; digest } }
     | Marked retained ->
       let taken = List.rev (Option.value (Hashtbl.find_opt pieces (Request.request_id request)) ~default:[]) in
       let* result = match List.rev taken with
         | (_, last) :: _ when last.Read_result.eof ->
-          Result.map Option.some (assembled pages request retained (List.map fst taken) grants)
+          Result.map Option.some (assembled pages digest request retained (List.map fst taken) grants)
         | _ :: _ | [] -> Ok None in
       Ok { Read.request; delivery = Read.In_pieces { retained; marker = digest; pieces = taken; result } }) started
+
+let summaries ?kinds pages digests grants =
+  collect (fun digest -> None, digest) ?kinds pages digests grants
+
+let recorded ?kinds pages references grants =
+  collect (fun (id, digest) -> Some id, digest) ?kinds pages references grants
 
 let material pages (read : Read.t) grants =
   match read.delivery with
@@ -144,7 +177,8 @@ let material pages (read : Read.t) grants =
   | Read.Whole { answer = Read_result.Page _ | Read_result.File _; digest } ->
     let* _, _, material = parsed pages digest grants in
     Ok material
-  | Read.In_pieces { retained; pieces; result = Some (Read_result.Page _ | Read_result.File _); _ } ->
-    let* results = all (kept_result pages.blobs) (List.map fst pieces) in
+  | Read.In_pieces { retained; marker; pieces; result = Some (Read_result.Page _ | Read_result.File _) } ->
+    let* _ = kept pages.blobs marker in
+    let* results = Masc_result_list.map (kept_result pages.blobs) (List.map fst pieces) in
     let* _, material = Read_result.whole read.request retained results grants in
     Ok material

@@ -1,5 +1,8 @@
 (* The workspace DOS machine and its input ledger. See dos_lane.mli. *)
 
+module Pad = Machine_pad_laws
+module Saves = Dos_save_laws
+
 type observation = {
   steps : int;
   video_mode : int;
@@ -43,17 +46,10 @@ type held_autosave =
    discards the previous autosave, and it is the consent for that act that is
    asked for. With no previous autosave nothing is discarded: the autosave
    moves to the slot and survives there. A restore of either autosave slot
-   discards nothing and is not asked ([check_restore_consent]). *)
-type previous_autosave_consent =
+   discards nothing and is not asked ([Saves.restore_would_lose]). *)
+type previous_autosave_consent = Saves.consent =
   | Keep_previous_autosave
   | Discard_previous_autosave
-
-(* Both files a start would touch: [previous] is what it would discard and
-   [current] is what moves into its place. *)
-type discard =
-  { previous : held_autosave
-  ; current : held_autosave
-  }
 
 type error =
   | Activity_disabled
@@ -63,11 +59,18 @@ type error =
   | Unreadable of string
   | Held_by of string
   | Guest_fault of string
+  | Mark_gone of string
   | Unsaveable of string
   | Checkpoint_refused of Machine_checkpoint.error
   | Other_program of { expected : string; loaded : string }
-  | Would_discard_previous_autosave of discard
+  | Would_discard_previous_autosave of held_autosave Saves.discard
   | No_room of Machine_checkpoint.no_room
+
+(* What a resume mark that is not there means for the caller. *)
+let no_resume =
+  "the mark that lets a restart resume the autosave is not there now, so a restart loads no \
+   machine by itself until a game has run again"
+;;
 
 let error_to_string = function
   | Activity_disabled -> "machines.dos is off; enable it before new machine work"
@@ -83,26 +86,36 @@ let error_to_string = function
   | Guest_fault message ->
     "the program ran something this machine does not implement, and stopped there: "
     ^ message
+  | Mark_gone message -> message ^ "; " ^ no_resume
   | Unsaveable message -> "the machine cannot be checkpointed right now, so nothing was written: " ^ message
   | Checkpoint_refused e -> Machine_checkpoint.error_to_string e
   | Other_program { expected; loaded } ->
     Printf.sprintf "%s is loaded now, not %s, so nothing was pressed" loaded expected
-  | Would_discard_previous_autosave { previous = Held s; current = _ } ->
+  | Would_discard_previous_autosave { Saves.previous = Held s; current = _ } ->
     Printf.sprintf
       "the previous autosave (%s, %d steps, saved by %s) would be replaced, so nothing was done"
       s.program s.steps s.saved_by
-  | Would_discard_previous_autosave { previous = Held_unreadable reason; current = _ } ->
+  | Would_discard_previous_autosave { Saves.previous = Held_unreadable reason; current = _ } ->
     Printf.sprintf
       "the previous autosave file cannot be read (%s) and would be replaced, so nothing was done"
       reason
-  | No_room (Machine_checkpoint.Full ({ kept; cap } as full)) ->
+  | No_room (Machine_checkpoint.Full { kept; cap; to_free }) ->
     Printf.sprintf
       "%d named slots are saved and this machine keeps %d, so nothing was written: save over \
        a name already kept, or delete %d of them with masc_dos_delete (masc_dos_restore with \
        no slot lists them)"
-      kept (cap :> int) (Machine_checkpoint.to_free full)
+      kept (cap :> int) to_free
   | No_room (Machine_checkpoint.Uncounted message) ->
     "the saved slots cannot be counted, so nothing was written: " ^ message
+;;
+
+(* How far the call got that failed with this error. *)
+let reach : error -> Pad.reach = function
+  | Guest_fault _ -> Broke_off
+  | Activity_disabled | Activity_unobserved | No_machine | Invalid_request _ | Unreadable _
+  | Held_by _ | Mark_gone _ | Unsaveable _ | Checkpoint_refused _ | Other_program _
+  | Would_discard_previous_autosave _ | No_room _ ->
+    Not_begun
 ;;
 
 open Result.Syntax
@@ -212,17 +225,7 @@ let rest_readings = 24
 
 type sound_clip = { origin : int; first_sample : int; rate : int; pcm : string }
 
-(* The sound a machine makes, from when it was made. Every completed run hands
-   the core's new samples to [pending]; an observation seals them into the clip
-   of the change count it reads, so one count names one sound. [taken] counts
-   every sample handed over, sealed or not. *)
-type recorder = {
-  sound_origin : int;
-  sound_rate : int;
-  mutable taken : int;
-  pending : Buffer.t;
-  mutable sealed : (int * sound_clip) option;
-}
+type recorder = sound_clip Machine_pcm.t
 
 type machine = {
   m : Dos_machine.t;
@@ -244,21 +247,10 @@ type machine = {
       (* A fresh identity per load: an observer holding an older one knows
          the machine it read was replaced, even when the step count is back
          where it was. *)
-  mutable previous_kept : bool;
-      (* Whether the autosave this machine finds needs no keeping. A loaded
-         machine, or one restored from a named slot or the previous autosave,
-         starts false: its first autosave finds a file another history wrote,
-         and [autosave_after] copies it to [autosave_prev_slot] before it
-         writes. Once the copy is on disk this is true and it is not made
-         again, even if the write that follows fails: a second copy would put
-         this machine's own history over the one it was keeping. A machine
-         restored from the autosave starts true: that file is the last save of
-         the history it carries on ([previous_kept_on_restore]). Every write
-         with this true is this history replacing its own last save. *)
-  mutable resume_marked : bool;
-      (* Whether this incarnation wrote the resume mark since it last removed
-         it, so a successful autosave writes the mark once, not on every call.
-         See [resume_mark_path]. *)
+  mutable notes : Saves.notes;
+      (* What this machine knows about the autosave files and the resume mark.
+         [Saves] decides from it what the next autosave may write over; only
+         [carry_out] and an install change it. *)
   sound : recorder;
       (* Made with the machine by [attach_observers]: a load, a restore and an
          eject each start a new incarnation, and none carries samples over. *)
@@ -387,8 +379,9 @@ let recent_ints_json () =
 let attach_observers m =
   Dos_machine.on_int m record_int;
   Dos_machine.start_audio m ~rate:Dos_audio.opl2_rate;
-  { sound_origin = Cpu86.cycles (Dos_machine.cpu_of m); sound_rate = Dos_audio.opl2_rate;
-    taken = 0; pending = Buffer.create 0; sealed = None }
+  let origin = Cpu86.cycles (Dos_machine.cpu_of m) in
+  Machine_pcm.create ~clip:(fun ~first_sample ~pcm ->
+    { origin; first_sample; rate = Dos_audio.opl2_rate; pcm })
 
 (* The most samples one observation can carry, from the worker's reply limit.
    [Some n] with [n <= 0] drops every waiting sample. [None] keeps every
@@ -396,46 +389,96 @@ let attach_observers m =
 let sound_keep : int option Atomic.t = Atomic.make None
 let install_sound_keep keep = Atomic.set sound_keep keep
 
-(* The samples a run made wait for the next observation. A machine's sound
-   starts when the machine is made, so the core always has samples to give.
-   Waiting samples older than one observation can carry go now: no reply
-   could send them, and [taken] still counts them, so the next clip's
-   [first_sample] shows the gap. *)
 let record_sound st =
   match Dos_machine.take_audio st.m with
-  | Some pcm ->
-    let pending = st.sound.pending in
-    st.sound.taken <- st.sound.taken + (Bytes.length pcm / 2);
-    (match Atomic.get sound_keep with
-     | Some keep when keep <= 0 -> Buffer.reset pending
-     | Some keep ->
-       Buffer.add_bytes pending pcm;
-       if Buffer.length pending > 2 * keep then (
-         let newest = Buffer.sub pending (Buffer.length pending - (2 * keep)) (2 * keep) in
-         Buffer.reset pending;
-         Buffer.add_string pending newest)
-     | None -> Buffer.add_bytes pending pcm)
+  | Some pcm -> Machine_pcm.record st.sound ~keep:(Atomic.get sound_keep) pcm
   | None -> invalid_arg "Dos_lane: a machine's sound starts when the machine is made"
 
-(* The clip of change count [count]: what the machine played since the last
-   clip was sealed. A second observation of the same count gets the same clip.
-   Samples a later run makes while the count stays wait for the next count. *)
-let seal_sound st ~count =
-  let r = st.sound in
-  match r.sealed with
-  | Some (sealed, clip) when sealed = count -> clip
-  | Some _ | None ->
-    let pcm = Buffer.contents r.pending in
-    Buffer.reset r.pending;
-    let clip = { origin = r.sound_origin; first_sample = r.taken - (String.length pcm / 2);
-                 rate = r.sound_rate; pcm } in
-    r.sealed <- Some (count, clip);
-    clip
+let seal_sound st ~count = Machine_pcm.seal st.sound ~count
 
 (* 도구 스레드가 부르는 읽기 입구. 기록은 레인 잠금 안에서만 일어나므로
    읽기도 같은 잠금을 짧게 잡는다 — 잠금 없이 읽으면 진행 중인 실행의
    링 쓰기와 경합한다. 잠금을 이미 잡은 경로에서 부르면 안 된다. *)
 let int_trail_json () = locked recent_ints_json
+
+(* ---------- the slots ---------- *)
+
+(* The one slot autosave writes to. A literal that never fails
+   [Machine_checkpoint.slot_of_string] -- "autosave" is 8 lowercase letters --
+   parsed once here so every caller shares the same validated value instead
+   of a string repeated at each call site. *)
+let autosave_slot =
+  match Machine_checkpoint.slot_of_string "autosave" with
+  | Ok s -> s
+  | Error message -> failwith message
+;;
+
+(* Where a new incarnation's first autosave copies whatever [autosave_slot]
+   already held, before writing its own state there. That prior file is
+   another history's last autosave, and a fresh load's or a named restore's
+   first write must not erase it silently. *)
+let autosave_prev_slot =
+  match Machine_checkpoint.slot_of_string "autosave-prev" with
+  | Ok s -> s
+  | Error message -> failwith message
+;;
+
+(* A slot name is either one the lane writes itself or one a caller chose. A
+   manual save may only take the second kind: [masc_dos_save slot=autosave]
+   used to replace the file every load and restore offers back, with no
+   confirmation. Names are compared without case because a case-folding
+   filesystem maps "AUTOSAVE" onto autosave.ckpt. *)
+type named_slot = Machine_checkpoint.slot
+
+let classify_slot slot : named_slot Saves.slot =
+  let name = String.lowercase_ascii (Machine_checkpoint.slot_to_string slot) in
+  if String.equal name (Machine_checkpoint.slot_to_string autosave_slot) then Current_autosave
+  else if String.equal name (Machine_checkpoint.slot_to_string autosave_prev_slot) then
+    Previous_autosave
+  else Named slot
+;;
+
+(* The file a classified slot names. A lane-owned slot names its canonical
+   file however the caller spelled it: on a case-sensitive filesystem
+   "AUTOSAVE.ckpt" is another file, and on a case-folding one a write counter
+   keyed by that spelling would miss the lane's own writes to autosave.ckpt. *)
+let checkpoint_slot : named_slot Saves.slot -> Machine_checkpoint.slot = function
+  | Named named -> named
+  | Current_autosave -> autosave_slot
+  | Previous_autosave -> autosave_prev_slot
+;;
+
+(* How many times this lane replaced each checkpoint file, keyed by its path,
+   written only while holding [lock]. A restore reads its slot outside the
+   lock; it records this count first and commit refuses when a lane save
+   replaced the slot in between, so the restored machine is never older than
+   the checkpoint the slot now holds. A path this lane never wrote counts 0. *)
+let checkpoint_writes : (string, int) Hashtbl.t = Hashtbl.create 8
+
+let checkpoint_write_count path =
+  Option.value ~default:0 (Hashtbl.find_opt checkpoint_writes path)
+
+let mark_checkpoint_write path =
+  Hashtbl.replace checkpoint_writes path (checkpoint_write_count path + 1)
+
+(* Copies what [autosave_slot] holds to [autosave_prev_slot], so the file an
+   incarnation's first autosave replaces survives it. A copy and not a rename:
+   the autosave stays in place until the new one replaces it atomically, so a
+   copy that fails, or a write that fails after it, leaves the autosave as it
+   was. Nothing here is swallowed. No file at [autosave_slot] means there is
+   nothing to keep. The copy is made from the lane's own file and not read as
+   a checkpoint, so one this server cannot decode is kept like any other. *)
+let keep_previous_autosave ~dir =
+  if not (Sys.file_exists (Machine_checkpoint.path ~dir autosave_slot)) then Ok ()
+  else
+    match
+      Machine_checkpoint.copy ~dir ~from:autosave_slot ~to_:autosave_prev_slot
+    with
+    | Ok () ->
+      mark_checkpoint_write (Machine_checkpoint.path ~dir autosave_prev_slot);
+      Ok ()
+    | Error message -> Error message
+;;
 
 (* ---------- the resume mark ----------
 
@@ -453,48 +496,57 @@ let int_trail_json () = locked recent_ints_json
    removes it. It is removed whenever the autosave stops holding what the
    machine is: a load or a restore of another slot installs a different
    machine, the program exits, an autosave fails, a run ends without one (a
-   guest fault, a ledger that will not take a line, an exception), or the
-   machine is ejected. The name has no checkpoint extension, so no listing of
-   the directory shows it as a slot. *)
+   guest fault, an exception), or the machine is ejected. The name has no
+   checkpoint extension, so no listing of the directory shows it as a slot. *)
 let resume_mark_path ~dir = Filename.concat dir "autosave.current"
 
-let write_resume_mark st =
-  if st.resume_marked then Ok ()
-  else
-    match
-      Fs_compat.save_file_atomic (resume_mark_path ~dir:st.checkpoint_dir)
-        "the autosave holds the running machine's latest state\n"
-    with
-    | Ok () ->
-      st.resume_marked <- true;
-      Ok ()
-    | Error message -> Error message
+let set_resume_mark ~dir =
+  Fs_compat.save_file_atomic (resume_mark_path ~dir)
+    "the autosave holds the running machine's latest state\n"
 ;;
 
 (* No file, or no directory for it to be in: either way there is no mark. *)
-let remove_resume_mark ~dir =
+let drop_resume_mark ~dir =
   match Unix.unlink (resume_mark_path ~dir) with
   | () -> Ok ()
   | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Ok ()
   | exception Unix.Unix_error (error, _, path) -> Error (path ^ ": " ^ Unix.error_message error)
 ;;
 
-(* A load, or a restore of another slot, removes the mark before it installs
-   its machine. The machine running now has no mark on disk from here: if the
-   install then fails, that machine keeps running and its next autosave
-   writes the mark again. *)
-let remove_resume_mark_for_install ~dir =
-  match remove_resume_mark ~dir with
-  | Error message -> Error message
-  | Ok () ->
-    Option.iter (fun running -> running.resume_marked <- false) !state;
-    Ok ()
+(* Carries out what [Saves] asks of the files in [dir], one deed after another,
+   and tells it how each went. The notes of a step are taken down before its
+   deed, so a deed that raises leaves them right. [write] saves the machine to
+   the autosave. *)
+let rec carry_out ~dir ~write ~note = function
+  | Saves.Say (notes, answer) ->
+    note notes;
+    answer
+  | Saves.Try (notes, deed, well, badly) ->
+    note notes;
+    let result =
+      match deed with
+      | Saves.Keep_autosave -> keep_previous_autosave ~dir
+      | Saves.Write_autosave -> write ()
+      | Saves.Set_mark -> set_resume_mark ~dir
+      | Saves.Drop_mark -> drop_resume_mark ~dir
+    in
+    (match result with
+     | Ok () -> carry_out ~dir ~write ~note well
+     | Error message -> carry_out ~dir ~write ~note (badly message))
 ;;
 
-(* [st]'s autosave no longer holds what [st] is. *)
-let forget_resume_mark st =
-  st.resume_marked <- false;
-  remove_resume_mark ~dir:st.checkpoint_dir
+(* [plan] before the machine is replaced or ejected, or after a run that ended
+   without an autosave. The answer is why the resume mark is still there. *)
+let leave ~dir plan =
+  let notes =
+    match !state with
+    | Some st -> st.notes
+    | None -> Saves.first_notes None
+  in
+  carry_out ~dir
+    ~write:(fun () -> Error (error_to_string No_machine))
+    ~note:(fun notes -> Option.iter (fun st -> st.notes <- notes) !state)
+    (plan notes)
 ;;
 
 let mark_not_removed message =
@@ -514,12 +566,30 @@ let refused_for_mark ~nothing_was message =
        nothing_was message)
 ;;
 
-(* [reason] with what removing the mark did, so a removal that fails is
-   reported beside what made it necessary and never dropped. *)
-let reason_and_forget st reason =
-  match forget_resume_mark st with
-  | Ok () -> reason
-  | Error message -> reason ^ "; " ^ mark_not_removed message
+(* A load or a restore that fails once [leave] has answered. The machine it
+   would have replaced goes on, but the mark may be gone by then, and only this
+   caller can hear of it before that machine's next autosave sets it again. *)
+let failed_after_leaving ~dir ~nothing_was message =
+  let said = Printf.sprintf "nothing was %s: %s" nothing_was message in
+  if Sys.file_exists (resume_mark_path ~dir) then Unreadable said else Mark_gone said
+;;
+
+(* What became of the mark after a run that broke off or an autosave that
+   failed: gone, or still there and why. *)
+let mark_after_break = function
+  | None -> no_resume
+  | Some message -> mark_not_removed message
+;;
+
+(* [error] with what became of the mark. Only a run that broke off takes the
+   mark away with it, so the others have nothing to add. *)
+let error_and_mark error still_marked =
+  match error with
+  | Guest_fault reason -> Guest_fault (reason ^ "; " ^ mark_after_break still_marked)
+  | ( Activity_disabled | Activity_unobserved | No_machine | Invalid_request _ | Unreadable _
+    | Held_by _ | Mark_gone _ | Unsaveable _ | Checkpoint_refused _ | Other_program _
+    | Would_discard_previous_autosave _ | No_room _ ) as error ->
+    error
 ;;
 
 let with_machine f =
@@ -538,39 +608,42 @@ let with_machine f =
    Whoever moves the machine first holds it; everyone else is refused before
    anything happens and can still watch. The holder hands it on with [pass].
    A refused call takes nothing. *)
-(* A call that runs the guest can fail two ways that are not the caller's
-   arguments: the core meets an instruction it does not implement (ocaml-dos
-   raises rather than misbehave quietly), or the ledger file will not take a
-   line. Both come back as errors, not exceptions out of the tool. *)
+(* A run can meet an instruction the core does not implement (ocaml-dos raises
+   rather than misbehave quietly). That comes back as an error, not as an
+   exception out of the tool. *)
 (* A run's samples join [st.sound] before the count moves, so the clip sealed
    at the new count holds them. A run that raises leaves its samples in the
    core, and the next run's take carries them. *)
 let running st f =
   publish_running ();
+  let count (got : Pad.reach) =
+    match Pad.ending_of Changes_state got with
+    | Pad.Ran -> mark_change ()
+    | Pad.Nothing_happened -> publish_stable ()
+  in
   let result =
     match f () with
     | result -> result
     | exception Cpu86.Unsupported message -> Error (Guest_fault message)
-    | exception Sys_error message -> Error (Unreadable message)
     | exception exn ->
       let backtrace = Printexc.get_raw_backtrace () in
-      mark_change ();
+      count Broke_off;
       Printexc.raise_with_backtrace exn backtrace
   in
   record_sound st;
-  (match result with
-   | Ok _ | Error (Unreadable _ | Guest_fault _) -> mark_change ()
-   | Error
-       ( Activity_disabled | Activity_unobserved | No_machine | Invalid_request _ | Held_by _ | Unsaveable _ | Checkpoint_refused _
-       | Other_program _ | Would_discard_previous_autosave _ | No_room _ ) ->
-     publish_stable ());
+  count (match result with Ok _ -> Answered | Error error -> reach error);
   result
 ;;
 
 let refuse_other st ~who =
-  match st.controller with
-  | Some holder when not (String.equal holder who) -> Error (Held_by holder)
-  | Some _ | None -> Ok ()
+  match Pad.held_by_another st.controller who with
+  | Some holder -> Error (Held_by holder)
+  | None -> Ok ()
+;;
+
+(* Who holds a machine that [who] loads or restores in place of this one. *)
+let pad_after_install ~who =
+  Pad.after_call (Option.bind !state (fun (st : machine) -> st.controller)) who Play Ran
 ;;
 
 let with_control ~who f =
@@ -579,38 +652,29 @@ let with_control ~who f =
     match refuse_other st ~who with
     | Error e -> Error e
     | Ok () ->
-      (* Taken before the call so the observation it returns names the new
-         holder, and given back if the call is refused. *)
       let before = st.controller in
-      st.controller <- Some who;
-      let result =
-        match running st (fun () -> f st) with
-        | result -> result
-        | exception exn ->
-          (* Not one of the outcomes [running] types, so nothing says the call
-             ran. The caller is about to be told it failed, and must not be
-             left holding the pad for a call it was told did nothing. The
-             guest may have moved without an autosave, so the mark goes; a
-             removal that fails goes on the activity feed, since the
-             exception is the answer. *)
-          let backtrace = Printexc.get_raw_backtrace () in
-          st.controller <- before;
-          (match forget_resume_mark st with
-           | Ok () -> ()
-           | Error message -> note_activity ~who (mark_not_removed message));
-          Printexc.raise_with_backtrace exn backtrace
+      let pad_after got = Pad.after_call before who Play (Pad.ending_of Changes_state got) in
+      (* Taken before the call, as after one that answers, so the observation
+         it returns names the new holder. *)
+      st.controller <- pad_after Answered;
+      (* Whose the pad is once a call failed, and why the mark is still there.
+         A run that broke off may have moved the machine and wrote no autosave,
+         so the last one no longer holds what the machine is. *)
+      let failed (got : Pad.reach) =
+        st.controller <- pad_after got;
+        match got with
+        | Broke_off -> leave ~dir:st.checkpoint_dir Saves.leave
+        | Not_begun | Answered -> None
       in
-      match result with
-      | Ok _ -> result
-      (* The call ran and ended without an autosave: the machine may have
-         moved past it, so the autosave no longer holds what it is. *)
-      | Error (Unreadable message) -> Error (Unreadable (reason_and_forget st message))
-      | Error (Guest_fault message) -> Error (Guest_fault (reason_and_forget st message))
-      | Error
-          ( Activity_disabled | Activity_unobserved | No_machine | Invalid_request _ | Held_by _ | Unsaveable _ | Checkpoint_refused _
-          | Other_program _ | Would_discard_previous_autosave _ | No_room _ ) ->
-        st.controller <- before;
-        result)
+      match running st (fun () -> f st) with
+      | Ok _ as answered -> answered
+      | Error error -> Error (error_and_mark error (failed (reach error)))
+      | exception exn ->
+        (* The exception is the answer, so what became of the mark goes on the
+           activity feed. *)
+        let backtrace = Printexc.get_raw_backtrace () in
+        note_activity ~who (mark_after_break (failed Broke_off));
+        Printexc.raise_with_backtrace exn backtrace)
 ;;
 
 (* ---------- observation ---------- *)
@@ -689,19 +753,43 @@ let entry_json e : Yojson.Safe.t =
     [ ("step", `Int e.at_step); ("who", `String e.who); ("key", `String e.key_name) ]
 ;;
 
-(* The file first, then the list. A failed append -- a full disk, a mode
-   changed under the process -- raises out of here before the key reaches the
-   ring, so recording it first would leave a key in [ledger ()] that the guest
-   never got and no file remembers. *)
+(* The file first, then the list, and the input goes in only after [Ok]. So an
+   input that the file did not take -- a full disk, a mode changed under the
+   process -- never reaches the guest and is not in [ledger ()]. The line sits
+   in the channel's buffer until it is flushed, and [with_open_gen] closes with
+   [close_out_noerr], which drops a failed write without a word; the flush
+   inside makes that failure an [Error]. A line that fitted only in part is cut
+   off again once the channel is closed, or the next one would be glued to it. *)
 let append_entry st e =
-  Out_channel.with_open_gen
-    [ Open_append; Open_creat; Open_wronly ]
-    0o644
-    st.ledger_path
-    (fun oc ->
-      output_string oc (Yojson.Safe.to_string (entry_json e));
-      output_char oc '\n');
-  st.entries <- e :: st.entries
+  let not_taken message =
+    Error (Printf.sprintf "the input ledger did not take %s: %s" e.key_name message)
+  in
+  match
+    Out_channel.with_open_gen
+      [ Open_append; Open_creat; Open_wronly ]
+      0o644
+      st.ledger_path
+      (fun oc ->
+        let whole_lines = Out_channel.length oc in
+        match
+          output_string oc (Yojson.Safe.to_string (entry_json e));
+          output_char oc '\n';
+          flush oc
+        with
+        | () -> Ok ()
+        | exception Sys_error message -> Error (message, whole_lines))
+  with
+  | Ok () ->
+    st.entries <- e :: st.entries;
+    Ok ()
+  | Error (message, whole_lines) ->
+    (match Unix.LargeFile.truncate st.ledger_path whole_lines with
+     | () -> not_taken message
+     | exception Unix.Unix_error (error, _, _) ->
+       not_taken
+         (Printf.sprintf "%s, and what it did take of the line may still be there: %s" message
+            (Unix.error_message error)))
+  | exception Sys_error message -> not_taken message
 ;;
 
 (* ---------- time ---------- *)
@@ -883,56 +971,6 @@ let keep_writes st =
    nothing reads an old one. *)
 let checkpoint_format = 1
 
-(* The one slot autosave writes to. A literal that never fails
-   [Machine_checkpoint.slot_of_string] -- "autosave" is 8 lowercase letters --
-   parsed once here so every caller shares the same validated value instead
-   of a string repeated at each call site. *)
-let autosave_slot =
-  match Machine_checkpoint.slot_of_string "autosave" with
-  | Ok s -> s
-  | Error message -> failwith message
-;;
-
-(* Where a new incarnation's first autosave copies whatever [autosave_slot]
-   already held, before writing its own state there. That prior file is
-   another history's last autosave, and a fresh load's or a named restore's
-   first write must not erase it silently. *)
-let autosave_prev_slot =
-  match Machine_checkpoint.slot_of_string "autosave-prev" with
-  | Ok s -> s
-  | Error message -> failwith message
-;;
-
-(* A slot name is either one the lane writes itself or one a caller chose. A
-   manual save may only take the second kind: [masc_dos_save slot=autosave]
-   used to replace the file every load and restore offers back, with no
-   confirmation. Names are compared without case because a case-folding
-   filesystem maps "AUTOSAVE" onto autosave.ckpt. *)
-type named_slot = Machine_checkpoint.slot
-
-type slot =
-  | Named of named_slot
-  | Current_autosave
-  | Previous_autosave
-
-let classify_slot slot =
-  let name = String.lowercase_ascii (Machine_checkpoint.slot_to_string slot) in
-  if String.equal name (Machine_checkpoint.slot_to_string autosave_slot) then Current_autosave
-  else if String.equal name (Machine_checkpoint.slot_to_string autosave_prev_slot) then
-    Previous_autosave
-  else Named slot
-;;
-
-(* The file a classified slot names. A lane-owned slot names its canonical
-   file however the caller spelled it: on a case-sensitive filesystem
-   "AUTOSAVE.ckpt" is another file, and on a case-folding one a write counter
-   keyed by that spelling would miss the lane's own writes to autosave.ckpt. *)
-let checkpoint_slot = function
-  | Named named -> named
-  | Current_autosave -> autosave_slot
-  | Previous_autosave -> autosave_prev_slot
-;;
-
 let checkpoint_meta st ~who : Yojson.Safe.t =
   `Assoc
     [ ("program", `String st.program)
@@ -942,19 +980,6 @@ let checkpoint_meta st ~who : Yojson.Safe.t =
     ; ("ledger", `List (List.rev_map entry_json st.entries))
     ]
 ;;
-
-(* How many times this lane replaced each checkpoint file, keyed by its path,
-   written only while holding [lock]. A restore reads its slot outside the
-   lock; it records this count first and commit refuses when a lane save
-   replaced the slot in between, so the restored machine is never older than
-   the checkpoint the slot now holds. A path this lane never wrote counts 0. *)
-let checkpoint_writes : (string, int) Hashtbl.t = Hashtbl.create 8
-
-let checkpoint_write_count path =
-  Option.value ~default:0 (Hashtbl.find_opt checkpoint_writes path)
-
-let mark_checkpoint_write path =
-  Hashtbl.replace checkpoint_writes path (checkpoint_write_count path + 1)
 
 (* Writes the machine to [slot] under the lock the caller already holds. [save]
    and the autosave at the end of every run both go through here, so the two
@@ -979,71 +1004,43 @@ let write_checkpoint st ~who ~dir ~slot =
      | Error message -> Error (Unreadable message))
 ;;
 
-(* Copies what [autosave_slot] holds to [autosave_prev_slot], so the file an
-   incarnation's first autosave replaces survives it. A copy and not a rename:
-   the autosave stays in place until the new one replaces it atomically, so a
-   copy that fails, or a write that fails after it, leaves the autosave as it
-   was. Nothing here is swallowed. No file at [autosave_slot] means there is
-   nothing to keep. The copy is made from the lane's own file and not read as
-   a checkpoint, so one this server cannot decode is kept like any other. *)
-let keep_previous_autosave ~dir =
-  if not (Sys.file_exists (Machine_checkpoint.path ~dir autosave_slot)) then Ok ()
-  else
-    match
-      Machine_checkpoint.copy ~dir ~from:autosave_slot ~to_:autosave_prev_slot
-    with
-    | Ok () ->
-      mark_checkpoint_write (Machine_checkpoint.path ~dir autosave_prev_slot);
-      Ok ()
-    | Error message -> Error message
-;;
-
 (* The autosave at the end of a call that ran the guest to an answer. It runs
    under the machine's lock inside [ran_then_kept], so the state it writes is
    the one the call's observation reports and no other Keeper's call lands
    between the two.
 
-   A fault, a refusal and an unreadable ledger never get here: the machine
-   left by a fault faults again on its next step, and writing it would replace
-   the last resume point that works. A program that has exited has nothing to
-   resume. A failed write is reported in [ran.autosave] and never turns the
-   call into an error, because the guest moved either way.
+   A fault and a refusal never get here: the machine left by a fault faults
+   again on its next step, and writing it would replace the last resume point
+   that works. A program that has exited has nothing to resume. A failed write
+   is reported in [ran.autosave] and never turns the call into an error,
+   because the guest moved either way.
 
-   Until [previous_kept], the first autosave keeps whatever [autosave_slot]
-   held, by copying it to [autosave_prev_slot] first: that file is another
-   history's last save, and a load's or a named restore's very next call must
-   not silently overwrite it. If the copy fails nothing is written and the
-   reason is reported, so the old autosave stays and the next call tries
-   again. Every autosave after that is this history replacing its own last
-   save. A success writes the resume mark; an exit or a failure removes it. *)
+   [Saves.after_run] says what may be written: a new game's first autosave
+   keeps the file it finds, and nothing is written when that copy fails. *)
 let autosave_after st ~who =
-  if Dos_machine.exited st.m then
-    (* Nothing to resume: the autosave is the program before it exited. *)
-    (match forget_resume_mark st with
-     | Ok () -> Not_attempted
-     | Error message -> Autosave_failed ("the program has exited, and " ^ mark_not_removed message))
-  else begin
-    let kept =
-      if st.previous_kept then Ok () else keep_previous_autosave ~dir:st.checkpoint_dir
-    in
-    match kept with
-    | Error message ->
-      Autosave_failed
-        (reason_and_forget st
-           (Printf.sprintf "the previous autosave could not be kept, so nothing was written: %s"
-              message))
-    | Ok () ->
-      st.previous_kept <- true;
-      (match write_checkpoint st ~who ~dir:st.checkpoint_dir ~slot:autosave_slot with
-       | Error e -> Autosave_failed (reason_and_forget st (error_to_string e))
-       | Ok () ->
-         (match write_resume_mark st with
-          | Ok () -> Autosaved
-          | Error message ->
-            Autosave_failed
-              ("the autosave was written, but the mark that lets a restart resume it was \
-                not, so a restart would start with no machine: " ^ message)))
-  end
+  let write () =
+    Result.map_error error_to_string
+      (write_checkpoint st ~who ~dir:st.checkpoint_dir ~slot:autosave_slot)
+  in
+  match
+    carry_out ~dir:st.checkpoint_dir ~write
+      ~note:(fun notes -> st.notes <- notes)
+      (Saves.after_run st.notes (Dos_machine.exited st.m))
+  with
+  | Saves.Saved -> Autosaved
+  | Saves.Exited -> Not_attempted
+  | Saves.Exited_still_marked message ->
+    Autosave_failed ("the program has exited, and " ^ mark_not_removed message)
+  | Saves.Not_kept (message, still_marked) ->
+    Autosave_failed
+      ("the previous autosave could not be kept, so nothing was written: " ^ message ^ "; "
+       ^ mark_after_break still_marked)
+  | Saves.Not_written (message, still_marked) ->
+    Autosave_failed (message ^ "; " ^ mark_after_break still_marked)
+  | Saves.Saved_not_marked message ->
+    Autosave_failed
+      ("the autosave was written, but the mark that lets a restart resume it was not, so a \
+        restart may start with no machine: " ^ message)
 ;;
 
 type restored_meta = {
@@ -1163,7 +1160,7 @@ let lookup_previous_autosave ~dir = lookup_slot ~dir autosave_prev_slot
    after the game's own saves, and the record is built from named results so
    the order is not left to the compiler. *)
 let ran_then_kept st ~who ran =
-  let unsaved = keep_writes st in
+  let unsaved = ran.unsaved @ keep_writes st in
   let autosave = autosave_after st ~who in
   Ok (observe st, { ran with unsaved; autosave })
 ;;
@@ -1293,34 +1290,18 @@ type prepared_load = {
   load_change_count : int;
 }
 
-let held_of = function
+(* What a slot holds now. An unreadable file counts as there: the campaign it
+   held may be the only copy. *)
+let held_in ~dir slot () =
+  match lookup_slot ~dir slot with
   | No_autosave -> None
   | Autosave status -> Some (Held status)
   | Autosave_unreadable reason -> Some (Held_unreadable reason)
 ;;
 
-(* What a machine started now would discard, if anything. Its first autosave
-   copies the autosave to [autosave_prev_slot] and replaces that slot, so the
-   previous autosave is lost exactly when both files exist; with no autosave
-   there is nothing to copy and the previous one stays, and with no previous
-   one the autosave moves into the slot and survives. An unreadable file counts
-   as there: the campaign it held may be the only copy. The files are read only
-   to name them in a refusal, after both are known to exist. *)
-let discard_at_stake ~dir =
-  let exists slot = Sys.file_exists (Machine_checkpoint.path ~dir slot) in
-  if not (exists autosave_slot && exists autosave_prev_slot) then None
-  else
-    match held_of (lookup_previous_autosave ~dir), held_of (lookup_autosave ~dir) with
-    | Some previous, Some current -> Some { previous; current }
-    | None, _ | _, None -> None (* a file vanished between the check and the read *)
-;;
-
-let check_previous_autosave_consent ~dir = function
-  | Discard_previous_autosave -> Ok ()
-  | Keep_previous_autosave ->
-    (match discard_at_stake ~dir with
-     | None -> Ok ()
-     | Some discard -> Error (Would_discard_previous_autosave discard))
+let unless_discarding = function
+  | None -> Ok ()
+  | Some discard -> Error (Would_discard_previous_autosave discard)
 ;;
 
 (* Puts the program's files in the machine, one by one. The core reads each
@@ -1369,7 +1350,12 @@ let prepare_load ~ledger_dir ~saves_dir ~checkpoint_dir ~previous_autosave ~prog
       Error (Invalid_request (Printf.sprintf
         "%s and %s are one name to DOS; the guest can only see one" earlier later))
   | None ->
-      let* () = check_previous_autosave_consent ~dir:checkpoint_dir previous_autosave in
+      let* () =
+        unless_discarding
+          (Saves.would_lose previous_autosave
+             (held_in ~dir:checkpoint_dir autosave_prev_slot)
+             (held_in ~dir:checkpoint_dir autosave_slot))
+      in
       let m = Dos_machine.create () in
       let sound = attach_observers m in
       let* () = mount_files m files in
@@ -1389,25 +1375,28 @@ let commit_load ~who prepared ~announce =
     else match !(prepared.load_machine) with
     | None -> Error (Invalid_request "DOS load preparation was already consumed")
     | Some (m, kept, sound) ->
-      match remove_resume_mark_for_install ~dir:prepared.load_checkpoint_dir with
-      | Error message -> Error (refused_for_mark ~nothing_was:"loaded" message)
-      | Ok () ->
+      match leave ~dir:prepared.load_checkpoint_dir Saves.leave with
+      | Some message -> Error (refused_for_mark ~nothing_was:"loaded" message)
+      | None ->
       prepared.load_machine := None;
       let ledger_path = Filename.concat prepared.load_ledger_dir "ledger.jsonl" in
+      let failed message =
+        Error
+          (failed_after_leaving ~dir:prepared.load_checkpoint_dir ~nothing_was:"loaded" message)
+      in
       match
         Fs_compat.mkdir_p prepared.load_ledger_dir;
         Out_channel.with_open_bin ledger_path (fun _ -> ())
       with
-      | exception Sys_error message -> Error (Unreadable message)
+      | exception Sys_error message -> failed message
       | exception Unix.Unix_error (error, operation, path) ->
-        Error (Unreadable (operation ^ " " ^ path ^ ": " ^ Unix.error_message error))
-      | exception (Eio.Io _ as exn) ->
-        Error (Unreadable (Printexc.to_string exn))
+        failed (operation ^ " " ^ path ^ ": " ^ Unix.error_message error)
+      | exception (Eio.Io _ as exn) -> failed (Printexc.to_string exn)
       | () ->
         let st = {m; steps=0; program=prepared.load_program; ledger_path; entries=[];
           saves_dir=prepared.load_saves_dir; checkpoint_dir=prepared.load_checkpoint_dir; kept;
-          controller=Some who; incarnation=Random_id.uuid_v7 (); previous_kept=false;
-          resume_marked=false; sound} in
+          controller=pad_after_install ~who; incarnation=Random_id.uuid_v7 ();
+          notes=Saves.first_notes None; sound} in
         state := Some st;
         mark_change ();
         note_activity ~who (Printf.sprintf "load %s" prepared.load_program);
@@ -1427,7 +1416,7 @@ let commit_load ~who prepared ~announce =
           | Error (Guest_fault message) -> Error (Unimplemented_instruction message)
           | Error
               (( Activity_disabled | Activity_unobserved | No_machine | Invalid_request _
-               | Unreadable _ | Held_by _ | Unsaveable _ | Checkpoint_refused _
+               | Unreadable _ | Held_by _ | Mark_gone _ | Unsaveable _ | Checkpoint_refused _
                | Other_program _ | Would_discard_previous_autosave _ | No_room _ ) as error) ->
             Error (Core_exception (error_to_string error))
           | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
@@ -1461,9 +1450,9 @@ let eject ~who ~announce () =
        | Ok () ->
          (* An ejected machine stays restorable from its autosave, but a
             restart does not bring it back. *)
-         (match forget_resume_mark st with
-          | Error message -> Error (refused_for_mark ~nothing_was:"ejected" message)
-          | Ok () ->
+         (match leave ~dir:st.checkpoint_dir Saves.leave with
+          | Some message -> Error (refused_for_mark ~nothing_was:"ejected" message)
+          | None ->
             state := None;
             mark_change ();
             note_activity ~who "eject";
@@ -1477,7 +1466,8 @@ let pass ~who ~to_ ~announce =
     match refuse_other st ~who with
     | Error e -> Error e
     | Ok () ->
-      st.controller <- to_;
+      let ask : Pad.ask = match to_ with Some name -> Hand_to name | None -> Free_the_pad in
+      st.controller <- Pad.after_call st.controller who ask Ran;
       note_activity ~who
         (match to_ with Some name -> "pass -> " ^ name | None -> "release control");
       announce ();
@@ -1490,13 +1480,13 @@ let pass ~who ~to_ ~announce =
    landed in between is kept. *)
 let release_left ~holder ~announce =
   with_machine (fun st ->
-    match st.controller with
-    | Some current when String.equal current holder ->
+    if Pad.holds st.controller holder then begin
       st.controller <- None;
       note_activity ~who:holder "released (idle)";
       announce ();
       Ok true
-    | Some _ | None -> Ok false)
+    end
+    else Ok false)
 ;;
 
 let check_key_name name = Result.map (fun (_ : int) -> ()) (Dos_machine.key_of_string name)
@@ -1566,10 +1556,10 @@ let live_with_sound () =
       Some (mark, { width; height; rgb = Dos_machine.frame_rgb st.m }, seal_sound st ~count:mark.count))
 ;;
 
-let sound_samples clip = String.length clip.pcm / 2
+let sound_samples clip = Machine_pcm.samples clip.pcm
 
 let sound_wav clip =
-  Bytes.to_string (Dos_audio.wav_header ~rate:clip.rate ~data_bytes:(String.length clip.pcm)) ^ clip.pcm
+  Machine_pcm.wav ~header:Dos_audio.wav_header ~rate:clip.rate clip.pcm
 ;;
 
 let step ~who ~steps ~until_ready =
@@ -1606,11 +1596,17 @@ let resolve_keys names =
    with every other keeper queued behind it. A sequence that runs out comes
    back with [keys_pressed] below what was asked, and the caller sends the
    rest; the keys not pressed are not in the ledger and never reached the
-   ring. *)
+   ring.
+
+   A key that the ledger file does not take ends the sequence too. As the
+   first key it leaves the call with nothing done, which is an [Error]. After
+   an earlier key the machine has moved, so the call answers with the keys that
+   went in and says in [unsaved] what the ledger did not take. *)
 let press_resolved st ~who ~keys ~budget ~until_ready =
   let total = ref 0 and requests = ref 0 and pressed = ref 0 in
   let instructions = ref 0 and cycles = ref 0 in
   let last_settled = ref false in
+  let not_taken = ref None in
   let last = List.length keys - 1 in
   List.iteri
     (fun i (name, word) ->
@@ -1625,29 +1621,36 @@ let press_resolved st ~who ~keys ~budget ~until_ready =
         if not until_ready then Budget_spent else if i < last then Next_key else At_rest
       in
       let ready = !pressed = 0 || (until_ready && !last_settled) in
-      if left > 0 && ready then begin
-        append_entry st { at_step = st.steps; who; key_name = name };
-        Dos_machine.push_key st.m word;
-        let ran = advance st ~budget:(min budget left) ~stop in
-        total := !total + ran.steps_run;
-        instructions := !instructions + ran.instructions_run;
-        cycles := !cycles + ran.elapsed_cycles;
-        requests := !requests + ran.input_requests;
-        last_settled := ran.settled;
-        incr pressed
-      end)
+      if left > 0 && ready && Option.is_none !not_taken then
+        match append_entry st { at_step = st.steps; who; key_name = name } with
+        | Error message -> not_taken := Some message
+        | Ok () ->
+          Dos_machine.push_key st.m word;
+          let ran = advance st ~budget:(min budget left) ~stop in
+          total := !total + ran.steps_run;
+          instructions := !instructions + ran.instructions_run;
+          cycles := !cycles + ran.elapsed_cycles;
+          requests := !requests + ran.input_requests;
+          last_settled := ran.settled;
+          incr pressed)
     keys;
-  { steps_run = !total
-  ; instructions_run = !instructions
-  ; elapsed_cycles = !cycles
-  (* A key between others settles on less than rest: the call has only when
-     its last key went in. *)
-  ; settled = !last_settled && !pressed = last + 1
-  ; input_requests = !requests
-  ; keys_pressed = !pressed
-  ; unsaved = []
-  ; autosave = Not_attempted
-  }
+  match !not_taken with
+  | Some message when !pressed = 0 -> Error (Unreadable (message ^ ", so nothing was pressed"))
+  | (Some _ | None) as not_taken ->
+    Ok
+      { steps_run = !total
+      ; instructions_run = !instructions
+      ; elapsed_cycles = !cycles
+      (* A key between others settles on less than rest: the call has only when
+         its last key went in. *)
+      ; settled = !last_settled && !pressed = last + 1
+      ; input_requests = !requests
+      ; keys_pressed = !pressed
+      ; unsaved =
+          Option.to_list not_taken
+          |> List.map (fun message -> message ^ ", so neither it nor a key after it was pressed")
+      ; autosave = Not_attempted
+      }
 ;;
 
 let press_on st ~who ~keys ~steps ~until_ready =
@@ -1666,7 +1669,7 @@ let press_on st ~who ~keys ~steps ~until_ready =
       (match resolve_keys keys with
        | Error e -> Error e
        | Ok resolved ->
-         let ran = press_resolved st ~who ~keys:resolved ~budget ~until_ready in
+         let* ran = press_resolved st ~who ~keys:resolved ~budget ~until_ready in
          note_activity ~who ("press " ^ String.concat ","
            (List.map fst (List.take ran.keys_pressed resolved)));
          ran_then_kept st ~who ran)
@@ -1713,8 +1716,12 @@ let click ~who ~x ~y ~buttons ~steps =
       match clamp_steps steps with
       | Error e -> Error e
       | Ok budget ->
-        append_entry st
-          { at_step = st.steps; who; key_name = Printf.sprintf "mouse(%d,%d,%d)" x y buttons };
+        let* () =
+          append_entry st
+            { at_step = st.steps; who; key_name = Printf.sprintf "mouse(%d,%d,%d)" x y buttons }
+          |> Result.map_error (fun message ->
+            Unreadable (message ^ ", so nothing was clicked"))
+        in
         note_activity ~who (Printf.sprintf "click (%d,%d)" x y);
         Dos_machine.set_mouse st.m ~x ~y ~buttons;
         if buttons = 0 then begin
@@ -1755,7 +1762,7 @@ let type_text ~who ~text ~steps ~until_ready =
         (match resolve_keys names with
          | Error e -> Error e
          | Ok resolved ->
-           let ran = press_resolved st ~who ~keys:resolved ~budget ~until_ready in
+           let* ran = press_resolved st ~who ~keys:resolved ~budget ~until_ready in
            note_activity ~who (Printf.sprintf "type %d chars" ran.keys_pressed);
            ran_then_kept st ~who ran))
 ;;
@@ -1773,18 +1780,14 @@ let save ~who ~dir ~slot ~cap =
       | Autosave_unreadable reason -> Replaced_unreadable reason
     in
     let room =
-      match replaced with
-      | Replaced _ | Replaced_unreadable _ -> Ok ()
-      | Fresh_slot ->
-        (match
-           Machine_checkpoint.room cap ~dir ~suffix:Machine_checkpoint.extension
-             ~counted:(fun slot ->
-               match classify_slot slot with
-               | Named _ -> true
-               | Current_autosave | Previous_autosave -> false)
-         with
-         | Ok () -> Ok ()
-         | Error no_room -> Error (No_room no_room))
+      let there =
+        match replaced with
+        | Replaced _ | Replaced_unreadable _ -> true
+        | Fresh_slot -> false
+      in
+      Machine_checkpoint.room cap ~there ~dir ~suffix:Machine_checkpoint.extension
+        ~counted:(fun slot -> Option.is_some (Saves.callers_own (classify_slot slot)))
+      |> Result.map_error (fun no_room -> No_room no_room)
     in
     let* () = room in
     match write_checkpoint st ~who ~dir ~slot with
@@ -1826,8 +1829,9 @@ type restore_payload = {
   restore_ledger_path : string;
   restore_saves_dir : string;
   restore_checkpoint_dir : string;
-  restore_slot : slot;
+  restore_slot : named_slot Saves.slot;
       (* Classified once by [prepare_restore]; its file is [checkpoint_slot]. *)
+  restore_consent : previous_autosave_consent;
   restore_slot_writes : int;
   restore_previous_writes : int;
       (* How many times this lane replaced the previous autosave when the
@@ -1847,44 +1851,6 @@ let discard_prepared_restore prepared =
   | Some owned -> remove_restore_stage owned.restore_staged_ledger
 ;;
 
-(* A restore of a named slot starts a new incarnation, as a load does: its
-   first autosave copies the autosave to [autosave_prev_slot], so it discards
-   the previous autosave and the same consent is asked. A restore of either
-   lane-owned slot continues the history whose last save is that file, and
-   loses nothing. The autosave's machine replaces only the autosave, which it
-   holds, and leaves the previous autosave as it is
-   ([previous_kept_on_restore]). The previous autosave's machine replaces only
-   the previous autosave, which it holds, after keeping the autosave there. A
-   slot that is not there is not asked about: the read reports it. *)
-let check_restore_consent ~dir slot consent =
-  match slot with
-  | Current_autosave | Previous_autosave -> Ok ()
-  | Named named ->
-    if Sys.file_exists (Machine_checkpoint.path ~dir named) then
-      check_previous_autosave_consent ~dir consent
-    else Ok ()
-;;
-
-(* Whether a restored machine starts with the autosave it finds already kept.
-   The autosave's own machine does: it carries on the history whose last save
-   is that file, so its autosaves replace the autosave and the previous
-   autosave stays as uninterrupted play leaves it. Every other restored
-   machine keeps the autosave in [autosave_prev_slot] with its first save, as
-   a loaded one does. *)
-let previous_kept_on_restore = function
-  | Current_autosave -> true
-  | Previous_autosave | Named _ -> false
-;;
-
-(* What a restore does to the resume mark before it installs the machine. The
-   autosave's own machine continues the history the mark records, so the mark
-   stays as it is. Any other restored machine is not what the autosave holds,
-   so the mark goes, and comes back with that machine's first autosave. *)
-let clear_mark_on_restore ~dir = function
-  | Current_autosave -> Ok ()
-  | Previous_autosave | Named _ -> remove_resume_mark_for_install ~dir
-;;
-
 let prepare_restore ~dir ~slot ~previous_autosave ~ledger_dir ~saves_dir_of =
   let classified = classify_slot slot in
   let slot = checkpoint_slot classified in
@@ -1893,7 +1859,12 @@ let prepare_restore ~dir ~slot ~previous_autosave ~ledger_dir ~saves_dir_of =
     locked (fun () ->
       ( checkpoint_write_count (Machine_checkpoint.path ~dir slot)
       , checkpoint_write_count (Machine_checkpoint.path ~dir autosave_prev_slot) )) in
-  let* () = check_restore_consent ~dir classified previous_autosave in
+  let* () =
+    unless_discarding
+      (Saves.restore_would_lose classified
+         (fun () -> Sys.file_exists (Machine_checkpoint.path ~dir slot))
+         previous_autosave (held_in ~dir autosave_prev_slot) (held_in ~dir autosave_slot))
+  in
   let* checkpoint = match Machine_checkpoint.read ~dir slot ~machine:Machine_checkpoint.Dos
       ~format:checkpoint_format with
     | Ok checkpoint -> Ok checkpoint
@@ -1926,6 +1897,7 @@ let prepare_restore ~dir ~slot ~previous_autosave ~ledger_dir ~saves_dir_of =
           restore_machine=m;restore_sound=sound;restore_kept=kept;restore_meta=meta;restore_entries=entries;
           restore_staged_ledger=temporary;restore_ledger_path=Filename.concat ledger_dir "ledger.jsonl";
           restore_saves_dir=saves_dir;restore_checkpoint_dir=dir;restore_slot=classified;
+          restore_consent=previous_autosave;
           restore_slot_writes;restore_previous_writes}) in
         transferred := true;
         Ok prepared)
@@ -1949,40 +1921,46 @@ let commit_admitted ~controller ~by prepared ~announce =
     Fun.protect ~finally:(fun () -> remove_restore_stage owned.restore_staged_ledger)
       (fun () ->
         let slot = checkpoint_slot owned.restore_slot in
-        if checkpoint_write_count (Machine_checkpoint.path ~dir:owned.restore_checkpoint_dir slot)
-           <> owned.restore_slot_writes
-        then
+        let dir = owned.restore_checkpoint_dir in
+        let unchanged slot writes =
+          checkpoint_write_count (Machine_checkpoint.path ~dir slot) = writes
+        in
+        match
+          Saves.restore_objection owned.restore_slot
+            (unchanged slot owned.restore_slot_writes)
+            (unchanged autosave_prev_slot owned.restore_previous_writes)
+            owned.restore_consent (held_in ~dir autosave_prev_slot) (held_in ~dir autosave_slot)
+        with
+        | Some Saves.Slot_saved_again ->
           Error (Invalid_request (Printf.sprintf
             "DOS checkpoint %s was saved again during restore preparation; request the restore again"
             (Machine_checkpoint.slot_to_string slot)))
-        else if checkpoint_write_count
-                  (Machine_checkpoint.path ~dir:owned.restore_checkpoint_dir autosave_prev_slot)
-                <> owned.restore_previous_writes
-        then
+        | Some Saves.Previous_replaced ->
           Error (Invalid_request
             "the previous autosave changed during restore preparation; request the restore again")
-        else
+        | Some (Saves.Would_discard discard) -> Error (Would_discard_previous_autosave discard)
+        | None ->
         let meta = owned.restore_meta in
         let st = {m=owned.restore_machine; steps=meta.saved_steps; program=meta.saved_program;
           ledger_path=owned.restore_ledger_path; entries=owned.restore_entries;
           saves_dir=owned.restore_saves_dir;checkpoint_dir=owned.restore_checkpoint_dir;
           kept=owned.restore_kept;controller;
           incarnation=Random_id.uuid_v7 ();
-          previous_kept=previous_kept_on_restore owned.restore_slot;
-          resume_marked=false; sound=owned.restore_sound} in
+          notes=Saves.first_notes (Some owned.restore_slot); sound=owned.restore_sound} in
         (* Read before anything changes: the core's readers can raise, and a
            machine must not be published, nor the mark removed, for a commit
            that then fails. *)
         let observation = observe st in
-        match clear_mark_on_restore ~dir:owned.restore_checkpoint_dir owned.restore_slot with
-        | Error message -> Error (refused_for_mark ~nothing_was:"restored" message)
-        | Ok () ->
+        match leave ~dir (fun notes -> Saves.before_restore notes owned.restore_slot) with
+        | Some message -> Error (refused_for_mark ~nothing_was:"restored" message)
+        | None ->
         (* The checkpoint's ledger replaces the file. At a worker's start this
            drops any keys a killed process appended after its last autosave;
            what those keys did to the guest died with that process too, so the
            ledger and the machine still agree. *)
         match Sys.rename owned.restore_staged_ledger owned.restore_ledger_path with
-        | exception Sys_error message -> Error (Unreadable message)
+        | exception Sys_error message ->
+          Error (failed_after_leaving ~dir ~nothing_was:"restored" message)
         | () ->
           state := Some st;
           mark_change ();
@@ -1996,7 +1974,7 @@ let commit_restore ~who prepared ~announce =
   locked (fun () ->
     let* () = require_activity () in
     let* () = match !state with None -> Ok () | Some st -> refuse_other st ~who in
-    commit_admitted ~controller:(Some who) ~by:who prepared ~announce)
+    commit_admitted ~controller:(pad_after_install ~who) ~by:who prepared ~announce)
 ;;
 
 let restore ~who ~dir ~slot ~previous_autosave ~ledger_dir ~saves_dir_of ~announce =
@@ -2022,24 +2000,28 @@ let worker_start = "worker start"
    and only then activity and the file's contents, so a loaded machine wins
    over everything and a missing mark or file is always a quiet
    [Nothing_to_resume]. The consent argument is never consulted for this slot
-   ([check_restore_consent]). The restore runs inside the worker before it
+   ([Saves.restore_would_lose]). The restore runs inside the worker before it
    serves, so an exception from it is reported as [Resume_raised] and never
    ends the worker; cancellation goes on unwinding. *)
 let resume_autosave ~dir ~ledger_dir ~saves_dir_of =
+  let found () =
+    Saves.at_start (Option.is_some !state)
+      (fun () -> Sys.file_exists (resume_mark_path ~dir))
+      (fun () -> Sys.file_exists (Machine_checkpoint.path ~dir autosave_slot))
+  in
   let attempt () =
-    if locked (fun () -> Option.is_some !state) then Machine_loaded
-    else if not (Sys.file_exists (resume_mark_path ~dir)) then Nothing_to_resume
-    else if not (Sys.file_exists (Machine_checkpoint.path ~dir autosave_slot)) then
-      Nothing_to_resume
-    else
-      match
+    match locked found with
+    | Saves.Already_running -> Machine_loaded
+    | Saves.Nothing_to_resume -> Nothing_to_resume
+    | Saves.Resume_autosave ->
+      (match
         prepare_restore ~dir ~slot:autosave_slot ~previous_autosave:Keep_previous_autosave
           ~ledger_dir ~saves_dir_of
       with
       | Error (Checkpoint_refused (Machine_checkpoint.No_slot _)) -> Nothing_to_resume
       | Error
           (( Activity_disabled | Activity_unobserved | No_machine | Invalid_request _
-           | Unreadable _ | Held_by _ | Guest_fault _ | Unsaveable _
+           | Unreadable _ | Held_by _ | Guest_fault _ | Mark_gone _ | Unsaveable _
            | Checkpoint_refused
                ( Machine_checkpoint.Unreadable _ | Machine_checkpoint.Other_machine _
                | Machine_checkpoint.Other_format _ | Machine_checkpoint.Corrupt _ )
@@ -2051,14 +2033,15 @@ let resume_autosave ~dir ~ledger_dir ~saves_dir_of =
             match require_activity () with
             | Error error -> Not_resumed error
             | Ok () ->
-              (match !state with
-               | Some _ -> Machine_loaded
-               | None ->
+              (match found () with
+               | Saves.Already_running -> Machine_loaded
+               | Saves.Nothing_to_resume -> Nothing_to_resume
+               | Saves.Resume_autosave ->
                  (match
                     commit_admitted ~controller:None ~by:worker_start prepared ~announce:ignore
                   with
                   | Ok observation -> Resumed observation
-                  | Error error -> Not_resumed error))))
+                  | Error error -> Not_resumed error)))))
   in
   let resumed =
     match attempt () with

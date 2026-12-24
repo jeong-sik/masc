@@ -1,9 +1,9 @@
-(* Uses the actual durable store and all three adapters, then the production
-   terminal, registry, heartbeat projection and public blocker projection.
-   No client process/provider is called. This does not execute the full loop. *)
+(* What each official client's adapter does with the session it finds: it opens a
+   new one after a refused input, and starts nothing for an undeclared Keeper.
+   Uses the real store and all three adapters. The client is a script that exits
+   at once, so no provider is called. *)
 open Masc
 module S = Keeper_official_client_session_store
-module R = Keeper_registry
 module Route = Keeper_runtime_failure_route
 module I = Keeper_internal_error
 
@@ -110,96 +110,6 @@ let run_adapter client_kind ~base_path ~keeper_name ~runtime_id ~cli_path =
     in
     outcome, !transmitted_count
 
-let read_recovery ~base_path ~keeper_name =
-  match S.load ~base_path ~keeper_name |> Result.map_error S.read_error_to_string with
-  | Ok (Some { phase = S.Recovery_required recovery; _ }) -> recovery
-  | Ok _ -> Alcotest.fail "durable recovery missing"
-  | Error detail -> Alcotest.fail detail
-
-let check_preserved ~base_path ~keeper_name ~expected error =
-  let raw_error = Agent_core.Error.to_string error in
-  let internal = I.Official_client_recovery_required expected in
-  Alcotest.(check bool) "typed adapter payload" true
-    (I.classify_masc_internal_error error = Some internal);
-  let terminal = Keeper_turn_terminal.of_failure ~raw_error error in
-  Alcotest.(check string) "terminal identifies local session recovery"
-    "official_client_recovery_required" (Keeper_turn_terminal.code terminal);
-  Alcotest.(check string) "terminal retains recovery identity"
-    (I.official_client_recovery_summary expected) terminal.summary;
-  (match Route.route_of_error ~boundary:Route.Masc_execution error with
-   | Route.Exhausted_visible_alive
-       { terminal = Route.Session_claim_refused }
-       as route ->
-     Alcotest.(check string)
-       "local claim refusal has its own route label"
-       "session_claim_refused"
-       (Route.route_class_label route);
-     Alcotest.(check bool)
-       "local claim refusal happened before a provider response"
-       false
-       (Route.response_observed route)
-   | _ -> Alcotest.fail "last-candidate local refusal must surface Session_claim_refused");
-  (match
-     Route.route_of_error ~has_backup_candidates:true ~boundary:Route.Masc_execution error
-   with
-   | Route.Rotate_now { rotate = Route.Admission } -> ()
-   | _ ->
-     Alcotest.fail
-       "local recovery refusal with backup lane candidates must rotate immediately");
-  let reason = Keeper_unified_turn_types.registry_failure_reason_of_terminal_reason
-      ~core_error:error terminal ~raw_error ~terminal_error_origin:Keeper_unified_turn_types.Terminal_error_not_from_a_candidate in
-  Alcotest.(check bool) "registry receives same typed payload" true
-    (reason = Some (R.Official_client_recovery_required expected));
-  let meta =
-    Masc_test_deps.meta_of_json_fixture
-      (`Assoc ["name", `String keeper_name; "trace_id", `String "synthetic-trace"])
-    |> ok in
-  let registry_entry = R.For_testing.register ~base_path keeper_name meta in
-  Fun.protect
-    ~finally:(fun () -> R.For_testing.unregister ~base_path keeper_name)
-    (fun () ->
-      Keeper_unified_turn_failure.record_failure_observation
-        ~config:(Workspace.default_config base_path) ~meta ~terminal_reason:terminal
-        ~err:error ~error_text:raw_error
-        ~terminal_error_origin:Keeper_unified_turn_types.Terminal_error_not_from_a_candidate;
-      let count = R.get_turn_failures ~base_path keeper_name in
-      Keeper_heartbeat_loop.refresh_failure_reason_after_turn
-        ~registry_entry ~turn_fail_count:count;
-      (match R.get ~base_path keeper_name with
-       | Some { last_failure_reason = Some (R.Official_client_recovery_required payload as observed); _ } ->
-         Alcotest.(check bool) "heartbeat retains typed claim refusal" true (payload = expected);
-         let public =
-           match (Keeper_status_bridge.runtime_blocker_surface_of_failure_reason
-               ~latest_receipt:(fun () -> Masc.Keeper_execution_receipt.No_receipt)) observed with
-           | Some surface ->
-             Alcotest.(check string) "public local recovery class"
-               "official_client_recovery_required"
-               (Masc.Keeper_status_bridge.runtime_blocker_class_to_string surface.blocker_class);
-             Alcotest.(check string) "public recovery identity"
-               (I.official_client_recovery_summary expected) (Lazy.force surface.summary);
-             `Assoc
-               [ "runtime_blocker_class",
-                 `String
-                   (Masc.Keeper_status_bridge.runtime_blocker_class_to_string surface.blocker_class)
-               ; "runtime_blocker_summary", `String (Lazy.force surface.summary) ]
-           | None -> Alcotest.fail "registry failure has no public blocker"
-         in
-         Printf.printf "CLAIM_CAUSE_PROJECTION %s\n%!"
-           (Yojson.Safe.to_string (`Assoc
-              [ "keeper", `String keeper_name
-              ; "cause", I.masc_internal_error_to_json internal
-              ; "terminal", Keeper_turn_terminal.to_json terminal
-              ; "public_status_fields", public ]))
-       | _ -> Alcotest.fail "registry lost local recovery cause");
-      (* The existing successful-turn reset owns clearing this observation. *)
-      Alcotest.(check bool) "successful-turn reset committed" true
-        (Keeper_turn_failure_streak.reset ~base_path ~keeper_name);
-      match R.get ~base_path keeper_name with
-      | Some entry ->
-        Alcotest.(check bool) "successful turn clears current cause" true
-          (Option.is_none entry.last_failure_reason)
-      | None -> Alcotest.fail "registry entry disappeared")
-
 let check_case client_kind label reason () =
   let base_path = Filename.temp_dir "official-claim-cause-" "" in
   (* A Codex Keeper's folder is made in the user config directory. *)
@@ -220,16 +130,6 @@ let check_case client_kind label reason () =
     ignore (S.require_recovery ~base_path ~keeper_name ~expected
       ~failure:(S.Input_rejected reason) ~detail:"synthetic rejected input"
       ~required_at:2. |> ok : S.t);
-    let before = read_recovery ~base_path ~keeper_name in
-    Alcotest.(check bool) "store preserves typed rejection" true
-      (before.failure = S.Input_rejected reason);
-    let expected_recovery : I.official_client_recovery =
-      { runtime_id; recovery_id = before.recovery_id; reason }
-    in
-    let typed_claim_error =
-      S.core_error_of_claim_error (S.Input_recovery_required expected_recovery)
-    in
-    check_preserved ~base_path ~keeper_name ~expected:expected_recovery typed_claim_error;
     let stored =
       match S.load ~base_path ~keeper_name |> Result.map_error S.read_error_to_string |> ok with
       | Some stored -> stored
@@ -261,11 +161,6 @@ let check_case client_kind label reason () =
             let error = match result with
               | Error error -> error
               | Ok _ -> Alcotest.fail "synthetic exit-97 CLI unexpectedly succeeded" in
-            Alcotest.(check bool)
-              "next-turn adapter run auto-supersedes instead of re-emitting Input_recovery_required"
-              true
-              (I.classify_masc_internal_error error
-               <> Some (I.Official_client_recovery_required expected_recovery));
             (match client_kind with
              | S.Codex | S.Claude_code | S.Acp ->
                Alcotest.(check bool) "auto-superseded adapter launched fresh client process" true
@@ -323,158 +218,6 @@ let check_admission_after_input () =
     (A.dispatch_evidence outcome ~finalized:outcome.result = Keeper_attempt_dispatch.Dispatched)
 ;;
 
-let check_codec () =
-  let cause = I.Official_client_recovery_required
-      { runtime_id = "synthetic-runtime"; recovery_id = "synthetic-recovery"; reason = I.Effect_fenced } in
-  let json = I.masc_internal_error_to_json cause in
-  Alcotest.(check bool) "codec preserves local cause" true
-    (I.parse_masc_internal_error_json json = Some cause);
-  let fields = match json with `Assoc fields -> fields | _ -> assert false in
-  let rejected label fields =
-    Alcotest.(check bool) label true
-      (Option.is_none (I.parse_masc_internal_error_json (`Assoc fields))) in
-  rejected "missing recovery id rejected" (List.remove_assoc "recovery_id" fields);
-  rejected "empty recovery id rejected" (("recovery_id", `String "") :: List.remove_assoc "recovery_id" fields);
-  rejected "unknown reason rejected" (("reason", `String "new_reason") :: List.remove_assoc "reason" fields);
-  rejected "extra field rejected" (("detail", `String "not part of contract") :: fields);
-  rejected "duplicate field rejected" (("recovery_id", `String "other") :: fields)
-
-let check_resolved_recovery_is_not_restored () =
-  let base_path = Filename.temp_dir "official-claim-resolved-race-" "" in
-  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
-    let keeper_name = "resolved-recovery-race" in
-    let runtime_id = "resolved-recovery-runtime" in
-    let claimed =
-      S.claim
-        ~base_path
-        ~keeper_name
-        ~expected:None
-        ~client_kind:S.Codex
-        ~owner_epoch:(S.process_epoch ())
-        ~runtime_id
-        ~tool_surface_sha256:
-          (S.tool_surface_sha256
-             ~native_posture:Runtime_native_tools.Native_read
-             [])
-        ~updated_at:1.
-      |> ok
-    in
-    let held =
-      S.require_recovery
-        ~base_path
-        ~keeper_name
-        ~expected:claimed
-        ~failure:(S.Input_rejected S.Effect_fenced)
-        ~detail:"synthetic held recovery"
-        ~required_at:2.
-      |> ok
-    in
-    let recovery =
-      match held.phase with
-      | S.Recovery_required recovery -> recovery
-      | S.Ready | S.Start _ | S.Active _ | S.Turn_inflight _ | S.Settled _ ->
-        Alcotest.fail "fixture did not enter recovery"
-    in
-    let expected : I.official_client_recovery =
-      { runtime_id; recovery_id = recovery.recovery_id; reason = I.Effect_fenced }
-    in
-    let error = I.core_error_of_masc_internal_error (I.Official_client_recovery_required expected) in
-    let raw_error = Agent_core.Error.to_string error in
-    let terminal = Keeper_turn_terminal.of_failure ~raw_error error in
-    let _resolved, _application =
-      match
-        S.resolve_recovery
-          ~base_path
-          ~keeper_name
-          ~expected:held
-          ~recovery_id:recovery.recovery_id
-          ~resolution:S.Restart_fresh
-          ~resolved_by:"operator"
-          ~resolved_at:3.
-      with
-      | Ok resolved -> resolved
-      | Error _ -> Alcotest.fail "fixture recovery resolution failed"
-    in
-    let meta =
-      Masc_test_deps.meta_of_json_fixture
-        (`Assoc [ "name", `String keeper_name; "trace_id", `String "resolved-race" ])
-      |> ok
-    in
-    let _entry = R.For_testing.register ~base_path keeper_name meta in
-    Fun.protect
-      ~finally:(fun () -> R.For_testing.unregister ~base_path keeper_name)
-      (fun () ->
-         Keeper_unified_turn_failure.record_failure_observation
-           ~config:(Workspace.default_config base_path)
-           ~meta
-           ~terminal_reason:terminal
-           ~err:error
-           ~error_text:raw_error
-           ~terminal_error_origin:Keeper_unified_turn_types.Terminal_error_not_from_a_candidate;
-         match R.get ~base_path keeper_name with
-         | Some { last_failure_reason = None; _ } -> ()
-         | Some { last_failure_reason = Some reason; _ } ->
-           Alcotest.failf
-             "stale turn restored resolved recovery: %s"
-             (R.failure_reason_to_string reason)
-         | None -> Alcotest.fail "registry entry disappeared"))
-
-let check_unreadable_store_preserves_recovery_cause () =
-  let base_path = Filename.temp_dir "official-claim-unreadable-store-" "" in
-  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
-    let keeper_name = "unreadable-recovery-store" in
-    let expected : I.official_client_recovery =
-      { runtime_id = "synthetic-runtime"
-      ; recovery_id = "synthetic-recovery"
-      ; reason = I.Effect_fenced
-      }
-    in
-    let path = S.path ~base_path ~keeper_name |> ok in
-    Fs_compat.mkdir_p (Filename.dirname path);
-    write_file path "not-json\n";
-    let error =
-      I.core_error_of_masc_internal_error
-        (I.Official_client_recovery_required expected)
-    in
-    let raw_error = Agent_core.Error.to_string error in
-    let terminal = Keeper_turn_terminal.of_failure ~raw_error error in
-    let meta =
-      Masc_test_deps.meta_of_json_fixture
-        (`Assoc
-          [ "name", `String keeper_name
-          ; "trace_id", `String "unreadable-store"
-          ])
-      |> ok
-    in
-    let _entry = R.For_testing.register ~base_path keeper_name meta in
-    Fun.protect
-      ~finally:(fun () -> R.For_testing.unregister ~base_path keeper_name)
-      (fun () ->
-        Keeper_unified_turn_failure.record_failure_observation
-          ~config:(Workspace.default_config base_path)
-          ~meta
-          ~terminal_reason:terminal
-          ~err:error
-          ~error_text:raw_error
-          ~terminal_error_origin:Keeper_unified_turn_types.Terminal_error_not_from_a_candidate;
-        match R.get ~base_path keeper_name with
-        | Some
-            { last_failure_reason =
-                Some (R.Official_client_recovery_required actual)
-            ; _
-            } ->
-          Alcotest.(check bool)
-            "unreadable store keeps the actionable recovery"
-            true
-            (actual = expected)
-        | Some { last_failure_reason = Some reason; _ } ->
-          Alcotest.failf
-            "unreadable store replaced the recovery cause: %s"
-            (R.failure_reason_to_string reason)
-        | Some { last_failure_reason = None; _ } ->
-          Alcotest.fail "unreadable store dropped the recovery cause"
-        | None -> Alcotest.fail "registry entry disappeared"))
-
 let check_remote_fence () =
   let cause = I.Provider_attempt_effect_fenced
       { runtime_id = "synthetic-runtime"
@@ -492,18 +235,9 @@ let () =
   Prompt_registry.set_markdown_dir (Masc_test_deps.source_path "config/prompts");
   let clients = [ S.Codex, "codex"; S.Claude_code, "claude"; S.Acp, "acp" ] in
   Alcotest.run "official-client claim cause"
-    [ "typed contract", [ Alcotest.test_case "strict codec" `Quick check_codec
-                        ; Alcotest.test_case "admission after input" `Quick
+    [ "typed contract", [ Alcotest.test_case "admission after input" `Quick
                             check_admission_after_input
-                        ; Alcotest.test_case "remote fence stays distinct" `Quick check_remote_fence
-                        ; Alcotest.test_case
-                            "resolved recovery is not restored by a stale turn"
-                            `Quick
-                            check_resolved_recovery_is_not_restored
-                        ; Alcotest.test_case
-                            "unreadable store preserves the recovery cause"
-                            `Quick
-                            check_unreadable_store_preserves_recovery_cause ]
+                        ; Alcotest.test_case "remote fence stays distinct" `Quick check_remote_fence ]
     ; "native admission",
       List.map (fun (client, label) ->
         Alcotest.test_case label `Quick (check_missing_declaration client label)) clients

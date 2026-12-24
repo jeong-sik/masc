@@ -195,7 +195,7 @@ export function decodeWaitingSummary(raw: unknown): KeeperWaitingSummary | null 
 }
 
 // The quota window can also cover a payment refusal. The row says which.
-export const ROUTE_LIMIT_LABEL = '경로 제한'
+export const ROUTE_LIMIT_LABEL = '모델 제한'
 
 // Only the server knows how many rows are future reservations. Older
 // responses carry no such split, and heads are examples, not individual rows.
@@ -282,6 +282,9 @@ export function waitingRowDetailLines(detail: unknown): readonly string[] {
   return lines
 }
 
+/** `Keeper_turn_pulse.slot_seconds`. */
+export const TURN_SLOT_SECONDS = 30 * 60
+
 const SLOT_COUNTS = ['ok', 'rested', 'failed', 'scheduled', 'reacted', 'chat', 'own', 'unknown'] as const
 
 export interface ValidatedTurnSlot {
@@ -297,26 +300,23 @@ export interface ValidatedTurnSlot {
 }
 
 /**
- * Shared SSOT validator for `recent_turns` (`{ known_since?, slots: [...] }`).
- * Mirrors `wire_fleet.ml decode_turn_slot`: every slot must carry all 8 counts
- * as non-negative integers and `outcomes === causes`; otherwise returns `null`
- * instead of fabricating zero counts or partial sums.
+ * `recent_turns` as `Keeper_turn_pulse` counts it: since when it counts, and one slot per half hour
+ * that had a turn, each with all 8 counts and as many causes as outcomes. Anything else is `null`,
+ * so no total is made of a slot that is missing, off or counted twice.
  */
 export function decodeValidatedTurnSlots(
   raw: unknown,
-  opts?: { readonly requireStartsAt?: boolean },
 ): { readonly known_since: number; readonly slots: ValidatedTurnSlot[] } | null {
   if (!isRecord(raw) || !Array.isArray(raw.slots)) return null
-  const knownSince = typeof raw.known_since === 'number' && Number.isFinite(raw.known_since)
-    ? raw.known_since
-    : 0
+  const knownSince = raw.known_since
+  if (typeof knownSince !== 'number' || !Number.isFinite(knownSince) || knownSince < 0) return null
   const slots: ValidatedTurnSlot[] = []
+  const seen = new Set<number>()
   for (const slot of raw.slots) {
     if (!isRecord(slot)) return null
-    const startsAt = typeof slot.starts_at === 'number' && Number.isFinite(slot.starts_at)
-      ? slot.starts_at
-      : null
-    if (opts?.requireStartsAt && startsAt === null) return null
+    const startsAt = slot.starts_at
+    if (typeof startsAt !== 'number' || startsAt % TURN_SLOT_SECONDS !== 0 || seen.has(startsAt)) return null
+    seen.add(startsAt)
     const counts: Partial<Record<(typeof SLOT_COUNTS)[number], number>> = {}
     for (const key of SLOT_COUNTS) {
       const value = slot[key]
@@ -328,7 +328,7 @@ export function decodeValidatedTurnSlots(
       + (counts.own ?? 0) + (counts.unknown ?? 0)
     if (outcomes !== causes) return null
     slots.push({
-      starts_at: startsAt ?? 0,
+      starts_at: startsAt,
       ok: counts.ok!,
       rested: counts.rested!,
       failed: counts.failed!,
@@ -342,10 +342,7 @@ export function decodeValidatedTurnSlots(
   return { known_since: knownSince, slots }
 }
 
-/** The gate roster's `recent_turns.slots`, summed. Every slot must carry
- *  each count as a non-negative integer and its causes must add up to its
- *  outcomes, as the TUI checks (wire_fleet.ml decode_turn_slot); otherwise
- *  the totals are unknown (`null`) rather than a partial sum. */
+/** The slots of `recent_turns`, summed; `null` when they cannot be read. */
 export function decodeRecentTurns(raw: unknown): KeeperTurnBreakdown | null {
   const validated = decodeValidatedTurnSlots(raw)
   if (validated === null) return null

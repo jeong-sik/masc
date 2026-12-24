@@ -16,7 +16,6 @@ type machine_output = {
   worker_output : Lane_addon_types.output;
 }
 type source =
-  | Fusion_run of { id : string; run_id : string }
   | Snapshot_file of { id : string; path : string }
   | Msx_capture of { id : string }
   | Dos_capture of { id : string }
@@ -24,11 +23,10 @@ type source =
   | Browser_document of { id : string; installation_id : string; selection : browser_selection;
       tab_id : int; target_id : string; environment : string; request_id : string }
 type kind = Snapshot_file_kind | Msx_capture_kind | Dos_capture_kind
-  | Lane_output_kind | Browser_document_kind | Fusion_run_kind
+  | Lane_output_kind | Browser_document_kind
 [@@deriving enumerate]
 
 let kind_to_string = function
-  | Fusion_run_kind -> "fusion_run"
   | Snapshot_file_kind -> "snapshot_file"
   | Msx_capture_kind -> "msx_capture"
   | Dos_capture_kind -> "dos_capture"
@@ -77,13 +75,6 @@ let parse_source = function
         | Some (`String name) -> kind_of_string name
         | Some _ | None -> None in
       (match kind with
-       | Some Fusion_run_kind ->
-           let names = List.map fst fields in
-           let* () = if List.length names <> List.length (List.sort_uniq String.compare names)
-             || List.exists (fun name -> not (List.mem name ["source_id"; "kind"; "run_id"])) names
-             then Error "fusion_run contains duplicate or unknown fields" else Ok () in
-           let* run_id = text fields "run_id" in
-           Ok (Fusion_run {id;run_id})
        | Some Snapshot_file_kind -> let* path = text fields "path" in
            if Filename.is_relative path then Error "snapshot_file path must be absolute"
            else Ok (Snapshot_file {id;path})
@@ -142,33 +133,25 @@ let parse = function
            loop [] values
        | _ -> Error "binding.sources requires an array of observation sources")
   | _ -> Error "binding requires an object"
-let source_id = function Fusion_run {id;_} | Snapshot_file {id;_} | Msx_capture {id} | Dos_capture {id}
+let source_id = function Snapshot_file {id;_} | Msx_capture {id} | Dos_capture {id}
   | Lane_output {id;_} | Browser_document {id;_} -> id
 let machine_of_kind = function
   | Msx_capture_kind -> Some Machine_lane.Msx
   | Dos_capture_kind -> Some Machine_lane.Dos
-  | Snapshot_file_kind | Lane_output_kind | Browser_document_kind | Fusion_run_kind -> None
+  | Snapshot_file_kind | Lane_output_kind | Browser_document_kind -> None
 
 type activity = Tool_completed | Machine_changed of Machine_lane.t | Browser_changed
-  | Fusion_changed of string
 type refresh_interest = source list
 let refresh_interest = parse
 let interested sources activity = List.exists (function
-  | Fusion_run {run_id;_} ->
-      (match activity with
-       | Fusion_changed changed -> String.equal run_id changed
-       | Tool_completed | Machine_changed _ | Browser_changed -> false)
-  | Snapshot_file _ ->
-      (match activity with
-       | Fusion_changed _ -> false
-       | Tool_completed | Machine_changed _ | Browser_changed -> true)
+  | Snapshot_file _ -> true
   | Msx_capture _ -> activity=Machine_changed Machine_lane.Msx
   | Dos_capture _ -> activity=Machine_changed Machine_lane.Dos
   | Browser_document _ -> activity=Browser_changed
   | Lane_output _ -> false) sources
 let reads_browser_installation sources installation_id = List.exists (function
   | Browser_document {installation_id=bound;_} -> String.equal bound installation_id
-  | Fusion_run _ | Snapshot_file _ | Msx_capture _ | Dos_capture _ | Lane_output _ -> false) sources
+  | Snapshot_file _ | Msx_capture _ | Dos_capture _ | Lane_output _ -> false) sources
 (* Which typed activity a finished misc tool stands for, named beside the
    activity it produces. Every operation is listed: a tool added to
    {!Tool_schemas_misc.misc_operation} has to say whether it moves an MSX or a
@@ -206,7 +189,7 @@ let activity_of_misc_operation : Tool_schemas_misc.misc_operation -> activity = 
 let refresh_fingerprint interest captured =
   let stable = function
     | Snapshot_file _ | Lane_output _ -> true
-    | Fusion_run _ | Msx_capture _ | Dos_capture _ | Browser_document _ -> false in
+    | Msx_capture _ | Dos_capture _ | Browser_document _ -> false in
   if interest=[] || not (List.for_all stable interest) then Ok None
   else
     let observation = function
@@ -227,7 +210,7 @@ let refresh_fingerprint interest captured =
                       else key,value) fields))
                 | Some _ | None -> Error "Lane-port source requires observations")
            | _ -> Error "Lane-port source must be an object")
-      | Fusion_run _ | Msx_capture _ | Dos_capture _ | Browser_document _ ->
+      | Msx_capture _ | Dos_capture _ | Browser_document _ ->
           Error "live captures have no stable refresh fingerprint" in
     match captured with
     | `List values when List.length values=List.length interest ->
@@ -239,7 +222,7 @@ let refresh_fingerprint interest captured =
 let dependencies binding =
   let* sources = parse binding in
   Ok (List.filter_map (function Lane_output {installation_id;_} -> Some installation_id
-    | Fusion_run _ | Snapshot_file _ | Msx_capture _ | Dos_capture _ | Browser_document _ -> None) sources |> List.sort_uniq String.compare)
+    | Snapshot_file _ | Msx_capture _ | Dos_capture _ | Browser_document _ -> None) sources |> List.sort_uniq String.compare)
 let validate binding =
   let* sources = parse binding in
   let ids = List.map source_id sources in
@@ -279,21 +262,6 @@ let access_of_json = function
        | _ -> Error "invalid retained source authority")
   | _ -> Error "invalid retained source authority"
 
-let authorized_fusion_run ~access ~run_id =
-  match Fusion_run_registry.get_for_observer (Fusion_run_registry.global ()) ~run_id with
-  | Error _ | Ok None -> Error "Fusion run is unavailable to this caller"
-  | Ok (Some run) ->
-      let* () = match access with
-        | Operator_configuration -> Ok ()
-        | Keeper keeper when String.equal keeper run.Fusion_run_registry.keeper -> Ok ()
-        | Keeper _ | Unauthenticated -> Error "Fusion run is unavailable to this caller" in
-      Ok run
-let fusion_owner ~access ~run_id =
-  Result.map (fun run -> run.Fusion_run_registry.keeper) (authorized_fusion_run ~access ~run_id)
-let fusion_run_keeper ~run_id =
-  match Fusion_run_registry.get_for_observer (Fusion_run_registry.global ()) ~run_id with
-  | Error _ | Ok None -> Error "Fusion run is unavailable to this caller"
-  | Ok (Some run) -> Ok run.Fusion_run_registry.keeper
 let snapshot_outside_workspace = "snapshot_file path must name a file inside the workspace"
 
 let resolve_snapshot_in_workspace ~workspace path =
@@ -327,58 +295,11 @@ let authorize_snapshot_path ?workspace ~access path =
 let authorize ?workspace ~access binding =
   let* sources = parse binding in
   List.fold_left (fun checked -> function
-    | Fusion_run {run_id;_} ->
-        let* () = checked in
-        (match access with Operator_configuration -> Ok ()
-         | Keeper _ | Unauthenticated -> Result.map (fun _ -> ()) (authorized_fusion_run ~access ~run_id))
     | Snapshot_file {path;_} ->
         let* () = checked in
         Result.map (fun _ -> ()) (authorize_snapshot_path ?workspace ~access path)
     | Msx_capture _ | Dos_capture _ | Lane_output _ | Browser_document _ -> checked)
     (Ok ()) sources
-let fusion_run ~access ~store ~max_bytes ~id ~run_id =
-      let* run = authorized_fusion_run ~access ~run_id in
-      let* post = match Board_dispatch.find_post_by_run_id_unchecked ~run_id with
-        | Some post ->
-            (match post.Board.origin with
-             | Some {source=Some source;fusion_run_id=Some origin_id;fusion_producer=Some producer;_}
-               when String.equal source "fusion" && String.equal origin_id run_id
-                 && String.equal (Board.Agent_id.to_string producer) run.keeper
-                 && String.equal (Board.Agent_id.to_string post.author) run.keeper -> Ok (Some post)
-             | Some _ | None -> Error "Fusion evidence is unavailable to this caller")
-        | None -> Ok None in
-      let status = match post,run.Fusion_run_registry.status with
-        | Some _, _ -> "recorded"
-        | None,Fusion_run_registry.Running -> "pending"
-        | None,Fusion_run_registry.Completed _ -> "absent" in
-      let observed_at = Time_compat.now () in
-      let detail = `Assoc [
-        "generated_at",`String (Masc_domain.now_iso ());
-        "run",Fusion_run_registry.run_to_yojson run;
-        "evidence",`Assoc ["status",`String status;
-          "post",(match post with Some post -> Board.post_to_yojson post | None -> `Null)]] in
-      let bytes = Yojson.Safe.to_string detail in
-      let* () = if String.length bytes > max_bytes then
-        Error "Fusion detail exceeds the available source ingress envelope"
-        else Ok () in
-      (* Include the evidence address and source metadata before retaining bytes.
-         A discarded capture owns no blob; existing content-addressed evidence
-         can already belong to another observation and must not be removed. *)
-      let captured, size = Systhread_host.run ~label:"addon-source-capture-encode" (fun () ->
-        let reference = Lane_addon_store.blob_reference bytes in
-        let observation = `Assoc [
-          "id",`String reference.Lane_addon_types.uri;"kind",`String "fusion_run";
-          "observed_at",`Float observed_at;"actor",`Null;
-          "evidence",`List [evidence_json reference];"detail",detail] in
-        let captured = envelope ~id ~incarnation:run_id ~cursor:(`String reference.uri)
-          ~complete:true ~detail:(`String "One current Fusion detail; not an exhaustive run history")
-          [observation] in
-        captured, String.length (Yojson.Safe.to_string captured)) in
-      let* () = if size > max_bytes then
-        Error "Fusion observation exceeds the available source ingress envelope"
-        else Ok () in
-      let* _ = Systhread_host.run ~label:"addon-source-blob-write" (fun () -> Lane_addon_store.write_blob store bytes) in
-      Ok captured
 let read_bounded ~max_bytes path =
   try
     let fd = Unix.openfile path [Unix.O_RDONLY; Unix.O_NONBLOCK; Unix.O_CLOEXEC] 0 in
@@ -623,7 +544,6 @@ let acquire ~access ~store ~(package : Lane_addon_types.package) ~resolve_machin
   let* sources = parse binding in
   let capture ~max_bytes source =
     let result = match source with
-      | Fusion_run {id;run_id} -> fusion_run ~access ~store ~max_bytes ~id ~run_id
       | Snapshot_file {id;path} -> snapshot_file ~access ~store ~max_bytes ~id path
       | Msx_capture {id} -> machine_capture ~store ~resolve_machine_output ~machine:Machine_lane.Msx ~id
       | Dos_capture {id} -> machine_capture ~store ~resolve_machine_output ~machine:Machine_lane.Dos ~id

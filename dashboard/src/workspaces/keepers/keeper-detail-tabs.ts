@@ -27,7 +27,8 @@ function isConnectionsSection(section: string | undefined): boolean {
   return section === 'connections' || section === 'oauth' || section === 'slack-bot'
 }
 
-// On the list route the shell has no Keeper navigation. The detail pane
+// On the list route the shell has no Keeper navigation. On a named route it has the
+// first row, and keepers.css leaves only the second row here. The detail pane
 // can be much narrower than the viewport after resizing the roster.
 export function KeeperDetailTabs({ activeTab, onSelectTab, panelId, section }: DetailTabsProps) {
   const lang = currentUiLang()

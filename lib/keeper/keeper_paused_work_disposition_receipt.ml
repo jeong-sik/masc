@@ -73,14 +73,12 @@ let equal left right =
 
 let continuation_binding_of_source source =
   match source.Keeper_event_queue.payload with
-  | Keeper_event_queue.Fusion_completed completion -> Routed completion.channel
   | Keeper_event_queue.Connector_attention attention -> Routed attention.channel
   | Keeper_event_queue.Hitl_resolved resolution -> Routed resolution.channel
   (* The conversation the question was asked in, so a paused keeper's answer
      goes back where the human is waiting. *)
   | Keeper_event_queue.Ask_answered answered -> Routed answered.channel
   | Keeper_event_queue.Fork_completed c -> Routed c.fk_channel
-  | Keeper_event_queue.Owned_job_completed completion -> Routed completion.oj_channel
   | Keeper_event_queue.Check_run_finished finish -> Routed finish.cr_channel
   (* The conversation that asked for the run whose result this is. *)
   | Keeper_event_queue.Tool_result_ready ready -> Routed ready.tr_channel
@@ -176,7 +174,6 @@ let transfer_owner_to_yojson transfer =
 ;;
 
 let source_terminal_receipt_kind = function
-  | Keeper_event_queue_state.Fusion_terminal _ -> "fusion_terminal"
   | Keeper_event_queue_state.Hitl_terminal _ -> "hitl_terminal"
   | Keeper_event_queue_state.Turn_completed -> "turn_completed"
 ;;
@@ -212,6 +209,18 @@ let to_yojson receipt =
     common
       "ack_source_terminal"
       [ "source_terminal", source_terminal_operation_to_yojson operation ]
+;;
+
+let public_yojson receipt =
+  let json = to_yojson receipt in
+  match receipt.operation with
+  | Resume_owner -> json
+  | Transfer_owner _ ->
+    json
+    |> Keeper_event_queue_public.project_at [ "transfer"; "source" ]
+    |> Keeper_continuation_channel.public_yojson_at [ "transfer"; "continuation_binding"; "channel" ]
+  | Ack_source_terminal _ ->
+    Keeper_event_queue_public.project_at [ "source_terminal"; "source" ] json
 ;;
 
 let sorted fields =

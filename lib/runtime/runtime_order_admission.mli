@@ -7,8 +7,10 @@
     steps.
 
     [runtimes] are the ones that are on. A step whose service has no account yet
-    is still judged on its service, its window and the efforts somebody lists.
-    Whether its request can go out is known once an account makes one. *)
+    is still judged on its service, its window and the levels an account of it
+    would take ({!Runtime_model_thinking}); one with a level is refused where no
+    account has a request for its model. Whether the rest of its request can go
+    out is known once an account makes one. *)
 
 type judgement
 (** Whether each step of a file answers where it stands, which jobs are on with
@@ -28,6 +30,15 @@ val check :
   Runtime_schema.config ->
   Runtime_instance.t list ->
   (unit, Runtime_config_error.order_refusal list) result
+
+val faults_at_account :
+  Runtime_schema.config ->
+  Runtime_schema.provider ->
+  Runtime_config_validation.call ->
+  Runtime_schema.order_step ->
+  Runtime_config_error.step_fault list
+(** What a load would refuse of a step that no file holds and this account alone
+    answers with this call. *)
 
 val knows_service : Runtime_schema.config -> Runtime_service.t -> bool
 (** Whether a step may name the service: an official client, one the catalog

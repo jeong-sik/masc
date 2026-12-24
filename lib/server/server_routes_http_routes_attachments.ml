@@ -1521,6 +1521,19 @@ let serve_get_subpath_with_runner ?runner ~may_read ~extra_headers ~base_path re
       reqd
   | Some suffix ->
     (match String.split_on_char '/' suffix with
+     | [ "limits" ] ->
+       respond_json_value_with_cors
+         ~status:`OK
+         request
+         reqd
+         (`Assoc
+            [ "ok", `Bool true
+            ; ( "data"
+              , `Assoc
+                  [ "max_bytes", `Int (Attachment_store.max_bytes ())
+                  ; "max_video_bytes", `Int (Attachment_store.max_video_bytes ())
+                  ] )
+            ])
      | [ raw_id; "meta" ] ->
        (match Attachment_store.parse_id raw_id with
         | Error msg ->

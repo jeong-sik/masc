@@ -182,21 +182,3 @@ let to_yojson = function
           (Server_skill_snapshot_runtime.error_to_string error)
       ]
 ;;
-
-let placeholder ?error ~component_timed_out ~status () =
-  let error_fields =
-    match error with
-    | Some error -> [ "error", `String error ]
-    | None -> []
-  in
-  `Assoc
-    ([ "schema", `String schema
-     ; "status", `String status
-     ; "config_state", `String "not_measured"
-     ; "operator_action_required", `Bool false
-     ; "status_reasons", `List []
-     ; "operator_action_reasons", `List []
-     ; "component_timed_out", `Bool component_timed_out
-     ]
-     @ error_fields)
-;;

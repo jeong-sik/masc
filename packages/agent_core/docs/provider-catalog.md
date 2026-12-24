@@ -105,6 +105,11 @@ declare `capabilities_base_by_identity_kind` overrides. Registry and runtime
 binding metadata retain absent provider capabilities as `None`; capability
 predicates do not turn that absence into a preset.
 
+`default_cache_retention` (`"5m"`, `"1h"`, `"in_memory"` or `"24h"`) is the
+prompt-cache lifetime to ask for when the caller names none. The first two need
+`supports_extended_cache_ttl = true` in the same row, the last two
+`supports_prompt_cache_retention = true`; a row without it is refused.
+
 JSON overlay rows require the same explicit connection and capability decisions.
 An admitted JSON overlay retains its explicitly resolved selected policy, while
 raw id lookup does not acquire a JSON provider-wide preset. Both paths retain

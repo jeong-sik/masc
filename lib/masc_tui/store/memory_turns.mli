@@ -13,8 +13,8 @@ type t = {
 
 type index
 val index :
-  keeper:string -> window -> Wire_keeper_context.prompt_capture_index option -> index
-val of_fact : index -> Wire_knowledge.keeper_ordinary_fact -> t list
+  keeper:string -> window -> Wire_prompt_capture.prompt_capture_index option -> index
+val of_fact : index -> Wire_keeper_memory.keeper_ordinary_fact -> t list
 (** Newest captured turn first. A fact joins only by its exact ID and searches
     join only by the complete turn reference. *)
-val measured_searches : Wire_knowledge.memory_search_history option -> bool
+val measured_searches : Wire_keeper_memory.memory_search_history option -> bool

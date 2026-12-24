@@ -69,7 +69,7 @@ let failed_execution detail =
   Keeper_owner.Operation_failed
     { kind = Keeper_chat_operation.Turn_cancelled
     ; detail
-    ; outcome_ref = None
+    ; issue = None; outcome_ref = None
     }
 
 let operation_source keeper_name =
@@ -93,7 +93,7 @@ let operation_record keeper_name operation_id state : Keeper_chat_operation.t =
 
 let failed_operation ?(kind = Keeper_chat_operation.Turn_cancelled) keeper_name operation_id =
   operation_record keeper_name operation_id
-    (Failed {completed_at=42.; failure={kind;detail="cancelled";outcome_ref=None}})
+    (Failed {completed_at=42.; failure={kind;detail="cancelled";issue=None;outcome_ref=None}})
 
 let op_id value = Keeper_chat_operation.Operation_id.of_string value |> Result.get_ok
 
@@ -151,7 +151,7 @@ let test_the_record_builds_the_run_end_once_settled () =
   finished "succeeded" (Succeeded { completed_at = 43.; outcome_ref = "ref" }) "success" 43.;
   finished "cancelled" (Cancelled { completed_at = 44. }) "cancelled" 44.;
   match run_end (Failed { completed_at = 45.
-                        ; failure = { kind = Turn_exception; detail = "secret detail"; outcome_ref = None } }) with
+                        ; failure = { kind = Turn_exception; detail = "secret detail"; issue = None; outcome_ref = None } }) with
   | None -> fail "failed has no end"
   | Some json ->
     check string "failed is RUN_ERROR" "RUN_ERROR" (json |> field "type" |> to_string);
@@ -233,7 +233,7 @@ let test_same_request_id_keeps_keeper_wire_audiences_separate () =
   check (list (pair string string)) "beta hears its own settlement" settled_failure (received_frames beta);
   List.iter (fun keeper_name ->
     match error_entries (read_journal ~base_path ~keeper_name ~operation_id) with
-    | [{ Journal.seq = 0; event = Events.Event_error { message }; _ }] ->
+    | [{ Journal.seq = 0; event = Events.Event_error { message; _ }; _ }] ->
       check string "each Keeper journal carries the public failure"
         (Keeper_chat_operation.public_failure_message Turn_cancelled) message
     | _ -> fail "each Keeper must own one independent seq-zero failure")
@@ -306,7 +306,7 @@ let test_settle_sends_the_record_end_when_the_journal_reads_no_frame () =
   Out_channel.with_open_gen [ Open_append; Open_wronly ] 0o600
     (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id)
     (fun oc -> output_string oc "not a journal line\n");
-  append_event journal ~seq:2 ~ts:2. (Events.Event_error { message = Events.public_error_message });
+  append_event journal ~seq:2 ~ts:2. (Events.event_error Events.public_error_message);
   let received, sink = collect_sink () in
   let unregister =
     Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
@@ -585,6 +585,118 @@ let test_registry_shutdown_projects_every_claimed_batch_member () =
          check (float 0.) "journal terminal uses the durable settlement clock" completed_at ts
      | _ -> fail "a batch member journal lacks its exact durable settlement identity")) ids
 
+(* Every Owner is told to stop while an answer is being written to the one who
+   asked. The write ends, the drained child reads its operation behind the stop
+   fence, and the operation is recorded as answered. *)
+let test_registry_shutdown_keeps_an_answer_being_handed_over () =
+  with_workspace @@ fun base_path ->
+  Eio_main.run @@ fun env ->
+  if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Eio.Switch.run @@ fun sw ->
+  let module Owner = Keeper_owner in
+  let module Registry = Keeper_owner_registry in
+  let module Store = Keeper_chat_operation_store in
+  let module Handover = Server_keeper_chat_handover in
+  let keeper_name = "shutdown-answered" in
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:(Some "operator"));
+  let meta = Masc_test_deps.meta_of_json_fixture
+    (`Assoc ["name", `String keeper_name; "trace_id", `String "trace-shutdown-answered";
+             "activation_mode", `String "manual"])
+    |> Result.get_ok in
+  Keeper_meta_store.replace_snapshot config meta |> Result.get_ok;
+  let owner_ok = function Ok value -> value | Error error -> fail (Owner.error_to_string error) in
+  let id = op_id "op-shutdown-answered" in
+  let writing, signal_writing = Eio.Promise.create () in
+  let stopped, signal_stopped = Eio.Promise.create () in
+  let written = ref false in
+  let fenced_read = ref None in
+  let execute ~sw:child_sw ~keeper_name ~claim =
+    ignore (Option.get (owner_ok (claim ())) : Keeper_chat_operation.t);
+    let handover = Handover.create () in
+    Eio.Fiber.fork ~sw:child_sw (fun () ->
+      Handover.commit handover (fun () ->
+        Eio.Promise.resolve signal_writing ();
+        Eio.Promise.await stopped;
+        written := true;
+        Ok ()));
+    (* The write above goes on only after the stop has cancelled this child. *)
+    Eio.Fiber.fork ~sw:child_sw (fun () ->
+      match Eio.Fiber.await_cancel () with
+      | exception (Eio.Cancel.Cancelled _ as exn) ->
+        Eio.Promise.resolve signal_stopped ();
+        raise exn
+      | _ -> ());
+    let delivery = Handover.await handover in
+    fenced_read := Some (Registry.exact_operation ~base_path ~keeper_name id);
+    let operation_state () =
+      match Registry.operation_of_draining_child ~base_path ~keeper_name id with
+      | Ok (Some operation) -> Ok operation.Keeper_chat_operation.state
+      | Ok None -> Error "the claimed operation disappeared"
+      | Error error -> Error (Registry.command_error_to_string error)
+    in
+    Stream.For_testing.operation_execution_of_outcome ~failure_issue:None ~operation_state
+      ~pending_continuation:(fun () -> Ok None)
+      ~outcome:(Some (Stream.Delivered { outcome_ref = "trace-shutdown-answered#1" }))
+      ~delivery
+  in
+  Registry.install_from_store ~sw
+    ~operation_runner:(Some Owner.{ready=(fun ~keeper_name:_ -> true); execute
+      ; on_execution_settled = Stream.For_testing.on_operation_execution_settled ~base_path
+      ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ())
+      ; on_queued_operation_cancelled = Stream.For_testing.on_queued_operation_cancelled ~base_path }) config
+  |> Result.map_error Registry.install_error_to_string |> Result.get_ok |> ignore;
+  let owner = Registry.get ~base_path ~keeper_name
+    |> Result.map_error Registry.lookup_error_to_string |> Result.get_ok in
+  let input = Keeper_chat_operation_payload.input_to_json ~message:"answer me" ~user_blocks:[]
+    ~turn_instructions:None ~surface_context:None ~attachments:[] in
+  Owner.submit_operation owner ~operation_id:id ~source:(operation_source keeper_name) ~input
+  |> owner_ok |> ignore;
+  Eio.Promise.await writing;
+  (match Registry.begin_stopping_all ~base_path with
+   | Ok [Ok ()] -> ()
+   | Ok _ -> fail "shutdown did not join the installed Owner successfully"
+   | Error error -> fail (Registry.lookup_error_to_string error));
+  check bool "the answer was written to its end" true !written;
+  (match !fenced_read with
+   | Some (Error (Registry.Command_lookup_failed Registry.Inventory_stopping)) -> ()
+   | _ -> fail "the child did not run behind the stop fence");
+  let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
+  let store = store_ok (Store.open_or_create ~path:(Store.path_for_keeper
+    ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name)) in
+  Fun.protect ~finally:(fun () -> ignore (Store.close store)) @@ fun () ->
+  (match (Option.get (store_ok (Store.get store id))).state with
+   | Keeper_chat_operation.Succeeded _ -> ()
+   | state -> fail ("an answered operation was recorded as "
+       ^ Keeper_chat_operation.state_to_string state));
+  check int "the conversation holds no failure for it" 0
+    (Keeper_chat_store.load ~base_dir:base_path ~keeper_name
+     |> List.filter (fun (row : Keeper_chat_store.chat_message) ->
+       Keeper_chat_store.Role.equal row.role Keeper_chat_store.Role.Request_failure)
+     |> List.length)
+
+(* A stop that comes before the answer is handed over, or a write that failed,
+   leaves nothing delivered: the wait ends as cancelled. *)
+let test_a_stop_without_a_delivered_answer_stays_cancelled () =
+  Eio_main.run @@ fun _env ->
+  let module Handover = Server_keeper_chat_handover in
+  let cancelled_wait prepare =
+    let handover = Handover.create () in
+    match
+      Eio.Cancel.sub (fun context ->
+        Eio.Fiber.both
+          (fun () -> ignore (Handover.await handover : (unit, string) result))
+          (fun () ->
+            Eio.Cancel.cancel context Exit;
+            prepare handover))
+    with
+    | () -> false
+    | exception (Eio.Cancel.Cancelled _ | Exit) -> true
+  in
+  check bool "nothing was handed over" true (cancelled_wait ignore);
+  check bool "the write failed" true
+    (cancelled_wait (fun handover -> Handover.settle handover (Error "not written")))
+
 (* A rejected failure append leaves no durable seq, and both reconnect replay
    and the live dedup key off seq membership. Broadcasting the turn's failure
    without one would put a frame on the live wire that no replay can give
@@ -831,7 +943,7 @@ let test_operation_settlement_retries_and_replays_past_a_live_cursor () =
     let message = Keeper_request_failure.summary {cause=Keeper_request_failure.Server_restarted} in
     append_event journal ~seq:0 ~ts:1. (Events.Run_started {run_id="run";thread_id="keeper:restart-replay"});
     (* Identical text from an earlier segment does not identify this settlement. *)
-    append_event journal ~seq:1 ~ts:2. (Events.Event_error {message});
+    append_event journal ~seq:1 ~ts:2. (Events.event_error message);
     (match Journal.record_terminal_error ~segment:(Operation_settlement settlement) journal ~ts:3. ~message with
      | Ok (Recorded_terminal_error {seq=2;_}) -> ()
      | _ -> fail "restart must append its own identified terminal");
@@ -866,8 +978,8 @@ let test_operation_settlement_retries_and_replays_past_a_live_cursor () =
       let envelope = Journal.journaled_event_to_json {seq=0;ts=3.;event} in
       let envelope = match envelope with `Assoc base -> `Assoc (base @ fields) | _ -> assert false in
       check bool "malformed restart provenance is refused" true (Result.is_error (Journal.journaled_event_of_json envelope)))
-      [ Events.Event_error {message}, ["operation_settlement",`String "unknown"]
-      ; Events.Event_error {message}, ["operation_settlement",metadata;"operation_settlement",metadata]
+      [ Events.event_error message, ["operation_settlement",`String "unknown"]
+      ; Events.event_error message, ["operation_settlement",metadata;"operation_settlement",metadata]
       ; Events.Text_delta {text="not terminal"; response=Server_text}, ["operation_settlement",metadata] ])
 
 let journal_past_the_tail_window = 256 * 1024 (* the tail reads 64 KiB *)
@@ -1565,6 +1677,177 @@ let test_dashboard_and_unrouted_buses_skip_the_recorder_projection () =
     ; "unrouted", Keeper_continuation_channel.unrouted "missing route"
     ]
 
+(* A prior segment can end with its own failure. Only the current publisher
+   supplies the classification to the Owner, including when the observer
+   resumes after seeing the first typed frame. *)
+let test_classified_turn_survives_owner_settlement () =
+  with_workspace @@ fun base_path ->
+  Eio_main.run @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
+  let module Owner = Keeper_owner in
+  let module Notice = Keeper_chat_notice in
+  let keeper_name = "classified-owner" and operation_id = "op-effect-committed" in
+  let id = op_id operation_id in
+  let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
+  let started = Events.Run_started { run_id = "run"; thread_id = "keeper:" ^ keeper_name } in
+  append_event journal ~seq:0 ~ts:1. started;
+  append_event journal ~seq:1 ~ts:2.
+    (Events.event_error ~issue:Notice.interrupted (Notice.message Notice.interrupted));
+  let received, sink = collect_sink () and observed = ref [] in
+  let sub_id = "test-classified-settlement" in
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id:sub_id
+    ~callback:(fun event -> observed := event :: !observed) ();
+  let unregister = Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink in
+  Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id; unregister ()) @@ fun () ->
+  let owner_ok = function Ok value -> value | Error error -> fail (Owner.error_to_string error) in
+  let meta = Masc_test_deps.meta_of_json_fixture
+    (`Assoc [ "name", `String keeper_name; "trace_id", `String "classified-trace";
+              "activation_mode", `String "manual" ]) |> ok_or_fail in
+  let issue = Connector_laws.Already_done in
+  let settled, resolve = Eio.Promise.create () in
+  let execute ~sw ~keeper_name ~claim =
+    let operation = Option.get (owner_ok (claim ())) in
+    let events = Stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
+        ~continuation_channel:(discord_channel ()) ~first_seq:2 ~now:(fun () -> 3.)
+        ~journals:[ id, journal ] () in
+    Events.reader_gone events;
+    Events.publish events started;
+    let detail = "private diagnostic" in
+    let outcome, failure_issue =
+      Stream.For_testing.publish_turn_failure events ~issue ~message:detail
+        (Some (Stream.Failed { kind = Transcript_persist_failed; detail }))
+    in
+    Events.close events;
+    let resolve_outcome state =
+      Stream.For_testing.operation_execution_of_outcome ~failure_issue
+        ~operation_state:(fun () -> state)
+        ~pending_continuation:(fun () -> Ok None) ~outcome ~delivery:(Error detail)
+    in
+    (match resolve_outcome (Error "state unavailable") with
+     | Owner.Operation_failed { kind = Store_unavailable; issue = Some Already_done; _ } -> ()
+     | Owner.Operation_failed _ | Owner.Operation_succeeded _ | Owner.Operation_deferred ->
+       fail "state read failure lost the published effect");
+    resolve_outcome (Ok operation.Keeper_chat_operation.state)
+  in
+  let on_execution_settled ~keeper_name ~claimed_operation_id ~operations ~execution =
+    Stream.For_testing.on_operation_execution_settled
+      ~base_path ~keeper_name ~claimed_operation_id ~operations ~execution;
+    Eio.Promise.resolve resolve operations
+  in
+  let owner = owner_ok (Owner.start ~base_path ~sw
+    ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
+    ~operation_store_path:(Filename.concat base_path "operations.sqlite3")
+    ~session_root:(Filename.concat base_path "traces") ~now:(fun () -> 4.)
+    ~operation_runner:(Some Owner.{ ready = (fun ~keeper_name:_ -> true); execute; on_execution_settled
+      ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ())
+      ; on_queued_operation_cancelled = Stream.For_testing.on_queued_operation_cancelled ~base_path })
+    ~keeper_name ~initial_meta:(Some meta)) in
+  ignore (owner_ok (Owner.submit_operation owner ~operation_id:id ~source:(operation_source keeper_name)
+    ~input:(`Assoc [ "message", `String "perform the action" ])));
+  let operations = Eio.Promise.await settled in
+  (match operations with
+   | [ { Keeper_chat_operation.state = Failed { failure = { issue = Some Already_done; _ }; _ }; _ } ] -> ()
+   | _ -> fail "the accepted operation lost the publisher's evidence");
+  let failures frames =
+    let open Yojson.Safe.Util in
+    List.filter_map (fun json ->
+      if String.equal (kind_of_json json) turn_failed then
+        let value = json |> member "value" in
+        Some (value |> member "code" |> to_string, value |> member "message" |> to_string)
+      else None) frames
+  in
+  let committed = "effect_committed", Notice.message issue in
+  let both = [ committed; committed ] in
+  let check_frames = check (list (pair string string)) in
+  check_frames "live sink preserves both error classifications" both
+    (failures (List.rev_map (fun (_, event) -> Ag_ui.event_to_json event) !received));
+  check_frames "the observer sees the same public failures" both
+    (failures (List.map (Yojson.Safe.Util.member "ag_ui_event") (observer_op_events ~keeper_name !observed)));
+  let replay resume = Stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id ~resume
+    |> List.map (fun (_, event) -> Ag_ui.event_to_json event) |> failures in
+  check_frames "whole replay keeps distinct segments"
+    (("interrupted", Notice.message Notice.interrupted) :: both) (replay Whole_turn);
+  check_frames "the next frame after the typed failure still reports the committed action"
+    [ committed ] (replay (From_seq 5));
+  ignore (Keeper_chat_failure_projection.persist_all ~base_path ~keeper_name operations);
+  check_frames "a later recovery preserves the settled issue" [ committed ] (replay (From_seq 5))
+
+(* The failed operation committed but the journal could not append its
+   settlement. Nothing from the publisher survives the database reopen.
+   An earlier untagged segment cannot be used to guess the settled issue. *)
+let test_recover_classification_without_settlement () =
+  with_workspace @@ fun base_path ->
+  let module Store = Keeper_chat_operation_store in
+  let module Projection = Keeper_chat_failure_projection in
+  let keeper_name = "classified-restart" and operation_id = "op-classified-restart" in
+  let id = op_id operation_id and issue = Connector_laws.Already_done in
+  let expected = Keeper_chat_notice.message issue in
+  let db = Filename.concat base_path "classified-restart.sqlite3" in
+  let ok = function Ok v -> v | Error e -> fail (Store.error_to_string e) in
+  let with_store open_store f =
+    let store = ok (open_store ~path:db) in
+    Fun.protect ~finally:(fun () -> ok (Store.close store)) (fun () -> f store)
+  in
+  let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
+  append_event journal ~seq:0 ~ts:1.
+    (Events.event_error ~issue:Keeper_chat_notice.interrupted "previous turn");
+  let path = Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id in
+  with_store Store.open_or_create (fun store ->
+    ignore (ok (Store.submit store ~now:1. ~operation_id:id ~source:(operation_source keeper_name)
+      ~input:(`Assoc [ "message", `String "send once" ])));
+    ignore (ok (Store.claim_next store ~now:2.));
+    let failed = ok (Store.fail_running ~issue store ~now:3. ~operation_id:id
+      ~kind:Keeper_chat_operation.Turn_exception ~detail:"private incident" ~outcome_ref:None) in
+    Unix.rename path (path ^ ".before");
+    Unix.mkdir path 0o700;
+    Fun.protect ~finally:(fun () -> Unix.rmdir path; Unix.rename (path ^ ".before") path)
+      (fun () ->
+        match Projection.persist ~base_path ~keeper_name failed with
+        | Ok (Projection.Projected { transcript = Ok (); journal = Error (Journal_unavailable _) }) -> ()
+        | _ -> fail "the interrupted settlement must have no journal receipt"));
+  let operations = with_store Store.open_existing (fun store -> ok (Store.list_failed store)) in
+  let recovered = match operations with
+    | [ operation ] -> operation
+    | _ -> fail "expected one durable failure" in
+  (match Stream.For_testing.operation_run_end ~keeper_name recovered with
+   | Some event ->
+     let open Yojson.Safe.Util in
+     check string "the run warns even without a journal" expected
+       (Ag_ui.event_to_json event |> member "message" |> to_string)
+   | None -> fail "the durable failure needs a run end");
+  let recover () =
+    match Projection.persist_all ~base_path ~keeper_name operations with
+    | [ _, Ok (Projected { transcript = Ok (); journal = Ok receipt }) ] -> receipt
+    | _ -> fail "recovery failed to restore both projections" in
+  (match recover () with
+   | Journal.Recorded_terminal_error { seq = 1; _ } -> ()
+   | _ -> fail "the settlement did not follow the earlier segment");
+  (match recover () with
+   | Journal.Existing_terminal_error { seq = 1; _ } -> ()
+   | _ -> fail "recovery duplicated a terminal");
+  match Stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id
+          ~resume:(Server_keeper_chat_replay.From_seq 1) with
+  | [ _, event ] ->
+    let open Yojson.Safe.Util in
+    let value = Ag_ui.event_to_json event |> member "value" in
+    check string "the new settlement carries its own classification" "effect_committed"
+      (value |> member "code" |> to_string);
+    check string "only public detail reaches replay" expected (value |> member "message" |> to_string)
+  | _ -> fail "a resumed reader must receive exactly one failure"
+
+let test_restart_does_not_adopt_prior_effect () =
+  with_workspace @@ fun base_path ->
+  let operation_id = "op-prior-committed" in
+  let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
+  let issue = Connector_laws.Already_done in
+  append_event journal ~seq:0 ~ts:1. (Events.event_error ~issue (Keeper_chat_notice.message issue));
+  let operation = failed_operation ~kind:Interrupted_by_restart keeper_name (op_id operation_id) in
+  ignore (Keeper_chat_failure_projection.persist_all ~base_path ~keeper_name [ operation ]);
+  match read_journal ~base_path ~keeper_name ~operation_id with
+  | [ _; { event = Events.Event_error { issue; _ }; _ } ] ->
+    check string "no evidence borrowed on restart" "event_error" (Keeper_chat_notice.to_wire issue)
+  | _ -> fail "restart needs its own failure terminal"
+
 let test_connector_bus_masks_internal_event_error_detail () =
   with_bus_workspace @@ fun ~sw ~base_path ->
   let keeper_name = "connector-error-mask" in
@@ -1583,7 +1866,7 @@ let test_connector_bus_masks_internal_event_error_detail () =
   in
   Events.reader_gone events;
   Events.publish events (Events.Run_started { run_id = "r"; thread_id = "keeper:" ^ keeper_name });
-  Events.publish events (Events.Event_error { message = "raw internal stacktrace with secret" });
+  Events.publish events (Events.event_error "raw internal stacktrace with secret");
   let frames = observer_op_events ~keeper_name !sse_received in
   let open Yojson.Safe.Util in
   check (list string) "the turn starts, then fails"
@@ -1634,7 +1917,7 @@ let test_connector_delivery_failure_ends_the_run_after_the_turn_finished () =
   settle ~execution:(Keeper_owner.Operation_failed
       { kind = Keeper_chat_operation.Delivery_failed
       ; detail = "DISCORD_BOT_TOKEN is not configured"
-      ; outcome_ref = None
+      ; issue = None; outcome_ref = None
       })
     ~base_path ~keeper_name operation;
   let expected =
@@ -1672,6 +1955,12 @@ let () =
             test_connector_bus_projects_batch_members_and_settles_interruption
         ; test_case "dashboard, gate, and unrouted buses skip the recorder projection" `Quick
             test_dashboard_and_unrouted_buses_skip_the_recorder_projection
+        ; test_case "classified turn survives Owner settlement and resume" `Quick
+            test_classified_turn_survives_owner_settlement
+        ; test_case "restart repairs a classified failure after settlement append failed" `Quick
+            test_recover_classification_without_settlement
+        ; test_case "restart does not adopt an earlier effect" `Quick
+            test_restart_does_not_adopt_prior_effect
         ; test_case "connector bus masks internal event error detail" `Quick
             test_connector_bus_masks_internal_event_error_detail
         ; test_case "connector delivery failure ends the run after the turn finished" `Quick
@@ -1706,6 +1995,10 @@ let () =
             test_failed_continuation_after_prior_finished_segment
         ; test_case "registry shutdown projects both claimed batch members" `Quick
             test_registry_shutdown_projects_every_claimed_batch_member
+        ; test_case "registry shutdown keeps an answer being handed over" `Quick
+            test_registry_shutdown_keeps_an_answer_being_handed_over
+        ; test_case "a stop without a delivered answer stays cancelled" `Quick
+            test_a_stop_without_a_delivered_answer_stays_cancelled
         ; test_case "journal failure still sends the record's end" `Quick
             test_journal_failure_still_sends_the_record_end
         ; test_case "transcript failure preserves durable and live terminal" `Quick

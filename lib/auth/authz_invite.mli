@@ -27,34 +27,22 @@ type issued =
   ; role : Authz_invite_event.role
   }
 
-type error =
-  | Id_not_drawn of Authz_id.error  (** [draw] gave a value that is not an id. *)
-  | Body_not_built of Authz_body.error
-  | Commit_failed of Authz_zone.error
-      (** The zone says what it wrote. [Refused] is the reason of the state,
-          and nothing was written. *)
-
-val error_to_string : error -> string
-
 (** How long an invitation of an Admin stays open: as long as one of the
     operator ({!Authz_activation.admin_invitation_lifetime_ms}). *)
 val lifetime_ms : int
-
-(** Three. *)
-val attempts : int
 
 (** [issue zone ~admin ~draw ~now_ms role] writes an invitation of [role] as
     the human principal [admin]. It expires {!lifetime_ms} after [now_ms ()].
     [draw ()] gives 32 random bytes as lowercase hex ({!Random_id.hex} in the
     server): one draw is the id, drawn again while the snapshot names it, at
-    most {!attempts} times, and one is the token. *)
+    most {!Authz_write.attempts} times, and one is the token. *)
 val issue
   :  Authz_zone.t
   -> admin:Authz_types.User_id.t
   -> draw:(unit -> string)
   -> now_ms:(unit -> int)
   -> Authz_invite_event.role
-  -> (issued, error) result
+  -> (issued, Authz_write.error) result
 
 (** [revoke zone ~admin invite_id] revokes an open invitation as the human
     principal [admin]. *)
@@ -62,4 +50,4 @@ val revoke
   :  Authz_zone.t
   -> admin:Authz_types.User_id.t
   -> Authz_types.Invite_id.t
-  -> (unit, error) result
+  -> (unit, Authz_write.error) result

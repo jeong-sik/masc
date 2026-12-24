@@ -17,7 +17,8 @@ type since =
       suggested : Wire_model_connections.suggestion option;
       places : Wire_models_answer.places;
           (** What calls the new account, as the server said. *)
-      began : bool;  (** The first order was made with it. *)
+      put : Models_save.put;
+      saved_as : string;  (** The revision it left. *)
     }
   | Got_into  (** Somebody signed in to the account again, or replaced its key. *)
 
@@ -29,7 +30,9 @@ type line = {
 type progress =
   | Asking
   | Over
-  | Broken of Say.t  (** No more answers come, for this reason. *)
+  | Broken of { why : Say.t; may_be_asked : bool }
+      (** No more answers come. A step without one may have been asked all the same,
+          unless the server never began. *)
 
 type t = {
   attempt : int;
@@ -47,7 +50,7 @@ val specs : Wire_models.t -> since -> about -> spec list
 
 val start : attempt:int -> since -> about -> spec list -> t
 val heard : Wire_model_check.event -> t -> t
-val ended : (unit, Say.t) result -> t -> t
+val ended : may_be_asked:bool -> (unit, Say.t) result -> t -> t
 val move : int -> t -> t
 val current : t -> line option
 

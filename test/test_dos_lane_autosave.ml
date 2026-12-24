@@ -90,8 +90,8 @@ let slot_of name =
 
 let named_of name =
   match Dos_lane.classify_slot (slot_of name) with
-  | Dos_lane.Named named -> named
-  | Dos_lane.Current_autosave | Dos_lane.Previous_autosave ->
+  | Dos_save_laws.Named named -> named
+  | Dos_save_laws.Current_autosave | Dos_save_laws.Previous_autosave ->
     failf "%s is a slot the lane writes itself" name
 ;;
 
@@ -482,14 +482,42 @@ let test_a_restore_commit_refuses_when_the_previous_autosave_changed () =
         check string "the running machine is the one from before" machine (incarnation ())))
 ;;
 
+(* With only a previous autosave nothing is discarded, so the preparation asks
+   for nothing. A save of the running machine that lands before the commit
+   changes that: the restored machine's first save would now replace the
+   previous autosave, so the commit asks. *)
+let test_a_restore_commit_asks_again () =
+  with_fixture (fun fixture ->
+    let campaign_steps, _ = campaign_in_previous fixture in
+    ignore (require (Dos_lane.save ~cap:slot_cap ~who ~dir:fixture.checkpoints ~slot:(named_of "quick")));
+    Sys.remove (autosave_path fixture);
+    let prepared =
+      require
+        (Dos_lane.prepare_restore ~dir:fixture.checkpoints ~slot:(slot_of "quick")
+           ~previous_autosave:Dos_lane.Keep_previous_autosave ~ledger_dir:fixture.directory
+           ~saves_dir_of:(fun _ -> fixture.saves))
+    in
+    Fun.protect
+      ~finally:(fun () -> Dos_lane.discard_prepared_restore prepared)
+      (fun () ->
+        step ();
+        let machine = incarnation () in
+        (match Dos_lane.commit_restore ~who prepared ~announce:ignore with
+         | Error (Dos_lane.Would_discard_previous_autosave _) -> ()
+         | Error error -> fail (Dos_lane.error_to_string error)
+         | Ok _ -> fail "a restore went through that nobody agreed to");
+        check string "the running machine is the one from before" machine (incarnation ());
+        check int "and the campaign is still there" campaign_steps (steps_in fixture "autosave-prev")))
+;;
+
 (* ---------- slots ---------- *)
 
 let test_the_lane_owned_slots_are_not_named () =
   let kind name =
     match Dos_lane.classify_slot (slot_of name) with
-    | Dos_lane.Named _ -> "named"
-    | Dos_lane.Current_autosave -> "autosave"
-    | Dos_lane.Previous_autosave -> "autosave-prev"
+    | Dos_save_laws.Named _ -> "named"
+    | Dos_save_laws.Current_autosave -> "autosave"
+    | Dos_save_laws.Previous_autosave -> "autosave-prev"
   in
   List.iter
     (fun (name, expected) -> check string name expected (kind name))
@@ -859,6 +887,86 @@ let test_a_mark_that_cannot_be_removed_refuses_the_change () =
       refused "eject" (Dos_lane.eject ~who ~announce:ignore ())))
 ;;
 
+(* ---------- how a call ended ---------- *)
+
+(* A directory where the input ledger goes: it takes no line, and no file can
+   take its place. *)
+let without_a_ledger fixture run =
+  let ledger = Filename.concat fixture.directory "ledger.jsonl" in
+  if Sys.file_exists ledger then Sys.remove ledger;
+  Unix.mkdir ledger 0o755;
+  Fun.protect ~finally:(fun () -> Unix.rmdir ledger) run
+;;
+
+(* /dev/full takes the open and fails the write with ENOSPC, which shows only
+   when the channel is flushed. Linux has the device; macOS does not. *)
+let full_device = "/dev/full"
+
+let on_a_full_device fixture run =
+  let ledger = Filename.concat fixture.directory "ledger.jsonl" in
+  if Sys.file_exists ledger then Sys.remove ledger;
+  Unix.symlink full_device ledger;
+  Fun.protect ~finally:(fun () -> Sys.remove ledger) run
+;;
+
+(* An input goes in only after the ledger took its line. One that it did not
+   take changed nothing: a free controller stays free, and the mark stays,
+   because the autosave still is what the machine is. *)
+let test_an_input_the_ledger_did_not_take_changes_nothing () =
+  with_fixture (fun fixture ->
+    ignore (play_a_campaign fixture);
+    ignore (require (Dos_lane.pass ~who ~to_:None ~announce:ignore));
+    let steps () = (require (Dos_lane.screen ())).Dos_lane.steps in
+    let lines () = List.length (Dos_lane.ledger ()) in
+    let before = steps () in
+    let lines_before = lines () in
+    let refused name ledger input =
+      (match ledger fixture input with
+       | Error (Dos_lane.Unreadable _) -> ()
+       | Error error -> failf "%s: unexpected %s" name (Dos_lane.error_to_string error)
+       | Ok (_ : Dos_lane.observation * Dos_lane.ran) ->
+         failf "the %s went in without a ledger line" name);
+      check int (name ^ ": the machine did not move") before (steps ());
+      check int (name ^ ": the ledger has no line of it") lines_before (lines ());
+      check (option string) (name ^ ": the controller is still free") None (controller ());
+      check bool (name ^ ": a restart still brings the machine back") true (marked fixture)
+    in
+    let both place ledger =
+      refused ("press over " ^ place) ledger (fun () ->
+        Dos_lane.press ~who:"presser" ~keys:[ "a" ] ~steps:1_000 ~until_ready:true);
+      refused ("click over " ^ place) ledger (fun () ->
+        Dos_lane.click ~who:"presser" ~x:0 ~y:0 ~buttons:0 ~steps:1_000)
+    in
+    both "a directory" without_a_ledger;
+    if Sys.file_exists full_device
+    then both full_device on_a_full_device
+    else Printf.printf "not run: this host has no %s, so a failing write is unchecked\n%!" full_device)
+;;
+
+(* A load or a restore removes the mark before it touches the ledger. When the
+   ledger then fails, the machine it would have replaced goes on, and the
+   caller hears that a restart would not bring that machine back. *)
+let test_a_change_that_fails_late_says_the_mark_is_gone () =
+  with_fixture (fun fixture ->
+    ignore (play_a_campaign fixture);
+    ignore (require (Dos_lane.save ~cap:slot_cap ~who ~dir:fixture.checkpoints ~slot:(named_of "quick")));
+    let before = incarnation () in
+    let late name change =
+      check bool (name ^ ": the running machine is marked") true (marked fixture);
+      (match without_a_ledger fixture change with
+       | Error (Dos_lane.Mark_gone _) -> ()
+       | Error error -> failf "%s: unexpected %s" name (Dos_lane.error_to_string error)
+       | Ok () -> failf "%s went through without a ledger" name);
+      check string (name ^ ": the machine is the one from before") before (incarnation ());
+      check (option string) (name ^ ": and its holder") (Some who) (controller ());
+      check bool (name ^ ": the mark is gone") false (marked fixture);
+      step ();
+      check bool (name ^ ": the machine's next autosave marks it again") true (marked fixture)
+    in
+    late "load" (fun () -> Result.map ignore (load fixture));
+    late "restore" (fun () -> Result.map ignore (restore fixture (slot_of "quick"))))
+;;
+
 let () =
   run "DOS autosave guard"
     [ ( "start"
@@ -897,6 +1005,8 @@ let () =
             test_a_slot_that_does_not_exist_is_reported_not_asked_about
         ; test_case "a restore commit refuses when the previous autosave changed" `Quick
             test_a_restore_commit_refuses_when_the_previous_autosave_changed
+        ; test_case "a restore commit asks again when an autosave has appeared" `Quick
+            test_a_restore_commit_asks_again
         ] )
     ; ( "slots"
       , [ test_case "the lane-owned slots are not names" `Quick
@@ -936,6 +1046,12 @@ let () =
             test_a_load_whose_boot_faulted_is_not_brought_back
         ; test_case "a mark that cannot be removed refuses the change" `Quick
             test_a_mark_that_cannot_be_removed_refuses_the_change
+        ] )
+    ; ( "how a call ended"
+      , [ test_case "an input the ledger did not take changes nothing" `Quick
+            test_an_input_the_ledger_did_not_take_changes_nothing
+        ; test_case "a change that fails late says the mark is gone" `Quick
+            test_a_change_that_fails_late_says_the_mark_is_gone
         ] )
     ]
 ;;

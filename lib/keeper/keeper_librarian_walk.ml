@@ -159,6 +159,8 @@ let passed_detail = function
 ;;
 
 let stop_detail = function
+  | Exact_lane_slots.Cli_rerouted { runtime_id; _ } ->
+    runtime_id ^ ": the client rerouted the requested turn"
   | Exact_lane_slots.Http_unstartable { slot_id; reason } ->
     slot_id ^ ": stopped before its flow started: " ^ reason
   | Exact_lane_slots.Http_stopped { slot_id; error } ->

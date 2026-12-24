@@ -33,8 +33,6 @@ module Code = struct
     | Artifact_check_conflict
     | Artifact_check_unavailable
     | Artifact_check_commit_uncertain
-    | Shared_artifacts_unavailable
-    | Share_config_invalid
   [@@deriving enumerate]
 
   type draft =
@@ -97,8 +95,6 @@ module Code = struct
     | Reference_too_large
     | Reference_unreadable
     | Invalid_play_observation
-    | Play_bearer_required
-    | Invalid_play_credential
     | Invalid_room_request
     | Room_message_conflict
     | Room_unavailable
@@ -152,7 +148,6 @@ module Code = struct
     | Page_out_of_range
     | Payload_too_large
     | Pdf_text_not_served
-    | Shared_attachment_unavailable
     | Store_io_failed
     | Transform_failed
     | Truncated_upload
@@ -162,6 +157,8 @@ module Code = struct
 
   type hitl =
     | Approval_not_found
+    | Tool_approval_reviewer_unauthorized
+    | Tool_approval_review_pending
     | Journal_corrupt
     | Journal_unavailable
     | Queue_unavailable
@@ -252,7 +249,6 @@ module Code = struct
   [@@deriving enumerate]
 
   type shared_board =
-    | Shared_board_unavailable
     | Invalid_board_comment_page
     | Unsupported_board_post_response_format
   [@@deriving enumerate]
@@ -271,9 +267,6 @@ module Code = struct
     | Turn_record_not_found
     | Invalid_turn_ref
     | Keeper_event_queue_audit_unavailable
-    | Invalid_metrics_limit
-    | Metrics_store_unavailable
-    | Metrics_projection_invalid
     | Invalid_activity_window
     | Activity_summary_rows_invalid
     | Tool_call_row_unreadable
@@ -288,9 +281,8 @@ module Code = struct
   [@@deriving enumerate]
 
   type runtime_config =
-    | Runtime_assignment_revision_conflict
-    | Runtime_config_not_written
     | Model_settings_refused
+    | Runtime_account_changed
   [@@deriving enumerate]
 
   type diagnostics =
@@ -385,8 +377,6 @@ module Code = struct
     | Artifact_check_conflict -> "artifact_check_conflict"
     | Artifact_check_unavailable -> "artifact_check_unavailable"
     | Artifact_check_commit_uncertain -> "artifact_check_commit_uncertain"
-    | Shared_artifacts_unavailable -> "shared_artifacts_unavailable"
-    | Share_config_invalid -> "share_config_invalid"
 
   let draft_to_string = function
     | Invalid_draft_open -> "invalid_draft_open"
@@ -447,8 +437,6 @@ module Code = struct
     | Reference_too_large -> "reference_too_large"
     | Reference_unreadable -> "reference_unreadable"
     | Invalid_play_observation -> "invalid_play_observation"
-    | Play_bearer_required -> "play_bearer_required"
-    | Invalid_play_credential -> "invalid_play_credential"
     | Invalid_room_request -> "invalid_room_request"
     | Room_message_conflict -> "room_message_conflict"
     | Room_unavailable -> "room_unavailable"
@@ -498,7 +486,6 @@ module Code = struct
     | Page_out_of_range -> "page_out_of_range"
     | Payload_too_large -> "payload_too_large"
     | Pdf_text_not_served -> "pdf_text_not_served"
-    | Shared_attachment_unavailable -> "shared_attachment_unavailable"
     | Store_io_failed -> "store_io_failed"
     | Transform_failed -> "transform_failed"
     | Truncated_upload -> "truncated_upload"
@@ -507,6 +494,8 @@ module Code = struct
 
   let hitl_to_string = function
     | Approval_not_found -> "approval_not_found"
+    | Tool_approval_reviewer_unauthorized -> "tool_approval_reviewer_unauthorized"
+    | Tool_approval_review_pending -> "tool_approval_review_pending"
     | Journal_corrupt -> "journal_corrupt"
     | Journal_unavailable -> "journal_unavailable"
     | Queue_unavailable -> "queue_unavailable"
@@ -592,7 +581,6 @@ module Code = struct
     | Server_unavailable -> "server_unavailable"
 
   let shared_board_to_string = function
-    | Shared_board_unavailable -> "shared_board_unavailable"
     | Invalid_board_comment_page -> "invalid_board_comment_page"
     | Unsupported_board_post_response_format -> "unsupported_board_post_response_format"
 
@@ -610,9 +598,6 @@ module Code = struct
     | Turn_record_not_found -> "turn_record_not_found"
     | Invalid_turn_ref -> "invalid_turn_ref"
     | Keeper_event_queue_audit_unavailable -> "keeper_event_queue_audit_unavailable"
-    | Invalid_metrics_limit -> "invalid_metrics_limit"
-    | Metrics_store_unavailable -> "metrics_store_unavailable"
-    | Metrics_projection_invalid -> "metrics_projection_invalid"
     | Invalid_activity_window -> "invalid_activity_window"
     | Activity_summary_rows_invalid -> "activity_summary_rows_invalid"
     | Tool_call_row_unreadable -> "tool_call_row_unreadable"
@@ -625,9 +610,8 @@ module Code = struct
     | Observer_instance_changed -> "observer_instance_changed"
 
   let runtime_config_to_string = function
-    | Runtime_assignment_revision_conflict -> "runtime_assignment_revision_conflict"
-    | Runtime_config_not_written -> "runtime_config_not_written"
     | Model_settings_refused -> "model_settings_refused"
+    | Runtime_account_changed -> "runtime_account_changed"
 
   let diagnostics_to_string = function
     | Invalid_memprof_query -> "invalid_memprof_query"
@@ -722,9 +706,7 @@ module Code = struct
     | Artifact_share_unavailable
     | Artifact_share_commit_uncertain
     | Artifact_check_unavailable
-    | Artifact_check_commit_uncertain
-    | Shared_artifacts_unavailable
-    | Share_config_invalid -> `Service_unavailable
+    | Artifact_check_commit_uncertain -> `Service_unavailable
 
   let draft_default_status : draft -> Httpun.Status.t = function
     | Invalid_draft_open
@@ -756,7 +738,6 @@ module Code = struct
 
   let play_default_status : play -> Httpun.Status.t = function
     | Unbound | Invalid_play_observation | Invalid_room_request -> `Bad_request
-    | Play_bearer_required | Invalid_play_credential -> `Unauthorized
     | Not_a_seat -> `Forbidden
     | No_such_invite | No_layout | Skill_not_found -> `Not_found
     | Name_taken | No_machine | Program_changed | Room_message_conflict ->
@@ -824,12 +805,12 @@ module Code = struct
     | Unsupported_format -> `Unsupported_media_type
     | Not_an_image -> `Code 422
     | Store_io_failed | Transform_failed | Upload_read_failed -> `Internal_server_error
-    | Attachment_unreadable
-    | Document_renderer_unavailable
-    | Shared_attachment_unavailable -> `Service_unavailable
+    | Attachment_unreadable | Document_renderer_unavailable -> `Service_unavailable
 
   let hitl_default_status : hitl -> Httpun.Status.t = function
     | Approval_not_found -> `Not_found
+    | Tool_approval_reviewer_unauthorized -> `Forbidden
+    | Tool_approval_review_pending -> `Service_unavailable
     | Rearmed_start_blocked | Status_conflict -> `Conflict
     | Journal_corrupt
     | Journal_unavailable
@@ -907,7 +888,6 @@ module Code = struct
 
   let shared_board_default_status : shared_board -> Httpun.Status.t = function
     | Invalid_board_comment_page | Unsupported_board_post_response_format -> `Bad_request
-    | Shared_board_unavailable -> `Service_unavailable
 
   let keeper_read_default_status : keeper_read -> Httpun.Status.t = function
     | Keeper_efficiency_invalid_month
@@ -916,7 +896,6 @@ module Code = struct
     | Invalid_execution_query
     | Invalid_execution_ids
     | Invalid_turn_ref
-    | Invalid_metrics_limit
     | Invalid_activity_window -> `Bad_request
     | Tool_call_not_found | Turn_record_not_found -> `Not_found
     | Tool_call_ambiguous -> `Conflict
@@ -924,8 +903,6 @@ module Code = struct
     | Tool_call_store_unavailable
     | Turn_record_unavailable
     | Keeper_event_queue_audit_unavailable
-    | Metrics_store_unavailable
-    | Metrics_projection_invalid
     | Turn_log_unavailable -> `Service_unavailable
     | Activity_summary_rows_invalid | Tool_call_row_unreadable | Turn_log_line_undecodable ->
       `Internal_server_error
@@ -935,8 +912,7 @@ module Code = struct
     | Observer_instance_changed -> `Conflict
 
   let runtime_config_default_status : runtime_config -> Httpun.Status.t = function
-    | Runtime_assignment_revision_conflict -> `Conflict
-    | Runtime_config_not_written -> `Service_unavailable
+    | Runtime_account_changed -> `Conflict
     | Model_settings_refused -> `Bad_request
 
   let diagnostics_default_status : diagnostics -> Httpun.Status.t = function
@@ -1109,10 +1085,15 @@ let of_decode_error ?code (err : Json_decode_fields.decode_error) =
       Code.Invalid_request, [ "actual", `String actual ]
     | Json_decode_fields.Missing_field { field } ->
       Code.Invalid_request, [ "field", `String field ]
-    | Json_decode_fields.Duplicate_fields { context = _; fields } ->
-      Code.Invalid_request, [ "fields", `List (List.map (fun f -> `String f) fields) ]
-    | Json_decode_fields.Unknown_fields { context = _; fields } ->
-      Code.Invalid_request, [ "fields", `List (List.map (fun f -> `String f) fields) ]
+    | Json_decode_fields.Object_mismatch { context = _; unknown; repeated; missing } ->
+      let names label = function
+        | [] -> None
+        | names -> Some (label, `List (List.map (fun name -> `String name) names))
+      in
+      ( Code.Invalid_request
+      , List.filter_map
+          Fun.id
+          [ names "missing" missing; names "unknown" unknown; names "repeated" repeated ] )
     | Json_decode_fields.Field_type_mismatch { field; expected; actual } ->
       ( Code.Invalid_request
       , [ "field", `String field

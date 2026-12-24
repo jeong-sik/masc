@@ -102,6 +102,12 @@ participating Keepers through Patchbay cables.
   in all, with `radio_listeners`. Listener pages never show any of them. Without
   the keys, receivers send nothing, `/listening` answers 404, these readings are
   absent and `radio_listeners` is refused.
+- **What an operator is warned of**: a channel with a programme and nothing on
+  the air for a minute logs a warning, and its return logs how long the gap was.
+  A line that no configured voice could read logs an error. The `radio/air`
+  observation adds `channels_quiet`, the channels in such a gap now, and
+  `last_unvoiced_line_at` once a line went unread. The worker begins every log
+  line with its syslog priority (`<4>` for a warning), so MASC keeps the level.
 
   When you confirm an upload cannot play in the embedded player, list its
   exact 11-character video ID in the `[station]` array `unavailable_youtube_embeds`.
@@ -209,7 +215,7 @@ participating Keepers through Patchbay cables.
   For the next scripted `radio_speak`, optionally send a private `self_review`
   with the chosen line's `voice_segment_id`, an `observation` about what the
   line or reply revealed and a `change` explaining what to keep or adjust. Each note is one line
-  of up to 240 characters. On `stale_self_review` read the current lines again.
+  of up to 2,000 characters. On `stale_self_review` read the current lines again.
   Omit it for ad libs and openings. Retrying the same pending script with a
   different note preserves the original receipt and note.
   The editor compares `history[0].copy.self_review` against the referenced
@@ -486,10 +492,18 @@ the original duration is unknown, the receiver omits the alternatives.
 Removing a group withdraws its alternatives on the next live update.
 
 The station also resolves canonical multi-provider recording links server-side
-into SQLite (`recording_links` and `recording_resolutions`), linking Apple Music
-Catalog API (ISRC), Spotify Web API (`external_ids.isrc`), and YouTube
-Official/Topic uploads (`yt-dlp` structured metadata) with edition/live/cover
-exclusion and a 5-second measured duration guard. Search results collapse
+into SQLite (`recording_links` and `recording_resolutions`) via
+`masc-radio-recording` (see
+[Recording search and selection binary](#recording-search-and-selection-binary)),
+linking Apple Music Catalog API (ISRC), Spotify Web API (`external_ids.isrc`),
+and YouTube Official/Topic uploads (`yt-dlp` structured metadata). Linking
+enforces edition compatibility (matching compatible editions such as
+live/unplugged while excluding derivative-only cover, karaoke, remix,
+instrumental, and tempo-shifted uploads) and tiered measured duration guards:
+up to 15 seconds for ISRC matches and exact normalized or swapped-credit
+matches, up to 5 seconds for core-title/bilingual Tier 1 matches and
+differing-ISRC pair tie-breaks, and up to 45 seconds for Tier 2 extended-tail
+matches. Search results collapse
 linked rows into one unified entry with `providers` and `recordings`. Queued,
 active, and boot-recovered tracks resolve in the background without blocking
 `/on-air`; when new siblings land, the station emits `alternatives_ready`.
@@ -1211,8 +1225,9 @@ timed advert or campaign rests on that channel for `timed_rest_seconds`
 ### Comparing the clock with its model
 
 The station clock is moving to a decision proved in Rocq (RFC #60381). Publish
-with `--decide <path to masc-radio-decide>` to compare the two first. What airs
-does not change. In each channel's tick, once what had to end has ended and before
+with `--decide <path to masc-radio-decide>` to compare the two first. The
+installer [puts a copy into the package](#recording-search-and-selection-binary).
+What airs does not change. In each channel's tick, once what had to end has ended and before
 anything new starts, the worker reads the channel's state. After the tick it
 asks `masc-radio-decide` about that state, and appends one JSON line to
 `clock-shadow.jsonl` in the state folder whenever the clock's choice or the
@@ -1231,12 +1246,13 @@ another question. While a program starts, the worker records the answer as
 missing without waiting. A program that names other keys on its first line is
 never asked.
 
-Set `STATE` to the station's state folder and use the same executable. The report
-reads the file through its length at open. It sends no requests to the station.
+Set `PACKAGE` to the installed package's folder, which holds the `manifest_path`
+of its declaration, and `STATE` to the station's state folder. The report reads
+the file through its length at open. It sends no requests to the station.
 
 ```sh
-masc-radio-decide --report "$STATE/clock-shadow.jsonl"
-masc-radio-decide --report "$STATE/clock-shadow.jsonl" --json
+"$PACKAGE/masc-radio-decide" --report "$STATE/clock-shadow.jsonl"
+"$PACKAGE/masc-radio-decide" --report "$STATE/clock-shadow.jsonl" --json
 ```
 
 The report replays each stored request with the current Rocq-extracted clock.
@@ -1272,12 +1288,38 @@ Run a report from the same package revision when judging a recorded run.
 
 ### Recording search and selection binary
 
-Pass `--recording <path to masc-radio-recording>` when publishing (or starting
-the worker directly) to pin the Rocq-proved `masc-radio-recording` executable
-used for recording search planning and candidate selection. When omitted, the
-worker discovers `masc-radio-recording` on `PATH` and falls back to its built-in
-Python matcher if the binary is unavailable or stops answering. `/health`
-reports whether the recording decider is active via `"recording_decider"`.
+Pass `--recording <path to masc-radio-recording>` when publishing, with the
+program built from the commit you publish. The installer puts a copy into the
+package, asks it for its key names and refuses names that the worker does not
+use. It cannot tell a rule that changed under the same names. A later build
+elsewhere does not change the running station, and an older package comes back
+with its own copy. `--decide` works the same way. When `--recording` is omitted,
+or the worker is started directly without it, the worker looks for the program
+on `PATH`.
+
+Its verdict is code extracted from Rocq, and so is the part that reads titles
+and credits. Handwritten OCaml only gives it the characters with their Unicode
+properties, the compatibility form (NFKC) of a text and the order of the ids.
+
+The program plans the catalogue searches for a YouTube track and says which
+Apple Music or Spotify result is the same recording. It also picks the YouTube
+video of an Apple Music or Spotify track and the song of an Apple Music
+storefront. For a YouTube video whose artist and song YouTube does not name, it
+reads both from the title and the channel.
+
+Nothing takes its place while it is missing or does not answer within 5 seconds.
+A YouTube track then gets no recording at all, and a catalogue track only those
+that were answered for. Both are tried again after 15 minutes, and a storefront
+is asked about again at the next request. A search leaves out the YouTube videos
+that need their titles read, and the next search asks again. The worker does not
+use a program that knows other names, and says so in its log.
+
+The program does not read the files in `--music-dir`. Name them
+`Artist - Title`. For any other name, the whole name is the title and the
+artist is the folder that holds the file, or `Local Library` in the top folder.
+
+The worker starts the program with itself and logs an error if it cannot run.
+`/health` says whether it runs, under `"recording_decider"`.
 
 ### Waiting for station material
 
@@ -2211,11 +2253,32 @@ before publishing. Adoption of an existing directory requires atomic name
 exchange on macOS or Linux. If this step fails, the new declaration is
 already active. Keep other installers stopped and rerun the publisher. Keep the declaration and patch as regular files.
 
+Two programs judge for the station, and the package carries a copy of each.
+Build them from the commit you publish. The installer compares the names they
+answer with the package, but it cannot tell which commit a program came from.
+GitHub Actions builds both for a Mac with Apple silicon:
+
+```bash
+commit=$(git rev-parse origin/main)
+gh workflow run lane-addon-images.yml --ref main -f mode=macos_radio -f source_sha="$commit"
+```
+
+The command prints the address of the run, which ends in the run's number.
+When the run has ended, download and unpack the programs:
+
+```bash
+run_id=12345678901  # the number at the end of the address
+gh run download "$run_id" --name "radio-programs-macos-$commit"
+tar -xzf radio-programs-macos.tar.gz
+```
+
 For a first installation, run the following command. Keep the options in the
 operator's private workspace for subsequent updates.
 
 ```bash
 set -- \
+  --decide "$PWD/radio-programs/masc-radio-decide" \
+  --recording "$PWD/radio-programs/masc-radio-recording" \
   --base-path /path/to/masc-workspace \
   --masc-port 8935 \
   --data-dir /path/to/radio-data \
@@ -2230,7 +2293,8 @@ set -- \
 python3 scripts/install-radio.py "$@"
 ```
 
-For an update, preview with the same options. Review the station, paths,
+For an update, build and download the programs of the new commit, then preview
+with the same options. Review the station, paths,
 package digest and `changed` result. Set the shell variable `publish_id`
 to the reviewed ID and apply it between DJ turns.
 

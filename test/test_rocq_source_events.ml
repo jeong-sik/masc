@@ -56,7 +56,7 @@ let observe f =
   in
   Eio.Switch.run (fun sw ->
     let start () =
-      Source.start ~sw ~mono_clock:(Eio.Stdenv.mono_clock env) ~report:ignore
+      Source.start ~sw ~mono_clock:(Eio.Stdenv.mono_clock env)
     in
     f (update start) update);
   check bool "stopped observation" false (ready ())
@@ -205,10 +205,12 @@ let overlapping () =
   let mono_clock = Eio.Stdenv.mono_clock env in
   let bind sw =
     let live, mark = Eio.Promise.create () in
-    Source.start ~sw ~mono_clock ~report:(function
-      | Source.Available when not (Eio.Promise.is_resolved live) ->
+    let remove = Dashboard_observation_commit.subscribe (function
+      | Process `Verification_rocq when ready () && not (Eio.Promise.is_resolved live) ->
         Eio.Promise.resolve mark ()
-      | Available | Starting | Stopped | Unavailable _ -> ());
+      | _ -> ()) in
+    Fun.protect ~finally:remove @@ fun () ->
+    Source.start ~sw ~mono_clock;
     Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () -> Eio.Promise.await live)
   in
   Eio.Switch.run (fun newest ->
@@ -238,7 +240,7 @@ let recovery () =
   let signal = Eio.Condition.create () and recovered = ref false in
   let changed () = Eio.Condition.broadcast signal in
   let remove = Dashboard_observation_commit.subscribe (function
-    | Process `Verification_rocq when ready () -> recovered := true; changed ()
+    | Process `Verification_rocq -> if ready () then recovered := true; changed ()
     | _ -> ()) in
   Fun.protect ~finally:remove @@ fun () ->
   let await predicate =
@@ -247,11 +249,11 @@ let recovery () =
   let health () =
     Server_health_rollup.operator_summary
       ~sections:[ "rocq_source_observation", Source.health_json () ]
-      ~runtime_startup_degradation:(`Assoc []) ~keeper_config_schema_status:"ok"
+      ~keeper_config_schema_status:"ok"
       ~keeper_config_schema_blocking:false ~keeper_config_schema_terminal_reason:""
       ~keeper_config_operator_action_required:false in
   Eio.Switch.run @@ fun sw ->
-  Source.start ~sw ~mono_clock:(Eio.Stdenv.mono_clock env) ~report:(fun _ -> changed ());
+  Source.start ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
   await (fun () -> (health ()).operator_action_required);
   check bool "failed observer has no confirmed coverage" false !recovered;
   Unix.unlink parent;

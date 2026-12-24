@@ -102,85 +102,6 @@ let sample_tool_schema : Types.tool_schema =
     ()
 ;;
 
-(* ── Session.resume_from tests ───────────────────────────────── *)
-
-let test_resume_from_generates_new_id () =
-  let cp = make_checkpoint ~session_id:"orig-123" () in
-  let s = Session.resume_from cp in
-  Alcotest.(check bool) "new id is not original" true (s.id <> "orig-123");
-  Alcotest.(check bool)
-    "starts with session-"
-    true
-    (String.length s.id > 8 && String.sub s.id 0 8 = "session-")
-;;
-
-let test_resume_from_links_session_id () =
-  let cp = make_checkpoint ~session_id:"orig-456" () in
-  let s = Session.resume_from cp in
-  Alcotest.(check (option string)) "resumed_from" (Some "orig-456") s.resumed_from
-;;
-
-let test_resume_from_carries_turn_count () =
-  let cp = make_checkpoint ~turn_count:7 () in
-  let s = Session.resume_from cp in
-  Alcotest.(check int) "turn_count" 7 s.turn_count
-;;
-
-let test_resume_from_fresh_timestamps () =
-  let cp = make_checkpoint ~created_at:1000.0 () in
-  let s = Session.resume_from cp in
-  Alcotest.(check bool) "started_at is recent" true (s.started_at > 1000.0);
-  Alcotest.(check bool) "last_active_at is recent" true (s.last_active_at > 1000.0)
-;;
-
-let test_resume_from_cwd_is_none () =
-  let cp = make_checkpoint () in
-  let s = Session.resume_from cp in
-  Alcotest.(check (option string)) "cwd" None s.cwd
-;;
-
-let test_resume_from_fresh_metadata () =
-  let cp = make_checkpoint () in
-  let s = Session.resume_from cp in
-  Alcotest.(check (option string))
-    "no keys"
-    None
-    (match Context.get s.metadata "anything" with
-     | Some (`String v) -> Some v
-     | _ -> None)
-;;
-
-let test_resume_from_copies_checkpoint_context () =
-  let ctx = Context.create_sync () in
-  Context.set_scoped ctx Context.Session "trace_id" (`String "abc");
-  let cp = make_checkpoint ~context:ctx () in
-  let s = Session.resume_from cp in
-  Alcotest.(check bool)
-    "metadata copied"
-    true
-    (Context.get_scoped s.metadata Context.Session "trace_id" = Some (`String "abc"))
-;;
-
-let test_resume_from_zero_turn_checkpoint () =
-  let cp = make_checkpoint ~turn_count:0 ~messages:[] () in
-  let s = Session.resume_from cp in
-  Alcotest.(check int) "turn_count" 0 s.turn_count;
-  Alcotest.(check (option string)) "resumed_from" (Some "sess-original") s.resumed_from
-;;
-
-let test_resume_from_unique_ids () =
-  let cp = make_checkpoint () in
-  let s1 = Session.resume_from cp in
-  let s2 = Session.resume_from cp in
-  Alcotest.(check bool) "different ids" true (s1.id <> s2.id)
-;;
-
-let test_resume_from_empty_session_id () =
-  let cp = make_checkpoint ~session_id:"" () in
-  let s = Session.resume_from cp in
-  Alcotest.(check (option string)) "empty session_id yields None" None s.resumed_from
-;;
-
 (* ── Agent.resume tests ──────────────────────────────────────── *)
 
 let with_net f =
@@ -436,14 +357,6 @@ let test_checkpoint_resume_roundtrip () =
   Alcotest.(check int) "messages" 4 (List.length (Agent.state agent).messages);
   Alcotest.(check int) "turn_count" 4 (Agent.state agent).turn_count;
   Alcotest.(check int) "input_tokens" 150 (Agent.state agent).usage.total_input_tokens
-;;
-
-let test_session_resume_from_then_record () =
-  let cp = make_checkpoint ~turn_count:3 () in
-  let s = Session.resume_from cp in
-  let s = Session.record_turn s in
-  let s = Session.record_turn s in
-  Alcotest.(check int) "turn_count after 2 more" 5 s.turn_count
 ;;
 
 let test_resume_cache_tokens () =
@@ -1454,21 +1367,6 @@ let () =
         test_case "non-dispatch restoration" `Quick test_binding_non_dispatch_restore;
         test_case "direct old and invalid checkpoint" `Quick test_binding_direct_old_or_invalid_checkpoint;
         test_case "hook cannot silently re-enable incompatible replay" `Quick test_binding_hook_cannot_reenable_incompatible_replay]
-    ; ( "Session.resume_from"
-      , [ test_case "generates new id" `Quick test_resume_from_generates_new_id
-        ; test_case "links session_id" `Quick test_resume_from_links_session_id
-        ; test_case "carries turn_count" `Quick test_resume_from_carries_turn_count
-        ; test_case "fresh timestamps" `Quick test_resume_from_fresh_timestamps
-        ; test_case "cwd is None" `Quick test_resume_from_cwd_is_none
-        ; test_case "fresh metadata" `Quick test_resume_from_fresh_metadata
-        ; test_case
-            "copies checkpoint context"
-            `Quick
-            test_resume_from_copies_checkpoint_context
-        ; test_case "zero turn checkpoint" `Quick test_resume_from_zero_turn_checkpoint
-        ; test_case "unique ids" `Quick test_resume_from_unique_ids
-        ; test_case "empty session_id" `Quick test_resume_from_empty_session_id
-        ] )
     ; ( "Agent.resume"
       , [ test_case "restores messages" `Quick test_resume_restores_messages
         ; test_case "restores context" `Quick test_resume_restores_context
@@ -1496,10 +1394,6 @@ let () =
             "checkpoint → serialize → resume"
             `Quick
             test_checkpoint_resume_roundtrip
-        ; test_case
-            "resume_from then record_turn"
-            `Quick
-            test_session_resume_from_then_record
         ] )
     ]
 ;;

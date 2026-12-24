@@ -1453,14 +1453,13 @@ let execute_scheduled_tool
 (* The coordinator owns every queue and result slot. A dependency waiter
    lives only on its first unsettled edge, never in a worker. The remaining
    predecessor list is a suffix of the verified plan, not a second graph. *)
-let run_ready_tools ~limit ~run (nodes : (_, _) Tool_batch_laws.scoped_node list) =
+let run_ready_tools ~run (nodes : (_, _) Tool_batch_laws.scoped_node list) =
   Eio.Switch.run @@ fun sw ->
   match nodes with
   | [] -> []
   | [ node ] -> [ run node ]
   | _ :: _ :: _ ->
     let count = List.length nodes in
-    let capacity = match limit with None -> count | Some n -> min count n in
     let ready = Queue.create () in
     let waiting = Array.make count [] in
     let results = Array.make count None in
@@ -1474,13 +1473,13 @@ let run_ready_tools ~limit ~run (nodes : (_, _) Tool_batch_laws.scoped_node list
       enqueue node node.predecessors) nodes;
     (* Every running call publishes once. No worker waits for the coordinator
        to receive its result, including when the handler finishes inline. *)
-    let completed = Eio.Stream.create capacity in
+    let completed = Eio.Stream.create count in
     let rec drive running failed =
       (* Drain settlements before admitting a successor. In particular a
-         queued observer failure must win over a newly available slot. *)
+         queued observer failure must win over a ready successor. *)
       match Eio.Stream.take_nonblocking completed with
       | Some settlement -> settle running failed settlement
-      | None when running < capacity && not (Queue.is_empty ready) ->
+      | None when not (Queue.is_empty ready) ->
         let node = Queue.take ready in
         (match node.predecessors with
          | _ :: _ when failed -> drive running failed
@@ -1588,28 +1587,17 @@ let execute_tools
       Int.compare left_index right_index)
     |> List.map snd
   in
-  let concurrency_limit tool_uses =
-    tool_uses
-    |> List.map (fun tool_use ->
-      match find_in_index tool_index tool_use.name with
-      | Some tool -> Tool.max_concurrency tool
-      | None -> None)
-    |> Tool_batch_laws.effective_limit
-  in
   let run_scoped ~batch_index
       (group : (scheduled_tool_use, Tool_contract.Resource_scope.t) Tool_batch_laws.scoped_group) =
     (* [batch_sizes_indexed] proves that the offset is the list index. *)
     let sizes = Array.of_list group.batch_sizes in
-    let limit =
-      concurrency_limit (List.map (fun node -> node.Tool_batch_laws.value) group.nodes)
-    in
     let run node =
       let _, batch_size = sizes.(node.Tool_batch_laws.batch_offset) in
       let schedule = hook_schedule_of_tool_use
           ~batch_index:(batch_index + node.batch_offset) ~batch_size node.value in
       run_one ~schedule node.value
     in
-    run_ready_tools ~limit ~run group.nodes, batch_index + Array.length sizes
+    run_ready_tools ~run group.nodes, batch_index + Array.length sizes
   in
   let rec run_batches batch_index completed completion = function
     | [] -> Ok { completed_results = ordered_results completed; completion }
@@ -1625,7 +1613,7 @@ let execute_tools
           |> List.map (fun tool_use ->
             let schedule = hook_schedule_of_tool_use ~batch_index ~batch_size tool_use in
             tool_use, schedule)
-          |> Eio.Fiber.List.map ?max_fibers:(concurrency_limit tool_uses)
+          |> Eio.Fiber.List.map
                (fun (tool_use, schedule) -> run_one ~schedule tool_use) in
           outcomes, batch_index + 1
         | Tool_batch_laws.Scoped_batch group ->

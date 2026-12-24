@@ -7,6 +7,8 @@ val snd : ('a1 * 'a2) -> 'a2
 
 
 
+val rev_append : 'a1 list -> 'a1 list -> 'a1 list
+
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
 val forallb : ('a1 -> bool) -> 'a1 list -> bool
@@ -368,4 +370,19 @@ module Admission :
     'a2) result
 
   val held : ('a1 option, 'a2) result -> (bool, 'a2) result
+ end
+
+module WakeBatch :
+ sig
+  val scan :
+    ('a1 -> 'a2) -> ('a2 -> 'a3 -> bool) -> ('a2 -> 'a3 -> 'a3) -> int -> 'a3
+    -> 'a1 list -> 'a1 list -> 'a1 list * bool
+
+  val select :
+    ('a1 -> 'a2) -> ('a2 -> 'a3 -> bool) -> ('a2 -> 'a3 -> 'a3) -> int -> 'a3
+    -> 'a1 list -> 'a1 list * bool
+
+  val should_signal :
+    ('a1 -> 'a2) -> ('a2 -> 'a3 -> bool) -> 'a3 -> 'a1 list -> 'a1 list ->
+    bool
  end

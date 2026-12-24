@@ -265,15 +265,15 @@ let test_room_and_remove () =
     check bool "a cap of 0 is refused" true (Result.is_error (C.slot_cap_of_int 0));
     List.iter (fun s -> write_ok dir s (header ())) [ "a"; "b"; "autosave" ];
     let named s = not (String.equal (C.slot_to_string s) "autosave") in
-    let room n counted = C.room (cap n) ~dir ~suffix:C.extension ~counted in
+    let room n counted = C.room (cap n) ~there:false ~dir ~suffix:C.extension ~counted in
     check bool "two named slots fill a cap of two" true
       (match room 2 named with
-       | Error (C.Full { kept = 2; cap = _ }) -> true
+       | Error (C.Full { kept = 2; cap = _; to_free = 1 }) -> true
        | Ok () | Error (C.Full _ | C.Uncounted _) -> false);
     check bool "the lane's own slot is not counted" true (Result.is_ok (room 3 named));
     check bool "counting every file fills a cap of three" true
       (match room 3 (fun _ -> true) with
-       | Error (C.Full { kept = 3; cap = _ }) -> true
+       | Error (C.Full { kept = 3; cap = _; to_free = 1 }) -> true
        | Ok () | Error (C.Full _ | C.Uncounted _) -> false);
     check bool "the refusal removed nothing" true (Sys.file_exists (file dir "a"));
     check bool "a removal" true (Result.is_ok (C.remove ~dir ~suffix:C.extension (slot "a")));

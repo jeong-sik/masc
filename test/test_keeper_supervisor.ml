@@ -649,7 +649,7 @@ let test_declarative_boot_rematerializes_incompatible_meta () =
           "keeper meta unreadable at %s, treating as absent (accumulated \
            counters in it are lost; the declaration re-materialises the \
            keeper): invalid current keeper meta: fields outside the current \
-           schema: goal; runtime reset required"
+           schema: goal"
           meta_path
       in
       check int "the loss is named once, in the reader's WARN" 1
@@ -1334,9 +1334,9 @@ let test_supervise_keepalive_wakes_ready_operation_drain () =
 
 (* #29485: a keeper the sweep finds retained is in a standing state; the sweep
    dispatched nothing for it. Two sweeps over one retained keeper leave the
-   lifecycle dispatch rejection count and the keeper's lifecycle timeline as
-   they were. A start that is attempted and refused still counts and
-   publishes [admission_denied]. *)
+   lifecycle dispatch rejection count as it was and publish no
+   [admission_denied]. A start that is attempted and refused still counts and
+   publishes it. *)
 let test_sweep_counts_no_rejection_for_a_retained_keeper () =
   with_config_dir @@ fun ~base_dir config_dir ->
   Masc_test_deps.with_process_env "MASC_KEEPER_AUTONOMOUS_ENABLED" (Some "false")
@@ -1363,18 +1363,28 @@ let test_sweep_counts_no_rejection_for_a_retained_keeper () =
     Masc.Otel_metric_store.metric_total
       Keeper_metrics.(to_string LifecycleDispatchRejections)
   in
+  let bus = Agent_core.Event_bus.create () in
+  let subscription =
+    Masc.Runtime_event_bus.subscribe
+      ~capacity:64
+      ~overflow:Agent_core.Event_bus.Drop_oldest
+      ~purpose:"retained-keeper-lifecycle-test"
+      bus
+  in
+  Event_bus_slots.set_masc bus;
+  Eio.Switch.on_release sw (fun () ->
+    Masc.Runtime_event_bus.unsubscribe bus subscription);
+  (* The [admission_denied] events published since the last call. *)
   let admission_denied_events () =
-    match Masc.Keeper_lifecycle_audit.recent_json ~keeper_name:name ~limit:50 with
-    | `List events ->
-      List.length
-        (List.filter
-           (fun event ->
-              Option.equal
-                String.equal
-                (Some "admission_denied")
-                Yojson.Safe.Util.(member "event" event |> to_string_option))
-           events)
-    | _ -> fail "lifecycle timeline is not a list"
+    Masc.Runtime_event_bus.drain subscription
+    |> List.filter (fun (event : Agent_core.Event_bus.event) ->
+      match event.payload with
+      | Agent_core.Event_bus.Custom ("masc.keeper.lifecycle", payload) ->
+        Yojson.Safe.Util.(member "event" payload |> to_string_option)
+        = Some "admission_denied"
+        && Yojson.Safe.Util.(member "keeper_name" payload |> to_string_option) = Some name
+      | _ -> false)
+    |> List.length
   in
   let load_or_materialize_keeper_meta _ctx _requested = Ok (Some meta) in
   let before = rejections () in

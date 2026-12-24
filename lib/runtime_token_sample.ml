@@ -177,9 +177,13 @@ let to_json ~request_id req =
 let of_json json =
   let module Json = Run_registry_core.Json in
   let open Result.Syntax in
-  let* fields = Json.object_fields json in
-  let* () = Json.exact_fields ~required:["runtime_ids"; "scenario_source"; "source_path"; "source_revision"]
-    ~optional:["request_id"] fields in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"token sample request"
+      ~required:["runtime_ids"; "scenario_source"; "source_path"; "source_revision"]
+      ~optional:["request_id"]
+      json
+  in
   let* raw_id = Json.optional_string_field "request_id" fields in
   let* id = match raw_id with
     | None -> Ok (Runtime_sample_receipt.fresh_id ())

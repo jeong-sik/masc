@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<5bc142c50dd8ee1d3bd460275417710e>>
- * @relayHash 068e2510898812bc866d0d0b2f692ca2
+ * @generated SignedSource<<9d81ea22c64616eefeb5c4913186c83b>>
+ * @relayHash 9f1a9d7f357922ae95004954ab1bb5a7
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 90c09388860804fa6c3dd027c27494924e5f9c1fe1b6bbead56f23cb85006289
+// @relayRequestID 0d492103ab76562f99de2fa0e412d6c851975b3325825c0b17135db0ac87342e
 
 import { ConcreteRequest } from 'relay-runtime';
 export type ModelBilling = "API_KEY" | "LOCAL" | "SUBSCRIPTION" | "%future added value";
@@ -79,7 +79,13 @@ export type modelsScreenQuery$data = {
         readonly order: string;
         readonly step: number;
       } | null | undefined;
+      readonly nextAfter: ReadonlyArray<{
+        readonly account: string;
+        readonly order: string;
+        readonly step: number;
+      }>;
       readonly order: string | null | undefined;
+      readonly outsideOrders: boolean;
       readonly resumesAt: number | null | undefined;
       readonly skipped: ReadonlyArray<{
         readonly account: string;
@@ -130,6 +136,7 @@ export type modelsScreenQuery$data = {
       } | null | undefined;
       readonly contextLimit: number | null | undefined;
       readonly fusionSeats: ReadonlyArray<string>;
+      readonly goesOnToSpare: boolean;
       readonly name: string;
       readonly resumesAt: number | null | undefined;
       readonly spareUnreached: ReadonlyArray<number>;
@@ -160,18 +167,23 @@ export type modelsScreenQuery$data = {
       }>;
       readonly window: number | null | undefined;
     }>;
+    readonly refusal: string | null | undefined;
     readonly revision: string;
+    readonly running: boolean;
     readonly services: ReadonlyArray<{
       readonly accounts: ReadonlyArray<{
         readonly accountFactNotedAt: number | null | undefined;
         readonly billing: ModelBilling;
         readonly enabled: boolean;
         readonly label: string;
+        readonly listsModels: boolean;
         readonly login: string | null | undefined;
+        readonly loginCommand: string | null | undefined;
         readonly maxConcurrent: number | null | undefined;
         readonly name: string;
         readonly place: number | null | undefined;
         readonly sameLoginAs: ReadonlyArray<string>;
+        readonly scopeId: string | null | undefined;
         readonly standing: {
           readonly cause: RuntimeStandingCause | null | undefined;
           readonly state: RuntimeStandingState;
@@ -184,6 +196,7 @@ export type modelsScreenQuery$data = {
           readonly currency: string | null | undefined;
           readonly label: string | null | undefined;
           readonly minutes: number | null | undefined;
+          readonly observedAt: number;
           readonly remaining: number | null | undefined;
           readonly resetsAt: number | null | undefined;
           readonly usedFraction: number | null | undefined;
@@ -194,6 +207,7 @@ export type modelsScreenQuery$data = {
       readonly label: string;
       readonly name: string;
       readonly offers: ReadonlyArray<{
+        readonly described: boolean;
         readonly efforts: ReadonlyArray<string> | null | undefined;
         readonly makesImages: boolean | null | undefined;
         readonly model: string;
@@ -204,6 +218,7 @@ export type modelsScreenQuery$data = {
       }>;
       readonly start: ModelServiceStart;
       readonly undecided: boolean;
+      readonly unknownModelEfforts: ReadonlyArray<string> | null | undefined;
     }>;
     readonly spareOrder: string | null | undefined;
   };
@@ -218,52 +233,59 @@ var v0 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "name",
+  "name": "refusal",
   "storageKey": null
 },
 v1 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "window",
+  "name": "name",
   "storageKey": null
 },
 v2 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "model",
+  "name": "window",
   "storageKey": null
 },
 v3 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "effort",
+  "name": "model",
   "storageKey": null
 },
 v4 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "account",
+  "name": "effort",
   "storageKey": null
 },
 v5 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "enabled",
+  "name": "account",
   "storageKey": null
 },
 v6 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "at",
+  "name": "enabled",
   "storageKey": null
 },
 v7 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "at",
+  "storageKey": null
+},
+v8 = {
   "alias": null,
   "args": null,
   "concreteType": "RuntimeStanding",
@@ -293,7 +315,7 @@ v7 = {
       "name": "until",
       "plural": false,
       "selections": [
-        (v6/*:: as any*/),
+        (v7/*:: as any*/),
         {
           "alias": null,
           "args": null,
@@ -307,7 +329,7 @@ v7 = {
   ],
   "storageKey": null
 },
-v8 = [
+v9 = [
   {
     "alias": null,
     "args": null,
@@ -315,8 +337,8 @@ v8 = [
     "name": "service",
     "storageKey": null
   },
-  (v2/*:: as any*/),
   (v3/*:: as any*/),
+  (v4/*:: as any*/),
   {
     "alias": null,
     "args": null,
@@ -356,7 +378,7 @@ v8 = [
     ],
     "storageKey": null
   },
-  (v1/*:: as any*/),
+  (v2/*:: as any*/),
   {
     "alias": null,
     "args": null,
@@ -365,38 +387,32 @@ v8 = [
     "name": "calls",
     "plural": true,
     "selections": [
-      (v4/*:: as any*/),
       (v5/*:: as any*/),
-      (v7/*:: as any*/)
+      (v6/*:: as any*/),
+      (v8/*:: as any*/)
     ],
     "storageKey": null
   },
-  {
-    "alias": null,
-    "args": null,
-    "kind": "ScalarField",
-    "name": "refusal",
-    "storageKey": null
-  }
+  (v0/*:: as any*/)
 ],
-v9 = {
+v10 = {
   "alias": null,
   "args": null,
   "concreteType": "ModelStep",
   "kind": "LinkedField",
   "name": "steps",
   "plural": true,
-  "selections": (v8/*:: as any*/),
+  "selections": (v9/*:: as any*/),
   "storageKey": null
 },
-v10 = {
+v11 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "step",
   "storageKey": null
 },
-v11 = {
+v12 = {
   "alias": null,
   "args": null,
   "concreteType": "ModelPosition",
@@ -404,40 +420,45 @@ v11 = {
   "name": "answersNow",
   "plural": false,
   "selections": [
-    (v10/*:: as any*/),
-    (v4/*:: as any*/)
+    (v11/*:: as any*/),
+    (v5/*:: as any*/)
   ],
-  "storageKey": null
-},
-v12 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "resumesAt",
   "storageKey": null
 },
 v13 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "label",
+  "name": "resumesAt",
   "storageKey": null
 },
 v14 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "order",
+  "name": "label",
   "storageKey": null
 },
 v15 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
+  "name": "order",
+  "storageKey": null
+},
+v16 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
   "name": "followsDefault",
   "storageKey": null
 },
-v16 = [
+v17 = [
+  (v15/*:: as any*/),
+  (v11/*:: as any*/),
+  (v5/*:: as any*/)
+],
+v18 = [
   {
     "alias": null,
     "args": null,
@@ -464,9 +485,17 @@ v16 = [
         "alias": null,
         "args": null,
         "kind": "ScalarField",
+        "name": "running",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
         "name": "changedRevision",
         "storageKey": null
       },
+      (v0/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -496,7 +525,7 @@ v16 = [
         "name": "orders",
         "plural": true,
         "selections": [
-          (v0/*:: as any*/),
+          (v1/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -504,10 +533,10 @@ v16 = [
             "name": "contextLimit",
             "storageKey": null
           },
-          (v1/*:: as any*/),
-          (v9/*:: as any*/),
-          (v11/*:: as any*/),
+          (v2/*:: as any*/),
+          (v10/*:: as any*/),
           (v12/*:: as any*/),
+          (v13/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -521,6 +550,13 @@ v16 = [
             "kind": "ScalarField",
             "name": "spareUnreached",
             "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "goesOnToSpare",
+            "storageKey": null
           }
         ],
         "storageKey": null
@@ -533,8 +569,8 @@ v16 = [
         "name": "services",
         "plural": true,
         "selections": [
-          (v0/*:: as any*/),
-          (v13/*:: as any*/),
+          (v1/*:: as any*/),
+          (v14/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -564,8 +600,8 @@ v16 = [
             "name": "accounts",
             "plural": true,
             "selections": [
-              (v0/*:: as any*/),
-              (v13/*:: as any*/),
+              (v1/*:: as any*/),
+              (v14/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -573,7 +609,7 @@ v16 = [
                 "name": "place",
                 "storageKey": null
               },
-              (v5/*:: as any*/),
+              (v6/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -592,10 +628,24 @@ v16 = [
                 "alias": null,
                 "args": null,
                 "kind": "ScalarField",
+                "name": "loginCommand",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
                 "name": "sameLoginAs",
                 "storageKey": null
               },
-              (v7/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "scopeId",
+                "storageKey": null
+              },
+              (v8/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -611,7 +661,7 @@ v16 = [
                 "name": "usage",
                 "plural": true,
                 "selections": [
-                  (v1/*:: as any*/),
+                  (v2/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -619,7 +669,7 @@ v16 = [
                     "name": "minutes",
                     "storageKey": null
                   },
-                  (v13/*:: as any*/),
+                  (v14/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -647,6 +697,13 @@ v16 = [
                     "kind": "ScalarField",
                     "name": "resetsAt",
                     "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "observedAt",
+                    "storageKey": null
                   }
                 ],
                 "storageKey": null
@@ -656,6 +713,13 @@ v16 = [
                 "args": null,
                 "kind": "ScalarField",
                 "name": "maxConcurrent",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "listsModels",
                 "storageKey": null
               }
             ],
@@ -669,8 +733,8 @@ v16 = [
             "name": "offers",
             "plural": true,
             "selections": [
+              (v3/*:: as any*/),
               (v2/*:: as any*/),
-              (v1/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -705,8 +769,22 @@ v16 = [
                 "kind": "ScalarField",
                 "name": "makesImages",
                 "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "described",
+                "storageKey": null
               }
             ],
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "unknownModelEfforts",
             "storageKey": null
           }
         ],
@@ -720,9 +798,9 @@ v16 = [
         "name": "keepers",
         "plural": true,
         "selections": [
-          (v0/*:: as any*/),
-          (v14/*:: as any*/),
+          (v1/*:: as any*/),
           (v15/*:: as any*/),
+          (v16/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -730,14 +808,27 @@ v16 = [
             "kind": "LinkedField",
             "name": "next",
             "plural": false,
-            "selections": [
-              (v14/*:: as any*/),
-              (v10/*:: as any*/),
-              (v4/*:: as any*/)
-            ],
+            "selections": (v17/*:: as any*/),
             "storageKey": null
           },
-          (v12/*:: as any*/),
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "ModelKeeperPosition",
+            "kind": "LinkedField",
+            "name": "nextAfter",
+            "plural": true,
+            "selections": (v17/*:: as any*/),
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "outsideOrders",
+            "storageKey": null
+          },
+          (v13/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -746,10 +837,10 @@ v16 = [
             "name": "skipped",
             "plural": true,
             "selections": [
-              (v14/*:: as any*/),
-              (v10/*:: as any*/),
-              (v4/*:: as any*/),
-              (v7/*:: as any*/)
+              (v15/*:: as any*/),
+              (v11/*:: as any*/),
+              (v5/*:: as any*/),
+              (v8/*:: as any*/)
             ],
             "storageKey": null
           },
@@ -768,9 +859,9 @@ v16 = [
                 "name": "runtimeId",
                 "storageKey": null
               },
-              (v2/*:: as any*/),
               (v3/*:: as any*/),
-              (v6/*:: as any*/)
+              (v4/*:: as any*/),
+              (v7/*:: as any*/)
             ],
             "storageKey": null
           }
@@ -785,7 +876,7 @@ v16 = [
         "name": "jobs",
         "plural": true,
         "selections": [
-          (v0/*:: as any*/),
+          (v1/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -793,7 +884,7 @@ v16 = [
             "name": "required",
             "storageKey": null
           },
-          (v5/*:: as any*/),
+          (v6/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -801,8 +892,8 @@ v16 = [
             "name": "maxOutputTokens",
             "storageKey": null
           },
-          (v15/*:: as any*/),
-          (v9/*:: as any*/),
+          (v16/*:: as any*/),
+          (v10/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -810,8 +901,8 @@ v16 = [
             "name": "lacks",
             "storageKey": null
           },
-          (v11/*:: as any*/),
-          (v12/*:: as any*/)
+          (v12/*:: as any*/),
+          (v13/*:: as any*/)
         ],
         "storageKey": null
       },
@@ -837,7 +928,7 @@ v16 = [
             "kind": "LinkedField",
             "name": "step",
             "plural": false,
-            "selections": (v8/*:: as any*/),
+            "selections": (v9/*:: as any*/),
             "storageKey": null
           }
         ],
@@ -853,7 +944,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "modelsScreenQuery",
-    "selections": (v16/*:: as any*/),
+    "selections": (v18/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -862,19 +953,19 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "modelsScreenQuery",
-    "selections": (v16/*:: as any*/)
+    "selections": (v18/*:: as any*/)
   },
   "params": {
-    "cacheID": "068e2510898812bc866d0d0b2f692ca2",
-    "id": "90c09388860804fa6c3dd027c27494924e5f9c1fe1b6bbead56f23cb85006289",
+    "cacheID": "9f1a9d7f357922ae95004954ab1bb5a7",
+    "id": "0d492103ab76562f99de2fa0e412d6c851975b3325825c0b17135db0ac87342e",
     "metadata": {},
     "name": "modelsScreenQuery",
     "operationKind": "query",
-    "text": "query modelsScreenQuery {\n  modelSettings {\n    generatedAt\n    revision\n    changedRevision\n    contextCap\n    defaultOrder\n    spareOrder\n    orders {\n      name\n      contextLimit\n      window\n      steps {\n        service\n        model\n        effort\n        thinking\n        ownAccounts\n        request {\n          key\n          valueJson\n        }\n        window\n        calls {\n          account\n          enabled\n          standing {\n            state\n            cause\n            until {\n              at\n              by\n            }\n          }\n        }\n        refusal\n      }\n      answersNow {\n        step\n        account\n      }\n      resumesAt\n      fusionSeats\n      spareUnreached\n    }\n    services {\n      name\n      label\n      kind\n      start\n      undecided\n      accounts {\n        name\n        label\n        place\n        enabled\n        billing\n        login\n        sameLoginAs\n        standing {\n          state\n          cause\n          until {\n            at\n            by\n          }\n        }\n        accountFactNotedAt\n        usage {\n          window\n          minutes\n          label\n          usedFraction\n          remaining\n          currency\n          resetsAt\n        }\n        maxConcurrent\n      }\n      offers {\n        model\n        window\n        efforts\n        thinkingSwitch\n        takesTools\n        takesImages\n        makesImages\n      }\n    }\n    keepers {\n      name\n      order\n      followsDefault\n      next {\n        order\n        step\n        account\n      }\n      resumesAt\n      skipped {\n        order\n        step\n        account\n        standing {\n          state\n          cause\n          until {\n            at\n            by\n          }\n        }\n      }\n      lastAnswered {\n        runtimeId\n        model\n        effort\n        at\n      }\n    }\n    jobs {\n      name\n      required\n      enabled\n      maxOutputTokens\n      followsDefault\n      steps {\n        service\n        model\n        effort\n        thinking\n        ownAccounts\n        request {\n          key\n          valueJson\n        }\n        window\n        calls {\n          account\n          enabled\n          standing {\n            state\n            cause\n            until {\n              at\n              by\n            }\n          }\n        }\n        refusal\n      }\n      lacks\n      answersNow {\n        step\n        account\n      }\n      resumesAt\n    }\n    media {\n      seat\n      step {\n        service\n        model\n        effort\n        thinking\n        ownAccounts\n        request {\n          key\n          valueJson\n        }\n        window\n        calls {\n          account\n          enabled\n          standing {\n            state\n            cause\n            until {\n              at\n              by\n            }\n          }\n        }\n        refusal\n      }\n    }\n  }\n}\n"
+    "text": "query modelsScreenQuery {\n  modelSettings {\n    generatedAt\n    revision\n    running\n    changedRevision\n    refusal\n    contextCap\n    defaultOrder\n    spareOrder\n    orders {\n      name\n      contextLimit\n      window\n      steps {\n        service\n        model\n        effort\n        thinking\n        ownAccounts\n        request {\n          key\n          valueJson\n        }\n        window\n        calls {\n          account\n          enabled\n          standing {\n            state\n            cause\n            until {\n              at\n              by\n            }\n          }\n        }\n        refusal\n      }\n      answersNow {\n        step\n        account\n      }\n      resumesAt\n      fusionSeats\n      spareUnreached\n      goesOnToSpare\n    }\n    services {\n      name\n      label\n      kind\n      start\n      undecided\n      accounts {\n        name\n        label\n        place\n        enabled\n        billing\n        login\n        loginCommand\n        sameLoginAs\n        scopeId\n        standing {\n          state\n          cause\n          until {\n            at\n            by\n          }\n        }\n        accountFactNotedAt\n        usage {\n          window\n          minutes\n          label\n          usedFraction\n          remaining\n          currency\n          resetsAt\n          observedAt\n        }\n        maxConcurrent\n        listsModels\n      }\n      offers {\n        model\n        window\n        efforts\n        thinkingSwitch\n        takesTools\n        takesImages\n        makesImages\n        described\n      }\n      unknownModelEfforts\n    }\n    keepers {\n      name\n      order\n      followsDefault\n      next {\n        order\n        step\n        account\n      }\n      nextAfter {\n        order\n        step\n        account\n      }\n      outsideOrders\n      resumesAt\n      skipped {\n        order\n        step\n        account\n        standing {\n          state\n          cause\n          until {\n            at\n            by\n          }\n        }\n      }\n      lastAnswered {\n        runtimeId\n        model\n        effort\n        at\n      }\n    }\n    jobs {\n      name\n      required\n      enabled\n      maxOutputTokens\n      followsDefault\n      steps {\n        service\n        model\n        effort\n        thinking\n        ownAccounts\n        request {\n          key\n          valueJson\n        }\n        window\n        calls {\n          account\n          enabled\n          standing {\n            state\n            cause\n            until {\n              at\n              by\n            }\n          }\n        }\n        refusal\n      }\n      lacks\n      answersNow {\n        step\n        account\n      }\n      resumesAt\n    }\n    media {\n      seat\n      step {\n        service\n        model\n        effort\n        thinking\n        ownAccounts\n        request {\n          key\n          valueJson\n        }\n        window\n        calls {\n          account\n          enabled\n          standing {\n            state\n            cause\n            until {\n              at\n              by\n            }\n          }\n        }\n        refusal\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "84e5ad72aed86b5556eb33ce63107a98";
+(node as any).hash = "d3cb8286749a1674adf7cc66cbe3b98a";
 
 export default node;

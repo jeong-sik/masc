@@ -769,18 +769,6 @@ let create conflict0 terminal resource_scopes execution_mode_of scheduled =
   plan_admission conflict0 resource_scopes execution_mode_of
     (terminal_admission terminal scheduled)
 
-(** val effective_limit : int option list -> int option **)
-
-let rec effective_limit = function
-| [] -> None
-| o :: rest ->
-  (match o with
-   | Some current ->
-     (match effective_limit rest with
-      | Some other -> Some (Stdlib.Int.min current other)
-      | None -> Some current)
-   | None -> effective_limit rest)
-
 (** val batch_values : ('a1, 'a2) execution_batch -> 'a1 list **)
 
 let batch_values = function

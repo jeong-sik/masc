@@ -1,0 +1,8 @@
+;; Pure Rocq-extracted rules for the saves of the shared DOS and MSX machines
+;; (proofs/machine_saves/MachineSavesLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_machine_saves_laws)
+ (public_name masc.machine_saves_laws)
+ (wrapped false))

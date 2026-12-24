@@ -9,17 +9,29 @@ let order_of (row : Models_rows.t option) =
   match row with
   | Some (Order name | Step { owner = In_order name; _ }) -> Some name
   | Some
-      ( Without_order
+      ( Without_order _
       | Step { owner = In_job _ | In_seat _; _ }
       | Empty_seat _ | Unused_orders | Context_cap | Service _ | Account _ | Described _
       | Off_services | Job _ | Follows_default _ )
   | None ->
       None
 
+(* While a person is asked whether the last save still goes back, only the answer
+   does it. Once it went back, another press does nothing until the settings are
+   read. *)
 let undo (store : Models_store.t) =
-  match store.save.undo with
-  | None -> []
-  | Some { again; _ } ->
+  match store.save.undo, store.save.progress with
+  | None, _
+  | ( Some _
+    , ( Settling { action = Take_back; _ }
+      | Stopped { action = Take_back; _ }
+      | Unanswered { sent = { action = Take_back; _ }; _ } ) ) ->
+      []
+  | ( Some { again; _ }
+    , ( Quiet | Sending _ | Rereading _
+      | Settling { action = Change _ | Connect _ | Read_file; _ }
+      | Stopped { action = Change _ | Connect _ | Read_file; _ }
+      | Unanswered { sent = { action = Change _ | Connect _ | Read_file; _ }; _ } ) ) ->
       let back = Models_store.ask Take_back in
       [
         (if again then on "u" ~ko:"다시 바꾸기" ~en:"Change again" back
@@ -28,33 +40,51 @@ let undo (store : Models_store.t) =
 
 (* A change that was not saved is answered before anything else. *)
 let stopped (store : Models_store.t) (settings : Wire_models.t) =
+  let close = on ~key:Escape "Esc" ~ko:"닫기" ~en:"Close" Models_store.let_go in
+  let or_not key ~ko ~en =
+    [
+      on key ~ko ~en Models_store.go_on;
+      on ~key:Escape "Esc" ~ko:"그만두기" ~en:"Discard" Models_store.let_go;
+    ]
+  in
+  let again (action : Models_save.action) =
+    match action with
+    | Read_file -> or_not "r" ~ko:"다시 읽기" ~en:"Read again"
+    | Change _ -> or_not "s" ~ko:"다시 저장" ~en:"Save again"
+    | Take_back -> or_not "s" ~ko:"다시 되돌리기" ~en:"Take it back again"
+    (* The window it was sent from is where it is sent again. *)
+    | Connect _ -> [ close ]
+  in
   match store.save.progress with
-  | Stopped { action; why } ->
-      let let_go = quiet Models_store.let_go in
-      let go_on key ~ko ~en = [ on key ~ko ~en Models_store.go_on ] in
-      let again =
-        match action, why with
-        | Read_file, _ -> go_on "r" ~ko:"다시 읽기" ~en:"Read again"
-        | (Change _ | Connect _ | Take_back), (Refused _ | Obstacle _) -> []
-        | (Change _ | Take_back), (Overtaken | File_changed) ->
-            go_on "s" ~ko:"저장" ~en:"Save"
-        | (Change _ | Take_back), (Not_saved _ | Unknown _) ->
-            go_on "s" ~ko:"다시 저장" ~en:"Save again"
-        | Connect _, (Overtaken | File_changed) -> go_on "s" ~ko:"연결" ~en:"Connect"
-        | Connect _, (Not_saved _ | Unknown _) ->
-            go_on "s" ~ko:"다시 연결" ~en:"Connect again"
-      in
-      again
-      @ [
-          (if again = [] then on ~key:Escape "Esc" ~ko:"닫기" ~en:"Close" let_go
-           else on ~key:Escape "Esc" ~ko:"그만두기" ~en:"Discard" let_go);
-        ]
-  | Quiet when Option.is_some settings.changed_revision ->
-      [ on "r" ~ko:"다시 읽기" ~en:"Read again" (Models_store.ask Read_file) ]
-  | Quiet | Sending _ | Rereading _ | Settling _ -> []
+  | Unanswered { sent = { action; _ }; since; reason = _ } -> (
+      match action, since with
+      (* The settings are on their way, and say what became of it. *)
+      | (Change _ | Take_back | Read_file), Not_read ->
+          if Models_store.could_not_read store then
+            [ on "r" ~ko:"다시 읽기" ~en:"Read again" Models_store.go_on; close ]
+          else [ close ]
+      | Connect _, Not_read
+      | (Change _ | Connect _ | Take_back | Read_file), (As_before | Moved_on) ->
+          again action)
+  | Stopped { action; why } -> (
+      match action, why with
+      | (Change _ | Take_back), (Refused _ | Obstacle _) -> [ close ]
+      | Change _, (Overtaken | File_changed) -> or_not "s" ~ko:"저장" ~en:"Save"
+      | Take_back, (Overtaken | File_changed) -> or_not "s" ~ko:"되돌리기" ~en:"Take it back"
+      | (Change _ | Take_back), Not_saved _
+      | ( (Read_file | Connect _)
+        , (Refused _ | Overtaken | File_changed | Obstacle _ | Not_saved _) ) ->
+          again action)
+  | Quiet -> (
+      let read ~ko ~en = [ on "r" ~ko ~en (Models_store.ask Read_file) ] in
+      match settings.file with
+      | Unread { is_running = true; _ } -> read ~ko:"다시 읽기" ~en:"Read again"
+      | Unread { is_running = false; _ } -> read ~ko:"지금 읽기" ~en:"Read it now"
+      | Running | Rejected _ -> [])
+  | Sending _ | Rereading _ | Settling _ -> []
 
 let connect =
-  on "a" ~ko:"계정 연결" ~en:"Connect an account" (Models_connect_keys.look New_account)
+  on "a" ~ko:"모델 계정 연결" ~en:"Model account" Models_connect_keys.look
 
 let anywhere (store : Models_store.t) (settings : Wire_models.t) =
   let keepers =
@@ -63,11 +93,12 @@ let anywhere (store : Models_store.t) (settings : Wire_models.t) =
     | _ :: _ ->
         [
           on "w" ~ko:"Keeper 옮기기" ~en:"Move Keepers"
-            (show (Models_panel.find_keepers (order_of store.row)));
+            (show (Models_panel.find_keepers settings (order_of store.place.row)));
         ]
   in
   let new_order =
-    on "n" ~ko:"새 순서" ~en:"New order" (show (Value { value = Name_of_new_order; text = "" }))
+    on "n" ~ko:"새 순서" ~en:"New order"
+      (show (Models_panel.write settings Name_of_new_order))
   in
   let part =
     pair "Tab" ~ko:"다음 묶음" ~en:"Next part"
@@ -75,7 +106,15 @@ let anywhere (store : Models_store.t) (settings : Wire_models.t) =
         (Tab, quiet (Models_store.jump 1)); (Back_tab, quiet (Models_store.jump (-1)));
       ]
   in
-  undo store @ (connect :: new_order :: keepers) @ [ part ]
+  (* While nothing is chosen, that is what the line of keys begins with. *)
+  let lines =
+    match store.place.row with
+    | None -> []
+    | Some _ -> [ Models_line_keys.another_line ]
+  in
+  (* A narrow screen has no room for the last ones, so first comes how to get
+     about. *)
+  lines @ (part :: undo store) @ (connect :: new_order :: keepers)
 
 type all = { on_line : Models_binding.t list; on_screen : Models_binding.t list }
 
@@ -88,7 +127,9 @@ let all (store : Models_store.t) =
       { on_line = stopped store settings @ [ connect ]; on_screen = undo store }
   | None, Some settings ->
       let line =
-        Option.fold ~none:[] ~some:(Models_line_keys.bindings store settings) store.row
+        match store.place.row with
+        | Some row -> Models_line_keys.bindings store settings row
+        | None -> Models_line_keys.nothing_chosen
       in
       { on_line = stopped store settings @ line; on_screen = anywhere store settings }
 
@@ -131,11 +172,12 @@ let bound store event =
 let in_panel ~page event panel settings (store : Models_store.t) =
   let writes = Models_store.types_text store in
   let event = if writes then event else Keymap.replay_ime_event event in
-  let shown panel = Some (Models_store.show panel store, []) in
+  let changed panel = Some (Models_store.change panel store, []) in
   match bound store event, distance ~page ~letters:(not writes) event, read event with
   | Some act, _, _ -> Some (act store)
-  | None, Some by, _ -> shown (Models_panel_keys.move settings by panel)
-  | None, None, Some (Letter text) when writes -> shown (Models_panel_keys.type_text text panel)
+  | None, Some by, _ -> changed (Models_panel_keys.move settings by panel)
+  | None, None, Some (Letter text) when writes ->
+      changed (Models_panel_keys.type_text settings text panel)
   | ( None
     , None
     , Some (Letter _ | Enter | Escape | Tab | Back_tab | Left | Right | Up | Down) ) ->
@@ -143,7 +185,7 @@ let in_panel ~page event panel settings (store : Models_store.t) =
   | None, None, (Some Delete | None) -> (
       match event.key with
       | Backspace when writes && not (event.mods.ctrl || event.mods.alt) ->
-          shown (Models_panel_keys.backspace panel)
+          changed (Models_panel_keys.backspace settings panel)
       | Backspace | Char _ | Enter | Tab | Escape | Delete | Insert | Up | Down | Left
       | Right | Home | End | Page_up | Page_down | Function _ ->
           None)
@@ -164,13 +206,18 @@ let press ~page event (store : Models_store.t) =
 let scroll by (store : Models_store.t) =
   match Models_store.over store with
   | Some (settings, panel) ->
-      Models_store.show (Models_panel_keys.move settings by panel) store
+      Models_store.change (Models_panel_keys.move settings by panel) store
   | None -> Models_store.move by store
+
+type pasted = Nothing_open | Taken of Models_store.t | Not_taken
 
 let paste text (store : Models_store.t) =
   match Models_store.over store with
-  | Some (_, panel) when Models_store.types_text store ->
+  | None -> Nothing_open
+  | Some (settings, panel) when Models_store.types_text store ->
       (* A line break in what was copied is not part of a name or a number. *)
       let line = String.map (function '\n' | '\r' | '\t' -> ' ' | c -> c) text in
-      Models_store.show (Models_panel_keys.type_text (String.trim line) panel) store
-  | Some _ | None -> store
+      let text = String.trim line in
+      if String.equal text "" then Taken store
+      else Taken (Models_store.change (Models_panel_keys.paste settings text panel) store)
+  | Some _ -> Not_taken

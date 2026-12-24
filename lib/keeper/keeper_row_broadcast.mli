@@ -41,5 +41,7 @@ val roster_changed : unit -> unit
     {!Keeper_meta_store.persisted_keeper_names_result} lists, so it is also
     sent when that set changes: by {!Keeper_owner} when a metadata write creates
     or removes the Keeper's meta, and when an unreadable meta is moved aside
-    ({!Keeper_runtime}, {!Keeper_store_boot_reconcile}). It goes to the same
+    ({!Keeper_runtime}, {!Keeper_store_boot_reconcile}).
+    {!Keeper_configuration_removal} sends it once the manifest of a Keeper that
+    has no meta is gone. It goes to the same
     observers as {!changed} and fails the same way. *)

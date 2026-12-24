@@ -69,11 +69,11 @@ let choosing view connections (choosing : Models_connect.choosing) =
   {
     head =
       [
-        title view (Say.make ~ko:"계정 연결" ~en:"Connect an account");
+        title view (Say.make ~ko:"모델 계정 연결" ~en:"Connect a model account");
         written view ~hint:(say view ~ko:"서비스 이름" ~en:"Service name") choosing.query;
       ];
     items;
-    cursor;
+    cursor = Some cursor;
     foot = sentences view ~most:most_said foot;
   }
 
@@ -103,10 +103,15 @@ let placing view connections (placing : Models_connect.placing) =
     items =
       orders view (Models_connect.orders view.settings)
       @ [ T.line [ T.gap margin; T.text Soft (resolve view Words.no_order) ] ];
-    cursor = placing.cursor;
+    cursor =
+      Models_pick.index Fun.id placing.chosen (Models_connect.places view.settings);
     foot =
       models
-      @ sentences view ~most:most_said [ calm (Words.place_about view.settings placing) ];
+      @ sentences view ~most:most_said
+          (List.map
+             (fun says : Models_sentence.t -> { urgent = true; says })
+             (Words.place_narrows view.settings connections placing)
+          @ List.map calm (Option.to_list (Words.place_about view.settings placing)));
   }
 
 (* {1 A server of one's own} *)
@@ -128,7 +133,7 @@ let own view (own : Models_connect.own) =
         field Key (hidden own.key);
       ];
     items = [];
-    cursor = 0;
+    cursor = None;
     foot = sentences view ~most:most_said (Option.to_list (Words.about_address own));
   }
 
@@ -136,26 +141,22 @@ let says_only view title_words says =
   {
     head = [ title view title_words ];
     items = [];
-    cursor = 0;
+    cursor = None;
     foot = sentences view ~most:most_said says;
   }
 
 let connect view (connect : Models_connect.t) =
-  let waits (aim : Models_connect.aim) =
-    match aim with
-    | New_account -> Say.make ~ko:"계정 연결" ~en:"Connect an account"
-    | Into account -> Models_words.account_of view.settings account
-  in
+  let connecting = Say.make ~ko:"모델 계정 연결" ~en:"Connect a model account" in
   match connect with
-  | Reading aim ->
-      says_only view (waits aim)
+  | Reading ->
+      says_only view connecting
         [
           Models_sentence.calm ~ko:"이 컴퓨터에 있는 로그인과 키를 찾는 중입니다."
             ~en:"Looking for logins and keys on this computer.";
         ]
-  | Unread { aim; why } ->
+  | Unread why ->
       let unread = Say.make ~ko:"목록을 읽지 못했습니다." ~en:"Could not read the list." in
-      says_only view (waits aim)
+      says_only view connecting
         [ { urgent = true; says = Say.concat ~sep:" " [ unread; why ] } ]
   | Open { connections; page = Choosing page } -> choosing view connections page
   | Open { connections; page = Placing page } -> placing view connections page
@@ -200,20 +201,33 @@ let get_in view (entry : Models_entry.t) =
           field;
         ];
     items = [];
-    cursor = 0;
+    cursor = None;
     foot = outside;
   }
 
+let joining view ({ label; _ } : Models_save.joining) says =
+  says_only view (Words.joining_title label) says
+
 (* {1 Taking one out} *)
 
-let disconnect view ~account cost =
+let disconnect view ~account (cost : Models_panel.cost) =
+  let step says = T.line [ T.gap (margin + 2); T.text Plain (resolve view says) ] in
+  let items, cursor, foot =
+    match cost with
+    | Not_asked | Whole_orders _ -> ([], None, [])
+    | Steps { steps; cursor } ->
+        ( List.map (fun lone -> step (Models_words.lone_step lone)) steps
+        , Some cursor
+        , sentences view ~most:most_said (Words.left_empty steps) )
+  in
   {
-    head = [ title view (Words.disconnect_title view.settings ~account) ];
-    items = [];
-    cursor = 0;
-    foot =
-      sentences view ~most:(2 * most_said)
-        (Words.disconnect_about view.settings ~account cost);
+    head =
+      title view (Words.disconnect_title view.settings ~account)
+      :: sentences view ~most:(2 * most_said)
+           (Words.disconnect_about view.settings ~account cost);
+    items;
+    cursor;
+    foot;
   }
 
 (* {1 Removing a login} *)

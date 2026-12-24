@@ -12,7 +12,6 @@ export type KeeperChatDeliveryKey =
       readonly operation_id: string
       readonly continuation_id: string
     }
-  | { readonly kind: 'fusion_run'; readonly request_id: string }
   | { readonly kind: 'workspace_message'; readonly request_id: string }
   | { readonly kind: 'connector_message'; readonly event_id: string }
   | { readonly kind: 'approval_lifecycle'; readonly approval_id: string }
@@ -79,8 +78,6 @@ export function sameDeliveryKey(left: KeeperChatDeliveryKey, right: KeeperChatDe
       return right.kind === 'operation_native'
         && left.operation_id === right.operation_id
         && left.continuation_id === right.continuation_id
-    case 'fusion_run':
-      return right.kind === 'fusion_run' && left.request_id === right.request_id
     case 'workspace_message':
       return right.kind === 'workspace_message' && left.request_id === right.request_id
     case 'connector_message':
@@ -199,10 +196,9 @@ function decodeDeliveryKey(raw: unknown): KeeperChatDeliveryKey | null {
       return hasExactKeys(raw, ['kind', 'operation_id', 'continuation_id'])
         && keeperRequestId(raw.operation_id) && keeperRequestId(raw.continuation_id)
         ? { kind: 'operation_native', operation_id: raw.operation_id, continuation_id: raw.continuation_id } : null
-    case 'fusion_run':
     case 'workspace_message':
       return hasExactKeys(raw, ['kind', 'request_id']) && keeperRequestId(raw.request_id)
-        ? { kind: raw.kind, request_id: raw.request_id } : null
+        ? { kind: 'workspace_message', request_id: raw.request_id } : null
     case 'connector_message':
       return hasExactKeys(raw, ['kind', 'event_id']) && keeperRequestId(raw.event_id)
         ? { kind: 'connector_message', event_id: raw.event_id } : null

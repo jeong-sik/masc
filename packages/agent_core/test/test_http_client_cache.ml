@@ -924,7 +924,7 @@ let test_get_sync_reads_a_body_the_close_ends () =
 ;;
 
 (* The peer closes without answering. Without a cache the close used to leave
-   [get_sync], [post_sync] and [delete_sync] as cohttp's [Failure]. *)
+   [get_sync] and [post_sync] as cohttp's [Failure]. *)
 let test_sync_without_a_cache_on_a_peer_that_closes () =
   Eio_main.run
   @@ fun env ->
@@ -940,7 +940,6 @@ let test_sync_without_a_cache_on_a_peer_that_closes () =
         Alcotest.failf "%s: the peer's close escaped as %s" label (Printexc.to_string exn)
     in
     request "get_sync" (fun () -> Http_client.get_sync ~sw ~net ~url ~headers:[] ());
-    request "delete_sync" (fun () -> Http_client.delete_sync ~sw ~net ~url ~headers:[] ());
     request "post_sync" (fun () ->
       Http_client.post_sync ~sw ~net ~url ~headers:[] ~body:"" ());
     Eio.Switch.fail sw Exit

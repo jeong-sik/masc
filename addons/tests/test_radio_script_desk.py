@@ -21,12 +21,12 @@ from air import AirEngine
 from clock_decider import Decider
 from clock_model import Action, Deadline
 from clock_shadow import ClockShadow
-from models import (AskState, ControlCommand, FillSource, LiveConfig, PlaybackMode, RequestStatus, SegmentKind,
-                    SegmentStatus, ShiftStatus, SignalKind, TrackSource)
+from models import (PRIVATE_NOTE_MAX, AskState, ControlCommand, FillSource, LiveConfig, PlaybackMode,
+                    RequestStatus, SegmentKind, SegmentStatus, ShiftStatus, SignalKind, TrackSource)
 from patchbay_signal import event_id, signing_key
 from protocol import stable_id
 import radio_mcp
-from search import TrackSearcher
+from search import TrackSearcher, Videos
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
 from worker import RadioWorker, deliver_signal, pump_signals_once
@@ -640,6 +640,26 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(prior, earlier)
         self.assertNotIn(note["observation"], str(await self.worker.call("lane_observe", {})))
         self.assertIsNone(await self.host_lines("guest-c"))
+
+    async def test_private_notes_keep_every_word_up_to_the_shared_bound(self):
+        await self.intro_and_song()
+        earlier, = (await self.host_lines())["lines"]
+        long = "가" * PRIVATE_NOTE_MAX
+        over = long + "가"
+        note = {"voice_segment_id": earlier["voice_segment_id"], "observation": long, "change": long}
+        for key in ("observation", "change"):
+            await self.call("host-a", "radio_speak", **self.speech, self_review={**note, key: over},
+                            rejected=True)
+        await self.call("host-a", "radio_speak", **self.speech, break_note=over, rejected=True)
+        ref = await self.draft(break_note=long, self_review=note)
+        await self.review(EDITOR, **ref, decision="revise", feedback=over, rejected=True)
+        await self.review(EDITOR, **ref, decision="revise", feedback=long)
+        detail = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        version, = detail["history"]
+        self.assertEqual(version["feedback"], long)
+        self.assertEqual(version["copy"]["break_note"], long)
+        self.assertEqual(version["copy"]["self_review"], note)
+        self.assertLess(len(radio_mcp.frame_bytes(radio_mcp.tool_result(detail))), 524_288)
 
     async def test_only_the_author_gets_final_feedback_beside_their_completed_experiment(self):
         song = await self.intro_and_song()
@@ -3907,7 +3927,7 @@ frequency = "FM 98.7"
                 bulletin = self.air._reclaim_fill(self.cfg_live.station.channel("main"), turn.fill_id, self.now)
             await self.air._play_takeover(bulletin)
         self.assertEqual(self.store.get_segment(song["id"])["status"], "skipped")
-        self.assertEqual(self.air._last_idle_call["main"][1], original[1])
+        self.assertEqual(self.air._last_idle_call["main"].signal_id, original[1])
         await self.restart_filling(self.air.wired_outputs)
         self.assertEqual(self.air._current_fill_call("main", "host-a", key), original)
         self.store.finish_segment(song["id"], SegmentStatus.SKIPPED, self.now - 1)
@@ -3950,7 +3970,7 @@ frequency = "FM 98.7"
         self.assertEqual(self.store.segment_role(bulletin["id"]), "newsroom")
         self.assertEqual(bulletin["speaker"], "station")
         await self.air.tick()
-        self.assertEqual(self.air._last_idle_call["main"][1], original[1])
+        self.assertEqual(self.air._last_idle_call["main"].signal_id, original[1])
         await self.next_station_clip()
         if restart:
             await self.restart_filling(self.air.wired_outputs)
@@ -5445,9 +5465,9 @@ frequency = "FM 98.7"
 
         async def discover(query, *args, **kw):
             if query == "소나기":
-                return []
-            return [dict(id=tid, artist="음반사", title="다른 표기", seconds=181)
-                    for tid in ("liveTake001", "liveTake002")]
+                return Videos([])
+            return Videos([dict(id=tid, artist="음반사", title="다른 표기", seconds=181)
+                           for tid in ("liveTake001", "liveTake002")])
 
         with patch.object(self.worker.search, "search", side_effect=ordered), \
                 patch.object(self.worker.search, "_fetch_youtube_candidates", side_effect=discover) as probe:
@@ -6486,6 +6506,12 @@ frequency = "FM 98.7"
         result = await self.call(None, "radio_scripts", script_id=ref["script_id"])
         self.assertEqual((await self.call("host-a", "radio_scripts", include_closed=True))["scripts"][0]["script_id"],
                          ref["script_id"])
+        # A script that is named is the answer. The list options change nothing about it.
+        self.assertEqual(await self.call(None, "radio_scripts", script_id=ref["script_id"], include_closed=True,
+                                         before=ref["script_id"]), result)
+        await self.call("host-b", "radio_scripts", script_id=ref["script_id"], include_closed=True, rejected=True)
+        await self.call("host-a", "radio_scripts", script_id=ref["script_id"], channel="cinema",
+                        include_closed=True, rejected=True)
         self.assertEqual([r["reviewer"] for r in result["history"]], ["night-editor", EDITOR])
         self.assertEqual([r["decision"] for r in result["history"]], ["approve", "revise"])
         self.assertEqual((result["voice_status"], result["track_status"]), ("finished", "playing"))
@@ -7053,7 +7079,7 @@ frequency = "FM 98.7"
 
         async def grant(*args, **kwargs):
             self.cfg.write_text(cfg + '\n[[recordings]]\ntracks = ["apple:123456", "ABCDEFGHIJK"]\n')
-            return []
+            return Videos([])
 
         with self.subTest("grant while waiting"), patch.object(
             self.worker.search, "_fetch_youtube_candidates", side_effect=grant,
@@ -7063,7 +7089,7 @@ frequency = "FM 98.7"
         self.cfg.write_text(cfg + '\n[[recordings]]\ntracks = ["apple:123456", "liveTake001"]\n')
         batch = [{"id": "liveTake001", "artist": "소나기", "title": "새벽", "channel": "음반사", "seconds": 181}]
         with self.subTest("grant on save"), patch.object(
-            self.worker.search, "_fetch_youtube_candidates", return_value=batch,
+            self.worker.search, "_fetch_youtube_candidates", return_value=Videos(batch),
         ):
             self.assertEqual(await first_page(2), {"liveTake001": ["youtube"], "apple:123456": ["youtube"]})
 
@@ -7117,7 +7143,7 @@ frequency = "FM 98.7"
 
         async def disable(*args, **kwargs):
             self.cfg.write_text(config)
-            return []
+            return Videos([])
 
         with patch.object(self.worker.search, "_fetch_youtube_candidates", side_effect=disable):
             page = await self.call("host-a", "radio_search", channel="main", query="소나기", limit=1)
@@ -7173,8 +7199,8 @@ frequency = "FM 98.7"
 
         async def discover(*args, **kwargs):
             self.cfg.write_text(cfg)
-            return [{"id": tid, "artist": "소나기", "title": "새벽", "channel": "음반사", "seconds": 185}
-                    for tid in ("liveTake001", "liveTake002")]
+            return Videos([{"id": tid, "artist": "소나기", "title": "새벽", "channel": "음반사", "seconds": 185}
+                           for tid in ("liveTake001", "liveTake002")])
 
         with patch.object(self.worker.search, "_fetch_youtube_candidates", side_effect=discover):
             result = await self.call("host-a", "radio_search", channel="main", query="소나기 - 새벽", limit=1)
@@ -7205,7 +7231,7 @@ frequency = "FM 98.7"
                                            duration=185, now=self.now)
             return ok
 
-        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch) as discover, \
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=Videos(batch)) as discover, \
                 patch.object(search, "_audio_available", side_effect=pin):
             page = await self.call("host-a", "radio_search", channel="main", query="소나기 - 새벽", limit=1)
         self.assertTrue(self.store.queued_segments("cinema"))
@@ -7220,7 +7246,7 @@ frequency = "FM 98.7"
                                 artist="소나기", title="새벽", seconds=181)
         batch = [{"id": tid, "artist": "소나기", "title": "새벽", "channel": "음반사", "seconds": 185}
                  for tid in ("ABCDEFGHIJK", "liveTake002", "liveTake003")]
-        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=Videos(batch)):
             result = await self.call("host-a", "radio_search", channel="main", query="소나기 - 새벽", limit=2)
         self.assertEqual([(t["id"], t["auto_sources"]) for t in result["tracks"]],
                          [("ABCDEFGHIJK", ["youtube"]), ("liveTake002", ["youtube"])])
@@ -7237,7 +7263,7 @@ frequency = "FM 98.7"
         async def search_page(tid, title, seconds, limit):
             self.cfg.write_text(cfg + f'\n[[recordings]]\ntracks = ["apple:123456", "{tid}"]\n')
             batch = [{"id": tid, "artist": "소나기", "title": title, "channel": "음반사", "seconds": seconds}]
-            with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+            with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=Videos(batch)):
                 result = await self.call("host-a", "radio_search", channel="main", query="소나기 - 새벽",
                                          limit=limit)
             return {t["id"]: t["auto_sources"] for t in result["tracks"]}
@@ -7461,7 +7487,7 @@ frequency = "FM 98.7"
             {"id": "ytLabel0001", "artist": "North Quartet", "title": "Last Train (Other)",
              "channel": "The Label", "seconds": 187},
         ]
-        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=Videos(batch)):
             async def first():
                 songs = await self.call("host-a", "radio_search", channel="main",
                                         query="North Quartet - Last Train", limit=1)
@@ -7479,7 +7505,7 @@ frequency = "FM 98.7"
                   "channel": "하늘 - Topic", "seconds": 184},
                  {"id": "ytLabel0001", "artist": "하늘", "title": "먼 바다 (Live)",
                   "channel": "Label", "seconds": 195}]
-        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=Videos(batch)):
             rows = await self.call("host-a", "radio_search", channel="main", query="하늘 - 먼 바다", limit=1)
             self.assertEqual([t["id"] for t in rows["tracks"]], ["ytLabel0001"])
             self.assertIsNone(self.store.get_track("ytArtist001"))
@@ -7502,7 +7528,7 @@ frequency = "FM 98.7"
                   "channel": "North Quartet - Topic", "seconds": 223},
                  {"id": "ytLabel0001", "artist": "North Quartet", "title": "Last Train (Other)",
                   "channel": "Label", "seconds": 214}]
-        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=Videos(batch)):
             rows = await self.call("host-a", "radio_search", channel="main",
                                    query="North Quartet - Last Train (Live)", limit=1)
         self.assertEqual([t["id"] for t in rows["tracks"]], ["ytArtist001"])
@@ -7517,8 +7543,8 @@ frequency = "FM 98.7"
 
         async def fetch(*args, **kwargs):
             self.daily_rotation()
-            return [{"id": "ytArtist001", "artist": "하늘", "title": "먼 바다",
-                     "channel": "하늘 - Topic", "seconds": 184}]
+            return Videos([{"id": "ytArtist001", "artist": "하늘", "title": "먼 바다",
+                            "channel": "하늘 - Topic", "seconds": 184}])
 
         with patch.object(self.worker.search, "_fetch_youtube_candidates", side_effect=fetch):
             rows = await self.call("host-a", "radio_search", channel="main",
@@ -7554,7 +7580,7 @@ frequency = "FM 98.7"
                   "channel": "North Quartet - Topic", "seconds": 223},
                  {"id": "ytLabel0001", "artist": "North Quartet", "title": "Last Train (Live)",
                   "channel": "Label", "seconds": 214}]
-        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=Videos(batch)):
             rows = await self.call("host-a", "radio_search", channel="main",
                                    query="North Quartet - Last Train (Live)", limit=2)
         self.assertEqual([(r["id"], r["recently_played"]) for r in rows["tracks"]],
@@ -7569,7 +7595,8 @@ frequency = "FM 98.7"
             {"id": "ytLabel0001", "title": "아침", "channel": "하늘 - Topic", "duration": 184},
             {"id": self.track["id"], "title": "먼 바다", "channel": "하늘 - Topic", "duration": 182},
         ]
-        with patch("search.asyncio.create_subprocess_exec") as spawn:
+        with patch("search.asyncio.create_subprocess_exec") as spawn, \
+                patch.object(self.worker.search, "_credits", return_value=[("하늘", "아침"), ("하늘", "먼 바다")]):
             spawn.return_value.returncode = 0
             spawn.return_value.communicate.return_value = ("\n".join(map(json.dumps, batch)).encode(), b"")
             songs = await self.call("host-b", "radio_search", query="하늘 - 아침", channel="cinema", limit=1)
@@ -10588,10 +10615,309 @@ models = ["runtime", "eleven_flash_v2_5"]
         kept = await self.approve_again(await self.question_for_a_guest(), first={"feedback": "듣는 법을 묻습니다."}, second={})
         self.assertEqual(kept, (EDITOR, "듣는 법을 묻습니다.", 0))
 
-    async def test_approving_again_can_add_the_feedback_that_a_new_rule_asks_for(self):
+    async def test_approving_again_replaces_the_decision_when_given_new_feedback(self):
         new = await self.approve_again(await self.question_for_a_guest(), first={},
-                                       second={"feedback": "듣는 법을 묻습니다."}, meanwhile=self.review_answers_too)
+                                       second={"feedback": "듣는 법을 묻습니다."})
         self.assertEqual(new, ("editor-c", "듣는 법을 묻습니다.", self.cfg_live.station.speech_retry_seconds))
+
+    async def test_enabling_prepared_reply_review_withdraws_unrecorded_question_and_wakes_next(self):
+        ref = await self.question_for_a_guest()
+        self.engine, self.voice.synthesize = self.voice.synthesize, AsyncMock(return_value=(None, 0.0))
+        await self.review(EDITOR, **ref, decision="approve")
+        waiting = await self.draft(track_id=None, text="다음 이야기로 넘어가 볼게요.")
+        self.assertIsNone(self.event(waiting))
+        self.review_answers_too()
+        self.voice.synthesize = self.engine
+        await self.next_recording()
+        gone = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((gone["state"], gone["cancellation_reason"]), ("cancelled", "review_policy_changed"))
+        self.assertFalse(self.voice.calls)
+        self.assertIsNotNone(self.event(waiting))
+        done = await self.review(EDITOR, **waiting, decision="approve")
+        self.assertEqual(done["state"], "queued")
+
+    async def test_unwiring_prepared_panel_withdraws_unrecorded_question_and_wakes_next(self):
+        self.review_answers_too()
+        ref = await self.question_for_a_guest()
+        await self.approve_in_silence(ref)
+        waiting = await self.draft(track_id=None, text="다음 이야기로 넘어가 볼게요.")
+        self.assertIsNone(self.event(waiting))
+        self.air.prepare_panel = False
+        self.voice.synthesize = self.engine
+        await self.next_recording()
+        gone = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((gone["state"], gone["cancellation_reason"]), ("cancelled", "prepared_reply_unwired"))
+        self.assertFalse(self.voice.calls)
+        self.assertIsNotNone(self.event(waiting))
+
+    async def test_missing_speaker_renderer_withdraws_unrecorded_script_and_wakes_next(self):
+        ref = await self.draft()
+        await self.approve_in_silence(ref)
+        waiting = await self.draft(track_id=None, text="다음 이야기로 넘어가 볼게요.")
+        self.assertIsNone(self.event(waiting))
+        self.cfg.write_text(STATION + '\n[participants.speech.host-a]\nmodels = ["runtime"]\n')
+        self.cfg_live.reload_strict()
+        self.air.dialogue_voice = None
+        self.voice.synthesize = self.engine
+        await self.next_recording()
+        gone = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((gone["state"], gone["cancellation_reason"]), ("cancelled", "speech_renderer_unavailable"))
+        self.assertFalse(self.voice.calls)
+        self.assertIsNotNone(self.event(waiting))
+
+    async def test_synthesis_races_and_plain_value_error_keep_approved_script_awaiting_recording(self):
+        from inputs import Refusal, RetryableRefusal
+        from script_desk import State, Verdict
+
+        # (1) Real _check_intro recording-changed race during LIVE retake synthesis
+        ref = await self.draft()
+        answer = await self.hang_recording(ref)
+        waiting = await self.draft(track_id=None, text="다음 이야기로 넘어가 볼게요.")
+        self.assertIsNone(self.event(waiting))
+        self.store.upsert_track(
+            track_id=self.track["id"], source=TrackSource.YOUTUBE, artist="다른 가수", title="다른 곡", seconds=181,
+        )
+        answer.set()
+        await asyncio.gather(*self.air.scripts.recordings.values())
+        row = self.air.scripts._get(ref["script_id"])
+        self.assertEqual((row["state"], row["decision"]), (State.REVIEW, Verdict.APPROVE))
+        status = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((status["state"], status["awaiting_recording"]), ("in_review", True))
+        self.assertIn("Selected recording changed during synthesis", status["last_refusal"])
+        self.assertIsNone(self.event(waiting))
+        # Restore original track so subsequent retake scenarios start clean.
+        self.store.upsert_track(
+            track_id=self.track["id"], source=TrackSource.YOUTUBE, artist="하늘", title="먼 바다", seconds=181,
+        )
+
+        # (2) Direct _check_intro {previous_song} changed race raises RetryableRefusal
+        other_track = self.store.upsert_track(
+            track_id="BCDEFGHIJKL", source=TrackSource.YOUTUBE, artist="바다", title="새벽", seconds=180,
+        )
+        await self.call("host-a", "radio_play", channel="main", track_id=other_track["id"])
+        playing = self.store.current_segment("main")
+        self.assertIsNotNone(playing)
+        with self.assertRaises(RetryableRefusal) as prev_ctx:
+            self.air._check_intro("main", None, "other-segment-id", now=self.now)
+        self.assertEqual(prev_ctx.exception.code, "previous_song_changed")
+        self.assertIn("{previous_song} changed during synthesis", str(prev_ctx.exception))
+
+        # (3) Unknown plain ValueError and non-permanent Refusal keep approval intact in LIVE mode
+        for exc in (
+            ValueError("unexpected transient failure"),
+            ValueError("Programme changed during speech synthesis"),
+            Refusal("queue_changed", "Read radio_status again."),
+        ):
+            with self.subTest(exc=type(exc).__name__, msg=str(exc)):
+                retake = self.air.scripts._retakes["main"][(ref["script_id"], ref["revision"])]
+                self.now = max(self.now, retake.due)
+                with patch.object(self.air.scripts, "_record", side_effect=exc):
+                    await self.air.tick()
+                    await asyncio.gather(*self.air.scripts.recordings.values())
+                row = self.air.scripts._get(ref["script_id"])
+                self.assertEqual((row["state"], row["decision"]), (State.REVIEW, Verdict.APPROVE))
+                status = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+                self.assertEqual((status["state"], status["awaiting_recording"]), ("in_review", True))
+                self.assertIsNone(self.event(waiting))
+
+        # (4) Real check_presenter programme-changed race during LIVE retake synthesis
+        retake = self.air.scripts._retakes["main"][(ref["script_id"], ref["revision"])]
+        self.now = max(self.now, retake.due)
+        started, prog_answer = asyncio.Event(), asyncio.Event()
+
+        async def slow_prog(*args, **options):
+            started.set()
+            await prog_answer.wait()
+            return await self.engine(*args, **options)
+
+        self.voice.synthesize = slow_prog
+        await self.air.tick()
+        await asyncio.wait_for(started.wait(), timeout=5.0)
+        self.voice.synthesize = self.engine
+        self.now += 86400
+        prog_answer.set()
+        await asyncio.gather(*self.air.scripts.recordings.values())
+        row = self.air.scripts._get(ref["script_id"])
+        self.assertEqual((row["state"], row["decision"]), (State.REVIEW, Verdict.APPROVE))
+        retake = self.air.scripts._retakes["main"][(ref["script_id"], ref["revision"])]
+        self.assertIn("Programme changed during speech synthesis", retake.refusal)
+        self.assertIsNone(self.event(waiting))
+
+    async def test_check_presenter_guest_and_panel_races_keep_approved_script_awaiting_recording(self):
+        from inputs import RetryableRefusal
+        from script_desk import State, Verdict
+
+        # (1) Guest removed from panel roster during LIVE synthesis (check_presenter line 524)
+        ref = await self.question_for_a_guest()
+        answer = await self.hang_recording(ref)
+        waiting = await self.draft(track_id=None, text="다음 이야기로 넘어가 볼게요.")
+        self.assertIsNone(self.event(waiting))
+        self.cfg.write_text(STATION.replace('panelists = ["host-b", "guest-c"]', 'panelists = ["host-b"]'))
+        self.cfg_live.reload_strict()
+        answer.set()
+        await asyncio.gather(*self.air.scripts.recordings.values())
+        row = self.air.scripts._get(ref["script_id"])
+        self.assertEqual((row["state"], row["decision"]), (State.REVIEW, Verdict.APPROVE))
+        retake = self.air.scripts._retakes["main"][(ref["script_id"], ref["revision"])]
+        self.assertIn("The guest is no longer on the panel roster", retake.refusal)
+        self.assertIsNone(self.event(waiting))
+
+        # (2) Guest starts hosting another channel during LIVE synthesis (check_presenter line 526)
+        self.cfg.write_text(STATION)
+        self.cfg_live.reload_strict()
+        self.now = max(self.now, retake.due)
+        started, busy_answer = asyncio.Event(), asyncio.Event()
+
+        async def slow_busy(*args, **options):
+            started.set()
+            await busy_answer.wait()
+            return await self.engine(*args, **options)
+
+        self.voice.synthesize = slow_busy
+        await self.air.tick()
+        await asyncio.wait_for(started.wait(), timeout=5.0)
+        self.voice.synthesize = self.engine
+        self.cfg.write_text(
+            STATION.replace('hosts = ["host-a", "host-b"]', 'hosts = ["host-a", "host-b", "guest-c"]')
+                   .replace('title = "Afternoon Cinema"\n  host = "host-b"',
+                            'title = "Afternoon Cinema"\n  host = "guest-c"'),
+        )
+        self.cfg_live.reload_strict()
+        busy_answer.set()
+        await asyncio.gather(*self.air.scripts.recordings.values())
+        row = self.air.scripts._get(ref["script_id"])
+        self.assertEqual((row["state"], row["decision"]), (State.REVIEW, Verdict.APPROVE))
+        retake = self.air.scripts._retakes["main"][(ref["script_id"], ref["revision"])]
+        self.assertIn("is now hosting another channel", retake.refusal)
+        self.assertIsNone(self.event(waiting))
+
+        # (3) Panel exchange changes during LIVE synthesis (check_presenter line 521)
+        self.cfg.write_text(STATION)
+        self.cfg_live.reload_strict()
+        self.now = max(self.now, retake.due)
+        with patch.object(self.air.scripts, "_record", side_effect=RetryableRefusal(
+            "panel_exchange_changed", "Panel exchange changed during speech synthesis",
+        )):
+            await self.air.tick()
+            await asyncio.gather(*self.air.scripts.recordings.values())
+        row = self.air.scripts._get(ref["script_id"])
+        self.assertEqual((row["state"], row["decision"]), (State.REVIEW, Verdict.APPROVE))
+        retake = self.air.scripts._retakes["main"][(ref["script_id"], ref["revision"])]
+        self.assertIn("Panel exchange changed during speech synthesis", retake.refusal)
+        self.assertIsNone(self.event(waiting))
+
+    async def test_explicit_permanent_refusal_codes_withdraw_and_wake_next(self):
+        from inputs import PERMANENT_RETAKE_REFUSAL_CODES, PermanentRefusal, PermanentRefusalCode, Refusal
+        from script_desk import State, Verdict
+
+        # (1) Real mid-synthesis permanent refusal (prepared_reply_unwired in check_inputs)
+        self.review_answers_too()
+        ref = await self.question_for_a_guest()
+        answer = await self.hang_recording(ref)
+        waiting = await self.draft(track_id=None, text="다음 이야기로 넘어가 볼게요.")
+        self.assertIsNone(self.event(waiting))
+        self.air.prepare_panel = False
+        answer.set()
+        await asyncio.gather(*self.air.scripts.recordings.values())
+        gone = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((gone["state"], gone["cancellation_reason"]), ("cancelled", "prepared_reply_unwired"))
+        self.assertIsNotNone(self.event(waiting))
+        await self.call("host-a", "radio_script_cancel", **waiting)
+        self.air.prepare_panel = True
+        self.cfg.write_text(STATION)
+        self.cfg_live.reload_strict()
+
+        # (2) Every explicit permanent refusal code withdraws and wakes next in LIVE mode
+        for code in sorted(PERMANENT_RETAKE_REFUSAL_CODES):
+            with self.subTest(code=code):
+                item = await self.draft(track_id=None, text=f"영구 거절 시험 {code}")
+                await self.approve_in_silence(item)
+                queued = await self.draft(track_id=None, text=f"다음 대본 {code}")
+                self.assertIsNone(self.event(queued))
+                exc = (PermanentRefusal(PermanentRefusalCode(code), f"permanent {code}")
+                       if code != "invalid_input" else Refusal(code, f"permanent {code}"))
+                with patch.object(self.air.scripts, "_record", side_effect=exc):
+                    await self.next_recording()
+                result = await self.call("host-a", "radio_scripts", script_id=item["script_id"])
+                self.assertEqual((result["state"], result["cancellation_reason"]), ("cancelled", code))
+                self.assertIsNotNone(self.event(queued))
+                await self.call("host-a", "radio_script_cancel", **queued)
+
+        # (3) Even a permanent refusal code does not withdraw when config has a reload error
+        guarded = await self.draft(track_id=None, text="설정 오류 중에는 철회하지 않아요.")
+        await self.approve_in_silence(guarded)
+        self.cfg_live.last_error = "invalid station.toml"
+        try:
+            with patch.object(
+                self.air.scripts, "_record",
+                side_effect=PermanentRefusal(PermanentRefusalCode.SPEECH_RENDERER_UNAVAILABLE, "no renderer"),
+            ):
+                await self.next_recording()
+        finally:
+            self.cfg_live.last_error = None
+        kept = self.air.scripts._get(guarded["script_id"])
+        self.assertEqual((kept["state"], kept["decision"]), (State.REVIEW, Verdict.APPROVE))
+
+    async def test_retake_backoff_is_bounded(self):
+        from script_desk import MAX_SPEECH_RETRY_SECONDS
+
+        ref = await self.draft()
+        await self.approve_in_silence(ref)
+        retake = self.air.scripts._retakes["main"][(ref["script_id"], ref["revision"])]
+        for _ in range(30):
+            self.air.scripts._postpone(retake)
+        self.assertEqual(retake.due - self.now, MAX_SPEECH_RETRY_SECONDS)
+
+    async def test_voice_config_hot_reload_during_retake_retries_and_queues(self):
+        from voice import DialogueVoices, VoiceSynthesizer
+
+        self.cfg.write_text(STATION + '\n[participants.speech.host-a]\nmodels = ["runtime", "eleven_flash_v2_5"]\n')
+        self.cfg_live.reload_strict()
+        self.air.dialogue_voice = DialogueVoices(self.cfg_live, None, audio_dir=self.store.audio_dir)
+        ref = await self.draft()
+        with patch.object(VoiceSynthesizer, "synthesize", AsyncMock(return_value=(None, 0.0))):
+            await self.review(EDITOR, **ref, decision="approve")
+
+        switched = False
+
+        async def hot_reload_once(synth, speaker, words, **options):
+            nonlocal switched
+            out_file, dur = await self.voice.synthesize(speaker, words)
+            if not switched:
+                switched = True
+                self.cfg.write_text(
+                    self.cfg.read_text().replace('"runtime", "eleven_flash_v2_5"', '"runtime"'),
+                )
+                self.cfg_live.reload_strict()
+            return out_file, dur
+
+        with patch.object(VoiceSynthesizer, "synthesize", hot_reload_once):
+            await self.next_recording()
+            waiting = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+            self.assertEqual((waiting["state"], waiting["awaiting_recording"]), ("in_review", True))
+            self.assertIn("Speaker configuration changed", waiting["last_refusal"])
+            self.now += self.cfg_live.station.speech_retry_seconds
+            await self.next_recording()
+        done = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(done["state"], "queued")
+
+    async def test_shutdown_during_in_flight_retake_keeps_approval_intact(self):
+        ref = await self.draft()
+        answer = await self.hang_recording(ref)
+        attempt, = self.air.scripts.recordings.values()
+        # Simulate the shutdown race where _shutting_down is set and _host_turns cleared
+        # before the in-flight synthesis task observes task cancellation.
+        self.air._shutting_down = True
+        self.air._host_turns.clear()
+        answer.set()
+        await attempt
+        self.air._shutting_down = False
+        kept = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((kept["state"], kept["awaiting_recording"]), ("in_review", True))
+        await self.air.shutdown()
+        self.open_worker()
+        await self.next_recording()
+        self.assertEqual((await self.call("host-a", "radio_scripts", script_id=ref["script_id"]))["state"], "queued")
 
     async def test_approving_again_skips_the_pause_of_an_attempt_under_way(self):
         ref = await self.draft()

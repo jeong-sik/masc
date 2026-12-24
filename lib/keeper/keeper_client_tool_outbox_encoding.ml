@@ -53,14 +53,7 @@ type grouped =
   ; has_shared : bool
   }
 
-let unique_field name fields =
-  match List.filter (fun (key, _) -> String.equal key name) fields with
-  | [(_, value)] -> Some value
-  | [] | _ :: _ -> None
-
-let add_valid_receipt grouped fields call_id host_invocation_index =
-  let shared = `Assoc (List.filter (fun (key, _) ->
-    not (String.equal key "call_id" || String.equal key "host_invocation_index")) fields) in
+let add_valid_receipt grouped shared call_id host_invocation_index =
   let index, indices, shared_rev, next_index, has_shared =
     match Json_map.find_opt shared grouped.indices with
     | Some index -> index, grouped.indices, grouped.shared_rev, grouped.next_index, true
@@ -72,13 +65,17 @@ let add_valid_receipt grouped fields call_id host_invocation_index =
 
 let add_receipt grouped = function
   | `Assoc fields ->
-    let call_id = unique_field "call_id" fields in
-    let physical_index = unique_field "host_invocation_index" fields in
-    let index_fields = List.filter (fun (key, _) -> String.equal key "host_invocation_index") fields in
-    (match call_id, physical_index, index_fields with
-     | Some (`String id), None, [] -> add_valid_receipt grouped fields id None
-     | Some (`String id), Some (`Int index), [_] -> add_valid_receipt grouped fields id (Some index)
-     | _ -> None)
+    (* Gather both identities while retaining the other fields in wire order.
+       If an identity is ambiguous, keep the entire original row. *)
+    let call = ref String_assoc.Missing and index = ref String_assoc.Missing in
+    let shared = List.filter (function
+      | "call_id", value -> call := String_assoc.observe !call value; false
+      | "host_invocation_index", value -> index := String_assoc.observe !index value; false
+      | _ -> true) fields in
+    (match !call, !index with
+     | One (`String id), Missing -> add_valid_receipt grouped (`Assoc shared) id None
+     | One (`String id), One (`Int n) -> add_valid_receipt grouped (`Assoc shared) id (Some n)
+     | (Missing | One _ | Duplicate), (Missing | One _ | Duplicate) -> None)
   | _ -> None
 
 let saturating_add left right =

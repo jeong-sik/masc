@@ -739,6 +739,23 @@ let parse_runtime_toml_text text =
       | Ok config -> Ok (Some config)
       | Error msg -> Error (Printf.sprintf "runtime.toml [voice]: %s" msg)))
 
+(* The last text read from runtime.toml and what it parsed to. One spoken line
+   asks for the voice settings several times, and each answer is a function of
+   the text alone, so a text read again unchanged is not parsed again. The file
+   itself is read every time: an edit is seen by the next call. *)
+let parsed_text : (string * (t option, string) result) option Atomic.t = Atomic.make None
+
+let parse_read_text text =
+  match Atomic.get parsed_text with
+  | Some (seen, parsed) when String.equal seen text -> parsed
+  | Some _ | None ->
+    let parsed =
+      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+        parse_runtime_toml_text text)
+    in
+    Atomic.set parsed_text (Some (text, parsed));
+    parsed
+
 (** Try loading voice config from the [\[voice\]] section of
     runtime.toml.  An absent runtime.toml reads as [Ok None], the same
     as an absent section: neither is a fault, and the caller falls back
@@ -758,7 +775,7 @@ let load_from_runtime_toml () =
              (Printexc.to_string exn))
     with
     | Error msg -> Error msg
-    | Ok text -> parse_runtime_toml_text text)
+    | Ok text -> parse_read_text text)
 
 (* The standalone source read the way the loader reads it, so a surface that
    reports which configuration is active cannot parse the file differently from

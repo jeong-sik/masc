@@ -22,7 +22,6 @@ module Keeper_github_identity = Masc.Keeper_github_identity
 module Keeper_github_login_lane = Masc.Keeper_github_login_lane
 module Tool_operator = Masc.Tool_operator
 module Operator_control = Operator_control
-module Dashboard_execution = Dashboard_execution
 module Build_identity = Masc.Build_identity
 module Server_scheduler_eintr = Masc.Server_scheduler_eintr
 module Server_startup_state = Masc.Server_startup_state
@@ -33,7 +32,6 @@ module Graphql_api = Masc.Graphql_api
 module Types = Masc_domain
 module Tempo = Masc.Tempo
 module Board = Masc.Board
-module Board_curation = Masc.Board_curation
 module Board_dispatch = Masc.Board_dispatch
 module Task = Masc.Task
 module Http_negotiation = Mcp_transport_protocol.Http_negotiation
@@ -1507,19 +1505,6 @@ let runtime_config_path_for_base_path base_path =
   in
   Filename.concat config_root Config_dir_resolver.runtime_toml_filename
 
-(* A subscription runtime signs in through its own CLI. This asks whether it is
-   signed in *right now*, reusing the same login checks the server's official-
-   client probe uses -- [Runtime_claude_code.probe_subscription] /
-   [Runtime_codex_app_server.probe_subscription], which measure the login
-   without submitting a model turn.
-
-   Output contract (stdout first word, then exit code) so a shell caller can
-   read either: authenticated (0) / not-authenticated (1) / not-a-subscription
-   (2, an HTTP provider) / unsupported (3, an ACP host has no login probe) /
-   the runtime id is not configured (4) / account-not-authorized (5, the
-   account access of the workspace refused the probe). *)
-let runtime_probe_subscription_timeout_s = 20.0
-
 let runtime_verification_timeout_s = Runtime_verification_contract.default_timeout_s
 
 (* The command says once that it may ask ({!Masc_cli_models.ready_to_ask}),
@@ -1528,7 +1513,7 @@ let verify_runtime_execution runtime timeout_s =
   Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
     (* macOS TMPDIR sits under the /var -> /private/var symlink, and an
        Antigravity runtime root must be its own realpath. *)
-    let private_path = Filename.temp_dir "masc-runtime-verify-" "" |> Unix.realpath in
+    let private_path = Runtime_process_folder.create ~purpose:"runtime-verify" |> Unix.realpath in
     Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree private_path);
     (* The env and clock a provider request reads are installed inside; the
        verification's own bound is the command's [timeout_s]. *)
@@ -1703,16 +1688,15 @@ let carried_addon_setup_cmd =
          ; `P
              "For each package this masc carries, it writes the package to \
               .masc/packages/<name>-<revision>-<digest> when that folder does not exist, \
-              where <digest> names its contents. For candle-appraiser \
-              it builds the Docker image the package names. An existing folder is never \
-              rewritten; one that holds other files is reported. An image that already \
-              has the label of these files is not built again."
+              where <digest> names its contents. An existing folder is never \
+              rewritten; one that holds other files is reported."
          ; `P
-             "dos-machine-host and msx-machine-host run on the host. They are written only \
-              with --host-packages, which an install passes when it put their workers \
-              beside this masc. webhook, camera, operator-quiz and signal-triggers also \
-              run on the host; their worker, masc-addon-worker, is installed with every \
-              masc, so they are written without --host-packages. \
+             "Every package runs on the host. dos-machine-host and msx-machine-host are \
+              written only with --host-packages, which an install passes when it put \
+              their workers beside this masc. candle-appraiser, webhook, camera, \
+              operator-quiz, signal-triggers, trpg-table and vst-phrase are written \
+              without it: \
+              their worker, masc-addon-worker, is installed with every masc. \
               A declaration that names one finds its worker beside masc."
          ; `P
              "A declaration uses one of these packages with package = \"<name>\". This \
@@ -1720,7 +1704,7 @@ let carried_addon_setup_cmd =
               stop the others, and the exit status is 1 when any failed."
          ; `P
              "--declared installs the packages the workspace's Lane declarations name \
-              with package, and always the four masc-addon-worker runs, so a module \
+              with package, and always the ones masc-addon-worker runs, so a module \
               made in the Dashboard finds its package. The release installer runs it \
               so on every install."
          ; `P
@@ -1741,7 +1725,7 @@ let carried_addon_setup_cmd =
           & flag
           & info [ "declared" ]
               ~doc:"Install the packages the workspace's Lane declarations name with package, \
-                    and the four masc-addon-worker runs.")
+                    and the ones masc-addon-worker runs.")
       $ Arg.(
           value
           & flag
@@ -1960,132 +1944,6 @@ let config_cmd =
   Cmd.group
     (Cmd.info "config" ~doc:"Write the workspace configuration.")
     [ config_set_cmd ]
-
-(* A probe is a call of the operator. As a host tool it
-   publishes its access after its own judgment, and the client starts only on
-   an account that access allows (plan D2-5 for Claude Code, D2-6 for Codex). *)
-let runtime_probe_account ~base_path account =
-  Result.bind
-    (Runtime_account_access.publish_host_tool ~base_path
-       ~config_dir:(Env_config_core.masc_config_dir_opt ()))
-    (fun () ->
-      Runtime_account_access.authorize Runtime_account_access.Operator_call account
-      |> Result.map_error (fun refusal ->
-        Runtime_account_access.refusal_to_string refusal, []))
-
-let runtime_probe_refused (first, rest) =
-  print_string "account-not-authorized\n";
-  Printf.eprintf "%s\n" (String.concat "; " (first :: rest));
-  5
-
-let runtime_probe_cmd_exit base_path runtime_id =
-  let runtime_config_path = runtime_config_path_for_base_path base_path in
-  match Runtime_model_catalog_boot.load_standalone_list ~config_path:runtime_config_path with
-  | Error detail ->
-      Printf.eprintf "runtime-probe failed: %s\n" detail;
-      1
-  | Ok (runtimes, _default, _, _, _) -> (
-      match
-        List.find_opt
-          (fun (rt : Runtime_instance.t) -> String.equal rt.id runtime_id)
-          runtimes
-      with
-      | None ->
-          Printf.eprintf "runtime-probe: runtime %S is not configured\n" runtime_id;
-          4
-      | Some (runtime : Runtime_instance.t) -> (
-          match runtime.execution with
-          | Runtime_execution.Agent_core _ ->
-              print_string "not-a-subscription\n";
-              Printf.eprintf
-                "runtime %S is an HTTP provider; probe its endpoint instead\n"
-                runtime_id;
-              2
-          | Runtime_execution.Acp exec ->
-              print_string "unsupported\n";
-              Printf.eprintf "runtime %S (acp:%s) exposes no login probe\n"
-                runtime_id (Runtime_acp_client.driver_to_string exec.driver);
-              3
-          | Runtime_execution.Claude_code exec ->
-              (match runtime_probe_account ~base_path exec.account_home with
-               | Error reasons -> runtime_probe_refused reasons
-               | Ok account ->
-              Eio_main.run @@ fun env ->
-              let bound =
-                Float.min runtime_probe_subscription_timeout_s exec.timeout_s
-              in
-              let config =
-                { (Runtime_claude_code.default_config ~cwd:base_path) with
-                  cli_path = exec.cli_path
-                ; model = exec.model
-                ; admission_timeout_s = bound
-                }
-              in
-              (match
-                 Runtime_claude_code.probe_subscription
-                   ~mgr:(Posix_spawn_process_mgr.foreground_mgr
-                     ~clock:(Eio.Stdenv.clock env)
-                     ~grace_seconds:Process_eio.child_exit_grace_seconds)
-                   ~clock:(Eio.Stdenv.clock env)
-                   ~cwd:Eio.Path.(Eio.Stdenv.fs env / base_path)
-                   ~account
-                   config
-               with
-               | Ok sub ->
-                   Printf.printf
-                     "configured authentication=%s api_provider=%s\n"
-                     (Runtime_claude_code.authentication_to_string sub.authentication)
-                     (Runtime_claude_code.api_provider_to_string sub.api_provider);
-                   0
-               | Error e ->
-                   print_string "not-authenticated\n";
-                   Printf.eprintf "%s\n" (Runtime_claude_code.error_to_string e);
-                   1))
-          | Runtime_execution.Codex_app_server exec ->
-              (match runtime_probe_account ~base_path exec.account_home with
-               | Error reasons -> runtime_probe_refused reasons
-               | Ok account ->
-              Eio_main.run @@ fun env ->
-              let bound =
-                Float.min runtime_probe_subscription_timeout_s exec.timeout_s
-              in
-              let config =
-                { (Runtime_codex_app_server.default_config ()) with
-                  cli_path = exec.cli_path
-                ; model = exec.model
-                ; admission_timeout_s = bound
-                }
-              in
-              (match
-                 Runtime_codex_app_server.probe_subscription
-                   ~mgr:(Posix_spawn_process_mgr.foreground_mgr
-                     ~clock:(Eio.Stdenv.clock env)
-                     ~grace_seconds:Process_eio.child_exit_grace_seconds)
-                   ~clock:(Eio.Stdenv.clock env)
-                   ~cwd:Eio.Path.(Eio.Stdenv.fs env / base_path)
-                   ~account
-                   config
-               with
-               | Ok result ->
-                   Printf.printf "configured authentication=%s\n"
-                     (Runtime_codex_app_server.authentication_to_string result.subscription);
-                   0
-               | Error e ->
-                   print_string "not-authenticated\n";
-                   Printf.eprintf "%s\n"
-                     (Runtime_codex_app_server.error_to_string e);
-                   1))))
-
-let runtime_probe_id =
-  let doc = "Runtime id (provider.model) to probe for subscription sign-in" in
-  Arg.(required & pos 0 (some string) None & info [] ~docv:"RUNTIME_ID" ~doc)
-
-let runtime_probe_cmd =
-  let doc =
-    "Report whether a subscription runtime (Claude Code / Codex) is signed in."
-  in
-  let info = Cmd.info "runtime-probe" ~doc in
-  Cmd.v info Term.(const runtime_probe_cmd_exit $ base_path $ runtime_probe_id)
 
 let runtime_token_sample_cmd =
   let runtime_ids =
@@ -2847,21 +2705,13 @@ let setup_cmd_exit base_path port ~open_browser sandbox =
       Masc_cli_sandbox_image.sandbox_image_ensure_exit ~config_root
         (Masc.Sandbox_readiness.microvm_backend backend))
     ~login:(fun () -> ensure_local_operator_login ~base_path ~port)
-    ~resume_models:(fun ~expected_config_directory ->
-      Masc_cli_model_resume.run ~expected_config_directory:(Some expected_config_directory)
-        ~base_path ~port)
+    ~load_models:(fun ~config_root -> Masc_cli_models.load_saved ~config_root ~base_path ~port)
     ~open_patchbay:(fun () -> Masc_cli_dashboard.run ~base_path ~port ~page:Dashboard_page.Patchbay)
 
 let setup_preflight_cmd =
   let info = Cmd.info "setup-preflight"
     ~doc:"Read existing Keeper and Goal state without initialization or writes." in
   Cmd.v info Term.(const Masc_cli_setup.preflight_cmd_exit $ base_path)
-
-let runtime_resume_cmd =
-  let run base_path port =
-    Masc_cli_model_resume.run ~expected_config_directory:None ~base_path ~port in
-  Cmd.v (Cmd.info "runtime-resume" ~doc:"Apply saved model settings to this running workspace after sign-in.")
-    Term.(const run $ base_path $ port)
 
 let setup_server_cmd =
   let inspect base_path port = Masc_cli_owner_upgrade.inspect ~base_path ~port in
@@ -3207,7 +3057,6 @@ let cmd =
     ; schema_observe_cmd
     ; login_cmd
     ; mcp_config_cmd
-    ; runtime_probe_cmd
     ; runtime_token_sample_cmd
     ; runtime_token_sample_status_cmd
     ; runtime_verify_cmd
@@ -3235,7 +3084,6 @@ let cmd =
     ; prerequisite_actions_cmd
     ; setup_cmd
     ; setup_preflight_cmd
-    ; runtime_resume_cmd
     ; setup_server_cmd
     ; setup_stop_owner_cmd
     ; restart_cmd

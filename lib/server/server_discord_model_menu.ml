@@ -207,9 +207,16 @@ let answer t origin reply_message args render =
           consume prompt (Confirmed { question; question_message_id = prompt.question_message_id; choice })
 ;;
 
+let has_claim t message_id =
+  List.mem_assoc message_id t.seen ||
+  List.exists (fun p -> String.equal p.question_message_id message_id) t.pending
+;;
+
+let claimed t ~message_id = under_lock t (fun _ -> has_claim t message_id)
+
 let first_delivery t ~message_id =
   under_lock t (fun now ->
-    if List.mem_assoc message_id t.seen then false
+    if has_claim t message_id then false
     else begin
       t.seen <- (message_id, now) :: List.take (cache_capacity - 1) t.seen;
       true

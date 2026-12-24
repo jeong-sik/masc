@@ -2,8 +2,8 @@
  * Which channels each Keeper is bound through (`Query.gateConnectors`).
  *
  * A channel connector with binding rows (Discord, iMessage, Telegram) routes a channel or a whole server to one
- * Keeper. Slack keeps no rows: each Keeper answers through its own Slack app. The Tools tab lists the bindings by
- * connector. The roster and the header show a mark per connector on the Keeper it leads to, so this turns the same
+ * Keeper. Slack keeps no rows: each Keeper answers through its own Slack app. Settings > Connectors lists the
+ * bindings by connector. The roster and the header show a mark per connector on the Keeper it leads to, so this turns the same
  * list around: one read of every connector, grouped by Keeper. Nothing is stored for it, and no channel id is
  * asked for.
  *

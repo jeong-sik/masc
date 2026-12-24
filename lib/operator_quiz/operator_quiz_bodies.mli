@@ -41,6 +41,9 @@ type dispute = { note : string; prior : Operator_quiz_grading.verdict; records :
 (** The operator's words, the verdict they dispute, and the records the
     question cites, as this package read them. *)
 
+val same_record : Material.t -> Addon_records.Source.t -> bool
+(** Whether the source cites this record: its kind, source id and pin. *)
+
 val grade_request_id : Operator_quiz_session.t -> Event.Posed.t -> string
 (** [<ask>-grade-<question>-<n>], where [n] counts the question's grade
     requests so far. *)
@@ -56,7 +59,9 @@ val grade_body :
     payload holds the question as asked, the expected
     answer (the labels of the key's choices, or the rubric's points), the
     sources with their quotes, the answer, the judgments the question has,
-    and the dispute or null. A posed question without [header], [prompt],
+    and the dispute or null. A dispute names in [missing_records] the sources
+    whose record it does not hold; the field is absent when it holds them
+    all. A posed question without [header], [prompt],
     [mode] or [choices], or a key naming no choice, is a [`Log_error]. *)
 
 val ask : ask_id:string -> Event.Posed.t list -> Yojson.Safe.t

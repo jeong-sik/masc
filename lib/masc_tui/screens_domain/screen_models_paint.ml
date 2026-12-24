@@ -18,12 +18,12 @@ let lines grid ~(rect : Rect.t) ~theme ~bg lines =
         T.paint grid ~rect:(beside_rail (row_of rect (rect.y + index))) ~theme ~bg text)
     lines
 
-let start_of ~count ~room ~part chosen =
-  Int.max 0 (Int.min (count - room) (Int.max part (chosen - (room / 2))))
+let start_of ~count ~room ~part near =
+  Int.max 0 (Int.min (count - room) (Int.max part (near - (room / 2))))
 
-let list ?(part = 0) grid ~(rect : Rect.t) ~theme ~bg ~is_focused ~chosen lines =
+let list ?(part = 0) grid ~(rect : Rect.t) ~theme ~bg ~is_focused ~near ~chosen lines =
   let count = List.length lines in
-  let start = start_of ~count ~room:rect.h ~part (Option.value ~default:0 chosen) in
+  let start = start_of ~count ~room:rect.h ~part (Option.value ~default:0 near) in
   List.iteri
     (fun index text ->
       let y = rect.y + index - start in

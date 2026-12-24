@@ -67,6 +67,15 @@ Definition next m :=
   | [], [] => All
   end.
 
+(** The width asked: what the refusals allow, and at most [most] units.
+    A width of items is inside one unit already. *)
+Definition within most w :=
+  match w with
+  | All => Units most
+  | Units n => Units (if n <=? most then n else most)
+  | Items n => Items n
+  end.
+
 Theorem breadth_exact q :
   wider q = true <-> 2 <= units q \/ (units q = 1 /\ 2 <= head_items q).
 Proof.
@@ -544,6 +553,71 @@ Proof.
   split; [exact U|]. intros e E H. apply I; auto.
 Qed.
 
+(** Capping the units keeps every rule above. A question asked at the
+    capped width also fits the width the refusals allowed, and a refusal
+    of it goes onto the same levels. *)
+Lemma within_positive most w :
+  0 < most -> positive w -> positive (within most w).
+Proof.
+  intros M P. destruct w as [|n|n]; cbn [within positive] in *.
+  - exact M.
+  - destruct (n <=? most); [exact P|exact M].
+  - exact P.
+Qed.
+
+Lemma within_fits most w q : fits (within most w) q -> fits w q.
+Proof.
+  destruct w as [|n|n]; cbn [within fits]; intro F.
+  - exact I.
+  - destruct (n <=? most) eqn:E; [exact F|]. apply Nat.leb_gt in E. lia.
+  - exact F.
+Qed.
+
+Lemma within_same_refusal most m w q :
+  refused m (within most w) q = refused m w q.
+Proof. destruct w; reflexivity. Qed.
+
+(** The cap takes nothing else away: the units asked are the smaller of the
+    two counts, and the items of the first unit are the same. *)
+Theorem within_exact most w xs :
+  0 < most ->
+  units (offer (within most w) xs) = Nat.min most (units (offer w xs)) /\
+  head_items (offer (within most w) xs) = head_items (offer w xs).
+Proof.
+  intro M. destruct xs as [|h rest].
+  - cbn [offer units head_items]. split; [lia|reflexivity].
+  - destruct w as [|n|n]; cbn [within offer units head_items].
+    + split; reflexivity.
+    + split; [destruct (Nat.leb_spec n most); lia|reflexivity].
+    + split; [lia|reflexivity].
+Qed.
+
+Theorem within_never_passes_refused_end most m xs :
+  ordered m -> xs <> [] -> bounded m (offer (within most (next m)) xs).
+Proof.
+  intros O N. apply never_passes_refused_end; [exact O|].
+  apply (@within_fits most (next m) _). apply offer_fits. exact N.
+Qed.
+
+Theorem within_refusal_sound most m xs :
+  sound m xs -> xs <> [] ->
+  let w := within most (next m) in
+  wider (offer w xs) = true ->
+  sound (refused m w (offer w xs)) xs /\
+  next (refused m w (offer w xs)) = smaller (offer w xs).
+Proof.
+  intros [[O P] S] N w W.
+  assert (F : fits (next m) (offer w xs)).
+  { apply (@within_fits most (next m) _). apply offer_fits. exact N. }
+  split; [split; [split|]|].
+  - unfold w at 1. rewrite within_same_refusal.
+    apply refusal_preserves_order; [exact O|exact F|exact W].
+  - destruct xs; [contradiction|]. apply pair_after_offer. exact P.
+  - now apply substantial_after_refusal.
+  - unfold w at 1. rewrite within_same_refusal.
+    apply immediate_half; [exact W|exact F].
+Qed.
+
 (** Ghost memory pushes unconditionally and then collapses duplicates.
     It charges the full count to every overlapping range, deleting an
     entry exactly when truncated subtraction leaves zero. *)
@@ -700,6 +774,23 @@ Proof.
   - pose proof (@drop_shrinks pad n _ C N (proj1 B)).
     split; [apply drop_countable; auto|lia].
   - cbn [mass]. split; [inversion C; constructor; auto; lia|lia].
+Qed.
+
+(** An answer at the capped width keeps the memory sound and leaves
+    strictly less unread, so a backlog read in parts still empties. *)
+Theorem within_answer_progress pad most m xs :
+  0 < most -> sound m xs -> xs <> [] -> countable pad xs ->
+  let movement := bill (within most (next m)) xs in
+  sound (committed m movement) (drop_paid xs movement) /\
+  mass pad (drop_paid xs movement) < mass pad xs.
+Proof.
+  intros M H N C movement.
+  assert (K : positive (within most (next m))).
+  { apply within_positive; [exact M|]. apply next_positive. exact (proj1 (proj1 H)). }
+  split.
+  - unfold movement. apply movement_sound; [exact H|exact N|exact K].
+  - pose proof (@payment_progress pad xs _ K N C) as L. cbv zeta in L.
+    destruct L as [_ [L _]]. exact L.
 Qed.
 
 (** With no missing units, the position update is exactly the original

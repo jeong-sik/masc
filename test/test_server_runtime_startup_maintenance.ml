@@ -949,6 +949,32 @@ let test_sweep_stale_durable_locks_agents_and_runs () =
   Alcotest.(check bool) "held run lock dir kept" true (Sys.file_exists held_run_lock_dir);
   Alcotest.(check bool) "symlink run lock dir untouched" true (Sys.file_exists outside_fence)
 
+let test_sweep_preserves_run_leases_named_like_sidecars () =
+  Eio_main.run @@ fun env ->
+  let module Store = Backend.FileSystem in
+  let base_path = fresh_dir "masc_run_leases" in
+  let root = Common.masc_dir_from_base_path ~base_path in
+  let db = Store.create ~fs:env#fs { Backend.base_path = root; node_id = "lease-test" } in
+  let get = function
+    | Ok value -> value
+    | Error error -> Alcotest.fail (Backend.show_error error)
+  in
+  let keys = [ "runs:direct.lock"; "runs:no-run-yet:run.json.lock" ] in
+  let acquire owner key = get (Store.acquire_lock db ~key ~owner ~ttl_seconds:300) in
+  List.iter (fun key -> Alcotest.(check bool) key true (acquire "worker" key)) keys;
+  ignore (SM.sweep_stale_durable_locks ~base_path);
+  Alcotest.(check (list bool)) "no second owner after the startup sweep"
+    [ false; false ] (List.map (acquire "other") keys);
+  List.iter (fun key ->
+    Alcotest.(check bool) "the original lease still permits publication" true
+      (Result.is_ok
+         (get (Store.commit_under_lease db ~key ~owner:"worker" ~ttl_seconds:300 Fun.id)));
+    Alcotest.(check bool) "release" true (get (Store.release_lock db ~key ~owner:"worker"))) keys;
+  ignore (SM.sweep_stale_durable_locks ~base_path);
+  List.iter (fun key ->
+    let fence = get (Store.lease_fence_path db ~key) in
+    Alcotest.(check bool) "orphaned fence removed" false (Sys.file_exists fence)) keys
+
 let test_sweep_stale_durable_locks_verifications () =
   let base_path = fresh_dir "masc_stale_verif_locks" in
   let masc_root = Common.masc_dir_from_base_path ~base_path in
@@ -1601,13 +1627,13 @@ let test_sweep_stale_temp_orphans_pid_and_age_safety () =
   let now = 1_800_000_000.0 in
   let old_ts = now -. (48.0 *. 3600.0) in
   let fresh_ts = now -. 600.0 in
-  let dead_review = Filename.concat temp_dir "masc-completion-review-999991-dead" in
-  let live_review = Filename.concat temp_dir "masc-completion-review-888888-live" in
+  let dead_review = Filename.concat temp_dir "masc-process-999991-completion-review-dead" in
+  let live_review = Filename.concat temp_dir "masc-process-888888-completion-review-live" in
   let dead_claude = Filename.concat temp_dir "masc-claude-system-999991-dead.txt" in
   let dead_stderr = Filename.concat temp_dir "masc_process_eio_stderr_999991_dead.tmp" in
-  let untagged_old_acp = Filename.concat temp_dir "masc-agy-acp-untagged-old" in
-  let dead_pid_acp = Filename.concat temp_dir "masc-agy-acp-999991-dead" in
-  let live_pid_acp = Filename.concat temp_dir "masc-agy-acp-888888-live" in
+  let no_process = Filename.concat temp_dir "masc-process-unknown-old" in
+  let dead_home = Filename.concat temp_dir "masc-process-999991-account-verify-dead" in
+  let live_home = Filename.concat temp_dir "masc-process-888888-account-verify-live" in
   let old_usage = Filename.concat temp_dir "masc-antigravity-usage-old" in
   let fresh_usage = Filename.concat temp_dir "masc-antigravity-usage-fresh" in
   let symlink_usage = Filename.concat temp_dir "masc-antigravity-usage-link" in
@@ -1617,15 +1643,14 @@ let test_sweep_stale_temp_orphans_pid_and_age_safety () =
   Fs_compat.mkdir_p live_review;
   Fs_compat.save_file dead_claude "prompt";
   Fs_compat.save_file dead_stderr "err";
-  Fs_compat.mkdir_p untagged_old_acp;
-  let untagged_acp_child = Filename.concat untagged_old_acp "mcp_config.json" in
-  Fs_compat.save_file untagged_acp_child "{}";
-  Unix.utimes untagged_acp_child old_ts old_ts;
-  Unix.utimes untagged_old_acp old_ts old_ts;
-  Fs_compat.mkdir_p dead_pid_acp;
-  Fs_compat.save_file (Filename.concat dead_pid_acp "mcp_config.json") "{}";
-  Fs_compat.mkdir_p live_pid_acp;
-  Fs_compat.save_file (Filename.concat live_pid_acp "mcp_config.json") "{}";
+  Fs_compat.mkdir_p no_process;
+  Unix.utimes no_process old_ts old_ts;
+  (* A home made for one client holds links to the login, which stays. *)
+  List.iter
+    (fun home ->
+       Fs_compat.mkdir_p home;
+       Unix.symlink outside_sentinel (Filename.concat home "auth.json"))
+    [ dead_home; live_home ];
   Fs_compat.mkdir_p old_usage;
   Unix.utimes old_usage old_ts old_ts;
   Fs_compat.mkdir_p fresh_usage;
@@ -1642,17 +1667,16 @@ let test_sweep_stale_temp_orphans_pid_and_age_safety () =
       ()
   in
   Alcotest.(check int) "2 dead-pid temp files removed" 2 report.removed_files;
-  Alcotest.(check int) "3 temp dirs removed (dead review + dead-pid acp + aged usage)" 3 report.removed_dirs;
-  Alcotest.(check int) "3 live/fresh entries skipped (live review + live acp + fresh usage)" 3 report.skipped_live;
+  Alcotest.(check int) "3 temp dirs removed (dead review + dead home + aged usage)" 3 report.removed_dirs;
+  Alcotest.(check int) "3 live/fresh entries skipped (live review + live home + fresh usage)" 3 report.skipped_live;
   Alcotest.(check int) "0 failures" 0 report.failed;
   Alcotest.(check bool) "dead review dir removed" false (Sys.file_exists dead_review);
   Alcotest.(check bool) "live review dir kept" true (Sys.file_exists live_review);
   Alcotest.(check bool) "dead claude file removed" false (Sys.file_exists dead_claude);
   Alcotest.(check bool) "dead stderr file removed" false (Sys.file_exists dead_stderr);
-  Alcotest.(check bool) "untagged old acp dir preserved (may belong to long-lived persistent ACP child)" true
-    (Sys.file_exists untagged_old_acp);
-  Alcotest.(check bool) "dead-pid acp dir removed" false (Sys.file_exists dead_pid_acp);
-  Alcotest.(check bool) "live-pid acp dir kept" true (Sys.file_exists live_pid_acp);
+  Alcotest.(check bool) "a folder that names no process kept" true (Sys.file_exists no_process);
+  Alcotest.(check bool) "dead-pid home removed" false (Sys.file_exists dead_home);
+  Alcotest.(check bool) "live-pid home kept" true (Sys.file_exists live_home);
   Alcotest.(check bool) "aged usage dir removed" false (Sys.file_exists old_usage);
   Alcotest.(check bool) "fresh usage dir kept" true (Sys.file_exists fresh_usage);
   Alcotest.(check bool) "outside symlink target untouched" true (Sys.file_exists outside_sentinel);
@@ -1847,7 +1871,7 @@ let test_startup_sweep_orphan_hygiene_runs_in_systhread_without_eio_effects () =
        let dead_temp_dir =
          Filename.concat
            isolated_temp
-           (Printf.sprintf "masc-completion-review-%d-dead" dead_pid)
+           (Printf.sprintf "masc-process-%d-completion-review-dead" dead_pid)
        in
        let aged_usage_dir = Filename.concat isolated_temp "masc-antigravity-usage-old" in
        Fs_compat.save_file dead_temp_file "prompt";
@@ -2070,6 +2094,8 @@ let () =
             test_sweep_stale_durable_locks_board_attention_partitions;
           Alcotest.test_case "stale durable locks prune orphan agent fences and run lock dirs" `Quick
             test_sweep_stale_durable_locks_agents_and_runs;
+          Alcotest.test_case "the run sweep never removes a lease ending in .lock" `Quick
+            test_sweep_preserves_run_leases_named_like_sidecars;
           Alcotest.test_case "stale durable locks sweep orphan verification locks" `Quick
             test_sweep_stale_durable_locks_verifications;
           Alcotest.test_case "stale current_tasks sweep fails closed and removes terminal pointers" `Quick

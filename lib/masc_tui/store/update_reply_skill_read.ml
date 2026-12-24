@@ -36,7 +36,7 @@ let accept_source ~now ~reference (source : Wire_runtime.skill_editor_loaded) (m
 let read_failure ~now ~(context : Say.t) err (m : Model.t) =
   match err with
   | Msg.Http_error { status = 401 | 403 | 404; _ } ->
-      let reason = Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err) in
+      let reason = Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err) in
       let skill_editor_loaded =
         Update_reply_failure.settle_failed ~now ~reason ~retryable:false m.runtime.skill_editor_loaded
       in

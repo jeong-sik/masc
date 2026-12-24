@@ -91,6 +91,12 @@ val validate_dispatch_credential :
     Registry, environment and File credentials are not read again. A nonempty
     transformed final credential remains sufficient. *)
 
+val unread : t -> Runtime_account_fault.unread option
+(** Why nothing can call this runtime's account, as its materialization found
+    it. The runtime is in the table all the same: a walk that comes to it goes
+    on to the next account, as it does past an account whose environment
+    variable holds no key. *)
+
 type max_context_source =
   | Override (** runtime.toml [model.max-context] override applies as-is. *)
   | Capability (** no override configured; the AGENT_CORE capability catalog cap applies. *)
@@ -144,6 +150,19 @@ val resolve_max_context_of_runtime : t -> (int * max_context_source) option
     materialized [t] obtained from {!Runtime.get_runtimes}/{!Runtime.get_runtime_by_id} never
     observes [None] here in practice. *)
 
+val client_window : Llm_provider.Catalog_snapshot.t -> provider -> model_spec -> int option
+(** The most tokens the catalog says the model takes at an official client. *)
+
+val window_within :
+  int option ->
+  binding:binding ->
+  provider:provider ->
+  model:model_spec ->
+  (int * max_context_source) option
+(** {!resolve_max_context_of_runtime} from its parts, for a binding no runtime is
+    made of yet. The first argument is the most tokens the catalog says the model
+    takes. *)
+
 val capabilities_for_runtime : t -> Llm_provider.Capabilities.capabilities option
 (** Project the HTTP execution's captured model policy, preserving a captured
     absence. Official-client executions have no AGENT_CORE model policy. *)
@@ -181,9 +200,9 @@ val temperature_of_runtime : t -> float option
     caller. *)
 
 val max_output_tokens_of_runtime : t -> int option
-(** Declared max output tokens (AGENT_CORE capability catalog) for the model bound to
-    [rt]. [None] for an official-client runtime (Codex app-server, Claude Code,
-    an ACP host), which the catalog does not describe, for a
-    model with no catalog row, and for a row that leaves it unset. This is an
+(** Max output tokens of the model bound to [rt]: what its runtime.toml row
+    states, else the AGENT_CORE capability catalog's value. [None] for an
+    official-client runtime (Codex app-server, Claude Code, an ACP host), which
+    the catalog does not describe, and where neither states one. This is an
     observable capability ceiling only; AGENT_CORE owns request validation and
     clamp policy, and MASC never turns it into a request default. *)

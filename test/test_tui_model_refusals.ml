@@ -1,5 +1,6 @@
 (** What the Models screen of the TUI reads when the server does not do as it
-    was asked: a save that is refused, and a step that nobody is asked for. *)
+    was asked: a save that is refused, and a step that nobody is asked for. Also
+    what the server of an account says of its models. *)
 
 open Alcotest
 module Answer = Masc_tui_protocol.Wire_models_answer
@@ -7,6 +8,7 @@ module Check = Masc_tui_protocol.Wire_model_check
 module Connection = Server_model_connection
 module Edit = Runtime_models_edit
 module Effort = Llm_provider.Reasoning_effort
+module Listing = Masc_tui_protocol.Wire_model_listing
 module Schema = Runtime_schema
 module Screen = Masc_tui_protocol.Wire_models
 module Sent = Masc_tui_protocol.Wire_models_write
@@ -37,7 +39,12 @@ let places called : Answer.places =
    it. *)
 let as_the_screen_reads_it : Edit.refusal -> Answer.refusal =
   let name = Runtime_service.name in
-  let at ?step called : Answer.place = { owner = Some (owner called); step } in
+  let at ?step called : Answer.place =
+    let owner = owner called in
+    (* A seat has the one model. *)
+    let step = match owner with In_seat _ -> None | In_order _ | In_job _ -> step in
+    { owner = Some owner; step }
+  in
   function
   | Already_connected account -> Already_connected { account }
   | Order_absent order -> Order_absent { order }
@@ -63,6 +70,14 @@ let as_the_screen_reads_it : Edit.refusal -> Answer.refusal =
   | Count_missing { provider_id; _ } -> Count_missing { account = provider_id }
   | Deadline_missing { provider_id; _ } -> Deadline_missing { account = provider_id }
   | Limit_missing job -> Limit_missing { job = Standalone_lane.to_id job }
+  | Differs_only_in_case { named; name = written; known } ->
+      let named : Answer.named =
+        match named with
+        | Order -> Order_name
+        | Account -> Account_name
+        | Model service -> Model_name { service = name service }
+      in
+      Differs_only_in_case { named; name = written; known }
   | Step_at_fault (Service_table_unknown service) ->
       Unknown_service { place = { owner = None; step = None }; service = name service }
   | Step_at_fault (Job_unanswered { owner = job; _ }) ->
@@ -128,6 +143,9 @@ let refusals : Edit.refusal list =
     Count_missing { owner = review; slot_id = "own.small"; provider_id = "own" };
     Deadline_missing { owner = review; slot_id = "own.small"; provider_id = "own" };
     Limit_missing Librarian_memory;
+    Differs_only_in_case { named = Order; name = "Main"; known = "main" };
+    Differs_only_in_case { named = Account; name = "Own"; known = "own" };
+    Differs_only_in_case { named = Model http; name = "Small"; known = "small" };
     Step_at_fault (Service_table_unknown http);
     Step_at_fault (Job_unanswered { owner = review; waiting = [ http ] });
     at main Unknown_service;
@@ -168,7 +186,8 @@ let test_every_refusal_of_a_save () =
 (* [None] is what the screen says in the server's own words. *)
 let why_not_connected : Connection.refusal -> Answer.refusal option = function
   | Login_not_finished -> Some Login_not_finished
-  | Not_on_this_computer missing -> Some (Not_on_this_computer { missing })
+  | Not_on_this_computer missing | Variable_unset missing ->
+      Some (Not_on_this_computer { missing })
   | Not_a_key -> Some Not_a_key
   | Key_refused -> Some Key_refused
   | Not_a_model_server detail -> Some (Not_a_model_server { detail })
@@ -186,7 +205,8 @@ let test_every_refusal_of_a_connection () =
       | None -> check bool message true (Result.is_error read))
     [
       Login_not_finished;
-      Not_on_this_computer "A_KEY";
+      Not_on_this_computer "a login folder";
+      Variable_unset "A_KEY";
       Not_a_key;
       Key_refused;
       Not_a_model_server "it answered with a web page";
@@ -270,6 +290,46 @@ let test_the_steps_nobody_is_asked_for () =
       ()
   | _ -> fail (String.concat "\n" (List.map Yojson.Safe.to_string said))
 
+(* {1 The models of a server} *)
+
+let test_the_models_of_a_server () =
+  let listed =
+    Server_model_answer.listed_by_account
+      [
+        ( {
+            id = "house-1";
+            context = Some 262_144;
+            tools = Some true;
+            supports_image_input = Some false;
+          },
+          { efforts = Takes [ Effort.Low; Effort.High ]; switch = false } );
+        ( { id = "house-2"; context = None; tools = None; supports_image_input = None },
+          { efforts = Unsaid; switch = true } );
+      ]
+  in
+  let known : Listing.model =
+    {
+      model = "house-1";
+      window = Some 262_144;
+      takes_tools = Some true;
+      takes_images = Some false;
+      efforts = Some [ Effort_low; Effort_high ];
+      thinking_switch = false;
+    }
+  in
+  let unknown : Listing.model =
+    {
+      model = "house-2";
+      window = None;
+      takes_tools = None;
+      takes_images = None;
+      efforts = None;
+      thinking_switch = true;
+    }
+  in
+  check bool (Yojson.Safe.to_string listed) true
+    (Listing.decode (`Assoc [ ("models", listed) ]) = Ok (Models [ known; unknown ]))
+
 let () =
   let case name test = test_case name `Quick test in
   run "Tui_model_refusals"
@@ -277,4 +337,5 @@ let () =
       ("a save", [ case "every refusal" test_every_refusal_of_a_save ]);
       ("a connection", [ case "every refusal" test_every_refusal_of_a_connection ]);
       ("a check", [ case "the steps nobody is asked for" test_the_steps_nobody_is_asked_for ]);
+      ("a list", [ case "the models of a server" test_the_models_of_a_server ]);
     ]

@@ -1,0 +1,115 @@
+import type { DashboardGateQueueQuery$data } from '../__generated__/DashboardGateQueueQuery.graphql'
+import type { KeeperAsksOpenQuery$data } from '../__generated__/KeeperAsksOpenQuery.graphql'
+import type { PulseDataBoardPostsQuery$data } from '../__generated__/PulseDataBoardPostsQuery.graphql'
+import type { PulseDataKeeperCostsQuery$data } from '../__generated__/PulseDataKeeperCostsQuery.graphql'
+import type { PulseDataRuntimeMetricsQuery$data } from '../__generated__/PulseDataRuntimeMetricsQuery.graphql'
+import type { PulseDataShellQuery$data } from '../__generated__/PulseDataShellQuery.graphql'
+import type { PulseDataWorldMemoryQuery$data } from '../__generated__/PulseDataWorldMemoryQuery.graphql'
+import type { PulseGoalsQuery$data } from '../__generated__/PulseGoalsQuery.graphql'
+import type { pulseTaskLoopDetails_snapshot$data } from '../__generated__/pulseTaskLoopDetails_snapshot.graphql'
+import type { pulseTaskLoopPrimary_snapshot$data } from '../__generated__/pulseTaskLoopPrimary_snapshot.graphql'
+import type { pulseTaskLoopResult_result$data } from '../__generated__/pulseTaskLoopResult_result.graphql'
+import type { ShellPlanningAwaitingGoalsQuery$data } from '../__generated__/ShellPlanningAwaitingGoalsQuery.graphql'
+import type { ShellVerificationRequestsQuery$data } from '../__generated__/ShellVerificationRequestsQuery.graphql'
+import { gqlCandleLedgerReady } from './candle-graphql'
+import { graphqlOperation } from './graphql-request'
+import { keeperToolApprovalsData } from './keeper-tool-approvals'
+import { makeKeepersRosterGqlEnvelope, makeKeepersTurnsGqlEnvelope } from './keepers-graphql'
+import { RUNTIME_ACCOUNTS_GQL_OP, runtimeAccountsGqlBody } from './runtime-accounts-graphql'
+import { runtimeResolvedGqlBody } from './runtime-resolved-graphql'
+
+// Fragment aliases and ownership markers exist on Relay's reader, not on the wire.
+type Loop = Extract<pulseTaskLoopResult_result$data, { __typename: 'TaskLoopSnapshot' }>
+type Snapshot = Omit<Loop, ' $fragmentType' | 'primary' | 'details'>
+  & Omit<pulseTaskLoopPrimary_snapshot$data, ' $fragmentType'>
+  & Omit<pulseTaskLoopDetails_snapshot$data, ' $fragmentType'>
+
+export const QUIET_LOOP = {
+  __typename: 'TaskLoopSnapshot',
+  windowDays: 1,
+  generatedAt: '2026-12-06T00:00:00Z',
+  windowStart: '2026-12-05T00:00:00Z',
+  windowEnd: '2026-12-06T00:00:00Z',
+  approved: 0,
+  rejected: 0,
+  submitToVerdict: null,
+  verdictsWithoutSubmission: 0,
+  rejectionToNextMove: null,
+  rejectionToResubmission: null,
+  afterRejection: { resubmitted: 0, released: 0, cancelled: 0, completed: 0, unanswered: 0 },
+  unreadableRows: 0,
+} satisfies Snapshot
+
+/** Answer the background reads a Pulse test does not override. Explicit
+ * errors and nonempty rows belong to the individual test. */
+export function quietPulseResponse(input: RequestInfo | URL, init?: RequestInit): Response {
+  const data = <T>(fields: T) => Response.json({ data: fields })
+  const operation = graphqlOperation(input, init)
+  switch (operation) {
+    case 'PulseDataKeepersQuery':
+    case 'KeepersApiRosterQuery':
+      return Response.json(makeKeepersRosterGqlEnvelope({ keepers: [] }))
+    case 'KeepersApiTurnsQuery':
+      return Response.json(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
+    case RUNTIME_ACCOUNTS_GQL_OP:
+      return Response.json(runtimeAccountsGqlBody([]))
+    case 'RuntimeResolvedQuery':
+      return Response.json(runtimeResolvedGqlBody())
+    case 'PulseCandleLedgerQuery':
+      return data(gqlCandleLedgerReady())
+    case 'PulseDataBoardPostsQuery':
+      return data<PulseDataBoardPostsQuery$data>({ boardPosts: { posts: [] } })
+    case 'PulseDataKeeperCostsQuery':
+      return data<PulseDataKeeperCostsQuery$data>({ keeperCosts: { keepers: [] } })
+    case 'PulseDataRuntimeMetricsQuery':
+      return data<PulseDataRuntimeMetricsQuery$data>({
+        runtimeMetrics: {
+          __typename: 'RuntimeMetricsReady',
+          observedAt: 1_795_200_000,
+          windowMinutes: 1440,
+          bucketMinutes: 60,
+          attributedEntries: 0,
+          attributedReadings: 0,
+          unattributedEntries: 0,
+          runtimes: [],
+        },
+      })
+    case 'PulseDataShellQuery':
+      return data<PulseDataShellQuery$data>({
+        dashboardShell: {
+          generatedAt: '2026-12-07T00:00:00Z',
+          status: { project: 'masc', version: null },
+          counts: { agents: 0, tasks: 0, tasksDone24h: 0, keepers: 0, configuredKeepers: 0, totalRuntimes: 0 },
+          scorecard24h: null,
+          groups: [],
+        },
+      })
+    case 'PulseDataWorldMemoryQuery':
+      return data<PulseDataWorldMemoryQuery$data>({
+        worldMemory: { state: 'MISSING', digest: null, claims: [], conflicts: [] },
+      })
+    case 'PulseGoalsQuery':
+      return data<PulseGoalsQuery$data>({ goals: { __typename: 'GoalsSnapshot', pendingApprovalsTotal: 0, goals: [] } })
+    case 'pulseTaskLoopQuery':
+      return data({ taskLoop: QUIET_LOOP })
+    case 'DashboardGateQueueQuery':
+      return data<DashboardGateQueueQuery$data>({
+        dashboardGate: { approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: [] } },
+      })
+    case 'KeeperToolApprovalsQuery':
+      return data(keeperToolApprovalsData())
+    case 'KeeperAsksOpenQuery':
+      return data<KeeperAsksOpenQuery$data>({ keeperAsks: { __typename: 'KeeperAsksList', asks: [] } })
+    case 'ShellPlanningAwaitingGoalsQuery':
+      return data<ShellPlanningAwaitingGoalsQuery$data>({ planning: { __typename: 'PlanningSnapshot', goals: [] } })
+    case 'ShellVerificationRequestsQuery':
+      return data<ShellVerificationRequestsQuery$data>({
+        verificationRequests: {
+          truncated: false, backlogError: null, backlogRecovery: null,
+          awaitingUnresolvedTotal: 0, unreadableTotal: 0, requests: [],
+        },
+      })
+    default:
+      return new Response(null, { status: 404 })
+  }
+}

@@ -11,7 +11,6 @@ module By_name = Set_util.StringMap
 
 type module_tag = Tool_tag_types.module_tag =
   | Mod_plan | Mod_operator
-  | Mod_local_runtime
   | Mod_run
   | Mod_agent | Mod_task | Mod_state
   | Mod_control | Mod_agent_timeline | Mod_schedule | Mod_code_query | Mod_misc

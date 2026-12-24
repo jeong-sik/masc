@@ -19,14 +19,40 @@
     callback with no hook is never reached. *)
 
 type t =
-  { pre_tool_use : identity_tool_index:Keeper_identity_tool_index.t -> Agent_core.Hooks.hook
+  { for_session :
+      Keeper_outside_text.t -> identity_tool_index:Keeper_identity_tool_index.t ->
+      Agent_core.Hooks.tool_approval_callback
+  ; before_review : tool_name:string -> (unit, string) result
+      (** Prepare the original route for a selected Patchbay effect. *)
+  ; pre_tool_use : identity_tool_index:Keeper_identity_tool_index.t -> Agent_core.Hooks.hook
   ; tool_approval : Agent_core.Hooks.tool_approval_callback
   ; identity_tool_index : Keeper_identity_tool_index.t
       (** Empty at stream creation; agent setup copies the gate with the exact
           admitted offering before dispatch. Retained gates are unaffected. *)
+  ; redact_text : string -> string
+      (** The redaction given to {!create}. {!attach} words its own question
+          and needs it there too. *)
   }
 
+type origin =
+  | Non_slack
+  | Slack of { registration : string option; authorize : unit -> bool }
+      (** The original turn's verified registration and a fresh authority
+          check for that exact route. A missing binding permits no reuse. *)
+
+val origin_of_channel : keeper_name:string -> Keeper_continuation_channel.t -> origin
+(** Capture the source once. Recheck that the original writer still has
+    permission when the gate opens a wait, consumes a remembered answer or
+    releases an approval. An admitted guest or a current owner observation
+    can request dashboard review.
+    Slack buttons and their recipients are governed separately by
+    {!Slack_sender_access.may_post_approval}.
+    A verification in progress can suspend these checks, never a denial.
+    The wait is cancellable and uses the Slack request timeout or a shorter
+    configured approval timeout. A timeout here cannot create a late ask. *)
+
 val create :
+  origin:origin ->
   registry:Keeper_tool_approval_registry.t ->
   late_approvals:Keeper_late_approval.t ->
   publish:(Keeper_chat_events.keeper_chat_event -> unit) ->
@@ -40,9 +66,12 @@ val create :
     index has exactly the same lifetime, so another turn cannot overwrite the
     plan this gate judges.
 
-    [redact_text] is the turn's secret redaction, applied to the arguments,
+    [redact_text] is the turn's secret redaction for a text a person approves
+    ({!Keeper_secret_redaction.redact_approval_text}: the one for logs hides what
+    runs behind a secret), applied to each string of the arguments and to the
     question and reason of every [Tool_approval_requested] before it is
-    published: the bus feeds the canonical journal, so what is
+    published, and to the call's argument before the question shortens it:
+    the bus feeds the canonical journal, so what is
     published is what is kept. The wait registered for the same ask carries
     the same three redacted texts, so {!Keeper_tool_approval_registry.pending}
     lists what the event was published with.
@@ -81,3 +110,9 @@ val create :
     under the same ID or automatically acknowledged. A journaled Deliver is
     delivery intent, not evidence of a completed tool effect; consume-only
     uncertainty keeps its existing acknowledgement contract. *)
+
+val attach : t -> Keeper_outside_text.t -> identity_tool_index:Keeper_identity_tool_index.t -> t
+(** Attach the current turn and its own tool index before any pre-tool call.
+    Calls outside the patch still go through the supplied policy. If it
+    asks, only the registered owner of the original Slack request can answer.
+    An ordinary question retains its reason and has its own replay scope. *)

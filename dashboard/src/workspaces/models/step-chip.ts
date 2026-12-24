@@ -3,20 +3,23 @@
 import { useState, type DragEvent, type KeyboardEvent } from 'react'
 import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
-import { dragged, dragProps, isPastMiddle, landing, letGo, pointed } from './dragging'
+import { dragged, dragProps, isPastMiddle, landing, letGo, moveByKeys, pointed } from './dragging'
 import { serviceNamed, type ChainRef, type ModelCall, type ModelService, type ModelStep } from './model-types'
 import { useModels } from './models-view'
-import { refusalWords } from './refusal-words'
-import type { Refusal } from './refusals'
-import { isRetry, stepState, toneOf } from './standing-words'
+import { outlookOf, stepState, toneOf, UNKNOWN } from './standing-words'
 import { modelManner, say } from './words'
 
+/** A dot for each account. Where only some of them can answer, the line beside the dots does not tell, so they say it themselves. */
 function AccountDots({ step }: { readonly step: ModelStep }) {
   if (step.refusal || step.calls.length === 0) return null
+  const tones = step.calls.map((call) => toneOf(call.enabled, call.standing))
+  const ready = tones.filter((tone) => tone === 'ok').length
+  const words = say(`계정 ${tones.length}개 가운데 ${ready}개가 지금 답할 수 있습니다.`, `${ready} of its ${tones.length} accounts can answer now.`)
   return html`
-    <span className="mdl-dots" aria-hidden="true">
-      ${step.calls.map((call) => html`<span key=${call.account} className="mdl-dot" data-tone=${toneOf(call.enabled, call.standing)} />`)}
+    <span className="mdl-dots" aria-hidden="true" title=${ready > 0 && tones.length > 1 ? words : undefined}>
+      ${step.calls.map(({ account }, index) => html`<span key=${account} className="mdl-dot" data-tone=${tones[index]} />`)}
     </span>
+    ${ready > 0 && ready < tones.length && html`<span className="sr-only">${words}</span>`}
   `
 }
 
@@ -42,7 +45,6 @@ export interface StepChipProps {
   readonly place: StepPlace | null
   /** The call that answers now, when it is one of this step. */
   readonly answering: ModelCall | null
-  readonly refusals: readonly Refusal[]
   readonly isOpen: boolean
   readonly onOpen: () => void
   readonly register: (element: HTMLElement | null) => void
@@ -61,18 +63,12 @@ function sideOf(event: DragEvent<HTMLElement>): 'before' | 'after' {
   return isPastMiddle(event, runs) ? 'after' : 'before'
 }
 
-function moveProps(place: StepPlace, held: ReturnType<typeof dragged.peek>, onDrop: (side: 'before' | 'after' | null) => void) {
+function moveProps(place: StepPlace, held: ReturnType<typeof dragged.peek>, canChange: boolean, onDrop: (side: 'before' | 'after' | null) => void) {
   const from = heldIn(held, place)
-  const takes = from !== -1 && from !== place.index
+  const takes = canChange && from !== -1 && from !== place.index
   return {
     'aria-keyshortcuts': 'Alt+ArrowLeft Alt+ArrowRight',
-    onKeyDown: (event: KeyboardEvent) => {
-      const by = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
-      if (by === 0 || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-      event.preventDefault()
-      const to = place.index + by
-      if (to >= 0 && to < place.keys.length) place.onMove(place.index, to)
-    },
+    onKeyDown: (event: KeyboardEvent) => moveByKeys(event, 'across', place.index, place.keys.length, place.onMove),
     onDragOver: (event: DragEvent<HTMLElement>) => {
       if (!takes) return
       event.preventDefault()
@@ -91,47 +87,50 @@ function moveProps(place: StepPlace, held: ReturnType<typeof dragged.peek>, onDr
   }
 }
 
-export function StepChip({ step, place, answering, refusals, isOpen, onOpen, register }: StepChipProps) {
-  const { shown, now, editable } = useModels()
+export function StepChip({ step, place, answering, isOpen, onOpen, register }: StepChipProps) {
+  const { shown, now, mayChange, canChange } = useModels()
   const [drop, setDrop] = useState<'before' | 'after' | null>(null)
   const held = dragged.value
   const from = heldIn(held, place)
   const state = stepState(shown, step, now)
-  const isAgain = isRetry(answering)
-  const answers = answering !== null && !isAgain
-  const line = answers
-    ? say('지금 답합니다', 'Answering now')
-    : isAgain
-      ? say('지난번에 답하지 못했지만 다시 불러 봅니다', 'No answer last time, tried again')
-      : state.words ? resolveCopy(state.words) : serviceLine(serviceNamed(shown, step.service), step)
+  const outlook = answering && outlookOf(answering)
+  const line = (): string => {
+    switch (outlook) {
+      case 'answers':
+        return `${serviceLine(serviceNamed(shown, step.service), step)} · ${say('지금 답합니다', 'Answering now')}`
+      case 'retried':
+        return say('지난번에 답하지 못했지만 다시 불러 봅니다', 'No answer last time, tried again')
+      case 'unknown':
+        return resolveCopy(UNKNOWN)
+      case null:
+        return state.words ? resolveCopy(state.words) : serviceLine(serviceNamed(shown, step.service), step)
+    }
+  }
   const manner = modelManner(step)
-  const says = refusals.map((refusal) => resolveCopy(refusalWords(refusal, shown)))
   const content = html`
     ${place && html`<span className="mdl-step-no tnum">${place.index + 1}</span>`}
     <span className="mdl-step-model">
       <span className="mdl-step-name">${step.model}</span>
       ${manner && html`<span className="mdl-step-manner">${resolveCopy(manner)}</span>`}
     </span>
-    <span className="mdl-step-line">
-      ${says.length > 0 ? says.join(' ') : html`<${AccountDots} step=${step} /><span>${line}</span>`}
-    </span>
+    <span className="mdl-step-line"><${AccountDots} step=${step} /><span>${line()}</span></span>
   `
   const look = {
-    'data-tone': says.length > 0 ? 'refused' : answers ? 'now' : state.tone,
+    'data-tone': outlook === 'answers' ? 'now' : state.tone,
     'data-misfit': step.refusal ? 'true' : undefined,
     'data-testid': 'models-step',
     onPointerEnter: () => { pointed.value = step.service },
     onPointerLeave: () => { pointed.value = null },
   }
-  if (!editable) return html`<div className="mdl-step" ...${look}>${content}</div>`
+  if (!mayChange) return html`<div className="mdl-step" tabIndex=${step.refusal ? -1 : undefined} ...${look}>${content}</div>`
   return html`
     <button
       ref=${register}
       type="button"
       className="mdl-step"
       ...${look}
-      ...${place && dragProps({ kind: 'step', chain: place.chain, key: place.keys[place.index] ?? '' }, step.model)}
-      ...${place && moveProps(place, held, setDrop)}
+      ...${place && dragProps({ kind: 'step', chain: place.chain, key: place.keys[place.index] ?? '' }, step.model, canChange)}
+      ...${place && moveProps(place, held, canChange, setDrop)}
       data-held=${from !== -1 && from === place?.index ? 'true' : undefined}
       data-drop=${from !== -1 && drop ? drop : undefined}
       aria-expanded=${isOpen ? 'true' : 'false'}

@@ -310,8 +310,8 @@ let test_a_handler_reaches_where_it_runs () =
     (show Tool_execute);
   Alcotest.(check (option string)) "a page fetch goes to the network" (Some "network")
     (show Tool_web_fetch);
-  Alcotest.(check (option string)) "fusion asks a model provider" (Some "model_provider")
-    (show Tool_masc_fusion_dispatch);
+  Alcotest.(check (option string)) "an image question asks a model provider"
+    (Some "model_provider") (show Tool_analyze_image);
   Alcotest.(check (option string)) "a task call stays in MASC" (Some "masc_state")
     (show Tool_masc_task_dispatch);
   Alcotest.(check (option string)) "a surface post depends on its target" None

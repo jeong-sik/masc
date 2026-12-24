@@ -45,7 +45,7 @@ type failure_reason =
       ; reason : Keeper_meta_contract.runtime_exhaustion_reason option
           (** Typed runtime-exhaustion reason, [Some] only on the
               runtime-exhausted construction path
-              ([keeper_unified_turn_types.registry_failure_reason_of_raw_error]).
+              ([keeper_unified_turn_types.registry_failure_reason_of_internal_error]).
               Lets consumers read the typed reason instead of reparsing
               [code]. [None] for non-exhaustion provider/runtime errors. *)
       ; fenced_empty_turn_runtime : string option
@@ -59,6 +59,14 @@ type failure_reason =
               provider/runtime error, including fenced failures whose cause
               is not an empty turn. *)
       }
+  | Turn_effect_review of
+      { reason : Keeper_terminal_reason.effect_review_reason
+      ; code : string
+      ; runtime_id : string option
+      ; detail : string
+      }
+  (** A new turn may run while a person checks the previous attempt's effect.
+      [code] is the original terminal code. [detail] is for display only. *)
   | Turn_configuration_error of
       { code : string
       ; field : string option
@@ -68,7 +76,6 @@ type failure_reason =
       configuration or process-environment change. Kept separate from
       provider runtime failures so health can require operator action without
       parsing rendered error text. *)
-  | Official_client_recovery_required of Keeper_internal_error.official_client_recovery
   | Fiber_unresolved of fiber_drop_cause
   (** Fiber exited without resolving [done_r].
           Issue #18901: cause payload distinguishes graceful shutdown
@@ -99,9 +106,9 @@ type heartbeat_failure =
   }
 
 let failure_reason_to_string = function
-  | Official_client_recovery_required recovery ->
-    Keeper_internal_error.official_client_recovery_summary recovery
   | Turn_consecutive_failures n -> Printf.sprintf "turn_consecutive_failures(%d)" n
+  | Turn_effect_review { code; detail; _ } ->
+    Printf.sprintf "%s(%s:%s)" Keeper_turn_disposition.effect_review_kind code detail
   | Provider_runtime_error { code; detail; runtime_id = _ } ->
     Printf.sprintf "provider_runtime_error(%s:%s)" code detail
   | Turn_configuration_error { code; field; detail } ->

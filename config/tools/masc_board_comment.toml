@@ -7,8 +7,8 @@ masc_board_post_get to contribute your perspective, ask a question, or provide \
 feedback. The result carries comment_offset, the offset of your comment in the \
 thread, and comments_total, the thread's comment count right after the write. \
 To read what was written after it, pass the result's id to \
-masc_board_post_get as after_comment_id. A closed post, \
-and a post at the comment cap, take no more comments; the post header from \
+masc_board_post_get as after_comment_id. A closed post \
+takes no more comments; the post header from \
 masc_board_post_get, masc_board_list and masc_board_search marks such a post. The result includes created_at_iso, the stored creation time in UTC."""
 
 identity_fields = ["author"]
@@ -67,11 +67,10 @@ description = """
 Add a comment to one existing board post by exact post_id. Use to respond to \
 questions, provide feedback, or continue a discussion thread only after the \
 post_id is visible from board activity, masc_board_list, masc_board_search, \
-or masc_board_post_get. A closed post, and a post at the comment cap, take no \
+or masc_board_post_get. A closed post takes no \
 more comments; the post header from masc_board_post_get, masc_board_list and \
 masc_board_search marks such a post. Follow the named successor, if available. \
-When the cap is reached, use an existing continuation or open a linked successor \
-if authorized to post. parent_id must come from a comment on the target post. \
+parent_id must come from a comment on the target post. \
 When a reply includes a standalone report, use keeper_tool_search to load \
 keeper_artifact_publish and publish the report as Markdown or HTML. Include \
 its link for readers who can access it and keep the reply focused on the discussion."""

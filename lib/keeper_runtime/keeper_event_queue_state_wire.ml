@@ -14,19 +14,6 @@ let required_field ~context name fields =
   | None -> Error (Printf.sprintf "%s missing required field %s" context name)
 ;;
 
-let exact_fields ~context ~expected fields =
-  let rec loop seen = function
-    | [] -> Ok ()
-    | (name, _) :: rest ->
-      if not (List.exists (String.equal name) expected)
-      then Error (Printf.sprintf "%s contains unknown field %s" context name)
-      else if List.exists (String.equal name) seen
-      then Error (Printf.sprintf "%s contains duplicate field %s" context name)
-      else loop (name :: seen) rest
-  in
-  loop [] fields
-;;
-
 let string_field ~context name fields =
   let* value = required_field ~context name fields in
   match value with
@@ -106,8 +93,6 @@ let transition_to_yojson = function
     in
     let receipt_fields =
       match source_terminal.source_receipt with
-      | Fusion_terminal _ ->
-        [ "source_receipt_kind", `String "fusion_terminal" ]
       | Hitl_terminal _ ->
         [ "source_receipt_kind", `String "hitl_terminal" ]
       | Turn_completed ->
@@ -123,9 +108,9 @@ let transition_of_yojson json =
   match kind with
   | "cancel_accepted" ->
     let* () =
-      exact_fields
+      Json_decode_fields.object_members
         ~context
-        ~expected:
+        ~required:
           [ "kind"
           ; "source"
           ; "source_incarnation"
@@ -148,9 +133,9 @@ let transition_of_yojson json =
     Ok (Cancel_accepted cancellation)
   | "transfer_accepted" ->
     let* () =
-      exact_fields
+      Json_decode_fields.object_members
         ~context
-        ~expected:
+        ~required:
           [ "kind"
           ; "source"
           ; "source_incarnation"
@@ -207,21 +192,11 @@ let transition_of_yojson json =
     let* source_receipt =
       match source_receipt_kind with
       | "turn_completed" ->
-        let* () = exact_fields ~context ~expected:common_fields fields in
+        let* () = Json_decode_fields.object_members ~context ~required:common_fields fields in
         Ok Turn_completed
-      | ("fusion_terminal" | "hitl_terminal") as expected_kind ->
-        let* () = exact_fields ~context ~expected:common_fields fields in
-        let* source_receipt = source_terminal_receipt_of_stimulus source in
-        let* actual_kind =
-          match source_receipt with
-          | Fusion_terminal _ -> Ok "fusion_terminal"
-          | Hitl_terminal _ -> Ok "hitl_terminal"
-          | Turn_completed ->
-            Error "source payload produced a non-intrinsic terminal receipt"
-        in
-        if String.equal expected_kind actual_kind
-        then Ok source_receipt
-        else Error "source-terminal receipt kind does not match source payload"
+      | "hitl_terminal" ->
+        let* () = Json_decode_fields.object_members ~context ~required:common_fields fields in
+        source_terminal_receipt_of_stimulus source
       | other ->
         Error (Printf.sprintf "unknown source-terminal receipt kind: %s" other)
     in
@@ -261,17 +236,16 @@ let transition_receipt_to_yojson (receipt : transition_receipt) =
 
 let transition_receipt_of_yojson json =
   let context = "event queue transition receipt" in
-  let* fields = assoc_fields ~context json in
-  let* () =
-    exact_fields
+  let* fields =
+    Json_decode_fields.object_fields
       ~context
-      ~expected:
+      ~required:
         [ "transition_id"
         ; "event_id"
         ; "applied_at_unix"
         ; "transition"
         ]
-      fields
+      json
   in
   let* receipt_transition_id = string_field ~context "transition_id" fields in
   let* event_id = string_field ~context "event_id" fields in
@@ -308,7 +282,6 @@ let projected_source_kind_to_string = function
   | Source_board_signal -> "board_signal"
   | Source_board_attention -> "board_attention"
   | Source_bootstrap -> "bootstrap"
-  | Source_fusion_completed -> "fusion_completed"
   | Source_schedule_due -> "schedule_due"
   | Source_connector_attention -> "connector_attention"
   | Source_hitl_resolved -> "hitl_resolved"
@@ -320,7 +293,6 @@ let projected_source_kind_to_string = function
   | Source_delegate_completed -> "keeper_delegate_completed"
   | Source_composition_completed -> "keeper_composition_completed"
   | Source_fork_completed -> "fork_completed"
-  | Source_owned_job_completed -> "owned_job_completed"
   | Source_check_run_finished -> "check_run_finished"
   | Source_tool_result_ready -> "tool_result_ready"
   | Source_patchbay_event -> "patchbay_event"
@@ -330,7 +302,6 @@ let source_kind_of_string = function
   | "board_signal" -> Ok Source_board_signal
   | "board_attention" -> Ok Source_board_attention
   | "bootstrap" -> Ok Source_bootstrap
-  | "fusion_completed" -> Ok Source_fusion_completed
   | "schedule_due" -> Ok Source_schedule_due
   | "connector_attention" -> Ok Source_connector_attention
   | "hitl_resolved" -> Ok Source_hitl_resolved
@@ -342,7 +313,6 @@ let source_kind_of_string = function
   | "keeper_delegate_completed" -> Ok Source_delegate_completed
   | "keeper_composition_completed" -> Ok Source_composition_completed
   | "fork_completed" -> Ok Source_fork_completed
-  | "owned_job_completed" -> Ok Source_owned_job_completed
   | "check_run_finished" -> Ok Source_check_run_finished
   | "tool_result_ready" -> Ok Source_tool_result_ready
   | "patchbay_event" -> Ok Source_patchbay_event
@@ -359,8 +329,6 @@ let projected_kind_to_yojson = function
       ; "to_keeper", `String to_keeper
       ; "target_trace_id", `String (Keeper_id.Trace_id.to_string target_trace_id)
       ]
-  | Projected_fusion_terminal ->
-    `Assoc [ "kind", `String "fusion_terminal" ]
   | Projected_hitl_terminal ->
     `Assoc [ "kind", `String "hitl_terminal" ]
   | Projected_turn_completed ->
@@ -372,21 +340,21 @@ let projected_kind_of_yojson json =
   let* fields = assoc_fields ~context json in
   let* kind = string_field ~context "kind" fields in
   let kind_only disposition =
-    let* () = exact_fields ~context ~expected:[ "kind" ] fields in
+    let* () = Json_decode_fields.object_members ~context ~required:[ "kind" ] fields in
     Ok disposition
   in
   match kind with
   | "cancel" ->
-    let* () = exact_fields ~context ~expected:[ "kind"; "reason_ref" ] fields in
+    let* () = Json_decode_fields.object_members ~context ~required:[ "kind"; "reason_ref" ] fields in
     let* reason_ref = string_field ~context "reason_ref" fields in
     if not (is_sha256 reason_ref)
     then Error "projected cancellation reason_ref must be lowercase sha256"
     else Ok (Projected_cancel { reason_ref })
   | "transfer" ->
     let* () =
-      exact_fields
+      Json_decode_fields.object_members
         ~context
-        ~expected:[ "kind"; "from_keeper"; "to_keeper"; "target_trace_id" ]
+        ~required:[ "kind"; "from_keeper"; "to_keeper"; "target_trace_id" ]
         fields
     in
     let* from_keeper = string_field ~context "from_keeper" fields in
@@ -402,7 +370,6 @@ let projected_kind_of_yojson json =
     else if String.equal from_keeper to_keeper
     then Error "projected transfer endpoints must differ"
     else Ok (Projected_transfer { from_keeper; to_keeper; target_trace_id })
-  | "fusion_terminal" -> kind_only Projected_fusion_terminal
   | "hitl_terminal" -> kind_only Projected_hitl_terminal
   | "turn_completed" -> kind_only Projected_turn_completed
   | other -> Error (Printf.sprintf "unknown projected disposition kind: %s" other)
@@ -440,7 +407,6 @@ let check_transition_ref ~source_ref ~source_incarnation ~operator_operation_id
   | Projected_transfer { from_keeper; to_keeper; target_trace_id } ->
     check "transfer" (Ref.transfer ~source_ref ~source_incarnation ~operator_operation_id
                         ~from_keeper ~to_keeper ~target_trace_id)
-  | Projected_fusion_terminal -> terminal Ref.Fusion
   | Projected_hitl_terminal -> terminal Ref.Hitl
   | Projected_turn_completed -> terminal Ref.Turn
   (* The raw reason is unavailable until replay. *)
@@ -449,11 +415,10 @@ let check_transition_ref ~source_ref ~source_incarnation ~operator_operation_id
 
 let witness_of_yojson json =
   let context = "event queue projected disposition witness" in
-  let* fields = assoc_fields ~context json in
-  let* () =
-    exact_fields
+  let* fields =
+    Json_decode_fields.object_fields
       ~context
-      ~expected:
+      ~required:
         [ "transition_id"
         ; "event_id"
         ; "applied_at_unix"
@@ -467,7 +432,7 @@ let witness_of_yojson json =
         ; "source_incarnation"
         ; "disposition"
         ]
-      fields
+      json
   in
   let* transition_id = string_field ~context "transition_id" fields in
   let* event_id = string_field ~context "event_id" fields in
@@ -490,7 +455,7 @@ let witness_of_yojson json =
     match kind with
     | Projected_cancel _ -> Keeper_queue_operation_laws.Cancel
     | Projected_transfer _ -> Transfer
-    | Projected_fusion_terminal | Projected_hitl_terminal
+    | Projected_hitl_terminal
     | Projected_turn_completed -> Acknowledge
   in
   let expected_transition_id = Keeper_event_queue_operation_id.transition action operator_operation_id in
@@ -512,26 +477,16 @@ let witness_of_yojson json =
   then Error "projected disposition event id mismatch"
   else if
     match kind, source_kind with
-    | Projected_fusion_terminal, Source_fusion_completed
     | Projected_hitl_terminal, Source_hitl_resolved -> false
-    | (Projected_fusion_terminal, Source_board_signal) | (Projected_hitl_terminal, _)
-    | (Projected_fusion_terminal, Source_board_attention)
-    | (Projected_fusion_terminal, Source_bootstrap)
-    | (Projected_fusion_terminal, Source_schedule_due)
-    | (Projected_fusion_terminal, Source_connector_attention)
-    | (Projected_fusion_terminal, Source_hitl_resolved)
-    | (Projected_fusion_terminal, Source_ask_answered)
-    | (Projected_fusion_terminal, Source_completion_authority_rejected)
-    | (Projected_fusion_terminal, Source_task_outcome)
-    | (Projected_fusion_terminal, Source_task_cancelled)
-    | (Projected_fusion_terminal, Source_workspace_message)
-    | (Projected_fusion_terminal, Source_delegate_completed)
-    | (Projected_fusion_terminal, Source_tool_result_ready)
-    | (Projected_fusion_terminal, Source_fork_completed)
-    | (Projected_fusion_terminal, Source_owned_job_completed)
-    | (Projected_fusion_terminal, Source_check_run_finished)
-    | (Projected_fusion_terminal, Source_patchbay_event)
-    | (Projected_fusion_terminal, Source_composition_completed) -> true
+    | ( Projected_hitl_terminal
+      , ( Source_board_signal | Source_board_attention | Source_bootstrap
+        | Source_schedule_due | Source_connector_attention | Source_ask_answered
+        | Source_completion_authority_rejected | Source_task_outcome
+        | Source_task_cancelled | Source_workspace_message
+        | Source_delegate_completed | Source_composition_completed
+        | Source_fork_completed
+        | Source_check_run_finished | Source_tool_result_ready
+        | Source_patchbay_event ) ) -> true
     | Projected_cancel _, _
     | Projected_transfer _, _
     | Projected_turn_completed, _ -> false
@@ -578,7 +533,7 @@ let durable_disposition_of_yojson json =
   | "full_receipt" ->
     Error "projected history must use a compact witness"
   | "compact_witness" ->
-    let* () = exact_fields ~context ~expected:[ "storage"; "witness" ] fields in
+    let* () = Json_decode_fields.object_members ~context ~required:[ "storage"; "witness" ] fields in
     let* witness_json = required_field ~context "witness" fields in
     witness_of_yojson witness_json |> Result.map (fun w -> Projected_witness w)
   | other -> Error (Printf.sprintf "unknown projected disposition storage: %s" other)
@@ -618,13 +573,12 @@ let pending_entry_to_yojson entry =
 
 let pending_entry_of_yojson json =
   let context = "event queue pending entry" in
-  let* fields = assoc_fields ~context json in
-  let* () =
-    exact_fields
+  let* fields =
+    Json_decode_fields.object_fields
       ~context
-      ~expected:([ "source"; "admitted_revision"; "arrival"; "checkpoint_retentions" ]
-        @ if List.mem_assoc "first_admitted_at" fields then [ "first_admitted_at" ] else [])
-      fields
+      ~required:[ "source"; "admitted_revision"; "arrival"; "checkpoint_retentions" ]
+      ~optional:[ "first_admitted_at" ]
+      json
   in
   let* source_json = required_field ~context "source" fields in
   let* source = Keeper_event_queue.stimulus_of_yojson source_json in
@@ -848,19 +802,19 @@ let of_yojson json =
         (Printf.sprintf "unsupported keeper event queue state schema: %s" schema_value)
   in
   let* () =
-    exact_fields
+    Json_decode_fields.object_members
       ~context
-      ~expected:
+      ~required:
         [ "schema"
         ; "revision"
         ; "next_arrival"
         ; "pending"
         ; "last_transition"
         ; "projected_dispositions"
-        ; "evicted_transition_ids"
         ; "transition_outbox"
         ; "accepted_transfer_projections"
         ]
+      ~optional:[ "evicted_transition_ids" ]
       fields
   in
   let* revision = int64_field ~context "revision" fields in

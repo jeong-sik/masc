@@ -317,12 +317,11 @@ let init_unified_tool_registry () =
      Masc.Unified_tool_registry.enforce_visible_tag_coverage ())
 
 (** The frozen Tool authority a Keeper turn hands dispatch, built for a test.
-    With no [tool_deny] and the Docker profile, which refuses no Tool, it holds
-    every model-visible descriptor. It has no Skill sources. Built per call, so
-    it reads the descriptors registered by then. *)
+    With no [tool_deny] it holds every model-visible descriptor. It has no
+    Skill sources. Built per call, so it reads the descriptors registered by
+    then. *)
 let keeper_capability_surface
       ?(tool_deny = [])
-      ?(sandbox_profile = Masc.Keeper_types_profile.Docker)
       ()
   =
   let snapshot =
@@ -331,7 +330,6 @@ let keeper_capability_surface
   in
   Masc.Keeper_capability_surface.create
     ~tool_deny
-    ~sandbox_profile
     ~skill_names:None
     ~global_skill_catalog:Masc.Keeper_skill_catalog.empty
     ~skill_inventory:(Masc.Keeper_skill_inventory.of_snapshot snapshot)
@@ -524,7 +522,6 @@ let queued_patchbay_events ~base_path ~keeper_name =
       | Keeper_event_queue.Board_attention _
       | Keeper_event_queue.Bootstrap
       | Keeper_event_queue.Tool_result_ready _
-      | Keeper_event_queue.Fusion_completed _
       | Keeper_event_queue.Schedule_due _
       | Keeper_event_queue.Connector_attention _
       | Keeper_event_queue.Hitl_resolved _
@@ -534,7 +531,7 @@ let queued_patchbay_events ~base_path ~keeper_name =
       | Keeper_event_queue.Workspace_message _
       | Keeper_event_queue.Delegate_completed _
       | Keeper_event_queue.Composition_completed _
-      | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Fork_completed _
+      | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Fork_completed _
       | Keeper_event_queue.Task_outcome _ -> None)
 
 (** Walk up the directory tree from [Sys.getcwd()] until [dune-project] is
@@ -1526,5 +1523,76 @@ module Memory_tool_case = struct
     match !switch with
     | Some sw -> ensure_memory_writer ~sw ~config name
     | None -> failwith "Memory_tool_case.writer: the case does not run in Memory_tool_case.run"
+  ;;
+end
+
+(** The rows [Masc.Audit_log] appended, read back as JSON, and the events it
+    published for them. *)
+module Audit_rows = struct
+  type row =
+    { agent_id : string
+    ; action : string
+    ; details : Yojson.Safe.t
+    ; outcome : Masc.Audit_log.outcome
+    ; trace_id : string option
+    }
+
+  let store config =
+    Dated_jsonl.open_store
+      (Dated_jsonl.Store.at
+         (Workspace_utils.dated_store_root config)
+         Dated_jsonl.Store.Root.Audit)
+  ;;
+
+  (** The name the store has under [.masc]. *)
+  let store_name = Dated_jsonl.Store.Root.(relative_path Audit)
+
+  let row_of_json json =
+    let open Yojson.Safe.Util in
+    let outcome = json |> member "outcome" in
+    { agent_id = json |> member "agent_id" |> to_string
+    ; action = json |> member "action" |> to_string
+    ; details = json |> member "details"
+    ; outcome =
+        (match outcome |> member "status" |> to_string with
+         | "success" -> Masc.Audit_log.Success
+         | "failure" ->
+           Masc.Audit_log.Failure (outcome |> member "reason" |> to_string)
+         | status -> failwith ("Audit_rows.row_of_json: unknown status " ^ status))
+    ; trace_id = json |> member "trace_id" |> to_string_option
+    }
+  ;;
+
+  (** Every row, oldest first. *)
+  let read config = Dated_jsonl.read_recent (store config) 10_000 |> List.map row_of_json
+
+  let has_action action row =
+    String.equal row.action (Masc.Audit_log.action_to_string action)
+  ;;
+
+  (** [with_events f] runs [f drain] with a MASC event bus installed. [drain ()]
+      returns the payloads of the audit events published since the last call.
+      The bus slot has no unset, so it holds this bus afterwards. *)
+  let with_events f =
+    let bus = Agent_core.Event_bus.create () in
+    Event_bus_slots.set_masc bus;
+    let subscription =
+      Masc.Runtime_event_bus.subscribe
+        ~capacity:1024
+        ~overflow:Agent_core.Event_bus.Drop_oldest
+        ~purpose:"audit_rows_test"
+        ~filter:(Agent_core.Event_bus.filter_topic "masc.audit_event")
+        bus
+    in
+    let drain () =
+      Masc.Runtime_event_bus.drain subscription
+      |> List.filter_map (fun (event : Agent_core.Event_bus.event) ->
+        match event.payload with
+        | Agent_core.Event_bus.Custom (_, payload) -> Some payload
+        | _ -> None)
+    in
+    Fun.protect
+      ~finally:(fun () -> Masc.Runtime_event_bus.unsubscribe bus subscription)
+      (fun () -> f drain)
   ;;
 end

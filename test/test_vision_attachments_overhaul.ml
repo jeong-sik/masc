@@ -94,6 +94,9 @@ image_generator = { service = "openai", model = "gpt-image-2" }
 [providers.openai]
 protocol = "openai-compatible-http"
 endpoint = "https://api.openai.com/v1"
+[providers.openai.credentials]
+type = "inline"
+value = "fixture-openai-key"
 
 [providers.claude]
 protocol = "claude-code"
@@ -1225,6 +1228,78 @@ let test_upload_first_ingress_agui_and_history_attachments () =
   check bool "assistant history row synthesizes attachments[] from Image block" true
     (has_att_id (row_of_role "assistant"))
 
+let test_video_attachment_projection_uses_attachment_store_ssot () =
+  with_temp_dir "video-att-proj-" @@ fun base_dir ->
+  let missing_id = "att_" ^ String.make 64 'a' in
+  let missing_url = Attachment_store.url_of_id missing_id in
+  (* B5: AG-UI fallback classifies video/* via Attachment_store SSOT. *)
+  List.iter
+    (fun (media_type, expected_kind) ->
+       let ev =
+         Keeper_chat_events.Agent_core_media_delta
+           { index = 0
+           ; media_type
+           ; source_type = Agent_core.Types.Base64_kind
+           ; media_ref = missing_url
+           ; response = { response_generation = 0; response_scope = 0 }
+           }
+       in
+       let _, projected =
+         Server_keeper_chat_agui_projection.project
+           ~base_path:base_dir ~seq:0 ~timestamp:1700000000.0 ~redact_text:Fun.id
+           Server_keeper_chat_agui_projection.initial ev
+       in
+       match projected with
+       | [ (_, agui_ev) ] ->
+         let payload =
+           attachment_payload ("AG-UI fallback kind for " ^ media_type) agui_ev
+         in
+         check string ("AG-UI kind for " ^ media_type) expected_kind
+           (json_string "kind" payload)
+       | _ -> fail ("expected single KEEPER_ATTACHMENT event for " ^ media_type))
+    [ "video/mp4", "video"
+    ; "video/webm", "video"
+    ; "video/quicktime", "video"
+    ; "audio/mpeg", "audio"
+    ; "image/png", "image"
+    ; "application/octet-stream", "document"
+    ];
+  (* A6: Chat history projection fallback emits "video" for both type and kind. *)
+  Keeper_chat_store.append_turn
+    ~base_dir
+    ~keeper_name:"alpha"
+    ~user_content:"watch this clip"
+    ~user_attachments:
+      [ { Keeper_chat_store.id = missing_id
+        ; att_type = Attachment_store.Video
+        ; name = "clip.mp4"
+        ; size = 1234
+        ; mime_type = "video/mp4"
+        ; data = missing_url
+        ; width = None
+        ; height = None
+        }
+      ]
+    ~assistant_content:"Watched it."
+    ();
+  let rows = Keeper_chat_store.load ~base_dir ~keeper_name:"alpha" in
+  let projected_rows =
+    List.map
+      (Keeper_chat_projection.message_to_json
+         ~base_dir ~trace_lookup_available:false ~trace_block:None)
+      rows
+  in
+  let user_row =
+    List.find (fun r -> json_member "role" r = `String "user") projected_rows
+  in
+  match json_member "attachments" user_row with
+  | `List [ item ] ->
+    check string "history fallback video attachment_id" missing_id
+      (json_string "attachment_id" item);
+    check string "history fallback video type" "video" (json_string "type" item);
+    check string "history fallback video kind" "video" (json_string "kind" item)
+  | _ -> fail "expected single projected video attachment in user history row"
+
 (* 6. Board Post & Comment attachment_ids + Dashboard AttachmentRef Projection *)
 
 let test_board_attachments_roundtrip_and_dashboard_projection () =
@@ -1482,6 +1557,11 @@ let test_image_siblings_come_from_the_catalog () =
           "openai-compatible-http"
           "https://generativelanguage.googleapis.com/v1beta/openai"
       ; provider "own_host" "openai-compatible-http" "https://images.example.com/v1"
+      ; "[providers.openai_keyless]\nprotocol = \"openai-compatible-http\"\n\
+         endpoint = \"https://api.openai.com/v1\"\n\
+         [providers.openai_keyless.credentials]\ntype = \"file\"\n\
+         path = \"/nowhere/no-such-key\"\n\n"
+      ; chat "openai_keyless"
       ; chat "openai_bare"
       ; chat "openai_v1"
       ; chat "openai_other_port"
@@ -1534,8 +1614,9 @@ let test_image_siblings_come_from_the_catalog () =
   let from_runtime runtime =
     List.exists (String.starts_with ~prefix:(runtime ^ ".")) labels
   in
-  (* The yes or no question stops at the first target. For a runtime alone, and
-     for one that only the turn runs on, it answers what the list does. *)
+  check bool "an account without its key makes no image" false (from_runtime "openai_keyless");
+  (* A configured target still makes its diagnostic available when the
+     corresponding account cannot be called. *)
   List.iter
     (fun (runtime : Runtime_instance.t) ->
        let has_target =
@@ -1546,11 +1627,52 @@ let test_image_siblings_come_from_the_catalog () =
          |> List.is_empty
          |> not
        in
-       check bool (runtime.id ^ " alone") has_target
+       let offers_image_generation =
+         has_target || String.equal runtime.id "openai_keyless.gpt-4o"
+       in
+       check bool (runtime.id ^ " alone") offers_image_generation
          (Runtime_agent.has_image_generator_of ~runtimes:[ runtime ] ());
-       check bool (runtime.id ^ " as the active runtime") has_target
+       check bool (runtime.id ^ " as the active runtime") offers_image_generation
          (Runtime_agent.has_image_generator_of ~runtimes:[] ~active_runtime:runtime ()))
     runtimes;
+  with_temp_dir "unavailable-image-generator-" (fun root ->
+    let previous = Runtime.For_testing.snapshot () in
+    let startup = Runtime_startup_state.get () in
+    Fun.protect ~finally:(fun () ->
+      Runtime.For_testing.restore previous;
+      Runtime_startup_state.set startup) @@ fun () ->
+    let config_path = Filename.concat root "runtime.toml" in
+    let config =
+      "[runtime]\ndefault = \"text\"\n\n"
+      ^ provider "text" "openai-compatible-http" "https://text.example.com/v1"
+      ^ chat "text"
+      ^ Printf.sprintf
+          "[providers.openai_keyless]\nprotocol = \"openai-compatible-http\"\n\
+           endpoint = \"https://api.openai.com/v1\"\n\
+           [providers.openai_keyless.credentials]\ntype = \"file\"\npath = %S\n\n"
+          (Filename.concat root "missing-key")
+      ^ chat "openai_keyless"
+    in
+    Fs_compat.save_file config_path config;
+    (* The load of a server that comes up: a strict one refuses the file. *)
+    (match Runtime.init_default_degraded_report ~config_path with
+     | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
+     | Error error -> fail (Runtime.strict_init_error_to_string error));
+    check bool "generation is offered so the caller can get the diagnosis" true
+      (Runtime_agent.has_image_generator ());
+    Eio_main.run @@ fun env ->
+    Eio.Switch.run @@ fun sw ->
+    let result =
+      Keeper_generate_image.handle_with_outcome_for_owner
+        ~base_path:root ~sw ~clock:env#clock ~net:env#net ~owner_name:"painter"
+        ~generate_endpoint:(fun ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _ ->
+          fail "an unavailable account must never reach the provider")
+        ~args:(`Assoc [ "prompt", `String "draw a lighthouse" ])
+        ()
+    in
+    check bool "the response identifies the unavailable image account" true
+      (String_util.contains_substring result.raw_output "No account that makes images can be called:"
+       && String_util.contains_substring result.raw_output "openai_keyless"));
   let url_path = option (pair string string) in
   check url_path "a bare OpenAI origin keeps /v1 in the image URL"
     (Some ("/v1/images/generations", "openai_images_v1"))
@@ -2000,6 +2122,8 @@ let () =
     ; ( "attachments"
       , [ test_case "upload-first ingress, KEEPER_ATTACHMENT AG-UI, non-mangling store & history"
             `Quick test_upload_first_ingress_agui_and_history_attachments
+        ; test_case "video attachment fallback projection uses Attachment_store SSOT"
+            `Quick test_video_attachment_projection_uses_attachment_store_ssot
         ; test_case "Board post/comment attachment_ids and dashboard AttachmentRef projection"
             `Quick test_board_attachments_roundtrip_and_dashboard_projection
         ] )

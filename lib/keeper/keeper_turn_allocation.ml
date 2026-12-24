@@ -12,7 +12,8 @@ let owner_error_means_absent : Keeper_owner.error -> bool = function
       | Keeper_owner_reducer.Invalid_delta _
       | Keeper_owner_reducer.Keeper_identity_mismatch _
       | Keeper_owner_reducer.Identity_mismatch
-      | Keeper_owner_reducer.Snapshot_changed )
+      | Keeper_owner_reducer.Snapshot_changed
+      | Keeper_owner_reducer.Meta_would_not_read_back _ )
   | Keeper_owner.Operation_rejected _
   | Keeper_owner.Store_unavailable _
   | Keeper_owner.Store_fenced _

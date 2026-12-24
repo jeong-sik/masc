@@ -66,8 +66,9 @@ type vision_backend =
 let vision_runtime_candidates ~now =
   (* Derive vision-reader candidates from [Runtime_agent.vision_reader_candidates]:
      optional [runtime.media].vision_reader override first, then auto-discovered
-     healthy [Native_vision_input] runtimes. A runtime whose provider stated a
-     time not to call it before is held, not walked. *)
+     healthy [Native_vision_input] runtimes, none of an account nothing can call.
+     A runtime whose provider stated a time not to call it before is held, not
+     walked. *)
   Runtime_agent.vision_reader_candidates ()
   |> List.filter_map (fun (rt : Runtime_instance.t) ->
        let caps = Runtime_agent.input_capabilities_of_runtime rt in
@@ -96,13 +97,19 @@ let held_detail until =
 (* No other model is called in place of the one chosen for the seat. *)
 let nobody_reads_images () =
   let (_ : Runtime_instance.t list), media = Runtime.runtimes_and_media () in
-  match media.Runtime_schema.vision_reader with
-  | None -> "no image-capable runtime configured"
-  | Some runtime_id ->
+  let not_callable = Runtime_agent.vision_readers_not_callable () in
+  match media.Runtime_schema.vision_reader, not_callable with
+  | None, [] -> "no image-capable runtime configured"
+  | None, _ :: _ ->
+    "no account that reads images can be called: " ^ Runtime_agent.not_callable_text not_callable
+  | Some runtime_id, _ ->
     Printf.sprintf
-      "%s is chosen to read images and cannot; choose another model for [runtime.media], or none to \
-       let MASC find one"
+      "%s is chosen to read images and cannot%s; choose another model for [runtime.media], or none \
+       to let MASC find one"
       runtime_id
+      (match List.assoc_opt runtime_id not_callable with
+       | Some why -> ": " ^ why
+       | None -> "")
 
 let vision_runtime_ids ~now : string list =
   List.map (fun (runtime_id, _, _) -> runtime_id)
@@ -128,9 +135,6 @@ let vision_store_suffix = ".vision"
 
 let vision_store_dir ?base_path ~keeper_name () =
   Filename.concat (vision_keepers_dir ?base_path ()) (keeper_name ^ vision_store_suffix)
-
-let frames_dir ?base_path ~keeper_name () =
-  Store.frames_dir ~dir:(vision_store_dir ?base_path ~keeper_name ())
 
 let run_artifact_job ~label f =
   match Domain_pool_ref.get () with
@@ -719,7 +723,7 @@ let official_failure_can_advance : Fusion_official_client.failure -> bool = func
     (match error with
      | Subscription_required _ | Spawn_refused _ | Invalid_config _
      | Reasoning_effort_admission_failed _
-     | Pre_tool_hook_not_in_force _
+     | Thread_not_isolated
      | Account_read_failed _
      | Timeout { turn_accepted = (Some false | None); _ }
      (* [None] is unreachable for Codex producers and maps like [Some false].
@@ -775,7 +779,7 @@ let official_failure_effect : Fusion_official_client.failure -> Tool_result.fail
   | Claude_admission_failure (Runtime_claude_code.Timeout _) -> Proven_pre_effect
   | Codex_failure (Invalid_config _ | Subscription_required _ | Spawn_refused _
       | Reasoning_effort_admission_failed _
-      | Pre_tool_hook_not_in_force _
+      | Thread_not_isolated
       | Account_read_failed _
       | Timeout { turn_accepted = (Some false | None); _ }
       | Context_window_exceeded { tool_effect_attempted = false; _ }) -> Proven_pre_effect
@@ -1146,7 +1150,12 @@ let run_vision
                    | (_ :: _ as matching), _ -> Ok (matching, None)
                    | [], (_ :: _ as waiting) -> Ok ([], earliest_hold waiting)
                    | [], [] ->
-                     Error "requested runtime is not a configured capable image candidate")
+                     Error
+                       (match
+                          List.assoc_opt requested (Runtime_agent.vision_readers_not_callable ())
+                        with
+                        | Some why -> "requested runtime cannot be called: " ^ why
+                        | None -> "requested runtime is not a configured capable image candidate"))
               in
               match selected with
               | Error detail -> Vo_invalid_request detail
@@ -1244,7 +1253,7 @@ let execution_of_vision_outcome ?handle = function
           | Runtime_acp_client.Message_over_client_limit _ )
       | Codex_failure
           ( Spawn_refused _ | Reasoning_effort_admission_failed _
-          | Pre_tool_hook_not_in_force _
+          | Thread_not_isolated
           | Account_read_failed _
           | Turn_input_write_failed _ | Protocol_error _ | Rpc_error _
           | Unsupported_server_request _ | Context_window_exceeded _ | Turn_failed _

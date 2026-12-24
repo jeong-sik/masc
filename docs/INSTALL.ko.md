@@ -211,10 +211,18 @@ workspace를 제안합니다. 명시한 `--base-path`는 질문 없이 사용하
 |---|---|
 | 터미널에서 첫 설치 | workspace 설치 후 설정이 열리지 않으면 `masc setup` 실행. 첫 대화 전에 모델과 샌드박스를 준비 |
 | 터미널 없이 설치, 로그인이나 키가 하나 | 그것을 연결하고 짧은 질문을 한 번 합니다 |
-| 터미널 없이 설치, 로그인이나 키가 없거나 여러 개 | 연결하지 않고 무엇을 찾았는지 출력합니다. `--wizard`를 줬으면 오류로 끝납니다 |
+| 터미널 없이 설치, 로그인이나 키가 여러 개이고 Keeper가 그중 하나를 이미 부름 | 연결하지 않고 Keeper가 누구를 부르는지 출력한 뒤, 하나가 답할 때까지 차례로 짧은 질문을 합니다. `--wizard`를 줬는데 아무도 답하지 않으면 오류로 끝납니다. 새 작업 공간은 Claude Code와 Codex를 이미 부릅니다 |
+| 터미널 없이 설치, 로그인이나 키가 없거나, 여러 개인데 Keeper가 부르는 것이 없음 | 연결하지 않고 무엇을 찾았는지 출력합니다. `--wizard`를 줬으면 오류로 끝납니다 |
 | `--provider <서비스>` | 화면 없이 그 서비스를 연결합니다. Keeper가 이미 부르는 모델이 있으면 그 뒤에 부릅니다 |
 | `--no-wizard` | 모델을 건드리지 않습니다. `--provider`와 함께 쓸 수 없습니다 |
-| 기존 설정이 있는 일반 업그레이드 | Keeper가 부르던 모델을 그대로 부릅니다. `--wizard`를 주면 설정 화면을 엽니다 |
+| 기존 설정이 있는 일반 업그레이드 | 기존 설정을 유지합니다. 기본값에 모델을 직접 지정했다면 아래 순서 전환을 먼저 진행합니다. |
+
+v0.88.0 이하에서 만든 작업 공간은 `--provider`, `--wizard`, `masc setup`을
+쓰기 전에 `[runtime].default`를 확인하세요. 기본값에 모델을 직접 지정했다면
+`[runtime.orders.<name>]`에 호출 단계를 적고 `default`에는 그 순서 이름을
+지정합니다. [런타임 순서 예제](RUNTIME-TOML-REFERENCE.md)를
+참고하세요. 전환 전에는 설정 명령이 모델 설정을 변경하지 않습니다. 순서가
+유효해지면 `--provider`는 기본값을 유지하고 기존 단계 뒤에 서비스를 추가합니다.
 
 ```bash
 bash /tmp/masc-install.sh --version "$TAG" \
@@ -225,6 +233,8 @@ bash /tmp/masc-install.sh --version "$TAG" \
 키를 쓰는 서비스는 그 회사 도구가 읽는 변수에서 키를 읽습니다(예: `DEEPSEEK_API_KEY`).
 변수가 없으면 파일을 모두 설치한 뒤 오류로 끝납니다. 변수를 넣고
 `masc setup --connect <서비스>`를 실행하면 이 단계만 다시 합니다.
+공식 클라이언트가 설치돼 있지 않거나, MASC가 읽을 수 있는 로그인이 없을 때도 같습니다.
+이때 다른 계정은 순서에서 빠지지 않습니다.
 `--dry-run`은 무엇을 연결할지 미리 보여 주고, `MASC_INSTALL_NO_PING=1`은 모델에 닿지 못하는
 곳에 설치할 때 질문을 건너뜁니다. `--sandbox`는 `--team`과 함께 사용해 새 팀의 Keeper를 설정합니다.
 
@@ -247,7 +257,7 @@ bash /tmp/masc-install.sh --version "$TAG" \
 나옵니다. 목록에 있다고 그 계정으로 쓸 수 있다는 뜻은 아닙니다.
 
 카탈로그에 없는 모델은 같은 화면에서 설명하거나, `runtime.toml`의
-[`[runtime.services.<서비스>.models."<모델>"]`](RUNTIME-TOML-REFERENCE.md#5-runtime--routing-roots)에
+[`[runtime.services.<서비스>.models."<모델>"]`](RUNTIME-TOML-REFERENCE.md#runtimeservicesservicemodelsmodel)에
 적습니다.
 
 **설치된 바이너리**는 내장 스킬(`browser-lanes` 포함)을 준비하고 Keeper는 만들지 않습니다.
@@ -260,11 +270,14 @@ Apple Container, SSH 서버, 브라우저/확장, Slack/Discord 계정, 자동 �
 
 `masc setup`에서 모델을 고르는 화면은 하나입니다. 이 컴퓨터에 있는 것을 보여 줍니다.
 
-- Claude Code와 Codex 로그인, 그리고 전에 MASC에서 로그인해 둔 계정
+- Claude Code와 Codex 로그인, 그리고 전에 MASC에서 로그인해 둔 계정. Claude Code는
+  `ANTHROPIC_API_KEY` 같은 환경 변수가 있으면 로그인보다 그것을 먼저 씁니다. 그럴 때는
+  화면에 그 변수 이름이 나옵니다
 - MASC가 아는 서비스의 환경 변수에 있는 API 키. 예: `OPENROUTER_API_KEY`
 - Ollama처럼 이 컴퓨터에서 답하는 서버의 모델
 
-로그인과 키는 표시된 채로 나오고, 로컬 모델은 표시되지 않습니다. Enter를 누르면 표시한
+로그인과 키는 표시된 채로 나옵니다. 로컬 모델, 꺼 둔 계정, 이미 나온 로그인이나 키를
+같이 쓰는 줄은 표시되지 않습니다. Enter를 누르면 표시한
 것이 연결됩니다. **Connect something else…**는 모든 서비스를 보여 줍니다. 공식
 클라이언트는 없으면 설치하고 그 자리에서 로그인합니다. 키는 화면에 보이지 않게 입력하고,
 직접 띄운 서버는 주소를 적은 뒤 키가 필요하면 키를 입력합니다. **Later**를 고르면 설정이
@@ -286,8 +299,8 @@ Apple Container, SSH 서버, 브라우저/확장, Slack/Discord 계정, 자동 �
 화면이 다시 나오고, 고칠 방법(로그인, 다른 키, 다시 묻기)이 맨 위에 옵니다.
 
 MASC는 끝낸 일이 정말 끝났는지 확인하는 것 같은 일을 같은 계정으로 직접 합니다. 연결한 계정이
-아무도 못 하는 일이 있으면 setup이 알려 줍니다. 예를 들어 Codex만 연결하면 끝낸 일을 확인하지
-못합니다. MASC가 검토자에게 주는 도구를 Codex가 받지 않기 때문입니다.
+아무도 못 하는 일이 있으면 setup이 알려 줍니다. 예를 들어 모델 카탈로그에 없는 서버를 직접
+띄워 그것만 연결하면, Keeper의 답은 하지만 이런 일은 하지 못합니다.
 
 직접 띄운 서버의 모델이 한 번에 받는 글의 양은 그 서버에서 읽습니다. Ollama는 고른 모델을
 불러온 뒤 실행 중인 컨텍스트를 읽고, 모델 구조상 최대치는 쓰지 않습니다. 단일 모델
@@ -300,6 +313,7 @@ llama.cpp는 `/props`에서 읽습니다. 서버가 알려 주지 않거나 모�
 같은 일을 명령으로도 합니다. `masc models found`는 이 컴퓨터에 있는 것을 찾고,
 `masc models connect`는 저장하고, `masc models listed`는 계정이 부를 수 있는 모델을 보여
 주고, `masc models check`는 짧은 질문을 합니다. JSON을 읽고 씁니다.
+`masc models check-default`는 기본 순서에 묻고 말로 답합니다.
 
 AWS Bedrock과 GCP/Vertex 연결은 추후 릴리스 대상(TODO)이며 현재 설치·검증 범위에
 포함되지 않습니다.
@@ -377,7 +391,7 @@ setup 여정을 나가도 준비된 서버는 계속 실행됩니다. 다른 작
   Apple Container, nerdctl/Kata, microsandbox면 `microvm`을 고르고 **microVM 런타임**에서 그 백엔드를 고릅니다.
   `remote_ssh`면 **원격 SSH 연결**에 연결할 곳을 적습니다.
 - **샌드박스 이미지**: `docker`와 `microvm`일 때 묻습니다. setup이 고른 백엔드에 만든 이미지는 `base`입니다.
-- **런타임**: 모델 연결입니다. 아직 모델을 설정하지 않았으면 창이 나중에 고르라고 알려 줍니다.
+- **모델 순서**: 답할 모델입니다. 그대로 두면 기본 순서를 따릅니다. setup이 연결한 모델이 거기에 들어 있습니다.
 
 나머지 설정은 만든 뒤 Keeper의 **Config** 탭에서 바꿉니다.
 
@@ -593,11 +607,6 @@ Apple에서 측정한 host descriptor 특성이 Linux에서도 같다고 보장�
 `"inherit"`를 쓸 때 호스트의 `/etc/resolv.conf`에 루프백, 링크 로컬, 미지정 주소만
 있으면 `runtime.toml`의 `[sandbox]` 아래 `microvm_dns`에 게스트가 접근할 수
 있는 업스트림 DNS 서버를 지정하세요.
-`scripts/smoke-nerdctl-kata-volume.sh`는 Kata의 볼륨·격리를 검사합니다.
-설치된 Keeper까지 검증하려면 `Kata volume smoke` workflow의 `release_run`에
-Linux x64 작업이 성공한 Release 실행 번호를 지정합니다. 이 경로는 해당 바이너리와
-shim을 설치하고 이미지 생성·Keeper 도구 실행·정본 checkpoint·게스트 재생성 후
-파일 보존을 확인합니다. 단순 볼륨 검사 통과만으로 설치된 Keeper 실행을 보장하지 않습니다.
 Keeper별로 접속할 목적지를 지정하려면 Apple Container 백엔드를 씁니다.
 지원 범위는 [egress 정책 런북](operations/egress-policy-runbook.md#availability)에
 있습니다. Microsandbox의 부팅 상태와 백엔드별 볼륨 차이는
@@ -726,6 +735,28 @@ Goal 등)은 정리할 때까지 비어 있거나 오류를 반환합니다.
 있으면 부팅을 거부(fail-closed, `#54451`)하므로, 제거된 키가 남아 있으면 새
 서버가 기동되지 않습니다.
 
+`v0.88.0`에서 `v0.89.0`으로 올릴 때는
+[순서대로 따라 하는 업그레이드 안내](guides/upgrade-0.88-to-0.89.ko.md)를 보세요.
+옛 서버가 도는 동안에만 할 수 있는 단계가 있습니다.
+
+`v0.88.0`보다 새 버전으로 올리기 전에 `runtime.toml`의 `[maintenance]` 절에서
+`full_health_refresh_timeout_sec`와 `full_health_critical_failure_threshold`를
+제거하세요. 배포본의 기본 설정 파일에 두 키가 들어 있었습니다. 새 서버는 이 키를
+모르기 때문에, 남아 있으면 기동되지 않습니다.
+
+`v0.89.0`보다 새 버전은 `runtime.toml`의 다음 키를 쓰지 않습니다. `v0.89.0`의 기본 설정
+파일에 모두 들어 있었습니다. 남아 있어도 서버는 시작하고, 시작할 때 키마다 경고를
+로그에 남깁니다. 줄을 지우면 경고가 없어집니다.
+
+- `[bootstrap]`: `listener_retry_interval_sec`
+- `[operator]`: `refresh_interval_sec`
+- `[dashboard]`: `execution_timeout_sec`, `execution_trust_timeout_sec`,
+  `shell_light_timeout_sec`, `shell_prewarm_inner_timeout_sec`,
+  `shell_prewarm_outer_timeout_sec`
+
+모델 설정과 프롬프트 프리셋에서 달라지는 것은
+[0.89.0에서 0.90.0으로 올리기](guides/upgrade-0.89-to-0.90.ko.md)에 있습니다.
+
 실행 중인 서버는 설치만으로 교체되지 않습니다. 진행 중인 작업을 정리한 뒤 서버를
 재시작하고 `masc --version`, `/health?full=1`, 대시보드를 다시 확인합니다.
 이전 버전으로 돌아갈 때도 그 태그의 설치 스크립트를 사용합니다. 이전 버전의
@@ -786,7 +817,7 @@ Keeper 설정과 Goal 상태를 현재 스키마로 읽을 수 있는지 확인�
 - 별도로 시작하려면 사용하지 않는 디렉터리를 골라
   앞에서 받은 검증된 installer로
   `bash /tmp/masc-install.sh --version "$TAG" --base-path "$HOME/masc-new-workspace" --wizard`를
-  실행해 runtime을 선택합니다. 이어서
+  실행해 모델을 연결합니다. 이어서
   `masc setup --base-path "$HOME/masc-new-workspace"`를 실행합니다. 원래 workspace는 그대로 남습니다.
 - 원래 workspace를 검토하려면 setup을 중단하고 표시된 파일과
   `CHANGELOG.md`의 `Fresh state required` 항목을 확인합니다. 기존 로그는

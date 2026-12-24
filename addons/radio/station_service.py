@@ -105,15 +105,20 @@ class ControllerReader(asyncio.StreamReader):
     # still be buffered when the controller goes away during synthesis.
     peer_eof = False
     waiting = None
+    on_disconnect = None
 
     def feed_eof(self):
         self.peer_eof = True
+        if self.on_disconnect is not None:
+            self.on_disconnect()
         super().feed_eof()
         # Preserve requests already sent by a half-closed stdio controller.
         if self.at_eof() and self.waiting is not None:
             self.waiting.cancel()
 
     def set_exception(self, exc):
+        if self.on_disconnect is not None:
+            self.on_disconnect()
         super().set_exception(exc)
         if self.waiting is not None:
             self.waiting.cancel()
@@ -137,10 +142,18 @@ async def station_link(sock, args):
             self.worker = worker
             self.tools = worker.tools
 
+        def host_ready(self):
+            if (stopping or active is not self.reader or self.reader.peer_eof
+                    or self.reader.exception() is not None):
+                return
+            self.worker.host_has_tools.set()
+
         async def call(self, name, params):
             nonlocal pending
             if stopping or active is not self.reader:
                 raise ConnectionAbortedError
+            if name == "lane_tool_effects":
+                return await self.worker.call(name, params, host_ready=self.host_ready)
             # A session dispatches frames sequentially. Another pending
             # call can only belong to a disconnected predecessor.
             if pending is not None:
@@ -197,12 +210,21 @@ async def station_link(sock, args):
                 reader.waiting = None
             if stopping or active is not reader or reader.at_eof() or reader.exception() is not None:
                 return
+            worker.host_has_tools.clear()
             worker.air.controller_attached()
+
+            def disconnect():
+                if active is reader:
+                    worker.host_has_tools.clear()
+
+            reader.on_disconnect = disconnect
             await serve_frames(reader, send, Controller(reader, worker), args.max_reply_bytes, args.installation, version)
         except (asyncio.IncompleteReadError, ConnectionError, TimeoutError):
             pass
         finally:
             if active is reader:
+                if reader.on_disconnect is not None:
+                    reader.on_disconnect()
                 active = None
             writer.close()
             with contextlib.suppress(ConnectionError):

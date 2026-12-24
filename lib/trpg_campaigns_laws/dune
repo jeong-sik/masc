@@ -1,0 +1,10 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted rules for the campaigns a TRPG table plays one after
+;; another, and the points of an ended one
+;; (proofs/trpg_campaigns/TrpgCampaignsLaws.v).
+
+(library
+ (name masc_trpg_campaigns_laws)
+ (public_name masc.trpg_campaigns_laws)
+ (wrapped false))

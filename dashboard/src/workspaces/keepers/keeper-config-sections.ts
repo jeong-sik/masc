@@ -15,7 +15,6 @@ import { ROUTE } from '../../routes/paths'
 import { reloadScopeNotice } from '../settings/types'
 import { keeperCategoryTitle, keeperFieldCopy } from './keeper-config-copy'
 import { changedKeeperField, keeperValue, optionalKeeperScalar, usesAllowList, type KeeperFieldDraft, type KeeperFieldProblem } from './keeper-config-value'
-import { KeeperRuntimePicker } from './keeper-runtime-picker'
 import './keeper-config-sections.css'
 
 const TEXT_FIELD_ROWS = 8
@@ -89,6 +88,7 @@ function renderFieldEditor(
         </select>
       `
     case 'enum':
+    case 'runtime_target':
       return html`
         <select
           className="kp-input"
@@ -102,17 +102,6 @@ function renderFieldEditor(
           ${value !== null && !kind.values.includes(value) && html`<option disabled value=${value}>${value}</option>`}
           ${kind.values.map((v) => html`<option key=${v} value=${v}>${v}</option>`)}
         </select>
-      `
-    case 'runtime_target':
-      return html`
-        <${KeeperRuntimePicker}
-          fullKey=${field.full_key}
-          control=${control}
-          choices=${kind.values}
-          value=${currentText}
-          saved=${serializeConfigValue(field.current_value)}
-          onPick=${edit}
-        />
       `
     case 'text':
       return html`
@@ -246,11 +235,6 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, p
           </div>
           ${copy.description && html`
             <div id=${`${target}-help`}><${MarkdownContent} class="kp-config-description" text=${copy.description} /></div>
-          `}
-          ${key === 'runtime.assignments.runtime' && html`
-            <a href=${`#${ROUTE.settings}?section=routing`} target="_blank" rel="noopener">
-              ${resolveCopy({ ko: '워크스페이스 라우팅 설정 ↗', en: 'Workspace routing settings ↗' })}
-            </a>
           `}
           ${key === 'keeper.board_interests' && html`
             <a href=${`#${ROUTE.settings}?section=board`} target="_blank" rel="noopener">

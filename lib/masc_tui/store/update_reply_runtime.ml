@@ -20,8 +20,7 @@ let matches form kind =
       | Nav.Task_cancel _ | Nav.Goal_drop _ | Nav.Schedule_form | Nav.Connector_form
       | Nav.Repo_add_form | Nav.Board_new_post | Nav.Board_goal_proposal
       | Nav.Goal_confirmation_proof | Nav.Memory_act_form | Nav.Wiki_edit_form
-      | Nav.Setup_account_key_form
-      | Nav.Setup_login_start_form | Nav.Ma_provider_login_form
+      | Nav.Ma_provider_login_form
       | Nav.Ma_provider_key_add_form | Nav.Ma_provider_key_replace_form _
       | Nav.Ma_provider_key_remove_confirm _ | Nav.Ma_provider_verify_form _
       | Nav.Ma_keeper_create_form | Nav.Ma_keeper_assign_form _
@@ -50,7 +49,7 @@ let form_error form detail (m : Model.t) =
   | Some _ | None -> m
 
 let fail ~now ~source ~context form err m =
-  let detail = Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err) in
+  let detail = Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err) in
   let next, cmds =
     Update_incident.record_http_incident ~now ~source ~context err (form_error form detail m)
   in
@@ -129,7 +128,7 @@ let browser ~now ~label result (m : Model.t) =
         if recp.ok then close Browser m, Model.Toast_success, label
         else
           let clean =
-            Chat_transcript.scrub_secrets_in_text
+            Chat_secrets.scrub_secrets_in_text
               (Option.value ~default:recp.summary recp.error)
           in
           ( form_error Browser clean m

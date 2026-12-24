@@ -11,10 +11,6 @@
 enabled = true
 
 [bootstrap]
-# Seconds the Keeper lifecycle listener waits before it tries again after an
-# iteration fails, so a subsystem that is down for a moment does not spin it.
-# At least 0.05. Read when the listener starts.
-listener_retry_interval_sec = 0.25
 # Seconds the server's startup watchdog waits without boot progress before it
 # ends the process, from 30 to 600.
 startup_stall_sec = 240.0
@@ -89,7 +85,8 @@ stall_retry_interval_sec = 10.0
 # keeps. A chat operation waiting on its checkpoint is not a restart and is
 # not counted.
 stall_retry_max = 10
-# Largest batch one Keeper cycle processes, from 10 to 2000.
+# Keeper queues one server maintenance pass recovers deliveries for, from 10
+# to 2000. It does not size a turn.
 batch_limit = 200
 # Sampling temperature a Keeper turn sends when neither its step nor the
 # catalog row of its model states one, from 0.0 to 2.0.
@@ -155,6 +152,19 @@ telemetry_max_bytes = 52428800
 # next fixed bound above it. judge, the model scripts/memory_os_judge_eval.py
 # asks, also belongs in this table.
 facts_max_bytes = 524288
+# Most unread turns one Librarian question carries, a positive integer; the
+# turns left are asked right after its commit. Over 6,328 readings from
+# 2026-11-25 to 2026-12-23 the Librarian wrote 17 to 21 facts per 100 turns
+# when it read up to 20 at a time, 11 at 21 to 60, 6 at 61 to 150 and 1 above
+# that. More than half of all turns had been read more than 20 at a time.
+read_max_turns = 20
+# Most bytes of its own facts a Keeper turn is given, the one seen last first,
+# a positive integer; the rest are found by keeper_memory_search. Of 110
+# searches four Keepers made from 2026-12-14 to 2026-12-22 for a fact that was
+# stored, a block of 8 KiB would have held 17 of the answers already, 16 KiB
+# 26, 32 KiB 44 and 64 KiB 68. A turn of 2026-12-23 would have carried about
+# 13,000 tokens of its own facts at 32 KiB and 4,100 at 8 KiB.
+digest_max_bytes = 32768
 # Whether a Keeper turn's prompt carries what memory recall found.
 recall = true
 # Whether the Librarian extracts memory after each Keeper turn.
@@ -214,25 +224,6 @@ concurrent = 8
 max_bytes = 20971520
 # Maximum video attachment payload size in bytes, at least 1 (50 MiB).
 max_video_bytes = 52428800
-
-[slack_guests]
-# A Keeper answers a Slack guest in a guest walk that keeps no session. masc
-# keeps each Slack thread's conversation and hands the newest of it to the
-# next walk. A row of the conversation is one exchange: a guest's message with
-# the Keeper's answer. history_exchanges is how many of the newest exchanges,
-# at least 1: up to twice as many messages. history_bytes is how many bytes of
-# them, at least 1, counted as the rows of the conversation file.
-# Exchanges leave from the oldest side and an exchange is never cut. A
-# sessionless input over the provider's limit is refused, not compacted, so the
-# byte bound keeps a few long exchanges from failing every later message of
-# the thread.
-history_exchanges = 10
-history_bytes = 32768
-# Guest walks that run at once in this server, at least 1. A guest walk waits
-# for the same account slot as its Keeper's own turns. Where a patch answers the
-# guests, its walk holds the slot here through its review, and waits for a
-# [patch_walks] slot while holding it.
-max_concurrent_walks = 2
 
 [patch_walks]
 # A patch cable runs a walk its patch names: a sessionless model request on the
@@ -334,11 +325,6 @@ pulse_interval_sec = 60.0
 # therefore synced no more often than its own sync_interval allows. Read when
 # the server starts.
 repo_sync_interval_sec = 300.0
-# Seconds a single /health?full=1 cache refresh attempt may take, at least 1.
-full_health_refresh_timeout_sec = 20.0
-# Consecutive /health?full=1 refresh failures before the critical counter
-# fires, at least 1.
-full_health_critical_failure_threshold = 5
 # Seconds between schedule runner due-row polls, at least 1. Stale detection
 # is derived as four times this interval.
 schedule_runner_interval_sec = 15.0
@@ -371,9 +357,6 @@ gc_space_overhead = 100
 # Maximum bytes the IDE workspace file endpoint serves or accepts in one
 # request, at least 1.
 workspace_file_max_read_bytes = 1048576
-# Failure-only retry cadence for operator snapshot and digest loops, in
-# seconds, from 10 to 600.
-refresh_interval_sec = 60.0
 # TTL in seconds for the Keeper list cache, 0 or more; 0 disables reuse.
 keeper_list_cache_ttl_sec = 2.0
 
@@ -519,6 +502,9 @@ tcp_listen_backlog = 128
 # Largest inbound connector message the channel gate admits, in bytes, at
 # least 1. MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH in the environment comes first.
 channel_gate_max_content_bytes = 262144
+# Local batching of Slack and Discord previews in seconds, strictly positive.
+# A provider Retry-After takes precedence. Final replies skip local batching.
+connector_preview_interval_sec = 1.0
 # Maximum HTTP request body size accepted by the server, in bytes, at least 1
 # (20 MiB). Oversized requests respond with 413 Payload Too Large.
 max_body_bytes = 20971520
@@ -588,26 +574,12 @@ control_command_timeout_sec = 5.0
 
 # Dashboard execution surface.
 [dashboard]
-# Seconds after a live Keeper's last action (its last tool call, or its last
-# heartbeat when it has none) at which the execution surface marks it with a
-# warning. At least 0.
+# Seconds a waiting Keeper with pending work may go without progress before the
+# composite view advises a diagnostic probe, measured since the latest of the
+# first queued source, this registration and the last turn progress. At least 0.
 keeper_action_stale_sec = 3600.0
-# Seconds one execution surface compute (light or parameterized) may take, at
-# least 5.
-execution_timeout_sec = 120.0
-# Seconds one execution-trust compute may take, at least 1. Keep it below the
-# 60 s trust refresh interval and below execution_timeout_sec.
-execution_trust_timeout_sec = 30.0
-# Seconds one full shell render may take, at least 1.
+# Seconds one build of the Shell snapshot may take, at least 1.
 shell_timeout_sec = 16.0
-# Seconds one light shell render may take, at least 0.5. Keep it below
-# shell_timeout_sec.
-shell_light_timeout_sec = 8.0
-# The shell pre-warm at server start: seconds its render may take, at least 1,
-# and seconds the whole pre-warm may take, at least 5. Keep the outer budget
-# above the inner one so a slow render ends as a render timeout.
-shell_prewarm_inner_timeout_sec = 30.0
-shell_prewarm_outer_timeout_sec = 35.0
 # How many of the newest access changes (who changed whose access: invites,
 # Admin grants, disabling, deleting, permission sets) the server keeps in
 # memory for the Account activity tab, at least 1. Older changes stay in the
@@ -767,7 +739,7 @@ enabled = false
 # SSH remote execution endpoint registry: configure under [exec.ssh.endpoints.<name>]
 # (see docs/operations/ssh-endpoints-runbook.md).
 
-# Connectors: trigger_policy in {"mention_or_thread", "mention_only", "all", "user_only:<id>"}.
+# Connectors: trigger_policy in {"mention_or_thread", "mention_only", "all"}; [discord] also takes "user_only:<id>".
 # enabled = false keeps a connector from starting. A workspace file that leaves
 # a key out reads the value here.
 [discord]
@@ -777,6 +749,14 @@ trigger_policy = "mention_or_thread"
 [slack]
 enabled = true
 trigger_policy = "mention_or_thread"
+
+# Seconds between WebSocket Pings on each Slack Socket Mode connection, more
+# than 0. Slack answers a Ping with a Pong. When this long passes after a Ping
+# with no frame from Slack, masc drops the connection and opens a new one. A
+# connection left on an address this host no longer has (a new Wi-Fi or DHCP
+# address) otherwise stays open and hears nothing. Each tick sends one small
+# frame per Slack app.
+ping_interval_sec = 30.0
 
 [telegram]
 enabled = true
@@ -829,14 +809,6 @@ read_timeout_sec = 15.0
 # usage_timeout_seconds = 10
 
 [slack_socket]
-# Seconds between WebSocket Pings on each Slack Socket Mode connection, more
-# than 0. Slack answers a Ping with a Pong. When this long passes after a Ping
-# with no frame from Slack, masc drops the connection and opens a new one. A
-# connection left on an address this host no longer has (a new Wi-Fi or DHCP
-# address) otherwise stays open and hears nothing. Each tick sends one small
-# frame per Slack app.
-ping_interval_sec = 30.0
-
 # Seconds masc waits before it opens a Slack Socket Mode connection again,
 # the first time, more than 0. Each wait after that is twice the one before,
 # up to reconnect_max_wait_sec; a connection that says hello starts again
@@ -850,6 +822,18 @@ reconnect_first_wait_sec = 1.0
 # than this makes every wait this long. A reconnect's random 75% to 125% can
 # stretch one wait to 125% of this.
 reconnect_max_wait_sec = 30.0
+
+[discord_files]
+# Seconds all the files of one message sent to a Keeper on Discord may take to
+# be found and downloaded, more than 0. The files share this time: a file still
+# unread when it runs out reaches the Keeper as a line that names it as not
+# read. A large video needs more time than a picture.
+download_deadline_sec = 10.0
+
+# Seconds each Discord file or voice message request may take, more than 0.
+# One request includes the message, all its files and Discord's response.
+# Raise this for large files on a slow connection.
+upload_timeout_sec = 10.0
 
 [slack_files]
 # Seconds all the files of one message sent to a Keeper on Slack may take to
@@ -911,17 +895,14 @@ context_max_entries = 1024
 operator_keepers = "admins"
 
 # ── Fusion 패널+심판 심의 ────────────────────────────────────────────
-# masc_fusion 도구의 out-of-band 심의 루프 설정. 이 seed 는 기본으로 켠다.
-# [fusion] 섹션이 없거나 enabled=false면 masc_fusion 호출은 게이트에서
-# Deny로 즉시 반환되고 모델을 호출하지 않는다.
+# 패치베이의 Fusion 모듈(`fusion:<프리셋>`)이 쓰는 설정. 이 seed 는 기본으로 켠다.
+# [fusion] 섹션이 없거나 enabled=false면 케이블이 부른 심의는 모델을 호출하지
+# 않고 거절된다.
 #
 # 패널과 심판 자리에는 순서 이름을 적는다. 심판은 패널 답변을 종합한다.
 # 자리마다 다른 모델을 쓰려면 [runtime.orders] 에 순서를 더 만들어 그 이름을 적는다.
 [fusion]
 enabled = true
-default_preset = "trio"
-# staged_judge_of_judges의 고정 reducer group 크기.
-staged_judge_group_size = 3
 
 # 패널 프리셋. 패널 답변은 free text다. 2026-07-01 사고(ollama.com cloud가 json_schema를
 # 조용히 무시 → 패널 전멸) 이후 패널의 provider-native structured output 요구는 제거됐다
@@ -955,12 +936,10 @@ answer. Respond with ONLY the requested JSON object, no prose and no code fences
 # 패널/심판에 MASC web_search/web_fetch 도구를 주입할지 여부.
 web_tools = false
 
-# ── JoJ-capable preset (judge-of-judges) ────────────────────────────────────
-# masc_fusion topology="judge_of_judges"는 preset에 1차 심판 >= 2명을 요구한다
-# (fusion_orchestrator.run_judge_of_judges). trio는 단일 judge라 JoJ 호출이 항상
-# "requires >= 2 judges"로 fail-closed된다 → 키퍼가 JoJ topology를 쓸 수 없었다.
-# quorum은 서로 다른 렌즈(evidence/coverage)의 1차 심판 2명을 두고, meta judge(judge=)가
-# 두 종합을 재조정한다. 키퍼 사용: masc_fusion preset="quorum" topology="judge_of_judges".
+# ── 1차 심판을 둔 preset ─────────────────────────────────────────────────────
+# quorum은 서로 다른 렌즈(evidence/coverage)의 1차 심판 2명과, 두 종합을 재조정하는
+# 심판(judge=)을 둔다. 1차 심판은 패치베이에서 자리를 배선한 심의에서만 돈다.
+# 배선이 없는 심의는 judge= 하나가 패널 답변을 바로 종합한다.
 # No panel or judge runtime below needs a supports-structured-output
 # declaration: the wire carries no schema at all (fusion_judge.ml strips the
 # response format before dispatch), and the output contract lives in the
@@ -968,8 +947,6 @@ web_tools = false
 # re-probe: ollama.com cloud ignores json_schema on both /v1 and /api/chat).
 # Distinct labels preserve lens identity; judges on different models keep their
 # lenses more independent.
-# staged_judge_of_judges는 [fusion].staged_judge_group_size(=3)의 정확한 배수
-# 그룹을 요구하므로 quorum(2 judges)은 비대상 — 별도 preset 필요.
 [fusion.presets.quorum]
 panel = ["main"]
 panel_system_prompt = """
@@ -988,11 +965,11 @@ one resolved answer. Respond with ONLY the requested JSON object, no prose and n
 """
 web_tools = false
 
-# 1차 심판 — 서로 다른 렌즈로 패널을 독립 종합한다 (JoJ requires >= 2).
+# 1차 심판 — 서로 다른 렌즈로 패널을 독립 종합한다.
 # label이 정체성을 주므로 distinct lens는 distinct identity가 된다 (Duplicate_judge 회피).
 # Panel and judge runtimes need no structured-output declaration — see the
 # preset comment above. The panel and the judges call one order here; distinct
-# labels still preserve lens identity for judge-of-judges routing.
+# labels still preserve lens identity.
 [[fusion.presets.quorum.judges]]
 model = "main"
 label = "evidence"
@@ -1013,23 +990,13 @@ spots and unique insights, and prefer the most complete resolution. \
 Respond with ONLY the requested JSON object, no prose and no code fences.
 """
 
-# ── Staged-JoJ-capable preset (staged_judge_of_judges) ───────────────────────
-# staged_judge_of_judges는 judge 수가 [fusion].staged_judge_group_size(=3)의
-# 정확한 배수이면서 group_size*2(=6) 이상이어야 한다 (fusion_policy.staged_judge_groups).
-# 지금까지 충족 preset이 0이라 topology가 도구 스키마에 노출되고도 모든 호출이
-# config 에러로 fail-closed되는 죽은 옵션이었다. council은 6개 lens 심판을
-# 3개씩 2 stage로 나눈다: stage 1 = evidence/coverage/risk, stage 2 =
-# feasibility/simplicity/adversarial. 각 stage meta가 그룹 종합을 만들고 최종
-# meta judge(judge=)가 stage 종합들을 재조정한다. label이 정체성을 주므로
-# 같은 모델이 다른 lens로 반복 등장해도 Duplicate_judge가 아니다 (quorum 주석과
-# 동일 계약). 심판 런타임은 supports-structured-output 선언이 필요 없다 — wire 는
-# schema 를 싣지 않고 계약은 프롬프트 asset(fusion.judge.output)과 strict parser 가
-# 진다(2026-08-29 재실측).
-# 비용/지연: LLM 호출 10회(panel 1 + 1차 심판 6 + stage meta 2 + 최종 meta 1).
-# 실행은 4단 순차 파이프라인(panel → 1차 심판 병렬 → stage meta 병렬 → 최종
-# meta, fusion_orchestrator run_staged_judge_of_judges)이며 각 단의 경과 시간은 관측된다.
-# 키퍼 사용: masc_fusion preset="council" topology="staged_judge_of_judges"
-# (judge_of_judges topology도 동일 preset으로 사용 가능 — 6 lens 병렬 후 meta).
+# ── 렌즈가 여섯인 preset ─────────────────────────────────────────────────────
+# council은 1차 심판 6명(evidence/coverage/risk/feasibility/simplicity/adversarial)과,
+# 그 종합을 재조정하는 심판(judge=)을 둔다. label이 정체성을 주므로 같은 모델이 다른
+# lens로 반복 등장해도 Duplicate_judge가 아니다. 심판 런타임은 supports-structured-output
+# 선언이 필요 없다 — wire 는 schema 를 싣지 않고 계약은 프롬프트 asset(fusion.judge.output)과
+# strict parser 가 진다(2026-08-29 재실측).
+# 비용: 자리를 모두 배선하면 LLM 호출 8회(panel 1 + 1차 심판 6 + 심판 1).
 [fusion.presets.council]
 panel = ["main"]
 panel_system_prompt = """
@@ -1039,12 +1006,11 @@ own view.
 """
 judge = "main"
 judge_system_prompt = """
-You are the meta-judge. You are given stage syntheses, each produced by a group \
-of judges evaluating the same panel of model answers through different lenses. \
-Reconcile them: where the stages agree, state the consensus; where they diverge, \
-adjudicate with reasons; surface any blind spot that a single stage missed. \
-Produce one resolved answer. Respond with ONLY the requested JSON object, no \
-prose and no code fences.
+You are the meta-judge. You are given several independent judge syntheses of the \
+same panel of model answers, each produced through a different evaluative lens. \
+Reconcile them: where the judges agree, state the consensus; where they diverge, \
+adjudicate with reasons; surface any blind spot that a single lens missed. Produce \
+one resolved answer. Respond with ONLY the requested JSON object, no prose and no code fences.
 """
 web_tools = false
 

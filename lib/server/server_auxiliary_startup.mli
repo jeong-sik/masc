@@ -5,40 +5,26 @@
 type component =
   | Ready_notification
   | Scheduler_probe
-  | Full_health_refresh
   | Heap_roots
   | Owner_lanes
   | Discord_gateway
-  | Slack_guest_runner
   | Slack_gateway
   | Imessage_gateway
   | Telegram_gateway
   | Startup_banner
-  | Execution_refresh
-  | Transport_health_refresh
-  | Execution_trust_refresh
-  | Operator_snapshot_refresh
-  | Operator_digest_refresh
-  | Shell_prewarm
+  | Task_history_prewarm
 
 type starts =
   { ready_notification : unit -> unit
   ; scheduler_probe : unit -> unit
-  ; full_health_refresh : unit -> unit
   ; heap_roots : unit -> unit
   ; owner_lanes : unit -> unit
   ; discord_gateway : unit -> unit
-  ; slack_guest_runner : unit -> unit
   ; slack_gateway : unit -> unit
   ; imessage_gateway : unit -> unit
   ; telegram_gateway : unit -> unit
   ; startup_banner : unit -> unit
-  ; execution_refresh : unit -> unit
-  ; transport_health_refresh : unit -> unit
-  ; execution_trust_refresh : unit -> unit
-  ; operator_snapshot_refresh : unit -> unit
-  ; operator_digest_refresh : unit -> unit
-  ; shell_prewarm : unit -> unit
+  ; task_history_prewarm : unit -> unit
   }
 
 type failure = private

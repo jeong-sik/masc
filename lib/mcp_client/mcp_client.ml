@@ -145,6 +145,13 @@ type era = Legacy | Modern
 type catalog_binding = { input_schema : Yojson.Safe.t; read_only : bool option }
 type catalog_authority = Unbound | Bound of catalog_binding option
 
+module Schema = Mcp_client_schema
+
+type catalog =
+  { ordered : tool list
+  ; by_name : (string, tool * Schema.t) Hashtbl.t
+  }
+
 type request_ids =
   { list_used : bool Atomic.t
   ; call_used : bool Atomic.t
@@ -170,7 +177,7 @@ type t = {
   (* Each verified list-change notification rotates this cell. An
      enumeration started earlier can only publish to the retired cell,
      including when it started with an empty cache. *)
-  tools : tool list option Atomic.t Atomic.t;
+  tools : catalog option Atomic.t Atomic.t;
   request_ids : request_ids;
   changes : Mcp_client_listen.capabilities;
   offers : Mcp_client_offer.features;
@@ -181,7 +188,7 @@ let session_id t = t.session
 let cached_tools t =
   let generation = Atomic.get t.tools in
   let cached = Atomic.get generation in
-  if generation == Atomic.get t.tools then cached else None
+  if generation == Atomic.get t.tools then Option.map (fun c -> c.ordered) cached else None
 
 open Result.Syntax
 
@@ -238,29 +245,37 @@ let member key json =
 let unique_member key json =
   match json with
   | `Assoc fields ->
-    (match List.filter_map (fun (name, value) -> if String.equal name key then Some value else None) fields with
-     | [] -> Ok None
-     | [ value ] -> Ok (Some value)
-     | _ :: _ :: _ -> Error (malformed ("the response repeats " ^ key)))
+    (match String_assoc.find key fields with
+     | Missing -> Ok None
+     | One value -> Ok (Some value)
+     | Duplicate -> Error (malformed ("the response repeats " ^ key)))
   | _ -> Error (malformed "the result is not an object")
 
-let result_of_rpc ~id json =
-  let* version = unique_member "jsonrpc" json in
-  let* response_id = unique_member "id" json in
-  let* result = unique_member "result" json in
-  let* error = unique_member "error" json in
-  match version, response_id, result, error with
-  | Some (`String "2.0"), Some (`Int actual), Some (`Assoc _ as result), None
-    when actual = id -> Ok result
-  | Some (`String "2.0"), Some (`Int actual), None, Some error when actual = id ->
-    let* code = unique_member "code" error in
-    let* message = unique_member "message" error in
-    let* data = unique_member "data" error in
+(* The wire selector has matched the JSON-RPC envelope and its request id.
+   A malformed reply to this request carries different evidence from silence. *)
+type rpc_failure = Failed of error | Conflicting of error
+
+let selected_result ~refused ~status ~success response =
+  match member "result" response, member "error" response with
+  | Some (`Assoc _ as result), None -> if success then Ok result else refused ()
+  | None, Some error ->
+    let field key =
+      unique_member key error |> Result.map_error (fun error -> Conflicting error)
+    in
+    let* code = field "code" in
+    let* message = field "message" in
+    let* data = field "data" in
     (match code, message with
      | Some (`Int code), Some (`String message) ->
-       Error (Rpc { code; message = Server_text.of_string message; data; http_status = None })
-     | _ -> Error (malformed "the JSON-RPC error has no valid code or message"))
-  | _ -> Error (malformed "the JSON-RPC response does not match the request")
+       if success || (status = 400 && List.mem code
+             [ -32700; -32600; -32601; -32602; -32603; -32020; -32021; -32022 ])
+          || (status = 404 && code = -32601)
+       then
+         let http_status = if success then None else Some status in
+         Error (Failed (Rpc { code; message = Server_text.of_string message; data; http_status }))
+       else refused ()
+     | _ -> Error (Conflicting (malformed "the JSON-RPC error has no valid code or message")))
+  | _ -> Error (Conflicting (malformed "the JSON-RPC result is not an object"))
 
 let headers_for t ~include_protocol_version ~method_ ~name ~extra_headers =
   [ "Content-Type", "application/json"
@@ -410,7 +425,7 @@ let listen ~transport ~max_frame_bytes ~resources ~on_closing ~on_event t =
     in
     Feed.run ~transport ~max_frame_bytes ~url:t.url ~headers ~body ~id ~requested ~on_closing ~on_event:deliver
 
-let rpc ?deadline ?(capabilities = `Assoc []) ~extra_headers ~post t ~include_protocol_version ~id ~method_ ~params =
+let rpc_attempt ?discovery_version ?deadline ?(capabilities = `Assoc []) ~extra_headers ~post t ~include_protocol_version ~id ~method_ ~params =
   let name =
     match method_ with
     | "tools/call" | "prompts/get" -> (match member "name" params with Some (`String name) -> Some name | _ -> None)
@@ -420,34 +435,32 @@ let rpc ?deadline ?(capabilities = `Assoc []) ~extra_headers ~post t ~include_pr
   let body = rpc_body t ~capabilities ~id ~method_ ~params in
   let* response =
     send_request ?deadline ~post t ~include_protocol_version ~method_ ~name ~extra_headers ~body
+    |> Result.map_error (fun error -> Failed error)
   in
-  if answered response
-  then
-    let* json =
-      Mcp_transport_protocol.decode_http_response ~id:(`Int id)
-        ~headers:response.Masc_http_client.headers response.body
-      |> Result.map_error (fun detail -> malformed detail)
-    in
-    let* result = result_of_rpc ~id json in
-    Ok (response, result)
+  let status = response.Masc_http_client.status in
+  let success = answered response in
+  let refused () = Error (Failed (refusal response)) in
+  if not success && not (t.era = Modern && (status = 400 || status = 404)) then refused ()
   else
-    (* A 400 or 404 can carry a JSON-RPC error. It is read from the whole
-       body, before [refusal] cuts it. *)
-    match response.Masc_http_client.status, t.era with
-    | ((400 | 404) as status), Modern ->
-      (match Yojson.Safe.from_string response.Masc_http_client.body with
-       | json ->
-         (match result_of_rpc ~id json with
-          | Error (Rpc { code; message; data; _ })
-            when (status = 400 && List.mem code
-                    [ -32700; -32600; -32601; -32602; -32603; -32020; -32021; -32022 ])
-                 || (status = 404 && code = -32601) ->
-            Error (Rpc { code; message; data; http_status = Some status })
-          | Ok _ | Error (Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Rpc _
-                          | Input_required _ | Tool_schema_changed | Tool_not_in_catalog | Before_tool_call _ | Malformed _) ->
-            Error (refusal response))
-       | exception Yojson.Json_error _ -> Error (refusal response))
-    | _, (Legacy | Modern) -> Error (refusal response)
+    let module Wire = Mcp_transport_protocol in
+    (* Earlier peers can return a JSON-RPC refusal without a media type.
+       Read the whole reply before [refusal] truncates an HTTP diagnostic. *)
+    let headers =
+      if success || Wire.Http_negotiation.response_media response.headers <> None
+      then response.headers
+      else [ "content-type", "application/json" ]
+    in
+    let discovery_version = if status = 400 then discovery_version else None in
+    match Wire.select_http_reply ?discovery_version ~id:(`Int id) ~headers response.body with
+    | No_reply detail -> if success then Error (Failed (malformed detail)) else refused ()
+    | Conflicting_reply detail -> Error (Conflicting (malformed detail))
+    | Selected json ->
+      let* result = selected_result ~refused ~status ~success json in
+      Ok (response, result)
+
+let rpc ?deadline ?capabilities ~extra_headers ~post t ~include_protocol_version ~id ~method_ ~params =
+  rpc_attempt ?deadline ?capabilities ~extra_headers ~post t ~include_protocol_version ~id ~method_ ~params
+  |> Result.map_error (function Failed error | Conflicting error -> error)
 
 let notify ~post t ~method_ =
   let body =
@@ -515,7 +528,8 @@ let connect_legacy ~client_info ~user_agent ~post ~url ~authorization () =
      this build does not know is refused here rather than being talked to in
      a dialect neither side agreed on. *)
   let* protocol_version =
-    match member "protocolVersion" result with
+    let* version = unique_member "protocolVersion" result in
+    match version with
     | Some (`String version) when accepts_initialize_answer version -> Ok version
     | Some (`String version) ->
       Error
@@ -534,57 +548,80 @@ let connect_legacy ~client_info ~user_agent ~post ~url ~authorization () =
   let* () = notify ~post connected ~method_:"notifications/initialized" in
   Ok connected
 
+let preferred_modern_version available =
+  List.find_opt
+    (fun version ->
+       Mcp_transport_protocol.is_stateless_protocol_version version && available version)
+    Mcp_transport_protocol.supported_protocol_versions
+
+type negotiation = Stateless of string | Initialize | No_match | Invalid_versions
+
+(* Discovery and a version refusal express the same choice. Only a refusal
+   excludes modern versions we have already tried. *)
+let select_protocol ~tried versions =
+  let rec collect available = function
+    | `String version :: rest -> collect (version :: available) rest
+    | _ :: _ -> Invalid_versions
+    | [] ->
+      (match preferred_modern_version (fun v -> List.mem v available && not (List.mem v tried)) with
+       | Some version -> Stateless version
+       | None when List.exists accepts_initialize_answer available -> Initialize
+       | None -> No_match)
+  in
+  collect [] versions
+
 let probe ~client_info ~user_agent ~post ~url ~authorization ~legacy_fallback =
   let fallback () = Ok None in
   let ambiguous error = if legacy_fallback then fallback () else Error error in
-  let modern_version =
-    List.find_opt Mcp_transport_protocol.is_stateless_protocol_version
-      Mcp_transport_protocol.supported_protocol_versions
-  in
-  match modern_version with
+  match preferred_modern_version (fun _ -> true) with
   | None -> fallback ()
   | Some initial_version ->
     let rec probe version tried =
     let opening = { url; authorization; session = None; protocol_version = version; era = Modern; client_info; user_agent; tools = Atomic.make (Atomic.make None); request_ids = request_ids (); changes = Mcp_client_listen.none; offers = Mcp_client_offer.no_features } in
-    match rpc ~extra_headers:[] ~post opening ~include_protocol_version:true ~id:1
+    match rpc_attempt ~discovery_version:version ~extra_headers:[] ~post opening ~include_protocol_version:true ~id:1
             ~method_:"server/discover" ~params:(`Assoc []) with
     | Ok (_, result) ->
-      (match member "supportedVersions" result with
+      let* supported = unique_member "supportedVersions" result in
+      (match supported with
        | Some (`List versions) ->
-         let* () =
-           match member "resultType" result, member "capabilities" result with
-           | Some (`String "complete"), Some (`Assoc _) -> Ok ()
-           | _ -> Error (malformed "server/discover returned an invalid result")
-         in
-         let versions = List.filter_map (function `String v -> Some v | _ -> None) versions in
-         (match List.find_opt
-                  (fun v -> Mcp_transport_protocol.is_stateless_protocol_version v
-                            && List.mem v versions)
-                  Mcp_transport_protocol.supported_protocol_versions with
-          | Some protocol_version -> Ok (Some { opening with protocol_version; changes = Mcp_client_listen.offered result; offers = Mcp_client_offer.features_of_result result })
-          | None when List.exists accepts_initialize_answer versions -> fallback ()
-          | None -> Error (malformed "the server offers no supported MCP version"))
-       | Some _ | None -> ambiguous (malformed "server/discover returned no supportedVersions"))
-    | Error (Rpc { code = -32022; data; _ } as error) ->
-      (match Option.bind data (member "supported") with
-       | Some (`List versions) ->
-         let versions = List.filter_map (function `String v -> Some v | _ -> None) versions in
-         (match List.find_opt
-                  (fun v -> Mcp_transport_protocol.is_stateless_protocol_version v
-                            && List.mem v versions && not (List.mem v tried))
-                  Mcp_transport_protocol.supported_protocol_versions with
-          | Some next -> probe next (next :: tried)
-          | None when List.exists accepts_initialize_answer versions -> fallback ()
-          | None -> Error error)
-       | Some _ | None -> Error error)
-    | Error (Rpc { code = (-32020 | -32021); _ } as error) -> Error error
-    | Error (Rpc { code = -32601; http_status = Some 404; _ } as error) -> Error error
-    | Error (Rpc { code = -32601; _ }) -> fallback ()
-    | Error ((Http { status = (400 | 404); _ } | Rpc _ | Malformed _) as error) -> ambiguous error
-    (* An unsent probe is not a refusal of the probe: asking again in the
-       older handshake would meet the same endpoint failure. *)
-    | Error ((Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Input_required _
-             | Tool_schema_changed | Tool_not_in_catalog | Before_tool_call _) as error) -> Error error
+         let* result_type = unique_member "resultType" result in
+         let* capabilities = unique_member "capabilities" result in
+         (match result_type, capabilities with
+          | Some (`String "complete"), Some (`Assoc _) ->
+            (match select_protocol ~tried:[] versions with
+             | Stateless protocol_version ->
+               Ok (Some { opening with protocol_version
+                         ; changes = Mcp_client_listen.offered result
+                         ; offers = Mcp_client_offer.features_of_result result })
+             | Initialize -> fallback ()
+             | No_match -> Error (malformed "the server offers no supported MCP version")
+             | Invalid_versions -> Error (malformed "server/discover has a non-string version"))
+          | _ -> Error (malformed "server/discover returned an invalid result"))
+       | Some _ -> Error (malformed "server/discover has a non-list supportedVersions")
+       | None -> ambiguous (malformed "server/discover returned no supportedVersions"))
+    | Error (Conflicting error) -> Error error
+    | Error (Failed error) ->
+      match error with
+      | Rpc { code = -32022; data = Some (`Assoc fields); _ } ->
+        let requested =
+          match String_assoc.find "requested" fields with
+          | Missing -> true
+          | One (`String requested) -> String.equal requested version
+          | Duplicate | One _ -> false
+        in
+        (match String_assoc.unique "supported" fields with
+         | Some (`List versions) when requested ->
+           (match select_protocol ~tried versions with
+            | Stateless next -> probe next (next :: tried)
+            | Initialize -> fallback ()
+            | No_match | Invalid_versions -> Error error)
+         | Some _ | None -> Error error)
+      | Rpc { code = (-32020 | -32021 | -32022); _ }
+      | Rpc { code = -32601; http_status = Some 404; _ } -> Error error
+      | Rpc { code = -32601; _ } -> fallback ()
+      | Http { status = (400 | 404); _ } | Rpc _ | Malformed _ -> ambiguous error
+      | Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Input_required _
+      | Tool_schema_changed | Tool_not_in_catalog | Before_tool_call _ -> Error error
     in
     probe initial_version [ initial_version ]
 
@@ -620,199 +657,33 @@ let connect_anonymous ?(client_name = default_client_name)
   connect_with ~client_name ~client_title ~user_agent ~post ~url
     ~authorization:Anonymous ()
 
-type header_kind = Header_string | Header_integer | Header_boolean
-
-type header_binding = { header_name : string; path : string list; kind : header_kind }
-
-let valid_header_name name =
-  let token_char = function
-    | 'a'..'z' | 'A'..'Z' | '0'..'9'
-    | '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '-' | '.'
-    | '^' | '_' | '`' | '|' | '~' -> true
-    | _ -> false
-  in
-  String.length name > 0 && String.for_all token_char name
-
-(* Only a chain of [properties] reaches a header annotation. The other
-   JSON Schema keywords below contain schemas too, but cannot create a
-   statically addressable argument path. Literal data such as [default] or
-   [examples] is not interpreted as a schema. *)
-let header_bindings schema =
-  let schema_fields =
-    [ "items"; "contains"; "additionalProperties"; "unevaluatedProperties";
-      "propertyNames"; "not"; "if"; "then"; "else"; "contentSchema";
-      "unevaluatedItems"; "additionalItems" ]
-  in
-  let schema_arrays = [ "allOf"; "anyOf"; "oneOf"; "prefixItems" ] in
-  let schema_maps = [ "$defs"; "definitions"; "patternProperties"; "dependentSchemas"; "dependencies" ] in
-  let rec scan reachable path bindings json =
-    match json with
-    | `Assoc fields ->
-      let* bindings =
-        match List.assoc_opt "x-mcp-header" fields with
-        | None -> Ok bindings
-        | Some (`String header_name) when reachable && path <> [] && valid_header_name header_name ->
-          let* kind =
-            match List.assoc_opt "type" fields with
-            | Some (`String "string") -> Ok Header_string
-            | Some (`String "integer") -> Ok Header_integer
-            | Some (`String "boolean") -> Ok Header_boolean
-            | Some _ | None -> Error "a header parameter must have a primitive type"
-          in
-          if List.exists
-               (fun binding -> String.equal (String.lowercase_ascii binding.header_name)
-                   (String.lowercase_ascii header_name)) bindings
-          then Error "duplicate x-mcp-header name"
-          else Ok ({ header_name; path; kind } :: bindings)
-        | Some _ -> Error "invalid or unreachable x-mcp-header annotation"
-      in
-      List.fold_left
-        (fun accumulated (key, value) ->
-          let* bindings = accumulated in
-          if String.equal key "properties" then
-            (match value with
-             | `Assoc properties ->
-               List.fold_left
-                 (fun acc (property, child) ->
-                   let* bindings = acc in
-                   scan reachable (path @ [ property ]) bindings child)
-                 (Ok bindings) properties
-             | _ -> Ok bindings)
-          else if List.mem key schema_fields then scan false path bindings value
-          else if List.mem key schema_arrays then
-            (match value with
-             | `List children ->
-               List.fold_left (fun acc child -> let* bindings = acc in scan false path bindings child)
-                 (Ok bindings) children
-             | _ -> Ok bindings)
-          else if List.mem key schema_maps then
-            (match value with
-             | `Assoc children ->
-               List.fold_left (fun acc (_, child) -> let* bindings = acc in scan false path bindings child)
-                 (Ok bindings) children
-             | _ -> Ok bindings)
-          else Ok bindings)
-        (Ok bindings) fields
-    | `List children ->
-      List.fold_left
-        (fun acc child -> let* bindings = acc in scan false path bindings child)
-        (Ok bindings) children
-    | _ -> Ok bindings
-  in
-  scan true [] [] schema
-
-let headers_for_arguments bindings arguments =
-  let rec at_path value = function
-    | [] -> Some value
-    | key :: rest -> Option.bind (member key value) (fun child -> at_path child rest)
-  in
-  let safe_integer value =
-    let bound = 9007199254740991L in
-    match Int64.of_string_opt value with
-    | Some number when Int64.compare number (Int64.neg bound) >= 0
-                       && Int64.compare number bound <= 0 -> Some (Int64.to_string number)
+let tool_of_json ~era json =
+  let open Option.Syntax in
+  let field key json = Result.to_option (unique_member key json) in
+  let* name = field "name" json in
+  let* name = match name with
+    | Some (`String name) when String.trim name <> "" -> Some name
     | Some _ | None -> None
   in
-  List.fold_left
-    (fun acc binding ->
-      let* headers = acc in
-      match at_path arguments binding.path with
-      | None | Some `Null -> Ok headers
-      | Some value ->
-        let converted =
-          match binding.kind with
-          | Header_string -> (match value with `String s -> Some s | _ -> None)
-          | Header_boolean -> (match value with `Bool b -> Some (string_of_bool b) | _ -> None)
-          | Header_integer ->
-            (match value with
-             | `Int i -> safe_integer (string_of_int i)
-             | `Intlit s -> safe_integer s
-             | `Float f when Float.is_finite f && Float.floor f = f
-                              && f >= -9007199254740991.
-                              && f <= 9007199254740991. -> Some (Printf.sprintf "%.0f" f)
-             | _ -> None)
-        in
-        (match converted with
-         | None -> Error ("invalid value for header parameter " ^ binding.header_name)
-         | Some value ->
-           Ok (("Mcp-Param-" ^ binding.header_name,
-                Mcp_transport_protocol.encode_header_value value) :: headers)))
-    (Ok []) bindings
-
-(* JSON objects are unordered. Duplicate keys are not an unambiguous schema
-   identity and therefore cannot authorize a routing decision. *)
-let rec same_json left right =
-  match left, right with
-  | `Assoc left_fields, `Assoc right_fields ->
-    let unique fields =
-      List.length fields = List.length (List.sort_uniq String.compare (List.map fst fields))
-    in
-    unique left_fields && unique right_fields
-    && List.length left_fields = List.length right_fields
-    && List.for_all
-         (fun (key, value) ->
-           match List.assoc_opt key right_fields with
-           | None -> false
-           | Some other -> same_json value other)
-         left_fields
-  | `List left_values, `List right_values ->
-    List.length left_values = List.length right_values
-    && List.for_all2 same_json left_values right_values
-  | `Int integer, `Intlit literal | `Intlit literal, `Int integer ->
-    Int64.of_string_opt literal = Some (Int64.of_int integer)
-  | `Int integer, `Float value | `Float value, `Int integer ->
-    Float.is_finite value && Float.floor value = value
-    && value >= -9007199254740991. && value <= 9007199254740991.
-    && Int64.of_float value = Int64.of_int integer
-  | `Intlit literal, `Float value | `Float value, `Intlit literal ->
-    Float.is_finite value && Float.floor value = value
-    && value >= -9007199254740991. && value <= 9007199254740991.
-    && Int64.of_string_opt literal = Some (Int64.of_float value)
-  | (`Assoc _ | `List _), _ | _, (`Assoc _ | `List _) -> false
-  | _ -> left = right
-
-let tool_of_json ~era json =
-  match unique_member "name" json, Mcp_output_contract.of_tool json with
-  | Ok (Some (`String name)), Some output when String.trim name <> "" ->
-    let description =
-      match member "description" json with
-      | Some (`String description) -> description
-      | Some _ | None -> ""
-    in
-    let input_schema =
-      match member "inputSchema" json with
-      | Some schema -> schema
-      (* A tool that declares no schema takes no arguments; saying so beats
-         handing a runtime a tool it cannot describe. *)
-      | None ->
-        (match era with
-         | Legacy -> `Assoc [ "type", `String "object"; "properties", `Assoc [] ]
-         | Modern -> `Null)
-    in
-    let read_only =
-      match member "annotations" json with
-      | None -> None
-      | Some annotations -> (
-        match annotations with
-        | `Assoc pairs -> (
-          match List.assoc_opt "readOnlyHint" pairs with
-          | Some (`Bool value) -> Some value
-          (* Present but not a boolean is the server saying something this
-             cannot read. Silence and nonsense both mean "did not say". *)
-          | Some _ | None -> None)
-        | _ -> None)
-    in
-    (match era with
-     | Legacy -> Some { name; description; input_schema; output; read_only }
-     | Modern ->
-       (match header_bindings input_schema with
-        | Error _ -> None
-        | Ok _ ->
-          (match input_schema with
-           | `Assoc fields when List.assoc_opt "type" fields = Some (`String "object") ->
-             Some { name; description; input_schema; output; read_only }
-           | _ -> None)))
-  | (Error _ | Ok _), _ -> None
+  let* output = Mcp_output_contract.of_tool json in
+  let* input = field "inputSchema" json in
+  let* input_schema = match input, era with
+    | Some schema, _ -> Some schema
+    | None, Legacy -> Some (`Assoc [ "type", `String "object"; "properties", `Assoc [] ])
+    | None, Modern -> None
+  in
+  let* prepared = Schema.prepare ~modern:(era = Modern) input_schema in
+  let* annotations = field "annotations" json in
+  let* hint = match annotations with
+    | Some (`Assoc _ as obj) -> field "readOnlyHint" obj
+    | Some _ | None -> Some None
+  in
+  let read_only = match hint with Some (`Bool b) -> Some b | Some _ | None -> None in
+  let description = match field "description" json with
+    | Some (Some (`String text)) -> text
+    | Some _ | None -> ""
+  in
+  Some ({ name; description; input_schema; output; read_only }, prepared)
 
 (* Revision 2026-07-28 gives every result a [resultType]; an earlier
    revision gives none. Only a complete result is read here. *)
@@ -823,64 +694,10 @@ let complete_result t ~method_ result =
   | Modern, None | (Legacy | Modern), Some _ ->
     Error (malformed (method_ ^ " did not return a complete result"))
 
-let list_tools_with_deadline ~post ~deadline t =
-  let generation = Atomic.get t.tools in
-  let current () =
-    if generation == Atomic.get t.tools then Ok ()
-    else Error (Transport "the remote tool list changed during discovery")
-  in
-  (* tools/call carries only a name. Count names before filtering out app-only
-     and malformed entries, including earlier pages of this enumeration. *)
-  let names = Hashtbl.create 32 in
-  let observe = function
-    | `Assoc fields ->
-        List.iter (function
-          | "name", `String name -> Hashtbl.replace names name (not (Hashtbl.mem names name))
-          | _ -> ()) fields
-    | _ -> () in
-  let rec pages cursor acc =
-    let* () = current () in
-    let params =
-      match cursor with
-      | None -> `Assoc []
-      | Some cursor -> `Assoc [ "cursor", `String cursor ]
-    in
-    let* _, result =
-      let id = next_request_id t.request_ids ~slot:t.request_ids.list_used ~primary:2 in
-      rpc ~deadline ~extra_headers:[] ~post t ~include_protocol_version:true ~id ~method_:"tools/list"
-        ~params
-    in
-    let* () = check_deadline deadline in
-    let* () = complete_result t ~method_:"tools/list" result in
-    let* rows =
-      let* tools = unique_member "tools" result in
-      match tools with
-      | Some (`List rows) -> Ok rows
-      | Some _ | None -> Error (malformed "the answer carries no tools list")
-    in
-    List.iter observe rows;
-    let acc = List.rev_append (List.filter_map (tool_of_json ~era:t.era) rows) acc in
-    let* next = unique_member "nextCursor" result in
-    match next with
-    | None | Some `Null -> Ok (List.rev acc)
-    | Some (`String next) ->
-      pages (Some next) acc
-    | Some _ -> Error (malformed "tools/list returned a non-string cursor")
-  in
-  let* tools = pages None [] in
-  let tools = List.filter (fun tool -> Hashtbl.find_opt names tool.name = Some true) tools in
-  let* () = check_deadline deadline in
-  Atomic.set generation (Some tools);
-  let* () = current () in
-  Ok tools
+let fresh_id t = Atomic.fetch_and_add t.request_ids.next 1
 
-let list_tools ~post t =
-  list_tools_with_deadline ~post ~deadline:(operation_deadline post) t
-
-let offers t = t.offers
-
-let ask ~post ~deadline t ~method_ ~params =
-  let id = Atomic.fetch_and_add t.request_ids.next 1 in
+let ask ~post ~deadline ?id t ~method_ ~params =
+  let id = match id with Some id -> id | None -> fresh_id t in
   let* _, result =
     rpc ~deadline ~extra_headers:[] ~post t ~include_protocol_version:true ~id ~method_ ~params
   in
@@ -888,55 +705,103 @@ let ask ~post ~deadline t ~method_ ~params =
   let* () = complete_result t ~method_ result in
   Ok result
 
-(* Every row is read, or the answer is refused naming the method: a list
-   with a row left out would look complete to the Keeper reading it. *)
-let rows_of ~method_ ~key ~read result =
+let rows_of ~method_ ~key result =
   let* rows = unique_member key result in
   match rows with
-  | Some (`List rows) ->
-    List.fold_right
-      (fun row acc ->
-        let* acc = acc in
-        match read row with
-        | Ok value -> Ok (value :: acc)
-        | Error detail -> Error (malformed (Printf.sprintf "%s: %s" method_ detail)))
-      rows (Ok [])
+  | Some (`List rows) -> Ok rows
   | Some _ | None -> Error (malformed (Printf.sprintf "%s carries no %s list" method_ key))
 
-(* Every page, under one operation deadline: a server that keeps handing out
-   cursors cannot hold the caller past it. *)
-let list_pages ~post t ~method_ ~key ~read =
-  let deadline = operation_deadline post in
-  let rec pages cursor acc =
-    let params =
-      match cursor with
-      | None -> `Assoc []
-      | Some cursor -> `Assoc [ "cursor", `String cursor ]
-    in
-    let* result = ask ~post ~deadline t ~method_ ~params in
-    let* rows = rows_of ~method_ ~key ~read result in
-    let acc = List.rev_append rows acc in
+(* Cursors are opaque. Only an absent or null cursor ends a listing.
+   All pages, including decoding and ordering the last one, share a deadline. *)
+let list_pages ~post ~deadline t ~method_ ~key ~next_id ~append =
+  let rec pages params acc =
+    let* id = next_id () in
+    let* result = ask ~post ~deadline ~id t ~method_ ~params in
+    let* rows = rows_of ~method_ ~key result in
     let* next = unique_member "nextCursor" result in
+    let* acc = append acc rows in
     match next with
-    | None | Some `Null -> Ok (List.rev acc)
-    | Some (`String next) -> pages (Some next) acc
+    | None | Some `Null ->
+      let ordered = List.rev acc in
+      let* () = check_deadline deadline in
+      Ok ordered
+    | Some (`String next) -> pages (`Assoc [ "cursor", `String next ]) acc
     | Some _ -> Error (malformed (method_ ^ " returned a non-string cursor"))
   in
-  pages None []
+  pages (`Assoc []) []
+
+let catalog_with_deadline ~post ~deadline t =
+  let generation = Atomic.get t.tools in
+  let current () =
+    if generation == Atomic.get t.tools then Ok ()
+    else Error (Transport "the remote tool list changed during discovery")
+  in
+  (* tools/call carries only a name. Count names before filtering out app-only
+     and malformed entries, including earlier pages of this enumeration. *)
+  let names = Hashtbl.create ~random:true 32 in
+  let observe = function
+    | `Assoc fields ->
+        List.iter (function
+          | "name", `String name -> Hashtbl.replace names name (not (Hashtbl.mem names name))
+          | _ -> ()) fields
+    | _ -> () in
+  let next_id () =
+    let* () = current () in
+    Ok (next_request_id t.request_ids ~slot:t.request_ids.list_used ~primary:2)
+  in
+  let append acc rows =
+    Ok (List.fold_left (fun acc row ->
+      observe row;
+      match tool_of_json ~era:t.era row with
+      | Some entry -> entry :: acc
+      | None -> acc) acc rows)
+  in
+  let* candidates =
+    list_pages ~post ~deadline t ~method_:"tools/list" ~key:"tools" ~next_id ~append
+  in
+  let by_name = Hashtbl.create ~random:true (List.length candidates) in
+  let ordered =
+    List.filter_map (fun ((tool, _) as entry) ->
+      if Hashtbl.find_opt names tool.name <> Some true then None
+      else (Hashtbl.add by_name tool.name entry; Some tool)) candidates
+  in
+  let catalog = { ordered; by_name } in
+  let* () = check_deadline deadline in
+  Atomic.set generation (Some catalog);
+  let* () = current () in
+  Ok catalog
+
+let list_tools ~post t =
+  Result.map (fun c -> c.ordered)
+    (catalog_with_deadline ~post ~deadline:(operation_deadline post) t)
+
+let offers t = t.offers
+
+(* Dropping a resource or prompt would expose a partial answer as complete. *)
+let read_rows_rev ~method_ ~read acc rows =
+  Mcp_client_offer.read_rows_rev ~read acc rows
+  |> Result.map_error (fun detail -> malformed (Printf.sprintf "%s: %s" method_ detail))
+
+let list_offers ~post t ~method_ ~key ~read =
+  list_pages ~post ~deadline:(operation_deadline post) t ~method_ ~key
+    ~next_id:(fun () -> Ok (fresh_id t)) ~append:(read_rows_rev ~method_ ~read)
 
 let list_resources ~post t =
-  list_pages ~post t ~method_:"resources/list" ~key:"resources"
+  list_offers ~post t ~method_:"resources/list" ~key:"resources"
     ~read:Mcp_client_offer.resource_of_json
 
 let read_resource ~post t ~uri =
   let method_ = "resources/read" in
-  let* result =
-    ask ~post ~deadline:(operation_deadline post) t ~method_ ~params:(`Assoc [ "uri", `String uri ])
-  in
-  rows_of ~method_ ~key:"contents" ~read:Mcp_client_offer.contents_of_json result
+  let deadline = operation_deadline post in
+  let* result = ask ~post ~deadline t ~method_ ~params:(`Assoc [ "uri", `String uri ]) in
+  let* rows = rows_of ~method_ ~key:"contents" result in
+  let* rev = read_rows_rev ~method_ ~read:Mcp_client_offer.contents_of_json [] rows in
+  let contents = List.rev rev in
+  let* () = check_deadline deadline in
+  Ok contents
 
 let list_prompts ~post t =
-  list_pages ~post t ~method_:"prompts/list" ~key:"prompts" ~read:Mcp_client_offer.prompt_of_json
+  list_offers ~post t ~method_:"prompts/list" ~key:"prompts" ~read:Mcp_client_offer.prompt_of_json
 
 let get_prompt ~post t ~name ~arguments =
   let method_ = "prompts/get" in
@@ -977,9 +842,9 @@ let call_tool_internal ~post ~deadline ~catalog_authority ~claim_send ~request_s
     | Legacy, Unbound ->
       (match Atomic.get generation with
        | None -> Ok ([], Mcp_output_contract.empty)
-       | Some tools ->
-         (match List.find_opt (fun item -> String.equal item.name name) tools with
-          | Some tool -> Ok ([], tool.output)
+       | Some catalog ->
+         (match Hashtbl.find_opt catalog.by_name name with
+          | Some (tool, _) -> Ok ([], tool.output)
           | None -> Error Tool_not_in_catalog))
     | (Legacy | Modern), (Unbound | Bound _) ->
       let* () =
@@ -987,28 +852,25 @@ let call_tool_internal ~post ~deadline ~catalog_authority ~claim_send ~request_s
         | Unbound | Bound (Some _) -> Ok ()
         | Bound None -> Error (malformed "the approval does not bind a tool schema")
       in
-      let* tools =
+      let* catalog =
         match refresh_catalog, Atomic.get generation with
-        | false, Some tools -> Ok tools
-        | true, (Some _ | None) | false, None -> list_tools_with_deadline ~post ~deadline t
+        | false, Some catalog -> Ok catalog
+        | true, (Some _ | None) | false, None -> catalog_with_deadline ~post ~deadline t
       in
-      (match List.find_opt (fun tool -> String.equal tool.name name) tools with
+      (match Hashtbl.find_opt catalog.by_name name with
        | None -> Error Tool_not_in_catalog
-       | Some tool ->
+       | Some (tool, prepared) ->
          let* () =
            match catalog_authority with
            | Unbound -> Ok ()
            | Bound (Some expected)
-             when same_json expected.input_schema tool.input_schema
+             when Schema.matches prepared expected.input_schema
                   && expected.read_only = tool.read_only -> Ok ()
            | Bound (Some _) -> Error Tool_schema_changed
            | Bound None -> Error (malformed "the approval does not bind a tool schema")
          in
-         let* headers = match t.era with
-           | Legacy -> Ok []
-           | Modern ->
-             let* bindings = Result.map_error (fun detail -> malformed detail) (header_bindings tool.input_schema) in
-             Result.map_error (fun detail -> malformed detail) (headers_for_arguments bindings arguments)
+         let* headers =
+           Result.map_error (fun detail -> malformed detail) (Schema.headers prepared arguments)
          in
          observe_tool tool;
          Ok (headers, tool.output))

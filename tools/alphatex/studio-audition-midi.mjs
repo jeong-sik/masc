@@ -1,9 +1,9 @@
-import { encodeMidiFile, importMidiSource, meterEvent, midiSourcePattern } from './midi-source.mjs'
-import { barSpan, meterSegments } from './meter-bars.mjs'
+import { encodeMidiFile, importMidiSource, midiSourcePattern } from './midi-source.mjs'
 
-// The browser's AlphaSynth handles keys, but ignores MIDI CC64. Move key
-// releases to pedal-up in the listening copy. Release a sustained copy before
-// a new attack on the same key so the later release cannot silence the new one.
+// A key that is let go while the pedal is down sounds until the pedal comes up. Its
+// release moves there in the listening copy, so each note says how long it sounds.
+// Release a sustained copy before a new attack on the same key so the later release
+// cannot silence the new one.
 function sustainEvents(performance) {
   const pedals = new Map(), events = []
   function release(pedal, key, tick) {
@@ -39,22 +39,14 @@ function sustainEvents(performance) {
   return events
 }
 
-// AlphaSynth's silent seek clears sounding voices. Rebase a private listening
-// copy to tick zero so a guitar note crossing the selection can be heard.
+// A song that begins at a place strikes no key that went down before it. Rebase a
+// private listening copy to tick zero so a guitar note crossing the selection can be
+// heard.
 export async function auditionMidi(bytes, { startTick, endTick }) {
   if (!Number.isSafeInteger(startTick) || startTick < 0 || !Number.isSafeInteger(endTick) || endTick <= startTick)
     throw new Error('Select an increasing range in whole MIDI ticks')
   const performance = midiSourcePattern(importMidiSource(bytes))
   if (performance.timing.kind !== 'ppq') throw new Error('Audition needs a musical tick clock')
-  const ppq = performance.timing.ppq, horizon = Math.max(performance.ticks, 4 * ppq)
-  if (endTick > horizon) {
-    const meters = performance.events.flatMap(event => {
-      const meter = meterEvent(event)
-      return meter ? [{ tick: event.tick, numerator: meter.numerator, denominator: meter.denominator }] : []
-    })
-    if (endTick > barSpan(horizon - 1, meterSegments(meters), ppq).end)
-      throw new Error('Select a range within the final bar of the song')
-  }
   const duration = endTick - startTick, wire = sustainEvents(performance)
   const entering = new Set(), closing = []
   const byId = new Map(wire.map(event => [event.id, event]))
@@ -89,7 +81,7 @@ export async function auditionMidi(bytes, { startTick, endTick }) {
     } else if (event.kind === 'channel') {
       const type = event.bytes[0] >> 4
       if (event.tick < startTick && (type === 8 || type === 9) && !entering.has(event.id)) continue
-    } else continue // The Studio browser synth accepts channel, tempo and meter events.
+    } else continue // The player takes channel, tempo and meter events.
     // Merge in performance order: a program/bend on another SMF track can
     // precede an entering attack, including several changes at one tick.
     append(event, Math.max(0, event.tick - startTick))

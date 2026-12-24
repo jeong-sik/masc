@@ -130,6 +130,12 @@ let test_an_account_is_told_from_the_others () =
   check (option string) "another key is another account" None
     (Option.map (fun (known : Schema.provider) -> known.id)
        (New_account.connected_already config second));
+  let capitals =
+    loaded
+      "[providers.GLM-Coding]\nprotocol = \"openai-compatible-http\"\nendpoint = \"http://127.0.0.1:1\"\n"
+  in
+  let beside = made "one beside it" (New_account.of_service capitals row ~label:None (Key_variable "B")) in
+  check string "a name in other letters is taken too" "glm-coding-2" (New_account.provider beside).id;
   let again = made "the first again" (New_account.of_service config row ~label:None (Key_variable "A")) in
   check (option string) "the same key is the account that is there" (Some "glm-coding")
     (Option.map (fun (known : Schema.provider) -> known.id)
@@ -143,6 +149,22 @@ let test_an_account_is_told_from_the_others () =
     (Runtime_service.name (Schema.service_of_provider provider));
   check bool "reached there" true
     (Schema.equal_transport provider.transport (Http "http://127.0.0.1:1234/v1"))
+;;
+
+(* [masc_file] calls its service without a step of an order, so a workspace
+   that has no account of it yet has to reach it all the same. *)
+let test_a_service_is_reached_before_it_is_connected () =
+  let address text service = New_account.address_of_service (loaded text) service in
+  check (result string string) "without an account, where a new one would be"
+    (Ok "https://api.deepseek.com")
+    (address "" (Http "deepseek"));
+  check (result string string) "an account says where it is"
+    (Ok "http://10.0.0.7:11434")
+    (address
+       "[providers.studio]\nprotocol = \"ollama-http\"\nendpoint = \"http://10.0.0.7:11434\"\ncatalog-provider = \"ollama\"\n"
+       (Http "ollama"));
+  check bool "a client of this computer has none" true
+    (Result.is_error (address "" Claude_code))
 ;;
 
 let test_a_wrong_row_says_where () =
@@ -172,6 +194,10 @@ let () =
             "an account is told from the others"
             `Quick
             test_an_account_is_told_from_the_others
+        ; test_case
+            "a service is reached before it is connected"
+            `Quick
+            test_a_service_is_reached_before_it_is_connected
         ; test_case "a wrong row says where" `Quick test_a_wrong_row_says_where
         ] )
     ]

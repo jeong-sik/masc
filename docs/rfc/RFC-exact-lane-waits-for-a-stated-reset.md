@@ -103,7 +103,7 @@ RFC-provider-path-rest §6 이 미룬 Phase 2 중 exact lane 부분이 이 문�
 |---|---|---|
 | Claude Code 거절 `Quota_spent { resets_at = Some _ }` | scope `Until` (`fusion_official_client.ml:609-610`) | 기다린다 |
 | HTTP 402 와 쓸 수 있는 retry hint | scope `Until` (`runtime_candidate_standing.ml:69-80`) | 기다린다 |
-| Muse 거절의 quota `resets_at_ms` | scope `Until` (`runtime_muse_usage.ml:10-12`) | 기다린다 |
+| Muse 거절의 `quota.resetsAtMs` | scope `Until` (`fusion_official_client.ml` 의 `standing_of_signal_refusal`, `keeper_acp_runtime.ml` 의 `wait_until_reset`) | 기다린다 |
 | Lane Add-on sampling 의 hard quota retry hint | scope `Until` (`server_lane_addon_sampling.ml:59-64`) | 기다린다 |
 | 계정 거절 뒤 사용량 읽기 `Spent_until t` (#41489, Ollama `/api/balance` 포함) | scope `Until` (`runtime_provider_usage_read.ml:574-598`) | 기다린다 |
 | 주기적 사용량 읽기의 완전한 보고에서 모델 호출 창 소진 | scope `Until` (`runtime_provider_usage_window.ml:950-957`, `runtime_provider_usage_read.mli:92-100`) | 기다린다 |

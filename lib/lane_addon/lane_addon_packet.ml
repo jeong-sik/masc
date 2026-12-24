@@ -1,13 +1,7 @@
 open Lane_addon_types
 open Result.Syntax
-let exact names = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = List.sort String.compare names -> Ok fields
-  | _ -> Error ("expected exactly fields: " ^ String.concat ", " names)
 let text = function `String value when String.trim value <> "" -> Ok value
   | _ -> Error "expected a non-blank string"
-let traverse f values =
-  List.fold_left (fun acc value -> let* acc = acc in let* value = f value in Ok (value :: acc))
-    (Ok []) values |> Result.map List.rev
 (* An artifact's media type picks, once, how the host retains its bytes: a PNG
    file, a WAV file, or the JSON blob every other artifact has always been
    (#49804). *)
@@ -17,14 +11,22 @@ let retained_as = function
   | "audio/wav" -> Wav_file
   | _ -> Json_blob
 let decode ?store json =
-  let* fields, packet_artifacts = match json with
-    | `Assoc fields when List.sort String.compare (List.map fst fields) = ["coverage"; "rows"] ->
-        Ok (fields, `List [])
-    | _ -> let* fields = exact ["rows"; "coverage"; "artifacts"] json in
-        Ok (fields, List.assoc "artifacts" fields) in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"Add-on packet"
+      ~required:["rows"; "coverage"]
+      ~optional:["artifacts"]
+      json
+  in
+  let packet_artifacts = Option.value (List.assoc_opt "artifacts" fields) ~default:(`List []) in
   let* artifacts = match packet_artifacts with
-    | `List values -> traverse (fun value ->
-        let* fields = exact ["id"; "mime_type"; "data_base64"] value in
+    | `List values -> Masc_result_list.map (fun value ->
+        let* fields =
+          Json_decode_fields.object_fields
+            ~context:"Add-on artifact"
+            ~required:["id"; "mime_type"; "data_base64"]
+            value
+        in
         let* id = text (List.assoc "id" fields) in
         let* mime = text (List.assoc "mime_type" fields) in
         let* encoded = match List.assoc "data_base64" fields with
@@ -49,10 +51,10 @@ let decode ?store json =
     | `Assoc fields as reference when not (List.mem_assoc "artifact_id" fields) -> Ok reference
     | _ -> Error "evidence requires an artifact_id or URI and SHA-256 reference" in
   let* rows = match List.assoc "rows" fields with
-    | `List values -> traverse (function
+    | `List values -> Masc_result_list.map (function
         | `Assoc fields ->
             let* evidence = match List.assoc_opt "evidence" fields with
-              | Some (`List references) -> traverse resolve references
+              | Some (`List references) -> Masc_result_list.map resolve references
               | _ -> Error "row evidence must be an array" in
             (* Replace only after checking duplicates; the ordinary row decoder
                must still see malformed producer fields. *)
@@ -66,5 +68,5 @@ let decode ?store json =
   let* () = match store, artifacts with
     | None, [] -> Ok ()
     | None, _ -> Error "artifact bytes require the host's owned artifact store"
-    | Some store, _ -> let* _ = traverse (fun (_, bytes, _, write) -> write store bytes) artifacts in Ok () in
+    | Some store, _ -> Masc_result_list.iter (fun (_, bytes, _, write) -> write store bytes) artifacts in
   Ok output

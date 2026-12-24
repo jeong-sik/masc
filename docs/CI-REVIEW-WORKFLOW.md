@@ -17,16 +17,33 @@ change request on the same account, but does not prove the original finding was
 resolved. Before merging, the integrator reads the review and comment text and
 checks the change or explanation that addresses each outstanding concern.
 
-Every pull request runs `pr-type-check.yml`, and main requires its `changes`
-and `type-check` checks. `changes` classifies the changed paths, checks the changelog fragments
-the pull request changes and rejects merge commits. `type-check` runs
-`dune build @check` when a file outside `docs/`, `changelog.d/` and
-`dashboard/` changed; a native stack is type-checked once, at its top pull
-request. When a file under `dashboard/` or `schema.graphql` changed, the `dashboard` job
-validates Relay compiler artifacts (`relay:check`), type-checks the dashboard,
-checks module reachability (`check:unreached`), lints with oxlint, and runs the
-tests that import a changed `dashboard/` file; it is
-not required, and a native stack runs it once, at its top. `pr-python-bin-free.yml` also runs on every pull request, and
+Every pull request runs `pr-type-check.yml`, and main requires its `changes`,
+`type-check` and `rocq-proofs` checks. A push to a same-repository pull request
+stops the unfinished runs of its older heads; two runs of one head both finish.
+`changes` classifies the changed paths,
+checks the changelog fragments the pull request changes, rejects merge commits
+and unpinned committed secrets, and when `radio_web` is true runs the radio
+add-on's receiver, installer and CLI web tests (`test_radio_web.py`,
+`test_radio_receiver_version.py`). `type-check` runs `dune build @check` when a
+file outside `docs/`, `changelog.d/`, `dashboard/`, `proofs/` (and
+`CHANGELOG.md`) changed, and when `radio_web` is true also builds
+`masc-radio-recording` and runs its recording tests
+(`test_radio_recording_decider.py`, `test_radio_canonical_recordings.py`); a
+native stack is type-checked once, at its top pull request. `rocq-proofs`
+verifies Rocq proofs and extracted OCaml parity when proof inputs, extracted
+`lib/**/*_laws.ml(i)`, `scripts/ci/tests/test_rocq_*.py`, or the
+workflow/decision script change, and skips on other PRs; a native
+stack runs it once, at its top. When `schema.graphql` or `scripts/ci/hive-cli/`
+changed on a same-repository pull request, the non-required
+`graphql-schema-check` job compares `schema.graphql` against the published
+schema with Hive `schema:check` (skipped on forks; a native stack runs it once,
+at its top). When a file under `dashboard/` or `schema.graphql` changed, the
+non-required `dashboard` job validates Relay compiler artifacts (`relay:check`),
+type-checks the dashboard, checks module reachability (`check:unreached`),
+checks text-size tokens (`check:text-sizes`) and phone media rules
+(`check:phone-media`), lints with oxlint, and runs the tests that import a
+changed `dashboard/` file; a native stack runs it once, at its top.
+`pr-python-bin-free.yml` also runs on every pull request, and
 `alphatex-native.yml`, `changelog-fragments.yml`, `pele-install.yml` and
 `review-script-tests.yml` run only when their own paths change. No workflow runs on a push to a branch
 other than main, or on a tag push.
@@ -91,12 +108,15 @@ when that coverage is needed; it does not grant merge permission.
 
 `test.yml` runs on explicit dispatch and as the optional `targeted-ocaml` job of
 `pr-type-check.yml`, which passes the suites a pull request's changes select.
+When a restack starts two runs for one merge commit, the first runs those
+suites. The second shows `targeted-ocaml` skipped, and the summary of its
+`select-ocaml-suites` job links the first run.
 An empty `suite` runs the full root `@runtest`; named suites run on the targeted
 path. Both paths install the native media tools, the presentation verification
 inputs and pnpm. Only targeted runs install the Codex CLI: in run 50627606397 a
 failing Codex suite left `/tmp/.git`, and unrelated suites that share `/tmp`
-then failed. Without the pinned codex-cli on PATH the two Codex suites skip
-their cases.
+then failed. Without the pinned codex-cli on PATH `test_codex_read_boundary`
+skips its cases.
 The full path always builds the Keeper sandbox image. A targeted run builds it
 only when a selected suite's source names `live_sandbox_image_tag` or
 `MASC_TEST_ALLOW_REAL_DOCKER` (`scripts/ci/targeted_suites.py needs-sandbox`).

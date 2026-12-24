@@ -90,6 +90,10 @@ val retain : admission:Native_addon_lease.t -> directory:string -> (settlement, 
     An allocation already released is reported as [Allocation_released] and
     left as it is. *)
 module For_testing : sig
+  val cleanup : save:(string -> string -> (unit, string) result) ->
+    admission:Native_addon_lease.t -> directory:string -> kept_root:string ->
+    (cleanup_result, string) result
+  (** {!cleanup} with its record writes supplied by the test. *)
   val retain : save:(string -> string -> (unit, Fs_compat.atomic_replace_failure) result) ->
     admission:Native_addon_lease.t -> directory:string -> (settlement, retain_error) result
   (** {!retain} with the record write supplied by the test. *)

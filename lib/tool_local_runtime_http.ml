@@ -1,4 +1,4 @@
-(** Tool_local_runtime_http -- HTTP helpers for local runtime probing. *)
+(** Tool_local_runtime_http -- HTTP helpers over curl. *)
 
 let default_timeout_sec = 10
 
@@ -213,7 +213,7 @@ let curl_get_argv ?(timeout_sec = default_timeout_sec) ?(headers = [])
   @ resolve_args pinned_resolution
   @ [ "-w"; curl_write_out; "--"; url ]
 
-let curl_post_json_argv ~timeout_sec ?pinned_resolution ~url () =
+let curl_post_json_argv ~timeout_sec ~url =
   let timeout_sec = max 1 timeout_sec in
   [
     "curl";
@@ -229,7 +229,6 @@ let curl_post_json_argv ~timeout_sec ?pinned_resolution ~url () =
     Int.to_string timeout_sec;
   ]
   @ max_response_args (Some default_json_max_response_bytes)
-  @ resolve_args pinned_resolution
   @ [
     "-K";
     "-";
@@ -277,7 +276,6 @@ let curl_post_json_response_argv ~timeout_sec ?(headers = []) ~url ~body_json ()
 
 let curl_get_argv_for_test = curl_get_argv
 let curl_get_config_for_test = curl_get_config
-let curl_post_json_argv_for_test = curl_post_json_argv
 let curl_post_json_response_argv_for_test = curl_post_json_response_argv
 
 type transport_failure =
@@ -380,24 +378,13 @@ let http_get_text_with_status ?timeout_sec ?max_response_bytes ?pinned_resolutio
   http_get_text_with_status_with_headers ?timeout_sec ?max_response_bytes
     ?pinned_resolution url
 
-let http_get_json_with_status ?(timeout_sec = default_timeout_sec) ?pinned_resolution url =
-  match
-    http_get_text_with_status ~timeout_sec
-      ~max_response_bytes:default_json_max_response_bytes ?pinned_resolution url
-  with
-  | Error _ as err -> err
-  | Ok (http_status, payload) -> (
-      try Ok (http_status, Yojson.Safe.from_string payload)
-      with Yojson.Json_error msg ->
-        Error (Printf.sprintf "invalid json from %s: %s" url msg))
-
 let http_post_json_text_with_status_with_headers ~timeout_sec ?(headers = [])
-    ?pinned_resolution ~url ~body_json () =
+    ~url ~body_json () =
   if not (is_allowed_http_url url) then
     Error (Printf.sprintf "unsupported URL scheme for %s: only http and https are allowed" url)
   else
   let timeout_sec = max 1 timeout_sec in
-  let argv = curl_post_json_argv ~timeout_sec ?pinned_resolution ~url () in
+  let argv = curl_post_json_argv ~timeout_sec ~url in
   let stdin_content = curl_post_json_config ~headers ~body_json in
   let status, body =
     Fd_accountant.observe ~kind:Sandbox_exec (fun () ->
@@ -414,9 +401,6 @@ let http_post_json_text_with_status_with_headers ~timeout_sec ?(headers = [])
       else
         Ok (http_status, payload)
   | Some failure -> Error (transport_failure_to_string ~url failure)
-
-let http_post_json_text_with_status ~timeout_sec ~url ~body_json =
-  http_post_json_text_with_status_with_headers ~timeout_sec ~url ~body_json ()
 
 type http_header_response =
   { status : int
@@ -532,16 +516,3 @@ let http_post_json_response_with_headers ~timeout_sec ?deadline ?(headers = []) 
       (match split_http_response_with_headers body with
        | Some response -> Ok response
        | None -> Error "the answer did not start with an HTTP status line")
-
-let int_member json key =
-  match Json_util.assoc_member_opt key json with
-  | None | Some `Null -> None
-  | Some (`Int value) -> Some value
-  | Some (`Intlit value) -> parse_int_opt value
-  | Some _ -> None
-
-let string_member json key =
-  match Json_util.assoc_member_opt key json with
-  | None | Some `Null -> None
-  | Some (`String value) -> String_util.trim_nonempty value
-  | Some _ -> None

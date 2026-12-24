@@ -11,34 +11,53 @@ let is_answered_later (order : order) =
       not (Models_standing.is_unsure ~runtime_id (List.nth_opt order.steps step))
   | Some _ | None -> false
 
+let halted settings =
+  match Models_rows.halt settings with
+  | None -> []
+  | Some Not_read_yet ->
+      [
+        urgent
+          ~ko:"설정 파일은 괜찮은데 서버가 아직 읽지 않아서 Keeper가 답하지 않습니다."
+          ~en:
+            "The settings file is fine, but the server has not read it yet, so no Keeper \
+             answers.";
+      ]
+  | Some (Not_accepted why) ->
+      [
+        urgent ~ko:"서버가 이 설정을 받지 않아서 Keeper가 답하지 않습니다."
+          ~en:"The server refuses these settings, so no Keeper answers.";
+        { urgent = true; says = Say.literal why };
+      ]
+
 let everybody (settings : Wire_models.t) =
-  (* The server says nothing of who answers the others. *)
   let on_order = List.filter (fun (k : keeper) -> Option.is_some k.order) settings.keepers in
   let counted is_one = List.length (List.filter is_one on_order) in
   let count = List.length on_order in
-  let without_order = List.length settings.keepers - count in
-  let stuck = counted (fun (k : keeper) -> Option.is_none k.next) in
-  let unsure = counted (Models_walk.may_go_unanswered settings) in
+  let apart which = List.length (Models_rows.without_order settings which) in
+  let outside = apart Outside_orders in
+  (* Before the first order nobody has a model, and the list says that there is
+     none. *)
+  let without_model = if settings.orders = [] then 0 else apart No_model in
+  let comes_to which = counted (fun k -> Models_walk.outlook settings k = which) in
+  let stuck = comes_to Stuck and unsure = comes_to Retried and beyond = comes_to Outside in
   let passed_on =
     List.length
       (List.filter
          (fun (o : order) ->
-           is_answered_later o && Models_rows.walkers settings o.name <> [])
+           is_answered_later o && Models_rows.is_awaited settings o.name)
          settings.orders)
   in
-  let wanted =
-    List.concat_map
-      (fun (s : service) ->
-        List.filter_map
-          (fun (a : account) -> Models_standing.wants s.kind ~enabled:a.enabled a.standing)
-          s.accounts)
-      settings.services
+  let wanting ~is_it (help : Models_standing.help) =
+    let wants (s : service) (a : account) =
+      if Models_standing.wants s a = Some help && is_it a then
+        Some (Models_words.account_of settings a.name)
+      else None
+    in
+    List.concat_map (fun (s : service) -> List.filter_map (wants s) s.accounts) settings.services
   in
-  let logins, keys = List.partition (fun help -> help = Models_standing.New_login) wanted in
-  let logins = List.length logins and keys = List.length keys in
   (* Of the steps that are called: not those of an order nobody uses or of a job
      that is off. *)
-  let refused =
+  let misfits =
     List.concat
       [
         List.concat_map (fun (o : order) -> o.steps) (Models_rows.orders settings).used;
@@ -52,26 +71,27 @@ let everybody (settings : Wire_models.t) =
   in
   let keepers = plural count "Keeper" "Keepers" in
   let { ko = lead; en = tail } : Say.t =
-    if without_order = 0 then Say.literal "" else Say.make ~ko:"순서를 쓰는 " ~en:" on an order"
+    if count = List.length settings.keepers then Say.literal ""
+    else Say.make ~ko:"순서를 쓰는 " ~en:" on an order"
   in
+  let runs = Option.is_none (Models_rows.halt settings) in
   let unknown =
-    if without_order = 0 then []
+    if outside = 0 || not runs then []
     else
       [
         urgent
           ~ko:
             (Printf.sprintf "Keeper %d명은 순서를 쓰지 않아 누가 답하는지 여기서는 알 수 없습니다."
-               without_order)
+               outside)
           ~en:
-            (plural without_order
-               "1 Keeper is on no order, so who answers it cannot be told here."
+            (plural outside "1 Keeper is on no order, so who answers it cannot be told here."
                (Printf.sprintf
                   "%d Keepers are on no order, so who answers them cannot be told here."
-                  without_order));
+                  outside));
       ]
   in
   let all =
-    if count = 0 || stuck > 0 || unsure > 0 then []
+    if count = 0 || stuck > 0 || unsure > 0 || beyond > 0 || not runs then []
     else
       [
         calm
@@ -84,7 +104,7 @@ let everybody (settings : Wire_models.t) =
       ]
   in
   let cannot =
-    if stuck = 0 then []
+    if stuck = 0 || not runs then []
     else
       [
         urgent
@@ -92,6 +112,17 @@ let everybody (settings : Wire_models.t) =
             (Printf.sprintf "%sKeeper %d명 가운데 %d명은 지금 답할 수 없습니다." lead count stuck)
           ~en:
             (Printf.sprintf "%d of %d %s%s cannot answer right now." stuck count keepers tail);
+      ]
+  in
+  let no_model =
+    if without_model = 0 then []
+    else
+      [
+        urgent
+          ~ko:(Printf.sprintf "Keeper %d명은 아직 모델이 없습니다." without_model)
+          ~en:
+            (plural without_model "1 Keeper has no model yet."
+               (Printf.sprintf "%d Keepers have no model yet." without_model));
       ]
   in
   let may_not =
@@ -110,6 +141,22 @@ let everybody (settings : Wire_models.t) =
                unsure count keepers tail);
       ]
   in
+  let not_told =
+    if beyond = 0 || not runs then []
+    else
+      [
+        urgent
+          ~ko:
+            (Printf.sprintf
+               "%sKeeper %d명 가운데 %d명은 순서 밖의 모델까지 불러야 하는데, 그 모델이 답할지는 이 화면이 모릅니다."
+               lead count beyond)
+          ~en:
+            (Printf.sprintf
+               "For %d of %d %s%s it is up to a model outside the orders, and this screen \
+                does not know whether that one answers."
+               beyond count keepers tail);
+      ]
+  in
   let later =
     if passed_on = 0 then []
     else
@@ -123,44 +170,78 @@ let everybody (settings : Wire_models.t) =
                (plural passed_on "order" "orders"));
       ]
   in
+  let of_accounts ?(is_it = fun (_ : account) -> true) help ~one ~many =
+    match wanting ~is_it help with
+    | [] -> []
+    | [ (name : Say.t) ] -> [ one name ]
+    | _ :: _ :: _ as names -> [ many (List.length names) ]
+  in
   let login =
-    if logins = 0 then []
-    else
-      [
+    of_accounts New_login
+      ~one:(fun name ->
+        urgent ~ko:(name.ko ^ " 계정에 로그인이 필요합니다.")
+          ~en:(Printf.sprintf "You need to sign in to %s." name.en))
+      ~many:(fun count ->
         urgent
-          ~ko:(Printf.sprintf "계정 %d개에 다시 로그인하세요." logins)
-          ~en:
-            (Printf.sprintf "Sign in again to %d %s." logins
-               (plural logins "account" "accounts"));
-      ]
+          ~ko:(Printf.sprintf "계정 %d개에 로그인이 필요합니다." count)
+          ~en:(Printf.sprintf "You need to sign in to %d accounts." count))
   in
   let key =
-    if keys = 0 then []
-    else
-      [
+    of_accounts New_key
+      ~one:(fun name ->
+        urgent ~ko:(name.ko ^ " 계정에 맞는 키를 넣으세요.")
+          ~en:(Printf.sprintf "Give %s a key that works." name.en))
+      ~many:(fun count ->
         urgent
-          ~ko:(Printf.sprintf "계정 %d개에 맞는 키를 넣으세요." keys)
-          ~en:
-            (plural keys "Give 1 account a key that works."
-               (Printf.sprintf "Give %d accounts keys that work." keys));
-      ]
+          ~ko:(Printf.sprintf "계정 %d개에 맞는 키를 넣으세요." count)
+          ~en:(Printf.sprintf "Give %d accounts keys that work." count))
+  in
+  let has_no_key (a : account) =
+    Option.bind a.standing (fun (s : Wire_runtime_standing.t) -> s.cause)
+    = Some Wire_runtime_standing.Cause_key_missing
+  in
+  let keyless =
+    of_accounts Its_environment ~is_it:has_no_key
+      ~one:(fun name ->
+        urgent ~ko:(name.ko ^ " 계정에는 맞는 키가 없습니다.")
+          ~en:(Printf.sprintf "No key that works: %s." name.en))
+      ~many:(fun count ->
+        urgent
+          ~ko:(Printf.sprintf "계정 %d개에는 맞는 키가 없습니다." count)
+          ~en:(Printf.sprintf "No key that works: %d accounts." count))
+  in
+  let refused =
+    of_accounts Its_environment
+      ~is_it:(fun a -> not (has_no_key a))
+      ~one:(fun name ->
+        urgent ~ko:(name.ko ^ " 계정이 거절됐습니다.")
+          ~en:(Printf.sprintf "%s was refused." name.en))
+      ~many:(fun count ->
+        urgent
+          ~ko:(Printf.sprintf "계정 %d개가 거절됐습니다." count)
+          ~en:(Printf.sprintf "%d accounts were refused." count))
   in
   let to_change =
-    if refused = 0 then []
+    if misfits = 0 then []
     else
       [
         urgent
-          ~ko:(Printf.sprintf "모델 %d개는 설정이 맞지 않습니다. 바꾸세요." refused)
+          ~ko:(Printf.sprintf "모델 %d개는 설정이 맞지 않습니다. 바꾸세요." misfits)
           ~en:
-            (plural refused "The settings of 1 model do not fit. Change it."
-               (Printf.sprintf "The settings of %d models do not fit. Change them." refused));
+            (plural misfits "The settings of 1 model do not fit. Change it."
+               (Printf.sprintf "The settings of %d models do not fit. Change them." misfits));
       ]
   in
-  List.concat [ unknown; all; cannot; may_not; later; login; key; to_change ]
+  List.concat
+    [
+      halted settings; unknown; all; cannot; no_model; may_not; not_told; later; login; key;
+      keyless; refused; to_change;
+    ]
 
 let stuck ~clock settings (order : order) =
   match order.answers_now, order.steps with
   | Some _, _ | None, [] -> None
+  | None, _ :: _ when Option.is_some (Models_rows.halt settings) -> None
   | None, (_ :: _ as steps) ->
       let nobody =
         Say.make ~ko:"지금은 이 순서로 답할 수 없습니다."
@@ -192,8 +273,13 @@ let nobody_now ~clock (job : job) =
     Say.make ~ko:"지금은 이 일을 할 수 있는 계정이 없습니다."
       ~en:"No account can do this job right now."
   in
-  let back = Option.map (Models_standing.back ~clock) job.resumes_at in
-  Say.concat ~sep:" " (nobody :: Option.to_list back)
+  let then_ =
+    match job.resumes_at with
+    | Some at -> Models_standing.back ~clock at
+    | None ->
+        Say.make ~ko:"계정을 손봐야 다시 돌아갑니다." ~en:"Its accounts need you first."
+  in
+  Say.concat ~sep:" " [ nobody; then_ ]
 
 let idle ~clock (settings : Wire_models.t) (job : job) =
   let default_answers =
@@ -204,25 +290,22 @@ let idle ~clock (settings : Wire_models.t) (job : job) =
       settings.orders
   in
   match job.lacks, job.steps, job.answers_now with
-  (* The server takes no limit for a job that has no model to go by. *)
-  | Some Output_limit, _, _ when Option.is_none settings.default_order ->
-      Some
-        (Say.make ~ko:"따로 정하지 않은 Keeper가 쓸 순서를 먼저 정하세요."
-           ~en:"Make one of the orders the default first.")
   | Some Output_limit, _, _ ->
       Some
-        (Say.make ~ko:"답 길이 한도를 적으면 돕니다."
-           ~en:"It runs once its answers have a limit.")
+        (Say.make ~ko:"지금은 돌지 않습니다. 답 길이 한도를 적으면 돕니다."
+           ~en:"It does not run now. It will once its answers have a limit.")
   | Some Model, _, _ ->
-      Some (Say.make ~ko:"모델을 정하면 돕니다." ~en:"It runs once it has a model.")
+      Some
+        (Say.make ~ko:"모델을 정하면 이 작업이 돌아갑니다." ~en:"It runs once it has a model.")
+  | (Some Able_account | None), _, _ when Option.is_some (Models_rows.halt settings) -> None
   | Some Able_account, Followed _, _ ->
       Some
-        (Say.make ~ko:"이 순서에는 이 일을 할 수 있는 모델이 없습니다."
-           ~en:"No model in this order can do this job.")
+        (Say.make ~ko:"이 순서에는 이 일을 맡을 수 있는 계정이 없습니다."
+           ~en:"No account in this order can do this job.")
   | Some Able_account, (Own _ | No_steps), _ ->
       Some
-        (Say.make ~ko:"이 일을 할 수 있는 모델이 없습니다. 다른 모델을 더하세요."
-           ~en:"None of these models can do this job. Add another one.")
+        (Say.make ~ko:"이 일을 맡을 수 있는 계정이 없습니다."
+           ~en:"No account can do this job.")
   | None, Own _, None -> Some (nobody_now ~clock job)
   | None, Followed _, None when default_answers -> Some (nobody_now ~clock job)
   | None, (Own _ | Followed _), (Some _ | None) | None, No_steps, _ -> None
@@ -246,9 +329,15 @@ let waiting (jobs : job list) =
 
 let cut_off (settings : Wire_models.t) =
   let is_left (o : order) =
-    Models_rows.walkers settings o.name <> [] && Models_walk.is_cut_off settings o
+    o.spare_unreached <> []
+    && (not o.goes_on_to_spare)
+    && Models_rows.walkers settings o.name <> []
   in
-  match List.filter is_left settings.orders with
+  let left =
+    if Option.is_some (Models_rows.halt settings) then []
+    else List.filter is_left settings.orders
+  in
+  match left with
   | [] -> None
   | _ :: _ as left ->
       let quoted mark = String.concat ", " (List.map (fun (o : order) -> mark o.name) left) in

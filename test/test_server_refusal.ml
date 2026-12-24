@@ -205,9 +205,10 @@ let test_preregistered_draft_and_ssot_codes () =
     preview_conversation_failures;
   let swept_spot_checks =
     [ C.Revision_conflict, "revision_conflict", 409
-    ; C.Attachment C.Shared_attachment_unavailable, "shared_attachment_unavailable", 503
     ; C.Attachment C.Forbidden_mime, "forbidden_mime", 415
     ; C.Hitl C.Journal_corrupt, "journal_corrupt", 503
+    ; C.Hitl C.Tool_approval_reviewer_unauthorized, "tool_approval_reviewer_unauthorized", 403
+    ; C.Hitl C.Tool_approval_review_pending, "tool_approval_review_pending", 503
     ; C.Memory_cleanup C.Memory_unwritable, "memory_unwritable", 503
     ; C.Memory_cleanup C.Snapshot_conflict, "snapshot_conflict", 409
     ; C.Memory_act C.Turn_log_stopped_on_line, "turn_log_stopped_on_line", 409
@@ -224,7 +225,6 @@ let test_preregistered_draft_and_ssot_codes () =
     ; C.Keeper_read C.Keeper_event_queue_audit_unavailable
     , "keeper_event_queue_audit_unavailable"
     , 503
-    ; C.Keeper_read C.Metrics_projection_invalid, "metrics_projection_invalid", 503
     ; C.Keeper_read C.Invalid_activity_window, "invalid_activity_window", 400
     ; C.Keeper_read C.Activity_summary_rows_invalid, "activity_summary_rows_invalid", 500
     ; C.Keeper_read C.Tool_call_row_unreadable, "tool_call_row_unreadable", 500
@@ -232,11 +232,8 @@ let test_preregistered_draft_and_ssot_codes () =
     ; C.Keeper_read C.Turn_log_line_undecodable, "turn_log_line_undecodable", 500
     ; C.Observer C.Observer_instance_required, "observer_instance_required", 400
     ; C.Observer C.Observer_instance_changed, "observer_instance_changed", 409
-    ; C.Runtime_config C.Runtime_assignment_revision_conflict
-    , "runtime_assignment_revision_conflict"
-    , 409
-    ; C.Runtime_config C.Runtime_config_not_written, "runtime_config_not_written", 503
     ; C.Runtime_config C.Model_settings_refused, "model_settings_refused", 400
+    ; C.Runtime_config C.Runtime_account_changed, "runtime_account_changed", 409
     ; C.Diagnostics C.Invalid_memprof_query, "invalid_memprof_query", 400
     ; C.Diagnostics C.Memprof_unknown_site, "memprof_unknown_site", 404
     ; C.Skill_editor C.Source_read_only, "source_read_only", 403
@@ -471,8 +468,8 @@ let test_of_masc_error () =
        check int (label ^ " status") expected_status (Httpun.Status.to_code refusal.status);
        check
          int
-         (label ^ " status matches Masc_domain.code")
-         (Masc_domain.code err)
+         (label ^ " status is the one an auth route answers")
+         (Httpun.Status.to_code (Server_auth.http_status_of_auth_error err :> Httpun.Status.t))
          (Httpun.Status.to_code refusal.status);
        check
          (option string)
@@ -504,14 +501,13 @@ let test_of_decode_error () =
       , Jdf.Missing_field { field = "name" }
       , C.Invalid_request
       , [ "field", `String "name" ] )
-    ; ( "duplicate_fields"
-      , Jdf.Duplicate_fields { context = "body"; fields = [ "a"; "b" ] }
+    ; ( "object_mismatch"
+      , Jdf.Object_mismatch
+          { context = "body"; unknown = [ "extra" ]; repeated = []; missing = [ "a"; "b" ] }
       , C.Invalid_request
-      , [ "fields", `List [ `String "a"; `String "b" ] ] )
-    ; ( "unknown_fields"
-      , Jdf.Unknown_fields { context = "body"; fields = [ "extra" ] }
-      , C.Invalid_request
-      , [ "fields", `List [ `String "extra" ] ] )
+      , [ "missing", `List [ `String "a"; `String "b" ]
+        ; "unknown", `List [ `String "extra" ]
+        ] )
     ; ( "field_type_mismatch"
       , Jdf.Field_type_mismatch { field = "hours"; expected = "an int"; actual = "string" }
       , C.Invalid_request

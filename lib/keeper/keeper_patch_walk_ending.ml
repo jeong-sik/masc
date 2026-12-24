@@ -62,23 +62,10 @@ let account_verdict error =
       | Keeper_account_refusal.Account_home_unresolved
       | Keeper_account_refusal.Client_needs_native_tools
       | Keeper_account_refusal.Native_posture_not_permitted
-      | Keeper_account_refusal.Account_home_invalid | Keeper_account_refusal.Key_unusable _
+      | Keeper_account_refusal.Account_home_invalid
+      | Keeper_account_refusal.Account_home_unusable | Keeper_account_refusal.Key_unusable _
       | Keeper_account_refusal.Host_account_refused ) -> Refusal
   | None -> Other_failure
-;;
-
-let session_verdict error =
-  match Keeper_official_client_session_refusal.of_core_error error with
-  | Some Keeper_official_client_session_refusal.Guest_sessions_in_server_home -> Refusal
-  | Some
-      ( Keeper_official_client_session_refusal.Gate_continuation_unresumable
-      | Keeper_official_client_session_refusal.Gate_context_frontier_missing
-      | Keeper_official_client_session_refusal.Gate_canonical_context_changed
-      | Keeper_official_client_session_refusal.Claim_held_by_this_process
-      | Keeper_official_client_session_refusal.Task_reference_unsupported
-      | Keeper_official_client_session_refusal.Task_reference_unbound
-      | Keeper_official_client_session_refusal.Continuation_on_other_runtime )
-  | None -> account_verdict error
 ;;
 
 let verdict error =
@@ -93,9 +80,10 @@ let verdict error =
        | Some
            { runtime_id = _
            ; reason =
-               Native_tools_cannot_be_disabled | Model_tools_disabled | Binding_tools_unsupported
+               ( Native_tools_cannot_be_disabled | Installed_client_keeps_native_tools _
+               | Model_tools_disabled | Binding_tools_unsupported )
            } -> Refusal
-       | Some { runtime_id = _; reason = No_tools_supplied } | None -> session_verdict error))
+       | Some { runtime_id = _; reason = No_tools_supplied } | None -> account_verdict error))
 ;;
 
 let refused error =

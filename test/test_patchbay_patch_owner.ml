@@ -2,7 +2,9 @@
    ([RFC-a-persons-patch-reaches-their-own-keepers] §2.1, §2.2). The parser
    reads [owner] beside [operator_authority]; the save writes the owner the
    server settles and refuses another person's patch; the engine hands an
-   owned patch's rows to its owner's Keepers when the owner is active. *)
+   owned patch's rows to its owner's Keepers when the owner is active. A patch
+   wires the guest path of the Keepers it vouches for and no others
+   ([RFC-connector-requests-and-human-approval] §3.2). *)
 
 module T = Patchbay_toml
 module R = Patchbay_loop_laws.Recipients
@@ -63,10 +65,19 @@ let test_the_parser_reads_one_authority () =
       ("an operator's patch stays one", must_parse (head ~operator_authority:true ()));
     ]
 
+(* Whose Keeper each name below is. *)
+let receiver = function
+  | "alices" -> R.Person "alice"
+  | "bobs" -> R.Person "bob"
+  | "ops" -> R.Open
+  | "held" -> R.Disabled
+  | "unread" -> R.Unread
+  | name -> Alcotest.failf "asked whose Keeper %s is" name
+
 (* The rows and columns of §2.2. [None] is a new patch. *)
-let write caller ~existing ~sent =
-  let candidate = must_parse (head ()) in
-  T.authorize_write ~caller
+let write ?(cables = "") caller ~existing ~sent =
+  let candidate = must_parse (head () ^ cables) in
+  T.authorize_write ~receiver ~caller
     ~existing:(Option.map (fun a -> { candidate with authority = a }) existing)
     ~candidate:{ candidate with authority = sent }
 
@@ -84,6 +95,8 @@ let reason = function
   | T.Protected_patch_immutable_by_keeper (_ : string) -> "protected"
   | T.Owned_by_another (_ : string) -> "owned_by_another"
   | T.Owner_set_by_server (_ : string) -> "owner_set_by_server"
+  | T.Connector_path_unvouched keeper -> "guest path of " ^ keeper
+  | T.Keeper_owner_unread keeper -> "owner unread of " ^ keeper
 
 let outcome = function
   | Ok (doc : T.patch_doc) -> Writes doc.authority
@@ -136,7 +149,62 @@ let test_a_save_settles_the_owner () =
   | Ok doc ->
       Alcotest.check expected "settling a settled patch again gives the same patch"
         (Writes doc.authority)
-        (outcome (T.authorize_write ~caller:(T.Person alice) ~existing:None ~candidate:doc))
+        (outcome
+           (T.authorize_write ~receiver ~caller:(T.Person alice) ~existing:None ~candidate:doc))
+
+let cable id from_jack to_jack =
+  Printf.sprintf "\n[[cables]]\nid = %S\nfrom = %S\nto = %S\n" id from_jack to_jack
+
+let connector_path keeper =
+  let jack port = Printf.sprintf "keeper:%s.%s" keeper port in
+  cable "asks" (jack "out.connector_message") (jack "in.connector_turn")
+  ^ cable "answers" (jack "out.connector_answer") (jack "in.connector_reply") ^ "review = \"\"\n"
+
+(* Who may wire whose guest path. *)
+let test_a_guest_path_is_wired_by_a_patch_that_vouches () =
+  let case label caller ?existing ~sent cables want =
+    Alcotest.check expected label want (outcome (write ~cables caller ~existing ~sent))
+  in
+  let mine = Writes (T.Owned alice) in
+  case "a person's Keeper, by its owner" (T.Person alice) ~sent:T.Shared
+    (connector_path "alices") mine;
+  case "and again on their stored patch" (T.Person alice) ~existing:(T.Owned alice)
+    ~sent:T.Shared (connector_path "alices") mine;
+  List.iter
+    (fun (label, caller, existing, keeper, want) ->
+      case label caller ?existing ~sent:T.Shared (connector_path keeper) (Refused_as want))
+    [
+      ("another person's Keeper", T.Person alice, None, "bobs", "guest path of bobs");
+      ("an operator's Keeper", T.Person alice, None, "ops", "guest path of ops");
+      ("a Keeper whose owner is held", T.Person alice, None, "held", "guest path of held");
+      ("a Keeper nobody can place", T.Person alice, None, "unread", "owner unread of unread");
+      ( "their own Keeper, on a shared patch", T.Person alice, Some T.Shared, "alices",
+        "guest path of alices" );
+      ("a service has no Keeper", T.Service, None, "alices", "guest path of alices");
+      ("the operator without the flag", T.Operator root, None, "ops", "guest path of ops");
+    ];
+  case "two Keepers, one of them theirs" (T.Person alice) ~sent:T.Shared
+    (connector_path "alices" ^ cable "takes" "keeper:bobs.out.connector_message" "keeper:alices.in.inbox")
+    (Refused_as "guest path of bobs");
+  case "a cable into another's guest reply" (T.Person alice) ~sent:T.Shared
+    (cable "speaks" "keeper:alices.out.turn_closed" "keeper:bobs.in.connector_reply")
+    (Refused_as "guest path of bobs");
+  (* An operator's patch vouches for every Keeper, and nobody is asked. *)
+  case "the operator, for any Keeper" (T.Operator root) ~sent:T.Operator_authority
+    (connector_path "anyone") (Writes T.Operator_authority)
+
+(* A file that names neither an owner nor the operator opens no Keeper. *)
+let test_a_stored_guest_path_names_who_vouches () =
+  let stored label head want =
+    let text = head ^ connector_path "alices" in
+    Alcotest.(check bool) (label ^ ", as a draft") true (Result.is_ok (parse text));
+    Alcotest.(check bool) label want (Result.is_ok (T.parse_stored ~id:"p" text))
+  in
+  stored "an operator's" (head ~operator_authority:true ()) true;
+  stored "a person's" (head ~owner:"alice" ()) true;
+  stored "nobody's" (head ()) false;
+  Alcotest.(check bool) "nobody's patch with no guest path" true
+    (Result.is_ok (T.parse_stored ~id:"p" (head ())))
 
 let test_a_delete_follows_the_owner () =
   let base = must_parse (head ()) in
@@ -183,7 +251,7 @@ let test_the_file_names_its_owner () =
         T.save_atomic ~config_root ~caller ~existing
           ~group_members:(fun (_ : Patchbay_first_class.slug) -> [])
           ~is_operator_keeper:(fun (_ : string) -> false)
-          doc
+          ~receiver doc
       in
       let file id = read_file (T.patch_file_path ~config_root ~id) in
       let mine = must_parse ~id:"mine" (head ()) in
@@ -321,6 +389,10 @@ let () =
             test_a_save_settles_the_owner;
           Alcotest.test_case "a delete follows the owner" `Quick
             test_a_delete_follows_the_owner;
+          Alcotest.test_case "a guest path is wired by a patch that vouches" `Quick
+            test_a_guest_path_is_wired_by_a_patch_that_vouches;
+          Alcotest.test_case "a stored guest path names who vouches" `Quick
+            test_a_stored_guest_path_names_who_vouches;
           Alcotest.test_case "the file names its owner" `Quick
             test_the_file_names_its_owner;
           Alcotest.test_case "the engine routes an owned patch" `Quick

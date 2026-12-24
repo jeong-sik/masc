@@ -4,6 +4,12 @@ let is_space = function ' ' | '\t' | '\n' | '\r' -> true | _ -> false
 let is_digit = function '0' .. '9' -> true | _ -> false
 let is_hex = function '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true | _ -> false
 
+let skip_space text =
+  let length = String.length text in
+  let rec spaces at =
+    if at < length && is_space text.[at] then spaces (at + 1) else at in
+  spaces
+
 (* The index just past the one value that starts at [start], as Python's C
    scanner reads it: RFC 8259 JSON, plus the NaN, Infinity and -Infinity
    tokens json.loads takes by default. A string may not hold a raw control
@@ -12,8 +18,7 @@ let scan text start =
   let length = String.length text in
   let ( let* ) = Result.bind in
   let fail at what = Error (Printf.sprintf "%s at byte %d" what at) in
-  let rec spaces at =
-    if at < length && is_space text.[at] then spaces (at + 1) else at in
+  let spaces = skip_space text in
   let rec digits at = if at < length && is_digit text.[at] then digits (at + 1) else at in
   let word at token =
     let stop = at + String.length token in

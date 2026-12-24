@@ -1,0 +1,10 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted rules for a SoundFont file: whether it is taken, and which
+;; of its recordings a key plays
+;; (proofs/soundfont_reading/SoundfontReadingLaws.v).
+
+(library
+ (name masc_soundfont_reading_laws)
+ (public_name masc.soundfont_reading_laws)
+ (wrapped false))

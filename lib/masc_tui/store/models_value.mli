@@ -29,4 +29,6 @@ type reading =
           left empty. *)
   | Unreadable of Say.t
 
-val read : Wire_models.t -> t -> string -> reading
+val read : Wire_models.t -> t -> opened_with:string -> string -> reading
+(** What nobody touched since the window opened is {!Same}, also when somebody
+    changed the value meanwhile: theirs stays. *)

@@ -151,10 +151,27 @@ let test_unrelated_payload_and_carrier_unchanged () =
   check bool "existing carrier still omits inline bytes" false (projected = original);
   check bool "carrier projection is stable" true (Media.carrier_row projected = projected)
 
+let test_display_origin_keeps_tool_data () =
+  let route = [ "kind", `String "slack"; "channel_id", `String "C123" ] in
+  let supplied = `Assoc [ "registration", `String "application data" ] in
+  let row fields =
+    `Assoc
+      [ "origin", `Assoc fields
+      ; "arguments", supplied
+      ; "response", `Assoc [ "origin", supplied; "registration", `String "user input" ]
+      ]
+  in
+  let stored = row (("registration", `String (String.make 64 'b')) :: route) in
+  let display = Media.carrier_row stored in
+  check bool "only the route binding is private" true (display = row route);
+  check bool "the display route is stable" true (Media.carrier_row display = display)
+;;
+
 let () =
   run "Retained host media decoder"
     [ "authority",
-      [ test_case "exact producer slots and identities" `Quick test_exact_producer_slots
+      [ test_case "display route keeps user-supplied fields" `Quick test_display_origin_keeps_tool_data
+      ; test_case "exact producer slots and identities" `Quick test_exact_producer_slots
       ; test_case "exact response authority and null" `Quick test_response_authority
       ; test_case "ambiguous type preserves known kind" `Quick test_ambiguous_kind
       ; test_case "extra fields and source collisions refuse reading" `Quick test_exact_attachment_fields

@@ -1,51 +1,7 @@
 (* See keeper_surface_slack_session.mli. *)
 
-let max_title_codepoints = 120
-
-let utf8_codepoint_count text =
-  let len = String.length text in
-  let rec loop pos count =
-    if pos >= len then count
-    else
-      let dec = String.get_utf_8_uchar text pos in
-      let step = min (max 1 (Uchar.utf_decode_length dec)) (len - pos) in
-      loop (pos + step) (count + 1)
-  in
-  loop 0 0
-;;
-
-let normalize_title raw =
-  if not (String.is_valid_utf_8 raw) then
-    Error "title must be valid UTF-8"
-  else
-    let len = String.length raw in
-    let buf = Buffer.create (min len 128) in
-    let rec walk i in_space =
-      if i >= len then Ok ()
-      else
-        match raw.[i] with
-        | ' ' | '\t' | '\n' | '\r' ->
-          if not in_space then Buffer.add_char buf ' ';
-          walk (i + 1) true
-        | ch ->
-          let code = Char.code ch in
-          if code < 0x20 || code = 0x7f then
-            Error "title must not contain control characters"
-          else begin
-            Buffer.add_char buf ch;
-            walk (i + 1) false
-          end
-    in
-    match walk 0 true with
-    | Error _ as err -> err
-    | Ok () ->
-      let normalized = String.trim (Buffer.contents buf) in
-      if String.equal normalized "" then Error "title must not be empty"
-      else if utf8_codepoint_count normalized > max_title_codepoints then
-        Error
-          (Printf.sprintf "title must be at most %d characters" max_title_codepoints)
-      else Ok normalized
-;;
+let max_title_codepoints = Slack_limits.session_title_chars
+let normalize_title = Slack_chat_stream.normalize_session_title
 
 type action =
   | Rename of { title : string }

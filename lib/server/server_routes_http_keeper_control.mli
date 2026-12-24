@@ -13,14 +13,14 @@ val handle_keeper_tool_approval :
     late-answer memory and the emitted log line, and echoed back as
     [actor] in the JSON body.
 
-    Reads [{"name", "tool_call_id", "decision"}] where decision is
-    ["approve"] or ["deny"], and releases the matching held tool call.
+    Requires [name], [tool_call_id], [approval_id] and a [decision] of
+    ["approve"] or ["deny"]. A 200 receipt reports [settled] for a released
+    wait and [remembered] for a late decision saved for the same retried
+    call. Both are false when no call took or retained this decision.
 
-    Returns [{settled: true}] when a wait was actually released, and
-    [{settled: false}] when none was: the call had already timed out, was
-    answered, or was never held. That is reported rather than treated as
-    success, so an operator is not told a call was approved when nothing was
-    listening for it. *)
+    A 403 [tool_approval_reviewer_unauthorized] or a 503
+    [tool_approval_review_pending] leaves the request unanswered. The
+    latter indicates that authority could not be verified. *)
 
 val handle_keeper_turns_list :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit

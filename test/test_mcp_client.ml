@@ -531,7 +531,7 @@ let test_modern_discovery_and_request_headers () =
       | "server/discover" -> response
           {|{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"ttlMs":0,"cacheScope":"private"}}|}
       | "tools/list" -> response
-          {|{"jsonrpc":"2.0","id":2,"result":{"resultType":"complete","tools":[{"name":"Hello, 세계","inputSchema":{"type":"object","properties":{"filter":{"type":"object","properties":{"region":{"type":"string","x-mcp-header":"Region"}}}}}}],"ttlMs":0,"cacheScope":"private"}}|}
+          {|{"jsonrpc":"2.0","id":2,"result":{"resultType":"complete","tools":[{"name":"Hello, 세계","inputSchema":{"type":"object","properties":{"filter":{"type":"object","properties":{"region":{"type":"string","x-mcp-header":"Region"},"active":{"type":"boolean","x-mcp-header":"Active"}}}}}}],"ttlMs":0,"cacheScope":"private"}}|}
       | "tools/call" -> response
           (Printf.sprintf {|{"jsonrpc":"2.0","id":%d,"result":{"resultType":"complete","content":[{"type":"text","text":"ok"}]}}|} (request_id body))
       | _ -> response "{}");
@@ -543,7 +543,7 @@ let test_modern_discovery_and_request_headers () =
   in
   check str "modern version" "2026-07-28" (Mcp_client.negotiated_protocol_version client);
   (match Mcp_client.call_tool ~post client ~name:"Hello, 세계"
-           ~arguments:(`Assoc [ "filter", `Assoc [ "region", `String " 서울 " ] ]) with
+           ~arguments:(`Assoc [ "filter", `Assoc [ "active", `Bool false; "region", `String " 서울 " ] ]) with
    | Ok result -> check str "call succeeded" "ok" result.text
    | Error error -> Alcotest.failf "call failed: %s" (Mcp_client.error_to_string error));
   check (Alcotest.list str) "modern flow has no initialize"
@@ -552,6 +552,16 @@ let test_modern_discovery_and_request_headers () =
   check (Alcotest.option str) "encoded name header" (Some "=?base64?SGVsbG8sIOyEuOqzhA==?=") (header_of sent "Mcp-Name");
   check (Alcotest.option str) "nested parameter header"
     (Some (Mcp_transport_protocol.encode_header_value " 서울 ")) (header_of sent "Mcp-Param-Region");
+  check (Alcotest.option str) "second nested header" (Some "false")
+    (header_of sent "Mcp-Param-Active");
+  let before = List.length !sent in
+  List.iter (fun arguments ->
+    match Mcp_client.call_tool ~post client ~name:"Hello, 세계" ~arguments with
+    | Error (Mcp_client.Before_tool_call (Mcp_client.Malformed _)) -> ()
+    | _ -> Alcotest.fail "ambiguous path reached a remote call")
+    [ `Assoc [ "filter", `Assoc []; "filter", `Assoc [] ]
+    ; `Assoc [ "filter", `Assoc [ "active", `Bool true; "active", `Bool false ] ] ];
+  check Alcotest.int "no send on repeated parent or child" before (List.length !sent);
   check (Alcotest.option str) "version header" (Some "2026-07-28") (header_of sent "MCP-Protocol-Version");
   let _, _, body = List.hd !sent in
   let open Yojson.Safe.Util in
@@ -560,6 +570,123 @@ let test_modern_discovery_and_request_headers () =
     (meta |> member "io.modelcontextprotocol/protocolVersion" |> to_string);
   check Alcotest.bool "capabilities supplied" true
     (match meta |> member "io.modelcontextprotocol/clientCapabilities" with `Assoc [] -> true | _ -> false)
+
+let test_conflicting_discovery_fields () =
+  let wire = Mcp_transport_protocol.protocol_version_2026_07_28 in
+  let versions = "supportedVersions", `List [`String wire] in
+  let complete = "resultType", `String "complete" in
+  let caps = "capabilities", `Assoc [] in
+  List.iter (fun fields ->
+    let post, sent, answer = recording () in
+    let reply = Mcp_transport_protocol.make_response ~id:(`Int 1) (`Assoc fields) in
+    answer := (fun _ -> response (Yojson.Safe.to_string reply));
+    (match Mcp_client.connect_authorized_by_transport ~post ~url:"https://mcp.example.com" () with
+     | Error (Mcp_client.Malformed _) -> ()
+     | _ -> Alcotest.fail "opened a connection from conflicting discovery data");
+    check (Alcotest.list str) "no new handshake after conflicting declarations"
+      ["server/discover"] (List.map method_of (sent_bodies sent)))
+    [ [versions; "supportedVersions", `List []; complete; caps];
+      [versions; complete; "resultType", `String "other"; caps];
+      [versions; complete; caps; caps];
+      ["supportedVersions", `String wire; complete; caps];
+      ["supportedVersions", `List [`String wire; `Null]; complete; caps] ]
+
+let test_conflicting_initialize_version () =
+  let post, sent, answer = recording () in
+  answer := (fun body ->
+    match method_of body with
+    | "initialize" ->
+      response (Printf.sprintf
+        {|{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":%S,"protocolVersion":"other"}}|}
+        supported_version)
+    | _ -> response "{}");
+  (match Mcp_client.connect_authorized_by_transport ~post ~url:"https://mcp.example.com" () with
+   | Error (Mcp_client.Malformed _) -> ()
+   | _ -> Alcotest.fail "settled an ambiguous session");
+  check (Alcotest.list str) "no notification after an ambiguous answer"
+    ["server/discover"; "initialize"] (List.map method_of (sent_bodies sent))
+
+let test_conflicting_version_refusal () =
+  let post, sent, answer = recording () in
+  answer := (fun body ->
+    match method_of body with
+    | "server/discover" -> response ~status:400
+        (Printf.sprintf
+           {|{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"Unsupported protocol version","data":{"supported":[%S],"supported":[]}}}|}
+           supported_version)
+    | "initialize" -> response (initialize_answer supported_version)
+    | _ -> response "{}");
+  (match Mcp_client.connect_authorized_by_transport ~post ~url:"https://mcp.example.com" () with
+   | Error (Mcp_client.Rpc { code = -32022; _ }) -> ()
+   | _ -> Alcotest.fail "a repeated offer selected an older session");
+  check (Alcotest.list str) "the original refusal survives"
+    ["server/discover"] (List.map method_of (sent_bodies sent))
+
+let test_discovery_reply_conflicts () =
+  let refusal =
+    Printf.sprintf
+      {|{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"unsupported","data":{"supported":[%S]},"data":{"supported":[]}}}|}
+      supported_version in
+  let reply version =
+    Printf.sprintf {|{"resultType":"complete","supportedVersions":[%S],"capabilities":{}}|}
+      version in
+  let success result = {|{"jsonrpc":"2.0","id":1,"result":|} ^ result ^ "}" in
+  let stream left right =
+    response ~headers:["content-type", "text/event-stream"]
+      ("data: " ^ left ^ "\n\ndata: " ^ right ^ "\n\n") in
+  let modern = reply Mcp_transport_protocol.protocol_version_2026_07_28 in
+  let legacy = reply supported_version in
+  let duplicate = success (modern ^ {|,"result":|} ^ legacy) in
+  let incorrect_request =
+    Printf.sprintf
+      {|{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"unsupported","data":{"supported":[%S],"requested":"other"}}}|}
+      supported_version in
+  List.iter (fun reply ->
+    let post, sent, answer = recording () in
+    answer := (fun body ->
+      match method_of body with
+      | "server/discover" -> reply
+      | "initialize" -> response (initialize_answer supported_version)
+      | _ -> response "{}");
+    let client = Mcp_client.connect_authorized_by_transport ~post ~url:"https://mcp.example.com" () in
+    check (Alcotest.list str) "no fallback after conflicting replies"
+      ["server/discover"] (List.map method_of (sent_bodies sent));
+    check Alcotest.bool "ambiguous negotiation refused" true (Result.is_error client))
+    [ response ~status:400 refusal; response refusal; response duplicate;
+      stream (success modern) (success legacy); stream duplicate (success modern);
+      response ~status:400 incorrect_request ]
+
+let test_version_error_before_the_request_id () =
+  let wire = Mcp_transport_protocol.protocol_version_2026_07_28 in
+  let one ?requested supported =
+    let post, sent, answer = recording () in
+    let data = `Assoc (["supported", `List [`String supported]]
+      @ Option.to_list (Option.map (fun v -> "requested", `String v) requested)) in
+    let refusal =
+      Mcp_transport_protocol.make_error ~id:`Null ~data (-32022) "Unsupported protocol version"
+      |> Yojson.Safe.to_string in
+    check Alcotest.bool "ordinary responses need the request id" true
+      (Result.is_error (Mcp_transport_protocol.decode_http_response ~id:(`Int 1)
+        ~headers:["content-type","application/json"] refusal));
+    answer := (fun body ->
+      match method_of body with
+      | "server/discover" -> response ~status:400 refusal
+      | "initialize" -> response (initialize_answer supported_version)
+      | _ -> response "{}");
+    let client = Mcp_client.connect_authorized_by_transport ~post ~url:"https://mcp.example.com" () in
+    client, List.map method_of (sent_bodies sent)
+  in
+  (match one ~requested:wire "unknown-version" with
+   | Error (Mcp_client.Rpc { code = -32022; http_status = Some 400; _ }), ["server/discover"] -> ()
+   | _ -> Alcotest.fail "a version refusal without common protocol opened a session");
+  (match one ~requested:wire supported_version with
+   | Ok _, ["server/discover"; "initialize"; "notifications/initialized"] -> ()
+   | _ -> Alcotest.fail "no initialization after a valid legacy offer");
+  List.iter (fun requested ->
+    match one ?requested supported_version with
+    | Error _, ["server/discover"] -> ()
+    | _ -> Alcotest.fail "a refusal without a matching request details value selected a session")
+    [None; Some "other"]
 
 let test_modern_header_error_does_not_fall_back () =
   let post, sent, answer = recording () in
@@ -761,6 +888,10 @@ let test_modern_schema_headers_and_invalid_tools () =
    | Error (Mcp_client.Before_tool_call (Mcp_client.Malformed _)) -> ()
    | Error error -> Alcotest.failf "wrong error: %s" (Mcp_client.error_to_string error)
    | Ok _ -> Alcotest.fail "unsafe integer was sent");
+  (match Mcp_client.call_tool ~post client ~name:"valid"
+           ~arguments:(`Assoc [ "count", `Int 1; "count", `Int 2 ]) with
+   | Error (Mcp_client.Before_tool_call (Mcp_client.Malformed _)) -> ()
+   | _ -> Alcotest.fail "a repeated argument selected a header");
   check Alcotest.int "invalid value does not send a call" before (List.length !sent)
 
 let test_state_only_continuation_binds_the_original_call () =
@@ -1011,6 +1142,86 @@ let test_modern_results_require_result_type_and_object_tool_schema () =
    | Error (Mcp_client.Malformed _) -> ()
    | Error error -> Alcotest.failf "wrong call error: %s" (Mcp_client.error_to_string error)
    | Ok _ -> Alcotest.fail "modern tools/call accepted absent resultType")
+
+let test_tool_contract_ambiguity () =
+  let post, _, answer = recording () in
+  let client = connect_or_fail post answer in
+  answer := (fun body ->
+    response (Printf.sprintf
+      {|{"jsonrpc":"2.0","id":%d,"result":{"tools":[
+        {"name":"a","inputSchema":{},"inputSchema":{"type":"object"}},
+        {"name":"b","annotations":{"readOnlyHint":true},"annotations":{}},
+        {"name":"c","annotations":{"readOnlyHint":true,"readOnlyHint":false}},
+        {"name":"d","inputSchema":{"properties":{"x":{"type":"integer","type":"integer"}}}},
+        {"name":"e","inputSchema":{"default":[{"v":1,"v":2}]}},
+        {"name":"f","inputSchema":{"minimum":1e999}},
+        {"name":"g","outputSchema":{"items":{"type":"string","type":"integer"}}},
+        {"name":"null","inputSchema":null},
+        {"name":"array","inputSchema":[]},
+        {"name":"string","inputSchema":{"type":"string"}},
+        {"name":"empty","inputSchema":{}},
+        {"name":"object","inputSchema":{"type":["object"]}},
+        {"name":"mixed","inputSchema":{"type":["object","null"]}},
+        {"name":"no-types","inputSchema":{"type":[]}},
+        {"name":"usable","annotations":{"readOnlyHint":false}},
+        {"name":"omitted"}
+      ]}}|} (request_id body)));
+  match Mcp_client.list_tools ~post client with
+  | Ok tools ->
+    check (Alcotest.list (Alcotest.pair str (Alcotest.option Alcotest.bool)))
+      "only unambiguous declarations survive in wire order"
+      [ "empty", None; "object", None; "usable", Some false; "omitted", None ]
+      (List.map (fun (tool:Mcp_client.tool) -> tool.name,tool.read_only) tools)
+  | Error e -> Alcotest.fail (Mcp_client.error_to_string e)
+
+let test_invalid_legacy_root_is_unavailable () =
+  let post, sent, answer = recording () in
+  let client = connect_or_fail post answer in
+  answer := (fun body ->
+    match method_of body with
+    | "tools/list" ->
+      response (Printf.sprintf
+        {|{"jsonrpc":"2.0","id":%d,"result":{"tools":[{"name":"bad","inputSchema":null}]}}|}
+        (request_id body))
+    | "tools/call" ->
+      response (Printf.sprintf {|{"jsonrpc":"2.0","id":%d,"result":{"content":[]}}|} (request_id body))
+    | _ -> Alcotest.fail "unexpected method");
+  let catalog_authority = Mcp_client.Bound (Some {input_schema=`Null; read_only=None}) in
+  (match Mcp_client.call_tool ~post ~catalog_authority client ~name:"bad" ~arguments:(`Assoc []) with
+   | Error (Mcp_client.Before_tool_call Mcp_client.Tool_not_in_catalog) -> ()
+   | Error error -> Alcotest.fail (Mcp_client.error_to_string error)
+   | Ok _ -> Alcotest.fail "explicit null was bound to a remote tool");
+  check Alcotest.bool "missing catalog entry never sent"
+    false (List.exists (fun request -> method_of request = "tools/call") (sent_bodies sent))
+
+let test_schema_identity () =
+  let post, sent, answer = recording () in
+  let client = connect_or_fail post answer in
+  answer := (fun body ->
+    let id = request_id body in
+    match method_of body with
+    | "tools/list" ->
+      response (Printf.sprintf
+        {|{"jsonrpc":"2.0","id":%d,"result":{"tools":[{"name":"numbers","inputSchema":{"enum":[1,2],"minimum":9007199254740993,"properties":{"k":{"type":"string"}}}}]}}|} id)
+    | "tools/call" ->
+      response (Printf.sprintf {|{"jsonrpc":"2.0","id":%d,"result":{"content":[]}}|} id)
+    | _ -> Alcotest.fail "unexpected method");
+  let invoke raw =
+    let input_schema = Yojson.Safe.from_string raw in
+    let catalog_authority = Mcp_client.Bound (Some {input_schema;read_only=None}) in
+    Mcp_client.call_tool ~post ~catalog_authority client ~name:"numbers" ~arguments:(`Assoc [])
+  in
+  check Alcotest.bool "object order and equivalent safe integers" true
+    (Result.is_ok (invoke {|{"properties":{"k":{"type":"string"}},"enum":[1.0,2],"minimum":9007199254740993}|}));
+  let before = List.length !sent in
+  List.iter (fun raw ->
+      match invoke raw with
+      | Error (Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed) -> ()
+      | _ -> Alcotest.fail "a changed or duplicate schema matched")
+    [ {|{"enum":[2,1],"minimum":9007199254740993,"properties":{"k":{"type":"string"}}}|}
+    ; {|{"enum":[1,2],"minimum":9007199254740992.0,"properties":{"k":{"type":"string"}}}|}
+    ; {|{"enum":[1,2],"minimum":9007199254740993,"properties":{"k":{"type":"string","type":"string"}}}|} ];
+  check Alcotest.int "no invocation on mismatch" before (List.length !sent)
 
 let test_legacy_bound_call_checks_the_live_catalog () =
   let post, sent, answer = recording () in
@@ -1376,6 +1587,11 @@ let () =
             test_forbidden_is_not_a_refreshable_401;
           Alcotest.test_case "modern discovery and request headers" `Quick
             test_modern_discovery_and_request_headers;
+          Alcotest.test_case "conflicting discovery fields" `Quick test_conflicting_discovery_fields;
+          Alcotest.test_case "conflicting initialization version" `Quick test_conflicting_initialize_version;
+          Alcotest.test_case "conflicting version refusal" `Quick test_conflicting_version_refusal;
+          Alcotest.test_case "discovery replies must agree" `Quick test_discovery_reply_conflicts;
+          Alcotest.test_case "version error before request id" `Quick test_version_error_before_the_request_id;
           Alcotest.test_case "modern header error does not fall back" `Quick
             test_modern_header_error_does_not_fall_back;
           Alcotest.test_case "unsupported modern version selects legacy" `Quick
@@ -1403,6 +1619,10 @@ let () =
             test_concurrent_continuation_has_one_sender;
           Alcotest.test_case "cancelled continuation cannot be resent" `Quick
             test_cancelled_continuation_cannot_be_sent_again;
+          Alcotest.test_case "unambiguous tool declarations" `Quick test_tool_contract_ambiguity;
+          Alcotest.test_case "legacy null input is not a binding" `Quick
+            test_invalid_legacy_root_is_unavailable;
+          Alcotest.test_case "object, array and number identity" `Quick test_schema_identity;
           Alcotest.test_case "legacy bound calls check live catalog" `Quick
             test_legacy_bound_call_checks_the_live_catalog;
         ] );

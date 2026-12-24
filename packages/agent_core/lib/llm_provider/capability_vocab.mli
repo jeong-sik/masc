@@ -105,6 +105,17 @@ type prompt_cache_wire =
   | Kimi_prompt_cache_options
   | Gemini_explicit_cached_content
 
+(** How long a request asks the provider to keep the prefix it caches. *)
+type cache_retention =
+  | Five_minutes  (** ["5m"]: the provider's default lifetime (Anthropic/Kimi/OpenRouter). *)
+  | One_hour
+      (** ["1h"]: one-hour lifetime (Anthropic/Kimi/OpenRouter); every cache
+          write is priced above a five-minute one. *)
+  | In_memory
+      (** ["in_memory"]: OpenAI Responses API in-memory prompt cache retention. *)
+  | Twenty_four_hours
+      (** ["24h"]: OpenAI Responses API extended 24-hour prompt cache retention. *)
+
 type json_schema_dialect =
   | Openai_json_schema
   | Json_object_schema
@@ -295,6 +306,12 @@ val cache_session_wire_to_string : cache_session_wire -> string
 val prompt_cache_wire_values : string list
 val prompt_cache_wire_of_string : string -> prompt_cache_wire option
 val prompt_cache_wire_to_string : prompt_cache_wire -> string
+
+val cache_retention_values : string list
+val cache_retention_of_string : string -> cache_retention option
+(** Exactly one of [cache_retention_values], case included. *)
+
+val cache_retention_to_string : cache_retention -> string
 
 val media_carrier_of_string : string -> media_carrier option
 val media_carrier_to_string : media_carrier -> string

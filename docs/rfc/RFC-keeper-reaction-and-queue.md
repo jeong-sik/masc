@@ -207,9 +207,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 | `Hitl_resolved` | 승인 큐 | Immediate | `Now` (결정) |
 | `Ask_answered` | `keeper_ask_answer_wake` | Normal | `Now` (결정) |
 | `Tool_result_ready` | `keeper_client_tool_outbox_wake` | Immediate | `Now` (결정) |
-| `Owned_job_completed` | `keeper_owned_job_completion_wake` | Immediate | `Now` (결정) |
 | `Composition_completed` | `keeper_composition_completion_wake` | Immediate | `Now` (결정) |
-| `Fusion_completed` | `fusion_sink` | Immediate | `Now` (결정) |
 | `Task_outcome` | `keeper_task_outcome_wake` | Immediate | `Carry` (결정) |
 | `Completion_authority_rejected` | `completion_authority_wakeup` | Immediate | `Human_operator` 면 `Now`, `System_llm_agent` 면 `At_tick` |
 | `Task_cancelled` | `keeper_task_cancellation_wake` | Normal | 사람이 취소하면 `Now`, Keeper 가 취소하면 `At_tick` |

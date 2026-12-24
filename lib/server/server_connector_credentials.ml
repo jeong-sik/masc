@@ -164,7 +164,7 @@ let read_discord_bot_token ~base_path =
     ~decode:(fun toml -> read_required_secret_string toml ~key:"bot_token")
 ;;
 
-let write_discord_bot_token ~base_path ~bot_token =
+let save_discord_bot_token ~on_published ~base_path ~bot_token =
   let trimmed = String.trim bot_token in
   if String.equal trimmed ""
   then Error (Write_before_rename "bot_token must not be empty")
@@ -174,7 +174,18 @@ let write_discord_bot_token ~base_path ~bot_token =
       ~connector:Common.Connector_discord
       ~path:(discord_credentials_file ~base_path)
       ~content:(format_bot_token_toml ~bot_token:trimmed)
-      ~on_published:(fun () -> Env_config_discord.configure_file_token (Some trimmed))
+      ~on_published:(fun () -> on_published trimmed)
+;;
+
+let write_discord_bot_token ~base_path ~bot_token =
+  save_discord_bot_token
+    ~on_published:(fun token -> Env_config_discord.configure_file_token (Some token))
+    ~base_path
+    ~bot_token
+;;
+
+let write_discord_bot_token_for_next_start ~base_path ~bot_token =
+  save_discord_bot_token ~on_published:(fun (_ : string) -> ()) ~base_path ~bot_token
 ;;
 
 let delete_discord_bot_token ~base_path =
@@ -189,7 +200,7 @@ let read_telegram_bot_token ~base_path =
     ~decode:(fun toml -> read_required_secret_string toml ~key:"bot_token")
 ;;
 
-let write_telegram_bot_token ~base_path ~bot_token =
+let save_telegram_bot_token ~on_published ~base_path ~bot_token =
   let trimmed = String.trim bot_token in
   if String.equal trimmed ""
   then Error (Write_before_rename "bot_token must not be empty")
@@ -199,7 +210,18 @@ let write_telegram_bot_token ~base_path ~bot_token =
       ~connector:Common.Connector_telegram
       ~path:(telegram_credentials_file ~base_path)
       ~content:(format_bot_token_toml ~bot_token:trimmed)
-      ~on_published:(fun () -> Env_config_telegram.configure_file_token (Some trimmed))
+      ~on_published:(fun () -> on_published trimmed)
+;;
+
+let write_telegram_bot_token ~base_path ~bot_token =
+  save_telegram_bot_token
+    ~on_published:(fun token -> Env_config_telegram.configure_file_token (Some token))
+    ~base_path
+    ~bot_token
+;;
+
+let write_telegram_bot_token_for_next_start ~base_path ~bot_token =
+  save_telegram_bot_token ~on_published:(fun (_ : string) -> ()) ~base_path ~bot_token
 ;;
 
 let delete_telegram_bot_token ~base_path =

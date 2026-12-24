@@ -287,21 +287,95 @@ let workspace_message_speaker ~is_registered_keeper ~from_agent ~sender_origin
 
 (* Older projections can occupy the same accepted-user slot as a direct
    request. Check its surface and provenance before acknowledging or waking. *)
-let confirm_workspace_mention ~base_path ~recipient ~request_id =
+let confirm_direct_intake ~base_path ~keeper_name ~delivery_key row_id =
+  let open Result.Syntax in
+  let is_direct (row : Keeper_chat_store.chat_message) =
+    row.role = Keeper_chat_store.Role.User
+    && Option.equal Surface_ref.equal row.surface (Some Surface_ref.Agent)
+    && Option.equal Keeper_chat_delivery_identity.delivery_provenance_equal
+         row.delivery_provenance
+         (Some { Keeper_chat_delivery_identity.delivery_key; transcript_slot = Accepted_user })
+  in
+  let* direct =
+    Keeper_chat_store.find_back ~base_dir:base_path ~keeper_name (fun row ->
+      if String.equal row.id row_id then Some (is_direct row) else None)
+  in
+  match direct with
+  | Some true -> Ok ()
+  | Some false | None -> Error "Direct intake at the named Keeper could not be confirmed"
+;;
+
+let prior_workspace_mention ~base_path ~recipient ~request_id =
   let open Result.Syntax in
   let keeper_name = Keeper_id.Keeper_name.to_string recipient in
   let* request_id = Keeper_chat_delivery_identity.Request_id.of_string request_id in
   let delivery_key = Keeper_chat_delivery_identity.Workspace_message request_id in
   let* row = Keeper_chat_store.accepted_user_row_id ~base_dir:base_path ~keeper_name ~delivery_key in
   match row with
-  | Some message_id when Keeper_chat_observation_index.contains_direct_user ~message_id ~delivery_key
-      (Keeper_chat_store.load_observation ~base_dir:base_path ~keeper_name) ->
-    Ok ()
-  | Some _ | None -> Error "Direct intake at the named Keeper could not be confirmed"
+  | Some row_id ->
+    let+ () = confirm_direct_intake ~base_path ~keeper_name ~delivery_key row_id in
+    true
+  | None -> Ok false
 ;;
 
-let deliver_broadcast_mention
-      ~config
+let confirm_workspace_mention ~base_path ~recipient ~request_id =
+  let open Result.Syntax in
+  let* received = prior_workspace_mention ~base_path ~recipient ~request_id in
+  if received then Ok () else Error "Direct intake at the named Keeper could not be confirmed"
+;;
+
+(* A current alias lookup only identifies a possible owner. A terminal
+   workspace acceptance never gives that Keeper a new accepted-user slot. *)
+let primary_intake ~base_path ~keeper_name ~delivery_key ~outcome append =
+  match outcome with
+  | Workspace_broadcast.Accepted | Already_accepted ->
+      Keeper_chat_store.accepted_user_row_id ~base_dir:base_path ~keeper_name ~delivery_key
+      |> Result.map (Option.map (fun row_id -> Keeper_chat_store.Already_present {row_id}))
+  | Rejected _ -> Ok None
+  | Pending | Deferred _ | Passive -> Result.map Option.some (append ())
+
+let as_target result = Result.map (fun target -> `Target target) result
+
+let resolve_delivery ~config ~(delivery : Workspace_broadcast.broadcast_delivery) target =
+  let open Result.Syntax in
+  let resolve () = resolve_primary_recipient ~config ~routing:delivery.routing target in
+  let unavailable detail = Workspace_broadcast.Workspace_status_unavailable, detail in
+  let selected keeper =
+    let* current = resolve_selected_keeper config keeper in
+    match current with
+    | Some _ -> Ok (`Target current)
+    | None ->
+        (* A removed Keeper cannot wake or release the request to a new
+           alias owner. Only its original direct intake can acknowledge it. *)
+        let+ accepted = prior_workspace_mention ~base_path:config.Workspace.base_path
+            ~recipient:keeper ~request_id:delivery.request_id
+          |> Result.map_error (fun detail -> Workspace_broadcast.Intake_store_unavailable, detail) in
+        if accepted then `Already_received else `Target None
+  in
+  match delivery.mention_delivery, delivery.routing with
+  | Pending, _ ->
+      let* pending = Workspace_mention_intake.pending config delivery |> Result.map_error unavailable in
+      (match pending with
+       | Assigned keeper -> selected keeper
+       | Unassigned assign ->
+           let* current = resolve () in
+           match current with
+           | None -> Ok (`Target None)
+           | Some (name, _) ->
+               let* keeper = Keeper_id.Keeper_name.of_string name
+                 |> Result.map_error (fun _ -> unavailable "invalid resolved Keeper") in
+               let+ () = assign keeper |> Result.map_error unavailable in
+               `Target current)
+  | (Accepted | Already_accepted), Resolve_mentions _ ->
+      (match Workspace_mention_intake.confirmed config delivery with
+       | Ok (Some owner) -> as_target (resolve_selected_keeper config owner)
+       | Ok None -> as_target (resolve ())
+       | Error detail -> Error (unavailable detail))
+  | (Accepted | Already_accepted), (Exact_keeper | Routing_unrecorded)
+  | (Rejected _ | Deferred _ | Passive), _ -> as_target (resolve ())
+
+let deliver_broadcast_mention_with
+      ~resolve ~config
       ~base_path
       ~is_running
       ~is_registered_keeper
@@ -316,18 +390,19 @@ let deliver_broadcast_mention
       |> Result.map (fun request_id ->
         Keeper_chat_delivery_identity.Workspace_message request_id)
     in
-    (match resolve_primary_recipient ~config ~routing:delivery.routing requested_target with
+    (match resolve ~config ~delivery requested_target with
      | Error (reason, message) ->
        Log.Keeper.error
          "broadcast mention target metadata is unavailable; delivery deferred keeper=%s request_id=%s seq=%d: %s"
          requested_target delivery.request_id delivery.seq message;
        Workspace_broadcast.Deferred reason
-     | Ok None ->
+     | Ok `Already_received -> Workspace_broadcast.Already_accepted
+     | Ok (`Target None) ->
        Log.Keeper.warn
          "broadcast mention target is a name no persisted Keeper answers to; delivery rejected keeper=%s request_id=%s seq=%d"
          requested_target delivery.request_id delivery.seq;
        Workspace_broadcast.Rejected Workspace_broadcast.Target_not_configured
-     | Ok (Some (target, meta)) ->
+     | Ok (`Target (Some (target, meta))) ->
        (match Keeper_identity.Keeper_id.of_string target, delivery_key with
         | None, _ ->
           Log.Keeper.error
@@ -437,7 +512,7 @@ let deliver_broadcast_mention
                   "broadcast mention accepted for stopped keeper; pending chat row retained keeper=%s request_id=%s seq=%d"
                   target delivery.request_id delivery.seq
           in
-          (match
+          let append () =
              Keeper_chat_store.append_user_message_once
                ~base_dir:base_path
                ~keeper_name:target
@@ -447,33 +522,26 @@ let deliver_broadcast_mention
                ~external_message_id:delivery.request_id
                ~speaker
                ~extra_mentions:mention_ids
-               ()
-           with
-           | Ok (Keeper_chat_store.Appended _) ->
+               () in
+          (match primary_intake ~base_path ~keeper_name:target ~delivery_key
+                   ~outcome:delivery.mention_delivery append with
+           | Ok None -> delivery.mention_delivery
+           | Ok (Some (Keeper_chat_store.Appended _)) ->
              request_wake ();
              Workspace_broadcast.Accepted
-           | Ok (Keeper_chat_store.Already_present { row_id }) ->
-             let index =
-               Keeper_chat_store.load_observation ~base_dir:base_path ~keeper_name:target
+           | Ok (Some (Keeper_chat_store.Already_present {row_id})) ->
+             let still_owed =
+               let open Result.Syntax in
+               let* () = confirm_direct_intake ~base_path ~keeper_name:target ~delivery_key row_id in
+               Keeper_world_observation_message_scope.owes ~base_dir:base_path ~meta ~message_id:row_id
              in
-             if not (Keeper_chat_observation_index.contains_direct_user
-                       ~message_id:row_id ~delivery_key index)
-             then (
+             (match still_owed with
+              | Error detail ->
                Log.Keeper.error
-                 "broadcast mention direct intake unconfirmed keeper=%s request_id=%s row_id=%s"
-                 target delivery.request_id row_id;
-               Workspace_broadcast.Deferred Workspace_broadcast.Intake_store_unavailable)
-             else (
-               let pending =
-                 Keeper_world_observation_message_scope.pending_messages_of_index
-                   ?ack_id:meta.runtime.message_scope_ack_id
-                   ~targets:
-                     (Keeper_world_observation_message_scope.message_feed_targets meta)
-                   index
-                 |> List.exists
-                      (fun (pending : Keeper_world_observation_message_scope.pending_message) ->
-                         String.equal pending.message_id row_id)
-               in
+                 "broadcast mention direct intake unconfirmed keeper=%s request_id=%s row_id=%s: %s"
+                 target delivery.request_id row_id detail;
+               Workspace_broadcast.Deferred Workspace_broadcast.Intake_store_unavailable
+              | Ok pending ->
                if pending then request_wake ();
                Log.Keeper.info
                  "broadcast mention was already accepted keeper=%s request_id=%s seq=%d pending=%b"
@@ -484,6 +552,13 @@ let deliver_broadcast_mention
                "broadcast mention intake deferred; wake suppressed keeper=%s request_id=%s seq=%d: %s"
                target delivery.request_id delivery.seq message;
              Workspace_broadcast.Deferred Workspace_broadcast.Intake_store_unavailable)))
+
+(* The standalone intake tests supply a synthetic delivery with no
+   workspace outbox. Runtime dispatch always uses [resolve_delivery]. *)
+let deliver_broadcast_mention =
+  deliver_broadcast_mention_with ~resolve:(fun ~config
+      ~(delivery : Workspace_broadcast.broadcast_delivery) target ->
+    as_target (resolve_primary_recipient ~config ~routing:delivery.routing target))
 
 let append_workspace_message_to_recipient ~base_path ~sender_authority
     (delivery : Workspace_broadcast.broadcast_delivery) ~keeper_name =
@@ -648,14 +723,18 @@ let deliver_workspace_message
       (delivery : Workspace_broadcast.broadcast_delivery)
   =
   let base_path = config.Workspace.base_path in
+  let deliver () =
+    deliver_broadcast_mention_with ~resolve:resolve_delivery
+      ~config ~base_path ~is_running ~is_registered_keeper ~wakeup delivery in
   let mention_outcome =
-    deliver_broadcast_mention
-      ~config
-      ~base_path
-      ~is_running
-      ~is_registered_keeper
-      ~wakeup
-      delivery
+    match delivery.mention_delivery with
+    | Workspace_broadcast.Rejected _ as rejection ->
+        (* Only the named context recipients remain eligible on replay. *)
+        rejection
+    | Accepted | Already_accepted ->
+        ignore (deliver ());
+        Workspace_broadcast.Already_accepted
+    | Passive | Pending | Deferred _ -> deliver ()
   in
   (* An additional name can be an alias of the first. Do not let an
      unstamped copy claim its key while the primary is still pending. *)
@@ -687,17 +766,10 @@ module Projection_for_testing = struct
 end
 
 let fork_logged_fiber = Server_bootstrap_loops_fiber.fork_logged_fiber
-let log_dashboard_fiber_crash =
-  Server_bootstrap_loops_fiber.log_dashboard_fiber_crash
 let filteri_with_fair_yield =
   Server_bootstrap_loops_fiber.filteri_with_fair_yield
 type keeper_persistence_report =
-  { shutdown : Keeper_shutdown_runtime.restored_inventory
-  ; fusion_delivery :
-      ( Fusion_delivery_projector.recovery_report
-      , Fusion_delivery_obligation.error )
-        result
-  }
+  { shutdown : Keeper_shutdown_runtime.restored_inventory }
 
 type keeper_persistence_failure_phase =
   | Resolving_base_path
@@ -1035,38 +1107,6 @@ let prepare_keeper_persistence_owned
       turn_log.examined
       turn_log.closed_open
       turn_log.failed;
-  let fusion_delivery_recovery =
-    Fusion_delivery_projector.recover_startup ~base_path ()
-  in
-  (match fusion_delivery_recovery with
-   | Error error ->
-     Log.Keeper.error
-       "fusion_delivery: startup inventory unavailable error=%s"
-       (Fusion_delivery_obligation.error_to_string error)
-   | Ok report ->
-     if
-       report.staging_cleanup.inspected > 0
-       || report.staging_cleanup.failures <> []
-     then
-       Log.Keeper.warn
-         "fusion_delivery: startup staging inspected=%d deleted=%d preserved=%d failures=%d"
-         report.staging_cleanup.inspected
-         report.staging_cleanup.deleted
-         report.staging_cleanup.preserved
-         (List.length report.staging_cleanup.failures);
-     List.iter
-       (fun (error : Fusion_delivery_projector.recovery_record_error) ->
-          Log.Keeper.error
-            "fusion_delivery: startup projection retained request_id=%s error=%s"
-            (* DET-OK: log placeholder for malformed records; never feeds a branch. *)
-            (Option.value error.request_id ~default:"<malformed-record>")
-            error.detail)
-       report.record_errors;
-     if report.projected > 0 || report.pending > 0
-     then
-       Log.Keeper.warn
-         "fusion_delivery: startup recovery examined=%d projected=%d pending=%d"
-       report.examined report.projected report.pending);
   (* Design D2 (task-1665): bind the late-approval store to its journal and
      restore synchronously at boot, before any turn can consult it — a
      remembered answer must already stand when the first identical retry
@@ -1105,10 +1145,7 @@ let prepare_keeper_persistence_owned
        detail);
   let prepared =
     { base_path = base_path_identity
-    ; report =
-      { shutdown
-        ; fusion_delivery = fusion_delivery_recovery
-        }
+    ; report = { shutdown }
     }
   in
   Ok prepared
@@ -1442,317 +1479,137 @@ let () =
     | _ -> None)
 ;;
 
-exception Keeper_lifecycle_surfaces_partly_dropped of string list
-
-let () =
-  Printexc.register_printer (function
-    | Keeper_lifecycle_surfaces_partly_dropped prefixes ->
-      Some
-        (Printf.sprintf
-           "keeper lifecycle refresh left these caches undropped: %s"
-           (String.concat ", " prefixes))
-    | _ -> None)
-;;
-
-(* A refresh that could not drop one of its prefixes leaves entries this event
-   was meant to remove, and it reports the prefixes rather than only warning.
-   It reaches the batch as the same failure a raising refresh does, so the
-   listener keeps one notion of "this refresh did not happen" and one recovery
-   for it: the whole keeper-dependent cache is invalidated instead of the
-   surface keeping a row the event already changed (#37175). *)
-let raise_if_surfaces_partly_dropped = function
-  | Server_dashboard_http_keeper_api_lifecycle_post.Surfaces_refreshed -> ()
-  | Server_dashboard_http_keeper_api_lifecycle_post.Surfaces_partly_dropped prefixes ->
-    raise (Keeper_lifecycle_surfaces_partly_dropped prefixes)
-;;
-
-let refresh_dashboard_for_keeper_lifecycle ~config ~keeper_name event =
-  raise_if_surfaces_partly_dropped
-    (Server_dashboard_http_keeper_api.refresh_keeper_execution_surfaces
-       ~config
-       ~name:keeper_name
-       event)
-;;
-
-(* What the lifecycle listener did with one event it took off its
-   subscription. *)
-type keeper_lifecycle_refresh =
-  | Lifecycle_refreshed
-  | Lifecycle_ignored
-  (** Not a lifecycle event. Nothing about a Keeper changed. *)
-  | Lifecycle_undecodable
-  (** A lifecycle event whose payload did not decode. Which Keeper changed is
-      unknown, so the caches cannot be patched precisely. *)
-  | Lifecycle_refresh_failed of
-      { keeper_name : string
-      ; event : Keeper_lifecycle_events.lifecycle_event
-      ; error : exn
-      }
-  | Lifecycle_handling_failed of exn
-  (** A raise outside the refresh itself — decoding the payload, the malformed
-      counter, a log call. What the event should have changed is unknown. *)
-
-let refresh_decoded_keeper_lifecycle ~refresh ~keeper_name event =
-  (* Lifecycle events also arrive from MCP and shutdown completion, not only
-     the dashboard POST handlers. Drop their source snapshot and parameterized
-     caches before patching the current execution row, so a purged Keeper
-     cannot be rebuilt from the five-second snapshot that still names its
-     removed meta. *)
-  match refresh ~keeper_name event with
-  | () -> Lifecycle_refreshed
-  | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-  | exception error ->
-    let backtrace = Printexc.get_raw_backtrace () in
-    Log.Dashboard.error
-      "keeper lifecycle refresh failed keeper=%s event=%s: %s\n%s"
-      keeper_name
-      (Keeper_lifecycle_events.lifecycle_event_to_string event)
-      (Printexc.to_string error)
-      (Printexc.raw_backtrace_to_string backtrace);
-    Lifecycle_refresh_failed { keeper_name; event; error }
-;;
-
-let handle_keeper_lifecycle_event ~refresh (evt : Agent_core.Event_bus.event) =
-  match evt.payload with
-  | Agent_core.Event_bus.Custom ("masc.keeper.lifecycle", payload) ->
-    (match
-       ( Safe_ops.json_string_opt "event" payload
-       , Safe_ops.json_string_opt "keeper_name" payload )
-     with
-     | Some event, Some keeper_name ->
-       (match
-          Keeper_lifecycle_events.lifecycle_event_of_wire
-            ~event
-            ~phase:(Safe_ops.json_string_opt "phase" payload)
-        with
-        | Some event -> refresh_decoded_keeper_lifecycle ~refresh ~keeper_name event
-        | None ->
-          Otel_metric_store.inc_counter
-            Otel_metric_store.metric_keeper_lifecycle_malformed
-            ();
-          Lifecycle_undecodable)
-     | None, _ | Some _, None ->
-       (* A payload missing [event] or [keeper_name] bumps a counter, so a
-          systematic encoding bug that would lose every cache invalidation
-          shows up in [rate(...)] alerts. *)
-       Otel_metric_store.inc_counter
-         Otel_metric_store.metric_keeper_lifecycle_malformed
-         ();
-       Lifecycle_undecodable)
-  | Agent_core.Event_bus.Custom (_, _)
-  | Agent_core.Event_bus.AgentStarted _
-  | Agent_core.Event_bus.AgentCompleted _
-  | Agent_core.Event_bus.AgentYielded _
-  | Agent_core.Event_bus.AgentInputRequired _
-  | Agent_core.Event_bus.AgentFailed _
-  | Agent_core.Event_bus.AgentCancelled _
-  | Agent_core.Event_bus.ToolCalled _
-  | Agent_core.Event_bus.ToolCompleted _
-  | Agent_core.Event_bus.TurnStarted _
-  | Agent_core.Event_bus.TurnReady _
-  | Agent_core.Event_bus.TurnCompleted _
-  | Agent_core.Event_bus.HandoffRequested _
-  | Agent_core.Event_bus.HandoffCompleted _
-  | Agent_core.Event_bus.ElicitationCompleted _
-  | Agent_core.Event_bus.ToolApprovalCompleted _
-  | Agent_core.Event_bus.InferenceTelemetry _ ->
-    Log.Dashboard.debug "ignored non-lifecycle event";
-    Lifecycle_ignored
-;;
-
-(* Everything one event costs stays inside this guard, not just the refresh:
-   a raise while decoding the payload, bumping the malformed counter or
-   logging would otherwise end the batch and take the events after it.
-   The Cancelled arm speaks for the counter bump too only since #37349 — until
-   then the metric store caught every exception under [inc_counter], so its
-   catch-all stood between the malformed branch and this match. *)
-let refresh_keeper_lifecycle_event ~refresh evt =
-  match handle_keeper_lifecycle_event ~refresh evt with
-  | result -> result
-  | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-  | exception error ->
-    let backtrace = Printexc.get_raw_backtrace () in
-    Log.Dashboard.error
-      "keeper lifecycle event handling failed: %s\n%s"
-      (Printexc.to_string error)
-      (Printexc.raw_backtrace_to_string backtrace);
-    Lifecycle_handling_failed error
-;;
-
-(* The recovery drops the same caches a refresh drops, so it can fail the same
-   way the refresh that called for it just did. Keep that failure inside the
-   batch: the caller still gets its results and still broadcasts, and the next
-   batch or the 60s execution refresh is what recovers. *)
-let invalidate_keeper_dependent_caches ~invalidate_all =
-  match invalidate_all () with
-  | () -> ()
-  | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-  | exception error ->
-    let backtrace = Printexc.get_raw_backtrace () in
-    Log.Dashboard.error
-      "keeper lifecycle listener could not invalidate the keeper-dependent \
-       dashboard caches: %s\n%s"
-      (Printexc.to_string error)
-      (Printexc.raw_backtrace_to_string backtrace)
-;;
-
-(* One drained batch of the lifecycle listener. Each event is refreshed on
-   its own, so an event whose refresh raises costs only its own patch and
-   the events after it are still refreshed. A failed refresh leaves the
-   cached surfaces in an unknown state for that Keeper, an undecodable
-   payload does not name the Keeper it changed, and an overflow drop loses
-   events nobody can name. In each case [invalidate_all] drops every
-   Keeper-dependent dashboard cache once the batch is through, and the next
-   read rebuilds them from current state. Returns one result per event, in
-   order. *)
-let handle_keeper_lifecycle_batch
-      ~refresh
-      ~invalidate_all
-      (drained : Runtime_event_bus.batch)
-  =
-  (* [fold_left], not [List.map]: the stdlib leaves [map]'s application order
-     unspecified, and two events for one Keeper in one batch (Started, then
-     Stopped) patch the same cached row. *)
-  let results =
-    List.rev
-      (List.fold_left
-         (fun refreshed evt -> refresh_keeper_lifecycle_event ~refresh evt :: refreshed)
-         []
-         drained.Runtime_event_bus.events)
-  in
-  let undecodable, refresh_failures, handling_failures =
-    List.fold_left
-      (fun (undecodable, refresh_failures, handling_failures) -> function
-         | Lifecycle_refreshed | Lifecycle_ignored ->
-           undecodable, refresh_failures, handling_failures
-         | Lifecycle_undecodable ->
-           undecodable + 1, refresh_failures, handling_failures
-         | Lifecycle_refresh_failed _ ->
-           undecodable, refresh_failures + 1, handling_failures
-         | Lifecycle_handling_failed _ ->
-           undecodable, refresh_failures, handling_failures + 1)
-      (0, 0, 0)
-      results
-  in
-  (match results with
-   | [] -> ()
-   | _ :: _ ->
-     Log.Dashboard.info
-       "patched keeper-dependent dashboard caches (%d lifecycle event(s))"
-       (List.length results));
-  let dropped =
-    match drained.Runtime_event_bus.overflow_loss with
-    | Runtime_event_bus.Nothing_dropped -> 0
-    | Runtime_event_bus.Dropped count -> count
-  in
-  (match dropped, undecodable, refresh_failures, handling_failures with
-   | 0, 0, 0, 0 -> ()
-   | dropped, undecodable, refresh_failures, handling_failures ->
-     Log.Dashboard.warn
-       "keeper lifecycle listener lost updates: dropped=%d undecodable=%d \
-        refresh_failures=%d handling_failures=%d; invalidating every \
-        keeper-dependent dashboard cache"
-       dropped
-       undecodable
-       refresh_failures
-       handling_failures;
-     invalidate_keeper_dependent_caches ~invalidate_all);
-  results
-;;
-
-(* Refresh one batch and broadcast namespace truth if it carried events or
-   lost some. Both the nonblocking probe and the listener's wait use the same
-   processing boundary. *)
-let refresh_keeper_lifecycle_batch ~drained ~refresh ~invalidate_all ~broadcast =
-  let results = handle_keeper_lifecycle_batch ~refresh ~invalidate_all drained in
-  (match drained.Runtime_event_bus.events, drained.overflow_loss with
-   | [], Runtime_event_bus.Nothing_dropped -> ()
-   | _ :: _, (Runtime_event_bus.Nothing_dropped | Runtime_event_bus.Dropped _)
-   | [], Runtime_event_bus.Dropped _ -> broadcast ());
-  results
-;;
-
-let refresh_keeper_lifecycle_once ~subscription ~refresh ~invalidate_all ~broadcast =
-  let drained = Runtime_event_bus.drain_reporting_drops subscription in
-  refresh_keeper_lifecycle_batch ~drained ~refresh ~invalidate_all ~broadcast
-;;
-
-let await_keeper_lifecycle_once ~subscription ~refresh ~invalidate_all ~broadcast =
-  match Runtime_event_bus.await_reporting_drops subscription with
-  | Runtime_event_bus.Unsubscribed -> None
-  | Runtime_event_bus.Batch drained ->
-      Some (refresh_keeper_lifecycle_batch ~drained ~refresh ~invalidate_all ~broadcast)
-;;
-
-let run_keeper_lifecycle_listener ~clock ~subscription ~retry_interval_s
-    ~refresh ~invalidate_all ~broadcast =
-  let rec loop () =
-    let result =
-      try Ok (await_keeper_lifecycle_once ~subscription ~refresh ~invalidate_all ~broadcast)
-      with
-      | Eio.Cancel.Cancelled _ as e -> raise e
-      | exn -> Error exn
-    in
-    match result with
-    | Ok None -> ()
-    | Ok (Some _) -> loop ()
-    | Error exn ->
-        Log.Dashboard.error
-          "keeper lifecycle listener iteration failed: %s" (Printexc.to_string exn);
-        (* A failed iteration may retry; a healthy idle listener waits for a
-           publication instead of draining the subscription on a timer. *)
-        Eio.Time.sleep clock retry_interval_s;
-        loop ()
-  in
-  loop ()
-;;
-
-module Workspace_message_change = struct
-  type t = {request_id : string; mention_delivery : Masc_domain.message_mention_delivery}
-  let compare = Stdlib.compare
-end
-
-module Workspace_message_changes = Server_workspace_invalidation.Make (Workspace_message_change)
-
-let install_workspace_message_mutation_invalidation
-      ~state ~sw ~mono_clock ~invalidate_full_health_snapshot () =
-  let enqueue = Workspace_message_changes.start ~sw ~mono_clock
-      ~publish:(fun change ->
-        (* This is a committed store hint, not an operation's response. Keep
-           the one after-write hook installed for the whole server switch;
-           replacing it between epochs could lose a commit after a new
-           worker's initial read. The worker sends to the observer instance
-           that is current when it drains. *)
-        let scope = Mcp_server.workspace_scope state in
-        let target = Sse.Instance_observers (Server_observer_scope.instance_id scope) in
-        if Mcp_server.Workspace_scope_epoch.equal scope.epoch
-             (Mcp_server.workspace_scope state).epoch then
-          Sse.broadcast_to ~about:Sse_about.Workspace target (`Assoc [
-            "type", `String "workspace_message_delivery_changed";
-            "request_id", `String change.Workspace_message_change.request_id;
-            "mention_delivery", `String (Masc_domain.message_mention_delivery_to_string
-              change.mention_delivery)])) in
-  let callback config ~request_id ~mention_delivery =
-    (* No filesystem lookup or fanout while the message write settles. *)
-    Dashboard_workspace.invalidate config;
-    enqueue {Workspace_message_change.request_id; mention_delivery};
-    try invalidate_full_health_snapshot () with
-    | Eio.Cancel.Cancelled _ as exn -> raise exn
-    | exn -> Log.Keeper.warn "workspace message full-health invalidation failed: %s"
-        (Printexc.to_string exn)
+let install_workspace_message_mutation_invalidation ~sw =
+  let callback config ~request_id:_ ~mention_delivery:_ =
+    Dashboard_workspace.invalidate config
   in
   let previous = Atomic.exchange Workspace_hooks.on_workspace_message_mutation_fn callback in
   Eio.Switch.on_release sw (fun () ->
     ignore (Atomic.compare_and_set Workspace_hooks.on_workspace_message_mutation_fn callback previous))
 ;;
 
+type autoboot_stop_reason =
+  | Boot_excluded of Keeper_runtime.autoboot_exclusion_reason
+  | Boot_meta_permanent of Keeper_runtime.boot_meta_failure_cause
+  | Boot_keepalive_permanent of Keeper_keepalive.start_keepalive_outcome
+  | Boot_workspace_superseded
+
+type autoboot_attempt_outcome =
+  | Boot_started
+  | Boot_retryable_failure
+  | Boot_permanent_stop of autoboot_stop_reason
+
+let autoboot_stop_reason_to_string = function
+  | Boot_excluded reason ->
+    "excluded:" ^ Keeper_runtime.autoboot_exclusion_reason_to_string reason
+  | Boot_meta_permanent cause ->
+    "boot_meta:" ^ Keeper_runtime.boot_meta_failure_cause_label cause
+  | Boot_keepalive_permanent outcome ->
+    "keepalive:" ^ Keeper_keepalive.start_keepalive_outcome_to_string outcome
+  | Boot_workspace_superseded -> "workspace_superseded"
+;;
+
+let classify_boot_meta_failure_cause
+      (cause : Keeper_runtime.boot_meta_failure_cause)
+  : autoboot_attempt_outcome
+  =
+  match cause with
+  | Keeper_runtime.Missing_meta
+  | Keeper_runtime.Config_invalid
+  | Keeper_runtime.Sandbox_profile_required
+  | Keeper_runtime.Sandbox_image_required
+  | Keeper_runtime.Sandbox_image_unresolved ->
+    Boot_permanent_stop (Boot_meta_permanent cause)
+  | Keeper_runtime.Meta_read_error
+  | Keeper_runtime.Materialization_failed ->
+    Boot_retryable_failure
+;;
+
+let classify_start_keepalive_outcome
+      (outcome : Keeper_keepalive.start_keepalive_outcome)
+  : autoboot_attempt_outcome
+  =
+  match outcome with
+  | Keeper_keepalive.Keepalive_started _
+  | Keeper_keepalive.Keepalive_already_registered _ ->
+    Boot_started
+  | Keeper_keepalive.Keepalive_lifecycle_denied _
+  | Keeper_keepalive.Keepalive_account_refused _ ->
+    Boot_permanent_stop (Boot_keepalive_permanent outcome)
+  | Keeper_keepalive.Keepalive_registration_rejected err ->
+    (match err with
+     | Keeper_registry.Registration_shutdown_reserved _
+     | Keeper_registry.Registration_intake_token_not_live
+     | Keeper_registry.Registration_event_queue_unavailable _
+     | Keeper_registry.Registration_turn_failure_streak_unavailable _ ->
+       Boot_permanent_stop (Boot_keepalive_permanent outcome)
+     | Keeper_registry.Registration_invalid health ->
+       (match health with
+        | Keeper_registry.Lifecycle_transaction_reserved _ ->
+          Boot_retryable_failure
+        | Keeper_registry.Healthy
+        | Keeper_registry.Meta_validation_failed _
+        | Keeper_registry.Required_field_missing _
+        | Keeper_registry.Base_path_mismatch _
+        | Keeper_registry.Name_mismatch _ ->
+          Boot_permanent_stop (Boot_keepalive_permanent outcome))
+     | Keeper_registry.Registration_lifecycle_reserved _ ->
+       Boot_retryable_failure)
+  | Keeper_keepalive.Keepalive_fiber_start_rejected err ->
+    (match err with
+     | Keeper_state_machine.Terminal_state _ ->
+       Boot_permanent_stop (Boot_keepalive_permanent outcome)
+     | Keeper_state_machine.Invalid_transition _
+     | Keeper_state_machine.Precondition_violation _ ->
+       Boot_retryable_failure)
+  | Keeper_keepalive.Keepalive_fork_rejected err ->
+    (match err with
+     | Keeper_lane.Server_root_switch_unavailable ->
+       Boot_permanent_stop (Boot_keepalive_permanent outcome)
+     | Keeper_lane.Already_started
+     | Keeper_lane.Already_exited
+     | Keeper_lane.Fork_failed _ ->
+       Boot_retryable_failure)
+  | Keeper_keepalive.Keepalive_launch_callback_failed _
+  | Keeper_keepalive.Keepalive_lane_ownership_lost ->
+    Boot_retryable_failure
+;;
+
+let run_autoboot_retry_loop
+      ~clock
+      ~retry_interval_s
+      ~is_registered
+      ~is_scope_current
+      ~attempt
+      ~on_stop
+      ~on_registered
+      ()
+  =
+  let rec retry_loop round =
+    if not (is_scope_current ())
+    then on_stop round Boot_workspace_superseded
+    else if is_registered ()
+    then on_registered (round - 1)
+    else (
+      Eio.Time.sleep clock retry_interval_s;
+      if not (is_scope_current ())
+      then on_stop round Boot_workspace_superseded
+      else if is_registered ()
+      then on_registered (round - 1)
+      else
+        match attempt round with
+        | Boot_started -> on_registered round
+        | Boot_permanent_stop reason -> on_stop round reason
+        | Boot_retryable_failure -> retry_loop (round + 1))
+  in
+  retry_loop 1
+;;
+
 let start_keeper_loops_owned
       ~claimed_persistence
       ~workspace_scope
-      ~invalidate_full_health_snapshot
       ~sw
       ~clock
-      ~mono_clock
       ~net
       ~proc_mgr
       (state : Mcp_server.server_state)
@@ -1809,16 +1666,6 @@ let start_keeper_loops_owned
   (* Telemetry feedback loop: observe Agent Core per-turn signals without
      deserializing provider/model-bearing payloads. *)
   Keeper_telemetry_consumer.spawn_subscriber ~sw ~clock ~bus:event_bus;
-  let keeper_lifecycle_sub =
-    Runtime_event_bus.subscribe
-      ~capacity:256
-      ~overflow:Agent_core.Event_bus.Drop_oldest
-      ~purpose:"lifecycle_listener"
-      ~filter:(Agent_core.Event_bus.filter_topic "masc.keeper.lifecycle")
-      masc_event_bus
-  in
-  Eio.Switch.on_release sw (fun () ->
-    Runtime_event_bus.unsubscribe masc_event_bus keeper_lifecycle_sub);
   (* Replay durable completion receipts only after the MASC event bus has its
      SSE/metrics subscribers and lifecycle hooks are installed. Otherwise a
      boot-time [Supervisor_cleaned] publish can return successfully while every
@@ -1872,21 +1719,6 @@ let start_keeper_loops_owned
                      (Keeper_shutdown_types.Operation_id.to_string operation.operation_id)
                      detail))
           restored.operations));
-  fork_logged_fiber
-    ~sw
-    ~on_error:(log_dashboard_fiber_crash "keeper lifecycle listener")
-    (fun () ->
-    let config = Mcp_server.workspace_config state in
-    let invalidate_keeper_execution_surfaces =
-      Server_dashboard_http_keeper_api_lifecycle_post.invalidate_keeper_execution_surfaces
-        ~config
-    in
-    run_keeper_lifecycle_listener
-      ~clock ~subscription:keeper_lifecycle_sub
-      ~retry_interval_s:(Env_config_keeper.KeeperBootstrap.keeper_listener_retry_interval_sec ())
-      ~refresh:(refresh_dashboard_for_keeper_lifecycle ~config)
-      ~invalidate_all:invalidate_keeper_execution_surfaces
-      ~broadcast:(fun () -> Server_dashboard_http.broadcast_namespace_truth_snapshot state));
   (* Inject Event_bus into keeper keepalive runtime for telemetry publishing *)
   Keeper_keepalive.set_bus event_bus;
   Board_dispatch.set_board_signal_hook (fun signal ->
@@ -2028,9 +1860,7 @@ let start_keeper_loops_owned
   register_lane_fleet_backend ();
   Atomic.set Workspace_hooks.confirm_workspace_mention_fn confirm_workspace_mention;
   Workspace_broadcast.set_on_broadcast_mention broadcast_mention_handler;
-  install_workspace_message_mutation_invalidation ~state ~sw ~mono_clock
-    ~invalidate_full_health_snapshot
-    ();
+  install_workspace_message_mutation_invalidation ~sw;
   let workspace_config = Mcp_server.workspace_config state in
   fork_logged_fiber
     ~sw
@@ -2233,81 +2063,128 @@ let start_keeper_loops_owned
         stagger_window
         keepalive_interval
         (List.length names);
-      (* Attempt to boot a single keeper. Returns true if started. *)
-      let try_boot_one ?(log_prefix = "autoboot") _idx name =
+      let is_scope_current () =
+        Mcp_server.Workspace_scope_epoch.equal
+          workspace_scope.epoch
+          (Mcp_server.workspace_scope state).epoch
+      in
+      (* Attempt to boot a single keeper and classify permanent vs transient
+         outcomes via closed variants so permanently failed, deleted, paused,
+         excluded, or superseded keepers do not leak retry fibers. *)
+      let try_boot_one ?(log_prefix = "autoboot") _idx name : autoboot_attempt_outcome =
         try
-          Log.Keeper.info "%s: loading meta for %s" log_prefix name;
-          match Keeper_runtime.load_or_materialize_boot_meta keeper_boot_ctx name with
-          | Error e ->
-            Log.Keeper.error "%s: failed to load meta for %s: %s" log_prefix name e;
-            false
-          | Ok { meta = m; materialized } ->
-            if Keeper_registry.is_running ~base_path:config.base_path m.name
-            then (
+          if not (is_scope_current ())
+          then Boot_permanent_stop Boot_workspace_superseded
+          else if Keeper_registry.is_registered ~base_path:config.base_path name
+          then Boot_started
+          else (
+            match Keeper_runtime.autoboot_exclusion_reason config name with
+            | Some reason ->
               Log.Keeper.info
-                "%s: %s already running%s"
-                log_prefix
-                m.name
-                (if materialized then " (materialized from TOML)" else "");
-              true)
-            else (
-              let warmup =
-                autoboot_proactive_warmup_sec
-                  ~base_warmup
-                  ~stagger_window_sec:stagger_window
-                  ~keeper_name:name
-              in
-              Log.Keeper.info
-                "%s: calling start_keepalive for %s (warmup=%ds)"
+                "%s: skipping %s (excluded: %s)"
                 log_prefix
                 name
-                warmup;
-              let ctx : _ Keeper_types_profile.context =
-                { config
-                ; agent_name = m.name
-                ; sw
-                ; clock
-                ; proc_mgr = Some proc_mgr
-                ; net = state.net
-                ; publication_recovery_provider =
-                    Mcp_server.publication_recovery_availability_provider state
-                }
-              in
-              let launch_outcome =
-                Keeper_keepalive.start_keepalive
-                  ~proactive_warmup_sec:warmup
-                  ctx
-                  m
-              in
-              (match launch_outcome with
-               | Keeper_keepalive.Keepalive_started _
-               | Keeper_keepalive.Keepalive_already_registered _ -> ()
-               | (Keeper_keepalive.Keepalive_lane_ownership_lost | Keeper_keepalive.Keepalive_lifecycle_denied _ | Keeper_keepalive.Keepalive_registration_rejected _ | Keeper_keepalive.Keepalive_fiber_start_rejected _ | Keeper_keepalive.Keepalive_launch_callback_failed _ | Keeper_keepalive.Keepalive_fork_rejected _ | Keeper_keepalive.Keepalive_account_refused _) as outcome -> Log.Keeper.warn
-                   "%s: start_keepalive rejected %s: %s"
-                   log_prefix
-                   m.name
-                   (Keeper_keepalive.start_keepalive_outcome_to_string outcome));
-              (* start_keepalive registers the keeper synchronously via
-                 register_offline and then forks the keepalive fiber.  The
-                 fiber flips the registry to running asynchronously on the
-                 next Eio tick, so querying is_running here is a race that
-                 keepers with a larger proactive-warmup idx lose
-                 deterministically (keeper-a=165s / keeper-b=150s / keeper-c=135s
-                 produced the bulk of the false-positive "not in registry"
-                 WARNs).  Check the synchronous is_registered predicate
-                 instead — the running transition is observed later by the
-                 retry loop.  See #7889. *)
-              let registered =
-                Keeper_registry.is_registered ~base_path:config.base_path m.name
-              in
-              if registered
-              then Log.Keeper.info "%s: started keepalive for %s" log_prefix m.name
-              else
-                Log.Keeper.warn
-                  "%s: start_keepalive returned but %s not registered"
-                  log_prefix
-                  m.name;
-              registered)
+                (Keeper_runtime.autoboot_exclusion_reason_to_string reason);
+              Boot_permanent_stop (Boot_excluded reason)
+            | None ->
+              Log.Keeper.info "%s: loading meta for %s" log_prefix name;
+              (match Keeper_runtime.load_or_materialize_boot_meta keeper_boot_ctx name with
+               | Error e ->
+                 Log.Keeper.error "%s: failed to load meta for %s: %s" log_prefix name e;
+                 (match
+                    Keeper_runtime.boot_meta_failure_for
+                      ~base_path:config.base_path
+                      ~name
+                  with
+                  | Some failure ->
+                    classify_boot_meta_failure_cause failure.Keeper_runtime.cause
+                  | None ->
+                    if Keeper_registry.is_registered ~base_path:config.base_path name
+                    then Boot_started
+                    else Boot_retryable_failure)
+               | Ok { meta = m; materialized } ->
+                 if Keeper_registry.is_running ~base_path:config.base_path m.name
+                 then (
+                   Log.Keeper.info
+                     "%s: %s already running%s"
+                     log_prefix
+                     m.name
+                     (if materialized then " (materialized from TOML)" else "");
+                   Boot_started)
+                 else (
+                   let warmup =
+                     autoboot_proactive_warmup_sec
+                       ~base_warmup
+                       ~stagger_window_sec:stagger_window
+                       ~keeper_name:name
+                   in
+                   Log.Keeper.info
+                     "%s: calling start_keepalive for %s (warmup=%ds)"
+                     log_prefix
+                     name
+                     warmup;
+                   let ctx : _ Keeper_types_profile.context =
+                     { config
+                     ; agent_name = m.name
+                     ; sw
+                     ; clock
+                     ; proc_mgr = Some proc_mgr
+                     ; net = state.net
+                     ; publication_recovery_provider =
+                         Mcp_server.publication_recovery_availability_provider state
+                     }
+                   in
+                   let launch_outcome =
+                     Keeper_keepalive.start_keepalive
+                       ~proactive_warmup_sec:warmup
+                       ctx
+                       m
+                   in
+                   (match launch_outcome with
+                    | Keeper_keepalive.Keepalive_started _
+                    | Keeper_keepalive.Keepalive_already_registered _ -> ()
+                    | ( Keeper_keepalive.Keepalive_lane_ownership_lost
+                      | Keeper_keepalive.Keepalive_lifecycle_denied _
+                      | Keeper_keepalive.Keepalive_registration_rejected _
+                      | Keeper_keepalive.Keepalive_fiber_start_rejected _
+                      | Keeper_keepalive.Keepalive_launch_callback_failed _
+                      | Keeper_keepalive.Keepalive_fork_rejected _
+                      | Keeper_keepalive.Keepalive_account_refused _ ) as outcome ->
+                      Log.Keeper.warn
+                        "%s: start_keepalive rejected %s: %s"
+                        log_prefix
+                        m.name
+                        (Keeper_keepalive.start_keepalive_outcome_to_string outcome));
+                   match classify_start_keepalive_outcome launch_outcome with
+                   | Boot_permanent_stop _ as permanent -> permanent
+                   | Boot_retryable_failure ->
+                     if Keeper_registry.is_registered ~base_path:config.base_path m.name
+                     then Boot_started
+                     else Boot_retryable_failure
+                   | Boot_started ->
+                     (* start_keepalive registers the keeper synchronously via
+                        register_offline and then forks the keepalive fiber.  The
+                        fiber flips the registry to running asynchronously on the
+                        next Eio tick, so querying is_running here is a race that
+                        keepers with a larger proactive-warmup idx lose
+                        deterministically (keeper-a=165s / keeper-b=150s / keeper-c=135s
+                        produced the bulk of the false-positive "not in registry"
+                        WARNs).  Check the synchronous is_registered predicate
+                        instead — the running transition is observed later by the
+                        retry loop.  See #7889. *)
+                     let registered =
+                       Keeper_registry.is_registered ~base_path:config.base_path m.name
+                     in
+                     if registered
+                     then (
+                       Log.Keeper.info "%s: started keepalive for %s" log_prefix m.name;
+                       Boot_started)
+                     else (
+                       Log.Keeper.warn
+                         "%s: start_keepalive returned but %s not registered"
+                         log_prefix
+                         m.name;
+                       Boot_retryable_failure))))
         with
         | Eio.Cancel.Cancelled _ as e -> raise e
         | exn ->
@@ -2316,26 +2193,45 @@ let start_keeper_loops_owned
             log_prefix
             name
             (Printexc.to_string exn);
-          false
+          Boot_retryable_failure
       in
       (* Initial boot pass *)
+      let retryable_unbooted_rev = ref [] in
+      let permanent_stopped_count = ref 0 in
       let booted =
-        filteri_with_fair_yield (fun idx name -> try_boot_one idx name) names
+        filteri_with_fair_yield
+          (fun idx name ->
+             match try_boot_one idx name with
+             | Boot_started -> true
+             | Boot_retryable_failure ->
+               retryable_unbooted_rev := (idx, name) :: !retryable_unbooted_rev;
+               false
+             | Boot_permanent_stop reason ->
+               incr permanent_stopped_count;
+               Log.Keeper.warn
+                 "autoboot: not retrying %s after permanent boot refusal (%s)"
+                 name
+                 (autoboot_stop_reason_to_string reason);
+               false)
+          names
       in
       let booted_count = List.length booted in
+      let retryable_unbooted = List.rev !retryable_unbooted_rev in
       let total = List.length names in
-      Log.Keeper.info "autoboot: initial pass %d/%d keepers started" booted_count total;
-      (* Retry loop for keepers that failed initial boot *)
-      if booted_count < total
+      Log.Keeper.info
+        "autoboot: initial pass %d/%d keepers started (%d retryable, %d permanently stopped)"
+        booted_count
+        total
+        (List.length retryable_unbooted)
+        !permanent_stopped_count;
+      (* Retry loop for keepers that failed initial boot transiently *)
+      if retryable_unbooted <> []
       then (
         let retry_interval_s =
           Float.of_int (Keeper_config.keeper_bootstrap_retry_interval_sec ())
         in
-        let unbooted =
-          List.filter (fun name -> not (List.mem name booted)) names
-        in
-        List.iteri
-          (fun idx name ->
+        List.iter
+          (fun (idx, name) ->
              fork_logged_fiber
                ~sw
                ~on_error:(fun exn ->
@@ -2344,29 +2240,31 @@ let start_keeper_loops_owned
                    name
                    (Printexc.to_string exn))
                (fun () ->
-               let rec retry_loop round =
-                 if Keeper_registry.is_registered ~base_path:config.base_path name
-                 then
-                   Log.Keeper.info
-                     "autoboot: %s registered after %d retry round(s)"
-                     name
-                     (round - 1)
-                 else (
-                   Eio.Time.sleep clock retry_interval_s;
-                   Log.Keeper.info
-                     "autoboot: retry round %d for unbooted keeper %s"
-                     round
-                     name;
-                   if try_boot_one ~log_prefix:"autoboot-retry" idx name
-                   then
-                     Log.Keeper.info
-                       "autoboot: %s registered on retry round %d"
-                       name
-                       round
-                   else retry_loop (round + 1))
-               in
-               retry_loop 1))
-          unbooted);
+                  run_autoboot_retry_loop
+                    ~clock
+                    ~retry_interval_s
+                    ~is_registered:(fun () ->
+                      Keeper_registry.is_registered ~base_path:config.base_path name)
+                    ~is_scope_current
+                    ~attempt:(fun round ->
+                      Log.Keeper.info
+                        "autoboot: retry round %d for unbooted keeper %s"
+                        round
+                        name;
+                      try_boot_one ~log_prefix:"autoboot-retry" idx name)
+                    ~on_stop:(fun round reason ->
+                      Log.Keeper.warn
+                        "autoboot: stopping retry loop for %s on round %d (%s)"
+                        name
+                        round
+                        (autoboot_stop_reason_to_string reason))
+                    ~on_registered:(fun rounds ->
+                      Log.Keeper.info
+                        "autoboot: %s registered after %d retry round(s)"
+                        name
+                        rounds)
+                    ()))
+          retryable_unbooted);
       (* Keeper lifecycle startup has one owner: this subsystem boots the
          configured roster and then starts its supervisor. The sweep starts
          even for an empty roster; it is the recovery authority for keepers
@@ -2390,10 +2288,8 @@ let start_keeper_loops_owned
 
 let start_keeper_loops
       ~claimed_persistence
-      ~invalidate_full_health_snapshot
       ~sw
       ~clock
-      ~mono_clock
       ~net
       ~proc_mgr
       (state : Mcp_server.server_state)
@@ -2415,10 +2311,8 @@ let start_keeper_loops
         start_keeper_loops_owned
           ~claimed_persistence
           ~workspace_scope
-          ~invalidate_full_health_snapshot
           ~sw
           ~clock
-          ~mono_clock
           ~net
           ~proc_mgr
           state
@@ -2475,12 +2369,9 @@ module For_testing = struct
 
   let begin_keeper_loops_start = acquire_keeper_loops_start
   let finish_keeper_loops_start = finish_keeper_loops_start
-  let refresh_dashboard_for_keeper_lifecycle =
-    refresh_dashboard_for_keeper_lifecycle
-  let raise_if_surfaces_partly_dropped = raise_if_surfaces_partly_dropped
-  let handle_keeper_lifecycle_batch = handle_keeper_lifecycle_batch
-  let refresh_keeper_lifecycle_once = refresh_keeper_lifecycle_once
-  let run_keeper_lifecycle_listener = run_keeper_lifecycle_listener
+  let classify_boot_meta_failure_cause = classify_boot_meta_failure_cause
+  let classify_start_keepalive_outcome = classify_start_keepalive_outcome
+  let run_autoboot_retry_loop = run_autoboot_retry_loop
 end
 
 

@@ -1,18 +1,7 @@
-(** Keeper lifecycle phase variant + bijection helpers.
+(** The extracted lifecycle supplies the constructors and their order.
+    Keep the established OCaml names and wire labels here. *)
 
-    SSOT for the lifecycle phase enum referenced by the
-    [Keeper_state_machine] FSM, dashboard UI, Keeper audits, and
-    operator-facing keeper status surfaces. Verbatim extract from the
-    head of [Keeper_state_machine]; the parent retains a transparent
-    variant alias so existing exhaustive matches at ~109 call sites
-    continue to type-check unchanged.
-
-    Pure variant + total bijection (modulo unknown-string -> None on
-    parse). No FSM transitions or entry actions live here — those
-    stay in the parent because they depend on [conditions] / [event]
-    types still under iteration. *)
-
-type phase =
+type phase = Keeper_state_machine_laws.phase =
   | Offline
   | Running
   | Draining
@@ -31,24 +20,26 @@ let phase_to_string = function
   | Restarting -> "restarting"
 ;;
 
-let phase_of_string = function
-  | "offline" -> Some Offline
-  | "running" -> Some Running
-  | "draining" -> Some Draining
-  | "paused" -> Some Paused
-  | "stopped" -> Some Stopped
-  | "crashed" -> Some Crashed
-  | "restarting" -> Some Restarting
-  | _ -> None
-;;
+let all_phases = Keeper_state_machine_laws.all_phases
 
-let all_phases =
-  [ Offline
-  ; Running
-  ; Draining
-  ; Paused
-  ; Stopped
-  ; Crashed
-  ; Restarting
-  ]
+let phase_of_string =
+  (* Index once, using the same labels as the writer. Candidates sharing
+     an initial byte are distinguished by the entire wire value. *)
+  let index label = Char.code label.[0] in
+  let max_index =
+    List.fold_left (fun i p -> max i (index (phase_to_string p))) 0 all_phases
+  in
+  let labels = Array.make (max_index + 1) [] in
+  List.iter (fun phase ->
+    let label = phase_to_string phase in
+    let i = index label in
+    labels.(i) <- (label, Some phase) :: labels.(i)) all_phases;
+  let rec lookup wire = function
+    | [] -> None
+    | (label, result) :: rest ->
+      if String.equal wire label then result else lookup wire rest
+  in
+  fun wire ->
+    if String.equal wire "" || index wire > max_index then None
+    else lookup wire labels.(index wire)
 ;;

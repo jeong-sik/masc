@@ -69,6 +69,9 @@ type order = {
   answers_now : position option;
   resumes_at : float option;
   fusion_seats : string list;
+  goes_on_to_spare : bool;
+      (** Whether a turn of this order that nobody in it answers goes on to the
+          spare one. *)
   spare_unreached : int list;
       (** The steps of the spare order, counted from 0, that a turn of this order
           does not go on to: it may be longer than they read at once. *)
@@ -100,6 +103,7 @@ type usage = {
   remaining : float option;
   currency : string option;
   resets_at : float option;
+  observed_at : float;  (** When the provider last said so. *)
 }
 
 type account = {
@@ -112,7 +116,14 @@ type account = {
   enabled : bool;
   billing : billing;
   login : string option;
+  login_command : string option;
+      (** What a person types at a terminal of the server's computer to sign in
+          again. [None] when the server opens the login itself, and when the
+          account has none: it spends a key, or is a server at an address. *)
   same_login_as : string list;
+  scope_id : string option;
+      (** Which login of a client it is, as an id. A login is sent with it, which the
+          server refuses when the account has another one by then. *)
   standing : Wire_runtime_standing.t option;
   refused_at : float option;
       (** When it last refused, while it refuses every call. [None] when only its
@@ -145,6 +156,9 @@ type service = {
   undecided : bool;
       (** Two or more accounts are on and nobody said which goes first. *)
   offers : offer list;
+  unknown_model_efforts : effort list option;
+      (** What the [efforts] of an offer say, of a model that neither the offers
+          nor the server of an account name. *)
 }
 
 type keeper_position = {
@@ -173,14 +187,32 @@ type last_answer = {
 type keeper = {
   name : string;
   order : string option;
-      (** [None] when it is given something that is not an order. The server then
-          says nothing of who answers it. *)
+      (** [None] when it is on none: it is {!outside_orders}, or nothing was
+          chosen for it yet and nobody answers it. *)
   follows_default : bool;
+  outside_orders : bool;
+      (** Its next turn also calls something that is not an order, first or after
+          {!next}. The server says neither who that is nor whether it answers. *)
   next : keeper_position option;
+  next_after : keeper_position list;
+      (** Who is called when [next] does not answer, then when that one does not,
+          and so on, on the spare order too. One that waits for a time its provider
+          said or for a person is not among them. *)
   resumes_at : float option;
   skipped : skip list;
   last_answered : last_answer option;
 }
+
+(** What the server does with the settings file. *)
+type file =
+  | Running  (** It runs what the file says. *)
+  | Unread of { revision : string; is_running : bool }
+      (** It would run the file and has not read it. Meanwhile it goes on with the
+          settings it had, or runs none at all. Every write is refused until it reads
+          the file. *)
+  | Rejected of string
+      (** Why it does not run the file, in its own words. It runs nothing until a save
+          corrects that. *)
 
 type job_steps =
   | Own of step list  (** What the settings say for the job. *)
@@ -221,9 +253,7 @@ type media = {
 
 type t = {
   revision : string;  (** Sent back with every write. *)
-  changed_revision : string option;
-      (** The file on disk when it changed after the server read it. Every
-          write is refused until the server reads that file. *)
+  file : file;
   context_cap : int option;
   default_order : string option;
   spare_order : string option;
@@ -233,3 +263,6 @@ type t = {
   jobs : job list;
   media : media list;
 }
+
+val unread : t -> string option
+(** The revision of the file the server has yet to read. *)

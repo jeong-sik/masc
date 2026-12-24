@@ -46,12 +46,6 @@ let author ~request_id fields status =
 
 type ask = Answered of Event.Answer_received.t | Ask_failed of Failure.t
 
-let all read items =
-  let rec go done_ = function
-    | [] -> Ok (List.rev done_)
-    | item :: rest -> let* item = read item in go (item :: done_) rest in
-  go [] items
-
 let malformed detail = invalidf "an answered ask is malformed: %s" detail
 
 (* The answers, responder and time an answered ask must name, refused in
@@ -64,7 +58,7 @@ let answered_parts fields =
   let* answers = match answers with
     | `List answers ->
       Result.map_error (fun (`Log_error text) -> `Invalid_result ("an answered ask is malformed: " ^ text))
-        (all Answer.of_json answers)
+        (Masc_result_list.map Answer.of_json answers)
     | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> malformed "answers must be an array" in
   let* responder = required "responder" in
   let* answered_at = required "answered_at" in

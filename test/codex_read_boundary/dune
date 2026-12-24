@@ -1,17 +1,36 @@
-; The read boundary of a Codex Keeper's built-in tools, against a real Codex
-; executable (docs/rfc/RFC-a-keeper-built-in-tool-reads-only-its-own-folder.md
-; §3.2). The executable is the `codex` MASC would start: the first one on
-; PATH, else the vendor installer's directory (CODEX_INSTALL_DIR, else
-; ~/.local/bin). Without the version in ../codex_asks_first/codex-cli-version
-; there the cases are skipped; a targeted run of the test workflow installs it.
+; The built-in tools of a Codex client, against a real Codex executable: what
+; a Keeper's own ones can read
+; (docs/rfc/RFC-a-keeper-built-in-tool-reads-only-its-own-folder.md §3.2), and
+; that a run that takes every tool from MASC is offered none
+; (docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md §4). The
+; executable is the `codex` MASC would start: the first one on PATH, else the
+; vendor installer's directory (CODEX_INSTALL_DIR, else ~/.local/bin). Without
+; the version in codex-cli-version there the cases are skipped; a targeted run
+; of the test workflow installs it.
+
+; The test workflow reads the same file, so the version is written once.
+(rule
+ (target codex_cli_version.ml)
+ (action
+  (with-stdout-to
+   %{target}
+   (echo "let pinned = {|%{read-lines:codex-cli-version}|}\n"))))
+
 (test
  (name test_codex_read_boundary)
- (modules test_codex_read_boundary)
+ (modules
+  codex_cli_version
+  codex_stand_in_provider
+  pinned_codex
+  test_codex_read_boundary)
  (libraries
   alcotest
-  codex_asks_first_measure
+  base64
+  cohttp-eio
   eio
   eio_main
+  http
+  masc.agent_core
   masc.runtime
   masc_test_deps
   unix

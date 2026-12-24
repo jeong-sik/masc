@@ -6,10 +6,14 @@ open Wire_models
 open Wire_models_write
 open Wire_models_answer
 
+type apart =
+  | No_model  (** Nothing was chosen for them yet, and nobody answers them. *)
+  | Outside_orders  (** They use something else than an order. *)
+
 type t =
-  | Without_order  (** The Keepers that use something else than an order. *)
+  | Without_order of apart  (** The Keepers that are on no order. *)
   | Order of string  (** The order itself: its name, and who uses it. *)
-  | Step of { owner : owner; step : int }  (** Counted from 0. *)
+  | Step of Models_edit.at
   | Empty_seat of media_seat  (** Where MASC picks until a person does. *)
   | Unused_orders  (** Folds and unfolds the orders nobody uses. *)
   | Context_cap
@@ -62,6 +66,8 @@ val orders : Wire_models.t -> orders
 val walkers : Wire_models.t -> string -> keeper list
 (** The Keepers that walk an order. *)
 
+val without_order : Wire_models.t -> apart -> keeper list
+
 val follows_default : job -> bool
 
 val go_by_default : Wire_models.t -> job list
@@ -73,32 +79,65 @@ val followers : Wire_models.t -> string -> job list
 
 type jobs = {
   waiting : job list;
-      (** Before there is any order: the jobs without a model. The first order
-          brings it, and there is nothing else to do about them, so nobody can
-          stand on them. *)
+      (** While the first order would be everybody's: the jobs without a model.
+          It brings them one, and there is nothing else to do about them, so
+          nobody can stand on them. *)
   shown : job list;
 }
 
 val jobs : Wire_models.t -> jobs
 
-val without_order : Wire_models.t -> keeper list
-(** The Keepers that use something else than an order. *)
+val is_awaited : Wire_models.t -> string -> bool
+(** Whether the turn of some Keeper comes to this order: of one that walks it, or
+    from an order where nobody is ready. *)
+
+(** Why the server runs no settings at all, so that no Keeper is answered and no job
+    runs. *)
+type halt =
+  | Not_read_yet  (** The file is fine, and the server has to read it. *)
+  | Not_accepted of string  (** In the server's own words. *)
+
+val halt : Wire_models.t -> halt option
+(** [None] too while there is no order and no Keeper on anything else: there is
+    nothing to run yet, and the screen says that there is no order. *)
+
+val answers_in : Wire_models.t -> order -> position option
+(** What answers the turns the order gets now. A turn that comes from another order
+    goes past the steps it does not fit, so while no Keeper walks this one, it is
+    the call of such a turn. *)
 
 val is_off : service -> bool
 
+val takes_turns : service -> bool
+(** Whether another account is called when one of them rests. *)
+
 val of_service : service -> t list
 
-val of_refusal : Wire_models.t -> refusal -> t option
+val step : t -> Models_edit.at option
+(** The step on the line. *)
+
+(** {1 Finding a line} *)
+
+type spot =
+  | Line of t
+  | Number of {
+      owner : owner;
+      step : int;  (** Counted from 0. *)
+    }  (** For what the server and a change say of a step. *)
+
+val at_spot : ?before:t list -> t list -> spot -> t option
+(** The line that is there now. A step is the same while it calls the same model
+    through the same accounts, whatever its number is by now. One that was there
+    beside it [before] is another one. *)
+
+val nearest : t list -> spot -> t option
+(** Without a step of that number, the last line of the same list: one that was to
+    be added is refused, or the last one was taken out. For a job that is off or
+    follows the default order that is the line that names it. *)
+
+val of_refusal : Wire_models.t -> refusal -> spot option
 (** The line a refusal is about. [None] when the server names none. *)
 
-val of_edit : Wire_models.t -> Models_edit.t -> t option
-(** Where the thing a change made or moved is, once the settings have it.
-    [None] when it is still where it was. *)
-
-val nearest : t list -> t -> t option
-(** The line itself, or when that step is not there the last line of the same
-    list, as when a step that was to be added is refused. For a job that is off
-    or follows the default order that is the line that names it. *)
-
-val step : Wire_models.t -> t -> Models_edit.at option
-(** The step on the line. *)
+val of_edit : Wire_models.t -> Models_edit.t -> spot option
+(** Where the thing a change made is, once the settings have it. [None] when it
+    made none. *)

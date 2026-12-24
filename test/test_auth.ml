@@ -33,8 +33,6 @@ let keeper_tools_a_worker_may_call =
     "masc_web_search";
     "masc_web_fetch";
     "masc_file_list";
-    "masc_file_upload";
-    "masc_file_delete";
   ]
 
 (* ============================================ *)

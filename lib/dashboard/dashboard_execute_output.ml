@@ -1,9 +1,9 @@
 (** See [Dashboard_execute_output.mli]. *)
 
-type entry = {
+module Captures = Dashboard_execute_captures
+
+type completion = {
   task_id : string option;
-  stdout : string;
-  stderr : string;
   status : Yojson.Safe.t;
   generated_at : float;
 }
@@ -101,8 +101,8 @@ type subscriber = {
   wakeup : unit Eio.Stream.t;
 }
 
-let per_keeper_cap = 50
-let retained_stream_bytes = 256 * 1024
+let capture_task_limit = Captures.task_limit
+let capture_stream_limit = Captures.stream_limit
 let event_log_capacity = 5000
 let max_line_bytes = 4096
 
@@ -115,9 +115,9 @@ let snapshot_line_limit = 2_000
 let first_seq = 1
 
 (* Stdlib.Mutex: producer callbacks can run outside an Eio context, and the
-   critical section only mutates or snapshots small queues and arrays. *)
+   critical section only mutates or snapshots bounded buffers and queues. *)
 let mu = Mutex.create ()
-let table : (string, entry Queue.t) Hashtbl.t = Hashtbl.create 16
+let table : (string, completion Captures.t) Hashtbl.t = Hashtbl.create 16
 let logs : (string, keeper_log) Hashtbl.t = Hashtbl.create 16
 let subscribers : (string, subscriber list) Hashtbl.t = Hashtbl.create 16
 let next_subscriber_id = ref 0
@@ -142,9 +142,6 @@ let now_unix () =
   Unix.gettimeofday ()
 
 let with_lock f = Mutex.protect mu f
-
-let queue_to_list q =
-  Queue.fold (fun acc value -> value :: acc) [] q |> List.rev
 
 let ts_ms_of_unix ts = int_of_float (ts *. 1000.0)
 
@@ -193,13 +190,6 @@ let row_texts line =
 
 let line_texts chunk =
   split_chunk_lines chunk |> List.concat_map row_texts
-
-let append_bounded q cap value =
-  Queue.push value q;
-  while Queue.length q > cap do
-    let _dropped = Queue.pop q in
-    ()
-  done
 
 let oldest_retained_seq log = max first_seq (log.next_seq - event_log_capacity)
 
@@ -257,18 +247,18 @@ let wake_subscribers_locked keeper =
     if Eio.Stream.length subscriber.wakeup = 0
     then Eio.Stream.add subscriber.wakeup ())
 
-let append_entry_locked ~keeper (entry : entry) =
-  let q =
+let append_entry_locked ~keeper ~stdout ~stderr latest =
+  let captures =
     match Hashtbl.find_opt table keeper with
-    | Some q -> q
+    | Some captures -> captures
     | None ->
-      let q = Queue.create () in
-      Hashtbl.add table keeper q;
-      q
+      let captures = Captures.create () in
+      Hashtbl.add table keeper captures;
+      captures
   in
-  append_bounded q per_keeper_cap entry
+  Captures.append captures ~latest ~stdout ~stderr
 
-let append_completed ~streamed ~keeper_name (entry : entry) =
+let append_completed ~streamed ~keeper_name ~stdout ~stderr (entry : completion) =
   let keeper = normalize_keeper keeper_name in
   if keeper = ""
   then ()
@@ -276,14 +266,14 @@ let append_completed ~streamed ~keeper_name (entry : entry) =
   then
     (* A streamed execution already logged its lines through
        [append_stream_chunk] and its close through [record_stream_end]. *)
-    with_lock (fun () -> append_entry_locked ~keeper entry)
+    with_lock (fun () -> append_entry_locked ~keeper ~stdout ~stderr entry)
   else (
-    let stdout_texts = line_texts entry.stdout in
-    let stderr_texts = line_texts entry.stderr in
+    let stdout_texts = line_texts stdout in
+    let stderr_texts = line_texts stderr in
     let task_id = entry.task_id in
     let generated_at = entry.generated_at in
     with_lock (fun () ->
-      append_entry_locked ~keeper entry;
+      append_entry_locked ~keeper ~stdout ~stderr entry;
       append_lines_locked ~keeper ~stream_id:None ~task_id ~generated_at ~stream:"stdout" stdout_texts;
       append_lines_locked ~keeper ~stream_id:None ~task_id ~generated_at ~stream:"stderr" stderr_texts;
       let active_count = active_count_locked keeper in
@@ -299,9 +289,9 @@ let record_failure exn =
 
 let record_completed ~keeper_name ~task_id ~stdout ~stderr ~status ?(streamed = false) () =
   let entry =
-    { task_id; stdout; stderr; status; generated_at = now_unix () }
+    { task_id; status; generated_at = now_unix () }
   in
-  try append_completed ~streamed ~keeper_name entry with
+  try append_completed ~streamed ~keeper_name ~stdout ~stderr entry with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn -> record_failure exn
 
@@ -422,43 +412,29 @@ let last_transition_locked keeper =
 let snapshot_state keeper_name =
   let keeper = normalize_keeper keeper_name in
   if keeper = ""
-  then "", [], ([], 0), first_seq - 1, [], None, first_seq
+  then "", Captures.empty, ([], 0), first_seq - 1, [], None, first_seq
   else
     with_lock (fun () ->
-      let entries =
+      let captures =
         match Hashtbl.find_opt table keeper with
-        | None -> []
-        | Some q -> queue_to_list q
+        | None -> Captures.empty
+        | Some history -> Captures.summary history
       in
       let first_retained_seq = match Hashtbl.find_opt logs keeper with
         | None -> first_seq | Some log -> oldest_retained_seq log in
-      keeper, entries,
+      keeper, captures,
       retained_lines_locked ~include_status:true ~limit:snapshot_line_limit keeper,
       last_logged_seq_locked keeper,
       List.map (fun state -> state.active) (active_streams_locked keeper),
       last_transition_locked keeper, first_retained_seq)
 
-let add_stream_chunks entries select =
-  let buffer =
-    Exec_buffer.create ~head_cap:0 ~tail_cap:retained_stream_bytes
-  in
-  List.iter
-    (fun entry -> Exec_buffer.add_string buffer (select entry))
-    entries;
-  (* Once older output is dropped, the ring's first byte can be the middle of
-     a character. The window starts at the next character, and the skipped
-     bytes count as dropped. *)
-  let ring_tail = Exec_buffer.tail buffer in
-  let tail = String_util.utf8_suffix ~max_bytes:retained_stream_bytes ring_tail in
-  ( Exec_buffer.total_bytes buffer
-  , Exec_buffer.bytes_dropped buffer + (String.length ring_tail - String.length tail) )
-
 let snapshot ~keeper_name =
-  let keeper, entries, (lines, lines_omitted), last_seq, active_streams, transition,
+  let keeper, captures, (lines, lines_omitted), last_seq, active_streams, transition,
       first_retained_seq =
     snapshot_state keeper_name
   in
-  let latest = match List.rev entries with [] -> None | entry :: _ -> Some entry in
+  let { Captures.latest; task_count; since_stdout; since_stderr;
+        bytes_dropped_stdout; bytes_dropped_stderr } = captures in
   let lifecycle =
     match List.rev active_streams, transition, latest with
     | active :: _, _, _ ->
@@ -472,16 +448,10 @@ let snapshot ~keeper_name =
   match lifecycle with
   | None -> None
   | Some (task_id, closed, status, generated_at) ->
-    let since_stdout, bytes_dropped_stdout =
-      add_stream_chunks entries (fun entry -> entry.stdout)
-    in
-    let since_stderr, bytes_dropped_stderr =
-      add_stream_chunks entries (fun entry -> entry.stderr)
-    in
     Some
       { keeper
       ; task_id
-      ; task_count = List.length entries
+      ; task_count
       ; lines
       ; lines_omitted
       ; active_streams
@@ -727,8 +697,8 @@ let inject_for_testing
   =
   append_completed
     ~streamed:false
-    ~keeper_name
-    { task_id; stdout; stderr; status; generated_at }
+    ~keeper_name ~stdout ~stderr
+    { task_id; status; generated_at }
 
 let () =
   Keeper_keepalive_signal.register_record_execute_output

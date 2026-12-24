@@ -98,9 +98,14 @@ let notice_lines look ~width sentences =
     (fun (s : Models_sentence.t) ->
       let ink = sentence_ink s in
       List.map
-        (fun words -> T.line [ T.gap margin; T.text ink words ])
+        (fun words -> (ink, words))
         (T.wrap ~width:(words_width width) (Say.resolve look.lang s.says)))
     sentences
+
+let words_line (ink, words) = T.line [ T.gap margin; T.text ink words ]
+
+let shortened ~width (ink, words) =
+  (ink, T.with_ellipsis ~width:(words_width width) words)
 
 (* {1 The two shapes of the lower part} *)
 
@@ -120,40 +125,49 @@ let keys look ~width ({ here; anywhere } : Models_keys.hints) =
   in
   List.map key_line (List.take key_lines all)
 
+(* What the last change did takes more of the list while it is said, up to this
+   many lines. *)
+let most_notice = 8
+
 (* Of the line the person is on: what the last change did, or else what the line
-   has no room for. *)
-let strip look ~width ~airy settings (store : Models_store.t) =
+   has no room for. What is left of the room stands between the list and the words,
+   and when the screen is [parted] there is always some. *)
+let strip look ~width ~airy ~parted (settings : Wire_models.t) (store : Models_store.t) =
   let notice =
-    notice_lines look ~width
-      (Models_notice.of_store ~clock:look.clock Not_beside_a_line store)
+    notice_lines look ~width (Models_notice.of_store ~clock:look.clock store)
+    |> T.cut_off most_notice (shortened ~width)
+    |> List.map words_line
   in
-  let room = above_keys ~airy in
+  let room = Int.max (above_keys ~airy) (List.length notice) in
   let about =
-    match store.row with
-    | None -> []
-    | Some row ->
-        Models_about.line ~clock:look.clock settings row
-        |> List.map (Say.resolve look.lang)
-        |> T.whole_sentences (room - List.length notice) ~width:(words_width width)
-        |> List.map (fun words -> T.line [ T.gap margin; T.text Soft words ])
+    let ink, says =
+      match store.place.row with
+      | Some row -> (T.Soft, Models_about.line ~clock:look.clock settings row)
+      (* There is nothing to choose before the first account, and a key that needs a
+         choice has said this already. *)
+      | None when settings.services = [] || Option.is_some store.told -> (T.Resting, [])
+      | None -> (T.Resting, [ Models_words.choose_again ])
+    in
+    List.map (Say.resolve look.lang) says
+    |> T.whole_sentences (room - List.length notice) ~width:(words_width width)
+    |> List.map (fun words -> words_line (ink, words))
   in
-  let words = List.filteri (fun index _ -> index < room) (notice @ about) in
-  let filled = words @ List.init (room - List.length words) (fun _ -> T.line []) in
-  filled @ keys look ~width:(words_width width) (Models_keys.hints store)
+  let words = notice @ about in
+  let left = room - List.length words + (if parted then 1 else 0) in
+  List.init left (fun _ -> T.line [])
+  @ words
+  @ keys look ~width:(words_width width) (Models_keys.hints store)
 
 let least_list = 4
 let least_items = 4
 
 let paint_sheet grid ~(rect : Rect.t) look (view : view) (store : Models_store.t) panel =
   let { Screen_models_window.head; items; cursor; foot } =
-    Screen_models_sheet.window { view with width = rect.w - 1 } panel
+    Screen_models_sheet.window { view with width = rect.w - 1 } store panel
   in
   let refused =
-    match store.told, store.save.progress with
-    | None, (Quiet | Sending _ | Rereading _ | Settling _) -> []
-    | Some _, _ | None, Stopped _ ->
-        notice_lines look ~width:rect.w
-          (Models_notice.of_store ~clock:look.clock Everything store)
+    notice_lines look ~width:rect.w (Models_notice.in_panel view.settings store)
+    |> List.map words_line
   in
   let hints = key_rows look ~width:(words_width rect.w) (Models_keys.hints store).here in
   let keys = List.map key_line (List.take key_lines hints) in
@@ -176,10 +190,8 @@ let paint_sheet grid ~(rect : Rect.t) look (view : view) (store : Models_store.t
   Paint.fill grid sheet ~theme ~bg;
   Paint.lines grid ~rect:sheet ~theme ~bg head;
   let list = Rect.make ~x:sheet.x ~y:(sheet.y + List.length head) ~w:sheet.w ~h:shown in
-  let last = List.length items - 1 in
-  Paint.list grid ~rect:list ~theme ~bg ~is_focused:look.is_focused
-    ~chosen:(Some (Int.max 0 (Int.min last cursor)))
-    items;
+  Paint.list grid ~rect:list ~theme ~bg ~is_focused:look.is_focused ~near:cursor
+    ~chosen:cursor items;
   Paint.lines grid
     ~rect:(Rect.make ~x:sheet.x ~y:(Rect.bottom list) ~w:sheet.w ~h:(height - (Rect.bottom list - sheet.y)))
     ~theme ~bg foot;
@@ -189,25 +201,30 @@ let paint_sheet grid ~(rect : Rect.t) look (view : view) (store : Models_store.t
 
 let two_columns = 160
 let airy_height = 34
+
+(* A lower screen needs each of its lines for the list. *)
+let parted_height = 28
 let column_gap = 3
 
 (* The parts one under the other. *)
 let paint_column grid ~rect look ~is_focused (store : Models_store.t) parts =
-  let is_here (line : line) =
-    match line.row, store.row with
-    | Some row, Some here -> Models_rows.equal row here
+  let is_at at (line : line) =
+    match line.row, at with
+    | Some row, Some at -> Models_rows.equal row at
     | (Some _ | None), (Some _ | None) -> false
   in
+  let is_near = is_at (Models_store.near store) in
   let blank = { row = None; text = T.line [] } in
   let lines, part =
     List.fold_left
       (fun (above, part) lines ->
         let above = if above = [] || lines = [] then above else above @ [ blank ] in
-        (above @ lines, if List.exists is_here lines then List.length above else part))
+        (above @ lines, if List.exists is_near lines then List.length above else part))
       ([], 0) parts
   in
   Paint.list grid ~part ~rect ~theme:look.theme ~bg:look.theme.surface_0 ~is_focused
-    ~chosen:(List.find_index is_here lines)
+    ~near:(List.find_index is_near lines)
+    ~chosen:(List.find_index (is_at store.place.row) lines)
     (List.map (fun (line : line) -> line.text) lines)
 
 let paint_lists grid ~(rect : Rect.t) look ~is_focused view (store : Models_store.t) =
@@ -237,10 +254,17 @@ let words_alone grid ~(rect : Rect.t) look says =
   Paint.lines grid ~rect:(Rect.inset ~top:1 rect) ~theme ~bg:theme.surface_0
     (List.concat_map line says)
 
+let halted settings =
+  match Models_headline.halted settings with
+  | [] -> []
+  | _ :: _ as why ->
+      List.map (fun (it : Models_sentence.t) -> (sentence_ink it, it.says)) why
+      @ [ (T.Plain, Say.literal "") ]
+
 (* Before the first account. *)
 let no_account =
   [
-    (T.Title, Say.make ~ko:"아직 연결한 계정이 없습니다" ~en:"No account is connected yet");
+    (T.Title, Say.make ~ko:"아직 연결한 모델 계정이 없습니다" ~en:"No model account is connected yet");
     (T.Plain, Say.literal "");
     ( T.Plain
     , Say.make
@@ -250,7 +274,8 @@ let no_account =
           "Connect a subscription such as Claude Code or Codex, or an API key, and your \
            Keepers can answer." );
     (T.Plain, Say.literal "");
-    (T.Accent, Say.make ~ko:"a를 눌러 계정을 연결하세요." ~en:"Press a to connect an account.");
+    ( T.Accent
+    , Say.make ~ko:"a를 눌러 모델 계정을 연결하세요." ~en:"Press a to connect a model account." );
   ]
 
 let draw_settings grid ~(rect : Rect.t) look (settings : Wire_models.t) (store : Models_store.t)
@@ -261,7 +286,7 @@ let draw_settings grid ~(rect : Rect.t) look (settings : Wire_models.t) (store :
   let view =
     {
       settings;
-      folds = store.folds;
+      folds = store.place.folds;
       refused = Models_notice.beside store;
       clock = look.clock;
       lang = look.lang;
@@ -280,7 +305,8 @@ let draw_settings grid ~(rect : Rect.t) look (settings : Wire_models.t) (store :
     match panel with
     | Some panel -> paint_sheet grid ~rect:below look view store panel
     | None ->
-        let lines = strip look ~width:rect.w ~airy settings store in
+        let parted = rect.h >= parted_height in
+        let lines = strip look ~width:rect.w ~airy ~parted settings store in
         let height = Int.min below.h (List.length lines) in
         let strip = Rect.make ~x:rect.x ~y:(Rect.bottom rect - height) ~w:rect.w ~h:height in
         Paint.fill grid strip ~theme ~bg:theme.surface_1;
@@ -292,7 +318,7 @@ let draw_settings grid ~(rect : Rect.t) look (settings : Wire_models.t) (store :
     paint_lists grid ~rect:list look
       ~is_focused:(look.is_focused && Option.is_none panel)
       view store
-  else words_alone grid ~rect:list look no_account
+  else words_alone grid ~rect:list look (halted settings @ no_account)
 
 let draw grid ~rect look (store : Models_store.t) =
   if not (Rect.is_empty rect) then begin

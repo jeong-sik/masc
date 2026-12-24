@@ -339,11 +339,8 @@ let preflight_keeper_delegate ctx request =
 (** Run a direct [masc_keeper_msg] turn with the same typed FSM transitions
     emitted by the autonomous [Keeper_unified_turn.run_keeper_cycle] path.
 
-    Direct turns historically called [Keeper_agent_run.run_turn] directly,
-    which left them invisible to [Keeper_turn_fsm] telemetry and violated
-    the SSOT contract audited in
-    [docs/audit/2026-06-13-masc-fsm-drift-audit.md] (finding #3).  This
-    wrapper emits the canonical start sequence
+    [Keeper_agent_run.run_turn] alone does not report to [Keeper_turn_fsm]
+    telemetry. This wrapper emits the canonical start sequence
     [Idle -> Phase_gating -> Runtime_routing -> Awaiting_provider -> Streaming]
     before invoking [f], then records [Failed] or [Cancelled] from the error
     boundary. Successful terminal transitions are owned by the shared
@@ -439,6 +436,7 @@ let run_keeper_invocation_turn_admitted_inner
       ?approval_gate
       ?event_bus
       ?continuation_channel
+      ~chat_writer
       ~direct_message
       ctx
   : dispatch
@@ -715,8 +713,14 @@ let run_keeper_invocation_turn_admitted_inner
       (* The writers of the rendered input and of the recent conversation go
          on the session record before any runtime reads them (RFC
          a-turn-that-read-others-text-asks-before-acting-outward §3.5). *)
+      let record_writers =
+        match operation_start with
+        | Keeper_turn_driver.From_admitted_input _ -> Keeper_tool_entry.record_turn_writers
+        | From_runtime_retry | From_other_continuation ->
+          Keeper_tool_entry.record_continuation_writers
+      in
       match
-        Keeper_tool_entry.record_input_writers ~config:ctx.config ~meta
+        record_writers ~config:ctx.config ~meta
           (input_writers @ Keeper_world_observation_message_scope.writers recent_direct_lines)
       with
       | Error error ->
@@ -831,8 +835,10 @@ let run_keeper_invocation_turn_admitted_inner
                 | Some true ->
                   let window_hours =
                     match meta.telemetry_feedback_window_hours with
-                    | Some n when n > 0 -> min n 168
-                    | _ -> 24
+                    | Some n when n > 0 ->
+                      min n Keeper_types_profile.max_telemetry_feedback_window_hours
+                    | Some _ | None ->
+                      Keeper_types_profile.default_telemetry_feedback_window_hours
                   in
                   let window_minutes = window_hours * 60 in
                   (* compute reads JSONL via Eio (Fs_compat.fold_jsonl_lines),
@@ -1013,6 +1019,7 @@ let run_keeper_invocation_turn_admitted_inner
 		                                ~trajectory_acc
                                 ?event_bus
                                 ?continuation_channel
+                                ~chat_writer:(Lazy.from_val chat_writer)
                                 ()))
 		            in
                 let run_result = settlement.Keeper_agent_run.result in
@@ -1402,6 +1409,7 @@ let run_keeper_invocation_turn_admitted
       ?approval_gate
       ?event_bus
       ?continuation_channel
+      ~chat_writer
       ~direct_message
       ctx
   : dispatch
@@ -1479,6 +1487,7 @@ let run_keeper_invocation_turn_admitted
       ?approval_gate
       ?event_bus
       ?continuation_channel
+      ~chat_writer
       ~direct_message
       ctx
   in
@@ -1499,6 +1508,7 @@ let handle_keeper_msg_admitted
       ?approval_gate
       ?event_bus
       ?continuation_channel
+      ~chat_writer
       ctx
       direct_message
   =
@@ -1514,6 +1524,7 @@ let handle_keeper_msg_admitted
     ?approval_gate
     ?event_bus
     ?continuation_channel
+    ~chat_writer
     ~direct_message
     ctx
 ;;

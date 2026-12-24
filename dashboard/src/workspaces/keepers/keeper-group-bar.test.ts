@@ -1,3 +1,4 @@
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -55,7 +56,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function isKeeperGroupsGraphqlUrl(url: string): boolean {
-  return url.startsWith('/graphql?query=') && url.includes('operationName=DashboardShellGroupsQuery')
+  return url.startsWith('/graphql?query=') && graphqlOperation(url) === 'DashboardShellGroupsQuery'
 }
 
 describe('KeeperGroupBar', () => {

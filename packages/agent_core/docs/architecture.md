@@ -24,7 +24,6 @@ Single-agent execution engine.
 | `Error` | Structured ADT errors by domain (`Error.t`) |
 | `Hooks` | BeforeTurn, AfterTurn, PreToolUse, PostToolUse hooks |
 | `Tracing` | TRACER module type, Null/Fmt/OTel implementations |
-| `Metrics` | Counter + histogram collection, OTLP JSON export |
 | `Tool_set` | Tool registration, schema generation |
 
 ## Error model

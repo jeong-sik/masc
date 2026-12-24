@@ -17,7 +17,7 @@ let make_shape =
 let assign_shape = {|The body is {"keeper_id": "<name>", "runtime_id": "<id>"}.|}
 let readers_shape = {|The body is {"keeper_id": "<name>", "readers": "owner_only" or "shared_pool"}.|}
 let unknown_keeper = "No Keeper of yours has this name."
-let unknown_runtime = "No Runtime of yours has this id."
+let unknown_runtime = "No model of yours has this id."
 let not_recorded = "The Keeper could not be recorded."
 let blank_instructions = "The instructions are blank. Leave them out for the default ones."
 

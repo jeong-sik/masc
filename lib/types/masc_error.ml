@@ -176,34 +176,6 @@ let show = to_string
 let to_yojson err =
   `String (to_string err)
 
-let code = function
-  | Auth (Auth_error.Forbidden _ | Auth_error.SameOriginBlocked) -> 403
-  | Auth (Auth_error.Unauthorized _
-         | Auth_error.TokenExpired _
-         | Auth_error.InvalidToken _) -> 401
-  | Task (Task_error.NotFound _) -> 404
-  | Agent (Agent_error.NotFound _) -> 404
-  | Task (Task_error.AlreadyClaimed _
-         | Task_error.InvalidState _
-         | Task_error.BacklogVersionConflict _
-         | Task_error.TransitionRejected _
-         | Task_error.InvalidId _) -> 400
-  | Task (Task_error.VerificationSuperseded _) -> 409
-  | Agent (Agent_error.InvalidName _) -> 400
-  | System
-      ( System_error.NotInitialized
-      | System_error.ValidationError _
-      | System_error.StructuredValidation _ ) -> 400
-  (* A store that failed to answer is the server's failure, not the
-     request's: like [LockContention], [IoError] and [StorageUnavailable]
-     are transient and retryable ([is_retryable]), so they answer 503.
-     This keeps [code] the SSOT [Server_auth.http_status_of_auth_error]
-     mirrors. *)
-  | System
-      ( System_error.IoError _
-      | System_error.LockContention _
-      | System_error.StorageUnavailable _ ) -> 503
-
 (* Total dispatch: a new Task_error constructor is a compile error here,
    so the claim path's NotFound classification cannot silently flip. *)
 let is_task_not_found = function
@@ -216,20 +188,10 @@ let is_task_not_found = function
          | Task_error.VerificationSuperseded _ ) -> false
   | Agent _ | Auth _ | System _ -> false
 
-(* [dashboard_auth_error_code] is the SSOT mapping from a typed
-   [masc_error] to the stable dashboard auth-error-code string that the
-   dashboard's shell auth summary / keeper stream 401 retry gate
-   consume (TS enum in
-   dashboard/src/types/dashboard-execution.ts). Introduced in #21040
-   for the shell summary; this top-level home lets both
-   [server_dashboard_http_core] (shell JSON) and [server_auth]
-   (401 error body) emit the same typed code without a second copy of
-   the classifier or a backward dependency.
-
-   The match is exhaustive on the outer [t] so a new auth-relevant
-   variant trips Warning 8 here instead of silently falling through.
-   [SameOriginBlocked] is a distinct typed producer outcome; this mapping
-   therefore cannot drift when a human-readable error message changes. *)
+(* [dashboard_auth_error_code] names a typed [masc_error] with the stable code
+   that an HTTP 401 or 403 body ([server_auth], the MCP transport) and a refused
+   tool call ([mcp_server_eio_execute]) carry. The match over [t] names every
+   case, so a new error has to choose its code. *)
 module Auth_error_code = struct
   type t =
     | Invalid_token

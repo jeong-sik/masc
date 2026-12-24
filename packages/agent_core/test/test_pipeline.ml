@@ -801,8 +801,6 @@ let test_provider_turn_identity_is_shared_across_multiturn_tool_loop () =
             | AgentInputRequired _
             | AgentFailed _
             | AgentCancelled _
-            | HandoffRequested _
-            | HandoffCompleted _
             | ElicitationCompleted _
             | ToolApprovalCompleted _
             | InferenceTelemetry _
@@ -1719,22 +1717,6 @@ let test_error_domain_with_stage () =
      && String.sub s 0 (String.length prefix) = prefix)
 ;;
 
-let test_error_domain_is_retryable () =
-  Alcotest.(check bool)
-    "rate limited is retryable"
-    true
-    (Error_domain.is_retryable (`Rate_limited (Some 1.0, "slow down")));
-  Alcotest.(check bool)
-    "internal not retryable"
-    false
-    (Error_domain.is_retryable (`Internal "nope"));
-  Alcotest.(check bool)
-    "network error retryable"
-    true
-    (Error_domain.is_retryable
-       (`Network_error (None, Llm_provider.Http_client.Unknown, "timeout")))
-;;
-
 let test_error_domain_provider_errors () =
   let errs : Error_domain.core_error_poly list =
     [ `Auth_error "bad key"
@@ -1804,6 +1786,43 @@ let with_execution_test_dir prefix f =
   Eio.Path.mkdirs ~exists_ok:false ~perm:0o700 dir;
   Eio.Switch.on_release sw (fun () -> Eio.Path.rmtree ~missing_ok:true dir);
   f ~env ~sw ~runtime ~dir
+;;
+
+(* A run can hold only the end of its history, and a restart the whole one. The
+   position of the message it started from is of the whole. *)
+let test_an_input_is_found_by_its_place_in_the_whole_history () =
+  with_execution_test_dir "agent_core-input-place-"
+  @@ fun ~env ~sw ~runtime:_ ~dir ->
+  let runtime =
+    match Internal_runtime.create ~sw ~domain_mgr:(Eio.Stdenv.domain_mgr env) ~domain_count:1 with
+    | Ok runtime -> runtime
+    | Error error -> Alcotest.fail (Internal_runtime.create_error_to_string error)
+  in
+  let earlier = List.map Types.user_msg [ "first"; "second" ] in
+  let input = Types.user_msg "third" in
+  let locator =
+    match
+      Internal_writer.run ~codec:(Internal_codec.of_runtime runtime) ~dir (fun ~sw:_ writer ->
+        match Internal_scope.start ~writer ~agent_name:"input-place" with
+        | Ok scope ->
+          Internal_scope.bind_input
+            (Internal_scope.scope_locator scope)
+            ~index:(List.length earlier)
+            input
+        | Error error -> Alcotest.fail (Internal_scope.error_to_string error))
+    with
+    | Ok locator -> locator
+    | Error error -> Alcotest.fail (Internal_writer.scope_failure_to_string error)
+  in
+  let found ~first_message messages =
+    Result.is_ok (Internal_scope.verify_input locator ~first_message ~messages ~supplied:None)
+  in
+  Alcotest.(check bool) "in the whole history" true (found ~first_message:0 (earlier @ [ input ]));
+  Alcotest.(check bool) "in its end" true
+    (found ~first_message:(List.length earlier) [ input ]);
+  Alcotest.(check bool) "not in an end taken for the whole" false (found ~first_message:0 [ input ]);
+  Alcotest.(check bool) "not in an end that starts after it" false
+    (found ~first_message:(List.length earlier + 1) [ input ])
 ;;
 
 let test_terminal_disposition_retires_settled_provider_failure () =
@@ -2495,7 +2514,7 @@ let test_durable_turn_bus_uses_canonical_facts
             | TurnReady _ when !first -> first := false; failwith "accepted ready without acknowledgement"
             | TurnStarted _ | TurnReady _ | TurnCompleted _ | InferenceTelemetry _
             | AgentStarted _ | AgentCompleted _ | AgentYielded _ | AgentInputRequired _ | AgentFailed _ | AgentCancelled _
-            | ToolCalled _ | ToolCompleted _ | HandoffRequested _ | HandoffCompleted _
+            | ToolCalled _ | ToolCompleted _
             | ElicitationCompleted _ | ToolApprovalCompleted _ | Custom _ -> ()) scope in
           observer.register ~run_id:(Internal_scope.scope_locator_run_id
             (Internal_scope.scope_locator scope)) ~event_bus:(Some bus);
@@ -2517,7 +2536,7 @@ let test_durable_turn_bus_uses_canonical_facts
     match event.payload with
     | TurnStarted _ | TurnReady _ | TurnCompleted _ | InferenceTelemetry _ -> true
     | AgentStarted _ | AgentCompleted _ | AgentYielded _ | AgentInputRequired _ | AgentFailed _ | AgentCancelled _
-    | ToolCalled _ | ToolCompleted _ | HandoffRequested _ | HandoffCompleted _
+    | ToolCalled _ | ToolCompleted _
     | ElicitationCompleted _ | ToolApprovalCompleted _ | Custom _ -> false) in
   Alcotest.(check int) "only unacknowledged source delivery repeats"
     ((if refuse_checkpoint then 3 else 4) + if delivery_fault then 1 else 0) (List.length deliveries);
@@ -2625,7 +2644,7 @@ let test_nested_execution_stores_use_their_own_bus_observers () =
   let turn_observations events = List.filter (fun event -> match event.Event_bus.payload with
     | TurnStarted _ | TurnReady _ | TurnCompleted _ | InferenceTelemetry _ -> true
     | AgentStarted _ | AgentCompleted _ | AgentYielded _ | AgentInputRequired _ | AgentFailed _ | AgentCancelled _
-    | ToolCalled _ | ToolCompleted _ | HandoffRequested _ | HandoffCompleted _
+    | ToolCalled _ | ToolCompleted _
     | ElicitationCompleted _ | ToolApprovalCompleted _ | Custom _ -> false) events in
   List.iter (fun (dir, locator, subscription) ->
     let projection = match Agent.open_execution_projection ~runtime ~dir (Option.get !locator) with
@@ -2713,7 +2732,7 @@ let test_durable_tool_bus_uses_canonical_facts
             | ToolCalled _ | ToolCompleted _
             | AgentStarted _ | AgentCompleted _ | AgentYielded _ | AgentInputRequired _ | AgentFailed _ | AgentCancelled _
             | TurnStarted _ | TurnReady _ | TurnCompleted _ | InferenceTelemetry _
-            | HandoffRequested _ | HandoffCompleted _ | ElicitationCompleted _
+            | ElicitationCompleted _
             | ToolApprovalCompleted _ | Custom _ -> ()) scope in
           observer.register ~run_id:(Internal_scope.scope_locator_run_id (Internal_scope.scope_locator scope))
             ~event_bus:(Some bus);
@@ -2773,7 +2792,7 @@ let test_durable_tool_bus_uses_canonical_facts
     let is_called=match observation.payload with
       | ToolCalled _->true |ToolCompleted _->false
       | AgentStarted _ | AgentCompleted _ | AgentYielded _ | AgentInputRequired _ | AgentFailed _ | AgentCancelled _
-      | TurnStarted _ | TurnReady _ | TurnCompleted _ | HandoffRequested _ | HandoffCompleted _
+      | TurnStarted _ | TurnReady _ | TurnCompleted _
       | ElicitationCompleted _ | ToolApprovalCompleted _ | InferenceTelemetry _ | Custom _ ->
         Alcotest.fail "non-tool observation escaped filter" in
     let source=fact is_called in
@@ -3234,8 +3253,6 @@ let test_agent_run_uses_durable_tool_authority () =
            | TurnStarted _
            | TurnReady _
            | TurnCompleted _
-           | HandoffRequested _
-           | HandoffCompleted _
            | ElicitationCompleted _
            | ToolApprovalCompleted _
            | InferenceTelemetry _
@@ -6186,7 +6203,7 @@ let test_nested_tool_observation_audiences audience ~concurrent () =
   let agent_name (event:Event_bus.event)=match event.payload with
     | ToolCalled {agent_name;_} | ToolCompleted {agent_name;_}->agent_name
     | AgentStarted _ | AgentCompleted _ | AgentYielded _ | AgentInputRequired _ | AgentFailed _ | AgentCancelled _
-    | TurnStarted _ | TurnReady _ | TurnCompleted _ | HandoffRequested _ | HandoffCompleted _
+    | TurnStarted _ | TurnReady _ | TurnCompleted _
     | ElicitationCompleted _ | ToolApprovalCompleted _ | InferenceTelemetry _ | Custom _ ->
       Alcotest.fail "non-tool event escaped audience filter" in
   let expected_root=match audience with Shared_tool_bus->4*count
@@ -6223,7 +6240,7 @@ let test_nested_tool_observation_audiences audience ~concurrent () =
   let canonical event = match event.Event_bus.payload with
     | TurnStarted _ | TurnReady _ | TurnCompleted _ | InferenceTelemetry _ | ToolCalled _ | ToolCompleted _ -> true
     | AgentStarted _ | AgentCompleted _ | AgentYielded _ | AgentInputRequired _ | AgentFailed _ | AgentCancelled _
-    | HandoffRequested _ | HandoffCompleted _ | ElicitationCompleted _ | ToolApprovalCompleted _ | Custom _ -> false in
+    | ElicitationCompleted _ | ToolApprovalCompleted _ | Custom _ -> false in
   let name event = match event.Event_bus.payload with
     | TurnStarted {agent_name;_} | TurnReady {agent_name;_} | TurnCompleted {agent_name;_}
     | InferenceTelemetry {agent_name;_} | ToolCalled {agent_name;_} | ToolCompleted {agent_name;_} -> agent_name
@@ -6371,7 +6388,7 @@ let test_durable_cancelled_tool_emits_paired_bus_and_finished_observer () =
          | ToolCompleted { output = Ok _; _ }
          | AgentStarted _ | AgentCompleted _ | AgentYielded _ | AgentInputRequired _
          | AgentFailed _ | AgentCancelled _ | TurnStarted _ | TurnReady _ | TurnCompleted _
-         | HandoffRequested _ | HandoffCompleted _ | ElicitationCompleted _
+         | ElicitationCompleted _
          | ToolApprovalCompleted _ | InferenceTelemetry _ | Custom _ ->
            called, completed_err)
       (0, 0)
@@ -6706,7 +6723,6 @@ let () =
       , [ Alcotest.test_case "of_core_error" `Quick test_error_domain_of_core_error
         ; Alcotest.test_case "roundtrip" `Quick test_error_domain_roundtrip
         ; Alcotest.test_case "with_stage" `Quick test_error_domain_with_stage
-        ; Alcotest.test_case "is_retryable" `Quick test_error_domain_is_retryable
         ; Alcotest.test_case "provider errors" `Quick test_error_domain_provider_errors
 
         ] )
@@ -6950,6 +6966,10 @@ let () =
             "terminal disposition observes cancellation"
             `Quick
             test_terminal_disposition_observes_cancellation
+        ; Alcotest.test_case
+            "an input is found by its place in the whole history"
+            `Quick
+            test_an_input_is_found_by_its_place_in_the_whole_history
         ; Alcotest.test_case
             "parent switch cancellation commits native terminal"
             `Quick

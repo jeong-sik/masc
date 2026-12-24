@@ -126,13 +126,13 @@ let composer_state_of_model (m : Model.t) : Composer.state =
     | None -> Say.resolve m.lang (Say.make ~ko:"미선택" ~en:"none")
   in
   let draft = Drafts.current_draft m.drafts in
-  let phase = Chat_transcript.live_chat_phase ~model:m ~keeper:lookup_keeper in
+  let phase = Chat_live_phase.live_chat_phase ~model:m ~keeper:lookup_keeper in
   {
     Composer.target_keeper;
     draft = draft.text;
     cursor = draft.cursor;
     focused = Drafts.is_focused m.drafts;
-    pending_tx = Chat_transcript.composer_pending_tx_of_phase phase;
+    pending_tx = Chat_live_phase.composer_pending_tx_of_phase phase;
     voice = voice_state_of_drafts m.drafts;
     popup = popup_of_draft m draft;
     draft_count_other_keepers = Drafts.other_keepers_draft_count m.drafts;
@@ -330,7 +330,7 @@ let draw_pill ?clip grid ~x ~y ~fg ~bg ?(bold = false) text =
 
 let extract_embedded_json = Update_nav.extract_embedded_json
 
-let redact_plain_text_secrets = Chat_transcript.scrub_secrets_in_text
+let redact_plain_text_secrets = Chat_secrets.scrub_secrets_in_text
 
 let string_of_transport_error ~lang = function
   | Health.Connect_refused ->
@@ -460,4 +460,45 @@ let draw_locked_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                    (Grapheme.truncate_to_width ~max_width:text_w txt)))
           lines
       end
+    end
+
+let small_int_lut = Array.init 100 Int.to_string
+
+let[@inline] int_s n =
+  if n >= 0 && n < 100 then Array.unsafe_get small_int_lut n
+  else Int.to_string n
+
+let sep_dot_space = Glyph.to_utf8 Glyph.Separator_dot ^ " "
+
+let put_left_right grid ~(clip : Rect.t) ~y ~left_text ~left_style ~right_text
+    ~right_style =
+  if clip.w <= 0 then ()
+  else
+    let nat_r =
+      if String.equal right_text "" then 0
+      else Grapheme.display_width right_text
+    in
+    let rw =
+      if nat_r = 0 then 0
+      else Int.min (Int.max (clip.w / 2) (clip.w * 3 / 5)) nat_r
+    in
+    let left_max =
+      if rw > 0 then Int.max 0 (clip.w - rw - 1) else clip.w
+    in
+    let adv =
+      if left_max > 0 then
+        Cell_grid.put_text ~clip grid ~x:clip.x ~y ~style:left_style
+          (Grapheme.truncate_to_width ~max_width:left_max left_text)
+      else 0
+    in
+    if rw > 0 then begin
+      let fit_r, fw =
+        if nat_r <= rw then (right_text, nat_r)
+        else
+          let f = Grapheme.truncate_to_width ~max_width:rw right_text in
+          (f, Grapheme.display_width f)
+      in
+      let rx = Rect.right clip - fw in
+      if rx >= clip.x + adv + 1 then
+        ignore (Cell_grid.put_text ~clip grid ~x:rx ~y ~style:right_style fit_r)
     end

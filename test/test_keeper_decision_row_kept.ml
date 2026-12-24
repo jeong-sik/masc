@@ -96,7 +96,7 @@ let in_the_file config =
    and it runs only when nothing is kept. *)
 let kept_at path =
   match Keeper_row_facts.newest_decision ~path ~read:(fun () -> Error ()) with
-  | Fact_cell.Held row -> "kept: " ^ turn_of row
+  | Fact_cell.Held row -> "kept: " ^ turn_of row.turn
   | Fact_cell.Read_failed () -> "nothing kept"
   | Fact_cell.Read_and_kept _ | Fact_cell.Read_not_kept _ ->
     fail "a read that fails gave a value"
@@ -151,6 +151,129 @@ let test_a_row_that_is_not_an_object_is_not_kept () =
     check string "nothing is kept after it" "nothing kept" (kept config);
     check string "the reader reads the object before it" "turn 1" (shown config);
     check string "and keeps that" "kept: turn 1" (kept config))
+;;
+
+let test_activity_and_turn () =
+  with_workspace (fun config ->
+    let read () = Trust.latest_activity ~config ~keeper_name in
+    let invalid_clock =
+      Keeper_row_facts.observe_lines ~on_invalid:(fun ~last:_ _ -> ())
+        [ {|{"event":"tool_exec","ts_unix":1e999}|} ]
+    in
+    check bool "an unrepresentable clock cannot be activity" true
+      (Option.is_none invalid_clock.activity);
+    let check_activity = check (option (pair (float 0.) (option int))) in
+    append config (`Assoc [ "turn_id", `Int 7; "ts_unix", `Float 4_102_444_800. ]);
+    check_activity "time and identity of an untagged turn" (Some (4_102_444_800., Some 7)) (read ());
+    let tool =
+      `Assoc [ "event", `String "tool_exec"; "turn", `Int 2; "turn_id", `Int 19
+             ; "ts_unix", `Float 4_102_444_860. ]
+    in
+    append config tool;
+    check_activity "a tool call advances time without a Keeper ID" (Some (4_102_444_860., None)) (read ());
+    check string "the call also filled the turn" "kept: turn 7" (kept config);
+    List.iter (append config)
+      [ `Assoc [ "event", `String "tool_exec"; "ts_unix", `Float 1e18 ]
+      ; `Assoc [ "event", `String "tool_exec"; "ts_unix", `String "not a clock" ]
+      ; `Assoc [ "event", `String "tool_exec"; "ts_unix", `Int 5; "ts_unix", `Int 7 ]
+      ; `Assoc [ "event", `String "tool_exec"; "event", `String "turn"; "ts_unix", `Int 9 ]
+      ; `Assoc [ "event", `String "memory_search"; "turn_id", `Int 89; "ts_unix", `Int 10 ]
+      ; `Assoc [ "wall_clock", `Float 10.; "turn_verdict", `String "run" ] ];
+    check string "unrelated records do not decide a turn" "turn 7" (shown config);
+    check_activity "neither ambiguity nor audit metadata advances time" (Some (4_102_444_860., None)) (read ());
+    for _ = 1 to Keeper_row_facts.decision_window_lines do append config tool done;
+    check string "the older turn leaves the bounded read" "no row" (shown config);
+    check_activity "an active run can outlast the last verdict" (Some (4_102_444_860., None)) (read ());
+    append config (`Assoc [ "event", `String "turn"; "turn_id", `Int 8; "ts_unix", `Int 4_102_444_920 ]);
+    remove_by_hand config;
+    check_activity "the writer advances both observations" (Some (4_102_444_920., Some 8)) (read ());
+    check string "the same held turn answers without the file" "turn 8" (shown config))
+;;
+
+let test_untimed_turn () =
+  with_workspace (fun config ->
+    let last () = Trust.latest_activity ~config ~keeper_name in
+    let activity = check (option (pair (float 0.) (option int))) in
+    let tool = `Assoc [ "event", `String "tool_exec"; "ts_unix", `Int 100 ] in
+    append config tool;
+    activity "prime the mixed record" (Some (100., None)) (last ());
+    append config (row 8);
+    activity "missing time leaves the tool's own clock" (Some (100., None)) (last ());
+    check string "the untimed turn decides" "turn 8" (shown config);
+    append config (`Assoc [ "turn_id", `Int 9; "ts_unix", `Int 110; "ts_unix", `Int 111 ]);
+    check string "a repeated clock still allows a turn" "turn 9" (shown config);
+    activity "no synthetic identity on a previous tool" (Some (100., None)) (last ());
+    for _ = 1 to Keeper_row_facts.decision_window_lines - 2 do append config (row 10) done;
+    activity "activity expires at the same line boundary" None (last ());
+    append config (`Assoc [ "turn_id", `Int 11; "ts_unix", `Int 200 ]);
+    append config (row 12);
+    activity "the previous time keeps its original turn" (Some (200., Some 11)) (last ());
+    append config (`Assoc [ "turn_id", `Int 13; "ts_unix", `Int max_int ]);
+    check string "the latest decision survives its invalid clock" "turn 13" (shown config);
+    activity "an invalid clock cannot erase or retag activity" (Some (200., Some 11)) (last ());
+    with_max_bytes "1" (fun () -> append config (row 14));
+    activity "rotation discards the previous activity" None (last ()))
+;;
+
+let steps = 300
+
+let test_mixed_record_steps () =
+  with_workspace (fun config ->
+    let random = Random.State.make [| 61_996 |] in
+    let activity = check (option (pair (float 0.) (option int))) in
+    let rec run n history =
+      if n <= steps then (
+        let ts = float_of_int n in
+        let json, turn, clock =
+          match Random.State.int random 5 with
+          | 0 -> row n, Some n, None
+          | 1 ->
+            `Assoc [ "event", `String "tool_exec"; "turn", `Int n; "ts_unix", `Float ts ],
+            None, Some (ts, None)
+          | 2 ->
+            `Assoc [ "event", `String "turn"; "turn_id", `Int n; "ts_unix", `Float ts ],
+            Some n, Some (ts, Some n)
+          | 3 ->
+            `Assoc [ "turn_id", `Int n; "ts_unix", `Float ts; "ts_unix", `Null ],
+            Some n, None
+          | _ -> `Assoc [ "event", `String "memory_search"; "ts_unix", `Float ts ], None, None
+        in
+        (* These small records can only reach the line bound. Keep the
+           expected observations directly from the generated facts. *)
+        let rotate = Random.State.bool random && Random.State.int random 17 = 0 in
+        if rotate then with_max_bytes "1" (fun () -> append config json) else append config json;
+        let history =
+          List.take Keeper_row_facts.decision_window_lines
+            ((turn, clock) :: if rotate then [] else history)
+        in
+        let expected_turn = List.find_map fst history in
+        let expected_activity = List.find_map snd history in
+        let verify label =
+          activity label expected_activity (Trust.latest_activity ~config ~keeper_name);
+          check (option int) label expected_turn
+            (Option.bind (Trust.latest_decision_json ~config ~keeper_name)
+               (Keeper_row_facts.turn_number "turn_id"))
+        in
+        verify (Printf.sprintf "writer step %d" n);
+        Keeper_row_facts.decision_records_removed ();
+        verify (Printf.sprintf "file step %d" n);
+        run (n + 1) history)
+    in
+    run 1 [])
+;;
+
+let test_after_side_events () =
+  with_workspace (fun config ->
+    append config (row 1);
+    check string "first decision" "turn 1" (shown config);
+    let side = `Assoc [ "event", `String "tool_exec"; "keeper_turn_id", `Int 2 ] in
+    append config side;
+    check string "an auxiliary row cannot take the decision cell" "nothing kept" (kept config);
+    check string "the decision remains in the window" "turn 1" (shown config);
+    for _ = 2 to Keeper_row_facts.decision_window_lines do append config side done;
+    check string "the old decision left the window" "no row" (shown config);
+    append config (`Assoc [ "event", `String "turn"; "turn_id", `Int 3 ]);
+    check string "turn records still advance the cell" "kept: turn 3" (kept config))
 ;;
 
 let test_decision_rejects_split_row () =
@@ -314,8 +437,13 @@ let append_at path turn =
 ;;
 
 (* A reader that found [found] in the file. *)
+let observed found =
+  let lines = Option.to_list (Option.map Yojson.Safe.to_string found) in
+  Keeper_row_facts.observe_lines ~on_invalid:(fun ~last:_ _ -> fail "invalid test row") lines
+;;
+
 let fill_at path found =
-  match Keeper_row_facts.newest_decision ~path ~read:(fun () -> Ok found) with
+  match Keeper_row_facts.newest_decision ~path ~read:(fun () -> Ok (observed found)) with
   | Fact_cell.Held _ | Fact_cell.Read_and_kept _ -> ()
   | Fact_cell.Read_not_kept _ -> fail "the cell changed during a read with no writer"
   | Fact_cell.Read_failed (_ : unit) -> fail "the read failed"
@@ -442,10 +570,10 @@ let test_a_rotation_forgets_the_names_remembered () =
     let asked_after = through_a_dot record in
     (match
        Keeper_row_facts.newest_decision ~path:asked_after ~read:(fun () ->
-         Trust.latest_decision_result ~config ~keeper_name)
+         Result.map observed (Trust.latest_decision_result ~config ~keeper_name))
      with
      | Fact_cell.Read_and_kept found ->
-       check string "a spelling first asked after the rotation" "turn 1" (turn_of found)
+       check string "a spelling first asked after the rotation" "turn 1" (turn_of found.turn)
      | Fact_cell.Held _ | Fact_cell.Read_not_kept _ | Fact_cell.Read_failed _ ->
        fail "the spelling asked after the rotation did not read the file");
     append config (row 2);
@@ -498,7 +626,6 @@ let test_a_writer_that_another_writer_overtook () =
     check string "the first writer leaves nothing kept" "nothing kept" (kept_at record))
 ;;
 
-let steps = 300
 
 (* Rows of every kind, rotations, and changes made by hand and told, in a
    random order. After each step: a kept row is the row the file gives, and
@@ -549,7 +676,10 @@ let () =
   run
     "keeper_decision_row_kept"
     [ ( "the newest decision row is kept by its writer"
-      , [ test_case
+      , [ test_case "turn identity and Goal activity share the bounded read" `Quick test_activity_and_turn
+        ; test_case "mixed record facts agree before and after cache eviction" `Quick test_mixed_record_steps
+        ; test_case "an untimed turn preserves the last activity" `Quick test_untimed_turn
+        ; test_case
             "a kept row is read without the file"
             `Quick
             test_a_kept_row_is_read_without_the_file
@@ -565,6 +695,7 @@ let () =
             "a row that is not an object is not kept"
             `Quick
             test_a_row_that_is_not_an_object_is_not_kept
+        ; test_case "only decisions advance the cell" `Quick test_after_side_events
         ; test_case "split decision" `Quick test_decision_rejects_split_row
         ; test_case "how long a kept row can be" `Quick test_how_long_a_kept_row_can_be
         ; test_case

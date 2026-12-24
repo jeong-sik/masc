@@ -5,7 +5,7 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { parseGateGraphqlRequest } from '../../test-support/gate-graphql'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { renderInShell } from '../../test-support/relay-shell'
 import {
   gqlTaskHistoryFirstRead,
@@ -50,7 +50,7 @@ function drawSection(answers: readonly (Response | Promise<Response>)[]) {
   const left = [...answers]
   const reads: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    reads.push(parseGateGraphqlRequest(input, init)?.op ?? String(input))
+    reads.push(parseGraphqlRequest(input, init)?.op ?? String(input))
     const answer = left.shift()
     if (answer === undefined) throw new Error(`no answer left for read ${reads.length}`)
     return answer

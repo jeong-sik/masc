@@ -32,6 +32,24 @@ describe('core/transport', () => {
     resetAuthStateForTests()
   })
 
+  it.each(['GET', 'POST'] as const)('returns the caller timeout when %s headers never arrive', async method => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const fetchImpl = vi.fn((_input: RequestInfo | URL, _init?: RequestInit) => new Promise<Response>(() => {}))
+      const options = { fetchImpl, timeoutMs: 10 }
+      const answer = method === 'GET'
+        ? apiGet('/deadline', options)
+        : apiMutate(method, '/deadline', {}, options)
+      await vi.advanceTimersByTimeAsync(10)
+      expect(await answer).toMatchObject({
+        ok: false, error: { kind: 'timeout', code: 'request_timeout', status: null, retryable: true },
+      })
+      expect(fetchImpl.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('sends same-origin cookies + x-masc-csrf-token (zero Bearer) in multi_account mode and retries once on 403 CSRF', async () => {
     let csrfRev = 1
     let postAttempt = 0

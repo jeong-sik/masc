@@ -3,7 +3,7 @@ rfc: "operator-quota-under-accounts"
 title: "운영자 계정 한도는 설치 모드가 아니라 계정 주인으로 가른다"
 status: Draft
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-23
 author: vincent
 related: ["a-restarted-server-reads-the-stored-usage-reports", "#53911", "#56432", "#56523", "#56530"]
 ---
@@ -49,7 +49,7 @@ related: ["a-restarted-server-reads-the-stored-usage-reports", "#53911", "#56432
 
 ### 2.1 다계정이 모든 서버의 모양이 됐다
 
-`server_accounts.ml:660` 이 서버 시작 때 `Runtime_account_access.Multi_account` 를 publish 한다. #56530 뒤로 서버에는 다른 모양이 없다. `Host_tool` 은 CLI 도구(`bin/masc_cli_antigravity.ml`, `bin/fusion_run.ml` 등)만 publish 한다. 그래서 서버 프로세스에서 `is_multi_account ()` 는 늘 참이다.
+`server_accounts.ml:660` 이 서버 시작 때 `Runtime_account_access.Multi_account` 를 publish 한다. #56530 뒤로 서버에는 다른 모양이 없다. `Host_tool` 은 CLI 도구(`bin/masc_cli_antigravity.ml` 등)만 publish 한다. 그래서 서버 프로세스에서 `is_multi_account ()` 는 늘 참이다.
 
 ### 2.2 세 자리가 운영자 계정도 사람 계정처럼 다룬다
 
@@ -153,7 +153,7 @@ Quotas 줄 이름은 `account:1`~`account:31` 이다(`server_dashboard_runtime_r
 
 결정(12-03): 운영자 계정 사용량은 admin 만 본다. 새 admin route 로 옮긴다.
 
-- `GET /api/v1/runtime/accounts` 를 새로 둔다. 권한은 `Token_permission CanAdmin` 이다. `/api/v1/runtime/config/raw`, `/api/v1/setup/inventory` 와 같다.
+- `GET /api/v1/runtime/accounts` 를 새로 둔다. 권한은 `Token_permission CanAdmin` 이다. `/api/v1/runtime/config/raw` 와 같다.
 - 지금 `provider_usage_windows` 줄에 있는 필드는 그대로 준다. 두 필드를 더한다.
   - `credential_source`: 계정이 어디서 왔는지. 종류(`env`·`file`·`official_client_home`·`provider_row`)와 env 이름이나 파일 경로를 준다. credential 값은 보내지 않는다.
   - `runtime_ids`: 이 계정을 쓰는 runtime id. 같은 snapshot 에서 계산한다. 그래서 TUI 와 대시보드는 응답마다 번호가 바뀌는 `account:N` 으로 잇지 않는다.
@@ -164,7 +164,7 @@ Quotas 줄 이름은 `account:1`~`account:31` 이다(`server_dashboard_runtime_r
 - runtime 이 쉬는 이유와 풀리는 시각은 공개 문서에 남긴다(12-03 결정). `/api/v1/runtime/resolved` 의 `quota_rest` 와 Keeper roster 의 `release_at` 이다.
   - 멤버도 자기 Keeper 가 그 runtime 을 언제 다시 쓰는지 알아야 한다.
   - 사용률과 credential 출처는 여기에 보이지 않는다.
-- provider 로그인 email 과 plan 은 이미 `/api/v1/setup/inventory` 의 `account_emails` 에 있다. 새 route 에 다시 넣지 않는다. 화면이 `providers` 로 둘을 잇는다.
+- provider 로그인 email 과 plan 은 이미 GraphQL `setupInventory` 의 `accountEmails` 에 있다. 새 route 에 다시 넣지 않는다. 화면이 `providers` 로 둘을 잇는다.
 
 고르지 않은 안: 공개 문서 안에서 role 마다 다르게 투영한다. Public_read handler 는 호출자를 받지 않아서 route 배선부터 바꿔야 한다. 공개 문서는 누가 읽든 같고, 사적인 내용은 권한이 있는 route 에만 두는 쪽이 단순하다.
 
@@ -172,13 +172,13 @@ Quotas 줄 이름은 `account:1`~`account:31` 이다(`server_dashboard_runtime_r
 
 - admin 이 `@` 를 열면 두 묶음이 보인다. 「내 계정」은 지금의 provider-accounts 다. 「운영자 계정」은 §4.2 route 와 setup inventory 다.
 - 운영자 계정 줄에서 Enter 를 누르면 자세히 보기가 열린다. 한도 window, `source`, 이 계정을 쓰는 runtime 과 Keeper, credential 상태, 로그인 email 과 plan 이 나온다.
-- 추가·변경·삭제는 이미 있는 admin Setup route 를 쓴다. 새 쓰기 route 는 만들지 않는다.
+- 추가·변경은 이미 있는 admin Setup route 를, 빼기는 「모델」 화면의 저장 route 를 쓴다. 새 쓰기 route 는 만들지 않는다.
 
 | 할 일 | route | 하는 일 |
 |---|---|---|
 | API key 추가·교체 | `POST /api/v1/setup/credential` | key 를 사용자 설정 디렉터리의 `credentials/` 에 0700 으로 쓰고, runtime.toml provider 가 그 파일을 가리키게 한다(`Runtime_setup_credentials`). |
 | 로그인 계정 추가 | `POST /api/v1/setup/host-accounts/login` | provider 로그인 흐름을 시작한다. |
-| 삭제 | `POST /api/v1/setup/accounts/removal` → `POST /api/v1/setup/accounts/remove` | 지울 내용을 먼저 보여 주고, 확인을 받은 뒤 runtime.toml 에서 지운다. |
+| 빼기 | `POST /api/v1/runtime/models` 의 `disconnect_account` | 지울 내용을 먼저 보여 주고, 확인을 받은 뒤 runtime.toml 에서 지운다. |
 
 - 쓰기는 모두 `runtime_config_write` audit 에 남는다. 운영 값은 TOML 에 둔다는 원칙을 따른다.
 - key 파일은 `.masc/accounts/` 밖에 둔다(결정 12-03). `Runtime_setup_credentials` 가 쓰는 자리가 이미 밖이다.
@@ -233,7 +233,7 @@ TUI 밖에서 `is_multi_account ()`·`current_multi_account_zone ()` 를 부르�
 | 무리 | 곳 | 지금 | 할 일 |
 |---|---|---|---|
 | 계정 주인을 설치 모드로 물음 | `runtime_provider_usage_window.ml` 1, `runtime_provider_usage_read.ml` 1, `server_dashboard_runtime_resolved_json.ml` 4 | 운영자 계정도 사람 계정처럼 다룬다 | 이 RFC 2층 |
-| operator fleet 유지보수를 끔 | `server_bootstrap_maintenance.ml` 2, `server_keeper_build_maintenance.ml` 1 | 09:48 부터 운영자 Keeper 에서도 돌지 않는다 | 따로 잰 뒤 이슈 |
+| operator fleet 유지보수를 끔 | `server_bootstrap_maintenance.ml` 2, `server_keeper_build_maintenance.ml` 1 | Keeper build 정리는 09:48 부터 운영자 Keeper 에서도 돌지 않는다. Memory pulse 는 운영자 Keeper 에게 돈다 | build 정리는 따로 잰 뒤 이슈 |
 | RBAC·신원 | 나머지 11개 파일, 19곳 | 다계정 쪽 분기가 맞게 돈다. 반대쪽 분기는 운영 서버에서 돌지 않는다 | 반대쪽 분기는 `Test_operator` 시험만 지난다. 지울지 따로 본다 |
 
 operator fleet 유지보수 두 가지:
@@ -241,11 +241,10 @@ operator fleet 유지보수 두 가지:
 - Keeper build 정리: `server_bootstrap_maintenance.ml:466-470`, `server_keeper_build_maintenance.ml:167`.
   - `docs/design/multi-account-host-maintenance.md` 는 다른 사람 home 을 돌지 않으려고 껐다고 적는다.
   - 운영자 Keeper 의 build 결과도 같이 정리되지 않는다. 운영자 Keeper 만 도는 정리로 나눌 수 있다.
-- Librarian Memory writer pulse: `server_bootstrap_maintenance.ml:872`.
-  - writer 는 turn 이 끝날 때도 만들어진다(`librarian_writers.ml:216` `turn_closed`). 그래서 Memory 쓰기가 다 멈추지는 않는다.
-  - 멈추는 것은 주기 pulse 와, registry 를 떠난 Keeper 의 writer 정리다.
-
-두 가지 모두 실제로 무엇이 깨졌는지는 아직 재지 않았다(확인 필요). 재 보고 깨졌으면 따로 이슈로 연다.
+  - 실제로 무엇이 깨졌는지는 아직 재지 않았다(확인 필요). 재 보고 깨졌으면 따로 이슈로 연다.
+- Librarian Memory writer pulse: 모든 서버가 운영자 Keeper 에게 보낸다(`Keeper_memory_writers.pulse`). 사람 Keeper 에게는 보내지 않는다(RFC librarian-call-only-proposes §8.6). 사람 Keeper 의 turn 이 끝날 때는 아직 writer 가 생긴다.
+  - 답을 받지 못한 writer 는 쉬고, 다시 묻게 하는 정기 사건은 pulse 뿐이다. pulse 가 없는 동안 그런 Keeper 의 turn 은 대개 서버를 다시 켤 때까지 읽히지 않았다.
+  - 12-14 부터 12-23 까지, 다른 Keeper 는 읽히는데 한 Keeper 만 한 시간 넘게 멈춘 일이 23번이었다(중앙값 3.4시간). 셋은 다른 원인이다. 나머지 20번이 모두 이 원인인지는 기록으로 가를 수 없다.
 
 ## 9. 정한 것 (12-03)
 

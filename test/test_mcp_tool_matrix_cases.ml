@@ -709,7 +709,6 @@ let field_value fixture ~tool_name field_name schema =
         [
           "masc_keeper_delegate";
           "masc_keeper_delegate_cancel";
-          "masc_keeper_delegate_list";
           "masc_keeper_delegate_status";
         ] ->
       `String "bad keeper!"

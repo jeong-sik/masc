@@ -4,9 +4,6 @@
 
 type fields = (string * Yojson.Safe.t) list
 
-val all : ('a -> ('b, 'e) result) -> 'a list -> ('b list, 'e) result
-(** Left to right; the first refusal is returned. *)
-
 val obj : Yojson.Safe.t -> string -> (fields, [> Addon_records_errors.invalid_result ]) result
 (** An object with distinct keys. *)
 

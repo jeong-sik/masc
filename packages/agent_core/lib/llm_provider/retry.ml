@@ -319,6 +319,7 @@ type error_signals = Provider_wire_boundary.error_signals =
   ; detail_reasons : string list
   ; messages : string list
   ; n_ctx : int option
+  ; quota_resets_at : float option
   }
 
 let empty_signals = Provider_wire_boundary.empty_signals
@@ -355,7 +356,8 @@ let signals_indicate_context_overflow (s : error_signals) =
 ;;
 
 let signals_indicate_account_quota (s : error_signals) =
-  List.exists Vendor_error_catalog.is_structured_quota_code s.codes
+  Option.is_some s.quota_resets_at
+  || List.exists Vendor_error_catalog.is_structured_quota_code s.codes
   || List.exists Vendor_error_catalog.is_structured_quota_type s.types
   || List.exists Vendor_error_catalog.is_structured_quota_code s.statuses
   || List.exists Vendor_error_catalog.is_structured_quota_reason s.statuses
@@ -433,19 +435,6 @@ let structured_refusal_of_signals ~retry_after ~status ~message (signals : error
     signals
 ;;
 
-let structured_refusal_of_json ?retry_after ~status (json : Yojson.Safe.t)
-  : structured_refusal option
-  =
-  let signals = signals_of_json json in
-  let effective_retry =
-    match retry_after_of_json json with
-    | Some _ as from_json -> from_json
-    | None -> Option.bind retry_after usable_retry_after
-  in
-  let message = message_of_signals signals in
-  structured_refusal_of_signals ~retry_after:effective_retry ~status ~message signals
-;;
-
 let classify_structured_refusal ~retry_after_header ~status ~body : structured_refusal option =
   let message = extract_error_message body in
   let signals = http_signals_of_body body in
@@ -468,6 +457,7 @@ type signal_refusal =
   | Signal_hard_quota of
       { message : string
       ; retry_after : float option
+      ; resets_at : float option
       }
   | Signal_rate_limited of
       { message : string
@@ -491,6 +481,7 @@ let classify_structured_signals
   =
   let retry_after = Option.bind retry_after usable_retry_after in
   let message = message_of_signals ~fallback_message signals in
+  let resets_at = signals.quota_resets_at in
   let classify_non_quota_overflow_fields () =
     if signals_indicate_rate_limit signals
     then Some (Signal_rate_limited { message; retry_after })
@@ -504,21 +495,21 @@ let classify_structured_signals
   in
   let classify_by_fields () =
     if signals_indicate_account_quota signals
-    then Some (Signal_hard_quota { message; retry_after })
+    then Some (Signal_hard_quota { message; retry_after; resets_at })
     else if signals_indicate_context_overflow signals
     then Some (Signal_context_overflow { message; limit = signals.n_ctx })
     else classify_non_quota_overflow_fields ()
   in
   match refusal_http_status_opt http_status with
-  | Some 402 -> Some (Signal_hard_quota { message; retry_after })
+  | Some 402 -> Some (Signal_hard_quota { message; retry_after; resets_at })
   | Some 401 -> Some (Signal_auth_error { message })
   | Some 403 ->
     if signals_indicate_account_quota signals
-    then Some (Signal_hard_quota { message; retry_after })
+    then Some (Signal_hard_quota { message; retry_after; resets_at })
     else Some (Signal_authorization_error { message })
   | Some 429 ->
     if signals_indicate_account_quota signals
-    then Some (Signal_hard_quota { message; retry_after })
+    then Some (Signal_hard_quota { message; retry_after; resets_at })
     else Some (Signal_rate_limited { message; retry_after })
   | Some 413 -> Some (Signal_request_body_too_large { message })
   | Some (400 | 422 as status) ->
@@ -526,7 +517,7 @@ let classify_structured_signals
      | Some (Structured_context_overflow { message; limit }) ->
        Some (Signal_context_overflow { message; limit })
      | Some (Structured_account_quota { message; retry_after }) ->
-       Some (Signal_hard_quota { message; retry_after })
+       Some (Signal_hard_quota { message; retry_after; resets_at })
      | None -> classify_non_quota_overflow_fields ())
   | Some status ->
     (match server_status_class_of_code status with
@@ -572,168 +563,6 @@ let classify_structured_json
     ?retry_after:effective_retry
     ?fallback_message
     signals
-;;
-
-let classify_embedded_json ?http_status ?retry_after (text : string)
-  : signal_refusal option
-  =
-  Provider_wire_boundary.classify_embedded_json_with
-    ~classify:(fun ~fallback_message json ->
-      classify_structured_json ?http_status ?retry_after ~fallback_message json)
-    text
-;;
-
-let http_status_of_machine_tokens = Provider_wire_boundary.http_status_of_machine_tokens
-
-let classify_machine_tokens ?http_status ?retry_after (text : string)
-  : signal_refusal option
-  =
-  let trimmed = String.trim text in
-  let tokens = Provider_wire_boundary.extract_ascii_tokens trimmed in
-  let effective_status =
-    match refusal_http_status_opt http_status with
-    | Some _ as s -> s
-    | None ->
-      Provider_wire_boundary.explicit_http_refusal_status_in_tokens trimmed tokens
-  in
-  let signals = Provider_wire_boundary.signals_of_machine_tokens trimmed tokens in
-  classify_structured_signals
-    ?http_status:effective_status
-    ?retry_after
-    ~fallback_message:trimmed
-    signals
-;;
-
-let signal_retry_after_opt = function
-  | Signal_hard_quota { retry_after; _ } | Signal_rate_limited { retry_after; _ } ->
-    retry_after
-  | Signal_context_overflow _
-  | Signal_request_body_too_large _
-  | Signal_auth_error _
-  | Signal_authorization_error _
-  | Signal_provider_unavailable _ -> None
-;;
-
-let signal_message_of = function
-  | Signal_context_overflow { message; _ }
-  | Signal_request_body_too_large { message }
-  | Signal_hard_quota { message; _ }
-  | Signal_rate_limited { message; _ }
-  | Signal_auth_error { message }
-  | Signal_authorization_error { message }
-  | Signal_provider_unavailable { message } -> message
-;;
-
-let signal_is_hard_quota = function
-  | Some (Signal_hard_quota _) -> true
-  | Some
-      ( Signal_context_overflow _
-      | Signal_request_body_too_large _
-      | Signal_rate_limited _
-      | Signal_auth_error _
-      | Signal_authorization_error _
-      | Signal_provider_unavailable _ )
-  | None -> false
-;;
-
-let first_some_opt items = List.find_map Fun.id items
-
-let classify_text ?http_status ?retry_after (text : string) : signal_refusal option =
-  let trimmed = String.trim text in
-  if trimmed = ""
-  then None
-  else (
-    let tokens = Provider_wire_boundary.extract_ascii_tokens trimmed in
-    let caller_status = refusal_http_status_opt http_status in
-    let token_status =
-      Provider_wire_boundary.explicit_http_refusal_status_in_tokens trimmed tokens
-    in
-    let effective_status = first_some_opt [ caller_status; token_status ] in
-    let caller_retry = Option.bind retry_after usable_retry_after in
-    (* Extract pure embedded JSON and pure machine-token signals without forcing
-       caller/token HTTP status yet so an unrelated leading JSON object (e.g.
-       {"requestId":"x"}) cannot prematurely short-circuit a later quota signal. *)
-    let json_signal = classify_embedded_json ?retry_after:caller_retry trimmed in
-    let token_signals = Provider_wire_boundary.signals_of_machine_tokens trimmed tokens in
-    let token_signal =
-      classify_structured_signals
-        ?retry_after:caller_retry
-        ~fallback_message:trimmed
-        token_signals
-    in
-    let best_retry =
-      first_some_opt
-        [ Option.bind json_signal signal_retry_after_opt
-        ; caller_retry
-        ; Option.bind token_signal signal_retry_after_opt
-        ]
-    in
-    let best_message =
-      match json_signal with
-      | Some s ->
-        let m = signal_message_of s in
-        if String.trim m <> "" then m else trimmed
-      | None -> trimmed
-    in
-    let has_hard_quota =
-      signal_is_hard_quota json_signal || signal_is_hard_quota token_signal
-    in
-    let merge_statusless () =
-      match json_signal with
-      | Some (Signal_hard_quota { message; _ }) ->
-        Some (Signal_hard_quota { message; retry_after = best_retry })
-      | Some
-          ( Signal_context_overflow _
-          | Signal_request_body_too_large _
-          | Signal_rate_limited _
-          | Signal_auth_error _
-          | Signal_authorization_error _
-          | Signal_provider_unavailable _ ) ->
-        if signal_is_hard_quota token_signal
-        then Some (Signal_hard_quota { message = best_message; retry_after = best_retry })
-        else json_signal
-      | None ->
-        (match token_signal with
-         | Some (Signal_hard_quota { message; _ }) ->
-           Some (Signal_hard_quota { message; retry_after = best_retry })
-         | Some (Signal_rate_limited { message; _ }) ->
-           Some (Signal_rate_limited { message; retry_after = best_retry })
-         | Some
-             ( Signal_context_overflow _
-             | Signal_request_body_too_large _
-             | Signal_auth_error _
-             | Signal_authorization_error _
-             | Signal_provider_unavailable _ ) as s -> s
-         | None -> None)
-    in
-    match effective_status with
-    | Some 402 ->
-      Some (Signal_hard_quota { message = best_message; retry_after = best_retry })
-    | Some 401 -> Some (Signal_auth_error { message = best_message })
-    | Some 403 ->
-      if has_hard_quota
-      then Some (Signal_hard_quota { message = best_message; retry_after = best_retry })
-      else Some (Signal_authorization_error { message = best_message })
-    | Some 429 ->
-      if has_hard_quota
-      then Some (Signal_hard_quota { message = best_message; retry_after = best_retry })
-      else Some (Signal_rate_limited { message = best_message; retry_after = best_retry })
-    | Some 413 -> Some (Signal_request_body_too_large { message = best_message })
-    | Some (400 | 422 as status) ->
-      (match classify_embedded_json ~http_status:status ?retry_after:best_retry trimmed with
-       | Some _ as s -> s
-       | None ->
-         classify_structured_signals
-           ~http_status:status
-           ?retry_after:best_retry
-           ~fallback_message:trimmed
-           token_signals)
-    | Some status ->
-      (match server_status_class_of_code status with
-       | Some (Overloaded_status | Server_error_status) ->
-         Some (Signal_provider_unavailable { message = best_message })
-       | None -> merge_statusless ())
-    | None -> merge_statusless ())
 ;;
 
 (* [body] is read only for its JSON fields; [message] is what the record

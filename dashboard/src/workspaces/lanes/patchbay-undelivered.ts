@@ -27,6 +27,7 @@ export type CableUndeliveredReason =
   | 'quorum_short'
   | 'gate_unread'
   | 'gate_shut'
+  | 'writer_filtered'
 
 /** The server's reason as this screen names it. A value the screen has no words for is an error. */
 export function decodeUndeliveredReason(raw: PatchbayUndeliveredReason): Result<CableUndeliveredReason, string> {
@@ -61,6 +62,8 @@ export function decodeUndeliveredReason(raw: PatchbayUndeliveredReason): Result<
       return ok('quorum_short')
     case 'GATE_UNREAD':
       return ok('gate_unread')
+    case 'WRITER_FILTERED':
+      return ok('writer_filtered')
     case 'GATE_SHUT':
       return ok('gate_shut')
     default: {
@@ -102,6 +105,8 @@ export function undeliveredText(reason: CableUndeliveredReason): string {
       return '받을 구성원이 합동 인원보다 적음'
     case 'gate_unread':
       return '조건을 읽지 못함'
+    case 'writer_filtered':
+      return '이 작성자를 받는 경로가 아님'
     case 'gate_shut':
       return '조건이 닫혀 있음'
   }
@@ -113,5 +118,5 @@ export function undeliveredText(reason: CableUndeliveredReason): string {
  * cable's own line and its passage log.
  */
 export function isUndeliveredFault(reason: CableUndeliveredReason): boolean {
-  return reason !== 'gate_shut'
+  return reason !== 'gate_shut' && reason !== 'writer_filtered'
 }

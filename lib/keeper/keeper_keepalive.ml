@@ -719,10 +719,7 @@ let record_keeper_crashed
     in
     ignore
       (update_exact (fun current ->
-         { current with
-           last_failure_reason = Some failure_reason
-         ; last_failure_at = Some (Time_compat.now ())
-         })
+         Keeper_registry_error_tracking.with_failure_reason current (Some failure_reason))
        |> Keeper_registry.exact_update_succeeded
             entry
             ~site:"record_keeper_crashed.failure_reason");
@@ -1112,10 +1109,7 @@ let rec start_keepalive
              launch_token
              reg
              (fun current ->
-                { current with
-                  last_failure_reason = Some (Keeper_registry.Exception reason)
-                ; last_failure_at = Some (Time_compat.now ())
-                })
+                Keeper_registry_error_tracking.with_failure_reason current (Some (Keeper_registry.Exception reason)))
            |> Keeper_registry.exact_update_succeeded
                 reg
                 ~site:"keepalive_launch_rejected.failure_reason");

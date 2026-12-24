@@ -1,10 +1,10 @@
-type holder_departure =
+type holder_departure = Machine_pad_laws.departure =
   | Keeper_stopped
   | Credential_expired
   | No_credential
   | Participant_departed
 
-type admission = {
+type admission = Machine_pad_laws.admission = {
   observed_holder : string option;
   release : holder_departure option;
   handoff_target : string option;
@@ -99,7 +99,7 @@ let controller_need = function
   | Dos_pass -> Hands_controller
   | Dos_meta | Dos_inventory | Dos_screen | Dos_peek | Dos_save | Dos_delete -> No_controller
 
-type call_effect =
+type call_effect = Machine_pad_laws.call_effect =
   | Reads_only
   | Changes_state
 
@@ -130,6 +130,11 @@ let pass_target ~parse arguments =
            (Printf.sprintf "to %S is not a Keeper name: give the name alone, without @ or spaces"
               text))
   | Some _ -> Error "to must be a Keeper name, or left out to free the controller"
+
+let asked_pass : (string option, string) result -> Machine_pad_laws.ask = function
+  | Ok None -> Free_the_pad
+  | Ok (Some name) -> Hand_to name
+  | Error message -> Hand_misnamed message
 
 type screen_error =
   | Screen_no_machine

@@ -35,6 +35,8 @@ let approval = testable (Fmt.of_to_string approval_to_string) ( = )
 let remember_outcome_to_string : Late.remember_outcome -> string = function
   | Late.Remembered { tool_name } -> "remembered:" ^ tool_name
   | Late.No_matching_ask -> "no-matching-ask"
+  | Late.Reviewer_unauthorized -> "reviewer-unauthorized"
+  | Late.Review_pending -> "review-pending"
 
 let remember_outcome =
   testable (Fmt.of_to_string remember_outcome_to_string) ( = )
@@ -49,7 +51,7 @@ let with_gate f =
       let late = Late.create () in
       let events = Events.create () in
       let gate =
-        Gate.create ~redact_text:Fun.id ~registry ~late_approvals:late
+        Gate.create ~origin:Gate.Non_slack ~redact_text:Fun.id ~registry ~late_approvals:late
           ~publish:(Events.publish events)
           ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(Some 0.05)
       in
@@ -175,6 +177,324 @@ let test_an_answer_that_names_no_ask_is_dropped () =
            ~tool_call_id:"call-never-held" ~actor:"mode-operator"
            Registry.Approve ()))
 
+let with_slack_owner f =
+  let module F = Masc_test_rbac_fixture in
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect ~finally:(fun () ->
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Env_config_slack.configure_connector previous)
+  @@ fun () ->
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  Slack_apps.set_keeper_apps ~folder_problems:[] [];
+  F.with_fixture ~operator_keepers:[keeper; "keeper.two"] @@ fun owner ->
+  let team = "T0TEAM" and user = "U0OWNER" and app_id = "A0KEEPER" in
+  let bot : Slack_app.bot_identity =
+    { bot_user_id = "U0BOT"; bot_app_id = app_id; team_id = team
+    ; bot_name = None; team_name = None }
+  in
+  Slack_apps.upsert_keeper_app ~keeper_name:keeper (Slack_apps.Starting { bot_token = "xoxb-fixture" });
+  ignore (Result.get_ok (Slack_apps.claim_keeper_hello ~keeper_name:keeper ~bot ~app_id:(Some app_id)));
+  ignore (F.register_slack_owner owner ~keeper ~owner:owner.admin_user_id ~team ~user ~app_id);
+  let registration = Authz_record.Hash.to_hex (F.slack_owner_link owner ~keeper) in
+  f ~bot ~registration ~reviewer:(Outside_text_laws.Slack_account (Some team, user))
+
+let test_unverified_late_review_cannot_claim_the_question () =
+  with_journal @@ fun ~clock:_ ~journal ~make ~remove:_ ~base_path ->
+  with_slack_owner @@ fun ~bot ~registration ~reviewer ->
+  let guest = String.make 64 'c' and scope = `String "external task" in
+  let tool_name = "Edit" and args = edit_input "lib/a.ml" in
+  let approval_id = "late-guest" and tool_call_id = "physical" in
+  Late.note_timed_out (make ()) ~base_path ~keeper_name:keeper ~tool_call_id ~approval_id
+    ~tool_name ~args ~scope ~slack_registration:guest ~slack_owner_registration:registration ();
+  let after_restart = make () and claims = ref 0 in
+  let claim () = incr claims; true in
+  let answer ?reviewer decision =
+    Late.remember_late after_restart ~base_path ~keeper_name:keeper ~tool_call_id ~approval_id
+      ~claim ?reviewer ~actor:"authenticated" decision ()
+  in
+  let before = In_channel.with_open_bin journal In_channel.input_all in
+  check bool "the owner's registration stays private" false
+    (String_util.contains_substring before registration);
+  check bool "the guest's registration stays private" false
+    (String_util.contains_substring before guest);
+  check remember_outcome "an actor label is not a reviewer" Late.Reviewer_unauthorized
+    (answer Registry.Deny);
+  let other = Outside_text_laws.Slack_account (Some bot.team_id, "UOTHER") in
+  List.iter (fun decision ->
+    check remember_outcome "another reviewer cannot consume a late answer"
+      Late.Reviewer_unauthorized (answer ~reviewer:other decision))
+    [ Registry.Approve; Registry.Deny ];
+  Slack_apps.upsert_keeper_app ~keeper_name:keeper
+    (Slack_apps.Starting { bot_token = "xoxb-fixture" });
+  check remember_outcome "verification holds the same question" Late.Review_pending
+    (answer ~reviewer Registry.Approve);
+  check int "no claim before authority" 0 !claims;
+  check string "no early journal mutation" before
+    (In_channel.with_open_bin journal In_channel.input_all);
+  ignore (Result.get_ok
+    (Slack_apps.claim_keeper_hello ~keeper_name:keeper ~bot ~app_id:(Some bot.bot_app_id)));
+  check remember_outcome "the original reviewer still owns the decision"
+    (Late.Remembered { tool_name }) (answer ~reviewer Registry.Deny);
+  check remember_outcome "the same question cannot be claimed again" Late.No_matching_ask
+    (answer ~reviewer Registry.Approve);
+  check int "one physical claim" 1 !claims;
+  let retry = make () in
+  let take slack_registration =
+    Late.take_reviewed retry ~base_path ~keeper_name:keeper ~tool_name ~args
+      ~scope ~slack_registration ()
+  in
+  check bool "the owner cannot consume the guest's retry" true (take registration = None);
+  check bool "only the original retry receives the owner's answer" true
+    (take guest = Some (Registry.Deny, Some reviewer));
+  check bool "the decision is spent" true (take guest = None)
+;;
+
+let test_late_claim_rechecks_the_same_ask () =
+  with_journal @@ fun ~clock:_ ~journal:_ ~make ~remove:_ ~base_path ->
+  let store = make () and args = edit_input "lib/b.ml" and tool_name = "Edit" in
+  let approval_id = "late-race" and tool_call_id = "held" in
+  Late.note_timed_out store ~base_path ~keeper_name:keeper ~tool_call_id ~approval_id
+    ~tool_name ~args ();
+  let answer ~claim decision =
+    Late.remember_late store ~claim ~base_path ~keeper_name:keeper ~tool_call_id
+      ~approval_id ~actor:"operator" decision ()
+  in
+  let race () =
+    check remember_outcome "the competing reviewer wins" (Late.Remembered { tool_name })
+      (answer ~claim:(fun () -> true) Registry.Deny);
+    true
+  in
+  check remember_outcome "a displaced answer cannot erase the winner" Late.No_matching_ask
+    (answer ~claim:race Registry.Approve);
+  check bool "only the winner is restored" true
+    (Late.take (make ()) ~base_path ~keeper_name:keeper ~tool_name ~args () = Some Registry.Deny)
+;;
+
+let test_slack_answer_requires_the_original_registration_after_restart () =
+  with_journal @@ fun ~clock ~journal ~make ~remove:_ ~base_path ->
+  let events = Events.create () and input = edit_input "lib/a.ml" in
+  with_slack_owner @@ fun ~bot:_ ~registration:original ~reviewer ->
+  let replacement = String.make 64 'b' in
+  let gate store origin =
+    Gate.create ~origin ~registry:(Registry.create ()) ~late_approvals:store
+      ~redact_text:Fun.id ~publish:(Events.publish events)
+      ~clock ~base_path ~keeper_name:keeper ~timeout_sec:(Some 0.01)
+  in
+  let slack registration = Gate.Slack { registration; authorize = (fun () -> true) } in
+  let first = make () in
+  let approval_id = time_out (gate first (slack (Some original)))
+      ~events ~tool_call_id:"old" ~tool_name:"Edit" ~input in
+  check remember_outcome "remember the late Slack click"
+    (Late.Remembered { tool_name = "Edit" })
+    (Late.remember_late first ~base_path ~keeper_name:keeper ~tool_call_id:"old"
+       ~approval_id ~reviewer ~actor:"slack:U0OWNER" Registry.Approve ());
+  check bool "the journal carries no raw registration" false
+    (String_util.contains_substring (In_channel.with_open_bin journal In_channel.input_all) original);
+  let restored = make () in
+  let retry id origin =
+    (gate restored origin).tool_approval (request ~tool_call_id:id ~tool_name:"Edit" ~input)
+  in
+  let ordinary_id =
+    time_out (gate restored Gate.Non_slack) ~events ~tool_call_id:"ordinary"
+      ~tool_name:"Edit" ~input
+  in
+  check remember_outcome "an ordinary approval remains independent"
+    (Late.Remembered {tool_name = "Edit"})
+    (Late.remember_late restored ~base_path ~keeper_name:keeper ~tool_call_id:"ordinary"
+       ~approval_id:ordinary_id ~actor:"mode-operator" Registry.Deny ());
+  check approval "another registration asks for itself" Agent_core.Hooks.Timed_out
+    (retry "other" (slack (Some replacement)));
+  check approval "a legacy Slack source cannot claim the answer" Agent_core.Hooks.Denied
+    (retry "legacy" (slack None));
+  check approval "revocation blocks the original registration" Agent_core.Hooks.Denied
+    (retry "revoked" (Gate.Slack {registration = Some original; authorize = (fun () -> false)}));
+  check approval "only the original authorized call spends the answer" Agent_core.Hooks.Approved
+    (retry "authorized" (slack (Some original)));
+  check approval "the ordinary call still receives its own answer" Agent_core.Hooks.Denied
+    (retry "independent" Gate.Non_slack);
+  check bool "the spent decision cannot be restored" true
+    (Late.take (make ()) ~base_path ~keeper_name:keeper ~tool_name:"Edit"
+       ~args:input ~slack_registration:original () = None)
+
+let test_v3_structured_scope_and_slack_owner_contract () =
+  (* Scope isolation rides the structured v3 [scope] field rather than free-form
+     actor prefixes, and v3 [note_timed_out] rows enforce mandatory paired
+     [slack_owner_fingerprint] presence by scope. *)
+  with_journal @@ fun ~clock:_ ~journal ~make ~remove:_ ~base_path ->
+  with_slack_owner @@ fun ~bot:_ ~registration ~reviewer ->
+  let first = make () and tool_name = "Edit" and args = edit_input "lib/a.ml" in
+  let approval_id = "structured-slack" and tool_call_id = "old" in
+  Late.note_timed_out first ~base_path ~keeper_name:keeper ~tool_call_id ~approval_id
+    ~tool_name ~args ~slack_registration:registration
+    ~slack_owner_registration:registration ();
+  check remember_outcome "Slack ask remembered with registered reviewer"
+    (Late.Remembered { tool_name })
+    (Late.remember_late first ~base_path ~keeper_name:keeper ~tool_call_id
+       ~approval_id ~reviewer ~actor:"operator-without-slack-prefix" Registry.Approve ());
+  let restored = make () in
+  check bool "ordinary call cannot consume a Slack-scoped answer even with non-slack actor"
+    true
+    (Late.take restored ~base_path ~keeper_name:keeper ~tool_name ~args () = None);
+  check bool "matching Slack scope consumes the answer"
+    true
+    (Late.take restored ~base_path ~keeper_name:keeper ~tool_name ~args
+       ~slack_registration:registration () = Some Registry.Approve);
+  (* Corrupt v3 rows: Slack ask missing slack_owner_fingerprint, plain ask with
+     unexpected slack_owner_fingerprint, and unknown scope must each fence restore. *)
+  List.iter
+    (fun (label, row) ->
+       Out_channel.with_open_bin journal (fun out ->
+         output_string out (Yojson.Safe.to_string row ^ "\n"));
+       let fenced = make () in
+       check bool (label ^ " fences restore as Corrupt_journal") true
+         (match Late.journal_error fenced with
+          | Some (Late.Corrupt_journal _) -> true
+          | Some (Late.Journal_unavailable _) | None -> false))
+    [ ( "v3 slack note_timed_out missing slack_owner_fingerprint"
+      , `Assoc
+          [ "schema", `String "masc.late_approval.v3"
+          ; "op", `String "note_timed_out"
+          ; "base_path", `String workspace
+          ; "keeper", `String keeper
+          ; "tool_call_id", `String "c1"
+          ; "approval_id", `String "a1"
+          ; "tool", `String "Edit"
+          ; "scope", `String "slack"
+          ; "fingerprint", `String "abcd"
+          ; "at", `Float (Unix.gettimeofday ())
+          ] )
+    ; ( "v3 plain note_timed_out with unexpected slack_owner_fingerprint"
+      , `Assoc
+          [ "schema", `String "masc.late_approval.v3"
+          ; "op", `String "note_timed_out"
+          ; "base_path", `String workspace
+          ; "keeper", `String keeper
+          ; "tool_call_id", `String "c2"
+          ; "approval_id", `String "a2"
+          ; "tool", `String "Edit"
+          ; "scope", `String "plain"
+          ; "fingerprint", `String "abcd"
+          ; "slack_owner_fingerprint", `String "owner-digest"
+          ; "at", `Float (Unix.gettimeofday ())
+          ] )
+    ; ( "v3 row with unknown scope"
+      , `Assoc
+          [ "schema", `String "masc.late_approval.v3"
+          ; "op", `String "consume"
+          ; "consume_id", `String "c3"
+          ; "base_path", `String workspace
+          ; "keeper", `String keeper
+          ; "tool", `String "Edit"
+          ; "scope", `String "bogus_scope"
+          ; "fingerprint", `String "abcd"
+          ; "at", `Float (Unix.gettimeofday ())
+          ] )
+    ]
+
+let test_spent_decision ~phase ~answer () =
+  with_journal @@ fun ~clock ~journal:_ ~make ~remove:_ ~base_path ->
+  with_slack_owner @@ fun ~bot:_ ~registration ~reviewer ->
+  let module A = Masc.External_activity in
+  let late = make () and registry = Registry.create () and events = Events.create () in
+  let approval_id = Random_id.uuid_v7 () and tool_name = "Edit" in
+  let args = edit_input "lib/a.ml" in
+  Late.note_timed_out late ~base_path ~keeper_name:keeper ~tool_call_id:"old"
+    ~approval_id ~tool_name ~args ~slack_registration:registration
+    ~slack_owner_registration:registration ();
+  check remember_outcome "remember the original answer" (Late.Remembered { tool_name })
+    (Late.remember_late late ~base_path ~keeper_name:keeper ~tool_call_id:"old"
+       ~approval_id ~reviewer ~actor:"slack:U0OWNER" answer ());
+  (* Invalidate exactly after durable consumption, regardless of how many
+     permission checks the gate performs before it. *)
+  let before = Late.journal_stats late in
+  check bool "the decision is journaled" true (Option.is_some before);
+  let waiting, wake = Eio.Promise.create () in
+  let authorize () =
+    if Late.journal_stats late = before then true
+    else begin
+      (match phase with
+       | `Cancel | `Timeout ->
+         Slack_apps.upsert_keeper_app ~keeper_name:keeper
+           (Slack_apps.Starting { bot_token = "xoxb-fixture" });
+         if not (Eio.Promise.is_resolved waiting) then Eio.Promise.resolve wake ()
+       | `Changed -> ());
+      false
+    end
+  in
+  let origin = Gate.Slack { registration = Some registration; authorize } in
+  let gate = Gate.create ~origin ~registry ~late_approvals:late ~redact_text:Fun.id
+      ~publish:(Events.publish events) ~clock ~base_path ~keeper_name:keeper
+      ~timeout_sec:(Some 0.05) in
+  let run () = gate.tool_approval (request ~tool_call_id:"retry" ~tool_name ~input:args) in
+  (match phase with
+   | `Changed -> check approval "changed authority" Agent_core.Hooks.Denied (run ())
+   | `Timeout -> check approval "verification timed out" Agent_core.Hooks.Timed_out (run ())
+   | `Cancel ->
+     let cancelled = ref false in
+     Eio.Fiber.first
+       (fun () ->
+         match run () with
+         | _ -> fail "expected cancellation during verification"
+         | exception (Eio.Cancel.Cancelled _ as exn) ->
+           cancelled := true;
+           raise exn)
+       (fun () -> Eio.Promise.await waiting);
+     check bool "the gate propagated cancellation" true !cancelled);
+  check (list string) "no question or unmatched settlement on the live stream" []
+    (event_labels events);
+  check int "no pending card" 0 (List.length (Registry.pending registry));
+  check bool "a restart cannot reissue the spent approval" true
+    (Late.take (make ()) ~base_path ~keeper_name:keeper ~tool_name ~args
+       ~slack_registration:registration () = None);
+  let open Yojson.Safe.Util in
+  let history name =
+    let readers = [Option.get (A.keeper name)] in
+    Result.get_ok (A.settlements ~base_path ~readers ~before:None)
+    |> member "entries" |> to_list
+  in
+  check int "another Keeper sees no decisions" 0 (List.length (history "keeper.two"));
+  let rows = history keeper in
+  check (list string) "the owner can see why the retry stopped" ["remembered_withheld"]
+    (List.map (fun row -> row |> member "outcome" |> to_string) rows);
+  check bool "the retry has its own identity" true
+    (List.for_all (fun row -> row |> member "approval_id" |> to_string <> approval_id) rows)
+
+let test_slack_permission_changes_during_approval () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env and tool_name = "Edit" and input = edit_input "lib/a.ml" in
+  with_slack_owner @@ fun ~bot:_ ~registration ~reviewer ->
+  let run remembered =
+    let allowed = ref true and registry = Registry.create () and late = Late.create () in
+    let origin = Gate.Slack {registration = Some registration; authorize = (fun () -> !allowed)} in
+    if remembered then begin
+      Late.note_timed_out late ~base_path:workspace ~keeper_name:keeper
+        ~tool_call_id:"old" ~approval_id:"old" ~tool_name ~args:input
+        ~slack_registration:registration ~slack_owner_registration:registration ();
+      check remember_outcome "the owner records the original decision"
+        (Late.Remembered {tool_name})
+        (Late.remember_late late ~base_path:workspace ~keeper_name:keeper
+          ~tool_call_id:"old" ~approval_id:"old" ~reviewer ~actor:"slack:U0OWNER" Registry.Approve ())
+    end;
+    let publish = function
+      | Events.Tool_approval_requested { approval_id; tool_call_id; _ } ->
+        if remembered then allowed := false
+        else check bool "the live waiter was settled" true
+            (Registry.settle registry ~base_path:workspace ~keeper_name:keeper
+              ~reviewer ~tool_call_id ~approval_id Registry.Approve)
+      | Events.Tool_approval_settled _ -> allowed := false
+      | _ -> ()
+    in
+    let gate = Gate.create ~origin ~registry ~late_approvals:late ~redact_text:Fun.id ~publish
+        ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(Some 0.05) in
+    check approval "a revoked approval cannot reach the tool" Agent_core.Hooks.Denied
+      (gate.tool_approval (request ~tool_call_id:"retry" ~tool_name ~input));
+    check bool "the revoked decision is never reinserted" true
+      (Late.take late ~base_path:workspace ~keeper_name:keeper ~tool_name
+         ~args:input ~slack_registration:registration () = None)
+  in
+  run true;
+  run false
+
 let test_an_ask_that_timed_out_long_ago_cannot_be_answered () =
   with_gate (fun ~clock:_ ~late ~events:_ ~gate:_ ->
       let approval_id = Random_id.uuid_v7 () in
@@ -292,7 +612,7 @@ let test_a_remembered_answer_does_not_cross_keepers () =
       (* Same store, another keeper's gate: the identity carries the keeper
          name, so the identical call from somebody else is asked about. *)
       let other_gate =
-        Gate.create ~redact_text:Fun.id ~registry:(Registry.create ()) ~late_approvals:late
+        Gate.create ~origin:Gate.Non_slack ~redact_text:Fun.id ~registry:(Registry.create ()) ~late_approvals:late
           ~publish:(Events.publish (Events.create ()))
           ~clock ~base_path:workspace ~keeper_name:"keeper.two" ~timeout_sec:(Some 0.05)
       in
@@ -480,12 +800,13 @@ let test_a_consume_without_deliver_reads_as_uncertain () =
       output_string oc
         (Yojson.Safe.to_string
            (`Assoc
-             [ ("schema", `String "masc.late_approval.v2")
+             [ ("schema", `String "masc.late_approval.v3")
              ; ("consume_id", `String "fixture-interrupted-consume")
              ; ("op", `String "consume")
              ; ("base_path", `String workspace)
              ; ("keeper", `String keeper)
              ; ("tool", `String "Edit")
+             ; ("scope", `String "plain")
              ; ( "fingerprint"
                , `String
                    (Masc.Keeper_approval_request_fingerprint.request_fingerprint
@@ -531,6 +852,27 @@ let test_a_consume_without_deliver_reads_as_uncertain () =
         = Late.Not_uncertain)
         true)
 
+let test_scoped_reviewer_survives_a_restart () =
+  with_journal (fun ~clock:_ ~journal:_ ~make ~remove:_ ~base_path:_ ->
+    let store = make () and approval_id = Random_id.uuid_v7 () in
+    let scope = `String "session-a" and args = edit_input "lib/a.ml" in
+    let reviewer = Outside_text_laws.Slack_account (Some "T1", "U1") in
+    Late.note_timed_out store ~scope ~approval_id ~base_path:workspace ~keeper_name:keeper
+      ~tool_call_id:"call" ~tool_name:"Edit" ~args ();
+    ignore (Late.remember_late store ~reviewer ~actor:"user" ~approval_id
+      ~base_path:workspace ~keeper_name:keeper ~tool_call_id:"call" Registry.Approve ());
+    let take ?scope store =
+      Late.take_reviewed store ?scope ~base_path:workspace ~keeper_name:keeper
+        ~tool_name:"Edit" ~args ()
+    in
+    let restored = make () in
+    check bool "cannot become an ordinary grant" true (take restored = None);
+    check bool "cannot apply to a changed session" true
+      (take restored ~scope:(`String "session-b") = None);
+    check bool "the reviewer survives" true
+      (take restored ~scope = Some (Registry.Approve, Some reviewer));
+    check bool "spent once across restarts" true (take (make ()) ~scope = None))
+
 let test_later_delivery_preserves_earlier_attempt () =
   with_journal (fun ~clock:_ ~journal ~make ~remove:_ ~base_path:_ ->
     let store = make () in
@@ -554,12 +896,13 @@ let test_later_delivery_preserves_earlier_attempt () =
       output_string oc
         (Yojson.Safe.to_string
            (`Assoc
-             [ ("schema", `String "masc.late_approval.v2")
+             [ ("schema", `String "masc.late_approval.v3")
              ; ("consume_id", `String consume_id)
              ; ("op", `String "consume")
              ; ("base_path", `String workspace)
              ; ("keeper", `String keeper)
              ; ("tool", `String "Edit")
+             ; ("scope", `String "plain")
              ; ( "fingerprint"
                , `String
                    (Masc.Keeper_approval_request_fingerprint.request_fingerprint
@@ -604,10 +947,10 @@ let test_malformed_consume_cannot_restore_approval () =
       ignore (Late.remember_late first ~approval_id ~base_path:workspace ~keeper_name:keeper
         ~tool_call_id:"malformed" ~actor:"operator" Registry.Approve ());
       let fields =
-        [ "schema", `String "masc.late_approval.v2"; "op", `String "consume";
+        [ "schema", `String "masc.late_approval.v3"; "op", `String "consume";
           "consume_id", `String "malformed-consume";
           "base_path", `String workspace; "keeper", `String keeper;
-          "tool", `String "Edit";
+          "tool", `String "Edit"; "scope", `String "plain";
           "fingerprint", `String (Masc.Keeper_approval_request_fingerprint.request_fingerprint args);
           "at", `Float (Unix.gettimeofday ()) ]
         |> List.filter (fun (name, _) -> name <> missing)
@@ -622,10 +965,10 @@ let test_malformed_consume_cannot_restore_approval () =
         (Late.take second ~base_path:workspace ~keeper_name:keeper ~tool_name:"Edit" ~args () = None);
       check bool "operator listing fails explicitly" true
         (Result.is_error (Late.uncertain_attempts second ~base_path:workspace))))
-    ["base_path"; "keeper"; "tool"; "fingerprint"; "at"]
+    ["base_path"; "keeper"; "tool"; "scope"; "fingerprint"; "at"]
 
 let test_pre_id_schema_rows_are_skipped_not_fatal () =
-  (* A row from before the schema tag existed names no v2 identity, so it
+  (* A row from before the schema tag existed names no v3 identity, so it
      cannot settle or fence anything: restore skips it, reports it, and the
      store keeps working. *)
   with_journal (fun ~clock:_ ~journal ~make ~remove:_ ~base_path:_ ->
@@ -665,7 +1008,7 @@ let test_one_foreign_row_among_valid_rows_does_not_fence_restore () =
     output_string oc
       (Yojson.Safe.to_string
          (`Assoc
-           [ ("schema", `String "masc.late_approval.v3")
+           [ ("schema", `String "masc.late_approval.v4")
            ; ("op", `String "remember_late") ])
       ^ "\n");
     close_out oc;
@@ -701,9 +1044,10 @@ let test_unreadable_row_shapes_are_all_counted () =
     output_string oc "this is not json at all\n";
     output_string oc "[1,2,3]\n";
     output_string oc "{\"schema\":\"masc.late_approval.v1\"}\n";
+    output_string oc "{\"schema\":\"masc.late_approval.v2\",\"op\":\"remember_late\"}\n";
     close_out oc;
     let second = make () in
-    check int "every unreadable shape is counted" 3
+    check int "every unreadable shape is counted" 4
       (Late.journal_skipped second);
     check bool "the restore itself stays clean" true
       (Late.journal_error second = None);
@@ -744,7 +1088,7 @@ let test_corrupt_journal_survives_restart_until_operator_moves_it_aside () =
     ignore remove;
     Fs_compat.mkdir_p (Filename.dirname journal);
     Out_channel.with_open_bin journal (fun out ->
-      output_string out "{\"schema\":\"masc.late_approval.v2\",\"op\":\"consume\"}\n");
+      output_string out "{\"schema\":\"masc.late_approval.v3\",\"op\":\"consume\"}\n");
     (* Restart: the corrupt row fences the fresh store too. *)
     let fenced = make () in
     check bool "corruption survives the restart" true
@@ -827,7 +1171,7 @@ let test_recycled_call_id_keeps_each_expired_approval_after_restart () =
         (Late.take final ~base_path:workspace ~keeper_name:keeper
           ~tool_name:"Edit" ~args () = None)) [args_a; args_b])
 
-let test_v2_ask_rows_require_approval_id_and_preserve_corrupt_bytes () =
+let test_v3_ask_rows_require_approval_id_and_preserve_corrupt_bytes () =
   List.iter (fun op ->
     with_journal (fun ~clock:_ ~journal ~make ~remove:_ ~base_path:dir ->
       let approval_id = Random_id.uuid_v7 () in
@@ -855,10 +1199,10 @@ let test_v2_ask_rows_require_approval_id_and_preserve_corrupt_bytes () =
       let corrupt_bytes = read_bytes () in
       let fenced = make () in
       let assert_corrupt () =
-        check bool (op ^ " without approval_id is a corrupt v2 row") true
+        check bool (op ^ " without approval_id is a corrupt v3 row") true
           (match Late.journal_error fenced with Some (Late.Corrupt_journal _) -> true | _ -> false) in
       assert_corrupt ();
-      check bool "restore does not treat the v2 row as a skipped schema" true
+      check bool "restore does not treat the v3 row as a skipped schema" true
         (Late.journal_skipped fenced = 0);
       check bool "the earlier valid answer cannot escape the fence" true
         (Late.take fenced ~base_path:workspace ~keeper_name:keeper ~tool_name:"Edit" ~args () = None);
@@ -875,21 +1219,21 @@ let test_v2_ask_rows_require_approval_id_and_preserve_corrupt_bytes () =
       check string "restore, mutation and take preserve the raw corrupt evidence"
         corrupt_bytes (read_bytes ()))) ["note_timed_out"; "remember_late"]
 
-let test_consume_only_v2_row_needs_no_approval_id () =
+let test_consume_only_v3_row_needs_no_approval_id () =
   with_journal (fun ~clock:_ ~journal ~make ~remove:_ ~base_path:_ ->
     let args = edit_input "lib/a.ml" in
     Fs_compat.mkdir_p (Filename.dirname journal);
     let row = `Assoc
-      ["schema", `String "masc.late_approval.v2"; "op", `String "consume";
+      ["schema", `String "masc.late_approval.v3"; "op", `String "consume";
        "consume_id", `String "consume-without-approval";
        "base_path", `String workspace; "keeper", `String keeper;
-       "tool", `String "Edit";
+       "tool", `String "Edit"; "scope", `String "plain";
        "fingerprint", `String (Masc.Keeper_approval_request_fingerprint.request_fingerprint args);
        "at", `Float (Unix.gettimeofday ())] in
     Out_channel.with_open_bin journal (fun out ->
       output_string out (Yojson.Safe.to_string row ^ "\n"));
     let restored = make () in
-    check bool "a consume-only v2 journal restores cleanly" true
+    check bool "a consume-only v3 journal restores cleanly" true
       (Late.journal_error restored = None);
     let attempts = Result.get_ok (Late.uncertain_attempts restored ~base_path:workspace) in
     check (list string) "the consume identity retains uncertainty"
@@ -922,7 +1266,7 @@ let test_failed_remembered_publication_leaves_the_decision_spent () =
       let registry = Registry.create () in
       let attempted = Events.create () in
       let held_during_publication = ref [] in
-      let gate = Gate.create ~registry ~late_approvals:first ~redact_text:Fun.id
+      let gate = Gate.create ~origin:Gate.Non_slack ~registry ~late_approvals:first ~redact_text:Fun.id
         ~publish:(fun event ->
           Events.publish attempted event;
           held_during_publication :=
@@ -954,7 +1298,7 @@ let test_failed_remembered_publication_leaves_the_decision_spent () =
       check (list string) "publication failure neither reinserts nor acknowledges the decision"
         ["note_timed_out"; "remember_late"; "consume"; "deliver"] ops;
       let events = Events.create () in
-      let retry_gate = Gate.create ~registry ~late_approvals:restored ~redact_text:Fun.id
+      let retry_gate = Gate.create ~origin:Gate.Non_slack ~registry ~late_approvals:restored ~redact_text:Fun.id
         ~publish:(Events.publish events) ~clock ~base_path:workspace ~keeper_name:keeper
         ~timeout_sec:(Some 0.05) in
       let retry = retry_gate.Gate.tool_approval
@@ -969,14 +1313,34 @@ let test_failed_remembered_publication_leaves_the_decision_spent () =
 let () =
   run "keeper_late_approval"
     [ ( "remembering a late answer"
-      , [ test_case "later delivery and ack settle only their exact attempt" `Quick
+      , [ test_case "bind scoped answers to the authenticated reviewer" `Quick
+            test_scoped_reviewer_survives_a_restart
+        ; test_case "only the original owner can claim a late guest decision" `Quick
+            test_unverified_late_review_cannot_claim_the_question
+        ; test_case "a claim can yield without overwriting a competing decision" `Quick
+            test_late_claim_rechecks_the_same_ask
+        ; test_case "late Slack decisions stay with their original registration across restart" `Quick
+            test_slack_answer_requires_the_original_registration_after_restart
+        ; test_case "v3 structured scope and Slack owner contract" `Quick
+            test_v3_structured_scope_and_slack_owner_contract
+        ; test_case "a spent decision with a changed route stays visible to its owner" `Quick
+            (test_spent_decision ~phase:`Changed ~answer:Registry.Approve)
+        ; test_case "a spent denial cannot cross a changed route" `Quick
+            (test_spent_decision ~phase:`Changed ~answer:Registry.Deny)
+        ; test_case "the owner sees why a consumed approval timed out" `Quick
+            (test_spent_decision ~phase:`Timeout ~answer:Registry.Approve)
+        ; test_case "cancelling app verification records the spent approval" `Quick
+            (test_spent_decision ~phase:`Cancel ~answer:Registry.Approve)
+        ; test_case "Slack permission is checked through approval publication" `Quick
+            test_slack_permission_changes_during_approval
+        ; test_case "later delivery and ack settle only their exact attempt" `Quick
             test_later_delivery_preserves_earlier_attempt
-        ; test_case "malformed v2 consume cannot resurrect approval" `Quick
+        ; test_case "malformed v3 consume cannot resurrect approval" `Quick
             test_malformed_consume_cannot_restore_approval
-        ; test_case "v2 ask rows require approval ID and preserve corrupt bytes" `Quick
-            test_v2_ask_rows_require_approval_id_and_preserve_corrupt_bytes
-        ; test_case "consume-only v2 rows need no approval ID" `Quick
-            test_consume_only_v2_row_needs_no_approval_id
+        ; test_case "v3 ask rows require approval ID and preserve corrupt bytes" `Quick
+            test_v3_ask_rows_require_approval_id_and_preserve_corrupt_bytes
+        ; test_case "consume-only v3 rows need no approval ID" `Quick
+            test_consume_only_v3_row_needs_no_approval_id
         ; test_case "pre-ID schema rows are skipped, not fatal" `Quick
             test_pre_id_schema_rows_are_skipped_not_fatal
         ; test_case "one foreign row among valid rows does not fence restore"

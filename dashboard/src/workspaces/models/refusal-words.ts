@@ -3,9 +3,29 @@
 import type { BilingualCopy } from '../../lib/copy'
 import { serviceNamed, type ModelSettings } from './model-types'
 import type { Refusal } from './refusals'
-import { accountName, counted, jobWords, seatWords, tokenWords } from './words'
+import { accountName, counted, fusionWords, jobWords, seatWords, tokenWords } from './words'
 
 const list = (names: readonly string[]): string => names.join(', ')
+
+function caseWords({ what, name, known }: Extract<Refusal, { readonly code: 'differs_only_in_case' }>): BilingualCopy {
+  switch (what) {
+    case 'order':
+      return {
+        ko: `「${name}」 이름은 이미 있는 「${known}」 순서와 대소문자만 다릅니다. 다른 이름을 적어 주세요.`,
+        en: `“${name}” differs from the order “${known}” only in upper and lower case. Choose another name.`,
+      }
+    case 'model':
+      return {
+        ko: `「${name}」 모델은 이미 쓰는 「${known}」 모델과 대소문자만 다릅니다. 한 가지로 적어 주세요.`,
+        en: `“${name}” differs from “${known}” only in upper and lower case. Write the model one way.`,
+      }
+    case 'account':
+      return {
+        ko: `「${name}」 이름은 이미 있는 「${known}」 계정과 대소문자만 다릅니다. 다른 이름을 적어 주세요.`,
+        en: `“${name}” differs from the account “${known}” only in upper and lower case. Choose another name.`,
+      }
+  }
+}
 
 export function refusalWords(refusal: Refusal, settings: ModelSettings): BilingualCopy {
   switch (refusal.code) {
@@ -33,11 +53,12 @@ export function refusalWords(refusal: Refusal, settings: ModelSettings): Bilingu
       return { ko: `${service} 계정 순서를 먼저 정해 주세요.`, en: `Put the ${service} accounts in order first.` }
     }
     case 'order_in_use': {
+      const fusion = fusionWords(refusal.fusionSeats)
       const uses: readonly BilingualCopy[] = [
         ...(refusal.keepers.length > 0 ? [{ ko: `Keeper ${refusal.keepers.length}명`, en: `by ${counted(refusal.keepers.length, 'Keeper')}` }] : []),
         ...(refusal.isDefault ? [{ ko: '따로 정하지 않은 Keeper', en: 'as the default' }] : []),
         ...(refusal.isSpare ? [{ ko: '예비', en: 'as the spare' }] : []),
-        ...(refusal.fusionSeats.length > 0 ? [{ ko: `Fusion ${list(refusal.fusionSeats)}`, en: `by Fusion ${list(refusal.fusionSeats)}` }] : []),
+        ...(refusal.fusionSeats.length > 0 ? [{ ko: fusion.ko, en: `by ${fusion.en}` }] : []),
       ]
       return {
         ko: `「${refusal.order}」 순서를 아직 쓰는 곳이 있습니다: ${list(uses.map((use) => use.ko))}`,
@@ -46,6 +67,8 @@ export function refusalWords(refusal: Refusal, settings: ModelSettings): Bilingu
     }
     case 'order_exists':
       return { ko: `「${refusal.order}」 이름은 이미 쓰고 있습니다. 다른 이름을 적어 주세요.`, en: `The name “${refusal.order}” is already in use. Choose another one.` }
+    case 'differs_only_in_case':
+      return caseWords(refusal)
     case 'order_absent':
       return { ko: `「${refusal.order}」 순서가 없어졌습니다.`, en: `The order “${refusal.order}” is gone.` }
     case 'model_in_use': {
@@ -58,7 +81,7 @@ export function refusalWords(refusal: Refusal, settings: ModelSettings): Bilingu
     case 'count_missing': {
       const account = accountName(settings, refusal.account)
       return {
-        ko: `${account.ko} 계정의 「한 번에 부르는 수」를 정해 주세요.`,
+        ko: `${account.ko} 계정의 「동시에 부르는 수」를 정해 주세요.`,
         en: `Set “Calls at once” of the ${account.en}.`,
       }
     }
@@ -79,12 +102,19 @@ export function refusalWords(refusal: Refusal, settings: ModelSettings): Bilingu
       return { ko: '이 서비스는 내부 작업에 쓸 수 없습니다.', en: 'This service is not for internal jobs.' }
     case 'cannot_judge':
       return { ko: '이 모델은 이 일을 할 수 없습니다.', en: 'This model cannot do this job.' }
+    // Of images the server refuses a model that nobody has said it of, too.
     case 'reads_no_images':
-      return { ko: '이 모델은 그림을 읽지 못합니다.', en: 'This model cannot read images.' }
+      return {
+        ko: '이 모델은 그림을 읽는다고 확인되지 않았습니다. 다른 모델을 고르세요.',
+        en: 'This model is not known to read images. Choose another model.',
+      }
     case 'makes_no_images':
-      return { ko: '이 모델은 그림을 만들지 못합니다.', en: 'This model cannot make images.' }
+      return {
+        ko: '이 모델은 그림을 만든다고 확인되지 않았습니다. 다른 모델을 고르세요.',
+        en: 'This model is not known to make images. Choose another model.',
+      }
     case 'limit_missing':
-      return { ko: `「${jobWords(refusal.job).name.ko}」 작업은 답 길이를 정해야 돕니다.`, en: `“${jobWords(refusal.job).name.en}” runs only with a limit on its answers.` }
+      return { ko: `「${jobWords(refusal.job).name.ko}」 작업은 답 길이를 정해야 돌아갑니다.`, en: `“${jobWords(refusal.job).name.en}” runs only with a limit on its answers.` }
     case 'invalid':
     case 'unreadable':
       return { ko: refusal.message, en: refusal.message }

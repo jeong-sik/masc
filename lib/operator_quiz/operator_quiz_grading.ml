@@ -1,9 +1,10 @@
 module Event = Operator_quiz_event
 module Session = Operator_quiz_session
 module Source = Addon_records.Source
+module Laws = Quiz_grade_laws
 open Operator_quiz_parts
 
-type verdict = Correct | Incorrect | Skipped | Awaiting_judgment | Void
+type verdict = Laws.verdict = Correct | Incorrect | Skipped | Awaiting_judgment | Void
 
 let verdict_name = function
   | Correct -> "correct"
@@ -12,43 +13,35 @@ let verdict_name = function
   | Awaiting_judgment -> "awaiting_judgment"
   | Void -> "void"
 
-let equal_verdict left right =
-  match left, right with
-  | Correct, Correct | Incorrect, Incorrect | Skipped, Skipped | Awaiting_judgment, Awaiting_judgment | Void, Void ->
-    true
-  | ( (Correct | Incorrect | Skipped | Awaiting_judgment | Void),
-      (Correct | Incorrect | Skipped | Awaiting_judgment | Void) ) -> false
+let is_miss = Laws.missed
+let is_graded = Laws.graded
 
-let is_miss = function Incorrect | Skipped -> true | Correct | Awaiting_judgment | Void -> false
+let answered = function
+  | Response.Chose chosen -> Laws.Chose chosen
+  | Response.Wrote _ -> Laws.Wrote
+  | Response.Skipped -> Laws.Left_out
 
-let same_choices chosen key =
-  List.equal String.equal (List.sort_uniq String.compare chosen) (List.sort_uniq String.compare key)
+let right (posed : Event.Posed.t) = match posed.key with
+  | Key.Choices ids -> Laws.Choices ids
+  | Key.Rubric _ -> Laws.Points
 
-let by_key (posed : Event.Posed.t) response =
-  match response, posed.key with
-  | Response.Chose chosen, Key.Choices key -> Ok (if same_choices chosen key then Correct else Incorrect)
-  | Response.Chose _, Key.Rubric _ ->
+let worth (posed : Event.Posed.t) = function
+  | Laws.Worth verdict -> Ok verdict
+  | Laws.No_choices ->
     Error (`Log_error (Printf.sprintf "%s/%s has no choices to choose" posed.ask_id posed.question_id))
-  | Response.Skipped, (Key.Choices _ | Key.Rubric _) -> Ok Skipped
-  | Response.Wrote _, (Key.Choices _ | Key.Rubric _) -> Ok Awaiting_judgment
 
-let judged = function Judgment.Correct -> Correct | Judgment.Incorrect -> Incorrect | Judgment.Void -> Void
+let by_key posed response = worth posed (Laws.by_key String.equal (answered response) (right posed))
 
-let verdict posed response (judgments : Event.Judged.t list) =
-  match List.rev judgments with
-  | last :: _ -> Ok (judged last.judgment)
-  | [] -> by_key posed response
+let verdict (session : Session.t) (posed : Event.Posed.t) response =
+  worth posed (Laws.worth_of String.equal (answered response) (right posed) (Session.lines_of session posed.question_id))
 
-let changed_verdicts posed response (judgments : Event.Judged.t list) =
-  Result.map (fun first ->
-    let step (current, changes) (event : Event.Judged.t) =
-      let next = judged event.judgment in
-      let replaced = match current with
-        | Awaiting_judgment -> false
-        | Correct | Incorrect | Skipped | Void -> not (equal_verdict next current) in
-      (next, if replaced then changes + 1 else changes) in
-    snd (List.fold_left step (first, 0) judgments))
+let changed_verdicts (session : Session.t) (posed : Event.Posed.t) response =
+  Result.map (fun (_ : verdict) ->
+      Laws.replaced String.equal (answered response) (right posed) (Session.lines_of session posed.question_id))
     (by_key posed response)
+
+let wants_a_grade session question_id response =
+  Laws.wants_a_grade (answered response) (Session.lines_of session question_id)
 
 type attempt = { session_id : string; question_id : string; answered_at : float; verdict : verdict }
 type item = {
@@ -59,15 +52,11 @@ type item = {
   attempts : attempt list;
 }
 
-let latest item = match List.rev item.attempts with last :: _ -> Some last.verdict | [] -> None
-
-let correct_streak item =
-  let rec count streak = function
-    | { verdict = Correct; _ } :: earlier -> count (streak + 1) earlier
-    | { verdict = Incorrect | Skipped | Awaiting_judgment | Void; _ } :: _ | [] -> streak in
-  count 0 (List.rev item.attempts)
-
-let open_debt item = match latest item with Some verdict -> is_miss verdict | None -> false
+(* The verdicts of its attempts, newest first. *)
+let tries item = List.rev_map (fun attempt -> attempt.verdict) item.attempts
+let latest item = match tries item with last :: _ -> Some last | [] -> None
+let correct_streak item = Laws.streak (tries item)
+let open_debt item = Laws.owed (tries item)
 
 (* The response an answer gives a question: the last that names it, as a
    Python dict built from the answers keeps the last. *)
@@ -96,12 +85,11 @@ let items (sessions : Session.t list) =
     let* attempts = match answered with
       | None -> Ok item.attempts
       | Some (answer, response) ->
-        let* verdict = verdict posed response (Session.judgments_of session posed.question_id) in
-        (match verdict with
-         | Void -> Ok item.attempts
-         | Correct | Incorrect | Skipped | Awaiting_judgment ->
-           Ok ({ session_id = session.session_id; question_id = posed.question_id;
-                 answered_at = answer.answered_at; verdict } :: item.attempts)) in
+        let* verdict = verdict session posed response in
+        if Laws.is_a_try verdict then
+          Ok ({ session_id = session.session_id; question_id = posed.question_id;
+                answered_at = answer.answered_at; verdict } :: item.attempts)
+        else Ok item.attempts in
     Ok (order, Items.add posed.item_id { item with sources; attempts } items) in
   let rec each_session state = function
     | [] -> Ok state

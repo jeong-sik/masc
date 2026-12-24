@@ -3,8 +3,7 @@
     §12.3).
 
     Each row is read from what the writer holds ({!Librarian_writers.held})
-    when the section is computed. [/health?full=1] answers from the full
-    health snapshot, so its rows are as old as that snapshot's last refresh.
+    when the section is computed, which is when [/health?full=1] is asked.
     Nothing is written to disk, so a restart shows the boot's rows. The rows
     carry closed tokens and numbers only. A slot is named by its declared id;
     no provider text, claim or answer goes in. The level is
@@ -18,8 +17,10 @@
 
     ["request"] is {!Keeper_request_start.standing} against the view the row
     shows, one ["kind"] for each constructor: [behind] and [not_behind] with
-    ["sends_from"] and ["read_end"], [not_comparable] with a ["cause"] that
-    is one kind for each {!Keeper_request_start.unresolved}. W2 is on
+    ["sends_from"], ["rows_before"], ["read_end"] and ["read_through"], the
+    fields of {!Keeper_request_start.compared}, [not_comparable] with a
+    ["cause"] that is one kind for each {!Keeper_request_start.unresolved}.
+    W2 is on
     exactly when it is [behind]. It reads the turn log from the earlier of
     the read unit and the request's log end, to the end or the first
     [Reset].

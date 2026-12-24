@@ -7,13 +7,12 @@
 open Alcotest
 module R = Server_health_rollup
 
-let rollup ?(sections = []) ?(runtime_startup_degradation = `Assoc [])
+let rollup ?(sections = [])
     ?(keeper_config_schema_status = "ok") ?(keeper_config_schema_blocking = false)
     ?(keeper_config_schema_terminal_reason = "")
     ?(keeper_config_operator_action_required = false) () =
   R.operator_summary
     ~sections
-    ~runtime_startup_degradation
     ~keeper_config_schema_status
     ~keeper_config_schema_blocking
     ~keeper_config_schema_terminal_reason
@@ -21,11 +20,11 @@ let rollup ?(sections = []) ?(runtime_startup_degradation = `Assoc [])
 
 (* The three the operator-action cases below read. [status_lines] reads the
    fourth, which answers a different question. *)
-let summary ?sections ?runtime_startup_degradation ?keeper_config_schema_status
+let summary ?sections ?keeper_config_schema_status
     ?keeper_config_schema_blocking ?keeper_config_schema_terminal_reason
     ?keeper_config_operator_action_required () =
   let r =
-    rollup ?sections ?runtime_startup_degradation ?keeper_config_schema_status
+    rollup ?sections ?keeper_config_schema_status
       ?keeper_config_schema_blocking ?keeper_config_schema_terminal_reason
       ?keeper_config_operator_action_required ()
   in
@@ -33,11 +32,11 @@ let summary ?sections ?runtime_startup_degradation ?keeper_config_schema_status
   , r.R.operator_action_required
   , r.R.operator_action_reasons )
 
-let status_lines ?sections ?runtime_startup_degradation ?keeper_config_schema_status
+let status_lines ?sections ?keeper_config_schema_status
     ?keeper_config_schema_blocking ?keeper_config_schema_terminal_reason
     ?keeper_config_operator_action_required () =
   let r =
-    rollup ?sections ?runtime_startup_degradation ?keeper_config_schema_status
+    rollup ?sections ?keeper_config_schema_status
       ?keeper_config_schema_blocking ?keeper_config_schema_terminal_reason
       ?keeper_config_operator_action_required ()
   in
@@ -210,16 +209,16 @@ let test_a_field_without_a_status_is_skipped () =
   check bool "a field with no status raises no action" false action;
   check (list string) "a field with no status raises no reason" [] reasons
 
-(* Rolled up from its own argument: the value the response carries comes
-   from the probe pass, and this is the copy that is judged. *)
-let test_startup_degradation_is_rolled_up_outside_the_list () =
+let test_startup_degradation_is_rolled_up () =
   let status, _, reasons =
     summary
-      ~runtime_startup_degradation:
-        (`Assoc
-           [ "status", `String "error"
-           ; "terminal_reason", `String "runtime absent"
-           ])
+      ~sections:
+        [ ( "runtime_startup_degradation"
+          , `Assoc
+              [ "status", `String "error"
+              ; "terminal_reason", `String "runtime absent"
+              ] )
+        ]
       ()
   in
   check string "startup degradation is the overall status" "error" status;
@@ -434,7 +433,7 @@ let () =
         ; test_case "waiting inventory fault is rolled up" `Quick
             test_waiting_inventory_fault_is_rolled_up
         ; test_case "startup degradation is rolled up outside the list" `Quick
-            test_startup_degradation_is_rolled_up_outside_the_list
+            test_startup_degradation_is_rolled_up
         ] )
     ; ( "grades"
       , [ test_case "a warning section leaves a line without demanding action"

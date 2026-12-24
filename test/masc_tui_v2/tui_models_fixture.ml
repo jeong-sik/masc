@@ -34,6 +34,7 @@ let window ?resets_at window used_fraction : usage =
     remaining = None;
     currency = None;
     resets_at;
+    observed_at = now;
   }
 
 let balance remaining : usage =
@@ -44,6 +45,7 @@ let balance remaining : usage =
     remaining = Some remaining;
     currency = Some "USD";
     resets_at = None;
+    observed_at = now;
   }
 
 let used ?(resets_at = at_1505) five_hour week =
@@ -51,8 +53,8 @@ let used ?(resets_at = at_1505) five_hour week =
     window ~resets_at Five_hour five_hour; window ~resets_at:next_week Seven_day week;
   ]
 
-let account ?place ?(enabled = true) ?(billing = Subscription) ?refused_at ?(usage = [])
-    ?max_concurrent ?(lists_models = false) name label standing : account =
+let account ?place ?(enabled = true) ?(billing = Subscription) ?login_command ?refused_at
+    ?(usage = []) ?max_concurrent ?(lists_models = false) name label standing : account =
   {
     name;
     label;
@@ -60,7 +62,9 @@ let account ?place ?(enabled = true) ?(billing = Subscription) ?refused_at ?(usa
     enabled;
     billing;
     login = None;
+    login_command;
     same_login_as = [];
+    scope_id = Some ("scope-of-" ^ name);
     standing = (if enabled then Some standing else None);
     refused_at;
     usage;
@@ -105,6 +109,7 @@ let claude_code : service =
       List.map
         (offer ~window:1_000_000 ~efforts:to_max ~takes_images:true ~makes_images:false)
         [ "claude-opus-5-6"; "claude-sonnet-5-6"; "claude-haiku-5-5"; "claude-opus-5-5" ];
+    unknown_model_efforts = Some to_max;
   }
 
 let codex : service =
@@ -116,7 +121,7 @@ let codex : service =
     undecided = false;
     accounts =
       [
-        account "codex-home" "개인" (rests at_1420) ~place:0
+        account "codex-home" "개인" (rests at_1420) ~place:0 ~login_command:"codex login"
           ~usage:(used ~resets_at:at_1420 1.0 0.64);
         account "codex-team-a" "팀 A" (rests at_1505) ~place:1 ~usage:(used 1.0 0.81);
         account "codex-team-b" "팀 B" (rests at_1630) ~place:2
@@ -128,6 +133,7 @@ let codex : service =
           ~takes_images:true;
         offer "gpt-6.3-astra" ~window:272_000 ~efforts:to_high ~takes_images:true;
       ];
+    unknown_model_efforts = None;
   }
 
 let muse_code : service =
@@ -139,10 +145,13 @@ let muse_code : service =
     undecided = false;
     accounts =
       [
-        account "muse-home" "개인" ready ~place:0 ~usage:(used 0.20 0.11);
-        account "muse-team-a" "팀 A" signed_out ~place:1 ~refused_at:(now -. (6.0 *. minute));
+        account "muse-home" "개인" ready ~place:0 ~login_command:"muse login"
+          ~usage:(used 0.20 0.11);
+        account "muse-team-a" "팀 A" signed_out ~place:1 ~login_command:"muse login"
+          ~refused_at:(now -. (6.0 *. minute));
       ];
     offers = [ offer "muse-ember-1.1" ~window:400_000 ~efforts:to_high ];
+    unknown_model_efforts = None;
   }
 
 let glm : service =
@@ -160,6 +169,7 @@ let glm : service =
           ~takes_images:false;
         offer "glm-5.4-preview" ~window:262_144 ~described:true;
       ];
+    unknown_model_efforts = None;
   }
 
 let openrouter : service =
@@ -182,6 +192,7 @@ let openrouter : service =
         offer "x-ai/grok-4.7" ~window:500_000 ~efforts:to_max ~takes_images:true;
         offer "x-ai/grok-image-2" ~efforts:[] ~takes_tools:false ~makes_images:true;
       ];
+    unknown_model_efforts = Some to_high;
   }
 
 let workshop : service =
@@ -194,6 +205,7 @@ let workshop : service =
     accounts =
       [ account "workshop" "작업실" failed ~place:0 ~billing:Local ~lists_models:true ];
     offers = [ offer "inkling-2-mini" ~window:262_144 ~described:true ];
+    unknown_model_efforts = None;
   }
 
 let deepseek : service =
@@ -206,6 +218,7 @@ let deepseek : service =
     accounts =
       [ account "deepseek-old" "예전 키" ready ~place:0 ~enabled:false ~billing:Api_key ];
     offers = [ offer "deepseek-v4.1" ~window:1_048_576 ~efforts:to_high ];
+    unknown_model_efforts = None;
   }
 
 let kimi_code : service =
@@ -218,6 +231,7 @@ let kimi_code : service =
     accounts =
       [ account "kimi-home" "개인" ready; account "kimi-team-a" "팀 A" ready ];
     offers = [ offer "kimi-for-coding" ~window:1_048_576 ~efforts:[] ];
+    unknown_model_efforts = None;
   }
 
 let services = [ claude_code; codex; muse_code; glm; openrouter; workshop; deepseek ]
@@ -276,7 +290,7 @@ let answered_by step (s : step) : position =
   { step; account; runtime_id = account ^ ".model" }
 
 let order ?context_limit ?answers_now ?resumes_at ?(fusion_seats = [])
-    ?(spare_unreached = []) ?window name steps : order =
+    ?(goes_on_to_spare = true) ?(spare_unreached = []) ?window name steps : order =
   {
     name;
     context_limit;
@@ -285,6 +299,7 @@ let order ?context_limit ?answers_now ?resumes_at ?(fusion_seats = [])
     answers_now;
     resumes_at;
     fusion_seats;
+    goes_on_to_spare;
     spare_unreached;
   }
 
@@ -300,7 +315,8 @@ let orders =
       ~window:200_000
       ~answers_now:(answered_by 0 sonnet_on_its_own);
     order "긴 글" [ ember; opus_55 ] ~window:cap ~answers_now:(answered_by 0 ember);
-    order "spare" [ mini ] ~window:262_144 ~answers_now:(answered_by 0 mini);
+    order "spare" [ mini ] ~window:262_144 ~answers_now:(answered_by 0 mini)
+      ~goes_on_to_spare:false;
     order "trial" [ astra ] ~window:272_000 ~resumes_at:at_1420;
     order "old-main" [ opus_55; glm_53 ] ~window:cap ~answers_now:(answered_by 0 opus_55);
   ]
@@ -339,13 +355,35 @@ let skipped ~order step (s : step) : skip list =
         c.standing)
     s.calls
 
+(* Who can be called in an order. An account that rests, or waits for a person, is
+   not. *)
+let callable name : keeper_position list =
+  let order = List.find (fun (o : order) -> String.equal o.name name) orders in
+  let can_be ({ enabled; standing; _ } : call) =
+    enabled
+    &&
+    match standing with
+    | None | Some { state = Verified | Unverified | Blocked; _ } -> true
+    | Some { state = Deferred | Blocked_account; _ } -> false
+  in
+  let of_step step (s : step) =
+    List.map
+      (fun ({ account; runtime_id; _ } : call) : keeper_position ->
+        { order = name; step; account; runtime_id })
+      (List.filter can_be s.calls)
+  in
+  List.concat (List.mapi of_step order.steps)
+
 let keeper ?(follows_default = false) ?(skipped = []) ~order ~step (s : step) name : keeper =
   let { account; runtime_id; _ } : position = answered_by step s in
+  let next : keeper_position = { order; step; account; runtime_id } in
   {
     name;
     order = Some order;
     follows_default;
-    next = Some { order; step; account; runtime_id };
+    outside_orders = false;
+    next = Some next;
+    next_after = List.filter (fun other -> other <> next) (callable order @ callable "spare");
     resumes_at = None;
     skipped;
     last_answered =
@@ -382,7 +420,7 @@ let keepers =
 let settings : Wire_models.t =
   {
     revision = "r1";
-    changed_revision = None;
+    file = Running;
     context_cap = Some cap;
     default_order = Some "main";
     spare_order = Some "spare";
@@ -440,8 +478,8 @@ let connections : Connections.t =
     found =
       [
         found "codex" "Codex" (Kept_login "codex-2") ~login:"second@example.test";
-        found "claude-code" "Claude Code" Own_login ~login:"me@example.test"
-          ~same_login_as:[ "claude-home" ];
+        found "claude-code" "Claude Code" (Own_login { variable = None })
+          ~login:"me@example.test" ~same_login_as:[ "claude-home" ];
         found "deepseek" "DeepSeek" (Environment "DEEPSEEK_API_KEY");
         found "ollama" "Ollama" Local_server;
       ];

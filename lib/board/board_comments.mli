@@ -25,13 +25,9 @@ val observe_comments :
 (** Display rows with their completeness, including accepted prefixes of a
     refused source. Does not require the parent post to exist. *)
 
-val comment_intake : store -> post -> comment_intake
-(** Whether [post] takes another comment: the closed state of the row the
-    caller read, then the comment cap as the write boundary counts it (live
-    comments, expired rows excluded). A projection of the write's own checks;
-    the write decides again when a comment arrives. Source unreadability is
-    not folded in: the write reports that itself. Takes the state lock when
-    the post is open. *)
+val comment_intake : post -> comment_intake
+(** Whether [post] takes another comment, from the closed state of the row the
+    caller read. The write decides again when a comment arrives. *)
 
 val add_comment :
   store ->

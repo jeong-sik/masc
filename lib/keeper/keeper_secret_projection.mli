@@ -97,6 +97,54 @@ val docker_args_for_keeper :
 
 val secret_scope_of_string : string -> secret_scope option
 
+val shared_scope_dirname : string
+(** The folder, and so the one Keeper name, that means {!Shared_secret}. *)
+
+type scope_contents =
+  { env : (string * string) list
+  ; files : (string * string) list  (** Container path and content. *)
+  ; references : string option  (** [refs.toml] as it is written. *)
+  }
+
+val scope_contents :
+  base_path:string ->
+  keeper_name:string ->
+  secret_scope ->
+  (scope_contents, string) result
+(** What one scope holds on disk, for a move to another server. No reference
+    is looked up. *)
+
+val save_references :
+  ?create_only:bool ->
+  base_path:string ->
+  keeper_name:string ->
+  scope:secret_scope ->
+  string ->
+  (unit, string) result
+(** Writes a scope's [refs.toml]. A name that also has a value in [env/] is an
+    [Error]: with both, no command of the Keeper would run. The server reads
+    the references when it starts. If [create_only] is true, the write fails
+    when the destination already exists. *)
+
+val env_entry_as_stored : name:string -> value:string -> (string * string, string) result
+(** The name and value {!set_env_entry} would keep, or why it refuses them. *)
+
+val file_entry_as_stored : container_path:string -> value:string -> (string, string) result
+(** The path {!set_file_entry} would keep the value under, or why it refuses. *)
+
+type entry =
+  | Env_entry of string
+  | File_entry of string  (** By its container path. *)
+
+val holds_entry :
+  base_path:string ->
+  keeper_name:string ->
+  scope:secret_scope ->
+  entry ->
+  (bool, string) result
+(** Whether writing the entry would replace something. On a disk that ignores
+    letter case, another spelling of the name does. *)
+
 val set_env_entry :
   base_path:string ->
   keeper_name:string ->
@@ -107,6 +155,15 @@ val set_env_entry :
 (** Persist one projected env secret under [secrets/base/env] or
     [secrets/<keeper>/env]. The value is validated with the same single-line
     rules used by local and docker projection. *)
+
+val create_env_entry :
+  base_path:string ->
+  keeper_name:string ->
+  scope:secret_scope ->
+  name:string ->
+  value:string ->
+  (unit, string) result
+(** Like {!set_env_entry}, with atomic refusal if the destination exists. *)
 
 val delete_env_entry :
   base_path:string ->
@@ -127,6 +184,15 @@ val set_file_entry :
 (** Persist one projected file secret under [secrets/base/files] or
     [secrets/<keeper>/files]. [container_path] must be an absolute container
     path; traversal components and symlink targets are rejected. *)
+
+val create_file_entry :
+  base_path:string ->
+  keeper_name:string ->
+  scope:secret_scope ->
+  container_path:string ->
+  value:string ->
+  (unit, string) result
+(** Like {!set_file_entry}, with atomic refusal if the destination exists. *)
 
 val read_file_entry :
   base_path:string ->

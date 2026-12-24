@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { setUiLang } from '../../lib/copy'
-import { navigate, resetRouterForTests } from '../../routes/router'
+import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { KeeperDetailTabs } from './keeper-detail-tabs'
 
 describe('Keeper detail navigation', () => {
@@ -56,7 +56,7 @@ describe('Keeper detail navigation', () => {
     expect(compact.getAttribute('aria-controls')).toBe(view.getByRole('tab', { selected: true }).getAttribute('aria-controls'))
 
     const l2Bar = view.getByTestId('keeper-l2-bar')
-    expect(l2Bar.textContent).toContain('런타임 설정')
+    expect(l2Bar.textContent).toContain('Keeper 설정')
     expect(l2Bar.textContent).toContain('프롬프트')
     expect(l2Bar.textContent).toContain('외부 연결 · 시크릿')
 
@@ -93,5 +93,16 @@ describe('Keeper detail navigation', () => {
     })
     expect(view.getByTestId('keeper-l2-config').getAttribute('aria-checked')).toBe('true')
     expect(view.getByTestId('keeper-l2-connections').getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('opens the prompt and the connections page from the switch in the header', async () => {
+    const view = render(html`<${KeeperDetailTabs} activeTab="config" onSelectTab=${vi.fn()} panelId="detail" />`)
+    await act(async () => { fireEvent.click(view.getByTestId('keeper-l2-connections')) })
+    expect(currentRoute.value.path).toBe('/keepers/alpha/config')
+    expect(currentRoute.value.query.section).toBe('connections')
+
+    await act(async () => { fireEvent.click(view.getByTestId('keeper-l2-prompt')) })
+    expect(currentRoute.value.path).toBe('/keepers/alpha/prompt')
+    expect(currentRoute.value.query.section).toBeUndefined()
   })
 })

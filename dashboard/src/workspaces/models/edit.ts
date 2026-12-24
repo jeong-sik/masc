@@ -1,5 +1,5 @@
 /**
- * One thing a person changed on the Models screen: how the settings look with it, and what is sent to save it.
+ * One thing a person changes on the Models screen: how the settings look with it, and what is sent to save it.
  *
  * `draw` works on whatever settings it is given and not on a copy taken when the person acted. After a conflict the
  * same edit is drawn on the settings someone else saved, so what they changed elsewhere is kept.
@@ -8,41 +8,44 @@
 import type { BilingualCopy } from '../../lib/copy'
 import type { Change } from './changes'
 import type { ModelSettings } from './model-types'
-import type { Part, Target } from './parts'
-import type { StepDraft } from './step-draft'
-
-/** What a person writes to make an order. */
-export interface NewOrderForm {
-  readonly name: string
-  readonly drafts: readonly StepDraft[]
-  readonly everybody: boolean
-}
+import { heldBy, holdSame, type Part, type Target } from './parts'
 
 export interface Edit {
   readonly target: Target
-  /** The other parts it writes, such as a model it describes. */
+  /** The other parts that saving it, or taking it back, writes. */
   readonly also?: readonly Part[]
   /** What the line at the foot of the screen says once it is saved. */
   readonly says: BilingualCopy
-  /** What it is about, for a note that stands where the change itself cannot be seen. */
+  /** The same as something done, for the line that says it was taken back: by then the sentence above is not so any more. */
+  readonly deed: BilingualCopy
+  /** What it is about, for the line that says it was not saved. */
   readonly title: BilingualCopy
-  /** `null` when what it changes is not there any more. */
+  /** What is said when it cannot be drawn, unless that is because what it changes is gone. */
+  readonly gone?: BilingualCopy
+  /** What the line says when the settings have it already, and nothing is sent. Without it nothing is said. */
+  readonly held?: BilingualCopy
+  /** What the server says in its answer to the save. It is told from here only when that answer is lost. */
+  readonly unanswered?: BilingualCopy
+  /** The screen shows it once it is saved, and not while it is out: what asks about it stands on what goes with it. */
+  readonly isUndrawn?: boolean
+  /** `null` when there is nothing left to change. */
   readonly draw: (settings: ModelSettings) => ModelSettings | null
-  /** What to send, read off the settings with the edit drawn on them. `before` is the settings without it. */
+  /** What to send, read off the settings as they are drawn at the end. `before` is the settings without it. */
   readonly changes: (drawn: ModelSettings, before: ModelSettings) => readonly Change[]
-  /** The parts that taking it back writes, where they are not the ones it wrote. `before` is the settings it was saved on. */
-  readonly undoes?: (before: ModelSettings) => readonly Part[]
-  /** What a new order was made of. It is opened again when the name is taken. */
-  readonly form?: NewOrderForm
 }
 
 /** Every part an edit writes, its target first. */
 export const partsOf = ({ target, also = [] }: Edit): readonly Part[] => [target, ...also]
 
-export const undoneParts = (edit: Edit, before: ModelSettings): readonly Part[] => edit.undoes?.(before) ?? partsOf(edit)
+/** Whether the settings have it already. */
+export function isHeldBy(settings: ModelSettings, edit: Edit): boolean {
+  const drawn = edit.draw(settings)
+  const parts = partsOf(edit)
+  return drawn !== null && holdSame(heldBy(parts, drawn), heldBy(parts, settings))
+}
 
-/** An edit with what it cannot be saved without. Both are read off the same drawing, so what they send twice is sent once. */
-export function withMore(edit: Edit, more: Edit): Edit {
+/** An edit with another one on top, saved as one. It is spoken of as the first. */
+export function joined(edit: Edit, more: Edit): Edit {
   return {
     ...edit,
     also: [...edit.also ?? [], ...partsOf(more)],
@@ -50,18 +53,6 @@ export function withMore(edit: Edit, more: Edit): Edit {
       const drawn = edit.draw(settings)
       return drawn && more.draw(drawn)
     },
-    changes: (drawn, before) => {
-      const seen = new Set<string>()
-      return [...edit.changes(drawn, before), ...more.changes(drawn, before)].filter((change) => {
-        const text = JSON.stringify(change)
-        if (seen.has(text)) return false
-        seen.add(text)
-        return true
-      })
-    },
-    undoes: (before) => [...undoneParts(edit, before), ...undoneParts(more, before)],
+    changes: (drawn, before) => [...edit.changes(drawn, before), ...more.changes(drawn, before)],
   }
 }
-
-/** One edit that stands for two of the same target. It is spoken of as the second. */
-export const both = (first: Edit, second: Edit): Edit => ({ ...withMore(first, second), says: second.says, title: second.title })

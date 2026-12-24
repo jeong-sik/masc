@@ -44,10 +44,11 @@ type space_target = By_name of string | By_id of int
 (** A read-only check of a declared Space. Explicit current user ownership
     establishes a conflict; an unreadable listing does not establish either
     presence or absence. *)
-type ownership_observation =
+type 'why look = 'why Browser_space_laws.look =
   | No_user_owned_match
   | User_owned_matches of int list
-  | Listing_unavailable of string
+  | Listing_unavailable of 'why
+type ownership_observation = string look
 
 (** Lists ego's task spaces without opening one, because opening a Space the
     operator owns by its number ends the whole [nodejs] process

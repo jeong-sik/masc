@@ -15,13 +15,16 @@
     [continuation_settled_chat_projection_present] are the functions of the
     same names in [Keeper_approval_queue_projection].
     [settled_continuation_readiness] answers [Continuation_ready None] for a
-    rejection and reads the approved delivery for an approval.
+    rejection. A host replay needs durable evidence. A one-turn human
+    review ends with that turn, including a skipped or superseded call.
+    Closing it does not report an effect.
     [ensure_settled_continuation_chat_projection] and
     [ensure_failed_continuation_chat_projection] record the settled or the
     failed continuation of a resolution in the chat projection with that
     readiness. [record_native_continuation_delivery] records a settled
     continuation with the tool name of the approved request and refuses a
-    request that belongs to another keeper.
+    request that belongs to another keeper. It uses the same end of turn
+    rule for human reviews and leaves other native grants available.
     [Keeper_approval_queue] includes this module. *)
 open Keeper_approval_queue_result
 open Keeper_approval_queue_rules

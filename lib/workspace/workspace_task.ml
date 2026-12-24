@@ -16,25 +16,6 @@ type task_delete_outcome =
   | Task_already_absent
   | Task_delete_cleanup_failed of string list
 
-type deletion_observation =
-  { receipts : task_deletion_receipt list
-  ; copies : Workspace_backlog.copy_consistency
-  }
-
-type deletion_retry_error =
-  | Unknown_deletion of string
-  | Task_identity_reused of string
-  | Deletion_storage_error of Masc_domain.masc_error
-
-let deletion_receipts_r config =
-  with_file_lock_r config (backlog_lock_path config) (fun () ->
-    read_backlog_r config |> Result.map (fun backlog ->
-      {receipts=backlog.task_deletion_receipts; copies=observe_copy_consistency config backlog}))
-  |> function
-  | Ok result -> result
-  | Error error -> Error (Masc_domain.masc_error_to_string error)
-;;
-
 let receipt_errors receipt = List.filter_map Fun.id
   [receipt.primary_mirror_error; receipt.recovery_error; receipt.post_commit_error]
 
@@ -47,8 +28,9 @@ let retire_rejections (backlog : Masc_domain.backlog) ~task_id =
     delivered_completion_rejections = List.filter keep backlog.delivered_completion_rejections }
 
 (* The Task and durable cleanup identity are committed together. Receipts are
-   retained after domain cleanup; copy consistency is a separate observation,
-   including failures after the acknowledgement's primary commit. *)
+   retained after domain cleanup. A copy that could not be written is in the
+   outcome of the call and not in the receipt, since it can fail after the
+   receipt was committed; the next backlog commit writes every copy again. *)
 let settle_task_deletion_locked config backlog (receipt : task_deletion_receipt) task =
   let open Result.Syntax in
   let task_id = Masc_domain.task_deletion_task_id_to_string receipt.deleted_task_id in
@@ -92,7 +74,11 @@ let settle_task_deletion_locked config backlog (receipt : task_deletion_receipt)
           | Error message -> [message] | Ok receipt -> receipt_errors receipt in
     match first_errors @ domain_errors @ acknowledgement_errors with
     | [] -> Ok (match task with Some _ -> Task_deleted | None -> Task_already_absent)
-    | errors -> Ok (Task_delete_cleanup_failed errors))
+    | errors ->
+      List.iter
+        (fun error -> Log.Workspace.warn "the deletion of Task %s left cleanup behind: %s" task_id error)
+        errors;
+      Ok (Task_delete_cleanup_failed errors))
 ;;
 
 let delete_task_r config ~task_id =
@@ -117,25 +103,6 @@ let delete_task_r config ~task_id =
             deleted_task_id=validated_task_id; requested_at=now_iso (); phase=Cleanup_required []} in
         settle_task_deletion_locked config backlog receipt task)
     |> Workspace_task_verification.flatten_lock_result
-;;
-
-let retry_task_deletion_r config ~deletion_id =
-  match with_file_lock_r config (backlog_lock_path config) (fun () ->
-    match read_backlog_r config with
-    | Error message -> Error (Deletion_storage_error (Masc_domain.System (Masc_domain.System_error.IoError message)))
-    | Ok backlog ->
-      match List.find_opt (fun receipt -> String.equal receipt.deletion_id deletion_id) backlog.task_deletion_receipts with
-      | None -> Error (Unknown_deletion deletion_id)
-      | Some receipt ->
-        let deleted_task_id = Masc_domain.task_deletion_task_id_to_string receipt.deleted_task_id in
-        match Workspace_task_lifecycle.find_for_update ~task_id:deleted_task_id backlog.tasks with
-        | Error error -> Error (Deletion_storage_error error)
-        | Ok (Some _) -> Error (Task_identity_reused deleted_task_id)
-        | Ok None ->
-          settle_task_deletion_locked config backlog receipt None
-          |> Result.map_error (fun error -> Deletion_storage_error error)) with
-  | Ok result -> result
-  | Error error -> Error (Deletion_storage_error error)
 ;;
 
 (** Release task back to backlog - transition wrapper *)

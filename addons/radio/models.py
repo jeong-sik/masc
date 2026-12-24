@@ -137,9 +137,10 @@ class FillSource(StrEnum):
 
 
 class PlayPurpose(StrEnum):
-    """Why the station aired a signal. Song repeat rules count only transitions."""
+    """Why the station aired a clip. Song repeat rules count only transitions."""
     TRANSITION = "transition"
     READING_BREAK = "reading_break"
+    FALLBACK = "fallback"
 
 
 class SegmentStatus(StrEnum):
@@ -301,6 +302,14 @@ def token(value: str) -> str:
     if not isinstance(value, str) or not KEY_RE.fullmatch(value):
         raise ValueError("Invalid identifier token")
     return value
+
+
+# Private review notes (script feedback, break notes, self reviews) are never
+# spoken. One worker reply must fit lane.toml's max_reply_bytes, and a script
+# read can carry about seventeen of them: at 2,000 Korean characters each that
+# is 204 KB of the 512 KB, since a reply holds its text twice. A longer note
+# could be stored and then make its own script unreadable.
+PRIVATE_NOTE_MAX = 2000
 
 
 def plain(value: str, maximum: int = 240) -> str:

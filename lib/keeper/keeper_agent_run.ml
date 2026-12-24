@@ -331,6 +331,14 @@ let live_stream_consumer_for_turn ~(turn_kind : Turn_record.turn_kind) ~on_event
   | Turn_record.Autonomous -> false
 ;;
 
+(* A person reads the reply as it comes. A message another Keeper or an agent
+   session sent is Keeper work like any other. *)
+let caller_lane_of_speaker : Keeper_input_speaker.t -> Standalone_lane.caller_lane = function
+  | Person (Owner | External _ | Guest _) -> Interactive_chat
+  | Person (Keeper _ | Agent_session _)
+  | Host_prompt (Autonomous_wake _ | Official_client_resume) -> Keeper_work
+;;
+
 (* A terminal tool that fails inside the provider loop ends the run with Agent
    Core's error, whose detail is the tool result's text and whose class is
    none of MASC's. The bundle recorded the same failure typed, so the run's
@@ -455,49 +463,47 @@ let refused_turn denial =
        (Runtime_account_access.Turn_refused (Authz_keeper_turn.Denied denial)))
 ;;
 
-(* A Slack message carries the account that wrote it, not a person. The
-   person is read from the link log here, when the turn starts, and not from
-   what the gateway saw when the message arrived: an unlink made while the
-   message waited in the queue stops the turn. The gateway's judgment of the
-   same account only decides whether to queue the message and what notice to
-   send (Server_slack_sender_gate). A guest is answered outside the Keeper's
-   turns (RFC a-keeper-answers-its-slack-guests §3.1), so an account that is
-   a guest now does not turn a queued message into a turn for anyone. *)
-let person_of_slack_route ~keeper_name
-    (route : Keeper_continuation_channel.t option)
-  : (Authz_types.User_id.t, Agent_core.Error.t) result
-  =
-  match Keeper_turn_principal.slack_route_decision ~keeper_name route with
-  | Some (Slack_sender_access.Linked_and_allowed person) -> Ok person
-  | Some
-      ( Slack_sender_access.Zone_uncertain (_ : Authz_zone.uncertain)
-      | Slack_sender_access.No_access_environment ) ->
-    refused_turn Authz_decision.Authorization_uncertain
-  | Some
-      ( Slack_sender_access.Guest { grant = _; linked = _ }
-      | Slack_sender_access.Not_linked
-      | Slack_sender_access.Linked_not_allowed (_ : Slack_sender_access.refusal)
-      | Slack_sender_access.Guest_refused { linked = _; refusal = _ }
-      | Slack_sender_access.Links_not_in_force )
-  | None -> refused_turn Authz_decision.Invocation_not_allowed
+let refusal_of_reason = function
+  | Slack_turn_admission_laws.Invocation_not_allowed -> Authz_decision.Invocation_not_allowed
+  | Slack_turn_admission_laws.Authorization_uncertain -> Authz_decision.Authorization_uncertain
 ;;
+
+(* Whom a person Keeper's turn is for, before the owner check: a person on
+   a channel with a scope (none for the owner's autonomous wake), or a guest
+   of the owner, who names no person. *)
+type person_turn_start =
+  | Owner_turn of
+      { channel : Authz_types.Channel.t
+      ; stored_scope : Authz_types.Authorization_scope.t
+      ; caller : Authz_types.User_id.t option
+      }
+  | Guest_of_owner_turn
 
 let resolve_turn_walk_owner
       ~keeper_name
       ~(turn_kind : Turn_record.turn_kind)
       ~(wake_reason : Keeper_registry.wake_reason option)
       ~(person_caller : Keeper_chat_operation_payload.person_caller option)
-      ~(continuation_channel : Keeper_continuation_channel.t option)
+      ~(chat_writer : Keeper_chat_writer.t Lazy.t)
   : (Keeper_turn_driver.walk_owner, Agent_core.Error.t) result
   =
   match Runtime_account_access.engine_keeper_admission keeper_name with
   | Runtime_account_access.Registered_operator_keeper ->
-    (match person_caller with
-     | Some _ ->
+    (match person_caller, turn_kind with
+     | Some _, (Turn_record.Direct | Turn_record.Autonomous) ->
        Error
          (Keeper_turn_driver.account_refused
             (Runtime_account_access.No_operator_keeper keeper_name))
-     | None -> Ok (Keeper_turn_driver.Fleet_keeper_turn { keeper_name }))
+     | None, Turn_record.Autonomous -> Ok (Keeper_turn_driver.Fleet_keeper_turn { keeper_name })
+     (* A direct turn reads the writer the chat names, judged when the
+        turn opened (RFC connector-requests-and-human-approval
+        §3.4). A guest's turn is an operator turn too; only its speaker
+        differs. *)
+     | None, Turn_record.Direct ->
+       (match Slack_turn_admission_laws.judge_operator (Lazy.force chat_writer) with
+        | Slack_turn_admission_laws.Run () | Slack_turn_admission_laws.Run_guest_turn ->
+          Ok (Keeper_turn_driver.Fleet_keeper_turn { keeper_name })
+        | Slack_turn_admission_laws.Refuse reason -> refused_turn (refusal_of_reason reason)))
   | Runtime_account_access.Owner_disabled _ ->
     Error
       (Keeper_turn_driver.account_refused
@@ -513,20 +519,24 @@ let resolve_turn_walk_owner
          (Runtime_account_access.Turn_refused
             (Authz_keeper_turn.Denied Authz_decision.Authorization_uncertain)))
   | Runtime_account_access.Active_person_keeper { owner; keeper_id; runtime_assigned = _ } ->
-    let channel_and_caller =
+    let owner_turn channel stored_scope caller = Ok (Owner_turn { channel; stored_scope; caller }) in
+    let turn_start =
       match turn_kind, wake_reason, person_caller with
       | Turn_record.Direct, (None | Some Keeper_registry.Chat_request), Some caller ->
-        Ok (Authz_types.Channel.Direct, caller.stored_scope, Some caller.user_id)
+        owner_turn Authz_types.Channel.Direct caller.stored_scope (Some caller.user_id)
       | Turn_record.Direct, (None | Some Keeper_registry.Chat_request), None ->
-        (* No dashboard person: a Slack route names an account, which the
-           link log turns into a person. Its scope is that of a session
-           turn, as [admit_person_caller] gives one without a token. *)
-        Result.map
-          (fun person ->
-             ( Authz_types.Channel.Direct
-             , Authz_types.Pat_binding.scope Authz_types.Pat_binding.Not_pat
-             , Some person ))
-          (person_of_slack_route ~keeper_name continuation_channel)
+        (* No dashboard person: a chat route names an account, which the
+           judgment read when the turn opened turns into a person. Its scope
+           is that of a session turn, as [admit_person_caller] gives one
+           without a token. The person is compared with the owner below, as
+           every caller is. *)
+        (match Slack_turn_admission_laws.judge_person (Lazy.force chat_writer) with
+         | Slack_turn_admission_laws.Run person ->
+           owner_turn Authz_types.Channel.Direct
+             (Authz_types.Pat_binding.scope Authz_types.Pat_binding.Not_pat)
+             (Some person)
+         | Slack_turn_admission_laws.Run_guest_turn -> Ok Guest_of_owner_turn
+         | Slack_turn_admission_laws.Refuse reason -> refused_turn (refusal_of_reason reason))
       | Turn_record.Direct, Some (Keeper_registry.Proactive_tick | Keeper_registry.Woken _), _ ->
         Error
           (Keeper_turn_driver.account_refused
@@ -538,10 +548,10 @@ let resolve_turn_walk_owner
            batch: the wake does not tell them apart, so a person's Keeper is
            kept from the second where the cycle is decided
            ([Keeper_world_observation.keeper_cycle_decision]). *)
-        Ok (Authz_types.Channel.Autonomous, Authz_types.Authorization_scope.all, None)
+        owner_turn Authz_types.Channel.Autonomous Authz_types.Authorization_scope.all None
       | Turn_record.Autonomous, Some (Keeper_registry.Woken (_ :: _ as stimuli)), None
         when List.for_all Keeper_person_wake.row_opens_a_turn stimuli ->
-        Ok (Authz_types.Channel.Autonomous, Authz_types.Authorization_scope.all, None)
+        owner_turn Authz_types.Channel.Autonomous Authz_types.Authorization_scope.all None
       | Turn_record.Autonomous, Some (Keeper_registry.Woken _), _
       | Turn_record.Autonomous, Some Keeper_registry.Proactive_tick, Some _
       | Turn_record.Autonomous, Some Keeper_registry.Chat_request, _
@@ -552,9 +562,13 @@ let resolve_turn_walk_owner
                 (Authz_keeper_turn.Denied
                    (Authz_decision.Channel_out_of_scope [ Authz_decision.Policy_scope ]))))
     in
-    (match channel_and_caller with
+    (match turn_start with
      | Error _ as err -> err
-     | Ok (channel, stored_scope, expected_owner) ->
+     | Ok Guest_of_owner_turn ->
+       Ok
+         (Keeper_turn_driver.Person_keeper_guest_turn
+            { owner; keeper_id; engine_name = keeper_name })
+     | Ok (Owner_turn { channel; stored_scope; caller = expected_owner }) ->
        (match expected_owner with
         | Some caller_id when not (Authz_types.User_id.equal owner caller_id) ->
           Error
@@ -648,6 +662,7 @@ let run_turn
       ?event_bus
       ?trace_link
       ?continuation_channel
+      ~(chat_writer : Keeper_chat_writer.t Lazy.t)
       ?hitl_resolutions
       ?on_gate_inputs_prepared
       ?on_gate_deferred
@@ -665,16 +680,18 @@ let run_turn
         ~turn_kind
         ~wake_reason
         ~person_caller
-        ~continuation_channel
+        ~chat_writer
     with
     | Error _ as err -> err
     | Ok (Keeper_turn_driver.Fleet_keeper_turn _ as walk_owner) -> Ok walk_owner
     | Ok (Keeper_turn_driver.One_shot_walk as walk_owner) -> Ok walk_owner
-    (* A guest, fork or patch walk never runs as a Keeper turn: a turn reads
-       and writes its host's session, turn log and Memory. *)
+    (* Only a direct chat turn is a guest's, which the judgment above
+       gave. *)
+    | Ok (Keeper_turn_driver.Person_keeper_guest_turn _ as walk_owner) -> Ok walk_owner
+    (* A fork or patch walk never runs as a Keeper turn: a turn reads and
+       writes its host's session, turn log and Memory. *)
     | Ok (Keeper_turn_driver.Fork_walk _)
-    | Ok (Keeper_turn_driver.Patch_walk _)
-    | Ok (Keeper_turn_driver.Guest_walk (Person_host _ | Operator_host _)) ->
+    | Ok (Keeper_turn_driver.Patch_walk _) ->
       Error
         (Keeper_turn_driver.account_refused
            (Runtime_account_access.Turn_refused
@@ -707,13 +724,13 @@ let run_turn
   | Error e -> Keeper_agent_result.not_dispatched e
   | Ok walk_owner ->
   let principal =
-    Keeper_turn_principal.of_turn ~keeper_name:meta.name ~walk_owner
+    Keeper_turn_principal.of_turn ~walk_owner
       ~turn_speaker:
         (match resumes with
          | Some resumed -> Keeper_turn_principal.Resumes resumed
          | None -> Keeper_turn_principal.Spoke input_speaker)
       ~dashboard_sender
-      ~continuation_channel
+      ~chat_writer
   in
   let native_binding, native_resume = match native_continuation with
     | None -> None, None
@@ -816,9 +833,20 @@ let run_turn
   Eio_context.with_turn_switch turn_sw
   @@ fun () ->
   let runtime_id_string = runtime_id in
-  let direct_resume_checkpoint = match native_resume with
-    | Some resumed -> Some (Keeper_direct_native_continuation.checkpoint resumed)
-    | None -> Option.bind direct_resume direct_checkpoint in
+  let admitted = match native_resume with
+    | Some resumed ->
+      Some
+        { Keeper_turn_start.checkpoint = Keeper_direct_native_continuation.checkpoint resumed
+        ; recorded_system =
+            Some
+              { runtime_id = Keeper_direct_native_continuation.runtime_id resumed
+              ; text = Keeper_direct_native_continuation.system_prompt resumed
+              }
+        }
+    | None ->
+      Option.bind direct_resume direct_checkpoint
+      |> Option.map (fun checkpoint -> { Keeper_turn_start.checkpoint; recorded_system = None })
+  in
   (* Steps 0–4: inference params, session dir, checkpoint, base prompt,
      working context, checkpoint hygiene — all in Keeper_run_context. *)
   (* Not a [let*] bind. Result.bind put every later expression -- including the
@@ -841,11 +869,7 @@ let run_turn
       ~runtime_id
       ?model_choice
       ?shared_context
-      ?checkpoint:direct_resume_checkpoint
-      ?recorded_system:(Option.map (fun resumed ->
-          { Keeper_run_context.runtime_id = Keeper_direct_native_continuation.runtime_id resumed
-          ; text = Keeper_direct_native_continuation.system_prompt resumed
-          }) native_resume)
+      ?admitted
       ())
     |> Result.map_error (
       let checkpoint_path () =
@@ -882,9 +906,9 @@ let run_turn
   | Error e ->
     Keeper_agent_result.not_dispatched e
   | Ok ctx ->
-  let ctx = match direct_resume_checkpoint with
+  let ctx = match admitted with
     | None -> ctx
-    | Some checkpoint ->
+    | Some { Keeper_turn_start.checkpoint; recorded_system = _ } ->
       let history = Keeper_turn_history.Full checkpoint in
       { ctx with Keeper_run_context.ctx_work =
           Keeper_context_runtime.context_of_turn_history history
@@ -965,8 +989,7 @@ let run_turn
   let turn_start = Mtime_clock.now () in
   (match walk_owner with
    | Keeper_turn_driver.Fleet_keeper_turn _ -> Keeper_turn_log_turn.prepare_memory_read turn_log
-   (* The walk owner check above refused a guest walk, so none reaches here. *)
-   | Person_keeper_turn _ | Fork_walk _ | Patch_walk _ | Guest_walk (Person_host _ | Operator_host _)
+   | Person_keeper_turn _ | Person_keeper_guest_turn _ | Fork_walk _ | Patch_walk _
    | One_shot_walk -> ());
   let seq_ref = Atomic.make 0 in
   let runtime_manifest_context =
@@ -988,7 +1011,6 @@ let run_turn
       ~turn_start
       ~seq_ref
   in
-  let digest_text = Keeper_context_digest.text in
   let digest_message_texts_as_joined =
     Keeper_context_digest.message_texts_as_joined
   in
@@ -1045,7 +1067,7 @@ let run_turn
       resume_agent_core_checkpoint
   in
   let ctx_work = prompt_ctx.Keeper_run_prompt.ctx_work in
-  (* 7. Set up agent — delegated to Keeper_run_tools *)
+  (* 7. Set up agent — delegated to Keeper_run_tools_setup *)
     let official_client_continuation = match direct_resume with
       | Some (Gate_continuation admission) -> Keeper_direct_gate_continuation.official_client admission
       | Some (Checkpoint_continuation admission) -> Keeper_direct_checkpoint_continuation.official_client admission
@@ -1066,12 +1088,23 @@ let run_turn
       ~agent_name:meta.name
       ~created_at:meta.created_at
   in
+  let outside_text =
+    Keeper_outside_text.create ~config ~config_root ~meta ~principal ~chat_writer
+      ~asked_for:
+        (Keeper_turn_principal.of_question ~keeper_name:meta.name ~walk_owner ~chat_writer ~principal
+           ~read_operation:(fun operation_id ->
+             Keeper_owner_registry.operation_of_draining_child ~base_path:config.base_path
+               ~keeper_name:meta.name operation_id
+             |> Result.map_error Keeper_owner_registry.command_error_to_string))
+      ~continuation:continuation_channel
+  in
   let setup = match native_scope with
     | Error detail -> Error (checkpoint_persistence_error ~keeper_name:meta.name ~detail)
     | Ok () -> Keeper_turn_preview.with_preparation_result
       ~writer:preview ~turn_ref:(Some turn_ref)
       ~phase:Keeper_turn_preview.Tool_preparation (fun () ->
       Keeper_run_tools_setup.prepare_agent_setup
+      ~outside_text
       ~workspace_root:ctx.workspace_root
       ~approval_admission
       ~principal
@@ -1081,8 +1114,8 @@ let run_turn
             match event.event_kind with
             | Keeper_world_observation.Ask_answered_row { answer_source_id; _ } -> answer_source_id
             | Board_post_created _ | Board_post_updated _ | Board_comment_added _
-            | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
-            | Delegate_completed _ | Composition_completed | Owned_job_completed _ | Fork_completed _
+            | Board_reaction_changed _ | Board_vote_cast _
+            | Delegate_completed _ | Composition_completed | Fork_completed _
             | Schedule_due _ | External_attention _ | Completion_authority_rejected _
             | Task_outcome _ | Task_cancelled _ | Work_event _ -> None)
             observation.Keeper_world_observation.pending_board_events)
@@ -1139,6 +1172,10 @@ let run_turn
   | Ok s ->
     let approval_gate = Option.map
       (fun (gate : Keeper_tool_approval_gate.t) ->
+        let gate =
+          Keeper_tool_approval_gate.attach gate outside_text
+            ~identity_tool_index:s.Keeper_run_tools_hooks.identity_tool_index
+        in
         let pre_tool_use ~identity_tool_index event =
           let decision = gate.pre_tool_use ~identity_tool_index event in
           (match decision with
@@ -1190,11 +1227,7 @@ let run_turn
                ~tool_name:request.tool_name);
           decision
         in
-        { Keeper_tool_approval_gate.identity_tool_index =
-            s.Keeper_run_tools_hooks.identity_tool_index
-        ; pre_tool_use
-        ; tool_approval
-        })
+        { gate with pre_tool_use; tool_approval })
       approval_gate in
     let original_gate_message = user_message in
     let prepared_gate_input = s.Keeper_run_tools_hooks.model_message in
@@ -1273,8 +1306,9 @@ let run_turn
                answered_ask_inputs
            in
            Result.bind co_inputs (fun co_inputs ->
-             Keeper_approval_input_checkpoint.admit ~co_inputs
-               ~session_dir:session.session_dir ~identity ~message checkpoint
+             Keeper_approval_input_checkpoint.admit ~co_inputs ~keeper_name:meta.name
+               ~session_dir:session.session_dir ~identity ~message
+               (Keeper_turn_history.with_checkpoint ctx.Keeper_run_context.history checkpoint)
              |> Result.map (fun checkpoint -> Some checkpoint)))
       | _ -> Ok None
     in
@@ -1301,13 +1335,18 @@ let run_turn
         (checkpoint_persistence_error ~keeper_name:meta.name ~detail)
     | Ok () ->
     let continue_from_checkpoint = Option.is_some admitted_checkpoint in
-    let ctx_work, history, history_messages, resume_agent_core_checkpoint, user_message, user_blocks =
+    let ctx_work, history, history_messages, argument_demotion_seed, resume_agent_core_checkpoint,
+        user_message, user_blocks =
       match admitted_checkpoint with
       | Some checkpoint ->
         let history = Keeper_turn_history.Full checkpoint in
         ( Keeper_context_runtime.context_of_turn_history history
         , history
         , checkpoint.Agent_core.Checkpoint.messages
+        (* The seed is bound to the history by position, and this one is
+           whole whatever part of it the turn read. *)
+        , Keeper_turn_history.from_message_zero ctx.Keeper_run_context.history
+            ~whole:checkpoint argument_demotion_seed
         , Some checkpoint
         (* Native continuation reads the persisted input without appending
            this goal. Official vendor sessions still require explicit current
@@ -1326,26 +1365,38 @@ let run_turn
         ( ctx_work
         , ctx.Keeper_run_context.history
         , history_messages
+        , argument_demotion_seed
         , resume_agent_core_checkpoint
         , user_message
         , user_blocks )
     in
-    let prompt_metrics =
-      Keeper_agent_prompt_metrics.build_prompt_metrics
-        ~system_prompt:turn_system_prompt
-        ~dynamic_context
-        ~user_message
+    let cleanup_agent_setup () =
+      Turn_helpers.cleanup_agent_setup ~keeper_name:meta.name s
     in
+    Turn_helpers.run_with_setup_cleanup ~cleanup:cleanup_agent_setup
+    @@ fun () ->
     let history_messages_digest =
       digest_message_texts_as_joined history_messages
     in
     (* These fingerprints describe the prepared source. Late tool-aware
        projection is recorded by the actual request blocks and capture. *)
-    let context_digest =
-      digest_text
-        (base_system_prompt ^ turn_system_prompt ^ dynamic_context
-         ^ temporal_context ^ user_message
-         ^ history_messages_digest)
+    let prompt_metrics, prompt_digests, context_digest =
+      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+        ( Keeper_agent_prompt_metrics.build_prompt_metrics
+            ~system_prompt:turn_system_prompt
+            ~dynamic_context
+            ~user_message
+        , List.map
+            (fun (field, text) -> field, `String (Keeper_context_digest.text text))
+            [ "base_system_prompt_digest", base_system_prompt
+            ; "turn_system_prompt_digest", turn_system_prompt
+            ; "dynamic_context_digest", dynamic_context
+            ; "temporal_context_digest", temporal_context
+            ]
+        , Keeper_context_digest.text
+            (base_system_prompt ^ turn_system_prompt ^ dynamic_context
+             ^ temporal_context ^ user_message
+             ^ history_messages_digest) ))
     in
     append_manifest
       ~site:"context_injected"
@@ -1358,16 +1409,10 @@ let run_turn
         (Keeper_runtime_manifest.with_payload_role
            ~payload_role:Model_input
            (`Assoc
-              [ ( "base_system_prompt_digest"
-                , `String (digest_text base_system_prompt) )
-              ; ( "turn_system_prompt_digest"
-                , `String (digest_text turn_system_prompt) )
-              ; ( "dynamic_context_digest"
-                , `String (digest_text dynamic_context) )
-              ; ( "dynamic_context_projection_pending"
+              (prompt_digests
+               @
+              [ ( "dynamic_context_projection_pending"
                 , `Bool (Option.is_some prompt_ctx.dynamic_context_for_tools) )
-              ; ( "temporal_context_digest"
-                , `String (digest_text temporal_context) )
               ; ( "history_message_count"
                 , `Int
                     (Keeper_turn_history.first_message history
@@ -1411,13 +1456,8 @@ let run_turn
                                      diagnostic.error) )
                             ])
                        s.skill_projection_diagnostics) )
-              ]))
+              ])))
       Keeper_runtime_manifest.Context_injected;
-    let cleanup_agent_setup () =
-      Turn_helpers.cleanup_agent_setup ~keeper_name:meta.name s
-    in
-    Turn_helpers.run_with_setup_cleanup ~cleanup:cleanup_agent_setup
-    @@ fun () ->
     (* Named for what it is: the surface handed to the lanes that cannot defer.
        The Agent Core lane sends [agent_core_tools] and then widens it, so an
        observation point that reaches for a bare [tools] is reaching for the
@@ -1430,10 +1470,9 @@ let run_turn
     Schema_observation.surface ~site:Agent_core_surface
       (fun () -> List.map (fun (tool : Agent_core.Tool.t) -> tool.schema) agent_core_tools);
     let loading_plan =
-      Keeper_official_client_host.Declared
-        { on_demand = s.Keeper_run_tools_hooks.on_demand_tool_names
-        ; result_bounds = s.Keeper_run_tools_hooks.result_bounds
-        }
+      Keeper_official_client_host.declared_plan
+        ~on_demand:s.Keeper_run_tools_hooks.on_demand_tool_names
+        ~result_bounds:s.Keeper_run_tools_hooks.result_bounds
     in
     let hooks = s.Keeper_run_tools_hooks.hooks in
     let acc = s.Keeper_run_tools_hooks.acc in
@@ -1983,6 +2022,8 @@ let run_turn
                       ~temperature
                       ~accept:Keeper_tooling.Response.accepts_response
                       ~live_stream_consumer
+                      ~caller_lane:
+                        (caller_lane_of_speaker (Option.value resumes ~default:input_speaker))
                       ?on_event
                       ~on_yield
                       ~on_resume

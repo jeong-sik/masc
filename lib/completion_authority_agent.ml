@@ -1331,6 +1331,17 @@ let process_task_once ?(registry=Verification_run_registry.global ())
               | Some (Keeper_provider_refusal.Account_busy _ | Keeper_provider_refusal.Spawn_refused _) ->
                 false
               | None ->
+              match Keeper_required_tools.of_core_error error with
+              (* The slot's model or installed client cannot run any review
+                 until a person changes it. *)
+              | Some
+                  { runtime_id = _
+                  ; reason =
+                      ( Installed_client_keeps_native_tools _ | Native_tools_cannot_be_disabled
+                      | Model_tools_disabled | Binding_tools_unsupported )
+                  } -> true
+              | Some { runtime_id = _; reason = No_tools_supplied } -> false
+              | None ->
                 (match error with
                  | Agent_core.Error.Config cfg ->
                    (match cfg with
@@ -1367,8 +1378,7 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                    (match Keeper_internal_error.carried_masc_internal_error error with
                     | Some (Keeper_internal_error.Provider_paths_waiting _) -> true
                     | Some
-                        ( Keeper_internal_error.Official_client_recovery_required _
-                        | Keeper_internal_error.Runtime_exhausted _
+                        ( Keeper_internal_error.Runtime_exhausted _
                         | Keeper_internal_error.Resumable_cli_session _
                         | Keeper_internal_error.Accept_rejected _
                         | Keeper_internal_error.Internal_unhandled_exception _

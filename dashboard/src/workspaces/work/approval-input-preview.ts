@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { useMemo, useState, type ReactElement } from 'react'
+import { useMemo, useState, type ReactElement, type ReactNode } from 'react'
 import { findNodeAtLocation, getNodeValue, parseTree, visit, type ParseError } from 'jsonc-parser'
 import { isSecretJsonKey, isSecretJsonValue } from '../../components/primitives/structured-payload'
 
@@ -132,9 +132,10 @@ function maskedTruncatedHeader(value: string, token: string): string | undefined
 
 /** Mask secret values in place so an approval displays the submitted number
  * tokens, duplicate keys, escaping, and whitespace exactly as received. */
-function maskedApprovalInput(source: string): string {
+function maskedApprovalInput(source: string, serverMasked: boolean): string {
   const first = source.trimStart()[0]
   if (first !== '{' && first !== '[' && first !== '"') {
+    if (serverMasked) return source
     const masked = maskSpans(source, headerValueSpans(source))
     return isSecretJsonValue(masked) ? REDACTED : masked
   }
@@ -150,7 +151,7 @@ function maskedApprovalInput(source: string): string {
       const secretKey = path().some((key) => typeof key === 'string' && isSecretJsonKey(key))
       let masked: string
       if (offset === trailingErrorOffset && offset + length === source.length) {
-        const recovered = typeof value === 'string' ? maskedTruncatedHeader(value, token) : undefined
+        const recovered = typeof value === 'string' && !serverMasked ? maskedTruncatedHeader(value, token) : undefined
         if (recovered === undefined) {
           malformed = true
           return
@@ -159,7 +160,7 @@ function maskedApprovalInput(source: string): string {
         recoveredHeader = true
       } else {
         masked = secretKey ? JSON.stringify(REDACTED)
-          : (typeof value === 'string' ? maskedLiteral(value, token) : token)
+          : (typeof value === 'string' && !serverMasked ? maskedLiteral(value, token) : token)
       }
       if (masked !== token) {
         parts.push(source.slice(start, offset), masked)
@@ -177,22 +178,30 @@ function maskedApprovalInput(source: string): string {
       malformed = true
     },
   }, { disallowComments: true })
-  if (malformed || (trailingErrorOffset !== undefined && !recoveredHeader)) return REDACTED
+  if (malformed || (trailingErrorOffset !== undefined && !recoveredHeader)) return serverMasked ? source : REDACTED
   return parts.length ? parts.join('') + source.slice(start) : source
 }
 
-export function ApprovalInputPreview({ source, label, testId, formatMasked }: {
+export function ApprovalInputPreview({ source, serverMasked = false, label, testId, formatMasked, drawRaw }: {
   readonly source: string
+  /** The server has masked the secrets in `source`, each held to its value (`Approval_text_mask`). The text rules here
+   *  take more: the rest of a line behind a header, or a whole command for one token. Only the value of a key with a
+   *  secret name is still masked, because the names known here are more than the server's. */
+  readonly serverMasked?: boolean
   readonly label: string
   readonly testId: string
   /** Optional display of the masked bytes. Revealing always shows the original. */
   readonly formatMasked?: (masked: string) => ReactElement | null
+  /** Optional drawing of the raw text, masked or revealed. Without it the characters stand as they are. */
+  readonly drawRaw?: (text: string) => ReactNode
 }) {
-  const masked = useMemo(() => maskedApprovalInput(source), [source])
+  const masked = useMemo(() => maskedApprovalInput(source, serverMasked), [source, serverMasked])
   const [revealedSource, setRevealedSource] = useState<string | null>(null)
   const revealed = revealedSource === source
   const formatted = useMemo(() => formatMasked?.(masked), [formatMasked, masked])
-  const raw = html`<pre className="wk-code-preview">${revealed ? source : masked}</pre>`
+  const rawText = revealed ? source : masked
+  const drawn = useMemo(() => (drawRaw ? drawRaw(rawText) : rawText), [drawRaw, rawText])
+  const raw = html`<pre className="wk-code-preview">${drawn}</pre>`
   return html`
     <section aria-label=${label} data-testid=${testId}>
       <span className="kp-block-sublabel">${label}</span>

@@ -40,28 +40,20 @@ type volume_list_snapshot =
   | List_failed of string
   | List_non_array of Yojson.Safe.t
 
-let unique_field key fields =
-  match List.filter (fun (k, _) -> String.equal k key) fields with
-  | [ (_, value) ] -> Some value
-  | [] | _ :: _ :: _ -> None
-;;
-
-let has_key key fields = List.exists (fun (k, _) -> String.equal k key) fields
-
 let entry_volume_name = function
   | `Assoc fields ->
-    (match unique_field "configuration" fields with
-     | Some (`Assoc configuration) ->
-       (match unique_field "name" configuration with
+    let open Option.Syntax in
+    let* configuration = String_assoc.unique "configuration" fields in
+    (match configuration with
+     | `Assoc config ->
+       (match String_assoc.unique "name" config with
         | Some (`String name) when String.trim name <> "" ->
-          if not (has_key "id" fields)
-          then Some name
-          else (
-            match unique_field "id" fields with
-            | Some (`String id) when String.equal id name -> Some name
-            | Some _ | None -> None)
+          (match String_assoc.find "id" fields with
+           | Missing -> Some name
+           | One (`String id) when String.equal id name -> Some name
+           | One _ | Duplicate -> None)
         | Some _ | None -> None)
-     | Some _ | None -> None)
+     | _ -> None)
   | _ -> None
 ;;
 
@@ -317,7 +309,7 @@ let workspace_volumes ~(config : Workspace.config) () =
 let sweep ~notices ~now ~inspect ~read_image ~post ~warn_uncertain ~volumes =
   (* A3-2b: the sweep reads the workspace's own durable Keeper metadata and its
      volumes; it never walks a per-person home, so a multi-account host runs it
-     too (docs/design/multi-account-host-maintenance.md section 3). *)
+     too. *)
   if Atomic.compare_and_set notices.busy false true
   then
     Fun.protect

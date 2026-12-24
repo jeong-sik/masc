@@ -13,6 +13,7 @@ import {
   type RuntimeResolution,
   type RuntimeStanding,
 } from './types'
+import type { CommittedRuntimeExactOutputRegistryApplication } from '../../api/dashboard-runtime'
 
 export type RuntimeStandingTone = 'ok' | 'warn' | 'bad' | 'idle'
 export type RuntimeStatusTone = RuntimeStandingTone | 'info'
@@ -33,6 +34,13 @@ export interface RuntimeIdentityParts {
 
 function compactTokenCount(value: number): string {
   return formatCompactNumber(value).replace(/\.0([kMB])$/, '$1')
+}
+
+/** Why a saved runtime.toml runs no internal job. A file that has none leaves nothing to say. */
+export function idleJobsNotice(registry: CommittedRuntimeExactOutputRegistryApplication): string | null {
+  return registry.status === 'unpublished' && registry.reason !== null
+    ? `내부 작업은 아직 돌지 않습니다: ${registry.reason}`
+    : null
 }
 
 export function standingTone(standing: RuntimeStanding | null): RuntimeStandingTone {

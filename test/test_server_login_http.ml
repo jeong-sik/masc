@@ -865,7 +865,24 @@ max-context = 200000
 |}
 ;;
 
-(* The workspace of [t] declares the providers of [declared_toml]. *)
+(* The order states a window of its own past the cap, so its step is served. *)
+let capped_toml =
+  {|[runtime]
+default = "main"
+max-context = 64000
+
+[runtime.orders.main]
+max-context = 200000
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
+
+[providers.claude_code]
+display-name = "Claude Code"
+protocol = "claude-code"
+command = "claude"
+|}
+;;
+
+(* The workspace of [t] declares the providers of [toml]. *)
 let declare_providers ?(toml = declared_toml) t =
   let config = Filename.concat (Common.masc_dir_from_base_path ~base_path:t.base) "config" in
   Fs_compat.mkdir_p config;
@@ -914,7 +931,7 @@ let connect t ~user_id ~login_id ~integration models =
           ~draw:(fun () -> "grant-" ^ login_id ^ "-" ^ model)
       with
       | Ok (_ : Grant_id.t) -> ()
-      | Error error -> Alcotest.fail (Authz_runtime.error_detail error))
+      | Error error -> Alcotest.fail (Authz_write.error_detail error))
     models
 ;;
 
@@ -1172,7 +1189,7 @@ let the_preview_follows_a_login () =
          ~draw:(fun () -> "grant-1")
      with
      | Ok grant -> Alcotest.(check string) "the Self grant" "grant-1" (Grant_id.to_string grant)
-     | Error error -> Alcotest.fail (Authz_runtime.error_detail error));
+     | Error error -> Alcotest.fail (Authz_write.error_detail error));
     (* Plan L2b: three accounts whose logins left receipts, named so the log
        keeps them in this order. The login of the first was of Codex, which
        the workspace declared then and will not declare here. The receipt of
@@ -1205,10 +1222,13 @@ let the_preview_follows_a_login () =
     assert_refused [ "X-MASC-Expected-User-Id", "another-user" ];
     assert_refused [ expected_user; expected_user ];
     let account id fact = Printf.sprintf {|{"provider_account_id":"%s","kind":"login",%s}|} id fact in
-    let runtime account model fact =
-      Printf.sprintf {|{"runtime_id":"%s.%s","provider_account_id":"%s",%s}|} account model account fact
+    let runtime account model unread =
+      Printf.sprintf
+        {|{"runtime_id":"%s.%s","provider_account_id":"%s","model":"%s","effort":null,"thinking":null,"unread":%s}|}
+        account model account model unread
     in
-    let unread code = Printf.sprintf {|"model":null,"unread":"%s"|} code in
+    let callable = "null" in
+    let unread code = Printf.sprintf "%S" code in
     let answer ~account_1_model ~codex_model ~spoiled_model connected_models =
       Printf.sprintf
         {|{"provider_accounts":[%s],"runtimes":[%s]}|}
@@ -1224,7 +1244,7 @@ let the_preview_follows_a_login () =
            (runtime "account-1" "claude-sonnet-5-5" account_1_model
             :: runtime codex "gpt-5.5" codex_model
             :: runtime spoiled "claude-sonnet-5" spoiled_model
-            :: List.map (fun (model, fact) -> runtime connected model fact) connected_models))
+            :: List.map (fun (model, unread) -> runtime connected model unread) connected_models))
     in
     (* This workspace has no runtime.toml yet. *)
     Alcotest.(check (pair int string))
@@ -1299,7 +1319,7 @@ let the_preview_follows_a_login () =
             (String.concat "" (List.init 12289 (fun _ -> {|\u0061|})))));
     check_reply
       "a Runtime no one made"
-      (404, {|{"error":"No Runtime of yours has this id."}|})
+      (404, {|{"error":"No model of yours has this id."}|})
       (keeper_post assign {|{"keeper_id":"keeper-1","runtime_id":"account-2.claude-sonnet-5-5"}|});
     check_reply
       "its owner's Runtime"
@@ -1373,9 +1393,7 @@ let the_preview_follows_a_login () =
        account of it could not be used, so its login does not start. *)
     check_reply
       "a connect of a client the workspace does not declare"
-      (refused
-         "In multi-account mode a login is of a provider this workspace declares, and it declares none of \
-          this id.")
+      (refused "This workspace has no service of this id to sign in to.")
       (keeper_post Masc.Auth_preview.connect_path {|{"integration_id":"codex"}|});
     check_reply
       "a connect of a declared server over HTTP"
@@ -1393,13 +1411,27 @@ let the_preview_follows_a_login () =
       "the models of the Runtimes"
       ( 200
       , answer
-          ~account_1_model:{|"model":"claude-sonnet-5-5"|}
+          ~account_1_model:callable
           ~codex_model:(unread "template_not_declared")
-          ~spoiled_model:{|"model":"claude-sonnet-5"|}
+          ~spoiled_model:callable
           [ "agy-only", unread "not_materialized"
           ; "claude-opus-9", unread "not_materialized"
-          ; "claude-sonnet-5", {|"model":"claude-sonnet-5"|}
+          ; "claude-sonnet-5", callable
           ] )
+      (accounts ());
+    (* The operator caps every window under the least Claude Code takes. No turn
+       runs on these Runtimes any more, and the list says so. *)
+    declare_providers t ~toml:capped_toml;
+    check_reply
+      "the Runtimes under a cap their client does not take"
+      ( 200
+      , answer
+          ~account_1_model:(unread "not_materialized")
+          ~codex_model:(unread "template_not_declared")
+          ~spoiled_model:(unread "not_materialized")
+          (List.map
+             (fun model -> model, unread "not_materialized")
+             [ "agy-only"; "claude-opus-9"; "claude-sonnet-5" ]) )
       (accounts ());
     let out = send admin router ~meth:"POST" ~path:"/auth/logout" ~headers:(changing ~csrf ()) in
     Alcotest.(check int) ("signed out: " ^ out.body) 204 out.status;
@@ -1826,7 +1858,7 @@ let a_person_keeps_keepers_over_mcp () =
          ~draw:(fun () -> "grant-1")
      with
      | Ok (_ : Grant_id.t) -> ()
-     | Error error -> Alcotest.fail (Authz_runtime.error_detail error));
+     | Error error -> Alcotest.fail (Authz_write.error_detail error));
     (* Plan L2b: the tool reads the runtime.toml of the workspace and account
        records of the log, as the route does. *)
     declare_providers t;
@@ -1854,7 +1886,7 @@ let a_person_keeps_keepers_over_mcp () =
       "the Runtimes of the person"
       ( "false"
       , Printf.sprintf
-          {|{"provider_accounts":[{"provider_account_id":"account-1","kind":"login","integration_id":"claude_code"},{"provider_account_id":"%s","kind":"login","integration_id":"claude_code"}],"runtimes":[{"runtime_id":"account-1.claude-sonnet-5-5","provider_account_id":"account-1","model":"claude-sonnet-5-5"},{"runtime_id":"%s.claude-sonnet-5","provider_account_id":"%s","model":"claude-sonnet-5"}]}|}
+          {|{"provider_accounts":[{"provider_account_id":"account-1","kind":"login","integration_id":"claude_code"},{"provider_account_id":"%s","kind":"login","integration_id":"claude_code"}],"runtimes":[{"runtime_id":"account-1.claude-sonnet-5-5","provider_account_id":"account-1","model":"claude-sonnet-5-5","effort":null,"thinking":null,"unread":null},{"runtime_id":"%s.claude-sonnet-5","provider_account_id":"%s","model":"claude-sonnet-5","effort":null,"thinking":null,"unread":null}]}|}
           connected
           connected
           connected )
@@ -1978,7 +2010,7 @@ let a_person_keeps_keepers_over_mcp () =
       (result owner "masc_my_keeper_create" ~arguments:(chosen "autonomous"));
     check
       "a Runtime no one made"
-      ("true", error_json "No Runtime of yours has this id.")
+      ("true", error_json "No model of yours has this id.")
       (result
          owner
          "masc_my_keeper_assign"
@@ -2059,7 +2091,7 @@ let a_person_keeps_keepers_over_mcp () =
       (result theirs "masc_my_keepers");
     check
       "a Runtime of the first person is not theirs to give it"
-      ("true", error_json "No Runtime of yours has this id.")
+      ("true", error_json "No model of yours has this id.")
       (result theirs "masc_my_keeper_assign" ~arguments:give_the_first_runtime);
     check "the first person's Keeper is as it was" ("false", listed) (result owner "masc_my_keepers");
     (* Plan S1b-1c: one turn of a Keeper. The tool stops where the route
@@ -2076,7 +2108,7 @@ let a_person_keeps_keepers_over_mcp () =
     check
       "a turn of their Keeper of that name does not run on the first person's Runtime"
       ( "true"
-      , route_error ~code:"keeper_has_no_runtime" "The Keeper has no Runtime. Give it one of yours first."
+      , route_error ~code:"keeper_has_no_runtime" "The Keeper has no model. Give it one of yours first."
       )
       (result theirs "masc_my_keeper_turn" ~arguments:(turn "keeper-1" "hello"));
     check
@@ -2100,7 +2132,7 @@ let a_person_keeps_keepers_over_mcp () =
     check
       "a conversation of their Keeper of that name does not start on the first person's account"
       ( "true"
-      , route_error ~code:"keeper_has_no_runtime" "The Keeper has no Runtime. Give it one of yours first."
+      , route_error ~code:"keeper_has_no_runtime" "The Keeper has no model. Give it one of yours first."
       )
       (result theirs "masc_my_keeper_conversation_new" ~arguments:(keeper "keeper-1"));
     Alcotest.(check string)
@@ -2417,7 +2449,17 @@ let a_person_keeps_patches_over_mcp () =
       "create_only is a boolean"
       "true"
       (fst (save writer ~create_only:(`String "true")));
-    check "the person deletes it" ("false", {|{"patch_id":"mine"}|}) (result writer "masc_my_patch_delete" ~arguments:mine);
+    let delete revision =
+      result writer "masc_my_patch_delete"
+        ~arguments:(`Assoc [ "patch_id", `String "mine"; "expected_revision", revision ])
+    in
+    let revision = Yojson.Safe.Util.member "revision" (saved_patch (save writer)) in
+    Alcotest.(check string) "a different revision is refused" "true"
+      (fst (delete (`String (String.make 64 '0'))));
+    Alcotest.(check string) "the saved file survives the conflict"
+      (owned ~mine:true ~editable:true) (as_read writer);
+    check "the person deletes the version they read"
+      ("false", {|{"patch_id":"mine"}|}) (delete revision);
     Alcotest.(check string) "and it is gone" "none" (as_read writer);
     check
       "a deletion of a patch that is not stored"
@@ -2673,17 +2715,21 @@ let a_person_reads_the_jacks_over_mcp () =
            (made_of_ports address))
       addresses;
     Alcotest.(check (list string))
-      "a Keeper's jacks, with what only an operator's patch may name"
-      [ {|{"jack":"keeper:alpha.out.turn_closed","produced":true,"operator_only":false}|}
-      ; {|{"jack":"keeper:alpha.out.guest_message","produced":true,"operator_only":true}|}
-      ; {|{"jack":"keeper:alpha.in.inbox","operator_only":false}|}
-      ; {|{"jack":"keeper:alpha.in.guest_reply","operator_only":true}|}
+      "a Keeper's jacks, with whose patch may name each"
+      [ {|{"jack":"keeper:alpha.out.turn_closed","produced":true,"operator_only":false,"own_keeper_only":false}|}
+      ; {|{"jack":"keeper:alpha.out.connector_message","produced":true,"operator_only":false,"own_keeper_only":true}|}
+      ; {|{"jack":"keeper:alpha.out.connector_answer","produced":true,"operator_only":false,"own_keeper_only":true}|}
+      ; {|{"jack":"keeper:alpha.in.inbox","operator_only":false,"own_keeper_only":false}|}
+      ; {|{"jack":"keeper:alpha.in.connector_turn","operator_only":false,"own_keeper_only":true}|}
+      ; {|{"jack":"keeper:alpha.in.connector_reply","operator_only":false,"own_keeper_only":true}|}
       ]
       (let alpha = jacks ~module_:"keeper:alpha" () in
        [ row "out_jacks" "keeper:alpha.out.turn_closed" alpha
-       ; row "out_jacks" "keeper:alpha.out.guest_message" alpha
+       ; row "out_jacks" "keeper:alpha.out.connector_message" alpha
+       ; row "out_jacks" "keeper:alpha.out.connector_answer" alpha
        ; row "in_jacks" "keeper:alpha.in.inbox" alpha
-       ; row "in_jacks" "keeper:alpha.in.guest_reply" alpha
+       ; row "in_jacks" "keeper:alpha.in.connector_turn" alpha
+       ; row "in_jacks" "keeper:alpha.in.connector_reply" alpha
        ]);
     let group = jacks ~module_:"group:review" () in
     Alcotest.(check (list string))
@@ -2841,8 +2887,8 @@ let the_jack_list_names_goals_sub_boards_and_schedules () =
         (List.map with_ports_of [ "goal:goal-open"; "board:releases"; digest ]);
       Alcotest.(check (list string))
         "a schedule's ports"
-        [ {|{"port":"out.tick","produced":true,"operator_only":false}|}
-        ; {|{"port":"out.all","produced":true,"operator_only":false}|}
+        [ {|{"port":"out.tick","produced":true,"operator_only":false,"own_keeper_only":false}|}
+        ; {|{"port":"out.all","produced":true,"operator_only":false,"own_keeper_only":false}|}
         ]
         (List.map Yojson.Safe.to_string (U.to_list (U.member "out_ports" (group_of every digest))));
       Alcotest.(check (pair (list string) (list string)))
@@ -3202,7 +3248,11 @@ tools-support = false
          "openrouter offers a model of the catalog the file does not name"
          true
          (match List.assoc_opt "models" fields with
-          | Some (`List models) -> List.mem (`String "anthropic/claude-sonnet-5") models
+          | Some (`List models) ->
+            List.exists
+              (fun model ->
+                Yojson.Safe.Util.member "model" model = `String "anthropic/claude-sonnet-5")
+              models
           | Some _ | None -> false);
        Alcotest.(check bool)
          "openrouter calls allowed"
@@ -3218,7 +3268,15 @@ tools-support = false
        Alcotest.(check bool)
          "custom_http offers only the model that calls tools"
          true
-         (List.assoc_opt "models" fields = Some (`List [ `String "custom-tool-model" ]))
+         (List.assoc_opt "models" fields
+          = Some
+              (`List
+                 [ `Assoc
+                     [ "model", `String "custom-tool-model"
+                     ; "efforts", `List []
+                     ; "thinking_switch", `Bool false
+                     ]
+                 ]))
      | _ -> Alcotest.failf "missing custom_http in %S" integrations.body);
     let connect_http =
       send
@@ -3801,15 +3859,15 @@ let dashboard_bridge_rbac_and_sse_matrix () =
         | _ -> Alcotest.failf "no PAT token in %S" pat_reply.body
       in
       let pat_headers = [ "Authorization", "Bearer " ^ read_pat ] in
-      (* Workspace_read route (/api/v1/dashboard/shell):
+      (* Workspace_read route (/api/v1/status):
          Anonymous -> 401; Worker/Admin/Read-PAT -> passes Auth_gate and hits 503 engine_starting. *)
       Alcotest.(check int)
-        "anonymous GET /api/v1/dashboard/shell is 401"
+        "anonymous GET /api/v1/status is 401"
         401
-        (send (fresh_browser ()) router ~meth:"GET" ~path:"/api/v1/dashboard/shell").status;
-      let booting = send a_member router ~meth:"GET" ~path:"/api/v1/dashboard/shell" in
+        (send (fresh_browser ()) router ~meth:"GET" ~path:"/api/v1/status").status;
+      let booting = send a_member router ~meth:"GET" ~path:"/api/v1/status" in
       Alcotest.(check int)
-        "Worker GET /api/v1/dashboard/shell passes auth (503 engine_starting)"
+        "Worker GET /api/v1/status passes auth (503 engine_starting)"
         503
         booting.status;
       Alcotest.(check (option string))
@@ -3825,22 +3883,22 @@ let dashboard_bridge_rbac_and_sse_matrix () =
          | Some (`String (_ : string)) -> true
          | _ -> false);
       Alcotest.(check int)
-        "Admin GET /api/v1/dashboard/shell passes auth (503 engine_starting)"
+        "Admin GET /api/v1/status passes auth (503 engine_starting)"
         503
-        (send admin router ~meth:"GET" ~path:"/api/v1/dashboard/shell").status;
+        (send admin router ~meth:"GET" ~path:"/api/v1/status").status;
       Alcotest.(check int)
-        "Read-state PAT GET /api/v1/dashboard/shell passes auth (503 engine_starting)"
+        "Read-state PAT GET /api/v1/status passes auth (503 engine_starting)"
         503
-        (send (fresh_browser ()) router ~meth:"GET" ~path:"/api/v1/dashboard/shell" ~headers:pat_headers)
+        (send (fresh_browser ()) router ~meth:"GET" ~path:"/api/v1/status" ~headers:pat_headers)
           .status;
       Alcotest.(check int)
-        "cross-origin Admin GET /api/v1/dashboard/shell is 403"
+        "cross-origin Admin GET /api/v1/status is 403"
         403
         (send
            admin
            router
            ~meth:"GET"
-           ~path:"/api/v1/dashboard/shell"
+           ~path:"/api/v1/status"
            ~headers:(changing ~origin:(Some "https://evil.example") ()))
           .status;
       (* Admin_only read route (/api/v1/config/schema):
@@ -3965,7 +4023,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
             ~draw:(fun () -> "cred-svc-dashboard-1")
         with
         | Ok tok -> Authz_credential_token.Service_credential.to_string tok
-        | Error err -> Alcotest.fail (Authz_service_credential.error_to_string err)
+        | Error err -> Alcotest.fail (Authz_write.error_to_string err)
       in
       let svc_headers = [ "Authorization", "Bearer " ^ svc_token ] in
       Alcotest.(check int)
@@ -3984,9 +4042,9 @@ let dashboard_bridge_rbac_and_sse_matrix () =
         (send (fresh_browser ()) router ~meth:"GET" ~path:"/api/v1/config/schema" ~headers:svc_headers)
           .status;
       Alcotest.(check int)
-        "service credential on Workspace_read /api/v1/dashboard/shell passes auth (503 engine_starting)"
+        "service credential on Workspace_read /api/v1/status passes auth (503 engine_starting)"
         503
-        (send (fresh_browser ()) router ~meth:"GET" ~path:"/api/v1/dashboard/shell" ~headers:svc_headers)
+        (send (fresh_browser ()) router ~meth:"GET" ~path:"/api/v1/status" ~headers:svc_headers)
           .status;
       Alcotest.(check int)
         "cross-origin GET /api/v1/auth/events is 403"
@@ -4045,7 +4103,6 @@ let dashboard_bridge_rbac_and_sse_matrix () =
             503
             (send admin router ~meth:"GET" ~path).status)
         [ "/api/v1/dashboard/logs"
-        ; "/api/v1/operator"
         ; "/api/v1/operator/digest"
         ; "/api/v1/infra/sandboxes"
         ];
@@ -4398,12 +4455,6 @@ let dashboard_bridge_rbac_and_sse_matrix () =
             ~worker_sees:true payload)
         [ ( "keeper_row_changed reaches the Keeper's readers"
           , `Assoc [ "type", `String "keeper_row_changed"; "name", `String "member-owned-keeper" ] )
-        ; ( "fusion_run_status reaches the Keeper's readers"
-          , `Assoc
-              [ "type", `String "fusion_run_status"
-              ; "keeper", `String "member-owned-keeper"
-              ; "summary", `String "private fusion answer"
-              ] )
         ; ( "a Keeper-scoped dataset change reaches the Keeper's readers"
           , `Assoc
               [ "type", `String "workspace_dataset_changed"
@@ -5257,22 +5308,6 @@ let dashboard_bridge_live_engine_regressions () =
         200
         (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:501).status;
       let admin_csrf = csrf_of t admin in
-      let pat_reply =
-        send
-          admin
-          router
-          ~meth:"POST"
-          ~path:"/api/v1/auth/pats"
-          ~headers:(("Content-Type", "application/json") :: changing ~csrf:admin_csrf ())
-          ~body:
-            {|{"scope":{"runtimes":"all","channels":["direct"],"allowed_effects":["read_state"]},"expires_at_ms":null}|}
-      in
-      Alcotest.(check int) ("issue PAT: " ^ pat_reply.body) 200 pat_reply.status;
-      let read_pat =
-        match member "token" pat_reply with
-        | Some (`String tok) -> tok
-        | _ -> Alcotest.failf "no PAT token in %S" pat_reply.body
-      in
       (* P1-1: Cookie-authenticated Admin calling POST /api/v1/operator/action and
          /api/v1/operator/confirm WITHOUT X-Masc-Agent or Bearer must NOT fail with
          "operator request actor is required". *)
@@ -5292,53 +5327,21 @@ let dashboard_bridge_live_engine_regressions () =
             false
             (contains ~sub:"operator request actor is required" reply.body))
         [ "/api/v1/operator/action"; "/api/v1/operator/confirm" ];
-      (* P1-3: GET /api/v1/dashboard/bootstrap with Admin cookie AND with Read_state PAT
-         must omit single-user shell.auth projection (no token_valid=false / token_invalid). *)
-      let check_bootstrap label reply =
-        Alcotest.(check int) (label ^ ": " ^ reply.body) 200 reply.status;
-        match member "shell" reply with
-        | Some (`Assoc shell_fields) ->
-          Alcotest.(check bool)
-            (label ^ " omits single-user shell.auth")
-            false
-            (List.mem_assoc "auth" shell_fields);
-          Alcotest.(check bool)
-            (label ^ " has no single-user token_invalid")
-            false
-            (contains ~sub:"token_invalid" reply.body)
-        | _ -> Alcotest.failf "%s: missing shell object in %S" label reply.body
+      (* GET /api/v1/operator/digest binds the Auth_gate Admin principal, not a
+         spoofed X-Masc-Agent or ?actor=, and never consults single-user Server_auth. *)
+      let digest =
+        send
+          admin
+          router
+          ~meth:"GET"
+          ~path:"/api/v1/operator/digest?actor=spoofed-actor"
+          ~headers:[ "X-Masc-Agent", "spoofed-header-actor" ]
       in
-      check_bootstrap
-        "cookie bootstrap"
-        (send admin router ~meth:"GET" ~path:"/api/v1/dashboard/bootstrap");
-      check_bootstrap
-        "PAT bootstrap"
-        (send
-           (fresh_browser ())
-           router
-           ~meth:"GET"
-           ~path:"/api/v1/dashboard/bootstrap"
-           ~headers:[ "Authorization", "Bearer " ^ read_pat ]);
-      (* P2: GET /api/v1/operator and /api/v1/operator/digest bind the Auth_gate Admin
-         principal explicitly (ignoring spoofed X-Masc-Agent / ?actor= query params and
-         never consulting single-user Server_auth). *)
-      let admin_uid_str = User_id.to_string (user_of t admin) in
-      List.iter
-        (fun path ->
-          let reply =
-            send
-              admin
-              router
-              ~meth:"GET"
-              ~path:(path ^ "?actor=spoofed-actor")
-              ~headers:[ "X-Masc-Agent", "spoofed-header-actor" ]
-          in
-          Alcotest.(check int) (path ^ " returns 200: " ^ reply.body) 200 reply.status;
-          Alcotest.(check string)
-            (path ^ " binds query.actor to Auth_gate Admin principal")
-            (Yojson.Safe.to_string (`String admin_uid_str))
-            (Yojson.Safe.to_string (at [ "query"; "actor" ] reply)))
-        [ "/api/v1/operator"; "/api/v1/operator/digest" ];
+      Alcotest.(check int) ("the operator digest answers: " ^ digest.body) 200 digest.status;
+      Alcotest.(check bool)
+        "the operator digest ignores a spoofed actor"
+        false
+        (contains ~sub:"spoofed" digest.body);
       (* Once engine_state is ready, GET /api/v1/auth/events passes the startup gate and reaches
          Last-Event-ID validation (malformed Last-Event-ID returns 400 rather than 503). *)
       Alcotest.(check int)
@@ -5749,7 +5752,7 @@ let a_member_reads_what_the_workspace_shares () =
             ~draw:(fun () -> "cred-svc-shared-1")
         with
         | Ok token -> Authz_credential_token.Service_credential.to_string token
-        | Error error -> Alcotest.fail (Authz_service_credential.error_to_string error)
+        | Error error -> Alcotest.fail (Authz_write.error_to_string error)
       in
       List.iter
         (fun path ->
@@ -6188,7 +6191,7 @@ let unified_rbac_d1_d2_d3_d4_matrix () =
                 403
                 reply.status)
             [ "GET", "/api/v1/auth/whoami"
-            ; "GET", "/api/v1/dashboard/shell"
+            ; "GET", "/api/v1/status"
             ; "GET", "/health"
             ; "GET", "/health?full=1"
             ; "POST", "/mcp"
@@ -6907,7 +6910,7 @@ let play_events_sse_binding_revocation_and_expiry () =
               ~draw:(fun () -> "cred-play-sse-1")
           with
           | Ok token -> Authz_credential_token.Service_credential.id token
-          | Error err -> Alcotest.fail (Authz_service_credential.error_to_string err)
+          | Error err -> Alcotest.fail (Authz_write.error_to_string err)
         in
         let invite_reply =
           send
@@ -7074,7 +7077,7 @@ let play_events_sse_binding_revocation_and_expiry () =
              ~binding:(Masc.Auth_gate.Player_credential player_cred_id));
         (match Authz_service_credential.revoke t.routes.R.zone svc_cred_id with
          | Ok () -> ()
-         | Error err -> Alcotest.fail (Authz_service_credential.error_to_string err));
+         | Error err -> Alcotest.fail (Authz_write.error_to_string err));
         Alcotest.(check bool)
           "revoked Service_credential closes Play SSE"
           false
@@ -7127,11 +7130,11 @@ let play_events_sse_binding_revocation_and_expiry () =
           (Play_events.multi_account_binding_active ~binding:(Masc.Auth_gate.Session admin_sid))))))
 ;;
 
-let local_operator_setup_resume_config_directory_authorization () =
+let local_operator_session_is_told_apart_and_issues_an_mcp_pat () =
   (* The process has one Board store, and [create_state_eio] binds it to the
      first BasePath it opens. A second root in the same process is refused
-     (#47388). Each check below opens its own root and deletes it on the way
-     out, so each one starts and ends with no Board store bound. *)
+     (#47388). The check that opens a root of its own deletes it on the way
+     out, so it starts and ends with no Board store bound. *)
   let with_unbound_board f =
     Fun.protect ~finally:Masc.Board.reset_global_for_test
     @@ fun () ->
@@ -7143,65 +7146,28 @@ let local_operator_setup_resume_config_directory_authorization () =
   in
   let check_oauth_admin_refused () =
     with_installation (fun t ->
-      with_unbound_board @@ fun () ->
-      Eio.Switch.run (fun sw ->
-        let clock = Eio.Stdenv.clock t.env in
-        let mono_clock = Eio.Stdenv.mono_clock t.env in
-        let net = Eio.Stdenv.net t.env in
-        Eio_context.with_test_env ~net ~clock ~mono_clock ~sw (fun () ->
-          let state =
-            Masc.Mcp_server_eio.create_state_eio
-              ~sw
-              ~proc_mgr:(Eio.Stdenv.process_mgr t.env)
-              ~fs:(Eio.Stdenv.fs t.env)
-              ~clock
-              ~mono_clock
-              ~net
-              ~base_path:t.base
-          in
-          ignore (Masc.Workspace.init (Masc.Mcp_server.workspace_config state) ~agent_name:None);
-          with_unified_router ~t ~sw ~state (fun router ->
-            let admin = fresh_browser () in
-            Alcotest.(check int)
-              "OAuth Admin signs in"
-              200
-              (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:901).status;
-            let admin_csrf = csrf_of t admin in
-            let admin_uid = user_of t admin in
-            let trusted_snap =
-              match Z.read t.routes.R.zone with
-              | Ok trusted -> (trusted :> Z.snapshot).Z.state
-              | Error err -> Alcotest.fail (Z.uncertain_to_string err)
-            in
-            let oauth_caller =
-              { Masc.Auth_gate.principal = Principal.Human admin_uid
-              ; binding = Masc.Auth_gate.Session (get_ok (Session_id.of_string "oauth-admin-sess"))
-              ; pat_binding = Pat_binding.Not_pat
-              ; role = Masc_domain.Admin
-              ; narrowing = Auth.Unnarrowed
-              }
-            in
-            Alcotest.(check bool)
-              "GitHub OAuth Admin is not the local operator session"
-              false
-              (Server_auth_context.is_local_operator_session ~state:trusted_snap oauth_caller);
-            let reply =
-              send
-                admin
-                router
-                ~meth:"POST"
-                ~path:"/api/v1/runtime/setup/resume"
-                ~headers:(("Content-Type", "application/json") :: changing ~csrf:admin_csrf ())
-                ~body:{|{"expected_config_directory":"/tmp/nonexistent-config-dir"}|}
-            in
-            Alcotest.(check int)
-              ("OAuth Admin cannot confirm the configuration directory: " ^ reply.body)
-              403
-              reply.status;
-            Alcotest.(check bool)
-              "403 names local Setup operator"
-              true
-              (contains ~sub:"Only the local Setup operator" reply.body)))))
+      let admin = fresh_browser () in
+      Alcotest.(check int)
+        "OAuth Admin signs in"
+        200
+        (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:901).status;
+      let trusted_snap =
+        match Z.read t.routes.R.zone with
+        | Ok trusted -> (trusted :> Z.snapshot).Z.state
+        | Error err -> Alcotest.fail (Z.uncertain_to_string err)
+      in
+      let oauth_caller =
+        { Masc.Auth_gate.principal = Principal.Human (user_of t admin)
+        ; binding = Masc.Auth_gate.Session (get_ok (Session_id.of_string "oauth-admin-sess"))
+        ; pat_binding = Pat_binding.Not_pat
+        ; role = Masc_domain.Admin
+        ; narrowing = Auth.Unnarrowed
+        }
+      in
+      Alcotest.(check bool)
+        "GitHub OAuth Admin is not the local operator session"
+        false
+        (Server_auth_context.is_local_operator_session ~state:trusted_snap oauth_caller))
   in
   let check_local_operator_allowed () =
     Eio_main.run (fun env ->
@@ -7349,24 +7315,6 @@ let local_operator_setup_resume_config_directory_authorization () =
                   { cookies = [ Q.session_cookie, Authz_browser_session.Cookie.to_value local_cookie ] }
                 in
                 let local_csrf = Authz_browser_session.csrf_token local_cookie in
-                let mismatch =
-                  send
-                    local_browser
-                    router
-                    ~meth:"POST"
-                    ~path:"/api/v1/runtime/setup/resume"
-                    ~headers:(("Content-Type", "application/json") :: changing ~csrf:local_csrf ())
-                    ~body:{|{"expected_config_directory":"/tmp/nonexistent-config-dir"}|}
-                in
-                Alcotest.(check int)
-                  ("Local_operator session passes auth check and gets 409 on a mismatched configuration directory: "
-                   ^ mismatch.body)
-                  409
-                  mismatch.status;
-                Alcotest.(check bool)
-                  "409 reports different configuration directory"
-                  true
-                  (contains ~sub:"a different configuration directory" mismatch.body);
                 let pat_reply =
                   send
                     local_browser
@@ -7669,16 +7617,6 @@ let hub_keeper_events_reach_only_their_readers () =
                ; exact_attempt = Keeper_approval_queue_rules_types.Exact_unbound
                ; summary_attempt_disposition = Keeper_approval_queue_rules_types.Summary_attempt_ready
                });
-          let registry = Fusion_run_registry.create () in
-          Fusion_run_registry.register_running
-            registry
-            ~run_id:"hub-topic-fusion"
-            ~keeper:owned_name
-            ~preset:"default"
-            ~roster:Fusion_types.preset_roster
-            ~topology:Fusion_types.Simple
-            ~started_at:1.0;
-          Masc.Fusion_sink.broadcast_run_status ~registry ~run_id:"hub-topic-fusion";
           Masc.Workspace_dataset_event.announce
             (Masc.Workspace_dataset_event.Keeper_metrics { keeper = owned_name });
           Masc.Keeper_registry_broadcast.composite_changed ~base_path:t.base ~name:owned_name ~ts_unix:1.0;
@@ -7691,7 +7629,6 @@ let hub_keeper_events_reach_only_their_readers () =
           let owned_events =
             [ "the owner's Keeper chat row", [ "keeper_chat_appended"; owned_name ]
             ; "the owner's Keeper approval", [ "approval:pending"; owned_name ]
-            ; "the owner's Keeper fusion status", [ "fusion_run_status"; owned_name ]
             ; "the owner's Keeper metrics dataset", [ "workspace_dataset_changed"; owned_name ]
             ; "the owner's Keeper composite", [ "keeper_composite_changed"; owned_name ]
             ]
@@ -7726,17 +7663,21 @@ let hub_keeper_events_reach_only_their_readers () =
                  | `Other | `Admin -> false)
                 (saw stream [ "keeper_composite_changed"; owned_name ]))
             presences;
-          (* operator_snapshot goes to the observers of this workspace instance:
+          (* An event about the Operator Keepers, sent to this workspace instance:
              the Admin browser session reads it, a Member and an Admin PAT do not. *)
-          Server_dashboard_http_core_snapshot_refresh.start_operator_snapshot_refresh_loop
-            ~state ~sw ~clock ~mono_clock;
-          await admin_observer "operator_snapshot";
-          let after_snapshot = "hub-topic-after-snapshot" in
-          sentinel after_snapshot;
+          let fork_event = "keeper_forks_changed" in
+          Masc.Sse.broadcast_to
+            ~about:Masc.Sse.About.Operators
+            (Masc.Sse.Instance_observers
+               (Server_observer_scope.instance_id (Masc.Mcp_server.workspace_scope state)))
+            (`Assoc [ "type", `String fork_event; "name", `String fleet_name ]);
+          await admin_observer fork_event;
+          let after_operators = "hub-topic-after-operators" in
+          sentinel after_operators;
           List.iter
             (fun ((label, _, _, _) as stream) ->
-              await stream after_snapshot;
-              Alcotest.(check bool) (label ^ ": operator_snapshot") false (saw stream [ "operator_snapshot" ]))
+              await stream after_operators;
+              Alcotest.(check bool) (label ^ ": " ^ fork_event) false (saw stream [ fork_event ]))
             [ owner_observer; other_observer; pat_observer ];
           (* Replay: a session that comes back with its cursor reads the same. *)
           let cursor_of (label, (reply : reply), _, _) =
@@ -7877,9 +7818,9 @@ let () =
             `Quick
             play_events_sse_binding_revocation_and_expiry
         ; Alcotest.test_case
-            "local-operator setup resume configuration directory authorization and MCP PAT issuance"
+            "the local operator's session is told apart and issues an MCP PAT"
             `Quick
-            local_operator_setup_resume_config_directory_authorization
+            local_operator_session_is_told_apart_and_issues_an_mcp_pat
         ; Alcotest.test_case
             "hub Keeper events reach only the people who may read that Keeper"
             `Quick

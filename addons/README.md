@@ -12,10 +12,10 @@ Lane Add-ons view. A package can use an existing resource or run its own environ
 | [music-studio](music-studio/README.md) | Lists and inspects Studio projects, creates songs and adds MIDI notes at a save revision. | Native worker and editors share the selected workspace music library. |
 | [radio](radio/README.md) · [듣는 법](radio/README.ko.md) | Runs a station-agnostic, multi-channel live broadcast engine with dynamic track search, multi-turn Keeper panel conversations, voice synthesis, and an optional embedded web receiver. | Persistent SQLite broadcast clock, shared verified track catalog, Patchbay wake outputs, and external station configuration. |
 | [trpg-table](trpg-table/README.md) | Runs a tabletop role-playing table: holds the state, rolls the dice, asks a model for each scene and the operator's seat for its declaration. | One strict log in its persistent state directory as a host process; Patchbay `scene` output for the party's wake. |
-| [vst-phrase](vst-phrase/README.md) | Retains the native score companion's latest instrument, render and player state. | Reads an explicit local snapshot; native VSTs, licenses and audio playback remain on the user's host. |
+| [vst-phrase](vst-phrase/README.md) | Retains the native score companion's latest instrument, render and player state. | Shows an explicit local snapshot that the host reads; native VSTs, licenses and audio playback stay with the companion. |
 | [msx-machine](msx-machine/README.md) | Owns MSX tools, screen context and play instructions. | Worker-owned emulator and persistent state volume. |
 | [dos-machine](dos-machine/README.md) | Owns DOS tools, screen context and play instructions. | Worker-owned emulator and persistent state volume. |
-| [candle-appraiser](candle-appraiser/README.md) | Produces Grade, Relation and Weights judgments through the host's Exact runner. | The worker retains judgment requests and results. The host validates them and settles the Candle ledger. |
+| [candle-appraiser](candle-appraiser/README.md) | Produces Grade, Relation and Weights judgments through the host's Exact runner. | Keeps judgment requests and results in its state folder as a host process. The host validates them and settles the Candle ledger. |
 | [dos-world](dos-world/README.md) | Runs a homebrew DOS counter, accepts an optional action and emits guest-state and screen artifacts. | Owns its DOS/WASM machine inside its worker; replacement starts a new machine. |
 | [operator-quiz](operator-quiz/README.md) | Asks the operator multiple-choice and written questions from granted Board and repository records. A chosen answer is graded by its key, a written one by the `grade` output. | Keeps sessions, keys and attempts in a log in its state folder; the host retains the read pages, exact outputs, questions and answers. |
 | [camera](camera/README.md) | Offers a local preview for built-in and external cameras. | The browser owns the video. Patchbay carries preview requests and connection state. |
@@ -30,17 +30,14 @@ retains committed output and host-owned evidence after either kind of removal.
 The package's `lane.toml` declares its image, command, contributions, resource
 envelope and optional `world` connections. A separate workspace declaration
 selects the package with `id`, `run_id`, `manifest_path` and `[binding]`.
-The masc server carries one Exact worker package (`candle-appraiser`),
-the host variants of the DOS and MSX machines
-(`dos-machine-host`, `msx-machine-host`), `webhook`, `camera`,
-`operator-quiz` and `signal-triggers`. A declaration
+The masc server carries the host variants of the DOS and MSX machines
+(`dos-machine-host`, `msx-machine-host`), `candle-appraiser`, `webhook`,
+`camera`, `operator-quiz`, `signal-triggers`, `trpg-table` and `vst-phrase`. A declaration
 selects one of them with `package = "<name>"` instead of `manifest_path`,
-and `masc carried-addon-setup` writes its folder and builds the image of a
-container package. It writes the DOS and MSX packages only with
-`--host-packages`, which an install passes when it put their workers beside
-masc. `webhook`, `camera`, `operator-quiz` and `signal-triggers` run on
-`masc-addon-worker`, which every install puts beside masc, so they are
-written without the flag
+and `masc carried-addon-setup` writes its folder. It writes the DOS and MSX
+packages only with `--host-packages`, which an install passes when it put
+their workers beside masc. The others run on `masc-addon-worker`, which every
+install puts beside masc, so they are written without the flag
 ([TOML installation](../docs/guides/lane-addon-toml.md)).
 
 For a container package, load the image into the runtime selected by its
@@ -71,12 +68,7 @@ a known port with no matching rows is an empty supplied output. Original row
 identities and whole-producer coverage remain attached to the selected evidence.
 
 The [package image workflow](../.github/workflows/lane-addon-images.yml) discovers
-package Dockerfiles. These are example image build commands for CI, using the
-repository root and `addons` build context:
-
-```sh
-docker build -f addons/vst-phrase/Dockerfile -t masc-lane-vst-phrase:0.1.1 addons
-```
+package Dockerfiles and builds each with `addons` as its build context.
 
 `max_reply_bytes` is declared once and several host limits read it today:
 the size of a message the host accepts from the worker, the combined input the
@@ -89,9 +81,9 @@ if namespacing exceeds that observation envelope; relation counts do not
 grant extra host storage capacity. Raising it raises every one of those
 limits together.
 
-Each manifest specifies its worker's resource envelope. vst-phrase uses half
-a CPU, 128 MiB memory, 16 processes and a 4 MiB maximum reply; DOS uses one
-CPU, 512 MiB, 64 processes and the same reply bound. These apply to package environments, not Keeper activity. Qualification
+Each container manifest specifies its worker's resource envelope. DOS uses one
+CPU, 512 MiB, 64 processes and a 4 MiB maximum reply. A host process has the
+reply bound alone. These apply to package environments, not Keeper activity. Qualification
 records the applied envelope and measured impact; declarations alone do not
 constitute performance acceptance.
 

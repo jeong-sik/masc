@@ -195,6 +195,84 @@ let both_members () =
        Alcotest.(check bool) "slack kept" true (back.D.slack = cfg.D.slack))
 ;;
 
+let app_clients () =
+  let read fields =
+    match decode (`Assoc fields) with
+    | Ok cfg -> cfg
+    | Error detail -> Alcotest.fail detail
+  in
+  let check_apps fields expected =
+    let cfg = read fields in
+    Alcotest.(check bool) "exact clients for each app" true (cfg.D.slack_apps = expected);
+    match decode (D.auth_config_to_yojson cfg) with
+    | Ok back -> Alcotest.(check bool) "the whole configuration survives a rewrite" true (back = cfg)
+    | Error detail -> Alcotest.fail detail
+  in
+  let redirect_uri = "https://masc.example/auth/slack/link/callback" in
+  let path = "/etc/masc/slack-office" in
+  let apps =
+    "slack_apps", `Assoc
+      [ "A2", client_json ~client_id:"office" ~redirect_uri ~client_secret_env:"OFFICE_SECRET"
+      ; "A1", `Assoc [ "client_id", `String "home"; "redirect_uri", `String redirect_uri
+                      ; "client_secret_file", `String path ]
+      ]
+  in
+  let clients =
+    [ "A2", { D.client_id = "office"; redirect_uri; client_secret = D.Client_secret_env "OFFICE_SECRET" }
+    ; "A1", { D.client_id = "home"; redirect_uri; client_secret = D.Client_secret_file path }
+    ]
+  in
+  check_apps [] [];
+  check_apps [ "slack_apps", `Assoc [] ] [];
+  check_apps [ apps ] clients;
+  check_apps [ "slack", client; apps ] clients;
+  Alcotest.(check bool) "app clients do not configure the personal login" true
+    ((read [ apps ]).D.slack = None);
+  Alcotest.(check bool) "the personal login is independent" true
+    ((read [ "slack", client; apps ]).D.slack = (read [ "slack", client ]).D.slack)
+;;
+
+let distinct_apps_require_distinct_clients () =
+  let read apps = decode (`Assoc [ "slack", client; "slack_apps", `Assoc apps ]) in
+  let second = client_with "client_id" (`String "second") in
+  let apps = [ "A1", client; "A2", second ] in
+  (match read apps with
+   | Error detail -> Alcotest.fail detail
+   | Ok cfg ->
+     Alcotest.(check bool) "the personal login can use one app's client" true
+       (Option.is_some cfg.D.slack && cfg.D.slack = List.assoc_opt "A1" cfg.D.slack_apps));
+  let duplicate = `Assoc [ "slack_apps", `Assoc [ "A1", client; "A2", client ] ] in
+  Alcotest.(check bool) "an app client is exclusive without a personal login too" true
+    (Result.is_error (decode duplicate));
+  let reused = client_with "client_secret_env" (`String "OTHER_SECRET") in
+  Alcotest.(check bool) "a different secret reference cannot give a second app the same client ID"
+    true (Result.is_error (read (apps @ [ "A3", reused ])))
+;;
+
+let invalid_app_clients () =
+  let reject fields =
+    match decode (`Assoc (("slack", client) :: fields)) with
+    | Error _ -> ()
+    | Ok _ -> Alcotest.fail "invalid app clients fell back to the personal login"
+  in
+  let app value = "slack_apps", value in
+  reject [ app `Null ];
+  reject [ app (`List []) ];
+  reject [ app (`Assoc []); app (`Assoc []) ];
+  reject [ app (`Assoc [ "A1", client; "A1", client ]) ];
+  List.iter
+    (fun id -> reject [ app (`Assoc [ id, client ]) ])
+    [ ""; " "; " A1"; "A1 "; "A\000B"; "A/B" ];
+  let first = client_with "client_id" (`String "first") in
+  List.iter
+    (fun invalid -> reject [ app (`Assoc [ "A1", first; "A2", invalid ]) ])
+    [ `Null; client_without "client_id"; client_with "redirect_uri" (`String "")
+    ; client_and "client_id" (`String "other"); client_and "client_secret" (`String "inline")
+    ; client_and "client_secret_file" (`String "/etc/masc/secret")
+    ; client_with "client_secret_env" (`String "not a variable")
+    ]
+;;
+
 let cases member =
   ( member.name
   , [ Alcotest.test_case "absent" `Quick (absent member)
@@ -211,6 +289,11 @@ let () =
     [ cases google
     ; cases github
     ; cases slack
+    ; ( "slack_apps"
+      , [ Alcotest.test_case "independent app and personal clients" `Quick app_clients
+        ; Alcotest.test_case "each Keeper app has its own client ID" `Quick distinct_apps_require_distinct_clients
+        ; Alcotest.test_case "invalid or duplicate entries reject the file" `Quick invalid_app_clients
+        ] )
     ; "all", [ Alcotest.test_case "all members" `Quick both_members ]
     ]
 ;;

@@ -1,5 +1,8 @@
 import { serializeConfigValue, type ConfigFieldSpec } from '../../api/config-schema'
 
+/** The model order a Keeper goes by, as the schema of a Keeper names it. */
+export const KEEPER_ORDER_FIELD = 'runtime.assignments.runtime'
+
 // Retain the operator's text when a list is switched off, including a typed
 // empty list. Only the declaration below goes into a patch.
 export interface KeeperFieldDraft {
@@ -41,8 +44,12 @@ export function optionalKeeperScalar(field: ConfigFieldSpec): boolean {
     case 'keeper.max_context_override':
     case 'keeper.sandbox_image':
     case 'keeper.microvm_backend':
+    case 'keeper.microvm_memory':
+    case 'keeper.microvm_cpus':
     case 'keeper.network_mode':
     case 'keeper.remote_endpoint':
+    case 'keeper.observation_run':
+    case 'keeper.telemetry_feedback_window_hours':
     case 'keeper.tools.native':
       return true
     default: return false

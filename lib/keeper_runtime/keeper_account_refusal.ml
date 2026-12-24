@@ -21,6 +21,7 @@ type t =
   | Authorization_not_bootstrapped
   | Account_home_unresolved
   | Account_home_invalid
+  | Account_home_unusable
   | Key_unusable of key_unusable_reason
   | Host_account_refused
   | Client_needs_native_tools
@@ -44,6 +45,7 @@ let all =
   ; Authorization_not_bootstrapped
   ; Account_home_unresolved
   ; Account_home_invalid
+  ; Account_home_unusable
   ; Key_unusable Key_missing
   ; Key_unusable Path_not_absolute
   ; Key_unusable Not_a_regular_file
@@ -56,7 +58,7 @@ let all =
 ;;
 
 let candidate_local = function
-  | Client_needs_native_tools -> true
+  | Client_needs_native_tools | Account_home_unusable -> true
   | Native_posture_not_permitted
   | Access_not_published | Operator_turn_refused | Authorization_zone_uncertain
   | Channel_not_allowed | Caller_not_authorized | Pat_expired | Pat_scope_not_explicit
@@ -92,6 +94,7 @@ let to_wire = function
   | Authorization_not_bootstrapped -> "authorization_not_bootstrapped"
   | Account_home_unresolved -> "account_home_unresolved"
   | Account_home_invalid -> "account_home_invalid"
+  | Account_home_unusable -> "account_home_unusable"
   | Key_unusable reason -> "key_unusable:" ^ key_unusable_reason_to_wire reason
   | Host_account_refused -> "host_account_refused"
   | Client_needs_native_tools -> "client_needs_native_tools"
@@ -142,6 +145,8 @@ let to_string = function
     "The home directory of the provider account could not be resolved."
   | Account_home_invalid ->
     "The provider account home configuration did not match the authorized account."
+  | Account_home_unusable ->
+    "The config.toml of the Codex home of the provider account cannot be used."
   | Key_unusable reason -> key_unusable_reason_to_string reason
   | Host_account_refused ->
     "Multi-account mode does not share host provider accounts."

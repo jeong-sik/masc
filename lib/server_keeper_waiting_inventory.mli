@@ -52,7 +52,6 @@ type waiting_source =
   | Chat_operation_queued
   | Chat_operation_running
   | Hitl_pending
-  | Fusion_running
   | Schedule_waiting
   | Owner_shutdown
   | Operator_pending_confirm
@@ -67,7 +66,6 @@ type wake_producer =
   | Board_attention_judge
   | Keeper_owner_actor
   | Keeper_supervisor
-  | Fusion_sink
   | Connector_attention_hook
   | Hitl_resolution_hook
   | Keeper_ask_answer
@@ -80,7 +78,6 @@ type wake_producer =
   | Keeper_delegate
   | Keeper_composition
   | Keeper_fork
-  | Keeper_job
   | Keeper_check_run
   | Patchbay_runtime
   | Read_model_reader
@@ -107,7 +104,6 @@ type next_action =
   | Inspect_keeper_shutdown_record
   | Operator_resolve_hitl
   | Repair_external_attention_store
-  | Await_fusion_completion
   | Operator_confirm_action
   | Repair_schedule_ledger
   | Repair_operator_pending_confirms

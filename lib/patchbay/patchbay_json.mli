@@ -8,9 +8,6 @@
 val ( let* ) : ('a, 'e) result -> ('a -> ('b, 'e) result) -> ('b, 'e) result
 val ( let+ ) : ('a, 'e) result -> ('a -> 'b) -> ('b, 'e) result
 
-val json_kind : Yojson.Safe.t -> string
-(** The JSON kind's name, for an error message. *)
-
 val expect_json_assoc :
   ctx:string -> Yojson.Safe.t -> ((string * Yojson.Safe.t) list, string) result
 

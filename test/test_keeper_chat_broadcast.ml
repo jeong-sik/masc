@@ -124,7 +124,7 @@ let test_projection_opens_a_message_per_response () =
   Alcotest.(check (list string)) "the turn's end closes the open message"
     [ "6:0 TEXT_MESSAGE_END " ^ scoped; "6:1 masc.KEEPER_TURN_FINISHED -" ]
     (frame_summary (state, finished));
-  let closed, _ = project ~seq:6 state (E.Event_error { message = "failed" }) in
+  let closed, _ = project ~seq:6 state (E.event_error "failed") in
   Alcotest.(check (list string)) "text after the turn closed has no frame" []
     (frame_summary (project ~seq:7 closed (E.Text_delta {text="late"; response=observed})))
 
@@ -236,7 +236,7 @@ let test_projection_closes_open_items () =
     (without_positions (frame_summary (project ~seq:6 state retry)));
   Alcotest.(check (list string)) "a failed turn closes them before masc.KEEPER_TURN_FAILED"
     (open_items @ [ "masc.KEEPER_TURN_FAILED -" ])
-    (without_positions (frame_summary (project ~seq:6 state (E.Event_error { message = "failed" }))));
+    (without_positions (frame_summary (project ~seq:6 state (E.event_error "failed"))));
   let finished, frames = project ~seq:6 state (E.Run_finished { run_id = "run-6" }) in
   Alcotest.(check (list string)) "a finished turn closes them before masc.KEEPER_TURN_FINISHED"
     (open_items @ [ "masc.KEEPER_TURN_FINISHED -" ])
@@ -329,7 +329,7 @@ let test_tool_event_outside_a_turn_gets_no_frame () =
            (E.Run_started { run_id = "run-5"; thread_id = "keeper-consumer:fixture-keeper" }))
   in
   drops_tool_event (fst (project ~seq:11 started (E.Run_finished { run_id = "run-5" })));
-  drops_tool_event (fst (project ~seq:11 started (E.Event_error { message = "failed" })))
+  drops_tool_event (fst (project ~seq:11 started (E.event_error "failed")))
 
 let test_tool_result_ready_projection_has_exact_identity () =
   let state, _ =

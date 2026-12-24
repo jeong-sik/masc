@@ -10,6 +10,10 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 
 # RFC: Slack 앱 하나가 Keeper 하나의 에이전트가 된다
 
+> 2026-12-22 운영 규칙은 [Keeper별 앱과 권한](../guides/slack-keeper-app.ko.md)을 따른다.
+> `3.3 중지와 `3.5 평가는 현재 앱에서 등록된 주인이 누른 경우에만 반영한다.
+> 중지 시 같은 워크스페이스와 스레드에서 누르기 전에 주인이 요청한 작업만 취소한다.
+
 12-11 운영자가 Slack 에이전트 앱(`agent_view`)을 새로 만들었다.
 그 앱에 DM 을 보내면 masc 는 메시지를 받고도 Keeper 에게 넘기지 않는다.
 연결이 채널 ID 단위라서, 사람마다 다른 DM 채널(`D…`)은 연결되지 않은 채널로 버려진다.
@@ -85,7 +89,7 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
   - 사람이 쓴 메시지: `subtype` 이 없거나 `file_share`·`thread_broadcast`·`me_message` 다. Socket Mode 해석이 이 분류 함수를 쓴다.
   - 나머지(`message_changed`, `message_deleted`, `bot_message`, 입퇴장 등)는 `Ignored_event` 로 ack 하고 끝낸다.
 - `channel_type` 을 닫힌 합으로 읽는다: `Channel | Group | Im | Mpim | App_home`. 필드가 없으면 `None` 이고 채널 메시지로 다룬다.
-- `Im` 메시지는 트리거 정책 `user_only:<id>` 일 때만 그 사람으로 거른다. 다른 정책(`mention_only`, `mention_or_thread`, `all`)에서는 언제나 턴을 시작한다. 그 앱에게 직접 보낸 말이기 때문이다.
+- `Im` 메시지는 어느 트리거 정책(`mention_only`, `mention_or_thread`, `all`)에서나 턴을 시작한다. 그 앱에게 직접 보낸 말이기 때문이다.
 - 주의 등급(urgency)은 `Direct_message` 다(`keeper_external_attention.mli:53`).
 - 자기 메시지를 거르는 지금 검사(`server_slack_in_process_gateway.ml:493-497` 의 `bot_id`)는 이 `Im` 규칙보다 앞에 그대로 둔다. Keeper 가 DM 에 쓴 답이 사람 메시지로 돌아와 턴을 다시 여는 일이 없다.
 - 다시 넣는 길(`recover_triggered`)은 원래 이벤트를 되살릴 때 대화 종류와 감싸개의 팀을 다시 온 이벤트에서 읽는다. 같은 Slack 메시지라 값이 같다. 그래서 저장된 `Surface_ref.Slack` 에 대화 종류를 더하지 않는다.
@@ -168,7 +172,7 @@ A 가 DM 으로 한 말은 Keeper 의 기억과 대화 기록에 남고, B 와 �
 운영자는 이것을 나누지 않기로 정했다(12-11). Slack 에이전트도 그냥 Keeper 다.
 
 - DM 기록을 사람마다 나누는 코드는 만들지 않는다. 나눠도 Keeper 기억(Memory)은 하나라서 반쪽짜리 분리가 된다.
-- 한 사람만 쓰게 하려면 트리거 정책 `user_only:<Slack 사용자 ID>` 를 쓴다(§3.2).
+- 한 사람만 쓰게 하려면 그 앱의 주인만 등록하고 손님을 초대하지 않는다. 트리거 정책은 모든 앱이 같이 쓰는 값이라 사람을 적지 않는다.
 
 ### 3.7 사용자 범위 검색 도구는 따로 정한다
 
@@ -194,7 +198,7 @@ A 가 DM 으로 한 말은 Keeper 의 기억과 대화 기록에 남고, B 와 �
 ## 4. 하지 않는 것
 
 - `assistant_view`, `assistant.threads.*`, `assistant_thread_started` 는 다루지 않는다.
-- 추천 질문을 API 로 바꾸는 기능(`setSuggestedPrompts`)은 넣지 않는다. manifest 의 고정 질문 4개로 시작한다.
+- 추천 질문을 API 로 바꾸는 기능(`setSuggestedPrompts`)은 넣지 않는다. manifest 의 고정 질문을 쓴다. 고정 질문이 있는 앱에서는 Slack 이 `thread_ts` 없는 호출을 [`static_prompts_configured`](https://docs.slack.dev/reference/methods/assistant.threads.setSuggestedPrompts/) 로 거절한다.
 - 대화 제목을 masc 가 바꾸는 기능(`agents.sessions.rename`)은 넣지 않는다.
 - 봇 토큰으로 채널 기록을 마음대로 읽는 도구는 만들지 않는다. 묻는 사람이 못 보는 채널을 Keeper 를 통해 읽게 되기 때문이다.
 

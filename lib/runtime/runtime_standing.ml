@@ -7,8 +7,13 @@ module Window = Runtime_quota_window
 
 type standing = float L.standing
 
-(* When each fact about the account was last noted. A missing key is not
-   here: the configuration says it, and no call notes it. *)
+type declared_credential =
+  | Usable
+  | No_key
+  | No_login
+
+(* When each fact about the account was last noted. What the configuration
+   alone says of the credential is not here: no call notes it. *)
 type noted =
   { credential : float option
   ; payment : float option
@@ -18,7 +23,7 @@ type noted =
 
 type scope_reading =
   { usage : Runtime_provider_usage_window.scope_state
-  ; key_missing : bool
+  ; declared : declared_credential
   ; noted : noted
   ; rest : float L.scope_rest option
   ; quota_rest : Window.spent option
@@ -46,18 +51,24 @@ let read_noted ~scope unanswered =
        | L.Scope_window -> { noted with window = later noted.window at })
     refused unanswered
 
-let read_scope ~now ~key_missing ~scope =
+let read_scope ~now ~credential ~scope =
   let { Window.spent; unanswered } = Window.read ~scope ~now in
   { usage = Runtime_provider_usage_window.state ~scope
-  ; key_missing
+  ; declared = credential
   ; noted = read_noted ~scope unanswered
   ; rest = Option.map Window.standing_rest spent
   ; quota_rest = spent
   }
 
-let facts { key_missing; noted; _ } =
-  { L.af_key_missing = key_missing
-  ; af_credential_refused = Option.is_some noted.credential
+let facts { declared; noted; _ } =
+  let no_key, no_login =
+    match declared with
+    | Usable -> false, false
+    | No_key -> true, false
+    | No_login -> false, true
+  in
+  { L.af_key_missing = no_key
+  ; af_credential_refused = no_login || Option.is_some noted.credential
   ; af_payment_refused_undated = Option.is_some noted.payment
   ; af_quota_refused_undated = Option.is_some noted.window
   ; af_every_request_refused = Option.is_some noted.every_request
@@ -107,12 +118,12 @@ type runtime_reading =
 let reader ~now ~rest_sec =
   let module Scopes = Window.Scope_table in
   let scopes = Scopes.create 8 in
-  fun ~key_missing ~scope candidate ->
+  fun ~credential ~scope candidate ->
     let reading =
       match Scopes.find_opt scopes scope with
-      | Some reading -> { reading with key_missing }
+      | Some reading -> { reading with declared = credential }
       | None ->
-        let reading = read_scope ~now ~scope ~key_missing in
+        let reading = read_scope ~now ~scope ~credential in
         Scopes.add scopes scope reading;
         reading
     in

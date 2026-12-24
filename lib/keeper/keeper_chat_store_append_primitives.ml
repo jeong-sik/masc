@@ -7,7 +7,7 @@ let append_line_once path ~provenance ~row_id line =
   | Keeper_chat_delivery_identity.Autonomous_turn _ ->
     Error "autonomous turn rows require the binding-aware batch writer"
   | Keeper_chat_delivery_identity.Operation _ | Operation_checkpoint _ | Operation_native _
-  | Fusion_run _ | Workspace_message _ | Connector_message _ | Approval_lifecycle _
+  | Workspace_message _ | Connector_message _ | Approval_lifecycle _
   | Operator_reply _ ->
   match
     update_indexed_transcript path (fun index ->

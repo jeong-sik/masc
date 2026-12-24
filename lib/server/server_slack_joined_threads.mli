@@ -2,7 +2,7 @@
     a-keeper-has-its-own-slack-app §3.5, the second way to join).
 
     The Keeper's attention log is the authority: a [triggered] Slack row whose
-    channel and thread root match. This table is derived from it and only
+    registration, channel and thread root match. This table is derived from it and only
     saves reading the log again. The first question about a Keeper reads its
     whole log; afterwards every triggered row the gateway writes is added
     here. The
@@ -19,9 +19,18 @@ val admission_route : Keeper_external_attention.item -> (admission_route, string
     [Error]. *)
 
 type thread = {
+  registration : string option;
   channel_id : string;
   root_ts : string;  (** The thread's first message: [thread_ts], or the message's own [ts] when it starts the thread. *)
 }
+
+val admission_key : string
+val admission_fields :
+  (string * string) list ->
+  (((string * Yojson.Safe.t) list * string option) option, string) result
+(** Decode the single private admission record. The registration is absent
+    on legacy rows and in the test operator environment. Never use an
+    unregistered row to establish a registered app's thread. *)
 
 val joined : base_dir:string -> keeper_name:string -> thread -> (bool, string) result
 (** [Error] when the Keeper's attention log cannot be read in full. Nothing is

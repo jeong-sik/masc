@@ -2,10 +2,17 @@
 
 open Masc_tui_core
 open Masc_tui_protocol
+open Wire_models
 open Wire_models_write
 
 val keepers : int -> Say.t
 (** [Keeper 34명]. *)
+
+val moved_keepers : string list -> Say.t
+(** The Keepers as what a sentence moves: [Keeper 2명을], or one by its name. *)
+
+val keepers_stay : Say.t
+(** Of a new order that no Keeper goes to by itself. *)
 
 val jobs : int -> Say.t
 (** [내부 작업 2개]. *)
@@ -14,8 +21,12 @@ val users : walkers:int -> followers:int -> Say.t option
 (** The Keepers and the jobs an order serves, as the subject of a sentence.
     [None] when there are none. *)
 
-val step : Wire_models.t -> owner -> int -> Say.t option
-(** Who calls the step at this place (from 0), and when. *)
+val step : Wire_models.t -> elsewhere:bool -> owner -> int -> Say.t option
+(** Who calls the step at this place (from 0), and when. [elsewhere] when more
+    than this step changes with it. *)
+
+val fusion : order list -> Say.t list
+(** The seats of Fusion that use one of these orders. *)
 
 type places = {
   steps : Models_edit.at list;  (** Every step that calls the model. *)
@@ -24,4 +35,14 @@ type places = {
 }
 
 val places : Wire_models.t -> service:string -> model:string -> places
+
+val released : Models_drop.tense -> Wire_models.t -> Say.t list
+(** How many Keepers lose a choice of their own to an order for everybody. The settings
+    are those from before it. *)
+
+val along : Wire_models.t -> Models_edit.t -> Say.t list
+(** What a change of a menu does, when what it is chosen by does not say so: the
+    Keepers it moves, whether it changes the default order, and what an account that
+    is kept aside is for. *)
+
 val choice : Wire_models.t -> Models_choice.t -> Models_items.line -> Say.t list

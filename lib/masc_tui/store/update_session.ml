@@ -18,11 +18,10 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
     Model.t =
   let m, keep_setup_login =
     match m.runtime.setup_login with
-    | Some { login_owner = owner; login_receipt = { login_id; _ } }
-      when Rbac_policy.can_fetch_get session (Cmd.Get_setup_login_status { owner; login_id }) ->
+    | Some { login_id; _ }
+      when Rbac_policy.can_fetch_get session (Cmd.Get_setup_login_status { login_id }) ->
         m, true
-    | Some { login_receipt = { login_id; _ }; _ } ->
-        close_setup_login_input ~login_id m, false
+    | Some { login_id; _ } -> close_setup_login_input ~login_id m, false
     | None -> m, false
   in
   let can_answer_ask =
@@ -127,7 +126,6 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           m.runtime with
           exact_lane_runs = Observed.unreported;
           exact_run_detail = Observed.unreported;
-          runtime_config_raw = Observed.unreported;
           models = Models_store.empty;
           setup_inventory = Observed.unreported;
           runtime_metrics = Observed.unreported;
@@ -153,6 +151,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           presets_listing = Observed.unreported;
           presets_auth_denied = false;
           preset_detail = Observed.unreported;
+          preset_restore = None;
           runtime_params = Observed.unreported;
           addon_declaration_doc = Observed.unreported;
           addon_slice = Observed.unreported;
@@ -222,10 +221,10 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
       if Rbac.can_admin session then m.knowledge
       else
         {
-          (Knowledge_store.clear_pending_wiki_edit m.knowledge) with
+          (Knowledge_documents_store.clear_pending_wiki_edit m.knowledge) with
           wiki_edit_base = None;
-          keeper_memory_facts = Knowledge_store.String_map.empty;
-          keeper_memory_activity = Knowledge_store.String_map.empty;
+          keeper_memory_facts = Knowledge_state.String_map.empty;
+          keeper_memory_activity = Knowledge_state.String_map.empty;
           keeper_memory_journal = Observed.unreported;
           artifact_checks = Observed.unreported;
         }
@@ -234,7 +233,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
       if Rbac.is_allowed session Rbac.Member_read then k1
       else
         {
-          (Knowledge_store.clear_artifact_doc_tabs k1) with
+          (Knowledge_documents_store.clear_artifact_doc_tabs k1) with
           active_artifact_detail = Observed.unreported;
           active_artifact_detail_target = None;
           pending_artifact_revision = None;
@@ -315,7 +314,7 @@ let clear_auth_gate_overlay = function
 let purge_session_scoped_state (m : Model.t) : Model.t =
   let fleet =
     {
-      Fleet_store.empty with
+      Fleet_state.empty with
       fleet_mode = m.fleet.fleet_mode;
       chat_origin_mode = m.fleet.chat_origin_mode;
       chat_tools_mode = m.fleet.chat_tools_mode;
@@ -334,7 +333,7 @@ let purge_session_scoped_state (m : Model.t) : Model.t =
   in
   let knowledge =
     {
-      Knowledge_store.empty with
+      Knowledge_state.empty with
       active_tab = m.knowledge.active_tab;
       board_signal_only = m.knowledge.board_signal_only;
       board_sort_by = m.knowledge.board_sort_by;

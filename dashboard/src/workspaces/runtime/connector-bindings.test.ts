@@ -2,18 +2,24 @@ import { describe, expect, it } from 'vitest'
 import {
   bindRequestBody,
   canSubmitBind,
-  emptyBindForm,
-  stanceLabel,
-  targetLabel,
   unbindRequestBody,
+  type BindForm,
 } from './connector-bindings'
 
-const discordForm = {
-  ...emptyBindForm({ connector_id: 'discord', targets: [] }),
+const discordForm: BindForm = {
+  connectorId: 'discord',
+  shape: 'discord',
+  targetKind: 'channel',
+  targetId: '',
   keeperName: ' luna ',
+  trigger: '',
+  triggerUserId: '',
+  unmentioned: 'passive',
 }
-const channelForm = {
-  ...emptyBindForm({ connector_id: 'telegram', targets: null }),
+const channelForm: BindForm = {
+  ...discordForm,
+  connectorId: 'telegram',
+  shape: 'channel_only',
   targetId: ' C1 ',
   keeperName: 'luna',
 }
@@ -72,6 +78,17 @@ describe('canSubmitBind', () => {
     expect(canSubmitBind({ ...discordForm, targetId: '1001' })).toBe(true)
     expect(canSubmitBind({ ...discordForm, targetId: '  ', keeperName: 'luna' })).toBe(false)
   })
+
+  it.each(['0', '01', 'C1', '-1', '18446744073709551616'])('rejects %s for Discord targets and users', (id) => {
+    expect(canSubmitBind({ ...discordForm, targetId: id })).toBe(false)
+    expect(canSubmitBind({ ...discordForm, targetKind: 'server', targetId: id })).toBe(false)
+    expect(canSubmitBind({ ...discordForm, targetId: '1001', trigger: 'user_only', triggerUserId: id })).toBe(false)
+  })
+
+  it('preserves the full ID range and leaves channel-only IDs opaque', () => {
+    expect(canSubmitBind({ ...discordForm, targetId: ' 18446744073709551615 ', trigger: 'user_only', triggerUserId: ' 1 ' })).toBe(true)
+    expect(canSubmitBind(channelForm)).toBe(true)
+  })
 })
 
 describe('unbindRequestBody', () => {
@@ -80,15 +97,8 @@ describe('unbindRequestBody', () => {
       unbindRequestBody({ target_kind: 'server', target_id: '2002', keeper_name: 'beta', trigger: null, unmentioned: 'wake' }),
     ).toEqual({ target_kind: 'server', target_id: '2002', keeper_name: 'beta' })
     expect(unbindRequestBody({ channel_id: '1001', keeper_name: 'alpha' })).toEqual({ channel_id: '1001', keeper_name: 'alpha' })
-  })
-})
-
-describe('labels', () => {
-  it('tells a server from a channel and shows the stance', () => {
-    expect(targetLabel('server', '2002')).toBe('서버 2002')
-    expect(targetLabel('channel', '1001')).toBe('채널 1001')
-    expect(stanceLabel({ trigger: null, unmentioned: 'wake' })).toBe('트리거 커넥터 설정 · 멘션 없는 글도 Keeper에게 알림')
-    expect(stanceLabel({ trigger: 'all', unmentioned: 'ignore' })).toBe('트리거 all · 멘션 없는 글은 버림')
-    expect(stanceLabel({ trigger: null, unmentioned: 'passive' })).toBe('트리거 커넥터 설정 · 멘션 없는 글은 기록만')
+    expect(
+      unbindRequestBody({ target_kind: 'server', target_id: 'G1', keeper_name: 'beta', trigger: 'user_only:0', unmentioned: 'ignore' }),
+    ).toEqual({ target_kind: 'server', target_id: 'G1', keeper_name: 'beta' })
   })
 })

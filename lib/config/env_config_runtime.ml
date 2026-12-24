@@ -9,7 +9,7 @@ module Keeper_oauth = struct
 
   (* Registered as Toml_only. These names identify slots in the boot store. *)
   let setting get shipped field =
-    let toml_key = "keeper_oauth." ^ field in
+    let toml_key = Runtime_toml_namespace.path Keeper_oauth field in
     let store_name = "MASC_KEEPER_OAUTH_" ^ String.uppercase_ascii field in
     { store_name; toml_key; read = (fun () -> get ~default:(shipped toml_key) store_name) }
   ;;
@@ -90,7 +90,7 @@ module Mcp_client_config = struct
 
   (* Registered as Toml_only. These names identify slots in the boot store. *)
   let text ~store_name field =
-    let toml_key = "mcp_client." ^ field in
+    let toml_key = Runtime_toml_namespace.path Mcp_client field in
     { store_name
     ; toml_key
     ; read = (fun () -> get_string ~default:(Shipped_runtime_toml.string toml_key) store_name)
@@ -230,6 +230,20 @@ module Voice = struct
          ~default:(Shipped_runtime_toml.float audio_test_tone_timeout_toml_key)
          audio_test_tone_timeout_env)
 end
+
+let positive_float ~env_name ~toml_key =
+  let value = get_float ~default:(Shipped_runtime_toml.float toml_key) env_name in
+  if Float.is_finite value && value > 0.0
+  then value
+  else
+    raise
+      (Config_error
+         (Printf.sprintf
+            "invalid config %s (%s)=%g (expected positive finite float)"
+            env_name
+            toml_key
+            value))
+;;
 
 let positive_int ~env_name ~toml_key =
   let value = get_int ~default:(Shipped_runtime_toml.int toml_key) env_name in
@@ -436,6 +450,14 @@ module Transport = struct
     | None -> Shipped_runtime_toml.string host_toml_key
   ;;
 
+  let connector_preview_interval_store_name = "MASC_CONNECTOR_PREVIEW_INTERVAL_SEC"
+  let connector_preview_interval_toml_key = Runtime_toml_namespace.path Transport "connector_preview_interval_sec"
+
+  let connector_preview_interval_sec () =
+    positive_float ~env_name:connector_preview_interval_store_name
+      ~toml_key:connector_preview_interval_toml_key
+  ;;
+
   let max_body_bytes_env = "MASC_MAX_BODY_BYTES"
   let max_body_bytes_toml_key = "transport.max_body_bytes"
 
@@ -483,20 +505,6 @@ end
 (** {1 Shutdown} *)
 
 module Shutdown = struct
-  let positive_float ~env_name ~toml_key =
-    let value = get_float ~default:(Shipped_runtime_toml.float toml_key) env_name in
-    if Float.is_finite value && value > 0.0
-    then value
-    else
-      raise
-        (Config_error
-           (Printf.sprintf
-              "invalid config %s (%s)=%g (expected positive finite float)"
-              env_name
-              toml_key
-              value))
-  ;;
-
   let notify_delay_sec_env = "MASC_SHUTDOWN_NOTIFY_DELAY"
   let notify_delay_sec_toml_key = "shutdown.notify_delay_sec"
 
@@ -740,7 +748,6 @@ module Dashboard = struct
   let keeper_action_stale_env = "MASC_DASHBOARD_KEEPER_ACTION_STALE_SEC"
   let keeper_action_stale_toml_key = "dashboard.keeper_action_stale_sec"
 
-  (** Keeper action-age threshold (seconds). *)
   let keeper_action_stale_sec () =
     get_float
       ~default:(Shipped_runtime_toml.float keeper_action_stale_toml_key)
@@ -766,82 +773,7 @@ module Dashboard = struct
       activity_summary_rows_env
   ;;
 
-  (** Dashboard shell-cache pre-warm timeouts.
-
-      The pre-warm fires once on server bootstrap. It is wrapped in two
-      nested timeouts: the inner
-      [Dashboard_cache.get_or_compute_with_timeout] budget covers the
-      compute step only, while the outer [Eio.Time.with_timeout] also
-      covers cache lookup, mutex contention and surrounding bookkeeping.
-      The outer budget MUST strictly exceed the inner budget so the inner
-      reports "compute timeout" rather than the fiber being killed by
-      the outer wrapper. The shipped 30/35 split preserves the 5s
-      headroom that the inline literals encoded.
-
-      Previously hardcoded as inline literals at
-      [server_dashboard_http_execution_surfaces.ml:7] (30.0) and
-      [server_runtime_bootstrap.ml:1686] (35.0). On slow-disk or
-      contended deployments the pre-warm dropped silently and the
-      dashboard rendered cold — operators had no env to raise the
-      ceiling without a rebuild ("기다려야 할 부분을 안 기다리는"
-      pattern). *)
-  let shell_prewarm_inner_timeout_env = "MASC_DASHBOARD_SHELL_PREWARM_TIMEOUT_SEC"
-  let shell_prewarm_inner_timeout_toml_key = "dashboard.shell_prewarm_inner_timeout_sec"
-
-  let shell_prewarm_inner_timeout_sec () =
-    Float.max 1.0
-      (get_float
-         ~default:(Shipped_runtime_toml.float shell_prewarm_inner_timeout_toml_key)
-         shell_prewarm_inner_timeout_env)
-
-  let shell_prewarm_outer_timeout_env = "MASC_DASHBOARD_SHELL_PREWARM_OUTER_TIMEOUT_SEC"
-  let shell_prewarm_outer_timeout_toml_key = "dashboard.shell_prewarm_outer_timeout_sec"
-
-  let shell_prewarm_outer_timeout_sec () =
-    Float.max 5.0
-      (get_float
-         ~default:(Shipped_runtime_toml.float shell_prewarm_outer_timeout_toml_key)
-         shell_prewarm_outer_timeout_env)
-
-  (** Execution surface compute timeout (light + parameterized).
-
-      Wraps two [Dashboard_cache.get_or_compute_with_timeout] sites at
-      [server_dashboard_http_execution_surfaces.ml:437,449] (execution
-      light/parameterized). The shipped 120s preserves the inline literals.
-      Floor 5s ensures the budget can complete a typical projection
-      hydration even under aggressive operator override. *)
-  let execution_timeout_env = "MASC_DASHBOARD_EXECUTION_TIMEOUT_SEC"
-  let execution_timeout_toml_key = "dashboard.execution_timeout_sec"
-
-  let execution_timeout_sec () =
-    Float.max 5.0
-      (get_float
-         ~default:(Shipped_runtime_toml.float execution_timeout_toml_key)
-         execution_timeout_env)
-
-  (** Execution-trust surface compute timeout.
-
-      Wraps [Dashboard_cache.get_or_compute_with_timeout] at
-      [server_dashboard_http_execution_surfaces.ml:463] (execution-trust
-      score). The shipped 30s preserves the inline literal. Smaller than
-      [execution_timeout_sec] because the trust projection is
-      intentionally lighter — keeping the split visible lets operators
-      diagnose when trust scoring is the bottleneck vs. the full
-      execution surface. *)
-  let execution_trust_timeout_env = "MASC_DASHBOARD_EXECUTION_TRUST_TIMEOUT_SEC"
-  let execution_trust_timeout_toml_key = "dashboard.execution_trust_timeout_sec"
-
-  let execution_trust_timeout_sec () =
-    Float.max 1.0
-      (get_float
-         ~default:(Shipped_runtime_toml.float execution_trust_timeout_toml_key)
-         execution_trust_timeout_env)
-
-  (** Shell render compute timeout (full path).
-
-      Used by [Dashboard_cache.get_or_compute_with_timeout] for the full
-      shell render. The shipped 16s preserves the pre-extraction literal at
-      [server_dashboard_http_core.ml:790]. *)
+  (** Seconds one build of the Shell snapshot may take. *)
   let shell_timeout_env = "MASC_DASHBOARD_SHELL_TIMEOUT_SEC"
   let shell_timeout_toml_key = "dashboard.shell_timeout_sec"
 
@@ -850,59 +782,6 @@ module Dashboard = struct
       (get_float
          ~default:(Shipped_runtime_toml.float shell_timeout_toml_key)
          shell_timeout_env)
-
-  (** Shell render compute timeout (light path).
-
-      Shipped as 8s. Must remain strictly less than [shell_timeout_sec] so
-      the split-budget signal (light vs full) stays meaningful: if a
-      light render takes longer than the full budget, that means light
-      has accidentally taken on full's work. Floor clamps at 0.5s to
-      keep the comparison meaningful even under operator override. *)
-  let shell_light_timeout_env = "MASC_DASHBOARD_SHELL_LIGHT_TIMEOUT_SEC"
-  let shell_light_timeout_toml_key = "dashboard.shell_light_timeout_sec"
-
-  let shell_light_timeout_sec () =
-    Float.max 0.5
-      (get_float
-         ~default:(Shipped_runtime_toml.float shell_light_timeout_toml_key)
-         shell_light_timeout_env)
-
-  (** Full-health snapshot proactive refresh timeout (seconds).
-
-      Caps a single [/health?full=1] cache refresh attempt in
-      [Server_routes_http_runtime.start_full_health_snapshot_refresh_loop].
-      Default 20s (bumped from 8s) reduces F-6 fan-in tail: make_health_json
-      synchronously fans 17 components, and Team BBBB2 observed 27% tail
-      at 16s live override (307/24h timeouts). Bumping the floor default
-      to 20s is the bridge expected to drop tail to <10% (<50/24h).
-      Floor 1s prevents degenerate operator overrides.
-
-      WORKAROUND: This is a cap raise (§4 anti-pattern signature) accepted
-      as bridge until structural RFC lands (per-component health cache so
-      make_health_json no longer fans 17 sync calls per refresh).
-      Removal target: issue #26875 — the replacement RFC does not exist yet,
-      so the issue is what carries the obligation. A cap raise whose removal
-      target is unnamed does not expire, and the next one cites it as
-      precedent. *)
-  let full_health_refresh_timeout_sec_live () =
-    Float.max 1.0 (Env_setting.Float_knob.get Full_health_refresh_timeout_sec)
-
-  let full_health_refresh_timeout_sec =
-    full_health_refresh_timeout_sec_live ()
-
-  (** Number of consecutive [/health?full=1] cache-refresh failures
-      that must accumulate before
-      [masc_full_health_refresh_critical_total] is incremented exactly
-      once (the counter fires on the edge, not on every subsequent
-      failure).  Default 5 matches the observed "still warming"
-      threshold in production logs where 1-4 transient timeouts
-      typically self-recover.  Floor 1 keeps the counter at least
-      reachable.  *)
-  let full_health_critical_failure_threshold_live () =
-    Stdlib.max 1 (Env_setting.Int_knob.get Full_health_critical_failure_threshold)
-
-  let full_health_critical_failure_threshold =
-    full_health_critical_failure_threshold_live ()
 end
 
 (** {1 Internal Timers and TTLs}
@@ -937,7 +816,7 @@ module Lane_addon_control = struct
   (* A workspace runtime.toml without the key runs with the value in the
      runtime.toml this binary carries, so no value is written in code. It is
      read once, when this module is initialized. *)
-  let shipped_runtime_toml = "runtime.toml"
+  let shipped_runtime_toml = Shipped_runtime_toml.file
 
   let shipped_command_timeout_sec =
     match Embedded_config.read shipped_runtime_toml with

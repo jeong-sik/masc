@@ -13,13 +13,18 @@ type login_clients =
   { google : Masc_domain.login_client option
   ; github : Masc_domain.login_client option
   ; slack : Masc_domain.login_client option
+  ; slack_apps : (string * Masc_domain.login_client) list
   }
 
-let no_login_clients = { google = None; github = None; slack = None }
-
 let login_clients_of (config : Masc_domain.auth_config) =
-  { google = config.google; github = config.github; slack = config.slack }
+  { google = config.google
+  ; github = config.github
+  ; slack = config.slack
+  ; slack_apps = config.slack_apps
+  }
 ;;
+
+let no_login_clients = login_clients_of Masc_domain.default_auth_config
 
 type members =
   { login_clients : login_clients

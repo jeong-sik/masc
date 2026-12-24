@@ -14,7 +14,7 @@ vi.mock('../keepers/create-keeper-modal', () => ({
 }))
 
 const emptyWorkspace: PatchbaySnapshot = {
-  groups: [], refusedGroups: [], unresolvedKeepers: [], patches: [], refusedPatches: [], templates: [],
+  groups: [], refusedGroups: [], unresolvedKeepers: [], patches: [], refusedPatches: [], shutGuestPaths: [], templates: [],
   refusedTemplates: [], availableTools: [], availableAddons: [], outJacks: [], configuredKeeperNames: [],
   goalThroughput: { linkedGoalIds: [] }, passageReadError: null, passageUnreadQueues: [], passageOldestAt: null,
   passageUnreadableLines: null,

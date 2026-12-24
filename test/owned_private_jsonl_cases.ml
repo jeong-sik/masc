@@ -130,6 +130,7 @@ let test_stable_lock_exclusion_and_settlement () = with_root (fun root ->
   write path "{}\n";
   let lock = Fs.private_jsonl_lock_path path in
   let initialized = Atomic.make 0 and settled = Atomic.make 0 in
+  let data_closed = Atomic.make 0 in
   let checked_io = Fs.{
     before_sync_parent=(fun _ ->
       ignore (Atomic.fetch_and_add initialized 1 : int);
@@ -140,13 +141,19 @@ let test_stable_lock_exclusion_and_settlement () = with_root (fun root ->
       if stats.st_dev=lock_stats.st_dev && stats.st_ino=lock_stats.st_ino then (
         ignore (Atomic.fetch_and_add settled 1 : int);
         mutex_held path;
-        check int "real process excluded until stable descriptor closes" 42 (contender lock));
+        (* The lock is released before its descriptor closes, so a forked
+           child's copy of the descriptor cannot keep it. *)
+        check int "real process enters at the stable descriptor's close" 0 (contender lock))
+      else (
+        ignore (Atomic.fetch_and_add data_closed 1 : int);
+        check int "real process excluded at the data descriptor's close" 42 (contender lock));
       Unix.close fd)} in
   let snapshot = Fs.Owned_private_jsonl_for_testing.read ~parent_lstat:Unix.lstat ~io:checked_io
       ~owner_uid:(Unix.geteuid ()) ~ownership_root:root ~permissions:Fs.Owned_regular
       path ~after:None |> require in
   check string "authoritative bytes" "{}\n" snapshot.bytes;
   check int "initialization boundary entered" 1 (Atomic.get initialized);
+  check int "data close boundary entered" 1 (Atomic.get data_closed);
   check int "stable close boundary entered" 1 (Atomic.get settled);
   check int "real process enters after settlement" 0 (contender lock))
 

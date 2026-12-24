@@ -43,6 +43,7 @@ type gateway_event = Discord_gateway_state.dispatched_event =
       ; author_name : string option
       ; guild_nickname : string option
       ; attachments : Discord_gateway_state.inbound_attachment list
+      ; rich_content : Discord_message_body.t
       ; raw_content : string
       ; resolved_mentions : resolved_mention list
       ; bot_user_id : string option
@@ -95,13 +96,15 @@ val run :
   intents:intent list ->
   trigger_policy:(unit -> trigger_policy) ->
   on_event:(gateway_event -> unit) ->
+  on_interaction:(Discord_interaction.t -> unit) ->
   on_ambient:(gateway_event -> unit) ->
   on_phase_change:(unit -> unit) ->
   unit ->
   unit
 (** Connect to Discord Gateway, identify with [intents], dispatch
     events that pass [trigger_policy] to [on_event]. Blocks until
-    [sw] is closed.
+    [sw] is closed or the state machine enters a terminal {!Discord_gateway_state.Failed}
+    state (fatal Discord close code).
 
     [on_ambient] receives [Message_create] events that fail [trigger_policy]
     and all [Reaction_add] events, excluding the bot's own. The consumer
@@ -156,6 +159,7 @@ module For_testing : sig
     }
 
   val run_with_transport :
+    ?hello_timeout_s:float ->
     transport:'conn transport ->
     dispatch_capacity:int ->
     sw:Eio.Switch.t ->
@@ -164,6 +168,7 @@ module For_testing : sig
     intents:intent list ->
     trigger_policy:(unit -> trigger_policy) ->
     on_event:(gateway_event -> unit) ->
+    on_interaction:(Discord_interaction.t -> unit) ->
     on_ambient:(gateway_event -> unit) ->
     on_phase_change:(unit -> unit) ->
     unit ->

@@ -168,7 +168,7 @@ let with_route use =
   Config_dir_resolver.reset ();
   Fun.protect
     ~finally:(fun () ->
-      ignore (Runtime.unpublish_exact_output_registry () : (unit, _) result);
+      ignore (Runtime_exact_output_registry.unpublish () : (unit, _) result);
       Runtime.For_testing.restore runtime;
       Eio_context.restore_state context;
       Server_auth.For_testing.restore_server_state server;
@@ -418,15 +418,64 @@ let test_a_key_makes_an_account () =
     check int "a key where a variable is named" 400 status;
     check bool "it is not said back" false
       (String_util.contains_substring (Yojson.Safe.to_string told) misplaced);
+    let status, told =
+      post ~path:accounts (Printf.sprintf {|{"service": "deepseek", "with": {"key": %s}}|} misplaced)
+    in
+    check int "a key without its quotes" 400 status;
+    check bool "it is not said back either" false
+      (String_util.contains_substring (Yojson.Safe.to_string told) misplaced);
     let status, gone = post (request ~on:(on_disk ()) (Json.member "undo" answer)) in
     check int ("the way back: " ^ Yojson.Safe.to_string gone) 200 status;
     check (list string) "the account is gone" [ "own"; "first" ] (accounts_of (on_disk ()));
     check bool "its key is not" true (Sys.file_exists kept);
-    match texts "warnings" gone with
-    | [ warning ] ->
-      check bool ("the key is told by the name of its account: " ^ warning) true
-        (String_util.contains_substring warning "DeepSeek API")
-    | warnings -> failf "not one warning: %s" (String.concat " | " warnings))
+    check (list string) "it says whose key it is" [ "DeepSeek API" ] (texts "keys_left" gone);
+    check (list string) "and in no sentence of its own" [] (texts "warnings" gone))
+;;
+
+let test_only_a_file_that_holds_a_key_is_told () =
+  with_route (fun { fx; post; on_disk; write; _ } ->
+    let saved changes =
+      let status, answer =
+        post
+          ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx)
+          (request ~on:(on_disk ()) changes)
+      in
+      check int (Yojson.Safe.to_string answer) 200 status;
+      answer
+    in
+    write
+      (file
+       ^ {|
+[providers.spare]
+display-name = "Spare"
+protocol = "claude-code"
+command = "claude"
+credentials = { type = "file", path = "/nowhere/key" }
+
+[providers.helper]
+display-name = "Helper"
+protocol = "acp"
+driver = "antigravity"
+command = "agy"
+credentials = { type = "file", path = "/nowhere/login" }
+
+[runtime.services.claude-code]
+accounts = ["first", "spare"]
+|});
+    let (_ : Yojson.Safe.t) = saved (`List []) in
+    let keys_left account =
+      saved
+        (`List
+            [ `Assoc
+                [ "change", `String "disconnect_account"
+                ; "account", `String account
+                ; "with_steps", `List []
+                ]
+            ])
+      |> texts "keys_left"
+    in
+    check (list string) "the login a client keeps is no key" [] (keys_left "helper");
+    check (list string) "it says whose key it is" [ "Spare" ] (keys_left "spare"))
 ;;
 
 let test_an_address_makes_an_account () =
@@ -464,6 +513,27 @@ let test_an_address_makes_an_account () =
     refused "a server of something else" ~code:"not_a_model_server"
       (at ~key:"not-a-real-key-3" (serve (fun _ _ -> 200, "<html></html>")));
     refused "an address of no server" ~code:"not_a_model_server" (at "ftp://127.0.0.1/"))
+;;
+
+(* An address can hold a password, and can be pasted where the name goes. *)
+let test_a_refused_server_is_not_named_in_the_audit () =
+  with_route (fun ({ base_path; serve; _ } as route) ->
+    let _, _, refused = connecting route in
+    let secret = "not-a-real-key-4" in
+    let address = serve (fun _ _ -> 200, "<html></html>") in
+    refused "a server called by its address" ~code:"not_a_model_server"
+      [ "with", `Assoc [ "address", `String address; "key", `Null ]
+      ; "label", `String ("http://me:" ^ secret ^ "@127.0.0.1/v1")
+      ];
+    check
+      (list (list string))
+      "the audit says that it was a server of their own"
+      [ [ "own-server" ] ]
+      (Masc_test_deps.Audit_rows.read (Workspace.default_config base_path)
+       |> List.filter (Masc_test_deps.Audit_rows.has_action Audit_log.RuntimeConfigWrite)
+       |> List.map (fun (row : Masc_test_deps.Audit_rows.row) -> texts "accounts" row.details));
+    check (list string) "and no file of the workspace holds what was typed" []
+      (holding secret base_path))
 ;;
 
 (* A login somebody made through masc: the folder its client signed in on, and
@@ -527,7 +597,7 @@ let test_a_login_nothing_uses_is_removed () =
           (fun ({ source; _ } : Models_connect_view.found) ->
              match source with
              | Kept_login id -> Some id
-             | Own_login | Environment _ | Local_server -> None)
+             | Own_login _ | Environment _ | Local_server _ -> None)
           found
     in
     check (list string) "it is found on the computer" [ "one" ] (kept ());
@@ -539,11 +609,10 @@ let test_a_login_nothing_uses_is_removed () =
       (list (pair string bool))
       "the audit says which login went"
       [ {|{"client":"claude","account_id":"one"}|}, true ]
-      (Audit_log.read_entries_matching
-         ~keep:(fun (row : Audit_log.audit_entry) ->
-           row.action = Audit_log.Custom "account_home_removed")
-         (Workspace.default_config base_path)
-       |> List.map (fun (row : Audit_log.audit_entry) ->
+      (Masc_test_deps.Audit_rows.read (Workspace.default_config base_path)
+       |> List.filter
+            (Masc_test_deps.Audit_rows.has_action (Audit_log.Custom "account_home_removed"))
+       |> List.map (fun (row : Masc_test_deps.Audit_rows.row) ->
          Yojson.Safe.to_string row.details, row.outcome = Audit_log.Success));
     check string "the settings are as they were" file (on_disk ());
     check int "nor can it go twice" 404 (fst (removing_a_login route "one")))
@@ -773,7 +842,7 @@ let test_an_account_lists_its_models () =
             match path with
             | "/v1/models" ->
               ( 200
-              , {|{"data":[{"id":"tiny","context_length":32768,"supported_parameters":["tools"]},{"id":"plain"}]}|}
+              , {|{"data":[{"id":"tiny","context_length":32768,"supported_parameters":["tools"],"supports_image_input":true},{"id":"plain"}]}|}
               )
             | _ -> 404, "")));
     let status, answer = ask "own" in
@@ -781,11 +850,91 @@ let test_an_account_lists_its_models () =
     check
       string
       "under the version its address leaves out"
-      {|{"models":[{"model":"tiny","window":32768,"takes_tools":true},{"model":"plain","window":null,"takes_tools":null}]}|}
+      {|{"models":[{"model":"tiny","window":32768,"takes_tools":true,"takes_images":true,"efforts":null,"thinking_switch":false},{"model":"plain","window":null,"takes_tools":null,"takes_images":null,"efforts":null,"thinking_switch":false}]}|}
       (Yojson.Safe.to_string answer);
     let status, answer = ask "first" in
     check int "an official client has no list" 400 status;
     check string "and says so" "invalid_request" (code answer))
+;;
+
+(* A service is called over two APIs, and only one has a field for a level. The
+   list of an account goes by its own, as a step that names the account does. *)
+let test_an_account_lists_the_levels_of_a_step_there () =
+  with_variable "MASC_TEST_A_KEY_NOBODY_TAKES" "not-a-real-key"
+  @@ fun () ->
+  with_route (fun { fx; post; write; serve; _ } ->
+    let post = post ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx) in
+    let model = "gpt-oss:20b" in
+    let address =
+      serve (fun path _ ->
+        match path with
+        | "/v1/models" -> 200, Printf.sprintf {|{"data":[{"id":%S}]}|} model
+        | "/api/tags" -> 200, Printf.sprintf {|{"models":[{"name":%S}]}|} model
+        | _ -> 404, "")
+    in
+    let text =
+      Printf.sprintf
+        {|%s
+[providers.ollama_cloud]
+protocol = "openai-compatible-http"
+endpoint = "%s/v1"
+credentials = { type = "env", key = "MASC_TEST_A_KEY_NOBODY_TAKES" }
+
+[providers.ollama_cloud-2]
+protocol = "ollama-http"
+endpoint = "%s"
+catalog-provider = "ollama_cloud"
+credentials = { type = "env", key = "MASC_TEST_A_KEY_NOBODY_TAKES" }
+|}
+        file
+        address
+        address
+    in
+    let listed_by account =
+      write text;
+      let status, answer = post ~path:listed (Printf.sprintf {|{"account":%S}|} account) in
+      check int (Yojson.Safe.to_string answer) 200 status;
+      texts "efforts" Json.(member "models" answer |> index 0)
+    in
+    let is_saved account level =
+      write text;
+      let asked =
+        Printf.sprintf
+          {|[{"change":"set_order","order":"main","max_context":null,"steps":[{"service":"ollama_cloud","model":%S,"effort":%S,"accounts":[%S]},{"service":"own","model":"small"}]}]|}
+          model
+          level
+          account
+      in
+      match post (request ~on:text (changes asked)) with
+      | 200, (_ : Yojson.Safe.t) -> true
+      | 400, answer ->
+        check
+          (list string)
+          (Printf.sprintf "%s at %s is refused for its level" level account)
+          [ "effort_not_taken" ]
+          (List.map code Json.(member "refusals" answer |> to_list));
+        false
+      | status, answer -> failf "%d: %s" status (Yojson.Safe.to_string answer)
+    in
+    let lists =
+      List.map (fun account -> account, listed_by account) [ "ollama_cloud"; "ollama_cloud-2" ]
+    in
+    check int "the two APIs differ" 2 (List.length (List.sort_uniq compare (List.map snd lists)));
+    let module Effort = Llm_provider.Reasoning_effort in
+    (* Over an API [none] is the switch turned off, which is no level. *)
+    let asked = List.filter (fun level -> not (Effort.equal level None_)) Effort.all in
+    List.iter
+      (fun (account, listed) ->
+         List.iter
+           (fun level ->
+              let level = Effort.to_string level in
+              check
+                bool
+                (Printf.sprintf "%s takes %s" account level)
+                (List.mem level listed)
+                (is_saved account level))
+           asked)
+      lists)
 ;;
 
 let () =
@@ -804,7 +953,15 @@ let () =
         ] )
     ; ( "the accounts route"
       , [ test_case "a key makes an account" `Quick test_a_key_makes_an_account
+        ; test_case
+            "only a file that holds a key is told"
+            `Quick
+            test_only_a_file_that_holds_a_key_is_told
         ; test_case "an address makes an account" `Quick test_an_address_makes_an_account
+        ; test_case
+            "a refused server is not named in the audit"
+            `Quick
+            test_a_refused_server_is_not_named_in_the_audit
         ; test_case "a kept login makes an account" `Quick test_a_kept_login_makes_an_account
         ] )
     ; ( "the logins route"
@@ -821,6 +978,10 @@ let () =
             `Quick
             test_an_answer_lifts_the_mark_in_every_order
         ; test_case "an account lists its models" `Quick test_an_account_lists_its_models
+        ; test_case
+            "an account lists the levels of a step there"
+            `Quick
+            test_an_account_lists_the_levels_of_a_step_there
         ] )
     ]
 ;;

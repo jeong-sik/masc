@@ -48,13 +48,14 @@ class CompositionReportTest(unittest.TestCase):
         for name in proof_inventory.CONTROL:
             shutil.copyfile(ROOT / name, root / name)
 
-        def verify(*args, success=True):
+        def verify(*args, success=True, named=""):
             run = subprocess.run(
                 ["bash", root / "proofs/verify.sh", *args],
                 env=dict(os.environ, MASC_ROCQ_DIRECT="1"),
                 capture_output=True, text=True,
             )
             self.assertEqual(run.returncode == 0, success, run.stderr)
+            self.assertIn(named, run.stderr)
             return run.stdout
 
         registry = root / "proofs/suites.tsv"
@@ -76,9 +77,15 @@ class CompositionReportTest(unittest.TestCase):
                 f"From {logical} Require Import Rules.\n"
                 f'Extraction "{suite}_laws.ml" accept.\n')
         registry.write_text("".join(rows[:-1]) + rows[-1].replace("\t1\n", "\t4\n"))
+        # A composition may use one that is registered before it.
+        (root / "proofs/second/Composition.v").write_text(
+            "From Second Require Rules.\n"
+            "Theorem earlier : Second.Rules.accept true = true. Proof. exact Second.Rules.ok. Qed.\n")
         third = root / "proofs/third"
         (third / "Composition.v").write_text(
             "From First Require Rules.\nFrom Second Require Rules.\nFrom Third Require Rules.\n"
+            "From Second Require Composition.\n"
+            "Theorem later : Second.Rules.accept true = true. Proof. exact Second.Composition.earlier. Qed.\n"
             "Module Alias := First.Rules.\n"
             "Theorem proof_pair : True /\\ True.\n"
             "Proof. exact (conj First.Rules.unrelated Second.Rules.unrelated). Qed.\n"
@@ -139,6 +146,25 @@ class CompositionReportTest(unittest.TestCase):
         self.assertEqual(result["uncovered"], [])
         self.assertEqual(result["components"], [["first", "second", "third"]])
         self.assertEqual(result["cross_suite_proofs"][1]["proof"], "Third.Composition.from_statement")
+        # Several suites are checked at the same time. A mistake in any of
+        # them, found at any step, fails the run and names the suite.
+        for suite, name in (("first", "proofs/first/Rules.v"),
+                            ("second", "proofs/second/Composition.v"),
+                            ("third", "lib/third/third_laws.ml")):
+            with self.subTest(changed=name):
+                path = root / name
+                good = path.read_text()
+                path.write_text(good + "Theorem wrong : true = false. Proof. reflexivity. Qed.\n")
+                verify(success=False, named=f"ERROR: proofs/{suite} is not verified")
+                path.write_text(good)
+        # The log of a run that is stopped shows which suites it was at.
+        steps = [line.split(" ", 1) for line in verify().splitlines() if line.startswith(("begin ", "end "))]
+        began, ended = ([step for word, step in steps if word == which] for which in ("begin", "end"))
+        self.assertEqual(sorted(began), sorted(ended))
+        self.assertEqual(sorted(began), sorted(
+            [f"prove_decision proofs/{suite}" for suite in ("first", "second", "third")]
+            + [f"prove_composition proofs/{suite}" for suite in ("second", "third")]
+            + [f"check_suite proofs/{suite}" for suite in ("first", "second", "third")]))
         (root / "lib/first/first_laws.ml").write_text("wrong extraction\n")
         self.assertEqual(verify("--composition", success=False), "")
 

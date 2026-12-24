@@ -14,7 +14,7 @@ Print Assumptions failed_family_actions_reject_judged_family.
 Print Assumptions pending_records_both_ways.
 Print Assumptions candidate_enumerations_complete_and_nodup.
 Print Assumptions partition_settled_absorbing.
-Print Assumptions partition_blocked_absorbing.
+Print Assumptions partition_blocked_only_returns_to_ready.
 Print Assumptions partition_completed_only_settles.
 Print Assumptions partition_failed_only_settles.
 Print Assumptions partition_ready_only_claims_unbound.

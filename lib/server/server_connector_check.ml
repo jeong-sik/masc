@@ -77,7 +77,7 @@ let matches expected actual = Option.fold ~none:true ~some:(String.equal actual)
 let discord ~expected = function
   | Error (D.Http_status {code; _} | Discord_api {http_status=code; _}) -> http code
   | Error (Rate_limited _) -> Rate_limited
-  | Error (Network _) -> Unavailable
+  | Error (Request_refused _ | Network _ | Delivery_withdrawn | Delivery_unverified) -> Unavailable
   | Error (Other _) -> Invalid_response
   | Ok (`Assoc fields) ->
       (match List.assoc_opt "id" fields, List.assoc_opt "bot" fields with
@@ -104,7 +104,7 @@ let slack ~expected ~team = function
        | Rate_limited | Slack_api (Transient "ratelimited") -> Rate_limited
        | Http_status {code; _} -> http code
        | Malformed_response _ -> Invalid_response
-       | Network _ | Server_error _ | Slack_api (Transient _ | Unknown _) -> Unavailable)
+       | Call_withdrawn | Network _ | Server_error _ | Slack_api (Transient _ | Unknown _) -> Unavailable)
   | Ok (bot : S.auth_test_ok) ->
       (match bot.bot_id, bot.team_id with
        | Some bot_id, Some team_id when String.trim bot_id <> "" && String.trim team_id <> ""

@@ -10,19 +10,11 @@ import base64, hashlib, json, os, pathlib, signal, sys
 root = pathlib.Path(__file__).parent
 argv = sys.argv[1:]
 if argv[:2] == ["image", "inspect"]:
+    if (root / "hang-image-inspect").exists():
+        while True: signal.pause()
     if (root / "daemon-unavailable").exists():
         print("fixture daemon unavailable", file=sys.stderr)
         raise SystemExit(7)
-    # Labels are answered for the immutable ID the {{.Id}} read printed, never
-    # for the tag, and every read is recorded.
-    if argv[:4] == ["image", "inspect", "--format", "{{json .Config.Labels}}"]:
-        if argv[4:] != ["sha256:" + "a" * 64]:
-            raise SystemExit(2)
-        with (root / "label-reads").open("a") as reads:
-            reads.write(argv[4] + "\n")
-        labels = root / "image-labels"
-        print(labels.read_text() if labels.exists() else "null")
-        raise SystemExit(0)
     if argv != ["image", "inspect", "--format", "{{.Id}}", "fixture/image"]:
         raise SystemExit(2)
     print("not-an-image-id" if (root / "malformed-image").exists() else "sha256:" + "a" * 64)
@@ -165,6 +157,7 @@ elif action == "start":
     if mode == "stderr":
         sys.stderr.write("container stderr line\r\n")
         sys.stderr.write("x" * 5000 + "\n\n")
+        sys.stderr.write("<3>an error\n<4>a warning\n<6>information\n<8>not a priority\nERROR in words only\n")
         sys.stderr.write("last line without newline")
         sys.stderr.flush()
     for line in sys.stdin:
@@ -374,7 +367,7 @@ let package directory mode : Types.package = {
   id = "worker-test"; revision = "fixture-1"; title = "Worker test";
   ui_category = None; contributions = [ Types.Observe ];
   execution = Types.Container {runtime=Types.Docker;image="fixture/image";
-    resources={cpus=0.5;memory_bytes=67_108_864L;pids=Some 16;max_reply_bytes=4096}; image_label=None};
+    resources={cpus=0.5;memory_bytes=67_108_864L;pids=Some 16;max_reply_bytes=4096}};
   command = [ "observer"; mode ]; directory; skills_directory = None; action_tool = None; state_storage=Types.Ephemeral;tool_invocation=Types.Direct; replacement_check = None; exported_tools = []; outputs = [];
   binding_schema=None;presentation=Masc.Lane_addon_presentation.empty;refresh_policy=Types.Every_hint;
   model_access=Types.Model_disabled; exact_outputs = []; tool_hooks = []; operator_asks = false; web_search = false; worker_service=Types.Mcp_tools;
@@ -550,20 +543,28 @@ let test_container_stderr_is_kept_per_installation () = with_fixture (fun env sw
   let worker = unwrap (start ~installation_id:"stderr-installation" ~instance_id:"stderr-instance"
     env sw dir docker "stderr") in
   let clock = Eio.Stdenv.clock env in
-  let running = stderr_entries clock ~installation_id:"stderr-installation" ~count:2 in
-  check int "a line still open while the worker runs is not logged yet" 2 (List.length running);
+  let running = stderr_entries clock ~installation_id:"stderr-installation" ~count:7 in
+  check int "a line still open while the worker runs is not logged yet" 7 (List.length running);
   unwrap (Worker.stop worker);
   ignore (Worker.await_exit worker : Eio.Process.exit_status);
-  let logged = stderr_entries clock ~installation_id:"stderr-installation" ~count:3 in
+  let logged = stderr_entries clock ~installation_id:"stderr-installation" ~count:8 in
   let detail name (entry : Log.Ring.entry) =
     Yojson.Safe.Util.(member name entry.details) in
   check (list string) "each stderr line is one entry, after its installation"
     ["stderr-installation: container stderr line";
      "stderr-installation: " ^ String.make Masc.Lane_addon_worker_output.max_line_bytes 'x';
+     "stderr-installation: an error";
+     "stderr-installation: a warning";
+     "stderr-installation: information";
+     "stderr-installation: <8>not a priority";
+     "stderr-installation: ERROR in words only";
      "stderr-installation: last line without newline"]
     (List.map (fun (entry : Log.Ring.entry) -> entry.message) logged);
+  check (list string) "a line's level is the priority it names, never its wording"
+    ["INFO"; "INFO"; "ERROR"; "WARN"; "INFO"; "INFO"; "INFO"; "INFO"]
+    (List.map (fun (entry : Log.Ring.entry) -> Log.level_to_string entry.level) logged);
   check (list int) "bytes past the line bound are counted, not kept"
-    [0; 5000 - Masc.Lane_addon_worker_output.max_line_bytes; 0]
+    [0; 5000 - Masc.Lane_addon_worker_output.max_line_bytes; 0; 0; 0; 0; 0; 0]
     (List.map (fun entry -> Yojson.Safe.Util.to_int (detail "dropped_bytes" entry)) logged);
   check bool "every entry names the instance, the engine and the stream" true
     (List.for_all (fun entry ->
@@ -605,7 +606,7 @@ let test_host_result_continuations_cross_the_real_worker_port () = with_fixture 
     (Result.is_error (start_host "host_missing" "missing-host-port"));
   let worker = unwrap (start_host "host" "host-owner") in
   let store = Store.create ~root:(Filename.concat dir "store") in
-  let owner : Delivery.owner = {instance_id="host-owner";
+  let owner : Delivery.owner = {holder=Delivery.Instance "host-owner";
     authority=`Assoc ["grant", `String "original-operator-board-grant"]} in
   let member = Yojson.Safe.Util.member in
   let text key json = member key json |> Yojson.Safe.Util.to_string in
@@ -649,7 +650,7 @@ let test_host_result_continuations_cross_the_real_worker_port () = with_fixture 
       check bool "each nonterminal read progresses" true (next>offset); read next) in
   read 0;
   check string "worker path reassembles the whole original result" bytes (Buffer.contents captured);
-  let other_owner = {owner with instance_id="same-content-owner"} in
+  let other_owner = {owner with holder=Delivery.Instance "same-content-owner"} in
   ignore (decode (Delivery.arguments ~store ~owner:other_owner ~request ~max_bytes:4096 ~result));
   Buffer.clear captured;
   read 0;
@@ -660,7 +661,7 @@ let test_host_result_continuations_cross_the_real_worker_port () = with_fixture 
     Delivery.read ~store ~owner ~request_id:"refused" ~original_request_id ~source_id
       ~sha256:digest ~offset:0 ~max_bytes:4096 in
   check bool "another instance cannot use the digest" true
-    (refused (continuation ~owner:{owner with instance_id="another-instance"} ()));
+    (refused (continuation ~owner:{owner with holder=Delivery.Instance "another-instance"} ()));
   check bool "changed grant authority cannot use the original result" true
     (refused (continuation ~owner:{owner with authority=`Assoc []} ()));
   check bool "another source cannot borrow the original request" true
@@ -669,6 +670,14 @@ let test_host_result_continuations_cross_the_real_worker_port () = with_fixture 
     (refused (continuation ~digest:(String.make 64 '0') ()));
   check bool "an unretained request grants no hash access" true
     (refused (continuation ~original_request_id:"unknown" ()));
+  let kept grant : Delivery.owner = {holder=Delivery.Installation "kept"; authority=`String grant} in
+  let deliver_kept grant = Delivery.arguments ~store ~owner:(kept grant) ~request ~max_bytes:4096 ~result in
+  ignore (decode (deliver_kept "first"));
+  check bool "an installation reads its own result" false (refused (continuation ~owner:(kept "first") ()));
+  check bool "changed grants of one installation cannot use its earlier result" true
+    (refused (continuation ~owner:(kept "second") ()));
+  check bool "the same request is answered again under the changed grants" true
+    (Result.is_ok (deliver_kept "second"));
   let changed : Host.t = Read_records {request_id="page"; source_id="private-board"; start=Masc.Lane_addon_records.From_beginning} in
   check bool "request-id reuse cannot replace its original source" true
     (refused (Delivery.arguments ~store ~owner ~request:changed ~max_bytes:4096 ~result));
@@ -1347,7 +1356,9 @@ let test_world_action_artifact_ingress () = with_fixture (fun env sw dir docker 
   let result = unwrap (Worker.act worker ~arguments:(args "increment")) in
   check bool "package confirmation remains explicit" true
     (result.status = Masc.Lane_addon_action.Package_confirmed);
-  check int "action result retains its artifact row" 1 (List.length result.output.rows);
+  (match result.output with
+   | Some packet -> check int "action result retains its artifact row" 1 (List.length packet.rows)
+   | None -> fail "confirmed action has no observation");
   unwrap (Worker.stop worker);
   check bool "detach preserves retained artifact bytes" true
     (Masc.Lane_addon_store.read_blob store reference = Ok bytes))
@@ -1409,6 +1420,28 @@ let test_image_preview_does_not_create_worker () = with_fixture (fun env _sw dir
   write (Filename.concat dir "daemon-unavailable") "offline";
   check bool "daemon failure stays an error rather than absence" true (Result.is_error (inspect ())))
 
+let test_inspect_image_control_timeout_is_typed () = with_fixture (fun env _sw dir docker ->
+  let marker = Filename.concat dir "hang-image-inspect" in
+  write marker "hang";
+  (match Worker.inspect_image ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec:0.05
+           ~mgr:(Eio.Stdenv.process_mgr env) ~package:(package dir "good")
+           ~docker_command:docker () with
+   | Error (Worker.Control_timed_out { runtime = Types.Docker; operation = "image inspect"; timeout_sec }) ->
+       check (float 0.001) "timeout_sec is carried on Control_timed_out" 0.05 timeout_sec
+   | Error other ->
+       fail ("expected Control_timed_out, got: " ^ Worker.error_to_string other)
+   | Ok _ -> fail "hung image inspect must time out");
+  Sys.remove marker;
+  let unavailable = Filename.concat dir "daemon-unavailable" in
+  write unavailable "offline";
+  (match Worker.inspect_image ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
+           ~mgr:(Eio.Stdenv.process_mgr env) ~package:(package dir "good")
+           ~docker_command:docker () with
+   | Error (Worker.Docker_failed { operation = "image inspect"; _ }) -> ()
+   | Error other ->
+       fail ("expected Docker_failed for non-timeout exit, got: " ^ Worker.error_to_string other)
+   | Ok _ -> fail "unavailable daemon must fail"))
+
 (* The Docker CLI answers the host, not the package, so a small manifest reply
    bound must not decide whether an image can be inspected. *)
 let test_docker_control_ignores_the_package_reply_bound () = with_fixture (fun env _sw dir docker ->
@@ -1421,40 +1454,6 @@ let test_docker_control_ignores_the_package_reply_bound () = with_fixture (fun e
     (Masc.Lane_addon_engine.image_digest (unwrap (Worker.inspect_image ~clock:(Eio.Stdenv.clock env)
       ~control_timeout_sec ~mgr:(Eio.Stdenv.process_mgr env)
       ~package:small ~docker_command:docker ()))))
-
-(* A package that requires an image label starts only from an image that
-   carries it. The labels are read from the identity the start creates from:
-   the fixture answers them for that immutable ID only. *)
-let test_required_image_label_is_read_from_the_resolved_image () = with_fixture (fun env sw dir docker ->
-  let required : Types.image_label = { label_key = "masc.lane.carried.digest"; label_value = "this-server" } in
-  let labeled =
-    let base = package dir "good" in
-    match base.execution with
-    | Types.Container container -> { base with execution = Types.Container { container with image_label = Some required } }
-    | Types.Host_process _ -> fail "the fixture package runs in a container" in
-  let inspect package = Worker.inspect_image ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
-      ~mgr:(Eio.Stdenv.process_mgr env) ~package ~docker_command:docker () in
-  let start_labeled () = Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec ~installation_id:"fixture-installation"
-      ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id:(Random_id.uuid_v7 ())
-      ~package:labeled ~docker_command:docker () in
-  let created () = Array.exists (fun file -> Filename.check_suffix file ".json") (Sys.readdir dir) in
-  let labels = Filename.concat dir "image-labels" in
-  let reads = Filename.concat dir "label-reads" in
-  check bool "an image without labels is refused" true (Result.is_error (inspect labeled));
-  write labels {|{"masc.lane.carried.digest":"another-server"}|};
-  check bool "an image with another value is refused" true (Result.is_error (inspect labeled));
-  check bool "a start from it is refused" true (Result.is_error (start_labeled ()));
-  check bool "the refused start created no container" false (created ());
-  write labels {|{"org.opencontainers.image.title":"x","masc.lane.carried.digest":"this-server"}|};
-  check string "the image that carries the label is accepted" ("sha256:" ^ String.make 64 'a')
-    (Masc.Lane_addon_engine.image_digest (unwrap (inspect labeled)));
-  ignore (unwrap (Worker.stop (unwrap (start_labeled ()))));
-  check (list string) "every read named the immutable ID"
-    [("sha256:" ^ String.make 64 'a')]
-    (List.sort_uniq String.compare (String.split_on_char '\n' (String.trim (Fs_compat.load_file reads))));
-  Sys.remove reads;
-  ignore (unwrap (inspect (package dir "good")));
-  check bool "a package without the requirement reads no labels" false (Sys.file_exists reads))
 
 (* Lists every request of one instance and reads each through the production
    loader, which prefers the terminal outcome over the pending index row. *)
@@ -2222,6 +2221,7 @@ let test_sampling_receipt_requires_durable_journal () = with_fixture (fun _env _
     ~budget ~sync_file ~sync_parent store ~instance_id ~request_id in
   let rejected label = function
     | Error (Store.Read_failed _) -> ()
+    | Error (Store.Read_missing detail) -> fail (label ^ ": " ^ detail)
     | Error Store.Read_limit_exceeded -> fail (label ^ ": unexpected byte limit")
     | Ok _ -> fail (label ^ ": visible terminal authorized without durable verification") in
   let budget = Store.read_budget ~max_bytes:(String.length bytes) in
@@ -2883,8 +2883,8 @@ let () = run "Lane Add-on worker" [ "lifecycle", [
   test_case "Docker refuses malformed image identities before create" `Quick test_docker_malformed_image_never_creates;
   test_case "native package never reaches container control" `Quick test_native_package_never_reaches_container_control;
   test_case "image preview is read only and preserves engine failures" `Quick test_image_preview_does_not_create_worker;
-  test_case "required image label is read from the resolved image" `Quick
-    test_required_image_label_is_read_from_the_resolved_image;
+  test_case "image inspection timeout returns typed Control_timed_out" `Quick
+    test_inspect_image_control_timeout_is_typed;
   test_case "docker control ignores the package reply bound" `Quick test_docker_control_ignores_the_package_reply_bound;
   test_case "world action and binary artifact ingress" `Quick test_world_action_artifact_ingress;
   test_case "persistent state has one writer and survives detach" `Quick

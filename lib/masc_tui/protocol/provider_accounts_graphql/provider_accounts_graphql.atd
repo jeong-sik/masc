@@ -8,8 +8,9 @@
    The provider accounts the signed-in person linked and the Runtimes on them,
    for the Accounts overlay. [kind] folds a login account and the state of a
    key account's key into one enum; [blocked] is the one thing that stopped an
-   account's removal or replacement, null when nothing did. [model] of a
-   Runtime is a union, so a model the server could not read always names why. *)
+   account's removal or replacement, null when nothing did. A Runtime always says
+   what its record asks for; [unread] is why the account cannot be asked for it
+   now, null when it can. *)
 
 type account_kind = [
   | Login <json name="LOGIN">
@@ -39,23 +40,13 @@ type account = {
   blocked : blocked nullable;
 }
 
-type model_known = {
-  model : string;
-}
-
-type model_unread = {
-  reason : unread_reason;
-}
-
-type model = [
-  | ProviderRuntimeModelKnown <json name="ProviderRuntimeModelKnown"> of model_known
-  | ProviderRuntimeModelUnread <json name="ProviderRuntimeModelUnread"> of model_unread
-] <ocaml repr="classic">
-
 type runtime = {
   runtime_id <json name="runtimeId"> : string;
   provider_account_id <json name="providerAccountId"> : string;
-  model : model;
+  model : string;
+  effort : string nullable;
+  thinking : bool nullable;
+  unread : unread_reason nullable;
 }
 
 type provider_accounts = {

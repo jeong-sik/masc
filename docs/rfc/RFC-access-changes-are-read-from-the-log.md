@@ -20,7 +20,7 @@ Members 탭에서 사람을 관리자로 올리고, 내리고, 비활성화하�
 
 - 인증이 바뀌는 일은 모두 `authz.jsonl` 에 한 줄씩 쌓인다. 줄마다 순번, 시각, 작성자, 종류, 본문이 있고, 앞 줄의 해시를 이어 받는다. 지우거나 바꾸면 뒤의 해시가 깨진다.
 - 이 기록을 사람이 읽는 길은 지금 없다. 권한 종류 `read_audit_metadata` 는 이름만 있고 쓰는 곳이 없다.
-- 제안: 기록을 접는 자리(`Authz_state.apply`)에서 **사람이 읽을 항목**만 뽑아 메모리에 최근 N개를 둔다. 관리자 전용 읽기 길 `GET /api/v1/auth/changes` 로 내주고, Account 에 「활동 기록」 탭을 둔다.
+- 제안: 기록을 접는 자리(`Authz_state.apply`)에서 **사람이 읽을 항목**만 뽑아 메모리에 최근 N개를 둔다. 관리자 전용 읽기 길 `GET /api/v1/auth/changes` 로 내주고, Account 에 「접근 변경」 탭을 둔다.
 - 새 권위(authority)도, 새 저장소도, 디스크 스키마 변경도 없다. 읽기 모델은 기록에서 다시 만들어진다. 서버를 다시 켜면 처음부터 다시 접는다.
 - 비밀 값은 항목에 넣을 칸이 없다. 항목이 닫힌 합타입이라서, 세션·초대·PAT 의 digest 는 타입에 없다.
 
@@ -102,7 +102,7 @@ val of_record : Authz_record.t -> (entry option, error) result
 고리는 `Authz_state.apply` 에 걸지 않는다. `apply` 는 기록이 로그에 붙기 전에 불린다.
 `authz_zone.ml` 의 쓰기 경로(`in_zone`)는 `apply` 가 `Ok` 를 낸 뒤에도 settlement 확정, intent 쓰기, `L.append` 를 차례로 하고, 어느 단계에서든 `Error` 로 끝날 수 있다(`Intent_not_written`, `Record_not_appended`).
 닫을 블록이 있으면 기록을 `R.closing` 으로 다시 만들어 `apply` 를 한 번 더 부른다.
-`apply` 의 `Ok` 에 걸면 로그에 없는 삭제와 관리자 내림이 활동 기록에 나오고, 닫는 기록은 항목이 둘이 된다.
+`apply` 의 `Ok` 에 걸면 로그에 없는 삭제와 관리자 내림이 접근 변경에 나오고, 닫는 기록은 항목이 둘이 된다.
 
 항목은 기록이 로그에 있다고 확정된 두 자리에서만 받는다.
 
@@ -161,7 +161,7 @@ val of_record : Authz_record.t -> (entry option, error) result
 
 ## 4. 화면
 
-Account 의 관리자 탭 「활동 기록」. 새 줄이 위에 온다.
+Account 의 관리자 탭 「접근 변경」. 새 줄이 위에 온다.
 
 ```
 12-08 15:20  관리자 8bde6559…  →  구성원 e800c717… 을(를) 비활성화했어요
@@ -191,7 +191,7 @@ Account 의 관리자 탭 「활동 기록」. 새 줄이 위에 온다.
 | 1a | `Authz_change_view` + `of_record` + 고리. 어디에도 연결하지 않는다 | 종류마다 항목이 나오는 시험. 고리가 N 에서 오래된 쪽을 버리는 시험 |
 | 1b | 고리를 스냅숏과 `Replay.t` 에 넣고, `Replay.step` 의 `Ok` 와 `L.append` 성공 뒤(2.3)에서 항목을 받는다 | 재생한 로그의 항목 수 시험. `apply` 는 `Ok` 인데 append 가 실패한 기록이 항목이 되지 않는 시험. 닫는 블록이 있는 기록이 항목 하나만 만드는 시험 |
 | 2 | `GET /api/v1/auth/changes` + 쿼리 검사 | 관리자·비관리자·멈춘 로그 시험. `before`·`limit` 경계 시험 |
-| 3 | 대시보드 와이어 디코더(닫힌 합 + `unrecognised`) + 「활동 기록」 탭 + 단어표 | 디코더 시험. 탭 시험. 모든 변경 종류에 한국어 단어가 있는 시험 |
+| 3 | 대시보드 와이어 디코더(닫힌 합 + `unrecognised`) + 「접근 변경」 탭 + 단어표 | 디코더 시험. 탭 시험. 모든 변경 종류에 한국어 단어가 있는 시험 |
 
 층 1a, 1b, 2 는 OCaml 이고 로컬에서 dune 을 돌리지 않는다. CI 의 targeted run 으로 확인한다.
 층 3 은 층 2 가 병합된 뒤에 시작한다. 그 전에는 서버가 답하지 않는다.

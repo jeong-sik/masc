@@ -119,7 +119,7 @@ let run_case ~how root =
     Eio.Promise.resolve resolve_observed
       {call_before; call_after=read (); raised_dispatch_aborted};
     Keeper_owner.Operation_failed
-      {kind=Keeper_chat_operation.Turn_cancelled; detail="fixture finished"; outcome_ref=None}
+      {kind=Keeper_chat_operation.Turn_cancelled; detail="fixture finished"; issue = None; outcome_ref=None}
   in
   let runner : Keeper_owner.operation_runner =
     {ready=(fun ~keeper_name:_ -> true); execute;
@@ -322,7 +322,7 @@ let test_boot_terminal_settlement ~with_runner ~unknown_receipt ~failed_commit (
   let runner : Keeper_owner.operation_runner =
     {ready=(fun ~keeper_name:_ -> true);
      execute=(fun ~sw:_ ~keeper_name:_ ~claim:_ -> incr dispatched;
-       Keeper_owner.Operation_failed {kind=Operation.Turn_invariant;detail="unexpected boot dispatch";outcome_ref=None});
+       Keeper_owner.Operation_failed {kind=Operation.Turn_invariant;detail="unexpected boot dispatch";issue = None; outcome_ref=None});
      on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ()); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   Registry.install_from_store ~sw ~operation_runner:(if with_runner then Some runner else None)
     workspace |> require "install before runtime" |> ignore;
@@ -391,7 +391,7 @@ let test_late_boot_terminal_settlement ~before_ready ~unknown_receipt ~failed_co
   let runner : Keeper_owner.operation_runner =
     {ready=(fun ~keeper_name:_ -> true);
      execute=(fun ~sw:_ ~keeper_name:_ ~claim:_ -> incr dispatched;
-       Keeper_owner.Operation_failed {kind=Operation.Turn_invariant;detail="unexpected late boot dispatch";outcome_ref=None});
+       Keeper_owner.Operation_failed {kind=Operation.Turn_invariant;detail="unexpected late boot dispatch";issue = None; outcome_ref=None});
      on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ()); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   check int "the first inventory has no metadata Owners" 0
     (Registry.install_from_store ~sw ~operation_runner:(if before_ready then Some runner else None)

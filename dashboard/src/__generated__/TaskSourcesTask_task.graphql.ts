@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<763c8cc4a7bafed0af9f65ee7befec04>>
+ * @generated SignedSource<<9d70ea6755257fab8b4cd20d80cb4431>>
  * @lightSyntaxTransform
  */
 
@@ -62,7 +62,7 @@ export type TaskSourcesTask_task$data = {
   readonly lastTransitionAt: string;
   readonly lifecycle: {
     readonly __typename: "TaskAwaitingVerification";
-    readonly assignee: string;
+    readonly assigneeName: string;
     readonly verificationId: string;
   } | {
     readonly __typename: "TaskCancelled";
@@ -70,13 +70,13 @@ export type TaskSourcesTask_task$data = {
     readonly reason: string | null | undefined;
   } | {
     readonly __typename: "TaskClaimed";
-    readonly assignee: string;
+    readonly assigneeName: string;
   } | {
     readonly __typename: "TaskDone";
-    readonly assignee: string;
+    readonly assigneeName: string;
   } | {
     readonly __typename: "TaskInProgress";
-    readonly assignee: string;
+    readonly assigneeName: string;
   } | {
     readonly __typename: "TaskTodo";
     readonly todo: boolean;
@@ -104,6 +104,6 @@ const node: ReaderInlineDataFragment = {
   "name": "TaskSourcesTask_task"
 };
 
-(node as any).hash = "0314d3c286436cd96ba89cb61c419f5d";
+(node as any).hash = "d277199d3720d069b109adc549db7576";
 
 export default node;

@@ -1,0 +1,86 @@
+{
+  "schema": "masc.release-companions.v1",
+  "executables": [
+    {
+      "asset_name": "masc",
+      "build_target": "bin/main_eio.exe",
+      "kind": "primary",
+      "builder": "dune",
+      "macos_notice": true,
+      "glibc_checked": true,
+      "otool_checked": true
+    },
+    {
+      "asset_name": "masc-tui",
+      "build_target": "bin/masc_tui.exe",
+      "kind": "companion",
+      "builder": "dune",
+      "macos_notice": true,
+      "glibc_checked": true,
+      "otool_checked": true
+    },
+    {
+      "asset_name": "masc-deployment-preflight-helper",
+      "build_target": "bin/deployment_preflight_helper.exe",
+      "kind": "companion",
+      "builder": "dune",
+      "macos_notice": true,
+      "glibc_checked": true,
+      "otool_checked": true
+    },
+    {
+      "asset_name": "masc-check-runtime-deployment-preflight",
+      "build_target": "scripts/check-runtime-deployment-preflight.sh",
+      "kind": "companion",
+      "builder": "script",
+      "macos_notice": false,
+      "glibc_checked": false,
+      "otool_checked": false
+    },
+    {
+      "asset_name": "masc-exec-ssh-bootstrap",
+      "build_target": "bin/masc_exec_ssh_bootstrap.exe",
+      "kind": "companion",
+      "builder": "dune",
+      "macos_notice": true,
+      "glibc_checked": true,
+      "otool_checked": true
+    },
+    {
+      "asset_name": "masc-native-addon-launcher",
+      "build_target": "bin/masc_native_addon_launcher.exe",
+      "kind": "companion",
+      "builder": "dune",
+      "macos_notice": true,
+      "glibc_checked": true,
+      "otool_checked": true
+    },
+    {
+      "asset_name": "masc-browser-addon-worker",
+      "build_target": "bin/masc_browser_addon_worker.exe",
+      "kind": "companion",
+      "builder": "dune",
+      "macos_notice": true,
+      "glibc_checked": true,
+      "otool_checked": true
+    },
+    {
+      "asset_name": "masc-addon-worker",
+      "build_target": "bin/masc_addon_worker.exe",
+      "kind": "companion",
+      "builder": "dune",
+      "macos_notice": true,
+      "glibc_checked": true,
+      "otool_checked": true
+    },
+    {
+      "asset_name": "masc-result-filter",
+      "build_target": "tools/result-filter/target/release/masc-result-filter",
+      "kind": "companion",
+      "builder": "cargo",
+      "macos_notice": false,
+      "glibc_checked": true,
+      "otool_checked": true
+    }
+  ]
+}

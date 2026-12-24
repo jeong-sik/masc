@@ -51,14 +51,17 @@ val kept_login_of_body : string -> (Runtime_account_home_layout.client * string,
     service is an error. *)
 
 val name_of_target : target -> string
-(** The service, or what the person calls their server. *)
+(** The service, or the one name of every server connected by its address. What
+    the person calls theirs can be an address with a password in it, pasted into
+    the wrong field. *)
 
 val accounts_and_changes : wanted -> account list * Runtime_models_edit.change list
 
 type refusal =
   | Login_not_finished
   | Not_on_this_computer of string
-    (** What is not there: a client, a variable or a login folder. *)
+    (** What is not there: a client or a login folder. *)
+  | Variable_unset of string  (** In the environment masc runs in. *)
   | Not_a_key
   | Key_refused  (** The address answered that it wants a key, or another. *)
   | Not_a_model_server of string  (** What the address answered. *)
@@ -91,6 +94,9 @@ val account_of_body : string -> (string, string) result
 (** The [account] whose models are asked for. *)
 
 val listed :
-  base_path:string -> string -> (Runtime_model_discovery.model list, refusal) result
-(** The models the server of an account says it has. An official client has no
-    such list. *)
+  base_path:string ->
+  string ->
+  ((Runtime_model_discovery.model * Runtime_model_thinking.t) list, refusal) result
+(** The models the server of an account says it has, each with what a step that
+    names the account may say of its thinking. An official client has no such
+    list. *)

@@ -26,7 +26,6 @@ import {
 import { keepLeadingNewlines } from './artifact-html-dom'
 import { isAbortError } from './async-state'
 import {
-  WORKSPACE_MEDIA_MAX_BYTES,
   containsWorkspaceMediaRef,
   hasWorkspaceMediaPrefix,
   isWorkspaceAttachmentPath,
@@ -52,7 +51,6 @@ export type WorkspaceMediaError =
   | { readonly kind: 'aborted' }
   | { readonly kind: 'http_error'; readonly status: number }
   | { readonly kind: 'unsupported_mime'; readonly contentType: string | null }
-  | { readonly kind: 'too_large'; readonly maxBytes: number }
   | { readonly kind: 'empty_body' }
   | { readonly kind: 'network_error'; readonly message: string }
 
@@ -262,43 +260,9 @@ async function readValidatedRasterResponse(
     return err({ kind: 'unsupported_mime', contentType: rawContentType })
   }
 
-  const declaredLengthHeader = response.headers.get('content-length')
-  if (declaredLengthHeader !== null) {
-    const declaredBytes = Number(declaredLengthHeader)
-    if (Number.isFinite(declaredBytes) && declaredBytes > WORKSPACE_MEDIA_MAX_BYTES) {
-      await response.body?.cancel().catch(() => undefined)
-      return err({ kind: 'too_large', maxBytes: WORKSPACE_MEDIA_MAX_BYTES })
-    }
-  }
-
-  if (!response.body) {
-    return err({ kind: 'empty_body' })
-  }
-
-  const reader = response.body.getReader()
-  const chunks: ArrayBuffer[] = []
-  let size = 0
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) {
-        if (size === 0) return err({ kind: 'empty_body' })
-        return ok({
-          blob: new Blob(chunks, { type: mime }),
-          mime,
-          bytes: size,
-        })
-      }
-      size += value.byteLength
-      if (size > WORKSPACE_MEDIA_MAX_BYTES) {
-        await reader.cancel().catch(() => undefined)
-        return err({ kind: 'too_large', maxBytes: WORKSPACE_MEDIA_MAX_BYTES })
-      }
-      chunks.push(value.slice().buffer)
-    }
-  } finally {
-    reader.releaseLock()
-  }
+  const body = await response.arrayBuffer()
+  if (body.byteLength === 0) return err({ kind: 'empty_body' })
+  return ok({ blob: new Blob([body], { type: mime }), mime, bytes: body.byteLength })
 }
 
 function bytesToBase64(bytes: Uint8Array): string {

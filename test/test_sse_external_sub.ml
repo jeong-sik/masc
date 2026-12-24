@@ -100,7 +100,6 @@ let test_scoped_observer_external_delivery () =
 let test_waiting_inventory_changed_wire_contract () =
   setup ();
   Eio_main.run (fun _env ->
-    let base_path = "/tmp/test-waiting-inventory-sse-a" in
     Masc.Sse.subscribe_external ~may_read:(fun _ -> true)
       ~id:"test-waiting-inventory-changed"
       ~callback:(fun (ev : Masc.Sse.external_event) ->
@@ -112,7 +111,6 @@ let test_waiting_inventory_changed_wire_contract () =
       (fun () ->
     let before = Masc.Sse.current_id () in
     Masc.Keeper_waiting_inventory_broadcast.changed
-      ~base_path
       ~keeper_name:"gamma"
       ~source:Event_queue;
     Alcotest.(check int) "received invalidation" 1 (List.length !received_events);

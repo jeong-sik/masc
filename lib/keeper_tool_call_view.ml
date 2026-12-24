@@ -310,14 +310,17 @@ let row_label json =
   | _, _ -> "a row with no execution_id or ts"
 ;;
 
+let row_refusal json detail =
+  Row_unreadable (Printf.sprintf "tool call row %s: %s" (row_label json) detail)
+;;
+
 let rows_of_entries entries =
   List.fold_left
     (fun acc json ->
       let* rows = acc in
       match row_of_json json with
       | Ok row -> Ok (row :: rows)
-      | Error detail ->
-        Error (Row_unreadable (Printf.sprintf "tool call row %s: %s" (row_label json) detail)))
+      | Error detail -> Error (row_refusal json detail))
     (Ok [])
     entries
   |> Result.map List.rev
@@ -353,6 +356,15 @@ let read_between ~keeper_name ~from ~until ~limit =
     | Ok { Keeper_tool_call_index.entries; truncated; ledger_from } ->
       let* entries = rows_of_entries (List.map Keeper_tool_definition_source.annotate_row entries) in
       Ok { entries; truncated; ledger_from }
+;;
+
+let fold_spans ~start ~wants ~f =
+  let step acc ~keeper_name json =
+    f acc ~keeper_name (Result.map_error (row_refusal json) (row_of_json json))
+  in
+  Keeper_tool_call_log.fold_spans ~start ~wants ~f:step
+  |> Result.map_error (fun (Keeper_tool_call_log.Index_unavailable detail) ->
+    Store_unavailable detail)
 ;;
 
 let default_limit = 50

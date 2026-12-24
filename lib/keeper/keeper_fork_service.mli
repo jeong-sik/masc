@@ -1,6 +1,8 @@
 (** Runtime adapter installed by the workspace engine. The only model
     request available to an effect-bearing branch is the same isolated
-    request used for private work. *)
+    request used for private work. A Slack dialogue must still belong to
+    the receiving bot and its linked owner at every model attempt, including
+    after a queue wait or a provider retry. *)
 type panel =
   { invitation : keeper:string -> event:string -> (Keeper_fork.input option, string) result
   ; capture : Keeper_fork_store.row -> Keeper_fork_runner.capture

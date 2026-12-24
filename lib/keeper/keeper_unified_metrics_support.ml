@@ -334,16 +334,14 @@ let observed_affordances_of_observation
   let affordances = ref [] in
   let add affordance = affordances := affordance :: !affordances in
   if List.exists Keeper_world_observation.is_board_context_event observation.pending_board_events
-  then (
-    add "board_post_or_comment";
-    add "board_curation");
+  then add "board_post_or_comment";
   if Keeper_world_observation_message_scope.has_kind
        Keeper_world_observation_message_scope.Scope observation.pending_messages
   then add "message_sweep";
   if claim_backlog_actionable observation then add "task_claim";
   if observation.failed_task_count > 0 then add "task_audit";
   (* No "task_verify" affordance: a verifier is not a Keeper. Completion
-     approval belongs to the HITL/fusion authority, not to keeper tool surface. *)
+     approval belongs to the completion authority, not to a Keeper tool. *)
   if observation.scheduled_automation.due_ready_count > 0 then
     add "schedule_dispatch_monitor";
   List.rev !affordances

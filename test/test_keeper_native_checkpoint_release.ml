@@ -142,8 +142,8 @@ let run_call ~scenario root =
         | None -> context_for_operation ());
       checkpoint_sink=Some checkpoint_sink} in
     let agent_ref = ref None in
-    let prepared = Native.prepare ~binding ~runtime_id ~config ~agent_core_checkpoint:checkpoint
-        ~input ~agent_ref () |> require "prepare native call" in
+    let prepared = Native.prepare ~binding ~front:Keeper_turn_history.starts_whole ~runtime_id ~config
+        ~agent_core_checkpoint:checkpoint ~input ~agent_ref () |> require "prepare native call" in
     let config = Native.config prepared in
     let result = match Native.prepared_input prepared, Native.prepared_checkpoint prepared with
       | Native.New_input {blocks; metadata}, checkpoint ->

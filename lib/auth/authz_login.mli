@@ -35,7 +35,7 @@
     of the same identity spends its entry too, so of the two the first commit
     joins and the other is a conflict (design 5.1-3). A user id or a namespace that is
     taken is drawn again (design 4.1). Each of these goes around at most
-    {!attempts} times. *)
+    {!Authz_write.attempts} times. *)
 
 type outcome =
   | Signed_in of Authz_types.User_id.t
@@ -65,11 +65,10 @@ type refusal =
       (** The invitation expired, was revoked or spent, the entry was removed
           or spent, or the identity was bound, as the snapshot shows. *)
   | Not_bootstrapped  (** The state has no workspace, so no membership can be made. *)
-  | Id_not_drawn of Authz_id.error  (** [draw] gave a value that is not an id. *)
-  | Body_not_built of Authz_body.error
-  | Commit_failed of Authz_zone.error
-      (** The zone wrote nothing it could not undo, as its error says, and the
-          log did not move, or moved {!attempts} times. *)
+  | Not_written of Authz_write.error
+      (** Of a commit: the zone wrote nothing it could not undo, as its error
+          says, and the log did not move, or moved {!Authz_write.attempts}
+          times. *)
 
 val refusal_to_string : refusal -> string
 
@@ -89,9 +88,6 @@ val refusal_label : refusal -> string
     spent, or the identity was bound, by someone else, or an invitation came
     with a bound identity. *)
 val is_conflict : refusal -> bool
-
-(** Three. *)
-val attempts : int
 
 (** [sign_in zone ~now_ms ~draw ~identity ~invite] signs [identity] in, or lets
     it join through the invitation whose token has the digest [invite], or,

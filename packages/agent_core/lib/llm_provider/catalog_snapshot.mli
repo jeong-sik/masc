@@ -79,6 +79,10 @@ val supports_provider_routing_filter : t -> provider_id:string -> bool
 val default_cache_ttl_s : t -> provider_id:string -> float option
 (** The seconds the model-policy provider of [provider_id] keeps a cache write
     that names no lifetime. An unknown or undeclared provider is [None]. *)
+val default_cache_retention :
+  t -> provider_id:string -> Capability_vocab.cache_retention option
+(** The lifetime to ask the model-policy provider of [provider_id] for when the
+    caller names none. An unknown or undeclared provider is [None]. *)
 
 type default_error =
   | Invalid_model_catalog of string

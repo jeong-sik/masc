@@ -84,6 +84,8 @@ let slack () =
   check bool "dedicated app ready" true
     (Result.is_ok (Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some "A2")));
   expect (answer "own-bot" identity) own "verified";
+  expect {unused with slack=(fun ~token:_ -> Error Slack_rest_client.Delivery_withdrawn)}
+    own "unavailable";
   expect (answer "own-bot" {|{"error":"invalid_auth"}|}) own "invalid_response";
   expect (answer "own-bot" {|{"ok":"false","error":"invalid_auth"}|}) own "invalid_response";
   expect (answer "own-bot" {|{"ok":false,"error":"invalid_auth"}|}) own "unauthorized";

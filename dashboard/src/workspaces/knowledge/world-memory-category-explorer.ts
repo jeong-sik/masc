@@ -49,7 +49,7 @@ export function WorldMemoryCategoryExplorer({
   }
 
   return html`
-    <section className="wm-categories" aria-label="월드 메모리 카테고리" data-testid="world-memory-categories">
+    <section className="wm-categories" aria-label="공유 기억 카테고리" data-testid="world-memory-categories">
       ${selected ? html`
         <div className="wm-categories-list" role="group" aria-label="기억 카테고리 선택">
           ${categories.map(({ category, count }) => html`

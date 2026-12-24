@@ -185,6 +185,30 @@ let test_the_line_goes_before_the_session =
     (log_text config)
 ;;
 
+(* The conversation goes on under the Keeper's name after its session is
+   removed, so the next session still answers for who wrote it. *)
+let test_a_removed_session_keeps_its_writers =
+  with_workspace
+  @@ fun ~config ->
+  session_with_a_log config;
+  let ok = function
+    | Ok value -> value
+    | Error detail -> fail detail
+  in
+  let record =
+    Keeper_session_record.place ~base_path:config.Workspace.base_path ~keeper_name
+  in
+  let guest = [ Outside_text_laws.Slack_account (Some "T1", "U1") ] in
+  ok (Keeper_session_record.append record Started);
+  ok (Keeper_session_record.enter record guest);
+  ok (remove config ~remove_session:true);
+  check bool "the session is gone" false (Sys.file_exists (session_dir config));
+  let next = ok (Keeper_id.Trace_id.of_string "trace-after-removal") in
+  ok (Keeper_session_record.enter_turn record ~trace_id:next []);
+  check bool "the next session holds the same writers" true
+    (Keeper_session_record.record record = Outside_text_laws.Recorded guest)
+;;
+
 let test_a_line_that_fails_keeps_the_session =
   with_workspace
   @@ fun ~config ->
@@ -216,6 +240,8 @@ let () =
   run "keeper_shutdown_session_turn_log"
     [ ( "session removal"
       , [ test_case "the line goes before the session" `Quick test_the_line_goes_before_the_session
+        ; test_case "a removed session keeps its writers" `Quick
+            test_a_removed_session_keeps_its_writers
         ; test_case "a line that fails keeps the session" `Quick
             test_a_line_that_fails_keeps_the_session
         ; test_case "a stop that keeps the session writes nothing" `Quick

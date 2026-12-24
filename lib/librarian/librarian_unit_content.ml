@@ -466,7 +466,6 @@ let matches_external_row external_keys (msg : Chat_types.chat_message) =
             ( Operation _
             | Operation_checkpoint _
             | Operation_native _
-            | Fusion_run _
             | Workspace_message _
             | Approval_lifecycle _
             | Autonomous_turn _
@@ -482,16 +481,14 @@ let matches_external_row external_keys (msg : Chat_types.chat_message) =
   matches_connector_event || matches_delivery_pair
 ;;
 
-(* Delivery keys whose rows originate on the chat lane (e.g. Fusion
-   deliberation conclusions via [Fusion_sink.emit], Gate approval lifecycle
+(* Delivery keys whose rows originate on the chat lane (Gate approval lifecycle
    receipts, workspace broadcasts, autonomous turn tool rows, an operator's
    Discord reply) are never dropped as transcript mirrors. *)
 let is_chat_only_provenance (msg : Chat_types.chat_message) =
   match msg.delivery_provenance with
   | Some
       { delivery_key =
-          ( Delivery_identity.Fusion_run _
-          | Approval_lifecycle _
+          ( Delivery_identity.Approval_lifecycle _
           | Autonomous_turn _
           | Workspace_message _
           | Operator_reply _ )
@@ -527,7 +524,7 @@ let matches_tool_witness witnesses (msg : Chat_types.chat_message) =
 
 (* Layer-2 exact-witness chat deduplication on top of Layer-1 records (#53607):
    - Corrupt rows, [Role.System], [Role.Request_failure], and chat-only
-     provenance ([Fusion_run], [Approval_lifecycle], [Autonomous_turn],
+     provenance ([Approval_lifecycle], [Autonomous_turn],
      [Workspace_message]) always stay.
    - [Role.Assistant] mirror rows drop only when their non-empty text matches a
      [Conversation] [Assistant] message in the unit's transcript.

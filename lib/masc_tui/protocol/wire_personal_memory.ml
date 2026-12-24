@@ -118,9 +118,9 @@ let echoes json key expected =
 (* ---------- The read ---------- *)
 
 let account_id_of_json json =
-  let* () =
-    Fields.require_exact_object_fields "account"
-      [ "kind"; "version"; "user_id" ] json
+  let* _ =
+    Fields.object_fields ~context:"account"
+      ~required:[ "kind"; "version"; "user_id" ] json
   in
   let* () = exactly json "kind" "discord_user" in
   let* version = Fields.required_int_field json "version" in
@@ -128,9 +128,9 @@ let account_id_of_json json =
   else text json "user_id"
 
 let destination_of_json json =
-  let* () =
-    Fields.require_exact_object_fields "conversation"
-      [ "kind"; "guild_id"; "channel_id" ] json
+  let* _ =
+    Fields.object_fields ~context:"conversation"
+      ~required:[ "kind"; "guild_id"; "channel_id" ] json
   in
   let* () = exactly json "kind" "discord" in
   let* guild_id = Fields.required_nullable_string_field json "guild_id" in
@@ -138,9 +138,9 @@ let destination_of_json json =
   Ok (guild_id, channel_id)
 
 let fact_of_json json =
-  let* () =
-    Fields.require_exact_object_fields "personal fact"
-      [ "memory_id"; "account"; "account_name"; "conversation"; "server_name"
+  let* _ =
+    Fields.object_fields ~context:"personal fact"
+      ~required:[ "memory_id"; "account"; "account_name"; "conversation"; "server_name"
       ; "channel_name"; "claim"; "first_seen"; "last_seen"
       ; "evidence_message_ids" ]
       json
@@ -171,16 +171,16 @@ let repeats_a_memory_id (facts : fact list) =
 let decode_inventory ~keeper json =
   let* present = Fields.required_bool_field json "present" in
   if not present then
-    let* () =
-      Fields.require_exact_object_fields "personal memory answer"
-        [ "keeper"; "present" ] json
+    let* _ =
+      Fields.object_fields ~context:"personal memory answer"
+        ~required:[ "keeper"; "present" ] json
     in
     let* () = echoes json "keeper" keeper in
     Ok No_snapshot
   else
-    let* () =
-      Fields.require_exact_object_fields "personal memory answer"
-        [ "keeper"; "present"; "revision"; "facts" ] json
+    let* _ =
+      Fields.object_fields ~context:"personal memory answer"
+        ~required:[ "keeper"; "present"; "revision"; "facts" ] json
     in
     let* () = echoes json "keeper" keeper in
     let* revision = Fields.required_nonnegative_int_field json "revision" in
@@ -226,9 +226,9 @@ let retraction_body { keeper = _; plan_id; memory_id; reason } =
     ]
 
 let invalidation_of_json json =
-  let* () =
-    Fields.require_exact_object_fields "support invalidation"
-      [ "memory_id"; "missing_premise_ids" ] json
+  let* _ =
+    Fields.object_fields ~context:"support invalidation"
+      ~required:[ "memory_id"; "missing_premise_ids" ] json
   in
   let* invalidated_memory_id = text json "memory_id" in
   let* missing_premise_ids = id_list json "missing_premise_ids" in
@@ -238,16 +238,16 @@ let row_outcome ~(request : retraction_request) json =
   let* outcome = Fields.required_string_field json "outcome" in
   match outcome with
   | "not_current" ->
-      let* () =
-        Fields.require_exact_object_fields "retraction row"
-          [ "memory_id"; "outcome" ] json
+      let* _ =
+        Fields.object_fields ~context:"retraction row"
+          ~required:[ "memory_id"; "outcome" ] json
       in
       let* () = echoes json "memory_id" request.memory_id in
       Ok Not_current
   | "retracted" ->
-      let* () =
-        Fields.require_exact_object_fields "retraction row"
-          [ "memory_id"; "outcome"; "revision"; "removed_memory_ids"
+      let* _ =
+        Fields.object_fields ~context:"retraction row"
+          ~required:[ "memory_id"; "outcome"; "revision"; "removed_memory_ids"
           ; "support_invalidations" ]
           json
       in
@@ -271,9 +271,9 @@ let ok_flag json expected =
   else Error "ok does not match the status"
 
 let receipt_of_json ~request json =
-  let* () =
-    Fields.require_exact_object_fields "retraction receipt"
-      [ "ok"; "keeper"; "plan_id"; "retractions" ] json
+  let* _ =
+    Fields.object_fields ~context:"retraction receipt"
+      ~required:[ "ok"; "keeper"; "plan_id"; "retractions" ] json
   in
   let* () = ok_flag json true in
   let* () = echoes_request ~request json in
@@ -292,7 +292,10 @@ let unwritable_of_json ~request ~status json =
     ; "stopped_at_memory_id"; "retractions" ]
   in
   let exact extra =
-    Fields.require_exact_object_fields "unwritable answer" (base @ extra) json
+    let* _ =
+      Fields.object_fields ~context:"unwritable answer" ~required:(base @ extra) json
+    in
+    Ok ()
   in
   let recovery disposition extra =
     let* () = exact ("effect_disposition" :: "what_committed" :: extra) in

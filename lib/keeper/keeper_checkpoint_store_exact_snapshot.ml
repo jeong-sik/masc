@@ -223,9 +223,11 @@ let load_agent_core_exact_snapshot_with_boundary ~session_dir ~session_id =
          match load_ref_and_head_locked ~session_dir ~expected_session_id with
          | Error _ as error -> error
          | Ok (snapshot, (head : Objects.head)) ->
-           let open_messages = List.length head.history.open_messages in
-           let closed_messages = Objects.message_count head.history - open_messages in
-           Ok (snapshot, {closed_messages; open_messages}))
+           Ok
+             ( snapshot
+             , { closed_messages = Objects.closed_message_count head.history
+               ; open_messages = List.length head.history.open_messages
+               } ))
      with
      | Ok result -> result
      | Error detail -> Error (Ref_lock_failed detail))

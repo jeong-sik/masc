@@ -75,7 +75,6 @@ let test_model_surface_exposes_working_capability_families () =
     ; "keeper_voice_clip"
     ; "keeper_voice_listen"
     ; "keeper_voice_agent"
-    ; "masc_fusion"
     ]
 
 let test_model_surface_exposes_delegation_not_keeper_administration () =
@@ -92,7 +91,6 @@ let test_model_surface_exposes_delegation_not_keeper_administration () =
   List.iter
     (fun name -> check_member (name ^ " is operator-only") name false names)
     [ "masc_keeper_waiting_inventory"
-    ; "masc_keeper_delegate_list"
     ; "masc_keeper_clear"
     ; "masc_keeper_sandbox_start"
     ; "masc_keeper_sandbox_stop"
@@ -124,7 +122,7 @@ let () =
             `Quick
             test_model_tool_without_catalog_entry_is_beyond_worker;
           test_case
-            "exposes code web media voice and Fusion"
+            "exposes code web media and voice"
             `Quick
             test_model_surface_exposes_working_capability_families;
           test_case

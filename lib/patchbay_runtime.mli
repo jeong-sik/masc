@@ -88,6 +88,28 @@ val keeper_status : base_path:string -> string -> Patchbay_engine.member_status
     Schedules, carry and active turns keep their own rules.
     [Member_idle]: running with none of these. *)
 
+val cable_event_id : Keeper_event_queue.stimulus_payload -> string option
+(** The event id by which the passage record names a queue row with this
+    payload: a patchbay event's own id, and for a scheduled wake the id of the
+    schedule's tick, because a cable that wakes on a tick leaves the row to
+    the scheduler. [None] for a payload no cable adds. *)
+
+type cable_turn = {
+  turn_started_at : float;
+  event_ids : string list;
+      (** The {!cable_event_id} of each row the turn took. Never empty. *)
+}
+
+val cable_turn : Keeper_registry.registry_entry -> cable_turn option
+(** The Keeper's running turn, when it took a row a cable can have added. Read
+    from the registry's observation of the turn, which holds what the turn was
+    admitted with: an event that joined the turn later is not in it. [None]
+    outside a turn, and for a turn the Keeper's own cadence or a chat message
+    started. *)
+
+val cable_turns : base_path:string -> (string * cable_turn) list
+(** {!cable_turn} of every registered Keeper that has one, by name. *)
+
 val load_rosters :
   base_path:string -> config_root:string -> Patchbay_engine.group_roster list
 (** Each group of {!load_group_members} with whether a wake reaches each of its
@@ -121,7 +143,7 @@ val undelivered_cables :
   undelivered_cable list
 (** The cables of the patch into a Keeper's inbox that would deliver nothing
     with the patch enabled, in its order. Each is asked what a routing pass
-    asks: {!Patchbay_engine.admission} over [reading], then whether the
+    asks: {!Patchbay_toml.admission} over [reading], then whether the
     Keeper has a definition. A definition that cannot be looked up is not
     known to be missing: a pass tries that row again, and the cable is not
     listed. A cable into any other jack, a group's included, is not asked. *)
@@ -342,6 +364,124 @@ val on_keeper_idle :
     rows it carried: {!on_keeper_rows_settled} and {!on_keeper_turn_finished}
     call this at that point. *)
 
+(** Why no turn of the Keeper opens on a connector message. *)
+type connector_path_shut =
+  | Connector_path_not_wired
+      (** No patch wires a connector jack of the Keeper. *)
+  | Connector_path_unread
+      (** The scan could not establish which cables apply. *)
+  | Connector_path_off of { patch_id : string }
+      (** Only patches that are off wire one, this one first. *)
+  | Connector_path_not_vouched of {
+      patch_id : string;
+      reason : Patchbay_passage.not_delivered;
+    }
+      (** Ownership, writer selection or the cable's gate withheld this passage. *)
+
+val connector_path_shut :
+  keeper_name:string -> Patchbay_toml.patch_doc list -> connector_path_shut option
+(** [None] when a connector message opens the Keeper's turn, by the
+    [active_patches] of a scan and the accounts as they stand now. *)
+
+val subscribe_connector_paths_changed : (unit -> unit) -> unit -> unit
+(** [subscribe_connector_paths_changed changed] calls [changed] after each state of
+    the accounts that can move which Keepers have connector users, or what
+    {!connector_path_shut} answers for one: a guest let in or out, or a person
+    disabled, enabled, deleted, held or no longer held. A change of the patches
+    is announced by its save. It returns the removal of the subscription.
+
+    [changed] runs on the writer, under the zone's lock, so it must not block
+    or suspend ({!Authz_zone.subscribe}). *)
+
+val follows_connector_message :
+  config:Workspace.config -> keeper_name:string ->
+  writer:Outside_text_laws.standing -> (bool, connector_path_shut) result
+(** [Ok false] alone allows the ordinary route without a checkpoint. *)
+
+val follow_connector_message :
+  writer:Outside_text_laws.standing ->
+  config:Workspace.config ->
+  keeper_name:string ->
+  arrived:string list ->
+  (unit, connector_path_shut) result
+(** Follows the cable out of [keeper:<keeper_name>.out.connector_message] in the
+    patches as they stand now ({!Patchbay_connector_path.message_path}; RFC
+    connector-requests-and-human-approval §3.3). The engine routes
+    nothing here: the message is in the Keeper's chat queue already, and the
+    caller opens the turn on it or does not.
+
+    [arrived] is the operations whose messages open this turn. Each adds one
+    line to the passage record of the cable, and the line says why when the
+    patch does not vouch for the Keeper. A turn that goes on after a wait
+    passes none, since its messages went through when it opened. With no cable
+    of an enabled patch there is nothing to write a line on. *)
+
+(** Why an answer did not pass its cable. *)
+type connector_answer_refusal =
+  | Review_blocked of Patch_walk_laws.block_reason
+      (** The walk the cable names read the answer and blocked it. *)
+  | Review_failed of Patch_walk_laws.failure
+      (** That walk gave no verdict on it, or could not run. *)
+  | Connector_review_changed
+  | Connector_not_receiving
+      (** Whoever wrote is no longer let in to the Keeper. *)
+  | Connector_standing_unread
+      (** Whether they are still let in could not be read. *)
+
+(** Why a channel answer was withheld. *)
+type connector_answer_held =
+  | Connector_answer_path_shut of connector_path_shut
+  | Connector_answer_refused of connector_answer_refusal
+
+(** Whether whoever wrote may hear the Keeper, as one read of the accounts
+    says for the moment it is made. *)
+type connector_standing =
+  | Connector_let_in
+  | Connector_let_out
+  | Connector_unread
+
+val guards_connector_answer :
+  config:Workspace.config -> keeper_name:string ->
+  writer:Outside_text_laws.standing -> (bool, connector_path_shut) result
+(** A selected answer with a gate or review holds previews from the start.
+    [Error _] holds the answer and denies release. *)
+
+val follow_connector_answer :
+  writer:Outside_text_laws.standing ->
+  ground:(unit -> (Patchbay_walk_host.ground, string) result) ->
+  config:Workspace.config ->
+  keeper_name:string ->
+  operation_id:string ->
+  event:string ->
+  draft:string ->
+  standing:(unit -> connector_standing) ->
+  (unit, connector_answer_held) result
+(** Follows the cable out of [keeper:<keeper_name>.out.connector_answer] for the
+    answer of the turn that ran [operation_id], in the patches as they stand
+    when the answer comes (§3.5). [Ok ()] is the only leave to send it, and
+    nothing is sent here.
+
+    When the cable names a walk, {!Patchbay_walk_host.connector_answer} asks it
+    about [draft], the answer to [event], in the caller's fiber. [standing] is
+    asked last, right before [Ok ()], because the writer's access can change
+    meanwhile, and only [Connector_let_in] lets the answer go. The path, gate and
+    reviewer are checked again after a review.
+
+    The passage record of the cable gets one line once that is settled, with
+    the reason and nothing of the answer. An absent or disabled path has no active cable to record. A review that is
+    cancelled leaves no line: the turn was stopped, and its answer is no
+    longer to go. *)
+
+val keeper_receiver : string -> string Patchbay_loop_laws.Recipients.receiver
+(** Whose Keeper the name is, for a patch that is being saved
+    ({!Patchbay_toml.authorize_write}). Each call reads the accounts. *)
+
+val keeper_receiver_in :
+  Runtime_account_access.reading ->
+  string ->
+  string Patchbay_loop_laws.Recipients.receiver
+(** {!keeper_receiver} over one reading of the accounts. *)
+
 val offer_webhook_sources : config:Workspace.config -> unit
 (** Routes the webhook deliveries the ingress store holds, oldest first, on a
     fiber of the server: the request that brought a delivery does not wait.
@@ -453,22 +593,6 @@ val walk_exits : config:Workspace.config -> Patchbay_walk_host.exits
     the result waits on. A cable whose receiver has to be asked again waits
     for the next maintenance tick; one whose filter, Gate or Switch let
     nothing through, or whose receiver refused for good, got nothing. *)
-
-(** The walk a patch names for a Keeper's Slack guests, with the walk that
-    reviews its answers. *)
-type guest_walk = {
-  patch_id : string;
-  walk : Patchbay_walks.walk;
-  reviewer : Patchbay_walks.reviewer;
-}
-
-val guest_walk :
-  config:Workspace.config -> keeper:string -> (guest_walk option, string) result
-(** What the enabled patches name now, for the guest inbox. [None] when no
-    enabled patch has a cable from [keeper]'s [out.guest_message]; a patch
-    file that was read and refused is no enabled patch, and the log names each
-    one set aside when no patch is left for [keeper]. [Error] while a patch
-    file or the patch folder cannot be read, since the cable may be in it. *)
 
 val recover_fusion_runs : config:Workspace.config -> unit
 (** Publishes [out.degraded] for every deliberation a stopped server left

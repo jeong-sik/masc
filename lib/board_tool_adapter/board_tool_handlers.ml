@@ -3,10 +3,9 @@ open Masc_board_handlers
 
 (** Board_tool_handlers — non-post mutating / read handlers.
 
-    Hosts the vote / search / profile / reaction / hearths / stats /
+    Hosts the vote / search / reaction / hearths / stats /
     delete / board_cleanup handlers. Post handlers live in
-    {!Board_tool_post}, sub-board handlers in {!Board_tool_sub_board},
-    curation handlers in {!Board_tool_curation}.
+    {!Board_tool_post}, sub-board handlers in {!Board_tool_sub_board}.
 
     Stage 10 split of lib/board_tool_adapter/board_tool.ml. *)
 
@@ -173,7 +172,7 @@ let handle_search ~reader ~result_boundary ~tool_name ~start_time args : Tool_re
               "\n"
               (List.map
                  (fun post ->
-                    one_line ~intake:(Board_dispatch.comment_intake post) post)
+                    one_line ~intake:(Board.comment_intake post) post)
                  results)
         else
           Board_tool_format.join_search_hits
@@ -182,7 +181,7 @@ let handle_search ~reader ~result_boundary ~tool_name ~start_time args : Tool_re
             (List.map
                (fun (post : Board.post) ->
                  (* One read per hit, so its two shapes cannot disagree. *)
-                 let intake = Board_dispatch.comment_intake post in
+                 let intake = Board.comment_intake post in
                  { Board_tool_format.full =
                      Board_tool_format.format_post
                        ~replies:post.reply_count
@@ -290,34 +289,6 @@ let handle_reaction ~reader ~tool_name ~start_time args : Tool_result.result =
           ()
       | Error e ->
         Board_tool_format.error_of_board_error ~tool_name ~start_time e)
-;;
-
-(** Agent profile. *)
-let handle_profile ~reader ~tool_name ~start_time args : Tool_result.result =
-  let agent = get_string args "agent" "" in
-  if String.equal agent ""
-  then
-    Tool_result.make_err
-      ~tool_name
-      ~class_:Tool_result.Workflow_rejection
-      ~start_time
-      "agent required"
-  else (
-    let totals = Board_dispatch.author_profile_totals ~reader ~author:agent in
-    Tool_result.make_ok
-      ~tool_name
-      ~start_time
-      ~data:
-        (`String
-           (Printf.sprintf
-              "**%s** 프로필\n게시물: %d개 (%+d점)\n코멘트: %d개 (%+d점)\n총: %+d점"
-              agent
-              totals.post_count
-              totals.post_score
-              totals.comment_count
-              totals.comment_score
-              (totals.post_score + totals.comment_score)))
-      ())
 ;;
 
 (** Hearth list. *)

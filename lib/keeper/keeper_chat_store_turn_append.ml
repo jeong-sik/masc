@@ -4,10 +4,8 @@ open Keeper_chat_store_redaction
 open Keeper_chat_store_row_codec
 open Keeper_chat_store_append_primitives
 
-(* The append IS the parse boundary.  Mentions are
-   derived from the content that is actually persisted (post-redaction),
-   so an offline re-parse of the stored line reproduces the field;
-   connectors with structured mention data add [extra_mentions]. *)
+(* Parse only redacted authored text. A connector that enriches the displayed
+   message can compute this set before queueing and supply it at append. *)
 let user_line_mentions ~extra_mentions content =
   Keeper_lane_mentions.mention_ids_of_content content @ extra_mentions
   |> List.sort_uniq Keeper_identity.Keeper_id.compare
@@ -155,8 +153,7 @@ let append_tool_calls_result ~base_dir ~keeper_name ~(tool_calls : tool_call lis
    assistant line — there is no user turn to pair it with.
 
    [append_assistant_message_result] surfaces a write failure as [Error msg] so
-   a caller bound by a no-silent-loss contract (e.g. {!Fusion_sink.emit}) can
-   propagate it, and returns the new row's id so a caller can name that row. The failure is still counted + warn-logged here so callers that
+   a caller bound by a no-silent-loss contract can propagate it, and returns the new row's id so a caller can name that row. The failure is still counted + warn-logged here so callers that
    use the unit wrapper below keep the existing swallow-and-count telemetry. *)
 let append_assistant_message_result ~base_dir ~keeper_name ~(content : string)
     ?(tool_calls = []) ?surface ?conversation_id ?audio

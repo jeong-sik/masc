@@ -1,6 +1,7 @@
 module Event = Operator_quiz_event
 module Grading = Operator_quiz_grading
 module Json = Addon_records.Json
+module Laws = Quiz_grade_laws
 module Row = Operator_quiz_row
 module Session = Operator_quiz_session
 module Source = Addon_records.Source
@@ -10,25 +11,15 @@ type error = Addon_records.Errors.log_error
 
 let ( let* ) = Result.bind
 
-let all read items =
-  let rec go done_ = function
-    | [] -> Ok (List.rev done_)
-    | item :: rest -> let* item = read item in go (item :: done_) rest in
-  go [] items
-
 type attempt_state = Open | Verdict of Grading.verdict
 
-let graded = function
-  | Grading.Correct | Grading.Incorrect | Grading.Skipped -> true
-  | Grading.Awaiting_judgment | Grading.Void -> false
-
 let verdicts (session : Session.t) (answer : Event.Answer_received.t) =
-  all (fun (posed : Event.Posed.t) ->
+  Masc_result_list.map (fun (posed : Event.Posed.t) ->
     match Grading.response_to answer posed.question_id with
     | None ->
       Error (`Log_error (Printf.sprintf "the answer to ask %s has no response to %s" answer.ask_id posed.question_id))
     | Some response ->
-      let* verdict = Grading.verdict posed response (Session.judgments_of session posed.question_id) in
+      let* verdict = Grading.verdict session posed response in
       Ok (posed, response, verdict)) session.posed
 
 let attempt_states (session : Session.t) =
@@ -44,23 +35,19 @@ let sources (sources : Source.t list) = `List (List.map Source.to_json sources)
 
 let session_row (session : Session.t) scope =
   let* states = attempt_states session in
-  let count wanted =
-    List.length (List.filter (fun (_, state) ->
-        match state, wanted with
-        | Verdict verdict, Verdict want -> Grading.equal_verdict verdict want
-        | Open, Open -> true
-        | Open, Verdict _ | Verdict _, Open -> false) states) in
-  let verdict_count verdict = count (Verdict verdict) in
-  let correct = verdict_count Grading.Correct in
-  let graded = correct + verdict_count Grading.Incorrect + verdict_count Grading.Skipped in
-  let counts = List.map (fun verdict -> Grading.verdict_name verdict, `Int (verdict_count verdict))
-      Grading.[ Correct; Incorrect; Skipped; Awaiting_judgment; Void ] @ [ "open", `Int (count Open) ] in
+  let still_open = List.length (List.filter (fun (_, state) ->
+      match state with Open -> true | Verdict _ -> false) states) in
+  let tally = Laws.tallied (List.filter_map (fun (_, state) ->
+      match state with Verdict verdict -> Some verdict | Open -> None) states) in
+  let counts = List.map (fun (verdict, count) -> Grading.verdict_name verdict, `Int count)
+      Grading.[ Correct, tally.right_ones; Incorrect, tally.wrong_ones; Skipped, tally.left_out_ones;
+                Awaiting_judgment, tally.waiting_ones; Void, tally.void_ones ] @ [ "open", `Int still_open ] in
   let answer = Session.answer session in
   let fields =
     [ "session_id", `String session.session_id; "action_request_id", `String session.action_request_id;
       "state", `String (Session.state_name session.state); "opened_at", `Float session.opened_at;
       "questions_requested", `Int session.questions; "posed", `Int (List.length session.posed);
-      "counts", `Assoc counts; "score", Row.fraction correct graded;
+      "counts", `Assoc counts; "score", Row.fraction tally.right_ones (Laws.in_the_score tally);
       "history_scope", text_or_null (Option.map History_scope.to_string scope);
       "rejected_drafts", `List (List.map (fun (rejected : Event.Draft_rejected.t) ->
           `Assoc [ "index", `Int rejected.index; "reason", `String rejected.reason ]) session.rejected);
@@ -76,14 +63,37 @@ let session_row (session : Session.t) scope =
   let observed_at = match answer with Some answer -> answer.answered_at | None -> session.opened_at in
   Ok (Row.make Row.Sessions session.session_id ("퀴즈 세션 — " ^ title) observed_at fields)
 
-let grading_state session question_id =
-  match List.rev (Session.grading_of session question_id) with
-  | Event.Grade_requested { request_id; _ } :: _ ->
-    `Assoc [ "state", `String "waiting"; "request_id", `String request_id ]
-  | Event.Grade_failed { request_id; kind; detail; _ } :: _ ->
-    `Assoc [ "state", `String "failed"; "request_id", `String request_id;
-             "kind", `String (Grade_failure.to_string kind); "detail", text_or_null detail ]
-  | (Event.Judged _ | Event.Disputed _) :: _ | [] -> `Null
+type delivery_issue =
+  | Exceeds_frame of { required_bytes : int; max_reply_bytes : int }
+  | Body_unavailable
+
+type grade_delivery = Event.Grade_requested.t -> delivery_issue option
+
+let delivery_json = function
+  | Exceeds_frame { required_bytes; max_reply_bytes } ->
+    `Assoc [ "state", `String "exceeds_frame"; "required_bytes", `Int required_bytes;
+             "max_reply_bytes", `Int max_reply_bytes ]
+  | Body_unavailable -> `Assoc [ "state", `String "body_unavailable" ]
+
+let grading_state ?grade_delivery session question_id =
+  let waiting (requested : Event.Grade_requested.t) =
+    let detail = match Option.bind grade_delivery (fun assess -> assess requested) with
+      | None -> []
+      | Some issue -> [ "delivery", delivery_json issue ] in
+    `Assoc (("state", `String "waiting") :: ("request_id", `String requested.request_id) :: detail) in
+  let failed (failure : Event.Grade_failed.t) =
+    `Assoc [ "state", `String "failed"; "request_id", `String failure.request_id;
+             "kind", `String (Grade_failure.to_string failure.kind); "detail", text_or_null failure.detail ] in
+  (* The line that a standing names is the one with its request id. *)
+  let shown = match Session.standing_of session question_id with
+    | Laws.Waits_for _ -> Option.map waiting (Session.outstanding_grade session question_id)
+    | Laws.Failed_for request_id ->
+      List.find_map (function
+        | Event.Grade_failed failure when String.equal failure.request_id request_id -> Some (failed failure)
+        | Event.Grade_failed _ | Event.Grade_requested _ | Event.Judged _ | Event.Disputed _ -> None)
+        (Session.grading_of session question_id)
+    | Laws.Nothing_asked | Laws.Settled | Laws.Only_objected -> None in
+  Option.value shown ~default:`Null
 
 let judgments_json (judgments : Event.Judged.t list) =
   `List (List.map (fun (judged : Event.Judged.t) ->
@@ -99,22 +109,22 @@ let header (posed : Event.Posed.t) =
   | Some ((`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) as other) -> Ok (Json.repr other)
   | None -> Error (`Log_error (Printf.sprintf "question %s of ask %s has no header" posed.question_id posed.ask_id))
 
-let question_rows (session : Session.t) =
+let question_rows ?grade_delivery (session : Session.t) =
   match session.state with
   | Session.Writing | Session.Asked | Session.Failed _ | Session.Superseded _ -> Ok []
   | Session.Answered answer ->
     let* verdicts = verdicts session answer in
-    all (fun ((posed : Event.Posed.t), response, verdict) ->
+    Masc_result_list.map (fun ((posed : Event.Posed.t), response, verdict) ->
       let judgments = Session.judgments_of session posed.question_id in
       let by = match judgments with
         | _ :: _ -> `String "judgment"
-        | [] -> if graded verdict then `String "key" else `Null in
+        | [] -> if Grading.is_graded verdict then `String "key" else `Null in
       let fields =
         [ "session_id", `String session.session_id; "ask_id", `String posed.ask_id;
           "question_id", `String posed.question_id; "item_id", `String posed.item_id; "topic", `String posed.topic;
           "question", `Assoc posed.question; "response", Response.to_json response; "key", Key.to_json posed.key;
           "verdict", `String (Grading.verdict_name verdict); "by", by; "judgments", judgments_json judgments;
-          "grading", grading_state session posed.question_id;
+          "grading", grading_state ?grade_delivery session posed.question_id;
           "disputes", `List (List.map (fun (disputed : Event.Disputed.t) ->
               `Assoc [ "note", `String disputed.note; "action_request_id", `String disputed.action_request_id ])
               (Session.disputes_of session posed.question_id));

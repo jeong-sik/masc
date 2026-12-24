@@ -16,7 +16,6 @@ type subscription = private
   }
 
 val authentication_to_string : authentication -> string
-val api_provider_to_string : api_provider -> string
 
 type account = Runtime_official_account.claude_code Runtime_official_account.selection
 
@@ -100,9 +99,12 @@ val account_file : account -> string option
     [.claude.json], and inherited user-HOME mode uses captured HOME/.claude.json.
     Current selections are observed at call time; an invalid one returns [None]. *)
 val environment_credential_names : string list
-(** The variables {!runs_on_environment_credential} reads: the cloud provider
+(** The variables {!environment_credential} reads: the cloud provider
     switches, then ANTHROPIC_AUTH_TOKEN, ANTHROPIC_API_KEY and
     CLAUDE_CODE_OAUTH_TOKEN. *)
+val environment_credential : account -> string option
+(** The first of them that gives a child on this home a credential, in the
+    order Claude Code takes them. *)
 val runs_on_environment_credential : account -> bool
 (** Whether a child on this home is given a credential Claude Code uses before
     its /login account: a cloud provider switch that Claude Code reads as on
@@ -118,7 +120,9 @@ type image_input = Runtime_official_client_tool.image_input =
   ; base64_data : string
   }
 
-(** How a launch meets its session. *)
+(** How a launch meets its session. A caller that names none gets
+    [Start_unsaved]: only one that will resume the session leaves a transcript
+    in the account home. *)
 type session_mode =
   | Start
       (** A new session, which the client saves as a transcript in the

@@ -47,8 +47,8 @@
 곡명과 길이가 같거나 예전 자동 검색 결과가 남아 있어도 다른 음원으로 전환하지 않습니다.
 설정을 읽지 못하거나 원곡 길이를 확인할 수 없으면 대체 음원은 제외합니다.
 
-서버는 Apple Music Catalog API(ISRC), Spotify Web API(`external_ids.isrc`), YouTube 공식/Topic(`yt-dlp` 구조화 메타데이터)을 백그라운드에서 자동 연결해 `recording_links`와 `recording_resolutions`에 저장합니다.
-라이브·커버·노래방·리믹스·어쿠스틱·인스트루멘털 같은 판본은 제외하고, 실측 길이 차이가 5초 이내인 경우에만 같은 녹음으로 묶습니다.
+서버는 `masc-radio-recording`([녹음 검색·선택 실행 파일](README.md#recording-search-and-selection-binary))으로 Apple Music Catalog API(ISRC), Spotify Web API(`external_ids.isrc`), YouTube 공식/Topic(`yt-dlp` 구조화 메타데이터)을 백그라운드에서 자동 연결해 `recording_links`와 `recording_resolutions`에 저장합니다.
+커버·노래방·리믹스·인스트루멘털·템포 변형 같은 파생 판본은 제외하고 호환되는 판본(예: 대응되는 라이브·언플러그드 판본)만 연결하며, 실측 길이 차이는 단계별 기준(ISRC 일치 및 정규화 제목 일치·크레딧 반전 최대 15초, 핵심 제목·이중언어 1단계 일치 및 상이 ISRC 쌍 판별 최대 5초, 2단계 확장 제목 일치 최대 45초)으로 검사합니다.
 자동 연결은 `local`·`vault` 파일을 노출하지 않으며, 운영자의 명시적 `[[recordings]]` 설정이 있으면 그 설정이 우선합니다.
 `/on-air` 응답은 외부 API를 기다리지 않고 백그라운드 조회만 예약하며, 연결이 완료되면 `alternatives_ready` 이벤트로 알립니다.
 
@@ -304,6 +304,11 @@ YouTube 후보가 있습니다. 빈 목록이면 대체 연주곡이 나오거�
 `listeners_last_hour_average`가 붙어 운영자 대시보드에 나옵니다.
 Keeper는 `radio_listeners`로 최근 168시간까지 채널별·전체 기록을 읽습니다. 청취자 화면에는 어느 것도 나오지 않습니다.
 이 두 키가 없으면 탭은 아무것도 보내지 않고, `/listening`은 404로 답하며, 이 값들도 붙지 않고, `radio_listeners`는 거절됩니다.
+
+편성이 있는 채널에서 1분 동안 아무것도 나가지 않으면 경고를 남기고, 다시 나가면 얼마나 비었는지 남깁니다.
+설정한 목소리가 모두 실패해 읽지 못한 멘트는 오류로 남깁니다.
+`radio/air` 관찰값의 `channels_quiet`는 지금 비어 있는 채널 수, `last_unvoiced_line_at`은 멘트를 마지막으로 읽지 못한 시각입니다.
+워커는 로그 줄마다 syslog 등급(경고는 `<4>`)을 앞에 붙이고, MASC는 그 등급대로 적습니다.
 
 공개 재생기에서 재생이 거부된 영상을 확인했다면 `[station]`의
 `unavailable_youtube_embeds` 배열에 해당 영상의 ID 11자만 넣으세요. 기본값은 `[]`입니다.
@@ -2156,7 +2161,9 @@ repeat_break_music = false
 ### 방송 시계와 모델 견주기
 
 방송 시계는 Rocq 로 증명한 판단으로 옮겨 가는 중입니다(RFC #60381).
-먼저 두 판단을 견주려면 `--decide <masc-radio-decide 경로>` 를 붙여 게시하세요. 송출은 바뀌지 않습니다.
+먼저 두 판단을 견주려면 `--decide <masc-radio-decide 경로>` 를 붙여 게시하세요.
+맥에서 쓸 파일은 GitHub Actions 에서 [빌드해 받을 수 있습니다](README.md#installation--patchbay-wiring).
+설치기가 [사본을 패키지에 넣습니다](#음원-검색-계획선정-판정기). 송출은 바뀌지 않습니다.
 워커는 채널 틱에서 끝날 구간을 끝낸 뒤, 새 구간을 시작하기 전에 채널 상태를 읽어 둡니다.
 틱이 끝나면 그 상태를 `masc-radio-decide` 에 묻고, 시계의 선택이나 모델의 선택이 바뀔 때마다
 상태 폴더의 `clock-shadow.jsonl` 에 JSON 한 줄을 덧붙입니다.
@@ -2169,12 +2176,12 @@ repeat_break_music = false
 프로그램이 뜨는 동안에는 기다리지 않고 「답 없음」으로 적습니다.
 첫 줄의 이름 목록이 다른 프로그램에는 묻지 않습니다.
 
-기록을 확인할 때는 비교에 사용한 판정기로 다음 명령을 실행하세요.
+기록을 확인할 때는 다음 명령을 실행하세요. `PACKAGE`는 설치한 패키지의 폴더로, 선언의 `manifest_path` 가 있는 곳입니다.
 `STATE`는 방송국의 상태 폴더입니다. 보고서는 파일을 열 때의 길이까지만 읽으며 방송국에 요청을 보내지 않습니다.
 
 ```sh
-masc-radio-decide --report "$STATE/clock-shadow.jsonl"
-masc-radio-decide --report "$STATE/clock-shadow.jsonl" --json
+"$PACKAGE/masc-radio-decide" --report "$STATE/clock-shadow.jsonl"
+"$PACKAGE/masc-radio-decide" --report "$STATE/clock-shadow.jsonl" --json
 ```
 
 각 입력을 Rocq에서 추출한 시계에 다시 넣습니다. 기록된 답과 지금의 답이 다르면
@@ -2204,11 +2211,30 @@ JSON에는 채널별 집계와 관찰 구간, 규칙별 적용 횟수, 미해결
 
 ### 음원 검색 계획·선정 판정기
 
-게시할 때(또는 워커를 직접 실행할 때) `--recording <masc-radio-recording 경로>` 를
-붙이면 Rocq 로 증명한 `masc-radio-recording` 실행 파일 경로를 고정해 음원 검색 계획과
-후보 선정을 위임합니다. 생략하면 `PATH` 에서 `masc-radio-recording` 을 찾고, 실행할 수
-없거나 응답이 끊기면 내장 Python 매처로 내려갑니다. `/health` 의 `"recording_decider"`
-항목이 판정기 활성 여부를 알려 줍니다.
+게시할 때 `--recording <masc-radio-recording 경로>` 를 붙이세요. 게시할 커밋에서 빌드한 파일이어야 합니다.
+설치기가 사본을 패키지에 넣고 그 사본에 이름 목록을 묻습니다. 워커가 쓰는 이름과 다르면 게시하지 않습니다.
+이름은 그대로인데 규칙만 바뀐 프로그램은 가려내지 못합니다.
+사본을 쓰므로 나중에 다른 곳의 프로그램을 새로 빌드해도 나가는 방송은 그대로이고,
+이전 패키지로 되돌리면 그때의 프로그램이 돕니다. `--decide` 도 같습니다.
+`--recording` 을 생략하거나 워커를 이 옵션 없이 직접 실행하면 `PATH` 에서 찾습니다.
+
+같은 녹음인지 정하는 규칙도, 제목과 이름을 읽는 규칙도 Rocq 증명에서 뽑은 코드입니다.
+손으로 쓴 OCaml 은 글자와 그 유니코드 성질, 호환 표기(NFKC)로 바꾼 글, id 의 순서만 넘깁니다.
+
+이 프로그램은 유튜브 곡을 카탈로그에서 어떻게 찾을지 정하고, 찾은 Apple Music·Spotify 음원 가운데
+어느 것이 같은 녹음인지 고릅니다. Apple Music·Spotify 곡의 유튜브 영상과 나라별 Apple Music 곡도 고릅니다.
+유튜브가 가수와 곡을 따로 알려 주지 않는 영상은 제목과 채널 이름에서 둘을 읽습니다.
+
+프로그램이 없거나 5초 안에 답하지 않을 때 이 일을 대신하는 것은 없습니다. 그때 유튜브 곡에는 새 음원을
+연결하지 않고, 카탈로그 곡에는 답을 받은 음원만 연결합니다. 둘 다 15분 뒤에 다시 찾습니다. 나라별 곡은
+다음 요청 때 다시 묻습니다. 검색에서는 제목을 읽어야 하는 유튜브 영상이 빠지고, 다음 검색 때 다시 묻습니다.
+이름 목록이 다른 프로그램이면 워커는 쓰지 않고 로그에 남깁니다.
+
+`--music-dir` 의 파일은 이 프로그램이 읽지 않습니다. 파일 이름을 `가수 - 제목` 으로 지으세요.
+다른 이름이면 파일 이름 전체가 제목이고, 파일이 든 폴더 이름이 가수입니다. 맨 위 폴더의 파일은 가수가 `Local Library` 입니다.
+
+워커는 시작할 때 이 프로그램을 함께 띄우고, 띄울 수 없으면 로그에 오류를 남깁니다.
+`/health` 의 `"recording_decider"` 항목이 프로그램이 도는지 알려 줍니다.
 
 ### 방송국 안내 대기
 

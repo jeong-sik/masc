@@ -159,7 +159,10 @@ let test_autonomous_input_owner_rejects_lost_response_lineage () =
     (observed.pending_input=None && observed.messages=(Option.get !accepted).messages);
   ignore (Keeper_owner.begin_stopping owner |> prepared)
 
-let test_tail_source_prepares_or_requires_whole_history () =
+(* A turn that holds the end of its history answers for the retained input as
+   one that holds all of it: by the stored chain, else by the messages, with
+   those before the tail read back. *)
+let test_a_tail_answers_as_its_whole_history () =
   let root = Filename.temp_dir "tail-input-owner-" "" in
   Fun.protect ~finally:(fun () -> Eio_main.run (fun env ->
     Eio.Path.rmtree ~missing_ok:true Eio.Path.(env#fs / root))) @@ fun () ->
@@ -243,7 +246,13 @@ let test_tail_source_prepares_or_requires_whole_history () =
         fail ("expected Source_changed for pending_input mismatch, got: "
               ^ Keeper_input_checkpoint_producer.error_to_string error)
       | Ok _ -> fail "expected pending_input mismatch on tail to fail");
-     (* 2a. Differing stored chain before tail base requests whole history (while Full reports Source_changed). *)
+     (* The stored chain shows nothing for a tail whose messages were changed
+        after the read, so the messages before it are read back and compared. *)
+     let rewritten_tail =
+       Store.tail_with_checkpoint matching_tail { matching_ckpt with messages = [turn_3_msg] } in
+     ignore (prepare_history (Some (Keeper_turn_history.Tail rewritten_tail)) |> prepared);
+     (* Another history was saved in its place: the whole and the tail of it
+        are refused alike. *)
      let diverged_1 = save_closed
        { consumed with turn_count = 7
        ; messages =
@@ -262,49 +271,38 @@ let test_tail_source_prepares_or_requires_whole_history () =
               ^ Keeper_input_checkpoint_producer.error_to_string error)
       | Ok _ -> fail "expected diverged Full history to fail");
      (match prepare_history (Some (Keeper_turn_history.Tail diverged_tail)) with
-      | Error (Keeper_input_checkpoint_producer.Whole_history_required
-          (Keeper_input_checkpoint_producer.Retained_prefix_not_shown
-            { retained_messages; first_message })) ->
-        check int "diverged tail reports retained_messages" 2 retained_messages;
-        check int "diverged tail reports first_message" 3 first_message
+      | Error Keeper_input_checkpoint_producer.Source_changed -> ()
       | Error error ->
-        fail ("expected Retained_prefix_not_shown for diverged tail, got: "
+        fail ("expected Source_changed for diverged tail, got: "
               ^ Keeper_input_checkpoint_producer.error_to_string error)
-      | Ok _ -> fail "expected diverged tail to require whole history");
-     (* 2b. Insufficient proof message count (< retained_messages) requests whole history. *)
+      | Ok _ -> fail "expected diverged tail to fail");
+     (* The tail read before that no longer has its earlier messages on disk. *)
+     (match prepare_history (Some (Keeper_turn_history.Tail rewritten_tail)) with
+      | Error (Keeper_input_checkpoint_producer.Earlier_history_unread Store.Base_moved) -> ()
+      | Error error ->
+        fail ("expected Earlier_history_unread Base_moved, got: "
+              ^ Keeper_input_checkpoint_producer.error_to_string error)
+      | Ok _ -> fail "expected a tail of a replaced history to fail");
+     (* A history shorter than the retained input. *)
      ignore (save_closed { consumed with turn_count = 9; messages = original.messages });
      let short_tail = load_tail ~from:0 in
      check int "short tail starts at message 0" 0
        (Keeper_turn_history.first_message (Keeper_turn_history.Tail short_tail));
      (match prepare_history (Some (Keeper_turn_history.Tail short_tail)) with
-      | Error (Keeper_input_checkpoint_producer.Whole_history_required
-          (Keeper_input_checkpoint_producer.Retained_prefix_not_shown
-            { retained_messages; first_message })) ->
-        check int "short tail reports retained_messages" 2 retained_messages;
-        check int "short tail reports first_message" 0 first_message
+      | Error Keeper_input_checkpoint_producer.Source_changed -> ()
       | Error error ->
-        fail ("expected Retained_prefix_not_shown for short tail, got: "
+        fail ("expected Source_changed for short tail, got: "
               ^ Keeper_input_checkpoint_producer.error_to_string error)
-      | Ok _ -> fail "expected short tail to require whole history");
-     (* 3a. Unproven tail (checkpoint messages no longer covered by tail proof) reports Retained_prefix_unread Prefix_not_proven. *)
-     let unproven_tail =
-       Store.tail_with_checkpoint matching_tail { matching_ckpt with messages = [turn_3_msg] } in
-     (match prepare_history (Some (Keeper_turn_history.Tail unproven_tail)) with
-      | Error (Keeper_input_checkpoint_producer.Whole_history_required
-          (Keeper_input_checkpoint_producer.Retained_prefix_unread Store.Prefix_not_proven)) -> ()
-      | Error error ->
-        fail ("expected Retained_prefix_unread Prefix_not_proven, got: "
-              ^ Keeper_input_checkpoint_producer.error_to_string error)
-      | Ok _ -> fail "expected unproven tail to require whole history");
-     (* 3b. Unreadable stored chain (bundle object missing) reports Retained_prefix_unread (Prefix_unreadable _). *)
+      | Ok _ -> fail "expected short tail to fail");
+     (* With the stored messages gone, neither the chain nor the retained
+        messages can be read. *)
      Fs_compat.remove_tree (Filename.concat session_dir Keeper_checkpoint_object_store.dirname);
      (match prepare_history (Some (Keeper_turn_history.Tail matching_tail)) with
-      | Error (Keeper_input_checkpoint_producer.Whole_history_required
-          (Keeper_input_checkpoint_producer.Retained_prefix_unread (Store.Prefix_unreadable _))) -> ()
+      | Error (Keeper_input_checkpoint_producer.Source_read_failed (Store.Source_unavailable _)) -> ()
       | Error error ->
-        fail ("expected Retained_prefix_unread Prefix_unreadable, got: "
+        fail ("expected Source_read_failed, got: "
               ^ Keeper_input_checkpoint_producer.error_to_string error)
-      | Ok _ -> fail "expected unreadable tail chain to require whole history")) with
+      | Ok _ -> fail "expected a tail with no stored messages to fail")) with
    | Ok (`Ran ()) -> ()
    | Ok (`Busy _ | `Interrupted) | Error _ -> fail "tail producer check did not run");
   ignore (Keeper_owner.begin_stopping owner |> prepared)
@@ -666,8 +664,8 @@ let () =
       "autonomous input ownership",
       [ test_case "consumed answer lineage survives settlement and rejects stale sources" `Quick
           test_autonomous_input_owner_rejects_lost_response_lineage
-      ; test_case "tail source prepares matching chain or requests whole history" `Quick
-          test_tail_source_prepares_or_requires_whole_history
+      ; test_case "a tail answers as its whole history does" `Quick
+          test_a_tail_answers_as_its_whole_history
       ; test_case "superseded retained input checkpoint recovers on next turn" `Quick
           test_superseded_retained_input_checkpoint_recovers_on_next_turn ];
       "candidate preparation",

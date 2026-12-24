@@ -63,7 +63,7 @@ let field key json =
 ;;
 
 let rendered ?decision_kind event =
-  match Timeline.approval_event_timeline_event (audit_record ?decision_kind event) with
+  match Timeline.approval_event_timeline_event ~observed_at_unix:1_700_000_100. (audit_record ?decision_kind event) with
   | Some json -> json
   | None ->
     failf
@@ -165,7 +165,7 @@ let test_approval_mentioning_rejection_is_not_bad () =
       ; ("decision_kind", `String (Audit.decision_kind_to_string Audit.Decision_approve))
       ]
   in
-  match Timeline.approval_event_timeline_event json with
+  match Timeline.approval_event_timeline_event ~observed_at_unix:1_700_000_100. json with
   | None -> fail "resolved record produced no timeline event"
   | Some event -> check (option string) "severity" (Some "ok") (field "severity" event)
 ;;
@@ -182,7 +182,7 @@ let test_unknown_spelling_says_so () =
       ; ("tool", `String "bash")
       ]
   in
-  match Timeline.approval_event_timeline_event json with
+  match Timeline.approval_event_timeline_event ~observed_at_unix:1_700_000_100. json with
   | None -> fail "unknown spelling produced no timeline event"
   | Some event ->
     check

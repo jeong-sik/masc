@@ -14,6 +14,15 @@
 
 include Channel_gate_connector.ROWS
 
+val bind_if :
+  still:(Channel_gate_binding_store.binding option -> bool) ->
+  channel_id:string ->
+  keeper_name:string ->
+  actor_name:string ->
+  (unit, Channel_gate_binding_store.mutation_error) result
+(** {!bind} when [still] holds for the channel's row, as
+    {!Channel_gate_binding_store.bind} asks it. *)
+
 (** {1 Reply routing} *)
 
 type reply_mode =

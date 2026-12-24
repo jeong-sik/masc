@@ -67,6 +67,7 @@ import {
 import {
   inspectedTask, loadTaskInspection, taskInspectionKey, TaskInspectionNotice, type TaskInspection,
 } from './task-inspection'
+import { deleteTask } from './task-deletion'
 import { TaskFlawRejectionsSection } from './task-flaw-rejections'
 import { TaskHistorySection } from './task-history-section'
 import { fetchTaskVerifications, type TaskVerificationReport } from './task-verifications-read'
@@ -74,7 +75,7 @@ import { orderTasksForChip, TaskRejectionBadge, TaskStateAge } from './task-stat
 import { ROUTE, connectorTimelinePath, entityPath } from '../../routes/paths'
 import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
-import { TASK_STATUS_COPY } from '../../lib/copy'
+import { TASK_STATUS_COPY, NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 
 interface TaskReadOwner {
   readonly epoch: number
@@ -430,7 +431,12 @@ export function TasksTab(props: TasksTabProps) {
   // question belongs to the Task it was asked about and goes with it.
   const [deleteAskedFor, setDeleteAskedFor] = useState<string | null>(null)
   const deleteButtonRef = useRef<HTMLButtonElement>(null)
+  // The Task whose deletion has not answered yet, as the detail showed it. The
+  // list drops it before the answer, and the detail keeps showing this one.
+  const [deletingTask, setDeletingTask] = useState<TaskItem | null>(null)
   const [feedback, setFeedback] = useState<{ kind: 'err' | 'warn'; message: string } | null>(null)
+  // What the last deletion could not finish, until its cleanup ends.
+  const [leftBehind, setLeftBehind] = useState<{ readonly taskId: string; readonly reasons: readonly string[] } | null>(null)
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -456,7 +462,9 @@ export function TasksTab(props: TasksTabProps) {
 
   useEffect(() => {
     setBusyAction(null)
+    setDeletingTask(null)
     setFeedback(null)
+    setLeftBehind(null)
   }, [epoch])
 
   // Per-task verification history (surfaces verdicts even for unlinked/goalless tasks)
@@ -505,14 +513,19 @@ export function TasksTab(props: TasksTabProps) {
   useEffect(() => {
     setSelectedTaskId((prev) => {
       // The task a link names stays selected when the list does not hold it:
-      // the detail says so, and no other task is selected in its place.
-      if (prev && (!tasksCurrent || prev === props.entityId || tasks.some((t) => t.id === prev))) return prev
+      // the detail says so, and no other task is selected in its place. A task
+      // being deleted leaves the list before its deletion answers, and stays
+      // selected until then.
+      if (prev && (!tasksCurrent || prev === props.entityId || prev === deletingTask?.id
+        || tasks.some((t) => t.id === prev))) return prev
       return filteredTasks[0]?.id ?? null
     })
-  }, [tasks, filteredTasks, tasksCurrent, props.entityId, epoch])
+  }, [tasks, filteredTasks, tasksCurrent, props.entityId, deletingTask, epoch])
   const listedTask = useMemo(
-    () => tasks.find((t) => t.id === selectedTaskId) ?? (selectedTaskId === null ? filteredTasks[0] ?? null : null),
-    [tasks, filteredTasks, selectedTaskId],
+    () => tasks.find((t) => t.id === selectedTaskId)
+      ?? (selectedTaskId === null ? filteredTasks[0] ?? null
+        : deletingTask?.id === selectedTaskId ? deletingTask : null),
+    [tasks, filteredTasks, selectedTaskId, deletingTask],
   )
   // The task a link names, once both sources of the list were read without it.
   // The list leaves out finished rows past its window and the archive pass
@@ -808,19 +821,35 @@ export function TasksTab(props: TasksTabProps) {
     await loadTaskSources('manual')
   }
 
-  const handleDeleteTask = async (task: TaskItem) => {
+  // Deletes the task, or finishes the cleanup of one that is already deleted.
+  const handleDeleteTask = async (taskId: string, failure: string) => {
     if (!canManageWorkspaceContent(authSession.peek())) return
     setBusyAction('delete')
+    setDeletingTask(selectedTask)
     setFeedback(null)
-    const res = await apiMutate<unknown>('POST', '/api/v1/dashboard/tasks/delete', { task_id: task.id })
+    const res = await deleteTask(taskId)
     if (!isEpochCurrent(epoch)) return
     setBusyAction(null)
+    setDeletingTask(null)
     if (!res.ok) {
-      setFeedback({ kind: 'err', message: `Task 삭제 실패: ${res.error.message}` })
+      setFeedback({ kind: 'err', message: `${failure}: ${res.error.message}` })
       return
     }
     setFeedback(null)
-    pushShellToast(`Task ${task.id} 삭제 완료`, 'success')
+    const { unfinished } = res.value
+    if (unfinished.length === 0) {
+      setLeftBehind(null)
+      pushShellToast(`Task ${taskId} 삭제 완료`, 'success')
+    } else {
+      setLeftBehind({ taskId, reasons: unfinished })
+      pushShellToast(`Task ${taskId}는 지웠지만 뒤처리가 남았습니다 · ${unfinished.join(' · ')}`, 'error')
+      // The list no longer holds the task, so its link is where the cleanup
+      // that is left can be seen and asked for again. A reader who has opened
+      // something else since stays there.
+      if (mountedRef.current && selectedTaskKeyRef.current === taskId && props.entityId !== taskId) {
+        props.onNavigate(entityPath(ROUTE.workTasks, taskId))
+      }
+    }
     resourceCache.invalidateTopic('tasks')
     await loadTaskSources('manual')
   }
@@ -858,9 +887,9 @@ export function TasksTab(props: TasksTabProps) {
 
   const masterPane = html`
     <div className="wk-pane-col">
-      ${mobile ? html`<h2 className="sr-only">Tasks</h2>` : html`
+      ${mobile ? html`<h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.tasks)}</h1>` : html`
         <div className="wk-pane-head">
-          <h2 className="wk-pane-title">Tasks</h2>
+          <h1 className="wk-pane-title">${resolveCopy(NAV_SUBTAB_COPY.tasks)}</h1>
           ${syncSlot}
           <div className="wk-actions">${headButtons}</div>
         </div>
@@ -1288,7 +1317,7 @@ export function TasksTab(props: TasksTabProps) {
                         disabled=${busyAction !== null}
                         onClick=${() => {
                           setDeleteAskedFor(null)
-                          void handleDeleteTask(selectedTask)
+                          void handleDeleteTask(selectedTask.id, 'Task 삭제 실패')
                         }}
                       >
                         삭제 확인
@@ -1487,10 +1516,14 @@ export function TasksTab(props: TasksTabProps) {
       : unlistedTaskId !== null
         ? html`
             <div className="wk-detail-pad">
+              ${feedback && html`<div className=${`wk-notice wk-notice--${feedback.kind}`} role="alert">${feedback.message}</div>`}
               <${TaskInspectionNotice}
                 taskId=${unlistedTaskId}
                 observation=${inspectionObs}
                 onRetry=${() => void loadTaskInspection(unlistedTaskId, 'manual')}
+                unfinished=${leftBehind?.taskId === unlistedTaskId ? leftBehind.reasons : []}
+                onFinishCleanup=${canAdminTask ? () => void handleDeleteTask(unlistedTaskId, '뒤처리를 다시 하지 못했습니다') : null}
+                busy=${busyAction !== null}
               />
             </div>
           `

@@ -42,3 +42,15 @@ refresh_token_file = "/home/keeper/.github/refresh_token"
 # Margin, not a copy of a lifetime: the server states its own expiry on every
 # exchange and this only decides how early to go back.
 renew_before_sec = 600
+
+# A pull request and an issue share one run of numbers, so both arguments name
+# the same kind of thing.
+[[works_on]]
+label = "PR·이슈"
+id = "{owner}/{repo}#{pullNumber}"
+url = "https://github.com/{owner}/{repo}/pull/{pullNumber}"
+
+[[works_on]]
+label = "PR·이슈"
+id = "{owner}/{repo}#{issue_number}"
+url = "https://github.com/{owner}/{repo}/issues/{issue_number}"

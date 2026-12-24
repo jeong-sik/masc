@@ -20,9 +20,9 @@ status: reference
 - How each client gets its credential: [Signing in](guides/sign-in.md)
 
 ## Canonical Dashboard Read Models
-- `GET /api/v1/dashboard/shell`
+- `GET /graphql?query=...` (`Query.dashboardShell`)
   - overview and runtime shell metadata
-  - Each `groups` row includes `group`, `keeper_count`, and `keepers`. A null `group`
+  - Each `groups` row includes `group`, `keeperCount`, and `keepers`. A null `group`
     means no group is configured. All group names, including `General` and
     `ungrouped`, are kept as strings.
 - `GET /graphql?query=...` (`Query.keeperGroups`)
@@ -31,33 +31,34 @@ status: reference
     `configuredKeeperNames` includes every discovered Keeper name, including
     declarations whose group could not be read. A parsed group is shown even
     when the declaration still needs instructions before execution.
-- `GET /api/v1/dashboard/project-snapshot`
-  - journey / agents / shared project snapshot
-  - goal navigator runtime status
-- `GET /api/v1/dashboard/telemetry/summary`, `GET /api/v1/dashboard/telemetry?source=tool_call_io`
-  - Tool Monitor evidence-log lens and source freshness metadata
-- `GET /api/v1/gate/keepers`, `POST /api/v1/keepers/chat/stream`, `GET /api/v1/keepers/asks`
-  - Keeper fleet inventory, live chat stream, and pending asks
+- `GET /api/v1/gate/keepers`, `POST /api/v1/keepers/chat/stream`
+  - Keeper fleet inventory and live chat stream
+- `GET /graphql?query=...` (`Query.keeperAsks`)
+  - Questions Keepers asked a person. An answered one also says how far the
+    turn that took the answer has gone and what its tool calls returned.
 - `GET /api/v1/keepers/<name>/prompt-captures`, `GET /api/v1/keepers/<name>/prompt-capture`, `GET /api/v1/keepers/<name>/prompt-diff`
   - Admin-protected (`CanAdmin`) multi-turn prompt capture index (`?limit=...`), hydrated turn capture (`?turn_ref=...`), and structural/line-level turn diff (`?from=...&to=...`); replaces the retired `/last-prompt` route
 - `GET /api/v1/models/metrics`, `GET /api/v1/dashboard/keeper-costs`
   - runtime cost/latency view
+- `GET /graphql?query=...` (`Query.modelSettings`)
+  - Admin-protected (`CanAdmin`) accounts, services, orders, jobs and Keepers of the
+    Models screen ([Accounts, orders and models](guides/models.md))
 - `GET /api/v1/providers`, `GET /api/v1/runtime/resolved`
-  - runtime provider inventory and resolved routing state
+  - The accounts and models the server loaded, and what each Keeper calls
 - `GET /api/v1/runtime/accounts`, `GET /api/v1/dashboard/provider-usage-history`
   - Admin-protected (`CanAdmin`) operator account usage: current windows per account, with where its credential lives (`credential_source`) and the runtimes that use it (`runtime_ids`), and the daily history
 - `GET /api/v1/runtime/config/raw`
   - runtime config inspector read models
 - `GET /api/v1/dashboard/exact-lane-runs`
-  - Exact-output lane history in Model Routing
+  - Run history of MASC's own jobs
 - [Patchbay](guides/patchbay-walkthrough.md) provides Fusion presets and panel wiring.
   The command palette opens Patchbay for both `Fusion` and `퓨전`.
 - `GET /api/v1/lane-addons`, `GET /api/v1/dashboard/browser-lane/clients`
   - lane add-on instances and connected browser-lane clients
 - `GET /api/v1/operator/digest`
   - operations read model
-- `GET /api/v1/gate/connectors`
-  - connectors descriptor + live state
+- GraphQL `gateConnectors`, `GET /api/v1/gate/connector/status?name=<connector>`
+  - connector list, and one connector's live state
 - `GET /api/v1/dashboard/board`
   - workspace board
 - `POST /api/v1/tools/masc_board_post`, `masc_board_comment`, `masc_board_vote`, `masc_board_comment_vote`
@@ -86,17 +87,17 @@ status: reference
   - lab tool quality aggregates, unified usage metrics, and prompt registry read model
 - `GraphQL Query.harnessHealth` (`POST /api/v1/dashboard/harness-label` for operator labels)
   - lab harness health
+- `GET /api/v1/attachments/limits`
+  - the largest file and the largest video `POST /api/v1/attachments` takes now
 - `GET /graphql?query=...` (`Query.dashboardLogs`), `GET /api/v1/dashboard/logs/stream`
   - log viewer snapshot and live stream
 
 ## Additional Dashboard Read Models
-- `GET /api/v1/dashboard/execution`
 - `GET /api/v1/dashboard/gate`
 - `GET /api/v1/dashboard/config`
 
 ## Additional Server Read Models (not queried by current dashboard screens)
 - `GET /api/v1/attribution/summary` — fleet-health attribution view
-- `GET /api/v1/board/curation` — LLM board curation snapshot
 - `GET /api/v1/board/karma/ledger` — server karma ledger (not a dashboard contract; see [10-dashboard.md](spec/10-dashboard.md#5-task-goal-board-and-fusion))
 - `GET /api/v1/dashboard/transport-health` — runtime transport health + connection freshness
 - `GET /api/v1/diagnostics/heap-roots` — admin-only reachable size of each registered heap root; stalls the process for the walk
@@ -123,5 +124,5 @@ status: reference
   - `403 Forbidden`
   - `{"error":"<why>"}`
 
-Settings Runtime configuration ownership (`Runtime > Accounts`, `Runtime > Cascade`, `Runtime > Check`) and navigation behavior are described in
-[Settings Runtime workspace changes](guides/settings-runtime-workspace.md).
+The Models screen changes accounts and orders. Settings edits the whole `runtime.toml`:
+[drafts of the file](guides/runtime-toml-drafts.md).

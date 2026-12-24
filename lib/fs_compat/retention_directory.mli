@@ -46,6 +46,16 @@ val remove_regular_files : ?older_than:float -> t -> string list -> int
     reported and skipped identically to {!remove_regular_file}. Returns the
     number of files actually unlinked. *)
 
+val remove_if_unchanged :
+  t -> string -> capture:string -> owner_uid:int -> device:int -> inode:int -> expected:string -> bool
+(** Remove a single-link, owned file only if its identity and bytes still
+    match. Claim the name with a no-replace rename under the held directory
+    before comparing and unlinking the captured file. A concurrent replacement
+    at the public name is never unlinked. Writers must leave the private
+    [capture] name alone. Choose a reserved, recoverable leaf that fits in
+    the same directory. If restoration collides with a new public entry,
+    both files are retained and the error propagates. No fsync is implied. *)
+
 val unlink_entry : t -> string -> bool
 (** Unlink one immediate non-directory entry relative to the held parent,
     without following a symbolic link. [true] acknowledges a successful unlink;

@@ -4,9 +4,8 @@
     [Keeper_owner] calls the adapters, so the adapters cannot reference it back.
     That left them unable to tell a cancellation they caused from one they did
     not: every [Eio.Cancel.Cancelled] was recorded as [Transport_interrupted],
-    which is [Ambiguous], which sends the official-client session to
-    [Recovery_required] -- and that blocks every later turn for the keeper until
-    an operator resolves it by hand (#28012).
+    a recovery failure, so a turn the owner had stopped itself cost the Keeper
+    the official-client session it was in (#28012).
 
     The signal and the lower-level typed operator-interrupt classifier can sit
     below both without inverting their dependency. The alternative was matching

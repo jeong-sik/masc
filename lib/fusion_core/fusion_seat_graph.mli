@@ -1,4 +1,4 @@
-(** Operator wiring for the seats of an effective Fusion preset. *)
+(** Operator wiring for the seats of a Fusion preset. *)
 type node = Input | Seat of Fusion_types.seat | Output
 type cable = { source : node; target : node }
 type t = cable list
@@ -45,6 +45,6 @@ type plan = private {
 }
 
 val validate_preset : Fusion_policy.Validated_preset.t -> t -> (plan, error) result
-val validate : ?roster:Fusion_types.roster -> policy:Fusion_policy.t -> preset:string -> t -> (plan, error) result
+val validate : policy:Fusion_policy.t -> preset:string -> t -> (plan, error) result
 (** Every cable is checked. A seat runs only if it lies on a path from Input
     to Output. Each judge receives its own wired inputs in cable order. *)

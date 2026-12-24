@@ -263,15 +263,15 @@ let completed_runtime_observation capture ~usage_scope (config : config) =
     ~usage_scope
     ()
 
-let provider_attempt_error error =
-  Llm_provider.Error.to_string (Llm_provider.Error.of_http_error error)
+let provider_attempt_error ~provider error =
+  Llm_provider.Error.to_string (Llm_provider.Error.of_http_error ~provider error)
 
 (* An attempt opens when the request enters the transport and closes when the
    transport returns or raises. A cancellation only interrupts it: AGENT_CORE
    arms the body deadline outside this transport, so the deadline cancels
    this request and becomes the run's error after it. The run settles the
    attempt when it ends, with that error or as cancelled. *)
-let observe_provider_attempt capture ~response_of invoke =
+let observe_provider_attempt capture ~provider ~response_of invoke =
   let attempt = Runtime_observation.open_attempt capture in
   let started_at = Monotonic_deadline.start () in
   let latency_ms () = int_of_float (Monotonic_deadline.elapsed_ms started_at) in
@@ -283,7 +283,7 @@ let observe_provider_attempt capture ~response_of invoke =
        | Ok _ -> Runtime_observation.Attempt_succeeded { latency_ms }
        | Error error ->
          Runtime_observation.Attempt_failed
-           { latency_ms; error = provider_attempt_error error });
+           { latency_ms; error = provider_attempt_error ~provider error });
     outcome
   | exception (Eio.Cancel.Cancelled _ as exn) ->
     let bt = Printexc.get_raw_backtrace () in
@@ -306,7 +306,10 @@ let capture_provider_attempts execution_capture
   : Llm_provider.Llm_transport.t =
   { invoke_sync =
       (fun (req : Llm_provider.Llm_transport.completion_request) ->
-        observe_provider_attempt execution_capture
+        let provider =
+          Llm_provider.Provider_config.capability_provider_label req.config
+        in
+        observe_provider_attempt execution_capture ~provider
           ~response_of:(fun outcome ->
             outcome.Llm_provider.Completion_outcome.result
               .Llm_provider.Llm_transport.response)
@@ -314,7 +317,10 @@ let capture_provider_attempts execution_capture
     invoke_stream =
       (fun ?on_telemetry ~on_event
            (req : Llm_provider.Llm_transport.completion_request) ->
-        observe_provider_attempt execution_capture
+        let provider =
+          Llm_provider.Provider_config.capability_provider_label req.config
+        in
+        observe_provider_attempt execution_capture ~provider
           ~response_of:(fun outcome ->
             outcome.Llm_provider.Completion_outcome.result)
           (fun () -> transport.invoke_stream ?on_telemetry ~on_event req));
@@ -913,7 +919,14 @@ let is_http_agent_core (rt : Runtime_instance.t) =
   | Runtime_execution.Acp _ -> false
 ;;
 
-let vision_reader_candidates_of
+let is_callable runtime = Option.is_none (Runtime_credential_state.why_not_callable runtime)
+
+let not_callable_text not_callable =
+  String.concat "; " (List.map (fun (id, why) -> Printf.sprintf "%s: %s" id why) not_callable)
+;;
+
+(* The runtimes that read images, also those of accounts nothing can call. *)
+let image_readers_of
     ~(runtimes : Runtime_instance.t list)
     ~(media : Runtime_schema.media_overrides)
     ?exclude_id
@@ -962,9 +975,23 @@ let vision_reader_candidates_of
     dedupe [] sorted
 ;;
 
+let vision_reader_candidates_of ~runtimes ~media ?exclude_id () =
+  List.filter is_callable (image_readers_of ~runtimes ~media ?exclude_id ())
+;;
+
 let vision_reader_candidates ?exclude_id () =
   let runtimes, media = Runtime.runtimes_and_media () in
   vision_reader_candidates_of ~runtimes ~media ?exclude_id ()
+;;
+
+let vision_readers_not_callable () =
+  let runtimes, media = Runtime.declared_runtimes_and_media () in
+  List.filter_map
+    (fun (runtime : Runtime_instance.t) ->
+       Option.map
+         (fun why -> runtime.id, why)
+         (Runtime_credential_state.why_not_callable runtime))
+    (image_readers_of ~runtimes ~media ())
 ;;
 
 type image_generator_target =
@@ -997,6 +1024,13 @@ let image_generator_target_label = function
   | Runtime_images_endpoint { runtime; _ } -> runtime.id
   | Derived_sibling_images_endpoint { label; _ }
   | Derived_sibling_in_turn { label; _ } -> label
+;;
+
+(* The runtime whose account the request is sent on. *)
+let runtime_of_image_target = function
+  | Runtime_in_turn { runtime; _ } | Runtime_images_endpoint { runtime; _ } -> runtime
+  | Derived_sibling_images_endpoint { source_runtime; _ }
+  | Derived_sibling_in_turn { source_runtime; _ } -> source_runtime
 ;;
 
 let direct_image_target_of_runtime (rt : Runtime_instance.t) : image_generator_target option =
@@ -1168,7 +1202,8 @@ let dedupe_image_targets targets =
   loop [] targets
 ;;
 
-let image_generator_candidates_of
+(* The targets that make images, also those of accounts nothing can call. *)
+let image_makers_of
     ~(runtimes : Runtime_instance.t list)
     ~(media : Runtime_schema.media_overrides)
     ?active_runtime
@@ -1236,9 +1271,31 @@ let image_generator_candidates_of
        @ demoted_siblings)
 ;;
 
+let image_generator_candidates_of
+    ~runtimes
+    ~media
+    ?active_runtime
+    ?requested_runtime_id
+    ()
+  =
+  List.filter
+    (fun target -> is_callable (runtime_of_image_target target))
+    (image_makers_of ~runtimes ~media ?active_runtime ?requested_runtime_id ())
+;;
+
 let image_generator_candidates ?active_runtime ?requested_runtime_id () =
   let runtimes, media = Runtime.runtimes_and_media () in
   image_generator_candidates_of ~runtimes ~media ?active_runtime ?requested_runtime_id ()
+;;
+
+let image_generators_not_callable ?active_runtime ?requested_runtime_id () =
+  let runtimes, media = Runtime.declared_runtimes_and_media () in
+  List.filter_map
+    (fun target ->
+       Option.map
+         (fun why -> image_generator_target_label target, why)
+         (Runtime_credential_state.why_not_callable (runtime_of_image_target target)))
+    (image_makers_of ~runtimes ~media ?active_runtime ?requested_runtime_id ())
 ;;
 
 let has_image_generator_of ~(runtimes : Runtime_instance.t list) ?active_runtime () =
@@ -1251,7 +1308,9 @@ let has_image_generator_of ~(runtimes : Runtime_instance.t list) ?active_runtime
 ;;
 
 let has_image_generator ?active_runtime () =
-  let runtimes, (_ : Runtime_schema.media_overrides) = Runtime.runtimes_and_media () in
+  let runtimes, (_ : Runtime_schema.media_overrides) =
+    Runtime.declared_runtimes_and_media ()
+  in
   has_image_generator_of ~runtimes ?active_runtime ()
 ;;
 

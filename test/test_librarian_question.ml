@@ -486,6 +486,59 @@ let readable_after_missing_head () =
      | Item_alone _ -> fail "expected both units in a range")
 ;;
 
+(* A turn with no item and no missing part, and all that woke it. *)
+let turn_without_items ~outcome line : Read_unit.t =
+  let opened : Read_unit.opened_line =
+    Opened_read
+      { runtime = "glm"
+      ; task = Turn_log.No_task
+      ; stimuli =
+          List.init 32 (fun n -> Turn_log.Tool_result { receipt = Printf.sprintf "receipt-%d" n })
+      }
+  in
+  { line
+  ; at = 1_763_600_000.0
+  ; kind = Read_unit.Turn { turn = line - 10; outcome; opened; unattributed = []; own = [] }
+  ; missing = []
+  }
+;;
+
+let shown_units (question : Read_result.question) =
+  match question.shown with
+  | Range { units; _ } | Item_alone { units } -> units
+;;
+
+(* The width narrows by the units that hold items (§7.6), so a run of turns
+   that hold nothing must not add to the question at any width: the text is
+   the one without them. *)
+let turns_that_say_nothing_are_not_shown () =
+  let without, text_without = ask (facts ()) (units ()) in
+  List.iter
+    (fun outcome ->
+       let empty = turn_without_items ~outcome in
+       let question, text =
+         ask (facts ()) ((empty 20 :: empty 60 :: units ()) @ [ empty 340 ])
+       in
+       check string "the text is the one without them" text_without text;
+       check string "the back half is the same" without.id.back question.id.back;
+       check (list (pair string int)) "the units shown are named in order"
+         [ "u1", 120; "u2", 300 ] (shown_units question))
+    [ Turn_log.Completed; Errored; Cancelled; Close_missing; Process_exited; Rolled_over ]
+;;
+
+(* §5.2: after a failed save the next turn's items hold this turn's
+   messages, and only this turn's line says so. *)
+let a_turn_whose_save_failed_is_shown () =
+  List.iter
+    (fun outcome ->
+       let question, (_ : string) =
+         ask (facts ()) (turn_without_items ~outcome 20 :: units ())
+       in
+       check (list (pair string int)) "it is named before the next turn"
+         [ "u1", 20; "u2", 120; "u3", 300 ] (shown_units question))
+    [ Turn_log.Save_failed; Stale_save ]
+;;
+
 (* §7.4: the item alone shows neither Memory nor the working state, so its
    id is the same under every Memory version. *)
 let the_item_alone_shows_no_memory () =
@@ -634,6 +687,14 @@ let () =
             `Quick
             all_missing_asks_nothing
         ; test_case "an empty head does not hide a later message" `Quick readable_after_missing_head
+        ; test_case
+            "turns that hold nothing are not shown"
+            `Quick
+            turns_that_say_nothing_are_not_shown
+        ; test_case
+            "a turn whose save failed is shown though it holds no item"
+            `Quick
+            a_turn_whose_save_failed_is_shown
         ] )
     ]
 ;;

@@ -1,18 +1,20 @@
-import { act, fireEvent, render, within } from '@testing-library/react'
+import { act, render } from '@testing-library/react'
 import { h } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests } from '../../core/time-window'
-import { setUiLang } from '../../lib/copy'
 import { ROUTE } from '../../routes/paths'
-import { currentRoute, navigate, resolveRoute } from '../../routes/router'
-import { resetShellStateForTests, viewportWidth } from '../../shell/shell-state'
-import { TopBar } from '../../shell/top-bar'
+import { currentRoute, navigate } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { parseCandleGraphqlRequest } from '../../test-support/candle-graphql'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { WORKSPACE_LOADERS } from '../registry'
 import type { SubroutePreloadCause } from '../types'
+import { observabilityViews } from './subroutes'
+
+// Load only the runtime code before timing interactions. Pulse tests below
+// still start their own code and reads through the navigation entry.
+await observabilityViews.runtime.preload()
 
 // One read of each source the Pulse tab reads when it mounts: the Pulse
 // bundle, the Keeper roster of the Quotas line and the verification loop.
@@ -29,7 +31,7 @@ describe('the navigation that opens Pulse', () => {
     navigate(ROUTE.pulse)
     operations = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-      const graphql = parseCandleGraphqlRequest(input, init)
+      const graphql = parseGraphqlRequest(input, init)
       if (graphql !== null) operations.push(graphql.op)
       const body = graphql === null ? {} : { data: null, errors: [{ message: 'no data in this test' }] }
       return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -119,103 +121,5 @@ describe('the navigation that opens Pulse', () => {
     operations.length = 0
     await preload('pulse')
     await vi.waitFor(() => expect(operations).toEqual(expect.arrayContaining(ONE_READ_OF_EACH_SOURCE)))
-  })
-})
-
-describe('/observability/config under ObservabilityWorkspace', () => {
-  beforeEach(() => {
-    resetAuthStateForTests()
-    resetShellStateForTests()
-    resourceCache.clearAll()
-    setUiLang('ko')
-    document.documentElement.dataset.lang = 'ko'
-    viewportWidth.value = 1280
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-      const graphql = parseCandleGraphqlRequest(input, init)
-      if (graphql?.op === 'dashboardRuntimeConfigRawQuery') {
-        return new Response(JSON.stringify({
-          data: {
-            runtimeConfigRaw: {
-              path: '/ws/runtime.toml',
-              sourceRevision: 'a'.repeat(64),
-              sourceText: '# runtime',
-            },
-          },
-        }), { status: 200, headers: { 'content-type': 'application/json' } })
-      }
-      return new Response(JSON.stringify({ data: null, errors: [{ message: 'no data in this test' }] }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      })
-    })
-  })
-
-  afterEach(() => {
-    vi.restoreAllMocks()
-    resourceCache.clearAll()
-    resetAuthStateForTests()
-    resetShellStateForTests()
-    delete document.documentElement.dataset.lang
-    setUiLang(null)
-  })
-
-  it('mounts RuntimeConfigTab and highlights 런타임 L1 and 설정 원문 L2 while keeping 4 L1 tabs', async () => {
-    authSession.value = makeSignedInSession({ role: 'admin' })
-    navigate(ROUTE.runtimeConfig)
-    const { default: Workspace } = await WORKSPACE_LOADERS.observability.load()
-    const view = render(
-      h('div', {},
-        h(TopBar, {}),
-        h(Workspace, {
-          route: currentRoute.value,
-          subroute: currentRoute.value.subroute,
-          onNavigate: navigate,
-          onInspect: vi.fn(),
-        }),
-      ),
-    )
-    try {
-      const l1Tabs = [...view.container.querySelectorAll('.ap-subtab')]
-      expect(l1Tabs.map((el) => el.getAttribute('data-subtab'))).toEqual(['pulse', 'quotas', 'model-lanes', 'sandboxes'])
-      const runtimeTab = l1Tabs.find((el) => el.getAttribute('data-subtab') === 'model-lanes')!
-      expect(runtimeTab.getAttribute('aria-current')).toBe('page')
-      expect(runtimeTab.textContent).toContain('런타임')
-
-      const configSeg = view.getByTestId('obs-l2-config') as HTMLButtonElement
-      expect(configSeg.disabled).toBe(false)
-      expect(configSeg.getAttribute('aria-checked')).toBe('true')
-      expect(configSeg.textContent).toContain('설정 원문')
-
-      const configTabs = await view.findByRole('radiogroup', { name: '런타임 설정' })
-      expect(within(configTabs).getByRole('radio', { name: 'runtime.toml' }).getAttribute('aria-checked')).toBe('true')
-      expect(within(configTabs).getByRole('radio', { name: '실시간 파라미터' }).getAttribute('aria-checked')).toBe('false')
-
-      fireEvent.click(within(configTabs).getByRole('radio', { name: '실시간 파라미터' }))
-      expect(currentRoute.peek()).toEqual(resolveRoute('/observability/config?section=params'))
-      expect(within(configTabs).getByRole('radio', { name: '실시간 파라미터' }).getAttribute('aria-checked')).toBe('true')
-    } finally {
-      view.unmount()
-    }
-  })
-
-  it('locks the 설정 원문 L2 segment for non-admin workers', async () => {
-    authSession.value = makeSignedInSession({ role: 'worker' })
-    navigate(ROUTE.runtimeLanes)
-    const { default: Workspace } = await WORKSPACE_LOADERS.observability.load()
-    const view = render(
-      h(Workspace, {
-        route: currentRoute.value,
-        subroute: currentRoute.value.subroute,
-        onNavigate: vi.fn(),
-        onInspect: vi.fn(),
-      }),
-    )
-    try {
-      const configSeg = view.getByTestId('obs-l2-config') as HTMLButtonElement
-      expect(configSeg.disabled).toBe(true)
-      expect(configSeg.textContent).toContain('설정 원문')
-    } finally {
-      view.unmount()
-    }
   })
 })

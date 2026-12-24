@@ -347,13 +347,27 @@ let clients_of_config ~getenv (configured : Authz_boot_mode_read.login_clients) 
       let* client = client ~getenv Github configured in
       Result.map Option.some (on_the_callback Github client)
   in
-  let* slack =
+  let slack_client config =
+    let* client = client ~getenv Slack config in
+    on_the_callback Slack client
+  in
+  let rec app_clients acc = function
+    | [] -> Ok (List.rev acc)
+    | (app_id, config) :: rest ->
+      let* client = slack_client config in
+      app_clients ((app_id, client) :: acc) rest
+  in
+  let* shared =
     match configured.slack with
     | None -> Ok None
-    | Some configured ->
-      let* client = client ~getenv Slack configured in
-      let* client = on_the_callback Slack client in
-      Ok (Some { Slack_link_routes.client; cache = Oidc_slack_exchange.cache () })
+    | Some config -> Result.map Option.some (slack_client config)
+  in
+  let* apps = app_clients [] configured.slack_apps in
+  let slack =
+    match shared, apps with
+    | None, [] -> None
+    | Some _, _ | None, _ :: _ ->
+      Some { Slack_link_routes.clients = { shared; apps }; cache = Oidc_slack_exchange.cache () }
   in
   Ok { google; github; slack }
 ;;
@@ -397,7 +411,17 @@ let redirects_on_the_server ~base_url { google; github; slack } =
     let* () =
       match slack with
       | None -> Ok ()
-      | Some { Slack_link_routes.client; cache = _ } -> on_the_base_url authority Slack client
+      | Some { Slack_link_routes.clients = { shared; apps }; cache = _ } ->
+        let* () =
+          match shared with
+          | None -> Ok ()
+          | Some client -> on_the_base_url authority Slack client
+        in
+        List.fold_left
+          (fun result (_, client) ->
+             let* () = result in
+             on_the_base_url authority Slack client)
+          (Ok ()) apps
     in
     Ok Compared_with_the_base_url
 ;;

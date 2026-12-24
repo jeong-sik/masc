@@ -5,6 +5,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import time
@@ -15,6 +16,7 @@ ADDONS = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ADDONS / "radio"), str(ADDONS)]
 
 from air import AirEngine
+from fed_program import run_fed
 from models import LiveConfig, PlaybackMode, ReplyDecision
 from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
@@ -53,6 +55,15 @@ def table(hour=14, *, missing=(), time_in_rows=None):
 
 
 AT = int(datetime(2026, 12, 15, 14, 0, tzinfo=KST).timestamp())
+
+
+class FedProgramTests(unittest.TestCase):
+    def test_a_program_reads_a_file_and_its_time_limit_holds(self):
+        # A program at the end of a pipe can wait for the radio while the radio waits for it.
+        kind = "import os, stat, sys; print(stat.S_ISREG(os.fstat(0).st_mode), sys.stdin.read())"
+        self.assertEqual(run_fed([sys.executable, "-c", kind], "맑음".encode(), timeout=30).stdout.decode(), "True 맑음\n")
+        with self.assertRaises(subprocess.TimeoutExpired):
+            run_fed([sys.executable, "-c", "import time; time.sleep(60)"], bytes(1 << 20), timeout=0.2)
 
 
 class KmaTests(unittest.TestCase):

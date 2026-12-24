@@ -93,44 +93,6 @@ let test_web_tools_are_bundle_visible () =
             (List.length names)
             (List.length (List.sort_uniq String.compare names))))
 
-let test_fusion_default_descriptor_is_bundle_visible () =
-  ignore (init_registry ());
-  let dir =
-    Filename.concat
-      (Filename.get_temp_dir_name ())
-      (Printf.sprintf "masc_test_fusion_bundle_%d" (Random.int 1_000_000))
-  in
-  (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-  Fun.protect
-    ~finally:(fun () -> try Unix.rmdir dir with _ -> ())
-    (fun () ->
-      let config = Workspace.default_config dir in
-      let meta = make_meta ~name:"test-fusion-default-descriptor" () in
-      let ctx_snapshot =
-        Keeper_context_runtime.create ~eio:false ~system_prompt:"test"
-      in
-      with_publication_recovery_registry ~registry_root:dir
-      @@ fun publication_recovery_registry ->
-      let publication_recovery =
-        publication_recovery_turn_context
-          ~registry:publication_recovery_registry
-          ~keeper_name:meta.name
-      in
-      let bundle =
-        Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
-          ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
-          ~config ~meta ~publication_recovery ~ctx_snapshot ()
-      in
-      Fun.protect
-        ~finally:bundle.cleanup
-        (fun () ->
-          let names =
-            bundle.tools
-            |> List.map (fun (tool : Agent_core.Tool.t) -> tool.schema.name)
-          in
-          check bool "masc_fusion is in the executable Agent Core tool bundle" true
-            (List.mem "masc_fusion" names)))
-
 let test_bundle_exactly_matches_model_visible_descriptors () =
   ignore (init_registry ());
   let dir =
@@ -674,25 +636,25 @@ let test_concurrent_atomic_writes_never_empty () =
        (`Assoc [ ("name", `String "init") ]));
   let empty_seen = ref false in
   let iterations = 200 in
-  Eio.Switch.run @@ fun sw ->
-  (* Writer fiber: rapidly update the file *)
-  Eio.Fiber.fork ~sw (fun () ->
-    for i = 1 to iterations do
-      let json =
-        `Assoc [ ("name", `String (Printf.sprintf "v%d" i)) ]
-      in
-      require_write_ok "concurrent write" (Workspace_utils.write_json_local path json);
-      Eio.Fiber.yield ()
-    done);
-  (* Reader fiber: read concurrently *)
-  Eio.Fiber.fork ~sw (fun () ->
-    for _ = 1 to iterations do
-      (try
-         let content = Fs_compat.load_file path in
-         if String.trim content = "" then empty_seen := true
-       with _ -> ());
-      Eio.Fiber.yield ()
-    done);
+  (* Both loops must end before the check reads [empty_seen] and before the
+     cleanup removes the directory the writer still needs. *)
+  Eio.Fiber.both
+    (fun () ->
+      for i = 1 to iterations do
+        let json =
+          `Assoc [ ("name", `String (Printf.sprintf "v%d" i)) ]
+        in
+        require_write_ok "concurrent write" (Workspace_utils.write_json_local path json);
+        Eio.Fiber.yield ()
+      done)
+    (fun () ->
+      for _ = 1 to iterations do
+        (try
+           let content = Fs_compat.load_file path in
+           if String.trim content = "" then empty_seen := true
+         with _ -> ());
+        Eio.Fiber.yield ()
+      done);
   check bool "concurrent reads never see empty file" false !empty_seen;
   (try Unix.unlink path with _ -> ());
   (try Unix.rmdir dir with _ -> ())
@@ -749,8 +711,6 @@ let () =
         [
           test_case "web tools are bundle visible" `Quick
             test_web_tools_are_bundle_visible;
-          test_case "fusion default descriptor reaches Agent Core bundle" `Quick
-            test_fusion_default_descriptor_is_bundle_visible;
           test_case "bundle exactly matches model-visible descriptors" `Quick
             test_bundle_exactly_matches_model_visible_descriptors;
           test_case "explicit concurrent tools enter one Agent Core batch" `Quick

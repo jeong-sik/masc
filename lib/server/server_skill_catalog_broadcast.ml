@@ -13,8 +13,3 @@ let announce () =
     Log.Server.warn "server_skill_catalog_broadcast: %s failed: %s"
       Skill_catalog_published_event.event_type (Printexc.to_string exn)
 ;;
-
-let publication_observer ~invalidate_full_health () =
-  invalidate_full_health ();
-  announce ()
-;;

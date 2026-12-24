@@ -145,7 +145,7 @@ details[open] > .qo-now-acct-line::before { content: '▾'; }
   justify-content: space-between;
   gap: var(--sp-2) var(--sp-3);
 }
-.qo-now-acct-settings { padding: var(--sp-0) var(--sp-2); font-size: var(--fs-11); white-space: nowrap; }
+.qo-now-acct-fix { padding: var(--sp-0) var(--sp-2); font-size: var(--fs-11); white-space: nowrap; }
 
 @media (forced-colors: active) {
   .qo-now-acct-standing::before {
@@ -162,7 +162,7 @@ details[open] > .qo-now-acct-line::before { content: '▾'; }
 :where(:root:has(.ap-shell[data-mobile="true"])) .qo-now-expand-btn,
 :where(:root:has(.ap-shell[data-mobile="true"])) .qo-now-acct-line,
 :where(:root:has(.ap-shell[data-mobile="true"])) summary.qo-now-group-head,
-:where(:root:has(.ap-shell[data-mobile="true"])) .qo-now-acct-settings {
+:where(:root:has(.ap-shell[data-mobile="true"])) .qo-now-acct-fix {
   min-height: var(--mobile-touch-target-min);
 }
 :where(:root:has(.ap-shell[data-mobile="true"])) .qo-now-expand-btn {

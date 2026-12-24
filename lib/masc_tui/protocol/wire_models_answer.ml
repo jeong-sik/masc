@@ -3,6 +3,7 @@ open Wire_models_write
 open Json_decode_fields
 
 type place = { owner : owner option; step : int option }
+type named = Order_name | Account_name | Model_name of { service : string }
 type places = { orders : string list; jobs : string list; seats : media_seat list }
 
 let owners { orders; jobs; seats } =
@@ -39,6 +40,7 @@ type refusal =
   | Order_exists of { order : string }
   | Order_absent of { order : string }
   | Model_in_use of { service : string; model : string; places : places }
+  | Differs_only_in_case of { named : named; name : string; known : string }
   | Already_connected of { account : string }
   | Login_not_finished
   | Not_on_this_computer of { missing : string }
@@ -53,6 +55,7 @@ type answer =
   | Saved of {
       revision : string;
       undo : undo option;
+      keys_left : string list;
       warnings : string list;
       connected : connected option;
     }
@@ -101,6 +104,16 @@ let called json =
   let* service = required_string_field json "service" in
   let* model = required_string_field json "model" in
   Ok (place, service, model)
+
+let named json =
+  let* kind = required_string_field json "kind" in
+  match kind with
+  | "order" -> Ok Order_name
+  | "account" -> Ok Account_name
+  | "model" ->
+      let* service = required_string_field json "service" in
+      Ok (Model_name { service })
+  | other -> Error (Printf.sprintf "kind: unknown value %S" other)
 
 let refusal json =
   let* code = required_string_field json "code" in
@@ -174,6 +187,11 @@ let refusal json =
       let* model = required_string_field json "model" in
       let* places = places json in
       Ok (Model_in_use { service; model; places })
+  | "differs_only_in_case" ->
+      let* named = named json in
+      let* name = required_string_field json "name" in
+      let* known = required_string_field json "known" in
+      Ok (Differs_only_in_case { named; name; known })
   | "already_connected" ->
       let* account = required_string_field json "account" in
       Ok (Already_connected { account })
@@ -190,6 +208,39 @@ let refusal json =
       let* message = required_string_field json "message" in
       Ok (Invalid { message })
   | other -> Error (Printf.sprintf "refusals: unknown code %S" other)
+
+let renumber number refusal =
+  let now place =
+    match place with
+    | { owner = Some owner; step = Some step } ->
+        { owner = Some owner; step = Some (number owner step) }
+    | { owner = None; _ } | { step = None; _ } -> place
+  in
+  match refusal with
+  | Unknown_service it -> Unknown_service { it with place = now it.place }
+  | Unknown_window it -> Unknown_window { it with place = now it.place }
+  | Effort_not_taken it -> Effort_not_taken { it with place = now it.place }
+  | Window_too_small it -> Window_too_small { it with place = now it.place }
+  | Request_refused it -> Request_refused { it with place = now it.place }
+  | Nobody_answers { place } -> Nobody_answers { place = now place }
+  | Answer_form_unstated it -> Answer_form_unstated { it with place = now it.place }
+  | Service_does_no_jobs it -> Service_does_no_jobs { it with place = now it.place }
+  | Cannot_judge it -> Cannot_judge { it with place = now it.place }
+  (* A seat has one step, and no number. *)
+  | ( Reads_no_images _ | Makes_no_images _ | Count_missing _ | Deadline_missing _
+    | Limit_missing _ | Accounts_undecided _ | Order_in_use _ | Order_exists _
+    | Order_absent _ | Model_in_use _ | Differs_only_in_case _ | Already_connected _
+    | Login_not_finished | Not_on_this_computer _ | Not_a_key | Key_refused
+    | Not_a_model_server _ | Invalid _ ) as refusal ->
+      refusal
+
+let undo json =
+  let* stated = required_member json "undo" in
+  match stated with
+  | `Null -> Ok None
+  | _ ->
+      let* changes = required_list_field json "undo" in
+      Ok (Some (undo_of_answer changes))
 
 let account json =
   let* account = required_string_field json "account" in
@@ -210,15 +261,11 @@ let connected changes json =
 
 let decode_saved changes json =
   let* revision = required_string_field json "revision" in
-  let* undo = optional_list_field json "undo" in
+  let* undo = undo json in
+  let* keys_left = require_string_list json "keys_left" in
   let* warnings = require_string_list json "warnings" in
-  let undo =
-    match undo with
-    | [] -> None
-    | _ :: _ as changes -> Some (undo_of_answer changes)
-  in
   let* connected = connected changes json in
-  Ok (Saved { revision; undo; warnings; connected })
+  Ok (Saved { revision; undo; keys_left; warnings; connected })
 
 let decode_declined json =
   let* code = required_string_field json "code" in

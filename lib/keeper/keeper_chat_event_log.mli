@@ -182,10 +182,13 @@ val find_operation_terminal :
     included, is an error. *)
 
 val record_terminal_error :
-  ?segment:terminal_error_segment -> journal -> ts:float -> message:string -> (terminal_error_receipt, string) result
+  ?segment:terminal_error_segment -> ?issue:Keeper_chat_notice.t ->
+  journal -> ts:float -> message:string -> (terminal_error_receipt, string) result
 (** Ends a settled operation's journal with an [Event_error] unless [Existing_segment] already
     ends in one. [Operation_settlement] appends unless that exact durable
-    settlement already owns the last error. A [Run_finished] earlier in the journal is a continuation
+    settlement already owns the last error. [issue] supplies the public
+    classification for a new terminal and defaults to unspecified. A
+    [Run_finished] earlier in the journal is a continuation
     boundary, not a record of this failure, so it does not stop the append.
     Every settlement path that has no live stream to carry its terminal
     (Owner settlement, restart recovery) records it here, so a reader that

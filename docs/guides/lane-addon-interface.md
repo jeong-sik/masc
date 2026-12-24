@@ -17,8 +17,8 @@ contributions, capabilities and outputs independently.
 
 Category is navigation metadata. It grants no capability, execution, credential,
 Required-service exemption or permission to switch a service Off. Browser engines
-and transports remain details of a browser service; exact-output model routes
-remain bindings of individual named outputs. They are not sibling package roles.
+and transports remain details of a browser service; the models that answer a
+named output are set for that output alone. They are not sibling package roles.
 
 Catalog and preview responses contain the current manifest's optional category.
 Inspect's `configuration.declarations[].ui_category` describes the last valid
@@ -57,7 +57,7 @@ retained record through its `addon_id`, and a re-attach selects the new worker.
 A declaration that is absent shows an address-missing notice instead of silently
 opening the first instance. A category is still display metadata only: the menu
 grants nothing, and authority, attach/detach and live state remain on the
-Add-ons tab. The Runtime → Model Lanes subtab (model failover and Exact Output)
+Add-ons tab. The Models screen (accounts, orders and the models of each job)
 is distinct from these Add-on entries.
 
 The installation that holds the active Music Studio Lane also opens the studio
@@ -133,7 +133,17 @@ The Dashboard renders declared readings under the selected attached instance
 per lane and the total when there are more. The package description appears
 above them. An instance that advertises an action schema gets an input form
 built from its `action` member, with a raw JSON editor for shapes the form does
-not cover. Retained records are listed apart from attached instances and offer
+not cover. The form's words are the schema's own: `title` names an alternative,
+a member or a choice, and `description` is the help under it. A member that
+offers a few named values is a `oneOf` of `{"type", "const", "title"}`. A name
+the schema leaves out is shown as the wire name, so a package words its form
+without a change to the Dashboard. Above that form, the rows of a lane with row actions are listed with
+one button per action. The button opens a form that shows the values taken from
+the row, asks for the members left, and sends. A row that lacks a value, or
+carries `null` or a wrong shape there, keeps the button, disabled, with the
+reason. A value the member's schema refuses is refused on send, with the reason
+in the form. A form whose row no longer offers the same values is not sent.
+Retained records are listed apart from attached instances and offer
 no observe, detach or action. A number `0` and boolean `false` are real
 readings; missing or incorrectly typed values are explicitly unavailable.
 Integer number readings outside JavaScript’s exact range are also unavailable

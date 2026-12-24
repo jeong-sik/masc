@@ -18,12 +18,18 @@ type keepers_of = {
 type 'a finder = {
   subject : 'a;
   query : string;
-  cursor : int;
+  chosen : string option;  (** Its name. *)
 }
+
+(** What an item of a menu does. *)
+type does =
+  | Save of Models_edit.t
+  | Write of Models_value.t
+  | Remove of string  (** An order. *)
 
 type cost =
   | Not_asked  (** The server has not been asked yet. *)
-  | Steps of Wire_models_answer.place list
+  | Steps of { steps : Wire_models_write.lone_step list; cursor : int }
       (** Nobody else answers these, so they go too. *)
   | Whole_orders of string list
       (** These would have no step left. They need another model first. *)
@@ -33,20 +39,27 @@ type t =
   | Model of Models_choice.t
   | Keepers of keepers_of finder
   | Orders of orders_for finder
-  | Menu of { row : Models_rows.t; cursor : int }
-  | Value of { value : Models_value.t; text : string }
+  | Menu of { row : Models_rows.t; chosen : does option }
+  | Value of {
+      value : Models_value.t;
+      text : string;
+      opened_with : string;  (** What it was then. *)
+    }
   | Connect of Models_connect.t
   | Get_in of { entry : Models_entry.t; behind : Models_connect.t option }
       (** [behind] is where a person goes back to. *)
+  | Joining of Models_save.joining
+      (** Open until the account is connected. There is nothing to do in it. *)
   | Check of Models_check.t
   | Disconnect of { account : string; cost : cost }
   | Remove_login of {
       kept : Models_connect.kept;
       behind : Models_connect.t;
-      is_sent : bool;
+      attempt : int option;
+          (** The number it went out with, until the answer comes. *)
     }  (** Nothing brings the login back, so this is asked first. *)
 
-val find_keepers : string option -> t
+val find_keepers : Wire_models.t -> string option -> t
 (** Every Keeper, those of the order first. *)
 
 val find_keeper : string -> t
@@ -54,6 +67,9 @@ val find_keeper : string -> t
 
 val find_order : Wire_models.t -> from:string option -> orders_for -> t
 (** Starts on [from], and where a Keeper that is there already walks now. *)
+
+val open_menu : Wire_models.t -> Models_rows.t -> t
+(** Starts on its first item. *)
 
 val write : Wire_models.t -> Models_value.t -> t
 (** Starts with what it is now. *)
@@ -63,21 +79,29 @@ val orders : Wire_models.t -> orders_for finder -> order list
 (** What the typed words leave, without the order that is being removed. A name
     typed in full stands first. *)
 
+val keeper_name : keeper -> string
+val order_name : order -> string
+(** What a finder keeps of the one that is chosen. *)
+
+val from_first_keeper : Wire_models.t -> keepers_of finder -> keepers_of finder
+val from_first_order : Wire_models.t -> orders_for finder -> orders_for finder
+(** On the first that the typed words leave. *)
+
 val takes_text : t -> bool
 (** Whether a letter is text there, not a key. *)
 
 val awaits_login : t -> bool
 (** A login that nothing is written for. *)
 
+val joining : t -> Models_save.joining option
+
+val unread : why:Say.t -> t -> t
+(** What it was about to read does not come. *)
+
 val follow : before:Wire_models.t -> after:Wire_models.t -> t -> t
-(** Stays on the same name when the settings are read again. *)
+(** When the settings are read again. A Keeper that is gone goes nowhere. *)
 
 (** {1 What can be set on a line besides its steps} *)
-
-type does =
-  | Save of Models_edit.t
-  | Write of Models_value.t
-  | Remove of string  (** An order. *)
 
 type item = {
   words : Say.t;
@@ -85,7 +109,12 @@ type item = {
   does : does;
 }
 
+val item_does : item -> does
+
 val menu : Wire_models.t -> Models_rows.t -> item list
-(** Empty when nothing can be set there. *)
+(** Empty when nothing can be set there, or when the line is gone. *)
 
 val menu_title : Wire_models.t -> Models_rows.t -> Say.t
+
+val lost : Wire_models.t -> t -> Say.t option
+(** Said while what was chosen is gone from the list. *)

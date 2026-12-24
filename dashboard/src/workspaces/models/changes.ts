@@ -5,6 +5,7 @@
  */
 
 import { accountsInOrder, type ModelOrder, type ModelService, type ModelStep, type SeatName } from './model-types'
+import type { PlaceIn } from './parts'
 
 /** A key that is left out is not set. */
 export interface StepBody {
@@ -25,6 +26,12 @@ export interface ReplacementBody {
   readonly request?: null
 }
 
+/** A step by where it stands, the way a refusal names it. */
+export type PlaceBody =
+  | { readonly order: string; readonly step: number }
+  | { readonly job: string; readonly step: number }
+  | { readonly seat: SeatName }
+
 export type ServiceStartName = 'first' | 'by_keeper'
 
 export type Change =
@@ -36,12 +43,23 @@ export type Change =
   | { readonly change: 'assign'; readonly keepers: readonly string[]; readonly order: string | null }
   | { readonly change: 'replace_model'; readonly service: string; readonly model: string; readonly with: ReplacementBody }
   | { readonly change: 'set_service'; readonly service: string; readonly accounts: readonly string[]; readonly start: ServiceStartName }
-  | { readonly change: 'describe_model'; readonly service: string; readonly model: string; readonly max_context: number; readonly tools_support?: boolean }
+  /** `max_context: null` leaves it to the catalog. */
+  | {
+      readonly change: 'describe_model'
+      readonly service: string
+      readonly model: string
+      readonly max_context: number | null
+      readonly tools_support?: boolean
+      readonly efforts?: readonly string[]
+      readonly images_support?: boolean
+    }
   | { readonly change: 'set_account'; readonly account: string; readonly enabled?: boolean; readonly label?: string; readonly max_concurrent?: number }
   | { readonly change: 'set_context_cap'; readonly tokens: number | null }
   /** `steps: null` lets the job go by the default order, and `max_output_tokens: null` takes its limit away. */
   | { readonly change: 'set_job'; readonly job: string; readonly steps?: readonly StepBody[] | null; readonly enabled?: boolean; readonly max_output_tokens?: number | null }
   | { readonly change: 'set_media'; readonly seat: SeatName; readonly step: StepBody | null }
+  /** `with_steps` are the steps somebody agreed to lose with it. Unless just those would go, nothing does, and the refusal names them all. */
+  | { readonly change: 'disconnect_account'; readonly account: string; readonly with_steps: readonly PlaceBody[] }
 
 /** A step as a write sends it. The request values go back as they came, whether or not a person can edit them here. */
 export function stepBody(step: ModelStep): StepBody {
@@ -56,6 +74,20 @@ export function stepBody(step: ModelStep): StepBody {
     }),
   }
 }
+
+function placeBody(at: PlaceIn): PlaceBody {
+  switch (at.kind) {
+    case 'order':
+      return { order: at.name, step: at.step }
+    case 'job':
+      return { job: at.name, step: at.step }
+    case 'seat':
+      return { seat: at.seat }
+  }
+}
+
+export const disconnect = (account: string, places: readonly { readonly in: PlaceIn }[]): Change =>
+  ({ change: 'disconnect_account', account, with_steps: places.map((place) => placeBody(place.in)) })
 
 export function setOrder(order: ModelOrder): Change {
   return { change: 'set_order', order: order.name, steps: order.steps.map(stepBody), max_context: order.contextLimit ?? null }

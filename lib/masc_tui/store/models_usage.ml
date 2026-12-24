@@ -12,17 +12,25 @@ let nearly_full = 0.8
 let is_nearly_full used = used >= nearly_full
 let percent used = Float.to_int (Float.round (used *. 100.0))
 
-let name (usage : usage) =
-  match usage.window, usage.label with
-  | Five_hour, _ -> Say.make ~ko:"5시간" ~en:"5 hours"
-  | Seven_day, _ -> Say.make ~ko:"주간" ~en:"Week"
-  | Minutes minutes, _ when minutes mod minutes_per_hour = 0 ->
+(* [None] for one that is known by its label alone. *)
+let length = function
+  | Five_hour -> Some (Say.make ~ko:"5시간" ~en:"5 hours")
+  | Seven_day -> Some (Say.make ~ko:"주간" ~en:"Week")
+  | Minutes minutes when minutes mod minutes_per_hour = 0 ->
       let hours = minutes / minutes_per_hour in
-      Say.make ~ko:(Printf.sprintf "%d시간" hours) ~en:(Printf.sprintf "%d hours" hours)
-  | Minutes minutes, _ ->
-      Say.make ~ko:(Printf.sprintf "%d분" minutes) ~en:(Printf.sprintf "%d min" minutes)
-  | Other_window, Some label -> Say.literal label
-  | Other_window, None -> Say.make ~ko:"사용량" ~en:"Usage"
+      Some (Say.make ~ko:(Printf.sprintf "%d시간" hours) ~en:(Printf.sprintf "%d hours" hours))
+  | Minutes minutes ->
+      Some (Say.make ~ko:(Printf.sprintf "%d분" minutes) ~en:(Printf.sprintf "%d min" minutes))
+  | Other_window -> None
+
+(* The server labels a window where an account has several limits: two of them can be
+   of the same length. *)
+let name (usage : usage) =
+  match length usage.window, Option.map Say.literal usage.label with
+  | None, None -> Say.make ~ko:"사용량" ~en:"Usage"
+  | Some name, None | None, Some name -> name
+  | Some length, Some label ->
+      Say.concat ~sep:Masc_tui_ui.Typography.sep_dot [ length; label ]
 
 let money amount currency =
   let amount =
@@ -63,3 +71,29 @@ let sentence ~clock = function
       Say.make
         ~ko:(Printf.sprintf "%s %d%% 씀%s." name.ko used back.ko)
         ~en:(Printf.sprintf "%s: %d%% used%s." name.en used back.en)
+
+let heard ~clock (account : account) =
+  let is_said (usage : usage) =
+    Option.is_some usage.used_fraction || Option.is_some usage.remaining
+  in
+  let said = List.filter is_said account.usage in
+  let is_earlier (usage : usage) = not (Models_words.is_today clock usage.observed_at) in
+  let at (usage : usage) = Models_words.at clock usage.observed_at in
+  let rec by_time = function
+    | [] -> []
+    | first :: _ as usages ->
+        let at_once, others =
+          List.partition (fun usage -> Say.equal (at usage) (at first)) usages
+        in
+        (at first, at_once) :: by_time others
+  in
+  let says ((at : Say.t), usages) =
+    if List.compare_lengths usages said = 0 then
+      Say.make ~ko:(at.ko ^ "에 들은 값") ~en:("Heard " ^ at.en)
+    else
+      let names = Say.concat ~sep:", " (List.map name usages) in
+      Say.make
+        ~ko:(Printf.sprintf "%s에 들은 값: %s" at.ko names.ko)
+        ~en:(Printf.sprintf "Heard %s: %s" at.en names.en)
+  in
+  List.map says (by_time (List.filter is_earlier said))

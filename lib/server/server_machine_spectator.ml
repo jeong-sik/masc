@@ -16,7 +16,7 @@ let step = ref (fun ~config ~machine ->
   | Machine_lane.Msx ->
       Machine_addon_host.call_shared ~config
         ~principal:Lane_addon_call_context.Operator
-        ~name:"masc_msx_step"
+        ~name:(Msx_tool.name Msx_tool.Step)
         ~arguments:(`Assoc ["frames", `Int 18; "include_frame", `Bool true])
       |> Result.map ignore
       |> Result.map_error (function

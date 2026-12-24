@@ -4,11 +4,7 @@ module Laws = Keeper_turn_log_laws
 
 let width (turn : Objects.turn) = turn.messages
 
-(* [Objects.message_count] is the one definition of how many messages a head
-   holds. The open ones are the only part a mark leaves out. *)
-let closed_messages (history : Objects.history) =
-  Objects.message_count history - List.length history.open_messages
-;;
+let closed_messages = Objects.closed_message_count
 
 type covered =
   { first : int

@@ -26,8 +26,6 @@ type error =
   | Owner_command_failed of Keeper_owner_registry.command_error
   | Source_unreadable of string
 
-val is_submitted_by : caller:string -> Keeper_chat_operation.t -> (bool, string) result
-
 val find
   :  base_path:string
   -> caller:string

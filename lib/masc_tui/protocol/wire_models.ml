@@ -43,6 +43,7 @@ type order = {
   answers_now : position option;
   resumes_at : float option;
   fusion_seats : string list;
+  goes_on_to_spare : bool;
   spare_unreached : int list;
 }
 
@@ -58,6 +59,7 @@ type usage = {
   remaining : float option;
   currency : string option;
   resets_at : float option;
+  observed_at : float;
 }
 
 type account = {
@@ -67,7 +69,9 @@ type account = {
   enabled : bool;
   billing : billing;
   login : string option;
+  login_command : string option;
   same_login_as : string list;
+  scope_id : string option;
   standing : Standing.t option;
   refused_at : float option;
   usage : usage list;
@@ -94,6 +98,7 @@ type service = {
   accounts : account list;
   undecided : bool;
   offers : offer list;
+  unknown_model_efforts : effort list option;
 }
 
 type keeper_position = {
@@ -121,11 +126,18 @@ type keeper = {
   name : string;
   order : string option;
   follows_default : bool;
+  outside_orders : bool;
   next : keeper_position option;
+  next_after : keeper_position list;
   resumes_at : float option;
   skipped : skip list;
   last_answered : last_answer option;
 }
+
+type file =
+  | Running
+  | Unread of { revision : string; is_running : bool }
+  | Rejected of string
 
 type job_steps = Own of step list | Followed of step list | No_steps
 type job_lack = Output_limit | Model | Able_account
@@ -146,7 +158,7 @@ type media = { seat : media_seat; step : step option }
 
 type t = {
   revision : string;
-  changed_revision : string option;
+  file : file;
   context_cap : int option;
   default_order : string option;
   spare_order : string option;
@@ -191,3 +203,8 @@ let equal_spec (a : spec) (b : spec) =
   && List.equal
        (fun (ka, va) (kb, vb) -> String.equal ka kb && Yojson.Safe.equal va vb)
        a.request b.request
+
+let unread settings =
+  match settings.file with
+  | Unread { revision; _ } -> Some revision
+  | Running | Rejected _ -> None

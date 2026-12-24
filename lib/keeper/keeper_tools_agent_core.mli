@@ -164,6 +164,7 @@ type tool_bundle =
   ; cleanup : unit -> unit
   ; terminal_effect_state : unit -> terminal_effect_state
   ; gate_replay_inputs : Keeper_gate_replay.resolution_input list
+  ; gate_outside_text : Keeper_outside_text.review -> Agent_core.Hooks.hook_decision
   ; turn_sandbox_factory : Keeper_sandbox_factory.t option
         (** The factory the bundle's tools resolve through, handed back so
             turn setup can reach the same endpoint the turn's own calls will

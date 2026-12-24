@@ -1,8 +1,10 @@
 (** Process-local MSX worker. The host owns installation lifetime and authority;
     this process owns one machine and its MCP tool implementations. *)
 module S = Mcp_protocol.Mcp_types
+module Observation = Machine_worker_observation.Make (Msx_lane)
 module Server = Mcp_protocol_eio.Server
 module Machine = Msx_machine_tools
+module Pad = Machine_pad_laws
 
 
 let response ?(extra_content = []) result : S.tool_result =
@@ -38,19 +40,21 @@ let report_contained ~what exn backtrace =
    process and the machine with it, and container logs are not readable. The
    machine operations return typed results for the failures they know (a file
    that will not read, a ledger that will not write); what reaches this edge
-   is a defect, reported as a runtime failure whose effect is unknown because
-   the exception may follow one, and logged with its backtrace. Cancellation is
-   not a failure and passes. *)
-let contain ~tool_name ~start_time run =
+   is a defect, reported as a runtime failure and logged with its backtrace.
+   The exception may follow an effect, so the effect is unknown unless the tool
+   only reads. Cancellation is not a failure and passes. *)
+let contain ~tool ~start_time run =
   match run () with
   | result -> result
   | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
   | exception exn ->
       let backtrace = Printexc.get_raw_backtrace () in
+      let tool_name = Msx_tool.name tool in
       report_contained ~what:tool_name exn backtrace;
+      let can = if Msx_tool.reads_only tool then Pad.Reads_only else Pad.Changes_state in
       response (Tool_result.make_err ~tool_name ~start_time
         ~class_:Tool_result.Runtime_failure
-        ~effect_disposition:Tool_result.Effect_outcome_unknown
+        ~effect_disposition:(Lane_addon_tool_result.effect_told (Pad.ending_of can Pad.Broke_off))
         ("MSX worker raised an unexpected exception: " ^ Printexc.to_string exn))
 
 let contain_message ~what run =
@@ -67,7 +71,7 @@ let screen ~tool_name ~start_time ~arguments =
   | Error error -> response (Machine.of_lane ~tool_name ~start_time (Error error))
   | Ok (observation, frame) ->
       match Msx_worker_png.encode_frame frame with
-      | Error message -> response (Tool_result.make_err ~tool_name ~start_time
+      | Error message -> response (Machine.refuse ~tool_name ~start_time
           ~class_:Tool_result.Runtime_failure message)
       | Ok png -> response
           ~extra_content:[S.ImageContent {type_="image"; data=Base64.encode_string png;
@@ -100,7 +104,7 @@ let invoke_unguarded ~base_path ~slot_cap ~principal ~(tool : Msx_tool.t) ~argum
     response result
 
 let invoke ~base_path ~slot_cap ~principal ~tool ~arguments =
-  contain ~tool_name:(Msx_tool.name tool) ~start_time:(Tool_timing.start ())
+  contain ~tool ~start_time:(Tool_timing.start ())
     (fun () -> invoke_unguarded ~base_path ~slot_cap ~principal ~tool ~arguments)
 
 (* Every observation keeps its screen as evidence. The screen leaves as a PNG
@@ -172,14 +176,10 @@ let definition tool (schema : Masc_domain.tool_schema) =
     }
   | Error message -> invalid_arg message
 
-let reply_of data =
-  {S.content=[S.TextContent {type_="text";text=Yojson.Safe.to_string data;annotations=None}];
-   is_error=Some false;structured_content=Some data;_meta=None}
-
 let create ~base_path ~max_reply_bytes ~slot_cap () =
   (* No reply carries more samples than this, so the machine keeps no more
      waiting for one, whoever observes it and however rarely. *)
-  Msx_lane.install_sound_keep (Some (Msx_worker_sound.most_samples ~max_reply_bytes));
+  Msx_lane.install_sound_keep (Some (Machine_worker_observation.most_samples ~max_reply_bytes));
   let history = Machine_input_history.create ~encode:Msx_lane.entry_json () in
   let server = Server.create ~name:"masc-msx-addon" ~version:Build_version.current () in
   let schemas = schemas () in
@@ -215,21 +215,7 @@ let create ~base_path ~max_reply_bytes ~slot_cap () =
       contain_message ~what:"Input history read" (fun () ->
         Machine_input_history.read history ~arguments:(Option.value ~default:`Null arguments)
         |> Result.map (fun data -> {S.content=[];is_error=Some false;structured_content=Some data;_meta=None}))) server in
-  (* The clip the last reply carried for its mark. Msx_lane seals one clip a
-     mark; this keeps the part of it that fitted, so a second observation of
-     the mark answers with the same WAV unless the rest of the reply grew. *)
-  let last_sound = ref None in
-  let observed_sound ~screen packet = function
-    | None -> Result.map reply_of
-        (Machine_observation_packet.encode ~screen ~sound:Machine_observation_packet.Sound.off packet)
-    | Some ((mark : Msx_lane.change_mark), clip) ->
-        let clip = match !last_sound with
-          | Some ((seen : Msx_lane.change_mark), kept)
-            when seen.count = mark.count && String.equal seen.incarnation mark.incarnation -> kept
-          | Some _ | None -> clip in
-        let reply sound = Result.map reply_of (Machine_observation_packet.encode ~screen ~sound packet) in
-        Result.map (fun (kept, answer) -> last_sound := Some (mark, kept); answer)
-          (Msx_worker_sound.fit ~max_reply_bytes ~reply clip) in
+  let observed_sound = Observation.create ~max_reply_bytes ~run:(fun work -> work ()) in
   Server.tool "lane_observe" ~description:"Read this worker's MSX screen without advancing the machine."
     ~input_schema:(`Assoc ["type", `String "object"; "properties", `Assoc [
       "binding", `Assoc ["type", `String "object"];

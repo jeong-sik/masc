@@ -28,14 +28,11 @@ type unread =
   | Unread_template_not_declared
   | Unread_not_materialized
 
-type model =
-  | Model of string
-  | Unread of unread
-
 type runtime =
   { runtime_id : string
   ; provider_account_id : string
-  ; model : model
+  ; asked : Authz_runtime_event.asked
+  ; unread : unread option
   }
 
 type t =
@@ -58,10 +55,9 @@ let all_unread =
   ]
 ;;
 
-(* The model its record names, while the account can still be asked for it. *)
-let model_of ~config ~integration (runtime : Authz_runtime_state.runtime) =
+let unread_of ~config ~integration (runtime : Authz_runtime_state.runtime) =
   match config with
-  | None -> Unread Unread_configuration_unavailable
+  | None -> Some Unread_configuration_unavailable
   | Some config ->
     (match
        Runtime_person_template.question
@@ -70,13 +66,13 @@ let model_of ~config ~integration (runtime : Authz_runtime_state.runtime) =
          ~provider_id:(Provider_account_id.to_string runtime.provider_account_id)
          runtime.asked
      with
-     | Ok (_ : Runtime_person_template.question) -> Model runtime.asked.model
+     | Ok (_ : Runtime_person_template.question) -> None
      | Error (Runtime_person_template.Template_not_declared (_ : string)) ->
-       Unread Unread_template_not_declared
+       Some Unread_template_not_declared
      | Error
          ( Runtime_person_template.Refused (_ : string)
          | Runtime_person_template.Not_materialized (_ : string) ) ->
-       Unread Unread_not_materialized)
+       Some Unread_not_materialized)
 ;;
 
 (* What the list says of the key of a key account. A place that was not
@@ -155,7 +151,8 @@ let load ~runtime_root ~config state user_id =
               Some
                 { runtime_id = Runtime_id.to_string id
                 ; provider_account_id = Provider_account_id.to_string runtime.provider_account_id
-                ; model = model_of ~config ~integration:shown.integration_id runtime
+                ; asked = runtime.asked
+                ; unread = unread_of ~config ~integration:shown.integration_id runtime
                 }
             else None)
           shown)

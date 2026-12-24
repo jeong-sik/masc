@@ -356,6 +356,225 @@ let test_rows_between_on_an_empty_ledger () =
   Alcotest.(check int) "no rows" 0 (List.length window.entries);
   Alcotest.(check (option (float 0.0))) "no oldest row" None window.ledger_from
 
+let row keeper ts fields =
+  Yojson.Safe.to_string (`Assoc (("ts", `Float ts) :: ("keeper", `String keeper) :: fields))
+
+let tool name = ("tool", `String name)
+
+let test_ledger_refusal_preserves_index problem () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let id = "execution_id", `String "same" in
+  let valid = row "alpha" 100. [id; tool "mail"] in
+  let path = write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl" [valid] in
+  let window () =
+    Keeper_tool_call_index.rows_between ~store ~from:0. ~until:200. ~limit:5 ()
+    |> Result.map (fun w -> List.length w.Keeper_tool_call_index.entries)
+  in
+  let addressed () =
+    Keeper_tool_call_index.addressed_rows ~store ~codebase:"project" ~limit:10 ~offset:0 ()
+  in
+  Alcotest.(check int) "warm the index" 1 (require_ok "warm" (window ()));
+  let db = Keeper_tool_call_index.database_path ~ledger_dir in
+  In_channel.with_open_bin db @@ fun held ->
+  let bad =
+    match problem with
+    | `Identity -> row "alpha" 101. ["tool_observation", `Assoc []]
+    | `Metadata -> row "alpha" 101. ["execution_id", `String "other"; "tool_observation", `Assoc []]
+    | `Ambiguous -> row "alpha" 101. [id; tool "mail"]
+  in
+  Out_channel.with_open_gen [Open_append; Open_binary] 0 path (fun oc ->
+    output_string oc (row "alpha" 100.5 [tool "mail"]); output_char oc '\n';
+    output_string oc bad; output_char oc '\n');
+  for _ = 1 to 2 do
+    Alcotest.(check bool) "the ledger still refuses this lookup" true (Result.is_error (addressed ()));
+    Alcotest.(check (option int)) "keep the original index"
+      (Some (Unix.fstat (Unix.descr_of_in_channel held)).st_ino)
+      (if Sys.file_exists db then Some (Unix.stat db).st_ino else None)
+  done;
+  (match problem with
+   | `Identity ->
+     Unix.truncate path ((Unix.stat path).st_size - String.length bad - 1);
+     Alcotest.(check int) "retry indexes the preceding good row once" 2 (require_ok "repair" (window ()));
+     Alcotest.(check int) "no invalid metadata remains" 0 (List.length (require_ok "read" (addressed ())))
+   | `Metadata | `Ambiguous ->
+     Alcotest.(check int) "the general ledger remains readable" 3 (require_ok "read" (window ())))
+
+let test_directory_error_preserves_index () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let path = write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl" [row "alpha" 100. []] in
+  let read () = Keeper_tool_call_index.recent_rows ~store ~keeper_name:"alpha" ~n:2 () in
+  let before = require_ok "read the month" (read ()) in
+  let db = Keeper_tool_call_index.database_path ~ledger_dir in
+  In_channel.with_open_bin db @@ fun held ->
+  let month = Filename.dirname path in
+  let saved = month ^ ".saved" in
+  Unix.rename month saved;
+  Out_channel.with_open_bin month ignore;
+  Alcotest.(check bool) "unlistable month fails closed" true (Result.is_error (read ()));
+  Sys.remove month;
+  Unix.rename saved month;
+  Alcotest.(check bool) "all rows return after directory repair" true (before = require_ok "retry" (read ()));
+  Alcotest.(check int) "listing errors do not invalidate SQLite"
+    (Unix.fstat (Unix.descr_of_in_channel held)).st_ino (Unix.stat db).st_ino
+
+let test_source_does_not_imply_execution () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let source = "answer_source_ids", `List [`String "input"] in
+  let (_ : string) = write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl"
+      [row "alpha" 100. [source]; row "alpha" 101. [source; "execution_id", `String "done"]] in
+  let batch =
+    Keeper_tool_call_index.rows_after ~store ~keeper_name:"alpha"
+      ~after:Keeper_tool_call_index.empty_frontier
+      ~project:(fun json -> Some Yojson.Safe.Util.(json |> member "execution_id" |> to_string_option))
+    |> require_ok "read every row in append order"
+  in
+  Alcotest.(check (list (option string))) "descending offsets with nullable identities"
+    [Some "done"; None] (List.map (fun item -> item.Keeper_tool_call_index.value) batch.rows);
+  let rows =
+    Keeper_tool_call_index.fold_by_answer_source ~store ~keeper_name:"alpha"
+      ~source_id:"input" ~init:[]
+      ~f:(fun acc json -> Ok (Yojson.Safe.Util.(json |> member "execution_id" |> to_string_option) :: acc))
+    |> require_ok "read every answer input"
+  in
+  Alcotest.(check (list (option string))) "preserve the missing identity"
+    [Some "done"; None] rows
+
+let test_projection_error_preserves_index phase () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let (_ : string) = write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl"
+      [row "alpha" 100.0 [tool "mail"]] in
+  let spans = [ { Keeper_tool_call_index.keeper_name = "alpha"; from = 0.; until = 200. } ] in
+  let count () =
+    Keeper_tool_call_index.fold_spans ~store ~start:(fun ~ledger_from:_ -> spans, 0)
+      ~wants:(fun ~keeper_name:_ ~tool:_ -> true)
+      ~f:(fun total ~keeper_name:_ _ -> total + 1)
+    |> require_ok "readable ledger"
+  in
+  Alcotest.(check int) "warm the index" 1 (count ());
+  let path = Keeper_tool_call_index.database_path ~ledger_dir in
+  In_channel.with_open_bin path @@ fun held ->
+  let calls = ref 0 in
+  let fail () = incr calls; raise (Sys_error "caller projection") in
+  Alcotest.check_raises "propagate the caller's error" (Sys_error "caller projection") (fun () ->
+    ignore (Keeper_tool_call_index.fold_spans ~store
+      ~start:(fun ~ledger_from:_ -> if phase = `Start then fail (); spans, ())
+      ~wants:(fun ~keeper_name:_ ~tool:_ -> if phase = `Selector then fail () else true)
+      ~f:(fun () ~keeper_name:_ _ -> fail ())));
+  Alcotest.(check int) "do not repeat an invalid projection" 1 !calls;
+  Alcotest.(check int) "the next observation succeeds" 1 (count ());
+  Alcotest.(check int) "do not replace a healthy index"
+    (Unix.fstat (Unix.descr_of_in_channel held)).st_ino (Unix.stat path).st_ino
+
+(* The name may stand near the start of a row, past the part read first, or
+   nowhere. Only the last leaves the choice to [f]. *)
+let test_fold_spans_reads_the_rows_of_wanted_tools () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let long = ("output", `String (String.make 1000 'x')) in
+  let (_ : string) =
+    write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl"
+      [ row "alpha" 100.0 [ tool "mail"; long ]
+      ; row "alpha" 101.0 [ tool "shell"; long ]
+      ; row "beta" 102.0 [ tool "shell"; long ]
+      ; row "alpha" 103.0 [ long; tool "mail" ]
+      ; row "alpha" 104.0 [ long; tool "shell" ]
+      ; row "alpha" 105.0 [ ("input", `Assoc [ tool "shell" ]); tool "mail" ]
+      ; row "alpha" 106.0 [ long ]
+      ]
+  in
+  let (_ : string) =
+    write_day_file ~ledger_dir ~rel:"2026-11/26.jsonl"
+      [ row "alpha" 200.0 [ tool "shell" ]; row "alpha" 201.0 [ tool "mail" ] ]
+  in
+  let span keeper_name = { Keeper_tool_call_index.keeper_name; from = 0.0; until = 1000.0 } in
+  let seen =
+    require_ok "fold"
+      (Keeper_tool_call_index.fold_spans ~store
+         ~start:(fun ~ledger_from:_ -> [ span "alpha"; span "beta" ], [])
+         ~wants:(fun ~keeper_name ~tool ->
+           List.mem (keeper_name, tool) [ ("alpha", "mail"); ("beta", "shell") ])
+         ~f:(fun seen ~keeper_name row ->
+           (keeper_name, Yojson.Safe.Util.(to_float (member "ts" row))) :: seen))
+  in
+  Alcotest.(check (list (pair string (float 0.0))))
+    "each Keeper's wanted rows, and the row that names no tool"
+    [ ("alpha", 100.0)
+    ; ("alpha", 103.0)
+    ; ("alpha", 105.0)
+    ; ("alpha", 106.0)
+    ; ("alpha", 201.0)
+    ; ("beta", 102.0)
+    ]
+    (List.rev seen)
+
+(* The part of a row read first ends at a fixed byte. The name starts one byte
+   later in each of these rows, so that end falls on every byte of it once. *)
+let test_a_name_the_first_read_cuts_is_not_mistaken () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let rows = 100 in
+  let (_ : string) =
+    write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl"
+      (List.init rows (fun n ->
+         row "alpha" (100.0 +. Float.of_int n)
+           [ ("input", `String (String.make (150 + n) 'x')); tool "mail" ]))
+  in
+  let handed_over =
+    require_ok "fold"
+      (Keeper_tool_call_index.fold_spans ~store
+         ~start:(fun ~ledger_from:_ ->
+           [ { Keeper_tool_call_index.keeper_name = "alpha"; from = 0.0; until = 1000.0 } ], 0)
+         ~wants:(fun ~keeper_name:_ ~tool -> String.equal tool "mail")
+         ~f:(fun count ~keeper_name:_ (_ : Yojson.Safe.t) -> count + 1))
+  in
+  Alcotest.(check int) "every row is of the wanted tool" rows handed_over
+
+let test_fold_spans_starts_from_what_the_ledger_holds () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let (_ : string) =
+    write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl"
+      [ row "beta" 100.0 [ tool "mail" ]; row "alpha" 101.0 [ tool "mail" ] ]
+  in
+  let fold start =
+    Keeper_tool_call_index.fold_spans ~store ~start
+      ~wants:(fun ~keeper_name:_ ~tool:_ -> true)
+      ~f:(fun (oldest, rows) ~keeper_name:_ (_ : Yojson.Safe.t) -> oldest, rows + 1)
+  in
+  let window ~from ~until = { Keeper_tool_call_index.keeper_name = "alpha"; from; until } in
+  Alcotest.(check (pair (option (float 0.0)) int))
+    "the oldest row of any Keeper, and the rows of the window" (Some 100.0, 1)
+    (require_ok "fold" (fold (fun ~ledger_from -> [ window ~from:0.0 ~until:1000.0 ], (ledger_from, 0))));
+  Alcotest.(check bool) "a window that ends before it starts is refused" true
+    (Result.is_error (fold (fun ~ledger_from -> [ window ~from:2.0 ~until:1.0 ], (ledger_from, 0))));
+  Alcotest.(check bool) "the refusal does not cost the index" true
+    (Sys.file_exists (Keeper_tool_call_index.database_path ~ledger_dir))
+
+(* The last row is passed over by its tool, so nothing reads as far as the end
+   it loses. The rows are read again from the file as it is now. *)
+let test_a_file_cut_under_a_read_is_read_again () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let first = row "alpha" 100.0 [ tool "mail" ] in
+  let path =
+    write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl"
+      [ first; row "alpha" 101.0 [ tool "shell"; ("output", `String (String.make 1000 'x')) ] ]
+  in
+  let cut = ref false in
+  let reads = ref 0 in
+  let handed_over =
+    require_ok "fold"
+      (Keeper_tool_call_index.fold_spans ~store
+         ~start:(fun ~ledger_from:_ ->
+           [ { Keeper_tool_call_index.keeper_name = "alpha"; from = 0.0; until = 1000.0 } ], 0)
+         ~wants:(fun ~keeper_name:_ ~tool ->
+           if String.equal tool "shell" && not !cut
+           then (
+             cut := true;
+             Unix.truncate path (String.length first + 500));
+           String.equal tool "mail")
+         ~f:(fun count ~keeper_name:_ (_ : Yojson.Safe.t) -> incr reads; count + 1))
+  in
+  Alcotest.(check bool) "the file was cut while it was read" true !cut;
+  Alcotest.(check int) "the wanted row is read twice" 2 !reads;
+  Alcotest.(check int) "and counted once" 1 handed_over
+
 let () =
   Systhread_host.start ~minor_heap:Minor_heap.Runtime_default ();
   Alcotest.run "keeper_tool_call_index_domain"
@@ -385,5 +604,29 @@ let () =
             test_rows_between_reads_a_window;
           Alcotest.test_case "rows_between on an empty ledger names no oldest row" `Quick
             test_rows_between_on_an_empty_ledger;
+          Alcotest.test_case "an invalid observation identity preserves the index" `Quick
+            (test_ledger_refusal_preserves_index `Identity);
+          Alcotest.test_case "invalid metadata refuses only addressed reads" `Quick
+            (test_ledger_refusal_preserves_index `Metadata);
+          Alcotest.test_case "ambiguous execution refuses only addressed reads" `Quick
+            (test_ledger_refusal_preserves_index `Ambiguous);
+          Alcotest.test_case "a broken month directory preserves the index" `Quick
+            test_directory_error_preserves_index;
+          Alcotest.test_case "source inputs need no execution identity" `Quick
+            test_source_does_not_imply_execution;
+          Alcotest.test_case "an initializer error does not rebuild a healthy index" `Quick
+            (test_projection_error_preserves_index `Start);
+          Alcotest.test_case "a selector error does not rebuild a healthy index" `Quick
+            (test_projection_error_preserves_index `Selector);
+          Alcotest.test_case "a projection error does not rebuild a healthy index" `Quick
+            (test_projection_error_preserves_index `Projection);
+          Alcotest.test_case "fold_spans hands over the rows of wanted tools" `Quick
+            test_fold_spans_reads_the_rows_of_wanted_tools;
+          Alcotest.test_case "fold_spans starts from what the ledger holds" `Quick
+            test_fold_spans_starts_from_what_the_ledger_holds;
+          Alcotest.test_case "a name the first read cuts is not mistaken" `Quick
+            test_a_name_the_first_read_cuts_is_not_mistaken;
+          Alcotest.test_case "a file cut under a read is read again" `Quick
+            test_a_file_cut_under_a_read_is_read_again;
         ] );
     ]

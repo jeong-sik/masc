@@ -195,12 +195,6 @@ let json_string_field key = function
   | _ -> None
 ;;
 
-let mcp_phase_to_string = function
-  | Runtime_official_client_mcp.Awaiting_initialize -> "awaiting_initialize"
-  | Runtime_official_client_mcp.Awaiting_initialized -> "awaiting_initialized"
-  | Runtime_official_client_mcp.Ready -> "ready"
-;;
-
 let default_model_for_driver = function
   | Runtime_acp_client.Antigravity -> Some "gemini-3.8-flash-high"
   | Runtime_acp_client.Kimi_code -> None
@@ -373,7 +367,7 @@ let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Run
         ; negotiated_model = None
         ; negotiated_mode = None
         ; session_reused = false
-        ; mcp_phase = mcp_phase_to_string (Runtime_official_client_mcp_http.client_phase bridge)
+        ; mcp_phase = Runtime_official_client_mcp.phase_to_string (Runtime_official_client_mcp_http.client_phase bridge)
         ; ping_tool_called = false
         ; ping_reply_verified = false
         ; skill_tool_called = false
@@ -420,7 +414,7 @@ let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Run
           ; negotiated_mode = None
           ; session_reused = false
           ; mcp_phase =
-              mcp_phase_to_string (Runtime_official_client_mcp_http.client_phase bridge)
+              Runtime_official_client_mcp.phase_to_string (Runtime_official_client_mcp_http.client_phase bridge)
           ; ping_tool_called = false
           ; ping_reply_verified = false
           ; skill_tool_called = false
@@ -480,7 +474,7 @@ let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Run
              ; negotiated_mode
              ; session_reused = false
              ; mcp_phase =
-                 mcp_phase_to_string (Runtime_official_client_mcp_http.client_phase bridge)
+                 Runtime_official_client_mcp.phase_to_string (Runtime_official_client_mcp_http.client_phase bridge)
              ; ping_tool_called = Atomic.get ping_called && Atomic.get ping_nonce_matched
              ; ping_reply_verified = false
              ; skill_tool_called = false
@@ -513,7 +507,7 @@ let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Run
              let turn2_res = prompt_within_deadline turn2_prompt in
              let t2_ms = max 0 (now_ms () - t2_start) in
              let mcp_phase =
-               mcp_phase_to_string (Runtime_official_client_mcp_http.client_phase bridge)
+               Runtime_official_client_mcp.phase_to_string (Runtime_official_client_mcp_http.client_phase bridge)
              in
              Runtime_acp_client.close client;
              (match turn2_res with

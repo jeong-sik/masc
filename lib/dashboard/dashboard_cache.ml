@@ -512,33 +512,17 @@ let entry_after_unfinished ~key ~ts ~expires_at ~stale_until unfinished stale =
   | Runtime_concurrency_laws.Sra_expire_immediately ->
     { stale with expires_at = ts; stale_until = ts }
 
-(** Maximum seconds a waiter will poll for a [Computing] slot before evicting
-    it and recomputing.
+(* Deliberately generous: this is a backstop against unbounded compute, not a
+   latency target. The measured worst case for the widest dashboard read was
+   ~12s without a per-request entry ceiling. *)
+let default_compute_timeout_sec = 30.0
 
-    Derived from the configured caller timeout budgets so the watchdog
-    invariant "watchdog >= largest caller budget" holds by construction.
-    Previously hardcoded to 130.0, which silently drifted from caller
-    config when env overrides were introduced.  Multiplier N = 8 gives
-    headroom so the watchdog is a *floor* protection — under normal
-    operation the structural cleanup ([release_on_cancel]) keeps slots
-    from ever reaching this ceiling.  An SLO alert on
-    [masc_cache_stuck_evictions_total] pages operators if it does fire,
-    because that signals [release_on_cancel] is not firing. *)
-let max_wait_safety_factor = 8.0
-
-let max_wait_sec () =
-  let open Env_config_runtime.Dashboard in
-  let longest_caller_budget =
-    List.fold_left Float.max 1.0
-      [
-        execution_timeout_sec ();
-        execution_trust_timeout_sec ();
-        shell_timeout_sec ();
-        shell_light_timeout_sec ();
-        shell_prewarm_inner_timeout_sec ();
-      ]
-  in
-  longest_caller_budget *. max_wait_safety_factor
+(* Seconds a waiter polls a [Computing] slot before it evicts the slot and
+   computes itself. Every request computes under [default_compute_timeout_sec]
+   and [release_on_cancel] clears the slot of a request that ends early, so a
+   slot this old means that cleanup did not run; the eviction is counted in
+   [masc_cache_stuck_evictions_total]. *)
+let max_wait_sec = 8.0 *. default_compute_timeout_sec
 
 let wait_poll_interval_sec = 0.25
 
@@ -585,6 +569,12 @@ let inc_cache_miss () =
   Otel_metric_store.inc_counter Otel_metric_store.metric_cache_misses_total
     ~labels:cache_metric_label ()
 
+type reuse = Allow_stale | Require_fresh
+
+let stale_grace_for ~ttl = function
+  | Allow_stale -> ttl *. stale_factor
+  | Require_fresh -> 0.
+
 (** Eio cache lookup with per-key tokens and stale-while-revalidate.
 
     Three cases on cache lookup:
@@ -602,10 +592,10 @@ let inc_cache_miss () =
     claims that compute and runs its own instead of holding its worker idle;
     the owner's job then returns without computing. *)
 let get_or_compute_eio : type closed.
-    window:closed compute_window -> string -> ttl:float -> cached_value Pool_work.t ->
+    reuse:reuse -> window:closed compute_window -> string -> ttl:float -> cached_value Pool_work.t ->
     (entry, closed) result =
-  fun ~window key ~ttl produce ->
-  let stale_grace = ttl *. stale_factor in
+  fun ~reuse ~window key ~ttl produce ->
+  let stale_grace = stale_grace_for ~ttl reuse in
   (* A runner whose own fiber was cancelled gave up on the compute: nothing
      was learned. The runner's cancellation state decides it, not the
      exception: a compute can raise any exception, [Eio.Cancel.Cancelled]
@@ -730,11 +720,11 @@ let get_or_compute_eio : type closed.
       match SMap.find_opt key map with
       | Some (Ready entry) when entry.expires_at > now () ->
         (`Hit entry, map)
-      | Some (Ready entry) when entry.stale_until > now () ->
+      | Some (Ready entry) when reuse = Allow_stale && entry.stale_until > now () ->
         let token = next_token () in
         (`Stale (entry, token), SMap.add key (Computing { token; started_at = Monotonic_deadline.start (); stale = Some entry; claim = None }) map)
       | Some (Computing { stale = Some stale_value; _ })
-        when stale_value.stale_until > now () ->
+        when reuse = Allow_stale && stale_value.stale_until > now () ->
         (`Hit stale_value, map)
       | Some (Computing { token; started_at; stale = (None | Some _); claim }) ->
         let waiter_closed : closed option =
@@ -743,14 +733,16 @@ let get_or_compute_eio : type closed.
           | Bounded _ | Unbounded -> None
         in
         let elapsed = Monotonic_deadline.elapsed_seconds started_at in
-        (match Runtime_concurrency_laws.check_wait waiter_closed (elapsed > max_wait_sec ()) with
+        (match Runtime_concurrency_laws.check_wait waiter_closed (elapsed > max_wait_sec) with
          | Wait_expired closed -> (`Timed_out closed, map)
          | Evict_stuck -> (`Retry_stuck elapsed, SMap.remove key map)
          | Wait_current -> (`Wait (token, claim), map))
-      | Some (Ready entry) ->
+      | Some (Ready entry) when reuse = Allow_stale ->
         let token = next_token () in
         (`Compute (token, None), SMap.add key (Computing { token; started_at = Monotonic_deadline.start (); stale = Some entry; claim = None }) map)
-      | None ->
+      | Some (Ready _) | None ->
+        (* A strict read must claim an expired slot without a fallback.
+           Otherwise a failed refresh can restore a superseded observation. *)
         let token = next_token () in
         let claim =
           match Eio_guard.execution_context () with
@@ -1026,7 +1018,7 @@ let get_or_compute_eio : type closed.
            let fallback_val = ref None in
            let fallback_payload = Prepared (payload_of_json ~origin:Timeout
              (timeout_envelope_json
-                ~kind:Timeout_compute ~key ~timeout_sec:(max_wait_sec ()))) in
+                ~kind:Timeout_compute ~key ~timeout_sec:max_wait_sec)) in
            atomic_update table (fun map ->
              match SMap.find_opt key map with
              | Some (Computing { token = c; stale; _ }) when c = token ->
@@ -1059,13 +1051,14 @@ let get_or_compute_eio : type closed.
   in
   try_get ()
 
-let get_or_compute_simple key ~ttl compute =
+let get_or_compute_simple ~reuse key ~ttl compute =
   let ts = now () in
-  let stale_grace = ttl *. stale_factor in
+  let stale_grace = stale_grace_for ~ttl reuse in
   match atomic_update table (fun map ->
     let map = maybe_evict ~incoming_key:key map in
     match SMap.find_opt key map with
-    | Some (Ready entry) when entry.stale_until > ts ->
+    | Some (Ready entry)
+      when (match reuse with Allow_stale -> entry.stale_until | Require_fresh -> entry.expires_at) > ts ->
       (`Hit entry, map)
     | Some (Computing _) | None | Some (Ready _) -> let token = next_token () in
       (`Compute token, SMap.add key (Computing { token; started_at = Monotonic_deadline.start (); stale = None; claim = None }) map)
@@ -1106,11 +1099,11 @@ let get_or_compute_simple key ~ttl compute =
        release ();
        raise exn)
 
-let get_or_compute_entry key ~ttl produce =
+let get_or_compute_entry ~reuse key ~ttl produce =
   let looked_up =
-    if Eio_guard.is_ready () then get_or_compute_eio ~window:Unbounded key ~ttl produce
+    if Eio_guard.is_ready () then get_or_compute_eio ~reuse ~window:Unbounded key ~ttl produce
     else
-      get_or_compute_simple key ~ttl (fun () ->
+      get_or_compute_simple ~reuse key ~ttl (fun () ->
         (Ok (Pool_work.submit produce) : (cached_value, no_window) result))
   in
   match looked_up with
@@ -1191,7 +1184,7 @@ let compute_under_timeout ~clock ~timeout_sec ~key f =
     Window_closed
 ;;
 
-let get_or_compute_value_with_timeout ~preparation
+let get_or_compute_value_with_timeout ?(reuse = Allow_stale) ~preparation
     key ~ttl ~clock ~timeout_sec work =
   if Option.is_none (peek key) && timeout_circuit_is_open key then
     Prepared (payload_of_json ~origin:Timeout
@@ -1211,9 +1204,9 @@ let get_or_compute_value_with_timeout ~preparation
     let within f = compute_under_timeout ~clock ~key ~timeout_sec:(remaining ()) f in
     let looked_up =
       if Eio_guard.is_ready () then
-        get_or_compute_eio ~window:(Bounded { timeout_sec; remaining; within }) key ~ttl produce
+        get_or_compute_eio ~reuse ~window:(Bounded { timeout_sec; remaining; within }) key ~ttl produce
       else
-        get_or_compute_simple key ~ttl (fun () -> with_timeout compute)
+        get_or_compute_simple ~reuse key ~ttl (fun () -> with_timeout compute)
     in
     match looked_up with
     | Ok entry ->
@@ -1250,36 +1243,15 @@ let get_or_compute_with_timeout ?(payload_preparation = Identity_only) key ~ttl 
     key ~ttl ~clock ~timeout_sec work
   |> json_of_cached_value
 
-(* Make the timeout the default rather than the opt-in.
-
-   [get_or_compute_with_timeout] has existed for a while, but it requires an
-   Eio clock at the call site, so most callers reach for the plain
-   [get_or_compute]: at the time of writing 9 call sites take the timeout and
-   37 do not. Those 37 compute without any ceiling, which is how one dashboard
-   read can hold a domain indefinitely. Converting them one by one is the
-   N-of-M patch CLAUDE.md rejects; the ceiling belongs in the default.
-
-   The clock is registered once at boot ([set_default_clock] from main_eio),
-   after which every [get_or_compute] runs under a timeout without changing a
-   single call site. Before registration — unit tests, non-Eio contexts — the
-   original unbounded path still runs, so nothing that never had a clock
-   suddenly needs one.
-
-   Individual call sites that need a tighter ceiling keep calling
-   [get_or_compute_with_timeout] explicitly; this only removes "no ceiling at
-   all" as a reachable state in production. *)
+(* The clock every [get_or_compute] times its window with. The server registers
+   it once at boot. Without one (unit tests, code outside Eio) a compute runs
+   with no window. *)
 let default_clock : float Eio.Time.clock_ty Eio.Resource.t option Atomic.t =
   Atomic.make None
 
 let set_default_clock clock =
   Atomic.set default_clock
     (Some (clock :> float Eio.Time.clock_ty Eio.Resource.t))
-
-(* Deliberately generous: this is a backstop against unbounded compute, not a
-   latency target. The measured worst case for the widest dashboard read was
-   ~12s without a per-request entry ceiling; surfaces that want a tighter
-   bound pass their own [timeout_sec]. *)
-let default_compute_timeout_sec = 30.0
 
 let within_default_compute_window ~key work =
   match Atomic.get default_clock with
@@ -1291,8 +1263,8 @@ let within_default_compute_window ~key work =
        Error (timeout_envelope_json ~kind:Timeout_owner
          ~key ~timeout_sec:default_compute_timeout_sec))
 
-let get_or_compute_unbounded_value ~preparation key ~ttl work =
-  let entry = get_or_compute_entry key ~ttl (prepared_work ~preparation work) in
+let get_or_compute_unbounded_value ?(reuse = Allow_stale) ~preparation key ~ttl work =
+  let entry = get_or_compute_entry ~reuse key ~ttl (prepared_work ~preparation work) in
   payload_of_entry entry
 
 
@@ -1305,14 +1277,19 @@ let get_or_compute_payload ?(preparation = Identity_only) key ~ttl work =
       get_or_compute_unbounded_value ~preparation:(Cache_http preparation) key ~ttl work
       |> force_cached_payload
 
-let get_or_compute key ~ttl work =
-  match Atomic.get default_clock with
-  | Some clock -> get_or_compute_with_timeout key ~ttl ~clock
-      ~timeout_sec:default_compute_timeout_sec work
-  | None ->
-      get_or_compute_unbounded_value ~preparation:(Cache_json Identity_only) key ~ttl work
-      |> json_of_cached_value
-;;
+let get_or_compute_json ~reuse key ~ttl work =
+  let preparation = Cache_json Identity_only in
+  let value =
+    match Atomic.get default_clock with
+    | Some clock ->
+      get_or_compute_value_with_timeout ~reuse ~preparation key ~ttl ~clock
+        ~timeout_sec:default_compute_timeout_sec work
+    | None -> get_or_compute_unbounded_value ~reuse ~preparation key ~ttl work
+  in
+  json_of_cached_value value
+
+let get_or_compute = get_or_compute_json ~reuse:Allow_stale
+let get_or_compute_fresh = get_or_compute_json ~reuse:Require_fresh
 
 let seed_stale_if_missing key ~stale_for value =
   if not (SMap.mem key (Atomic.get table)) then begin

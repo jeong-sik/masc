@@ -27,6 +27,11 @@ val clear_error :
   update_entry:(base_path:string -> string -> (registry_entry -> registry_entry) -> unit) ->
   unit
 
+(** Record a fresh observation, including a repetition of the same cause.
+    A failure inherited at turn start and one observed within the turn
+    are distinct even when the clock does not advance. *)
+val with_failure_reason : registry_entry -> failure_reason option -> registry_entry
+
 val set_failure_reason :
   base_path:string ->
   string ->

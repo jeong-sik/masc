@@ -54,22 +54,32 @@ let wrap ~width text =
 
 let ellipsis = "…"
 
-let cut_off most ~width lines =
-  List.filteri (fun index _ -> index < most) lines
-  |> List.mapi (fun index line ->
-         if index < most - 1 then line
-         else
-           let room = width - Grapheme.display_width ellipsis in
-           Grapheme.truncate_to_width ~ellipsis:"" ~max_width:room line ^ ellipsis)
+let with_ellipsis ~width line =
+  let room = width - Grapheme.display_width ellipsis in
+  Grapheme.truncate_to_width ~ellipsis:"" ~max_width:room line ^ ellipsis
 
-let rec whole_sentences most ~width sentences =
-  let lines = wrap ~width (String.concat " " sentences) in
-  match sentences with
-  | [] -> []
-  | _ when List.length lines <= most -> lines
-  | [ _ ] -> cut_off most ~width lines
-  | _ :: _ :: _ ->
-      whole_sentences most ~width (List.take (List.length sentences - 1) sentences)
+let cut_off most shortened lines =
+  if List.length lines <= most then lines
+  else
+    List.mapi
+      (fun index line -> if index < most - 1 then line else shortened line)
+      (List.take most lines)
+
+let whole_sentences ?left_out most ~width sentences =
+  let every = List.length sentences in
+  let rec first count =
+    let said = List.take count sentences in
+    let after =
+      match left_out with
+      | Some says when count < every -> [ says (every - count) ]
+      | Some _ | None -> []
+    in
+    let lines = wrap ~width (String.concat " " (said @ after)) in
+    if List.length lines <= most then lines
+    else if count <= 1 then cut_off most (with_ellipsis ~width) lines
+    else first (count - 1)
+  in
+  if sentences = [] then [] else first every
 
 (* {1 Painting} *)
 

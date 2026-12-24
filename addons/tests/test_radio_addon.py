@@ -45,7 +45,7 @@ from models import (
 )
 import radio_mcp
 from protocol import webhook_event_id
-from search import TrackSearcher
+from search import TrackSearcher, Videos
 from stdio_fixture import run_stdio
 from station_breaks import Rotation, StationBreaks, StationClip, load_breaks
 from store import MAX_SIGNAL_ATTEMPTS, RadioStore, UnreadReview
@@ -717,7 +717,7 @@ class StoreAndVoiceSecurityTests(unittest.TestCase):
                     listing = "English voice  en_US # Hi\nA (한국어)  ko_KR # 안녕\nUK voice  en_GB # Hello"
                     return subprocess.CompletedProcess(cmd, 0, listing, "")
                 if cmd[0].endswith("say"):
-                    chosen.append((cmd[cmd.index("-v") + 1], kwargs["input"]))
+                    chosen.append((cmd[cmd.index("-v") + 1], kwargs["stdin"].read().decode()))
                     Path(cmd[cmd.index("-o") + 1]).write_bytes(b"AIFF")
                 else:
                     Path(cmd[-1]).write_bytes(b"MP3DATA")
@@ -742,7 +742,7 @@ class StoreAndVoiceSecurityTests(unittest.TestCase):
             captured_cmds: list[tuple[list[str], str | None]] = []
 
             def fake_run(cmd, **kwargs):
-                captured_cmds.append((list(cmd), kwargs.get("input")))
+                captured_cmds.append((list(cmd), kwargs["stdin"].read().decode() if "stdin" in kwargs else None))
                 # Simulate creating output file
                 if cmd[0].endswith("say"):
                     Path(cmd[cmd.index("-o") + 1]).write_bytes(b"AIFF")
@@ -5688,7 +5688,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.air.tick()
         await self.air.tick()
         self.assertEqual(self.air.realtime_status()["channels"]["main"]["idle_seconds"], 65)
-        self.assertEqual(self.air._last_idle_call["main"][1], original["id"])
+        self.assertEqual(self.air._last_idle_call["main"].signal_id, original["id"])
         self.assertFalse([s for s in self.store.due_signals(self.now, limit=50)
                           if s["kind"] in (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER)
                           and json.loads(s["payload_json"])["channel"] == "main"])
@@ -5712,7 +5712,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.air.tick()
         self.now += delay
         await self.air.tick()
-        self.assertEqual(self.air._last_idle_call["main"][1], original["id"])
+        self.assertEqual(self.air._last_idle_call["main"].signal_id, original["id"])
         self.assertEqual(missed(), 1)
 
         # A new start separates this gap from the next one.
@@ -9925,12 +9925,12 @@ direction = "Take the side of the sound engineer."
         self.assertEqual([t["id"] for t in hits_offline], ["tchTrack999"])
 
         # 2. search() with allow_live_youtube=True misses oEmbed for bare word and falls through
-        with patch.object(self.search, "_verify_youtube_url_sync", return_value=None):
+        with patch.object(self.search, "_look_up_youtube", return_value=Videos([])):
             hits_online = await self.search.search("Tchaikovsky", allow_live_youtube=True)
         self.assertEqual([t["id"] for t in hits_online], ["tchTrack999"])
 
         # 3. discover_public() also falls through for bare 11-char word on oEmbed miss
-        with patch.object(self.search, "_verify_youtube_oembed_sync", return_value=None), \
+        with patch.object(self.search, "_look_up_youtube", return_value=Videos([])), \
              patch.object(self.search, "_discover_itunes_sync", return_value=[]):
             pub_hits = await self.search.discover_public("Tchaikovsky")
             # Second call hits negative cache and still falls through to local catalog
@@ -9940,8 +9940,7 @@ direction = "Take the side of the sound engineer."
         self.assertEqual(len(pub_hits_cached), 1)
 
         # 4. Explicit https:// YouTube URL short-circuits to [] on miss (does NOT fall through)
-        with patch.object(self.search, "_verify_youtube_url_sync", return_value=None), \
-             patch.object(self.search, "_verify_youtube_oembed_sync", return_value=None), \
+        with patch.object(self.search, "_look_up_youtube", return_value=Videos([])), \
              patch.object(self.search, "_discover_itunes_sync", return_value=[]):
             self.assertEqual(await self.search.search("https://www.youtube.com/watch?v=deadbeef123", allow_live_youtube=True), [])
             self.assertEqual(await self.search.discover_public("https://www.youtube.com/watch?v=deadbeef123"), [])
@@ -10216,6 +10215,50 @@ class McpFramingAndBackpressureTests(unittest.IsolatedAsyncioTestCase):
         finally:
             os.close(r_fd)
             os.close(w_fd)
+
+    async def test_a_keeper_is_called_only_once_the_host_has_the_tools(self):
+        """Called earlier, a presenter spent the first turn after a start without a radio tool."""
+        import worker as radio_worker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".masc").mkdir(mode=0o700)
+            store = RadioStore(root / "state")
+            waiting = store.enqueue_signal(binding="mic-host-a", kind=SignalKind.HUMAN_REPLY,
+                                           payload={"request_id": "r1"}, dedup_key="r1")
+            store.close()
+            host, answers, called = asyncio.StreamReader(), asyncio.Queue(), asyncio.Queue()
+
+            async def stdio(worker, limit, name, version):
+                async def send(frame):
+                    answers.put_nowait(json.loads(frame))
+                await radio_mcp.serve_frames(host, send, worker, limit, name, version)
+
+            async def deliver(_workspace, _port, _installation, _binding, sig, _kind, **_options):
+                called.put_nowait(sig)
+                return "webhook:received", False
+
+            async def ask(method, **params):
+                host.feed_data(json.dumps(
+                    {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode() + b"\n")
+                self.assertIn("result", await asyncio.wait_for(answers.get(), 10))
+
+            args = radio_worker.build_parser().parse_args([
+                "--state-dir", str(root / "state"), "--no-youtube",
+                "--base-path", str(root), "--masc-port", "8935",
+            ])
+            with patch("worker.requests", new=stdio), patch("worker.deliver", new=deliver):
+                station = asyncio.create_task(radio_worker.serve(args))
+                try:
+                    await ask("initialize")
+                    await ask("tools/list")
+                    await asyncio.sleep(3 * radio_worker.SIGNAL_POLL_SECONDS)
+                    self.assertTrue(called.empty())
+                    await ask("tools/call", name="lane_tool_effects", arguments={})
+                    self.assertEqual(await asyncio.wait_for(called.get(), 10), waiting)
+                finally:
+                    host.feed_eof()
+                    await station
 
     def test_subprocess_stdio_worker_handshake_and_observe(self):
         with tempfile.TemporaryDirectory() as tmp:

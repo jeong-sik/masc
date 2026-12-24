@@ -3,7 +3,8 @@
     This module defines the keeper lifecycle as a pure state machine.
     All functions are deterministic: no I/O, no clock reads, no mutable state.
 
-    Single Source of Truth (SSOT) is the [type phase] declaration below.
+    The phase and condition types re-export the Rocq extraction. Payloads,
+    timestamps and wire labels are supplied by OCaml.
 
     Architecture:
     - Layer 3 (NonDet Shell): the caller supplies wall-clock and event inputs
@@ -20,7 +21,7 @@
     are observable intermediaries between
     stable states. Turn and heartbeat failures are not phases: the registry
     keeps them as failure observations and Keeper health reads those. *)
-type phase =
+type phase = Keeper_state_machine_types.phase =
   | Offline       (** Registered but no heartbeat fiber started *)
   | Running       (** Heartbeat fiber alive, not paused, no stop requested *)
   | Draining      (** Graceful shutdown: completing current turn *)

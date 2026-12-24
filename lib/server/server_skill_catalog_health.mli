@@ -32,9 +32,3 @@ val to_yojson :
 
     A workspace the catalog cannot resolve is [unavailable] with
     [operator_action_required]. *)
-
-val placeholder :
-  ?error:string -> component_timed_out:bool -> status:string -> unit -> Yojson.Safe.t
-(** The section when the health snapshot has no reading of the catalog: no
-    server state yet, or a refresh that timed out or raised. It keeps the
-    schema and asks nothing of the operator. *)

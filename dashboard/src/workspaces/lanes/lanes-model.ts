@@ -181,17 +181,6 @@ function collapseSingleLine(raw: string | null | undefined, maxLen = 140): strin
   return `${normalized.slice(0, maxLen - 1)}…`
 }
 
-/** Strips a leading `provider.` namespace (without eating model version dots like `gpt-5.4`)
- *  and a trailing 8-hex suffix (`_a1b2c3d4`). */
-function shortRuntimeLabel(runtimeId: string | null | undefined): string | null {
-  if (typeof runtimeId !== 'string') return null
-  const trimmed = runtimeId.trim()
-  if (trimmed === '' || trimmed === 'unassigned') return null
-  const withoutProvider = trimmed.replace(/^[a-z][a-z0-9_-]*\.(?=[a-zA-Z])/, '')
-  const withoutHash = withoutProvider.replace(/_[0-9a-f]{8}$/i, '')
-  return withoutHash || trimmed
-}
-
 function isGoalNeedsAttention(goal: GoalItem): boolean {
   return goal.phase === 'Verifying' || goal.phase === 'Awaiting_confirmation' || goal.phase === 'Blocked'
 }
@@ -263,8 +252,6 @@ function readKeeper(roster: KeeperRosterItem, ownTasks: readonly TaskItem[]): Ke
         : 'none'
 
   const rawWhere: string[] = []
-  const runtimeLabel = shortRuntimeLabel(roster.runtime_id)
-  if (runtimeLabel !== null) rawWhere.push(runtimeLabel)
   const activeReachLabel = running ? extractActiveReach(roster) : null
   if (activeReachLabel !== null) rawWhere.push(activeReachLabel)
   const sandboxLabel = collapseSingleLine(roster.sandbox_profile, 48)

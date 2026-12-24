@@ -17,6 +17,10 @@ type ask_row_view
 type 'ctx bundle =
   { query_fields : ('ctx, unit) Gql_field_error.Schema.field list
         (** [[keeperAsks; scheduledAutomation]] *)
+  ; pool_fields : ('ctx, unit) Gql_field_error.Schema.field list
+        (** [[scheduledAutomation]], for {!Graphql_execution.create}: every
+            field below it takes its value from the page or the detail its root
+            read. [keeperAsks] is not one: its [keeper] edge loads a Keeper. *)
   ; keeper_ask_typ : ('ctx, ask_row_view option) Gql_field_error.Schema.typ
   }
 
@@ -29,6 +33,7 @@ val load_keeper_ask :
 
 val make_bundle :
   authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
+  keeper:('ctx, 'keeper) Graphql_node_ref.pointed ->
   'ctx bundle
 (** Build the [KeeperAsk] type and the root [Query] fields once when
     constructing the schema. [authorize] must enforce

@@ -616,7 +616,7 @@ let test_exhaustive_56_step_and_15_task_projection_oracle () =
     expected_all_tasks;
   check int "all 56 step cells checked" 56 !checked_cells;
   let sample_failure : Chat.failure =
-    { kind = Chat.Turn_exception; detail = "boom"; outcome_ref = None }
+    { kind = Chat.Turn_exception; detail = "boom"; outcome_ref = None; issue = None }
   in
   let op_states : (string * Chat.state * (Wait.awaiting -> Wait.task)) list =
     [ ( "queued"

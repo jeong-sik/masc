@@ -1,0 +1,5 @@
+(include_subdirs no)
+
+(library
+ (name discord_wire)
+ (public_name masc.discord_wire))

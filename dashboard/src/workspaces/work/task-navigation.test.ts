@@ -9,9 +9,9 @@ import { resourceCache } from '../../core/resource-cache'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlScheduledAutomationPageData,
-  parseGateGraphqlRequest,
 } from '../../test-support/gate-graphql'
 import { renderInShell as render } from '../../test-support/relay-shell'
 import { routed } from '../../test-support/routed-screen'
@@ -31,11 +31,11 @@ vi.mock('./tasks-tab', async importOriginal => {
 const ZERO_BACKLOG = { todo: 0, claimed: 0, inProgress: 0, awaitingVerification: 0, done: 0, cancelled: 0 }
 
 function isPlanningQuery(url: string): boolean {
-  return url.startsWith('/graphql') && url.includes('operationName=TaskSourcesPlanningQuery')
+  return graphqlOperation(url) === 'TaskSourcesPlanningQuery'
 }
 
 function isTasksQuery(url: string): boolean {
-  return url.startsWith('/graphql') && url.includes('operationName=TaskSourcesExecutionQuery')
+  return graphqlOperation(url) === 'TaskSourcesExecutionQuery'
 }
 
 function gqlTaskRow(id: string, title: string, status: 'todo' | 'in_progress') {
@@ -49,7 +49,7 @@ function gqlTaskRow(id: string, title: string, status: 'todo' | 'in_progress') {
     lastTransitionAt: '',
     goalId: null,
     lifecycle: status === 'in_progress'
-      ? { __typename: 'TaskInProgress', assignee: 'worker' }
+      ? { __typename: 'TaskInProgress', assigneeName: 'worker' }
       : { __typename: 'TaskTodo', todo: true },
     unansweredRejection: null,
     flawRejections: [],
@@ -215,7 +215,7 @@ async function openScheduleScreen(route: string) {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     urls.push(url)
     if (url === '/api/v1/auth/events') return new Response(new ReadableStream(), { headers: observerHeaders })
-    const parsed = parseGateGraphqlRequest(input, init)
+    const parsed = parseGraphqlRequest(input, init)
     if (parsed?.op === 'ScheduledAutomationPageQuery') {
       pages.push({
         activeOnly: parsed.vars.activeOnly,

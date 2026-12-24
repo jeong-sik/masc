@@ -50,6 +50,19 @@ const writerRows: Record<string, unknown>[] = readFileSync(
   resolve(__dirname, 'fixtures/turn-record-writer.jsonl'),
   'utf8',
 ).trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
+
+// Only the surrounding HTTP metadata is synthetic; record is unchanged.
+function writerPayload(record: Record<string, unknown>) {
+  const raw = payload({ record, diff_vs_prev: null })
+  raw.keeper = String(record.keeper)
+  raw.durable_store = `.masc/keepers/${raw.keeper}/turn-records`
+  raw.latest_ts_unix = Number(record.ts)
+  raw.latest_ts_iso = new Date(Math.floor(raw.latest_ts_unix) * 1000).toISOString().replace('.000Z', 'Z')
+  raw.memory_os.keeper = raw.keeper
+  raw.memory_os.snapshot_store = `.masc/keepers/${raw.keeper}.memory-current.json`
+  return raw
+}
+
 afterEach(() => {
   getMock.mockReset()
 })
@@ -61,14 +74,7 @@ describe('keeper turn record response', () => {
   })
 
   it.each(writerRows)('accepts the actual writer row with usage scope $usage_scope', async record => {
-    // Only the surrounding HTTP metadata is synthetic; record is unchanged.
-    const raw = payload({ record, diff_vs_prev: null })
-    raw.keeper = String(record.keeper)
-    raw.durable_store = `.masc/keepers/${raw.keeper}/turn-records`
-    raw.latest_ts_unix = Number(record.ts)
-    raw.latest_ts_iso = new Date(Math.floor(raw.latest_ts_unix) * 1000).toISOString().replace('.000Z', 'Z')
-    raw.memory_os.keeper = raw.keeper
-    raw.memory_os.snapshot_store = `.masc/keepers/${raw.keeper}.memory-current.json`
+    const raw = writerPayload(record)
     getMock.mockResolvedValue(raw)
 
     const response = await fetchKeeperTurnRecords(raw.keeper)
@@ -81,6 +87,21 @@ describe('keeper turn record response', () => {
     expect(response.entries[0]?.record.response_observed_model_input)
       .toEqual(record.response_observed_model_input)
     expect(response.entries[0]?.record).not.toHaveProperty('generation')
+  })
+
+  it.each([0, 4])('accepts a start from the handoff list that carried %i atoms', async transmitted_atoms => {
+    const response_observed_model_input = {
+      runtime_profile: 'vibe_acp',
+      transmitted_atoms,
+      model_input_measurement: 'durable_shape',
+      model_input_front: { kind: 'handoff_list' },
+    }
+    const raw = writerPayload({ ...writerRows[0], response_observed_model_input })
+    getMock.mockResolvedValue(raw)
+
+    const response = await fetchKeeperTurnRecords(raw.keeper)
+    expect(response.entries[0]?.record.response_observed_model_input)
+      .toEqual(response_observed_model_input)
   })
 
   it('surfaces a current-only window containing only incompatible rows', async () => {

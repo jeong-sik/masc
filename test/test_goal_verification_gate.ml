@@ -420,7 +420,7 @@ let test_human_confirmation_requires_bound_verdict () =
   | Ok _ -> fail "human confirmation without proof decoded silently"
   | Error msg ->
     check bool "the missing bound verdict is rejected" true
-      (String_util.contains_substring msg "goal_verification.verdict")
+      (String_util.contains_substring msg "missing=[verdict, operator_id, confirmed_at]")
 ;;
 
 (* Observability: the read surfaces join the ledger *)
@@ -746,7 +746,7 @@ let test_measurement_evidence_is_an_evidence_reference () =
              (Printf.sprintf "evidence %S was refused: %s" evidence
                 (Goal_measurement.error_to_string error)))
     [ "artifact:reports/cases.json"; "note:seven cases passed in CI"; "board:p-123";
-      "fusion:run-9" ]
+      "task:task-9" ]
 ;;
 
 (* The store is read with the same evidence check: a row whose evidence is

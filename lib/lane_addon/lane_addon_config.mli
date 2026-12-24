@@ -83,7 +83,9 @@ type snapshot = {
     installation. An explicit list selects only unique declared names, in the
     package's canonical order, without supplying schemas or provider settings.
     [declaration.package.exact_outputs] is the effective selection. These two
-    choices are independent. [enabled] is
+    choices are independent. [arguments] follow the package's own command, so
+    an installation with its own port or path needs no copy of the package; a
+    changed value is a changed revision. [enabled] is
     desired worker activity, separate from this payload revision. During the
     accepting deployment stage an absent key retains the current enabled behavior.
 
@@ -122,13 +124,33 @@ val load_source :
     [complete] false; callers must not infer deletions from that snapshot.
     Malformed files remain in [paths]. Duplicate declared IDs are all excluded
     from [declarations] and reported, without selecting an arbitrary winner.
-    Each file is read as {!Declared_authority} [workspace]. *)
+    Each file is read as {!Declared_authority} [workspace]. An inconsistent
+    inventory provides no deployments and cannot authorize removal.
+    Independent, stable declaration errors still report their source and
+    preserve the valid declarations. *)
 val load : packages:string -> workspace:string -> directory:string -> snapshot
 
 val source_authority : string -> (authority, string) result
 (** The [operator_authority] line of declaration text, read by the same rule
     as {!load} without resolving the package. [Error] when the text is not a
     TOML table or the line is not a boolean. *)
+
+val source_manifest : directory:string -> string -> (string option, string) result
+(** The manifest path the text names, from the folder of declarations. [None]
+    when it names a package this server carries. The path is not opened. *)
+
+type package_references = private {
+  carried : Lane_addon_carried.id list;
+  manifests : string list;
+  unread : issue list;
+  current : unit -> bool;
+}
+
+val package_references : directory:string -> package_references
+(** Read every package choice once, without requiring installation. Resolve
+    relative manifest paths from their declaration. Before removing an old
+    package require [current ()], which also rejects unread declarations,
+    linked declaration files and any change in inventory. *)
 
 val declared_carried : directory:string -> Lane_addon_carried.id list * issue list
 (** The carried packages the declarations in [directory] name with [package],

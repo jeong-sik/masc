@@ -83,14 +83,9 @@ let producer_authorizes descriptor ~input =
   | Descriptor.Tool_receipt_wait
   | Descriptor.Tool_keeper_fork_dispatch
   | Descriptor.Tool_keeper_check_dispatch
-  | Descriptor.Tool_keeper_job_dispatch
   | Descriptor.Tool_masc_keeper_dispatch
-  | Descriptor.Tool_masc_fusion_dispatch
-  | Descriptor.Tool_masc_fusion_status
-  | Descriptor.Tool_masc_fusion_decision
   | Descriptor.Tool_masc_file_dispatch
   | Descriptor.Tool_masc_wiki_dispatch
-  | Descriptor.Tool_masc_local_runtime_dispatch
   | Descriptor.Tool_analyze_image
   | Descriptor.Tool_read_image
   | Descriptor.Tool_generate_image
@@ -105,6 +100,12 @@ let undescribed_kind ~identity_tool_index tool_name =
   else if Keeper_identity_tool_index.mem identity_tool_index ~tool_name
   then Attached_service
   else Unknown
+;;
+
+let undescribed_effect ~identity_tool_index ~tool_name =
+  match undescribed_kind ~identity_tool_index tool_name with
+  | Control -> Outside_text_laws.Within
+  | Attached_service | Unknown -> Outside_text_laws.Writes_outside
 ;;
 
 let verdict_for ~identity_tool_index ~tool_name ~input =
@@ -134,11 +135,31 @@ let classifies ~identity_tool_index ~tool_name =
      | Unknown -> false)
 ;;
 
-let question_for ~tool_name ~input =
+let redact_input ~redact_text input =
+  Secret_patterns.redact_json_with ~on_string:redact_text input
+  |> Command_secret_mask.redact_json
+;;
+
+let printed_input ~redact_text input =
+  redact_input ~redact_text input |> Yojson.Safe.to_string |> redact_text
+;;
+
+(* The question is one line. With a space for a line end, the command on the next
+   line reads as an argument of this one, and a later mask takes its first word
+   for the value of a header that ends the line. No mask takes a backslash for
+   part of a value. *)
+let mark_line_ends text =
+  String.split_on_char '\n' text
+  |> List.filter_map String_util.trim_nonempty
+  |> String.concat {| \n |}
+;;
+
+let question_for ~redact_text ~tool_name ~input =
   let subject =
     Keeper_chat_tool_trail.tool_subject
+      ~redact_text:(fun text -> mark_line_ends (redact_text text))
       ~name:tool_name
-      ~args:(Yojson.Safe.to_string input)
+      ~args:(Yojson.Safe.to_string (redact_input ~redact_text input))
   in
   match subject with
   | None -> Printf.sprintf "Run %s?" tool_name

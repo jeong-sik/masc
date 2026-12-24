@@ -24,9 +24,15 @@ type wake_candidate = {
   latest_sequence : int;
 }
 type operation = Inspect | Save | Read | Acknowledge
+type error =
+  | Policy_rejected of string
+  | Request_rejected of string
+val error_to_string : error -> string
 val operation_of_args : Yojson.Safe.t -> (operation, string) result
 (** The [operation] field of a request: [inspect], [save], [read] or
     [acknowledge]. Any other value, or none, is an error. *)
+val filename : string
+(** The subscription file below the config root. *)
 val key : subscription -> string
 (** Deterministic SHA-256 identity derived strictly from the 4-tuple
     [(keeper_name, run_id, installation_id, output_id)]. Toggling [wake]
@@ -35,9 +41,15 @@ val json : subscription -> Yojson.Safe.t
 val decode : Yojson.Safe.t -> (subscription, string) result
 (** Omitted [access] is unauthenticated; caller text cannot grant private ownership. *)
 val dispatch : ?access:Lane_addon_sources.access -> ?keeper_caller:Keeper_access.caller -> config:Workspace.config -> caller:string -> operation:operation ->
-  Yojson.Safe.t -> (Yojson.Safe.t, string) result
+  Yojson.Safe.t -> (Yojson.Safe.t, error) result
 (** [caller] selects a subscription; only explicit, verified [access] grants
     its private read or update authority. The default is unauthenticated. *)
+val add : access:Lane_addon_sources.access -> keeper_caller:Keeper_access.caller -> config:Workspace.config ->
+  caller:string -> replaces:subscription option -> subscription -> (bool, error) result
+(** {!dispatch} with [Save] of the rows [Inspect] shows this caller and this
+    one, in place of the row of the same {!key}. [Ok false]: that row is not
+    [replaces], and nothing was saved. A file that changes in between is a
+    revision conflict. *)
 val observe : config:Workspace.config -> keeper_name:string -> (Yojson.Safe.t, string) result
 val unread_wake_candidates : config:Workspace.config -> (wake_candidate list, string) result
 (** Unread observations for subscriptions with [wake = true], evaluated under
@@ -59,7 +71,7 @@ val install_save_observer : (config:Workspace.config -> unit) -> unit
 (** Register a post-commit callback invoked after a durable [Save] releases the
     subscription mutex. *)
 val render : (Yojson.Safe.t, string) result -> string option
-val handle : ?access:Lane_addon_sources.access -> ?keeper_caller:Keeper_access.caller -> config:Workspace.config -> caller:string -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
+val handle : ?access:Lane_addon_sources.access -> ?keeper_caller:Keeper_access.caller -> config:Workspace.config -> caller:string -> Yojson.Safe.t -> (Yojson.Safe.t, error) result
 
 module For_testing : sig
   val handle :
@@ -67,7 +79,7 @@ module For_testing : sig
     ?keeper_caller:Keeper_access.caller ->
     replace_cursor_file:(string -> string -> (unit, Fs_compat.atomic_replace_failure) result) ->
     sync_file:(Unix.file_descr -> unit) -> sync_parent:(Unix.file_descr -> unit) ->
-    config:Workspace.config -> caller:string -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
+    config:Workspace.config -> caller:string -> Yojson.Safe.t -> (Yojson.Safe.t, error) result
   val observe : sync_file:(Unix.file_descr -> unit) -> sync_parent:(Unix.file_descr -> unit) ->
     config:Workspace.config -> keeper_name:string -> (Yojson.Safe.t, string) result
 end

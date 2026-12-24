@@ -37,7 +37,8 @@ let claim ~base_path ~worker_epoch candidate =
      | Some partition ->
        Partition.claim_ready_exact ~now:(Time_compat.now ()) ~worker_epoch
          ~base_path ~keeper_name ~partition_id:partition.partition_id
-         ~generation:partition.generation)
+         ~generation:partition.generation
+       |> Result.map_error Partition.claim_error_to_string)
 
 let confirm_completed ~base_path (transition : Partition.exact_transition) =
   match transition.write_outcome with

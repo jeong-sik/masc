@@ -436,15 +436,16 @@ let binding_of_account ~cap ~described ~model_id stated (provider : Schema.provi
     }
   in
   Ok
-    { binding_values with
-      provider_id = provider.id
-    ; model_id
-    ; max_context = narrower cap (narrower provider.max_context facts.max_context)
-    ; price_input = Option.bind described (fun model -> model.price_input)
-    ; price_output = Option.bind described (fun model -> model.price_output)
-    ; effort
-    ; spec = Some spec
-    }
+    ( { binding_values with
+        provider_id = provider.id
+      ; model_id
+      ; max_context = narrower cap (narrower provider.max_context facts.max_context)
+      ; price_input = Option.bind described (fun model -> model.price_input)
+      ; price_output = Option.bind described (fun model -> model.price_output)
+      ; effort
+      ; spec = Some spec
+      }
+    , spec )
 ;;
 
 let ask_account ~(orders : Schema.orders) ~service (account : Schema.provider) ~model ~effort ~thinking =
@@ -460,16 +461,12 @@ let ask_account ~(orders : Schema.orders) ~service (account : Schema.provider) ~
       orders.services
     |> Fun.flip Option.bind (fun table -> Schema.described_model table model)
   in
-  let* binding =
-    binding_of_account
-      ~cap:orders.context_cap
-      ~described
-      ~model_id:(model_id_of_step ~window:None step)
-      { path; step; model_values; binding_values }
-      account
-  in
-  let calls = [ { Schema.account = account.id; runtime_id = Schema.binding_key binding } ] in
-  Ok ({ Schema.step; start = Runtime_lane.Fixed; calls }, binding)
+  binding_of_account
+    ~cap:orders.context_cap
+    ~described
+    ~model_id:(model_id_of_step ~window:None step)
+    { path; step; model_values; binding_values }
+    account
 ;;
 
 (* The runtimes made so far, newest first, and by id the step that made each. *)
@@ -545,7 +542,9 @@ let expand_step ~providers ~services ~declared_ids ~window ~cap (made, walked) s
     |> List.fold_left
          (fun made provider ->
             let* made = made in
-            let* binding = binding_of_account ~cap ~described ~model_id stated provider in
+            let* binding, (_ : Schema.model_spec) =
+              binding_of_account ~cap ~described ~model_id stated provider
+            in
             add_binding ~declared_ids ~path made binding)
          (Ok made)
   in
@@ -610,17 +609,6 @@ let call_or_refuse ~providers place steps =
        ~none:(error (place_path place) (nobody_answers (List.map service_of steps)))
 ;;
 
-let unanswered_jobs (config : Schema.config) =
-  let unanswered job =
-    match Schema.models_of_job job with
-    | Steps steps -> Option.is_none (first_call ~providers:config.providers steps)
-    | Runtime_ids _ | No_model -> false
-  in
-  List.filter
-    (fun (job : Schema.exact_output_lane_decl) -> job.enabled && unanswered job)
-    config.exact_output_lane_decls
-;;
-
 let expand_order ~providers ~expand_steps made { id; steps; max_context } =
   let* made, steps = expand_steps ~window:max_context made steps in
   let* (_ : Schema.step_call) = call_or_refuse ~providers (Order id) steps in
@@ -657,13 +645,13 @@ let job_calls ~providers (answered : Schema.answered_step) =
    take none are left out of it and not refused. *)
 let follow ~providers (job : Schema.exact_output_lane_decl) (order : Schema.order) =
   match job.thinking with
-  | Some (_ : bool) ->
+  | Some (_ : bool) when job.enabled ->
     Error
       (error
          (dotted [ place_path (Job job.owner); thinking_key ])
          "the table names no model, and a step of the default order says itself how its model \
           thinks; remove thinking")
-  | None ->
+  | Some (_ : bool) | None ->
     Ok
       { job with
         steps = Follows_default order

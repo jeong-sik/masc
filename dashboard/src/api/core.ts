@@ -507,12 +507,6 @@ export function fetchControlPlane(path: string, init: RequestInit): Promise<Resp
   })
 }
 
-const DASHBOARD_BOOTSTRAP_WARM_PATHS = new Set([
-  '/api/v1/dashboard/shell',
-  '/api/v1/dashboard/project-snapshot',
-  '/api/v1/dashboard/execution',
-])
-
 /**
  * Routes whose body the browser may hold and revalidate.
  *
@@ -522,14 +516,14 @@ const DASHBOARD_BOOTSTRAP_WARM_PATHS = new Set([
  *
  *   1. The body repeats byte-identically across reads. A route whose body
  *      changes on every read can never answer 304, so listing it would buy a
- *      digest computation and nothing else. `/dashboard/bootstrap` and
- *      `/activity/events` fail this and are absent.
+ *      digest computation and nothing else. `/activity/events` fails
+ *      this and is absent.
  *   2. The body carries no secret projection -- environment variable names
  *      and host paths, even without values. Listing a route is precisely what
  *      would put those on disk.
  * Baseline measured 2026-08-13 against a live server: initial routes carried
  * 1,741,479 of the 2,132,911 bytes one refresh cycle transfers (81.6%).
- * Expanded in 2026-09 to cover execution, config, keeper-memory-health, tasks history,
+ * Expanded in 2026-09 to cover config, keeper-memory-health, tasks history,
  * workspace, planning, and tool-metrics where server-side
  * weak ETags and 304 fast-paths eliminate repetitive JSON transfer and deserialization.
  * Condition 1 excludes dynamic non-repeatable routes that no caching strategy
@@ -541,12 +535,10 @@ const DASHBOARD_BOOTSTRAP_WARM_PATHS = new Set([
  */
 const BROWSER_REVALIDATED_PATHS = new Set([
   '/api/v1/dashboard/scheduled-automation',
-  '/api/v1/dashboard/telemetry',
   '/api/v1/dashboard/tool-quality',
   '/api/v1/dashboard/board',
   '/api/v1/board',
   '/api/v1/agent-activity',
-  '/api/v1/dashboard/execution',
   '/api/v1/dashboard/config',
   '/api/v1/dashboard/keeper-memory-health',
   '/api/v1/dashboard/workspace',
@@ -556,13 +548,13 @@ const BROWSER_REVALIDATED_PATHS = new Set([
 
 /**
  * Eligibility belongs to the route, not to one request's parameters:
- * `/dashboard/telemetry?window=1h` is the same route as `/dashboard/telemetry`,
+ * `/dashboard/tool-quality?n=5` is the same route as `/dashboard/tool-quality`,
  * and several callers build paths that way. Matching the path as given would
  * silently miss every parameterised caller.
  *
  * Matching by prefix would fail in the other direction -- it would capture
- * `/dashboard/telemetry/summary`, a distinct route that was never measured. So
- * the query is split off and what remains is matched exactly.
+ * `/dashboard/scheduled-automation/failures`, a distinct route that was never
+ * measured. So the query is split off and what remains is matched exactly.
  *
  * A route absent from the set gets `no-store`, which is what an unrecognised
  * path should get: the conservative answer, not the convenient one.
@@ -743,77 +735,6 @@ async function parseJsonResponse<T>(
   }
 }
 
-// The server answers a warm-up read with `{"status":"initializing"}` on
-// /api/v1/dashboard/* paths and `{"error":"not initialized"}` elsewhere.
-// Both mean the same thing: no state yet, try again.
-function isNotInitializedEnvelope(raw: unknown): boolean {
-  if (!isRecord(raw)) return false
-  if (typeof raw.status === 'string' && raw.status === 'initializing') return true
-  return typeof raw.error === 'string' && raw.error.trim().toLowerCase() === 'not initialized'
-}
-
-function bootstrapStatusEnvelope(generatedAt: string): Record<string, unknown> {
-  return {
-    project: 'initializing',
-    generated_at: generatedAt,
-  }
-}
-
-function bootstrapInitializingPayload(path: string): unknown | null {
-  const generatedAt = new Date().toISOString()
-  switch (path) {
-    case '/api/v1/dashboard/shell':
-      return {
-        generated_at: generatedAt,
-        status: bootstrapStatusEnvelope(generatedAt),
-        counts: { agents: 0, tasks: 0, keepers: 0 },
-        providers: {},
-        auth: null,
-        config_resolution: null,
-        runtime_resolution: null,
-      }
-    case '/api/v1/dashboard/project-snapshot':
-      return {
-        status: 'initializing',
-        generated_at: generatedAt,
-        message: 'Dashboard bootstrap is still warming up.',
-      }
-    case '/api/v1/dashboard/execution':
-      return {
-        generated_at: generatedAt,
-        status: bootstrapStatusEnvelope(generatedAt),
-        execution_queue: [],
-        operation_briefs: [],
-        continuity_briefs: [],
-        agents: [],
-        tasks: [],
-        messages: [],
-        keepers: [],
-      }
-    default:
-      return null
-  }
-}
-
-async function bootstrapWarmPayload(path: string, res: Response): Promise<unknown | null> {
-  if (!DASHBOARD_BOOTSTRAP_WARM_PATHS.has(path)) return null
-  if (res.status < 500) return null
-  let rawText = ''
-  try {
-    rawText = await res.text()
-  } catch {
-    return null
-  }
-  if (rawText.trim() === '') return null
-  try {
-    const parsed = JSON.parse(rawText) as unknown
-    if (!isNotInitializedEnvelope(parsed)) return null
-    return bootstrapInitializingPayload(path)
-  } catch {
-    return null
-  }
-}
-
 export function defaultBoardVoter(): string {
   const params = getQueryParams()
   return sanitizeDashboardActorName(params.get('agent'))
@@ -825,9 +746,8 @@ export function defaultBoardVoter(): string {
 
 /**
  * Minimal request contract: the caller may pass an AbortSignal to cancel
- * the underlying fetch. Several api/* modules (dashboard, dashboard-hot,
- * transport-health) had defined this byte-for-byte locally; lifting it
- * here makes the abort contract single-sourced and lets callers compose
+ * the underlying fetch. Several api/* modules had defined this byte-for-byte locally;
+ * lifting it here makes the abort contract single-sourced and lets callers compose
  * extensions like `AbortableRequestOptions & { light?: boolean }` against
  * a stable base.
  */
@@ -925,15 +845,9 @@ async function coalescedLegacyGet<T>(
           if (flights.get(flightKey)?.controller === flightController) {
             flights.delete(flightKey)
           }
-          const warmPayload = await bootstrapWarmPayload(path, res.clone())
-          if (warmPayload !== null) return { data: warmPayload, headers: new Headers() }
           throw await apiRequestErrorFromResponse('GET', path, res, true, preserveErrorBodyFailure)
         }
         const data = await parseJsonResponse<unknown>('GET', path, res, true, rejectDuplicateJsonMembers)
-        if (DASHBOARD_BOOTSTRAP_WARM_PATHS.has(path) && isNotInitializedEnvelope(data)) {
-          const payload = bootstrapInitializingPayload(path)
-          if (payload !== null) return { data: payload, headers: new Headers() }
-        }
         return { data, headers: res.headers }
       } finally {
         if (flights.get(flightKey)?.controller === flightController) {
@@ -1023,15 +937,9 @@ async function getRequest<T>(path: string, opts: GetOptions, anonymous: boolean)
 
   const consume = async (res: Response): Promise<T> => {
     if (!res.ok) {
-      const warmPayload = await bootstrapWarmPayload(path, res.clone())
-      if (warmPayload !== null) return warmPayload as T
       throw await apiRequestErrorFromResponse('GET', path, res, consumeWithinTimeout)
     }
     const data = await parseJsonResponse<T>('GET', path, res, consumeWithinTimeout)
-    if (DASHBOARD_BOOTSTRAP_WARM_PATHS.has(path) && isNotInitializedEnvelope(data)) {
-      const payload = bootstrapInitializingPayload(path)
-      if (payload !== null) return payload as T
-    }
     return data
   }
   const init = {
@@ -1106,15 +1014,9 @@ export async function getWithResponse<T>(
       }
     }
     if (!res.ok) {
-      const warmPayload = await bootstrapWarmPayload(path, res.clone())
-      if (warmPayload !== null) return { data: warmPayload as T, headers: new Headers() }
       throw await apiRequestErrorFromResponse('GET', path, res, consumeWithinTimeout, opts.preserveErrorBodyFailure)
     }
     const data = await parseJsonResponse<T>('GET', path, res, consumeWithinTimeout, opts.rejectDuplicateJsonMembers)
-    if (DASHBOARD_BOOTSTRAP_WARM_PATHS.has(path) && isNotInitializedEnvelope(data)) {
-      const payload = bootstrapInitializingPayload(path)
-      if (payload !== null) return { data: payload as T, headers: new Headers() }
-    }
     return { data, headers: res.headers }
   }
   const init = {

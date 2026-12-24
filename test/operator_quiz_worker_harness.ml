@@ -23,7 +23,7 @@ let manifest ?(max_reply_bytes = 4194304) () =
   | Ok manifest -> manifest
   | Error problem -> Alcotest.fail problem
 
-let start ?max_reply_bytes state = State.create ~state (manifest ?max_reply_bytes ()) ~now:(fun () -> opened_at)
+let start ?max_reply_bytes ?fsync state = State.create ?fsync ~state (manifest ?max_reply_bytes ()) ~now:(fun () -> opened_at)
 
 let text (result : Mcp_protocol.Mcp_types.tool_result) =
   match result.content with
@@ -51,6 +51,15 @@ let act worker request_id action =
   ok worker "lane_act" (`Assoc [ "context", context; "request_id", `String request_id; "action", `Assoc action ])
 
 let compose worker request_id = act worker request_id [ "kind", `String "compose"; "questions", `Int 1 ]
+(* A persisted 0.7.0 boundary, independent of the current encoder. *)
+let former_listing_size requests =
+  let old = Worker.Reply.text_result
+    ~structured:(`Assoc ["requests", `List requests]) ~is_error:false
+    (Printf.sprintf "%d host requests" (List.length requests)) in
+  let line = `Assoc ["jsonrpc", `String "2.0"; "id", `Intlit "9007199254740992";
+                    "result", Mcp_protocol.Mcp_types.tool_result_to_yojson old] in
+  String.length (Yojson.Safe.to_string line) + 1
+
 let requests worker = items (get "requests" (ok worker "lane_host_requests" (`Assoc [])))
 
 (* The host cycle: list, deliver one ready result, list again. *)

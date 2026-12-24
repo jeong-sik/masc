@@ -10,7 +10,7 @@ let names_said = 4
 let users (settings : Wire_models.t) name =
   match List.map (fun (k : keeper) -> k.name) (Models_rows.walkers settings name) with
   | [] when Option.equal String.equal settings.spare_order (Some name) ->
-      Say.make ~ko:"다른 순서가 모두 막혔을 때 부릅니다."
+      Say.make ~ko:"한 순서의 모델이 모두 안 되면 그 순서의 Keeper가 여기로 넘어옵니다."
         ~en:"Called when every step of another order fails."
   | [] ->
       Say.make ~ko:"이 순서를 쓰는 Keeper가 아직 없습니다." ~en:"No Keeper uses this order yet."
@@ -27,17 +27,6 @@ let users (settings : Wire_models.t) name =
         Say.make
           ~ko:(Printf.sprintf "%s이 씁니다: %s 외 %d명." who.ko said rest)
           ~en:(Printf.sprintf "Used by %s: %s and %d more." who.en said rest)
-
-let fusion (order : order) =
-  match order.fusion_seats with
-  | [] -> []
-  | _ :: _ as seats ->
-      let seats = String.concat ", " seats in
-      [
-        Say.make
-          ~ko:(Printf.sprintf "Fusion의 %s 자리도 이 순서를 씁니다." seats)
-          ~en:(Printf.sprintf "Fusion also uses it for %s." seats);
-      ]
 
 (* The step that keeps the context of an order smaller than its limit. *)
 let narrowest (settings : Wire_models.t) (order : order) =
@@ -97,7 +86,7 @@ let order settings name =
           [ users settings name ];
           narrowest settings order;
           followers settings name;
-          fusion order;
+          Models_reach.fusion [ order ];
         ]
 
 (* {1 A step} *)
@@ -140,7 +129,7 @@ let step ~clock settings owner index =
         | Some why -> [ misfit why ]
         | None ->
             away ~clock settings step
-            @ Option.to_list (Models_reach.step settings owner index)
+            @ Option.to_list (Models_reach.step settings ~elsewhere:false owner index)
       in
       called @ sent_along step.spec
 
@@ -177,9 +166,11 @@ let account ~clock settings ~service ~account:name =
           [ Say.make ~ko:(state.ko ^ ".") ~en:(state.en ^ ".") ];
           List.map (Models_usage.sentence ~clock)
             (Models_usage.of_account ~now:clock.now account);
+          List.map (Say.map (fun words -> words ^ ".")) (Models_usage.heard ~clock account);
           (if is_aside then
              [
-               Say.make ~ko:"이름을 적은 순서에서만 씁니다." ~en:"Used only where it is named.";
+               Say.make ~ko:"평소에는 빼 둡니다." ~en:"Kept aside.";
+               Models_words.only_where_chosen;
              ]
            else []);
           shared settings account;
@@ -192,6 +183,31 @@ let account ~clock settings ~service ~account:name =
                ]);
         ]
 
+(* An official client sees to both by itself. *)
+let abilities (settings : Wire_models.t) ~service ~model =
+  let offers =
+    List.concat_map
+      (fun (s : service) ->
+        match s.kind with
+        | Api when String.equal s.name service -> s.offers
+        | Api | Client -> [])
+      settings.services
+  in
+  match List.find_opt (fun (o : offer) -> String.equal o.model model) offers with
+  | None -> []
+  | Some { takes_tools; takes_images; _ } ->
+      let tools =
+        if takes_tools then Say.make ~ko:"도구를 씁니다." ~en:"It uses tools."
+        else Say.make ~ko:"도구를 못 씁니다." ~en:"It uses no tools."
+      in
+      let images =
+        match takes_images with
+        | None -> []
+        | Some true -> [ Say.make ~ko:"그림을 읽습니다." ~en:"It reads images." ]
+        | Some false -> [ Say.make ~ko:"그림을 못 읽습니다." ~en:"It reads no images." ]
+      in
+      tools :: images
+
 let described settings ~service ~model =
   let { Models_reach.owners; _ } = Models_reach.places settings ~service ~model in
   let written = Say.make ~ko:"직접 적은 모델입니다." ~en:"You wrote this model down." in
@@ -203,11 +219,17 @@ let described settings ~service ~model =
         Say.make ~ko:(Printf.sprintf "부르는 곳: %s." names.ko)
           ~en:(Printf.sprintf "Called by %s." names.en)
   in
-  [ written; used ]
+  (written :: abilities settings ~service ~model) @ [ used ]
 
 let service settings name =
   match List.find_opt (fun (s : service) -> String.equal s.name name) settings.services with
   | None -> []
+  (* Nothing calls it before the first order. *)
+  | Some { undecided = true; _ } when settings.orders = [] ->
+      [
+        Say.make ~ko:"순서에 넣으려면 어느 계정부터 부를지 정하세요."
+          ~en:"To use it in an order, say which account comes first.";
+      ]
   | Some { undecided = true; _ } ->
       [
         Say.make ~ko:"어느 계정부터 부를지 아직 정하지 않았습니다."
@@ -218,11 +240,7 @@ let service settings name =
         Say.make ~ko:"1번 계정이 쉬면 2번으로 넘어갑니다."
           ~en:"When account 1 rests, account 2 is called.";
       ]
-  | Some { start = By_keeper; _ } ->
-      [
-        Say.make ~ko:"Keeper마다 다른 계정에서 시작합니다."
-          ~en:"Each Keeper starts at a different account.";
-      ]
+  | Some { start = By_keeper; _ } -> [ Models_words.spread_over_accounts ]
 
 (* {1 A job} *)
 
@@ -252,11 +270,11 @@ let follows_default (settings : Wire_models.t) =
         Say.make
           ~ko:
             (Printf.sprintf
-               "모델을 따로 정하면 「%s」 순서의 모델을 그대로 가져옵니다. 그다음 여기서 바꾸세요."
+               "모델을 따로 정하면 「%s」 순서의 모델을 가져옵니다. 그다음 여기서 바꾸세요."
                order)
           ~en:
             (Printf.sprintf
-               "Its own models begin as a copy of “%s”. Change them here after that." order);
+               "Its own models begin as those of “%s”. Change them here after that." order);
       ]
 
 (* {1 The line} *)
@@ -267,23 +285,64 @@ let named ~ko ~en names =
   let names = String.concat ", " names in
   [ Say.make ~ko:(Printf.sprintf "%s: %s." ko names) ~en:(Printf.sprintf "%s: %s." en names) ]
 
-let line ~clock (settings : Wire_models.t) (row : Models_rows.t) =
-  match row with
-  | Without_order ->
-      let first =
-        match settings.orders with
-        | [] -> [ Say.make ~ko:"첫 순서를 만드세요." ~en:"Make the first order." ]
-        | _ :: _ -> []
-      in
+(* Why there is no order to see though the Keepers have models. *)
+let old_ways (settings : Wire_models.t) =
+  let they_go_on =
+    match Models_rows.halt settings with
+    | None ->
+        [
+          Say.make ~ko:"Keeper는 지금 쓰는 모델을 그대로 씁니다."
+            ~en:"Your Keepers go on with the models they use now.";
+        ]
+    (* Nobody answers, and the top of the screen says so. *)
+    | Some (Not_read_yet | Not_accepted _) -> []
+  in
+  [
+    Say.concat ~sep:" "
+      (Say.make
+         ~ko:"설정 파일에 모델이 옛 방식으로 적혀 있어 여기에 순서로 나오지 않습니다."
+         ~en:
+           "The settings file gives the models the old way, so they are not shown here as \
+            orders."
+      :: they_go_on);
+    Say.make
+      ~ko:
+        "화면에서 고치려면 n 으로 새 순서를 만들고, w 로 Keeper를 그 순서로 옮기세요. 지금 쓰는 모델은 runtime.toml 에 적혀 있습니다."
+      ~en:
+        "To change a model on the screen, make a new order with n and move the Keepers to \
+         it with w. The models they use now are in runtime.toml.";
+  ]
+
+let without_order (settings : Wire_models.t) (apart : Models_rows.apart) =
+  let names = List.map (fun (k : keeper) -> k.name) (Models_rows.without_order settings apart) in
+  let first =
+    match settings.orders with
+    | [] -> [ Say.make ~ko:"첫 순서를 만드세요." ~en:"Make the first order." ]
+    | _ :: _ -> []
+  in
+  match apart with
+  | No_model when Models_edit.answers_everybody settings ->
+      first @ [ Say.make ~ko:"모든 Keeper가 그 순서를 씁니다." ~en:"Every Keeper will go by it." ]
+  | No_model ->
+      first
+      @ [
+          Say.make ~ko:"순서로 옮기면 답할 수 있습니다."
+            ~en:"Move them to an order, and they can answer.";
+        ]
+      @ named ~ko:"모델이 없는 Keeper" ~en:"Keepers without a model" names
+  | Outside_orders ->
       first
       @ [
           Say.make ~ko:"순서로 옮기면 누가 답하는지 보이고, 여기서 바꿀 수 있습니다."
             ~en:"Once they are on an order, you see who answers them and can change it here.";
         ]
-      @ named ~ko:"순서를 쓰지 않는 Keeper" ~en:"Keepers on no order"
-          (List.map (fun (k : keeper) -> k.name) (Models_rows.without_order settings))
+      @ named ~ko:"순서를 쓰지 않는 Keeper" ~en:"Keepers on no order" names
+
+let of_row ~clock (settings : Wire_models.t) (row : Models_rows.t) =
+  match row with
+  | Without_order apart -> without_order settings apart
   | Order name -> order settings name
-  | Step { owner; step = index } -> step ~clock settings owner index
+  | Step { owner; step = index; was = _ } -> step ~clock settings owner index
   | Empty_seat seat -> not_set :: Option.to_list (Models_words.seat seat).about
   | Unused_orders ->
       named ~ko:"쓰는 Keeper가 없는 순서" ~en:"Orders nobody uses"
@@ -292,8 +351,8 @@ let line ~clock (settings : Wire_models.t) (row : Models_rows.t) =
       [
         Say.make ~ko:"컨텍스트는 모델이 한 번에 읽는 양입니다."
           ~en:"The context is how much a model reads at once.";
-        Say.make ~ko:"따로 정하지 않은 순서에 모두 적용합니다."
-          ~en:"It holds for every order with no limit of its own.";
+        Say.make ~ko:"따로 정하지 않은 순서와 내부 작업에 적용합니다."
+          ~en:"It holds for internal jobs and for every order with no limit of its own.";
       ]
   | Service name -> service settings name
   | Account { service; account = name } -> account ~clock settings ~service ~account:name
@@ -305,3 +364,9 @@ let line ~clock (settings : Wire_models.t) (row : Models_rows.t) =
            settings.services)
   | Job name -> job settings name
   | Follows_default _ -> follows_default settings
+
+let line ~clock settings row =
+  match Models_subject.of_row settings row, of_row ~clock settings row with
+  | None, says -> says
+  | Some _, [] -> []
+  | Some name, first :: rest -> Say.concat ~sep:": " [ name; first ] :: rest

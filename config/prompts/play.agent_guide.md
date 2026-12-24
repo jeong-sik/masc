@@ -39,12 +39,13 @@ If your client cannot add a server to the session you are in, use HTTP.
 
     curl -s -H "Authorization: Bearer $TOKEN" {{seat_url}}
 
-answers `{name, connected, machine, controller, controller_recoverable, saves_name}`:
+answers `{name, connected, machine, controller, turn, can_move, saves_name}`:
 your name, whether this invitation is participating, whether a program is
-loaded, who holds the controller (`null` when free), whether that holder has
-left, and the loaded program.
-`controller_recoverable` means its holder has authoritatively departed; a
-real move rechecks departure before recovering that controller.
+loaded, who holds the controller (`null` when free), whose turn it is, whether
+you may move the machine now, and the loaded program.
+`turn` is `nobody`, `you`, `departed` or `another`, and `null` when no program
+is loaded. `departed` means the holder has left: the next move takes the
+controller over. Every move is checked again when it arrives.
 
     curl -s -H "Authorization: Bearer $TOKEN" {{participants_url}}
 
@@ -85,10 +86,8 @@ a fresh connection. If a game write's outcome is unknown, do not replay it.
 
 ## Taking turns
 
-Read the seat before you move. When `controller` names someone else and
-`controller_recoverable` is false, wait and read it again later. Otherwise,
-play, then pass to a name
-from `participants`. A departed holder can also be released by the next move.
+Read the seat before you move. While `can_move` is false, wait and read it
+again later. Otherwise, play, then pass to a name from `participants`.
 For text, `data.keys_pressed` is the number of UTF-8 bytes actually applied,
 which may be less than the submitted text. Keep the unpressed suffix and
 check the game before sending more; never automatically replay unknown input.

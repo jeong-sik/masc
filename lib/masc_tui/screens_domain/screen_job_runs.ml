@@ -94,7 +94,7 @@ let draw grid ~(rect : Rect.t) (model : Model.t) =
         let chosen = Int.max 0 (Int.min (List.length runs - 1) rt.selected_index) in
         Paint.list grid ~rect:body ~theme ~bg
           ~is_focused:(Model.pane_focused model 0)
-          ~chosen:(Some chosen)
+          ~near:(Some chosen) ~chosen:(Some chosen)
           (lines ~lang ~now_unix:model.freshness.last_wall_unix runs)
     | (Value _ | Loading _ | Absent | Unreported | Failed _) as slot ->
         Domain_helpers.draw_observed_placeholder ~grid ~rect:body ~theme ~lang

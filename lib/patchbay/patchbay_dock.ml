@@ -57,7 +57,7 @@ let cable_edge (cable : Patchbay_signal.cable) : BL.cable_edge =
   { id = cable.id; from_jack = cable.from_jack; to_jack = cable.to_jack }
 
 let walk_decl (walk : Patchbay_walks.walk) : SD.walk_decl =
-  { walk_id = walk.id; host_keeper = walk.keeper }
+  { walk_id = walk.id }
 
 (* An owned patch never becomes an operator's, so on one the operator gets
    no operator choices: the dock offers only what the save takes. *)

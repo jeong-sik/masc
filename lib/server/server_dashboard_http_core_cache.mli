@@ -1,4 +1,4 @@
-(** Cache key, timeout, and projection diagnostics for dashboard HTTP core. *)
+(** Cache keys and lifetimes for the dashboard HTTP reads. *)
 
 val dashboard_request_timeout_s : float
 val standard_cache_ttl_s : float
@@ -9,8 +9,6 @@ val workspace_memory_inventory_cache_key : base_path:string -> string
 val workspace_memory_ledger_cache_key : base_path:string -> string
 (** The ledger view's read and commit invalidation share this exact cache key. *)
 
-val deep_surface_cache_ttl_s : float
-val shell_surface_cache_ttl_s : float
 val freshness_slo_s : float
 val config_cache_ttl_s : float
 val live_cache_ttl_s : float
@@ -25,13 +23,6 @@ val invalidate_board_projections : unit -> unit
 (** Drop every cached board projection. Called on each board write so the
     next read, including the one the [notifications/board] SSE event
     triggers in the dashboard, computes from the store. *)
-val shell_warmed : bool Atomic.t
-val shell_warming : bool Atomic.t
-val last_good_shell : Yojson.Safe.t Atomic.t
-val last_good_shell_light : Yojson.Safe.t Atomic.t
-
-val with_dashboard_timeout :
-  clock:_ Eio.Time.clock -> (unit -> Yojson.Safe.t) -> Yojson.Safe.t
 
 val dashboard_cache_key : Workspace.config -> string -> string -> string
 val dashboard_query_cache_key :
@@ -58,18 +49,3 @@ val invalidate_scheduled_automation : base_path:string -> unit
     long. The schedule store's change observer calls it before it enqueues
     each write's invalidation, so a reader that answers
     [schedule_store_invalidated] reads the write. *)
-
-val with_projection_diagnostics :
-  surface:string ->
-  started_at:float ->
-  extra:(string * Yojson.Safe.t) list ->
-  Yojson.Safe.t ->
-  Yojson.Safe.t
-(** Refresh generated timing/extra metadata while retaining the producer's
-    existing diagnostic fields. [read_completeness] and [read_error] belong
-    only to the original read: metadata [extra] cannot replace or invent
-    them. Other metadata keys take precedence over an existing value. Emits
-    one [projection_diagnostics] member with unique field names; does not
-    infer an absent read outcome. [payload_bytes] is the compact serialized
-    byte length of the input JSON before refreshed diagnostics are attached,
-    with the ordinary Yojson writer's rejection behavior. *)

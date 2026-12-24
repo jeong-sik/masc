@@ -49,6 +49,9 @@ type patch_doc = {
       (** [[[walks]]], in the order declared. A [walk:<id>] address in
           [mounted], [bays] or a cable names one of these. A patch that
           declares any walk is an Operator's ({!needs_operator_authority}). *)
+  outside_text : string Outside_text_laws.rule list;
+  (** A rule can only add an approval request. Its Keeper and effects are checked
+      before the host stores it. *)
   cables : Patchbay_signal.cable list;
 }
 
@@ -65,8 +68,9 @@ val validate_patch_slug : string -> (Patchbay_first_class.slug, string) result
 
 val parse_filter : string -> (Patchbay_signal.cable_filter, string) result
 (** [tool:<name>] takes a name the [tool:<name>] address takes, and
-    [goal:<id>] a goal id {!Goal_id_rule.validate} takes. Any other
-    name could never match an event. *)
+    [goal:<id>] a goal id {!Goal_id_rule.validate} takes. A channel cable
+    takes [writer:guest,linked_person] or any nonempty set of distinct
+    {!Outside_text_vocabulary.channel_writers}. *)
 
 val filter_to_string : Patchbay_signal.cable_filter -> string
 
@@ -92,21 +96,46 @@ val parse_error_to_string : parse_error -> string
 
 val needs_operator_authority : patch_doc -> bool
 (** Return [true] when [doc] declares what only an Operator declares: any
-    [[[walks]]] table, or any cable into a port for which
+    [[[walks]]] or [[[outside_text]]] table, or a cable into a port for which
     {!Patchbay_first_class.requires_operator_authority_in_port} holds
-    ([in.act:<action_id>], [in.deliberate], [in.run] or [in.guest_reply]). *)
+    ([in.act:<action_id>], [in.deliberate] or [in.run]). *)
 
 val parse_toml : id:string -> string -> (patch_doc, parse_error) result
 (** Strictly parse a patch TOML document via [Otoml_strings.parse], enforcing:
-    - only [[patch]], [[[utilities]]], [[[walks]]], [[[cables]]] and
+    - only [[patch]], [[[utilities]]], [[[walks]]], [[[outside_text]]], [[[cables]]] and
       [[[bays]]] top-level keys;
     - no unknown keys inside any table and no embedded [id] in [[patch]];
     - each [[[walks]]] table as {!Patchbay_walks.parse_walk} reads it, and a
       placed [walk:<id>] card only for a walk the patch declares;
     - jack strings as {!Patchbay_first_class.parse_out_jack} and
       {!Patchbay_first_class.parse_in_jack} read them;
+    - [review] on every cable from [out.connector_answer] and on no other: the id
+      of the walk that reviews the answer, or [""] for no one;
     - {!needs_operator_authority} requires [operator_authority = true];
-    - static graph validity via {!Patchbay_signal.validate_graph}. *)
+    - static graph validity via {!Patchbay_signal.validate_graph}.
+
+    The document may be a draft that names no owner yet, so it is read even
+    when it is [Shared] and wires a Keeper's connector path. {!authorize_write}
+    judges that once the owner is settled. *)
+
+type rule_input = Rules_omitted | Rules_declared
+
+val parse_submission : id:string -> string -> (patch_doc * rule_input, parse_error) result
+(** Like {!parse_toml}, keeping the distinction between an omitted rule
+    section and an explicit top-level [outside_text = []]. Only the
+    latter can clear existing rules when replacing a patch. *)
+
+val refused_patch_may_have_rules : string -> bool
+(** For a rejected stored document, [false] only if the header and rule
+    section are readable and there are no rules, enabled or disabled. *)
+
+val parse_stored : id:string -> string -> (patch_doc, parse_error) result
+(** {!parse_toml} for a patch file. A [Shared] patch that wires a connector path
+    is [Invalid_schema]: it vouches for no Keeper, and no save writes one. *)
+
+val connector_path_keepers : patch_doc -> string list
+(** The Keepers whose connector jacks the patch wires, on or off, at either end of
+    a cable. Sorted, each once. *)
 
 val to_toml_string : patch_doc -> string
 (** Render a canonical TOML 1.0 document that round-trips through
@@ -119,6 +148,19 @@ type caller =
       (** A person without CanAdmin; an Admin who uses a PAT is one. *)
   | Service  (** A service account. *)
 
+val admission :
+  owner_standing:(string -> Patchbay_loop_laws.Recipients.standing) ->
+  receiver:(string -> string Patchbay_loop_laws.Recipients.receiver) ->
+  patch_doc ->
+  string ->
+  Patchbay_loop_laws.Recipients.verdict
+(** [admission ~owner_standing ~receiver patch keeper_name]: what the patch
+    may do to the Keeper. [Allow true] is a patch that vouches for the
+    Keeper's turns: an operator's for any Keeper, a person's for their own.
+    [receiver keeper_name] says whose Keeper it is, and [owner_standing owner]
+    whether the person the patch belongs to is active. Neither is asked about
+    an operator's patch. *)
+
 type auth_error =
   | Operator_authority_required of string
   | Protected_patch_immutable_by_keeper of string
@@ -126,6 +168,12 @@ type auth_error =
       (** The patch with this id belongs to another person. *)
   | Owner_set_by_server of string
       (** The request names an owner the server would not write. *)
+  | Connector_path_unvouched of string
+      (** The patch wires the connector path of this Keeper and does not vouch
+          for it. *)
+  | Keeper_owner_unread of string
+      (** The patch wires the connector path of this Keeper, and whose Keeper it
+          is could not be read. *)
 
 val auth_error_to_string : auth_error -> string
 
@@ -134,6 +182,7 @@ val operator_parts_need_operator : auth_error
     {!needs_operator_authority}. *)
 
 val authorize_write :
+  receiver:(string -> string Patchbay_loop_laws.Recipients.receiver) ->
   caller:caller ->
   existing:patch_doc option ->
   candidate:patch_doc ->
@@ -150,7 +199,10 @@ val authorize_write :
       seats or {!needs_operator_authority}, or sets
       [operator_authority = true];
     - any caller must set [operator_authority = true] when
-      {!needs_operator_authority} [candidate].
+      {!needs_operator_authority} [candidate];
+    - a patch that wires a Keeper's connector path vouches for that Keeper
+      ({!admission}; RFC connector-requests-and-human-approval
+      §3.2). [receiver] is asked about those Keepers only.
     Settling a settled patch again gives the same patch. *)
 
 val authorize_delete :
@@ -180,7 +232,7 @@ type refused_reason =
   | Refused_invalid_schema
   | Refused_invalid_graph
   | Refused_walk_law
-      (** {!Patchbay_walks.check_written} refuses a walk or a guest cable of the
+      (** {!Patchbay_walks.check_written} refuses a walk or a connector cable of the
           patch. *)
   | Refused_duplicate_id
       (** Two add-on declaration files name the same installation id
@@ -202,9 +254,46 @@ type scan_result = {
   refused_patches : refused_patch list;
 }
 
+type outside_text_keeper =
+  | Not_registered
+  | Posture_unavailable
+  | Registered of Outside_text_laws.posture
+
+val outside_text_problems :
+  keeper:(string -> outside_text_keeper) -> string Outside_text_laws.rule list -> string list
+(** Apply the proved save check to every row, asking once per Keeper for
+    its current registration and native tool access. The messages are
+    distinct and safe for the operator's settings view. *)
+
+val outside_text_rules_for :
+  config_root:string -> keeper_name:string -> string Outside_text_laws.rules_state
+(** A Keeper with no rows has an empty policy. Failure to read the source
+    is not an empty policy, including at official-client launch. *)
+
+val outside_text_rules : config_root:string -> string Outside_text_laws.rules_state
+(** Read enabled human approval rules, including rows in patches whose
+    graph was rejected. A broken cable cannot disable an unrelated rule.
+    An unreadable rule source is distinct from an empty list. *)
+
+val scan_with_rules :
+  config_root:string -> scan_result * string Outside_text_laws.rules_state
+(** Use the same file reads for the rack and its policy status. *)
+
+val scan_for_cable :
+  config_root:string ->
+  concerns:(from_jack:Patchbay_first_class.out_jack option ->
+            to_jack:Patchbay_first_class.in_jack option ->
+            filter:Patchbay_signal.cable_filter option -> bool) ->
+  (patch_doc list, unit) result
+(** Read the directory once. A rejected cable may prevent an ordinary
+    route from bypassing a gate. [concerns] sees only typed evidence
+    from refused documents, with [None] for fields that could not be
+    read. [Error ()] means a file or directory was unreadable or a
+    rejected cable may apply. Rejected cables never grant passage. *)
+
 val scan_dir : config_root:string -> scan_result
 (** Scan [<config_root>/patches] deterministically for [.toml] files, enforcing
-    regular-file reads, strict slug filenames, {!parse_toml}, and cross-patch
+    regular-file reads, strict slug filenames, {!parse_stored}, and cross-patch
     turnless cycle detection via {!Patchbay_first_class.validate_turnless_cycles}
     over {!Patchbay_signal.patch_edges} of all parsed [enabled] patches.
     Because each patch ID is derived from a unique [<id>.toml] filename stem in
@@ -217,7 +306,7 @@ val scan_dir : config_root:string -> scan_result
     The [enabled] patches that are left are then held to the walk laws a
     file can break by what is written in it
     ({!Patchbay_walks.check_written}): a file put in the folder by hand never
-    went through {!save_atomic}. A patch with a walk or a guest cable those
+    went through {!save_atomic}. A patch with a walk or a connector cable those
     laws refuse is quarantined with [Refused_walk_law] and the refusals, cables that touch
     no walk included. *)
 
@@ -252,10 +341,21 @@ type save_error =
   | Save_walk_refused of Patchbay_walks.refusal list
       (** The walk laws refuse one or more walks or cables of the patch
           ({!Patchbay_walks.check}). Each refusal names a walk of this
-          patch, or the Keeper of one of its guest cables. *)
+          patch, or the Keeper of one of its connector cables. *)
   | Save_storage_failed of { step : storage_step; detail : string }
       (** The disk. [detail] is the system error and names host paths, some
           of them escaped by [Printexc]; only the operator may read it. *)
+
+val check_save :
+  config_root:string ->
+  caller:caller ->
+  existing:patch_doc option ->
+  group_members:(Patchbay_first_class.slug -> string list) ->
+  is_operator_keeper:(string -> bool) ->
+  receiver:(string -> string Patchbay_loop_laws.Recipients.receiver) ->
+  patch_doc ->
+  (unit, save_error) result
+(** Every check of {!save_atomic}, writing nothing. *)
 
 val save_atomic :
   config_root:string ->
@@ -263,9 +363,11 @@ val save_atomic :
   existing:patch_doc option ->
   group_members:(Patchbay_first_class.slug -> string list) ->
   is_operator_keeper:(string -> bool) ->
+  receiver:(string -> string Patchbay_loop_laws.Recipients.receiver) ->
   patch_doc ->
   (unit, save_error) result
-(** Validate patch id, 2-tier authority, static graph, source-jack runtime
+(** Validate patch id, authority ({!authorize_write}, which takes
+    [receiver]), static graph, source-jack runtime
     producers via {!validate_produced_cables}, canonical TOML round-trip
     via {!parse_toml}, and — when [doc.enabled = true] — that no cross-patch
     turnless cycle runs through [doc], checked with
@@ -286,8 +388,9 @@ val save_atomic :
     delivery to each. The error names the loop's cables in order.
 
     Last, an enabled patch is refused with [Save_walk_refused] when
-    {!Patchbay_walks.check}, run over the patch and the same enabled peers,
-    refuses a walk or a guest cable of the patch. A peer {!scan_dir} refuses
+    {!Patchbay_walks.check}, run over the patch alone, as {!scan_dir} reads it
+    first, or over the patch and the same enabled peers, refuses a walk or a
+    connector cable of the patch. A peer {!scan_dir} refuses
     counts here too: once it is mended, two patches would answer one Keeper's
     guests. [is_operator_keeper k] holds when [k] is a
     registered Operator Keeper; a walk that borrows any other Keeper is

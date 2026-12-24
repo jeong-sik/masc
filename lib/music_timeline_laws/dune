@@ -1,0 +1,10 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted rules for playing a song: which events sound in the next
+;; frames, and where the song is then
+;; (proofs/music_timeline/MusicTimelineLaws.v).
+
+(library
+ (name masc_music_timeline_laws)
+ (public_name masc.music_timeline_laws)
+ (wrapped false))

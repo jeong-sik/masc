@@ -3,6 +3,9 @@
     to the caller. *)
 
 val operation_columns : string
+(** All columns of [operations] in the order validated against the schema.
+    The optional final column stores a classified failure. *)
+
 val operation : Sqlite3.stmt -> (Keeper_chat_operation.t, Keeper_chat_sqlite.Store_error.t) result
 val operation_state_name :
   Sqlite3.stmt -> int ->

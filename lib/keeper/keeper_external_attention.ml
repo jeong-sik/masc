@@ -19,16 +19,9 @@ let ensure_attention_dir ~base_path =
 
 let persistence_surface = "keeper_external_attention"
 
-(* Dedup scan window for [record]. The store is append-only and
-   unbounded, so parsing the whole file on every record is O(file) per
-   call — O(N^2) across N inbound messages on the Discord hot path. The
-   dedup check only needs to catch gateway *redelivery* (Discord replays
-   missed events after a RESUME), which is bounded to recent events, so
-   scanning the last [dedup_window_bytes] plus the beginning of the row
-   crossing the window keeps the read independent of older rows. A
-   connector message can fill more than this window on its own.
-   A record entirely before the window can be re-appended on a very
-   late redelivery. *)
+(* Bounded scans serve recent observations and [record]. Gateways that
+   admit a message for delivery use [record_original], since a single
+   intervening attachment description can displace an earlier row. *)
 let dedup_window_bytes = 64 * 1024
 
 (* The surface vocabulary moved to the shared [Surface_ref]
@@ -84,13 +77,18 @@ type actor = {
 }
 
 type attachment = {
+  file_id : string option;
   name : string option;
   media_type : string option;
   bytes : int option;
 }
 
 let attachment ~name ~media_type ~bytes =
-  { name; media_type; bytes = Option.bind bytes (fun bytes -> if bytes >= 0 then Some bytes else None) }
+  { file_id = None; name; media_type
+  ; bytes = Option.bind bytes (fun bytes -> if bytes >= 0 then Some bytes else None) }
+
+let with_file_id id file =
+  if String.trim id = "" then file else { file with file_id = Some id }
 
 type item = {
   event_id : string;
@@ -254,9 +252,10 @@ let actor_of_json json =
           account;
         }
 
-let attachment_to_json { name; media_type; bytes } =
+let attachment_to_json { file_id; name; media_type; bytes } =
   `Assoc
-    (Json_util.string_field_if_present "name" name
+    (Json_util.string_field_if_present "file_id" file_id
+     @ Json_util.string_field_if_present "name" name
      @ Json_util.string_field_if_present "media_type" media_type
      @ (match bytes with Some bytes -> [ ("bytes", `Int bytes) ] | None -> []))
 
@@ -270,6 +269,7 @@ let attachment_of_json json =
   in
   match json with
   | `Assoc _ ->
+      let* file_id = optional_string "file_id" in
       let* name = optional_string "name" in
       let* media_type = optional_string "media_type" in
       let* bytes =
@@ -278,7 +278,7 @@ let attachment_of_json json =
         | Some (`Int bytes) when bytes >= 0 -> Ok (Some bytes)
         | Some _ -> Error "attachment bytes is not a size"
       in
-      Ok { name; media_type; bytes }
+      Ok { file_id; name; media_type; bytes }
   | _ -> Error "attachment is not an object"
 
 let attachments_of_json json =
@@ -514,14 +514,14 @@ let fold_rows ~check ~path ~offset ~line_no ~init ~f rows =
       else
         match parse_line_result ~file_path:path ~line_no line with
         | Error _ as error -> error
-        | Ok event -> loop (f acc event) (stop + 1) line_no)
+        | Ok event -> loop (f acc ~start ~stop ~line_no event) (stop + 1) line_no)
   in
   loop init offset line_no
 ;;
 
 let events_of_rows ~path rows =
   fold_rows ~check:ignore ~path ~offset:0 ~line_no:0 ~init:[]
-    ~f:(fun events event -> event :: events) rows
+    ~f:(fun events ~start:_ ~stop:_ ~line_no:_ event -> event :: events) rows
   |> Result.map (fun (events, _) -> List.rev events)
 ;;
 
@@ -690,26 +690,74 @@ let slack_attention_user_ids ~channel_id events =
     events
   |> String_set.elements
 
-let recorded_items_by_event_ids ~base_path ~keeper_name ~event_ids =
-  let open Result.Syntax in
-  let* events = load_events_result ~base_path ~keeper_name in
-  let wanted = String_set.of_list event_ids in
-  let found =
-    List.fold_left
-      (fun acc -> function
-        | Recorded item
-          when String_set.mem item.event_id wanted
-               && not (String_map.mem item.event_id acc) ->
-          String_map.add item.event_id item acc
-        | Recorded _ -> acc)
-      String_map.empty
-      events
+type validated_prefix =
+  { length : int
+  ; line_no : int
+  ; digest : Agent_core_sha256.t
+  }
+
+(* A path selects a candidate. The freshly locked bytes establish whether
+   the candidate still applies, including after a rewrite of the same size. *)
+let scan_prefix ~known ~check ~path ~empty ~f rows =
+  let length = String.length rows in
+  let module Sha = Agent_core_sha256 in
+  let start () = 0, 0, Sha.init (), empty in
+  let offset, line_no, context, initial =
+    match known with
+    | Some (prefix, previous) when prefix.length <= length ->
+      let context = Sha.feed_string (Sha.init ()) ~len:prefix.length rows in
+      if Sha.equal (Sha.get context) prefix.digest
+      then prefix.length, prefix.line_no, context, previous
+      else start ()
+    | Some _ | None -> start ()
   in
-  Ok
-    (List.filter_map
-       (fun event_id ->
-          Option.map (fun item -> event_id, item) (String_map.find_opt event_id found))
-       event_ids)
+  let* value, line_no =
+    fold_rows ~check ~path ~offset ~line_no ~init:initial ~f rows in
+  let digest = Sha.get (Sha.feed_string context ~off:offset rows) in
+  Ok ({ length; line_no; digest }, value)
+;;
+
+let path_key path = Agent_core_sha256.(to_raw_string (digest_string path))
+
+type location = { start : int; stop : int; number : int }
+
+(* Only offsets of the first occurrence survive a lookup, never file
+   contents, private text or links. Keep one hot log. Readers racing to
+   publish different snapshots can only cause the next scan to do more work. *)
+let last_locations : (string * (validated_prefix * location String_map.t)) option Atomic.t =
+  Atomic.make None
+
+let first_items ~path ~event_ids rows =
+  let key = path_key path in
+  let known = match Atomic.get last_locations with
+    | Some (previous, index) when String.equal previous key -> Some index
+    | Some _ | None -> None in
+  let remember locations ~start ~stop ~line_no (Recorded item) =
+    if String_map.mem item.event_id locations then locations
+    else String_map.add item.event_id { start; stop; number = line_no } locations in
+  let* ((_, locations) as index) =
+    scan_prefix ~known ~check:ignore ~path ~empty:String_map.empty ~f:remember rows in
+  Atomic.set last_locations (Some (key, index));
+  let pick result id =
+    let* found = result in
+    if String_map.mem id found then Ok found
+    else
+      match String_map.find_opt id locations with
+      | None -> Ok found
+      | Some { start; stop; number } ->
+        let line = String.trim (String.sub rows start (stop - start)) in
+        let* Recorded original = parse_line_result ~file_path:path ~line_no:number line in
+        Ok (String_map.add id original found)
+  in
+  let* found = List.fold_left pick (Ok String_map.empty) event_ids in
+  Ok (List.filter_map (fun id ->
+    Option.map (fun item -> id, item) (String_map.find_opt id found)) event_ids)
+;;
+
+let recorded_items_by_event_ids ~base_path ~keeper_name ~event_ids =
+  let path = attention_path ~base_path ~keeper_name in
+  read_complete ~path ~missing:[] ~decode:(first_items ~event_ids)
+;;
 
 let discord_message_dedupe_key ~conversation_id ~message_id =
   Printf.sprintf "discord:%s:%s" conversation_id message_id
@@ -736,30 +784,44 @@ let recent_recorded_item ~base_path ~keeper_name ~event_id =
 (* Strict snapshots use the same path mutex and descriptor lock. The timestamp
    describes admission, but is not an ordering key: the Librarian consumes
    external evidence by its durable admission-row cursor even after rollback. *)
-let append_with_clock ~now ~base_path (item : item) =
+type search = Recent | Entire
+
+let access ~search ~base_path ~keeper_name ~event_id ~when_missing =
   try
     ensure_attention_dir ~base_path;
-    let path = attention_path ~base_path ~keeper_name:item.keeper_name in
-    let decide tail =
-      if tail <> "" && not (Char.equal tail.[String.length tail - 1] '\n')
-      then None, `Error "external admission log has an incomplete final row"
-      else
-      let events =
-        tail |> String.split_on_char '\n'
-        |> List.filter_map (fun line ->
-          if String.trim line = "" then None else parse_line ~file_path:path line)
-      in
-      match recorded_item_by_event_id events item.event_id with
-      | Some existing ->
-        (* A replay settles to the first admission. It cannot retroactively
-           turn an observation into account evidence. *)
-        None, `Duplicate existing
-      | None ->
-        let item = { item with received_at = now () } in
-        Some (Yojson.Safe.to_string (event_to_json (Recorded item)) ^ "\n"), `Recorded
+    let path = attention_path ~base_path ~keeper_name in
+    let find_existing bytes =
+      if bytes <> "" && bytes.[String.length bytes - 1] <> '\n'
+      then Error "external admission log has an incomplete final row"
+      else match search with
+      | Recent ->
+        let events =
+          bytes |> String.split_on_char '\n'
+          |> List.filter_map (fun line ->
+            if String.trim line = "" then None else parse_line ~file_path:path line)
+        in
+        Ok (recorded_item_by_event_id events event_id)
+      | Entire ->
+        first_items ~path ~event_ids:[event_id] bytes
+        |> Result.map (List.assoc_opt event_id)
+        |> Result.map_error read_error_to_string
     in
-    match Fs_compat.update_private_file_tail_durable_locked_result
-            ~include_crossing_row:true path ~max_bytes:dedup_window_bytes decide with
+    let decide bytes =
+      match find_existing bytes with
+      | Error detail -> Fs_compat.Refuse_update (`Error detail)
+      | Ok (Some existing) -> Fs_compat.Confirm_existing (`Duplicate existing)
+      | Ok None -> when_missing ()
+    in
+    let outcome = match search with
+      | Entire -> Fs_compat.reconcile_private_file_durable_locked_result path decide
+      | Recent ->
+        Fs_compat.update_private_file_tail_durable_locked_result
+          ~include_crossing_row:true path ~max_bytes:dedup_window_bytes
+          (fun bytes -> match decide bytes with
+           | Fs_compat.Append_confirmed (row, result) -> Some row, result
+           | Confirm_existing result | Refuse_update result -> None, result)
+    in
+    match outcome with
     | Fs_compat.Private_file_succeeded result -> result
     | Fs_compat.Private_file_succeeded_with_cleanup_failure { value; cleanup_failure } ->
       Log.Keeper.warn
@@ -777,10 +839,30 @@ let append_with_clock ~now ~base_path (item : item) =
   | exception_ -> `Error (Printexc.to_string exception_)
 ;;
 
-let record_with_clock ~now ~base_path item =
+let confirm_original ~base_path ~keeper_name ~event_id =
+  match access ~search:Entire ~base_path ~keeper_name ~event_id
+          ~when_missing:(fun () -> Fs_compat.Refuse_update `Missing) with
+  | `Duplicate item -> Ok (Some item)
+  | `Missing -> Ok None
+  | `Error detail -> Error detail
+;;
+
+let admit_with_clock ~search ~now ~base_path item =
   match check_actor_account ~surface:item.conversation.surface
           ~external_message:item.external_message item.actor with
-  | Ok () -> append_with_clock ~now ~base_path item
+  | Ok () ->
+    access ~search ~base_path ~keeper_name:item.keeper_name ~event_id:item.event_id
+      ~when_missing:(fun () ->
+        let item = { item with received_at = now () } in
+        let row = Yojson.Safe.to_string (event_to_json (Recorded item)) ^ "\n" in
+        match search with
+        | Recent -> Fs_compat.Append_confirmed (row, `Added item)
+        | Entire ->
+          (* The first delivery must see the same optional fields and
+             admission time as a reader of the persisted bytes. *)
+          (match event_of_json (Yojson.Safe.from_string row) with
+           | Ok (Recorded original) -> Fs_compat.Append_confirmed (row, `Added original)
+           | Error detail -> Fs_compat.Refuse_update (`Error detail)))
   | Error detail -> `Error detail
 ;;
 
@@ -803,7 +885,19 @@ let activity_text item =
   List.assoc_opt activity_masked_key item.metadata
   |> Option.value ~default:item.content_preview
 
-let with_activity_facts ?slack_activity_team_id ?activity_text ~base_path item =
+(* Keep just the IDs at admission. Replaying an item never parses
+   filenames, generated tables or a different body from a retry. *)
+let authored_mentions_key = "authored_mentions"
+
+let authored_mentions (item : item) =
+  match List.filter (fun (key, _) -> String.equal key authored_mentions_key) item.metadata with
+  | [] | _ :: _ :: _ -> []
+  | [ _, encoded ] ->
+    (match Yojson.Safe.from_string encoded with
+     | json -> Keeper_lane_mentions.ids_of_json json |> Result.value ~default:[]
+     | exception Yojson.Json_error _ -> [])
+
+let with_activity_facts ?slack_activity_team_id ?activity_text ?authored_text ~base_path item =
   let team = match item.conversation.surface, slack_activity_team_id with
     | Slack { team_id; _ }, Some observed when team_id <> Some observed -> [activity_team_key, observed]
     | (Slack _ | Discord _ | Dashboard _ | Webhook _ | Agent | Broadcast | Gate _), (Some _ | None) -> [] in
@@ -813,17 +907,32 @@ let with_activity_facts ?slack_activity_team_id ?activity_text ~base_path item =
     let written = Option.value activity_text ~default:item.content_preview in
     let text = Keeper_secret_redaction.redact_text redaction written in
     if String.equal text item.content_preview then [] else [activity_masked_key, text] in
-  (* A file name can hold a secret as the text can; the Keeper reads the
-     files from the text, so these names are only for display. *)
+  (* A file name can hold a secret. The original service ID is the lookup
+     key, so only redacted names and media types travel with that ID. *)
   let mask = Option.map (Keeper_secret_redaction.redact_text redaction) in
   let attachments =
     Option.map (List.map (fun (file : attachment) ->
       { file with name = mask file.name; media_type = mask file.media_type }))
       item.attachments in
-  { item with metadata = item.metadata @ team @ masked; attachments }
+  let mentions =
+    match authored_text with
+    | None -> []
+    | Some input ->
+      let ids =
+        Keeper_secret_redaction.redact_text redaction input
+        |> Keeper_chat_store_turn_append.user_line_mentions ~extra_mentions:[]
+      in
+      match ids with
+      | [] -> []
+      | _ ->
+        let encoded = Keeper_lane_mentions.ids_to_json ids in
+        [authored_mentions_key, Yojson.Safe.to_string encoded]
+  in
+  let metadata = List.filter (fun (key, _) -> key <> authored_mentions_key) item.metadata in
+  { item with metadata = metadata @ team @ masked @ mentions; attachments }
 
-let record ?slack_activity_team_id ?activity_text ~base_path item =
-  match with_activity_facts ?slack_activity_team_id ?activity_text ~base_path item with
+let observe ~search ?slack_activity_team_id ?activity_text ?authored_text ~base_path item =
+  match with_activity_facts ?slack_activity_team_id ?activity_text ?authored_text ~base_path item with
   | exception (Eio.Cancel.Cancelled _ as cancellation) -> raise cancellation
   (* Without the masked text the item would read as holding no secret, so it
      is refused like any other failed write. *)
@@ -832,20 +941,38 @@ let record ?slack_activity_team_id ?activity_text ~base_path item =
     let capture channel =
       External_activity_capture.chat ~base_path ~keeper:item.keeper_name
         ?room:(External_activity_capture.room item.conversation.surface) ~key:item.event_id
-        channel ~source:(External_activity.Attention { event_id = item.event_id }) in
+        channel ~source:(External_activity.Attention { event_id = item.event_id }) ~uploads:[] in
     let notify = match activity_channel item with
       | Some channel -> capture channel
       | None -> ignore in
-    let result = record_with_clock ~now:Time_compat.now ~base_path item in
+    let result = admit_with_clock ~search ~now:Time_compat.now ~base_path item in
     (match result with
-     | `Recorded ->
-         notify (match item.urgency with Ambient -> Ambient | Direct_message | Mention | System -> Message)
+     | `Added original ->
+         notify (match original.urgency with Ambient -> Ambient | Direct_message | Mention | System -> Message)
      | `Duplicate _ | `Error _ -> ());
     result
 ;;
 
+let record_original ?slack_activity_team_id ?activity_text ?authored_text ~base_path item =
+  match observe ~search:Entire ?slack_activity_team_id ?activity_text ?authored_text ~base_path item with
+  | `Added original -> Ok (`Recorded original)
+  | `Duplicate original -> Ok (`Duplicate original)
+  | `Error detail -> Error detail
+;;
+
+let recent_result = function
+  | `Added _ -> `Recorded
+  | `Duplicate original -> `Duplicate original
+  | `Error detail -> `Error detail
+
+let record ?slack_activity_team_id ?activity_text ?authored_text ~base_path item =
+  observe ~search:Recent ?slack_activity_team_id ?activity_text ?authored_text ~base_path item
+  |> recent_result
+;;
+
 module For_testing = struct
-  let record_with_clock = record_with_clock
+  let record_with_clock ~now ~base_path item =
+    admit_with_clock ~search:Recent ~now ~base_path item |> recent_result
 end
 
 let store_read_error ~base_path ~keeper_name =
@@ -853,40 +980,19 @@ let store_read_error ~base_path ~keeper_name =
   | Ok _ -> None
   | Error error -> Some (read_error_to_string error)
 
-type validated_prefix =
-  { length : int
-  ; line_no : int
-  ; digest : Agent_core_sha256.t
-  }
-
-(* The path digest selects a candidate, never evidence. Rehash the bytes
-   from the fresh locked read before skipping any row. Remember only the
-   last scan's successful prefixes. Concurrent scans can only displace a
-   hint and cause more parsing. *)
+(* One validation snapshot per inventory entry. *)
 let last_validated = Atomic.make String_map.empty
 
 let validate_rows ~known ~check ~path rows =
-  let length = String.length rows in
-  if length = 0 then Ok None
+  if rows = "" then Ok None
   else
-    let open Agent_core_sha256 in
-    let key = to_raw_string (digest_string path) in
-    let digest = digest_string rows in
-    let matches prefix =
-      if prefix.length = length then equal prefix.digest digest
-      else
-        prefix.length < length
-        && equal prefix.digest (digest_string ~len:prefix.length rows)
+    let key = path_key path in
+    let known = Option.map (fun prefix -> prefix, ()) (String_map.find_opt key known) in
+    let* prefix, () =
+      scan_prefix ~known ~check ~path ~empty:()
+        ~f:(fun () ~start:_ ~stop:_ ~line_no:_ _ -> ()) rows
     in
-    let offset, line_no =
-      match String_map.find_opt key known with
-      | Some prefix when matches prefix -> prefix.length, prefix.line_no
-      | Some _ | None -> 0, 0
-    in
-    let* (), line_no =
-      fold_rows ~check ~path ~offset ~line_no ~init:() ~f:(fun () _ -> ()) rows
-    in
-    Ok (Some (key, { length; line_no; digest }))
+    Ok (Some (key, prefix))
 ;;
 
 let validate_stores ~check ~base_path names =

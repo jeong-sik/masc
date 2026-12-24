@@ -104,5 +104,5 @@ items = { type = "string", min_length = 1 }
 description = """
 Use artifact:<producer-root-relative-path> for a file snapshot or note:<text> \
 for narrative, a receipt, commit, trace or URL. Capture a Board thread with \
-board:<post-id>, a Fusion run with fusion:<run-id>, a Task with \
+board:<post-id>, a Task with \
 task:<task-id> or an ended group check run with check:<run-id>."""

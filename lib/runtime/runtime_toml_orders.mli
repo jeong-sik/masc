@@ -53,11 +53,11 @@ val ask_account :
   model:string ->
   effort:Llm_provider.Reasoning_effort.t option ->
   thinking:bool option ->
-  (Runtime_schema.answered_step * Runtime_schema.binding, parse_error list) result
-(** What a step comes to when it asks one account that runtime.toml does not
-    name: the step, which calls that account alone, and the runtime of the call.
-    The table of the service and the cap of [orders] hold as they do for a step
-    of the file, and an error is one such a step would be refused for. *)
+  (Runtime_schema.binding * Runtime_schema.model_spec, parse_error list) result
+(** The runtime a step comes to at one account, for a step that no file holds,
+    and the model it asks for. The table of the service and the cap of [orders]
+    hold as they do for a step of the file, and an error is one such a step would
+    be refused for. *)
 
 type expansion =
   { orders : Runtime_schema.orders
@@ -80,19 +80,16 @@ val expand :
 (** Read the steps of the document. [jobs] and [media] come back with the steps
     of each job and seat that lists them, and the rest as given. A step whose
     service has no account yet keeps its place with no runtime. An order or a
-    media seat is refused when no account that is on answers any of its steps;
-    a job is not ({!unanswered_jobs}). An error names the step by its number
-    from 1, as in [runtime.orders.main.steps.2.effort].
+    media seat is refused when no account that is on answers any of its steps.
+    A job is not: a save refuses it afterwards, and a server that comes up goes
+    on without it. An error names the step by its number from 1, as in
+    [runtime.orders.main.steps.2.effort].
 
     When [default] is an order, a job that names no model follows it, and so
     does every job of MASC missing from [jobs]
     ({!Runtime_schema.Follows_default}). One that has to state an output limit
     ({!Standalone_lane.states_output_limit}) stays missing. When [default] is
     something else, a job that is on and names no model is refused. *)
-
-val unanswered_jobs : Runtime_schema.config -> Runtime_schema.exact_output_lane_decl list
-(** The jobs that are on and list steps no account that is on answers. A save
-    refuses them, and a server that comes up goes on without them. *)
 
 val nobody_answers : Runtime_service.t list -> string
 (** Why a place whose steps ask these services is refused when no account that

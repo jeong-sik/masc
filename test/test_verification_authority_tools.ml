@@ -281,7 +281,7 @@ let test_schemas_are_the_descriptor_schemas () =
     Alcotest.(check (list string))
       "the surface is read-only"
       [ "tool_read_file"; "tool_search_files"; "masc_web_fetch"; "keeper_artifact_read"
-      ; "masc_board_post_get"; "masc_fusion_status" ]
+      ; "masc_board_post_get" ]
       names;
     List.iter
       (fun (schema : Masc_domain.tool_schema) ->
@@ -295,7 +295,7 @@ let test_schemas_are_the_descriptor_schemas () =
              | "tool_read_file" ->
                  descriptor.Descriptor.description
                  ^ " " ^ VAT.image_delivery_note
-             | "masc_board_post_get" | "masc_fusion_status" | "keeper_artifact_read" ->
+             | "masc_board_post_get" | "keeper_artifact_read" ->
                  (* These descriptors supply input validation; standalone
                     reviewer descriptions state their narrower authority. *)
                  schema.description
@@ -316,24 +316,6 @@ let test_schemas_are_the_descriptor_schemas () =
              expected
              schema.description;
            (match schema.name with
-            | "masc_fusion_status" ->
-              (* The Keeper schema leaves run_id optional because an empty call
-                 lists runs; the verifier reads one exact run and has no
-                 listing. It requires that id and names no other parameter. *)
-              let open Yojson.Safe.Util in
-              Alcotest.(check (list string))
-                "masc_fusion_status requires the exact run_id"
-                [ "run_id" ]
-                (schema.input_schema |> member "required" |> to_list |> List.map to_string);
-              Alcotest.(check (list string))
-                "masc_fusion_status adds source continuation to exact lookup"
-                ("cursor" :: (descriptor.Descriptor.input_schema |> member "properties" |> keys))
-                (schema.input_schema |> member "properties" |> keys);
-              Alcotest.(check (list string))
-                "a source without comment arguments carries no selection in its cursor"
-                [ "byte_offset"; "source_sha256" ]
-                (schema.input_schema |> member "properties" |> member "cursor"
-                 |> member "properties" |> keys |> List.sort String.compare)
             | "masc_board_post_get" ->
               let open Yojson.Safe.Util in
               Alcotest.(check (list string)) "Board adds source continuation"
@@ -579,7 +561,7 @@ let test_workspace_producer_gets_owned_read_surface () =
     Alcotest.(check (list string))
       "workspace producer surface"
       [ "tool_read_file"; "masc_web_fetch"; "keeper_artifact_read"
-      ; "masc_board_post_get"; "masc_fusion_status" ]
+      ; "masc_board_post_get" ]
       (VAT.schemas surface
        |> List.map (fun (schema : Masc_domain.tool_schema) -> schema.name));
     (match

@@ -28,5 +28,3 @@ val editor_protocols : editor_protocol list
 
 val resolve : string -> (string * Runtime_schema.api_format, string) result
 (** Resolve one declared protocol. Unknown labels return [Error], without defaults. *)
-
-val api_format_of_protocol : string -> (Runtime_schema.api_format, string) result

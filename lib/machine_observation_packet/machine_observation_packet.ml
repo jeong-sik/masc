@@ -41,8 +41,8 @@ module Wav = struct
   let fmt_chunk_bytes = 16
   let pcm_format = 1
   let mono = 1
-  let bits_per_sample = 16
-  let bytes_per_sample = bits_per_sample / 8
+  let bits_per_sample = Machine_pcm.bits_per_sample
+  let bytes_per_sample = Machine_pcm.bytes_per_sample
 
   let read bytes =
     let length = String.length bytes in
@@ -194,32 +194,30 @@ let with_sound ~row_id ~(sound : Sound.t) live =
                [artifact ~id ~mime_type:"audio/wav" wav]))
   | _ -> Error "machine_live must be an object to carry a sound"
 
-(* The fold carries what is still to be written: the screen and the sound go
-   to the one row that has machine_live. *)
-type pending = { screen : Screen.t option; sound : Sound.t option }
+type encoded = { packet : Yojson.Safe.t; live_bytes : int }
 
-let encode ~screen ~sound = function
+let encode_measured ~screen ~sound = function
   | `Assoc packet ->
       let* rows = match List.assoc_opt "rows" packet with
         | Some (`List rows) -> Ok rows | _ -> Error "machine packet requires rows" in
-      let* rows, artifacts, pending = List.fold_left (fun acc row ->
-        let* rows, artifacts, pending = acc in
+      let* rows, artifacts, live_size = List.fold_left (fun acc row ->
+        let* rows, artifacts, live_size = acc in
         match row with
         | `Assoc fields ->
             (match List.assoc_opt "fields" fields with
              | Some (`Assoc values) ->
                  (match List.assoc_opt "machine_live" values with
-                  | None -> Ok (row::rows, artifacts, pending)
+                  | None -> Ok (row::rows, artifacts, live_size)
                   | Some live ->
-                      let* sound = match pending.sound with
-                        | Some sound -> Ok sound
-                        | None -> Error "machine packet carries one machine_live row" in
+                      let* () = match live_size with
+                        | None -> Ok ()
+                        | Some _ -> Error "machine packet carries one machine_live row" in
                       let* row_id = match List.assoc_opt "id" fields with
                         | Some (`String id) -> Ok id
                         | _ -> Error "machine row requires an id" in
                       let id = "machine-live/" ^ row_id in
                       let* live, screen_evidence, screen_artifacts =
-                        with_screen ~row_id ~screen:pending.screen live in
+                        with_screen ~row_id ~screen live in
                       let* live, sound_evidence, sound_artifacts = with_sound ~row_id ~sound live in
                       let bytes = Yojson.Safe.to_string live in
                       let _, reference = reference_of bytes in
@@ -234,13 +232,17 @@ let encode ~screen ~sound = function
                       Ok (row::rows,
                           List.rev_append sound_artifacts
                             (List.rev_append screen_artifacts (artifact::artifacts)),
-                          { screen = None; sound = None }))
+                          Some (String.length bytes)))
              | _ -> Error "machine row requires fields")
-        | _ -> Error "machine row must be an object") (Ok ([],[],{ screen; sound = Some sound })) rows in
-      (match pending with
-       | { screen = Some _; sound = _ } -> Error "machine screen requires a row with machine_live"
-       | { screen = None; sound = Some _ } -> Error "machine sound requires a row with machine_live"
-       | { screen = None; sound = None } ->
-           Ok (`Assoc (("rows", `List (List.rev rows)) :: ("artifacts", `List (List.rev artifacts))
-             :: List.remove_assoc "rows" packet)))
+        | _ -> Error "machine row must be an object") (Ok ([],[],None)) rows in
+      (match live_size with
+       | None when Option.is_some screen -> Error "machine screen requires a row with machine_live"
+       | None -> Error "machine sound requires a row with machine_live"
+       | Some live_bytes ->
+           let packet = `Assoc (("rows", `List (List.rev rows)) :: ("artifacts", `List (List.rev artifacts))
+             :: List.remove_assoc "rows" packet) in
+           Ok {packet; live_bytes})
   | _ -> Error "machine packet must be an object"
+
+let encode ~screen ~sound value =
+  Result.map (fun encoded -> encoded.packet) (encode_measured ~screen ~sound value)

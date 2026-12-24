@@ -249,6 +249,79 @@ let test_transfer_commits_exact_pending_move () =
     assert_converged config ~from_keeper ~to_keeper request.source)
 ;;
 
+let test_operator_transfers_registered_route ~scheduled () =
+  let module Operator = Keeper_paused_work_operator in
+  let source_of (source : Queue.stimulus) =
+    match source.payload with
+    | Queue.Hitl_resolved resolution ->
+      let channel =
+        Keeper_continuation_channel.with_slack_registration resolution.channel
+          (String.make 64 'd') |> require_ok "register Slack route"
+      in
+      if scheduled then
+        { source with payload = Queue.Schedule_due
+            { occurrence_id = source.post_id; schedule_instance_id = "instance"
+            ; schedule_id = "schedule"; due_at = source.arrived_at; payload_digest = "digest"
+            ; title = None; message = "wake"; result_delivery = Some channel } }
+      else { source with payload = Queue.Hitl_resolved { resolution with channel } }
+    | _ -> Alcotest.fail "expected a routed HITL source"
+  in
+  with_transfer_lane ~source_of @@ fun config from_keeper to_keeper _ _ original ->
+  let open Yojson.Safe.Util in
+  let inventory =
+    Operator.inventory_json config ~keeper_name:from_keeper
+    |> Result.map_error Operator.inventory_error_to_string |> require_ok "inventory"
+  in
+  let row =
+    match inventory |> member "queue" |> member "pending" |> to_list with
+    | [ row ] -> row
+    | _ -> Alcotest.fail "expected a single pending transfer"
+  in
+  let source = member "source" row in
+  let binding = member "continuation_binding" row in
+  let transfer target continuation_binding =
+    `Assoc
+      [ "schema", member "operator_request_schema" inventory
+      ; "operation", `String "transfer_owner"
+      ; "operator_operation_id", `String original.operator_operation_id
+      ; "to_keeper", `String target
+      ; "source", source
+      ; "source_incarnation", member "source_incarnation" row
+      ; "continuation_binding", continuation_binding
+      ]
+    |> Operator.request_of_yojson |> require_ok "echo pending transfer"
+    |> Operator.execute config ~keeper_name:from_keeper
+  in
+  let channel =
+    source |> member "payload" |> member (if scheduled then "result_delivery" else "channel")
+  in
+  Alcotest.(check bool) "public source contains no registration" true
+    (member "registration" channel = `Null);
+  let wrong_binding =
+    if scheduled then
+      Receipt.Routed (Keeper_continuation_channel.of_yojson channel |> require_ok "public route")
+    else Receipt.No_channel
+  in
+  Alcotest.(check bool) "binding must match the public source" true
+    (Result.is_error (transfer to_keeper (Receipt.continuation_binding_to_yojson wrong_binding)));
+  List.iter (fun expected ->
+    let result =
+      transfer to_keeper binding |> Result.map_error Operator.error_to_string
+      |> require_ok "transfer" |> Operator.outcome_to_yojson
+    in
+    Alcotest.(check string) "operator transfer status" expected
+      (member "commit_status" result |> to_string);
+    let receipt = result |> member "receipt" |> member "transfer" in
+    Alcotest.(check bool) "public transfer source" true
+      (Yojson.Safe.equal source (member "source" receipt));
+    Alcotest.(check bool) "public transfer continuation" true
+      (Yojson.Safe.equal binding (member "continuation_binding" receipt));
+    assert_converged config ~from_keeper ~to_keeper original.source)
+    [ "committed"; "already_committed" ];
+  Alcotest.(check bool) "transfer ID cannot be reused for a different target" true
+    (Result.is_error (transfer "other-target" binding))
+;;
+
 let test_retired_v2_receipt_file_is_rejected () =
   with_transfer_lane
   @@ fun config from_keeper to_keeper source_meta target_meta request ->
@@ -1228,6 +1301,10 @@ let () =
             "commit exact pending move"
             `Quick
             test_transfer_commits_exact_pending_move
+        ; Alcotest.test_case "public transfer preserves the private Slack route"
+            `Quick (test_operator_transfers_registered_route ~scheduled:false)
+        ; Alcotest.test_case "public transfer preserves the private scheduled result destination"
+            `Quick (test_operator_transfers_registered_route ~scheduled:true)
         ; Alcotest.test_case "source metadata has another name" `Quick (test_metadata_owner true)
         ; Alcotest.test_case "target metadata has another name" `Quick (test_metadata_owner false)
         ; Alcotest.test_case "reconstruct the whole compact receipt"

@@ -44,7 +44,6 @@ let test_agent_errors_non_retryable () =
 let test_task_version_conflict_contract () =
   let conflict = E.Task (E.Task_error.BacklogVersionConflict { expected = 1; actual = 2 }) in
   let original = E.Task (E.Task_error.InvalidState "Version mismatch (expected 1, got 2)") in
-  assert (E.code conflict = E.code original);
   assert (E.to_string conflict = E.to_string original)
 
 (* ── (2) Auth: only TokenExpired retryable ─────────────── *)

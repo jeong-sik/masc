@@ -67,6 +67,20 @@ let test_snapshot_redacts_env_and_file_values () =
   not_contains "file exact value hidden" redacted file_secret;
   contains "redaction marker present" redacted "[REDACTED]"
 
+(* The pattern for a URL would cut this value at its [$(]. *)
+let test_an_approval_masks_a_value_whole () =
+  let base = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  let keeper_name = "acme-sandbox" in
+  let root = secret_root_default ~base ~keeper_name in
+  let secret = "amqp://app:Fake$(x)&pw;9@db.internal/app" in
+  write_file (Filename.concat (Filename.concat root "env") "DATABASE_URL") secret;
+  let redaction = R.snapshot ~base_path:base ~keeper_name in
+  Alcotest.(check string) "the value is gone and the command stays"
+    "psql '[REDACTED]' -c 'select 1'; curl -H 'Cookie: [REDACTED]' h; run"
+    (R.redact_approval_text redaction
+       ("psql '" ^ secret ^ "' -c 'select 1'; curl -H 'Cookie: abc' h; run"))
+
 (* A secret saved with Windows line endings reaches a Keeper without the line
    ending, and the redactor masks that value. *)
 let test_snapshot_masks_the_value_projection_delivers () =
@@ -700,6 +714,17 @@ let test_exact_value_is_masked_in_printed_json () =
     {|{"command":"echo [REDACTED] done"}|}
     (R.redact_text copy printed)
 
+(* A Slack or Discord table becomes Markdown while the message is decoded, so
+   these characters stand behind backslashes when the Keeper's values are
+   looked for. *)
+let test_exact_value_is_masked_in_a_connector_table () =
+  let secret = "cell_value|with*marks" in
+  with_exact_secret ~keeper_name:"cell-spelling" secret @@ fun redaction ->
+  let table = Connector_markdown.table ~header:[ "key" ] ~rows:[ [ secret ] ] |> Option.get in
+  not_contains "the cell does not hold the value as written" table secret;
+  Alcotest.(check string) "the cell carries the mark" "| key |\n| --- |\n| [REDACTED] |"
+    (R.redact_text redaction table)
+
 (* Each line of at least eight bytes is a value of its own. A shorter line is
    covered only by the whole value, and printed JSON spells the whole value
    with its line breaks escaped. *)
@@ -1142,6 +1167,7 @@ let test_token_incremental_exhaustive_exact_secrets () =
 let test_token_incremental_exhaustive_structural_patterns () =
   let cases =
     [ "sk-proj token", "use " ^ "sk-" ^ "proj-secret1234 now", [ "proj-secret1234" ]
+    ; "sk- token with _", "use " ^ "sk-" ^ "ant-api03-ab_cd-secret1234 now", [ "secret1234" ]
     ; "stripe live", "key=" ^ "sk_" ^ "live_secret1234!", [ "live_secret1234" ]
     ; "stripe test", "key=" ^ "sk_" ^ "test_secret1234!", [ "test_secret1234" ]
     ; "stripe restricted", "key=" ^ "rk_" ^ "live_secret1234!", [ "live_secret1234" ]
@@ -1154,6 +1180,7 @@ let test_token_incremental_exhaustive_structural_patterns () =
     ; "masc msvc_", "tok=" ^ "msvc_" ^ "svc1.cafebabe5678 end", [ "cafebabe5678" ]
     ; "aws AKIA", "id=" ^ "AKIA" ^ "1234567890123456 ok", [ "1234567890123456" ]
     ; "aws ASIA", "id=" ^ "ASIA" ^ "1234567890123456 ok", [ "1234567890123456" ]
+    ; "aws AKIA between Korean characters", "통" ^ "AKIA" ^ "1234567890123456은 ok", [ "1234567890123456" ]
     ; "url credential", "go https://user:pass" ^ "@example.com/path", [ "user:pass" ]
     ; "url credential with @ and :", "go https://user:p@ss:word" ^ "@example.com/path", [ "p@ss:word" ]
     ; "Authorization header", "Authorization: Bearer supersecret123\nnext", [ "supersecret123" ]
@@ -1469,6 +1496,8 @@ let () =
             test_snapshot_redacts_every_slack_app_file;
           Alcotest.test_case "a shared Slack token file left on disk is masked" `Quick
             test_snapshot_redacts_a_left_shared_slack_token_file;
+          Alcotest.test_case "an approval masks a value whole" `Quick
+            test_an_approval_masks_a_value_whole;
           Alcotest.test_case "redacts env and file exact values" `Quick
             test_snapshot_redacts_env_and_file_values;
           Alcotest.test_case "masks the value projection delivers" `Quick
@@ -1489,6 +1518,8 @@ let () =
             test_json_redaction_covers_object_keys;
           Alcotest.test_case "masks an exact value in printed json" `Quick
             test_exact_value_is_masked_in_printed_json;
+          Alcotest.test_case "masks an exact value in a connector's table" `Quick
+            test_exact_value_is_masked_in_a_connector_table;
           Alcotest.test_case "printed json keeps no short line of a value" `Quick
             test_printed_json_keeps_no_short_line_of_a_value;
           Alcotest.test_case "stream keeps back the value and not a longer spelling" `Quick

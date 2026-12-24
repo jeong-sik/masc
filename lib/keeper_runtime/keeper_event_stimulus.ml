@@ -68,10 +68,6 @@ type stimulus_payload =
   | Board_attention of board_attention
   | Bootstrap
   | Tool_result_ready of tool_result_ready
-  | Fusion_completed of fusion_completion
-      (* An async [masc_fusion] deliberation finished. Wakes the
-         calling keeper so the resolved answer arrives as actionable turn
-         input on its next cycle, instead of being discovered passively. *)
   | Schedule_due of scheduled_wake
       (* A scheduled automation request reached its due time and explicitly
          targets this keeper. The scheduler/consumer side owns timing,
@@ -86,9 +82,8 @@ type stimulus_payload =
          the keeper so it re-evaluates and proceeds on its next independent
          cycle instead of waiting for unrelated stimulus or no-progress
          recovery. Blocking approvals resume their resolver directly and do
-         not emit this duplicate wake. Mirrors
-         [Fusion_completed]: a HITL decision is an async completion the
-         waiting keeper must be notified of. *)
+         not emit this duplicate wake: a HITL decision is an async completion
+         the waiting keeper must be notified of. *)
   | Completion_authority_rejected of completion_authority_rejection
   (* Cancellation is the one terminal outcome with no Board projection. This
      carries the cancellation to the Task's author. *)
@@ -112,7 +107,6 @@ type stimulus_payload =
      minutes. *)
   | Composition_completed of composition_completion
   | Fork_completed of fork_completion
-  | Owned_job_completed of owned_job_completion
   (* A group check this Keeper started has ended. Like [Patchbay_event] the
      row carries the one sentence the Keeper reads; the run's record keeps the
      whole result. *)
@@ -190,23 +184,6 @@ and board_attention_admission =
   | Judged_relevant
   | Judgment_failed
 
-and fusion_completion = {
-  run_id : string;
-  terminal : fusion_terminal;
-  board_post_id : string;
-  (* correlates to the sink's board evidence post; "" if none was created. *)
-  channel : Keeper_continuation_channel.t;
-  (* The connector conversation the deliberation was started
-     from, captured at masc_fusion call time, so the woken keeper can deliver
-     the resolved answer back into the originating channel.  [Unrouted] when
-     the run was not started from a connector conversation. *)
-}
-
-and fusion_terminal =
-  | Fusion_succeeded of string
-  | Fusion_failed of string
-  | Fusion_cancelled
-
 and delegate_completion = {
   dc_operation_id : string;
   (* The id [masc_keeper_delegate] handed back, so the asker matches the
@@ -241,12 +218,6 @@ and fork_completion =
   { fk_id : string
   ; fk_receipt : string
   ; fk_channel : Keeper_continuation_channel.t
-  }
-
-and owned_job_completion =
-  { oj_job_id : Keeper_owned_job_identity.Job_id.t
-  ; oj_source : Keeper_owned_job_identity.source
-  ; oj_channel : Keeper_continuation_channel.t
   }
 
 and check_run_finish =
@@ -343,8 +314,6 @@ and workspace_message = {
 let workspace_message_post_id (message : workspace_message) =
   "workspace-message:" ^ message.wmsg_request_id
 
-let fusion_completion_post_id (fc : fusion_completion) = "fusion-run:" ^ fc.run_id
-
 let delegate_completion_post_id (dc : delegate_completion) =
   "keeper-delegate:" ^ dc.dc_operation_id
 
@@ -353,9 +322,6 @@ let composition_completion_post_id (cc : composition_completion) =
 
 let fork_completion_post_id completion =
   "keeper-fork:" ^ completion.fk_id ^ ":" ^ completion.fk_receipt
-
-let owned_job_completion_post_id (completion : owned_job_completion) =
-  "keeper-job:" ^ Keeper_owned_job_identity.Job_id.to_string completion.oj_job_id
 
 (* A run ends once, so the run id alone is a complete key. *)
 let check_run_finish_post_id (finish : check_run_finish) =
@@ -399,14 +365,12 @@ type stimulus = {
   payload : stimulus_payload;
 }
 
-let scheduled_wake (stimulus : stimulus) =
-  match stimulus.payload with
+let scheduled_wake_of_payload = function
   | Schedule_due wake -> Some wake
   | Board_signal _
   | Board_routing_pending _
   | Board_attention _
   | Bootstrap
-  | Fusion_completed _
   | Connector_attention _
   | Hitl_resolved _
   | Ask_answered _
@@ -416,24 +380,23 @@ let scheduled_wake (stimulus : stimulus) =
   | Workspace_message _
   | Delegate_completed _
   | Composition_completed _
-  | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ -> None
+  | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ -> None
 ;;
+
+let scheduled_wake (stimulus : stimulus) = scheduled_wake_of_payload stimulus.payload
 
 let fork_completion (stimulus : stimulus) =
   match stimulus.payload with
   | Fork_completed c -> Some c
   | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
-  | Fusion_completed _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
+  | Connector_attention _ | Hitl_resolved _ | Ask_answered _
   | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
   | Workspace_message _ | Delegate_completed _ | Composition_completed _
-  | Schedule_due _ | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Patchbay_event _ -> None
+  | Schedule_due _ | Tool_result_ready _ | Check_run_finished _ | Patchbay_event _ -> None
 ;;
 
 let validate_fork_completion stimulus =
-  let digest value =
-    String.length value = 64
-    && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) value
-  in
+  let digest = String_util.is_lowercase_sha256_hex in
   match fork_completion stimulus with
   | Some c when not (digest c.fk_id && digest c.fk_receipt) ->
     Error "invalid fork digest"
@@ -442,14 +405,26 @@ let validate_fork_completion stimulus =
   | Some _ | None -> Ok ()
 ;;
 
-let patchbay_event (stimulus : stimulus) =
+let validate_delivery_identity (stimulus : stimulus) =
   match stimulus.payload with
+  | Fork_completed _ -> validate_fork_completion stimulus
+  | Tool_result_ready { tr_receipt_id; _ } ->
+    if String_util.is_lowercase_sha256_hex tr_receipt_id
+    then Ok ()
+    else Error "tool result receipt_id must be a lowercase SHA256"
+  | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
+  | Connector_attention _ | Hitl_resolved _ | Ask_answered _
+  | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
+  | Workspace_message _ | Delegate_completed _ | Composition_completed _
+  | Schedule_due _ | Check_run_finished _ | Patchbay_event _ -> Ok ()
+;;
+
+let patchbay_event_of_payload = function
   | Patchbay_event event -> Some event
   | Board_signal _
   | Board_routing_pending _
   | Board_attention _
   | Bootstrap
-  | Fusion_completed _
   | Connector_attention _
   | Hitl_resolved _
   | Ask_answered _
@@ -459,15 +434,16 @@ let patchbay_event (stimulus : stimulus) =
   | Workspace_message _
   | Delegate_completed _
   | Composition_completed _
-  | Schedule_due _ | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ -> None
+  | Schedule_due _ | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ -> None
 ;;
+
+let patchbay_event (stimulus : stimulus) = patchbay_event_of_payload stimulus.payload
 
 let payload_kind_label = function
   | Board_signal _ -> "board_signal"
   | Board_routing_pending _ -> "board_routing_pending"
   | Board_attention _ -> "board_attention"
   | Bootstrap -> "bootstrap"
-  | Fusion_completed _ -> "fusion_completed"
   | Schedule_due _ -> "schedule_due"
   | Connector_attention _ -> "connector_attention"
   | Hitl_resolved _ -> "hitl_resolved"
@@ -479,7 +455,6 @@ let payload_kind_label = function
   | Composition_completed _ -> "keeper_composition_completed"
   | Tool_result_ready _ -> "tool_result_ready"
   | Fork_completed _ -> "fork_completed"
-  | Owned_job_completed _ -> "owned_job_completed"
   | Check_run_finished _ -> "check_run_finished"
   | Task_outcome _ -> "task_outcome"
   | Patchbay_event _ -> "patchbay_event"
@@ -495,10 +470,10 @@ let connector_attention_channel = function
      claimed the batch; an answer to a question this keeper asked is not
      ambient conversation traffic and must not wait behind one. *)
   | Ask_answered _
-  | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap | Fusion_completed _
+  | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
   | Schedule_due _ | Hitl_resolved _
   | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
-  | Delegate_completed _ | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _
+  | Delegate_completed _ | Composition_completed _ | Tool_result_ready _ | Check_run_finished _
   | Fork_completed _ | Task_outcome _
   | Patchbay_event _ ->
     None
@@ -515,14 +490,12 @@ let urgency_of_string = function
   | value -> Error (Printf.sprintf "unknown urgency: %s" value)
 
 let continuation_channel_of_payload = function
-  | Fusion_completed completion -> Some completion.channel
   | Hitl_resolved resolution -> Some resolution.channel
   | Connector_attention attention -> Some attention.channel
   (* Where the question was asked. A keeper woken by an answer replies there
      rather than wherever its own state last left it. *)
   | Ask_answered answered -> Some answered.channel
   | Fork_completed completion -> Some completion.fk_channel
-  | Owned_job_completed completion -> Some completion.oj_channel
   | Check_run_finished finish -> Some finish.cr_channel
   | Tool_result_ready ready -> Some ready.tr_channel
   | Schedule_due wake -> wake.result_delivery

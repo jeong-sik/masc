@@ -13,23 +13,25 @@ let and_stops (binding : Models_binding.t) =
 
 (* {1 Whether an answer comes} *)
 
-(* The list of models, on the one that suits the new account. *)
-let put_in settings (check : Models_check.t) (purpose : Models_choice.purpose) =
+(* The list of models, on the one that suits the new account. When nobody knows a
+   model of it, its server is asked at once. *)
+let put_in settings (check : Models_check.t) (purpose : Models_choice.purpose) : act =
   let choice = Models_choice.start settings purpose in
-  let choice =
-    match check.since, check.about with
-    | Connected { suggested = None; _ }, Account account ->
-        Models_choice.look_at settings ~account choice
-    | Connected { suggested = Some suggested; _ }, Account account ->
-        Option.fold ~none:choice
-          ~some:(fun ((service : service), _) ->
-            Models_choice.suggest settings ~service:service.name suggested choice)
-          (Models_words.account_named settings account)
-    | Connected { suggested = Some _ | None; _ }, (Order _ | Step _)
-    | (Asked_for | Got_into), (Order _ | Step _ | Account _) ->
-        choice
-  in
-  show (Models_panel.Model choice)
+  let opens choice = show (Models_panel.Model choice) in
+  match check.since, check.about with
+  | Connected { suggested; _ }, Account account -> (
+      match Models_words.account_named settings account, suggested with
+      | Some (service, _), Some suggested ->
+          opens (Models_choice.suggest settings ~service:service.name suggested choice)
+      | Some (service, { lists_models = true; _ }), None when check.lines = [] ->
+          let choice = Models_choice.look_at settings ~service:service.name ~account choice in
+          fun t ->
+            ( Models_store.show (Model choice) t
+            , [ Models_request.List_models { account } ] )
+      | Some _, None | None, _ -> opens choice)
+  | Connected _, (Order _ | Step _)
+  | (Asked_for | Got_into), (Order _ | Step _ | Account _) ->
+      opens choice
 
 let next settings (check : Models_check.t) =
   match Models_check.follow_up settings check with
@@ -51,23 +53,23 @@ let get_in settings check =
   | Some line when Models_check.may_get_in line ->
       let named name =
         Option.map
-          (fun (service, _) -> Models_connect_keys.again service name)
+          (fun (service, account) -> Models_connect_keys.again service account)
           (Models_words.account_named settings name)
       in
       Option.to_list (Option.bind (Models_check.account_of line) named)
   | Some _ | None -> []
 
-(* The window closes first, so that what is taken back is seen. *)
+(* What was saved or asked for since would go back instead of the connection. The
+   window closes first, so that what is taken back is seen. *)
 let take_back (store : Models_store.t) (check : Models_check.t) =
-  match check.since, store.save.undo with
-  | Connected _, Some { again = false; _ } ->
+  match check.since, store.save.undo, Models_save.unsaved store.save with
+  | Connected { saved_as; _ }, Some { again = false; left; _ }, []
+    when String.equal left saved_as ->
       [
         on "u" ~ko:"연결 되돌리기" ~en:"Undo connecting it" (fun t ->
             Models_store.ask Take_back (Models_store.close t));
       ]
-  | Connected _, (Some { again = true; _ } | None)
-  | (Asked_for | Got_into), (Some _ | None) ->
-      []
+  | (Connected _ | Asked_for | Got_into), (Some _ | None), ([] | _ :: _) -> []
 
 let once_more settings (check : Models_check.t) =
   match Models_check.specs settings check.since check.about with
@@ -91,18 +93,26 @@ let check store settings (check : Models_check.t) =
       List.map and_stops (get_in settings check @ take_back store check @ [ closes ]);
     ]
 
-(* {1 Taking an account out} *)
+(* {1 Disconnecting an account} *)
 
 let disconnect ~account (cost : Models_panel.cost) =
-  let take_out ~with_steps ~ko ~en =
-    on ~key:Enter "Enter" ~ko ~en
-      (Models_store.ask_from
-         (Some (Disconnect { account; cost }))
-         (Change (Set (Disconnect_account { account; with_steps }))))
+  let take_out ~with_steps =
+    Models_store.ask_from
+      (Some (Disconnect { account; cost }))
+      (Change (Set (Disconnect_account { account; with_steps })))
   in
   let keep = close ~ko:"그대로 두기" ~en:"Keep it" in
   match cost with
-  | Not_asked -> [ take_out ~with_steps:false ~ko:"빼기" ~en:"Take it out"; keep ]
-  | Steps _ ->
-      [ take_out ~with_steps:true ~ko:"칸도 같이 빼기" ~en:"Take the steps out too"; keep ]
+  | Not_asked ->
+      [
+        on ~key:Enter "Enter" ~ko:"연결 끊기" ~en:"Disconnect" (take_out ~with_steps:[]);
+        keep;
+      ]
+  (* It opens by itself, so its key is one that nothing before it is answered with. *)
+  | Steps { steps; cursor = _ } ->
+      [
+        on "y" ~ko:"칸도 지우고 연결 끊기" ~en:"Disconnect and remove the steps"
+          (take_out ~with_steps:steps);
+        keep;
+      ]
   | Whole_orders _ -> [ close ~ko:"닫기" ~en:"Close" ]

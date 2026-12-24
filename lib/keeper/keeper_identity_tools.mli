@@ -277,6 +277,10 @@ type offering = {
           what happened. *)
 }
 
+val model_tool_name : provider:Keeper_oauth_provider.t -> remote_name:string -> string
+(** The name a turn offers a service's tool under, whichever account answers
+    the call. The tool-call ledger names the call by it. *)
+
 val agent_tools :
   provider:Keeper_oauth_provider.t -> account:Keeper_oauth_account.t -> catalog -> offering
 (** Project one account's written catalog onto data a Keeper's runtime can
@@ -587,8 +591,8 @@ type service_state =
 val service_states : base_path:string -> keeper_name:string -> service_state list
 (** Every declared service as this Keeper's turn finds it, in declaration
     order. A disk read of what was written down when each account attached,
-    not a call to a provider. {!for_turn} offers tools from what is read
-    here. *)
+    not a call to a provider. The whole read is one pool job. {!for_turn}
+    offers tools from what is read here. *)
 
 val offering_of_service : attached_service -> offering
 (** The tools a turn offers from one attached service, and what it could not

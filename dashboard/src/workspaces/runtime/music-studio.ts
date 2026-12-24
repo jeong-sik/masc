@@ -17,19 +17,17 @@ import {
 import { sanitizeHtml } from '../../lib/dompurify'
 import {
   loadAlphaTab,
-  loadSoundFontBytes,
   measureScoreRenderWidth,
-  parseSmfBytes,
   renderScoreToSvgChunks,
   resolveAlphaTabThemePalette,
-  WebAudioSynthOutput,
   type ScoreProfileChoice,
 } from '../../components/common/alphatab-score'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { installationAddressOf, readLaneAddons } from './addon-address'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from './types'
 import { lastMusicProject, recallMusicDraft, rememberMusicDraft } from './music-drafts'
-import { studioNotePreview, type NoteTiming } from './music-preview'
+import { fontWith } from '../../lib/music-player/instruments'
+import { MusicPlayer, type Listener } from '../../lib/music-player/player'
 
 /** Where the running Music lane's studio lives, as seen from one address. */
 type Placement =
@@ -169,7 +167,7 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
     const url = asset.href
     setError('')
     void Promise.all([import(/* @vite-ignore */ url), loadAlphaTab(), bindMusicStudio(abort.signal)])
-      .then(([module, engine, { command, keeperAccess, recordDiagnostic }]) => {
+      .then(([module, engine, { command, keeperAccess, recordDiagnostic, follow }]) => {
         if (abort.signal.aborted || currentSessionEpoch() !== epoch) return
         cleanup = module.mountStudio(node, {
           project,
@@ -180,12 +178,10 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
           remember: (id: string, snapshot: unknown, unsaved: boolean) => {
             if (epoch === currentSessionEpoch()) rememberMusicDraft(id, snapshot, unsaved)
           },
-          previewMidi: (channel: number, program: number, pitch: number, velocity: number, timing?: NoteTiming) =>
-            studioNotePreview(engine, channel, program, pitch, velocity, timing),
           command,
           keeperAccess,
           recordDiagnostic,
-          playingState: engine.synth.PlayerState.Playing,
+          follow,
           score: (bytes: Uint8Array) => engine.importer.ScoreLoader.loadScoreFromBytes(bytes),
           drawScore: (
             target: HTMLElement,
@@ -206,9 +202,7 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
             target.innerHTML = sanitizeHtml(svg.join(''))
             return bars
           },
-          createSynth: () => new engine.synth.AlphaSynth(new WebAudioSynthOutput(), 320),
-          loadSoundFont: loadSoundFontBytes,
-          readSmf: (bytes: Uint8Array) => parseSmfBytes(engine, bytes).midiFile,
+          createPlayer: (listener: Listener) => new MusicPlayer(listener, fontWith),
         })
       })
       .catch((reason) => {

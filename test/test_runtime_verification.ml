@@ -738,165 +738,6 @@ let test_the_timeout_is_one_window_over_both_round_trips () =
       restarted_deadline_would_end_at_s
 ;;
 
-let test_inventory_keeps_all_models_and_no_secrets () =
-  let first = "cloud.first-model" and second = "cloud.second-model" in
-  let config =
-    {|
-[runtime]
-default = "main"
-[runtime.orders.main]
-steps = [{ service = "cloud", model = "first-model" }, { service = "cloud", model = "second-model" }]
-[providers.cloud]
-display-name = "My endpoint"
-protocol = "openai-compatible-http"
-endpoint = "https://example.com/v1"
-[providers.cloud.credentials]
-type = "inline"
-value = "must-not-leak"
-[runtime.services.cloud.models.first-model]
-max-context = 4096
-tools-support = true
-[runtime.services.cloud.models.second-model]
-max-context = 8192
-tools-support = true
-|}
-  in
-  match Runtime_toml.parse_string config with
-  | Error _ -> fail "inventory fixture parses"
-  | Ok config ->
-    List.iter
-      (fun credential ->
-         let private_config =
-           { config with
-             providers =
-               List.map
-                 (fun (p : Runtime_schema.provider) ->
-                    { p with
-                      credentials = Some credential
-                    ; transport =
-                        Runtime_schema.Http
-                          "https://user:must-not-leak@example.com/v1?key=must-not-leak"
-                    })
-                 config.providers
-           }
-         in
-         let projected =
-           Runtime_wizard_inventory.to_json private_config |> Yojson.Safe.to_string
-         in
-         check
-           bool
-           "credential and URL secrets not serialized"
-           false
-           (contains projected "must-not-leak"))
-      [ Runtime_schema.File "/private/must-not-leak"; Inline "must-not-leak" ];
-    let json = Runtime_wizard_inventory.to_json config in
-    let open Yojson.Safe.Util in
-    let selected = {config with default_runtime_id=Some first;
-      lane_decls=[{Runtime_schema.id=first; steps=[{Runtime_lane.runtime_ids=[first;"cloud.third";second]; order=Fixed}]}]} in
-    check (list string) "setup retains declared fallback order rather than binding order"
-      [first;"cloud.third";second]
-      (Runtime_wizard_inventory.to_json selected |> member "default_runtime_selection" |> to_list |> List.map to_string);
-    check (list string) "unrelated bindings do not become fallbacks"
-      [first]
-      (Runtime_wizard_inventory.to_json {selected with lane_decls=[]}
-       |> member "default_runtime_selection" |> to_list |> List.map to_string);
-    let named = {selected with default_runtime_id=Some "conversation";
-      lane_decls=[{Runtime_schema.id="conversation";steps=[{Runtime_lane.runtime_ids=[second;first]; order=Fixed}]}]} in
-    let named_json = Runtime_wizard_inventory.to_json named in
-    check string "named default route remains separate" "conversation"
-      (named_json |> member "default_runtime_id" |> to_string);
-    check (list string) "named default projects concrete candidates in route order"
-      [second;first]
-      (named_json |> member "default_runtime_selection" |> to_list |> List.map to_string);
-    let shadowed = {named with default_runtime_id=Some first;
-      lane_decls=[{Runtime_schema.id=first;steps=[{Runtime_lane.runtime_ids=[second]; order=Fixed}]}]} in
-    check (list string) "lane shadow does not prepend its concrete namesake"
-      [second]
-      (Runtime_wizard_inventory.to_json shadowed |> member "default_runtime_selection" |> to_list |> List.map to_string);
-    let integrations = json |> member "integrations" |> to_list in
-    let integration rows id =
-      List.find (fun row -> row |> member "id" |> to_string = id) rows
-    in
-    List.iter (fun (credential, kind) ->
-      let unbound = {config with bindings=[]; default_runtime_id=None;
-        providers=List.map (fun (p : Runtime_schema.provider) -> {p with credentials=Some credential}) config.providers} in
-      let inventory = Runtime_wizard_inventory.to_json unbound in
-      check bool "unbound inventory has no credential path or value" false
-        (contains (Yojson.Safe.to_string inventory) "must-not-leak");
-      check string "unbound provider preserves protected kind" kind
-        (integration (inventory |> member "integrations" |> to_list) "cloud" |> member "credential_kind" |> to_string))
-      [Runtime_schema.File "/private/must-not-leak", "file"; Inline "must-not-leak", "inline"];
-    let declared = integration integrations "cloud" in
-    check (list string) "configured provider retains both selected models"
-      [ first; second ]
-      (declared |> member "configured_runtime_ids" |> to_list |> List.map to_string);
-    check string "configured connection remains distinct" "runtime_config"
-      (declared |> member "origin" |> to_string);
-    check bool "a declared HTTP provider takes an API key" true
-      (declared |> member "api_key_writable" |> to_bool);
-    let through_client =
-      { config with
-        providers =
-          List.map
-            (fun (p : Runtime_schema.provider) -> { p with transport = Runtime_schema.Cli "cloud-client" })
-            config.providers }
-    in
-    check bool "the key writer refuses a declared CLI provider" false
-      (integration (Runtime_wizard_inventory.to_json through_client |> member "integrations" |> to_list) "cloud"
-       |> member "api_key_writable" |> to_bool);
-    let empty_config = { config with providers = []; bindings = []; default_runtime_id = None } in
-    let empty_inventory = Runtime_wizard_inventory.to_json empty_config in
-    check int "no runtime bindings invented" 0
-      (empty_inventory |> member "runtimes" |> to_list |> List.length);
-    let prototypes = empty_inventory |> member "integrations" |> to_list in
-    List.iter (fun id ->
-      let row = integration prototypes id in
-      check (list string) "unconfigured catalog entry has no runtime" []
-        (row |> member "configured_runtime_ids" |> to_list |> List.map to_string);
-      check bool "catalog is not account verification" false
-        (row |> member "account_availability_verified" |> to_bool);
-      check bool "an undeclared row has no runtime.toml entry to write a key into" false
-        (row |> member "api_key_writable" |> to_bool))
-      [ "openrouter"; "glm-coding"; "codex"; "claude-code"; "ollama"
-      ; "vllm"; "rapid-mlx"; "llama-cpp"; "unsloth" ];
-    let antigravity = integration prototypes "antigravity_acp" in
-    check string "official Antigravity executable" "agy"
-      (antigravity |> member "command" |> to_string);
-    check string "native response and tool verification is available" "response_tool"
-      (antigravity |> member "verification_support" |> to_string);
-    List.iter (fun id ->
-      check string "media endpoints are not chat setup connections" "unsupported"
-        (integration prototypes id |> member "setup_support" |> to_string))
-      [ "openai-image"; "zai-image"; "openai-speech" ];
-    let gemini = integration prototypes "gemini" in
-    check string "native Gemini setup support is explicit" "new_connection"
-      (gemini |> member "setup_support" |> to_string);
-    check string "native Gemini protocol is explicit" "gemini-http"
-      (gemini |> member "protocol" |> to_string);
-    let rows = json |> member "runtimes" |> to_list in
-    check int "all bindings, not one per provider" 2 (List.length rows);
-    List.iter
-      (fun row ->
-         check
-           bool
-           "inline secret not exposed"
-           false
-           (List.mem_assoc "api_key_env" (to_assoc row));
-         check string "credential kind retained without value" "inline"
-           (row |> member "credential_kind" |> to_string))
-      rows;
-    check
-      bool
-      "inline credential not serialized"
-      false
-      (contains (Yojson.Safe.to_string json) "must-not-leak");
-    check
-      (list string)
-      "model identities"
-      [ "first-model"; "second-model" ]
-      (List.map (fun row -> row |> member "model" |> to_string) rows)
-;;
-
 let test_default_lane_selects_initial_target () =
   let select ?(default_runtime_id = "default.model") lanes =
     Verify.initial_runtime_id ~default_runtime_id ~lanes
@@ -1417,6 +1258,58 @@ let test_claude_verification_tells_a_spent_window_from_a_throttle () =
     failures
 ;;
 
+(* What stands at the places a private Codex home shares with its account's
+   home: the link's target, or nothing. *)
+let shared_login_places home =
+  List.map
+    (fun file ->
+       let name = Runtime_verification_codex_home.shared_login_file_name file in
+       let path = Filename.concat home name in
+       ( name
+       , match Unix.lstat path with
+         | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None
+         | { Unix.st_kind = Unix.S_LNK; _ } -> Some (Unix.readlink path)
+         | { Unix.st_kind =
+               Unix.S_REG | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK
+           ; _
+           } -> fail (path ^ " is not a link") ))
+    Runtime_verification_codex_home.shared_login_files
+;;
+
+(* The readiness home holds no copy of the login. Each shared file is a link
+   to the account home's, the lock's too though no lock file is there yet, so
+   a login Codex refreshes is written to the account home. An account without
+   a file-backed login gives a home without a link. *)
+let test_codex_readiness_home_links_to_the_account_login () =
+  let home_for ~login =
+    let directory = Filename.temp_dir "masc-codex-readiness-home-" "" in
+    Fun.protect ~finally:(fun () -> Fs_compat.remove_tree directory) (fun () ->
+      let source_home = Filename.concat directory "account" in
+      Unix.mkdir source_home 0o700;
+      if login
+      then
+        Out_channel.with_open_bin
+          (Runtime_verification_codex_home.auth_path ~codex_home:source_home)
+          (fun output -> output_string output "a made-up login");
+      match Runtime_verification_codex_home.prepare ~source_home ~directory () with
+      | Error detail -> fail detail
+      | Ok home -> source_home, shared_login_places home)
+  in
+  let places = list (pair string (option string)) in
+  let names =
+    List.map Runtime_verification_codex_home.shared_login_file_name
+      Runtime_verification_codex_home.shared_login_files
+  in
+  let source_home, linked = home_for ~login:true in
+  check places "each shared file is a link to the account home's"
+    (List.map (fun name -> name, Some (Filename.concat source_home name)) names)
+    linked;
+  let (_ : string), bare = home_for ~login:false in
+  check places "nothing stands there without a login"
+    (List.map (fun name -> name, None) names)
+    bare
+;;
+
 let test_codex_readiness_excludes_inherited_tools () =
   List.iter (fun body -> check bool "retired inline profiles are an explicit failure" true
     (Result.is_error (Runtime_verification_codex_home.project_config body)))
@@ -1686,6 +1579,8 @@ let () =
         ; test_case "Google ADC refresh boundary" `Quick test_google_adc_refresh_boundary
         ; test_case "Google ADC TTL cache, invalidation, and single-flight" `Quick
             test_google_adc_cache_ttl_invalidation_and_single_flight
+        ; test_case "the Codex readiness home links to the account's login" `Quick
+            test_codex_readiness_home_links_to_the_account_login
         ; test_case "Codex readiness excludes inherited tools" `Quick test_codex_readiness_excludes_inherited_tools
         ; test_case "official probes preserve selected effort on the wire" `Quick
             test_official_probes_preserve_selected_effort
@@ -1716,10 +1611,6 @@ let () =
             "provider refusals name their cause"
             `Quick
             test_provider_refusals_name_their_cause
-        ; test_case
-            "all configured model inventory"
-            `Quick
-            test_inventory_keeps_all_models_and_no_secrets
         ; test_case
             "a silent http endpoint ends at the declared timeout"
             `Quick

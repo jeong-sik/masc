@@ -9,7 +9,7 @@ type t = private {
   evidence : string;
       (** An Evidence Reference that
           {!Workspace_verification_store.classify_evidence_reference} resolves
-          ([artifact:], [note:], [board:] or [fusion:]), trimmed; an
+          ([artifact:], [note:], [board:] or [task:]), trimmed; an
           [artifact:] path also passes
           {!Workspace_verification_store.valid_producer_relative_path}. A row
           is built only after that check, on record and on load. *)

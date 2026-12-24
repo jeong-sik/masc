@@ -11,7 +11,8 @@
      and the lane value reaches it through
      [Keeper_memory_writers.follow_declaration], with the shipped prompt and
      [Librarian_answer.schemas];
-   - a registered Keeper gets its writer from the maintenance tick's pulse;
+   - a registered Keeper gets its writer from [Keeper_memory_writers.pulse],
+     which the maintenance tick calls;
    - a turn closes through [Keeper_turn_log_turn.around], which tells the
      writer;
    - the writer asks the lane's slot over HTTP and commits the answer;
@@ -20,9 +21,12 @@
 
    Three things are not the server's own. The provider is a loopback HTTP
    server. The Keeper is put in the registry by hand, and its turn's body
-   only appends one chat row. The bootstrap's start of the writers and the
-   maintenance tick's pulse are local to their functions, so their calls are
-   repeated here with the same arguments. *)
+   only appends one chat row. The bootstrap's start of the writers is local
+   to its function, so its call is repeated here with the same arguments.
+
+   A second case sends the pulse on a server that runs the operator's
+   Keepers and people's. No suite runs the maintenance tick itself, so none
+   would see a condition put around its call. *)
 
 open Alcotest
 open Masc
@@ -39,6 +43,7 @@ module Current = Keeper_memory_os_current
 module Health = Server_dashboard_http_keeper_memory_health
 
 let keeper = "cycle-keeper"
+let persons_keeper = "member-keeper"
 
 (* [provider.model] of the runtime table below. The provider is a row of the
    provider catalog, as in the other ask suites, and its endpoint is the
@@ -154,6 +159,28 @@ let turn_log_rows (config : Workspace.config) =
   |> List.length
 ;;
 
+(* A Keeper in the registry, with its metadata on disk as for a Keeper the
+   server brought up. It leaves the registry when [sw] ends. *)
+let register ~sw (config : Workspace.config) name =
+  let meta =
+    match
+      Masc_test_deps.meta_of_json_fixture
+        (`Assoc [ "name", `String name; "trace_id", `String ("trace-" ^ name) ])
+    with
+    | Ok meta -> meta
+    | Error detail -> failf "the Keeper's metadata fixture: %s" detail
+  in
+  let (_ : Keeper_registry.registry_entry) =
+    Keeper_registry.register_offline ~base_path:config.base_path name meta
+  in
+  Eio.Switch.on_release sw (fun () ->
+    Keeper_registry.For_testing.unregister ~base_path:config.base_path name);
+  (match Keeper_meta_store.replace_snapshot config meta with
+   | Ok () -> ()
+   | Error detail -> failf "the Keeper's metadata was not saved: %s" detail);
+  meta
+;;
+
 (* {1 The writer} *)
 
 (* The [writer] member of the Keeper's memory-health row, as the server
@@ -222,7 +249,7 @@ let causes ~keepers_dir =
   | Error _ -> fail "the commit log was not read"
 ;;
 
-(* {1 The case} *)
+(* {1 The cases} *)
 
 let test_a_closed_turn_is_asked_committed_and_shown () =
   Eio_main.run
@@ -306,28 +333,10 @@ let test_a_closed_turn_is_asked_committed_and_shown () =
     (List.map (fun (key : Lane.slot_key) -> key.id) lane.slots);
   check (list string) "and the registry admitted it" [] lane.unadmitted;
   check int "the question reserves the declared output" reserve lane.question.max_output_tokens;
-  (* A Keeper in the registry, with its metadata on disk as for a Keeper the
-     server brought up. *)
-  let meta =
-    match
-      Masc_test_deps.meta_of_json_fixture
-        (`Assoc [ "name", `String keeper; "trace_id", `String ("trace-" ^ keeper) ])
-    with
-    | Ok meta -> meta
-    | Error detail -> failf "the Keeper's metadata fixture: %s" detail
-  in
-  let (_ : Keeper_registry.registry_entry) =
-    Keeper_registry.register_offline ~base_path:config.base_path keeper meta
-  in
-  Eio.Switch.on_release sw (fun () ->
-    Keeper_registry.For_testing.unregister ~base_path:config.base_path keeper);
-  (match Keeper_meta_store.replace_snapshot config meta with
-   | Ok () -> ()
-   | Error detail -> failf "the Keeper's metadata was not saved: %s" detail);
-  (* The maintenance tick's pulse. *)
-  let registered = Keeper_memory_writers.registered ~base_path:config.base_path in
-  check (list string) "the pulse is for the registered Keeper" [ keeper ] registered;
-  Writers.pulse writers registered;
+  let meta = register ~sw config keeper in
+  check (list string) "the pulse is for the registered Keeper" [ keeper ]
+    (Keeper_memory_writers.registered ~base_path:config.base_path);
+  Keeper_memory_writers.pulse ~base_path:config.base_path;
   settled ~describe writers;
   check int "the writer's boot started the turn log" 1 (turn_log_rows config);
   let revision_at_start =
@@ -427,11 +436,57 @@ let test_a_closed_turn_is_asked_committed_and_shown () =
   check int "writer facts" 1 (wr |> member "memory" |> member "facts" |> to_int)
 ;;
 
+(* Every server holds the accounts of several people. The operator's Keepers
+   on it need the pulse: only the pulse comes regularly to ask a resting
+   reader again (test_librarian_writer_asks). It makes no writer for a
+   person's Keeper; the end of that Keeper's turn still does. *)
+let test_the_pulse_is_for_the_operators_keepers () =
+  Eio_main.run
+  @@ fun stdenv ->
+  Fs_compat.set_fs (Eio.Stdenv.fs stdenv);
+  let root = Unix.realpath (Filename.temp_dir "librarian-pulse-" "") in
+  Masc_test_deps.with_workspace root
+  @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root)
+  @@ fun () ->
+  Masc_test_rbac_fixture.with_fixture ~base_path:root ~operator_keepers:[ keeper ]
+  @@ fun (fixture : Masc_test_rbac_fixture.t) ->
+  Masc_test_rbac_fixture.create_person_keeper fixture ~owner:fixture.worker_user_id
+    ~keeper_id:"member" ~engine_name:persons_keeper;
+  check bool "the server holds the accounts of several people" true
+    (Runtime_account_access.is_multi_account ());
+  Eio.Switch.run
+  @@ fun sw ->
+  let config = Workspace.default_config root in
+  ignore (Workspace.init config ~agent_name:None : string);
+  let writers =
+    Keeper_memory_writers.start
+      ~sw
+      ~ask:Masc_test_deps.never_asks
+      ~ask_room:Masc_test_deps.never_makes_room
+      ~start_turn_log:(Keeper_turn_log_store_start.run config)
+      ~config
+  in
+  List.iter
+    (fun name -> ignore (register ~sw config name : Keeper_meta_contract.keeper_meta))
+    [ keeper; persons_keeper ];
+  let keepers_with_a_writer () = List.map fst (Writers.statuses writers) in
+  Masc_test_rbac_fixture.with_unreadable_zone (fun () ->
+    Keeper_memory_writers.pulse ~base_path:config.base_path);
+  check (list string) "no Keeper has one while nobody can say whose it is" []
+    (keepers_with_a_writer ());
+  Keeper_memory_writers.pulse ~base_path:config.base_path;
+  check (list string) "the pulse gives the operator's Keeper one" [ keeper ]
+    (keepers_with_a_writer ())
+;;
+
 let () =
   run "librarian_cycle_one_round"
     [ ( "cycle"
       , [ test_case "a closed turn is asked, committed and shown" `Quick
             test_a_closed_turn_is_asked_committed_and_shown
+        ; test_case "the pulse is for the operator's Keepers" `Quick
+            test_the_pulse_is_for_the_operators_keepers
         ] )
     ]
 ;;

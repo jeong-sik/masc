@@ -403,9 +403,6 @@ let keeper_arguments fixture (schema : Masc_domain.tool_schema) =
   | "masc_board_post_get" ->
       `Assoc [ ("post_id", `String (Generic.ensure_board_post fixture.generic)) ]
   | "masc_board_list" -> `Assoc [ ("limit", `Int 5) ]
-  | "masc_board_curation_read" -> `Assoc []
-  | "masc_board_curation_submit" ->
-      `Assoc [ ("rationale", `String "tool matrix curation") ]
   | "masc_board_comment" ->
       `Assoc
         [
@@ -561,16 +558,6 @@ let keeper_arguments fixture (schema : Masc_domain.tool_schema) =
           ("line", `Int 1);
           ("symbol", `String "sample");
         ]
-  | "keeper_job_start" ->
-      (* An empty argv breaks the schema's min_items, so the case refuses the
-         same way on every host. A well-formed argv would reach the Docker
-         backend: it starts a real job where Docker exists and fails as a
-         runtime failure, neither success nor refusal, where it does not. *)
-      `Assoc [ ("argv", `List []) ]
-  | "keeper_job_status" | "keeper_job_result" | "keeper_job_cancel" ->
-      (* A job id that was never issued: the reader has to look it up and
-         refuse, which says more than an argument-parse rejection would. *)
-      `Assoc [ ("job_id", `String "matrix-no-such-job") ]
   | "keeper_receipt_wait" ->
       (* The matrix bundle serves no chat execution, so the call is refused
          before anything is read, whatever it names. The id keeps the
@@ -691,7 +678,7 @@ let keeper_expectation_for_name name =
   match name with
   | "keeper_analyze_image" | "keeper_skill_validate" | "keeper_skill_publish"
   | "keeper_skill_update"
-  | "keeper_job_start" | "keeper_receipt_wait" ->
+  | "keeper_receipt_wait" ->
     Expect_refusal
   | "keeper_voice_listen" -> Expect_no_audio
   | "keeper_identity_resource" ->
@@ -724,7 +711,7 @@ let case_for_name name =
                { schema with name = runtime_name });
          expectation =
            (match runtime_name with
-            | "masc_file_upload" | "masc_file_delete" | "masc_file_list" ->
+            | "masc_file_list" ->
               Expect_missing_file_credentials
             | _ -> of_generic_expectation generic_case.expectation);
        }
@@ -739,7 +726,7 @@ let case_for_name name =
                { schema with name = runtime_name });
          expectation =
            (match runtime_name with
-            | "masc_file_upload" | "masc_file_delete" | "masc_file_list" ->
+            | "masc_file_list" ->
               Expect_missing_file_credentials
             | _ -> Expect_success_or_refusal);
        })

@@ -218,6 +218,19 @@ module Http_negotiation : sig
       advertised, else [Rejected]. *)
 end
 
+type http_reply =
+  | No_reply of string
+  | Conflicting_reply of string
+  | Selected of Yojson.Safe.t
+
+val select_http_reply :
+  ?discovery_version:string -> id:Yojson.Safe.t -> headers:(string * string) list -> string -> http_reply
+(** Distinguish a peer that did not answer the request from contradictory
+    replies for the requested id. Discovery can use absence as a reason to
+    try initialization. A conflicting reply cannot select a protocol.
+    Supply [discovery_version] only for HTTP 400 on a discovery probe. A
+    version rejection before the server read the id must name that version. *)
+
 val decode_http_response :
   id:Yojson.Safe.t -> headers:(string * string) list -> string ->
   (Yojson.Safe.t, string) result
@@ -282,6 +295,10 @@ val request_supports_form_elicitation : Yojson.Safe.t option -> bool
 (** A declared [elicitation.form] object or the protocol's empty shorthand
     supports the form mode. URL-only or malformed declarations do not. *)
 
+val request_declares_extension : string -> Yojson.Safe.t option -> bool
+(** Whether the request's own client capabilities carry [extensions.<name>]
+    as an object. A declaration on an earlier request does not count. *)
+
 module Method : sig
   (** The closed vocabulary of JSON-RPC method names this server admits,
       dispatches or gates on, decoded once from the wire string. A name
@@ -309,8 +326,7 @@ module Method : sig
     | Logging_set_level
     | Tasks_cancel
     | Tasks_get
-    | Tasks_list
-    | Tasks_result
+    | Tasks_update
     | Skills_get
     | Skills_list
     | Unknown of string
@@ -328,10 +344,13 @@ module Method : sig
   (** Whether a method may carry a resumable continuation at all. *)
 
   val continuation_kind : t -> continuation_kind
+
   val is_async_request : t -> bool
   (** Methods the stdio loop serves through its async request path. *)
+
   val is_seat_allowed : t -> bool
   (** Methods reachable through the seat door. *)
+
   val is_modern_only : t -> bool
   (** Methods that require stateless protocol metadata of themselves. *)
 end

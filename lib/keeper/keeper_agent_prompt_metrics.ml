@@ -304,11 +304,12 @@ let build_prompt_metrics_with_sanitizer ~sanitize
   }
 
 let build_prompt_metrics ~system_prompt ~dynamic_context ~user_message =
-  build_prompt_metrics_with_sanitizer
-    ~sanitize:Inference_utils.sanitize_text_utf8
-    ~system_prompt
-    ~dynamic_context
-    ~user_message
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    build_prompt_metrics_with_sanitizer
+      ~sanitize:Inference_utils.sanitize_text_utf8
+      ~system_prompt
+      ~dynamic_context
+      ~user_message)
 
 module For_testing = struct
   let build_prompt_metrics_with_sanitizer = build_prompt_metrics_with_sanitizer

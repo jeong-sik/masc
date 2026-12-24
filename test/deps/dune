@@ -27,6 +27,11 @@
  (name test_file_fixture)
  (modules test_file_fixture))
 
+(library
+ (name closed_turns_fixture)
+ (modules closed_turns_fixture)
+ (libraries masc masc.agent_core))
+
 ; Slack's ID tokens for the Slack link tests: one RSA key for the run.
 (library
  (name slack_id_token_fixture)
@@ -97,7 +102,6 @@
   (re_export masc_eio_context)
   ; Pool unit tests need access to Pool module.
   (re_export masc.http_client)
-  (re_export masc.discovery_cache)
   (re_export masc.embedded_config)
   (re_export masc.json_field)
   (re_export masc.keeper_cost_coverage)
@@ -112,8 +116,6 @@
   (re_export masc.otel_spans)
   (re_export masc.otel_metric_store)
   (re_export masc.telemetry_coverage_gap)
-  (re_export masc.telemetry_unified)
-  (re_export masc.telemetry_unified_source)
   (re_export masc.types_boundary)
   (re_export masc.voice_bridge_core)
   (re_export masc.voice_config)
@@ -137,8 +139,6 @@
   (re_export masc.host_config)
   ;; Dashboard_eval_feed leaf module sub-library.
   (re_export masc.dashboard_eval_feed)
-  ;; Tool_call_quality_benchmark family sub-library.
-  (re_export masc.tool_call_quality_benchmark)
   (re_export masc.keeper_runtime)
   (re_export masc.keeper_chat_delivery_identity)
   (re_export masc.keeper_operation_identity)
@@ -195,7 +195,6 @@
   (re_export masc.auth)
   (re_export masc.fd_accountant)
   (re_export masc.tool_schemas)
-  (re_export masc.tool_schemas_specs)
   (re_export masc.tool_catalog_surfaces)
   (re_export masc.config_dir_resolver)
   ;; Runtime_name leaf extracted to lib/runtime_id/.

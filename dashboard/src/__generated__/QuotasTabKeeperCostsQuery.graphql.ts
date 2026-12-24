@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<ea21dff6f77e10c1785a3b2a3e4035c6>>
- * @relayHash 21467607d38a72ce15f089b46191e6d5
+ * @generated SignedSource<<7399cce285a88fb336ae2369ffffb42f>>
+ * @relayHash 81ca0bca7aee83063ca7a1213a686008
  * @lightSyntaxTransform
  */
 
@@ -8,9 +8,10 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID d1e2b8e53bd69c2ce6305a2c210ab72b062c5d6d91c2f67f9b8e3a3bc89d6549
+// @relayRequestID 1822b1315b785d57e5ae9718a3b515fb4229edd44dd170c8808c22c22d5fa092
 
 import { ConcreteRequest } from 'relay-runtime';
+export type KeeperCostRecordsRead = "COMPLETE" | "FAILED" | "PARTIAL" | "%future added value";
 export type QuotasTabKeeperCostsQuery$variables = {
   windowMinutes: number;
 };
@@ -23,6 +24,7 @@ export type QuotasTabKeeperCostsQuery$data = {
         readonly unreported: number;
       };
       readonly keeperName: string;
+      readonly recordsRead: KeeperCostRecordsRead;
       readonly sampleCount: number;
       readonly tokensSamples: {
         readonly reported: number;
@@ -95,6 +97,13 @@ v2 = [
             "args": null,
             "kind": "ScalarField",
             "name": "keeperName",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "recordsRead",
             "storageKey": null
           },
           {
@@ -174,16 +183,16 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "21467607d38a72ce15f089b46191e6d5",
-    "id": "d1e2b8e53bd69c2ce6305a2c210ab72b062c5d6d91c2f67f9b8e3a3bc89d6549",
+    "cacheID": "81ca0bca7aee83063ca7a1213a686008",
+    "id": "1822b1315b785d57e5ae9718a3b515fb4229edd44dd170c8808c22c22d5fa092",
     "metadata": {},
     "name": "QuotasTabKeeperCostsQuery",
     "operationKind": "query",
-    "text": "query QuotasTabKeeperCostsQuery(\n  $windowMinutes: Int!\n) {\n  keeperCosts(windowMinutes: $windowMinutes) {\n    windowMinutes\n    generatedAt\n    keepers {\n      keeperName\n      sampleCount\n      totalTokens\n      totalCostUsd\n      tokensSamples {\n        reported\n      }\n      costSamples {\n        reported\n        unreported\n      }\n    }\n  }\n}\n"
+    "text": "query QuotasTabKeeperCostsQuery(\n  $windowMinutes: Int!\n) {\n  keeperCosts(windowMinutes: $windowMinutes) {\n    windowMinutes\n    generatedAt\n    keepers {\n      keeperName\n      recordsRead\n      sampleCount\n      totalTokens\n      totalCostUsd\n      tokensSamples {\n        reported\n      }\n      costSamples {\n        reported\n        unreported\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "643464c6eb1f3cdf3f18182c2639d88a";
+(node as any).hash = "2a759562b402bbbd42781be297a216d0";
 
 export default node;

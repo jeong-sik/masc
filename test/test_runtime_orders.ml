@@ -662,7 +662,7 @@ let test_a_job_that_names_no_model_follows_the_default_order () =
        ^ order [ opus; own ]
        ^ order ~id:"night" [ own ]
        ^ Printf.sprintf "[%s]\nmax_output_tokens = 8000\n" librarian
-       ^ "[runtime.exact_output_lanes.candle_appraiser]\nenabled = false\n"
+       ^ "[runtime.exact_output_lanes.candle_appraiser]\nenabled = false\nthinking = false\n"
        ^ "[runtime.addon_exact_lanes.quiz.grade]\n"
        ^ listing "runtime.exact_output_lanes.verifier_exact" [ own ])
   in
@@ -683,7 +683,8 @@ let test_a_job_that_names_no_model_follows_the_default_order () =
           Schema.exact_lane_key job.owner, Schema.follows_default job, job.slot_ids)
        config.exact_output_lane_decls
      |> List.sort compare);
-  check bool "one turned off stays off" false (job config "candle_appraiser").enabled;
+  check bool "one turned off stays off, whatever its table says of thinking" false
+    (job config "candle_appraiser").enabled;
   check (option int) "a limit is the job's own" (Some 8000)
     (job config "librarian_exact").max_output_tokens;
   check

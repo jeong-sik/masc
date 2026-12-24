@@ -337,8 +337,9 @@ let admit zone ~name ~hex =
   user_id, namespace
 ;;
 
-(* The Runtime that asks the account of the person for [model]. *)
-let runtime_on zone ~name ~user_id ~account ~model =
+(* The Runtime that asks the account of the person for [model], at [effort] when
+   the person chose one. *)
+let runtime_on ?effort zone ~name ~user_id ~account ~model =
   let runtime_id = get (Runtime_id.of_string (Provider_account_id.to_string account ^ "." ^ model)) in
   (match
      Authz_runtime.make
@@ -346,12 +347,12 @@ let runtime_on zone ~name ~user_id ~account ~model =
        ~user_id
        ~provider_account_id:account
        ~runtime_id
-       ~asked:{ Authz_runtime_event.model; effort = None; thinking = None }
+       ~asked:{ Authz_runtime_event.model; effort; thinking = None }
        ~self_effects:Effect.(Set.of_list [ Read_state; Invoke_model; Use_tool ])
        ~draw:(fun () -> "grant-" ^ name)
    with
    | Ok (_ : Grant_id.t) -> ()
-   | Error error -> Alcotest.fail (Authz_runtime.error_detail error));
+   | Error error -> Alcotest.fail (Authz_write.error_detail error));
   runtime_id
 ;;
 
@@ -359,7 +360,7 @@ let runtime_on zone ~name ~user_id ~account ~model =
    [integration], whose login receipt names that integration, and makes the
    Runtime of [model] on it. The id of the account is the id of its login,
    which has the shape of a generated token. *)
-let join zone ~base_path ~name ~hex ~integration ~client ~model =
+let join ?effort zone ~base_path ~name ~hex ~integration ~client ~model =
   let user_id, namespace = admit zone ~name ~hex in
   let account = get (Provider_account_id.of_string (String.make 64 hex)) in
   login_home
@@ -387,7 +388,7 @@ let join zone ~base_path ~name ~hex ~integration ~client ~model =
    with
    | Ok () -> ()
    | Error (Receipt.Not_found | Receipt.Unavailable) -> Alcotest.fail "the login receipt was not saved");
-  let runtime_id = runtime_on zone ~name ~user_id ~account ~model in
+  let runtime_id = runtime_on ?effort zone ~name ~user_id ~account ~model in
   { person = { Login.zone; user_id; namespace }; account_id = Provider_account_id.to_string account }, runtime_id
 ;;
 
@@ -578,8 +579,9 @@ let test_turn () =
           (Filename.concat config Config_dir_resolver.runtime_toml_filename)
           (fun out -> output_string out (runtime_toml ~claude ~codex));
         let alice, alice_runtime =
-          join zone ~base_path ~name:"alice" ~hex:'a' ~integration:"claude_code"
-            ~client:Runtime_setup_login_client.Claude ~model:"claude-sonnet-5"
+          join ~effort:Llm_provider.Reasoning_effort.High zone ~base_path ~name:"alice" ~hex:'a'
+            ~integration:"claude_code" ~client:Runtime_setup_login_client.Claude
+            ~model:"claude-sonnet-5"
         in
         (* The stream of a person's connection allows no origin (issue
            #51421); the operator's stream reflects only origins admitted by
@@ -699,7 +701,8 @@ let test_turn () =
                 String.equal offer.integration_id id)
               offered
           with
-          | Some offer -> offer.models
+          | Some offer ->
+            List.map (fun (offered : Server_person_integrations.model) -> offered.model) offer.models
           | None -> Alcotest.failf "%s is not offered" id
         in
         let of_claude = models_of "claude_code" in
@@ -834,7 +837,7 @@ let test_turn () =
            [ Server_person_integrations.Access_unpublished ]
            (Server_person_integrations.start_notes
               [ provider
-                  ~models:[ "claude-sonnet-5" ]
+                  ~models:[ { model = "claude-sonnet-5"; efforts = None; thinking_switch = false } ]
                   ~calls:
                     (Server_person_integrations.Refused Runtime_account_access.Native_unpublished)
               ; provider ~models:[] ~calls:Server_person_integrations.Allowed
@@ -1016,6 +1019,10 @@ let test_turn () =
           (text_of (seen claude) "prompt");
         Alcotest.(check string) "with her message" "hello" (text_of first "prompt");
         Alcotest.(check (option string))
+          "at the effort she chose"
+          (Some "high")
+          (after "--effort" (args_of first));
+        Alcotest.(check (option string))
           "with no built-in tool but the lookup"
           (Some "ToolSearch")
           (after "--tools" (args_of first));
@@ -1090,7 +1097,7 @@ let test_turn () =
           (reply alice (body ~keeper:"keeper-bob" ~message:"hello"));
         check_reply
           "her Keeper with no Runtime"
-          (409, {|{"error":"The Keeper has no Runtime. Give it one of yours first.","code":"keeper_has_no_runtime"}|})
+          (409, {|{"error":"The Keeper has no model. Give it one of yours first.","code":"keeper_has_no_runtime"}|})
           (reply alice (body ~keeper:"keeper-alice-idle" ~message:"hello"));
         check_reply
           "a blank message"
@@ -1158,7 +1165,7 @@ let test_turn () =
           (fst refused_meanwhile);
         check_reply
           "a turn while another runs on the account"
-          (409, {|{"error":"A call of the account of this Keeper's Runtime is running. Try again when it ends.","code":"account_call_running"}|})
+          (409, {|{"error":"A call of the account of this Keeper's model is running. Try again when it ends.","code":"account_call_running"}|})
           busy;
         Alcotest.(check int) "the first turn answers" 200 (fst held);
         Alcotest.(check string) "the first turn's message" "first" (text_of (seen claude) "prompt");
@@ -1505,7 +1512,7 @@ let test_turn () =
         check_reply
           "the read of a record with a half written row"
           ( 503
-          , {|{"error":"A stopped server left the last row of the conversation record half written. A new conversation of the Keeper cuts the row, and so does its next turn on a Claude Code Runtime.","code":"conversation_row_half_written"}|}
+          , {|{"error":"A stopped server left the last row of the conversation record half written. A new conversation of the Keeper cuts the row, and so does its next turn on a model of Claude Code.","code":"conversation_row_half_written"}|}
           )
           (read alice [ "keeper_id", "keeper-alice" ]);
         Alcotest.(check string)
@@ -2391,6 +2398,10 @@ tools-support = false
 [runtime.services.openrouter.models."anthropic/claude-sonnet-5-high"]
 max-context = 200000
 tools-support = true
+
+[runtime.services.openrouter.models."house/toolless"]
+max-context = 200000
+tools-support = false
 |}
               port
           in
@@ -2405,13 +2416,21 @@ tools-support = true
                (fun (i : Server_person_integrations.integration) ->
                   i.integration_id, (i.takes_login, i.takes_key))
                integrations);
-          Alcotest.(check bool)
-            "the model the check below passes with is offered, whatever the file says of its tools"
-            true
-            (List.exists
-               (fun (i : Server_person_integrations.integration) ->
-                  List.mem "anthropic/claude-sonnet-5" i.models)
-               integrations);
+          let toolless = "house/toolless" in
+          Alcotest.(check (list bool))
+            "the model the check below passes with is offered, whatever the file says of its tools, \
+             and not the one it refuses for calling none"
+            [ true; false ]
+            (List.map
+               (fun model ->
+                  List.exists
+                    (fun (i : Server_person_integrations.integration) ->
+                      List.exists
+                        (fun (offered : Server_person_integrations.model) ->
+                          String.equal offered.model model)
+                        i.models)
+                    integrations)
+               [ "anthropic/claude-sonnet-5"; toolless ]);
           let reg_reply =
             Server_key_account.register
               ~person:dave.person
@@ -2503,17 +2522,23 @@ tools-support = true
               then Some runtime.asked
               else None)
           in
-          let refused_unasked label body =
+          let unasked label body is_refusal =
             let calls = List.length !observed_requests and before = recorded () in
-            (match run_verify body with
-             | `Assoc fields -> Alcotest.(check bool) label true (List.mem_assoc "error" fields)
-             | _ -> Alcotest.fail "expected assoc verify response");
+            Alcotest.(check bool) label true (is_refusal (run_verify body));
             Alcotest.(check int) (label ^ ": the account is not called") calls (List.length !observed_requests);
             Alcotest.(check bool) (label ^ ": nothing is recorded") true (recorded () = before)
+          in
+          let refused_unasked label body =
+            unasked label body (function
+              | `Assoc fields -> List.mem_assoc "error" fields
+              | _ -> Alcotest.fail "expected assoc verify response")
           in
           refused_unasked
             "an effort the model does not take"
             (asks "anthropic/claude-sonnet-5" (`String "ultra"));
+          unasked "a model that calls no tool" (asks toolless `Null) (fun answer ->
+            Yojson.Safe.Util.(answer |> member "verification" |> member "failure" |> member "code")
+            = `String "tools_not_declared");
           let verify_body = asks "anthropic/claude-sonnet-5" (`String "high") in
           let v401 = run_verify verify_body in
           (match v401 with

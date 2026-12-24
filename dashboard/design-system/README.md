@@ -23,7 +23,7 @@
   - **Candle Brass** (`--brass-1`, 74°) reserved for domain-active states (Candle economy, live Hearth, staged changes).
   - **5 disjoint status hues** (`ok` 152°, `warn` 95°, `err` 24°, `info` 238°, `stalled` 310°) + neutral `idle`.
   - **12-slot Keeper spectrum** (`--k-1..12`, 30° stride) always paired with 2-letter sigils (`<KeeperBadge>`).
-- **4px spacing grid**: `--sp-0` (`2px`) and `--sp-1..6` (`4, 8, 12, 16, 24, 32px`), enforced across stylesheets by `tokens/source.test.ts`.
+- **4px spacing grid**: `--sp-0` (`2px`) and `--sp-1..6` (`4, 8, 12, 16, 24, 32px`).
 - **44px mobile touch targets**: While `.ap-shell[data-mobile="true"]` is on the page (`body:has(...)`, so dialogs portaled to body count too), interactive operator controls enforce `--mobile-touch-target-min: 44px` and `touch-action: manipulation`, invariant across density settings. Every button and select in a modal dialog takes the floor, and a button named only by `aria-label` is 44px wide.
 - **Reduced motion**: Honors both `@media (prefers-reduced-motion: reduce)` and explicit user preference `:root[data-reduce-motion="on"]`.
 
@@ -62,7 +62,7 @@ dashboard/design-system/
 ├─ tokens/
 │  ├─ source.ts              ← SSOT: raw + semantic + themes
 │  ├─ build.ts               ← codegen driver (`pnpm --dir dashboard tokens:build`)
-│  ├─ source.test.ts         ← hex-free, duplicate-free, and 4px grid enforcement tests
+│  ├─ source.test.ts         ← token names are valid and unique
 │  └─ build/tokens.json      ← generated DTCG 2025.10 artifact
 ├─ headless-core/            ← framework-agnostic FocusScope, KeyboardShortcutManager, LayeredOverlay
 └─ headless-react/           ← React hook adapters (`useFocusScope`, `useKeyboardShortcut`, `useLayeredOverlay`)

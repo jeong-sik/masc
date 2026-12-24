@@ -1,6 +1,6 @@
-(** Keeper lifecycle event SSOT — see [.ml] header for context.
-
-    Issue #8575. *)
+(** The [event] names of a Keeper lifecycle event: {!to_string} of each of
+    {!all_custom_events}, and {!Keeper_state_machine.phase_to_string} of a phase
+    sent as {!Phase_event}. *)
 
 type t =
   | Started
@@ -27,11 +27,3 @@ type lifecycle_event =
 val lifecycle_event_to_string : lifecycle_event -> string
 val lifecycle_event_phase :
   lifecycle_event -> Keeper_state_machine.phase option
-
-val lifecycle_event_of_wire :
-  event:string ->
-  phase:string option ->
-  lifecycle_event option
-(** Decode the exact current event-bus contract. Custom events may omit phase;
-    phase events require matching [event] and [phase] labels. Unknown or
-    inconsistent payloads fail closed. *)

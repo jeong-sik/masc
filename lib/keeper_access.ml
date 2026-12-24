@@ -78,25 +78,11 @@ let operator_keepers_shared () =
   | Some Runtime_keeper_readers.Admins | None -> false
 ;;
 
-(* A person acts while active and not held by a revocation the store gave up:
-   a held person uses neither their session nor their PAT. *)
-let person_acts (state : Authz_state.t) user_id =
-  Authz_principal_state.is_active state.Authz_state.principals user_id
-  &&
-  match
-    Authz_state.revocation
-      state
-      (Authz_records.Subject.Principal (Authz_types.Principal.Human user_id))
-  with
-  | Authz_records.Revocation_state.Not_pending -> true
-  | Authz_records.Revocation_state.Pending -> false
-;;
-
 (* A Person Keeper is in the shared pool while its owner put it there and the
    owner acts (D6). *)
 let shared_by_its_owner ~state ~owner ~keeper_id =
   match Authz_keeper_state.find state.Authz_state.keepers ~owner keeper_id with
-  | Some { Authz_keeper_state.readers = Authz_keeper_event.Shared_pool; _ } -> person_acts state owner
+  | Some { Authz_keeper_state.readers = Authz_keeper_event.Shared_pool; _ } -> Authz_state.acts state owner
   | Some { Authz_keeper_state.readers = Authz_keeper_event.Owner_only; _ } | None -> false
 ;;
 
@@ -164,7 +150,7 @@ let check_person_turn ~state ~turn_keeper ~scope ~keeper =
   | Some Authz_keeper_state.Operator | None -> false
   | Some (Authz_keeper_state.Person (owner, (_ : Authz_types.Keeper_id.t))) ->
     let owner_reads_state () = holds_read_state (asker_of_person state owner) in
-    person_acts state owner
+    Authz_state.acts state owner
     &&
     (match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
      | None -> false
@@ -214,7 +200,7 @@ let check ~state ~caller ~scope ~keeper =
   | Slack_linked_person person ->
     (* A session of a person who does not act is refused before any route
        ([Authz_browser_session.authenticate]). *)
-    person_acts state person
+    Authz_state.acts state person
     && check_authenticated ~state ~caller:(asker_of_person state person) ~scope ~keeper
 ;;
 
@@ -366,7 +352,7 @@ let caller_of_keeper_turn keeper_name =
        (match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper_name with
         | Some Authz_keeper_state.Operator -> Operator_keeper_turn
         | Some (Authz_keeper_state.Person (owner, (_ : Authz_types.Keeper_id.t))) ->
-          if person_acts state owner
+          if Authz_state.acts state owner
           then (
             match Authz_types.Engine_name.of_string keeper_name with
             | Ok en -> Person_keeper_turn en

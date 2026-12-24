@@ -28,7 +28,7 @@ let warn_ignored_config_root_full_catalogs
     if Option.is_some (existing_file path)
     then
       Log.Misc.warn
-        "model_catalog: ignoring retired config-root full catalog %s; the AGENT_CORE embedded catalog is the only place a provider or model fact is written"
+        "model_catalog: ignoring retired config-root full catalog %s; only the catalog built into AGENT_CORE is read"
         path)
 
 (* A config-load failure (runtime.toml) must not be reported
@@ -100,20 +100,18 @@ let require_explicit_mandatory_exact_output_lanes lanes =
              |> String.concat "; ")))
 ;;
 
-(* The lanes of the loaded runtime.toml, refused when a mandatory one is
-   unusable, and the catalog the loaded runtimes give them. Boot publishes from
-   these; the deployment preflight only asks whether it could. *)
-let exact_output_lanes_and_catalog () =
-  let lanes = Runtime.jobs () in
+(* The catalog the runtimes of a runtime.toml give its lanes, refused when a
+   mandatory lane is unusable. Boot publishes from it; the deployment preflight
+   and the preview of a save only ask whether it could. *)
+let exact_output_catalog ~runtimes ~turned_off_ids lanes =
   require_explicit_mandatory_exact_output_lanes lanes;
-  let runtimes = Runtime.get_runtimes () in
   match
     Runtime.exact_output_resolver_catalog
-      ~turned_off_ids:(Runtime.turned_off_ids ())
+      ~turned_off_ids
       ~exact_output_lane_decls:lanes
       runtimes
   with
-  | Ok catalog -> lanes, catalog, runtimes
+  | Ok catalog -> catalog
   | Error refusal ->
     raise
       (Env_config_core.Config_error
@@ -146,7 +144,11 @@ let exact_output_registry_refused detail =
 ;;
 
 let publish_exact_output_registry () =
-  let lanes, catalog, runtimes = exact_output_lanes_and_catalog () in
+  let lanes = Runtime.jobs () in
+  let runtimes = Runtime.get_runtimes () in
+  let catalog =
+    exact_output_catalog ~runtimes ~turned_off_ids:(Runtime.turned_off_ids ()) lanes
+  in
   (* Logged before the registry is published, so it is said even when
      publication fails. *)
   Runtime.warn_exact_slot_degradation catalog.Runtime.catalog_exact_slots;
@@ -156,7 +158,7 @@ let publish_exact_output_registry () =
       ~runtime_observations:(Runtime.exact_output_runtime_observations runtimes)
       ~required_lane_ids:Standalone_lane.required_ids
       ~excused_lane_ids:(exact_output_excused_lane_ids catalog)
-      ~cli_runtime_ids:(Runtime.exact_output_cli_runtime_ids runtimes)
+      ~cli_runtime_ids:catalog.Runtime.catalog_cli_runtime_ids
       ~lanes
       resolver_snapshot
   with
@@ -172,14 +174,27 @@ let publish_exact_output_registry () =
       catalog.Runtime.catalog_description
 ;;
 
-let check_exact_output_registry () =
-  let lanes, catalog, runtimes = exact_output_lanes_and_catalog () in
+(* Without it the Keepers still talk, and the internal jobs do not run. *)
+let publish_exact_output_registry_or_warn () =
+  match publish_exact_output_registry () with
+  | () -> Ok ()
+  | exception Env_config_core.Config_error reason ->
+    Log.Server.warn
+      "Exact-output authority unavailable: %s. Conversational runtime remains available. Configure internal lanes to enable affected features."
+      reason;
+    Error reason
+;;
+
+(* The slots a registry published from these would go without, in words. Raises
+   what publishing it would. *)
+let exact_slots_left_out ~runtimes ~turned_off_ids ~lanes =
+  let catalog = exact_output_catalog ~runtimes ~turned_off_ids lanes in
   let resolver_snapshot = exact_output_resolver_snapshot catalog in
   match
     Runtime_exact_output_registry.check_publication
       ~required_lane_ids:Standalone_lane.required_ids
       ~excused_lane_ids:(exact_output_excused_lane_ids catalog)
-      ~cli_runtime_ids:(Runtime.exact_output_cli_runtime_ids runtimes)
+      ~cli_runtime_ids:catalog.Runtime.catalog_cli_runtime_ids
       ~lanes
       resolver_snapshot
   with
@@ -188,20 +203,37 @@ let check_exact_output_registry () =
       (exact_output_registry_refused
          (Runtime_exact_output_registry.publication_error_to_string error))
   | Ok rejected ->
-    (* Boot publishes without these slots and keeps serving, so a running
-       server is not stopped by one line of config. An install is refused
-       instead: the lane would be shorter than runtime.toml says. A slot the
-       file turns off is shorter on purpose and has no refusal. *)
-    (match
-       Runtime.rejected_exact_slot_refusals
-         ~runtimes
-         ~turned_off_ids:catalog.Runtime.catalog_turned_off_ids
-         ~gaps:catalog.Runtime.catalog_exact_slots.Runtime_config_error.gaps
-         resolver_snapshot
-         rejected
-     with
-     | [] -> ()
-     | refusals -> raise (exact_output_registry_refused (String.concat "; " refusals)))
+    Runtime.rejected_exact_slot_refusals
+      ~runtimes
+      ~turned_off_ids:catalog.Runtime.catalog_turned_off_ids
+      ~gaps:catalog.Runtime.catalog_exact_slots.Runtime_config_error.gaps
+      resolver_snapshot
+      rejected
+;;
+
+(* Boot publishes without these slots and keeps serving, so a running server is
+   not stopped by one line of config. An install is refused instead: the lane
+   would be shorter than runtime.toml says. A slot the file turns off is shorter
+   on purpose and has no refusal. *)
+let check_exact_output_registry () =
+  match
+    exact_slots_left_out
+      ~runtimes:(Runtime.get_runtimes ())
+      ~turned_off_ids:(Runtime.turned_off_ids ())
+      ~lanes:(Runtime.jobs ())
+  with
+  | [] -> ()
+  | refusals -> raise (exact_output_registry_refused (String.concat "; " refusals))
+;;
+
+let first_registry : Runtime.first_registry =
+  { left_out =
+      (fun ~runtimes ~turned_off_ids ~lanes ->
+        match exact_slots_left_out ~runtimes ~turned_off_ids ~lanes with
+        | slots -> Ok slots
+        | exception Env_config_core.Config_error reason -> Error reason)
+  ; publish = publish_exact_output_registry_or_warn
+  }
 ;;
 
 let install_domain_pool_references ?read domain_pool =
@@ -686,37 +718,22 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
       threshold.value
       (source_to_string threshold.source));
   Keeper_task_owner_backend.install_hooks ();
-  Server_dashboard_http_execution_surfaces.install_task_mutation_cache_invalidation
-    ~invalidate_full_health_snapshot:
-      Server_routes_http_runtime.invalidate_full_health_snapshot
-    ();
   Server_dashboard_http.install_goal_projection_observer ();
   Server_gate_connector_broadcast.install ~sw;
   External_activity_capture.install ~sw;
   Keeper_lifecycle_reservation.install_reopen_observer Keeper_fork_workspace.owner_changed;
-  Keeper_registry.install_state_change_observer (fun ~base_path change ->
-    (match change with
-     | Membership_changed | Lifecycle_phase_changed -> Keeper_fork_workspace.owner_changed ~base_path
-     | Failure_reason_changed -> ());
-    Server_routes_http_runtime.invalidate_full_health_snapshot_for_registry_change ~base_path change);
+  Keeper_registry.install_state_change_observer Keeper_fork_workspace.owner_changed;
   Keeper_registry_broadcast.install_before_composite_changed
     Server_dashboard_http_keeper_api_types.invalidate_keeper_composite_cache;
   Keeper_gate_broadcast.install_before_gate_changed
     Server_dashboard_http.invalidate_gate_snapshots;
-  Keeper_waiting_inventory_broadcast.install_health_change_observer
-    Server_routes_http_runtime.invalidate_full_health_snapshot_for_workspace;
   Server_schedule_invalidation.start ~sw ~mono_clock;
   Server_runtime_assignment_broadcast.install ~sw;
   Server_runtime_config_broadcast.install ~sw;
   Server_candle_broadcast.install ();
-  Operator_pending_confirm.install_change_observer
-    Server_routes_http_runtime.invalidate_full_health_snapshot_for_workspace;
-  Keeper_owner.install_state_change_observer
-    Server_routes_http_runtime.invalidate_full_health_snapshot;
   Server_keeper_event_queue_broadcast.install ~sw;
   Skill_catalog_snapshot_service.install_publication_observer
-    (Server_skill_catalog_broadcast.publication_observer
-       ~invalidate_full_health:Server_routes_http_runtime.invalidate_full_health_snapshot);
+    Server_skill_catalog_broadcast.announce;
   let state =
     Mcp_eio.create_state_eio ~sw ~proc_mgr ~fs ~clock
       ~mono_clock ~net
@@ -738,11 +755,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   Lane_inventory.install ();
   Server_memory_health_broadcast.install ~sw ~mono_clock ~config;
   Server_dashboard_http_keeper_memory_health.install ~sw ();
-  let report_source_health _ =
-    Server_routes_http_runtime.invalidate_full_health_snapshot ();
-    Dashboard_observation_commit.process_written `Health
-  in
-  Server_rocq_source_events.start ~sw ~mono_clock ~report:report_source_health;
+  Server_rocq_source_events.start ~sw ~mono_clock;
   Eval_calibration.install_written_observer (fun ~base_path ->
     Graphql_api.invalidate_harness_health_cache ~base_path ();
     Workspace_dataset_event.announce Workspace_dataset_event.Harness_verdicts);
@@ -753,6 +766,13 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
      active. A heartbeat that moves only last_seen changes neither. *)
   Workspace_agent_record.install_rows_changed_observer (fun _ ->
     Workspace_dataset_event.announce Workspace_dataset_event.Clients);
+  (* The rack lists the Keepers whose Slack guests no patch lets in. The zone
+     calls this under its lock, so no external callback runs here. *)
+  let connector_paths_changed () =
+    Workspace_dataset_event.announce_to_observer_sessions Workspace_dataset_event.Patchbay
+  in
+  Eio.Switch.on_release sw (Patchbay_runtime.subscribe_connector_paths_changed connector_paths_changed);
+  Eio.Fiber.fork_daemon ~sw (fun () -> Slack_apps.watch_installations connector_paths_changed);
   let path_diagnostics =
     Server_base_path_diagnostics.detect
       ?input_base_path
@@ -821,7 +841,7 @@ type owner_initialization_error =
   | Domain_budget_exceeded of Domain_budget.error
   | Keeper_config_recovery_failed of Keeper_config_journal.report
   | Run_registry_already_installed of
-      [ `Exact_lane | `Fusion | `Goal_verification | `Verification ]
+      [ `Exact_lane | `Goal_verification | `Verification ]
   | Account_access_already_published
   | Keeper_persistence_preparation_failed of
       Server_bootstrap_loops.keeper_persistence_prepare_error
@@ -871,8 +891,6 @@ let owner_initialization_error_to_string = function
       | No_journal | Recovered_rolled_back _ -> "recovery completion was not accepted"
     in
     "keeper configuration recovery failed: " ^ detail
-  | Run_registry_already_installed `Fusion ->
-    "Fusion run registry already has a process owner"
   | Run_registry_already_installed `Verification ->
     "Verification run registry already has a process owner"
   | Run_registry_already_installed `Goal_verification ->
@@ -1004,16 +1022,6 @@ let initialize_owner_state_blocking
    | Journal_corrupt _ | Recovery_failed _ ->
      raise (Owner_initialization_failed (Keeper_config_recovery_failed recovery)));
   let masc_dir = Common.masc_dir_from_base_path ~base_path in
-  let fusion_registry =
-    Filename.concat masc_dir Fusion_run_registry.storage_filename
-    |> Fusion_run_registry.replay
-  in
-  (match Fusion_run_registry.install_global fusion_registry with
-   | Ok () -> ()
-   | Error Fusion_run_registry.Already_installed ->
-     raise
-       (Owner_initialization_failed
-          (Run_registry_already_installed `Fusion)));
   let verification_registry =
     Filename.concat masc_dir Verification_run_registry.storage_filename
     |> Verification_run_registry.replay
@@ -1052,7 +1060,6 @@ let initialize_owner_state_blocking
      [Workspace.default_config_uncached] constructs its backend, otherwise the
      config record says canonical while its backend still follows an alias. *)
   Adopted_workspace.adopt base_path;
-  Discovery_cache.set_env ~sw ~clock ~net;
   Gc_sampler.run ~sw ~clock ~interval:30.0;
   (* The activity-events parse cache alongside the heap gauges: it is retained
      for the life of each day file, so its size is a steady state rather than
@@ -1230,12 +1237,9 @@ let initialize_owner_state_blocking
           ~source_text:runtime_config_observation.Runtime.source_text)));
   (match runtime_initialization, runtime_config_path with
    | Ok _, Some _ ->
-     (try publish_exact_output_registry () with
-      | Env_config_core.Config_error reason ->
-        Log.Server.warn
-          "Exact-output authority unavailable: %s. Conversational runtime remains available. Configure internal lanes to enable affected features."
-          reason)
+     ignore (publish_exact_output_registry_or_warn () : (unit, string) result)
    | Error _, _ | Ok _, None -> ());
+  Runtime.install_first_registry first_registry;
   let t1 = Eio.Time.now clock in
   Log.Server.info "State created (runtime state) in %.1fs" (t1 -. t0);
   bootstrap_server_state_blocking state;
@@ -1641,7 +1645,6 @@ let claim_and_start_keeper_persistence
       ~access
       ~sw
       ~clock
-      ~mono_clock
       ~net
       ~proc_mgr
       state
@@ -1704,11 +1707,8 @@ let claim_and_start_keeper_persistence
   try
     Server_bootstrap_loops.start_keeper_loops
       ~claimed_persistence
-      ~invalidate_full_health_snapshot:
-        Server_routes_http_runtime.invalidate_full_health_snapshot
       ~sw
       ~clock
-      ~mono_clock
       ~net
       ~proc_mgr
       state
@@ -1750,73 +1750,6 @@ let start_goal_verifier ~sw ~clock (state : Mcp_server.server_state) =
   Goal_criterion_agent.start ~sw ~clock ~config:(Mcp_server.workspace_config state);
   Goal_verification_agent.start ~sw ~clock ~config:(Mcp_server.workspace_config state)
 
-let resume_model_configuration () =
-  match Runtime.config_path () with
-  | None ->
-    Error
-      (Server_model_setup_resume.Configuration_unavailable
-         { detail = "this workspace has no runtime.toml path" })
-  | Some path ->
-    let resumed = Runtime.with_config_lock ~runtime_config_path:path (fun () ->
-      let initialized =
-        Runtime.init_default_degraded_report ~config_path:path
-        |> Result.map_error Runtime.strict_init_error_to_string
-      in
-      match initialized with
-      | Error detail ->
-        (* A running runtime stays as it is. While setup is still required,
-           the cause an operator reads becomes this attempt's cause, so a
-           fixed boot error is not reported after a different one replaced it. *)
-        if Runtime_startup_state.requires_setup () then
-          Runtime_startup_state.set
-            (Runtime_startup_state.Setup_required
-               (Runtime_startup_state.Config_invalid { detail }));
-        Error detail
-      | Ok _ ->
-        let registry_published =
-          try publish_exact_output_registry (); true
-          with Env_config_core.Config_error _ -> false
-        in
-        let withdrawn =
-          if registry_published then Ok ()
-          else Runtime.unpublish_exact_output_registry ()
-        in
-        match withdrawn with
-        | Error _ -> Error "authority publication busy"
-        | Ok () ->
-          Runtime_startup_state.set Available;
-          Server_routes_http_runtime.invalidate_full_health_snapshot ();
-          let authority_available =
-            registry_published
-            && (match Runtime.verifier_exact_lane_readiness () with
-                | Ok [] -> true
-                | Ok (_ :: _ as rejections) ->
-                  (* The authority starts, but on fewer slots than runtime.toml
-                     declares. Say so where the decision is made, not only in
-                     the publication report. *)
-                  Log.Server.warn
-                    "exact_output: completion authority starts on a short lane %S: %s"
-                    (Standalone_lane.to_id Standalone_lane.Verifier)
-                    (String.concat
-                       "; "
-                       (List.map
-                          Runtime.verifier_slot_rejection_to_string
-                          rejections));
-                  true
-                | Error detail ->
-                  Log.Server.warn
-                    "exact_output: completion authority stays off because lane %S \
-                     has no dispatchable slot: %s"
-                    (Standalone_lane.to_id Standalone_lane.Verifier)
-                    detail;
-                  false)
-          in
-          Ok authority_available)
-    in
-    Result.map_error
-      (fun detail -> Server_model_setup_resume.Configuration_unavailable { detail })
-      resumed
-
 let start_post_ready_owner_lanes
       ~sw
       ~clock
@@ -1828,9 +1761,6 @@ let start_post_ready_owner_lanes
   (* Keep the transport-neutral post-readiness order in one place. Both HTTP
      and stdio must install the system-LLM authority before maintenance can
      observe or resume AwaitingVerification work. *)
-  Server_model_setup_resume.install ~sw
-    ~base_path:(Mcp_server.workspace_config state).base_path
-    ~resume:resume_model_configuration;
   Candle_status.install_appraiser_check (Server_candle_appraiser.available ~config:(Mcp_server.workspace_config state));
   Candle_status.report_at_start ~base_path:(Mcp_server.workspace_config state).base_path;
   Server_candle_broadcast.start_shop_receipts ~sw
@@ -1994,7 +1924,6 @@ let activate_owner_state
       ?(boot_stage = fun _ -> ())
       ~sw
       ~clock
-      ~mono_clock
       ~net
       ~proc_mgr
       (initialized : initialized_owner_state)
@@ -2064,7 +1993,6 @@ let activate_owner_state
     ~access:initialized.access
     ~sw
     ~clock
-    ~mono_clock
     ~net
     ~proc_mgr
     state;
@@ -2186,8 +2114,42 @@ let boot_stage_recorder () =
     record ()
 ;;
 
-let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
-    ~ready_notification ~startup_banner ~background_request_authority state =
+(* The first read of a Task's history builds the page index ([Task.history])
+   and the events index ([masc_task_history]) from the whole journal, hundreds
+   of megabytes in a long-lived workspace. Building both at boot keeps that
+   wait away from the person who asks first. *)
+let warm_task_history config =
+  let started = Time_compat.now () in
+  let read () =
+    let page = Task.History_page.read ~config ~task_id:"__prewarm__" ~max_events:1 () in
+    ignore
+      (Task.Tool.task_history_events_json config ~task_id:"__prewarm__" ~limit:1
+       : Yojson.Safe.t);
+    page
+  in
+  match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ read with
+  | Ok _ ->
+    Log.Server.info "task history indexes built in %.0fms"
+      ((Time_compat.now () -. started) *. 1000.0)
+  | Error error ->
+    let detail =
+      match error with
+      | Task.History_page.Invalid_request -> "invalid history request"
+      | Invalid_cursor -> "invalid history cursor"
+      | Source_changed -> "the history changed while it was read"
+      | Invalid_event { file; offset } ->
+        Printf.sprintf "invalid history event file=%S offset=%d" file offset
+      | Invalid_layout { entry } -> Printf.sprintf "invalid history layout entry=%S" entry
+      | Source_unavailable -> "the history is unavailable"
+    in
+    Log.Server.warn "task history indexes were not built: %s" detail
+  | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+  | exception exn ->
+    Log.Server.warn "task history indexes were not built: %s" (Printexc.to_string exn)
+;;
+
+let run_auxiliary_startup ~sw ~clock ~net ~env ~access ~boot_stage
+    ~ready_notification ~startup_banner state =
   let failures =
     Server_auxiliary_startup.run_all Server_auxiliary_startup.global
       { Server_auxiliary_startup.ready_notification
@@ -2203,14 +2165,6 @@ let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
            | None ->
              Log.Server.warn
                "scheduler lag probe not started: Eio_context has no monotonic clock"))
-      ; full_health_refresh = (fun () ->
-          Option.iter
-            (fun request_authority ->
-              Server_routes_http_runtime.start_full_health_snapshot_refresh_loop
-                ~sw
-                ~clock
-                ~request_authority)
-            background_request_authority)
       ; heap_roots = (fun () ->
           List.iter
             (fun (name, value) ->
@@ -2224,7 +2178,6 @@ let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
             ; ("verification_runs", fun walk -> walk (Some (Obj.repr (Verification_run_registry.global ()))))
             ; ( "goal_verification_runs"
               , fun walk -> walk (Some (Obj.repr (Goal_verification_run_registry.global ()))) )
-            ; ("fusion_runs", fun walk -> walk (Some (Obj.repr (Fusion_run_registry.global ()))))
             ; ("sse_clients", fun walk -> walk (Some (Obj.repr (Atomic.get Sse.clients))))
             ; ("dashboard_snapshot", fun walk -> walk (Option.map Obj.repr (Dashboard_snapshot.current ())))
             ; ( "keeper_registry"
@@ -2235,8 +2188,6 @@ let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
               , fun walk -> Keeper_board_attention_partition.heap_root (fun value -> walk (Some value)) )
             ; ( "activity_graph_caches"
               , fun walk -> Activity_graph.heap_root (fun value -> walk (Some value)) )
-            ; ( "telemetry_trajectory_summaries"
-              , fun walk -> Telemetry_unified.heap_root (fun value -> walk (Some value)) )
             ])
       ; owner_lanes = (fun () ->
           boot_stage "post_ready_lanes.begin";
@@ -2246,14 +2197,6 @@ let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
           boot_stage "discord_gateway.begin";
           Server_discord_in_process_gateway.start ~sw ~env ~clock ~state;
           boot_stage "discord_gateway.end")
-      ; slack_guest_runner = (fun () ->
-          (* A stage of its own before the gateway: its first guest message
-             wakes the runner (RFC a-keeper-answers-its-slack-guests §3.2),
-             and a runner that fails to start does not keep the gateway
-             from starting. *)
-          boot_stage "slack_guest_runner.begin";
-          Server_slack_guest_runner.start ~sw ~env ~state;
-          boot_stage "slack_guest_runner.end")
       ; slack_gateway = (fun () ->
           boot_stage "slack_gateway.begin";
           Server_slack_in_process_gateway.start ~sw ~env ~state;
@@ -2267,42 +2210,9 @@ let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
           Server_telegram_in_process_gateway.start ~sw ~env ~state;
           boot_stage "telegram_gateway.end")
       ; startup_banner
-      ; execution_refresh = (fun () ->
-          Server_dashboard_http.start_execution_refresh_loop ~state ~sw ~clock ~net ~mono_clock)
-      ; transport_health_refresh = (fun () ->
-          Server_dashboard_http.start_transport_health_refresh_loop ~state ~sw ~clock)
-      ; execution_trust_refresh = (fun () ->
-          Server_dashboard_http.start_execution_trust_refresh_loop ~state ~sw ~clock)
-      ; operator_snapshot_refresh = (fun () ->
-          Server_dashboard_http.start_operator_snapshot_refresh_loop ~state ~sw ~clock ~mono_clock)
-      ; operator_digest_refresh = (fun () ->
-          Server_dashboard_http.start_operator_digest_refresh_loop ~state ~sw ~clock ~mono_clock)
-      ; shell_prewarm = (fun () ->
-          Atomic.set Server_dashboard_http.shell_warming true;
-          Eio.Fiber.fork ~sw (fun () ->
-            Eio.Switch.run ~name:"dashboard-shell-prewarm" @@ fun _ ->
-            let outer_timeout_sec =
-              Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_sec ()
-            in
-            try
-               match
-                 Watched_work.run
-                   ~watcher:(fun () ->
-                     Eio.Time.sleep clock outer_timeout_sec;
-                     Error `Timeout)
-                   (fun () ->
-                      Server_dashboard_http.warm_dashboard_surfaces state;
-                      Ok ())
-               with
-               | Ok () -> ()
-               | Error `Timeout ->
-                 Log.Dashboard.warn "dashboard surfaces pre-warm timed out (%.1fs)"
-                   outer_timeout_sec
-             with
-             | Eio.Cancel.Cancelled _ as e -> raise e
-             | exn ->
-                 Log.Dashboard.warn "dashboard surfaces pre-warm failed: %s"
-                 (Printexc.to_string exn)))
+      ; task_history_prewarm = (fun () ->
+          let config = Mcp_server.workspace_config state in
+          Eio.Fiber.fork ~sw (fun () -> warm_task_history config))
       }
   in
   match failures with
@@ -2315,7 +2225,6 @@ let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
       in
       Server_startup_state.mark_degraded
         ~error:("Auxiliary starts failed: " ^ String.concat ", " names);
-      Server_routes_http_runtime.invalidate_full_health_snapshot ();
       List.iter
         (fun (component, failure) ->
           Log.Server.error "Auxiliary startup failed component=%s: %s"
@@ -2326,12 +2235,9 @@ let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
 
 (* The unified multi-account engine on an access its caller published: runs
    owner initialization, activation, state publication, readiness transition,
-   and all auxiliary services (gateways, refresh loops, full-health refresh,
-   heap roots, scheduler probe, owner lanes). [request_authority] is the
-   listener the full-health refresh dials; without one that refresh does not
-   run. *)
-let start_engine ~sw ~runtime_sw ~env ?input_base_path ?request_authority
-    ~accept_store_quarantine access =
+   and all auxiliary services (gateways, refresh loops, heap roots, scheduler
+   probe, owner lanes). *)
+let start_engine ~sw ~runtime_sw ~env ?input_base_path ~accept_store_quarantine access =
   let clock, mono_clock, net, domain_mgr, proc_mgr, fs = init_runtime_context env in
   let engine, set_engine = Eio.Promise.create () in
   clear_server_state ();
@@ -2347,7 +2253,7 @@ let start_engine ~sw ~runtime_sw ~env ?input_base_path ?request_authority
           ~accept_store_quarantine ~clock ~mono_clock ~net ~domain_mgr ~proc_mgr ~fs ()
       in
       let activated =
-        activate_owner_state ~boot_stage ~sw ~clock ~mono_clock ~net ~proc_mgr initialized
+        activate_owner_state ~boot_stage ~sw ~clock ~net ~proc_mgr initialized
       in
       boot_stage "owner_publication.begin";
       publish_server_state activated.state;
@@ -2365,14 +2271,12 @@ let start_engine ~sw ~runtime_sw ~env ?input_base_path ?request_authority
       run_auxiliary_startup
         ~sw
         ~clock
-        ~mono_clock
         ~net
         ~env
         ~access
         ~boot_stage
         ~ready_notification:(fun () -> ())
         ~startup_banner:(fun () -> ())
-        ~background_request_authority:request_authority
         activated.state);
   start_startup_watchdog ~sw ~clock;
   engine
@@ -2504,21 +2408,6 @@ let run ~sw ~runtime_sw ~env ~address ~port ~judged ?input_base_path ?on_ready
   Web_dashboard.log_bundle_freshness_warning ();
   Dashboard_graphql_documents.log_startup ();
   let engine_state : Mcp_server.server_state option Atomic.t = Atomic.make None in
-  let request_authority =
-    let bind_host = Ipaddr.to_string address in
-    match
-      Server_request_authority.make_trust_policy
-        ~bind_host
-        ~bind_port:port
-        ~https_port:None
-        ~explicit_base_url:(Env_config_core.masc_http_base_url_opt ())
-    with
-    | Ok policy -> Some (Server_request_authority.projection_context policy)
-    | Error _ ->
-      (* The full-health refresh still dials the listener this server binds,
-         on loopback. *)
-      Result.to_option (Server_request_authority.of_host_port ~host:"127.0.0.1" ~port)
-  in
   (* The listening banner names the listeners the account server bound, on
      the base path of the installation. Release smoke and operator log
      readers wait for its first line. *)
@@ -2545,8 +2434,7 @@ let run ~sw ~runtime_sw ~env ~address ~port ~judged ?input_base_path ?on_ready
       ~dashboard_state:(fun () -> Atomic.get engine_state)
       ~start_engine:(fun access ->
         let state_promise =
-          start_engine ~sw ~runtime_sw ~env ?input_base_path ?request_authority
-            ~accept_store_quarantine access
+          start_engine ~sw ~runtime_sw ~env ?input_base_path ~accept_store_quarantine access
         in
         let ready_promise, resolve_ready = Eio.Promise.create () in
         Eio.Fiber.fork ~sw (fun () ->

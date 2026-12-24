@@ -2914,6 +2914,7 @@ base_url = "https://api.kimi.com/coding"
 request_path = "/v1/messages"
 auth = "api-key"
 supports_extended_cache_ttl = true
+default_cache_retention = "1h"
 cache_session_header = "x-session-id"
 capabilities_base = "kimi"
 
@@ -2940,6 +2941,7 @@ base_url = "https://api.kimi.com/coding/v1"
 request_path = "/chat/completions"
 auth = "api-key"
 supports_extended_cache_ttl = true
+default_cache_retention = "1h"
 cache_session_header = "x-session-id"
 capabilities_base = "openai_chat_extended"
 

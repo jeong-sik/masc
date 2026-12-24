@@ -9,6 +9,7 @@ import { dashboardRelayPlugin } from './dev/relay-plugin'
 import { persistedDocumentsPlugin } from './dev/persisted-documents-plugin'
 import { remoteMcpPlugin } from './dev/remote-mcp'
 import { serviceWorkerPlugin } from './dev/service-worker-plugin'
+import { soundProgramPlugin } from './dev/sound-program-plugin'
 import { visualizer } from 'rollup-plugin-visualizer'
 
 const dashboardBasePath = '/dashboard/'
@@ -223,6 +224,7 @@ export default defineConfig(({ command }) => {
       dashboardBuildStampPlugin(),
       persistedDocumentsPlugin(),
       serviceWorkerPlugin(),
+      soundProgramPlugin(),
     ],
     base: dashboardBasePath,
     build: {
@@ -261,6 +263,8 @@ export default defineConfig(({ command }) => {
         },
       },
     },
+    // An audio thread has no importScripts, which the default format needs under `vite serve`.
+    worker: { format: 'es' },
     server: proxyTarget
       ? {
           proxy: {

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<fc548e405be3cf463aa3980b93fde5ba>>
+ * @generated SignedSource<<aaab63bc3bbb3cbe89ac1bb0e3a6bdd3>>
  * @lightSyntaxTransform
  */
 
@@ -13,6 +13,7 @@ export type RuntimeAdmissionScope = "ADMISSION_ACCOUNT" | "ENDPOINT_CREDENTIAL" 
 export type RuntimeAttemptFailure = "NETWORK_TRANSIENT" | "PROVIDER_CAPACITY" | "PROVIDER_TIMEOUT" | "SERVER_ERROR" | "%future added value";
 export type RuntimeCredentialState = "CLIENT_MANAGED" | "CONFIGURED" | "MISSING" | "NOT_REQUIRED" | "PERSON_SCOPED" | "UNCONFIGURED" | "%future added value";
 export type RuntimeQuotaRestCause = "PAYMENT_REFUSED" | "PROVIDER_QUOTA_REFUSED" | "USAGE_READ" | "%future added value";
+export type RuntimeReviewModelStatus = "EFFORT_INVALID" | "ELIGIBLE" | "MODEL_UNSPECIFIED" | "MODEL_UNSUPPORTED" | "%future added value";
 export type RuntimeStandingCause = "CONNECTION" | "CREDENTIAL" | "KEY_MISSING" | "PAYMENT" | "PROVIDER" | "RATE" | "REQUEST" | "WINDOW" | "%future added value";
 export type RuntimeStandingState = "BLOCKED" | "BLOCKED_ACCOUNT" | "DEFERRED" | "UNVERIFIED" | "VERIFIED" | "%future added value";
 export type RuntimeStandingUntilBy = "MASC" | "PROVIDER" | "%future added value";
@@ -30,8 +31,12 @@ export type RuntimeResolvedRuntime_runtime$data = {
       readonly queueLength: number;
     } | null | undefined;
   } | null | undefined;
+  readonly bindingTableKey: string | null | undefined;
+  readonly credentialReady: boolean;
   readonly credentialState: RuntimeCredentialState;
+  readonly declaredReasoningEffort: string | null | undefined;
   readonly effectiveMaxContext: number;
+  readonly exactBodyDeadlineMissing: boolean;
   readonly exactSlotKind: ExactSlotKind;
   readonly failedAttempt: {
     readonly failure: RuntimeAttemptFailure;
@@ -52,6 +57,13 @@ export type RuntimeResolvedRuntime_runtime$data = {
     readonly resetStated: boolean;
     readonly until: number;
   } | null | undefined;
+  readonly reviewModel: {
+    readonly displayLabel: string;
+    readonly effectiveEffort: string | null | undefined;
+    readonly isAntigravity: boolean;
+    readonly modelIdentity: string;
+    readonly status: RuntimeReviewModelStatus;
+  };
   readonly runtimeId: string;
   readonly standing: {
     readonly cause: RuntimeStandingCause | null | undefined;
@@ -75,6 +87,6 @@ const node: ReaderInlineDataFragment = {
   "name": "RuntimeResolvedRuntime_runtime"
 };
 
-(node as any).hash = "18e48148dd90bffa3164f64fa7925312";
+(node as any).hash = "114916b684b8159bca3c1d3f870d272b";
 
 export default node;

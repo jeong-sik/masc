@@ -35,6 +35,7 @@ let test_what_can_be_connected () =
       ~found:
         [
           found "OWN_LOGIN";
+          found "OWN_LOGIN" ~variable:{|"ANTHROPIC_API_KEY"|};
           found "KEPT_LOGIN" ~kept_login:{|"glm-coding-2"|};
           found "ENVIRONMENT" ~variable:{|"ZAI_API_KEY"|};
           found "LOCAL_SERVER";
@@ -53,7 +54,13 @@ let test_what_can_be_connected () =
   | Ok { found; connectable } ->
       Alcotest.(check bool) "each source brings what connecting it needs" true
         (List.map (fun (f : Wire_model_connections.found) -> f.source) found
-         = [ Own_login; Kept_login "glm-coding-2"; Environment "ZAI_API_KEY"; Local_server ]);
+         = [
+             Own_login { variable = None };
+             Own_login { variable = Some "ANTHROPIC_API_KEY" };
+             Kept_login "glm-coding-2";
+             Environment "ZAI_API_KEY";
+             Local_server;
+           ]);
       let way : Wire_model_connections.connectable -> _ = function
         | Service { way; name; _ } -> Some (name, way)
         | Own_server { connected } -> if connected = 1 then None else Alcotest.fail "count"
@@ -136,16 +143,16 @@ let test_an_account_was_connected () =
     let target = Of_service { service = "glm-coding"; way_in = Own_login } in
     Connect { account = { target; call = None }; along }
   in
-  let saved = {|{"ok":true,"revision":"r2","undo":[],"warnings":[]}|} in
+  let saved = {|{"ok":true,"revision":"r2","undo":[],"keys_left":[],"warnings":[]}|} in
   let account =
     {|"account":"glm-coding","orders":["main"],"jobs":["verifier_exact"],
       "seats":["reads_images"]|}
   in
   let alone =
-    Printf.sprintf {|{"ok":true,"revision":"r2","undo":[],"warnings":[],%s}|} account
+    Printf.sprintf {|{"ok":true,"revision":"r2","undo":[],"keys_left":[],"warnings":[],%s}|} account
   in
   let with_changes accounts =
-    Printf.sprintf {|{"ok":true,"revision":"r2","undo":null,"warnings":[],"accounts":[%s]}|}
+    Printf.sprintf {|{"ok":true,"revision":"r2","undo":null,"keys_left":[],"warnings":[],"accounts":[%s]}|}
       (String.concat "," accounts)
   in
   let read changes text = Wire_models_answer.decode_saved changes (json text) in
@@ -241,14 +248,27 @@ let test_an_answer_came_or_did_not () =
                ];
          })
 
+(* The others of the same request are answered all the same. *)
+let test_an_answer_that_cannot_be_read () =
+  match
+    Wire_model_check.decode ~event:"step"
+      (json {|{"step":1,"account":"glm-home","answered":true,"model":null}|})
+  with
+  | Ok { step = 1; outcome = Unread problem } ->
+      Alcotest.(check bool) "it says what is wrong with it" true
+        (Astring.String.is_infix ~affix:"seconds" problem)
+  | Ok _ | Error _ -> Alcotest.fail "it is told of its own step"
+
 let test_a_login_is_begun () =
   let sent into = Wire_model_login.start_body { into; rows = 24; columns = 80 } in
   Alcotest.(check bool) "for a new account of a service" true
     (sent (New_account "codex")
      = json {|{"service":"codex","terminal_size":{"rows":24,"columns":80}}|});
   Alcotest.(check bool) "or for an account that is connected" true
-    (sent (Account "codex-2")
-     = json {|{"integration_id":"codex-2","terminal_size":{"rows":24,"columns":80}}|})
+    (sent (Account { account = "codex-2"; scope_id = Some "s1" })
+     = json
+         {|{"integration_id":"codex-2","expected_scope_id":"s1",
+            "terminal_size":{"rows":24,"columns":80}}|})
 
 let test_a_login_is_removed () =
   Alcotest.(check bool) "by the name it was found under" true
@@ -271,6 +291,23 @@ let test_a_login_is_followed () =
   Alcotest.(check bool) "what it does not know is not passed over" true
     (Result.is_error (read "resumed" "{}"))
 
+let test_a_login_is_looked_up () =
+  Alcotest.(check string) "by its name" "/api/v1/setup/host-accounts/login/l1"
+    (Wire_model_login.state_path ~login:"l1");
+  let read status =
+    Wire_model_login.decode_state
+      (json (Printf.sprintf {|{"login_id":"l1","status":"%s"}|} status))
+  in
+  Alcotest.(check bool) "it is still open, somebody signed in, nobody did, or nobody knows" true
+    (List.map read [ "running"; "complete"; "failed"; "cancelled"; "interrupted" ]
+     = Ok Wire_model_login.Still_runs
+       :: Ok Wire_model_login.Somebody_got_in
+       :: Ok Wire_model_login.Nobody_got_in
+       :: Ok Wire_model_login.Nobody_knows
+       :: [ Ok Wire_model_login.Nobody_knows ]);
+  Alcotest.(check bool) "what it does not know is not passed over" true
+    (Result.is_error (read "paused"))
+
 let test_an_account_lists_its_models () =
   let read rest =
     Wire_model_listing.decode
@@ -278,7 +315,8 @@ let test_an_account_lists_its_models () =
   in
   Alcotest.(check bool) "what its server says" true
     (read
-       {|"window":262144,"takes_tools":true,"efforts":["low","high"],"thinking_switch":false|}
+       {|"window":262144,"takes_tools":true,"takes_images":false,"efforts":["low","high"],
+         "thinking_switch":false|}
      = Ok
          (Models
             [
@@ -286,12 +324,15 @@ let test_an_account_lists_its_models () =
                 model = "a/b";
                 window = Some 262_144;
                 takes_tools = Some true;
+                takes_images = Some false;
                 efforts = Some [ Effort_low; Effort_high ];
                 thinking_switch = false;
               };
             ]));
   Alcotest.(check bool) "what it does not say is not made up" true
-    (read {|"window":null,"takes_tools":null,"efforts":null,"thinking_switch":true|}
+    (read
+       {|"window":null,"takes_tools":null,"takes_images":null,"efforts":null,
+         "thinking_switch":true|}
      = Ok
          (Models
             [
@@ -299,13 +340,16 @@ let test_an_account_lists_its_models () =
                 model = "a/b";
                 window = None;
                 takes_tools = None;
+                takes_images = None;
                 efforts = None;
                 thinking_switch = true;
               };
             ]));
   Alcotest.(check bool) "an effort nobody knows is not passed over" true
     (Result.is_error
-       (read {|"window":null,"takes_tools":null,"efforts":["huge"],"thinking_switch":false|}));
+       (read
+          {|"window":null,"takes_tools":null,"takes_images":null,"efforts":["huge"],
+            "thinking_switch":false|}));
   let declined text = Wire_model_listing.decode_declined (json text) in
   Alcotest.(check bool) "why there is no list is read as why a change is not saved" true
     (declined
@@ -334,10 +378,12 @@ let () =
           Alcotest.test_case "it is begun" `Quick test_a_login_is_begun;
           Alcotest.test_case "it is removed" `Quick test_a_login_is_removed;
           Alcotest.test_case "it is followed" `Quick test_a_login_is_followed;
+          Alcotest.test_case "it is looked up" `Quick test_a_login_is_looked_up;
         ] );
       ( "asking",
         [
           Alcotest.test_case "whether an answer comes" `Quick test_an_answer_came_or_did_not;
+          Alcotest.test_case "what cannot be read" `Quick test_an_answer_that_cannot_be_read;
           Alcotest.test_case "which models there are" `Quick test_an_account_lists_its_models;
         ] );
     ]

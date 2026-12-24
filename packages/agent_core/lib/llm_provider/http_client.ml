@@ -33,7 +33,7 @@ type stream_production =
   | Streaming_substrate
   | Streaming_done
   | Streaming_unknown
-[@@deriving yojson, show]
+[@@deriving yojson, show, enumerate]
 
 type stream_idle_state =
   | Awaiting_first_event
@@ -52,7 +52,7 @@ type timeout_phase =
   | Stream_idle of stream_production
   | Provider_step
   | Unknown_timeout
-[@@deriving yojson, show]
+[@@deriving yojson, show, enumerate]
 
 type provider_terminal_kind =
   | Session_conflict
@@ -320,6 +320,12 @@ let timeout_phase_to_label = function
   | Unknown_timeout -> "unknown_timeout"
 ;;
 
+let timeout_phase_of_label label =
+  List.find_opt
+    (fun phase -> String.equal (timeout_phase_to_label phase) label)
+    all_of_timeout_phase
+;;
+
 type 'clock explicit_deadline =
   | Unbounded
   | Bounded of 'clock * float
@@ -553,7 +559,7 @@ let known_network_error_kind = function
 ;;
 
 (* The kind rule of the retry policy for a network or connect failure
-   ([Retry.is_retryable], [Error.is_retryable], [Error_domain.is_retryable]):
+   ([Retry.is_retryable], [Error.is_retryable]):
    a TLS error or a local resource shortage meets the same certificate,
    configuration or shortage on the next try. *)
 let network_error_kind_is_non_retryable = function
@@ -1820,40 +1826,6 @@ let get_sync ?cache ?clock ?timeout_s ~sw ~net ~url ~headers () =
         let hdr = Http.Header.of_list (maybe_add_connection_close ?cache headers) in
         let resp, resp_body =
           Cohttp_eio.Client.get ~sw client ~headers:hdr origin.uri
-        in
-        let code = Cohttp.Response.status resp |> Cohttp.Code.code_of_status in
-        let resp_headers = Cohttp.Response.headers resp in
-        let* body_str =
-          read_response_body ~response:resp ~transport_eof_seen resp_body
-        in
-        Ok
-          ( { status = code
-            ; body = body_str
-            ; retry_after_header = retry_after_header_of_response_headers resp_headers
-            ; content_type = content_type_of_response_headers resp_headers
-            ; rate_limit_headers = rate_limit_headers_of_response_headers resp_headers
-            }
-          , Reuse_verdict.decide ~request_headers:hdr ~response:resp ~body:`Drained ))))
-;;
-
-(* Same receipt shape as get_sync over the DELETE verb. The Files API deletes
-   by file id and answers with a JSON body even on 2xx, so
-   the caller keeps reading status + body the same way. *)
-let delete_sync ?cache ?clock ?timeout_s ~sw ~net ~url ~headers () =
-  let* deadline =
-    resolve_explicit_deadline
-      ~operation:"delete_sync"
-      ~parameter:"timeout_s"
-      ~clock
-      ~timeout_s
-  in
-  catch_network (fun () ->
-    let* origin = parse_uri url in
-    with_explicit_deadline deadline (fun () ->
-      with_client ?cache ~sw ~net ~origin (fun ~sw ~transport_eof_seen client ->
-        let hdr = Http.Header.of_list (maybe_add_connection_close ?cache headers) in
-        let resp, resp_body =
-          Cohttp_eio.Client.delete ~sw client ~headers:hdr origin.uri
         in
         let code = Cohttp.Response.status resp |> Cohttp.Code.code_of_status in
         let resp_headers = Cohttp.Response.headers resp in

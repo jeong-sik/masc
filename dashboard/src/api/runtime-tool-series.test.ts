@@ -4,6 +4,7 @@ import { resourceCache } from '../core/resource-cache'
 import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 import { setServerBoot } from '../core/server-boot'
 import { toolFailurePercent } from '../lib/tool-series'
+import { graphqlVariables } from '../test-support/graphql-request'
 import { toolSeriesGqlBody, toolSeriesStreamBody } from '../test-support/tool-series-graphql'
 import { runtimeToolSeries } from './runtime-tool-series'
 
@@ -15,12 +16,13 @@ afterEach(() => {
 })
 
 describe('runtime tool series', () => {
-  it('joins identical reads, partitions offsets and invalidates both tabs together', async () => {
-    const fetcher = vi.fn(async (url: string) => Response.json(toolSeriesGqlBody(url, 4, 1, 2)))
+  it('joins identical reads, partitions offsets and invalidates every reader together', async () => {
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      Response.json(toolSeriesGqlBody(graphqlVariables(input, init), 4, 1, 2)))
     vi.stubGlobal('fetch', fetcher)
-    const tools = runtimeToolSeries('30d', 345)
-    const efficiency = runtimeToolSeries('30d', 345)
-    const [a, b] = await Promise.all([tools.load('mount'), efficiency.load('mount')])
+    const first = runtimeToolSeries('30d', 345)
+    const second = runtimeToolSeries('30d', 345)
+    const [a, b] = await Promise.all([first.load('mount'), second.load('mount')])
     expect(fetcher).toHaveBeenCalledTimes(1)
     expect(a.kind).toBe('value')
     expect(a).toEqual(b)
@@ -30,18 +32,19 @@ describe('runtime tool series', () => {
     expect(toolFailurePercent(a.data.total)).toBe(50)
     expect(toolFailurePercent(a.data.buckets[1]!)).toBeNull()
     expect(toolFailurePercent({ call_count: 4, failure_count: 0, deferred_count: 4 })).toBeNull()
-    await efficiency.load('route')
+    await second.load('route')
     expect(fetcher).toHaveBeenCalledTimes(1)
     const other = await runtimeToolSeries('30d', -210).load('mount')
     expect(other).toMatchObject({ kind: 'value', data: { window: { utc_offset_min: -210 } } })
     expect(fetcher).toHaveBeenCalledTimes(2)
     resourceCache.invalidateTopics(['tool_metrics'])
-    await Promise.all([tools.load('sse'), efficiency.load('sse')])
+    await Promise.all([first.load('sse'), second.load('sse')])
     expect(fetcher).toHaveBeenCalledTimes(3)
   })
 
   it('keeps a deadline-only expiry across tabs and accepts both partial edge buckets', async () => {
-    const fetcher = vi.fn(async (url: string) => Response.json(toolSeriesGqlBody(url, 1, 0, 0, 2)))
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      Response.json(toolSeriesGqlBody(graphqlVariables(input, init), 1, 0, 0, 2)))
     vi.stubGlobal('fetch', fetcher)
     const tools = runtimeToolSeries('24h', 345)
     const first = await tools.load('mount')
@@ -57,8 +60,8 @@ describe('runtime tool series', () => {
 
   it.each(['incomplete', 'out-of-order', 'wrong offset', 'wrong span', 'overstated', 'deferred failure'])(
     'refuses %s buckets without repairing observations', async fault => {
-      vi.stubGlobal('fetch', async (url: string) => {
-        const body = toolSeriesGqlBody(url, 4, 1, 2)
+      vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        const body = toolSeriesGqlBody(graphqlVariables(input, init), 4, 1, 2)
         const data = body.data.toolSeries
         switch (fault) {
           case 'incomplete': data.buckets.pop(); break

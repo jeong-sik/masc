@@ -27,13 +27,13 @@ val open_wiki_edit_modal :
   now:Clock.Mono.t -> Model.t -> slug:string -> Model.t * Cmd.t list
 
 val open_task_transition_modal :
-  now:Clock.Mono.t -> Model.t -> Wire_work.task -> Model.t * Cmd.t list
+  now:Clock.Mono.t -> Model.t -> Wire_tasks.task -> Model.t * Cmd.t list
 
 val open_task_link_goal_modal :
-  now:Clock.Mono.t -> Model.t -> Wire_work.task -> Model.t * Cmd.t list
+  now:Clock.Mono.t -> Model.t -> Wire_tasks.task -> Model.t * Cmd.t list
 
 val open_goal_upsert_modal :
-  Model.t -> ?goal:Wire_work.goal -> unit -> Model.t * Cmd.t list
+  Model.t -> ?goal:Wire_goals.goal -> unit -> Model.t * Cmd.t list
 
 val open_board_comment_for_selected : Model.t -> Model.t * Cmd.t list
 
@@ -46,17 +46,7 @@ val open_addon_attach_modal :
 val open_addon_ask_modal : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 
 val open_harness_overrule_for_selected :
-  verdict:Wire_work.harness_verdict_decision ->
+  verdict:Wire_verification.harness_verdict_decision ->
   now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 
 val open_connector_form_populated : Model.t -> Model.t * Cmd.t list
-
-val open_setup_account_key_modal :
-  Model.t -> ?integration_default:string -> ?expected_scope_id:string ->
-  unit -> Model.t * Cmd.t list
-(** The admin Setup API key form ([/api/v1/setup/credential]), its provider
-    field filled with [integration_default]. Opened from the account overlay,
-    it returns there. *)
-
-val open_setup_login_modal :
-  Model.t -> ?integration_default:string -> unit -> Model.t * Cmd.t list

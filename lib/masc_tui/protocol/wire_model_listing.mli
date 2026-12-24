@@ -7,6 +7,7 @@ type model = {
   model : string;
   window : int option;
   takes_tools : bool option;
+  takes_images : bool option;  (** Whether it reads them. *)
   efforts : effort list option;  (** As in {!Wire_models.offer}. *)
   thinking_switch : bool;
 }

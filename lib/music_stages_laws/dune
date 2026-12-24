@@ -1,0 +1,10 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted rules for how long a note takes to rise, to sink and to
+;; fade, in blocks of 64 frames
+;; (proofs/music_stages/MusicStagesLaws.v).
+
+(library
+ (name masc_music_stages_laws)
+ (public_name masc.music_stages_laws)
+ (wrapped false))

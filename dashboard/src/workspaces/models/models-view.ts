@@ -1,23 +1,30 @@
 /** What every part of the Models screen draws from. */
 
-import { createContext, useContext } from 'react'
-import { hasNote, type Entry } from './entries'
-import { orderNamed, type ModelSettings } from './model-types'
-import { sameTarget, type Target } from './parts'
+import { createContext, useContext, useMemo } from 'react'
+import type { Edit } from './edit'
+import type { ModelSettings } from './model-types'
+import { modelsLine } from './models-read'
+import { isUnheard, withOut } from './save-line'
 
 export interface ModelsView {
-  /** What the server said. Who answers whom, and why, is read from this alone. */
+  /** What the server said. Who answers whom, and why, is read from this alone, and a form starts from it. */
   readonly stored: ModelSettings
-  /** The same with the edits on top that it does not have yet. What a person can change is drawn from this. */
+  /** The same with the change that is out. What stands on the screen is drawn from this. */
   readonly shown: ModelSettings
-  /** The edits as they stand on `stored`. */
-  readonly entries: readonly Entry[]
   /** The server's clock at its answer, in Unix seconds. */
   readonly now: number
   /** `false` for a session that may only look. */
   readonly mayChange: boolean
-  /** `false` as well while the settings file waits to be read. What is open then stays open, and nothing more is opened. */
-  readonly editable: boolean
+  /** The last read failed, so there may be newer settings than these. */
+  readonly isBehind: boolean
+  /** The settings have to be read before anything is saved: they are behind, or their file was changed outside MASC. */
+  readonly isBlocked: boolean
+  /** Whether a change can go out now. None can while another one is out. What is open stays open. */
+  readonly canChange: boolean
+  /** Nobody knows yet whether the change that is out is saved. */
+  readonly isUnheard: boolean
+  /** Sends a change that is made without a form, and returns whether it went out. The screen says it when it is not saved. */
+  readonly change: (edit: Edit) => boolean
   readonly onNavigate: (path: string) => void
 }
 
@@ -29,12 +36,15 @@ export function useModels(): ModelsView {
   return view
 }
 
-/** The edits of `target` that wait for the person and have a note for that. */
-export function restingOn(entries: readonly Entry[], target: Target): readonly Entry[] {
-  return entries.filter((entry) => hasNote(entry) && sameTarget(entry.edit.target, target))
-}
-
-/** Whether an order can be used. One that was made here and could not be saved is only there to be put right. */
-export function isUsable({ stored, entries }: ModelsView, order: string): boolean {
-  return orderNamed(stored, order) !== undefined || restingOn(entries, { kind: 'order', order }).length === 0
+export function useModelsView(read: Pick<ModelsView, 'stored' | 'now' | 'mayChange' | 'isBehind' | 'onNavigate'>): ModelsView {
+  const { stored, mayChange, isBehind } = read
+  const out = modelsLine.now.value
+  const shown = useMemo(() => withOut(stored, out), [stored, out])
+  const isBlocked = isBehind || typeof stored.changedRevision === 'string'
+  const canChange = mayChange && !isBlocked && out === null
+  const change = (edit: Edit): boolean => {
+    if (canChange) void modelsLine.save(edit)
+    return canChange
+  }
+  return { ...read, shown, isBlocked, canChange, isUnheard: isUnheard(out), change }
 }

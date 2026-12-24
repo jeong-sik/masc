@@ -118,6 +118,14 @@ let payload_view (request : Schedule_domain.schedule_request) =
   Schedule_domain.payload_to_yojson request.payload |> payload_view_of_json
 ;;
 
+let public_payload_json = function
+  | `Assoc fields as payload
+    when Option.bind (assoc_string "kind" fields) classify_kind = Some Keeper_wake ->
+    Keeper_continuation_channel.public_yojson_at
+      [ "body"; "result_delivery"; "channel" ] payload
+  | payload -> payload
+;;
+
 let kind_of_json_result payload =
   let* view = payload_view_of_json payload in
   Ok view.raw_kind

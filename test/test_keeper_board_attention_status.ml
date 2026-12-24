@@ -97,7 +97,8 @@ let block_root ~base_path ~now candidate reason =
            ~base_path
            ~keeper_name:"alpha"
            ~partition_id:ready.partition_id
-           ~generation:ready.generation)
+           ~generation:ready.generation
+         |> Result.map_error P.claim_error_to_string)
     with
     | Some claimed -> claimed
     | None -> Alcotest.fail "the Ready root was not claimed"

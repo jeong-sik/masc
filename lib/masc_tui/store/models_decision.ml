@@ -1,15 +1,31 @@
+open Masc_tui_core
 open Masc_tui_protocol
 open Wire_models
 open Wire_models_write
 open Models_items
 open Models_choice
 
-type tools = Its_own | Has_to_have | Not_known
+type ability = Its_own | Has_to_have | Not_known
 
-let tools settings choice line =
+let ability need settings choice line =
   match (service_of line).kind with
   | Client -> Its_own
-  | Api -> if needs_tools settings choice then Has_to_have else Not_known
+  | Api -> if has_to settings choice line need then Has_to_have else Not_known
+
+let tools = ability Tools
+let images = ability (Images Reads_images)
+
+(* What goes out about images when nobody is asked. What the settings say
+   already is not said again. *)
+let images_to_state settings choice line =
+  match images settings choice line, line with
+  | Its_own, _ | (Has_to_have | Not_known), Offered { offer = { takes_images = Some _; _ }; _ }
+    ->
+      None
+  | (Has_to_have | Not_known), Listed { model = { takes_images = Some _ as said; _ }; _ } ->
+      said
+  | Has_to_have, (Offered _ | Listed _ | Written _) -> Some true
+  | Not_known, (Offered _ | Listed _ | Written _) -> None
 
 (* What has to be written down along with a model. *)
 type described =
@@ -17,30 +33,40 @@ type described =
   | Goes_along of Models_edit.description
   | Has_to_be_asked
 
-let described settings choice line =
+let what_is_known settings choice line ~is_refused =
   let efforts = efforts_to_state settings choice line in
+  let images_support = images_to_state settings choice line in
+  let goes_along max_context tools_support =
+    Goes_along { max_context; tools_support; efforts; images_support }
+  in
   match line, listed_as choice line with
-  | Offered { offer = { window = Some max_context; takes_tools; _ }; _ }, _ -> (
-      match efforts with
-      | None -> Nothing_new
-      | Some _ -> Goes_along { max_context; tools_support = Some takes_tools; efforts })
+  | Offered { offer = { window = Some max_context; takes_tools; _ }; _ }, _ ->
+      if efforts = None && images_support = None then Nothing_new
+      else goes_along max_context (Some takes_tools)
+  (* The server calls it now, whatever the list says. *)
+  | (Listed _ | Written _), (None | Some { window = None; _ })
+    when is_present choice line && efforts = None && not is_refused ->
+      Nothing_new
   | (Offered _ | Listed _ | Written _), (None | Some { window = None; _ }) -> Has_to_be_asked
   | (Offered _ | Listed _ | Written _), Some { window = Some max_context; takes_tools; _ }
     -> (
       match tools settings choice line, takes_tools with
-      | Its_own, _ -> Goes_along { max_context; tools_support = None; efforts }
-      | (Has_to_have | Not_known), Some _ ->
-          Goes_along { max_context; tools_support = takes_tools; efforts }
+      | Its_own, _ -> goes_along max_context None
+      | (Has_to_have | Not_known), Some _ -> goes_along max_context takes_tools
       | (Has_to_have | Not_known), None -> Has_to_be_asked)
 
 let new_name (settings : Wire_models.t) named line =
+  (* The server takes no two names that differ only in case. *)
   let is_taken name =
-    List.exists (fun (o : order) -> String.equal o.name name) settings.orders
+    let is_it (o : order) =
+      String.equal (String.lowercase_ascii o.name) (String.lowercase_ascii name)
+    in
+    List.exists is_it settings.orders
   in
-  match named, settings.orders with
-  | Some name, _ -> name
-  | None, [] -> Models_edit.first_order
-  | None, _ :: _ ->
+  match named with
+  | Some name -> name
+  | None when settings.orders = [] -> Models_edit.first_order
+  | None ->
       let model = model_of line in
       (* What follows the maker: [kimi-k3] of [moonshotai/kimi-k3]. *)
       let name =
@@ -53,6 +79,12 @@ let new_name (settings : Wire_models.t) named line =
         if is_taken numbered then free (nth + 1) else numbered
       in
       if is_taken name then free 2 else name
+
+let no_match = Say.make ~ko:"맞는 모델이 없습니다." ~en:"No model matches."
+
+let why_nothing settings choice =
+  if items settings choice = [] then no_match
+  else Say.make ~ko:"모델을 고르세요." ~en:"Choose a model."
 
 type decision =
   | Save of Models_edit.t
@@ -122,9 +154,57 @@ let save settings (choice : Models_choice.t) line describe =
   | Describe { service; model } -> (
       match describe with
       | None -> Same_as_now
-      | Some { max_context; tools_support; efforts } ->
+      | Some { max_context; tools_support; efforts; images_support } ->
           Save
-            (Set (Describe_model { service; model; max_context; tools_support; efforts })))
+            (Set
+               (Describe_model
+                  { service; model; max_context; tools_support; efforts; images_support })))
+
+(* The server goes past the step as it is. *)
+let is_refused settings (choice : Models_choice.t) line =
+  match choice.purpose with
+  | Change at when is_present choice line ->
+      Option.bind (Models_edit.place settings at) (Models_edit.step_at settings at.owner)
+      |> Option.fold ~none:false ~some:(fun (step : step) -> Option.is_some step.refusal)
+  | Change _ | Add _ | First_of _ | Everywhere _ | Describe _ -> false
+
+(* What stands and is called needs nothing written down. *)
+let described settings choice line =
+  let is_refused = is_refused settings choice line in
+  if (not is_refused) && save settings choice line None = Same_as_now then Nothing_new
+  else what_is_known settings choice line ~is_refused
+
+type facts = {
+  size : int option;
+  uses_tools : bool option;
+  takes_efforts : effort list option;
+  reads_images : bool option;
+}
+
+(* As the open question has it by now. *)
+let answered settings choice line ({ window; tools = said; images = reads } : question) =
+  let stated ability said =
+    match ability with Its_own -> None | Has_to_have -> Some true | Not_known -> said
+  in
+  {
+    size = Models_words.read_tokens window;
+    uses_tools = stated (tools settings choice line) said;
+    takes_efforts = efforts_to_state settings choice line;
+    reads_images = stated (images settings choice line) reads;
+  }
+
+let facts settings (choice : Models_choice.t) line =
+  match choice.question, described settings choice line with
+  | Some asked, _ -> Some (answered settings choice line asked)
+  | None, Goes_along { max_context; tools_support; efforts; images_support } ->
+      Some
+        {
+          size = Some max_context;
+          uses_tools = tools_support;
+          takes_efforts = efforts;
+          reads_images = images_support;
+        }
+  | None, (Nothing_new | Has_to_be_asked) -> None
 
 let decide settings (choice : Models_choice.t) =
   match current settings choice, choice.question with
@@ -133,15 +213,20 @@ let decide settings (choice : Models_choice.t) =
       match described settings choice line with
       | Nothing_new -> save settings choice line None
       | Goes_along description -> save settings choice line (Some description)
-      | Has_to_be_asked -> Ask_first (ask ?said:(listed_as choice line) choice))
-  | Some line, Some { window; tools = said } -> (
-      let efforts = efforts_to_state settings choice line in
-      let with_tools max_context tools_support =
-        save settings choice line (Some { max_context; tools_support; efforts })
+      | Has_to_be_asked -> Ask_first (ask ~said:(said_so_far choice line) choice))
+  | Some line, Some asked -> (
+      let { size; uses_tools; takes_efforts; reads_images } =
+        answered settings choice line asked
       in
-      match Models_words.read_tokens window, tools settings choice line, said with
+      match size, tools settings choice line, uses_tools with
       | None, (Its_own | Has_to_have | Not_known), (Some _ | None) -> No_window
-      | Some window, Its_own, (Some _ | None) -> with_tools window None
-      | Some window, Has_to_have, (Some _ | None) -> with_tools window (Some true)
-      | Some window, Not_known, Some _ -> with_tools window said
-      | Some _, Not_known, None -> No_tools)
+      | Some _, Not_known, None -> No_tools
+      | Some max_context, (Its_own | Has_to_have | Not_known), (Some _ | None) ->
+          save settings choice line
+            (Some
+               {
+                 max_context;
+                 tools_support = uses_tools;
+                 efforts = takes_efforts;
+                 images_support = reads_images;
+               }))

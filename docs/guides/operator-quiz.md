@@ -54,7 +54,7 @@ paths = ["changelog.d/"]
 - `timezone`: 운영자의 IANA 시간대다. R(아래)은 이 시간대의 날짜로 "다음 날 이후"를 센다.
 - `sources`: 늘 빈 배열이다. 퀴즈는 다른 설치의 출력을 읽지 않는다. 이 줄을 지우면 선언이 저장되지 않는다.
 - `records`: 읽을 기록이다. 운영자가 쓴 TOML 선언만 기록 권한을 가질 수 있다.
-- `visibilities` 에 적은 공개 범위의 글은 `author` 출력에 묶인 slot 의 provider 에게 간다. `internal` 을 넣거나 `direct` 를 적기 전에, 그 provider 가 그런 글을 받아도 되는지 확인한다.
+- `visibilities` 에 적은 공개 범위의 글은 `author` 출력의 칸이 부르는 서비스로 간다. `internal` 을 넣거나 `direct` 를 적기 전에, 그 서비스가 그런 글을 받아도 되는지 확인한다.
 - Board 글은 공개 범위를 따로 정하지 않으면 `internal` 이다. `public`, `unlisted` 만 적으면 그렇게 정한 글만 읽으므로, 문제 재료가 거의 없을 수 있다.
 - `repository` 권한은 등록된 저장소 clone 의 기본 브랜치를 읽고, fetch 하지 않는다. 새 changelog 조각을 문제로 내려면 그 저장소의 `auto_sync` 를 켜 둔다.
 - `repository` 권한의 커밋 메시지도 문제 재료가 된다. `paths` 에는 `changelog.d/` 말고도 `CHANGELOG.md`, `docs/rfc/` 처럼 읽힐 파일이나 폴더를 더 적을 수 있다.
@@ -84,17 +84,17 @@ masc carried-addon-setup --declared
 
 이 명령이 `<base-path>/.masc/packages/operator-quiz-<revision>-<digest>/` 폴더를 쓴다. `--declared` 는 선언이 `package` 로 부르는 패키지와 `masc-addon-worker` 가 도는 패키지를 쓴다. operator-quiz 는 뒤쪽이라 선언이 없어도 쓴다. 릴리스 설치는 설치할 때마다 이 명령을 부른다. 폴더가 없으면 선언은 `masc carried-addon-setup writes it` 이 든 문구로 거절된다.
 
-### 3. `author` 와 `grade` slot 묶기
+### 3. `author` 와 `grade` 를 맡을 모델 정하기
 
 `runtime.toml` 에 설치 선언 id 로 출력마다 표를 둔다. 표의 키와 규칙은 [Lane Add-on TOML](lane-addon-toml.md)의 "패키지가 선언하는 exact output" 과 같다.
 
 ```toml
 [runtime.addon_exact_lanes.operator-quiz.author]
-slots = ["glm-coding.glm-5-3"]
+steps = [{ service = "glm-coding", model = "glm-5.3" }]
 max_output_tokens = 8192
 
 [runtime.addon_exact_lanes.operator-quiz.grade]
-slots = ["glm-coding.glm-5-3"]
+steps = [{ service = "glm-coding", model = "glm-5.3" }]
 max_output_tokens = 2048
 ```
 
@@ -123,8 +123,8 @@ host 는 선언을 저장하기 전에 `[binding]` 을 아래 순서로 본다. 
 | 순서 | host 가 보는 것 | 걸리는 예 | 문구 |
 | --- | --- | --- | --- |
 | 1 | `sources` 의 모양 | `sources = []` 를 지웠다 | `binding.sources requires an array of observation sources` |
-| 2 | `records` 항목의 모양 | Board 항목에 `visibilities` 가 없다 | `binding.records: visibilities requires a non-empty array` |
-| 2 | | `wiki` 항목에 `paths` 가 있다 | `binding.records: a record grant has no key paths` |
+| 2 | `records` 항목의 모양 | Board 항목에 `visibilities` 가 없다 | `binding.records: record grant fields mismatch (missing=[visibilities])` |
+| 2 | | `wiki` 항목에 `paths` 가 있다 | `binding.records: record grant fields mismatch (unknown=[paths])` |
 | 2 | | 두 항목의 `source_id` 가 같다 | `binding.records: records names the same source_id twice` |
 | 3 | `[binding]` 이 패키지의 스키마에 맞는가 | `timezone` 이 없다 | `"value/timezone": MISSING` |
 | 3 | | 패키지가 읽지 않는 키가 있다. `since` 도 그렇다 | `"value/since": unsupported field` |
@@ -141,7 +141,11 @@ host 는 선언을 저장하기 전에 `[binding]` 을 아래 순서로 본다. 
 
 `0.7.0` 은 worker 를 Python 컨테이너에서 OCaml host process 로 옮겼다. 컨테이너로 돌던 설치를 옮기는 법은 아래 「컨테이너 설치에서 넘어오기」에 있다.
 
-출제가 막혔을 때:
+`0.7.1`부터 `lane_host_requests`의 요약은 `Pending (n)`이다. `n`은 이번 응답에 담긴 요청 수다. 전체 대기 건수는 이보다 클 수 있다. 호스트는 `structuredContent.requests`를 읽고, 처리가 끝나면 다시 조회한다. `0.7.0`에서 응답 크기 한도에 맞춰 저장한 요청과 채점 기록을 그대로 읽는다.
+
+작성이나 채점 요청의 본문이 사라졌거나 기록된 다이제스트·요청 ID·출력 종류와 맞지 않으면 해당 요청은 대기 상태로 남는다. 정상 요청은 조회하고 결과를 받을 수 있다. 읽을 수 없는 요청만 남으면 목록 조회가 오류를 반환한다. 손상된 요청에 대한 결과도 오류로 남으므로, 보관한 원본을 복구한 뒤 같은 요청의 처리를 이어갈 수 있다. 다음 읽기 위치를 확인하는 데 필요한 페이지가 없어도, 그 페이지와 무관한 채점은 처리한다.
+
+### 출제가 막혔을 때
 
 1. 상태 폴더의 `operator-quiz/` 를 통째로 보관한다. 상태 폴더를 찾는 법은 「백업과 상태 폴더」에 있다.
 2. 이력 조회와 호스트 요청 상태를 확인한다. `history_scope` 는 author 요청과 함께 기록한 domain event에서 읽는다. 그 event가 없는 세션은 `null`(미기록)이고, 과거 요청의 전송 형식을 다시 해석해 추정하지 않는다. 질문·답변·복습 이력은 그대로다.
@@ -176,7 +180,7 @@ host 는 선언을 저장하기 전에 `[binding]` 을 아래 순서로 본다. 
 
 새 설치는 빈 상태에서 시작한다. 옛 volume 의 상태는 새 설치로 옮기지 않는다. 첫 세션은 그 세션이 열린 시각부터 기록을 읽는다. 옛 설치의 R, P, G 와 복습 항목은 이어지지 않는다.
 
-되돌리기: 새 선언을 지우고 옛 선언(옛 설치 ID, 옛 이미지, 옛 패키지 폴더)을 되살린다. 옛 이미지 `masc-lane-operator-quiz:0.2.6` 은 지우지 않고 둔다. 이 판의 `addons/records.py` 에는 옛 worker 가 부르는 함수가 없어서, 이 판에서는 그 이미지를 다시 만들 수 없다. 다시 만들어야 하면 `0.6.6` 판의 `addons/` 에서 만든다. 저장소 소스를 가리키던 선언이면 `0.6.6` 의 `addons/operator-quiz/` 를 저장소 밖에 꺼내 두고 그곳을 가리킨다. 옛 volume 은 그대로 있다. 넘긴 뒤 새 설치에 쌓인 상태는 따라가지 않는다.
+되돌리기: 새 선언을 지우고 옛 선언(옛 설치 ID, 옛 이미지, 옛 패키지 폴더)을 되살린다. 옛 이미지 `masc-lane-operator-quiz:0.2.6` 은 지우지 않고 둔다. 이 판에는 옛 worker 가 부르는 `addons/records.py` 가 없어서, 이 판에서는 그 이미지를 다시 만들 수 없다. 다시 만들어야 하면 `0.6.6` 판의 `addons/` 에서 만든다. 저장소 소스를 가리키던 선언이면 `0.6.6` 의 `addons/operator-quiz/` 를 저장소 밖에 꺼내 두고 그곳을 가리킨다. 옛 volume 은 그대로 있다. 넘긴 뒤 새 설치에 쌓인 상태는 따라가지 않는다.
 
 ## 매일 쓰기
 
@@ -204,6 +208,7 @@ Results 에 일곱 lane 이 나온다.
 - `quiz/review` 는 마지막 풀이가 틀림이나 건너뜀인 항목만 낸다. 서술형 답이 채점을 기다리는 동안에는 이 행에 들어가지 않는다.
 - 건너뛴 문제는 놓친 문제로 센다.
 - 직접 쓴 답은 답이 들어올 때 `grade` 요청을 하나 만든다. 결과가 오기 전까지 `awaiting_judgment` 이고, `grading` 에 기다리는 요청이 보인다. 판정도 요청도 없는 직접 쓴 답(이 기능이 들어오기 전에 받은 답 등)은 다음 `compose` 때 요청한다.
+- `lane_observe`의 `quiz/questions`에서 채점 대기의 `grading.delivery`를 확인할 수 있다. 상태가 `exceeds_frame`이면 `required_bytes`는 저장된 채점 요청 하나와 가장 긴 호스트 정수 ID, 줄바꿈까지 담는 데 필요한 크기다. `max_reply_bytes`는 현재 설정값이다. `body_unavailable`이면 본문이 있는지, 로그가 가리키는 원본과 일치하는지 확인한다. 진단까지 담을 수 없으면 원래 행만 반환하므로, 진단이 없다는 사실만으로 전달 성공을 판단할 수 없다.
 - `grade` 가 판정할 수 없는 결과(형식이 틀린 출력, 입력이 크다는 거절, 호출 결과를 모름 등)로 끝나면 `grading` 에 그 실패가 남는다. 패키지는 그 실패에 바로 다시 요청하지 않고, 다음 `compose` 때 한 번 다시 요청한다.
 - `void` 판정은 문제나 정답이 잘못됐다는 뜻이다. 그 문제는 풀이로 세지 않는다.
 - 출처의 `sha256` 은 host 가 Lane store 에 보관한 바이트의 이름이다. 글이 나중에 고쳐지거나 changelog 조각이 릴리스에서 지워져도, 인용한 바이트를 그대로 확인할 수 있다.
@@ -247,7 +252,9 @@ Results 에 일곱 lane 이 나온다.
 - Keeper 는 `masc_lane_act` 로 이 action 을 보낸다.
 - 패키지는 `Disputed` 를 남기고 `grade` 요청을 하나 낸다. 이 요청에는 메모, 지금의 판정, 패키지가 읽어 둔 출처 원문이 들어간다.
 - 결과는 새 `Judged` 다. 정답 key 로 낸 판정보다 앞서고, 판정 기록에 모두 남는다. 이미 있던 판정을 바꾸면 G 에 센다.
-- 같은 action 을 다시 보내도 아무것도 쓰지 않고 같은 요청을 가리킨다. 그 질문에 아직 결과를 기다리는 `grade` 요청이 있거나, 답한 질문이 아니거나, 메모가 비어 있으면 `failed_before_effect` 로 거절한다.
+- 같은 action 을 다시 보내도 아무것도 쓰지 않고 같은 요청을 가리킨다. 워커가 요청을 쓰기 전에 멈췄으면 그때 빠진 요청을 쓴다. 그사이 다음 퀴즈가 요청했으면, 그 채점이 끝났어도 그 요청을 가리킨다.
+- 판정이 나오지 않은 이의는 다음 `compose` 가 다시 채점을 요청하고, 메모도 다시 보낸다. 한 질문에 이의가 여럿이면 마지막 메모만 보낸다. 읽어 둔 페이지가 없어졌으면 읽을 수 있는 출처 원문만 보내고, 빠진 출처는 요청의 `missing_records` 에 적는다. 새 퀴즈는 그대로 시작한다.
+- 그 질문에 아직 결과를 기다리는 `grade` 요청이 있거나, 답한 질문이 아니거나, 메모가 비어 있으면 `failed_before_effect` 로 거절한다.
 - 판정이 최종 실패로 끝난 질문도 `dispute` 로 바로 다시 채점을 요청할 수 있다.
 
 ## 백업과 상태 폴더

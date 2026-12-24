@@ -91,7 +91,7 @@ type found_source =
 [@@deriving enumerate]
 
 let found_source : Connect.source -> found_source = function
-  | Own_login -> Own_login
+  | Own_login _ -> Own_login
   | Kept_login _ -> Kept_login
   | Environment _ -> Environment
   | Local_server _ -> Local_server
@@ -132,13 +132,41 @@ let enum name name_of all =
   Schema.enum name ~values:(List.map (fun v -> Schema.enum_value (name_of v) ~value:v) all)
 ;;
 
+let job_lack () = enum "ModelJobLack" job_lack_name View.all_of_job_lack
+
 let source_name source = found_source_name (found_source source)
 let by_name by = connect_by_name (connect_by by)
 
-let types ~standing ~failed_attempt =
-  let req typ = Schema.non_null typ in
-  let all typ = req (Schema.list (req typ)) in
-  let field name typ resolve = Schema.field name ~typ ~args:[] ~resolve:(fun _ v -> resolve v) in
+let req typ = Schema.non_null typ
+let all typ = req (Schema.list (req typ))
+let field name typ resolve = Schema.field name ~typ ~args:[] ~resolve:(fun _ v -> resolve v)
+
+let request_value () =
+  Schema.obj "ModelRequestValue"
+    ~fields:
+      [ field "key" (req Schema.string) fst
+      ; field "valueJson" (req Schema.string) (fun (_, value) ->
+          Yojson.Safe.to_string (Runtime_models_wire.request_value_to_yojson value))
+      ]
+;;
+
+let asked_fields ~request_value asks =
+  let asked name typ value = field name typ (fun source -> value (asks source)) in
+  [ asked "service" (req Schema.string) (fun (step : Runtime_schema.order_step) ->
+      Runtime_service.name step.service)
+  ; asked "model" (req Schema.string) (fun (step : Runtime_schema.order_step) -> step.model)
+  ; asked "effort" Schema.string (fun (step : Runtime_schema.order_step) ->
+      Option.map Effort.to_string step.effort)
+  ; asked "thinking" Schema.bool (fun (step : Runtime_schema.order_step) -> step.thinking)
+  ; asked
+      "ownAccounts"
+      (Schema.list (req Schema.string))
+      (fun (step : Runtime_schema.order_step) -> step.accounts)
+  ; asked "request" (all request_value) (fun (step : Runtime_schema.order_step) -> step.request)
+  ]
+;;
+
+let types ~standing ~failed_attempt ~request_value ~job_lack =
   let string = Schema.string
   and int = Schema.int
   and float = Schema.float
@@ -149,14 +177,6 @@ let types ~standing ~failed_attempt =
         [ field "step" (req int) (fun (at : View.position) -> at.step)
         ; field "account" (req string) (fun (at : View.position) -> at.account)
         ; field "runtimeId" (req string) (fun (at : View.position) -> at.runtime_id)
-        ]
-  in
-  let request_type =
-    Schema.obj "ModelRequestValue"
-      ~fields:
-        [ field "key" (req string) fst
-        ; field "valueJson" (req string) (fun (_, value) ->
-            Yojson.Safe.to_string (Runtime_models_wire.request_value_to_yojson value))
         ]
   in
   let call_type =
@@ -173,19 +193,11 @@ let types ~standing ~failed_attempt =
   let step_type =
     Schema.obj "ModelStep"
       ~fields:
-        [ field "service" (req string) (fun (step : View.step) ->
-            Runtime_service.name step.asks.service)
-        ; field "model" (req string) (fun (step : View.step) -> step.asks.model)
-        ; field "effort" string (fun (step : View.step) ->
-            Option.map Effort.to_string step.asks.effort)
-        ; field "thinking" bool (fun (step : View.step) -> step.asks.thinking)
-        ; field "ownAccounts" (Schema.list (req string)) (fun (step : View.step) ->
-            step.asks.accounts)
-        ; field "request" (all request_type) (fun (step : View.step) -> step.asks.request)
-        ; field "window" int (fun (step : View.step) -> step.window)
-        ; field "calls" (all call_type) (fun (step : View.step) -> step.calls)
-        ; field "refusal" string (fun (step : View.step) -> step.refusal)
-        ]
+        (asked_fields ~request_value (fun (step : View.step) -> step.asks)
+         @ [ field "window" int (fun (step : View.step) -> step.window)
+           ; field "calls" (all call_type) (fun (step : View.step) -> step.calls)
+           ; field "refusal" string (fun (step : View.step) -> step.refusal)
+           ])
   in
   let order_type =
     Schema.obj "ModelOrder"
@@ -197,6 +209,7 @@ let types ~standing ~failed_attempt =
         ; field "answersNow" position_type (fun (order : View.order) -> order.answers_now)
         ; field "resumesAt" float (fun (order : View.order) -> order.resumes_at)
         ; field "fusionSeats" (all string) (fun (order : View.order) -> order.fusion_seats)
+        ; field "goesOnToSpare" (req bool) (fun (order : View.order) -> order.goes_on_to_spare)
         ; field "spareUnreached" (all int) (fun (order : View.order) -> order.spare_unreached)
         ]
   in
@@ -209,10 +222,7 @@ let types ~standing ~failed_attempt =
         ; field "maxOutputTokens" int (fun (job : View.job) -> job.max_output_tokens)
         ; field "followsDefault" (req bool) (fun (job : View.job) -> job.follows_default)
         ; field "steps" (all step_type) (fun (job : View.job) -> job.steps)
-        ; field
-            "lacks"
-            (enum "ModelJobLack" job_lack_name View.all_of_job_lack)
-            (fun (job : View.job) -> job.lacks)
+        ; field "lacks" job_lack (fun (job : View.job) -> job.lacks)
         ; field "answersNow" position_type (fun (job : View.job) -> job.answers_now)
         ; field "resumesAt" float (fun (job : View.job) -> job.resumes_at)
         ]
@@ -263,8 +273,10 @@ let types ~standing ~failed_attempt =
         ; field "enabled" (req bool) (fun (account : Accounts.account) -> account.enabled)
         ; field "billing" (req billing_type) (fun (account : Accounts.account) -> account.billing)
         ; field "login" string (fun (account : Accounts.account) -> account.login)
+        ; field "loginCommand" string (fun (account : Accounts.account) -> account.login_command)
         ; field "sameLoginAs" (all string) (fun (account : Accounts.account) ->
             account.same_login_as)
+        ; field "scopeId" string (fun (account : Accounts.account) -> account.scope_id)
         ; field "standing" standing (fun (account : Accounts.account) -> account.standing)
         ; field "accountFactNotedAt" float (fun (account : Accounts.account) ->
             account.account_fact_noted_at)
@@ -273,13 +285,17 @@ let types ~standing ~failed_attempt =
         ; field "listsModels" (req bool) (fun (account : Accounts.account) -> account.lists_models)
         ]
   in
+  let efforts_type = Schema.list (req string) in
+  let efforts levels =
+    Option.map (List.map Effort.to_string) (Runtime_model_thinking.offered levels)
+  in
   let offer_type =
     Schema.obj "ModelOffer"
       ~fields:
         [ field "model" (req string) (fun (offer : Runtime_model_offers.t) -> offer.model)
         ; field "window" int (fun (offer : Runtime_model_offers.t) -> offer.window)
-        ; field "efforts" (Schema.list (req string)) (fun (offer : Runtime_model_offers.t) ->
-            Option.map (List.map Effort.to_string) offer.efforts)
+        ; field "efforts" efforts_type (fun (offer : Runtime_model_offers.t) ->
+            efforts offer.efforts)
         ; field "thinkingSwitch" (req bool) (fun (offer : Runtime_model_offers.t) ->
             offer.thinking_switch)
         ; field "takesTools" (req bool) (fun (offer : Runtime_model_offers.t) -> offer.takes_tools)
@@ -303,7 +319,9 @@ let types ~standing ~failed_attempt =
             (fun (row : Accounts.t) -> service_start row.start)
         ; field "accounts" (all account_type) (fun (row : Accounts.t) -> row.accounts)
         ; field "undecided" (req bool) (fun (row : Accounts.t) -> row.undecided)
-        ; field "offers" (all offer_type) (fun (row : Accounts.t) -> row.offers)
+        ; field "offers" (all offer_type) (fun (row : Accounts.t) -> row.offers.models)
+        ; field "unknownModelEfforts" efforts_type (fun (row : Accounts.t) ->
+            efforts row.offers.unknown_model_efforts)
         ]
   in
   let keeper_position_type =
@@ -339,16 +357,30 @@ let types ~standing ~failed_attempt =
         ]
   in
   let keeper_type =
-    let start read (keeper : View.keeper) = Option.bind keeper.start read in
+    let start read (keeper : View.keeper) =
+      match keeper.given with
+      | Order start -> read start
+      | Outside_orders | Nothing -> None
+    in
+    let places read keeper =
+      Option.value (start (fun start -> Some (read start)) keeper) ~default:[]
+    in
     Schema.obj "ModelKeeper"
       ~fields:
         [ field "name" (req string) (fun (keeper : View.keeper) -> keeper.name)
         ; field "order" string (start (fun (start : View.turn_start) -> Some start.order))
         ; field "followsDefault" (req bool) (fun (keeper : View.keeper) -> keeper.follows_default)
+        ; field "outsideOrders" (req bool) (fun (keeper : View.keeper) ->
+            match keeper.given with
+            | Outside_orders -> true
+            | Order { leaves_orders; _ } -> leaves_orders
+            | Nothing -> false)
         ; field "next" keeper_position_type (start (fun (start : View.turn_start) -> start.next))
+        ; field "nextAfter" (all keeper_position_type)
+            (places (fun (start : View.turn_start) -> start.next_after))
         ; field "resumesAt" float (start (fun (start : View.turn_start) -> start.resumes_at))
-        ; field "skipped" (all skip_type) (fun (keeper : View.keeper) ->
-            Option.fold keeper.start ~none:[] ~some:(fun (start : View.turn_start) -> start.skipped))
+        ; field "skipped" (all skip_type)
+            (places (fun (start : View.turn_start) -> start.skipped))
         ; field "lastAnswered" last_answer_type (fun (keeper : View.keeper) ->
             keeper.last_answered)
         ]
@@ -359,8 +391,18 @@ let types ~standing ~failed_attempt =
       ~fields:
         [ field "generatedAt" (req string) (fun settings -> settings.generated_at)
         ; field "revision" (req string) (fun settings -> revision settings.view.revision)
+        ; field "running" (req bool) (fun settings ->
+            match settings.view.file with
+            | Runs | Runs_another _ -> true
+            | Would_run _ | Refused _ -> false)
         ; field "changedRevision" string (fun settings ->
-            Option.map revision settings.view.changed_revision)
+            match settings.view.file with
+            | Runs_another text | Would_run text -> Some (revision text)
+            | Runs | Refused _ -> None)
+        ; field "refusal" string (fun settings ->
+            match settings.view.file with
+            | Refused why -> Some why
+            | Runs | Runs_another _ | Would_run _ -> None)
         ; field "contextCap" int (fun settings -> settings.view.context_cap)
         ; field "defaultOrder" string (fun settings -> settings.view.default_order)
         ; field "spareOrder" string (fun settings -> settings.view.spare_order)
@@ -384,11 +426,12 @@ let types ~standing ~failed_attempt =
         ; field "keptLogin" string (fun (found : Connect.found) ->
             match found.source with
             | Kept_login account -> Some account
-            | Own_login | Environment _ | Local_server _ -> None)
+            | Own_login _ | Environment _ | Local_server _ -> None)
         ; field "variable" string (fun (found : Connect.found) ->
             match found.source with
             | Environment variable -> Some variable
-            | Own_login | Kept_login _ | Local_server _ -> None)
+            | Own_login variable -> variable
+            | Kept_login _ | Local_server _ -> None)
         ; field "login" string (fun (found : Connect.found) ->
             Option.map Runtime_account_email.to_string found.login)
         ; field "sameLoginAs" (all string) (fun (found : Connect.found) -> found.same_login_as)
@@ -422,7 +465,9 @@ let types ~standing ~failed_attempt =
         ; field "connected" (req int) (fun (row : Connect.connectable) -> row.connected)
         ; field "takesAnother" (req bool) (fun (row : Connect.connectable) -> row.takes_another)
         ; field "suggested" suggestion_type (fun (row : Connect.connectable) -> row.suggested)
-        ; field "offers" (all offer_type) (fun (row : Connect.connectable) -> row.offers)
+        ; field "offers" (all offer_type) (fun (row : Connect.connectable) -> row.offers.models)
+        ; field "unknownModelEfforts" efforts_type (fun (row : Connect.connectable) ->
+            efforts row.offers.unknown_model_efforts)
         ]
   in
   let connections =

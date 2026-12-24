@@ -12,7 +12,8 @@ type error = Addon_records.Errors.log_error
 
 val recovered : Operator_quiz_grading.item -> Iana_zone.t -> (bool option, [> error ]) result
 (** Whether the first graded attempt on a later local day than the item's
-    first such miss was correct; [None] when no miss has a later-day attempt. *)
+    first such miss was correct; [None] when no miss has a later-day attempt.
+    [Quiz_grade_laws.recovered] decides it from the days. *)
 
 val scorecard_rows : Session.t list -> Iana_zone.t -> (Operator_quiz_row.t list, [> error ]) result
 (** One [quiz/scorecard] row per window, [day], [7d], [30d] and [all]: the
@@ -37,12 +38,15 @@ val output_to_json : output -> Yojson.Safe.t
     there is one. *)
 
 val observation :
-  scopes:(string -> Operator_quiz_parts.History_scope.t option) -> zone:Iana_zone.t -> now:float -> ?export:export ->
+  ?scopes:(string -> Operator_quiz_parts.History_scope.t option) ->
+  ?grade_delivery:Operator_quiz_rows.grade_delivery ->
+  zone:Iana_zone.t -> now:float -> ?export:export ->
   Session.t list -> (output, [> error ]) result
 (** The rows of one observation, in the 0.6.x Python worker's order: sessions,
     questions, topics, items, scorecard, review and last the
-    [quiz/measures] row. [scopes] gives each session's history scope by its
-    id. Items and topics come from answered sessions only: a question still
+    [quiz/measures] row. The session carries its own recorded scope unless
+    [scopes] supplies the historical projection fixture. [grade_delivery]
+    adds live diagnostics to waiting grades only. Items and topics come from answered sessions only: a question still
     open must not show its sources, because a citation can give the answer
     away. The measures row is observed at [now] with an export, which it
     names as evidence, and otherwise at the latest row time, so an

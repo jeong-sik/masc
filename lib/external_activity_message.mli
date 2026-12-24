@@ -10,7 +10,8 @@ val enrich_page : base_path:string -> Yojson.Safe.t -> Yojson.Safe.t
 
     - [{"status":"shown", "author", "author_id", "text", "truncated"}]: the
       text is masked with the secrets the Keeper had when it arrived and with
-      those it has now, like its conversation, then cut to a preview. It is
+      those it has now, like its conversation. HTTP queries and fragments
+      are hidden before the preview cut and in the full text. It is
       empty when the message had none, such as a lone attachment. It holds
       the line per file the gateway adds for the Keeper only for a message
       recorded before files were listed, which has no [attachments]. A reply or a
@@ -21,6 +22,12 @@ val enrich_page : base_path:string -> Yojson.Safe.t -> Yojson.Safe.t
       add [attachments], the files sent as [{"name", "media_type", "bytes"}],
       each value [null] where the service gave none; a row without the field
       did not record its files.
+      [context] optionally identifies a thread or conversation using a stable
+      opaque id. [blocks] contains display-only text, labels, tables, charts,
+      code and links. [media] lists canonical attachment references verified
+      against the original message, the Keeper and the live store. All three
+      are reconstructed on read. No trace, action payload, inline bytes,
+      voice playback token or provider download URL is a media reference.
     - [{"status":"missing"}]: the record no longer holds the message, or a
       reply's answer is not written yet.
     - [{"status":"withheld"}]: the record names another Keeper, workspace,
@@ -29,3 +36,10 @@ val enrich_page : base_path:string -> Yojson.Safe.t -> Yojson.Safe.t
     A row without a source stays as it was. So does every row of a Keeper whose
     record cannot be read now: the failure is logged and the next read tries
     again. Rows, their order and the cursor never change. *)
+
+val full_message :
+  id:string -> base_path:string -> readers:External_activity.owner list ->
+  (Yojson.Safe.t, External_activity.error) result
+(** Read the single visible receipt and its current source. The text has
+    the same masks as the feed, with original spacing and no preview cut.
+    No media, blocks or other rows are hydrated by this text-only read. *)

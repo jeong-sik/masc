@@ -6,7 +6,9 @@ module T = Screen_models_text
 module Words = Models_check_words
 
 let most_above = 4
-let most_below = 3
+
+(* Room for what a server answered in its own words. *)
+let most_below = 6
 
 (* Room for every answer, so that the columns stay where they are while the
    answers come. *)
@@ -54,6 +56,6 @@ let window view (check : Models_check.t) =
       title view (Words.title settings check)
       :: sentences view ~most:most_above (Words.about settings check);
     items = List.map2 line models (List.combine who verdicts);
-    cursor = check.cursor;
+    cursor = Some check.cursor;
     foot = sentences view ~most:most_below below;
   }

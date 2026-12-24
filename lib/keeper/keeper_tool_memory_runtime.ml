@@ -403,14 +403,19 @@ let left_guidance =
 (* --- History search (checkpoint + current trace) --- *)
 type history_search =
   { matches : string list
+  ; saved_history_unread : Keeper_checkpoint_store.checkpoint_ref_load_error option
   ; unreadable_rows : int
   ; unavailable_traces : (string * Keeper_memory_recall_exn_class.t) list
   }
 
-let empty_history_search = { matches = []; unreadable_rows = 0; unavailable_traces = [] }
+let empty_history_search =
+  { matches = []; saved_history_unread = None; unreadable_rows = 0; unavailable_traces = [] }
+;;
 
 let history_has_read_errors history =
-  history.unreadable_rows > 0 || history.unavailable_traces <> []
+  Option.is_some history.saved_history_unread
+  || history.unreadable_rows > 0
+  || history.unavailable_traces <> []
 ;;
 
 let history_read_error_fields history =
@@ -418,7 +423,11 @@ let history_read_error_fields history =
   else
     [ ( "history_read_errors"
       , `Assoc
-          [ "unreadable_rows", `Int history.unreadable_rows
+          [ ( "saved_history"
+            , Json_util.string_opt_to_json
+                (Option.map Keeper_checkpoint_store.checkpoint_ref_load_error_to_string
+                   history.saved_history_unread) )
+          ; "unreadable_rows", `Int history.unreadable_rows
           ; ( "unavailable_traces"
             , `List
                 (List.map
@@ -432,9 +441,10 @@ let history_read_error_fields history =
     ]
 ;;
 
-let search_history ~config ~(meta : keeper_meta) ~ctx_work ~query ~limit =
+let search_history ~config ~(meta : keeper_meta) ~(ctx_work : working_context) ~query ~limit =
   if query = "" || limit <= 0 then empty_history_search
   else
+    let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
     let whole_query content = String_util.contains_query_term_ci content query in
     let fragments content =
       (not (whole_query content))
@@ -444,8 +454,7 @@ let search_history ~config ~(meta : keeper_meta) ~ctx_work ~query ~limit =
     let fragment_seen = ref StringSet.empty in
     let checkpoint_exact = ref [] in
     let checkpoint_fragments = ref [] in
-    Keeper_memory_recall.user_messages_newest_first (messages_of_context ctx_work)
-    |> List.iter (fun content ->
+    let look_at content =
       if whole_query content && not (StringSet.mem content !exact_seen)
       then (
         exact_seen := StringSet.add content !exact_seen;
@@ -456,16 +465,36 @@ let search_history ~config ~(meta : keeper_meta) ~ctx_work ~query ~limit =
               && List.length !checkpoint_fragments < limit
       then (
         fragment_seen := StringSet.add content !fragment_seen;
-        checkpoint_fragments := !checkpoint_fragments @ [ content ]));
+        checkpoint_fragments := !checkpoint_fragments @ [ content ])
+    in
+    let enough () = List.length !checkpoint_exact >= limit in
+    List.iter look_at
+      (Keeper_memory_recall.user_messages_newest_first (messages_of_context ctx_work));
+    (* A turn that read only the end of its history has the rest on disk. The
+       store gives it back newest first, the messages in hand among them. *)
+    let saved_history_unread =
+      if ctx_work.first_message = 0 || enough ()
+      then None
+      else
+        Keeper_checkpoint_store.find_last_agent_core_message
+          ~session_dir:(Keeper_types_support.keeper_session_dir config trace_id)
+          ~session_id:trace_id
+          (fun message ->
+             List.iter look_at (Keeper_memory_recall.user_messages_newest_first [ message ]);
+             if enough () then Some () else None)
+        |> Result.fold ~ok:(fun (_ : unit option) -> None) ~error:Option.some
+    in
     let rec read_traces remaining exact_seen fragment_seen exact_matches
         fragment_matches unreadable_rows unavailable_traces = function
       | [] ->
         { matches = exact_matches @ take remaining fragment_matches
+        ; saved_history_unread
         ; unreadable_rows
         ; unavailable_traces = List.rev unavailable_traces
         }
       | _ when remaining = 0 ->
         { matches = exact_matches @ take remaining fragment_matches
+        ; saved_history_unread
         ; unreadable_rows
         ; unavailable_traces = List.rev unavailable_traces
         }
@@ -510,7 +539,7 @@ let search_history ~config ~(meta : keeper_meta) ~ctx_work ~query ~limit =
     let exact_matches = !checkpoint_exact in
     read_traces (limit - List.length exact_matches) !exact_seen !fragment_seen
       exact_matches !checkpoint_fragments 0 []
-      [ Keeper_id.Trace_id.to_string meta.runtime.trace_id ]
+      [ trace_id ]
 ;;
 
 type all_search_match =

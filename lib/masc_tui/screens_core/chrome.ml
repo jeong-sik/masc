@@ -1783,10 +1783,10 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
           || (Model.is_board_detail_active model
               &&
               match model.knowledge.thread_view with
-              | Knowledge_store.Thread_comments -> true
-              | Knowledge_store.Thread_post -> false)
+              | Knowledge_state.Thread_comments -> true
+              | Knowledge_state.Thread_post -> false)
           || (Option.is_none (Model.active_inspector model)
-              && Knowledge_store.is_memory_diff_pinned model.knowledge
+              && Knowledge_memory_store.is_memory_diff_pinned model.knowledge
               && ((Nav.equal_workspace model.nav.workspace Nav.Knowledge
                    && Nav.equal_knowledge_tab model.knowledge.active_tab
                         Nav.Knowledge_memory)
@@ -1808,6 +1808,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
           || Model.has_active_memory_reading model
           || Option.is_some model.knowledge.armed_vote
           || Option.is_some model.keeper_stop_armed
+          || Model.asks_to_restore_preset model
           || Option.is_some model.personal_keepers.delete_armed_conv_id
           || Option.is_some model.quit_armed_at
           || Option.is_some model.knowledge.pending_wiki_edit_slug
@@ -1988,7 +1989,7 @@ let render_toast_pill grid ~(body_rect : Rect.t) ~(theme : Theme.t)
           | Model.Toast_error -> (Glyph.Live_failing, Theme.Status_critical)
         in
         let msg =
-          Chat_transcript.scrub_secrets_in_text
+          Chat_secrets.scrub_secrets_in_text
             (Say.resolve model.lang toast.message)
           |> Text_util.sanitize_single_line
         in
@@ -2141,7 +2142,7 @@ let render_micro_cockpit grid ~cache ~(body : Rect.t) ~(theme : Theme.t)
                 top.summary)
        | None -> ());
       let keeper_status =
-        match Fleet_store.find_keeper ~name:lookup_keeper model.fleet with
+        match Fleet_state.find_keeper ~name:lookup_keeper model.fleet with
         | Some k ->
             let g, _ = Render_util.keeper_health_glyph_and_tone k.health in
             Printf.sprintf "%s @%s %s %s" (Glyph.to_utf8 g) k.name
@@ -2153,7 +2154,7 @@ let render_micro_cockpit grid ~cache ~(body : Rect.t) ~(theme : Theme.t)
       in
       put_line pri keeper_status;
       (match
-         Fleet_store.String_map.find_opt lookup_keeper model.fleet.chat_histories
+         Fleet_state.String_map.find_opt lookup_keeper model.fleet.chat_histories
        with
        | Some obs -> (
            match Observed.to_option obs with

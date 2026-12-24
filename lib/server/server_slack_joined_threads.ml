@@ -11,13 +11,47 @@ let admission_route (item : Keeper_external_attention.item) =
   | [] | _ :: _ -> Error "original Slack attention has no unique known admission route"
 
 type thread = {
+  registration : string option;
   channel_id : string;
   root_ts : string;
 }
 
+let admission_key = "slack_admission"
+
+let admission_fields metadata =
+  let open Result.Syntax in
+  let invalid = Error "incomplete or invalid Slack message admission" in
+  let read fields =
+    let* () =
+      Json_util.reject_unknown_fields ~surface:admission_key
+        ~allowed:[ "app_team_id"; "sender_team_id"; "channel_type"; "is_app_mention"
+                 ; "viewing_context"; "registration" ] fields
+      |> Result.map_error (fun _ -> "ambiguous Slack message admission")
+    in
+    match List.assoc_opt "registration" fields with
+    | None | Some `Null -> Ok (Some (fields, None))
+    | Some (`String value) when Option.is_some (Authz_record.Hash.of_hex value) ->
+      Ok (Some (fields, Some value))
+    | Some _ -> invalid
+  in
+  match List.filter (fun (key, _) -> String.equal key admission_key) metadata with
+  | [] -> Ok None
+  | [ _, encoded ] ->
+    (match Yojson.Safe.from_string encoded with
+     | `Assoc fields -> read fields
+     | _ | exception Yojson.Json_error _ -> invalid)
+  | _ :: _ :: _ -> invalid
+
 (* The thread a [triggered] Slack row put the Keeper in. Rows of other
    surfaces and ambient rows say nothing. *)
 let joined_thread_of_item (item : Keeper_external_attention.item) =
+  let thread channel_id root_ts =
+    match admission_fields item.metadata with
+    | Error _ -> None
+    | Ok admission ->
+      let registration = Option.bind admission snd in
+      Some { channel_id; root_ts; registration }
+  in
   match admission_route item, item.Keeper_external_attention.external_message with
   | ( Ok Triggered_route
     , Some
@@ -25,7 +59,7 @@ let joined_thread_of_item (item : Keeper_external_attention.item) =
         ; message_id
         ; reply_to_message_id
         } ) ->
-    Some { channel_id; root_ts = Option.value reply_to_message_id ~default:message_id }
+    thread channel_id (Option.value reply_to_message_id ~default:message_id)
   | Ok Triggered_route,
     Some
       { Keeper_external_attention.surface =
@@ -41,7 +75,7 @@ let joined_thread_of_item (item : Keeper_external_attention.item) =
        surface names the thread the turn answers in. *)
     match item.conversation.surface with
     | Surface_ref.Slack { channel_id; thread_ts = Some root_ts; _ } ->
-      Some { channel_id; root_ts }
+      thread channel_id root_ts
     | Surface_ref.Slack { thread_ts = None; _ }
     | Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Webhook _
     | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _ ->
@@ -52,7 +86,10 @@ module Thread_set = Set.Make (struct
 
   let compare a b =
     match String.compare a.channel_id b.channel_id with
-    | 0 -> String.compare a.root_ts b.root_ts
+    | 0 ->
+      (match String.compare a.root_ts b.root_ts with
+       | 0 -> Option.compare String.compare a.registration b.registration
+       | order -> order)
     | order -> order
 end)
 

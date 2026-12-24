@@ -5,14 +5,6 @@
     that does not stand up a server, and so the set of sections it reads is
     one value rather than a list of arguments. *)
 
-val operator_field_names : string list
-(** The rollup fields that say whether the operator has to act:
-    [overall_status], [operator_action_required], [operator_action_reasons]
-    and the same observation's typed [operator_actions].
-    The snapshot pass computes them; the [/health] probe also carries the
-    snapshot's copy so the TUI, which reads the probe on every refresh, can
-    show them (RFC-0484 §3.3). *)
-
 type t =
   { overall_status : Health_status.t
   ; operator_action_required : bool
@@ -39,7 +31,6 @@ type t =
 
 val operator_summary :
   sections:(string * Yojson.Safe.t) list ->
-  runtime_startup_degradation:Yojson.Safe.t ->
   keeper_config_schema_status:string ->
   keeper_config_schema_blocking:bool ->
   keeper_config_schema_terminal_reason:string ->
@@ -54,9 +45,9 @@ val operator_summary :
     since it was added -- was simply not among them (#34893).
 
     The list says only what is graded. What the response carries does not
-    depend on it: the snapshot keeps every section, and one outside the list
-    is served ungraded. The same list used to decide both, so a section that
-    was computed and not named in it never reached the response (#53985).
+    depend on it: one outside the list, such as [dashboard_surface], is served
+    ungraded. The same list used to decide both, so a section that was computed
+    and not named in it never reached the response (#53985).
 
     A section whose ["status"] is a state name rather than a grade is skipped.
     [Health_status.of_string_opt] is what decides: it answers [None] for
@@ -74,14 +65,4 @@ val operator_summary :
     must not give (#34894).
 
     A section with no ["status"] is skipped, which is most of the listed
-    fields: [keeper_config_errors] is a list, [keeper_fibers] an int.
-
-    [runtime_startup_degradation] is passed separately because it is rolled up
-    and the response does not carry the snapshot's copy of it. The value the
-    response carries comes from the probe pass; the value judged here is the
-    snapshot's. The two can disagree, and #34893 is where that belongs.
-
-    Two sections carry a grade and are outside the rollup entirely, because
-    only the probe pass computes them: [dashboard_surface],
-    [schedule_runner]. Moving the rollup or moving those
-    sections is the open decision in #34893; nothing here can reach them. *)
+    fields: [keeper_config_errors] is a list, [keeper_fibers] an int. *)

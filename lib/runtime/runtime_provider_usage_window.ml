@@ -59,6 +59,7 @@ let decode_error_to_string = function
 let window_role_to_string = function
   | Gates_model_calls -> "gates_model_calls"
   | Counts_other_use -> "counts_other_use"
+  | Display_only_credit -> "display_only_credit"
   | Unclassified_limit -> "unclassified_limit"
 ;;
 
@@ -82,6 +83,7 @@ let source_to_string = function
 let window_role_of_string = function
   | "gates_model_calls" -> Some Gates_model_calls
   | "counts_other_use" -> Some Counts_other_use
+  | "display_only_credit" -> Some Display_only_credit
   | "unclassified_limit" -> Some Unclassified_limit
   | _ -> None
 ;;
@@ -152,16 +154,6 @@ let optional_string ~path name fields =
   | None | Some `Null -> Ok None
   | Some (`String value) -> Ok (Some value)
   | Some _ -> Error (Wrong_type { path = member_path path name; expected = "a string or null" })
-;;
-
-let map_result f items =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | item :: rest ->
-      let* value = f item in
-      loop (value :: acc) rest
-  in
-  loop [] items
 ;;
 
 (* Claude Code names the windows by key.  Only the two keys observed on the
@@ -265,7 +257,7 @@ let decode_claude_rate_limit_event json =
     | Some unified ->
       let path = member_path path "unifiedWindows" in
       let* entries = fields_at ~path unified in
-      map_result (claude_window ~path) entries
+      Masc_result_list.map (claude_window ~path) entries
   in
   (* Always emit overage retractions here; [Observations.apply_report] decides
      whether to retire a held row or only retain its ordering, including
@@ -454,7 +446,7 @@ let decode_codex_rate_limits_read response =
     | Some (`Assoc buckets) ->
       let path = member_path path "rateLimitsByLimitId" in
       let* per_bucket =
-        map_result
+        Masc_result_list.map
           (fun (key, snapshot) ->
              codex_snapshot ~keyed_by:key ~path:(member_path path key) snapshot)
           buckets
@@ -481,9 +473,7 @@ let list_at ~path = function
 ;;
 
 let map_indexed ~path f items =
-  map_result
-    (fun (index, item) -> f ~path:(index_path path index) item)
-    (List.mapi (fun index item -> index, item) items)
+  Masc_result_list.mapi (fun index item -> f ~path:(index_path path index) item) items
 ;;
 
 (* A JSON number either way: these endpoints write whole values as integers
@@ -1048,7 +1038,7 @@ let kimi_booster_window ~path fields =
                { limit_id = None
                ; model_group = None
                ; kind = Provider_label "booster credit balance"
-               ; role = Counts_other_use
+               ; role = Display_only_credit
                ; utilization
                ; resets_at = None
                }))

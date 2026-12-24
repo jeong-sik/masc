@@ -477,10 +477,11 @@ let test_scope_kinds_do_not_collide () =
    Two rows selecting the same declared credential share its quota scope. *)
 let test_declared_credential_is_shared_scope () =
   let selected_scope provider_id =
-    match Runtime_adapter.materialize_credentials ~provider_id
-        ~credential:(Some (Runtime_schema.Env "ZAI_API_KEY")) with
-    | Error detail -> Alcotest.fail detail
-    | Ok selected -> Runtime_credential_selection.quota_scope selected.admission
+    let selected =
+      Runtime_adapter.materialize_credentials ~provider_id
+        ~credential:(Some (Runtime_schema.Env "ZAI_API_KEY"))
+    in
+    Runtime_credential_selection.quota_scope selected.admission
   in
   let glm_scope = selected_scope "glm" in
   let image_scope = selected_scope "zai-image" in
@@ -527,10 +528,11 @@ let test_selected_environment_alias_owns_scope () =
     [ "OLLAMA_CLOUD_API_KEY", ""; "OLLAMA_API_KEY", "legacy-test-key" ]
     (fun () ->
        let selected_scope =
-         match Runtime_adapter.materialize_credentials ~provider_id:"ollama_cloud"
-             ~credential:(Some (Runtime_schema.Env "OLLAMA_CLOUD_API_KEY")) with
-         | Error detail -> Alcotest.fail detail
-         | Ok selected -> Runtime_credential_selection.quota_scope selected.admission
+         let selected =
+           Runtime_adapter.materialize_credentials ~provider_id:"ollama_cloud"
+             ~credential:(Some (Runtime_schema.Env "OLLAMA_CLOUD_API_KEY"))
+         in
+         Runtime_credential_selection.quota_scope selected.admission
        in
        let legacy_scope =
          Q.scope_of_credential

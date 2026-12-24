@@ -13,11 +13,11 @@
     Every mismatch of every script is reported at once.
 
     Of the observers the server installs at boot ([Server_runtime_bootstrap]),
-    only the event queue's is here. What the health snapshot, the Patchbay
-    runtime's hooks and the activity capture announce on their own is not
-    seen; routing a step calls itself is. The patchbay watchers are not here
-    either: the script declares their notices (a dataset frame with [via]).
-    This test shows the patchbay answer they stand for moves. *)
+    only the event queue's is here. What the Patchbay runtime's hooks and the
+    activity capture announce on their own is not seen; routing a step calls
+    itself is. The patchbay watchers are not here either: the script declares
+    their notices (a dataset frame with [via]). This test shows the patchbay
+    answer they stand for moves. *)
 
 open Alcotest
 open Masc

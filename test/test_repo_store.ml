@@ -216,6 +216,28 @@ let test_update_existing () =
               Alcotest.(check string) "url updated" "https://github.com/test/updated" persisted.url;
               Alcotest.(check bool) "updated_at non-zero" true (Int64.compare persisted.updated_at Int64.zero > 0)))
 
+let test_guarded_update () =
+  with_temp_base_path (fun base_path ->
+      let get = function Ok value -> value | Error msg -> Alcotest.fail msg in
+      let repo = sample_repo "guarded" in
+      let incoming = { repo with name = "imported" } in
+      let _ = Repo_store.add ~base_path repo |> get in
+      let edited = { repo with url = "https://github.com/test/edited" } in
+      let _ = Repo_store.update ~base_path repo.id edited |> get in
+      let update expected =
+        Repo_store.update_if_current ~base_path repo.id incoming
+          ~matches:(fun current -> String.equal current.url expected) |> get
+      in
+      Alcotest.(check bool) "stale settings conflict" true (Option.is_none (update repo.url));
+      let after_conflict = Repo_store.find ~base_path repo.id |> get in
+      Alcotest.(check string) "the later edit is preserved" edited.url after_conflict.url;
+      Repo_store.update_status ~base_path repo.id Paused |> get;
+      match update edited.url with
+      | None -> Alcotest.fail "matching settings should commit"
+      | Some saved ->
+        Alcotest.(check string) "incoming settings are saved" incoming.name saved.name;
+        Alcotest.(check bool) "the latest status survives" true (saved.status = Paused))
+
 let test_update_missing () =
   with_temp_base_path (fun base_path ->
       match Repo_store.update ~base_path "missing" (sample_repo "missing") with
@@ -897,6 +919,7 @@ let () =
       ( "update",
         [
           Alcotest.test_case "update existing" `Quick test_update_existing;
+          Alcotest.test_case "guarded update" `Quick test_guarded_update;
           Alcotest.test_case "update missing" `Quick test_update_missing;
           Alcotest.test_case "blank local_path fails" `Quick
             test_update_rejects_blank_local_path;

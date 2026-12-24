@@ -23,7 +23,7 @@ let make_audio_file ~format =
      absent from the filename: a logged-in operator viewing one keeper
      must not be able to enumerate another keeper's clips by guessing
      <ts>_<agent>. 16 bytes = 128-bit unguessable. *)
-  let token = Random_id.hex ~bytes:16 in
+  let token = Voice_bridge_core.fresh_audio_token () in
   (* The extension is the format the caller is about to write, not a fixed
      one: a writer handed a name it cannot encode fails without saying so
      (see [Voice_bridge_core.clip_format]). *)

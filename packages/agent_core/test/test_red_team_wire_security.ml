@@ -125,9 +125,6 @@ let test_all_wire_decoders_reject_deep_json_without_stack_overflow () =
    | Ok _ -> fail "Tool_call_input.parse_object accepted 10000-deep JSON");
   check bool "Types.try_parse_json returns None on 10000-deep JSON" true
     (Option.is_none (Llm_provider.Types.try_parse_json deep_obj));
-  (match Llm_provider.Provider_files.parse_body_file_object deep_obj with
-   | Error _ -> ()
-   | Ok _ -> fail "Provider_files.parse_body_file_object accepted 10000-deep JSON");
   Llm_provider.Http_client_diagnostics.profile_opaque_client_error
     ~url:"https://api.example.com/v1/messages?key=secret"
     ~code:400

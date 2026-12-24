@@ -8,38 +8,72 @@ type error =
   | Not_materialized of string
 
 let error_to_string = function
-  | Template_not_declared template -> Printf.sprintf "no provider %s is declared" template
+  | Template_not_declared template -> Printf.sprintf "The service %s is not set up on this server." template
   | Refused reason -> reason
   | Not_materialized diagnostic -> "the runtime of the account does not load: " ^ diagnostic
 ;;
 
 type question =
   { template : Schema.provider
-  ; answered : Schema.answered_step
   ; binding : Schema.binding
   }
 
-(* Only the messages: a path names a place in runtime.toml, where this step has
-   none. *)
-let refused messages = Refused (String.concat "; " messages)
+(* A load tells the operator which key of runtime.toml to change. A person has
+   no such file: what they can change is the model and how hard it thinks. *)
+let thinking_refused service model =
+  Printf.sprintf
+    "%s cannot be asked to think this way with %S. Choose another effort, or leave it to the \
+     service."
+    (Runtime_service.name service)
+    model
+;;
 
-(* Stands where a load names a file or an order, and an account has neither. *)
-let label = "the runtime of one account"
+let words_of_fault (step : Schema.order_step) (fault : Runtime_config_error.step_fault) =
+  match fault with
+  | Unknown_service ->
+    Printf.sprintf "This server does not know the service %s." (Runtime_service.name step.service)
+  | Unknown_window ->
+    Printf.sprintf
+      "This server does not know how much %S can read at once, so it cannot call it. Choose \
+       another model."
+      step.model
+  | Effort_not_taken [] ->
+    Printf.sprintf "%S takes no reasoning effort. Leave the effort to the service." step.model
+  | Effort_not_taken (_ :: _ as takes) ->
+    Printf.sprintf
+      "%S does not take this reasoning effort. It takes %s."
+      step.model
+      (String.concat ", " (List.map Llm_provider.Reasoning_effort.to_string takes))
+  | Window_below_client_floor { window; floor } ->
+    Printf.sprintf
+      "%S can read %d tokens at once on this server, and %s needs %d or more. Choose another model."
+      step.model
+      window
+      (Runtime_service.name step.service)
+      floor
+  | Request_refused (_ : string) -> thinking_refused step.service step.model
+  | Unfit
+      ( Answer_form_unstated (_ : string list)
+      | Service_does_no_jobs
+      | Cannot_judge (_ : string)
+      | Reads_no_images
+      | Makes_no_images ) -> Printf.sprintf "%S does not do this work." step.model
+;;
 
-(* What a load says of the step. The template stands for the account, since the
-   id of an account does not say which service it is of. *)
-let admitted config { template; answered; binding } runtimes =
-  let order : Schema.order = { id = label; steps = [ answered ]; max_context = None } in
-  Runtime_order_admission.check (Schema.alone config template binding order) runtimes
-  |> Result.map_error (fun refusals ->
-    refused
-      (List.map
-         (fun refusal ->
-            let ({ message; path = _ } : Runtime_toml.parse_error) =
-              Runtime_config_error.error_of_order_refusal refusal
-            in
-            message)
-         refusals))
+(* What a load would refuse of the step. The template stands for the account,
+   since the id of an account does not say which service it is of. *)
+let judged config template binding spec step =
+  let* call =
+    Runtime_config_validation.call_of_binding
+      (Llm_provider.Catalog_snapshot.current ())
+      template
+      binding
+      spec
+    |> Result.map_error (fun reason -> Refused reason)
+  in
+  match Runtime_order_admission.faults_at_account config template call step with
+  | [] -> Ok ()
+  | _ :: _ as faults -> Error (Refused (String.concat " " (List.map (words_of_fault step) faults)))
 ;;
 
 let question
@@ -51,37 +85,35 @@ let question
   match Schema.provider_of_id config template with
   | None -> Error (Template_not_declared template)
   | Some template ->
-    let* answered, binding =
+    let service = Schema.service_of_provider template in
+    let* binding, spec =
       Runtime_toml_orders.ask_account
         ~orders:config.orders
-        ~service:(Schema.service_of_provider template)
+        ~service
         { template with id = provider_id }
         ~model
         ~effort
         ~thinking
-      |> Result.map_error (fun errors ->
-        refused
-          (List.map (fun ({ message; path = _ } : Runtime_toml_base.parse_error) -> message) errors))
+      (* A person states no other value of a step, so all this can refuse is how
+         the model is asked to think. *)
+      |> Result.map_error (fun (_ : Runtime_toml_base.parse_error list) ->
+        Refused (thinking_refused service model))
     in
-    let question = { template; answered; binding } in
-    let* () = admitted config question [] in
-    Ok question
+    let* () =
+      judged
+        config
+        template
+        binding
+        spec
+        { service; model; effort; thinking; accounts = None; request = [] }
+    in
+    Ok { template; binding }
 ;;
 
-let checked config question made =
-  let* runtime =
-    Result.map_error
-      (fun reason -> Not_materialized (Runtime_config_error.string_of_drop_reason reason))
-      made
-  in
-  let* () = admitted config question [ runtime ] in
-  let* () =
-    (let* () = Runtime_config_validation.validate_runtime_max_context [ runtime ] in
-     Runtime_config_validation.validate_runtime_thinking_requests [ runtime ])
-    |> Result.map_error (fun failure ->
-      Not_materialized (Runtime_config_error.to_diagnostic_text ~config_path:label failure))
-  in
-  Ok runtime
+let made runtime =
+  Result.map_error
+    (fun reason -> Not_materialized (Runtime_config_error.string_of_drop_reason reason))
+    runtime
 ;;
 
 let http_provider_takes_key (provider : Runtime_schema.provider) =
@@ -125,7 +157,7 @@ let materialize_person_binding
       ~integration_id
       ~account_home
   =
-  let { template; binding; answered = _ } = question in
+  let { template; binding } = question in
   let provider_id = Authz_types.Provider_account_id.to_string provider_account_id in
   let account =
     { template with
@@ -143,7 +175,7 @@ let materialize_person_binding
     ~account_home
     { config with providers = [ account ] }
     binding
-  |> checked config question
+  |> made
 ;;
 
 let of_person_template

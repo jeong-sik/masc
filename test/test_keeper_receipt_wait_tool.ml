@@ -14,6 +14,7 @@ module Background = Keeper_execute_background.For_testing
 
 let () = Mirage_crypto_rng_unix.use_default ()
 let keeper_name = "wait-tool-keeper"
+let keeper_id = Keeper_id.Uid.generate ()
 
 let meta () : Keeper_meta_contract.keeper_meta =
   match
@@ -24,16 +25,22 @@ let meta () : Keeper_meta_contract.keeper_meta =
         ; "activation_mode", `String "manual"
         ])
   with
-  | Ok meta -> meta
+  | Ok meta -> { meta with keeper_id = Some keeper_id }
   | Error err -> fail ("meta_of_json failed: " ^ err)
 ;;
 
 let get = function Ok value -> value | Error detail -> fail detail
 
 (* The producer context a background Execute run keeps in its request record. *)
-let execute_context =
-  [ "execute_background", `Assoc [ "arguments", `Assoc [ "command", `String "sleep 30" ] ] ]
+let context_for keeper_id =
+  Background.request_context
+    { keeper_id
+    ; arguments = `Assoc [ "command", `String "sleep 30" ]
+    ; origin = Keeper_continuation_channel.unrouted "wait tool fixture"
+    }
 ;;
+
+let execute_context = context_for keeper_id
 
 let with_workspace f =
   let base_path = Filename.temp_file "masc_receipt_wait_tool_" "" in
@@ -161,6 +168,21 @@ let test_request_of_another_producer_is_refused () =
       ~class_:Tool_result.Workflow_rejection
       "a request that is not a background Execute run"
       (call config (args request_id)))
+;;
+
+let test_a_new_keeper_cannot_wait_for_its_predecessor () =
+  with_workspace (fun ~sw ~clock:_ config ->
+    let base_path = config.Workspace.base_path in
+    let release, resolve_release = Eio.Promise.create () in
+    let request_context = context_for (Keeper_id.Uid.generate ()) in
+    let request_id =
+      submit ~sw ~base_path ~request_context (fun ~request_id:_ _ ->
+        Eio.Promise.await release;
+        Keeper_types_profile.tool_result_ok "done")
+    in
+    let result = call config (args request_id) in
+    Eio.Promise.resolve resolve_release ();
+    expect_refused ~class_:Tool_result.Workflow_rejection "a prior Keeper's run" result)
 ;;
 
 let test_running_run_is_waited_for () =
@@ -597,6 +619,8 @@ let () =
         ; test_case "an unknown request is refused" `Quick test_unknown_request_is_refused
         ; test_case "a request of another producer is refused" `Quick
             test_request_of_another_producer_is_refused
+        ; test_case "a new Keeper cannot wait for its predecessor" `Quick
+            test_a_new_keeper_cannot_wait_for_its_predecessor
         ; test_case "a run that is still working is waited for" `Quick
             test_running_run_is_waited_for
         ; test_case "a schedule is waited for while it can write a receipt" `Quick

@@ -2,7 +2,7 @@
 
 open Masc_domain
 
-(* One schema per Tool_name.Keeper_name constructor. The list used to be
+(* One schema per Keeper_tool_name constructor. The list used to be
    written out by hand next to two dispatchers that matched the same names as
    strings, so the three were kept in step by hand. *)
 let schema_for : Keeper_tool_name.t -> tool_schema = function
@@ -10,7 +10,6 @@ let schema_for : Keeper_tool_name.t -> tool_schema = function
   | Keeper_tool_name.Keeper_clear -> Keeper_schema_toml.clear
   | Keeper_tool_name.Keeper_delegate -> Keeper_schema_toml.delegate
   | Keeper_tool_name.Keeper_delegate_cancel -> Keeper_schema_toml.delegate_cancel
-  | Keeper_tool_name.Keeper_delegate_list -> Keeper_schema_toml.delegate_list
   | Keeper_tool_name.Keeper_delegate_status -> Keeper_schema_toml.delegate_status
   | Keeper_tool_name.Keeper_delegate_status_many -> Keeper_schema_toml.delegate_status_many
   | Keeper_tool_name.Keeper_delegate_targets -> Keeper_schema_toml.delegate_targets

@@ -90,13 +90,18 @@ let address ?(channel="456") ?(speaker="789") route message =
   D.address ~route ~workspace:"123" ~channel ~speaker ~receiver:"200" ~message |> require
 ;;
 
-let submit ?operation ?(eligible=true) ?(metadata=[]) lab ~(address:D.address) ~content =
+let submit ?registration ?operation ?(eligible=true) ?(metadata=[]) lab ~(address:D.address) ~content =
   let channel_id = address.channel and user_id = address.speaker in
   let workspace_id = Some address.workspace in
   let continuation_channel,surface,conversation_id = match address.route with
     | Slack {root;sender_team;_} ->
       let team_id = workspace_id and thread_ts = Some root in
-      require (Channel.slack ~team_id ~channel_id ~thread_ts ~user_id ~sender_team_id:sender_team),
+      let channel =
+        require (Channel.slack ~team_id ~channel_id ~thread_ts ~user_id ~sender_team_id:sender_team) in
+      let channel = match registration with
+        | None -> channel
+        | Some saved -> require (Channel.with_slack_registration channel saved) in
+      channel,
       Surface_ref.Slack {team_id;channel_id;channel_name=None;thread_ts},
       Keeper_fork_channel.slack_conversation_id ~channel_id
     | Discord {parent;_} ->
@@ -108,7 +113,7 @@ let submit ?operation ?(eligible=true) ?(metadata=[]) lab ~(address:D.address) ~
       Keeper_discord_conversation.id ~guild_id ~channel_id in
   let fork_candidate = if eligible then Some address else None in
   let delivery : Gate_keeper_backend.connector_delivery =
-    { continuation_channel;surface;conversation_id=Some conversation_id
+    { continuation_channel;surface;conversation_id=Some conversation_id;mention_source = Gate_keeper_backend.Message_body
     ; external_message_id=Some address.message;attachments=[];workspace_id;fork_candidate } in
   let clock = Option.get (Eio_context.get_clock_opt ()) in
   let idempotency_key = Option.value operation ~default:(D.operation address) in

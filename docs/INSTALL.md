@@ -226,10 +226,18 @@ choices; enter `1,3` to select multiple items, or `q` to cancel.
 |---|---|
 | First install on a terminal | Install the workspace, then run `masc setup` if setup did not open; configure model connections and sandbox before the first conversation |
 | Without a terminal, one login or key on the computer | Connects it and asks it one short question |
-| Without a terminal, no login or key, or several | Connects none and prints what it found; with `--wizard` the install ends in an error |
+| Without a terminal, several logins or keys, and Keepers call one of them already | Connects none, prints whom Keepers call, and asks them one short question each until one answers. With `--wizard` the install ends in an error when none does. A new workspace calls Claude Code and Codex already |
+| Without a terminal, no login or key, or several that no Keeper calls | Connects none and prints what it found; with `--wizard` the install ends in an error |
 | `--provider <service>` | Connects that service without a screen. In a workspace whose Keepers already call models, it is called after them |
 | `--no-wizard` | Leaves the models alone; cannot be combined with `--provider` |
-| Regular upgrade with existing configuration | Keepers go on calling the models they called; `--wizard` opens the setup screens |
+| Regular upgrade with existing configuration | Keeps the existing settings. A workspace with a model as its default needs the order migration below before setup. |
+
+For a workspace from v0.88.0 or earlier, check `[runtime].default` before using
+`--provider`, `--wizard`, or `masc setup`. If it names a model directly, write its
+steps under `[runtime.orders.<name>]` and point `default` to that order name. See
+the [runtime order example](RUNTIME-TOML-REFERENCE.md). Until then,
+setup leaves the model settings unchanged. Once the order is valid, `--provider`
+adds the service after the existing steps without replacing the default.
 
 ```bash
 bash /tmp/masc-install.sh --version "$TAG" \
@@ -240,7 +248,9 @@ bash /tmp/masc-install.sh --version "$TAG" \
 `deepseek`. A service that takes a key reads it from the variable its own tools
 use, such as `DEEPSEEK_API_KEY`. If it is not set, the install ends in an error
 once the files are in place; set it and run `masc setup --connect <service>`,
-which does this step alone. `--dry-run` says what would be connected, and
+which does this step alone. The same happens with an official client that is not
+installed, or whose login MASC can read and does not find; no other account
+leaves the order then. `--dry-run` says what would be connected, and
 `MASC_INSTALL_NO_PING=1` leaves out the question, for an install that reaches no
 model. `--sandbox` is used with `--team` to configure the new team's Keepers.
 
@@ -265,7 +275,7 @@ model on the list is not proof that your account may use it.
 
 Describe a model the catalog does not have on the same screen, or in
 `runtime.toml` under
-[`[runtime.services.<service>.models."<model>"]`](RUNTIME-TOML-REFERENCE.md#5-runtime--routing-roots).
+[`[runtime.services.<service>.models."<model>"]`](RUNTIME-TOML-REFERENCE.md#runtimeservicesservicemodelsmodel).
 
 The **installed binary** provisions the built-in skills (including `browser-lanes`)
 and no Keeper: create the first one on the Patchbay once a model and an
@@ -284,12 +294,14 @@ They are outside this installation and verification scope.
 `masc setup` has one screen for models. It lists what this computer has:
 
 - the logins of Claude Code and Codex, and logins that MASC kept from an earlier
-  sign-in;
+  sign-in. Claude Code uses a credential of its environment, such as
+  `ANTHROPIC_API_KEY`, before its login, and then the screen names that variable;
 - API keys in the environment variables of the services MASC knows, such as
   `OPENROUTER_API_KEY`;
 - the models of a server that answers on this computer, such as Ollama.
 
-Logins and keys start marked, and local models do not. Enter connects what is
+Logins and keys start marked. A local model, an account that was switched off
+and a second way to the same login or key do not. Enter connects what is
 marked. **Connect something else…** lists every service: an official client is
 installed if it is missing and signed in there, a key is typed where it is not
 shown, and a server of your own takes its address and then its key, if it needs
@@ -314,9 +326,9 @@ and setup says why. When no account answers, the screen stays and starts with
 what would help: a sign-in, another key, or asking again.
 
 MASC does some work itself with the same accounts, such as checking that a task
-is done. When none of them can do such a job, setup names it. Codex alone cannot
-check finished work, for example, because it does not take the tools MASC gives a
-reviewer.
+is done. When none of them can do such a job, setup names it. A server of your own
+that the model catalog does not know, for example, answers your Keepers and does none
+of these jobs.
 
 Setup reads how much text a model on your own server takes in one request from
 that server. For Ollama it loads the model you picked and reads the running
@@ -331,6 +343,7 @@ its own environment. Model weights are not downloaded.
 `masc models found`, `masc models connect`, `masc models listed` and
 `masc models check` are the same steps as commands: what this computer has, the
 save, the models an account may call, and the question. They read and print JSON.
+`masc models check-default` asks the default order and answers in words.
 
 ## From setup to the Patchbay
 
@@ -408,8 +421,8 @@ an empty slot. Only an operator who can administer the workspace sees it. Press
   **microVM 런타임**; `remote_ssh`, with the endpoint in **원격 SSH 연결**;
 - **샌드박스 이미지** for `docker` and `microvm`: `base` is the image setup built
   in the backend you chose;
-- **런타임**, the model connection. With no model configured yet, the dialog
-  says to choose it later.
+- **모델 순서**, which models answer. Left as it is, the Keeper follows the default
+  order, which holds the models that setup connected.
 
 Other settings change later in the Keeper's **Config** tab.
 
@@ -646,13 +659,7 @@ not guaranteed to be the same on Linux. With `nerdctl_kata`, use
 `network_mode = "none"` or `"inherit"`. When `network_mode = "inherit"` is
 used on a host whose `/etc/resolv.conf` only lists loopback, link-local, or
 unspecified resolvers, set `microvm_dns` under `[sandbox]` in `runtime.toml`
-to an upstream DNS server the guest can reach. `scripts/smoke-nerdctl-kata-volume.sh`
-checks Kata's volume and isolation. To verify as far as an installed Keeper,
-set `release_run` of the `Kata volume smoke` workflow to the run number of a
-Release whose Linux x64 job succeeded. That path installs that release's
-binary and shim and confirms image creation, Keeper tool execution, the
-canonical checkpoint, and file preservation after guest recreation. Passing
-the plain volume check alone does not guarantee that an installed Keeper runs.
+to an upstream DNS server the guest can reach.
 For per-Keeper destination allowlists, use the Apple Container backend. See
 the [egress policy runbook](operations/egress-policy-runbook.md#availability).
 For Microsandbox boot status and volume differences, see the
@@ -796,6 +803,28 @@ from `[typesafeai]` in `runtime.toml`: `[typesafeai]` fails closed on unknown
 keys (`#54451`), so leaving the removed key in place prevents the server from
 booting.
 
+To go from `v0.88.0` to `v0.89.0`, follow
+[the ordered upgrade guide (Korean)](guides/upgrade-0.88-to-0.89.ko.md). Some of
+its steps work only while the old server is still running.
+
+Before upgrading past `v0.88.0`, remove
+`full_health_refresh_timeout_sec` and `full_health_critical_failure_threshold`
+from `[maintenance]` in `runtime.toml`. The shipped file carried both. The new
+server does not know them and does not boot while they are there.
+
+Versions after `v0.89.0` no longer use these keys of `runtime.toml`. The file
+`v0.89.0` shipped carried all of them. A server whose file still holds one starts
+and logs a warning for each. Delete the lines to stop the warnings.
+
+- `[bootstrap]`: `listener_retry_interval_sec`
+- `[operator]`: `refresh_interval_sec`
+- `[dashboard]`: `execution_timeout_sec`, `execution_trust_timeout_sec`,
+  `shell_light_timeout_sec`, `shell_prewarm_inner_timeout_sec`,
+  `shell_prewarm_outer_timeout_sec`
+
+What changes in the model settings and the prompt presets is in
+[the guide from 0.89.0 to 0.90.0 (Korean)](guides/upgrade-0.89-to-0.90.ko.md).
+
 A running server is not replaced by the install alone. Wind down the work in
 progress, restart the server, and check `masc --version`, `/health?full=1`,
 and the dashboard again. To go back to an earlier version, use that tag's
@@ -867,7 +896,7 @@ Choose one of these paths:
 
 - Start separately: choose an unused directory and run
   `bash /tmp/masc-install.sh --version "$TAG" --base-path "$HOME/masc-new-workspace" --wizard`
-  with the verified installer downloaded above. After selecting your runtime, run
+  with the verified installer downloaded above. After connecting a model, run
   `masc setup --base-path "$HOME/masc-new-workspace"`. Your original workspace remains available for review.
 - Return without changes: stop setup, keep the original files, and review the
   reported paths with the `Fresh state required` entry in `CHANGELOG.md`.

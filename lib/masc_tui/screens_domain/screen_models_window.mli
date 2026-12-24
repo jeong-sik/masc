@@ -7,7 +7,7 @@ open Masc_tui_store
 type t = {
   head : Screen_models_text.t list;
   items : Screen_models_text.t list;  (** What the cursor moves over. *)
-  cursor : int;
+  cursor : int option;
   foot : Screen_models_text.t list;
 }
 
@@ -34,7 +34,7 @@ val choices :
 val sentences :
   Screen_models_line.view -> most:int -> Models_sentence.t list -> Screen_models_text.t list
 (** Each starts a line, and there are at most [most] lines. A sentence that no
-    longer fits is left out whole, with those after it. *)
+    longer fits ends in an ellipsis, and those after it are left out. *)
 
 val orders : Screen_models_line.view -> Wire_models.order list -> Screen_models_text.t list
 (** Each order with its models and the Keepers that walk it. *)

@@ -1,6 +1,5 @@
 (** One periodic report-only pass of {!Keeper_volume_gc}, and the value the
-    dashboard tools envelope carries for the last one. The server writes it
-    and the TUI reads it with this one module.
+    dashboard tools envelope carries for the last one.
 
     A pass never deletes: {!observe} itself asks for
     {!Keeper_volume_gc.Report_only}, and its caller cannot hand it another
@@ -41,8 +40,3 @@ val observe :
   -> t
 
 val to_json : t -> Yojson.Safe.t
-
-(** Refuses a missing, duplicate or unknown field, an unknown outcome, a
-    blank reason, an answer {!Keeper_volume_gc_answer.of_json} refuses, and
-    an answer that executed. *)
-val of_json : Yojson.Safe.t -> (t, string) result

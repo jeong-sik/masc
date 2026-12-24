@@ -1,0 +1,10 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted rules of a TRPG ruleset: checks, hit points, what a round
+;; of choices comes to, and which rulesets can be played
+;; (proofs/trpg_rules/TrpgRulesLaws.v).
+
+(library
+ (name masc_trpg_rules_laws)
+ (public_name masc.trpg_rules_laws)
+ (wrapped false))

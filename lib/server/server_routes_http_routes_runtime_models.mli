@@ -6,7 +6,8 @@
     new [revision] and the [undo] that takes it back, or the refusals with
     nothing written.
 
-    - [POST /api/v1/runtime/models] makes the [changes].
+    - [POST /api/v1/runtime/models] makes the [changes]. With none it loads
+      the file as it is, so an edit made by hand takes effect.
     - [POST /api/v1/runtime/models/accounts] connects an account
       ({!Server_model_connection}) and answers with its name in [account] and
       with the [orders] that call it. With [accounts] and [changes] it connects
@@ -24,8 +25,12 @@
       question and answers as server-sent events, one [step] for each as its
       answer comes ({!Server_model_check}).
     - [POST /api/v1/runtime/models/listed] asks the server of an [account]
-      which [models] it has. *)
+      which [models] it has. The server says the [window] of each and whether it
+      takes tools and images. The [efforts] and the [thinking_switch] are what a
+      save takes in a step that names the account ({!Runtime_model_thinking}).
+      [null] is what nobody says. *)
 
+val models_path : string
 val accounts_path : string
 val listed_path : string
 val check_path : string

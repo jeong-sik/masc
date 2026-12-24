@@ -42,9 +42,7 @@ let quiet = [ 0xf3; 0x3e; 0x82; 0xd3; 0xab; 0x18; 0xfe ]
    the reply) does not fit, large enough for the screen and the
    observation's text. *)
 let max_reply_bytes = 131_072
-(* [Msx_worker_sound.most_samples ~max_reply_bytes]: the samples the worker
-   keeps before an observation, which alone fill a reply of this size. *)
-let kept_before_fit = ((max_reply_bytes * 3) + 15) / 16
+let kept_before_fit = Machine_worker_observation.most_samples ~max_reply_bytes
 
 (* The samples the core makes by itself from power-on through [frames]
    frames with [program] booted, as the lane loads it: the end of the last

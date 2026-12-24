@@ -1,0 +1,31 @@
+.pb-connector-filter {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  color: var(--pb-ink);
+  font-size: 12px;
+}
+.pb-connector-filter legend {
+  padding: 0 0 4px;
+  color: var(--pb-muted);
+  font-weight: 600;
+}
+.pb-connector-filter > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.pb-connector-filter label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: 5px;
+  cursor: pointer;
+}
+.pb-connector-filter label:has(:checked) { border-color: var(--pb-blue); }
+.pb-connector-filter label:has(:disabled) { cursor: default; }
+.pb-connector-filter input { margin: 0; accent-color: var(--pb-blue); }

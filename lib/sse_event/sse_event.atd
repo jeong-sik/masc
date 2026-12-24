@@ -6,7 +6,6 @@
    original request bodies travel in these invalidations. *)
 type dashboard_observation_topic = [
   | Logs <json name="logs">
-  | Health <json name="health">
   | Runtime_probe <json name="runtime_probe">
   | Attribution <json name="attribution">
   | Keeper_row <json name="keeper_row">
@@ -100,18 +99,6 @@ type turn_ready_payload = {
   count: int;
   names_hash: string;
   tool_names: string list;
-}
-
-type handoff_requested_payload = {
-  from_agent: string;
-  to_agent: string;
-  reason: string;
-}
-
-type handoff_completed_payload = {
-  from_agent: string;
-  to_agent: string;
-  elapsed_s: float;
 }
 
 type content_replacement_replaced_payload = {

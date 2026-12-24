@@ -101,7 +101,7 @@ let test_a_read_failure_is_unavailable () =
   check bool "a validation failure still answers 400" true
     (status (Masc_domain.System (Masc_domain.System_error.ValidationError "not a regular file"))
      = `Bad_request);
-  check bool "store contention answers 503, mirroring Masc_error.code" true
+  check bool "store contention answers 503" true
     (status
        (Masc_domain.System
           (Masc_domain.System_error.LockContention { key = "credential"; attempts = 3 }))

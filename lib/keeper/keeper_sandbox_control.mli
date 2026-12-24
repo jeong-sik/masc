@@ -136,13 +136,6 @@ module For_testing : sig
     Yojson.Safe.t
 end
 
-val kata_name_observation_json :
-  config:Workspace.config -> meta:keeper_meta -> timeout_sec:float -> Yojson.Safe.t
-(** A separate name-only runtime observation. It uses the turn probe's
-    scrubbed context. If known host selectors differ or are unavailable, the
-    name result is unavailable; matching them does not attest the binary,
-    daemon, config file, or a later invocation. It does not establish ownership. *)
-
 type kata_host_environment_alignment =
   | Kata_selectors_match
   | Kata_selectors_differ

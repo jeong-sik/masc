@@ -10,12 +10,7 @@ module Retention_directory = struct
   let with_root ?(io = blocking_io) path f = with_root ~io path f
 end
 
-external open_owned_directory_root : string -> Unix.file_descr
-  = "caml_masc_owned_directory_root"
-external open_owned_directory_child : Unix.file_descr -> string -> Unix.file_descr
-  = "caml_masc_owned_directory_open"
-external owned_directory_names : Unix.file_descr -> string list
-  = "caml_masc_owned_directory_names"
+module Descriptor = Fs_compat_internal.Directory_descriptor
 
 type owned_inventory_root =
   { inventory_path : string
@@ -38,7 +33,7 @@ let with_owned_inventory_root path fn =
   try
     let initial = Unix.stat path in
     let canonical = Unix.realpath path in
-    let fd = open_owned_directory_root canonical in
+    let fd = Descriptor.open_root canonical in
     Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
       let observed = Unix.fstat fd in
       let root = { inventory_path=canonical; requested_path=path;
@@ -127,7 +122,7 @@ let read_owned_directory_blocking ?owner_uid ?inventory_root ?sync_directory ~al
           fd
         in
         let root_fd = match inventory_root with
-          | None -> bind ~allow_absence:false ownership_root (fun () -> open_owned_directory_root ownership_root)
+          | None -> bind ~allow_absence:false ownership_root (fun () -> Descriptor.open_root ownership_root)
           | Some root ->
             if not (String.equal root.inventory_path ownership_root)
                || not (inventory_root_current root)
@@ -138,11 +133,11 @@ let read_owned_directory_blocking ?owner_uid ?inventory_root ?sync_directory ~al
         in
         let fd = List.fold_left (fun parent directory ->
           bind ~allow_absence:allow_initial_absence directory (fun () ->
-            open_owned_directory_child parent (Filename.basename directory))) root_fd descendants in
+            Descriptor.open_child parent (Filename.basename directory))) root_fd descendants in
         if not (current ()) then owned_file_error (Filesystem_identity_changed { path })
         else begin
           before_read path;
-          let names = owned_directory_names fd |> List.filter (fun name -> name <> "." && name <> "..")
+          let names = Descriptor.names fd |> List.filter (fun name -> name <> "." && name <> "..")
             |> List.sort String.compare in
           let held = {inventory_path=path;requested_path=path;inventory_fd=fd;inventory_stat=Unix.fstat fd} in
           let value = visit_directory held names in
@@ -401,9 +396,6 @@ let load_owned_regular_file_range_with_sha256_blocking
       path
 ;;
 
-external open_owned_inventory_entry : Unix.file_descr -> string -> Unix.file_descr
-  = "caml_masc_owned_entry_open"
-
 exception No_exactly_named_entry
 
 let with_owned_inventory_entry
@@ -447,7 +439,7 @@ let with_owned_inventory_entry
        [exact_names] a component is opened only when the held parent lists a
        name of the same bytes. *)
     let require_listed parent name =
-      if exact_names && not (List.exists (String.equal name) (owned_directory_names parent))
+      if exact_names && not (List.exists (String.equal name) (Descriptor.names parent))
       then raise No_exactly_named_entry in
     (* Under [exact_names] an ancestor is opened as the leaf is, without
        [O_DIRECTORY], and its kind is read from the descriptor: the errno of a
@@ -456,8 +448,8 @@ let with_owned_inventory_entry
     let open_ancestor parent directory =
       let name = Filename.basename directory in
       require_listed parent name;
-      let fd = if exact_names then open_owned_inventory_entry parent name
-        else open_owned_directory_child parent name in
+      let fd = if exact_names then Descriptor.open_entry parent name
+        else Descriptor.open_child parent name in
       descriptors := fd :: !descriptors;
       let stat = Unix.fstat fd in
       (match stat.Unix.st_kind with
@@ -489,7 +481,7 @@ let with_owned_inventory_entry
             opened := (directory, fd, stat) :: !opened;
             fd) root.inventory_fd descendants in
           require_listed parent (Filename.basename path);
-          let fd = open_owned_inventory_entry parent (Filename.basename path) in
+          let fd = Descriptor.open_entry parent (Filename.basename path) in
           descriptors := fd :: !descriptors;
           let stat = Unix.fstat fd in
           check_owner path stat;

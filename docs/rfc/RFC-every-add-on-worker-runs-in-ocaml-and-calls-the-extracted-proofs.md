@@ -3,7 +3,7 @@ rfc: "every-add-on-worker-runs-in-ocaml-and-calls-the-extracted-proofs"
 title: "Add-on 워커는 모두 OCaml 로 돌고, Rocq 가 뽑은 함수를 직접 부른다"
 status: Draft
 created: 2026-12-18
-updated: 2026-12-22
+updated: 2026-12-24
 author: vincent + claude
 supersedes: []
 superseded_by: null
@@ -20,9 +20,10 @@ related: ["an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worke
 - TRPG Add-on(`trpg-table`)과 radio 는 Rocq 에서 뽑은 함수를 직접 부른다. Python 은 그 함수를 못 불러 규칙을 다시 썼다.
 - act 워커는 호스트와 같은 답 코덱을 쓴다. 답 문자열을 손으로 적는 곳이 없어진다.
 - 층 하나가 PR 하나다. 그 층의 Python 코드와 시험을 같이 지운다. radio 만 radio RFC §6 의 층을 따르고, 그동안 두 벌이 있다.
-- 병합만으로는 운영이 바뀌지 않는다. 운영자가 선언 한 줄을 바꿀 때 넘어가므로, 여러 층의 넘기기를 한 번에 모아 할 수 있다(§5).
+- 운영자가 선언을 `package = "<id>"` 로 한 번 바꾸면 그 뒤로는 masc 를 깔 때마다 워커도 새 판이 된다(§5).
+- 설치마다 다른 값은 선언의 `arguments` 에 적는다. 값 때문에 패키지를 복사하지 않는다(§3.1).
 - 이미 OCaml 로 도는 워커도 판단은 손으로 썼다. 9~14층이 그 판단을 증명한 함수로 바꾼다(§4).
-- 새 Gate·허용 목록·설정 키·상태를 만들지 않는다.
+- 새 설정 키는 `arguments` 하나다. 허용 목록과 상태는 만들지 않는다.
 
 ## 1. 지금
 
@@ -136,10 +137,10 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
   - 2층부터 `masc-addon-worker` 로 도는 host 패키지는 `--host-packages` 없이 깐다. 어느 패키지인지는 `Lane_addon_carried.needs_host_packages` 의 match 가 정한다.
   - 이 워커는 모든 설치가 masc 와 한 빌드에서 masc 옆에 둔다. `install-local-build.sh` 는 `--no-browser-addon` 이어도 깐다. 그래서 새 패키지가 옛 워커를 만나지 않는다.
   - 설치가 플래그를 주는 길은 쓰지 않는다. 플래그는 어느 워커를 깔았는지 말하지 못한다. 그 설치가 깔지 않은 DOS·MSX 워커 옆에도 새 패키지를 쓰게 되는데, 머신 Add-on RFC 3.4 가 막는 일이다.
-- 실린 패키지는 서버 빌드의 파일과 바이트까지 같아야 한다(`docs/guides/lane-addon-toml.md:59`, `:74~75`). 그래서 설치마다 실행 인자가 다른 두 Add-on 은 싣지 않는다.
+- 실린 패키지는 서버 빌드의 파일과 바이트까지 같아야 한다(`docs/guides/lane-addon-toml.md:59`, `:74~75`). 설치마다 다른 실행 인자는 선언이 준다(§3.1). radio 와 music-studio 도 워커가 OCaml 이 되면 싣는다.
   - radio 의 설치 스크립트는 명령에 설치별 인자 20여 개(경로, 포트, 키 파일, `--voice-python` 등)를 붙인다(`scripts/install-radio.py:640~708`).
   - music-studio 의 설치 스크립트도 `--node`·`--companion`·`--project-root` 를 붙이고 revision 을 바꾼다(`scripts/install-music-studio-lane.py:72~79`).
-  - 두 Add-on 은 설치 스크립트와 `manifest_path` 선언을 그대로 둔다. 스크립트가 만드는 명령의 첫 단어만 `masc-addon-worker` 로 바뀐다. 새 설정 통로를 만들지 않는다.
+  - 두 스크립트가 붙이는 인자는 선언의 `arguments` 로 옮긴다. manifest 를 고쳐 쓰는 일은 없어진다.
   - 나머지 Add-on 의 설치 스크립트(`scripts/install-trpg-table.py` 등)는 명령을 바꾸지 않으므로 그 층에서 지운다.
 - MCP 는 `Mcp_protocol_eio.Server` 로 한다.
 - 옮기는 9개는 호스트 모델을 부르지 않는다. 그 manifest 에 `model_access` 가 없다. host_process 와 `model_access = "host_sampling"` 을 함께 쓰면 시작을 거절하는데(`lib/lane_addon/lane_addon_runtime.ml:2131~2133`), 그렇게 쓰던 fusion-compute 는 1층에서 지운다.
@@ -156,6 +157,35 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
   - TRPG RFC §4.4 의 첫 이유는 「`lib/` 에 두면 TRPG 를 아는 코드가 코어에 생긴다」다. `lib/trpg_rules_laws` 는 `masc` 가 링크하지 않는 자기 라이브러리이고, 부르는 쪽은 워커 하나다. 그래서 코어에는 TRPG 를 아는 코드가 생기지 않는다.
 
 바깥 작성자를 위한 안내(`docs/guides/lane-addon-first.md:261`, `skills/lane-addon-author/references/package-recipe.md:3`, `:69`, `:206`)는 `protocol.py` 를 복사하라고 한다. 8층에서 이 안내를 MCP 약속을 적는 글로 고친다.
+
+### 3.1 설치마다 다른 값은 선언이 준다
+
+2026-12-24 의 운영 설치 16개를 보니 다섯만 `package` 로 떴다. 여섯은 masc 에 들었거나 들 Add-on 인데 복사한 폴더에서 떴다.
+
+- 복사한 폴더는 masc 를 새로 깔아도 그대로다. 그래서 넘기는 PR 을 병합하고 masc 를 깔아도 운영은 옛 워커로 돌았다.
+- 복사가 필요했던 까닭은 값을 적을 자리가 manifest 의 `command` 뿐이었기 때문이다. camera 의 안내도 포트를 바꾸려면 사본을 만들라고 했다.
+
+그래서 선언에 `arguments` 를 둔다.
+
+- 문자열의 배열이다. 서버는 패키지의 `command` 뒤에 붙이고, 합친 명령을 manifest 의 `command` 와 같은 검사로 읽는다.
+- 값의 뜻은 워커의 인자 파서가 안다. 서버는 옵션 이름을 모른다. 옵션마다 설정 키나 스키마를 만들지 않는다.
+- 권한은 늘지 않는다. host_process 는 지금도 `operator_authority = true` 인 선언에서만 뜨고, 그 선언은 이미 `manifest_path` 로 어떤 명령이든 띄울 수 있다.
+- 비밀값은 적지 않는다. 지금처럼 키 파일의 경로를 적는다.
+- 판마다 바뀌는 경로도 적지 않는다. 적어 두면 그 값이 옛 판에 묶인다. music-studio 의 `--companion` 은 판마다 다른 폴더를 가리키므로, 7층에서 워커가 masc 옆의 것을 찾게 한다.
+
+복사본을 옮기는 순서다.
+
+| 설치 | 옮기는 때 |
+|---|---|
+| camera | `arguments` 를 아는 masc 를 깐 뒤 |
+| vst-phrase | 7층의 패키지를 실은 masc 를 깐 뒤 |
+| candle-appraiser | 진행 중인 지급이 없을 때. 새 설치 ID 가 필요하다(§5) |
+| music-studio | 7층. 워커가 OCaml 이 된 뒤 |
+| radio | 8층. 핵심이 OCaml 이 된 뒤 |
+
+15층에서 복사하는 길을 닫는다(§4). 실린 패키지와 `id` 가 같은 패키지를 `manifest_path` 로 적은 선언은 읽을 때 거절하고, 고칠 줄을 알려 준다. DOS·MSX 는 컨테이너 manifest 가 실린 것과 `id` 가 같으므로, 그 층이 둘을 어떻게 할지 먼저 정한다.
+
+`RFC-an-installed-radio-station-follows-the-masc-install` 의 `install-radio.py upgrade` 는 만들지 않는다. 컨트롤러는 여기서 정한 대로 masc 를 따라간다. masc 밖에서 도는 방송국 서비스와 공개 수신기가 안전한 순간에 스스로 갈아타는 부분은 그 RFC 에 남는다. 무엇을 보고 새 판인지 알지는 8층에서 다시 정한다.
 
 ## 4. 옮기는 순서
 
@@ -186,6 +216,8 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
 - 4·6·7·8층은 Python 의 판단을 OCaml 로 옮겨 쓰지 않는다. 바로 묶음으로 쓰고 뽑는다.
 
 9~14층은 이미 OCaml 로 도는 워커다. 언어는 그대로 두고 손으로 쓴 판단만 바꾼다. 0~8층을 기다리지 않는다.
+
+15층은 실린 패키지의 사본을 가리키는 선언을 거절한다(§3.1). §3.1 의 표에 있는 설치를 모두 옮긴 뒤 마지막으로 한다.
 
 | 층 | 묶음 | 같이 지우는 것 |
 |---|---|---|
@@ -250,8 +282,10 @@ radio 는 이 RFC 의 일반 절차(§5)를 따르지 않는다. radio RFC §6 �
 
 - radio RFC 3~5층 동안은 Python 핵심과 OCaml 핵심이 둘 다 있다. 3층 실행기가 같은 시나리오를 두 워커에 넣어 비교하고, 5층의 되돌리기는 워커 명령을 되돌리는 것이다. 이 RFC 의 「두 벌 없음」은 radio 에 걸지 않는다.
 - Python 핵심과 그 시험은 radio RFC 6층에서 지운다. 옮긴 자식 21개의 Python 파일과 시험도 같이 지운다. 이 RFC 의 8층은 그 6층과 같은 PR 이다.
-- 설치 스크립트는 남는다(§3). 스크립트의 시계 잠금 확인(`scripts/install-radio.py:440~470`)도 남는다. 소켓 없이 게시한 컨트롤러는 embedded clock 을 띄운다. 따로 도는 방송국이 잠금을 쥐고 있으면 붙을 때마다 끝난다. 그래서 OCaml 워커도 같은 확인을 거친 명령으로만 뜬다.
-- 서비스 관리자가 `.radio.published/current/` 에서 띄우는 `public_receiver.py` 와 `station_service.py`(`docs/rfc/RFC-an-installed-radio-station-follows-the-masc-install.md:146`, `:221~224`)도 radio RFC 5층의 전환 때 OCaml 명령으로 바꾼다. 바꾸지 않으면 옛 Python 프로세스가 계속 돈다.
+- 시계를 누가 맡는지는 선언의 `arguments` 가 말한다. `--station-socket` 이 있으면 그 방송국이, 없으면 MASC 안의 워커가 맡는다.
+  - 지금은 게시할 때마다 설치 스크립트가 명령을 새로 써서, 소켓을 빠뜨리면 시계가 말없이 옮겨 갈 수 있다. 그것을 막는 것이 `scripts/install-radio.py` 의 `_keep_clock_owner` 다. masc 를 새로 깔아도 선언은 그대로이므로 이 확인은 스크립트의 게시와 함께 없어진다.
+  - 소켓을 적지 않은 워커는 시계 잠금을 잡지 못하면 끝난다. 다른 방송국이 잠금을 쥐고 있고 `arguments` 에 `--station-socket` 을 적으면 된다고 이유에 적는다.
+- 서비스 관리자가 따로 띄우는 `public_receiver.py` 와 `station_service.py`(`docs/rfc/RFC-an-installed-radio-station-follows-the-masc-install.md:146`, `:221~224`)도 radio RFC 5층의 전환 때 OCaml 명령으로 바꾼다. 바꾸지 않으면 옛 Python 프로세스가 계속 돈다. 어느 폴더의 프로그램을 띄우고 새 판을 무엇으로 아는지는 이 층에서 정한다.
 - radio RFC §5 의 Python 자식 27개 가운데 음성 합성 여섯 파일만 Python 으로 남는다. 나머지 21개는 OCaml 로 옮긴다. 파일마다의 행선지는 아래 표에 있다.
 - `addons/tests/keeper_fork_station.py` 는 `test/test_keeper_fork_timeline.ml:336` 의 짝으로 방송국 역할을 한다. 이 층에서 같은 일을 OCaml 시험 도우미가 맡고, `docs/guides/KEEPER-FORKS.md` 의 실행 절차를 고친다.
 - `stdio_fixture.py` 는 이 층에서 지운다. `scripts/ci/addon-tests-each-file.sh` 는 남는 시험 하나를 돌리므로 둔다. 브라우저 시험 다섯(`.cjs` `.mjs`)도 남는다.
@@ -301,10 +335,10 @@ radio RFC §5 는 자식 27개를 네 묶음으로 나눈다. 가르는 기준�
 
 병합과 넘기기는 따로 일어난다.
 
-- `manifest_path` 가 저장소 밖에 복사한 패키지 폴더를 가리키는 설치는 새 masc 판을 깔아도 그 폴더의 Python 워커로 돈다. 호스트와 워커 사이의 MCP 와 act 답 형식은 이 RFC 에서 바뀌지 않는다.
+- `manifest_path` 가 저장소 밖에 복사한 패키지 폴더를 가리키는 설치는 새 masc 판을 깔아도 그 폴더의 Python 워커로 돈다. 복사본을 모두 옮긴 뒤 이 길을 닫는다(§3.1). 호스트와 워커 사이의 MCP 와 act 답 형식은 이 RFC 에서 바뀌지 않는다.
 - 넘기기는 운영자가 선언 한 줄을 `package = "<id>"` 로 바꾸는 일이다. 그래서 여러 층의 넘기기를 모아 한 번에 할 수 있다.
 - 선언을 바꾼 뒤에는 `masc carried-addon-setup --declared` 를 다시 돌린다. `--declared` 는 선언에 적힌 이름만 깐다(`docs/guides/lane-addon-toml.md:63~64`).
-- radio·music-studio 는 `manifest_path` 를 두고 설치 스크립트를 다시 돌린다(§3).
+- radio·music-studio 는 실린 패키지가 될 때까지 `manifest_path` 를 두고 설치 스크립트를 다시 돌린다(§3.1).
 
 상태 파일은 그대로 둔다.
 
@@ -364,6 +398,10 @@ container 에서 host_process 로(operator-quiz, candle-appraiser, vst-phrase):
 
 6. 랙에서 도는 Add-on 은 Rocq 의 닫힌 구현만으로 동작한다(§2.1).
 
+2026-12-24 에 정했다.
+
+7. masc 가 싣는 Add-on 은 masc 와 함께 새 판이 된다. 설치마다 다른 값은 선언의 `arguments` 가 주고, 패키지를 복사하는 길은 닫는다(§3.1). 「새 설정 통로를 만들지 않는다」던 결정을 바꾼 것이다.
+
 정하지 않은 것이 하나 있다. dos-world 를 지울지, 판단을 묶음으로 옮길지다. 운영 선언이 없고 시험과 안내서가 예제로 쓴다.
 
 Add-on 에 남는 Python 은 radio 의 음성 합성 여섯 파일과 그 시험 하나다.
@@ -376,11 +414,12 @@ Add-on 에 남는 Python 은 radio 의 음성 합성 여섯 파일과 그 시험
 - Python 55,552줄 가운데 음성 합성 여섯 파일 706줄을 뺀 54,846줄을 다시 쓴다. radio 는 그 가운데 40,100줄이다.
 - `local_voice.py` 는 클라이언트 함수 둘(`synthesize_local`, `engine_running`)만 OCaml 로 다시 쓴다.
 - 지우는 11개는 3,763줄이다. 출력 잇기 안내서의 예제 패키지가 시험 안 manifest 로 바뀐다.
-- 워커를 고치려면 masc 판이 나가야 한다. radio·music-studio 는 지금처럼 설치 스크립트로 따로 나간다.
+- 워커를 고치려면 masc 판이 나가야 한다. radio·music-studio 도 실린 뒤에는 같다.
+- 새 masc 에 문제가 있으면 실린 Add-on 이 한꺼번에 영향을 받는다. 하나만 옛 판으로 둘 수 없고, 되돌리려면 이전 masc 를 다시 깐다.
 - 컨테이너에서 나오는 셋은 네트워크·파일시스템·capability 격리와 자원 한도를 잃는다(§5).
 - Docker 검사의 일감이 시험 전용 OCaml 워커로 바뀐다(§4 1층).
 - `package` 로 candle-appraiser 를 선언한 설치는 7층을 넘길 때 새 masc 가 뜰 때까지 멈춘다.
 - 판단 하나를 고치려면 정의와 정리를 같이 고친다. 증명은 CI 에서만 확인하므로 고칠 때마다 CI 를 한 번 더 기다린다.
 - 증명은 뽑은 함수가 정리를 지킨다는 것만 보인다. 정리가 사용자의 뜻과 다르면 잡지 못한다.
-- 판단하는 프로그램이 멈추면 그 일도 멈춘다. radio 는 `masc-radio-recording` 이 답하지 않으면 유튜브 곡을 다른 서비스의 음원과 잇지 않는다.
+- 판단하는 프로그램이 멈추면 그 일도 멈춘다. radio 는 `masc-radio-recording` 이 답하지 않으면 유튜브 곡을 다른 서비스의 음원과 잇지 않고, 제목을 읽어야 하는 유튜브 영상을 찾은 곡에 넣지 않는다.
 - 실행 파일 크기와 빌드 시간이 얼마나 느는지는 재지 않았다.

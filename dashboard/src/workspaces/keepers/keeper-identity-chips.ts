@@ -4,6 +4,9 @@
  * A service that is switched off for the Keeper is dimmed, and one whose state the server could not read
  * is drawn in the warning tone. Pointing at a mark names the service and its state. With more services
  * than slots the last slot counts the rest, and takes the warning tone when one of them is unreadable.
+ *
+ * With `href` the marks are one link to the page that connects them. A roster row is itself a control,
+ * so its marks stay a picture.
  */
 
 import { html } from '../../lib/html'
@@ -29,19 +32,22 @@ export interface KeeperIdentityChipsProps {
   readonly slots: number
   /** `md` draws the marks at the size of the header's pills. */
   readonly size?: 'sm' | 'md'
+  readonly href?: string
 }
 
-export function KeeperIdentityChips({ connections, slots, size = 'sm' }: KeeperIdentityChipsProps) {
+export function KeeperIdentityChips({ connections, slots, size = 'sm', href }: KeeperIdentityChipsProps) {
   if (connections.length === 0) return null
   const shown = connections.length <= slots ? connections : connections.slice(0, slots - 1)
   const folded = connections.slice(shown.length)
+  const says = `연결된 서비스: ${connections.map(identityConnectionSays).join(', ')}`
   return html`
-    <span
+    <${href === undefined ? 'span' : 'a'}
       className="kp-identity"
-      role="img"
+      role=${href === undefined ? 'img' : undefined}
+      href=${href}
       data-size=${size}
       data-testid="keeper-identity-chips"
-      aria-label=${`연결된 서비스: ${connections.map(identityConnectionSays).join(', ')}`}
+      aria-label=${href === undefined ? says : `외부 연결 설정 열기 · ${says}`}
     >
       ${shown.map((connection) => html`
         <span
@@ -63,6 +69,6 @@ export function KeeperIdentityChips({ connections, slots, size = 'sm' }: KeeperI
           +${folded.length}
         </span>
       `}
-    </span>
+    <//>
   `
 }

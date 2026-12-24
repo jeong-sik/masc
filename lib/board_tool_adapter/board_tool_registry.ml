@@ -1,8 +1,8 @@
 (** Board_tool_registry — tool schema list advertised to MCP clients.
 
     Re-exports the per-tool schemas from {!Board_tool_schemas} (read from
-    the embedded [config/tools/masc_board_*.toml] declarations, curation
-    pair included) and defines the two inline-only ones (delete, cleanup)
+    the embedded [config/tools/masc_board_*.toml] declarations) and defines
+    the two inline-only ones (delete, cleanup)
     for which a separate schemas module wasn't created when the original
     board_tool.ml grew. Order in {!tools} matches the original
     advertisement order from the pre-split board_tool.ml.
@@ -15,14 +15,6 @@ let tool_delete : Masc_domain.tool_schema = Board_tool_schemas.tool_delete
 
 let board_tool_cleanup : Masc_domain.tool_schema =
   Board_tool_schemas.tool_cleanup
-;;
-
-let board_tool_curation_read : Masc_domain.tool_schema =
-  Board_tool_schemas.tool_curation_read
-;;
-
-let board_tool_curation_submit : Masc_domain.tool_schema =
-  Board_tool_schemas.tool_curation_submit
 ;;
 
 (** {1 Typed operation projection} *)
@@ -52,10 +44,7 @@ let schema_for_board_name = function
   | Tool_name.Board_name.Board_search -> Board_tool_schemas.tool_search
   | Tool_name.Board_name.Board_comment_vote -> Board_tool_schemas.tool_comment_vote
   | Tool_name.Board_name.Board_reaction -> Board_tool_schemas.tool_reaction
-  | Tool_name.Board_name.Board_profile -> Board_tool_schemas.tool_profile
   | Tool_name.Board_name.Board_hearths -> Board_tool_schemas.tool_hearth_list
-  | Tool_name.Board_name.Board_curation_read -> board_tool_curation_read
-  | Tool_name.Board_name.Board_curation_submit -> board_tool_curation_submit
   | Tool_name.Board_name.Board_delete -> tool_delete
   | Tool_name.Board_name.Board_cleanup -> board_tool_cleanup
   | Tool_name.Board_name.Board_close -> Board_tool_schemas.tool_close

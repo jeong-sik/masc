@@ -12,93 +12,6 @@ let handle_keeper_paused_work_post =
 ;;
 
 let keeper_composite_cache_ttl_s = 5.0
-let keeper_file_changes_cache_ttl_s = 10.0
-
-let keeper_file_changes_cache_key ~masc_root ~keeper_name ~window_hours =
-  (* Keep the exact effective window and field boundaries. Display rounding
-     must not merge distinct reads, nor may a path contain key separators. *)
-  "keeper:file-changes:" ^ Yojson.Safe.to_string (`List [
-    `String masc_root;
-    `String keeper_name;
-    `String (Printf.sprintf "%h" window_hours);
-    `Int (Keeper_tool_call_log.committed_revision ~keeper_name);
-  ])
-;;
-
-(* [/file-changes] answers over a trailing time window rather than a row count.
-
-   A count was tried first and could not say what it had covered:
-   [Keeper_tool_call_log.read_recent] fills [n] rows for one keeper by scanning
-   a multiple of [n] fleet rows, so asking for 500 of one keeper's calls
-   returned 454 on 2026-08-24 and asking for 5,000 returned 1,409 -- and a
-   caller cannot tell a keeper that made no more calls from a scan that
-   stopped short.
-   [read_window] has no row cap, so everything in the window is in the answer
-   and the window is a fact the response can state.
-
-   The ceiling is what the read costs, not what the log keeps. [read_window]
-   parses every row in the date files the window touches, so the cost is a
-   straight line in days: measured against a server holding 2026-08-22..24,
-   one keeper's changes took 4.4s over 24h, 8.3s over 48h and 11.0s over 72h.
-   The log retains 30 days, and asking for all of them would be about two
-   minutes inside one request. Three days is what an operator can wait for.
-   Reading further back is a different feature and wants an index, not a
-   wider scan. *)
-let file_changes_default_window_hours = 24.0
-let file_changes_max_window_hours = 72.0
-
-let keeper_metrics_response ~config ~keeper_name req =
-  let error status code detail =
-    status, `Assoc [ "keeper", `String keeper_name
-                  ; Server_refusal.code_field code
-                  ; "error", `String detail ]
-  in
-  if not (Keeper_config.validate_name keeper_name) then
-    error `Bad_request
-      Server_refusal.Code.(Memory_cleanup Invalid_keeper_name)
-      "invalid keeper name"
-  else
-    let limit_parameters =
-      Uri.query (Uri.of_string req.Httpun.Request.target)
-      |> List.filter (fun (name, _) -> String.equal name "limit")
-    in
-    (* Preserve the existing Dashboard's fixed read window. A query cannot
-       turn one selected chart into an unbounded ledger scan. The window is
-       the rows the metrics store keeps as text, decoded in the job. *)
-    let limit = Keeper_status_metrics.recent_metrics_row_count in
-    if limit_parameters <> [] then
-      error
-        `Bad_request
-        Server_refusal.Code.(Keeper_read Invalid_metrics_limit)
-        (Printf.sprintf "the metrics window is fixed at %d rows" limit)
-    else
-      let reading =
-        Eio_guard.with_named_switch "keeper-metrics-tail" (fun () ->
-          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-            Keeper_metrics_window.read config ~keeper_name))
-      in
-      match reading with
-      | Error (Keeper_metrics_window.Store_unavailable detail) ->
-        error `Service_unavailable
-          Server_refusal.Code.(Keeper_read Metrics_store_unavailable)
-          detail
-      | Error Keeper_metrics_window.Projection_disagrees ->
-        error `Service_unavailable
-          Server_refusal.Code.(Keeper_read Metrics_projection_invalid)
-          "metrics projection row count disagrees with the read window"
-      | Ok { Keeper_metrics_window.window; scanned_rows; skipped_rows } ->
-        let series, window_summary =
-          Dashboard_http_keeper_detail.window_json ~series_points:limit window
-        in
-        `OK, `Assoc
-          [ "keeper", `String keeper_name
-          ; "series", `List series
-          ; "window_summary", window_summary
-          ; "scanned_rows", `Int scanned_rows
-          ; "skipped_rows", `Int skipped_rows
-          ; "limit", `Int limit
-          ]
-;;
 
 let cached_assoc_body_or_self cached fields =
   match List.assoc_opt "body" fields with
@@ -156,7 +69,7 @@ let cached_keeper_config_json config name =
      or another in-process writer commits, so this authority-bearing endpoint
      always reads the current bytes. *)
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    Dashboard_http_keeper.keeper_config_json config name)
+    Dashboard_http_keeper_snapshot.keeper_config_json config name)
 ;;
 
 let offline_keeper_composite_json ~config name (m : Keeper_meta_contract.keeper_meta) =
@@ -233,9 +146,8 @@ let cached_keeper_composite_json config name =
     Dashboard_cache.get_or_compute cache_key ~ttl:keeper_composite_cache_ttl_s @@ Pool_work.cpu ~name:__FUNCTION__ (fun () ->
       let status, body =
         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-          match Keeper_registry.get ~base_path:config.base_path name with
-          | Some entry ->
-            `OK, Server_dashboard_http.dashboard_keeper_composite_json ~config entry
+          match Server_dashboard_http_composite_enrich.registered_keeper_composite_json ~config name with
+          | Some body -> `OK, body
           | None ->
             (match Keeper_meta_store.read_meta config name with
              | Error e -> `Internal_server_error, error_json e
@@ -274,14 +186,6 @@ module Prompt_reads = Server_dashboard_http_keeper_prompt_reads
 
 let handle_keeper_get_subroutes state req request reqd =
   match Route.of_path (Http.Request.path req) with
-  | Some Route.(Keeper (Metrics, name)) -> (
-    let status, json =
-      keeper_metrics_response ~config:(Mcp_server.workspace_config state)
-        ~keeper_name:name req
-    in
-    Http.Response.json_value_on_cpu ~status ~request
-      ~extra_headers:(Server_auth.admitted_cors_headers request)
-      json reqd)
   | Some Route.(Keeper (Github_identity, name)) -> (
     if not (Keeper_config.validate_name name) then
       Server_auth.respond_json_value_with_cors ~status:`Bad_request request reqd
@@ -312,8 +216,6 @@ let handle_keeper_get_subroutes state req request reqd =
              (Keeper_github_identity.observation_to_yojson observation)))
   | Some Route.(Keeper (Chat_history_page, name)) ->
     Chat_history.handle_page_get state req request reqd name
-  | Some Route.(Keeper (Chat_initial_reply, name)) ->
-    Chat_history.handle_initial_reply_get state request reqd name
   | Some Route.(Keeper (Chat_history, name)) ->
     Chat_history.handle_get state request reqd name
   | Some Route.(Keeper (Checkpoints, name)) -> (
@@ -322,76 +224,6 @@ let handle_keeper_get_subroutes state req request reqd =
       match st with `OK -> `OK | `Not_found -> `Not_found
     in
     Http.Response.json_value ~status ~compress:true ~request:req json reqd)
-  | Some Route.(Keeper (File_changes, name)) -> (
-    if not (Keeper_config.validate_name name) then
-      (* A name that cannot belong to a keeper is refused rather than looked
-         up. The window filters rows by an equal string, so a typo would
-         otherwise come back as an empty answer -- indistinguishable from a
-         real keeper that changed nothing. *)
-      respond_error reqd (Printf.sprintf "invalid keeper name: %s" name)
-    else
-      (* A window that cannot be read is refused, not replaced by the default.
-         Answering [?window_hours=abc] over the last day would report a period
-         the caller did not ask for, under a field saying it did. Too wide a
-         window is different: it is clamped, and the response states the
-         window it actually covered. *)
-      match
-        match Server_utils.query_param req "window_hours" with
-        | None -> Ok file_changes_default_window_hours
-        | Some raw -> (
-            match float_of_string_opt (String.trim raw) with
-            | Some hours when hours > 0.0 ->
-                Ok (Float.min hours file_changes_max_window_hours)
-            | Some _ | None ->
-                Error (Printf.sprintf "window_hours must be a positive number: %s" raw))
-      with
-      | Error detail -> respond_error reqd detail
-      | Ok window_hours ->
-      let config = Mcp_server.workspace_config state in
-      let masc_root = Workspace.masc_dir config in
-      let cache_key =
-        keeper_file_changes_cache_key ~masc_root ~keeper_name:name ~window_hours
-      in
-      let payload =
-        Dashboard_cache.get_or_compute_payload
-          cache_key
-          ~ttl:keeper_file_changes_cache_ttl_s
-          (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-            (* Folds what the store gained since the last call rather than reading
-               the window again: this route answered 1.8-8.8s per call on
-               2026-09-06 and was the profile's top allocator. *)
-            let tally =
-              Keeper_tool_call_log.file_change_tally
-                ~keeper_name:name
-                ~window_hours
-                ()
-            in
-            `Assoc
-              [ ("keeper", `String name)
-                (* The window this answer covers, and how many of the keeper's
-                   calls fell inside it. Both are stated because the changes alone
-                   do not say what was looked at: no changes in an hour and no
-                   calls in an hour are different facts. *)
-              ; ("window_hours", `Float window_hours)
-                (* From the tally, not the row list: the three outcomes partition
-                   what was read, and a caller that folds rows as it reads them
-                   does not keep the list to measure. *)
-              ; ( "calls_in_window"
-                , `Int (Keeper_tool_call_file_change.rows_counted tally) )
-              ; ( "changes"
-                , `List
-                    (List.map
-                       Keeper_tool_call_file_change.to_json
-                       tally.Keeper_tool_call_file_change.changes) )
-                (* Both counts ride the answer rather than a log line. A reader
-                   drawing changes has to be able to say that a turn wrote more
-                   than it can show: over_budget rows are changes whose text the
-                   log did not keep. *)
-              ; ("over_budget", `Int tally.Keeper_tool_call_file_change.over_budget)
-              ; ("malformed", `Int tally.Keeper_tool_call_file_change.malformed)
-              ]))
-      in
-      Server_cached_read_http.respond ~request:req reqd payload)
   | Some Route.(Keeper (Paused_work, _)) ->
     Server_dashboard_http_keeper_paused_work.handle_get state req reqd
   | Some Route.(Keeper (Runtime_trace, name)) -> (
@@ -462,26 +294,6 @@ let handle_keeper_get_subroutes state req request reqd =
               ; "error", `String "observer generation unavailable"
               ])
            reqd))
-  | Some Route.(Keeper (Board_attention_status, name)) -> (
-    (* One Keeper's row of the Board-attention status the operator snapshot
-       serves for the fleet. The TUI's summary snapshot leaves Keepers out,
-       so a Keeper screen asks here. *)
-    if not (Keeper_config.validate_name name) then
-      Http.Response.json_value ~status:`Bad_request
-        (`Assoc
-           [ ("error", `String (Printf.sprintf "invalid keeper name: %s" name)) ])
-        reqd
-    else
-      let config = Mcp_server.workspace_config state in
-      let status =
-        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-          Keeper_board_attention_status.read
-            ~base_path:config.Workspace.base_path
-            ~keeper_names:[ name ])
-      in
-      Http.Response.json_value ~request:req
-        (Keeper_board_attention_status.to_yojson status)
-        reqd)
   | Some Route.(Keeper (Working_context, name)) ->
     Memory_reads.handle_working_context_get state req reqd name
   | Some Route.(Keeper (Memory_facts, name)) ->
@@ -568,88 +380,6 @@ let handle_keeper_get_subroutes state req request reqd =
     Turn_reads.handle_records_get state req reqd name
   | Some Route.(Keeper (Turn_transcript, name)) ->
     Turn_reads.handle_transcript_get state req reqd name
-  | Some Route.(Keeper (Trajectory, name)) ->
-    Trace_reads.handle_trajectory_get state req reqd name
-  | Some Route.(Keeper (Transitions, name)) -> (
-    let limit =
-      Server_utils.int_query_param req "limit" ~default:20
-      |> max 1 |> min 50
-    in
-    let base_path = (Mcp_server.workspace_config state).base_path in
-    let phase = Keeper_registry.get_phase ~base_path name in
-    let phase_str = match phase with
-      | Some p -> `String (Keeper_state_machine.phase_to_string p)
-      | None -> `Null
-    in
-    let transitions =
-      Keeper_transition_audit.recent_transitions_json
-        ~keeper_name:name ~limit
-    in
-    let json = `Assoc [
-      "keeper", `String name;
-      "current_phase", phase_str;
-      "count", `Int (json_list_length transitions);
-      "transitions", transitions;
-    ] in
-    Http.Response.json_value ~compress:true ~request:req json reqd)
-  (* #12798 Dashboard Gaps: lifecycle event timeline per keeper. *)
-  | Some Route.(Keeper (Lifecycle, name)) ->
-    let limit =
-      Server_utils.int_query_param req "limit" ~default:50
-      |> max 1 |> min 200
-    in
-    let events =
-      Keeper_lifecycle_audit.recent_json ~keeper_name:name ~limit
-    in
-    let json = `Assoc [
-      "keeper", `String name;
-      "count", `Int (json_list_length events);
-      "events", events;
-    ] in
-    Http.Response.json_value ~compress:true ~request:req json reqd
-  | Some Route.(Keeper (Eval, name)) -> (
-    let base_path = (Mcp_server.workspace_config state).base_path in
-    let limit =
-      Server_utils.int_query_param req "limit" ~default:10
-      |> max 1 |> min 100
-    in
-    let snapshots =
-      Dashboard_eval_feed.read_latest ~base_path ~agent_name:name ~limit
-    in
-    let latest_verdict =
-      match snapshots with
-      | s :: _ -> Some s.Dashboard_eval_feed.verdict
-      | [] -> None
-    in
-    let json = `Assoc [
-      ("keeper", `String name);
-      ("count", `Int (List.length snapshots));
-      ("latest_coverage",
-        match latest_verdict with
-        | Some v -> `Float v.Dashboard_eval_feed.coverage
-        | None -> `Null);
-      ("latest_all_passed",
-        match latest_verdict with
-        | Some v -> `Bool v.Dashboard_eval_feed.all_passed
-        | None -> `Null);
-      ("snapshots",
-        `List (List.map Dashboard_eval_feed.snapshot_to_json snapshots));
-    ] in
-    Http.Response.json_value ~compress:true ~request:req json reqd)
-  | Some Route.(Keeper (State_diagram, name)) -> (
-    let base_path = (Mcp_server.workspace_config state).base_path in
-    let phase = Keeper_registry.get_phase ~base_path name in
-    let current = match phase with Some p -> p | None -> Keeper_state_machine.Offline in
-    let mermaid = Keeper_state_machine_mermaid.phase_to_mermaid ~current in
-    let phase_str = Keeper_state_machine.phase_to_string current in
-    let json =
-      `Assoc
-        [ "keeper", `String name
-        ; "current_phase", `String phase_str
-        ; "mermaid", `String mermaid
-        ]
-    in
-    Http.Response.json_value ~compress:true ~request:req json reqd)
   | Some Route.(Keeper (Composite, name)) -> (
     (* Composite lifecycle snapshot derived from the
        registry entry via the [Keeper_composite_observer] pure

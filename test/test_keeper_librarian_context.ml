@@ -9,6 +9,32 @@ let pocket sources context next_steps : Context.pocket = {id = "test:" ^ String.
 let input sources previous : Context.input = {sources; previous; unavailable = []; withheld = []; execution_basis = Some "test-progress"}
 let ok = function Ok value -> value | Error detail -> fail detail
 let expect_error = function Error _ -> () | Ok _ -> fail "expected rejection"
+
+let test_private_slack_routes () =
+  let module Channel = Keeper_continuation_channel in
+  let route = ok (Channel.slack ~team_id:(Some "T") ~sender_team_id:(Some "T")
+      ~channel_id:"C" ~thread_ts:None ~user_id:"U") in
+  let registered = ok (Channel.with_slack_registration route (String.make 64 'a')) in
+  let sources channel : Context.source list =
+    let route = Channel.to_yojson channel in
+    [ {reference="chat:q:1"; content=`Assoc ["source", `Assoc ["continuation_channel", route]]}
+    ; {reference="event:question:1"; content=`Assoc ["payload", `Assoc ["channel", route]]}
+    ; {reference="event:schedule:1"; content=`Assoc ["payload", `Assoc ["result_delivery", route]]} ]
+  in
+  let stored = sources registered and shown = sources route in
+  let snapshot : Context.snapshot =
+    {generation="g"; revision=1; execution_basis=None; sources=stored; pockets=[]}
+  in
+  check bool "the prompt omits private registrations" true
+    (Context.prompt_json (input stored None) = Context.prompt_json (input shown None));
+  check bool "the reviewer receives the public sources" true
+    (List.map Context.public_source stored = shown);
+  check bool "the inventory preserves the source references" true
+    (Context.public_snapshot_json snapshot = Context.snapshot_json {snapshot with sources=shown});
+  check bool "the stored snapshot still binds its original registrations" true
+    (Context.snapshot_json snapshot <> Context.public_snapshot_json snapshot)
+;;
+
 let with_store f =
   Masc_test_deps.ensure_rng_initialized ();
   Eio_main.run @@ fun env ->
@@ -817,6 +843,7 @@ let () =
     test_case "corrupt snapshot rebuild rejects old generation" `Quick test_corrupt_snapshot_rebuild_rejects_old_generation;
     test_case "read-only input snapshot preserves execution ownership" `Quick test_pending_snapshot_includes_running_question_without_claiming;
     test_case "repeated events and direct question" `Quick test_repeated_events_and_chat;
+    test_case "private Slack routes in working context" `Quick test_private_slack_routes;
     test_case "partial observation, source settlement and stale CAS" `Quick test_partial_observation_and_cas;
     test_case "partial groups preserve coverage without oscillation" `Quick test_partial_group_keeps_coverage;
     test_case "ambiguous or missing references rejected" `Quick test_duplicate_and_missing_source_rejected;

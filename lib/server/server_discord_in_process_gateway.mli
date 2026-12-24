@@ -24,11 +24,9 @@ val default_trigger_policy : unit -> Discord_gateway_client.trigger_policy
     config/runtime.toml holds. Raises {!Env_config_core.Config_error} when
     that value does not parse, which is a broken build. *)
 
-(** Typed trigger-policy loading, mirroring the Slack sibling. A missing
-    runtime.toml or missing key is "unset"; unreadable/malformed
-    TOML, a wrong field type, or a value the strict grammar rejects is an
-    explicit load error — the gateway does not start on one (fail-closed,
-    masc#25123). *)
+(** A missing file or key means unset. An existing [user_only] rule with
+    a malformed nonempty ID matches nobody. Unknown rules, empty IDs, wrong
+    types and unreadable or malformed TOML prevent gateway startup. *)
 type trigger_policy_toml_load =
   | Runtime_toml_missing
   | Trigger_policy_missing
@@ -47,11 +45,9 @@ val load_trigger_policy_from_toml :
 
 val resolved_trigger_policy :
   unit -> (Discord_gateway_client.trigger_policy, trigger_policy_load_error) result
-(** runtime.toml > default. The [discord.trigger_policy] key answers when
-    present and valid; an invalid value is a load error (never a silent
-    default); a missing file, missing key or blank value yields
-    {!default_trigger_policy}. There is no env plane — which inbound messages
-    start a turn is written in the config file. *)
+(** Read the stored rule as in {!trigger_policy_toml_load}. Only an unset
+    or blank value selects {!default_trigger_policy}. A runtime override
+    takes precedence when the gateway evaluates the rule. *)
 
 val apply_trigger_policy :
   ?commit_order:Runtime.config_commit_order ->
@@ -82,7 +78,7 @@ type model_routing =
   { menu : Server_discord_model_menu.t
   ; select : model_choice:Keeper_chat_operation_payload.discord_selection ->
       delivery:Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn
-  ; post : channel_id:string -> reply_to_message_id:string -> content:string ->
+  ; post : authorize:(unit -> bool) -> channel_id:string -> reply_to_message_id:string -> content:string ->
       (string, Channel_gate_discord_state.send_error) result
   }
 (** Local menu, trusted submission and the send receipt for this gateway. *)
@@ -109,6 +105,9 @@ module For_testing : sig
 
   val submit_triggered_event :
     ?deliver:(unit -> unit) ->
+    ?current_installation:(unit -> bool) ->
+    ?react:(authorize:(unit -> bool) -> channel_id:string -> message_id:string ->
+            (unit, string) result) ->
     ?models:model_routing ->
     Connector_ingress_lane.t ->
     dispatch_for_delivery:
@@ -117,7 +116,8 @@ module For_testing : sig
     Discord_gateway_client.gateway_event ->
     unit
   (** An event whose message passed the connector policy. [deliver] replaces
-      the admitted reply delivery. *)
+      the admitted reply delivery. [react] replaces just the receipt request.
+      Without [current_installation] no network attempt is authorized. *)
 
   val submit_ambient_event :
     ?deliver:(unit -> unit) ->

@@ -1,11 +1,11 @@
 name = "masc_operator_digest"
 domain = "operation"
 description = """
-Read a high-signal operator digest with intervention recommendations for \
-the default workspace when raw snapshot data is too low-level."""
+Read what needs an operator's attention in the default workspace: its \
+health, attention items and pending confirmations."""
 operator_remote_description = """
-Read an intervention-oriented operator digest with workspace health, \
-attention items, worker summaries, and recommended next actions."""
+Read what needs an operator's attention: workspace health, attention \
+items and pending confirmations."""
 defer_loading = true
 
 [[params]]

@@ -26,7 +26,7 @@ type evidence_read_failure = Workspace_verification_snapshot.evidence_read_failu
       (** The harness could not store a text too large for the record. The
           producer's file is not at fault. *)
 
-type collaboration_kind = Board_source | Fusion_source | Task_source
+type collaboration_kind = Board_source | Task_source
 
 type unchecked = Workspace_verification_snapshot.unchecked =
   | Unchecked of string * string list

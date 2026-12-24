@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<9a3965f08f9a4aa7e13b04def63aca20>>
- * @relayHash 9e2149f7d430861fbd93a8db43f9e858
+ * @generated SignedSource<<5c8407bfd7c78b72c7d63840b02d6ce4>>
+ * @relayHash 71f9314bf8e2ae1458113761d24cb30e
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID a4cb0b0fa0405a665d3a3a50d1f16b26e3922ba7c78dea3b3f474b533068eb37
+// @relayRequestID cf2ef3f604143f65f8b902d1988dad038dce7335cc3de73e79ad3dc3900be19a
 
 import { ConcreteRequest } from 'relay-runtime';
 export type TaskRejectionDelivery = "AWAITING_DELIVERY" | "DELIVERED" | "%future added value";
@@ -23,19 +23,19 @@ export type FeedTasksQuery$data = {
       readonly lastTransitionAt: string;
       readonly lifecycle: {
         readonly __typename: "TaskAwaitingVerification";
-        readonly assignee: string;
+        readonly assigneeName: string;
       } | {
         readonly __typename: "TaskCancelled";
         readonly cancelledBy: string;
       } | {
         readonly __typename: "TaskClaimed";
-        readonly assignee: string;
+        readonly assigneeName: string;
       } | {
         readonly __typename: "TaskDone";
-        readonly assignee: string;
+        readonly assigneeName: string;
       } | {
         readonly __typename: "TaskInProgress";
-        readonly assignee: string;
+        readonly assigneeName: string;
       } | {
         readonly __typename: "TaskTodo";
         readonly todo: boolean;
@@ -96,7 +96,7 @@ v4 = [
     "alias": null,
     "args": null,
     "kind": "ScalarField",
-    "name": "assignee",
+    "name": "assigneeName",
     "storageKey": null
   }
 ],
@@ -302,16 +302,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "9e2149f7d430861fbd93a8db43f9e858",
-    "id": "a4cb0b0fa0405a665d3a3a50d1f16b26e3922ba7c78dea3b3f474b533068eb37",
+    "cacheID": "71f9314bf8e2ae1458113761d24cb30e",
+    "id": "cf2ef3f604143f65f8b902d1988dad038dce7335cc3de73e79ad3dc3900be19a",
     "metadata": {},
     "name": "FeedTasksQuery",
     "operationKind": "query",
-    "text": "query FeedTasksQuery {\n  tasks {\n    __typename\n    ... on TasksSnapshot {\n      currentTasks {\n        taskId\n        title\n        lastTransitionAt\n        lifecycle {\n          __typename\n          ... on TaskTodo {\n            todo\n          }\n          ... on TaskClaimed {\n            assignee\n          }\n          ... on TaskInProgress {\n            assignee\n          }\n          ... on TaskAwaitingVerification {\n            assignee\n          }\n          ... on TaskDone {\n            assignee\n          }\n          ... on TaskCancelled {\n            cancelledBy\n          }\n        }\n        unansweredRejection {\n          committedAt\n          delivery\n        }\n        id\n      }\n    }\n    ... on TasksBacklogUnavailable {\n      detail\n    }\n  }\n}\n"
+    "text": "query FeedTasksQuery {\n  tasks {\n    __typename\n    ... on TasksSnapshot {\n      currentTasks {\n        taskId\n        title\n        lastTransitionAt\n        lifecycle {\n          __typename\n          ... on TaskTodo {\n            todo\n          }\n          ... on TaskClaimed {\n            assigneeName\n          }\n          ... on TaskInProgress {\n            assigneeName\n          }\n          ... on TaskAwaitingVerification {\n            assigneeName\n          }\n          ... on TaskDone {\n            assigneeName\n          }\n          ... on TaskCancelled {\n            cancelledBy\n          }\n        }\n        unansweredRejection {\n          committedAt\n          delivery\n        }\n        id\n      }\n    }\n    ... on TasksBacklogUnavailable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "453c0d449ac21a84bf703af68c4bf4bb";
+(node as any).hash = "3620c1104390778afb5504177e8588e8";
 
 export default node;

@@ -131,10 +131,17 @@ let claude_inherited ~names ~source ~home inherited =
       then Some home else value name inherited in
     Option.map (fun value -> name ^ "=" ^ value) selected) names
 
-let capture (type owner) ~(client : owner client) ~declaration : (owner t, string) result =
+type home_capture_error =
+  | Home_not_read of string
+  | Home_not_captured of string
+
+let capture_home (type owner) ~(client : owner client) ~declaration
+  : (owner t, home_capture_error) result =
   let inherited = Unix.environment () in
   let ( let* ) = Result.bind in
-  let* source, home = selected_directory ~client ~declaration ~environment:inherited in
+  let captured result = Result.map_error (fun detail -> Home_not_captured detail) result in
+  let* source, home =
+    captured (selected_directory ~client ~declaration ~environment:inherited) in
   let* environment, asked_names = match client with
     | Claude_code ->
       let names = Runtime_claude_environment_projection.inherited_names
@@ -143,12 +150,17 @@ let capture (type owner) ~(client : owner client) ~declaration : (owner t, strin
         ~account_home:(Option.map (fun _ -> home) declaration)
         (claude_inherited ~names ~source ~home inherited), [])
     | Codex ->
-      let* configured = codex_configured_keys home in
+      let* configured =
+        Result.map_error (fun detail -> Home_not_read detail) (codex_configured_keys home) in
       Ok (Runtime_codex_environment_projection.project
         ~explicit_account:(Option.is_some declaration) ~home:(Some home) ~configured inherited,
         configured) in
-  let* () = validate_environment environment in
+  let* () = captured (validate_environment environment) in
   Ok {client; home; source; key_file = None; environment = Array.copy environment; asked_names}
+
+let capture ~client ~declaration =
+  Result.map_error (function Home_not_read detail | Home_not_captured detail -> detail)
+    (capture_home ~client ~declaration)
 
 type key_capture_error =
   | Key_not_read of Runtime_api_key_file.read_error

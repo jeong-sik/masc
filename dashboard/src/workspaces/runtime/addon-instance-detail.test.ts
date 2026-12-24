@@ -113,14 +113,17 @@ describe('action form', () => {
     expect(onSubmit).toHaveBeenCalledWith({ kind: 'export' })
   })
 
-  it('supplies only required constants, sends raw enum values and prevents a second pending request', async () => {
+  it('supplies the command, sends the value behind a named choice and prevents a second pending request', async () => {
     const operation = { type: 'object', required: ['kind', 'then'], properties: {
-      kind: { const: 'then' }, then: { enum: ['next', 'design', 'stop'] }, ruleset: { enum: ['basic'] },
+      kind: { const: 'then' }, ruleset: { enum: ['basic'] },
+      then: { type: 'string', oneOf: [
+        { type: 'string', const: 'next', title: 'Open the next one' }, { type: 'string', const: 'design', title: 'Open a design' },
+      ] },
     } }
     let settle!: () => void
     const pending = new Promise<void>(resolve => { settle = resolve })
     const onSubmit = vi.fn(() => pending)
-    const el = mount(html`<${LaneAddonActionForm} addon="trpg-table" schema=${operation} onSubmit=${onSubmit} onInvalid=${vi.fn()} />`)
+    const el = mount(html`<${LaneAddonActionForm} schema=${operation} onSubmit=${onSubmit} onInvalid=${vi.fn()} />`)
     expect(el.querySelector('[name="kind"]')).toBeNull()
     expect(el.querySelector('[name="ruleset"]')).toBeTruthy()
     fireEvent.change(el.querySelector('[name="then"]')!, { target: { value: '1' } })

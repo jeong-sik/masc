@@ -29,7 +29,7 @@ import { fetchRelayQuery } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { GoalSourceUnavailableError, GoalStoreEnvelopeError } from '../../api/dashboard-goals'
 import { mapRelayPhaseKind, relayGoalStoreUnavailableError } from '../work/planning-relay'
-import type { DashboardShellGroup } from '../../types/dashboard-execution'
+import type { DashboardShellGroup } from '../../types/keeper-group'
 import type { PulseGoalRow_goal$key } from '../../__generated__/PulseGoalRow_goal.graphql'
 import type { PulseGoalsQuery } from '../../__generated__/PulseGoalsQuery.graphql'
 import type { PulseDataKeeperCostsQuery } from '../../__generated__/PulseDataKeeperCostsQuery.graphql'
@@ -84,7 +84,6 @@ import type {
   PulseKeeperRow,
   PulseShellSnapshot,
   PulseTurnFailureStreak,
-  PulseTurnSlot,
   PulseWorldMemoryDigest,
 } from './types'
 
@@ -253,10 +252,6 @@ async function fetchPulseShell(signal: AbortSignal): Promise<Result<PulseShellSn
   return mapRelayPulseShell(res.value.dashboardShell)
 }
 
-function decodeTurnSlots(raw: unknown): { known_since: number; slots: PulseTurnSlot[] } | null {
-  return decodeValidatedTurnSlots(raw, { requireStartsAt: true })
-}
-
 export function decodePulseKeepers(raw: unknown): PulseKeeperRow[] {
   const rec = isRecord(raw) ? raw : {}
   const list = Array.isArray(rec.keepers) ? rec.keepers : []
@@ -284,7 +279,7 @@ export function decodePulseKeepers(raw: unknown): PulseKeeperRow[] {
       health: asStr(item.health) ?? (issue ? 'failing' : 'unknown'),
       paused: item.paused === true,
       keepalive_running: item.keepalive_running === true,
-      runtime_id: asStr(item.runtime_id) ?? 'unassigned',
+      runtime_id: asStr(item.runtime_id),
       sandbox_profile: meta ? asStr(meta.sandbox_profile) : null,
       context_ratio: asNum(item.context_ratio),
       context_tokens: asNum(item.context_tokens),
@@ -304,7 +299,7 @@ export function decodePulseKeepers(raw: unknown): PulseKeeperRow[] {
       turn_failure_streak: decodeTurnFailureStreak(item.turn_failure_streak),
       runtime_lane_failures: decodeKeeperLaneFailures(item.runtime_lane_observation),
       last_failure: lastFailure,
-      recent_turns: decodeTurnSlots(item.recent_turns),
+      recent_turns: decodeValidatedTurnSlots(item.recent_turns),
       directory_issue: issue,
     })
   }
@@ -314,85 +309,85 @@ export function decodePulseKeepers(raw: unknown): PulseKeeperRow[] {
 const pulseDataKeepersQuery = graphql`
   query PulseDataKeepersQuery($fresh: Boolean) {
     keepers(fresh: $fresh) {
-      keepers {
-        __typename
-        ... on KeeperRosterReady {
-          name
-          status
-          phase
-          health
-          paused
-          keepaliveRunning
-          runtimeId
-          meta {
-            sandboxProfile
-          }
-          context {
-            contextRatio
-            contextTokens
-            contextMax
-            provenance
-            estimatedContextRatio
-            metricsUnavailableReason
-          }
-          nextAction
-          attention {
-            state
-            summary
-          }
-          runtimeBlockerSummary
-          runtimeBlockerSignature
-          runtimePathRest {
+      members {
+        name
+        observation {
+          __typename
+          ... on KeeperRosterReady {
             status
+            phase
+            health
+            paused
+            keepaliveRunning
             runtimeId
-            releaseAt
-            releaseBasis
-          }
-          operatorDisposition
-          operatorDispositionReason
-          failingSince
-          turnFailureStreak {
-            count
-            since
-          }
-          runtimeLaneObservationJson
-          lastFailure {
-            cause
-            atUnix
-          }
-          recentTurns {
-            knownSince
-            slots {
-              startsAt
-              ok
-              rested
-              failed
-              scheduled
-              reacted
-              chat
-              own
-              unknown
+            meta {
+              sandboxProfile
+            }
+            context {
+              contextRatio
+              contextTokens
+              contextMax
+              provenance
+              estimatedContextRatio
+              metricsUnavailableReason
+            }
+            nextAction
+            attention {
+              state
+              summary
+            }
+            runtimeBlockerSummary
+            runtimeBlockerSignature
+            runtimePathRest {
+              status
+              runtimeId
+              releaseAt
+              releaseBasis
+            }
+            operatorDisposition
+            operatorDispositionReason
+            failingSince
+            turnFailureStreak {
+              count
+              since
+            }
+            runtimeLaneObservationJson
+            lastFailure {
+              cause
+              atUnix
+            }
+            recentTurns {
+              knownSince
+              slots {
+                startsAt
+                ok
+                rested
+                failed
+                scheduled
+                reacted
+                chat
+                own
+                unknown
+              }
             }
           }
-        }
-        ... on KeeperRosterDeclared {
-          name
-          status
-          phase
-          keepaliveRunning
-          attention {
-            state
-            summary
+          ... on KeeperRosterDeclared {
+            status
+            phase
+            keepaliveRunning
+            attention {
+              state
+              summary
+            }
           }
-        }
-        ... on KeeperRosterUnreadable {
-          name
-          keepaliveRunning
-          effectiveMetaError {
-            message
-          }
-          persistedMeta {
-            sandboxProfile
+          ... on KeeperRosterUnreadable {
+            keepaliveRunning
+            effectiveMetaError {
+              message
+            }
+            persistedMeta {
+              sandboxProfile
+            }
           }
         }
       }
@@ -479,7 +474,7 @@ function mapPulsePathRestStatus(
 export function mapRelayPulseKeepers(
   page: PulseDataKeepersQuery$data['keepers'] | null | undefined,
 ): Result<readonly PulseKeeperRow[], ApiError> {
-  if (!page || !Array.isArray(page.keepers as unknown)) {
+  if (!page || !Array.isArray(page.members as unknown)) {
     return err({
       kind: 'decode',
       status: 200,
@@ -489,8 +484,8 @@ export function mapRelayPulseKeepers(
     })
   }
   const rows: PulseKeeperRow[] = []
-  for (const item of page.keepers) {
-    if (!isRecord(item)) {
+  for (const keeper of page.members) {
+    if (!isRecord(keeper) || !isRecord(keeper.observation)) {
       return err({
         kind: 'decode',
         status: 200,
@@ -499,10 +494,9 @@ export function mapRelayPulseKeepers(
         retryable: false,
       })
     }
+    const { name, observation: item } = keeper
     switch (item.__typename) {
       case 'KeeperRosterReady': {
-        const name = asStr(item.name)
-        if (!name) continue
         const provRes = mapPulseContextProvenance(item.context.provenance)
         if (!provRes.ok) return provRes
         const attRes = mapPulseAttention(item.attention)
@@ -514,7 +508,7 @@ export function mapRelayPulseKeepers(
           : null
         const laneObs = parseJsonStringOrNull(item.runtimeLaneObservationJson)
         const recentTurns = item.recentTurns
-          ? decodeTurnSlots({
+          ? decodeValidatedTurnSlots({
               known_since: item.recentTurns.knownSince,
               slots: item.recentTurns.slots.map((slot) => ({
                 starts_at: slot.startsAt,
@@ -536,7 +530,7 @@ export function mapRelayPulseKeepers(
           health: asStr(item.health) ?? 'unknown',
           paused: item.paused === true,
           keepalive_running: item.keepaliveRunning === true,
-          runtime_id: asStr(item.runtimeId) ?? 'unassigned',
+          runtime_id: asStr(item.runtimeId),
           sandbox_profile: asStr(item.meta.sandboxProfile),
           context_ratio: asNum(item.context.contextRatio),
           context_tokens: asNum(item.context.contextTokens),
@@ -572,8 +566,6 @@ export function mapRelayPulseKeepers(
         break
       }
       case 'KeeperRosterDeclared': {
-        const name = asStr(item.name)
-        if (!name) continue
         const attRes = mapPulseAttention(item.attention)
         if (!attRes.ok) return attRes
         rows.push({
@@ -583,7 +575,7 @@ export function mapRelayPulseKeepers(
           health: 'unknown',
           paused: false,
           keepalive_running: item.keepaliveRunning === true,
-          runtime_id: 'unassigned',
+          runtime_id: null,
           sandbox_profile: null,
           context_ratio: null,
           context_tokens: null,
@@ -609,8 +601,6 @@ export function mapRelayPulseKeepers(
         break
       }
       case 'KeeperRosterUnreadable': {
-        const name = asStr(item.name)
-        if (!name) continue
         const issue = asStr(item.effectiveMetaError.message)
         rows.push({
           name,
@@ -619,7 +609,7 @@ export function mapRelayPulseKeepers(
           health: issue ? 'failing' : 'unknown',
           paused: false,
           keepalive_running: item.keepaliveRunning === true,
-          runtime_id: 'unassigned',
+          runtime_id: null,
           sandbox_profile: item.persistedMeta ? asStr(item.persistedMeta.sandboxProfile) : null,
           context_ratio: null,
           context_tokens: null,
@@ -679,6 +669,7 @@ const pulseDataKeeperCostsQuery = graphql`
     keeperCosts(windowMinutes: $windowMinutes) {
       keepers {
         keeperName
+        recordsRead
         totalCostUsd
         totalTokens
         sampleCount
@@ -718,6 +709,7 @@ async function fetchPulseKeeperCosts(
     const costSamples = isRecord(item.costSamples) ? item.costSamples : null
     out.push({
       keeper_name: name,
+      records_missing: item.recordsRead !== 'COMPLETE',
       total_cost_usd: asNum(item.totalCostUsd),
       cost_reported_samples: asNum(costSamples?.reported) ?? 0,
       cost_unreported_samples: asNum(costSamples?.unreported) ?? 0,

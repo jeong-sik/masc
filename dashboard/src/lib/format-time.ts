@@ -58,7 +58,7 @@ export function normalizeTimestampMs(ts: number): number {
   return ts < UNIX_MS_THRESHOLD ? ts * 1000 : ts
 }
 
-/** Convert unix-seconds timestamp to Date. SSOT for the `new Date(ts * 1000)` pattern. */
+/** Convert unix-seconds timestamp to Date. */
 export function unixSecondsToDate(ts: number): Date {
   return new Date(ts * 1000)
 }

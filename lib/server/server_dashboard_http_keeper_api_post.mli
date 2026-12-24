@@ -4,17 +4,6 @@ module Http = Http_server_eio
 
 include module type of Server_dashboard_http_keeper_api_types
 
-val json_list_length : Yojson.Safe.t -> int
-
-(** Operator-initiated deliberation on behalf of [keeper]. The run is owned by
-    the keeper named in the route, so its wake, board post and chat delivery
-    are indistinguishable from a self-initiated run; the prompt, preset and
-    topology come from the request body. Omitted preset/topology fall back to
-    the tool's own defaults; validation stays in the tool so this endpoint
-    cannot drift from what a keeper-side call would accept. *)
-val handle_keeper_fusion_post :
-  Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
-
 val handle_keeper_operator_note_post :
   Mcp_server.server_state ->
   string ->
@@ -43,14 +32,6 @@ val keeper_runtime_trace_json :
 
 val handle_keeper_checkpoints_post :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
-
-val refresh_keeper_execution_surfaces :
-  config:Workspace_utils.config ->
-  name:String.t ->
-  Keeper_lifecycle_events.lifecycle_event ->
-  Server_dashboard_http_keeper_api_lifecycle_post.surface_refresh
-val invalidate_keeper_execution_surfaces :
-  config:Workspace_utils.config -> unit -> unit
 
 (** A checked [max_context_override] value: [null] clears the cap, a
     positive integer sets it. *)

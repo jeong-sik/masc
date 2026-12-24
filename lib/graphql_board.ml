@@ -36,7 +36,7 @@ type post_row = {
       (** Lazy like [pr_chain], and shared by the rows of one page: a query that
           selects none of them does not wait for the Board's write lock. *)
   pr_chain : (string * int) option Lazy.t;
-      (** The post's succession chain root and its depth from that root, from
+      (** The name of the post's succession chain and its depth in it, from
           [read_succession_chains] for the reader. [None] when the post is in
           no chain. The chains are read only when a chain field is
           selected. *)
@@ -163,10 +163,19 @@ let scan_signal_page ~exclude_automation ~offset ~limit fetch : signal_page =
   in
   loop initial_limit
 
+(* A post is closed with one successor, and a post can succeed several. All of
+   them are one chain, down to the successor nobody closed. The chain is named
+   after the post reached from there by going back to the oldest direct
+   predecessor each time, which need not be the oldest post of the chain. A
+   post's depth is the length of the longest line of closed posts behind it, so
+   the open end is the deepest. Posts that succeed each other in a ring have no
+   such end; each of them names its own chain. *)
 let compute_succession_chains (posts : Board.post list) :
     (string, string * int) Hashtbl.t =
   let successor_of : (string, string) Hashtbl.t = Hashtbl.create 16 in
-  let predecessor_of : (string, string) Hashtbl.t = Hashtbl.create 16 in
+  let oldest_predecessor_of : (string, float * string) Hashtbl.t =
+    Hashtbl.create 16
+  in
   List.iter
     (fun (p : Board.post) ->
       match p.closed with
@@ -175,36 +184,49 @@ let compute_succession_chains (posts : Board.post list) :
           let sid = Board.Post_id.to_string succ in
           if not (String.equal pid sid) then (
             Hashtbl.replace successor_of pid sid;
-            if not (Hashtbl.mem predecessor_of sid) then
-              Hashtbl.replace predecessor_of sid pid)
+            match Hashtbl.find_opt oldest_predecessor_of sid with
+            | Some (created_at, _) when created_at <= p.created_at -> ()
+            | Some _ | None ->
+                Hashtbl.replace oldest_predecessor_of sid (p.created_at, pid))
       | Some { successor_id = None; _ } | None -> ())
     posts;
-  let result : (string, string * int) Hashtbl.t = Hashtbl.create 16 in
-  let max_hops = max 16 (List.length posts + 2) in
-  let resolve_chain start_id =
-    let visited = Hashtbl.create 8 in
-    let rec walk cur depth =
-      if depth >= max_hops then (cur, depth)
-      else (
-        Hashtbl.replace visited cur ();
-        match Hashtbl.find_opt predecessor_of cur with
-        | None -> (cur, depth)
-        | Some pred ->
-            if Hashtbl.mem visited pred then (cur, depth)
-            else walk pred (depth + 1))
+  (* Every post from [start] along [next], [start] first, up to a repeat. *)
+  let line next start =
+    let seen = Hashtbl.create 8 in
+    let rec go cur =
+      Hashtbl.replace seen cur ();
+      match next cur with
+      | Some following when not (Hashtbl.mem seen following) ->
+          cur :: go following
+      | Some _ | None -> [ cur ]
     in
-    walk start_id 0
+    go start
   in
-  let record_if_in_chain id =
-    if
-      (not (Hashtbl.mem result id))
-      && (Hashtbl.mem predecessor_of id || Hashtbl.mem successor_of id)
-    then Hashtbl.replace result id (resolve_chain id)
+  let last = List.fold_left (fun _ id -> id) in
+  let successor id = Hashtbl.find_opt successor_of id in
+  let predecessor id =
+    Option.map snd (Hashtbl.find_opt oldest_predecessor_of id)
+  in
+  let depths : (string, int) Hashtbl.t = Hashtbl.create 16 in
+  let depth_of id = Option.value ~default:0 (Hashtbl.find_opt depths id) in
+  Hashtbl.iter
+    (fun id _ ->
+      if not (Hashtbl.mem oldest_predecessor_of id) then
+        List.iteri
+          (fun depth id -> Hashtbl.replace depths id (Int.max depth (depth_of id)))
+          (line successor id))
+    successor_of;
+  let result : (string, string * int) Hashtbl.t = Hashtbl.create 16 in
+  let record id =
+    if not (Hashtbl.mem result id) then
+      let open_end = last id (line successor id) in
+      let root = last open_end (line predecessor open_end) in
+      Hashtbl.replace result id (root, depth_of id)
   in
   Hashtbl.iter
     (fun pid sid ->
-      record_if_in_chain pid;
-      record_if_in_chain sid)
+      record pid;
+      record sid)
     successor_of;
   result
 
@@ -614,15 +636,6 @@ let make_bundle ~authorize =
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (o : Board.post_origin) -> o.source)
-        ; Schema.field "fusionRunId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (o : Board.post_origin) -> o.fusion_run_id)
-        ; Schema.field "fusionProducer"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (o : Board.post_origin) ->
-              Option.map Board.Agent_id.to_string o.fusion_producer)
         ]
   in
   let post_close_state_typ =
@@ -1053,15 +1066,6 @@ let make_bundle ~authorize =
             ~resolve:(fun _ (state : Board.post_close_state) -> state)
         ]
   in
-  let comment_intake_cap_reached_typ =
-    Schema.obj "BoardCommentIntakeCapReached"
-      ~fields:
-        [ Schema.field "cap"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (cap : int) -> cap)
-        ]
-  in
   let comment_intake_typ : (_, [ `BoardCommentIntake ]) Schema.abstract_typ =
     Schema.union "BoardCommentIntake"
   in
@@ -1071,13 +1075,9 @@ let make_bundle ~authorize =
   let comment_intake_as_closed =
     Schema.add_type comment_intake_typ comment_intake_closed_typ
   in
-  let comment_intake_as_cap_reached =
-    Schema.add_type comment_intake_typ comment_intake_cap_reached_typ
-  in
   let wrap_comment_intake = function
     | Board.Takes_comments -> comment_intake_as_open ()
     | Board.Closed_to_comments state -> comment_intake_as_closed state
-    | Board.Comment_cap_reached { cap } -> comment_intake_as_cap_reached cap
   in
   let post_found_typ =
     Schema.obj "BoardPostFound"
@@ -1418,7 +1418,7 @@ let make_bundle ~authorize =
                                    page.items
                                in
                                let comment_intake =
-                                 Board_dispatch.comment_intake post
+                                 Board.comment_intake post
                                in
                                post_result_as_found
                                  {

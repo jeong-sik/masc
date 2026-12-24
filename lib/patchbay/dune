@@ -17,6 +17,7 @@
   patchbay_jack_rings
   patchbay_walks
   patchbay_toml
+  patchbay_connector_path
   patchbay_dock
   patchbay_reseat
   patchbay_fusion_wiring
@@ -27,6 +28,7 @@
   patchbay_engine)
  (libraries
   yojson
+  masc.shared_types
   otoml
   masc.otoml_strings
   masc.agent_core.digest
@@ -35,6 +37,7 @@
   masc.patchbay_loop_laws
   ; What a patch may declare as a walk and wire to it.
   masc.patch_walk_laws
+  masc.outside_text_laws
   ; The names walk tools are declared with, shared with the walk store.
   masc.patch_walk_store
   masc.patchbay_task_input

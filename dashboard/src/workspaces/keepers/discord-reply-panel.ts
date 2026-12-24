@@ -67,6 +67,7 @@ function receiptLabel(receipt: DiscordReplyReceipt): string {
     switch (receipt.reason) {
       case 'binding_changed': return '이 대화의 Keeper 바인딩이 바뀌어 전송하지 않았습니다.'
       case 'discord_unconfigured': return 'Discord 봇이 설정되지 않아 전송하지 않았습니다.'
+      case 'local_request_refused': return 'MASC가 답장을 검증하지 못해 Discord로 보내지 않았습니다.'
       case 'discord_rejected': return 'Discord에서 답장을 거부했습니다.'
     }
   }

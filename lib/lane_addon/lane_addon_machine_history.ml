@@ -14,16 +14,8 @@ let descriptor json =
     | `String name when name <> "" -> Ok name | _ -> Error "invalid history incarnation" in
   let* count = nonnegative fields "entry_count" in
   Ok (incarnation,count)
-let payload_limit max_response_bytes =
-  (* The private port returns empty content and no metadata. Reserve the exact
-     SDK JSON-RPC wrapper plus its newline, with the widest integer request ID.
-     Only structuredContent contains the requested payload. *)
-  let result : S.tool_result = {content=[];is_error=Some false;structured_content=Some `Null;_meta=None} in
-  let wire = Mcp_protocol.Jsonrpc.make_response_json ~id:(Mcp_protocol.Jsonrpc.Int min_int)
-    ~result:(S.tool_result_to_yojson result) |> Yojson.Safe.to_string in
-  max_response_bytes - (String.length wire - String.length "null" + 1)
 let retain t ~store ~instance_id ~max_response_bytes ~call (output : output) =
-  let max_bytes = payload_limit max_response_bytes in
+  let max_bytes = Lane_worker_reply.structured_payload_limit ~max_reply_bytes:max_response_bytes in
   let retain_row (row : row) = match List.assoc_opt "input_history" row.fields with
     | None -> Ok row
     | Some json ->

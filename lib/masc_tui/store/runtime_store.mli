@@ -98,6 +98,18 @@ type prompts_presets_section =
   | Sec_params
   | Sec_async_requests
 
+(** What the detail of a preset says of restoring it, beside what it holds. *)
+type preset_restore =
+  | Restore_asked  (** One more [a] in the detail restores it. *)
+  | Restore_sent  (** No other restore goes out before its answer comes. *)
+  | Restore_failed of string  (** It was not restored, and why. *)
+  | Restore_unknown of string
+      (** Nothing says whether it was restored, and what came in place of an
+          answer. *)
+  | Restore_unread of string
+      (** It was restored, and why its report could not be read. *)
+  | Restore_done of Wire_runtime.preset_restore_report
+
 type tool_family_group = {
   family : string option;
   tools : Wire_runtime.tool_catalog_entry list;
@@ -144,13 +156,6 @@ type machine_view = {
   screen_read : machine_screen_read;
 }
 
-(** A setup login the TUI started or polled, with whose login it is: its
-    status, input and cancel go to the route that started it. *)
-type setup_login = {
-  login_owner : Wire_runtime.setup_login_owner;
-  login_receipt : Wire_runtime.setup_login_receipt;
-}
-
 type t = {
   active_tab : Nav.runtime_tab;
   usage_windows : Wire_runtime.provider_usage_windows Observed.t;
@@ -159,9 +164,9 @@ type t = {
   models_metrics : Wire_runtime.models_metrics_snapshot Observed.t;
   runtime_metrics : Wire_runtime.runtime_metrics_snapshot Observed.t;
   runtime_resolved : Wire_runtime.runtime_resolved_snapshot Observed.t;
-  runtime_config_raw : Wire_runtime.runtime_config_raw_meta Observed.t;
   setup_inventory : Wire_runtime.setup_inventory Observed.t;
-  setup_login : setup_login option;
+  setup_login : Wire_runtime.setup_login_receipt option;
+      (** The latest receipt of the login that this person started or polled. *)
   setup_login_auth_url : string option;
   setup_login_device_code : string option;
   setup_login_input_ready : bool;
@@ -186,7 +191,7 @@ type t = {
   tools_dashboard : Tool_dashboard.t;
   tool_quality : Wire_runtime.tool_quality_snapshot Observed.t;
   tool_quality_absent : bool;
-  gate_tool_events : Wire_work.gate_tool_events_snapshot Observed.t;
+  gate_tool_events : Wire_gate.gate_tool_events_snapshot Observed.t;
   gate_tool_events_absent : bool;
   keeper_waiting_inventory :
     (string * Wire_runtime.keeper_waiting_inventory) Observed.t;
@@ -220,6 +225,9 @@ type t = {
   presets_auth_denied : bool;
   pending_preset_select : string option;
   preset_detail : (string * Wire_runtime.preset_detail) Observed.t;
+  preset_restore : (string * preset_restore) option;
+    (** The preset the last restore was of. After a step nothing is asked unless
+        {!Model.asks_to_restore_preset} holds. *)
   runtime_params : Wire_runtime.runtime_params_snapshot Observed.t;
   runtime_params_absent : bool;
   pp_customized_only : bool;
@@ -292,22 +300,12 @@ val apply_runtime_metrics :
   observed_at:Clock.Mono.t -> Wire_runtime.runtime_metrics_snapshot -> t -> t
 val apply_runtime_resolved :
   observed_at:Clock.Mono.t -> Wire_runtime.runtime_resolved_snapshot -> t -> t
-val apply_runtime_config_raw :
-  observed_at:Clock.Mono.t -> Wire_runtime.runtime_config_raw_meta -> t -> t
 val apply_setup_inventory :
   observed_at:Clock.Mono.t -> Wire_runtime.setup_inventory -> t -> t
-val setup_login_receipt : t -> Wire_runtime.setup_login_receipt option
-(** The latest setup login receipt, of either owner. *)
+val is_setup_login : login_id:string -> t -> bool
+(** Whether the latest receipt is of the login [login_id]. *)
 
-val setup_login_owner :
-  login_id:string -> t -> Wire_runtime.setup_login_owner option
-(** Whose login [login_id] is, while it is the latest one. *)
-
-val apply_setup_login_receipt :
-  owner:Wire_runtime.setup_login_owner ->
-  Wire_runtime.setup_login_receipt ->
-  t ->
-  t
+val apply_setup_login_receipt : Wire_runtime.setup_login_receipt -> t -> t
 val apply_setup_login_output :
   text:string ->
   auth_url:string option ->
@@ -323,13 +321,9 @@ val begin_setup_login : t -> int * t
 val is_current_setup_login_attempt : attempt:int -> t -> bool
 (** Whether [attempt] numbers the latest login start. *)
 
-val active_setup_login :
-  t -> (Wire_runtime.setup_login_owner * string) option
-(** [Some (owner, login_id)] when the latest setup login receipt is
-    non-terminal. *)
-
 val active_setup_login_id : t -> string option
-(** The [login_id] of {!active_setup_login}. *)
+(** The [login_id] of the latest receipt while that login still runs. *)
+
 val apply_exact_lane_runs :
   observed_at:Clock.Mono.t -> Wire_runtime.exact_lane_run list -> t -> t
 val daily_tool_usage : t -> Tool_usage.slot
@@ -380,9 +374,6 @@ val account_usability : t -> Wire_runtime.account_usage -> account_usability
     not, the account's kind from its reported windows and how it signs in.
     A spent window does not make an account held back here: only the
     standing does (D4). *)
-
-val meter_awaits_observation : now_unix:float -> Wire_runtime.usage_window -> bool
-(** A display-only share meter reset after the last provider report. *)
 
 val partition_accounts_by_usability : ?now_unix:float -> t -> usability_partition
 (** Usability-first partition for Pulse:
@@ -616,7 +607,7 @@ val connector_channel_names :
 val apply_tool_quality :
   observed_at:Clock.Mono.t -> Wire_runtime.tool_quality_snapshot -> t -> t
 val apply_gate_tool_events :
-  observed_at:Clock.Mono.t -> Wire_work.gate_tool_events_snapshot -> t -> t
+  observed_at:Clock.Mono.t -> Wire_gate.gate_tool_events_snapshot -> t -> t
 val apply_keeper_waiting_inventory :
   observed_at:Clock.Mono.t ->
   keeper:string ->
@@ -715,6 +706,8 @@ val apply_preset_detail :
   t ->
   t
 val preset_detail_for : name:string -> t -> Wire_runtime.preset_detail option
+val restore_out : t -> string option
+(** The preset whose restore the server has not answered yet. *)
 val apply_runtime_params :
   observed_at:Clock.Mono.t -> Wire_runtime.runtime_params_snapshot -> t -> t
 val filtered_prompts : t -> Wire_runtime.prompt_item list

@@ -26,7 +26,7 @@ import { isDynamicWebhookPackage } from './addon-webhooks'
 import type { LaneAddonApplication, LaneAddonAskRow, LaneAddonDeclaration, LaneAddonInstanceRow, LaneAddonsPayload } from './types'
 
 /** Mirrors `Lane_addon_sources.kind_to_string`. */
-const SOURCE_KINDS = ['lane_output', 'snapshot_file', 'msx_capture', 'dos_capture', 'browser_document', 'fusion_run'] as const
+const SOURCE_KINDS = ['lane_output', 'snapshot_file', 'msx_capture', 'dos_capture', 'browser_document'] as const
 /** Mirrors the kinds `Lane_addon_records` reads from `binding.records`. */
 export const RECORD_KINDS = ['board', 'repository', 'wiki', 'github_pulls'] as const
 const CONTRIBUTIONS = ['observe', 'derive', 'act'] as const
@@ -608,7 +608,7 @@ export function runMoveOf(module: RackModule, targetRun: string, rack: Rack, dec
   }
 }
 
-export type RackTrigger = 'keeper_tool' | 'msx_change' | 'dos_change' | 'browser_change' | 'fusion_change'
+export type RackTrigger = 'keeper_tool' | 'msx_change' | 'dos_change' | 'browser_change'
 export type RackJoin = Extract<RackCable, { kind: 'lane_output' }>['state']
 /** Who finds a module's exported tool names: the server decides it by read visibility and by the kind of service. */
 export type RackToolReaders = 'every_keeper' | 'one_keeper' | 'operator_only' | 'browser_host' | 'unknown'
@@ -639,7 +639,6 @@ const TRIGGER_OF: Readonly<Record<Exclude<RackSourceKind, 'lane_output'>, RackTr
   msx_capture: 'msx_change',
   dos_capture: 'dos_change',
   browser_document: 'browser_change',
-  fusion_run: 'fusion_change',
 }
 
 /** Mirrors `Lane_addon_sources.refresh_fingerprint`: only these captures are compared with the last committed ones. */

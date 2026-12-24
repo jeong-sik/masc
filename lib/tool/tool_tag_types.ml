@@ -7,7 +7,6 @@
 type module_tag =
   | Mod_plan
   | Mod_operator
-  | Mod_local_runtime
   | Mod_run
   | Mod_agent
   | Mod_task

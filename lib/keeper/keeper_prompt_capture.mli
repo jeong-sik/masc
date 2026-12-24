@@ -93,31 +93,6 @@ type index_page =
         (** Malformed JSONL rows refused by the decoder, never repaired. *)
   }
 
-(** One line in a unified diff hunk. *)
-type diff_line =
-  | Diff_context of
-      { old_line : int
-      ; new_line : int
-      ; text : string
-      }
-  | Diff_removed of
-      { old_line : int
-      ; text : string
-      }
-  | Diff_added of
-      { new_line : int
-      ; text : string
-      }
-
-(** One contiguous diff hunk with standard unified coordinates. *)
-type diff_hunk =
-  { dh_old_start : int
-  ; dh_old_count : int
-  ; dh_new_start : int
-  ; dh_new_count : int
-  ; dh_lines : diff_line list
-  }
-
 (** Per-block structural and content diff between two captured turns. *)
 type block_diff =
   | Block_added of
@@ -126,7 +101,7 @@ type block_diff =
       ; to_sha256 : string
       ; to_destination : block_destination
       ; added_lines : int
-      ; hunks : diff_hunk list
+      ; hunks : Line_diff.hunk list
       }
   | Block_removed of
       { id : Prompt_block_id.t
@@ -134,7 +109,7 @@ type block_diff =
       ; from_sha256 : string
       ; from_destination : block_destination
       ; removed_lines : int
-      ; hunks : diff_hunk list
+      ; hunks : Line_diff.hunk list
       }
   | Block_changed of
       { id : Prompt_block_id.t
@@ -147,7 +122,7 @@ type block_diff =
       ; to_destination : block_destination
       ; added_lines : int
       ; removed_lines : int
-      ; hunks : diff_hunk list
+      ; hunks : Line_diff.hunk list
       }
   | Block_unchanged of
       { id : Prompt_block_id.t
@@ -167,13 +142,13 @@ type carrier_diff =
       { to_bytes : int
       ; to_sha256 : string
       ; added_lines : int
-      ; hunks : diff_hunk list
+      ; hunks : Line_diff.hunk list
       }
   | Carrier_removed of
       { from_bytes : int
       ; from_sha256 : string
       ; removed_lines : int
-      ; hunks : diff_hunk list
+      ; hunks : Line_diff.hunk list
       }
   | Carrier_changed of
       { from_bytes : int
@@ -183,7 +158,7 @@ type carrier_diff =
       ; to_sha256 : string
       ; added_lines : int
       ; removed_lines : int
-      ; hunks : diff_hunk list
+      ; hunks : Line_diff.hunk list
       }
 
 type prompt_diff =

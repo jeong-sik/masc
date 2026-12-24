@@ -135,7 +135,7 @@ let test_task_inject_executes_after_confirmation () =
       let confirm_json =
         match confirm_json with
         | Ok json -> json
-        | Error err -> Alcotest.fail err
+        | Error err -> Alcotest.fail (Operator_control.confirm_error_to_string err)
       in
       Alcotest.(check string) "confirmation decision" "confirm"
         Yojson.Safe.Util.(confirm_json |> member "decision" |> to_string);
@@ -168,7 +168,6 @@ let test_pending_confirmation_mutations_invalidate_snapshot_views () =
       ignore (Workspace.init config ~agent_name:(Some "operator"));
       let ctx = operator_ctx env sw config "operator" in
       Operator_control.invalidate_snapshot_cache ();
-      Dashboard_projection_cache.invalidate_snapshot_json ~config;
       let snapshot () =
         Operator_control.snapshot_json ~audience:Dashboard_projection_read.Admin_sessions ~actor:"operator" ~view:"summary"
           ~include_messages:false ~include_keepers:false ctx
@@ -202,9 +201,6 @@ let test_pending_confirmation_mutations_invalidate_snapshot_views () =
       Alcotest.(check int) "prewarmed queue is empty" 0
         (List.length (pending (snapshot ())));
 
-      let generation_before_preview =
-        Dashboard_projection_cache.snapshot_invalidation_generation ()
-      in
       let valid =
         action
           (`Assoc
@@ -212,18 +208,9 @@ let test_pending_confirmation_mutations_invalidate_snapshot_views () =
             ; "description", `String "created by operator"
             ])
       in
-      Alcotest.(check bool) "preview invalidates dashboard projection" true
-        (Dashboard_projection_cache.snapshot_invalidation_generation ()
-         > generation_before_preview);
       Alcotest.(check int) "preview appears after cached empty snapshot" 1
         (List.length (pending (snapshot ())));
-      let generation_before_deny =
-        Dashboard_projection_cache.snapshot_invalidation_generation ()
-      in
       ignore (confirm (token valid) "deny" |> Result.get_ok);
-      Alcotest.(check bool) "deny invalidates dashboard projection" true
-        (Dashboard_projection_cache.snapshot_invalidation_generation ()
-         > generation_before_deny);
       Alcotest.(check int) "denied preview disappears immediately" 0
         (List.length (pending (snapshot ())));
 
@@ -256,6 +243,31 @@ let test_digest_defaults_to_workspace_target () =
         "default target_type"
         Operator_action_constants.workspace_target_type
         Yojson.Safe.Util.(digest_json |> member "target_type" |> to_string))
+
+(* A Keeper whose metadata does not read has no attention row, so [health]
+   alone would say the workspace is ok. *)
+let test_digest_says_a_keeper_could_not_be_read () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun sw ->
+  let base_dir = temp_dir () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_dir base_dir)
+    (fun () ->
+      let config = Workspace.default_config base_dir in
+      ignore (Workspace.init config ~agent_name:(Some "operator"));
+      let ctx = operator_ctx env sw config "operator" in
+      let read_completeness () =
+        match Operator_control.digest_json ctx with
+        | Ok json ->
+          Yojson.Safe.Util.(
+            json |> member "projection_diagnostics" |> member "read_completeness" |> to_string)
+        | Error err -> Alcotest.fail err
+      in
+      Alcotest.(check string) "nothing to read" "complete" (read_completeness ());
+      Workspace_utils.mkdir_p (Workspace.keepers_runtime_dir config);
+      write_text (Keeper_types_profile.keeper_meta_path config "unread") "{";
+      Alcotest.(check string) "a file that is not JSON" "partial" (read_completeness ()))
 
 let test_operator_action_rejects_legacy_action_aliases () =
   let retired_actions =
@@ -865,6 +877,10 @@ let () =
             `Quick
             test_digest_defaults_to_workspace_target
         ; Alcotest.test_case
+            "digest says a Keeper could not be read"
+            `Quick
+            test_digest_says_a_keeper_could_not_be_read
+        ; Alcotest.test_case
             "legacy action aliases are rejected"
             `Quick
             test_operator_action_rejects_legacy_action_aliases
@@ -894,6 +910,10 @@ let () =
             "a confirmed keeper message delegates by Keeper name"
             `Quick
             Test_operator_control_confirm.test_confirmed_keeper_message_delegates_by_keeper_name
+        ; Alcotest.test_case
+            "unauthorized keeper confirm returns typed Policy_rejected"
+            `Quick
+            Test_operator_control_confirm.test_confirm_keeper_policy_rejection_is_typed
         ] )
     ]
 ;;

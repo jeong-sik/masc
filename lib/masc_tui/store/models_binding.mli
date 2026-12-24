@@ -49,6 +49,10 @@ val quiet : (Models_store.t -> Models_store.t) -> act
 (** Changes only what is shown. *)
 
 val show : Models_panel.t -> act
+
+val change : Models_panel.t -> act
+(** Goes on in the panel that is open. *)
+
 val tell : Say.t -> act
 
 val asks : Models_request.t -> act

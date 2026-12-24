@@ -76,11 +76,11 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
       let glyph, tone, label = Ops_common.schedule_status_badge status in
       let label =
         match status with
-        | Wire_work.Sched_succeeded -> Say.make ~ko:"전달 성공" ~en:"Dispatch accepted"
-        | Wire_work.Sched_failed -> Say.make ~ko:"전달 실패" ~en:"Dispatch failed"
-        | Wire_work.Sched_running -> Say.make ~ko:"전달 중" ~en:"Dispatch running"
-        | Wire_work.Sched_scheduled | Wire_work.Sched_due
-        | Wire_work.Sched_cancelled | Wire_work.Sched_expired -> label
+        | Wire_schedules.Sched_succeeded -> Say.make ~ko:"전달 성공" ~en:"Dispatch accepted"
+        | Wire_schedules.Sched_failed -> Say.make ~ko:"전달 실패" ~en:"Dispatch failed"
+        | Wire_schedules.Sched_running -> Say.make ~ko:"전달 중" ~en:"Dispatch running"
+        | Wire_schedules.Sched_scheduled | Wire_schedules.Sched_due
+        | Wire_schedules.Sched_cancelled | Wire_schedules.Sched_expired -> label
       in
       glyph, tone, label
     in
@@ -169,7 +169,7 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         in
         let rows =
           List.map
-            (fun (sc : Wire_work.schedule_row) ->
+            (fun (sc : Wire_schedules.schedule_row) ->
               let sg, stok, slbl = schedule_badge sc.status in
               let target =
                 match sc.payload_keeper_name, sc.payload_target with
@@ -227,7 +227,7 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               if Model.is_zoomed_active model then
                 Option.bind (Work_store.schedule_history_for sc model.work) Observed.to_option
                 |> Option.fold ~none:sc.status
-                     ~some:(fun (history : Wire_work.schedule_history) -> history.request.status)
+                     ~some:(fun (history : Wire_schedules.schedule_history) -> history.request.status)
               else sc.status
             in
             let g, tok, lbl = schedule_badge status in

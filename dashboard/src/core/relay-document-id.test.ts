@@ -56,6 +56,28 @@ describe('a tab whose server does not know its document ids', () => {
     ])
   })
 
+  it('charges an id refusal and the text retry to the same caller deadline', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const fetchImpl = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit): Promise<Response> => {
+        await new Promise(resolve => setTimeout(resolve, 6))
+        return fetchImpl.mock.calls.length === 1
+          ? json({ errors: [{ message: 'unknown document' }] }, 400)
+          : json({ data: { keepers: null } }, 200)
+      })
+      const read = (timeoutMs: number) =>
+        fetchRelayQuery<KeepersApiRosterQuery>(rosterQuery, {}, { fetchImpl, timeoutMs })
+      const short = read(10)
+      const long = read(100)
+      await vi.advanceTimersByTimeAsync(12)
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
+      expect(await short).toMatchObject({ ok: false, error: { kind: 'timeout' } })
+      expect(await long).toMatchObject({ ok: true, value: { keepers: null } })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('sends a mutation by id, then by text', async () => {
     const { sent, fetchImpl } = serverOfAnotherBundle({ deleteWebPushSubscription: true })
     const deleted = await new Promise<boolean>((resolve, reject) => {

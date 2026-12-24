@@ -841,7 +841,7 @@ let validate_tool_request () =
     | Error detail -> L.Payload_invalid detail
   in
   fun ~read:_ ~read_scope:_ ~read_records:_ ~read_body:_ ~read_archive:_
-    ~read_exact:_ (original : L.original) ->
+    (original : L.original) ->
     match Tool_request_consumer.classify_scope (Masc.Lane_addon_tool_request_owner.Record.scope original.record) with
     | Some (Tool_request_consumer.Active consumer) ->
       (match original.restore () with
@@ -1135,6 +1135,8 @@ let validate_stores_cmd =
 
    The model catalog is checked first, as boot does. Then, in order, the first
    refusal wins:
+   - the [\[skills\]] table. Nothing after it refuses one: a save judges the
+     table only when it changes it, and boot starts without Skills;
    - the Keeper setting schema, which the save checks and which boot refuses to
      start on ([Server_runtime_bootstrap.apply_runtime_toml]);
    - [Runtime.validate_config_text], the rest of the save check. Its checks
@@ -1144,8 +1146,8 @@ let validate_stores_cmd =
    - boot's runtime initialisation, refused when it would disable a runtime
      the catalog does not carry, leave a Keeper without its runtime, leave an
      exact-output slot out for a missing body deadline, the states /health
-     reports as degraded, or go past a step of an order, a job that is on or a
-     media seat, or a service table nobody reads;
+     reports as degraded, or go past an account, a step of an order, a job that
+     is on or a media seat, or a service table nobody reads;
    - boot's exact-output registry step, without publishing.
    Initialisation fills this process's runtime state. The helper exits after
    its verdict, so nothing else reads that state. *)
@@ -1236,6 +1238,9 @@ let judge_runtime_config ~base_path path =
           Error
             ("Keeper setting refused: " ^ String.concat "; " (keeper_setting_errors report))
       in
+      List.iter
+        (Printf.printf "runtime.toml warning path=%s: %s\n%!" path)
+        (Keeper_runtime_config.validation_warnings report);
       let* () = Runtime.validate_config_text ~runtime_config_path:path source_text in
       let* (_ : Fusion_policy.t) = Masc.Fusion_config_loader.load ~base_path in
       let* () =
@@ -1250,6 +1255,19 @@ let judge_runtime_config ~base_path path =
         match degradation.Runtime_config_error.gaps with
         | [] -> Ok ()
         | _ :: _ -> Error (exact_slot_degradation_to_string degradation)
+      in
+      let* () =
+        match
+          List.filter
+            (fun (at_fault : Runtime_account_admission.at_fault) -> at_fault.called)
+            (Runtime.accounts_passed_over ())
+        with
+        | [] -> Ok ()
+        | _ :: _ as faults ->
+          Error
+            (Runtime_config_error.to_diagnostic_text
+               ~config_path:path
+               (Accounts_unusable (List.map Runtime_account_admission.by_provider_id faults)))
       in
       let* () =
         match Runtime.steps_passed_over () with
@@ -1380,7 +1398,6 @@ let resolve_workspace_cmd =
 let run_registry_cuts =
   [ ( Masc.Exact_lane_run_registry.storage_filename
     , Masc.Exact_lane_run_registry.cut_replay_log )
-  ; Fusion_run_registry.storage_filename, Fusion_run_registry.cut_replay_log
   ; ( Masc.Verification_run_registry.storage_filename
     , Masc.Verification_run_registry.cut_replay_log )
   ; ( Masc.Goal_verification_run_registry.storage_filename

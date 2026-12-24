@@ -95,4 +95,4 @@ let turn_end ctx ~text_scope = function
     ; E.Text_message_end
     ; E.Run_finished { run_id = ctx.run_id }
     ]
-  | Turn_error message -> [ E.Text_message_end; E.Event_error { message } ]
+  | Turn_error message -> [ E.Text_message_end; E.event_error message ]

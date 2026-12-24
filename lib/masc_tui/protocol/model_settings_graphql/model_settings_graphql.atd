@@ -60,6 +60,7 @@ type order = {
   answers_now <json name="answersNow"> : position nullable;
   resumes_at <json name="resumesAt"> : float nullable;
   fusion_seats <json name="fusionSeats"> : string list;
+  goes_on_to_spare <json name="goesOnToSpare"> : bool;
   spare_unreached <json name="spareUnreached"> : int list;
 }
 
@@ -71,6 +72,7 @@ type usage = {
   remaining : float nullable;
   currency : string nullable;
   resets_at <json name="resetsAt"> : float nullable;
+  observed_at <json name="observedAt"> : float;
 }
 
 type account = {
@@ -80,7 +82,9 @@ type account = {
   enabled : bool;
   billing : string;
   login : string nullable;
+  login_command <json name="loginCommand"> : string nullable;
   same_login_as <json name="sameLoginAs"> : string list;
+  scope_id <json name="scopeId"> : string nullable;
   standing : standing nullable;
   account_fact_noted_at <json name="accountFactNotedAt"> : float nullable;
   usage : usage list;
@@ -107,6 +111,7 @@ type service = {
   accounts : account list;
   undecided : bool;
   offers : offer list;
+  unknown_model_efforts <json name="unknownModelEfforts"> : string list nullable;
 }
 
 type keeper_position = {
@@ -134,7 +139,9 @@ type keeper = {
   name : string;
   order : string nullable;
   follows_default <json name="followsDefault"> : bool;
+  outside_orders <json name="outsideOrders"> : bool;
   next : keeper_position nullable;
+  next_after <json name="nextAfter"> : keeper_position list;
   resumes_at <json name="resumesAt"> : float nullable;
   skipped : skip list;
   last_answered <json name="lastAnswered"> : last_answer nullable;
@@ -159,7 +166,9 @@ type media_seat = {
 
 type model_settings = {
   revision : string;
+  running : bool;
   changed_revision <json name="changedRevision"> : string nullable;
+  refusal : string nullable;
   context_cap <json name="contextCap"> : int nullable;
   default_order <json name="defaultOrder"> : string nullable;
   spare_order <json name="spareOrder"> : string nullable;

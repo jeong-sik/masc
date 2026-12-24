@@ -60,8 +60,8 @@ val render_within : limit:int -> row_count:int -> (int option -> string) -> stri
     fits, else [render (Some 0)]. *)
 
 val generate : ?max_bytes:int -> Workspace_utils.config -> string
-(** With [max_bytes] the Tasks section gives up rows from its tail until the
-    text is at most that many bytes; the other sections stay whole. *)
+(** With [max_bytes] fit the longest prefix of whole task rows. The other
+    sections and the omission count stay even when they alone exceed it. *)
 
 val generate_compact : Workspace_utils.config -> string
 

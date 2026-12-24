@@ -13,7 +13,6 @@ let with_workspace f =
     ~finally:(fun () ->
       Server_auth.For_testing.restore_server_state previous_state;
       Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
-      Workspace.invalidate_initialized_cache ();
       Fs_compat.remove_tree base_path;
       Fs_compat.clear_fs ())
     (fun () ->
@@ -144,15 +143,10 @@ let test_unreadable_health_census_is_not_a_healthy_empty_fleet () =
         (Yojson.Safe.Util.member "keeper_count" json = `Null);
       check (list string) (label ^ " reason") [ "keeper_names_unreadable" ]
         Yojson.Safe.Util.(json |> member "status_reasons" |> to_list |> List.map to_string);
-      match
-        Keeper_snapshot_unread.listing_of_json
-          (Yojson.Safe.Util.member "keepers_listing" json)
-      with
-      | Ok (Keeper_snapshot_unread.Unreadable observed) ->
-        check string (label ^ " original read error") detail observed
-      | Ok (Keeper_snapshot_unread.Not_listed | Keeper_snapshot_unread.Listed) ->
-        fail (label ^ " erased the failed census")
-      | Error error -> fail error)
+      check bool (label ^ " original read error") true
+        (Yojson.Safe.equal
+           Keeper_snapshot_unread.(listing_to_json (Unreadable detail))
+           (Yojson.Safe.Util.member "keepers_listing" json)))
     health_projections
 ;;
 

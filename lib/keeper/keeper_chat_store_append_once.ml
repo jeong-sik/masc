@@ -145,7 +145,7 @@ let validate_autonomous_candidates index ~delivery_key lines =
         | _ -> Error "autonomous append row must be an object"
       with Yojson.Json_error _ -> Error "autonomous append row is not valid JSON") (Ok ()) lines
   | Keeper_chat_delivery_identity.Operation _ | Operation_checkpoint _ | Operation_native _
-  | Fusion_run _ | Workspace_message _ | Connector_message _ | Approval_lifecycle _
+  | Workspace_message _ | Connector_message _ | Approval_lifecycle _
   | Operator_reply _ ->
     match bindings with
     | [] -> Ok ()

@@ -10,13 +10,13 @@ import {
   resetRelayEnvironmentForTest,
 } from '../core/relay-environment'
 import { makeSignedInSession } from '../test-support/auth-session'
+import { parseGraphqlRequest } from '../test-support/graphql-request'
 import {
   gqlCandleLedgerReady,
   gqlCandleLedgerUnavailable,
   gqlGoalCandleInvalidWorkspace,
   gqlGoalCandleObserved,
   gqlGoalCandleWorkspaceMismatch,
-  parseCandleGraphqlRequest,
 } from '../test-support/candle-graphql'
 import {
   fetchCandleTabLedger,
@@ -310,7 +310,7 @@ describe('Candle Relay GraphQL readers (Query.candleLedger + Query.goalCandle)',
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const parsed = parseCandleGraphqlRequest(input, init)
+        const parsed = parseGraphqlRequest(input, init)
         if (!parsed) return jsonResponse({})
         calls.push({ method: init?.method ?? 'GET', op: parsed.op, vars: parsed.vars })
         if (parsed.op === 'CandleTabLedgerQuery') {

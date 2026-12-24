@@ -48,6 +48,16 @@ let stimulus_of_source (source : source) =
 let source_of_chat (operation : Keeper_chat_operation.t) =
   { reference = Printf.sprintf "chat:%s:%s" (Keeper_chat_operation.Operation_id.to_string operation.operation_id) operation.execution_digest
   ; content = Keeper_chat_operation.to_json operation }
+(* Retain the exact source for replay and snapshot comparison. A model or
+   reader only needs the channel coordinates stored within that source. *)
+let public_source (s : source) =
+  let project = Keeper_continuation_channel.public_yojson_at in
+  let content =
+    if String.starts_with ~prefix:event_reference_prefix s.reference then
+      Keeper_event_queue_public.project_at [] s.content
+    else project ["source"; "continuation_channel"] s.content
+  in
+  {s with content}
 let nullable_string = function None -> `Null | Some x -> `String x
 let completeness_json = function Current -> `String "current" | Needs_reconsideration -> `String "needs_reconsideration"
 let pockets_to_json pockets = `List (List.map (fun (p : pocket) -> `Assoc
@@ -59,20 +69,17 @@ let source_json (s : source) = `Assoc ["reference", `String s.reference; "conten
 let snapshot_json (s : snapshot) = `Assoc
   ["generation", `String s.generation; "revision", `Int s.revision; "execution_basis", nullable_string s.execution_basis;
    "sources", `List (List.map source_json s.sources); "pockets", stored_pockets_json s.pockets]
+let public_snapshot_json (s : snapshot) =
+  snapshot_json {s with sources = List.map public_source s.sources}
 let snapshot_bytes snapshot = Yojson.Safe.to_string (snapshot_json snapshot) ^ "\n"
 let snapshot_sha256 snapshot = digest (snapshot_bytes snapshot)
-let object_fields keys = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = List.sort String.compare keys -> Ok fields
-  | _ -> Error "working context object fields mismatch"
+let closed_object = Json_decode_fields.object_fields ~context:"working context"
 let field key fields = List.assoc key fields
 let nonempty = function
   | `String value when String.trim value <> "" -> Ok value
   | _ -> Error "working context requires nonempty text"
 let optional_text = function `Null -> Ok None | json -> Result.map Option.some (nonempty json)
-let rec traverse f = function
-  | [] -> Ok []
-  | x :: xs -> let* y = f x in let* ys = traverse f xs in Ok (y :: ys)
-let list f = function `List xs -> traverse f xs | _ -> Error "working context requires an array"
+let list f = function `List xs -> Masc_result_list.map f xs | _ -> Error "working context requires an array"
 let unique xs = List.length xs = List.length (List.sort_uniq String.compare xs)
 let validate_partition ~sources pockets =
   let expected = List.map (fun (s : source) -> s.reference) sources in
@@ -83,7 +90,7 @@ let validate_partition ~sources pockets =
   else Ok pockets
 let pockets_of_json ~sources json =
   let* pockets = list (fun json ->
-    let* fields = object_fields ["merge_contexts"; "sources"; "context"; "next_steps"] json in
+    let* fields = closed_object ~required:["merge_contexts"; "sources"; "context"; "next_steps"] json in
     let* references = list nonempty (field "sources" fields) in
     let* merge_contexts = list nonempty (field "merge_contexts" fields) in
     let* context = nonempty (field "context" fields) in
@@ -99,8 +106,8 @@ let select (input : input) json =
   let context_aliases = List.mapi (fun i (p : pocket) -> Printf.sprintf "c%d" (i + 1), p.id) candidates in
   let sources = List.map (fun (reference, _) -> {reference; content = `Null}) aliases in
   let* pockets = pockets_of_json ~sources json in
-  let* pockets = traverse (fun (p : pocket) ->
-    let* merge_contexts = traverse (fun alias -> match List.assoc_opt alias context_aliases with
+  let* pockets = Masc_result_list.map (fun (p : pocket) ->
+    let* merge_contexts = Masc_result_list.map (fun alias -> match List.assoc_opt alias context_aliases with
       | Some id -> Ok id | None -> Error "unknown prior context merge target") p.merge_contexts in
     let references = List.map (fun alias -> List.assoc alias aliases) p.sources in
     let id = match merge_contexts with
@@ -110,7 +117,7 @@ let select (input : input) json =
   validate_partition ~sources:input.sources pockets
 let prompt_json (input : input) =
   let sources = List.mapi (fun i (s : source) -> `Assoc
-    ["reference", `String (Printf.sprintf "s%d" (i + 1)); "content", s.content]) input.sources in
+    ["reference", `String (Printf.sprintf "s%d" (i + 1)); "content", (public_source s).content]) input.sources in
   let previous = match input.previous, input.sources with
     | None, _ | Some _, [] -> `Null
     | Some snapshot, _ :: _ ->
@@ -125,15 +132,15 @@ let prompt_json (input : input) =
 let filename_suffix = ".working-context.json"
 let path ~keepers_dir ~keeper_id = Filename.concat keepers_dir (keeper_id ^ filename_suffix)
 let decode json =
-  let* fields = object_fields ["generation"; "revision"; "execution_basis"; "sources"; "pockets"] json in
+  let* fields = closed_object ~required:["generation"; "revision"; "execution_basis"; "sources"; "pockets"] json in
   let* generation = nonempty (field "generation" fields) in
   let* revision = match field "revision" fields with `Int n when n > 0 -> Ok n | _ -> Error "invalid working context revision" in
   let* execution_basis = optional_text (field "execution_basis" fields) in
   let* sources = list (fun json ->
-    let* fields = object_fields ["reference"; "content"] json in
+    let* fields = closed_object ~required:["reference"; "content"] json in
     let* reference = nonempty (field "reference" fields) in Ok {reference; content = field "content" fields}) (field "sources" fields) in
   let* pockets = list (fun json ->
-    let* fields = object_fields ["id"; "sources"; "context"; "next_steps"; "completeness"] json in
+    let* fields = closed_object ~required:["id"; "sources"; "context"; "next_steps"; "completeness"] json in
     let* id = nonempty (field "id" fields) in
     let* sources = list nonempty (field "sources" fields) in
     let* context = nonempty (field "context" fields) in

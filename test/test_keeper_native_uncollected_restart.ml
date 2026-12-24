@@ -106,7 +106,7 @@ let run_phase ~child root =
         ~system_prompt:"Answer the operator." ~tools:[] in
     let config = {config with context=Some context} in
     let agent_ref = ref None in
-    let prepared = Native.prepare ~binding ~runtime_id ~config
+    let prepared = Native.prepare ~binding ~front:Keeper_turn_history.starts_whole ~runtime_id ~config
         ~agent_core_checkpoint:checkpoint ~input ~agent_ref () |> require "prepare native call" in
     let config = Native.config prepared in
     let checkpoint = Native.prepared_checkpoint prepared in

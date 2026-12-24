@@ -416,7 +416,6 @@ let delivery_key_operation_id = function
   | Delivery.Operation id -> Some id
   | Delivery.Operation_checkpoint { operation_id; _ } -> Some operation_id
   | Delivery.Operation_native { operation_id; _ } -> Some operation_id
-  | Delivery.Fusion_run _
   | Delivery.Workspace_message _
   | Delivery.Connector_message _
   | Delivery.Approval_lifecycle _

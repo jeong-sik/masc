@@ -653,16 +653,17 @@ describe('workspaces/infra repos tab', () => {
   it('reads a clone\'s end from the repositories event, not from a timer', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
     let gammaStatus = 'CLONING'
-    const seen = stubServer((url, method) => (isReposQuery(url, method)
-      ? jsonResponse(reposEnvelope([
+    let listReads = 0
+    stubServer((url, method) => {
+      if (!isReposQuery(url, method)) return undefined
+      listReads++
+      return jsonResponse(reposEnvelope([
         ...REPOS_ROWS,
         repoRow('gamma', { status: gammaStatus, updatedAt: NOW_SEC - 10 }),
       ]))
-      : undefined))
-    const listReads = () => seen.filter((line) =>
-      line.startsWith('GET /graphql?') && line.includes('operationName=ReposReadsRepositoriesQuery')).length
+    })
     const listAnswered = (reads: number) => vi.waitFor(() => {
-      expect(listReads()).toBe(reads)
+      expect(listReads).toBe(reads)
       expect(resourceCache.peek(REPOS_KEY)).toMatchObject({ kind: 'value', stale: false })
     })
     await act(() => { mount() })
@@ -670,7 +671,7 @@ describe('workspaces/infra repos tab', () => {
     expect(repoLine('gamma')?.textContent).toContain('가져오는 중')
 
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
-    expect(listReads()).toBe(1)
+    expect(listReads).toBe(1)
 
     // The observer starts after the minute, so its own idle timer does not
     // reconnect inside the advanced time.
@@ -682,7 +683,7 @@ describe('workspaces/infra repos tab', () => {
       // Reads the handshake starts land before the count is taken.
       await act(async () => { await vi.waitFor(() => { expect(observerConnected.value).toBe(true) }) })
       await settled()
-      const readsBeforeEnd = listReads()
+      const readsBeforeEnd = listReads
       gammaStatus = 'ACTIVE'
       // The read starts from the effect that sees the entry go stale, which
       // runs when `act` is over, so the wait comes after it.

@@ -119,15 +119,17 @@ type loading_plan =
       (** Every projected tool loads on demand and declares no result bound.
           The shape every lane had before the bundle's declaration reached
           it; entry points that do not build a Keeper tool bundle keep it. *)
-  | Declared of
-      { on_demand : string list
-            (** Only these tools load on demand; every other projected tool
-                loads upfront. *)
-      ; result_bounds : (string * int) list
-            (** The byte ceiling of each tool whose result MASC bounds. A tool
-                absent here (an attached-service tool) is
-                {!Runtime_official_client_tool.Unbounded}. *)
-      }
+  | Declared of declared_loading
+
+and declared_loading
+
+val declared_plan :
+  on_demand:string list -> result_bounds:(string * int) list -> loading_plan
+(** Only the tools in [on_demand] load on demand; every other projected tool
+    loads upfront. [result_bounds] is the byte ceiling of each tool whose
+    result MASC bounds; a tool absent there (an attached-service tool) is
+    {!Runtime_official_client_tool.Unbounded}, and the first of two bounds for
+    one name holds. *)
 
 val loading_of_plan : loading_plan -> string -> Runtime_official_client_tool.loading
 (** [loading_of_plan plan name] is the loading a tool named [name] gets. *)
@@ -278,15 +280,6 @@ val is_carried_on_resume : Agent_core.Types.message -> bool
     when it carries one of these markers. A new kind of per-turn System
     context must be tagged with one; an untagged one lands in the system
     prompt file only, which a resume does not read. *)
-
-val is_canonical_source_snapshot_message : Agent_core.Types.message -> bool
-(** Whether a message belongs in a [Canonical_source_guard] history digest
-    (Antigravity): excludes both per-turn carried context
-    ({!is_carried_on_resume}) and uncheckpointed official-client turns bridged
-    by {!Keeper_turn_bridge.uncheckpointed_official_turns}. Bridged turns still
-    reach fresh Starts in [prepared.messages], while Resumes already witnessed
-    their own turns or receive intervening cross-runtime turns through
-    {!Keeper_turn_bridge.prepend_resume_handoff}. *)
 
 val standing_system_blocks : Prompt_block_id.t list
 (** Standing System observation kinds eligible for snapshot replacement on
@@ -440,9 +433,17 @@ val resume_prompt :
     never holds two versions of one row. A line that does not render sends every
     section whole.
 
+    The [Memory_os_recall] block is compared fact by fact when
+    [composed_context] kept its division
+    ({!Keeper_context_assembly.with_memory_block}). A session that holds none of
+    its facts gets it whole. Otherwise it goes out with the rows the session
+    does not hold as they now read, and one line in it names by id the listed
+    facts the session does hold.
+
     [held_context] is [held] updated with every carried context this turn
     composed, whether sent or already held. Composed World State sections
-    replace every section the session held before, and they and the whole
+    replace every section the session held before, as a memory block replaces
+    every fact, and they and the whole
     [Dynamic_context] block or the whole carrier replace each other, so the
     set names only the latest copy of each. A claim that does not resume an
     acknowledged settlement reads [[]]
@@ -551,10 +552,9 @@ val project_source :
 val carried_start_front_to_string : carried_start_front -> string
 
 (** What a lane reports for the range it sends: the front, the range's bytes,
-    and where the request starts in the history
-    ({!Runtime_model_input_tail_window.sends_from}). *)
+    and where in the history the request starts. *)
 type carried_front_observer =
-  carried_start_front -> transmitted_bytes:int -> sends_from:int -> unit
+  carried_start_front -> transmitted_bytes:int -> place:Keeper_request_start.place -> unit
 
 val warn_if_sent_on_unknown_start : keeper_name:string -> carried_start_front -> unit
 (** {!Keeper_carried_front.warn_range_opens_on_newest_atom} when the range a
@@ -717,8 +717,7 @@ val start_range_projection :
     zero-history floor stays empty and its front is {!Lane_cut}; otherwise
     the latest of the capacity, seed, Librarian, and turn-start fronts is
     composed. [on_carried_front] gets the front once, with the range's bytes
-    and where the request starts in the history
-    ({!Runtime_model_input_tail_window.sends_from}).
+    and where in the history the request starts.
     Without [librarian_front] the turn has no read end.
 
     [first_message] is the message number of the list's first unpinned

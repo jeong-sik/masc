@@ -1062,42 +1062,48 @@ let test_runtime_adapter_file_credentials () =
       ; egress_allowlists = []; lsp_servers = []
       }
     in
-    provider_config_for_binding cfg runpod_binding
+    match
+      Runtime_adapter.materialize_provider_binding
+        ~construction:(Runtime_adapter.create_construction ()) cfg runpod_binding
+    with
+    | Ok selected -> selected
+    | Error message -> failf "the binding did not materialize: %s" message
   in
   let reject path expected =
-    match materialize path with
-    | Ok _ -> fail "unavailable credential unexpectedly materialized"
-    | Error message -> check string "safe credential error" expected message
+    let selected = materialize path in
+    check bool "the binding has no key" true
+      (Llm_provider.Secret.is_empty selected.provider_config.api_key);
+    check (option string) "and says why" (Some expected)
+      (Runtime_credential_selection.unread selected.credential_admission
+       |> Option.map Runtime_api_key_file.read_error_to_string)
   in
   Fun.protect
     ~finally:(fun () ->
       List.iter (fun file -> if Sys.file_exists file then Sys.remove file) [ link; path ];
       Unix.rmdir directory)
     (fun () ->
-      reject path "API credential file is missing";
+      reject path "the API key file is missing";
       let write value =
         let channel = open_out_gen [ Open_wronly; Open_creat; Open_trunc ] 0o600 path in
         Fun.protect ~finally:(fun () -> close_out channel)
           (fun () -> output_string channel value)
       in
       write "  fixture-secret-token\n";
-      (match materialize path with
-       | Error message -> failf "file credential failed: %s" message
-       | Ok config ->
-         check string "file key reaches provider authentication" "fixture-secret-token"
-           (Llm_provider.Secret.header_value config.api_key);
-         check int "secret not duplicated in headers" 0
-           (normalized_header_count "Authorization" config.headers));
+      let config = (materialize path).provider_config in
+      check string "file key reaches provider authentication" "fixture-secret-token"
+        (Llm_provider.Secret.header_value config.api_key);
+      check int "secret not duplicated in headers" 0
+        (normalized_header_count "Authorization" config.headers);
       Unix.chmod path 0o644;
-      reject path "API credential file must be owned by the current user and private";
+      reject path "the API key file must be owned by the current user and private";
       Unix.chmod path 0o600;
       Unix.symlink path link;
-      reject link "API credential file could not be read as an owned regular file";
+      reject link "the API key file could not be read as an owned regular file";
       write {|{"access_token":"fixture-secret-token"}|};
-      reject path "API credential file must contain a raw API key, not a JSON credential document";
+      reject path "the API key file does not hold one raw API key";
       write " \n";
-      reject path "API credential file is empty";
-      reject "relative-secret-path" "API credential file must use an absolute path")
+      reject path "the API key file does not hold one raw API key";
+      reject "relative-secret-path" "the API key file must use an absolute path")
 
 let test_runtime_adapter_keeps_auth_out_of_headers () =
   let cfg =
@@ -2517,52 +2523,6 @@ let fresh_loopback_port () =
   Unix.close socket;
   port
 
-(* Exercise the catalog-owned wire choice through the runtime TOML and real
-   HTTP dispatch. No synthetic capability override or custom transport may
-   bypass the provider-qualified model row or select a codec for this test.
-   Explicit sampling values must survive binding and then be omitted by the
-   catalog-owned wire policy. The loopback responses prove local wire/parser
-   behavior, not account access or acceptance by OpenAI. *)
-let test_setup_responses_http_dispatch () =
-  Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
-  let net = Eio.Stdenv.net env in
-  let port = fresh_loopback_port () in
-  let observed = ref None in
-  let handler _ request body =
-    let body = Eio.Buf_read.(of_flow ~max_size:max_int body |> take_all) |> Yojson.Safe.from_string in
-    observed := Some (Uri.path (Cohttp.Request.uri request), body);
-    Cohttp_eio.Server.respond_string ~status:`OK
-      ~body:{|{"id":"setup-response","model":"fixture-model","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1,"output_tokens":1}}|} () in
-  let socket = Eio.Net.listen net ~sw ~backlog:4 ~reuse_addr:true
-      (`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) in
-  Eio.Fiber.fork_daemon ~sw (fun () ->
-    Cohttp_eio.Server.run socket (Cohttp_eio.Server.make ~callback:handler ()) ~on_error:raise);
-  let credential = Filename.temp_file "masc-setup-surface-" ".key" in
-  Out_channel.with_open_bin credential (fun out -> output_string out "fixture-only-key");
-  Unix.chmod credential 0o600;
-  Eio.Switch.on_release sw (fun () -> Sys.remove credential);
-  List.iter (fun request_path ->
-    let spec = Runtime_setup_spec.of_json (`Assoc [
-      "choice", `String "openai_compatible"; "model", `String "fixture-model";
-      "max_context", `Int 8192; "tools", `Bool true; "streaming", `Bool false;
-      "endpoint", `String (Printf.sprintf "http://127.0.0.1:%d/v1" port);
-      "request_path", `String request_path; "credential_file", `String credential]) |> Result.get_ok in
-    let rendered = Runtime_setup_spec.render spec in
-    let runtime = Runtime_toml.parse_string rendered.runtime_toml |> Result.get_ok in
-    let config = provider_config_for_binding runtime (List.hd runtime.bindings) |> Result.get_ok in
-    let response = (Llm_provider.Complete.complete ~sw ~net ~config
-        ~messages:[Llm_provider.Types.make_message ~role:Llm_provider.Types.User [Llm_provider.Types.Text "Reply ok."]] ()).Llm_provider.Completion_outcome.result in
-    (match response with
-     | Ok response -> check string "Responses envelope decoded" "setup-response" response.id
-     | Error _ -> fail "setup-generated Responses request failed");
-    let path, body = Option.get !observed in
-    check string "actual request path" "/v1/responses" path;
-    let open Yojson.Safe.Util in
-    check int "actual Responses input envelope" 1 (body |> member "input" |> to_list |> List.length);
-    check bool "chat envelope absent" true (body |> member "messages" = `Null))
-    ["/responses"; "/v1/responses"]
-
 let test_openai_responses_round_trip_through_runtime_toml () =
   let module Provider = Llm_provider.Provider_config in
   let module Types = Llm_provider.Types in
@@ -3715,6 +3675,39 @@ auth = "none"
     ; "openai/gpt-5.6-sol", "5m"
     ]
 
+(* A step that says nothing asks for the lifetime of its provider's catalog
+   row, an hour at Kimi Code. A step that says one is asked for that. *)
+let test_a_silent_step_asks_for_the_cache_lifetime_of_its_provider () =
+  let asks_an_hour label expected ~provider_id ~protocol ~model_id policy =
+    let cfg, binding = parallel_policy_runtime ~provider_id ~protocol ~model_id ~policy in
+    check (result bool string)
+      (Printf.sprintf "%s at %s: %s" model_id provider_id label)
+      expected
+      (provider_config_for_binding cfg binding
+       |> Result.map (fun (config : Llm_provider.Provider_config.t) -> config.cache_extended_ttl))
+  in
+  let listed =
+    match Llm_provider.Catalog_snapshot.(models (current ())) with
+    | Some catalog -> Llm_provider.Model_catalog.model_entries catalog
+    | None -> fail "the packaged catalog has no models"
+  in
+  List.iter (fun (provider_id, protocol) ->
+    let models =
+      List.filter_map (fun (entry : Llm_provider.Model_catalog.model_entry) ->
+        if Option.equal String.equal entry.provider_name (Some provider_id)
+        then Some (Llm_provider.Model_identifiers.Model_id.to_string entry.model_id)
+        else None) listed in
+    check bool (provider_id ^ " lists models") true (models <> []);
+    List.iter (fun model_id ->
+      asks_an_hour "a silent step" (Ok true) ~provider_id ~protocol ~model_id "";
+      asks_an_hour "five minutes" (Ok false) ~provider_id ~protocol ~model_id
+        "cache-retention = \"5m\"") models)
+    [ "kimi_coding", "openai-compatible-http"; "kimi_coding_anthropic", "messages-http" ];
+  asks_an_hour "a model whose cache wire nobody knows" (Ok false) ~provider_id:"kimi_coding"
+    ~protocol:"openai-compatible-http" ~model_id:"kimi-not-listed" "";
+  asks_an_hour "a provider that gives none" (Ok false) ~provider_id:"claude"
+    ~protocol:"messages-http" ~model_id:"claude-fable-5" ""
+
 let test_provider_routing_filter_requires_a_provider_contract () =
   let parse_invalid ~label ~policy ~expected_key =
     let expected_path = "runtime.orders.main.steps.1." ^ expected_key in
@@ -4080,10 +4073,10 @@ let test_dispatch_auth_selected_file_is_not_reopened () =
       let selected_scope = Runtime_quota_window.scope_of_credential ~provider_id:provider.id provider.credentials in
       check bool "quota still belongs to the selected file reference" true
         (Runtime_quota_window.scope_equal selected_scope (Runtime_instance.quota_scope_of_runtime runtime));
-      match Runtime_adapter.materialize_credentials ~provider_id:provider.id
-          ~credential:provider.credentials with
-      | Error _ -> ()
-      | Ok _ -> fail "fresh selection cannot load the removed credential file")
+      let fresh = Runtime_adapter.materialize_credentials ~provider_id:provider.id
+          ~credential:provider.credentials in
+      check bool "a fresh selection finds no key in the removed credential file" true
+        (Option.is_some (Runtime_credential_selection.unread fresh.admission)))
 
 let check_selected_dashboard_probe ?declared_auth_kind ?hidden ?credential_required ?auth_present
     ~authorization runtime =
@@ -4151,10 +4144,10 @@ let test_dashboard_probe_does_not_reopen_selected_file () =
       Unix.unlink path;
       check_selected_dashboard_probe
         ~authorization:(Some "Bearer fixture-selected-probe-file-key") original;
-      match Runtime_adapter.materialize_credentials ~provider_id:provider.id
-          ~credential:provider.credentials with
-      | Error _ -> ()
-      | Ok _ -> fail "fresh credential selection must not load a deleted File")
+      let fresh = Runtime_adapter.materialize_credentials ~provider_id:provider.id
+          ~credential:provider.credentials in
+      check bool "a fresh selection finds no key in the deleted file" true
+        (Option.is_some (Runtime_credential_selection.unread fresh.admission)))
 
 let test_dashboard_probe_respects_selected_requirement () =
   with_snapshot_auth_catalog Snapshot_api_key (fun () ->
@@ -4606,50 +4599,6 @@ steps = [{ service = "openai", model = "gpt-5.5" }]
          String.equal e.path "providers.gemini.explicit-context-cache-ttl-s") errors)
 ;;
 
-let test_ollama_host_env_var_ssot () =
-  check string "the Ollama tools read OLLAMA_HOST" "OLLAMA_HOST"
-    Tool_local_runtime_ollama.host_env_var;
-  let getenv bindings key = List.assoc_opt key bindings in
-  let read value =
-    Tool_local_runtime_ollama.resolve_server_url
-      ~getenv:(getenv [ "OLLAMA_HOST", value ]) ()
-  in
-  let resolve value =
-    match read value with
-    | Ok (Some url) -> url
-    | Ok None -> failf "OLLAMA_HOST %S read as unset" value
-    | Error message -> failf "OLLAMA_HOST %S refused: %s" value message
-  in
-  check string "bare host:port normalized to http://"
-    "http://127.0.0.1:11434" (resolve "127.0.0.1:11434");
-  check string "wildcard 0.0.0.0:11434 normalized to loopback IPv4"
-    "http://127.0.0.1:11434" (resolve "0.0.0.0:11434");
-  check string "wildcard 0.0.0.0 without port uses Ollama's port"
-    "http://127.0.0.1:11434" (resolve "0.0.0.0");
-  check string "IPv6 wildcard [::]:11434 normalized to loopback IPv4"
-    "http://127.0.0.1:11434" (resolve "[::]:11434");
-  check string "localhost normalized to loopback IPv4"
-    "http://127.0.0.1:11434" (resolve "HTTP://localhost:11434/");
-  check string "port-only :11434 expands to loopback IPv4"
-    "http://127.0.0.1:11434" (resolve ":11434");
-  check string "https scheme preserved and trailing slash stripped"
-    "https://ollama.local:11434" (resolve "https://ollama.local:11434/");
-  (* No address of its own: an unset variable leaves the choice to
-     runtime.toml, and a set but malformed one is refused, never replaced. *)
-  check bool "unset OLLAMA_HOST reads as no address" true
-    (Tool_local_runtime_ollama.resolve_server_url ~getenv:(getenv []) () = Ok None);
-  check bool "legacy OLLAMA_SERVER_URL is not consulted" true
-    (Tool_local_runtime_ollama.resolve_server_url
-       ~getenv:(getenv [ "OLLAMA_SERVER_URL", "http://legacy.invalid:11434" ]) ()
-     = Ok None);
-  check bool "blank OLLAMA_HOST reads as unset" true (read "   " = Ok None);
-  List.iter
-    (fun bad ->
-       check bool (Printf.sprintf "malformed OLLAMA_HOST %S is refused" bad) true
-         (Result.is_error (read bad)))
-    [ "///"; "http://"; "https://"; "http:///"; ":0"; ":abc"; "ftp://127.0.0.1:11434" ]
-;;
-
 let () =
   run "runtime_provider_auth_headers"
     [ ( "selected dashboard probe"
@@ -4697,14 +4646,14 @@ let () =
             `Quick test_parallel_policy_requires_provider_contract
         ; test_case "cache retention requires a provider contract"
             `Quick test_cache_retention_requires_a_provider_contract
+        ; test_case "a silent step asks for the cache lifetime of its provider"
+            `Quick test_a_silent_step_asks_for_the_cache_lifetime_of_its_provider
         ; test_case "OpenAI Responses cache retention, store, and truncation"
             `Quick test_openai_responses_cache_retention_store_and_truncation
         ; test_case "explicit and catalog Responses paths bind shared dispatch"
             `Quick test_responses_shared_dispatch_materialization
         ; test_case "Gemini explicit-context-cache-ttl-s wiring and Gemini 4 guard"
             `Quick test_gemini_explicit_context_cache_ttl_wiring
-        ; test_case "Ollama host env var SSOT and bare host:port normalization"
-            `Quick test_ollama_host_env_var_ssot
         ; test_case "provider routing filter requires a provider contract"
             `Quick test_provider_routing_filter_requires_a_provider_contract
         ; test_case "a declared provider reads bare rows only when it serves them"
@@ -4871,7 +4820,6 @@ let () =
             "an OpenAI-compatible surface keeps the chat-completions path"
             `Quick
             test_openai_compat_surface_keeps_the_chat_completions_path
-        ; test_case "setup-generated Responses account dispatches real HTTP" `Quick test_setup_responses_http_dispatch
         ; test_case
             "catalog Responses models round trip through runtime TOML and HTTP"
             `Quick

@@ -40,6 +40,7 @@ val message_seq_of_filename : string -> int option
     them), no leading decimal sequence, or a zero sequence. Shared by the
     reader that pages in sequence order and the bootstrap that resumes the
     counter, so the two cannot read a name differently. *)
+
 val state_path : config -> string
 val backlog_path : config -> string
 val archive_path : config -> string
@@ -132,6 +133,11 @@ val strip_prefix : string -> string -> string
     [prefix] (callers must check separately). Returns [s] unchanged
     when it is shorter than [prefix]. *)
 
+val list_dir_result : config -> string -> (string list, string) result
+(** Immediate names only. A missing local directory has no entries.
+    Backend failures, an unreadable
+    directory and an existing non-directory remain errors. *)
+
 (** List directory entries either via [Sys.readdir] (when the
     backend supports a local dir mirror) or via [backend_list_keys]
     over the synthesized prefix. *)
@@ -139,14 +145,9 @@ val list_dir : config -> string -> string list
 
 (** {1 Initialization check} *)
 
-(** [true] iff the selected backend has an initialized workspace
-    (state.json present). Filesystem checks use a 1-second TTL cache;
-    Memory checks read their own backend without that cache. *)
+(** Presence of [state.json] on the selected backend at this check.
+    A separate read determines whether the document is usable. *)
 val is_initialized : config -> bool
-
-(** Invalidate the is_initialized cache. Call when workspace state
-    changes (init, reset, cleanup). *)
-val invalidate_initialized_cache : unit -> unit
 
 (** Monotonic counter bumped on every in-process write to [state.json]
     (bootstrap reconcile, init seed, and [Workspace_state.write_state])

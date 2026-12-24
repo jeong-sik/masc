@@ -102,6 +102,11 @@ val publish_exact_output_registry : unit -> unit
     Raises [Env_config_core.Config_error] when a mandatory lane is unusable
     or the registry refuses the declarations. *)
 
+val first_registry : Runtime.first_registry
+(** What boot installs with {!Runtime.install_first_registry}: the registry
+    {!publish_exact_output_registry} builds, and the refusals of
+    {!check_exact_output_registry} for a text that is not loaded. *)
+
 val install_run_change_broadcasts : unit -> unit
 (** Set the change observers of the three run registries (task and Goal
     verification, Exact lane) to broadcast [internal_agent_runs_changed] about
@@ -172,7 +177,7 @@ type owner_initialization_error =
   | Domain_budget_exceeded of Domain_budget.error
   | Keeper_config_recovery_failed of Keeper_config_journal.report
   | Run_registry_already_installed of
-      [ `Exact_lane | `Fusion | `Goal_verification | `Verification ]
+      [ `Exact_lane | `Goal_verification | `Verification ]
   | Account_access_already_published
       (** The process had published whether a CLI may start on an account
           before the single-user server published it
@@ -247,7 +252,6 @@ val activate_owner_state
   :  ?boot_stage:(string -> unit)
   -> sw:Eio.Switch.t
   -> clock:float Eio.Time.clock_ty Eio.Resource.t
-  -> mono_clock:Eio.Time.Mono.ty Eio.Resource.t
   -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> proc_mgr:Eio_unix.Process.mgr_ty Eio.Resource.t
   -> initialized_owner_state
@@ -318,7 +322,6 @@ val start_engine
   -> runtime_sw:Eio.Switch.t
   -> env:Eio_unix.Stdenv.base
   -> ?input_base_path:string
-  -> ?request_authority:Server_request_authority.authority
   -> accept_store_quarantine:bool
   -> Runtime_account_access.published
   -> Mcp_server.server_state Eio.Promise.t

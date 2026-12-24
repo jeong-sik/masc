@@ -103,42 +103,15 @@ val discover
   -> unit
   -> endpoint_status list
 
-(** Environment variable consulted by {!resolve_default_endpoint}. *)
+(** Environment variable naming a local LLM endpoint. {!default_endpoint} does
+    not read it. *)
 val local_llm_url_env_var : string
 
-(** Environment variable parsed by {!parse_llm_endpoints_env}. *)
-
-(** Environment variable consulted by {!resolve_ollama_endpoint}. *)
-val ollama_host_env_var : string
-
-(** Compile-time fallback for {!resolve_ollama_endpoint}. *)
-val default_ollama_endpoint : string
-
-(** Canonical local LLM endpoint fallback.
-    This is intentionally not an environment snapshot. Use
-    {!resolve_default_endpoint} when runtime configuration should read
-    [AGENT_CORE_LOCAL_LLM_URL]. *)
+(** Canonical local LLM endpoint. This is not an environment snapshot. *)
 val default_endpoint : string
 
-(** Call-time resolver for the canonical local LLM endpoint.
-    Reads [AGENT_CORE_LOCAL_LLM_URL] at call time, falling back to
-    {!Constants.Endpoints.default_url}. Prefer this over {!default_endpoint}
-    when the value must reflect environment changes after module init. [getenv]
-    defaults to {!Cli_common_env.get}; tests may inject it to avoid mutating the
-    process environment. *)
-val resolve_default_endpoint : ?getenv:(string -> string option) -> unit -> string
-
-(** Ollama endpoint fallback. This is intentionally not an environment
-    snapshot. Use {!resolve_ollama_endpoint} when runtime configuration should
-    read [OLLAMA_HOST]. *)
+(** Ollama endpoint on the local host. This is not an environment snapshot. *)
 val ollama_endpoint : string
-
-(** Call-time resolver for the Ollama endpoint.
-    Reads [OLLAMA_HOST] at call time. Prefer this over {!ollama_endpoint}
-    when the value must reflect environment changes after module init. [getenv]
-    defaults to {!Cli_common_env.get}; tests may inject it to avoid mutating the
-    process environment. *)
-val resolve_ollama_endpoint : ?getenv:(string -> string option) -> unit -> string
 
 (** Parse the [LLM_ENDPOINTS] env var as a comma-separated list of
     URLs, trimming whitespace and dropping empty entries.  Returns

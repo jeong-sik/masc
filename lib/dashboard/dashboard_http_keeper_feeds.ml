@@ -458,7 +458,10 @@ let refresh_keeper_tracked ~(config : Workspace.config) ~keeper_name ~now =
       (match Kept.refresh store ~days ~init:no_rows ~f:add_file_row previous with
        | Error error ->
            clear_kept_stamp ~base_path:config.base_path ~keeper_name;
-           Error (Dated_jsonl.read_error_to_string error)
+           let reason = Dated_jsonl.read_error_to_string error in
+           Log.Dashboard.warn "keeper costs: the metrics of %s could not be read: %s"
+             keeper_name reason;
+           Error reason
        | Ok files ->
            let now_after = Unix.gettimeofday () in
            let stamp =

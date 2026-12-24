@@ -158,8 +158,8 @@ type usage_read =
 val credential_url_scheme : string
 (** The only scheme a URL that receives the provider's key may use. *)
 
-(** [providers.<id>.healthcheck] — where the dashboard and the installer send
-    their reachability GET, with the provider's own [credentials]. Private, so
+(** [providers.<id>.healthcheck] — where the dashboard's probe sends its
+    reachability GET, with the provider's own [credentials]. Private, so
     every path is absolute and every url is a {!credential_url_scheme} URL
     with a host. *)
 type healthcheck = private
@@ -232,11 +232,11 @@ type provider =
   ; shared_dispatch : Runtime_generation_dispatch.config option
   ; admission_priority_run_limit : int option
     (** [admission-priority-run-limit]: how many admission permits in a row
-        this provider account may hand to [Priority] requests (the judgment
-        lanes) while a [Standard] request waits for one. The same limit bounds
+        this provider account may hand to [Priority] requests (a person's
+        chat) while a [Standard] request waits for one. The same limit bounds
         combined [Priority]/[Standard] grants while [Background] memory work
         waits, so neither Keeper calls nor maintenance can starve. [None]
-        keeps one arrival-order queue. Declared on the provider because the
+        sets no limit: a waiting [Priority] request always goes first. Declared on the provider because the
         permits are counted per account. It reaches only the bindings that declare
         [max-concurrent]; a provider where no binding can use it, or an
         official-client provider, is refused at load. *)
@@ -449,16 +449,14 @@ val stated_thinking : model_spec -> bool option
 (** {1 Layer 3: Binding} *)
 
 (** How long the provider keeps the request prefix it caches, declared as a
-    binding's [cache-retention]. *)
+    binding's [cache-retention]. Re-exported from AGENT_CORE, whose catalog
+    gives a provider's default in the same words. *)
 type cache_retention =
-  | Five_minutes  (** ["5m"]: the provider's default lifetime (Anthropic/Kimi/OpenRouter). *)
+  Llm_provider.Capability_vocab.cache_retention =
+  | Five_minutes
   | One_hour
-      (** ["1h"]: one-hour lifetime (Anthropic/Kimi/OpenRouter); every cache
-          write is priced above a five-minute one. *)
   | In_memory
-      (** ["in_memory"]: OpenAI Responses API in-memory prompt cache retention. *)
   | Twenty_four_hours
-      (** ["24h"]: OpenAI Responses API extended 24-hour prompt cache retention. *)
 [@@deriving show, eq, enumerate]
 
 val cache_retention_to_string : cache_retention -> string
@@ -499,10 +497,10 @@ type binding =
             this policy and refuse [true]. *)
   ; cache_retention : cache_retention option
         (** Request policy for this binding: the lifetime of every cache
-            breakpoint a request writes. Absent keeps the provider's default
-            (five minutes on Anthropic). Only a Messages runtime whose catalog
-            provider row declares [supports_extended_cache_ttl] carries it;
-            any other refuses a declared value at load time. *)
+            breakpoint a request writes. Absent asks for the
+            [default_cache_retention] of the catalog provider row, and without
+            one keeps the provider's default (five minutes on Anthropic). A
+            wire that cannot carry a declared value refuses it at load time. *)
   ; provider_only : string list
         (** Optional upstream provider allowlist ([provider-only], e.g.
             OpenRouter [provider.only] including sub-tags such as
@@ -911,8 +909,9 @@ type config =
         has is rejected at load. *)
   ; keeper_assignments : (string * string) list
     (** [\[runtime.assignments\]] — keeper name → runtime id ["provider.model"].
-        Sole SSOT for keeper-to-runtime assignment. A
-        keeper absent from this table routes to the default runtime; an
+        It assigns the operator's Keepers. A person's Keeper takes the runtime
+        the authorization records give it and never reads this table. An
+        operator Keeper absent from it routes to the default runtime; an
         assignment to an unknown id is rejected at load. The id is an opaque
         binding key (only the AGENT_CORE adapter parses it into provider/model/spec). *)
   ; media : media_overrides
@@ -994,7 +993,6 @@ val exec_ssh_endpoint_note : config -> string -> string option
 (** Runtime id derived from a binding: ["provider.model"]. *)
 val binding_key : binding -> string
 
-val alone : config -> provider -> binding -> order -> config
-(** The settings with one account and its one runtime, which is the default, and
-    with the one order that calls it. Of the service tables they keep those its
-    steps ask. The other orders, the lanes and every other route are left out. *)
+val alone : config -> provider -> binding -> config
+(** The settings with one account and its one runtime, which is the default,
+    and without the orders, the lanes and every other route. *)

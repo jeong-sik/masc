@@ -14,13 +14,10 @@ let cannot_judge (runtime : Runtime_instance.t) =
     else if not capabilities.supports_system_prompt
     then Some "completion verifier requires a model that takes a system prompt"
     else None
-  | Claude_code _ | Acp _ ->
-    if runtime.model.tools_support
+  | Claude_code _ | Codex_app_server _ | Acp _ ->
+    if Runtime_tool_support.declares_tools runtime
     then None
     else Some "completion verifier requires model tools-support"
-  | Codex_app_server _ ->
-    Some
-      "completion verifier requires native-tool suppression, which this client does not support"
 ;;
 
 (* As the registry binds a target: by the row the catalog has for the model at

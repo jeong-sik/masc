@@ -24,36 +24,55 @@ let about_login { id; address; code; failed; _ } =
   match failed, id with
   | Some says, _ -> [ { Models_sentence.urgent = true; says } ]
   | None, None -> [ calm ~ko:"로그인을 여는 중입니다." ~en:"Opening the login." ]
-  | None, Some _ ->
+  | None, Some _ -> (
       let page =
         match address with
         | None -> []
         | Some _ ->
             [
               calm ~ko:"브라우저에 로그인 페이지를 열었습니다. 거기서 로그인하세요."
-                ~en:"The page to sign in on is open in your browser.";
+                ~en:"The page to sign in on is open in your browser. Sign in there.";
             ]
       in
-      let code =
-        match code with
-        | None -> []
-        | Some code ->
-            [
+      match code, address with
+      | Some code, _ ->
+          page
+          @ [
               calm ~ko:("그 페이지에 넣을 코드: " ^ code)
                 ~en:("The code that page asks for: " ^ code);
+              calm ~ko:"로그인을 마치기를 기다립니다. 여기에 적을 것은 없습니다."
+                ~en:"Waiting until you have signed in. There is nothing to write here.";
+            ]
+      | None, Some _ ->
+          page
+          @ [
+              calm ~ko:"로그인을 마치기를 기다립니다. 코드를 받으면 아래에 붙여 넣으세요."
+                ~en:"Waiting until you have signed in. If you are given a code, paste it below.";
+            ]
+      | None, None ->
+          [
+            calm ~ko:"로그인을 마치기를 기다립니다." ~en:"Waiting until you have signed in.";
+          ])
+
+let about { way; into } =
+  match way with
+  | Key { attempt = Some _; _ } ->
+      [ calm ~ko:"키를 바꾸는 중입니다." ~en:"Replacing the key." ]
+  | Key { attempt = None; _ } ->
+      let replaces =
+        match into with
+        | New _ -> []
+        | Again _ ->
+            [
+              calm ~ko:"지금 쓰는 키를 이 키로 바꿉니다."
+                ~en:"This key replaces the one the account uses now.";
             ]
       in
-      page @ code
-
-let about { way; _ } =
-  match way with
-  | Key { is_sent = true; _ } ->
-      [ calm ~ko:"키를 바꾸는 중입니다." ~en:"Replacing the key." ]
-  | Key { is_sent = false; _ } ->
-      [
-        calm ~ko:"MASC 서버가 파일에 보관합니다. 화면과 기록에는 남지 않습니다."
-          ~en:"The MASC server keeps it in a file. It is not shown or logged.";
-      ]
+      replaces
+      @ [
+          calm ~ko:"MASC 서버가 파일에 보관합니다. 화면과 기록에는 남지 않습니다."
+            ~en:"The MASC server keeps it in a file. It is not shown or logged.";
+        ]
   | Command _ ->
       [
         calm
@@ -71,11 +90,14 @@ let page { way; _ } =
 
 let field_hint { way; _ } =
   match way with
-  | Key { is_sent = false; _ } ->
+  | Key { attempt = None; _ } ->
       Some (Say.make ~ko:"키를 붙여 넣으세요" ~en:"Paste the key")
-  | Login { failed = None; id = Some _; _ } ->
+  | Login { failed = None; id = Some _; code = None; address = Some _; _ } ->
+      Some (Say.make ~ko:"코드를 여기에 붙여 넣으세요" ~en:"Paste the code here")
+  | Login { failed = None; id = Some _; code = None; address = None; _ } ->
       Some
         (Say.make ~ko:"아래에서 물으면 여기에 적으세요" ~en:"Write here what it asks for below")
-  | Key { is_sent = true; _ } | Command _ | Login { failed = Some _; _ }
-  | Login { failed = None; id = None; _ } ->
+  | Key { attempt = Some _; _ } | Command _ | Login { failed = Some _; _ }
+  | Login { failed = None; id = None; _ }
+  | Login { failed = None; id = Some _; code = Some _; _ } ->
       None

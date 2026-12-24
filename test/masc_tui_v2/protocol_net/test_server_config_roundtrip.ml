@@ -648,6 +648,85 @@ let test_provider_model_and_binding_numbers_carry_their_unit () =
       (unit_of "p.m.price-output"))
 ;;
 
+(* The screen picks an editor from what the schema says a field holds. The
+   registry names the credentials, so a count of tokens and the path of a
+   program show their values; text the parser takes from a fixed list comes
+   as that list; a row left unset has no default rather than words for one. *)
+let test_a_setting_says_what_it_holds () =
+  with_temp_workspace (fun config ->
+    let base_path = config.Workspace.base_path in
+    let check ~toml expected =
+      write_file_raw (Filename.concat base_path ".masc/config/runtime.toml") toml;
+      let schema =
+        Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
+        |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
+      in
+      let open Yojson.Safe.Util in
+      let fields =
+        schema |> member "data" |> member "categories" |> to_list
+        |> List.concat_map (fun category -> category |> member "fields" |> to_list)
+      in
+      List.iter
+        (fun (full_key, name, value) ->
+           Alcotest.(check (option string))
+             (full_key ^ " " ^ name)
+             (Some value)
+             (List.find_opt
+                (fun field -> String.equal (field |> member "full_key" |> to_string) full_key)
+                fields
+              |> Option.map (fun field -> field |> member name |> Yojson.Safe.to_string)))
+        expected
+    in
+    check
+      ~toml:
+        "[vision]\n\
+         max_output_tokens = 8192\n\
+         [one_password]\n\
+         op = \"/opt/op\"\n\
+         [keeper_readers]\n\
+         operator_keepers = \"admins\"\n\
+         [skills]\n\
+         available-list = \"names\"\n"
+      [ "vision.max_output_tokens", "secret", "false"
+      ; "vision.max_output_tokens", "type", {|"integer"|}
+      ; "vision.max_output_tokens", "current_value", "8192"
+      ; "one_password.op", "secret", "false"
+      ; "one_password.op", "current_value", {|"/opt/op"|}
+      ; "BRAVE_SEARCH_API_KEY", "secret", "true"
+      ; "keeper_readers.operator_keepers", "type", {|"enum"|}
+      ; "keeper_readers.operator_keepers", "enum_values", {|["admins","everyone"]|}
+      ; "skills.available-list", "type", {|"enum"|}
+      ; "skills.available-list", "enum_values", {|["names","names-and-descriptions"]|}
+      ; "transport.http_base_url", "default_value", "null"
+      ; "sandbox.microvm_dns", "default_value", "null"
+      ];
+    (* A choice would show another option in place of text outside the list. *)
+    check
+      ~toml:"[skills]\navailable-list = \"names_and_descriptions\"\n"
+      [ "skills.available-list", "type", {|"string"|}
+      ; "skills.available-list", "current_value", {|"names_and_descriptions"|}
+      ])
+;;
+
+(* The settings screen says when a save applies. A preset's name is the
+   operator's own word, so [server] names no listener here. A save does not
+   publish the Skill snapshot. *)
+let test_a_save_names_when_its_table_applies () =
+  List.iter
+    (fun (key, expected) ->
+       Alcotest.(check string)
+         key
+         (Candle_cfg_api.reload_scope_to_string expected)
+         (Candle_cfg_api.reload_scope_to_string
+            (Candle_cfg_api.classify_runtime_key_reload_scope key)))
+    [ "keeper_readers.operator_keepers", Candle_cfg_api.Hot_reload
+    ; "fusion.enabled", Candle_cfg_api.Hot_reload
+    ; "fusion.presets.trio.judge", Candle_cfg_api.Hot_reload
+    ; "fusion.presets.server.judge", Candle_cfg_api.Hot_reload
+    ; "skills.available-list", Candle_cfg_api.Restart_required
+    ]
+;;
+
 (* A numeric row's default reaches the settings screen as a number, so the
    screen can mark it. A phrase in its place, such as "(failsafe 600)", would
    travel as text and leave the number unmarked; "(none)" reads as no default. *)
@@ -924,6 +1003,73 @@ tcp_listen_backlog = 321
           (Some "321") (Config_boot_overrides.get_opt env)))
 ;;
 
+(* The two tables a save says are in force at once: who reads Operator Keepers
+   is asked of the configuration the save published, and a deliberation loads
+   [fusion] as it starts. *)
+let test_saved_readers_and_fusion_are_in_force () =
+  with_temp_workspace (fun config ->
+    let base_path = config.Workspace.base_path in
+    (* A catalogued pair, for the same reason as in the editor test. *)
+    write_file_raw
+      (Filename.concat base_path ".masc/config/runtime.toml")
+      {|[runtime]
+default = "main"
+[providers.deepseek]
+display-name = "Test Provider"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
+[runtime.orders.main]
+steps = [{ service = "deepseek", model = "deepseek-v4-pro" }]
+[keeper_readers]
+operator_keepers = "admins"
+[fusion]
+enabled = true
+[fusion.presets.trio]
+panel = ["main"]
+panel_system_prompt = "Answer."
+judge = "main"
+judge_system_prompt = "Judge."
+|};
+    let apply op =
+      let decoded =
+        Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
+        |> ok_or_fail "read runtime settings"
+        |> Wc.decode_config_schema
+      in
+      match decoded with
+      | Error msg -> Alcotest.fail msg
+      | Ok (schema : Wc.config_schema) ->
+        let request : Wc.patch_request =
+          { target = Wc.Target_runtime
+          ; keeper_name = None
+          ; dry_run = false
+          ; expected_sha256 = Some schema.file_sha256
+          ; ops = [ op ]
+          }
+        in
+        Candle_cfg_api.config_patch_json ~config ~actor:"tui-test" ~caller:None
+          ~body_str:(Yojson.Safe.to_string (Wc.encode_patch_request request)) ()
+        |> ok_or_fail "edit runtime settings"
+        |> ignore
+    in
+    let readers () = Option.map Runtime_keeper_readers.spelling (Runtime.operator_keeper_readers ()) in
+    let fusion_enabled () =
+      match Fusion_config_loader.load ~base_path with
+      | Ok (policy : Fusion_policy.t) -> policy.enabled
+      | Error msg -> Alcotest.fail msg
+    in
+    let save_readers value =
+      apply (Wc.Set_scalar { table = "keeper_readers"; key = "operator_keepers"; value });
+      Alcotest.(check (option string)) ("readers after saving " ^ value) (Some value) (readers ())
+    in
+    save_readers "everyone";
+    save_readers "admins";
+    Alcotest.(check bool) "fusion before the save" true (fusion_enabled ());
+    apply (Wc.Set_bool { table = "fusion"; key = "enabled"; value = false });
+    Alcotest.(check bool) "fusion after the save" false (fusion_enabled ()))
+;;
+
 let test_connector_runtime_schema_validation_and_hot_sync () =
   let previous_slack = Env_config_slack.connector_state () in
   let previous_discord = Env_config_discord.connector_state () in
@@ -983,6 +1129,21 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
            | Some f -> f
            | None -> Alcotest.fail ("missing connector schema field " ^ key)
          in
+         List.iter
+           (fun key ->
+             let field = find_field key in
+             Alcotest.(check bool) (key ^ " is a writable file deadline") true
+               (field.writable && field.env = None && field.reload_scope = Wc.Restart_required
+                && field.kind = Wc.Field_float { lower = Some (Wc.Exclusive 0.0); upper = None });
+             match field.default_value with
+             | Some (Wc.Val_float seconds) when Float.is_finite seconds && seconds > 0. -> ()
+             | Some Wc.(Val_float _ | Val_bool _ | Val_int _ | Val_string _ | Val_string_list _
+                        | Val_structured _ | Val_secret _ | Val_null)
+             | None -> Alcotest.fail ("missing positive default for " ^ key))
+           [ "slack_files.download_deadline_sec"
+           ; "slack_files.upload_timeout_sec"
+           ; "discord_files.download_deadline_sec"
+           ; "discord_files.upload_timeout_sec" ];
          let slack_enabled = find_field "slack.enabled" in
          Alcotest.(check bool) "slack.enabled default is true" true
            (slack_enabled.value = Wc.Val_bool true
@@ -1298,6 +1459,14 @@ let () =
             `Quick
             test_a_connector_turned_off_differs_from_the_shipped_default
         ; Alcotest.test_case
+            "a setting says what it holds"
+            `Quick
+            test_a_setting_says_what_it_holds
+        ; Alcotest.test_case
+            "a save names when its table applies"
+            `Quick
+            test_a_save_names_when_its_table_applies
+        ; Alcotest.test_case
             "every numeric registry default is a number or none"
             `Quick
             test_every_numeric_registry_default_is_a_number
@@ -1317,6 +1486,10 @@ let () =
             "runtime edits take precedence over the boot snapshot in the editor"
             `Quick
             test_runtime_editor_after_boot
+        ; Alcotest.test_case
+            "saved Operator Keeper readers and Fusion are in force at once"
+            `Quick
+            test_saved_readers_and_fusion_are_in_force
         ; Alcotest.test_case
             "connector runtime schema, fail-closed validation, and slack.enabled hot-sync"
             `Quick

@@ -1,9 +1,7 @@
 (* Voice_speak — the TTS synthesis pipeline: endpoint selection, the MCP/HTTP
    speak attempts, browser-audio fields and the agent_speak result contract.
    Extracted from Voice_bridge (E09 Phase 2c, task-2526). Callers keep the old
-   names through Voice_bridge's re-exports.
-
-   Design: reports/e09-voice-addon-boundary-design-20261023.md *)
+   names through Voice_bridge's re-exports. *)
 
 include Voice_bridge_core
 
@@ -692,7 +690,7 @@ let attempt_tts_endpoint
            Ok (append_provider_metadata data endpoint)))
 ;;
 (** Request speaking turn.
-    Ordered endpoint chain from voice_config.json. Fails explicitly when no
+    Ordered endpoint chain from {!Voice_config}. Fails explicitly when no
     real backend accepts the request.
 
     When the winning endpoint is [Voice_mcp] and a separate

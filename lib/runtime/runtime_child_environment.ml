@@ -15,3 +15,14 @@ let set entries environment =
   in
   Array.of_list (inherited @ List.map (fun (name, value) -> name ^ "=" ^ value) entries)
 ;;
+
+let non_empty name environment =
+  let prefix = name ^ "=" in
+  let prefix_length = String.length prefix in
+  Array.find_map
+    (fun entry ->
+       if String.starts_with ~prefix entry && String.length entry > prefix_length
+       then Some (String.sub entry prefix_length (String.length entry - prefix_length))
+       else None)
+    environment
+;;

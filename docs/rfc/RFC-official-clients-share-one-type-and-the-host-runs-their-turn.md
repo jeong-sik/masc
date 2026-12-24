@@ -3,7 +3,7 @@ rfc: "official-clients-share-one-type-and-the-host-runs-their-turn"
 title: "공식 클라이언트는 type 하나로 부르고, 턴의 순서는 host 가 밟는다"
 status: Draft
 created: 2026-11-20
-updated: 2026-11-26
+updated: 2026-12-22
 author: claude
 supersedes: []
 superseded_by: null
@@ -16,6 +16,7 @@ related: ["a-persons-keeper-runs-on-the-engine", "retained-results-carrier-shrin
 - §1 의 사실은 main `a26795cff182c` 의 코드에서 읽었다. §1.1 의 fix 기록은 2026-11-20 에 git 기록에서 셌다.
 - 공식 클라이언트는 Codex, Claude Code, Antigravity, ACP 넷이다.
 - ACP 는 driver 로 Muse Code, Mistral Vibe, Kimi Code, Antigravity 를 띄운다(`Runtime_acp_client.driver`). 그래서 Antigravity 는 CLI 클라이언트로도, ACP driver 로도 뜬다.
+- 2026-12-22 에 다시 읽었다. Antigravity CLI 어댑터는 없어졌고 Antigravity 는 ACP driver 로만 뜬다. 남은 어댑터는 Codex, Claude Code, ACP 셋이다. 이 문서의 「어댑터 넷」은 위 커밋 때의 수다.
 - **정한 데까지**: 목표 모양(§2), 묶음 순서와 확인 방법(§3), 지킬 것(§4). 방식 여덟은 열린 결정이다(§5).
 
 ## 0. 요약
@@ -146,10 +147,10 @@ host 의 모듈 주석은 어댑터가 도구 기록을 wire 로 옮기기만 �
 |---|---|---|
 | S1 | `Official_client.t` 와 codec. §1.4 의 열거 다섯을 지운다 | `rg -n '^type (official_client_kind\|client_kind)\b' lib` 가 비었다. §1.4 의 `client` 네 모듈에 `type client` 가 없다. codec 은 `Official_client.all` 전부에서 왕복한다. CI type-check |
 | S2 | protocol 글자를 쓰는 곳이 codec 을 읽는다 | `rg -l '"codex-app-server"\|"claude-code"\|"antigravity-cli"' lib bin --type ocaml` 에 codec 파일과 `antigravity-cli` 폴더 이름을 쓰는 파일(`runtime_antigravity_home.ml`, `runtime_antigravity_policy.ml`, `runtime_acp_client.ml`)만 남는다 |
-| S4a | session claim 을 host 함수 하나로 옮긴다. 결과는 typed `claimed_session` 이다 | `rg -n 'load_reconciled_for_runtime\|plan_claim' lib/keeper/keeper_{codex,claude_code,antigravity,acp}_runtime.ml` 이 비었다. 가짜 클라이언트로 continuation 불일치가 dispatch 전에 거절되는지 본다 |
-| S4b | Start·Resume prompt 와 context 종류를 host 로 옮긴다 | 어댑터에 `start_prompt`·`resume_prompt`·`framed_prompt_for_turn`·`reconcile_context` 호출이 없다. 보낸 prompt 를 가짜 클라이언트가 받은 그대로 비교한다 |
-| S4c | 끝맺음(settle, recovery, release, host stop)을 host 로 옮긴다 | 어댑터에 `Session_store.settle` 계열 호출이 없다. 실패 종류마다 저장한 session 상태를 본다 |
-| S4d | 어댑터가 주는 것을 D6 의 모양으로 묶는다. 어댑터의 `run_without_lifecycle` 을 지운다 | 어댑터 파일에 `run_without_lifecycle` 이 없다 |
+| S4a (끝) | session claim 을 `Keeper_official_client_claim` 하나로 옮겼다. 결과는 typed `Claim.t` 다 | `rg -n 'load_reconciled_for_runtime\|plan_claim' lib/keeper/keeper_{codex,claude_code,acp}_runtime.ml` 이 비었다 |
+| S4b | Start·Resume prompt 와 context 종류를 host 로 옮긴다. continuation 과 tool surface 확인도 여기서 옮긴다. ACP 의 tool surface 지문은 hook 이 도구를 뺀 뒤의 준비 결과에서 나오므로, 준비와 떼어 옮길 수 없다 | 어댑터에 `start_prompt`·`resume_prompt`·`framed_prompt_for_turn`·`reconcile_context`·`reconcile_tool_surface`·`validate_continuation` 호출이 없다. 보낸 prompt 를 가짜 클라이언트가 받은 그대로 비교한다. 가짜 클라이언트로 continuation 불일치가 dispatch 전에 거절되는지 본다 |
+| S4c (끝) | 끝맺음(settle, recovery, release)을 같은 모듈로 옮겼다 | 어댑터에 `Session_store.settle` 계열 호출이 없다. 끝나는 방식마다 저장한 session 상태를 `test_official_client_claim` 이 본다 |
+| S4d | 어댑터가 주는 것을 D6 의 모양으로 묶는다. host stop 의 결과와 턴 끝 hook 도 host 가 부른다. 어댑터의 `run_without_lifecycle` 을 지운다 | 어댑터 파일에 `run_without_lifecycle` 이 없다 |
 | S5 | turn driver 갈래를 하나로 합친다 | `rg -n 'Keeper_(antigravity\|claude_code\|codex\|acp)_runtime\.run' lib` 이 비었다 |
 | S6 | usage 변환을 wire 모듈 하나로 모은다. Fusion 과 어댑터의 사본을 지운다 | `fusion_official_client.ml` 에 `*_usage` 함수가 없다 |
 
@@ -161,7 +162,7 @@ provider 종류 표는 이 RFC 밖이다. `Runtime_setup_spec.http_kind` 와 dis
 
 ## 4. 지킬 것
 
-- S1~S4c 는 동작을 바꾸지 않는다. 바꾸는 것은 D2 의 저장 철자뿐이고, 그때는 changelog 에 `Fresh state required` 를 적는다.
+- S1~S4c 는 동작을 바꾸지 않는다. 어댑터마다 이미 달라져 있던 곳은 하나로 정하고 PR 에 적는다. 그 밖에 바꾸는 것은 D2 의 저장 철자뿐이고, 그때는 changelog 에 `Fresh state required` 를 적는다.
 - 호환 reader, 옛 철자 별칭, 옮기는 코드를 만들지 않는다.
 - wire 모듈(`lib/runtime/runtime_{codex_app_server,claude_code,antigravity,acp_client}.ml`)의 vendor 프로토콜은 바꾸지 않는다.
 - 클라이언트 열거를 `_ ->` 로 받지 않는다. 새 클라이언트를 더하면 컴파일러가 빠진 자리를 잡아야 한다.

@@ -15,4 +15,4 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "librarian_width_laws.ml"
-  empty wider passed_count refused committed next checked_end checked_past.
+  empty wider passed_count refused committed next within checked_end checked_past.

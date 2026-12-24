@@ -1708,7 +1708,6 @@ module LaneAddon = Make(struct let name = "LaneAddon" end)
    string is the original [~ctx] value verbatim; the module identifier is its
    Capitalized form. See docs/LOGGING.md. *)
 module Otel = Make(struct let name = "otel" end)
-module Runtime_verify = Make(struct let name = "runtime_verify" end)
 module Mcp_transport = Make(struct let name = "mcp_transport" end)
 module Startup = Make(struct let name = "startup" end)
 module Model_inference_metrics = Make(struct let name = "model_inference_metrics" end)

@@ -1348,17 +1348,6 @@ Definition create {A R : Type}
     (execution_mode_of : A -> execution_mode) (scheduled : list A) : plan A R :=
   plan_admission conflict resource_scopes execution_mode_of (terminal_admission terminal scheduled).
 
-Fixpoint effective_limit (limits : list (option nat)) : option nat :=
-  match limits with
-  | [] => None
-  | None :: rest => effective_limit rest
-  | Some current :: rest =>
-      match effective_limit rest with
-      | Some other => Some (Nat.min current other)
-      | None => Some current
-      end
-  end.
-
 Definition batch_values {A R : Type} (batch : execution_batch A R) : list A :=
   match batch with
   | Concurrent_batch values => values
@@ -1371,75 +1360,6 @@ Definition plan_values {A R : Type} (candidate : plan A R) : list A :=
   | Plan_admitted batches => flat_map batch_values batches
   | Rejected_terminal_mix values => values
   end.
-
-Theorem effective_limit_none_iff_all_none :
-  forall limits,
-    effective_limit limits = None <-> (forall limit, In limit limits -> limit = None).
-Proof.
-  induction limits as [|current rest IH]; split.
-  - intros _ limit []; reflexivity.
-  - intros _; reflexivity.
-  - destruct current as [current|]; simpl.
-    + destruct (effective_limit rest); discriminate.
-    + intro H. pose proof (proj1 IH H) as Hnone. intros limit [->|Hin].
-      * reflexivity.
-      * apply Hnone; exact Hin.
-  - intro H. destruct current as [current|]; simpl in H |- *.
-    + exfalso. specialize (H (Some current) (or_introl eq_refl)). discriminate.
-    + apply (proj2 IH). intros limit Hin. apply H. right; exact Hin.
-Qed.
-
-Theorem effective_limit_some_least :
-  forall limits chosen,
-    effective_limit limits = Some chosen ->
-    forall other, In (Some other) limits -> chosen <= other.
-Proof.
-  induction limits as [|current rest IH]; intros chosen H other Hin.
-  - discriminate.
-  - destruct current as [current|]; simpl in H.
-    + destruct (effective_limit rest) as [other_limit|] eqn:E.
-      * injection H as Hchosen. subst chosen. simpl in Hin.
-        destruct Hin as [Hin|Hin].
-        -- injection Hin as Hother. subst other. apply Nat.le_min_l.
-        -- eapply Nat.le_trans; [apply Nat.le_min_r|].
-           apply (IH other_limit eq_refl other Hin).
-      * injection H as Hchosen. subst chosen. simpl in Hin.
-        destruct Hin as [Hin|Hin].
-        -- injection Hin as Hother. subst other. apply Nat.le_refl.
-        -- pose proof (proj1 (effective_limit_none_iff_all_none rest) E) as Hnone.
-           specialize (Hnone (Some other) Hin). discriminate.
-    + simpl in Hin. destruct Hin as [Hin|Hin]; [discriminate|].
-      exact (IH chosen H other Hin).
-Qed.
-
-Theorem effective_limit_some_member :
-  forall limits chosen,
-    effective_limit limits = Some chosen ->
-    In (Some chosen) limits.
-Proof.
-  induction limits as [|current rest IH]; intros chosen H.
-  - discriminate.
-  - destruct current as [current|]; simpl in H.
-    + destruct (effective_limit rest) as [other_limit|] eqn:E.
-      * injection H as Hchosen. subst chosen. simpl.
-        destruct (Nat.min_dec current other_limit) as [Hmin|Hmin]; rewrite Hmin.
-        -- left; reflexivity.
-        -- right. apply IH. reflexivity.
-      * injection H as Hchosen. subst chosen. left; reflexivity.
-    + right. apply IH. exact H.
-Qed.
-
-Theorem effective_limit_some_positive :
-  forall limits chosen,
-    Forall (fun limit => match limit with Some value => 0 < value | None => True end) limits ->
-    effective_limit limits = Some chosen ->
-    0 < chosen.
-Proof.
-  intros limits chosen Hpositive Hresult.
-  rewrite Forall_forall in Hpositive.
-  apply (Hpositive (Some chosen)).
-  apply effective_limit_some_member. exact Hresult.
-Qed.
 
 Theorem make_node_predecessors_decreasing :
   forall A R conflict index current prior k,

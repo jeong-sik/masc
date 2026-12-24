@@ -1,7 +1,7 @@
 (** Navigation, dive stack, filter queries, palette filtering, opening an inline
     form, voice PTT, [/btw] side-query, and Channel 1 fast-path approval helpers
     shared by {!Update_actions}, the modules split out of it, and
-    {!Update_input}. {!Update_nav_submit} submits the inline form and
+    {!Update_key}. {!Update_nav_submit} submits the inline form and
     {!Update_nav_move} answers the direction keys. *)
 
 open Masc_tui_core
@@ -186,28 +186,28 @@ val open_global_settings :
 val select_settings_tab : Model.t -> Nav.settings_tab -> Model.t * Cmd.t list
 val open_inline_modal : Model.t -> Nav.inline_action_kind -> Model.t * Cmd.t list
 val open_harness_overrule_for_context :
-  verdict:Wire_work.harness_verdict_decision ->
+  verdict:Wire_verification.harness_verdict_decision ->
   now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 val open_schedule_form_populated : Model.t -> Model.t * Cmd.t list
 val check_verification_verdict_precondition :
-  Model.t -> Wire_work.verification_request -> (unit, Say.t) result
+  Model.t -> Wire_verification.verification_request -> (unit, Say.t) result
 val approve_verification_request :
   now:Clock.Mono.t ->
   Model.t ->
-  Wire_work.verification_request ->
+  Wire_verification.verification_request ->
   Model.t * Cmd.t list
 val reject_verification_request :
   now:Clock.Mono.t ->
   Model.t ->
-  Wire_work.verification_request ->
+  Wire_verification.verification_request ->
   Model.t * Cmd.t list
 val request_goal_complete_guarded :
-  now:Clock.Mono.t -> Model.t -> Wire_work.goal -> Model.t * Cmd.t list
-val task_dive_scroll_bounds : Model.t -> Wire_work.task -> int * int
+  now:Clock.Mono.t -> Model.t -> Wire_goals.goal -> Model.t * Cmd.t list
+val task_dive_scroll_bounds : Model.t -> Wire_tasks.task -> int * int
 val open_ask_modal :
   ?preselect_choice_1based:int ->
   Model.t ->
-  Wire_work.ask_row ->
+  Wire_approvals.ask_row ->
   Model.t * Cmd.t list
 val submit_ask_modal : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 val open_palette : Model.t -> Model.palette_mode -> Model.t * Cmd.t list
@@ -221,7 +221,7 @@ val dive_selected : Model.t -> Model.t * Cmd.t list
 
 val open_memory_diagram :
   now:Clock.Mono.t ->
-  kind:Knowledge_store.memory_diagram_kind ->
+  kind:Knowledge_state.memory_diagram_kind ->
   Model.t ->
   Model.t * Cmd.t list
 
@@ -276,7 +276,7 @@ type steer_resolution =
       (** [operation_id] is this TUI's own streaming request. *)
   | Steer_autonomous_turn of { control_token : string; interrupt_token : string }
       (** [interrupt_token] is the token the Owner published with its running
-          autonomous turn ({!Fleet_store.owner_turn_for}). The Owner cuts that
+          autonomous turn ({!Fleet_turns.owner_turn_for}). The Owner cuts that
           turn and gives the next slot to the chat queue. *)
   | Steer_refused of steer_refusal
 
@@ -286,7 +286,7 @@ val resolve_steer : keeper:string -> Model.t -> steer_resolution
     request another client sent is never a target. *)
 
 
-val expected_workspace_of : Model.t -> Wire_work.expected_workspace option
+val expected_workspace_of : Model.t -> Wire_common.expected_workspace option
 (** The workspace [/health] reported, as a write's [expected_workspace]
     precondition; [None] until a full health read named it. *)
 
@@ -302,7 +302,7 @@ val start_btw_query :
 
 val submit_ask_choice :
   now:Clock.Mono.t ->
-  Wire_work.ask_row ->
+  Wire_approvals.ask_row ->
   choice_1based:int ->
   Model.t ->
   Model.t * Cmd.t list
@@ -351,7 +351,7 @@ type keeper_identity_entry =
     }
   | Identity_oauth_account of {
       provider : string;
-      account : Masc_tui_protocol.Wire_keeper_context.oauth_attached_account;
+      account : Masc_tui_protocol.Wire_keeper_oauth.oauth_attached_account;
       enabled : bool option;
     }
   | Identity_github
@@ -364,8 +364,8 @@ val selected_identity_entry : Model.t -> name:string -> keeper_identity_entry op
 
 val acting_keepers : Model.t -> string list
 val keeper_facts_categories :
-  Wire_knowledge.keeper_memory_facts ->
-  (string * Wire_knowledge.keeper_ordinary_fact list) list
+  Wire_keeper_memory.keeper_memory_facts ->
+  (string * Wire_keeper_memory.keeper_ordinary_fact list) list
 val code_fuzzy_matches : query:string -> Model.t -> string list
 val keeper_identity_entries : Model.t -> name:string -> keeper_identity_entry list
 
@@ -388,15 +388,15 @@ val harness_verdict_detail_lines : width:int -> Model.t -> styled_line list
 val addon_catalog_preview_lines :
   width:int -> Wire_runtime.addon_package_preview -> styled_line list
 val knowledge_memory_subview_lines :
-  width:int -> Knowledge_store.t -> styled_line list
+  width:int -> Knowledge_state.t -> styled_line list
 val keeper_memory_subview_lines :
-  width:int -> name:string -> Knowledge_store.t -> styled_line list
+  width:int -> name:string -> Knowledge_state.t -> styled_line list
 val keeper_logs_lines :
   width:int -> name:string -> Keeper_context_store.keeper_state -> styled_line list
 val keeper_identity_lines :
   width:int -> name:string -> Model.t -> styled_line list
 val verification_dive_tab_lines :
-  width:int -> Model.t -> Wire_work.verification_request -> styled_line list
+  width:int -> Model.t -> Wire_verification.verification_request -> styled_line list
 val tool_inspector_lines :
   width:int -> theme:Theme.t -> Model.t -> tool_name:string -> styled_line list
 val skill_inspector_lines :
@@ -417,7 +417,7 @@ val extract_embedded_json : string -> (string option * Yojson.Safe.t) option
 
 val discord_reply_form :
   Model.t -> Nav.inline_action_kind ->
-  (Wire_discord_reply.target * Wire_work.expected_workspace) option
+  (Wire_discord_reply.target * Wire_common.expected_workspace) option
 (** The target and workspace of a reply form that names the workspace in view.
     *)
 
@@ -425,7 +425,8 @@ val active_attention_query : Model.t -> string
 (** The Work filter query while the Work inbox is in front with no overlay and
     no inspector; the empty string otherwise. *)
 
-(** {1 Layout and scroll measures read by {!Update_nav_move}} *)
+(** {1 Layout and scroll measures read by {!Update_nav_move}
+    and {!Update_nav_scroll_limits}} *)
 
 val sidebar_inner_height : Model.t -> int
 (** Rows inside the sidebar: the height of its rect, or the inner body height

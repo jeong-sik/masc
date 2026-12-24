@@ -11,8 +11,9 @@ const query = graphql`
       ... on KeeperAsksList {
         returned
         asks {
+          id
           askId
-          keeper
+          keeperName
           askedAt
           taskId
           goalId

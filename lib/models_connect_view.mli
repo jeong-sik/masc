@@ -3,7 +3,9 @@
     computer already has, and every service an account can be connected to. *)
 
 type source =
-  | Own_login  (** The login the client keeps for whoever runs the server. *)
+  | Own_login of string option
+    (** The login the client keeps for whoever runs the server, or the variable
+        of its environment whose credential it uses before that login. *)
   | Kept_login of string
     (** One made through masc that no account uses, by its account id. *)
   | Environment of string  (** The variable the key is in. *)
@@ -19,8 +21,10 @@ type found =
     (** The account of the file that gets in this way. Without one, one press
         connects it. *)
   ; login : Runtime_account_email.t option
+    (** A client that runs on a key says nobody's name. *)
   ; same_login_as : string list
-    (** The other accounts of the file signed in as the same person. *)
+    (** The other accounts of the file that spend the same limit: signed in as
+        the same person, or a client that runs on the same variable. *)
   }
 
 (** How a person gets in to a service. *)
@@ -37,13 +41,16 @@ type connectable =
   ; billing : Models_account_view.billing
   ; by : by
   ; installed : bool option  (** [None] for a service without a client. *)
+  ; signed_in : bool option
+    (** Whether the client is signed in here. [None] for a client whose login
+        masc cannot read, and for a service without one. *)
   ; page : string option  (** Where to install the client or make a key. *)
   ; connected : int  (** The accounts the file has of it. *)
   ; takes_another : bool
     (** Whether one more account can be connected. An ACP client keeps one login
         on a computer, and a server without a key is there once. *)
   ; suggested : Runtime_model_services.first_step option
-  ; offers : Runtime_model_offers.t list
+  ; offers : Runtime_model_offers.service
   }
 
 type t =

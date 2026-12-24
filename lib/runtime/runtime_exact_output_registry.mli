@@ -76,8 +76,8 @@ type replacement_outcome =
           committed text, is published with the write. *)
   | Registry_unpublished
       (** No registry was published when the replacement was prepared, and the
-          replacement publishes none: only boot and setup resume publish the
-          first one. *)
+          replacement publishes none. The first one comes from boot, or from
+          the first save after a boot that had none. *)
 
 type ('not_committed, 'committed) replacement_effect =
   | Not_committed of 'not_committed
@@ -210,9 +210,9 @@ val check_publication
     that would publish from it is installed. *)
 
 val unpublish : unit -> (unit, publication_error) result
-(** Revoke the current registry for future lookups after owner configuration
-    makes authority unavailable. Existing in-flight immutable snapshots remain
-    intact. Refuses while a configuration replacement reservation is active. *)
+(** Takes the registry a test published away again. The server never does:
+    a save replaces the registry or keeps it. Snapshots already in use stay
+    whole. Refuses while a configuration replacement reservation is active. *)
 
 val prepare_replacement
   :  runtime_observations:(string * runtime_observation) list

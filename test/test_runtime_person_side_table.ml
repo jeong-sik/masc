@@ -103,8 +103,9 @@ let make_keeper_with_optional_runtime zone ~user_id ~keeper_name ~policy ~engine
 (* "operator" is a reserved top-level runtime.toml name since #57928, so the
    operator's CLI runtime is declared under [providers.operator_cli]. The
    operator asks for the person's model too, on the account the person's runs
-   as, at an effort of their own. *)
-let write_runtime_toml path ~operator_home ~operator_effort ~max_context =
+   as, at an effort of their own. [efforts] is what the service is said to take
+   of that model; left out, the catalog says it. *)
+let write_runtime_toml ?efforts path ~operator_home ~operator_effort ~max_context =
   let text =
     Printf.sprintf
       {|
@@ -139,11 +140,20 @@ steps = [
 
 [runtime.services.claude-code.models.first]
 max-context = 200000
-|}
+%s|}
       max_context
       operator_home
       operator_home
       operator_effort
+      (match efforts with
+       | None -> ""
+       | Some efforts ->
+         Printf.sprintf
+           {|
+[runtime.services.claude-code.models.claude-sonnet-5.capabilities]
+accepted-reasoning-efforts = [%s]
+|}
+           (String.concat ", " (List.map (Printf.sprintf "%S") efforts)))
   in
   Out_channel.with_open_bin path (fun ch -> Out_channel.output_string ch text)
 ;;
@@ -207,7 +217,7 @@ let test_person_side_table () =
              ~draw:(fun () -> "grant-alice")
          with
          | Ok (_ : Grant_id.t) -> ()
-         | Error error -> Alcotest.fail (Authz_runtime.error_detail error));
+         | Error error -> Alcotest.fail (Authz_write.error_detail error));
         make_keeper_with_optional_runtime
           zone
           ~user_id
@@ -271,6 +281,10 @@ let test_person_side_table () =
               "unknown keeper gets None (no TOML assignment fallback)"
               None
               (Runtime.runtime_id_for_keeper "kp-ghost");
+            Alcotest.(check (list string))
+              "a runtime.toml row naming a person's Keeper is not listed as an assignment"
+              [ "kp-ghost" ]
+              (List.map fst (Runtime.keeper_assignments ()));
             (* Entrypoint 2: get_runtime_by_id builds person runtime and creates dirs.
                #55931: the host table stays readable for Operator Keepers. *)
             Alcotest.(check bool)
@@ -316,7 +330,7 @@ let test_person_side_table () =
               true
               (Sys.file_exists expected_home && Sys.is_directory expected_home);
             (* Entrypoint 3: resolve_assignment resolves the person runtime, and an
-               operator runtime as a host assignment (#55931). A person Keeper's
+               operator's order as a host assignment (#55931). A person Keeper's
                own lookup never reaches it; see resolve_assignment_for_keeper below. *)
             (match Runtime.resolve_assignment runtime_id_str with
              | `Lane lane ->
@@ -326,14 +340,14 @@ let test_person_side_table () =
                  (Runtime_lane.ordered_candidates lane)
              | `Unavailable _ | `Missing ->
                Alcotest.fail "resolve_assignment failed for person runtime");
-            (match Runtime.resolve_assignment "operator_cli.first" with
+            (match Runtime.resolve_assignment "main" with
              | `Lane lane ->
                Alcotest.(check (list string))
-                 "operator runtime resolves as a host assignment"
+                 "an operator's order resolves as a host assignment"
                  [ "operator_cli.first" ]
                  (Runtime_lane.ordered_candidates lane)
              | `Unavailable _ | `Missing ->
-               Alcotest.fail "operator runtime must resolve as a host assignment");
+               Alcotest.fail "an operator's order must resolve as a host assignment");
             (* Entrypoint 4 + candidate_backpressure preservation across reload. *)
             Runtime_candidate_backpressure.note_rate_limit
               ~candidate:rt1.candidate_backpressure
@@ -654,6 +668,50 @@ tools-support = false
               "the accounts read shows the operator's recorded usage"
               true
               (List.exists (fun row -> String.equal (field "state" row) "reported") accounts);
+            (* The service stops taking the effort of her record. The operator's
+               step on the same model and account still answers, and she does not
+               get it. *)
+            write_runtime_toml toml_path ~operator_home ~operator_effort:"low" ~efforts:[ "low" ]
+              ~max_context:500000;
+            (match Runtime.init_default_strict ~config_path:toml_path with
+             | Ok () -> ()
+             | Error msg -> Alcotest.failf "reload without the person's effort failed: %s" msg);
+            Alcotest.(check bool)
+              "the operator's step on the same model and account answers"
+              true
+              (Option.is_some (Runtime.get_runtime_by_id "claude_code.claude-sonnet-5-low"));
+            Alcotest.(check (option string))
+              "her Keeper still names her Runtime"
+              (Some runtime_id_str)
+              (Runtime.runtime_id_for_keeper "kp-alice");
+            Alcotest.(check bool)
+              "a refused Runtime of a person is not there"
+              true
+              (Option.is_none (Runtime.get_runtime_by_id runtime_id_str));
+            List.iter
+              (fun (label, resolved) ->
+                Alcotest.(check bool)
+                  label
+                  true
+                  (match resolved with
+                   | `Missing -> true
+                   | `Lane _ | `Unavailable _ -> false))
+              [ "and resolves to nothing", Runtime.resolve_assignment runtime_id_str
+              ; ( "for her Keeper too"
+                , Runtime.resolve_assignment_for_keeper ~keeper_name:"kp-alice" runtime_id_str )
+              ];
+            Alcotest.(check (list string))
+              "so a turn of her Keeper has no candidate, the operator's included"
+              []
+              (ordered_ids ~keeper_name:"kp-alice" runtime_id_str);
+            write_runtime_toml toml_path ~operator_home ~operator_effort:"high" ~max_context:500000;
+            (match Runtime.init_default_strict ~config_path:toml_path with
+             | Ok () -> ()
+             | Error msg -> Alcotest.failf "reload with the person's effort back failed: %s" msg);
+            Alcotest.(check bool)
+              "her Runtime is back once the service takes the effort again"
+              true
+              (Option.is_some (Runtime.get_runtime_by_id runtime_id_str));
             (* Stopped/uncertain authz zone must fail closed without falling back to cached entries. *)
             Out_channel.with_open_gen
               [ Open_append; Open_binary ]

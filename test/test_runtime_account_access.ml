@@ -30,7 +30,6 @@ let hosts =
   ; "An API provider of the runtime table", Access.Api_provider
   ; "The Files API", Access.Files_api
   ; "A web search provider", Access.Web_search
-  ; "The cloud backend of SystemOne", Access.Systemone_cloud
   ; "A voice endpoint", Access.Voice_endpoint
   ]
 ;;

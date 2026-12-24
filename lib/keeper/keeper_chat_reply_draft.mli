@@ -9,9 +9,9 @@
     ({!Keeper_chat_run_signal.visible_text}). {!Keeper_chat_discord} streams,
     so it also needs a live preview; this module keeps the preview and,
     through {!Keeper_chat_blocks.connector_projection}, the answer or status
-    a streaming connector leaves. {!Keeper_chat_slack} shows tool cards while
-    the run is live and only the answer it leaves: a Slack stream only
-    appends, so narration it showed could not be taken back.
+    a streaming connector leaves. {!Keeper_chat_slack} streams text and
+    tool cards. Slack streams only append, so the adapter stops and deletes
+    a stream holding retired text and carries its cards to the next one.
 
     The preview is the text of the provider response that is still open.
     Text of a new response replaces it. A tool call start means the open
@@ -37,13 +37,46 @@ val tool_call_started : t -> t
 
 val attempt_restarted : t -> t
 (** [Agent_core_runtime_attempt_started]: the retired attempt's text is no
-    longer previewed. A settled final is kept. *)
+    longer previewed. A settled final is kept without its retired media. *)
 
 val settle : t -> Keeper_chat_events.reply_details -> t
 (** [Reply_details]: the server's decision for this turn. *)
 
 val preview : t -> string
 (** The open response's text, or [""] when no response is open. *)
+
+val stable_prefix : string -> string
+(** Text up to and including the last ASCII whitespace delimiter. *)
+
+val stable_preview : t -> string
+(** The same prefix from the live draft. A long open token is never
+    concatenated or scanned again to find the previous delimiter. *)
+
+val preview_response : t -> Keeper_chat_events.text_response option
+(** Owner of the open preview. [None] after a tool call or attempt restart
+    until the next admitted text. *)
+
+type delivery = private
+  { projection : Keeper_chat_blocks.connector_projection option
+  ; selected_response : Keeper_chat_events.text_response option
+  ; prefix_response : Keeper_chat_events.text_response option
+  ; answer_turn : Ids.Turn_ref.t option
+  ; media : Connector_laws.media_disposition
+  }
+
+val delivery : t -> delivery
+(** Materialize the complete decision at [Run_finished]. An unsettled
+    server reply carries no files and no turn rating. A settled checkpoint
+    includes files produced by that run. Restarting retires them. Only nonblank text
+    can own a response. [prefix_response] also permits the open provider
+    response pinned at an unscoped settlement, while it is still current.
+    An append-only surface must compare the exact wire prefix before reuse.
+    This never authorizes a different response or a partial server replay. *)
+
+val selected_response : t -> Keeper_chat_events.text_response option
+(** Owner of streamed text selected by {!final}. The terminal scope picks
+    the open provider response, including its generation. [None] for a
+    status, a silent turn or a reply with no matching stream. *)
 
 val final : t -> Keeper_chat_blocks.connector_projection option
 (** What the channel keeps when the run finishes.
@@ -57,3 +90,18 @@ val final : t -> Keeper_chat_blocks.connector_projection option
 val answer_turn : t -> Ids.Turn_ref.t option
 (** The turn whose answer text {!final} leaves. [None] for a status, a turn
     without an answer, and text the server wrote without {!settle}. *)
+
+(** One stream's write budget. Clock readings and provider instructions
+    enter at the edge. A local batching interval can only skip previews. *)
+module Pacing : sig
+  type t
+  type decision = Send | Merge | Wait of float
+  val create : ?now:(unit -> float) -> unit -> t
+  val sent : t -> unit
+  val restart : t -> unit
+  (** Clear the previous draft's local interval, preserving any Retry-After. *)
+
+  val defer : t -> seconds:float -> unit
+  val remaining : t -> float
+  val plan : t -> Connector_laws.write_intent -> decision
+end

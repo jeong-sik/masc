@@ -71,6 +71,11 @@ type conversation_kind =
   | Group_direct_message
   | App_home_messages
 
+val channel_type_of_conversation_kind : conversation_kind -> string
+val conversation_kind_of_channel_type : string -> conversation_kind option
+(** Slack's [channel_type] vocabulary shared by wire events and recorded
+    admissions. [None] means the supplied word is unknown. *)
+
 (** Whether a person wrote a [message] event or history row, from its
     [subtype]: none, [file_share], [thread_broadcast] or [me_message] is
     [Written_by_person]. Every other subtype (an edit, a deletion, a join, a
@@ -104,7 +109,9 @@ type slack_event =
       ; thread_ts : string option
       ; user_id : string
       ; user_name : string option
-      ; text : string
+      ; text : string  (** Original wire text for sender controls and mentions. *)
+      ; blocks : Slack_block_text.t
+          (** What Slack shows in place of [text] ({!Slack_block_text.shown}). *)
       ; ts : string
       ; parent_user_id : string option
           (** Who wrote the thread's first message, for a reply in a thread.
@@ -138,7 +145,12 @@ type slack_event =
       { channel_id : string
       ; thread_ts : string option
       ; user_id : string
-      ; text : string
+      ; user_name : string option
+          (** The writer's name, as on [Message_create]: what the event
+              names, then the user directory and the names written down
+              before. *)
+      ; text : string  (** Original wire text for sender controls. *)
+      ; blocks : Slack_block_text.t  (** As on [Message_create]. *)
       ; ts : string
       ; bot_id : string option
           (** The bot that wrote the mention; [None] for a person. *)
@@ -169,7 +181,8 @@ type slack_event =
       (** An emoji a person or a bot put on a message. A reaction on a file
           is an {!Ignored_event}. *)
   | Agent_session_stopped of
-      { channel_id : string
+      { user_id : string  (** [event.user], the person who pressed stop. *)
+      ; channel_id : string
       ; thread_ts : string
           (** The session's thread: the message the turn answers. *)
       ; event_ts : string
@@ -185,6 +198,8 @@ type slack_event =
           a-slack-app-is-one-keepers-agent §3.3). *)
   | Feedback_given of
       { feedback : Slack_feedback.t
+      ; user_id : string
+      ; user_team_id : string option  (** [user.team_id], independent of [team.id]. *)
       ; channel_id : string
       ; message_ts : string  (** The answer the buttons sit under. *)
       ; team_id : string option
@@ -194,8 +209,8 @@ type slack_event =
       (** A person pressed masc's feedback button under a Keeper's answer
           ([block_actions] with a [feedback_buttons] action carrying
           {!Slack_feedback.action_id}). The click starts no turn; the host
-          counts it when the channel still belongs to the Keeper the button
-          names. *)
+          counts a rating from the registered owner on the Keeper's current app. *)
+  | Question_submitted of Slack_ask_choice.press
   | Tool_approval_action of
       { channel_id : string
       ; message_ts : string  (** The approval prompt message's [ts]. *)
@@ -233,13 +248,14 @@ type slack_event =
           Observational: logged and counted, starts no turn. *)
   | App_context_changed of
       { user_id : string option
-          (** Optional Slack user id from [event.user] or a non-bot
-              [authorizations[0].user_id]. [None] when Slack omits it. *)
+          (** The viewer from [event.user]. [None] when omitted or blank.
+              The wrapper's authorizations identify installations. *)
       ; context_entities : app_context_entity list
       ; team_id : string option
       }
       (** The user's active viewing context changed ([app_context_changed]).
-          Updates the viewing-context cache; starts no turn. *)
+          Only an identified owner can update the viewing-context cache.
+          Starts no turn. *)
   | Agent_session_title_changed of
       { channel_id : string
       ; thread_ts : string
@@ -267,6 +283,7 @@ type envelope =
     {v
         Disconnected --[connect_requested]--> Awaiting_hello
         Awaiting_hello --[hello envelope]--> Connected
+        Awaiting_hello --[hello_timeout]--> Reconnect_pending
         Connected --[disconnect/reconnect/wss_closed]--> Reconnect_pending
         Reconnect_pending --[backoff_elapsed]--> Awaiting_hello
         Awaiting_hello --[apps.connections.open refused for good]--> Failed
@@ -306,6 +323,9 @@ type input =
   | Envelope_parse_error of string
       (** Decoded JSON, failed schema — log and continue, do not crash the reader. *)
   | Wss_closed of { reason : string }
+  | Hello_timeout
+      (** Dedicated [Awaiting_hello] handshake deadline elapsed without a [hello]
+          envelope, independent of WebSocket Ping/Pong liveness. *)
   | Backoff_elapsed                (** Reconnect timer fired. *)
   | Identity_rejected of Slack_app.identity_rejection
       (** The I/O layer found the [hello]'s app id wrong for this app, or
@@ -336,6 +356,11 @@ type ignored_reason =
           code by direct message (RFC a-keeper-app-links-its-owners-slack-account,
           D6). The account was linked to the code's person, or the link
           failed; the writer was told which, and no turn ran. *)
+  | Owner_code_sent
+      (** An owner code came (user decision 2026-12-22). A live one of that
+          Keeper, sent by direct message, registered the account as the
+          Keeper's owner, or the registration failed; any other registered
+          nobody. The writer was told which, and no turn ran. *)
   | Guest_code_sent
       (** A writer the Keeper does not answer sent a live guest code of
           that Keeper by direct message (user decision 2026-12-18). The
@@ -366,10 +391,8 @@ type gateway_effect =
           [Message_create] from a human author that failed [trigger_policy],
           or a [Reaction_added] from someone other than the bot that
           [trigger_policy] does not take as a turn: one on a message the bot
-          did not write, any under [Mention_only], and under [User_only] one
-          from another person. The
-          I/O layer routes it to the caller's [on_ambient]; it must not start
-          a turn. *)
+          did not write, and any under [Mention_only]. The I/O layer routes it
+          to the caller's [on_ambient]; it must not start a turn. *)
   | Emit_thread_message of delivery
       (** Under [Mention_or_thread], a person's reply in a channel thread
           that does not mention the bot. The host decides: a turn when the
@@ -381,11 +404,12 @@ type gateway_effect =
 
 (** {1 Configuration} *)
 
-(** Which messages start a turn. A {!Direct_message} from a person is written
-    to the app itself, so it starts a turn under every policy except
-    [User_only], which still admits only that person. The app's own replies
-    in that DM ([bot_id] set) start nothing. The policy decides channel
-    messages. *)
+(** Which messages start a turn. A {!Direct_message} or {!App_home_messages}
+    from a person is written to the app itself and goes to the sender gate under
+    every policy. The app's own replies in that DM ([bot_id] set) start nothing.
+    The policy decides channel messages. It names no person: who may talk to a
+    Keeper is its owner and the guests its owner invited, which the sender gate
+    reads per app, and a Patchbay cable narrows further by writer. *)
 type trigger_policy =
   | Mention_only
       (** Only a mention starts a turn in channels. A reaction, even on the
@@ -395,12 +419,11 @@ type trigger_policy =
           thread without a mention goes to the host as
           {!Emit_thread_message}: a turn only in a thread the Keeper has
           joined. *)
-  | User_only of string (** Slack user id. *)
   | All
 
 val parse_trigger_policy : string -> (trigger_policy, string) result
 (** Decodes a configured [slack.trigger_policy] value. Accepts exactly
-    ["mention_only"], ["mention_or_thread"], ["user_only:<id>"], ["all"]. *)
+    ["mention_only"], ["mention_or_thread"], ["all"]. *)
 
 val trigger_policy_to_string : trigger_policy -> string
 
@@ -427,6 +450,10 @@ val next_wait_sec : reconnect_waits -> int -> float
 
 type t
 
+val awaiting_hello_timeout_seconds : float
+(** Maximum time to remain in {!Awaiting_hello} waiting for Slack's [hello]
+    envelope before closing the socket and reconnecting. *)
+
 val create : config:config -> t
 val state : t -> connection_state
 val config : t -> config
@@ -449,6 +476,8 @@ val step : t -> now_mono:float -> input -> t * gateway_effect list
     An emitted event carries its original [envelope_id] in one delivery
     effect. The I/O layer ACKs it only after host durable acceptance. Control
     and intentionally unsurfaced envelopes may produce [Send_ack] directly.
+    Question and feedback ACKs acknowledge receipt only. The subsequent edit or
+    private notice reports the result of durable answer admission.
     Refused event delivery has no volatile seen state; a retry is emitted again. *)
 
 (** {1 Envelope parsing — what the I/O layer calls before [step]} *)
@@ -469,5 +498,5 @@ val decode_event :
 
 val decode_interactive : Yojson.Safe.t -> slack_event
 (** Decode an [interactive] [block_actions] payload into {!Feedback_given},
-    {!Tool_approval_action}, or {!Ignored_event}. Unknown or malformed payloads
+    {!Tool_approval_action}, {!Question_submitted}, or {!Ignored_event}. Unknown or malformed payloads
     become {!Ignored_event} so the gateway ACKs them cleanly. *)

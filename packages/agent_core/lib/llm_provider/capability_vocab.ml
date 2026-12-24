@@ -96,6 +96,12 @@ type prompt_cache_wire =
   | Kimi_prompt_cache_options
   | Gemini_explicit_cached_content
 
+type cache_retention =
+  | Five_minutes
+  | One_hour
+  | In_memory
+  | Twenty_four_hours
+
 type json_schema_dialect =
   | Openai_json_schema
   | Json_object_schema
@@ -914,6 +920,31 @@ let%test "prompt_cache_wire round-trips through to_string and of_string" =
     (fun (_raw, wire) ->
        prompt_cache_wire_of_string (prompt_cache_wire_to_string wire) = Some wire)
     prompt_cache_wire_table
+;;
+
+let cache_retention_table =
+  [ "5m", Five_minutes
+  ; "1h", One_hour
+  ; "in_memory", In_memory
+  ; "24h", Twenty_four_hours
+  ]
+;;
+
+let cache_retention_values = List.map fst cache_retention_table
+let cache_retention_of_string raw = List.assoc_opt raw cache_retention_table
+
+let cache_retention_to_string = function
+  | Five_minutes -> "5m"
+  | One_hour -> "1h"
+  | In_memory -> "in_memory"
+  | Twenty_four_hours -> "24h"
+;;
+
+let%test "cache_retention round-trips through to_string and of_string" =
+  List.for_all
+    (fun (_raw, retention) ->
+       cache_retention_of_string (cache_retention_to_string retention) = Some retention)
+    cache_retention_table
 ;;
 
 let media_carrier_table =

@@ -1,0 +1,10 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted rules for what a TRPG campaign opens with, which choices
+;; a scene may offer, and which pictures are asked
+;; (proofs/trpg_scenes/TrpgSceneLaws.v).
+
+(library
+ (name masc_trpg_scene_laws)
+ (public_name masc.trpg_scene_laws)
+ (wrapped false))

@@ -18,6 +18,11 @@ let test_a_blocker_summary_follows_the_reason () =
     (summary ~reason:Reason.Runtime_blocked
        ~runtime_blocker_summary:(Some "every candidate refused"))
 
+let test_the_digest_refuses_a_target_that_is_not_a_workspace () =
+  check (result string string) "an unknown target type is an error"
+    (Error Masc.Operator_action_constants.workspace_target_type_error)
+    (Operator_digest.normalize_digest_target_type (Some "namespace"))
+
 let () =
   run "operator attention summary"
     [ ( "what a row says"
@@ -25,5 +30,9 @@ let () =
             test_a_row_says_which_keeper_and_why
         ; test_case "a blocker summary follows the reason" `Quick
             test_a_blocker_summary_follows_the_reason
+        ] )
+    ; ( "digest target"
+      , [ test_case "a target that is not a workspace is refused" `Quick
+            test_the_digest_refuses_a_target_that_is_not_a_workspace
         ] )
     ]

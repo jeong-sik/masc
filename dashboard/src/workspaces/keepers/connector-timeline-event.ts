@@ -9,11 +9,14 @@ import type { IdentityConnectionState } from './keeper-identity-connections'
 import { DecisionPanel } from './connector-decision-panel'
 import { outcomes } from './connector-timeline-labels'
 import type { DecisionControls } from './connector-decision-read'
-import { ACTIVITY_DETAIL_LABELS, receiptLabel, type ChatFile, type ChatMessage } from './external-activity'
+import { ACTIVITY_DETAIL_LABELS, receiptDelivery, type ChatFile, type ChatMessage } from './external-activity'
 import { formatBytes } from '../knowledge/types'
 import { rowKeeper, type TimelineCall, type TimelineFilters, type TimelineOutcome, type TimelineRow } from './connector-timeline-model'
 import { WebhookReceiptRow, type useDeliverySummaries } from './connector-webhook-receipt'
 import { scopeIcons, scopeName } from './connector-timeline-facets'
+import { UploadDetails } from './connector-upload-details'
+import { MessageSource } from './connector-message-source'
+import { MessageBody } from './connector-message-body'
 import { Clamped } from './connector-clamp'
 
 const outcomeIcon = {
@@ -70,7 +73,6 @@ interface EventProps {
   onKeeper?: (name: string) => void
   onService?: (row: TimelineCall) => void
   inKeeperColumn: boolean
-  playing?: boolean
   selected?: boolean
   remember: ReturnType<typeof useDeliverySummaries>['remember']
   byOccurrence: boolean
@@ -94,7 +96,9 @@ function FileChip({ file }: { file: ChatFile }) {
 // sender is its Keeper. A post and an inbound message list their files.
 // A row with no message never recorded where its text lives: it was kept
 // before rows named their record, or its sender kept no record.
-function MessageLine({ message, sender }: { message: ChatMessage | undefined; sender: string | null }) {
+function MessageLine({ message, sender, compact, open, toggle }: {
+  message: ChatMessage | undefined; sender: string | null; compact: boolean; open: boolean; toggle: () => void
+}) {
   if (message === undefined) {
     return html`<p className="ct-message" data-empty="true">본문을 남기지 않은 기록</p>`
   }
@@ -104,10 +108,14 @@ function MessageLine({ message, sender }: { message: ChatMessage | undefined; se
   // An operator's reply went out on the Keeper's account, so the Keeper is
   // not its writer.
   const author = message.writer === 'operator' ? '운영자' : message.author ?? sender
+  const rich = !!(message.blocks?.length || message.media?.length || message.unavailableMedia?.length)
+  // Provider metadata and retained media have different identities.
+  // Two files with the same name, type and length can have different bytes.
   const files = message.files ?? []
   const rest = files.length - shownFiles
   return html`
-    ${message.text ? html`
+    ${rich ? html`<${MessageBody} message=${message} author=${author} compact=${compact} open=${open} toggle=${toggle} />`
+      : message.text ? html`
       <${Clamped} as="p" className="ct-message">
         ${author && html`<strong title=${message.authorId ?? undefined}><bdi>${author}</bdi></strong> `}
         <bdi>${message.text}${message.truncated && '…'}</bdi>
@@ -116,20 +124,26 @@ function MessageLine({ message, sender }: { message: ChatMessage | undefined; se
         ${author && html`<strong title=${message.authorId ?? undefined}><bdi>${author}</bdi></strong> `}
         ${files.length === 0 && '본문 없음'}
       </p>`}
-    ${files.length > 0 && html`
+    ${files.length > 0 && (message.media?.length || message.unavailableMedia?.length ? html`
+      <details className="ct-record-files">
+        <summary>전송 기록의 첨부 파일 ${files.length}개</summary>
+        <ul className="ct-files">
+          ${files.map((file, i) => html`<${FileChip} key=${i} file=${file} />`)}
+        </ul>
+      </details>` : html`
       <ul className="ct-files" aria-label=${'첨부 파일 ' + files.length + '개'}>
         ${files.slice(0, shownFiles).map((file, index) => html`<${FileChip} key=${index} file=${file} />`)}
         ${rest > 0 && html`<li className="ct-file" data-more="true">외 ${rest}개</li>`}
-      </ul>`}`
+      </ul>`)}`
 }
 
 export function eventStatus(row: TimelineRow) {
-  if (row.flow === 'in' || row.flow === 'out') return receiptLabel(row.receipt)
+  if (row.flow === 'in' || row.flow === 'out') return receiptDelivery(row.receipt).headline
   if (row.flow === 'patch') return row.status
   return row.flow === 'decision' || row.flow === 'change' ? outcomes[row.outcome] : '호출 ' + outcomes[row.outcome]
 }
 
-export function TimelineEvent({ row, services, names, state, personal, compact, decisions, renderResult, playing, selected,
+export function TimelineEvent({ row, services, names, state, personal, compact, decisions, renderResult, selected,
   patch, onKeeper, onService, inKeeperColumn, byOccurrence, remember, open, toggle }: EventProps) {
   const { connection, instant, outcome } = row
   const keeper = rowKeeper(row)
@@ -158,7 +172,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
   const eventLabel = [actor, label, request?.connection.providerLabel, operation, labelOverride]
     .filter(Boolean).join(' · ')
   return html`
-    <article className="ct-row" tabIndex=${outcome === 'waiting' ? -1 : undefined} aria-current=${selected ? 'location' : playing ? 'step' : undefined}
+    <article className="ct-row" tabIndex=${outcome === 'waiting' ? -1 : undefined} aria-current=${selected ? 'location' : undefined}
       data-flow=${row.flow} data-outcome=${outcome} aria-label=${eventLabel}>
       <div className="ct-line">
         <time dateTime=${instant?.toISOString()} title=${instant?.toISOString()}>
@@ -251,7 +265,11 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
         </div>
       </div>
       ${receipt && receipt.service !== 'webhook' && html`
-        <${MessageLine} message=${receipt.message} sender=${row.flow === 'out' ? keeperLabel : null} />`}
+        <${MessageLine} message=${receipt.message} sender=${row.flow === 'out' ? keeperLabel : null}
+          compact=${compact} open=${open} toggle=${() => toggle(row.id)} />
+        ${(receipt.kind === 'reply' || receipt.kind === 'post') && receipt.uploads
+          && html`<${UploadDetails} report=${receipt.uploads} service=${receipt.service} />`}
+        <${MessageSource} receipt=${receipt} personal=${personal === true} />`}
       ${row.flow === 'decision' && decisions && (!compact || row.outcome === 'waiting' || open)
         && html`<${DecisionPanel} row=${row.request ?? row} controls=${decisions} />`}
       ${row.flow === 'patch' && !compact && html`

@@ -20,12 +20,12 @@ let seat_profile ?(firsts=true) ?(min_answered=1) () =
     judge_max_output_tokens=Some 31;judge_timeout_s=Some 4.;min_answered;
     judges=(if firsts then [first_judge] else [])} in
   let validated = P.Validated_preset.of_preset profile |> Result.map_error P.Validated_preset.invalid_to_string |> ok in
-  validated,{P.enabled=true;default_preset=profile.name;staged_judge_group_size=P.default_staged_judge_group_size;presets=[validated]}
+  validated,{P.enabled=true;presets=[validated]}
 
 let invocation question =
   let request_id = R.make_request_id ~patch_id:"p" ~cable_id:"review" ~preset_slug:"review" ~subject_key:question
       ~event_id:question |> ok in
-  R.build_invocation ~request_id ~patch_id:"p" ~cable_id:"review" ~preset_slug:"review" ~prompt:question |> ok
+  R.build_invocation ~request_id ~preset_slug:"review" ~prompt:question |> ok
 
 let answered text : T.judge_synthesis =
   {consensus=[];contradictions=[];partial_coverage=[];unique_insights=[];blind_spots=[];resolved_answer=text;decision=Answer text}
@@ -99,8 +99,6 @@ let with_provider ?(meet=ignore) run =
     let run_meta ~base_dir:_ ~sw:_ ~net:_ ?max_tokens ?timeout_s ~judge_system_prompt ~judge_model
         ~question ~panel ~priors ~web_tools ?tool_trace:_ ?seat_route:_ () =
       record ~model:judge_model ~prompt:judge_system_prompt ~web_tools ~max_tokens ~timeout_s ~question ~panel ~priors
-    let run_refine ~base_dir:_ ~sw:_ ~net:_ ?max_tokens:_ ?timeout_s:_ ~judge_system_prompt:_ ~judge_model:_
-        ~question:_ ~panel:_ ~prior:_ ~web_tools:_ ?tool_trace:_ ?seat_route:_ () = fail "unexpected refine call"
   end in
   let module Compute = O.For_testing.Make(Panel)(Judge) in
   Eio_main.run (fun env -> Eio.Switch.run (fun sw ->

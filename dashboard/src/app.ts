@@ -59,7 +59,8 @@ import {
   type ResolvedRoute,
   type RouteGuardDecision,
 } from './routes/router'
-import { getWorkspaceComponent, preloadEntrySubroute, preloadWorkspace, WorkspaceLoadError } from './workspaces/registry'
+import { screenName } from './routes/screen-name'
+import { entryPreloader, getWorkspaceComponent, preloadWorkspace, WorkspaceLoadError } from './workspaces/registry'
 import { WorkspaceLoading } from './workspaces/workspace-loading'
 import { ShellIcon } from './shell/icons'
 import { MobileNav } from './shell/mobile-nav'
@@ -454,9 +455,10 @@ function WorkspaceHost(): ReactElement {
     : route
   const mayPreload = decision.allowed || (decision.reason === 'probing' && route.access === 'member')
   // The code and the reads of the next screen start at the move, not when the screen is drawn.
+  const preload = entryPreloader(route)
   useLayoutEffect(() => {
-    if (mayPreload) preloadEntrySubroute(route.workspace, route.subroute, 'navigation')
-  }, [mayPreload, route.workspace, route.subroute])
+    if (mayPreload) void preload?.(route.subroute, 'navigation').catch(() => {})
+  }, [mayPreload, route.workspace, route.subroute, preload])
   // The next screen is drawn from the top. React may run the passive effects of a commit made from the
   // deferred address after the browser paints it; a layout effect moves the scroll inside the commit.
   useLayoutEffect(() => {
@@ -694,6 +696,7 @@ export function App(): ReactElement {
   // A phone dives into one Keeper the way a message thread opens: the
   // Keeper's own bar (with its way back) replaces the top bar and the tabs.
   const dive = mobile && isKeeperDetail(route)
+  const name = screenName(route)
   const paletteMounted = commandPaletteMounted.value
   const helpMounted = shortcutHelpMounted.value
   const [windowFocused, setWindowFocused] = useState<boolean>(readWindowFocused)
@@ -712,6 +715,8 @@ export function App(): ReactElement {
       document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [])
+
+  useEffect(() => { document.title = `${name} · MASC` }, [name])
 
   // Capability-gated bootstrap: `/health` -> `AuthSession` -> `startObserverStream()`
   useEffect(() => {

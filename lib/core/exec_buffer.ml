@@ -1,27 +1,30 @@
 (* Retain each byte once. The head grows until it fills. Only subsequent
    bytes need the ring. Reads of the last [tail_cap] bytes can span both. *)
+module Ring = Masc_byte_ring
+
 type t = {
   head_cap : int;
   tail_cap : int;
   mutable prefix : Buffer.t option;
-  mutable ring : bytes;
+  mutable ring : Ring.t option;
   mutable total : int;
 }
 
 let create ~head_cap ~tail_cap =
   if head_cap < 0 || tail_cap < 0 || tail_cap > Sys.max_string_length then
     invalid_arg "Exec_buffer.create: invalid capture bounds";
-  { head_cap; tail_cap; prefix = None; ring = Bytes.empty; total = 0 }
+  { head_cap; tail_cap; prefix = None; ring = None; total = 0 }
 
 let total_bytes t = t.total
 let head_length t = min t.total t.head_cap
 let overflow t = t.total - head_length t
-let ring_length t = min (overflow t) t.tail_cap
+let ring_length t = Option.fold ~none:0 ~some:Ring.length t.ring
 let bytes_dropped t = overflow t - ring_length t
 
 let add_bytes t buf off len =
   if off < 0 || len < 0 || len > Bytes.length buf - off then
     invalid_arg "Exec_buffer.add_bytes: out-of-range slice";
+  if len > max_int - t.total then invalid_arg "Exec_buffer.add_bytes: byte count overflow";
   let take = min len (t.head_cap - head_length t) in
   if take > 0 then (
     let prefix =
@@ -34,16 +37,14 @@ let add_bytes t buf off len =
     in
     Buffer.add_subbytes prefix buf off take);
   let extra = len - take in
-  let keep = min extra t.tail_cap in
-  if keep > 0 then (
-    if Bytes.length t.ring = 0 then t.ring <- Bytes.create t.tail_cap;
-    (* Skip even a multi-wrap prefix without copying it. The stream
-       position after the head determines every ring offset. *)
-    let pos = (overflow t + extra - keep) mod t.tail_cap in
-    let src = off + len - keep in
-    let first = min keep (t.tail_cap - pos) in
-    Bytes.blit buf src t.ring pos first;
-    if first < keep then Bytes.blit buf (src + first) t.ring 0 (keep - first));
+  if extra > 0 && t.tail_cap > 0 then (
+    let ring = match t.ring with
+      | Some ring -> ring
+      | None ->
+          let ring = Ring.create ~capacity:t.tail_cap () in
+          t.ring <- Some ring;
+          ring in
+    Ring.append ring ~limit:t.tail_cap buf ~pos:(off + take) ~len:extra);
   t.total <- t.total + len
 
 let add_string t s =
@@ -60,11 +61,9 @@ let contents t ~from_head =
    | Some buffer when from_head > 0 ->
      Buffer.blit buffer (head_length t - from_head) out 0 from_head
    | None | Some _ -> ());
-  if count > 0 then (
-    let start = bytes_dropped t mod t.tail_cap in
-    let first = min count (t.tail_cap - start) in
-    Bytes.blit t.ring start out from_head first;
-    if first < count then Bytes.blit t.ring 0 out (from_head + first) (count - first));
+  (match t.ring with
+   | Some ring -> Ring.blit ring out from_head
+   | None -> ());
   Bytes.unsafe_to_string out
 
 let tail t =

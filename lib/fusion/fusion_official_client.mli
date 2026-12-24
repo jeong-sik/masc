@@ -23,10 +23,10 @@ val is_official_client : runtime_id:string -> bool
     Codex start as {!Runtime_account_access.Operator_call} in both cases. *)
 type caller =
   | Unnamed
-      (** The run does not say who started it. A Fusion seat is one: the
-          owner of a Keeper may start a Fusion run on that Keeper. The vision
-          tool and image generation pass it too, as they did before this
-          type. Only a single-user process shares the host with it
+      (** The run does not say who started it. A Fusion seat is one: it does
+          not carry the operator whose patch opened it. The vision tool and
+          image generation pass it too, as they did before this type. Only a
+          single-user process shares the host with it
           ({!Runtime_account_access.authorize_host_without_request}). *)
   | Operator
       (** The one-shot answer of a CLI slot of an exact-output lane,
@@ -114,10 +114,9 @@ val run_panelist
     not sent, and the text returned is the agent's last message as written.
 
     [base_dir] is the directory the official client is spawned in. There is no
-    global accessor for the MASC base path, so callers thread it down from
-    {!Fusion_tool.handle}, which already receives it. An ACP panelist (Muse
-    Code among them) is the exception: its session's working directory is a
-    fresh empty [0700] directory created for the call
+    global accessor for the MASC base path, so callers thread it down. An ACP
+    panelist (Muse Code among them) is the exception: its session's working
+    directory is a fresh empty [0700] directory created for the call
     ({!Runtime_acp_client.create_isolated_workspace}) and removed when the
     call ends, so it does not start in the operator's runtime state directory.
     This is a working coordinate, not a filesystem confinement guarantee. The
@@ -142,6 +141,10 @@ type media_output =
   { mime_type : string
   ; data_bytes : string
   }
+
+type model_refusal = Runtime_codex_app_server.model_refusal =
+  | Selection_unavailable
+  | Turn_rerouted
 
 type response =
   { text : string
@@ -209,6 +212,7 @@ val panel_failure : runtime_id:string -> failure -> Fusion_types.panel_failure
 val run_with_images
   :  ?on_usage:(Fusion_types.usage -> unit)
   -> ?host_tools:host_tool_grant
+  -> ?model_guard:(model_refusal -> unit)
   -> caller:caller
   -> images:image_input list
   -> base_dir:string
@@ -219,7 +223,16 @@ val run_with_images
   -> prompt:string
   -> unit
   -> (response, failure) result
-(** Stateless official-client turn using the same admission, quota accounting,
+(** [model_guard] requires the configured Codex thread model or ACP selection
+    before submitting the prompt. Its callback observes a missing choice,
+    a conflicting Codex thread model or a change of ACP model during the
+    turn. A Codex reroute after dispatch reports [Turn_rerouted]. The
+    caller must end the request without sending it to another slot.
+    Such replies cannot be used. Guarded Claude image reviews run
+    without a resumable client transcript.
+    Omission keeps the usual client selection policy for either caller.
+
+    Stateless official-client turn using the same admission, quota accounting,
     deadlines and output-schema channels as [run_panelist]. Candidate and quota
     observations belong to the supplied runtime object, including across
     catalog reloads. Codex and Claude publish the typed protocol result

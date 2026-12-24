@@ -167,7 +167,6 @@ type snapshot = {
   imessage_config : imessage_config option;
   runtime : runtime;
   details : (string * Yojson.Safe.t) list;
-  descriptor_details : (string * Yojson.Safe.t) list;
 }
 
 type rows = {
@@ -196,7 +195,6 @@ module type STATUS = sig
   val channel : string
   val snapshot : unit -> snapshot
   val status_json : unit -> Yojson.Safe.t
-  val connector_json : unit -> Yojson.Safe.t
   val connected : unit -> bool
 end
 
@@ -476,13 +474,6 @@ let snapshot_fields ?rows snapshot =
 let snapshot_status_json ~channel ?rows snapshot =
   `Assoc (("channel", `String channel) :: snapshot_fields ?rows snapshot)
 
-let snapshot_connector_json ~connector_id ~display_name ~channel ?rows snapshot =
-  `Assoc
-    ([ "connector_id", `String connector_id
-     ; "display_name", `String display_name
-     ; "channel", `String channel
-     ] @ snapshot.descriptor_details @ snapshot_fields ?rows snapshot)
-
 (* Module-level registries: [register] runs during startup while [find]/[all]
    are also reachable from HTTP handlers and tests. Use Stdlib.Mutex because
    callers do not always have an Eio context, and keep the critical sections
@@ -548,22 +539,3 @@ let read_connector ?audit_limit (module C : STATUS) =
 let reading_status_json (r : reading) =
   snapshot_status_json ~channel:r.channel ?rows:r.rows r.snapshot
 
-let reading_connector_json (r : reading) =
-  snapshot_connector_json ~connector_id:r.connector_id ~display_name:r.display_name
-    ~channel:r.channel ?rows:r.rows r.snapshot
-
-let connectors_json ?(audit_limit = 10) () =
-  let readings = List.map (read_connector ~audit_limit) (all ()) in
-  let active_count =
-    List.fold_left
-      (fun count (r : reading) -> if r.snapshot.available then count + 1 else count)
-      0 readings
-  in
-  `Assoc
-    [
-      ("connectors", `List (List.map reading_connector_json readings));
-      ("total", `Int (List.length readings));
-      ("active_count", `Int active_count);
-      ("generated_at",
-       `String (Gate_time_util.iso8601_of_unix (Unix.gettimeofday ())));
-    ]

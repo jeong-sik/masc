@@ -128,6 +128,7 @@ type ('rejection, 'record_error) failure =
       }
 
 type ('rejection, 'record_error) stop =
+  | Cli_rerouted of { runtime_id : string; failure : Oneshot.failure }
   | Http_unstartable of
       { slot_id : string
       ; reason : string
@@ -243,8 +244,25 @@ let unservable ~runtime_id runtime =
     else refused (Oneshot.Not_an_official_client { runtime_id })
 ;;
 
+type cli_model_guard =
+  { model : string
+  ; mutable unavailable : string list
+  ; mutable rerouted : string option
+  }
+
+let guard_cli_model model = { model; unavailable = []; rerouted = None }
+
+let note_model_refusal guard id = function
+  | Fusion_official_client.Selection_unavailable -> guard.unavailable <- id :: guard.unavailable
+  | Turn_rerouted -> guard.rerouted <- Some id
+;;
+
+let selection_unavailable guard id = List.mem id guard.unavailable
+
 let visit_cli
       ?runner
+      ~cli_model_guard
+      ~cli_images
       ~base_dir
       ~requirement
       ~cli_request
@@ -272,9 +290,27 @@ let visit_cli
         | Error record_error -> Exact_lane_walk.Stop (Record_failed record_error)
         | Ok () ->
           let started_at = Runtime_candidate_backpressure.mark_attempt_started () in
+          let rerouted () =
+            match cli_model_guard with
+            | None -> false
+            | Some guard -> guard.rerouted = Some runtime_id
+          in
+          let selected = match runner, cli_model_guard with
+            | Some run, _ -> run
+            | None, None -> Oneshot.default_runner ~base_dir ~images:cli_images
+            | None, Some guard ->
+              Oneshot.guarded_runner ~base_dir ~images:cli_images ~model:guard.model
+                ~on_refusal:(note_model_refusal guard)
+          in
+          let checked ~runtime ~system_prompt ~output_schema ~prompt =
+            match selected ~runtime ~system_prompt ~output_schema ~prompt with
+            | Ok _ when rerouted () ->
+              Error (Fusion_official_client.Setup_failure "a rerouted turn cannot supply a vote")
+            | (Ok _ | Error _) as reply -> reply
+          in
           let result =
              Exact_lane_slot_capture.run_selected_cli
-               ?runner
+               ~runner:checked
                ~base_dir
                ~runtime
                ~system_prompt
@@ -300,6 +336,10 @@ let visit_cli
                 ~scope:(Runtime_instance.quota_scope_of_runtime runtime))
             runner;
           (match result with
+           | Error failure when rerouted () ->
+             (* Stopping in this visit avoids queuing on a busy fallback.
+                The first seat has already received the input. *)
+             Exact_lane_walk.Stop (Cli_rerouted { runtime_id; failure })
            | Error failure ->
              Exact_lane_walk.Advance (Cli_failed { runtime_id; failure })
            | Ok json ->
@@ -332,6 +372,8 @@ let record_pass = function
 
 let walk
       ?runner
+      ?cli_model_guard
+      ?(cli_images = [])
       ~net
       ~clock
       ~base_dir
@@ -348,20 +390,19 @@ let walk
       ~on_advance
       slots
   =
-  (* Without [cli_request] no CLI slot can be asked (RFC section 3.4), so the
-     CLI slots do not take part in the walk and compete for no seat. Were they
-     walked, a free CLI seat would be taken ahead of a busy HTTP slot, which
-     the walk would pass as full only to find the CLI slot unfit. The HTTP
-     slots wait for their seats in line, and the CLI slots are passed as
-     [Cli_unfit] where the walk would have reached them: after every HTTP
-     slot, when none answered. *)
+  (* Ineligible clients cannot compete for a seat. A free text-only client
+     would otherwise pass a busy image target as full before discovering it
+     could not serve the prompt. Retain each unfit slot on exhaustion. *)
   let walked, unfit =
-    match cli_request with
-    | Some (_ : cli_request) -> slots, []
-    | None ->
+    match cli_request, cli_images with
+    | Some _, [] -> slots, []
+    | None, _ | Some _, _ :: _ ->
       List.partition_map
         (function
           | Http_slot (_ : Registry.selected_slot) as slot -> Either.Left slot
+          | Cli_slot { runtime = Some runtime; _ } as slot
+            when Option.is_some cli_request && Runtime_agent.runtime_accepts_image_input ~runtime ->
+            Either.Left slot
           | Cli_slot { runtime_id; runtime = _ } as slot ->
             Either.Right (Exact_lane_walk.Failed { slot; failure = Cli_unfit { runtime_id } }))
         slots
@@ -390,6 +431,8 @@ let walk
         | Cli_slot { runtime_id; runtime } ->
           visit_cli
             ?runner
+            ~cli_model_guard
+            ~cli_images
             ~base_dir
             ~requirement
             ~cli_request

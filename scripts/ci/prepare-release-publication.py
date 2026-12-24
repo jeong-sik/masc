@@ -15,6 +15,17 @@ import zipfile
 from release_behavior import load_profile
 
 PLATFORMS = ('macos-arm64', 'linux-x64', 'linux-arm64')
+COMPANIONS_MANIFEST = Path(__file__).resolve().parents[1] / 'release-companions.json'
+
+
+def load_release_executable_names(manifest_path=COMPANIONS_MANIFEST):
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    require(manifest.get('schema') == 'masc.release-companions.v1',
+            'Unsupported release-companions.json schema')
+    entries = manifest.get('executables')
+    require(isinstance(entries, list) and bool(entries),
+            'release-companions.json must list executables')
+    return tuple(entry['asset_name'] for entry in entries)
 
 
 def api(repo, endpoint, *, pages=False):
@@ -138,16 +149,10 @@ def validate_distribution(directory, checkout):
     expected = {'install.sh', 'install-runtime-setup.py', 'SHA256SUMS',
                 'masc-exec-shim-linux-amd64', 'masc-exec-shim-linux-arm64',
                 'masc-exec-shim-licenses-linux-amd64.tar.gz', 'masc-exec-shim-licenses-linux-arm64.tar.gz'}
+    executable_names = load_release_executable_names()
     for arch in PLATFORMS:
-        expected.update({f'masc-{arch}', f'masc-tui-{arch}',
-                         f'masc-deployment-preflight-helper-{arch}',
-                         f'masc-check-runtime-deployment-preflight-{arch}',
-                         f'masc-exec-ssh-bootstrap-{arch}',
-                         f'masc-native-addon-launcher-{arch}',
-                         f'masc-browser-addon-worker-{arch}',
-                         f'masc-addon-worker-{arch}',
-                         f'masc-result-filter-{arch}',
-                         f'masc-dashboard-{arch}.tar.gz', f'masc-release-dashboard-bundle-{arch}.py',
+        expected.update({f'{name}-{arch}' for name in executable_names})
+        expected.update({f'masc-dashboard-{arch}.tar.gz', f'masc-release-dashboard-bundle-{arch}.py',
                          f'masc-runtime-{arch}.tar.gz'})
     actual = {p.name for p in directory.iterdir()}
     require(actual == expected, 'Distribution assets are missing or unexpected')

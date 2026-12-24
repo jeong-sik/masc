@@ -37,7 +37,14 @@ val owner : Wire_models_write.owner -> Say.t
 (** A list of steps, as a sentence names it. *)
 
 val step_of : Wire_models_write.owner -> int -> Say.t
-(** The step at this place of the list, from 0: [「deep」 순서 2번]. *)
+(** A step of the list, counted from 0. *)
+
+val lone_step : Wire_models_write.lone_step -> Say.t
+val place : Wire_models_answer.place -> Say.t option
+
+val places : ?most:int -> Say.t list -> Say.t
+(** Next to each other. Of more than [most], which is 3 unless it is given, the rest
+    are counted. *)
 
 val service : Wire_models.t -> string -> string
 val account : Wire_models.t -> string -> string
@@ -47,12 +54,28 @@ val account : Wire_models.t -> string -> string
 val account_named : Wire_models.t -> string -> (service * account) option
 (** An account by its id, and the service it is of. *)
 
+val scope_of : Wire_models.t -> string -> string option
+(** {!Wire_models.account.scope_id} of the account with this id. *)
+
 val account_of : Wire_models.t -> string -> Say.t
 (** An account with its service, as it is said where neither stands beside it.
     A label that names the service already says enough. *)
 
 val joined : string list -> string
 (** Quoted and next to each other. *)
+
+val spread_over_accounts : Say.t
+(** Of a service that begins with another account for each Keeper. Two Keepers can
+    begin with the same one. *)
+
+val key_left : string -> Say.t
+(** Of an account that is gone, by its label. *)
+
+val only_where_chosen : Say.t
+(** Of an account that is kept aside. *)
+
+val choose_again : Say.t
+(** Said while what was chosen is gone, and nothing else is in its place. *)
 
 val matches : query:string -> string list -> bool
 (** Whether every typed word is somewhere in one of the texts, whatever the
@@ -64,17 +87,26 @@ val without_last : string -> string
 val tokens : int -> string
 (** [272k], [1M], [1.05M]. *)
 
+val to_tokens : int -> string
+(** [272k로], [1M으로], [100 토큰으로]: what a Korean sentence says it becomes. *)
+
 val read_tokens : string -> int option
 (** What a person types for a number of tokens: [200k], [1M], [262,144]. *)
+
+val exact_tokens : int -> string
+(** For a field a person writes in: it reads back as the same number, so 262144
+    is not shortened to [262k]. *)
 
 type clock = {
   now : float;
   tz_offset_sec : int;
 }
 
+val is_today : clock -> float -> bool
+
 val at : clock -> float -> Say.t
-(** A time as it is said now: [14:20], tomorrow with the time, and the date
-    with the time for a later day. *)
+(** A time as it is said now: [14:20], [어제 21:10] or [내일 09:00], and the date
+    with the time for any other day. *)
 
 val ago : clock -> float -> Say.t
 (** When something happened, as it stands before a verb in Korean and after one

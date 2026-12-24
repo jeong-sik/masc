@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
 import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,11 +17,6 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 async function flushUi(ms = 25): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, ms))
-}
-
-function graphqlOp(url: string): string | null {
-  if (!url.includes('/graphql?')) return null
-  return new URL(url, 'http://localhost').searchParams.get('operationName')
 }
 
 function prompt(key: string, overrides: Record<string, unknown> = {}) {
@@ -61,7 +57,7 @@ function serve(
       posts.push({ url, body })
       return answer(body)
     }
-    if (graphqlOp(url) === 'PromptsTabCatalogQuery') {
+    if (graphqlOperation(url, init) === 'PromptsTabCatalogQuery') {
       catalogReads += 1
       return jsonResponse({ data: { prompts: { prompts, heldBack } } })
     }
@@ -299,7 +295,7 @@ describe('Runtime → Prompts', () => {
         wrote = true
         return applied('keeper.worldview', 'override')
       }
-      if (graphqlOp(String(input)) === 'PromptsTabCatalogQuery') {
+      if (graphqlOperation(input, init) === 'PromptsTabCatalogQuery') {
         const catalog = { data: { prompts: { prompts: [prompt('keeper.worldview', wrote ? { effective: 'NEW TEXT', source: 'OVERRIDE' } : {})], heldBack: [] } } }
         return wrote ? new Promise<Response>(resolve => { releaseRead = () => resolve(jsonResponse(catalog)) }) : jsonResponse(catalog)
       }
@@ -371,7 +367,7 @@ describe('Runtime → Prompts', () => {
         wrote = true
         throw new TypeError('Failed to fetch')
       }
-      if (graphqlOp(String(input)) === 'PromptsTabCatalogQuery') {
+      if (graphqlOperation(input, init) === 'PromptsTabCatalogQuery') {
         if (wrote) throw new TypeError('Failed to fetch')
         return jsonResponse({ data: { prompts: { prompts: [prompt('keeper.worldview')], heldBack: [] } } })
       }
@@ -408,7 +404,7 @@ describe('Runtime → Prompts', () => {
         const body = JSON.parse(String(init.body)) as { key: string }
         return applied(body.key, 'override')
       }
-      if (graphqlOp(String(input)) === 'PromptsTabCatalogQuery') {
+      if (graphqlOperation(input, init) === 'PromptsTabCatalogQuery') {
         if (posts === 0) return jsonResponse(catalog())
         return new Promise<Response>(resolve => { held.push(() => resolve(jsonResponse(catalog()))) })
       }
@@ -442,7 +438,7 @@ describe('Runtime → Prompts', () => {
         wrote = true
         return applied('keeper.worldview', 'override')
       }
-      if (graphqlOp(String(input)) === 'PromptsTabCatalogQuery') {
+      if (graphqlOperation(input, init) === 'PromptsTabCatalogQuery') {
         const body = { data: { prompts: { prompts: [prompt('keeper.worldview')], heldBack: [] } } }
         return wrote ? new Promise<Response>(resolve => { releaseRead = () => resolve(jsonResponse(body)) }) : jsonResponse(body)
       }

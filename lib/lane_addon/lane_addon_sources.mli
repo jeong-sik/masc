@@ -3,7 +3,6 @@
     the installer, never dereferenced from package output. *)
 type browser_selection = Live of Browser_lane.client_id
 type source =
-  | Fusion_run of { id : string; run_id : string }
   | Snapshot_file of { id : string; path : string }
   | Msx_capture of { id : string }
   | Dos_capture of { id : string }
@@ -17,7 +16,7 @@ val parse : Yojson.Safe.t -> (source list, string) result
 (** Typed source bindings shared by acquisition and read-only presentation. *)
 val validate : Yojson.Safe.t -> (unit, string) result
 type kind = Snapshot_file_kind | Msx_capture_kind | Dos_capture_kind
-  | Lane_output_kind | Browser_document_kind | Fusion_run_kind
+  | Lane_output_kind | Browser_document_kind
 val kind_of_string : string -> kind option
 val kind_to_string : kind -> string
 (** The wire name of a source kind, as a binding's ["kind"] spells it. *)
@@ -49,7 +48,6 @@ val offers : Lane_id.builtin -> kind list
 (** The source kinds a built-in lane offers a binding. [parse] accepts a
     [browser_document] source only from a Browser Lane backend listed here. *)
 type activity = Tool_completed | Machine_changed of Machine_lane.t | Browser_changed
-  | Fusion_changed of string
 type refresh_interest
 val refresh_interest : Yojson.Safe.t -> (refresh_interest, string) result
 val interested : refresh_interest -> activity -> bool
@@ -89,8 +87,8 @@ type machine_output = {
 (** A completed observation from the attached shared machine worker. *)
 val dependencies : Yojson.Safe.t -> (string list, string) result
 type access = Operator_configuration | Keeper of string | Unauthenticated
-(** Native Fusion reads require the installation's authenticated Keeper owner,
-    or an operator-owned persistent configuration. This value is host-owned. *)
+(** Who a binding is read as: the operator's configuration, one Keeper, or a
+    caller nobody verified. This value is host-owned. *)
 val access_to_json : access -> Yojson.Safe.t
 val host_account_for
   :  access
@@ -101,17 +99,9 @@ val host_account_for
     a Keeper as its turn ({!Runtime_account_access.keeper_tool_request}), and a
     caller with neither is refused. *)
 val access_of_json : Yojson.Safe.t -> (access, string) result
-val fusion_owner : access:access -> run_id:string -> (string, string) result
-(** Read the authoritative registry owner only after the same Fusion access
-    check used for acquisition. Unknown and foreign runs share one denial. *)
-val fusion_run_keeper : run_id:string -> (string, string) result
-(** Read the authoritative Keeper owner of [run_id] from the global Fusion
-    registry without the single-user [access] gate, for callers that immediately
-    judge the returned Keeper via {!Keeper_access}. *)
 val authorize : ?workspace:string -> access:access -> Yojson.Safe.t -> (unit, string) result
-(** Reject unowned native Fusion bindings and non-operator [snapshot_file] paths
-    outside [workspace] before attaching. Acquisition repeats the check before
-    capturing any evidence. *)
+(** Reject non-operator [snapshot_file] paths outside [workspace] before
+    attaching. Acquisition repeats the check before capturing any evidence. *)
 val acquire : access:access -> store:Lane_addon_store.t -> package:Lane_addon_types.package ->
   resolve_machine_output:(Machine_lane.t -> (machine_output, string) result) ->
   resolve_lane_output:(installation_id:string -> (lane_output, string) result) ->

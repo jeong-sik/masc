@@ -23,9 +23,9 @@ const worldFact = {
   revision: 3,
   updated_seq: 217,
 }
-const worldLabel = '답변 당시 월드 메모리'
-const currentWorldLink = '현재 월드 메모리에서 같은 기록 보기'
-const automaticWorldLabel = '답변에 자동 포함된 월드 메모리'
+const worldLabel = '답변 당시 공유 기억'
+const currentWorldLink = '현재 공유 기억에서 같은 기록 보기'
+const automaticWorldLabel = '답변에 자동 포함된 공유 기억'
 const secondWorldFact = {
   fact_id: 'wf-' + 'c'.repeat(24), claim: '공용 검수는 두 번 진행합니다.', revision: 1, updated_seq: 156,
 }
@@ -239,10 +239,10 @@ describe('captured World Memory input evidence', () => {
     fireEvent.click(view.getByRole('button', { name: worldLabel }))
     const toggle = await view.findByRole('button', { name: '형성 기록', description: worldFact.claim })
     expect(request).toHaveBeenCalledTimes(1)
-    expect(view.queryByRole('list', { name: '월드 메모리 형성 연대기' })).toBeNull()
+    expect(view.queryByRole('list', { name: '공유 기억 형성 연대기' })).toBeNull()
     toggle.focus()
     fireEvent.click(toggle)
-    const list = await view.findByRole('list', { name: '월드 메모리 형성 연대기' })
+    const list = await view.findByRole('list', { name: '공유 기억 형성 연대기' })
     const [first, promotion, captured, later] = within(list).getAllByRole('listitem')
     expect(first?.textContent).toContain('최초 기록 · 버전 1')
     expect(first?.textContent).toContain('Keeper ember')
@@ -276,7 +276,7 @@ describe('captured World Memory input evidence', () => {
     })
     toggle.focus()
     fireEvent.click(toggle)
-    expect(view.queryByRole('list', { name: '월드 메모리 형성 연대기' })).toBeNull()
+    expect(view.queryByRole('list', { name: '공유 기억 형성 연대기' })).toBeNull()
     expect(document.activeElement).toBe(toggle)
     expect(view.getByRole('link', { name: currentWorldLink }).getAttribute('href'))
       .toBe(`#/knowledge/memory?claim=${worldFact.fact_id}&claim_revision=${worldFact.revision}&claim_seq=${worldFact.updated_seq}`)
@@ -300,7 +300,7 @@ describe('captured World Memory input evidence', () => {
     fireEvent.click(view.getByRole('button', { name: worldLabel }))
     fireEvent.click(await view.findByRole('button', { name: '형성 기록' }))
     expect(await view.findByText('형성 기록을 읽지 못했습니다.')).toBeTruthy()
-    expect(view.queryByRole('list', { name: '월드 메모리 형성 연대기' })).toBeNull()
+    expect(view.queryByRole('list', { name: '공유 기억 형성 연대기' })).toBeNull()
     expect(within(view.getByRole('region', { name: worldLabel })).getByText(worldFact.claim)).toBeTruthy()
   })
 
@@ -367,7 +367,7 @@ describe('captured World Memory input evidence', () => {
     fireEvent.click(view.getByRole('button', { name: worldLabel }))
     fireEvent.click(await view.findByRole('button', { name: '형성 기록' }))
     expect(await view.findByText('이 기억의 형성 기록을 확인할 수 없습니다.')).toBeTruthy()
-    expect(view.queryByRole('list', { name: '월드 메모리 형성 연대기' })).toBeNull()
+    expect(view.queryByRole('list', { name: '공유 기억 형성 연대기' })).toBeNull()
     expect(within(view.getByRole('region', { name: worldLabel })).getByText(worldFact.claim)).toBeTruthy()
   })
 
@@ -381,7 +381,7 @@ describe('captured World Memory input evidence', () => {
     const view = render(html`<${KeeperInputPartContent} ...${capturedWorld()} capturedReply=${capturedReply} />`)
     fireEvent.click(view.getByRole('button', { name: worldLabel }))
     fireEvent.click(await view.findByRole('button', { name: '형성 기록' }))
-    const list = await view.findByRole('list', { name: '월드 메모리 형성 연대기' })
+    const list = await view.findByRole('list', { name: '공유 기억 형성 연대기' })
     const [captured, changed, reversal, promotion] = within(list).getAllByRole('listitem')
     expect(captured?.textContent).not.toContain(worldFact.claim)
     expect(changed?.textContent).toContain(edited.claim)
@@ -397,7 +397,7 @@ describe('captured World Memory input evidence', () => {
     const view = render(html`<${KeeperInputPartContent} ...${capturedWorld()} capturedReply=${capturedReply} />`)
     fireEvent.click(view.getByRole('button', { name: worldLabel }))
     fireEvent.click(await view.findByRole('button', { name: '형성 기록' }))
-    const list = await view.findByRole('list', { name: '월드 메모리 형성 연대기' })
+    const list = await view.findByRole('list', { name: '공유 기억 형성 연대기' })
     const [first, anchor, after] = within(list).getAllByRole('listitem')
     expect(first?.querySelector('details')).toBeNull()
     expect(anchor?.getAttribute('aria-current')).toBe('true')
@@ -426,7 +426,7 @@ describe('captured World Memory input evidence', () => {
     expect(attempts[1]?.signal.aborted).toBe(true)
     for (const attempt of attempts) attempt.resolve(worldHistoryProof())
     expect(view.getByRole('button', { name: worldLabel }).getAttribute('aria-expanded')).toBe('false')
-    expect(view.queryByRole('list', { name: '월드 메모리 형성 연대기' })).toBeNull()
+    expect(view.queryByRole('list', { name: '공유 기억 형성 연대기' })).toBeNull()
   })
 
   it.each([
@@ -505,7 +505,7 @@ describe('automatic World Memory recall in a captured reply', () => {
     })
     vi.stubGlobal('fetch', request)
     const view = render(html`<${KeeperProviderInputParts} snapshot=${snapshot} />`)
-    expect(view.queryByText('월드 메모리가 포함된 시스템 컨텍스트')).toBeNull()
+    expect(view.queryByText('공유 기억이 포함된 시스템 컨텍스트')).toBeNull()
     view.rerender(html`
       <div>
         <${KeeperCapturedAutomaticMemory} snapshot=${snapshot} />
@@ -513,8 +513,8 @@ describe('automatic World Memory recall in a captured reply', () => {
       </div>
     `)
     const [regular, marked] = view.getAllByTestId('keeper-prompt-part') as HTMLDetailsElement[]
-    expect(within(regular!).queryByText('월드 메모리가 포함된 시스템 컨텍스트')).toBeNull()
-    expect(within(marked!).getByText('월드 메모리가 포함된 시스템 컨텍스트')).toBeTruthy()
+    expect(within(regular!).queryByText('공유 기억이 포함된 시스템 컨텍스트')).toBeNull()
+    expect(within(marked!).getByText('공유 기억이 포함된 시스템 컨텍스트')).toBeTruthy()
     expect(within(marked!).getByText('2개')).toBeTruthy()
     expect(view.getByRole('heading', { name: '모델 입력에 포함된 기억' })).toBeTruthy()
     const disclosure = view.getByRole('button', { name: automaticWorldLabel })

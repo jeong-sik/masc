@@ -5,14 +5,13 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 
-(* List sizes and validated positive limits are machine integers at the OCaml
-   boundary. The planner never allocates beyond those input bounds. *)
+(* List sizes are machine integers at the OCaml boundary. The planner never
+   allocates beyond those input bounds. *)
 Extract Inductive nat => int [ "0" "Stdlib.Int.succ" ]
   "(fun z s n -> if n = 0 then z () else s (n - 1))".
 Extract Inlined Constant PeanoNat.Nat.eqb => "(=)".
 Extract Inlined Constant PeanoNat.Nat.leb => "(<=)".
 Extract Inlined Constant PeanoNat.Nat.max => "Stdlib.Int.max".
-Extract Inlined Constant PeanoNat.Nat.min => "Stdlib.Int.min".
 Extract Inlined Constant PeanoNat.Nat.ltb => "(<)".
 (* Without extraction optimization, scalar dependencies of testbit would
    otherwise leave recursive unary arithmetic in the generated module. *)
@@ -36,7 +35,6 @@ Extract Inlined Constant List.fold_left =>
   "(fun f rows seed -> Stdlib.List.fold_left f seed rows)".
 
 Extraction "tool_batch_laws.ml"
-  effective_limit
   collect_edge
   Resource.claims_conflict
   Resource.conflict

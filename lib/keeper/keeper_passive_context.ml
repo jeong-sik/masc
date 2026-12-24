@@ -47,7 +47,6 @@ let quoting_operation (message : Keeper_chat_store.chat_message) =
      | Operation operation_id -> Some operation_id
      | Operation_checkpoint _
      | Operation_native _
-     | Fusion_run _
      | Workspace_message _
      | Connector_message _
      | Approval_lifecycle _

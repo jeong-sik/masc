@@ -12,7 +12,7 @@ val snapshot_read :
   ?include_summary_fields:bool ->
   ?lightweight_summary:bool ->
   audience:Dashboard_projection_read.audience ->
-  'a context -> Dashboard_projection_cache.snapshot_read
+  'a context -> Operator_control_snapshot.snapshot_read
 
 val snapshot_json :
   ?read_policy:Dashboard_projection_read.t ->
@@ -36,15 +36,15 @@ val action_json :
   Yojson.Safe.t ->
   (Yojson.Safe.t, string) result
 
-val judgment_write_json :
-  'a context -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
+type confirm_error =
+  | Policy_rejected of string
+  | Request_rejected of string
 
-val judgment_latest_json :
-  'a context -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
+val confirm_error_to_string : confirm_error -> string
 
 val confirm_json :
   ?actor:actor ->
   ?keeper_caller:Keeper_access.caller ->
   float Eio.Time.clock_ty context ->
   Yojson.Safe.t ->
-  (Yojson.Safe.t, string) result
+  (Yojson.Safe.t, confirm_error) result

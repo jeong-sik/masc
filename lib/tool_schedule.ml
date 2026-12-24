@@ -776,6 +776,9 @@ let schedule_request_json ?last_wake (request : Schedule_domain.schedule_request
   in
   match Schedule_domain.schedule_request_to_yojson request with
   | `Assoc fields ->
+    let fields = List.map (function
+      | "payload", payload -> "payload", Schedule_payload_projection.public_payload_json payload
+      | field -> field) fields in
     `Assoc
       (fields
        @ [ ( "due_at_iso"

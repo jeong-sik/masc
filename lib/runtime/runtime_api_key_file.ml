@@ -81,17 +81,21 @@ type read_error =
   | Key_missing
   | Key_unreadable of unreadable
 
+let read_error_of_file_error = function
+  | Missing -> Key_missing
+  | Relative_path -> Key_unreadable Path_not_absolute
+  | Not_an_owned_regular_file -> Key_unreadable Not_a_regular_file
+  | Not_private -> Key_unreadable Open_to_others
+  | Empty | Control_character | Json_document -> Key_unreadable Not_a_key
+;;
+
 let read path =
   match read_file path with
   | Ok content ->
     (match key_of_string content with
      | Some key -> Ok key
      | None -> Error (Key_unreadable Not_a_key))
-  | Error Missing -> Error Key_missing
-  | Error Relative_path -> Error (Key_unreadable Path_not_absolute)
-  | Error Not_an_owned_regular_file -> Error (Key_unreadable Not_a_regular_file)
-  | Error Not_private -> Error (Key_unreadable Open_to_others)
-  | Error (Empty | Control_character | Json_document) -> Error (Key_unreadable Not_a_key)
+  | Error error -> Error (read_error_of_file_error error)
 ;;
 
 let read_error_code = function

@@ -1180,8 +1180,6 @@ export function formatWaitingSourceLabel(source: string): string {
     case 'approval_count':
     case 'approval_detail':
       return '승인 대기'
-    case 'fusion_running':
-      return '퓨전 실행'
     case 'schedule_waiting':
       return '예약 대기'
     case 'owner_shutdown':

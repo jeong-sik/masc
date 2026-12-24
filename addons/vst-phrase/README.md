@@ -3,8 +3,9 @@
 The native score companion selects and loads the user's VST3 instruments,
 renders the selected score tracks to MIDI and WAV, and starts the local audio
 player. This worker reads its latest `snapshot.json` through the generic
-`snapshot_file` input. VST binaries, licenses and editors stay on the audio host.
-The container has no audio device, native VST runtime or network access.
+`snapshot_file` input. VST binaries, licenses and editors stay with the companion.
+The worker is `masc-addon-worker vst-phrase`, a host process. The host reads the
+file and hands it over; the worker opens no file and uses no network.
 
 Install the viewer and its VST host with `scripts/install-alphatex.sh`
 (Python 3.12+). In the TUI, open `/score`, press Space or `i`,
@@ -12,8 +13,11 @@ select a VST, then select its default state or a saved `.vstpreset`. Press `e`
 in the preset menu to open the instrument's own factory browser and close its
 window to save that complete sound. `l` repeats, Space pauses/resumes, `s` stops.
 
-Use the installation declaration in
+The masc server carries this package. Use the installation declaration in
 `docs/examples/lane-addons/vst-phrase.toml` after replacing its snapshot path.
+An installation that ran the container keeps its `id`: replace its
+`manifest_path` line with `package = "vst-phrase"` and keep
+`operator_authority = true`.
 On macOS the default is `~/Library/Application Support/masc/vst/snapshot.json`;
 elsewhere it is `$XDG_STATE_HOME/masc/vst/snapshot.json` (default
 `~/.local/state/masc/vst/snapshot.json`). `--state-dir` overrides the companion's
@@ -38,7 +42,5 @@ references that file and the retained MIDI with their render hashes.
 `export_failed` retains the requested destination and error without claiming a
 published WAV. An export does not start or acknowledge an audio player.
 
-Build the image through the repository's permitted Lane image CI and retain its
-exact source SHA and image ID separately from the stdio tests. The manifest alone
-does not establish an installed or running worker. No Steinberg or other vendor
-binary, factory preset, license or sample library is redistributed.
+No Steinberg or other vendor binary, factory preset, license or sample library is
+redistributed.

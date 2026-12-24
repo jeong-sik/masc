@@ -876,7 +876,8 @@ export function TopBar(): ReactElement {
         </details>
       `}
       ${!tabsInBar && mobileSubtabs}
-      ${keeperDetail && route.entityId && (() => {
+      ${mobile && keeperDetail && route.entityId && (() => {
+        // A wider screen draws this bar in the Keeper's own header (keeper-detail-tabs.ts).
         const entityId = route.entityId
         const activeTab = parseKeeperEntityTab(route.entityTab)
         const activeGroup = keeperNavGroupOf(activeTab)

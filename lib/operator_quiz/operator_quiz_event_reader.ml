@@ -6,12 +6,6 @@ open Operator_quiz_event
 let ( let* ) = Result.bind
 let refuse text = Error (`Log_error text)
 
-let all read items =
-  let rec go done_ = function
-    | [] -> Ok (List.rev done_)
-    | item :: rest -> let* item = read item in go (item :: done_) rest in
-  go [] items
-
 let rec each check = function
   | [] -> Ok ()
   | value :: rest -> let* () = check value in each check rest
@@ -41,7 +35,7 @@ let an_array value label =
 let session_opened fields =
   let get = Field.get fields in
   let* grants = match get "grants" with
-    | `List (_ :: _ as grants) -> all Grant.of_json grants
+    | `List (_ :: _ as grants) -> Masc_result_list.map Grant.of_json grants
     | `List [] | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
       refuse "session_opened.grants must be a non-empty array" in
   let* () = match Json.repeated (List.map (fun (grant : Grant.t) -> grant.source_id) grants) with
@@ -87,7 +81,7 @@ let posed fields =
   let* item_id = Field.text (get "item_id") "item_id" in
   let* topic = Field.text (get "topic") "topic" in
   let* key = Key.of_json (get "key") in
-  let* sources = all Source.of_json sources in
+  let* sources = Masc_result_list.map Source.of_json sources in
   Ok (Posed { session_id; ask_id; question_id; item_id; topic; question; key; sources })
 
 let answer_received fields =
@@ -95,7 +89,7 @@ let answer_received fields =
   let* answers = an_array (get "answers") "answer_received.answers" in
   let* responder = kept_object (get "responder") "answer_received.responder" in
   let* ask_id = Field.text (get "ask_id") "ask_id" in
-  let* answers = all Answer.of_json answers in
+  let* answers = Masc_result_list.map Answer.of_json answers in
   let* answered_at = Field.number (get "answered_at") "answered_at" in
   Ok (Answer_received { ask_id; answers; responder; answered_at })
 

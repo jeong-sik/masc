@@ -900,7 +900,7 @@ let binding_for_fragment ~(resolution : Keeper_event_queue.hitl_resolution) frag
       ; "input_kind", `String input_kind; "input_fingerprint", `String input_fingerprint ] in
     Keeper_chat_delivery_identity.approval_input_binding
       ~approval_id:resolution.approval_id
-      ~input_fingerprint:(Agent_core_sha256.hex (Yojson.Safe.to_string source)))
+      ~input_fingerprint:(Agent_core_sha256.digest_string (Yojson.Safe.to_string source)))
 ;;
 
 let bind_model_fragment ~resolution fragment =

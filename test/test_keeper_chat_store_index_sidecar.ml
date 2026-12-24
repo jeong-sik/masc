@@ -24,8 +24,10 @@ let operation name = D.Operation (request name)
 let turn_ref n = Ids.Turn_ref.make ~trace_id:"trace-index-sidecar" ~absolute_turn:n
 let turn n = D.Autonomous_turn (turn_ref n)
 
-let binding approval fill =
-  unwrap (D.approval_input_binding ~approval_id:approval ~input_fingerprint:(String.make 64 fill))
+let binding approval input =
+  unwrap
+    (D.approval_input_binding ~approval_id:approval
+       ~input_fingerprint:(Agent_core_sha256.digest_string input))
 ;;
 
 let provenance delivery_key transcript_slot = { D.delivery_key; transcript_slot }
@@ -83,10 +85,10 @@ let pool =
       (fun n ->
          let key = turn n in
          [ line
-             ~provenance:(provenance key (Autonomous_input_binding [ binding "approval-x" 'a' ]))
+             ~provenance:(provenance key (Autonomous_input_binding [ binding "approval-x" "a" ]))
              ~turn:n ~id:(Printf.sprintf "bx-%d" n) ~role:"system" ""
          ; line
-             ~provenance:(provenance key (Autonomous_input_binding [ binding "approval-y" 'b' ]))
+             ~provenance:(provenance key (Autonomous_input_binding [ binding "approval-y" "b" ]))
              ~turn:n ~id:(Printf.sprintf "by-%d" n) ~role:"system" ""
          ; line
              ~provenance:
@@ -120,7 +122,7 @@ let asked_provenances =
   @ List.concat_map
       (fun n ->
          let key = turn n in
-         [ provenance key (Autonomous_input_binding [ binding "approval-x" 'a' ])
+         [ provenance key (Autonomous_input_binding [ binding "approval-x" "a" ])
          ; provenance key (tool_call ~execution_id:(Printf.sprintf "auto-%d" n) ~ordinal:0)
          ; provenance key (tool_call ~execution_id:"auto-other" ~ordinal:1)
          ])
@@ -135,7 +137,7 @@ let asked_row_ids =
 let asked_input_bindings =
   List.concat_map
     (fun key ->
-       [ key, [ binding "approval-x" 'a' ]; key, [ binding "approval-y" 'b' ] ])
+       [ key, [ binding "approval-x" "a" ]; key, [ binding "approval-y" "b" ] ])
     [ turn 1; turn 2; turn 3; operation "a" ]
 ;;
 

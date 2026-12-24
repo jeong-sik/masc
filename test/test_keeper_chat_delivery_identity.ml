@@ -62,7 +62,7 @@ let test_approval_lifecycle_roundtrip () =
 
 let test_transcript_slot_roundtrip () =
   let binding = Identity.approval_input_binding ~approval_id:"approval-a"
-      ~input_fingerprint:(String.make 64 'a') |> expect_ok in
+      ~input_fingerprint:(Agent_core_sha256.digest_string "approval input") |> expect_ok in
   let slots =
     [ Identity.Accepted_user
     ; Identity.Tool_call

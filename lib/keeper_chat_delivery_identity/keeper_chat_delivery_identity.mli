@@ -11,13 +11,13 @@ end
 
 type approval_input_binding = private
   { approval_id : Request_id.t
-  ; input_fingerprint : string
+  ; input_fingerprint : Agent_core_sha256.t
   }
 (** Identity of one prepared canonical approval input. The fingerprint does
     not attest provider acceptance, checkpoint persistence or wire bytes. *)
 
 val approval_input_binding :
-  approval_id:string -> input_fingerprint:string ->
+  approval_id:string -> input_fingerprint:Agent_core_sha256.t ->
   (approval_input_binding, string) result
 
 val validate_approval_input_bindings : approval_input_binding list -> (unit, string) result

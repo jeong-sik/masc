@@ -1084,6 +1084,51 @@ let test_append_turn_redacts_projected_secrets () =
       Alcotest.(check bool) "redaction marker present" true
         (String_util.contains_substring rendered "[REDACTED]"))
 
+(* The value is fake. No projected secret holds it and it has no known token
+   shape: only its place in the command says that it is a secret. *)
+let test_append_turn_masks_the_secrets_of_a_command () =
+  let base_dir = temp_base_path "keeper-chat-store-command-secret" in
+  Fun.protect
+    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    (fun () ->
+      let keeper_name = "keeper-chat-command-secret" in
+      let value = "not-a-real-value" in
+      let args shown =
+        `Assoc
+          [ "command", `String ("DB_PASSWORD=" ^ shown ^ " tool --password " ^ shown ^ " && echo after")
+          ; "argv", `List [ `String "tool"; `String "--password"; `String shown; `String "run" ]
+          ; "timeout_sec", `Float 1.5
+          ; "run_in_background", `Bool false
+          ; "nested", `Assoc [ "count", `Int 3; "none", `Null; "text", `String "줄 1\n\"줄 2\"" ]
+          ]
+      in
+      K.append_turn ~base_dir ~keeper_name ~user_content:"run it" ~user_attachments:[]
+        ~tool_calls:
+          [ { K.call_id = "toolu_1"; execution_id = None; call_name = "Execute"
+            ; args = Yojson.Safe.to_string (args value) } ]
+        ~assistant_content:"done"
+        ~blocks:
+          [ B.Trace
+              { trace =
+                  [ B.Trace_tool
+                      { name = "Execute"; tool_call_id = Some "toolu_1"; execution_id = None
+                      ; status = Some B.Trace_tool_ok; dur = None; args = Some (args value)
+                      ; result = None; ts = None; agent_core_block_index = None } ]
+              ; omitted = 0 } ]
+        ();
+      let raw = read_file (chat_path ~base_dir ~keeper_name) in
+      Alcotest.(check bool) "the value is not in the file" false
+        (String_util.contains_substring raw value);
+      let json = Alcotest.testable (Yojson.Safe.pretty_print ~std:false) Yojson.Safe.equal in
+      let messages = K.load ~base_dir ~keeper_name in
+      let row role = List.find (fun (m : K.chat_message) -> K.Role.equal m.role role) messages in
+      Alcotest.check json "only the value of the tool row differs" (args "[REDACTED]")
+        (Yojson.Safe.from_string (row K.Role.Tool).K.content);
+      match (row K.Role.Assistant).K.blocks with
+      | Some [ B.Trace { trace = [ B.Trace_tool { args = Some stored; _ } ]; _ } ] ->
+        Alcotest.check json "only the value of the trace step differs" (args "[REDACTED]") stored
+      | Some _ | None -> Alcotest.fail "expected one trace step with arguments")
+
 (* #28925 gap 2: the GitHub CLI credential lives in
    [.masc/keepers/<name>/github-cli/hosts.yml], outside the generic secret
    projection roots, so the plain [snapshot] never captured it. The token
@@ -5264,6 +5309,8 @@ let () =
             test_direct_owner_context_excludes_connector_turns;
           Alcotest.test_case "append_turn redacts projected secrets" `Quick
             test_append_turn_redacts_projected_secrets;
+          Alcotest.test_case "append_turn masks the secrets of a command" `Quick
+            test_append_turn_masks_the_secrets_of_a_command;
           Alcotest.test_case "append_turn redacts github hosts.yml token"
             `Quick test_append_turn_redacts_github_hosts_token;
           Alcotest.test_case "github hosts secret file is the keeper runtime one"

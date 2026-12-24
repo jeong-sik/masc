@@ -187,6 +187,7 @@ type usage_window_kind =
 type usage_window_role =
   | Role_gates_model_calls
   | Role_counts_other_use
+  | Role_display_only_credit
   | Role_unclassified_limit
 
 type usage_window_source =
@@ -266,22 +267,13 @@ type account_usage = {
 
 type provider_usage_windows = { accounts : account_usage list }
 
-let is_display_only_booster_credit (w : usage_window) =
-  match w.role with
-  | Role_counts_other_use -> (
-      match w.kind with
-      | Window_provider_label s ->
-          String.equal
-            (String.lowercase_ascii (String.trim s))
-            "booster credit balance"
-      | Window_five_hour | Window_seven_day | Window_duration_minutes _ -> false)
-  | Role_gates_model_calls | Role_unclassified_limit -> false
-
 let has_active_plan_window ~is_elapsed windows =
   List.exists
     (fun (w : usage_window) ->
       match w.role with
-      | Role_counts_other_use | Role_unclassified_limit -> false
+      | Role_counts_other_use | Role_display_only_credit
+      | Role_unclassified_limit ->
+          false
       | Role_gates_model_calls -> (
           match w.utilization with
           | Util_fraction f -> is_elapsed w || (Float.is_finite f && f < 1.0)
@@ -329,7 +321,9 @@ let spent_gating_windows ~is_spent windows =
       (fun (w : usage_window) ->
         match w.role with
         | Role_gates_model_calls -> true
-        | Role_counts_other_use | Role_unclassified_limit -> false)
+        | Role_counts_other_use | Role_display_only_credit
+        | Role_unclassified_limit ->
+            false)
       windows
   in
   let antigravity, other =
@@ -382,7 +376,9 @@ let classify_account_cost_state ?now_unix = function
             if is_elapsed w then false
             else
               match w.role, w.utilization with
-              | (Role_counts_other_use | Role_unclassified_limit), _ -> false
+              | ( Role_counts_other_use | Role_display_only_credit
+                | Role_unclassified_limit ), _ ->
+                  false
               | Role_gates_model_calls, Util_usd { used; limit = Some lim } ->
                   used >= lim
               | Role_gates_model_calls,
@@ -401,13 +397,20 @@ let classify_account_cost_state ?now_unix = function
             else
               match w.utilization with
               | Util_credit_balance { currency; total; remaining }
-                when Float.is_finite remaining && remaining > 0.0 ->
-                  if plan_spent && is_display_only_booster_credit w then None
+                when Float.is_finite remaining && remaining > 0.0 -> (
+                  let excluded =
+                    match w.role with
+                    | Role_display_only_credit -> plan_spent
+                    | Role_gates_model_calls | Role_counts_other_use
+                    | Role_unclassified_limit ->
+                        false
+                  in
+                  if excluded then None
                   else
                     Some
                       ( Format_val.canonicalize_currency currency
                       , total
-                      , remaining )
+                      , remaining ))
               | Util_credit_balance _ | Util_usd _ | Util_fraction _
               | Util_percent _ | Util_credit_unlimited | Util_credit_overage _
               | Util_credit_retracted ->
@@ -492,7 +495,9 @@ let classify_account_cost_state ?now_unix = function
         List.exists
           (fun (w : usage_window) ->
             match w.role, w.utilization with
-            | (Role_counts_other_use | Role_unclassified_limit), _ -> false
+            | ( Role_counts_other_use | Role_display_only_credit
+              | Role_unclassified_limit ), _ ->
+                false
             | Role_gates_model_calls, (Util_fraction _ | Util_percent _) -> true
             | Role_gates_model_calls,
               ( Util_credit_unlimited | Util_credit_overage _
@@ -605,6 +610,7 @@ let usage_role_of_accounts_graphql :
     Accounts_gql.window_role -> usage_window_role = function
   | Accounts_gql.Gates_model_calls -> Role_gates_model_calls
   | Accounts_gql.Counts_other_use -> Role_counts_other_use
+  | Accounts_gql.Display_only_credit -> Role_display_only_credit
   | Accounts_gql.Unclassified_limit -> Role_unclassified_limit
 
 let usage_window_kind_of_accounts_graphql :

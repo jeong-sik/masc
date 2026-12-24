@@ -16,6 +16,49 @@ type exact_slot_kind = Runtime_schema.exact_slot_kind =
   | Exact_cli
 [@@deriving enumerate]
 
+(** Whether a runtime's model and effort declaration can be assigned to an
+    add-on review panel, derived from the server model catalog
+    ([packages/agent_core/models.toml]) and service declarations
+    ([config/model-services.toml]). *)
+type review_model_status =
+  | Review_eligible
+  | Review_model_unspecified
+  | Review_model_unsupported
+  | Review_effort_invalid
+[@@deriving enumerate]
+
+val review_model_status_to_wire : review_model_status -> string
+
+type review_model =
+  { model_identity : string
+        (** Canonical base model ID for single-vote deduplication across
+            effort variants, derived from the model catalog and
+            {!Llm_provider.Reasoning_effort}. *)
+  ; display_label : string
+        (** Server-projected display label for this runtime's model and
+            effective effort. *)
+  ; effective_effort : string option
+        (** Effective reasoning effort resolved from any catalog effort suffix
+            on the model ID, the model binding's effort, or the ACP provider's
+            default effort ({!Runtime_acp_client.resolve_effective_effort}). *)
+  ; is_antigravity : bool
+        (** Whether this runtime uses the Antigravity ACP driver. *)
+  ; status : review_model_status
+  }
+
+(** A catalog model family whose effort-suffixed model IDs (including
+    historical or retired effort levels) map to one canonical
+    [family_model_identity] for review-panel single-vote checks. *)
+type review_model_family =
+  { family_model_identity : string
+  ; family_variant_model_ids : string list
+  }
+
+type review_model_catalog =
+  { families : review_model_family list
+  ; unspecified_models : string list
+  }
+
 type runtime =
   { runtime_id : string
   ; provider : string
@@ -33,6 +76,10 @@ type runtime =
   ; exact_slot_kind : exact_slot_kind
   ; is_local : bool
   ; credential_state : Runtime_credential_state.t
+  ; credential_ready : bool
+        (** Whether an operator lane can call this runtime without a person's
+            per-turn credential ({!Runtime_credential_state.is_operator_ready}). *)
+  ; review_model : review_model
   ; supports_image_input : bool
   ; supports_image_output : bool
   ; image_output_contract : Llm_provider.Capabilities.image_output_contract
@@ -101,6 +148,7 @@ type 'registry projection =
   ; media : Runtime_schema.media_overrides
   ; exact_lanes : 'registry
   ; assignments : assignment list
+  ; review_model_catalog : review_model_catalog
   }
 
 type t = exact_lanes projection

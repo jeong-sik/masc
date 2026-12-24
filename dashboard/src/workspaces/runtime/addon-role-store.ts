@@ -2,13 +2,20 @@ import {
   fetchRuntimeTomlConfig, previewRuntimeTomlConfig, RuntimeTomlRevisionConflict,
   RuntimeTomlSaveRejected, saveRuntimeTomlConfig,
 } from '../../api/dashboard-runtime'
+import { resourceCache } from '../../core/resource-cache'
 import { announceRuntimeTomlWriteUncertain, runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 import { isJsonRecord } from '../../lib/wire-decode'
 import { modulesOf, rackOf, type RackModule } from './addon-rack'
 import { fetchLaneAddonsRelay } from './lane-addons-relay'
-import { isServingWorker, loadRuntimeResolved, type RuntimeResolvedPayload } from './types'
-import { assignment, blockedReason, decodePanel, manualRoles, samePlan, type Distribution, type ReviewPanel, type ReviewPlan, type RoleRuntime } from './addon-role-plan'
-import { antigravityClients, clientsNeedingAccountLimit, missingLimits, readRoles, sameSlots, writeRoles, RoleError, type RoleRoute } from './addon-role-toml'
+import {
+  isServingWorker, loadRuntimeResolved, RUNTIME_RESOLVED_KEY, RUNTIME_RESOLVED_NOTICES,
+  RUNTIME_RESOLVED_TTL_MS, type RuntimeResolvedPayload, type RuntimeReviewModelFamily,
+} from './types'
+import {
+  assignment, blockedReason, buildModelIdentityIndex, decodePanel, manualRoles, samePlan,
+  type Distribution, type ModelIdentityIndex, type ReviewPanel, type ReviewPlan, type RoleRuntime,
+} from './addon-role-plan'
+import { clientsNeedingAccountLimit, missingLimits, readRoles, sameSlots, writeRoles, RoleError, type RoleRoute } from './addon-role-toml'
 import { callOperator, currentAdmin } from './addon-operator'
 
 export { currentAdmin }
@@ -31,6 +38,9 @@ export interface RoleSnapshot {
   readonly panel: ReviewPanel
   readonly routes: ReadonlyMap<string, RoleRoute>
   readonly catalog: readonly RoleRuntime[]
+  readonly reviewModelFamilies: readonly RuntimeReviewModelFamily[]
+  readonly identities: ModelIdentityIndex
+  readonly unspecifiedModels: ReadonlySet<string>
   readonly admitted: ReadonlyMap<string, readonly string[]>
 }
 
@@ -55,24 +65,45 @@ async function operator(session: Session, body: Record<string, unknown>) {
   return result
 }
 
-async function panelFor(session: Session, save?: { expected_revision: string; plan: ReviewPlan }): Promise<ReviewPanel> {
+async function rawPanelFor(session: Session, save?: { expected_revision: string; plan: ReviewPlan }): Promise<unknown | null> {
   if (!save) {
     const { schema } = await operator(session, { mode: 'describe' })
     const tool = isJsonRecord(schema) && isJsonRecord(schema.properties) ? schema.properties.tool : undefined
     if (!isJsonRecord(tool) || !Array.isArray(tool.enum) || !tool.enum.includes('review_panel_v1')) {
-      return manualRoles(session.target.outputs)
+      return null
     }
   }
   const reply = await operator(session, { mode: 'invoke', arguments: {
     tool: 'review_panel_v1', arguments: save ? { operation: 'save', ...save } : { operation: 'read' },
   } })
   if (reply.status !== 'confirmed') throw new RoleError('플러그인에서 팀 구성을 확인하지 못했습니다. 다시 읽어 주세요.')
-  return decodePanel(reply.result, session.target.outputs)
+  return reply.result
+}
+
+function reviewCatalogOf(resolved: RuntimeResolvedPayload) {
+  const catalog = resolved.review_model_catalog
+  if (!catalog) stale()
+  const reviewModelFamilies = catalog.families
+  const unspecifiedModels = new Set(catalog.unspecified_models.map(m => m.trim().toLowerCase()))
+  const identities = buildModelIdentityIndex(reviewModelFamilies, resolved.runtimes)
+  return { reviewModelFamilies, unspecifiedModels, identities }
 }
 
 /** Titles for Patchbay signals do not require the administrator's raw runtime file. */
 export async function loadOutputLabels(session: Session) {
-  return (await panelFor(session)).outputs
+  const [raw, resolved] = await Promise.all([
+    rawPanelFor(session),
+    resourceCache.fetch<RuntimeResolvedPayload>(RUNTIME_RESOLVED_KEY, loadRuntimeResolved, {
+      ttlMs: RUNTIME_RESOLVED_TTL_MS,
+      topics: RUNTIME_RESOLVED_NOTICES,
+      reason: 'mount',
+    }),
+  ])
+  assertActive(session)
+  if (raw === null) return manualRoles(session.target.outputs).outputs
+  if (resolved.kind !== 'value') stale()
+  const { identities, unspecifiedModels } = reviewCatalogOf(resolved.data)
+  return decodePanel(raw, session.target.outputs, identities, unspecifiedModels).outputs
 }
 
 async function confirmInstallation(session: Session) {
@@ -92,27 +123,37 @@ export async function loadRoles(session: Session): Promise<RoleSnapshot> {
   const generation = runtimeTomlSourceGeneration.peek()
   const check = () => assertActive(session, generation)
   check()
-  const [source, resolved, panel] = await Promise.all([
+  const [source, resolved, rawPanel] = await Promise.all([
     fetchRuntimeTomlConfig({ signal: session.signal, beforeDispatch: check, checkLoaded: true }),
-    loadRuntimeResolved(session.signal), panelFor(session),
+    loadRuntimeResolved(session.signal), rawPanelFor(session),
   ])
   check()
   if (!source.ok || !source.path || !resolved.ok || source.path !== resolved.value.config_path) stale()
   if (!source.matches_loaded_config) {
     throw new RoleError('저장된 런타임 설정과 실행 중인 설정이 다릅니다. 런타임에서 변경 내용을 적용하거나 되돌린 뒤 다시 읽어 주세요.')
   }
-  const agy = antigravityClients(source.source_text)
+  const { reviewModelFamilies, unspecifiedModels, identities } = reviewCatalogOf(resolved.value)
+  const panel = rawPanel === null
+    ? manualRoles(session.target.outputs)
+    : decodePanel(rawPanel, session.target.outputs, identities, unspecifiedModels)
   const needsLimit = clientsNeedingAccountLimit(source.source_text, resolved.value.runtimes)
   const admitted = admittedRoutes(session.target, resolved.value)
+  const catalog: RoleRuntime[] = resolved.value.runtimes.map(rt => {
+    if (!rt.review_model || typeof rt.credential_ready !== 'boolean') stale()
+    return {
+      ...rt,
+      credential_ready: rt.credential_ready,
+      review_model: rt.review_model,
+      needsAccountLimit: needsLimit.has(rt.id),
+    }
+  })
   return {
     path: source.path, revision: source.source_revision, generation, source: source.source_text, panel,
     routes: readRoles(source.source_text, session.target.installationId, session.target.outputs, admitted),
-    catalog: resolved.value.runtimes.map(rt => ({
-      ...rt, agy: agy.has(rt.provider_id), needsAccountLimit: needsLimit.has(rt.id),
-      // Match Runtime_acp_driver.resolve_effective_effort for an exact
-      // review, which has no per-turn override. Never edit the API model ID.
-      declared_reasoning_effort: rt.declared_reasoning_effort ?? agy.get(rt.provider_id) ?? null,
-    })),
+    catalog,
+    reviewModelFamilies,
+    identities,
+    unspecifiedModels,
     admitted,
   }
 }
@@ -143,7 +184,9 @@ export type RolePreview = Awaited<ReturnType<typeof previewRoles>>
 function sameChoices(base: RoleSnapshot, snapshot: RoleSnapshot, proposed: RolePreview) {
   const identity = (rt: RoleRuntime) => [
     rt.model, rt.provider_id, rt.binding_table_key, rt.declared_reasoning_effort, rt.exact_slot_kind, rt.supports_image_input,
-    rt.exact_body_deadline_missing, rt.credential_state, rt.max_output_tokens, rt.is_local, rt.agy,
+    rt.exact_body_deadline_missing, rt.credential_state, rt.credential_ready, rt.max_output_tokens, rt.is_local,
+    rt.review_model.model_identity, rt.review_model.display_label, rt.review_model.effective_effort,
+    rt.review_model.is_antigravity, rt.review_model.status,
   ]
   if (base.panel.singleModelGuard !== snapshot.panel.singleModelGuard) return false
   return proposed.active.every(row => {
@@ -205,7 +248,9 @@ export async function saveRoles(session: Session, base: RoleSnapshot, preview: R
     if (preview.changePanel) {
       check()
       if (!base.panel.revision) stale()
-      const saved = await panelFor(session, { expected_revision: base.panel.revision, plan: preview.plan })
+      const savedRaw = await rawPanelFor(session, { expected_revision: base.panel.revision, plan: preview.plan })
+      if (savedRaw === null) stale()
+      const saved = decodePanel(savedRaw, session.target.outputs, read.identities, read.unspecifiedModels)
       if (!samePlan(saved.plan, preview.plan) || saved.revision === base.panel.revision) stale()
       read = await loadRoles(session)
       if (read.panel.revision !== saved.revision) stale()

@@ -122,6 +122,31 @@ const RuntimeCredentialStateSchema = union([
   literal('unconfigured'),
 ])
 
+const RuntimeReviewModelStatusSchema = union([
+  literal('eligible'),
+  literal('model_unspecified'),
+  literal('model_unsupported'),
+  literal('effort_invalid'),
+])
+
+const RuntimeReviewModelSchema = object({
+  model_identity: string(),
+  display_label: string(),
+  effective_effort: nullable(string()),
+  is_antigravity: boolean(),
+  status: RuntimeReviewModelStatusSchema,
+})
+
+const RuntimeReviewModelFamilySchema = object({
+  model_identity: string(),
+  variant_model_ids: array(string()),
+})
+
+const RuntimeReviewModelCatalogSchema = object({
+  families: array(RuntimeReviewModelFamilySchema),
+  unspecified_models: array(string()),
+})
+
 const RuntimeMediaOverridesSchema = object({
   vision_reader: optional(nullable(string())),
   image_generator: optional(nullable(string())),
@@ -144,6 +169,8 @@ const RuntimeResolutionSchema = object({
   is_local: boolean(),
   is_default: boolean(),
   credential_state: optional(RuntimeCredentialStateSchema),
+  credential_ready: optional(boolean()),
+  review_model: optional(RuntimeReviewModelSchema),
   quota_rest: nullable(RuntimeQuotaRestSchema),
   // When the account last said the cause that blocks it.
   account_fact_noted_at: nullable(number()),
@@ -244,6 +271,7 @@ const RuntimeResolvedResponseSchema = object({
   lanes: array(RuntimeLaneSchema),
   exact_lanes: RuntimeExactLanesSchema,
   assignments: array(RuntimeAssignmentSchema),
+  review_model_catalog: optional(RuntimeReviewModelCatalogSchema),
   media: optional(nullable(RuntimeMediaOverridesSchema)),
   provider_admission: optional(array(RuntimeProviderAdmissionSchema)),
 })

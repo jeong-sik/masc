@@ -90,12 +90,14 @@ let amount_of (window : Usage.window) =
 ;;
 
 (* A limit on something other than model calls says nothing about whether the
-   account answers, except the money it has left. *)
+   account answers, except the money it has left. Display-only booster credit
+   balances sit beside gating limits without keeping calls open when those
+   limits are spent. *)
 let bears_on_calls (role : Usage.window_role) amount =
   match role, amount with
   | (Gates_model_calls | Unclassified_limit), (Used _ | Remaining _) | Counts_other_use, Remaining _
     -> true
-  | Counts_other_use, Used _ -> false
+  | Counts_other_use, Used _ | Display_only_credit, (Used _ | Remaining _) -> false
 ;;
 
 (* A window that has ended since it was reported says what was used before. *)

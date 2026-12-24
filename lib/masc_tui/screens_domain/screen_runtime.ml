@@ -17,7 +17,8 @@ let compact_window_label = Usage_window_text.compact_label
 
 let is_gating_window_exhausted ~now_unix (w : Wire_runtime.usage_window) =
   match w.role with
-  | Wire_runtime.Role_counts_other_use | Wire_runtime.Role_unclassified_limit ->
+  | Wire_runtime.Role_counts_other_use | Wire_runtime.Role_display_only_credit
+  | Wire_runtime.Role_unclassified_limit ->
       false
   | Wire_runtime.Role_gates_model_calls -> Runtime_store.window_spent ~now_unix w
 
@@ -1201,6 +1202,7 @@ let max_subscription_window_ratio (acct : Wire_runtime.account_usage) =
           let ratio_opt =
             match w.role, w.utilization with
             | ( Wire_runtime.Role_counts_other_use
+              | Wire_runtime.Role_display_only_credit
               | Wire_runtime.Role_unclassified_limit ), _ ->
                 None
             | Wire_runtime.Role_gates_model_calls, Wire_runtime.Util_fraction f

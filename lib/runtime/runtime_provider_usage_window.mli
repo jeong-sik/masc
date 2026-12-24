@@ -99,6 +99,10 @@ type window_role = Runtime_provider_usage_types.window_role =
           call: Z.AI's TIME_LIMIT, OpenRouter's free-model daily requests,
           uncapped usage totals, observation-only Credit balances, and
           Ollama's included allowance while purchased Credit pays past it. *)
+  | Display_only_credit
+      (** An auxiliary display-only credit balance (such as Kimi Coding's
+          booster wallet) shown beside gating plan limits that neither gates
+          model calls nor bypasses a spent gating plan window. *)
   | Unclassified_limit
       (** Whether spending it refuses model calls is not known: a Z.AI limit
           type this decoder does not know, and OpenCode Go's three meters,
@@ -171,8 +175,8 @@ val source_of_string : string -> source option
     word. *)
 
 val window_role_to_string : window_role -> string
-(** The wire word for a role: ["gates_model_calls"], ["counts_other_use"]
-    or ["unclassified_limit"]. *)
+(** The wire word for a role: ["gates_model_calls"], ["counts_other_use"],
+    ["display_only_credit"] or ["unclassified_limit"]. *)
 
 val decode_claude_rate_limit_event : Yojson.Safe.t -> (report, decode_error) result
 (** A whole stream-json [rate_limit_event] message.  Plan windows come from

@@ -1,10 +1,15 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
+import { ok } from '../../lib/result'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 import { AddonWorkshop } from './addon-workshop'
 import { checkPointer, decodeEvidence, previousVotes } from './addon-workshop-evidence'
+import { RUNTIME_RESOLVED_KEY, type RuntimeResolvedPayload } from './types'
 
 const pointer = { schema: 'masc.lane.workshop-checks.v1', revision: 'a'.repeat(64), draft: true, models: true } as const
 const instance = { instance_id: 'studio', incarnation: 'active', run_id: 'workspace', addon_id: 'guide', title: 'Guide',
@@ -47,17 +52,66 @@ function mount(version: unknown = pointer, active = instance, id = 'one', histor
       offer=${offer} rows=${rows} unavailable=${null} showSettings=${vi.fn()} refresh=${refresh} />`
 }
 
+const defaultCatalogPayload = {
+  runtimes: [
+    {
+      id: 'agy.neon-high',
+      provider: 'Antigravity',
+      provider_id: 'agy',
+      model: 'gemini-4-neon-high',
+      review_model: {
+        model_identity: 'gemini-4-neon',
+        display_label: 'gemini-4-neon high',
+        effective_effort: 'high',
+        is_antigravity: true,
+        status: 'eligible',
+      },
+    },
+    {
+      id: 'agy.neon-low',
+      provider: 'Antigravity',
+      provider_id: 'agy',
+      model: 'gemini-4-neon-low',
+      review_model: {
+        model_identity: 'gemini-4-neon',
+        display_label: 'gemini-4-neon low',
+        effective_effort: 'low',
+        is_antigravity: true,
+        status: 'eligible',
+      },
+    },
+  ],
+  reviewModelCatalog: {
+    families: [
+      {
+        model_identity: 'gemini-4-neon',
+        variant_model_ids: ['gemini-4-neon-low', 'gemini-4-neon-medium', 'gemini-4-neon-high', 'gemini-4-neon-xhigh'],
+      },
+    ],
+    unspecified_models: ['default', 'auto'],
+  },
+}
+
 type Reply = (req: RequestInit) => Promise<Response>
 let respond: Reply
-const fetch = vi.fn(async (_url: string, req: RequestInit) => respond(req))
+let respondCatalog: () => Promise<Response>
+const fetch = vi.fn(async (url: string, req: RequestInit) =>
+  isRuntimeResolvedGqlUrl(url) ? respondCatalog() : respond(req))
+const operatorCalls = () => fetch.mock.calls.filter(([url]) => !isRuntimeResolvedGqlUrl(url))
+const catalogCalls = () => fetch.mock.calls.filter(([url]) => isRuntimeResolvedGqlUrl(url))
 const answer = (result: unknown) => Response.json({ status: 'confirmed', result })
 beforeEach(() => {
+  resourceCache.clearAll()
+  resetRelayEnvironmentForTest()
   authSession.value = makeSignedInSession()
   respond = async () => answer(report)
+  respondCatalog = async () => Response.json(runtimeResolvedGqlBody(defaultCatalogPayload))
   vi.stubGlobal('fetch', fetch)
 })
 afterEach(() => {
   cleanup()
+  resourceCache.clearAll()
+  resetRelayEnvironmentForTest()
   resetAuthStateForTests()
   vi.unstubAllGlobals()
   vi.clearAllMocks()
@@ -186,8 +240,9 @@ it('opens a comparison on demand via the private operator, navigates a missing s
   expect(fetch).not.toHaveBeenCalled()
   show()
   const area = within(await screen.findByRole('region', { name: '초안 사전 검사' }))
-  expect(fetch).toHaveBeenCalledOnce()
-  const [url, req] = fetch.mock.calls[0]!
+  expect(operatorCalls()).toHaveLength(1)
+  expect(catalogCalls()).toHaveLength(1)
+  const [url, req] = operatorCalls()[0]!
   expect(new URL(url, location.href).pathname).toBe('/api/v1/lane-addons/operator')
   expect(req).toMatchObject({ method: 'POST', cache: 'no-store' })
   expect(JSON.parse(String(req.body))).toEqual({ mode: 'invoke', instance_id: 'studio', expected_incarnation: 'active',
@@ -214,7 +269,8 @@ it('opens a comparison on demand via the private operator, navigates a missing s
   expect(reviews.getByText('승인')).toBeTruthy()
   expect(reviews.getByText('모델명 미기록')).toBeTruthy()
   expect(reviews.getByText('historic')).toBeTruthy()
-  expect(fetch).toHaveBeenCalledOnce()
+  expect(operatorCalls()).toHaveLength(1)
+  expect(catalogCalls()).toHaveLength(1)
 })
 
 it('uses the original control labels and allows repeated findings to be selected separately', async () => {
@@ -271,7 +327,7 @@ it('discards a late reply on a new revision and clears the view when the install
   respond = () => new Promise(resolve => { release = resolve })
   const view = render(mount())
   show()
-  await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  await waitFor(() => expect(operatorCalls()).toHaveLength(1))
   const revised = { ...pointer, revision: '7'.repeat(64) }
   respond = async () => answer({ ...report, ...revised, scan: { ...scan, changes: [scan.changes[0]],
     previous: { ...scan.previous, faults: 1, spread: null } } })
@@ -281,7 +337,8 @@ it('discards a late reply on a new revision and clears the view when the install
   expect(screen.queryByText('재확인 안 됨 1건')).toBeNull()
   view.rerender(mount(revised, { ...instance, incarnation: 'new' }))
   expect(screen.queryByText('open')).toBeNull()
-  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(operatorCalls()).toHaveLength(2)
+  expect(catalogCalls()).toHaveLength(1)
 })
 
 it('never shows old details after closing a disclosure, changing account or switching run', async () => {
@@ -314,26 +371,26 @@ it.each(['history', 'row'])('aborts a private read when the enclosing %s closes 
   const first = await openRow()
   const toggle = '사전 검사와 모델별 판정'
   fireEvent.click(await first.findByRole('button', { name: toggle }))
-  await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
-  const signal = fetch.mock.calls[0]![1].signal
+  await waitFor(() => expect(operatorCalls()).toHaveLength(1))
+  const signal = operatorCalls()[0]![1].signal
   fireEvent.click(level === 'history' ? history! : first.getByText('Earlier').closest('summary')!)
   await waitFor(() => expect(signal?.aborted).toBe(true))
   const next = { ...pointer, revision: 'f'.repeat(64) }
   view.rerender(renderHistory(next))
   await act(async () => { release(answer({ ...report, run: 'older' })) })
-  expect(fetch).toHaveBeenCalledOnce()
+  expect(operatorCalls()).toHaveLength(1)
   expect(screen.queryByText('재확인 안 됨 1건')).toBeNull()
 
   if (level === 'history') fireEvent.click(history!)
   const reopened = await openRow()
   const button = await reopened.findByRole('button', { name: toggle })
   expect(button.getAttribute('aria-expanded')).toBe('false')
-  expect(fetch).toHaveBeenCalledOnce()
+  expect(operatorCalls()).toHaveLength(1)
   respond = async () => answer({ ...report, ...next, run: 'older' })
   fireEvent.click(button)
   await reopened.findByRole('region', { name: '초안 사전 검사' })
-  expect(fetch).toHaveBeenCalledTimes(2)
-  expect(JSON.parse(String(fetch.mock.calls[1]![1].body)).arguments.arguments).toMatchObject({
+  expect(operatorCalls()).toHaveLength(2)
+  expect(JSON.parse(String(operatorCalls()[1]![1].body)).arguments.arguments).toMatchObject({
     run: 'older', expected_revision: next.revision,
   })
 })
@@ -361,7 +418,7 @@ it('keeps the chosen scene and review by identity, reading only the new evidence
   let release!: (r: Response) => void
   respond = () => new Promise(resolve => { release = resolve })
   view.rerender(mount(next))
-  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(operatorCalls()).toHaveLength(2))
   expect(screen.queryByText('승인')).toBeNull()
   expect(screen.queryByRole('region', { name: '모델별 판정' })).toBeNull()
   await act(async () => { release(answer(updated)) })
@@ -402,7 +459,7 @@ it('does not reinterpret a stale receipt as an approval or a command to retry th
   fireEvent.click(screen.getByRole('button', { name: '다시 읽기' }))
   await screen.findByRole('region', { name: '초안 사전 검사' })
   expect(refresh).toHaveBeenCalledOnce()
-  expect(fetch.mock.calls.every(([url]) => url.endsWith('/operator'))).toBe(true)
+  expect(operatorCalls().every(([url]) => url.endsWith('/operator'))).toBe(true)
 })
 
 it('discards only malformed optional frame pointers while preserving valid findings and a rejection', () => {
@@ -457,4 +514,72 @@ it('requires resolved reader and editor responses for every scene before a page 
   ]) expect(decode({ ...checked, votes })).toBeNull()
   expect(decode({ ...solo, votes: [reader] })).toBeNull()
   expect(decode({ ...solo, keeper: 'missing' })).toBeNull()
+})
+
+it('fetches RuntimeResolvedQuery on a cold cache to reject duplicate same-family effort-variant votes and render server labels', async () => {
+  const neonHigh = { ...reader, model: 'gemini-4-neon-high', slot: 'agy.neon-high' }
+  const neonLow = { ...reader, model: 'gemini-4-neon-low', slot: 'agy.neon-low' }
+  const duplicateVotes = [neonHigh, neonLow, editor]
+  const duplicatePanel = {
+    ...solo,
+    decision: 'accept',
+    votes: duplicateVotes,
+    required: scheduled(duplicateVotes),
+  }
+  const modelsOnly = { ...pointer, draft: false, models: true }
+  respond = async () => answer({ ...report, ...modelsOnly, scan: null, panels: [duplicatePanel] })
+  const view = render(mount(modelsOnly))
+  fireEvent.click(screen.getByRole('button', { name: '모델별 판정' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('대조하지 못했어요')
+  expect(screen.queryByText('승인')).toBeNull()
+  expect(catalogCalls()).toHaveLength(1)
+
+  // Valid vote renders server-projected display_label from the same catalog snapshot.
+  const validVotes = [neonHigh, editor]
+  const validPanel = { ...solo, decision: 'accept', votes: validVotes, required: scheduled(validVotes) }
+  const nextPointer = { ...modelsOnly, revision: 'e'.repeat(64) }
+  respond = async () => answer({ ...report, ...nextPointer, scan: null, panels: [validPanel] })
+  view.rerender(mount(nextPointer))
+  const region = within(await screen.findByRole('region', { name: '모델별 판정' }))
+  expect(region.getByText('gemini-4-neon high', { selector: 'b' })).toBeTruthy()
+  expect(region.queryByText('gemini-4-neon-high', { selector: 'b' })).toBeNull()
+  expect(catalogCalls()).toHaveLength(1)
+})
+
+it('fails closed when RuntimeResolvedQuery fails or lacks review_model_catalog', async () => {
+  const modelsOnly = { ...pointer, draft: false, models: true }
+  const validVotes = [{ ...reader, model: 'gemini-4-neon-high', slot: 'agy.neon-high' }, editor]
+  const validPanel = { ...solo, decision: 'accept', votes: validVotes, required: scheduled(validVotes) }
+  respond = async () => answer({ ...report, ...modelsOnly, scan: null, panels: [validPanel] })
+
+  // 1. Failing RuntimeResolvedQuery must fail closed instead of decoding without identities.
+  respondCatalog = async () => new Response('boom', { status: 500 })
+  render(mount(modelsOnly))
+  fireEvent.click(screen.getByRole('button', { name: '모델별 판정' }))
+  const failedAlert = await screen.findByRole('alert')
+  expect(failedAlert.textContent).toContain('불러오지 못했습니다')
+  expect(screen.queryByRole('region', { name: '모델별 판정' })).toBeNull()
+
+  // 2. Cached RuntimeResolvedPayload lacking review_model_catalog also fails closed.
+  cleanup()
+  resourceCache.clearAll()
+  resetRelayEnvironmentForTest()
+  const withoutCatalog: RuntimeResolvedPayload = {
+    generated_at_iso: '2026-12-24T00:00:00Z',
+    config_path: 'config/runtime.toml',
+    default_route: null,
+    spare_lane: null,
+    default_runtime: null,
+    runtimes: [],
+    lanes: [],
+    exact_lanes: { state: 'read', lanes: [] },
+    assignments: [],
+  }
+  await resourceCache.fetch<RuntimeResolvedPayload>(RUNTIME_RESOLVED_KEY, async () => ok(withoutCatalog))
+  render(mount(modelsOnly))
+  fireEvent.click(screen.getByRole('button', { name: '모델별 판정' }))
+  const missingAlert = await screen.findByRole('alert')
+  expect(missingAlert.textContent).toContain('불러오지 못했습니다')
+  expect(screen.queryByRole('region', { name: '모델별 판정' })).toBeNull()
 })

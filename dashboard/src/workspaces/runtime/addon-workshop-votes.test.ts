@@ -2,10 +2,20 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { useState } from 'react'
 import { afterEach, expect, it } from 'vitest'
 import { html } from '../../lib/html'
+import { buildModelIdentityIndex } from './addon-role-plan'
 import { decodeEvidence, type Review, type Vote } from './addon-workshop-evidence'
 import { ModelVotes } from './addon-workshop-votes'
+import type { RuntimeReviewModelFamily } from './types'
 
 afterEach(cleanup)
+
+const catalogFamilies: readonly RuntimeReviewModelFamily[] = [
+  { model_identity: 'gemini-4-neon', variant_model_ids: ['gemini-4-neon-low', 'gemini-4-neon-medium', 'gemini-4-neon-high', 'gemini-4-neon-xhigh'] },
+  { model_identity: 'gemini-4-carbon', variant_model_ids: ['gemini-4-carbon-low', 'gemini-4-carbon-medium', 'gemini-4-carbon-high', 'gemini-4-carbon-xhigh'] },
+  { model_identity: 'gemini-4-hydrogen', variant_model_ids: ['gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh'] },
+  { model_identity: 'gemini-4-argon', variant_model_ids: ['gemini-4-argon-low', 'gemini-4-argon-medium', 'gemini-4-argon-high'] },
+]
+const catalogIdentities = buildModelIdentityIndex(catalogFamilies)
 
 // Each reviewer checks both widths. A fallback connection for the second
 // width is still the same reviewer, while another role is a separate vote.
@@ -23,14 +33,14 @@ function round(id: string, keeper: Review['keeper'], overrides: Partial<Review> 
 function readPanels(panels: Review[]) {
   const pointer = { schema: 'masc.lane.workshop-checks.v1', revision: '0'.repeat(64), draft: false, models: true } as const
   return decodeEvidence({ ...pointer, run: 'one', phase: 'history', scan: null, panels,
-    panels_unavailable: false, omitted: 0 }, 'one', pointer)
+    panels_unavailable: false, omitted: 0 }, 'one', pointer, catalogIdentities)
 }
 
 function History({ panels }: { panels: Review[] }) {
   const [revision, select] = useState<string | null>(null)
   const result = readPanels(panels)
   if (!result) throw new Error('Invalid workshop fixture')
-  return html`<${ModelVotes} result=${result} selected=${revision} select=${select} />`
+  return html`<${ModelVotes} result=${result} selected=${revision} select=${select} identities=${catalogIdentities} />`
 }
 
 it.each(['design', 'storyboard'] as const)('keeps %s readings visible without inferring consensus from an absent order', stage => {
@@ -65,6 +75,8 @@ it.each([
   ['gemini-4-neon', 'GEMINI-4-NEON-XHIGH'],
   ['gemini-4-carbon', 'gemini-4-carbon-low'],
   ['gemini-4-carbon-high', 'gemini-4-carbon-xhigh'],
+  ['gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh'],
+  ['gemini-4-argon', 'gemini-4-argon-high'],
 ])('counts %s and %s once per target while preserving exact roster IDs', (model, alias) => {
   const distinct = votes.filter(v => v.model === 'one').map(v => ({ ...v, model }))
   const duplicates = distinct.filter(v => v.role === 'reader').map(v => ({ ...v, model: alias, slot: 'another' }))

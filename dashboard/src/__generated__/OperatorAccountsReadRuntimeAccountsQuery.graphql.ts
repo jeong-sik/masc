@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<6800b7b5b2d261ea9f5d3133809dc4e5>>
+ * @generated SignedSource<<6df5b4541293d523b793b483ae7bd505>>
  * @relayHash 2ae450c86dd56d175e1a5be07ed8b9f6
  * @lightSyntaxTransform
  */
@@ -18,7 +18,7 @@ export type RuntimeStandingUntilBy = "MASC" | "PROVIDER" | "%future added value"
 export type UsageCreditMark = "RETRACTED" | "UNLIMITED" | "%future added value";
 export type UsageSource = "ANTIGRAVITY_USAGE_READ" | "CLAUDE_CODE_RATE_LIMIT_EVENT" | "CODEX_ACCOUNT_RATE_LIMITS_READ" | "CODEX_ACCOUNT_RATE_LIMITS_UPDATED" | "DEEPSEEK_BALANCE_READ" | "KIMI_CODING_USAGES_READ" | "MUSE_USAGE_READ" | "OLLAMA_BALANCE_READ" | "OPENCODE_GO_USAGE_READ" | "OPENROUTER_CREDITS_READ" | "OPENROUTER_KEY_READ" | "ZAI_QUOTA_LIMIT_READ" | "%future added value";
 export type UsageWindowName = "FIVE_HOUR" | "SEVEN_DAY" | "%future added value";
-export type UsageWindowRole = "COUNTS_OTHER_USE" | "GATES_MODEL_CALLS" | "UNCLASSIFIED_LIMIT" | "%future added value";
+export type UsageWindowRole = "COUNTS_OTHER_USE" | "DISPLAY_ONLY_CREDIT" | "GATES_MODEL_CALLS" | "UNCLASSIFIED_LIMIT" | "%future added value";
 export type OperatorAccountsReadRuntimeAccountsQuery$variables = Record<PropertyKey, never>;
 export type OperatorAccountsReadRuntimeAccountsQuery$data = {
   readonly runtimeAccounts: ReadonlyArray<{

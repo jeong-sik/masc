@@ -1359,6 +1359,7 @@ let max_subscription_pct (acc : Wire_runtime.account_usage) =
           let pct =
             match w.role, w.utilization with
             | ( Wire_runtime.Role_counts_other_use
+              | Wire_runtime.Role_display_only_credit
               | Wire_runtime.Role_unclassified_limit ), _ ->
                 -1.0
             | Wire_runtime.Role_gates_model_calls, Wire_runtime.Util_fraction f
@@ -1530,7 +1531,10 @@ let meter_awaits_observation ~now_unix (w : Wire_runtime.usage_window) =
   | Wire_runtime.Role_unclassified_limit,
     (Wire_runtime.Util_percent _ | Wire_runtime.Util_fraction _) ->
       is_window_reset_elapsed ~now_unix:(valid_now_unix (Some now_unix)) w
-  | (Wire_runtime.Role_gates_model_calls | Wire_runtime.Role_counts_other_use), _
+  | ( Wire_runtime.Role_gates_model_calls
+    | Wire_runtime.Role_counts_other_use
+    | Wire_runtime.Role_display_only_credit ), _ ->
+      false
   | Wire_runtime.Role_unclassified_limit,
     ( Wire_runtime.Util_usd _ | Wire_runtime.Util_credit_balance _
     | Wire_runtime.Util_credit_unlimited | Wire_runtime.Util_credit_overage _
@@ -1604,9 +1608,13 @@ let has_balance_or_cap (acct : Wire_runtime.account_usage) =
           match w.utilization with
           | Wire_runtime.Util_usd { limit = Some lim; _ } ->
               Float.is_finite lim && lim > 0.0
-          | Wire_runtime.Util_credit_balance { remaining; _ } ->
-              Float.is_finite remaining && remaining > 0.0
-              && not (Wire_runtime.is_display_only_booster_credit w)
+          | Wire_runtime.Util_credit_balance { remaining; _ } -> (
+              match w.role with
+              | Wire_runtime.Role_display_only_credit -> false
+              | Wire_runtime.Role_gates_model_calls
+              | Wire_runtime.Role_counts_other_use
+              | Wire_runtime.Role_unclassified_limit ->
+                  Float.is_finite remaining && remaining > 0.0)
           | Wire_runtime.Util_usd { limit = None; _ }
           | Wire_runtime.Util_fraction _
           | Wire_runtime.Util_percent _
@@ -1784,6 +1792,7 @@ let account_credit_totals_map ~now_unix (acct : Wire_runtime.account_usage) =
           (fun (w : Wire_runtime.usage_window) ->
             match w.role with
             | Wire_runtime.Role_counts_other_use
+            | Wire_runtime.Role_display_only_credit
             | Wire_runtime.Role_unclassified_limit ->
                 false
             | Wire_runtime.Role_gates_model_calls -> (
@@ -1827,8 +1836,12 @@ let account_credit_totals_map ~now_unix (acct : Wire_runtime.account_usage) =
                    && remaining > 0.0
                    && not (is_window_spent_at ~now_unix w)
                    && not
-                        (plan_spent
-                         && Wire_runtime.is_display_only_booster_credit w) ->
+                        (match w.role with
+                         | Wire_runtime.Role_display_only_credit -> plan_spent
+                         | Wire_runtime.Role_gates_model_calls
+                         | Wire_runtime.Role_counts_other_use
+                         | Wire_runtime.Role_unclassified_limit ->
+                             false) ->
                 let canon = Format_val.canonicalize_currency currency in
                 let prev =
                   Option.value (String_map.find_opt canon acc) ~default:0.0

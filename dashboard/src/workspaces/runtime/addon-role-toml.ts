@@ -35,17 +35,6 @@ function documentOf(text: string) {
   }
 }
 
-export function antigravityClients(text: string): ReadonlyMap<string, string | null> {
-  const providers = documentOf(text).providers
-  const clients = new Map<string, string | null>()
-  if (table(providers)) for (const [id, p] of Object.entries(providers)) {
-    if (table(p) && p.protocol === 'acp' && p.driver === 'antigravity') {
-      clients.set(id, typeof p.effort === 'string' ? p.effort : null)
-    }
-  }
-  return clients
-}
-
 function section(file: TomlTable, id: string, create = false): TomlTable {
   let node = file
   for (const part of ['runtime', 'addon_exact_lanes', id]) {
@@ -180,7 +169,7 @@ function sharedLimits(doc: TomlTable, catalog: readonly ClientSlot[]) {
 function bindingWithoutLimit(doc: TomlTable, rt: ClientSlot, shared: ReturnType<typeof sharedLimits>) {
   if (rt.exact_slot_kind !== 'cli') return null
   const provider = rt.provider_id
-  if (!provider || !rt.id.startsWith(provider + '.')) throw unsupported()
+  if (!provider) throw unsupported()
   const inherited = maxConcurrent(table(doc.providers) ? doc.providers[provider] : undefined)
   const account = doc[provider]
   // A model and its binding can have different table names. Only the

@@ -93,7 +93,7 @@ export interface ProviderUsageWindow {
   readonly resets_at: number | null
   readonly observed_at: number
   readonly source: string
-  readonly role: 'gates_model_calls' | 'counts_other_use' | 'unclassified_limit'
+  readonly role: 'gates_model_calls' | 'counts_other_use' | 'display_only_credit' | 'unclassified_limit'
 }
 
 /** The standing the server gives a runtime or an account (RFC
@@ -190,6 +190,30 @@ export interface RuntimeMediaCapabilities {
  *  decides it from the runtime table's api format. */
 export type ExactSlotKind = 'http' | 'cli'
 
+export type RuntimeReviewModelStatus =
+  | 'eligible'
+  | 'model_unspecified'
+  | 'model_unsupported'
+  | 'effort_invalid'
+
+export interface RuntimeReviewModel {
+  readonly model_identity: string
+  readonly display_label: string
+  readonly effective_effort: string | null
+  readonly is_antigravity: boolean
+  readonly status: RuntimeReviewModelStatus
+}
+
+export interface RuntimeReviewModelFamily {
+  readonly model_identity: string
+  readonly variant_model_ids: readonly string[]
+}
+
+export interface RuntimeReviewModelCatalog {
+  readonly families: readonly RuntimeReviewModelFamily[]
+  readonly unspecified_models: readonly string[]
+}
+
 export interface RuntimeResolution {
   readonly id: string
   /** Provider display name: prose for people, not a key. */
@@ -210,6 +234,8 @@ export interface RuntimeResolution {
   readonly is_local: boolean
   readonly is_default: boolean
   readonly credential_state?: RuntimeCredentialState
+  readonly credential_ready?: boolean
+  readonly review_model?: RuntimeReviewModel
   readonly quota_rest: RuntimeQuotaRest | null
   readonly capabilities?: RuntimeCapabilities | null
   readonly supports_image_input?: boolean
@@ -320,6 +346,7 @@ export interface RuntimeResolvedPayload {
   readonly lanes: readonly RuntimeLaneSnapshot[]
   readonly exact_lanes: RuntimeExactLanes
   readonly assignments: readonly RuntimeAssignment[]
+  readonly review_model_catalog?: RuntimeReviewModelCatalog
   readonly media?: RuntimeMediaOverrides | null
   readonly provider_admission?: readonly RuntimeProviderAdmission[]
 }
@@ -921,14 +948,6 @@ export type QuotaCostClassification =
     }
   | { readonly kind: 'unreported'; readonly badge: '? Unreported' }
 
-function isDisplayOnlyBoosterCredit(w: ProviderUsageWindow): boolean {
-  return (
-    w.role === 'counts_other_use'
-    && w.window.kind === 'provider_label'
-    && w.window.label.trim().toLowerCase() === 'booster credit balance'
-  )
-}
-
 /** Return the windows that can describe current headroom or the earliest
  * group recovery. The server's standing decides whether calls are deferred.
  * The full window list stays visible in the account details. */
@@ -1035,7 +1054,7 @@ export function classifyQuotaScope(
             remaining: u.remaining,
             total: u.total,
             currency: canonicalizeCurrency(u.currency || 'USD'),
-            displayOnlyBooster: isDisplayOnlyBoosterCredit(w),
+            displayOnlyBooster: w.role === 'display_only_credit',
           })
         } else if (currentlySpent) {
           hasSpentAnyCreditBalance = true

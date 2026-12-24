@@ -1,6 +1,6 @@
 import { useState, type ChangeEvent } from 'react'
 import { html } from '../../lib/html'
-import { modelLabel } from './addon-role-plan'
+import { modelLabelForId, type ModelIdentityIndex, type ModelLabelIndex } from './addon-role-plan'
 import { matchesOrder, previousVotes, type Evidence, type Review, type Vote } from './addon-workshop-evidence'
 
 const stages = { design: '자료와 근거', storyboard: '장면 설계', page: '완성 화면' }
@@ -14,8 +14,8 @@ const target = (v: Vote) => [v.plate === 'main' ? '본 그림' : v.plate, v.widt
 
 // The panel's decision and the Keeper's verdict are independent. Even full
 // agreement can be followed by a request for changes to the actual page.
-function outcome({ stage, decision, keeper, archived, required, votes }: Review) {
-  const covered = matchesOrder(required, votes)
+function outcome({ stage, decision, keeper, archived, required, votes }: Review, identities?: ModelIdentityIndex) {
+  const covered = matchesOrder(required, votes, identities)
   const independent = stage === 'page' && (decision === 'accept' || decision === 'cross_check')
   const title = [stages[stage], archived && '참고 기록', independent && '독립 검수자'].filter(Boolean).join(' · ')
   if (!covered && decision === 'accept') return { title, verdict: '합의 미확인', models: null, accent: 'muted', covered }
@@ -37,10 +37,10 @@ function byModel(votes: readonly Vote[]) {
   return [...groups]
 }
 
-function Ballots({ votes, previous }: { votes: readonly Vote[]; previous: ReadonlyMap<Vote, Vote> }) {
+function Ballots({ votes, previous, labels }: { votes: readonly Vote[]; previous: ReadonlyMap<Vote, Vote>; labels?: ModelLabelIndex }) {
   const first = votes[0]!
   const slots = [...new Set(votes.map(v => v.slot).filter((s): s is string => !!s))]
-  const name = first.model ? modelLabel({ model: first.model }) : '모델명 미기록'
+  const name = first.model ? modelLabelForId(first.model, labels) : '모델명 미기록'
   return html`<li className="wc-model" aria-label=${roles[first.role] + ' · ' + name}>
     <div className="wc-line"><b>${name}</b><span>${first.model ? '배정 모델 · ' : ''}${roles[first.role]}</span></div>
     <ul className="wc-ballots">
@@ -71,10 +71,10 @@ const guidance = {
   cross_check: '독립 검수자가 모델이 지적한 장면을 원본과 대조합니다.',
   accept: '모델이 모든 검사 항목에 동의했어요.',
 }
-function Round({ panel, history }: { panel: Review; history: readonly Review[] }) {
+function Round({ panel, history, identities, labels }: { panel: Review; history: readonly Review[]; identities?: ModelIdentityIndex; labels?: ModelLabelIndex }) {
   const { decision, keeper, votes } = panel
   const [filter, focus] = useState<'all' | 'issues' | 'changes'>('all')
-  const previous = previousVotes(panel, history)
+  const previous = previousVotes(panel, history, identities)
   const changes = votes.filter(v => previous.has(v) && previous.get(v)!.verdict !== v.verdict)
   const issues = votes.filter(v => v.verdict !== 'accept' && v.verdict !== 'pending')
   const active = filter === 'changes' && changes.length ? 'changes'
@@ -82,7 +82,7 @@ function Round({ panel, history }: { panel: Review; history: readonly Review[] }
   const visible = active === 'changes' ? changes : active === 'issues' ? issues : votes
   const pending = votes.filter(v => v.verdict === 'pending').length
   const agreed = votes.filter(v => v.verdict === 'accept').length
-  const { title, verdict, models, accent, covered } = outcome(panel)
+  const { title, verdict, models, accent, covered } = outcome(panel, identities)
   return html`
     <div className="wc-outcome" role="group" aria-label="검수 결과" data-tone=${accent}>
       <div className="wc-line">
@@ -110,12 +110,15 @@ function Round({ panel, history }: { panel: Review; history: readonly Review[] }
           <button type="button" aria-pressed=${active === 'changes'} onClick=${() => focus('changes')}>판정 변경 ${changes.length}</button>`}
       </div>`}
     <ul className="wc-votes" aria-label="역할별 모델 응답">
-      ${byModel(visible).map(([key, items]) => html`<${Ballots} key=${key} votes=${items} previous=${previous} />`)}
+      ${byModel(visible).map(([key, items]) => html`<${Ballots} key=${key} votes=${items} previous=${previous} labels=${labels} />`)}
     </ul>
   `
 }
 
-export function ModelVotes({ result, selected, select }: { result: Evidence; selected: string | null; select: (revision: string) => void }) {
+export function ModelVotes({ result, selected, select, identities, labels }: {
+  result: Evidence; selected: string | null; select: (revision: string) => void
+  identities?: ModelIdentityIndex; labels?: ModelLabelIndex
+}) {
   const panels = [...result.panels].reverse()
   const index = Math.max(0, panels.findIndex(p => p.revision === selected))
   const current = panels[index]
@@ -129,7 +132,7 @@ export function ModelVotes({ result, selected, select }: { result: Evidence; sel
         if (next) select(next.revision)
       }}>
         ${panels.map((p, i) => {
-          const { title, verdict, models } = outcome(p)
+          const { title, verdict, models } = outcome(p, identities)
           return html`<option key=${p.revision} value=${String(i)}>
             ${[i === 0 ? '최근' : '이전 ' + i, verdict, title, models].filter(Boolean).join(' · ')}
           </option>`
@@ -137,6 +140,6 @@ export function ModelVotes({ result, selected, select }: { result: Evidence; sel
       </select>
     </label>`}
     ${result.omitted > 0 && html`<small>응답 크기 제한으로 이전 기록 ${result.omitted}건은 생략했어요.</small>`}
-    <${Round} key=${current.revision} panel=${current} history=${result.panels} />
+    <${Round} key=${current.revision} panel=${current} history=${result.panels} identities=${identities} labels=${labels} />
   </section>`
 }

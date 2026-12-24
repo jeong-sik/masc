@@ -59,6 +59,7 @@ let decode_error_to_string = function
 let window_role_to_string = function
   | Gates_model_calls -> "gates_model_calls"
   | Counts_other_use -> "counts_other_use"
+  | Display_only_credit -> "display_only_credit"
   | Unclassified_limit -> "unclassified_limit"
 ;;
 
@@ -82,6 +83,7 @@ let source_to_string = function
 let window_role_of_string = function
   | "gates_model_calls" -> Some Gates_model_calls
   | "counts_other_use" -> Some Counts_other_use
+  | "display_only_credit" -> Some Display_only_credit
   | "unclassified_limit" -> Some Unclassified_limit
   | _ -> None
 ;;
@@ -1036,7 +1038,7 @@ let kimi_booster_window ~path fields =
                { limit_id = None
                ; model_group = None
                ; kind = Provider_label "booster credit balance"
-               ; role = Counts_other_use
+               ; role = Display_only_credit
                ; utilization
                ; resets_at = None
                }))

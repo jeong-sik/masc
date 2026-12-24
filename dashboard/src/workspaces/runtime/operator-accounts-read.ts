@@ -272,6 +272,8 @@ function mapUsageRole(
       return 'gates_model_calls'
     case 'COUNTS_OTHER_USE':
       return 'counts_other_use'
+    case 'DISPLAY_ONLY_CREDIT':
+      return 'display_only_credit'
     case 'UNCLASSIFIED_LIMIT':
       return 'unclassified_limit'
     default: {

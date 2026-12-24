@@ -525,6 +525,7 @@ function roleNoteSuffix(role: ProviderUsageWindow['role']): string {
     case 'gates_model_calls':
       return ''
     case 'counts_other_use':
+    case 'display_only_credit':
       return ' (비차단)'
     case 'unclassified_limit':
       return ' (차단 여부 미확인)'

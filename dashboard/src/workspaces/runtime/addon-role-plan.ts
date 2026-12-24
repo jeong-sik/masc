@@ -1,8 +1,15 @@
 import { isJsonRecord } from '../../lib/wire-decode'
 import { sameSlots, type RoleRoute, type RouteEdit } from './addon-role-toml'
-import type { RuntimeResolution } from './types'
+import type { RuntimeResolution, RuntimeReviewModel, RuntimeReviewModelFamily } from './types'
 
-export type RoleRuntime = RuntimeResolution & { readonly agy?: boolean; readonly needsAccountLimit?: boolean }
+export type RoleRuntime = RuntimeResolution & {
+  readonly credential_ready: boolean
+  readonly review_model: RuntimeReviewModel
+  readonly needsAccountLimit?: boolean
+}
+
+export type ModelIdentityIndex = ReadonlyMap<string, string>
+export type ModelLabelIndex = ReadonlyMap<string, string>
 
 export interface ReviewRole {
   readonly id: string
@@ -44,38 +51,53 @@ const label = (x: unknown): x is string => typeof x === 'string' && !!x.trim()
 const strings = (x: unknown): x is string[] => Array.isArray(x) && x.length > 0 && x.every(label)
 const name = (x: string) => /^[a-z][a-z0-9_]*$/.test(x) && x !== 'constructor' && x !== 'prototype'
 
-// review-panel.v1 identifies a vote by its API model, not by the account
-// or binding table. A strength can be part of that ID or a separate field.
-// Keep recognition and selection together, including past, read-only IDs.
-const agyFamilies = [
-  { family: 'neon', baseId: 'gemini-4-neon', levels: ['low', 'medium', 'high', 'xhigh'], retired: [] },
-  { family: 'carbon', baseId: 'gemini-4-carbon', levels: ['low', 'medium', 'high'], retired: ['xhigh'] },
-] as const
-type Family = (typeof agyFamilies)[number]
-type ModelRef = Pick<RoleRuntime, 'model' | 'declared_reasoning_effort'>
-const agyModels = new Map<string, { family: Family; level?: string }>()
-for (const family of agyFamilies) {
-  agyModels.set(family.baseId, { family })
-  for (const level of [...family.levels, ...family.retired]) {
-    agyModels.set(family.baseId + '-' + level, { family, level })
+export function buildModelIdentityIndex(
+  families: readonly RuntimeReviewModelFamily[],
+  runtimes: readonly RuntimeResolution[] = [],
+): ModelIdentityIndex {
+  const index = new Map<string, string>()
+  for (const family of families) {
+    const identity = family.model_identity.trim().toLowerCase()
+    if (!identity) continue
+    index.set(identity, identity)
+    for (const variant of family.variant_model_ids) {
+      const key = variant.trim().toLowerCase()
+      if (key) index.set(key, identity)
+    }
   }
+  for (const rt of runtimes) {
+    const model = rt.model.trim().toLowerCase()
+    const identity = rt.review_model?.model_identity.trim().toLowerCase()
+    if (model && identity) index.set(model, identity)
+  }
+  return index
 }
 
-export function agyReviewModel(rt: ModelRef) {
-  const ref = agyModels.get(rt.model.toLowerCase())
-  if (!ref) return
-  const declared = rt.declared_reasoning_effort?.toLowerCase()
-  const level = ref.level ?? declared
-  const selectable = !level || ((!declared || declared === level) && ref.family.levels.some(l => l === level))
-  return { family: ref.family.family, level, selectable }
+export function buildModelLabelIndex(runtimes: readonly RuntimeResolution[]): ModelLabelIndex {
+  const labels = new Map<string, string>()
+  for (const rt of runtimes) {
+    const model = rt.model.trim().toLowerCase()
+    const display = rt.review_model?.display_label
+    if (model && display && !labels.has(model)) labels.set(model, display)
+  }
+  return labels
 }
 
-export function modelIdentity(model: string) {
+export function modelIdentity(model: string, index?: ModelIdentityIndex): string {
   const id = model.trim().toLowerCase()
-  return agyModels.get(id)?.family.baseId ?? id
+  return index?.get(id) ?? id
 }
 
-export function decodePanel(raw: unknown, approved: readonly string[]): ReviewPanel {
+export function runtimeModelIdentity(rt: Pick<RoleRuntime, 'review_model'>): string {
+  return rt.review_model.model_identity
+}
+
+export function decodePanel(
+  raw: unknown,
+  approved: readonly string[],
+  identities: ModelIdentityIndex,
+  unspecifiedModels: ReadonlySet<string>,
+): ReviewPanel {
   if (!isJsonRecord(raw) || raw.protocol !== 'masc.lane.review-panel.v1' || raw.agreement !== 'all'
     || !label(raw.revision) || !Array.isArray(raw.roles) || !raw.roles.length
     || !isJsonRecord(raw.plan) || !isJsonRecord(raw.outputs)) return invalid()
@@ -106,8 +128,8 @@ export function decodePanel(raw: unknown, approved: readonly string[]): ReviewPa
     const slots = new Set<string>()
     plan[id] = value.map((v: unknown, i): Voter => {
       if (!isJsonRecord(v) || !label(v.output) || role.seats[i] !== v.output || !label(v.model) || !strings(v.slots)) return invalid()
-      if (pinned ? v.pinned !== true || /^(default|auto)$/i.test(v.model) : Object.hasOwn(v, 'pinned')) return invalid()
-      const model = modelIdentity(v.model)
+      if (pinned ? v.pinned !== true || unspecifiedModels.has(v.model.trim().toLowerCase()) : Object.hasOwn(v, 'pinned')) return invalid()
+      const model = modelIdentity(v.model, identities)
       if (models.has(model)) return invalid()
       models.add(model)
       for (const slot of v.slots) {
@@ -146,11 +168,15 @@ export function distribution(panel: ReviewPanel, routes: ReadonlyMap<string, Rol
 }
 
 export function blockedReason(rt: RoleRuntime, role: ReviewRole, reserve?: number): string | null {
-  if (!rt.model.trim() || ['default', 'auto'].includes(rt.model.trim().toLowerCase())) return '모델 이름 미지정'
-  if (rt.agy) {
-    const agy = agyReviewModel(rt)
-    if (!agy) return 'AGY에서 검수에 쓸 수 없는 모델이에요.'
-    if (!agy.selectable) return '이 모델의 추론 강도 설정을 확인해 주세요.'
+  switch (rt.review_model.status) {
+    case 'model_unspecified':
+      return '모델 이름 미지정'
+    case 'model_unsupported':
+      return 'AGY에서 검수에 쓸 수 없는 모델이에요.'
+    case 'effort_invalid':
+      return '이 모델의 추론 강도 설정을 확인해 주세요.'
+    case 'eligible':
+      break
   }
   if (!rt.exact_slot_kind) return '요청 경로 미확인'
   if (rt.needsAccountLimit) return '계정 동시 실행 한도 미설정'
@@ -159,20 +185,22 @@ export function blockedReason(rt: RoleRuntime, role: ReviewRole, reserve?: numbe
     if (rt.exact_slot_kind === 'cli' && !role.singleUserMessage) return 'CLI로 검수하려면 질문과 그림을 한 메시지로 보내야 해요.'
   }
   if (rt.exact_slot_kind === 'http' && rt.exact_body_deadline_missing !== false) return '응답 제한 시간 미설정'
-  if (!rt.credential_state || !['configured', 'client_managed', 'not_required'].includes(rt.credential_state)) return '연결 확인 필요'
+  if (!rt.credential_ready) return '연결 확인 필요'
   if (rt.standing.state === 'blocked' || rt.standing.state === 'blocked_account') return '현재 사용 중지'
   if (reserve && rt.max_output_tokens && reserve > rt.max_output_tokens) return '출력 한도 부족'
   return null
 }
 
-export function modelLabel(rt: Pick<RoleRuntime, 'model' | 'declared_reasoning_effort' | 'agy'>): string {
-  const effort = rt.declared_reasoning_effort
-  const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1)
-  const agy = agyReviewModel(rt)
-  if (agy) return (rt.agy ? 'AGY · ' : '') + cap(agy.family) + (agy.level ? ' ' + cap(agy.level) : '')
-  const claude = /^claude-(opus|sonnet|haiku|fable)-(\d+)-(\d+)$/i.exec(rt.model)
-  const base = claude ? cap(claude[1]!) + ' ' + claude[2] + '.' + claude[3] : rt.model
-  return base + (effort ? ' ' + cap(effort) : '')
+export function shortModelLabel(rt: Pick<RoleRuntime, 'review_model'>): string {
+  return rt.review_model.display_label
+}
+
+export function modelLabel(rt: Pick<RoleRuntime, 'review_model'>): string {
+  return (rt.review_model.is_antigravity ? 'AGY · ' : '') + rt.review_model.display_label
+}
+
+export function modelLabelForId(model: string, labels?: ModelLabelIndex): string {
+  return labels?.get(model.trim().toLowerCase()) ?? model
 }
 
 export function connectionLabel(rt: RoleRuntime) {
@@ -190,7 +218,13 @@ export function modelChoices(catalog: readonly RoleRuntime[], role: ReviewRole, 
   const choices = new Map<string, ModelChoice>()
   for (const rt of catalog) {
     if (blockedReason(rt, role, reserve)) continue
-    const key = JSON.stringify([rt.model, rt.declared_reasoning_effort, rt.exact_slot_kind, rt.is_local, !!rt.agy])
+    const key = JSON.stringify([
+      rt.model,
+      rt.review_model.effective_effort,
+      rt.exact_slot_kind,
+      rt.is_local,
+      rt.review_model.is_antigravity,
+    ])
     const label = connectionLabel(rt)
     const entry = choices.get(key)
     if (entry) entry.alternatives.push(rt)
@@ -251,7 +285,7 @@ export function assignment(
         if ((team || pinned) && item.model !== head.model) problems.push(prefix + '한 표의 대체 연결에는 같은 모델만 넣을 수 있습니다.')
       }
       if (team || pinned) {
-        const key = modelIdentity(head.model)
+        const key = runtimeModelIdentity(head)
         if (distinct.has(key)) problems.push(role.title + '에는 서로 다른 모델을 골라 주세요. 계정과 추론 강도만 다르면 한 표입니다.')
         distinct.add(key)
         group.push({ output, slots, model: head.model, ...(pinned ? { pinned: true as const } : {}) })

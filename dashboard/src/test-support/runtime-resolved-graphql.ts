@@ -116,11 +116,47 @@ function toGqlRuntime(
     }
   }
 
+  const credentialState = upperEnum(r.credentialState ?? r.credential_state, 'CONFIGURED')
+  const credentialReady =
+    typeof r.credentialReady === 'boolean'
+      ? r.credentialReady
+      : typeof r.credential_ready === 'boolean'
+        ? r.credential_ready
+        : credentialState === 'CONFIGURED'
+          || credentialState === 'NOT_REQUIRED'
+          || credentialState === 'CLIENT_MANAGED'
+  const model = String(r.model ?? '')
+  const declaredReasoningEffort = (r.declaredReasoningEffort ?? r.declared_reasoning_effort ?? null) as string | null
+  const reviewRaw =
+    r.reviewModel && typeof r.reviewModel === 'object'
+      ? asRecord(r.reviewModel)
+      : r.review_model && typeof r.review_model === 'object'
+        ? asRecord(r.review_model)
+        : null
+  const trimmedModel = model.trim()
+  const lowerModel = trimmedModel.toLowerCase()
+  const defaultReviewModel = {
+    modelIdentity: lowerModel,
+    displayLabel: declaredReasoningEffort ? `${trimmedModel} ${declaredReasoningEffort}` : trimmedModel,
+    effectiveEffort: declaredReasoningEffort,
+    isAntigravity: false,
+    status: !trimmedModel || lowerModel === 'default' || lowerModel === 'auto' ? 'MODEL_UNSPECIFIED' : 'ELIGIBLE',
+  }
+  const reviewModel = reviewRaw
+    ? {
+        modelIdentity: String(reviewRaw.modelIdentity ?? reviewRaw.model_identity ?? defaultReviewModel.modelIdentity),
+        displayLabel: String(reviewRaw.displayLabel ?? reviewRaw.display_label ?? defaultReviewModel.displayLabel),
+        effectiveEffort: (reviewRaw.effectiveEffort ?? reviewRaw.effective_effort ?? null) as string | null,
+        isAntigravity: Boolean(reviewRaw.isAntigravity ?? reviewRaw.is_antigravity ?? false),
+        status: upperEnum(reviewRaw.status, defaultReviewModel.status),
+      }
+    : defaultReviewModel
+
   return {
     runtimeId,
     provider: String(r.provider ?? ''),
     providerId: String(r.providerId ?? r.provider_id ?? r.provider ?? ''),
-    model: String(r.model ?? ''),
+    model,
     // Like the other fields, a fixture that leaves the table out gets the
     // common case: a model no `efforts` list expands is its own table. A test
     // about expanded ids sets it.
@@ -129,14 +165,16 @@ function toGqlRuntime(
     // The common case again: an Agent Core runtime is an HTTP slot. A test
     // about official clients sets `exact_slot_kind: 'cli'`.
     exactSlotKind: upperEnum(r.exactSlotKind ?? r.exact_slot_kind, 'HTTP'),
-    declaredReasoningEffort: r.declaredReasoningEffort ?? r.declared_reasoning_effort ?? null,
+    declaredReasoningEffort,
     exactBodyDeadlineMissing: (r.exactBodyDeadlineMissing ?? r.exact_body_deadline_missing) !== false,
     effectiveMaxContext: Number(r.effectiveMaxContext ?? r.effective_max_context ?? 128_000),
     maxContextSource: String(r.maxContextSource ?? r.max_context_source ?? 'capability'),
     maxOutputTokens: r.maxOutputTokens ?? r.max_output_tokens ?? null,
     isLocal: Boolean(r.isLocal ?? r.is_local ?? false),
     isDefault: Boolean(r.isDefault ?? r.is_default ?? false),
-    credentialState: upperEnum(r.credentialState ?? r.credential_state, 'CONFIGURED'),
+    credentialState,
+    credentialReady,
+    reviewModel,
     supportsImageInput,
     supportsImageOutput,
     lastAnsweredAt,
@@ -241,6 +279,25 @@ export function runtimeResolvedGqlBody(fixture: Record<string, unknown> = {}): {
     }
   })
 
+  const catalogRaw = asRecord(fixture.reviewModelCatalog ?? fixture.review_model_catalog)
+  const rawFamilies = Array.isArray(catalogRaw.families) ? catalogRaw.families : []
+  const families = rawFamilies.map((f) => {
+    const rec = asRecord(f)
+    return {
+      modelIdentity: String(rec.modelIdentity ?? rec.model_identity ?? ''),
+      variantModelIds: Array.isArray(rec.variantModelIds)
+        ? rec.variantModelIds
+        : Array.isArray(rec.variant_model_ids)
+          ? rec.variant_model_ids
+          : [],
+    }
+  })
+  const unspecifiedModels = Array.isArray(catalogRaw.unspecifiedModels)
+    ? catalogRaw.unspecifiedModels
+    : Array.isArray(catalogRaw.unspecified_models)
+      ? catalogRaw.unspecified_models
+      : ['default', 'auto']
+
   const mediaRaw = asRecord(fixture.media)
   return {
     data: {
@@ -259,6 +316,10 @@ export function runtimeResolvedGqlBody(fixture: Record<string, unknown> = {}): {
         media: {
           visionReader: (mediaRaw.visionReader ?? mediaRaw.vision_reader ?? null) as string | null,
           imageGenerator: (mediaRaw.imageGenerator ?? mediaRaw.image_generator ?? null) as string | null,
+        },
+        reviewModelCatalog: {
+          families,
+          unspecifiedModels,
         },
       },
     },

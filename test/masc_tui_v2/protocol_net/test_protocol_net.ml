@@ -6568,13 +6568,13 @@ let test_account_cost_state_credit_and_quota () =
   in
   Alcotest.(check string) "$0 credit + counts_other_use -> $0 Exhausted"
     "$0 Exhausted" (cost [ credit_zero; other_use_free ]);
-  (* Kimi 5h 100% + display-only booster credit balance stays Subscription_zero (saturated), NOT Credit_amount *)
+  (* Kimi 5h 100% + display-only booster credit stays Subscription_zero (saturated), NOT Credit_amount *)
   let kimi_booster =
     {
       Wire_runtime.limit_id = None;
       source = None;
       kind = Wire_runtime.Window_provider_label "booster credit balance";
-      role = Wire_runtime.Role_counts_other_use;
+      role = Wire_runtime.Role_display_only_credit;
       utilization =
         Wire_runtime.Util_credit_balance
           { currency = "CNY"; total = Some 100.0; remaining = 50.0 };
@@ -6584,6 +6584,20 @@ let test_account_cost_state_credit_and_quota () =
   in
   Alcotest.(check string) "Kimi 100% 5h + display-only booster -> $0 Sub (not CNY 50)"
     "$0 Sub" (cost [ window (Wire_runtime.Util_percent 100); kimi_booster ]);
+  Alcotest.(check string) "Role_display_only_credit classification is label-independent"
+    "$0 Sub"
+    (cost
+       [
+         window (Wire_runtime.Util_percent 100);
+         { kimi_booster with kind = Wire_runtime.Window_provider_label "renamed promo wallet" };
+       ]);
+  Alcotest.(check string) "Role_counts_other_use is not demoted by booster label text"
+    "CNY 50.00"
+    (cost
+       [
+         window (Wire_runtime.Util_percent 100);
+         { kimi_booster with role = Wire_runtime.Role_counts_other_use };
+       ]);
   (* Claude 5h 0%, 7d 100% + overage ready -> Overage ready *)
   let win_7d_spent =
     {

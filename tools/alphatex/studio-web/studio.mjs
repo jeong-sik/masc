@@ -1680,11 +1680,23 @@ export function mountStudio(host, bridge) {
   }
   listen(ui.undo, () => undo(past, future))
   listen(ui.redo, () => undo(future, past))
-  host.onkeydown = (e) => {
+  // Space presses the button that the keyboard went to. One that was clicked can hold the focus too,
+  // and there Space plays. Which it was shows only as the focus comes: a key makes any focus visible.
+  let byKeyboard = false
+  const focused = (e) => { byKeyboard = e.target.matches(':focus-visible') }
+  host.addEventListener('focusin', focused)
+  function keys(e) {
+    // After most clicks nothing here holds the focus. Then something around the Studio gets the keys:
+    // the part of the page that it is in, or the page itself.
+    if (e.defaultPrevented || !(host.contains(e.target) || e.target.contains(host))) return
+    if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
     // Fields that take text keep these keys for it. A slider does not.
     if (!song || inspecting || e.target.matches('textarea, input:not([type=range])')) return
-    if (e.code === 'Space' && !/BUTTON|SELECT/.test(e.target.tagName)) {
+    const alone = !(e.shiftKey || e.ctrlKey || e.altKey || e.metaKey)
+    if (e.code === 'Space' && alone && !(byKeyboard && e.target.matches('button, select, summary'))) {
       e.preventDefault()
+      // A key that is held down comes again and again.
+      if (e.repeat) return
       if (song.kind === 'audio') waveEditor.toggle()
       else play()
     }
@@ -1693,6 +1705,7 @@ export function mountStudio(host, bridge) {
       e.shiftKey ? undo(future, past) : undo(past, future)
     }
   }
+  document.addEventListener('keydown', keys)
   let scoreWidth = 0
   const resize = new ResizeObserver(() => {
     const width = ui.score.clientWidth
@@ -1755,7 +1768,8 @@ export function mountStudio(host, bridge) {
     waveEditor?.close()
     cubaseView?.close()
     roll.close()
-    host.onkeydown = null
+    host.removeEventListener('focusin', focused)
+    document.removeEventListener('keydown', keys)
     host.replaceChildren()
   }
 }

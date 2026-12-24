@@ -1195,8 +1195,12 @@ let read_complete_rows ~allow_torn_tail path =
     Error (Journal_unreadable (Fs_compat.Private_jsonl_rows.error_to_string error))
 ;;
 
+(* A turn that ran many tools leaves a journal of megabytes (13.5 MB in one
+   live turn, 2026-12-24). The functions below that read and decode a journal
+   whole do it, and what they conclude from its rows, as one pool job. *)
 let read_journal_path ~allow_torn_tail path =
-  Result.bind (read_complete_rows ~allow_torn_tail path) (decode_rows ~path)
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    Result.bind (read_complete_rows ~allow_torn_tail path) (decode_rows ~path))
 ;;
 
 let read_journal_rows_path path = read_complete_rows ~allow_torn_tail:true path
@@ -1209,8 +1213,9 @@ let read_journal journal = read_journal_path_result journal.path
    follows cuts it. *)
 let read_journal_envelopes journal =
   match
-    Result.bind (read_complete_rows ~allow_torn_tail:true journal.path)
-      (decode_rows_with journaled_envelope_of_string ~path:journal.path)
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      Result.bind (read_complete_rows ~allow_torn_tail:true journal.path)
+        (decode_rows_with journaled_envelope_of_string ~path:journal.path))
   with
   | Ok entries -> Ok entries
   | Error Journal_missing -> Ok []
@@ -1248,6 +1253,7 @@ let sequence_after ~require_existing entries =
    tail. Recovery that ends the journal after a crash reads the complete rows
    ([read_journal_envelopes]) and its append cuts the fragment. *)
 let next_sequence ?(require_existing = false) journal =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
   match read_journal_path ~allow_torn_tail:false journal.path with
   | Error Journal_missing when not require_existing -> Ok 0
   | Error (Journal_missing | Journal_unreadable _ | Journal_corrupt _ | Journal_unsupported_version _) as error -> error
@@ -1352,9 +1358,10 @@ let find_operation_terminal journal ~settlement =
   match terminal_from_tail segment journal with
   | Some receipt -> Ok (Some receipt)
   | None ->
-    Result.map
-      (fun entries -> Option.bind (last_row entries) (terminal_of_last_row segment))
-      (read_journal_envelopes journal)
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      Result.map
+        (fun entries -> Option.bind (last_row entries) (terminal_of_last_row segment))
+        (read_journal_envelopes journal))
 ;;
 
 (* One read of the whole journal: its rows say which sequence a terminal would
@@ -1364,9 +1371,13 @@ let find_operation_terminal journal ~settlement =
    the tail finds is answered without it, and without this check. *)
 let record_terminal_error_from_journal ~segment ~issue journal ~ts ~message =
   let open Result.Syntax in
-  let* entries = read_journal_envelopes journal in
-  let* seq = sequence_after ~require_existing:false (List.map fst entries) in
-  match Option.bind (last_row entries) (terminal_of_last_row segment) with
+  let* seq, recorded =
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      let* entries = read_journal_envelopes journal in
+      let+ seq = sequence_after ~require_existing:false (List.map fst entries) in
+      seq, Option.bind (last_row entries) (terminal_of_last_row segment))
+  in
+  match recorded with
   | Some receipt -> Ok receipt
   | None ->
     let operation_settlement =

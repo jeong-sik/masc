@@ -55,7 +55,9 @@ let operation_wire_projection_mode_of_channel = function
 (* What [read] makes of an operation's journal, or [none] after a warning
    naming [reader] when the journal cannot be read or [read] raises. A
    missing journal is an operation with nothing journaled yet: [none], with
-   no warning. Never raises but for cancellation. *)
+   no warning. Never raises but for cancellation. The journal is read and
+   folded as one pool job, so [read] runs on a worker domain: it takes its
+   own redaction snapshot there and touches nothing of the caller's. *)
 let from_journal ~base_path ~keeper_name ~operation_id ~reader ~none read =
   let path =
     Keeper_chat_event_log.journal_path ~base_dir:base_path ~keeper_name ~operation_id
@@ -64,16 +66,17 @@ let from_journal ~base_path ~keeper_name ~operation_id ~reader ~none read =
     Log.Keeper.warn "keeper chat %s skipped operation=%s: %s" reader operation_id detail;
     none
   in
-  match Keeper_chat_event_log.read_journal_path_result path with
+  match
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      Result.map read (Keeper_chat_event_log.read_journal_path_result path))
+  with
   | Error Keeper_chat_event_log.Journal_missing -> none
   | Error (Journal_unreadable detail | Journal_corrupt detail) -> skipped detail
   | Error (Journal_unsupported_version version) ->
       skipped (Keeper_chat_event_log.version_mismatch_to_string version)
-  | Ok entries ->
-    (match read entries with
-     | value -> value
-     | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
-     | exception exn -> skipped (Printexc.to_string exn))
+  | Ok value -> value
+  | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+  | exception exn -> skipped (Printexc.to_string exn)
 ;;
 
 (* The projection each member's live projection starts from for a turn

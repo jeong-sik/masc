@@ -109,19 +109,20 @@ let infra_detail_max_scroll (m : Model.t) =
                         | Observed.Value { data = snap; _ } -> (
                             if Option.is_some snap.repositories_error then 1
                             else
+                              let reader_h =
+                                if Option.is_some snap.reader_problem then 1
+                                else 0
+                              in
                               match
                                 Infra_store.pulls_entry_for ~repo_id:r.id
                                   m.infra
                               with
                               | Some entry -> (
-                                  match
-                                    Wire_infra.classify_pr_entry_state
-                                      entry.state
-                                  with
-                                  | Wire_infra.Pr_entry_read ->
+                                  match entry.state with
+                                  | Wire_infra.Pulls_read { pulls; _ } ->
                                       if not zoomed then 1
                                       else
-                                        let pr_n = List.length entry.pulls in
+                                        let pr_n = List.length pulls in
                                         let avail =
                                           max 0 (inner.h - band_h - 1 - git_h - 3)
                                         in
@@ -129,21 +130,11 @@ let infra_detail_max_scroll (m : Model.t) =
                                         else if pr_n <= min 3 avail then 1 + pr_n
                                         else if avail = 1 then 2
                                         else 2 + min 3 (avail - 1)
-                                  | Wire_infra.Pr_entry_failed -> 1
-                                  | Wire_infra.Pr_entry_other _ -> (
-                                      match
-                                        Wire_infra.classify_pulls_reader_state
-                                          snap.reader_state
-                                      with
-                                      | Wire_infra.Reader_ready -> 0
-                                      | Wire_infra.Reader_other _ -> 1))
-                              | None -> (
-                                  match
-                                    Wire_infra.classify_pulls_reader_state
-                                      snap.reader_state
-                                  with
-                                  | Wire_infra.Reader_ready -> 0
-                                  | Wire_infra.Reader_other _ -> 1))
+                                  | Wire_infra.Pulls_failed _ -> 1
+                                  | Wire_infra.Pulls_not_read
+                                  | Wire_infra.Pulls_not_github ->
+                                      reader_h)
+                              | None -> reader_h)
                         | Observed.Failed _ -> 1
                         | Observed.Loading _ | Observed.Absent
                         | Observed.Unreported ->

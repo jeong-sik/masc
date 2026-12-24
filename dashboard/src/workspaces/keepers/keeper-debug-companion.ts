@@ -123,6 +123,25 @@ export function computePromptCacheSegments(record: TurnRecordEntry | null): Prom
   return { ...parts, output, total: counts.inputTokens + output }
 }
 
+/**
+ * Why a value is not there: its read is under way, or it has failed. The reads of a tab start and end together, so
+ * the tab holds one of these for all of them: once the answers are in, a value that is still not there has failed.
+ */
+type Unread = 'loading' | 'failed'
+
+const UNREAD_TEXT: Readonly<Record<Unread, string>> = { loading: '불러오는 중…', failed: '불러오지 못했습니다.' }
+
+function countText(count: number | Unread): string {
+  switch (count) {
+    case 'loading':
+      return '…'
+    case 'failed':
+      return '—'
+    default:
+      return String(count)
+  }
+}
+
 function comparableFill(a: TurnRecordEntry, b: TurnRecordEntry): boolean {
   return a.keeper === b.keeper
     && a.trace_id === b.trace_id
@@ -260,12 +279,13 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   // Trace state
   const [turns, setTurns] = useState<TurnRecordsResponse | null>(null)
   const [toolCalls, setToolCalls] = useState<KeeperToolCallsData | null>(null)
-  const [rawTraces, setRawTraces] = useState<readonly RawTraceTurnItem[]>([])
+  const [rawTraces, setRawTraces] = useState<readonly RawTraceTurnItem[] | null>(null)
   const [rawTracePage, setRawTracePage] = useState<Record<string, unknown> | null>(null)
   const [traceError, setTraceError] = useState<string | null>(null)
+  const [traceUnread, setTraceUnread] = useState<Unread>('loading')
 
   // Context state — `selectedTurnRef` holds explicit user selection only (`null` follows latest).
-  const [promptIndex, setPromptIndex] = useState<readonly PromptCaptureIndexEntry[]>([])
+  const [promptIndex, setPromptIndex] = useState<readonly PromptCaptureIndexEntry[] | null>(null)
   const [selectedTurnRef, setSelectedTurnRef] = useState<string | null>(() => props.focusTurn?.turnRef ?? null)
   const [exactTurn, setExactTurn] = useState<{
     readonly keeperName: string
@@ -273,12 +293,13 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     readonly epoch: number
     readonly result: Result<TurnRecordEntry, ApiError>
   } | null>(null)
-  const [lastPrompt, setLastPrompt] = useState<{ readonly turnRef: string; readonly value: PromptCapture } | null>(null)
+  const [lastPrompt, setLastPrompt] = useState<{ readonly turnRef: string; readonly result: Result<PromptCapture, ApiError> } | null>(null)
   const [providerInput, setProviderInput] = useState<{ readonly turnRef: string; readonly value: ProviderInputSnapshot } | null>(null)
   const [checkpoints, setCheckpoints] = useState<CheckpointInventoryData | null>(null)
   const [compaction, setCompaction] = useState<KeeperMemoryInternalsLive['compaction'] | null>(null)
   const [contextStatus, setContextStatus] = useState<string | null>(null)
   const [contextError, setContextError] = useState<string | null>(null)
+  const [contextUnread, setContextUnread] = useState<Unread>('loading')
   const [pendingDanger, setPendingDanger] = useState<'clear' | 'reset' | null>(null)
 
   // Memory quick state
@@ -336,10 +357,10 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     selectedTurnRefRef.current = null
     setTurns(null)
     setToolCalls(null)
-    setRawTraces([])
+    setRawTraces(null)
     setRawTracePage(null)
     setTraceError(null)
-    setPromptIndex([])
+    setPromptIndex(null)
     setSelectedTurnRef(null)
     setExactTurn(null)
     setLastPrompt(null)
@@ -374,11 +395,13 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     const seq = ++traceSeqRef.current
     const startEpoch = currentSessionEpoch()
     setTraceError(null)
+    setTraceUnread('loading')
     const trPromise = allowTurnRead ? fetchKeeperTurnRecordsApi(keeperName, 60) : Promise.resolve(null)
     const tcPromise = allowAdmin ? fetchKeeperToolCallsApi(keeperName, 50) : Promise.resolve(null)
     const rtPromise = allowAdmin ? fetchKeeperRawTracesApi(keeperName, 12) : Promise.resolve(null)
     const [tr, tc, rt] = await Promise.all([trPromise, tcPromise, rtPromise])
     if (!mountedRef.current || seq !== traceSeqRef.current || activeKeeperRef.current !== keeperName || !isEpochCurrent(startEpoch)) return
+    setTraceUnread('failed')
     const errs: string[] = []
     if (allowTurnRead && tr && canAccessKeeperChat(ownership, authSession.peek())) {
       setTurns(tr.ok ? tr.value : null)
@@ -400,7 +423,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const loadTurnArtifacts = useCallback(async (targetTurnRef: string, hasCapture: boolean, artifactSeq: number, startEpoch: number) => {
     const cur = authSession.peek()
     if (!canAccessKeeperPrivateContent(ownership, cur)) return
-    setLastPrompt((prev) => (prev?.turnRef === targetTurnRef ? prev : null))
+    setLastPrompt((prev) => (prev?.turnRef === targetTurnRef && prev.result.ok ? prev : null))
     setProviderInput((prev) => (prev?.turnRef === targetTurnRef ? prev : null))
     const [capRes, piRes] = await Promise.all([
       hasCapture ? fetchKeeperPromptCaptureApi(keeperName, targetTurnRef) : Promise.resolve(null),
@@ -414,16 +437,8 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
       || !canAccessKeeperPrivateContent(ownership, authSession.peek())
     ) return
     const errs: string[] = []
-    if (capRes === null) {
-      setLastPrompt(null)
-    } else if (capRes.ok) {
-      setLastPrompt({ turnRef: targetTurnRef, value: capRes.value })
-    } else if (capRes.error.kind === 'not_found') {
-      setLastPrompt(null)
-    } else {
-      setLastPrompt(null)
-      errs.push(`프롬프트 캡처: ${capRes.error.message}`)
-    }
+    setLastPrompt(capRes && { turnRef: targetTurnRef, result: capRes })
+    if (capRes?.ok === false && capRes.error.kind !== 'not_found') errs.push(`프롬프트 캡처: ${capRes.error.message}`)
     if (piRes.ok) {
       setProviderInput({ turnRef: targetTurnRef, value: piRes.value })
     } else if (piRes.error.kind === 'not_found') {
@@ -458,12 +473,14 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     const seq = ++contextSeqRef.current
     const startEpoch = currentSessionEpoch()
     setContextError(null)
+    setContextUnread('loading')
     const trPromise = allowTurnRead ? fetchKeeperTurnRecordsApi(keeperName, 60) : Promise.resolve(null)
     const idxPromise = allowAdmin ? fetchKeeperPromptCapturesApi(keeperName, 60) : Promise.resolve(null)
     const cpPromise = allowAdmin ? fetchKeeperCheckpointsApi(keeperName) : Promise.resolve(null)
     const osPromise = allowTurnRead ? readKeeperMemoryInternals(keeperName, {}) : Promise.resolve(null)
     const [tr, idx, cp, os] = await Promise.all([trPromise, idxPromise, cpPromise, osPromise])
     if (!mountedRef.current || seq !== contextSeqRef.current || activeKeeperRef.current !== keeperName || !isEpochCurrent(startEpoch)) return
+    setContextUnread('failed')
     const errs: string[] = []
     let latestRecordRef: string | null = null
     if (allowTurnRead && tr && canAccessKeeperChat(ownership, authSession.peek())) {
@@ -481,7 +498,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
         capturedEntries = idx.value.entries
         setPromptIndex(capturedEntries)
       } else {
-        setPromptIndex([])
+        setPromptIndex(null)
         errs.push(`프롬프트 히스토리: ${idx.error.message}`)
       }
     }
@@ -526,7 +543,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     setProviderInput(null)
     const artifactSeq = ++turnArtifactSeqRef.current
     const startEpoch = currentSessionEpoch()
-    const hasCapture = promptIndex.some((e) => e.turn_ref === turnRef)
+    const hasCapture = promptIndex?.some((e) => e.turn_ref === turnRef) ?? false
     void loadTurnArtifacts(turnRef, hasCapture, artifactSeq, startEpoch)
     if (tab === 'context' && !turns?.entries.some(({ record }) => record.turn_ref === turnRef)) {
       void loadExactTurn(turnRef)
@@ -544,7 +561,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     if (tab === targetTab) {
       if (targetTab === 'context') {
         const hasTurnRecord = turns?.entries.some((e) => e.record.turn_ref === req.turnRef) ?? false
-        const needsContextReload = !hasTurnRecord || (canAdminDebug && promptIndex.length === 0)
+        const needsContextReload = !hasTurnRecord || (canAdminDebug && !promptIndex?.length)
         if (needsContextReload) {
           if (canTokenReadDebug || canAdminDebug) void loadContext()
         } else if (canAdminDebug) {
@@ -554,7 +571,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     } else {
       setTab(targetTab)
     }
-  }, [props.focusTurn, tab, turns, promptIndex.length, canTokenReadDebug, canAdminDebug, loadContext, handleSelectTurn])
+  }, [props.focusTurn, tab, turns, promptIndex?.length, canTokenReadDebug, canAdminDebug, loadContext, handleSelectTurn])
 
   const loadMemory = useCallback(async () => {
     const cur = authSession.peek()
@@ -623,9 +640,9 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
       turnArtifactSeqRef.current += 1
       memorySeqRef.current += 1
       setToolCalls(null)
-      setRawTraces([])
+      setRawTraces(null)
       setRawTracePage(null)
-      setPromptIndex([])
+      setPromptIndex(null)
       setLastPrompt(null)
       setProviderInput(null)
       setCheckpoints(null)
@@ -666,7 +683,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
 
   const ctxChart = useMemo(() => buildContextFillSeries(turnRecords), [turnRecords])
   const cacheHitChart = useMemo(() => buildTurnCacheHitSeries(turnRecords), [turnRecords])
-  const effectiveTurnRef = selectedTurnRef ?? promptIndex[0]?.turn_ref ?? turnRecords[0]?.turn_ref ?? null
+  const effectiveTurnRef = selectedTurnRef ?? promptIndex?.[0]?.turn_ref ?? turnRecords[0]?.turn_ref ?? null
   const exactResult = exactTurn?.keeperName === keeperName && exactTurn.epoch === epoch
     && exactTurn.turnRef === effectiveTurnRef ? exactTurn.result : null
   const exactError = exactResult?.ok === false ? exactResult.error : null
@@ -676,7 +693,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const retainedTurn = exactResult?.ok ? exactResult.value : null
   const selectableTurns = useMemo(() => {
     const map = new Map<string, { readonly turnRef: string; readonly absoluteTurn: number; readonly ts: number; readonly hasCapture: boolean }>()
-    for (const e of promptIndex) {
+    for (const e of promptIndex ?? []) {
       map.set(e.turn_ref, { turnRef: e.turn_ref, absoluteTurn: e.absolute_turn, ts: e.captured_at, hasCapture: true })
     }
     for (const r of retainedTurn ? [...turnRecords, retainedTurn] : turnRecords) {
@@ -690,10 +707,15 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const showSelectedTurnPlaceholder = selectedTurnRef !== null
     && !selectableTurns.some(({ turnRef }) => turnRef === selectedTurnRef)
   const cacheSegs = useMemo(() => computePromptCacheSegments(selectedTurnRecord), [selectedTurnRecord])
-  const visiblePrompt =
-    lastPrompt !== null && effectiveTurnRef !== null && lastPrompt.turnRef === effectiveTurnRef
-      ? lastPrompt.value
-      : null
+  const promptResult = lastPrompt?.turnRef === effectiveTurnRef ? lastPrompt.result : null
+  const visiblePrompt = promptResult?.ok ? promptResult.value : null
+  // Until the index is read nobody knows which turns have a capture, and an older index does not know a newer turn.
+  const indexUnread = promptIndex === null || contextUnread === 'loading' ? contextUnread : null
+  // The capture of the chosen turn is read after the index.
+  const captureUnread = promptResult === null ? 'loading'
+    : promptResult.ok || promptResult.error.kind === 'not_found' ? null : 'failed'
+  const promptUnread: Unread | null = indexUnread
+    ?? (promptIndex?.some((e) => e.turn_ref === effectiveTurnRef) ? captureUnread : null)
   const visibleProviderInput =
     providerInput !== null && effectiveTurnRef !== null && providerInput.turnRef === effectiveTurnRef
       ? providerInput.value
@@ -814,6 +836,13 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     setCfgDiff(res.value)
   }
 
+  const memUnread: Unread = memError ? 'failed' : 'loading'
+  const currentCheckpoint = checkpoints?.current
+    ? `${checkpoints.current.message_count} msgs (${checkpoints.current.snapshot_id.slice(0, 12)})`
+    : checkpoints
+      ? `${checkpoints.current_status}${checkpoints.current_error ? ` (${checkpoints.current_error})` : ''}`
+      : countText(contextUnread)
+
   const cacheBarKnown = cacheSegs.total !== null
   const cacheW = cacheBarKnown && cacheSegs.total > 0 ? cacheSegs.total : 1
   const segReadW = cacheBarKnown ? (cacheSegs.cacheRead / cacheW) * 100 : 0
@@ -860,7 +889,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
 
           <div className="kp-card">
             <div className="kp-card-head">
-              <h3>턴 지연 타임라인 (${turnRecords.length})</h3>
+              <h3>턴 지연 타임라인${canTokenReadDebug ? ` (${countText(turns?.entries.length ?? traceUnread)})` : ''}</h3>
               ${canTokenReadDebug || canAdminDebug
                 ? html`<${RefreshButton} onRefresh=${loadTrace} />`
                 : html`<button type="button" className="btn-ghost" disabled>새로고침</button>`}
@@ -868,7 +897,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
             ${!canTokenReadDebug
               ? html`<div className="kp-empty" data-testid="companion-turn-records-locked" role="status">턴 기록 조회는 작업 공간 구성원 로그인 세션 전용입니다.</div>`
               : turnRecords.length === 0
-                ? html`<div className="kp-empty">턴 기록 없음</div>`
+                ? html`<div className="kp-empty">${turns ? '턴 기록 없음' : UNREAD_TEXT[traceUnread]}</div>`
                 : turnRecords.slice(0, 14).map((r) => {
                   const totalPct = Math.max(2, Math.min(100, Math.round(((r.request_latency_ms ?? 0) / maxLatencyMs) * 100)))
                   const ttfrcPct = Math.max(1, Math.min(totalPct, Math.round(((r.ttfrc_ms ?? 0) / maxLatencyMs) * 100)))
@@ -916,12 +945,12 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
 
           <div className="kp-card">
             <div className="kp-card-head">
-              <h3>최근 도구 호출 (${toolCalls?.count ?? 0})</h3>
+              <h3>최근 도구 호출${canAdminDebug ? ` (${countText(toolCalls?.count ?? traceUnread)})` : ''}</h3>
             </div>
             ${!canAdminDebug
               ? html`<div className="kp-empty" data-testid="companion-tool-calls-admin-locked" role="status">도구 호출 상세 내역은 관리자 전용입니다.</div>`
               : !toolCalls || toolCalls.entries.length === 0
-                ? html`<div className="kp-empty">도구 호출 없음</div>`
+                ? html`<div className="kp-empty">${toolCalls ? '도구 호출 없음' : UNREAD_TEXT[traceUnread]}</div>`
                 : toolCalls.entries.slice(0, 15).map((tc, idx) => html`
                     <button
                       key=${tc.execution_id ?? idx}
@@ -955,12 +984,12 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
 
           <div className="kp-card">
             <div className="kp-card-head">
-              <h3>원시 트레이스 (${rawTraces.length})</h3>
+              <h3>원시 트레이스${canAdminDebug ? ` (${countText(rawTraces?.length ?? traceUnread)})` : ''}</h3>
             </div>
             ${!canAdminDebug
               ? html`<div className="kp-empty" data-testid="companion-raw-traces-admin-locked" role="status">Raw Trace 조회는 관리자 전용입니다.</div>`
-              : rawTraces.length === 0
-                ? html`<div className="kp-empty">Raw trace 파일 없음</div>`
+              : !rawTraces || rawTraces.length === 0
+                ? html`<div className="kp-empty">${rawTraces ? 'Raw trace 파일 없음' : UNREAD_TEXT[traceUnread]}</div>`
                 : rawTraces.slice(0, 8).map((rt) => html`
                     <button
                       key=${rt.file}
@@ -1006,7 +1035,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                   series=${CONTEXT_SERIES}
                   height=${140}
                   syncCrosshair=${false}
-                  emptyLabel="턴 컨텍스트 데이터 없음"
+                  emptyLabel=${turns ? '턴 컨텍스트 데이터 없음' : UNREAD_TEXT[contextUnread]}
                 />
 
                 ${ctxChart.fillDropTurns.length > 0 && html`
@@ -1028,14 +1057,14 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                           : cacheHitChart.scopeKind === 'turn_total'
                             ? `가중 평균 ${cacheHitChart.avgHitPct}% (${cacheHitChart.sampleCount}턴 · 턴 합산)`
                             : `가중 평균 ${cacheHitChart.avgHitPct}% (${cacheHitChart.sampleCount}턴 · 요청 기준)`
-                        : '캐시 데이터 없음'}
+                        : turns ? '캐시 데이터 없음' : UNREAD_TEXT[contextUnread]}
                     </span>
                   `}
                   data=${cacheHitChart.data}
                   series=${CACHE_HIT_SERIES}
                   height=${125}
                   syncCrosshair=${false}
-                  emptyLabel="턴별 캐시 히트 데이터 없음"
+                  emptyLabel=${turns ? '턴별 캐시 히트 데이터 없음' : UNREAD_TEXT[contextUnread]}
                 />
 
                 <!-- 4-segment Prompt Cache SVG stacked bar (zero inline style) -->
@@ -1109,7 +1138,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                       ${showSelectedTurnPlaceholder && html`<option value=${selectedTurnRef}>${selectedTurnRef}</option>`}
                       ${selectableTurns.map((item) => html`
                         <option key=${item.turnRef} value=${item.turnRef}>
-                          Turn #${item.absoluteTurn} (${item.turnRef})${item.hasCapture ? '' : ' · 캡처 없음'}
+                          Turn #${item.absoluteTurn} (${item.turnRef})${item.hasCapture || indexUnread ? '' : ' · 캡처 없음'}
                         </option>
                       `)}
                     </select>
@@ -1132,7 +1161,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                           Prompt #${visiblePrompt.absolute_turn} 전체 검사
                         </button>
                       `
-                    : html`<div className="kp-empty">선택한 턴의 프롬프트 캡처 없음</div>`}
+                    : html`<div className="kp-empty">${promptUnread ? UNREAD_TEXT[promptUnread] : '선택한 턴의 프롬프트 캡처 없음'}</div>`}
                   ${visibleProviderInput && html`
                     <div className="kp-roster-sub" data-testid="companion-provider-summary">
                       Provider Input: ${visibleProviderInput.wire.provider}/${visibleProviderInput.wire.model} (${visibleProviderInput.parts.length} parts · ${visibleProviderInput.wire.bodyBytes.toLocaleString('en-US')} B)
@@ -1150,8 +1179,8 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
               ? html`<div className="kp-empty" data-testid="companion-checkpoints-admin-locked" role="status">체크포인트 조회 및 초기화는 관리자 전용입니다.</div>`
               : html`
                   <div className="kp-roster-sub">
-                    Current: ${checkpoints?.current ? `${checkpoints.current.message_count} msgs (${checkpoints.current.snapshot_id.slice(0, 12)})` : checkpoints?.current_status ?? '없음'}
-                    · History: ${checkpoints?.history.length ?? 0}
+                    Current: ${currentCheckpoint} · History: ${countText(checkpoints?.history.length ?? contextUnread)}
+                    ${checkpoints !== null && checkpoints.unreadable_history > 0 ? ` · 이전 체크포인트 ${checkpoints.unreadable_history}개는 읽지 못했습니다` : ''}
                   </div>
                   ${contextStatus && html`<div className="kp-pill" data-tone="info">${contextStatus}</div>`}
                   <div className="kp-lifecycle-bar">
@@ -1247,7 +1276,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                   </div>
                 `}
             <div className="kp-roster-sub">
-              저널 항목: ${memJournal?.returned ?? 0} · 해독 불가: ${memJournal?.undecodable_lines ?? 0}
+              저널 항목: ${countText(memJournal?.returned ?? memUnread)} · 해독 불가: ${countText(memJournal?.undecodable_lines ?? memUnread)}
             </div>
           </div>
 
@@ -1296,7 +1325,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
           <div className="kp-card">
             <div className="kp-card-head">
               <h3>빠른 설정 비교</h3>
-              ${!adminLocked && html`<span className="kp-pill">sha: ${cfgSchema?.file_sha256.slice(0, 8) || '없음'}</span>`}
+              ${!adminLocked && html`<span className="kp-pill">sha: ${cfgSchema ? cfgSchema.file_sha256.slice(0, 8) || '없음' : countText(cfgError ? 'failed' : 'loading')}</span>`}
             </div>
             ${adminLocked
               ? html`<div className="kp-empty" data-testid="companion-config-diff-admin-locked" role="status">설정 비교 및 시뮬레이션은 관리자 전용입니다.</div>`

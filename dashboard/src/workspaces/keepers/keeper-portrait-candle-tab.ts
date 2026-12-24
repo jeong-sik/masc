@@ -189,10 +189,14 @@ function Wardrobe({ route, keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleT
     { id: 'at', header: '시각', accessor: (r) => r.at_rfc3339 || String(r.at_unix) },
   ], [])
 
-  const balanceDisplay = formatObserved(formatMilliCandleObserved(wallet?.balance_milli ?? ledger?.balance?.balance_milli))
+  const unread = loading ? '…' : '—'
+  // With a balance error the ledger was read, and still nobody knows whether the Keeper has a balance.
+  const noBalance = ledger?.balance_error === null ? '없음' : unread
+  const balanceMilli = wallet?.balance_milli ?? ledger?.balance?.balance_milli
+  const balanceDisplay = balanceMilli == null ? noBalance : formatObserved(formatMilliCandleObserved(balanceMilli))
   const decayedDisplay = ledger?.balance
     ? formatObserved(formatMilliCandleObserved(ledger.balance.decayed_milli))
-    : '없음'
+    : noBalance
 
   const giftLink = route.workspace === 'keepers' && route.entityId === keeper.name
     && route.entityTab === 'portrait-candle' && route.query['gift-windows'] === '1'
@@ -340,11 +344,11 @@ function Wardrobe({ route, keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleT
             <div className="kp-grid-2">
               <div className="kp-kv-box">
                 <span className="kp-kv-k">가격 정책</span>
-                <span className="kp-kv-v">${ledger?.pricing_mode ?? '없음'}</span>
+                <span className="kp-kv-v">${ledger?.pricing_mode ?? unread}</span>
               </div>
               <div className="kp-kv-box">
                 <span className="kp-kv-k">잔액 반감기</span>
-                <span className="kp-kv-v">${ledger?.half_life_hours != null ? `${ledger.half_life_hours}h` : '없음'}</span>
+                <span className="kp-kv-v">${!ledger ? unread : ledger.half_life_hours !== null ? `${ledger.half_life_hours}h` : '없음'}</span>
               </div>
               <div className="kp-kv-box">
                 <span className="kp-kv-k">전체 유통량</span>
@@ -436,14 +440,18 @@ function Wardrobe({ route, keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleT
       <!-- Candle Personal History -->
       <section className="kp-card" aria-label="Candle 원장 이력">
         <div className="kp-card-head">
-          <h3>Candle 기록 (${ledger?.recent_events.length ?? 0})</h3>
+          <h3>Candle 기록 (${ledger?.recent_events.length ?? unread})</h3>
         </div>
         <${DataTable}
           data=${ledger?.recent_events ?? []}
           columns=${eventColumns}
           getRowId=${(r: CandleLedgerEventRow) => String(r.seq)}
           maxHeight=${260}
-          emptyLabel="Candle 원장 이벤트 없음"
+          emptyLabel=${ledger
+            ? 'Candle 원장 이벤트 없음'
+            : !canReadItems
+              ? 'Candle 기록은 작업 공간 멤버만 볼 수 있습니다.'
+              : loading ? 'Candle 기록을 불러오는 중…' : 'Candle 기록을 불러오지 못했습니다.'}
           caption="Candle 기록"
         />
       </section>

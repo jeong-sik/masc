@@ -90,7 +90,7 @@ let refresh ~now (m : Model.t) =
           { instance_id = None; workspace_sha256 = None };
         Cmd.Http_get { epoch = next_epoch; req = Cmd.Get_health };
       ] )
-  else if Option.is_some (Model.personal_memory_focused m) then
+  else if Option.is_some (Pane_focus.personal_memory_focused m) then
     View_fetches.reread_personal_memory m
   else
     let next =
@@ -211,7 +211,7 @@ let draft_wardrobe_request ~now (m : Model.t) =
   | None, _ -> (m, [])
 
 let context_primary_action ~now (m : Model.t) =
-  if Option.is_some (Model.personal_memory_focused m) then
+  if Option.is_some (Pane_focus.personal_memory_focused m) then
     begin_personal_memory_confirmation ~now m
   else
   match active_artifact_target m with
@@ -280,7 +280,7 @@ let context_primary_action ~now (m : Model.t) =
                         Nav.Keeper_chat
                     in
                     let detail_vis =
-                      Model.detail_visible
+                      Pane_layout.detail_visible
                         { m with nav = { m.nav with zoomed = false } }
                     in
                     let zoomed =
@@ -659,13 +659,13 @@ let entity_approve_or_assign ~now (m : Model.t) =
             open_harness_overrule_for_selected ~verdict:Wire_verification.Harness_approve ~now m
         | Nav.Work
           when Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline -> (
-            if m.nav.pane_index = 1 && Model.work_pipeline_verifs_visible m
+            if m.nav.pane_index = 1 && Pane_layout.work_pipeline_verifs_visible m
             then
               match Work_store.selected_verification m.work with
               | Some v -> Work_decisions.approve_verification_request ~now m v
               | None -> (m, [])
             else if
-              m.nav.pane_index = 1 && Model.work_pipeline_has_linked_card m
+              m.nav.pane_index = 1 && Pane_layout.work_pipeline_has_linked_card m
             then
               ( Model.with_toast ~now ~level:Model.Toast_warning
                   (Work_scroll_limits.hidden_verif_toast_msg m)
@@ -680,7 +680,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
                  Nav.Infra_activity_logs ->
             if
               (not m.infra.acting_rail_open)
-              && Model.inner_body_width m < 104
+              && Pane_layout.inner_body_width m < 104
             then
               ( Model.with_toast ~now ~level:Model.Toast_warning
                   (Say.make
@@ -954,7 +954,7 @@ let board_vote ~now (m : Model.t) (dir : [ `Up | `Down ]) =
             && Nav.equal_knowledge_tab m.knowledge.active_tab
                  Nav.Knowledge_board
           then
-            if Model.is_board_detail_active m then
+            if Pane_focus.is_board_detail_active m then
               Option.bind
                 (Knowledge_board_store.board_detail_post_id m.knowledge)
                 (fun post_id -> thread_vote_target ~post_id m.knowledge)
@@ -1245,7 +1245,7 @@ let interrupt_turn ~now (m : Model.t) =
           (Model.with_toast ~now ~level:Model.Toast_info detail m, []))
 
 let delete_selected ~now (m : Model.t) =
-  if Option.is_some m.nav.overlay || Model.sidebar_has_focus m then (m, [])
+  if Option.is_some m.nav.overlay || Sidebar_layout.sidebar_has_focus m then (m, [])
   else
     match selected_board_post_for_crud m with
     | Some p ->
@@ -1265,7 +1265,7 @@ let delete_selected ~now (m : Model.t) =
                 (Nav.Addon_detach_confirm
                    { instance_id = inst.instance_id; title = inst.title })
           | None -> (m, [])
-        else if Model.is_memory_explorer_surface m then
+        else if Pane_focus.is_memory_explorer_surface m then
           let knowledge =
             Knowledge_memory_store.set_memory_view_mode Knowledge_state.View_diff
               m.knowledge
@@ -1279,7 +1279,7 @@ let delete_selected ~now (m : Model.t) =
           in
           let next = { m with nav; knowledge } in
           (next, View_fetches.fetches_for_current_view next)
-        else if Model.is_keeper_config_active m then
+        else if Pane_focus.is_keeper_config_active m then
           dry_run_keeper_config ~now m
         else
           match selected_keeper_name_for_lifecycle m with
@@ -1289,7 +1289,7 @@ let delete_selected ~now (m : Model.t) =
           | None -> (m, []))
 
 let link_task_goal ~now (m : Model.t) =
-  if Option.is_some m.nav.overlay || Model.sidebar_has_focus m then (m, [])
+  if Option.is_some m.nav.overlay || Sidebar_layout.sidebar_has_focus m then (m, [])
   else
     let task_opt =
       match Model.active_inspector m with
@@ -1307,7 +1307,7 @@ let link_task_goal ~now (m : Model.t) =
     | None -> (m, [])
 
 let keeper_wake_or_online ~now (m : Model.t) =
-  if not (Model.is_keeper_lifecycle_surface m) then (m, [])
+  if not (Pane_focus.is_keeper_lifecycle_surface m) then (m, [])
   else
     match Model.target_keeper_for_lifecycle m with
     | None ->
@@ -1319,7 +1319,7 @@ let keeper_wake_or_online ~now (m : Model.t) =
     | Some name -> dispatch_keeper_smart_wake ~now ~name m
 
 let keeper_stop_armed ~now (m : Model.t) =
-  if not (Model.is_keeper_lifecycle_surface m) then (m, [])
+  if not (Pane_focus.is_keeper_lifecycle_surface m) then (m, [])
   else
     match Rbac.decide m.auth_session Rbac.Admin_only with
     | Rbac.Denied reason -> rbac_denied_toast ~now reason m
@@ -1338,7 +1338,7 @@ let keeper_stop_armed ~now (m : Model.t) =
                 (Say.make
                    ~ko:(Printf.sprintf "%s은(는) 이미 오프라인 상태입니다" name)
                    ~en:(Printf.sprintf "%s is already offline" name))
-                (Model.disarm_keeper_stop m)
+                (Armed_actions.disarm_keeper_stop m)
             , [] )
         | Some _ | None ->
             let is_armed_same =
@@ -1349,19 +1349,19 @@ let keeper_stop_armed ~now (m : Model.t) =
                     Clock.Mono.seconds_since now ~since:armed_at
                   in
                   elapsed >= 0.0
-                  && elapsed < Model.keeper_stop_arm_window_s
+                  && elapsed < Armed_actions.keeper_stop_arm_window_s
               | Some _ | None -> false
             in
             if is_armed_same then
               dispatch_keeper_shutdown ~now ~name
-                (Model.disarm_keeper_stop m)
+                (Armed_actions.disarm_keeper_stop m)
             else
               let next =
                 { m with keeper_stop_armed = Some (name, now) }
                 |> Model.with_toast ~now
-                     ~duration_s:Model.keeper_stop_arm_window_s
+                     ~duration_s:Armed_actions.keeper_stop_arm_window_s
                      ~tag:Model.Toast_keeper_stop_arm
                      ~level:Model.Toast_warning
-                     (Model.keeper_stop_arm_toast_message ~name)
+                     (Armed_actions.keeper_stop_arm_toast_message ~name)
               in
               (next, []))

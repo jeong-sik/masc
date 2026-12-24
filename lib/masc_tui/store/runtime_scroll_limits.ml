@@ -29,7 +29,7 @@ let tool_series_buckets_max_scroll ~bp ~(model : Model.t) ~(rect : Rect.t)
     let tbl_rect =
       if bottom_rect.w >= 86 then
         let ratio =
-          Model.effective_split_ratio_for_width ~total_w:bottom_rect.w
+          Sidebar_layout.effective_split_ratio_for_width ~total_w:bottom_rect.w
             ~base:0.62 model
         in
         match
@@ -57,7 +57,7 @@ let runtime_tools_keeper_pane0_max_scroll (m : Model.t) =
   in
   let left_rect, _ =
     let left_ratio =
-      Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.52 m
+      Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.52 m
     in
     Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
       ~left_ratio ~top_ratio:0.50 bp body_rect
@@ -93,7 +93,7 @@ let runtime_tools_quality_pane0_max_scroll (m : Model.t) =
   in
   let left_rect, _ =
     let left_ratio =
-      Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.52 m
+      Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.52 m
     in
     Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
       ~left_ratio ~top_ratio:0.50 bp body_rect
@@ -131,7 +131,7 @@ let runtime_detail_max_scroll (m : Model.t) =
     if zoomed then r
     else
       let eff_ratio =
-        Model.effective_split_ratio_for_width ~total_w:r.w ~base:left_ratio m
+        Sidebar_layout.effective_split_ratio_for_width ~total_w:r.w ~base:left_ratio m
       in
       snd
         (Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true

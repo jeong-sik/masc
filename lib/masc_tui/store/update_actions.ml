@@ -492,7 +492,7 @@ and confirm_palette ~now (m : Model.t) =
               let m' = { m_closed with infra } in
               let zoomed =
                 not
-                  (Model.detail_visible
+                  (Pane_layout.detail_visible
                      {
                        m' with
                        nav =
@@ -602,14 +602,14 @@ and execute_action ~now (m : Model.t) action =
   | Keymap.Toggle_sidebar ->
       Update_action_focus.toggle_sidebar ~now m
   | Keymap.Sub_tab dir ->
-      if Model.sidebar_has_focus m then (m, [])
+      if Sidebar_layout.sidebar_has_focus m then (m, [])
       else Nav_tabs.cycle_sub_tab m dir
   | Keymap.Cycle_focus_pane dir -> Update_action_focus.cycle_focus_pane ~now m dir
   | Keymap.Focus_composer -> Update_action_focus.focus_composer m
   | Keymap.Focus_filter -> Update_action_focus.focus_filter m
   | Keymap.Dive_selected -> Update_action_focus.dive_selected ~now m
   | Keymap.Confirm_selected -> (
-      if Model.sidebar_has_focus m then
+      if Sidebar_layout.sidebar_has_focus m then
         Nav_open.activate_sidebar_cursor m
       else if Option.is_none m.nav.overlay && Drafts.is_focused m.drafts then
         submit_composer ~now ~mode:Drafts.Mode_follow_up m
@@ -695,20 +695,20 @@ and execute_action ~now (m : Model.t) action =
                   match m_next.ask_modal with
                   | None -> (m_next, [])
                   | Some md -> (
-                      match Model.ask_modal_build_answers md with
+                      match Ask_modal_draft.ask_modal_build_answers md with
                       | Ok _ -> Attention_answers.submit_ask_modal ~now m_next
                       | Error next_unanswered ->
                           ( {
                               m_next with
                               ask_modal =
                                 Some
-                                  (Model.ask_modal_select_question
+                                  (Ask_modal_draft.ask_modal_select_question
                                      next_unanswered md);
                             }
                           , [] ))
                 in
                 if modal.editing_free_text then
-                  let md1, has_text = Model.ask_modal_confirm_free_text modal in
+                  let md1, has_text = Ask_modal_draft.ask_modal_confirm_free_text modal in
                   let m1 = { m with ask_modal = Some md1 } in
                   if has_text then advance_or_submit m1
                   else
@@ -719,26 +719,26 @@ and execute_action ~now (m : Model.t) action =
                     , [] )
                 else
                   match
-                    ( Model.ask_modal_current_question modal
-                    , Model.ask_modal_current_row modal )
+                    ( Ask_modal_draft.ask_modal_current_question modal
+                    , Ask_modal_draft.ask_modal_current_row modal )
                   with
                   | Some q, Some (Model.Ask_row_choice (idx, _)) -> (
                       match q.mode with
                       | Wire_approvals.Ask_single ->
                           let md1 =
-                            Model.ask_modal_toggle_or_select_choice idx modal
+                            Ask_modal_draft.ask_modal_toggle_or_select_choice idx modal
                           in
                           advance_or_submit { m with ask_modal = Some md1 }
                       | Wire_approvals.Ask_multi ->
-                          let d = Model.ask_question_draft_for modal q in
+                          let d = Ask_modal_draft.ask_question_draft_for modal q in
                           if
-                            Model.equal_ask_answer_mode d.mode
+                            Ask_modal_draft.equal_ask_answer_mode d.mode
                               Model.Ask_mode_choices
                             && d.choice_ids <> []
                           then advance_or_submit m
                           else
                             let md1 =
-                              Model.ask_modal_toggle_or_select_choice idx modal
+                              Ask_modal_draft.ask_modal_toggle_or_select_choice idx modal
                             in
                             ({ m with ask_modal = Some md1 }, []))
                   | Some q, Some Model.Ask_row_free_text ->
@@ -746,12 +746,12 @@ and execute_action ~now (m : Model.t) action =
                         ( {
                             m with
                             ask_modal =
-                              Some (Model.ask_modal_enter_free_text modal);
+                              Some (Ask_modal_draft.ask_modal_enter_free_text modal);
                           }
                         , [] )
                       else (m, [])
                   | Some _, Some Model.Ask_row_skip ->
-                      let md1 = Model.ask_modal_set_skipped modal in
+                      let md1 = Ask_modal_draft.ask_modal_set_skipped modal in
                       advance_or_submit { m with ask_modal = Some md1 }
                   | None, _ | Some _, None -> (m, [])))
         | Some (Nav.Settings _) ->
@@ -984,7 +984,7 @@ and execute_action ~now (m : Model.t) action =
           | Nav.System_gate _ ) ->
           (m, [])
       | None ->
-          if Model.sidebar_has_focus m then (m, [])
+          if Sidebar_layout.sidebar_has_focus m then (m, [])
           else (
           match Model.active_inspector m with
           | Some (Nav.Skill_inspector _) ->
@@ -1001,7 +1001,7 @@ and execute_action ~now (m : Model.t) action =
                   | Nav.Knowledge_board ->
                       Nav_forms.open_inline_modal m Nav.Board_new_post
                   | Nav.Knowledge_artifacts
-                    when Model.is_artifact_doc_search_active m
+                    when Pane_focus.is_artifact_doc_search_active m
                          && not
                               (String.equal
                                  (String.trim m.knowledge.artifact_search_query)
@@ -1080,7 +1080,7 @@ and execute_action ~now (m : Model.t) action =
   | Keymap.Copy_selected -> Update_action_exports.copy_selected ~now m
   | Keymap.Open_external -> Update_action_exports.open_external ~now m
   | Keymap.Toggle_zoom ->
-      if Model.sidebar_has_focus m then (m, [])
+      if Sidebar_layout.sidebar_has_focus m then (m, [])
       else if not (Model.can_zoom_current_view m) then
         if m.nav.zoomed then (Nav_enter.unzoom_view m, []) else (m, [])
       else
@@ -1089,18 +1089,18 @@ and execute_action ~now (m : Model.t) action =
           Memory_diagram_open.refresh_open_memory_diagram ~now next
         else (next, cmds)
   | (Keymap.Cycle_memory_view | Keymap.Cycle_view_mode)
-    when Option.is_some (Model.personal_memory_focused m) ->
+    when Option.is_some (Pane_focus.personal_memory_focused m) ->
       (* [t] and [v] change the Memory tab under the view, so they leave it. *)
       ( set_personal_memory m (Personal_memory_store.close m.personal_memory)
       , [] )
-  | Keymap.Cycle_memory_view when Model.is_memory_explorer_surface m && not (Model.sidebar_has_focus m)
+  | Keymap.Cycle_memory_view when Pane_focus.is_memory_explorer_surface m && not (Sidebar_layout.sidebar_has_focus m)
       && Option.is_some (Option.bind (active_memory_reading m) Knowledge_memory_reading.reading_turn) ->
       let knowledge = Knowledge_memory_reading.next_reading_turn m.knowledge in
       if knowledge == m.knowledge then m, []
       else View_fetches.read_memory_transcript { m with knowledge }
   | Keymap.Cycle_memory_view ->
       Update_action_views.cycle_memory_view ~now m
-  | Keymap.Toggle_memory_sort when Model.is_memory_explorer_surface m
+  | Keymap.Toggle_memory_sort when Pane_focus.is_memory_explorer_surface m
       && Nav.equal_workspace m.nav.workspace Nav.Knowledge && Option.is_none m.knowledge.memory_diff_keeper
       && Knowledge_state.equal_memory_subview m.knowledge.memory_subview Knowledge_state.Mem_diff_flow
       && Option.is_none (active_memory_reading m) && Option.is_none (Memory_diagram.active_diagram m)
@@ -1112,7 +1112,7 @@ and execute_action ~now (m : Model.t) action =
   | Keymap.Cycle_sort_or_speak -> Update_action_views.cycle_sort_or_speak ~now m
   | Keymap.Cycle_hearth_or_overrule -> Update_action_views.cycle_hearth_or_overrule ~now m
   | Keymap.Cycle_time_window
-    when Model.is_memory_explorer_surface m
+    when Pane_focus.is_memory_explorer_surface m
          && Option.is_none (Memory_diagram.active_diagram m)
          && Option.is_none (active_memory_reading m)
          && Knowledge_state.equal_memory_view_mode m.knowledge.memory_view_mode Knowledge_state.View_facts
@@ -1166,14 +1166,14 @@ and execute_action ~now (m : Model.t) action =
                 | Nav.Work_pipeline -> (
                     if
                       m.nav.pane_index = 1
-                      && Model.work_pipeline_verifs_visible m
+                      && Pane_layout.work_pipeline_verifs_visible m
                     then
                       match Work_store.selected_verification m.work with
                       | Some v -> Work_decisions.reject_verification_request ~now m v
                       | None -> (m, [])
                     else if
                       m.nav.pane_index = 1
-                      && Model.work_pipeline_has_linked_card m
+                      && Pane_layout.work_pipeline_has_linked_card m
                     then
                       ( Model.with_toast ~now ~level:Model.Toast_warning
                           (Work_scroll_limits.hidden_verif_toast_msg m)
@@ -1247,7 +1247,7 @@ and execute_action ~now (m : Model.t) action =
                      Nav.Runtime_tools_usage -> (
                 match m.runtime.tools_subview with
                 | Runtime_state.Tools_keeper_skills
-                  when Model.detail_pane_focused ~detail_index:1 m -> (
+                  when Pane_focus.detail_pane_focused ~detail_index:1 m -> (
                     match Runtime_skills_store.selected_skill_surface m.runtime with
                     | Some sf ->
                         execute_slash ~now m
@@ -1485,7 +1485,7 @@ and execute_action ~now (m : Model.t) action =
                 then (
                   match m.runtime.tools_subview with
                   | Runtime_state.Tools_keeper_skills
-                    when Model.detail_pane_focused ~detail_index:1 m -> (
+                    when Pane_focus.detail_pane_focused ~detail_index:1 m -> (
                       match Runtime_skills_store.selected_skill_surface m.runtime with
                       | Some sf ->
                           execute_slash ~now m
@@ -1520,7 +1520,7 @@ and execute_action ~now (m : Model.t) action =
                   && Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline
                   && not
                        (m.nav.pane_index = 1
-                       && Model.work_pipeline_verifs_visible m)
+                       && Pane_layout.work_pipeline_verifs_visible m)
                 then (
                   match Work_store.selected_goal m.work with
                   | Some g -> open_goal_upsert_modal m ~goal:g ()
@@ -1623,7 +1623,7 @@ and execute_action ~now (m : Model.t) action =
       open_memory_act_modal m ~keeper_default
   | Keymap.Search_prev_match ->
       if
-        Model.is_artifact_doc_search_active m
+        Pane_focus.is_artifact_doc_search_active m
         && not (String.equal (String.trim m.knowledge.artifact_search_query) "")
       then step_artifact_search ~now ~delta:(-1) m
       else (m, [])

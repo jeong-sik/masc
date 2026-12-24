@@ -2897,9 +2897,9 @@ let test_wiki_card_scroll_matches_the_drawn_card () =
     }
   in
   (* Chrome hands the screen an inset body rect (x > 0) of the size
-     [Model.inner_body_width] x [Model.inner_body_height]. *)
+     [Pane_layout.inner_body_width] x [Pane_layout.inner_body_height]. *)
   let draw (m : Model.t) =
-    let w = Model.inner_body_width m and h = Model.inner_body_height m in
+    let w = Pane_layout.inner_body_width m and h = Pane_layout.inner_body_height m in
     let grid = Cell_grid.create ~cols:(w + 1) ~rows:(h + 1) in
     let cache = Card.Cache.create () in
     Screen_knowledge.render ~model:m ~cache ~rect:(Rect.make ~x:1 ~y:1 ~w ~h)
@@ -2934,7 +2934,7 @@ let test_wiki_card_scroll_matches_the_drawn_card () =
     (fun (label, cols, rows, zoomed, pane_index) ->
       let m = model ~cols ~rows ~zoomed ~pane_index ~loaded:true in
       Alcotest.(check bool) (label ^ ": the page card is the wiki detail") true
-        (Model.is_wiki_detail_active m);
+        (Pane_focus.is_wiki_detail_active m);
       check_max_scroll label m;
       let picked, _ = Wiki_links.step_wiki_link ~now:now_mono ~delta:1 m in
       Alcotest.(check (option string)) (label ^ ": > picks the link")

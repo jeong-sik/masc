@@ -46,7 +46,7 @@ let roster_updated ~now (m : Model.t) (fleet : Fleet_state.t) =
   let next =
     { m with fleet; runtime; drafts; infra }
     |> Nav_jump.sync_config_for_keeper_view
-    |> Model.sync_effective_scorecard ~now
+    |> Pulse_scorecard.sync_effective_scorecard ~now
   in
   (* A name can leave and rejoin before its previous GET finishes.
      Forget its outstanding or settled surface even outside Tools. *)
@@ -95,7 +95,7 @@ let dashboard_shell ~now
           freshness;
           fleet = Fleet_roster.apply_shell ~observed_at:now shell fleet0;
         }
-        |> Model.sync_effective_scorecard ~now
+        |> Pulse_scorecard.sync_effective_scorecard ~now
       in
       (m1, [])
   | Error err ->

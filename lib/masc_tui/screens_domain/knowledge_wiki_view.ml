@@ -631,7 +631,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
     let main_rect = frame.preview and side_rect = frame.aside in
     draw_wiki_preview ~show_inline_rail:frame.inline_rail ~zoomed:true
       ~scroll:k.detail_scroll_offset ~grid ~cache ~rect:main_rect ~theme ~bp
-      ~lang ~k ~focused:(Model.body_has_focus model);
+      ~lang ~k ~focused:(Pane_focus.body_has_focus model);
     let slug = Knowledge_documents_store.selected_wiki_slug k in
     draw_wiki_links_lint_card ~slug ~lang ~k ~cache ~rect:side_rect ~theme ~bp
       grid
@@ -640,7 +640,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
     let left_rect = frame.aside and right_rect = frame.preview in
     let left_inner =
       Card.draw ~cache grid ~rect:left_rect ~theme
-        (H.card_spec ~focused:(Model.pane_focused model 0)
+        (H.card_spec ~focused:(Pane_focus.pane_focused model 0)
            (Say.resolve lang
               (Say.make ~ko:"위키 주제 트리 · log.md"
                  ~en:"Wiki Topic Tree · log.md")))
@@ -746,7 +746,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
                        ~right_style:(H.whisper_style ~theme ())
                        ~left:hdr ~right:cnt_s ()
                  | `Page (p, is_sel) ->
-                     let left_focused = Model.pane_focused model 0 in
+                     let left_focused = Pane_focus.pane_focused model 0 in
                      let row_bg =
                        if is_sel then
                          H.selected_row_bg ~theme ~focused:left_focused
@@ -843,4 +843,4 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
     end;
     draw_wiki_preview ~show_inline_rail:frame.inline_rail ~zoomed:false
       ~scroll:k.detail_scroll_offset ~grid ~cache ~rect:right_rect ~theme ~bp
-      ~lang ~k ~focused:(Model.pane_focused model 1)
+      ~lang ~k ~focused:(Pane_focus.pane_focused model 1)

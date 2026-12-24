@@ -207,7 +207,7 @@ let render_inbox_empty ~(model : Model.t) ~cache ~(rect : Rect.t)
       {
         (Card.default_spec ~title:audit_title) with
         subtitle = audit_subtitle;
-        focused = Model.body_has_focus model;
+        focused = Pane_focus.body_has_focus model;
       }
     in
     let a_inner = Card.draw ~cache grid ~rect:left_rect ~theme audit_spec in
@@ -355,7 +355,7 @@ let render_inbox_empty ~(model : Model.t) ~cache ~(rect : Rect.t)
         in
         ignore
           (Table.draw grid ~rect:a_inner ~theme ~caps:Ops_common.default_caps
-             ~lang:model.lang ~focused:(Model.body_has_focus model)
+             ~lang:model.lang ~focused:(Pane_focus.body_has_focus model)
              ~scroll:model.work.detail_scroll_offset
              ~col_gap:(Layout.table_col_gap bp) ~columns:cols rows)
     end
@@ -469,7 +469,7 @@ let render_inbox_rules ~(model : Model.t) ~cache ~(rect : Rect.t)
       (Rect.empty, rect)
     else if rect.w >= 96 then
       let ratio =
-        Model.effective_split_ratio_for_width ~total_w:rect.w ~base:0.56 model
+        Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.56 model
       in
       match Layout.split_h_bp bp rect [ Layout.Ratio ratio; Layout.Flex 1 ] with
       | [ l; r ] -> (l, r)
@@ -493,7 +493,7 @@ let render_inbox_rules ~(model : Model.t) ~cache ~(rect : Rect.t)
           (Ops_common.say model
              ~ko:"[x] 규칙 삭제 · [v] 전환"
              ~en:"[x] Delete rule · [v] View");
-      focused = Model.pane_focused model 0;
+      focused = Pane_focus.pane_focused model 0;
     }
   in
   let l_inner = Card.draw ~cache grid ~rect:left_rect ~theme l_spec in
@@ -588,7 +588,7 @@ let render_inbox_rules ~(model : Model.t) ~cache ~(rect : Rect.t)
         ignore
           (Table.draw grid ~rect:l_inner ~theme ~caps:Ops_common.default_caps
              ~lang:model.lang ~scroll:model.work.rule_scroll_offset ~selected:sel
-             ~focused:(Model.pane_focused model 0)
+             ~focused:(Pane_focus.pane_focused model 0)
              ~col_gap:(Layout.table_col_gap bp) ~columns:cols rows)
   end;
   if not (Rect.is_empty right_rect) then begin
@@ -599,7 +599,7 @@ let render_inbox_rules ~(model : Model.t) ~cache ~(rect : Rect.t)
              (Ops_common.say model ~ko:"규칙 상세 · Gate 정책"
                 ~en:"Rule Detail · Gate Policy"))
         with
-        focused = Model.detail_pane_focused ~detail_index:1 model;
+        focused = Pane_focus.detail_pane_focused ~detail_index:1 model;
       }
     in
     let r_inner = Card.draw ~cache grid ~rect:right_rect ~theme r_spec in
@@ -715,7 +715,7 @@ let render_inbox_history ~(model : Model.t) ~cache ~(rect : Rect.t)
                  ~en:"Recent Gate Decisions")
               (List.length rows_data)))
       with
-      focused = Model.pane_focused model 0;
+      focused = Pane_focus.pane_focused model 0;
       subtitle = history_status;
     }
   in
@@ -832,7 +832,7 @@ let render_inbox_history ~(model : Model.t) ~cache ~(rect : Rect.t)
         ignore
           (Table.draw grid ~rect:t_inner ~theme ~caps:Ops_common.default_caps
              ~lang:model.lang ~scroll:model.work.history_scroll_offset
-             ~selected:sel ~focused:(Model.pane_focused model 0)
+             ~selected:sel ~focused:(Pane_focus.pane_focused model 0)
              ~col_gap:(Layout.table_col_gap bp) ~columns:cols tbl_rows)
   end;
   if not (Rect.is_empty bot_rect) then begin
@@ -910,7 +910,7 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           (Rect.empty, rect)
         else if rect.w >= 96 then
           let ratio =
-            Model.effective_split_ratio_for_width ~total_w:rect.w ~base:0.42
+            Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.42
               model
           in
           match
@@ -940,7 +940,7 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                    tone = Some Theme.Status_attention;
                  }
              else None);
-          focused = Model.pane_focused model 0;
+          focused = Pane_focus.pane_focused model 0;
         }
       in
       let l_inner = Card.draw ~cache grid ~rect:left_rect ~theme q_spec in
@@ -1033,7 +1033,7 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           ignore
             (Table.draw grid ~rect:l_inner ~theme ~caps:Ops_common.default_caps
                ~lang:model.lang ~scroll:model.attention.triage_scroll_offset
-               ?selected:sel_attn ~focused:(Model.pane_focused model 0)
+               ?selected:sel_attn ~focused:(Pane_focus.pane_focused model 0)
                ~col_gap:(Layout.table_col_gap bp) ~columns:cols rows)
       end;
       if not (Rect.is_empty right_rect) then
@@ -1046,7 +1046,7 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                      (Ops_common.say model ~ko:"승인 · 응답 인스펙터"
                         ~en:"Triage Inspector"))
                 with
-                focused = Model.pane_focused model 1;
+                focused = Pane_focus.pane_focused model 1;
               }
             in
             let p_inner = Card.draw ~cache grid ~rect:right_rect ~theme p_spec in
@@ -1094,7 +1094,7 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                           | [] | _ :: _ :: _ -> false
                         in
                         if instant_single then
-                          if Model.detail_pane_focused ~detail_index:1 model then
+                          if Pane_focus.detail_pane_focused ~detail_index:1 model then
                             Ops_common.say model
                               ~ko:"[a..d] 선택 · [Enter/Y] 모달 · [N] 건너뛰기 · [^B] 메뉴"
                               ~en:"[a..d] Choose · [Enter/Y] Modal · [N] Skip · [^B] Menu"
@@ -1118,7 +1118,7 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                         Ops_common.say model
                           ~ko:"[Enter/Y] 목표 상세"
                           ~en:"[Enter/Y] Goal Detail");
-                focused = Model.detail_pane_focused ~detail_index:1 model;
+                focused = Pane_focus.detail_pane_focused ~detail_index:1 model;
               }
             in
             let r_inner = Card.draw ~cache grid ~rect:right_rect ~theme p_spec in

@@ -95,7 +95,7 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
         (Card.default_spec ~title) with
         badge;
         hotkey = Some hotkey;
-        focused = Model.pane_focused model 0;
+        focused = Pane_focus.pane_focused model 0;
       }
   in
   if Rect.is_empty inner then ()
@@ -405,7 +405,7 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
         (Card.default_spec ~title) with
         badge;
         hotkey = Some hotkey;
-        focused = Model.pane_focused model 1;
+        focused = Pane_focus.pane_focused model 1;
       }
   in
   if Rect.is_empty inner then ()

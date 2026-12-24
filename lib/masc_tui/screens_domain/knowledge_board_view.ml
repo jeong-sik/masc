@@ -907,11 +907,11 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   in
   if Model.is_zoomed_active model then
     draw_board_preview ~grid ~cache ~rect:body_rect ~theme ~bp ~lang ~now_unix
-      ~model ~k selected_post ~focused:(Model.body_has_focus model)
+      ~model ~k selected_post ~focused:(Pane_focus.body_has_focus model)
   else
     let list_rect, preview_rect =
       let left_ratio =
-        Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.48
+        Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.48
           model
       in
       Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
@@ -978,7 +978,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     in
     let list_inner =
       Card.draw ~cache grid ~rect:list_rect ~theme
-        (H.card_spec ?subtitle:feed_meta_sub ~focused:(Model.pane_focused model 0)
+        (H.card_spec ?subtitle:feed_meta_sub ~focused:(Pane_focus.pane_focused model 0)
            ~hotkey:(Say.resolve lang space_hint)
            list_title)
     in
@@ -1109,7 +1109,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                ~viewport_rows:feed_rect.h ~scroll:k.scroll_offset
                ~selected:sel_v_idx
            in
-           let left_focused = Model.pane_focused model 0 in
+           let left_focused = Pane_focus.pane_focused model 0 in
            let base_bg_rgb = theme.surface_1 in
            let base_whisper_st = H.whisper_style ~theme ~bg:base_bg_rgb () in
            let base_sec_st = H.secondary_style ~theme ~bg:base_bg_rgb () in
@@ -1271,4 +1271,4 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
              ~theme ~lang obs)
     end;
     draw_board_preview ~grid ~cache ~rect:preview_rect ~theme ~bp ~lang
-      ~now_unix ~model ~k selected_post ~focused:(Model.pane_focused model 1)
+      ~now_unix ~model ~k selected_post ~focused:(Pane_focus.pane_focused model 1)

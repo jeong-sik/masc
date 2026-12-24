@@ -664,7 +664,7 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
         ~scroll:model.fleet.scroll_offset ~selected:sel_row_idx
     in
     let visible = Int.min body_h (total - start) in
-    let rail_focused = Model.pane_focused model 0 in
+    let rail_focused = Pane_focus.pane_focused model 0 in
     let s1_bg = Color.of_rgb theme.surface_1 in
     let s2_bg = Color.of_rgb theme.surface_2 in
     let s1_pri_st = Typography.primary ~bg:s1_bg theme in
@@ -977,7 +977,7 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
         ignore
           (Table.draw grid ~rect ~theme ~caps:Ops_common.default_caps
              ~lang:model.lang ~scroll:model.fleet.scroll_offset
-             ?selected:selected_idx ~focused:(Model.pane_focused model 0)
+             ?selected:selected_idx ~focused:(Pane_focus.pane_focused model 0)
              ~col_gap:(Layout.table_col_gap bp) ~columns rows)
     | Nav.Fleet_attention ->
         let has_nonzero_trail, has_nonzero_spark = roster_noise_flags ks in
@@ -1035,7 +1035,7 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
         ignore
           (Table.draw grid ~rect:tbl_rect ~theme ~caps:Ops_common.default_caps
              ~lang:model.lang ~scroll:model.fleet.scroll_offset
-             ?selected:selected_idx ~focused:(Model.pane_focused model 0)
+             ?selected:selected_idx ~focused:(Pane_focus.pane_focused model 0)
              ~col_gap:(Layout.table_col_gap bp) ~columns rows)
     | Nav.Fleet_pulse_wall ->
         let samples = aggregate_pulse_samples ~model ks in
@@ -1123,7 +1123,7 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
         ignore
           (Table.draw grid ~rect:tbl_rect ~theme ~caps:Ops_common.default_caps
              ~lang:model.lang ~scroll:model.fleet.scroll_offset
-             ?selected:selected_idx ~focused:(Model.pane_focused model 0)
+             ?selected:selected_idx ~focused:(Pane_focus.pane_focused model 0)
              ~col_gap:(Layout.table_col_gap bp) ~columns:pulse_wall_columns rows)
 
 (* The roster lists two keepers that have no row in the fleet table: one
@@ -1257,7 +1257,7 @@ let render_with_history_rows
       (* True 36% / 64% Fleet Tree (clamped 34..46 cols, resizable via split_ratio_delta) + Live Keeper Preview split *)
       let split_gap = Layout.card_gap_x bp in
       let left_w =
-        Model.keeper_split_left_width ~total_w:rect.w ~gap:split_gap model
+        Sidebar_layout.keeper_split_left_width ~total_w:rect.w ~gap:split_gap model
       in
       match
         Layout.split_h_bp bp rect [ Layout.Fixed left_w; Layout.Flex 1 ]
@@ -1370,7 +1370,7 @@ let render_with_history_rows
                           ~ko:"[D] 중지 확정 · [Esc] 취소"
                           ~en:"[D] Confirm · [Esc] Cancel"
                   | None ->
-                      if Model.is_memory_diff_pin_surface model then
+                      if Pane_focus.is_memory_diff_pin_surface model then
                         if left_rect.w >= 39 then
                           Ops_common.say model
                             ~ko:"[W] 깨우기/온라인 · [D] 비교 구간 고정"
@@ -1387,7 +1387,7 @@ let render_with_history_rows
                         Ops_common.say model
                           ~ko:"[W] 깨우기 · [D] 중지"
                           ~en:"[W] Wake · [D] Stop"));
-              focused = Model.pane_focused model 0;
+              focused = Pane_focus.pane_focused model 0;
             }
           in
           let left_inner =
@@ -1497,7 +1497,7 @@ let render_with_history_rows
                     Ops_common.say model
                       ~ko:"[W] 깨우기 · [D] 중지"
                       ~en:"[W] Wake · [D] Stop"));
-          focused = Model.body_has_focus model;
+          focused = Pane_focus.body_has_focus model;
         }
       in
       let inner = Card.draw ~cache grid ~rect ~theme roster_spec in

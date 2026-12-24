@@ -121,7 +121,7 @@ let switch_workspace (m : Model.t) ws =
       ask_modal = None;
     }
     |> sync_config_for_keeper_view
-    |> Model.sync_sidebar_cursor
+    |> Sidebar_layout.sync_sidebar_cursor
   in
   (next, View_fetches.fetches_for_current_view next)
 
@@ -223,7 +223,7 @@ let jump_to_keeper ?tab ?trace_section ?zoomed ?pane_index
       json_scroll_offset = 0;
     }
   in
-  let keep_ask = Model.has_preserved_ask_return nav0 in
+  let keep_ask = Pane_layout.has_preserved_ask_return nav0 in
   let fleet0 =
     let in_filtered =
       List.exists
@@ -279,17 +279,17 @@ let jump_to_keeper ?tab ?trace_section ?zoomed ?pane_index
       inline_modal = None;
       ask_modal = (if keep_ask then m.ask_modal else None);
     }
-    |> Model.sync_sidebar_cursor
+    |> Sidebar_layout.sync_sidebar_cursor
   in
   let want_zoom =
     match zoomed with
     | Some z -> z
     | None ->
-        not (Model.uses_keeper_split ~width:(Model.inner_body_width next0) next0)
+        not (Model.uses_keeper_split ~width:(Pane_layout.inner_body_width next0) next0)
   in
   let eff_zoomed = want_zoom && Model.can_zoom_current_view next0 in
   let target_pane = Option.value pane_index ~default:1 in
-  let max_pane = max 0 (Model.focusable_pane_count next0 - 1) in
+  let max_pane = max 0 (Pane_layout.focusable_pane_count next0 - 1) in
   let clamped = max 0 (min max_pane target_pane) in
   let next =
     if eff_zoomed then
@@ -305,7 +305,7 @@ let jump_to_keeper ?tab ?trace_section ?zoomed ?pane_index
             };
         }
       in
-      let z_max = max 0 (Model.focusable_pane_count z_m - 1) in
+      let z_max = max 0 (Pane_layout.focusable_pane_count z_m - 1) in
       let z_pane =
         match pane_index with
         | Some p -> max 0 (min z_max p)
@@ -342,7 +342,7 @@ let jump_to_knowledge_thread ?zoomed ?return_from (m : Model.t)
       json_scroll_offset = 0;
     }
   in
-  let keep_ask = Model.has_preserved_ask_return nav0 in
+  let keep_ask = Pane_layout.has_preserved_ask_return nav0 in
   let drafts = m.drafts |> Drafts.set_focus false |> Nav_sidebar.clear_btw_if_leaving m in
   let config = Config_store.cancel_edit_field m.config in
   let already_fresh_thread =
@@ -385,11 +385,11 @@ let jump_to_knowledge_thread ?zoomed ?return_from (m : Model.t)
       inline_modal = None;
       ask_modal = (if keep_ask then m.ask_modal else None);
     }
-    |> Model.sync_sidebar_cursor
+    |> Sidebar_layout.sync_sidebar_cursor
   in
   let want_zoom = Option.value zoomed ~default:false in
   let eff_zoomed = want_zoom && Model.can_zoom_current_view next0 in
-  let max_pane = max 0 (Model.focusable_pane_count next0 - 1) in
+  let max_pane = max 0 (Pane_layout.focusable_pane_count next0 - 1) in
   let clamped = max 0 (min max_pane 1) in
   let next =
     if eff_zoomed then
@@ -442,7 +442,7 @@ let jump_to_knowledge_wiki ?zoomed ?return_from (m : Model.t) (slug : string) =
       json_scroll_offset = 0;
     }
   in
-  let keep_ask = Model.has_preserved_ask_return nav0 in
+  let keep_ask = Pane_layout.has_preserved_ask_return nav0 in
   let drafts = m.drafts |> Drafts.set_focus false |> Nav_sidebar.clear_btw_if_leaving m in
   let config = Config_store.cancel_edit_field m.config in
   let knowledge =
@@ -467,11 +467,11 @@ let jump_to_knowledge_wiki ?zoomed ?return_from (m : Model.t) (slug : string) =
       inline_modal = None;
       ask_modal = (if keep_ask then m.ask_modal else None);
     }
-    |> Model.sync_sidebar_cursor
+    |> Sidebar_layout.sync_sidebar_cursor
   in
   let want_zoom = Option.value zoomed ~default:false in
   let eff_zoomed = want_zoom && Model.can_zoom_current_view next0 in
-  let max_pane = max 0 (Model.focusable_pane_count next0 - 1) in
+  let max_pane = max 0 (Pane_layout.focusable_pane_count next0 - 1) in
   let clamped = max 0 (min max_pane 1) in
   let next =
     if eff_zoomed then
@@ -514,7 +514,7 @@ let jump_to_goal ?zoomed ?return_from (m : Model.t) (goal_id : string) =
       json_scroll_offset = 0;
     }
   in
-  let keep_ask = Model.has_preserved_ask_return nav0 in
+  let keep_ask = Pane_layout.has_preserved_ask_return nav0 in
   let drafts = m.drafts |> Drafts.set_focus false |> Nav_sidebar.clear_btw_if_leaving m in
   let config = Config_store.cancel_edit_field m.config in
   let knowledge =
@@ -550,7 +550,7 @@ let jump_to_goal ?zoomed ?return_from (m : Model.t) (goal_id : string) =
       inline_modal = None;
       ask_modal = (if keep_ask then m.ask_modal else None);
     }
-    |> Model.sync_sidebar_cursor
+    |> Sidebar_layout.sync_sidebar_cursor
   in
   let want_zoom = Option.value zoomed ~default:true in
   let eff_zoomed = want_zoom && Model.can_zoom_current_view next0 in
@@ -595,7 +595,7 @@ let jump_to_task ?zoomed ?return_from (m : Model.t) (task_id : string) =
       json_scroll_offset = 0;
     }
   in
-  let keep_ask = Model.has_preserved_ask_return nav0 in
+  let keep_ask = Pane_layout.has_preserved_ask_return nav0 in
   let drafts = m.drafts |> Drafts.set_focus false |> Nav_sidebar.clear_btw_if_leaving m in
   let config = Config_store.cancel_edit_field m.config in
   let knowledge =
@@ -629,7 +629,7 @@ let jump_to_task ?zoomed ?return_from (m : Model.t) (task_id : string) =
       inline_modal = None;
       ask_modal = (if keep_ask then m.ask_modal else None);
     }
-    |> Model.sync_sidebar_cursor
+    |> Sidebar_layout.sync_sidebar_cursor
   in
   let want_zoom = Option.value zoomed ~default:true in
   let eff_zoomed = want_zoom && Model.can_zoom_current_view next0 in
@@ -692,7 +692,7 @@ let jump_to_workspace ?(pane_index = 0) ?(zoomed = false) ?return_from
       json_scroll_offset = 0;
     }
   in
-  let keep_ask = Model.has_preserved_ask_return nav0 in
+  let keep_ask = Pane_layout.has_preserved_ask_return nav0 in
   let drafts = m.drafts |> Drafts.set_focus false |> Nav_sidebar.clear_btw_if_leaving m in
   let config = Config_store.cancel_edit_field m.config in
   let knowledge =
@@ -726,10 +726,10 @@ let jump_to_workspace ?(pane_index = 0) ?(zoomed = false) ?return_from
       ask_modal = (if keep_ask then m.ask_modal else None);
     }
     |> sync_config_for_keeper_view
-    |> Model.sync_sidebar_cursor
+    |> Sidebar_layout.sync_sidebar_cursor
   in
   let eff_zoomed = zoomed && Model.can_zoom_current_view next0 in
-  let max_pane = max 0 (Model.focusable_pane_count next0 - 1) in
+  let max_pane = max 0 (Pane_layout.focusable_pane_count next0 - 1) in
   let clamped = max 0 (min max_pane pane_index) in
   let next1 =
     if eff_zoomed then
@@ -754,7 +754,7 @@ let pop_workspace_return (m : Model.t) =
   | frame :: rest ->
       let keep_ask =
         Option.equal Nav.equal_overlay frame.overlay (Some Nav.Ask_answer)
-        || Model.has_preserved_ask_return
+        || Pane_layout.has_preserved_ask_return
              {
                m.nav with
                inspector_return = frame.inspector_return;
@@ -912,7 +912,7 @@ let pop_workspace_return (m : Model.t) =
             };
         }
       in
-      let max_pane = max 0 (Model.focusable_pane_count next1 - 1) in
+      let max_pane = max 0 (Pane_layout.focusable_pane_count next1 - 1) in
       let clamped_pane = max 0 (min max_pane frame.pane_index) in
       let next2 =
         { next1 with nav = { next1.nav with pane_index = clamped_pane } }
@@ -921,6 +921,6 @@ let pop_workspace_return (m : Model.t) =
       let next =
         { next2 with nav = { next2.nav with overlay = restored_overlay } }
         |> sync_config_for_keeper_view
-        |> Model.sync_sidebar_cursor
+        |> Sidebar_layout.sync_sidebar_cursor
       in
       Some (next, View_fetches.fetches_for_current_view next)

@@ -15,7 +15,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
       (Rect.empty, body_rect)
     else
       let left_ratio =
-        Model.effective_split_ratio_for_width ~total_w:body_rect.w
+        Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w
           ~base:0.46 model
       in
       Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
@@ -50,7 +50,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
   in
   let left_inner =
     Card.draw ~cache grid ~rect:left_rect ~theme
-      (H.card_spec ~focused:(Model.pane_focused model 0)
+      (H.card_spec ~focused:(Pane_focus.pane_focused model 0)
          ~hotkey:left_hotkey sec_title)
   in
   let lc = H.pad_content ~bp left_inner in
@@ -148,7 +148,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
           (H.put_clipped ~grid ~clip:focus_r ~x:focus_r.x ~y:focus_r.y
              ~max_w:focus_r.w ~style:(Typography.whisper ~bg theme) focus_s)
     | Some _, None | None, (Some _ | None) -> ());
-    let pane0_focused = Model.pane_focused model 0 in
+    let pane0_focused = Pane_focus.pane_focused model 0 in
     let draw_list_rows rows =
       if rows = [] then
         ignore
@@ -313,7 +313,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
   end;
   let right_inner =
     Card.draw ~cache grid ~rect:right_rect ~theme
-      (H.card_spec ~focused:(Model.detail_pane_focused ~detail_index:1 model)
+      (H.card_spec ~focused:(Pane_focus.detail_pane_focused ~detail_index:1 model)
          ~hotkey:
            (Say.resolve lang
               (Say.make ~ko:"[Space] 접기/펼치기 · [↑↓] 스크롤"

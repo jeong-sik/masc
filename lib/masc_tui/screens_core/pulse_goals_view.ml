@@ -53,7 +53,7 @@ let render_goals_and_scorecard_panel grid ~cache ~(rect : Rect.t)
       | Observed.Value { freshness = Observed.Fresh; _ } -> None
     in
     let pane_focused =
-      Model.body_has_focus model
+      Pane_focus.body_has_focus model
       && Model.equal_pulse_pane (Model.active_pulse_pane model) Model.Pulse_goals
     in
     let title =

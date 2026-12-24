@@ -242,10 +242,10 @@ let form_of_inline_modal (modal : Model.inline_modal_state) =
         let validators = if f.required then [ Form.Required ] else [] in
         let value =
           if f.secret then Form.secret_val f.value
-          else if Model.modal_field_multiline f then Form.Multiline_val f.value
+          else if Modal_form.modal_field_multiline f then Form.Multiline_val f.value
           else Form.Text_val f.value
         in
-        let help = Model.modal_field_help ~key:f.key in
+        let help = Modal_form.modal_field_help ~key:f.key in
         Form.make_field ~key:f.key ~label:f.label ?help ~validators
           ~provenance:Form.Prov_tui_pref ~reload_scope:Form.Hot_reload value)
       modal.fields
@@ -362,7 +362,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   let modal =
     match model.inline_modal with
     | Some m -> m
-    | None -> Model.inline_modal_for kind
+    | None -> Modal_form.inline_modal_for kind
   in
   let discord_status =
     Discord_reply_draft.discord_reply_attempt model kind
@@ -372,7 +372,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   let focused_field = List.nth_opt modal.fields modal.active_field in
   let has_focused_help =
     match focused_field with
-    | Some f -> Option.is_some (Model.modal_field_help ~key:f.key)
+    | Some f -> Option.is_some (Modal_form.modal_field_help ~key:f.key)
     | None -> false
   in
   let editing =
@@ -387,7 +387,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   in
   let multiline_field =
     match focused_field with
-    | Some field when editing && Model.modal_field_multiline field -> Some field
+    | Some field when editing && Modal_form.modal_field_multiline field -> Some field
     | Some _ | None -> None
   in
   let extra_text_rows =
@@ -846,7 +846,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             let whisper_st = Typography.whisper ~bg theme in
             match modal.kind with
             | Nav.Code_finder_form ->
-                let q = Model.modal_field_value ~key:"query" modal in
+                let q = Modal_form.modal_field_value ~key:"query" modal in
                 let matches = Infra_lists.code_fuzzy_matches ~query:q model in
                 if matches = [] then
                   ignore
@@ -869,9 +869,9 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                                 (prefix ^ path))))
                     matches
             | Nav.Connector_form ->
-                let connector_id = Model.modal_field_value ~key:"connector" modal in
+                let connector_id = Modal_form.modal_field_value ~key:"connector" modal in
                 let hint =
-                  match Model.connector_form_names_scope modal with
+                  match Modal_form.connector_form_names_scope modal with
                   | None ->
                       Say.resolve lang (Say.make ~ko:"대상 종류를 선택하세요" ~en:"Choose the target kind")
                   | Some scope ->
@@ -890,7 +890,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                             reading = (Observed.Idle | Observed.Reading _); _ } -> manual
                       | Observed.Value
                           { data = page; reading = (Observed.Idle | Observed.Reading _); _ } ->
-                          let id = Model.modal_field_value ~key:"channel" modal in
+                          let id = Modal_form.modal_field_value ~key:"channel" modal in
                           let shown =
                             match List.find_opt (fun (name : Wire_runtime.connector_name_mapping) ->
                                     String.equal name.id id) page.mappings with

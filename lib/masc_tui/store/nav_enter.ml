@@ -262,9 +262,9 @@ let enter_plan (m : Model.t) : enter_plan =
       | Nav.Work -> (
           match m.work.active_tab with
           | Nav.Work_pipeline -> (
-              if Model.is_work_goal_zoomed m then
+              if Pane_layout.is_work_goal_zoomed m then
                 if
-                  Option.equal Int.equal (Model.dive_work_json_pane_index m)
+                  Option.equal Int.equal (Pane_layout.dive_work_json_pane_index m)
                     (Some m.nav.pane_index)
                 then Enter_noop
                 else
@@ -289,7 +289,7 @@ let enter_plan (m : Model.t) : enter_plan =
                         | None -> Enter_noop
               else
                 match m.nav.pane_index with
-                | 1 when Model.work_pipeline_has_linked_card m -> (
+                | 1 when Pane_layout.work_pipeline_has_linked_card m -> (
                     match Work_store.selected_verification m.work with
                     | Some v ->
                         Enter_open_inspector
@@ -300,9 +300,9 @@ let enter_plan (m : Model.t) : enter_plan =
                     | Some _ -> Enter_toggle_zoom
                     | None -> Enter_noop))
           | Nav.Work_tasks -> (
-              if Model.is_work_task_zoomed m then
+              if Pane_layout.is_work_task_zoomed m then
                 if
-                  Option.equal Int.equal (Model.dive_work_json_pane_index m)
+                  Option.equal Int.equal (Pane_layout.dive_work_json_pane_index m)
                     (Some m.nav.pane_index)
                 then Enter_noop
                 else
@@ -310,7 +310,7 @@ let enter_plan (m : Model.t) : enter_plan =
                   | None -> Enter_noop
                   | Some tk ->
                       let on_verif_pane =
-                        if Model.task_dive_has_two_main_panes m tk.id then
+                        if Pane_layout.task_dive_has_two_main_panes m tk.id then
                           m.nav.pane_index = 1
                         else m.nav.pane_index = 0
                       in
@@ -448,7 +448,7 @@ let enter_plan (m : Model.t) : enter_plan =
                       Enter_open_inspector (Nav.Tool_inspector entry.name)
                   | None -> Enter_noop)
               | Runtime_state.Tools_keeper_skills
-                when Model.detail_pane_focused ~detail_index:1 m -> (
+                when Pane_focus.detail_pane_focused ~detail_index:1 m -> (
                   match Runtime_skills_store.selected_skill_surface m.runtime with
                   | Some sf ->
                       Enter_open_inspector (Nav.Skill_inspector sf.reference)
@@ -489,7 +489,7 @@ let enter_plan (m : Model.t) : enter_plan =
                         };
                     ]
               | Some (Wire_runtime.Catalog_issue _) | None -> Enter_noop)
-          | Nav.Runtime_addons_browser when Model.pane_focused m 0 ->
+          | Nav.Runtime_addons_browser when Pane_focus.pane_focused m 0 ->
               (match Option.bind (Runtime_addons_store.selected_addon_instance m.runtime)
                        Wire_music.studio_instance with
               | Some id when Rbac.is_allowed m.auth_session Rbac.Admin_only ->
@@ -514,17 +514,17 @@ let enter_plan (m : Model.t) : enter_plan =
                 | None -> Enter_noop
                 | Some path ->
                     let left_ratio =
-                      Model.effective_split_ratio_for_width
-                        ~total_w:(Model.inner_body_width m) ~base:0.32 m
+                      Sidebar_layout.effective_split_ratio_for_width
+                        ~total_w:(Pane_layout.inner_body_width m) ~base:0.32 m
                     in
                     let diff_cols =
                       Code_review_layout.effective_diff_pane_width
                         ~zoomed:(Model.is_zoomed_active m)
                         ~viewport_rows:m.viewport.rows
-                        ~sidebar_width:(Model.effective_sidebar_width m)
+                        ~sidebar_width:(Sidebar_layout.effective_sidebar_width m)
                         ~left_ratio
                         ~viewport_cols:m.viewport.cols
-                        ~sidebar_docked:(Model.sidebar_docked m) ()
+                        ~sidebar_docked:(Sidebar_layout.sidebar_docked m) ()
                     in
                     let rows =
                       Infra_store.review_diff_rows ~cols:diff_cols m.infra
@@ -644,7 +644,7 @@ let unzoom_view (m : Model.t) : Model.t =
       infra = { m.infra with show_raw_json = false };
     }
   in
-  let max_pane = max 0 (Model.focusable_pane_count m0 - 1) in
+  let max_pane = max 0 (Pane_layout.focusable_pane_count m0 - 1) in
   let restored =
     match m.nav.pre_zoom_pane_index with
     | Some p -> max 0 (min max_pane p)
@@ -666,7 +666,7 @@ let toggle_zoom_view (m : Model.t) : Model.t * bool * Cmd.t list =
     let z_pane =
       if
         Nav.equal_workspace m.nav.workspace Nav.Keepers
-        && Model.keeper_preview_has_inner_split m
+        && Pane_layout.keeper_preview_has_inner_split m
         && m.nav.pane_index >= 2
       then 1
       else 0
@@ -865,9 +865,9 @@ type enter_hint =
    (Update_key_keeper_config.dispatch_keeper_config_key, behind the same condition): Enter
    starts editing the selected field, or confirms the edit in progress. *)
 let enter_hint (m : Model.t) =
-  if Model.sidebar_has_focus m then
+  if Sidebar_layout.sidebar_has_focus m then
     Enter_hint_dive
-  else if Model.is_keeper_config_active m && not (Drafts.is_focused m.drafts) then
+  else if Pane_focus.is_keeper_config_active m && not (Drafts.is_focused m.drafts) then
     if Config_store.is_editing_field m.config then Enter_hint_confirm_field
     else Enter_hint_edit_field
   else if

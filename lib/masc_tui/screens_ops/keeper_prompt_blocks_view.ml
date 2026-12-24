@@ -533,12 +533,12 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
         let text_r = layout.Keeper_context_store.pb_text in
         let is_zoomed = Model.is_zoomed_active model in
         let list_focused =
-          if is_zoomed then Model.pane_focused model 0
-          else Model.pane_focused model 1
+          if is_zoomed then Pane_focus.pane_focused model 0
+          else Pane_focus.pane_focused model 1
         in
         let text_focused =
-          if is_zoomed then Model.pane_focused model 1
-          else Model.pane_focused model 2
+          if is_zoomed then Pane_focus.pane_focused model 1
+          else Pane_focus.pane_focused model 2
         in
         if Rect.is_empty list_r then ()
         else if blocks = [] then

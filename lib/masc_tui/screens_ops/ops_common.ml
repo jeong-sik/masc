@@ -8,10 +8,10 @@ let theme_of_model (model : Model.t) = Theme.of_preset model.theme_preset
 let default_caps = Presenter.default_capabilities
 let say (model : Model.t) ~ko ~en = Say.resolve model.lang (Say.make ~ko ~en)
 
-let layout_bp = Model.layout_breakpoint
+let layout_bp = Pane_layout.layout_breakpoint
 
 let pad_x_for ~(model : Model.t) (rect : Rect.t) =
-  Model.card_pad_x model ~width:rect.w
+  Pane_layout.card_pad_x model ~width:rect.w
 
 let put_line ?clip grid ~x ~y ~max_w ~style text =
   if max_w <= 0 then 0

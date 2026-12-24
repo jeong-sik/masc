@@ -38,7 +38,7 @@ let cycle_sub_tab (m : Model.t) dir =
       match m.ask_modal with
       | Some modal when not modal.editing_free_text ->
           let delta = match dir with Keymap.Next -> 1 | Keymap.Prev -> -1 in
-          ({ m with ask_modal = Some (Model.ask_modal_step_question ~delta modal) }, [])
+          ({ m with ask_modal = Some (Ask_modal_draft.ask_modal_step_question ~delta modal) }, [])
       | Some _ | None -> (m, []))
   | Some
       ( Nav.Palette
@@ -74,7 +74,7 @@ let cycle_sub_tab (m : Model.t) dir =
               in
               let next =
                 { m with nav; work; attention; infra }
-                |> Model.sync_sidebar_cursor
+                |> Sidebar_layout.sync_sidebar_cursor
               in
               (next, View_fetches.fetches_for_current_view next)
           | Nav.Knowledge ->
@@ -89,7 +89,7 @@ let cycle_sub_tab (m : Model.t) dir =
                 }
               in
               let next =
-                { m with nav; knowledge } |> Model.sync_sidebar_cursor
+                { m with nav; knowledge } |> Sidebar_layout.sync_sidebar_cursor
               in
               (next, View_fetches.fetches_for_current_view next)
           | Nav.Keepers ->
@@ -165,7 +165,7 @@ let cycle_sub_tab (m : Model.t) dir =
                   runtime;
                   infra = { m.infra with show_raw_json = false };
                 }
-                |> Model.sync_sidebar_cursor
+                |> Sidebar_layout.sync_sidebar_cursor
               in
               (next, View_fetches.fetches_for_current_view next)
           | Nav.Infra ->
@@ -186,13 +186,13 @@ let cycle_sub_tab (m : Model.t) dir =
                   filter_focused = false;
                 }
               in
-              let next = { m with nav; infra } |> Model.sync_sidebar_cursor in
+              let next = { m with nav; infra } |> Sidebar_layout.sync_sidebar_cursor in
               (next, View_fetches.fetches_for_current_view next)))
 
 let can_operate_knowledge_doc_tabs (m : Model.t) =
   Option.is_none m.nav.overlay
   && Option.is_none (Model.active_inspector m)
-  && (not (Model.sidebar_has_focus m))
+  && (not (Sidebar_layout.sidebar_has_focus m))
   && (Surface_frame.ui_body_rect m).h >= Wiki_card_layout.doc_tab_strip_min_h
   && Nav.equal_workspace m.nav.workspace Nav.Knowledge
   &&

@@ -27,7 +27,7 @@ let draw_instances ~(model : Model.t) ~cache
   in
   let left_inner =
     Card.draw ~cache grid ~rect:left_rect ~theme
-      (H.card_spec ~focused:(Model.pane_focused model 0)
+      (H.card_spec ~focused:(Pane_focus.pane_focused model 0)
          ~badge:
            (H.make_badge ~glyph:observer_glyph ~tone:observer_tone observer_label)
          ~hotkey:
@@ -172,7 +172,7 @@ let draw_instances ~(model : Model.t) ~cache
          ignore
            (Table.draw grid ~rect:tbl_rect ~theme ~caps:H.default_caps ~lang
               ~col_gap:(Layout.table_col_gap bp) ~scroll:rt.addon_scroll_offset
-              ~selected:sel ~focused:(Model.pane_focused model 0) ~columns rows)
+              ~selected:sel ~focused:(Pane_focus.pane_focused model 0) ~columns rows)
      | Observed.Value _ ->
          H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp tbl_rect) ~theme
            (Say.resolve lang
@@ -289,7 +289,7 @@ let draw_catalog ~(model : Model.t) ~cache ~(left_rect : Rect.t)
   in
   let cat_inner =
     Card.draw ~cache grid ~rect:left_rect ~theme
-      (H.card_spec ?subtitle:dir_sub ~focused:(Model.pane_focused model 0)
+      (H.card_spec ?subtitle:dir_sub ~focused:(Pane_focus.pane_focused model 0)
          ~hotkey:
            (Say.resolve lang
               (Say.make ~ko:"[Enter] 열기/미리보기 · [p] 런타임"
@@ -399,7 +399,7 @@ let draw_catalog ~(model : Model.t) ~cache ~(left_rect : Rect.t)
           (Table.draw grid ~rect:cat_inner ~theme ~caps:H.default_caps ~lang
              ~col_gap:(Layout.table_col_gap bp)
              ~scroll:rt.addon_catalog_scroll_offset ~selected:sel
-             ~focused:(Model.pane_focused model 0) ~columns rows)
+             ~focused:(Pane_focus.pane_focused model 0) ~columns rows)
     | Observed.Value _ ->
         H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp cat_inner) ~theme
           (Say.resolve lang
@@ -414,7 +414,7 @@ let draw_catalog ~(model : Model.t) ~cache ~(left_rect : Rect.t)
   end;
   let prev_inner =
     Card.draw ~cache grid ~rect:right_rect ~theme
-      (H.card_spec ~focused:(Model.detail_pane_focused ~detail_index:1 model)
+      (H.card_spec ~focused:(Pane_focus.detail_pane_focused ~detail_index:1 model)
          ~hotkey:
            (Say.resolve lang
               (if Model.is_zoomed_active model then
@@ -531,7 +531,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
           Printf.sprintf "%s %d/%d (%d decl)"
             (Say.resolve lang (Say.make ~ko:"애드온" ~en:"Addons"))
             live_addons (List.length addons) decl_count;
-        active = (not rt.addon_catalog_mode) && Model.pane_focused model 0;
+        active = (not rt.addon_catalog_mode) && Pane_focus.pane_focused model 0;
         tone = Some (if live_addons > 0 then Theme.Status_ok else Theme.Status_historical);
         glyph = Some (if live_addons > 0 then Glyph.Live_healthy else Glyph.Live_idle);
       };
@@ -542,7 +542,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
             (List.length clients)
             (Say.resolve lang (Say.make ~ko:"탭" ~en:"Tabs"))
             (List.length tabs);
-        active = (not rt.addon_catalog_mode) && Model.pane_focused model 1;
+        active = (not rt.addon_catalog_mode) && Pane_focus.pane_focused model 1;
         tone = Some (if clients <> [] then Theme.Status_active else Theme.Status_historical);
         glyph = None;
       };
@@ -593,7 +593,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
     then (Rect.empty, body_rect)
     else
       let left_ratio =
-        Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.52
+        Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.52
           model
       in
       Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio

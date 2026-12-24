@@ -84,11 +84,11 @@ let test_order () =
   let report = Runtime_tools_store.daily_tool_usage m.runtime in
   check_calls "a superseded read or old stream cannot replace a newer answer" (Some 100) report;
   Alcotest.(check bool) "the newer observation stays fresh" false (Observed.is_stale report);
-  let hero = Model.pulse_hero_metrics m in
+  let hero = Pulse_scorecard.pulse_hero_metrics m in
   Alcotest.(check (option (float 0.))) "the window p95 differs from its last bucket"
     (Some 30.) (Observed.to_option hero.p95_latency_ms);
   let failed = apply ~started_at:t1 ~now:t2 m Tool_usage.daily error in
-  let hero = Model.pulse_hero_metrics failed in
+  let hero = Pulse_scorecard.pulse_hero_metrics failed in
   Alcotest.(check bool) "a current failure marks the held count stale" true
     (Observed.is_stale hero.tool_calls_24h);
   Alcotest.(check bool) "the latency retains the same observation time" true
@@ -197,7 +197,7 @@ let test_pulse_rate () =
       series = { sample.series with buckets = [
         { start_unix = 0.; activity = Series_active
             { calls = 3; failures; deferred; p95_ms = 30. } } ] } } in
-    let hero = Model.pulse_hero_metrics (live (initial ()) report) in
+    let hero = Pulse_scorecard.pulse_hero_metrics (live (initial ()) report) in
     Alcotest.(check (option (float 0.))) label expected
       (Observed.to_option hero.tool_error_rate_pct)
   in

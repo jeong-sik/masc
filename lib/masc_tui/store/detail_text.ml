@@ -62,7 +62,7 @@ let split_dive_with_json_store ~bp ~(model : Model.t) ~(show_raw_json : bool)
     (rect : Rect.t) =
   if show_raw_json && rect.w >= 88 then
     let ratio =
-      Model.effective_split_ratio_for_width ~total_w:rect.w ~base:0.58 model
+      Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.58 model
     in
     match
       Masc_tui_ui.Layout.split_h_bp bp rect

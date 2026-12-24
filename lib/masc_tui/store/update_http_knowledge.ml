@@ -18,7 +18,7 @@ let board_feed ~now ~filter
           m with
           knowledge = Knowledge_board_store.apply_board ~observed_at:now feed m.knowledge;
         }
-        |> Model.sync_effective_scorecard ~now
+        |> Pulse_scorecard.sync_effective_scorecard ~now
       in
       let next, thread_cmds =
         if
@@ -221,8 +221,8 @@ let wiki_page ~now
       in
       let next = { m with knowledge } in
       let next =
-        if matches_pending && Model.is_viewing_wiki_slug ~slug:page next then
-          Model.open_wiki_edit_modal_for_detail detail next
+        if matches_pending && Wiki_edit_modal.is_viewing_wiki_slug ~slug:page next then
+          Wiki_edit_modal.open_wiki_edit_modal_for_detail detail next
         else next
       in
       (* The selected page that landed may embed an artifact, whose title

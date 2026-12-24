@@ -413,7 +413,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
   let rt = model.runtime in
   let left_rect, right_rect =
     let left_ratio =
-      Model.effective_split_ratio_for_width ~total_w:rect.w ~base:0.50 model
+      Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.50 model
     in
     Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
       ~top_ratio:0.52 bp rect
@@ -436,10 +436,10 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
               (Printf.sprintf "%d named: %s" (List.length ns) preview))
     | None -> None
   in
-  let list_focused = Model.pane_focused model 0 in
-  let bindings_focused = Model.detail_pane_focused ~detail_index:1 model in
+  let list_focused = Pane_focus.pane_focused model 0 in
+  let bindings_focused = Pane_focus.detail_pane_focused ~detail_index:1 model in
   let list_rect, bindings_rect =
-    Model.connector_column_rects ~bp
+    Pane_layout.connector_column_rects ~bp
       ~show_bindings:(Int.equal model.nav.pane_index 1)
       model left_rect
   in
@@ -602,7 +602,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
     Card.draw ~cache grid ~rect:right_rect ~theme
       (H.card_spec
          ~badge:mcp_badge
-         ~focused:(Model.pane_focused model 2)
+         ~focused:(Pane_focus.pane_focused model 2)
          (Say.resolve lang
             (Say.make ~ko:"MCP 클라이언트 · 브라우저 레인"
                ~en:"MCP Clients & Browser Lane")))
@@ -703,7 +703,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
            (Table.draw grid ~rect:mcp_rect ~theme ~caps:H.default_caps ~lang
               ~col_gap:(Layout.table_col_gap bp)
               ~scroll:rt.mcp_client_scroll_offset ~selected:sel
-              ~focused:(Model.pane_focused model 2) ~columns rows)
+              ~focused:(Pane_focus.pane_focused model 2) ~columns rows)
      | Observed.Value { data = (snap : Wire_runtime.mcp_clients_snapshot); _ } -> (
          match snap.clients, snap.read_failures with
          | _ :: _, failures ->

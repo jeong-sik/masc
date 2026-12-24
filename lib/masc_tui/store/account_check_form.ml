@@ -80,7 +80,7 @@ let is_field key = List.exists (String.equal key) [ model_key; effort_key; think
 
 let offered_of_model ~models modal of_entry =
   Option.fold ~none:[] ~some:of_entry
-    (find ~models (Model.modal_field_value ~key:model_key modal))
+    (find ~models (Modal_form.modal_field_value ~key:model_key modal))
 
 let choices ~models ~key modal =
   if String.equal key model_key then
@@ -94,13 +94,13 @@ let choices ~models ~key modal =
   else []
 
 let choose ~models ~key next (modal : Model.inline_modal_state) =
-  let modal = Model.modal_update_active_field (fun _ -> next) modal in
+  let modal = Modal_form.modal_update_active_field (fun _ -> next) modal in
   if String.equal key model_key then { modal with fields = fields ~models next } else modal
 
 let chosen ~models modal =
-  let model = Model.modal_field_value ~key:model_key modal in
-  let effort = Model.modal_field_value ~key:effort_key modal in
-  let thinking = Model.modal_field_value ~key:thinking_key modal in
+  let model = Modal_form.modal_field_value ~key:model_key modal in
+  let effort = Modal_form.modal_field_value ~key:effort_key modal in
+  let thinking = Modal_form.modal_field_value ~key:thinking_key modal in
   let not_offered ~ko ~en = Error (Say.make ~ko ~en) in
   if Option.is_none (find ~models model) then
     not_offered ~ko:"모델은 [←→]로 고르세요" ~en:"Choose the model with [←→]"

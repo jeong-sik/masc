@@ -33,7 +33,7 @@ let submit m kind =
   let modal =
     match opened.inline_modal with
     | None -> fail "editor did not open"
-    | Some modal -> Model.modal_update_active_field (fun _ -> "42") modal
+    | Some modal -> Modal_form.modal_update_active_field (fun _ -> "42") modal
   in
   let pending, cmds =
     Update_nav_submit.submit_inline_modal ~now { opened with inline_modal = Some modal }
@@ -138,7 +138,7 @@ let test_saved_after_escape () =
     let m = loaded_skill ~requested:"a" ~reference:"alpha" |> with_preview reference in
     let kind = Nav.Skill_edit_form { reference = "alpha" } in
     let opened, _ = Nav_forms.open_inline_modal m kind in
-    let id, pending = Model.modal_mark_submitting_with_id (Model.inline_modal_for kind) opened in
+    let id, pending = Model.modal_mark_submitting_with_id (Modal_form.inline_modal_for kind) opened in
     let closed, _ =
       Update.execute_action ~now pending Masc_tui_keymap.Keymap.Pop_back_or_close
     in
@@ -252,7 +252,7 @@ let draft m kind text =
   match opened.inline_modal with
   | None -> fail "expected an open draft"
   | Some modal ->
-      { opened with inline_modal = Some (Model.modal_update_active_field (fun _ -> text) modal) }
+      { opened with inline_modal = Some (Modal_form.modal_update_active_field (fun _ -> text) modal) }
 
 let expect_no_write (m : Model.t) =
   let next, cmds = Update_nav_submit.submit_inline_modal ~now m in

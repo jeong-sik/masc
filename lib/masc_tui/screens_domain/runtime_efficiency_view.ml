@@ -620,7 +620,7 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
   in
   let tbl_inner =
     Card.draw ~cache grid ~rect:bottom_rect ~theme
-      (H.card_spec ~focused:(Model.body_has_focus model) ?badge:tbl_badge
+      (H.card_spec ~focused:(Pane_focus.body_has_focus model) ?badge:tbl_badge
          ~subtitle:tbl_subtitle
          (Say.resolve lang
             (Say.make ~ko:"회사 · 키퍼별 비용 효율 표"
@@ -876,7 +876,7 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
       ignore
         (Table.draw grid ~rect:tbl_inner ~theme ~caps:H.default_caps ~lang
            ~col_gap:(Layout.table_col_gap bp) ~scroll:rt.scroll_offset
-           ?selected:selected_keeper_row_idx ~focused:(Model.body_has_focus model)
+           ?selected:selected_keeper_row_idx ~focused:(Pane_focus.body_has_focus model)
            ~columns table_rows)
   end
 

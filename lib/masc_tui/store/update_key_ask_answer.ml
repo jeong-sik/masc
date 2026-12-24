@@ -2,7 +2,7 @@ open Masc_tui_core
 open Masc_tui_keymap
 
 let ask_modal_prompt_max_scroll (m : Model.t) (modal : Model.ask_modal) =
-  match Model.ask_modal_current_question modal with
+  match Ask_modal_draft.ask_modal_current_question modal with
   | None -> 0
   | Some q ->
       let rect_w = Int.max 0 m.viewport.cols in
@@ -19,7 +19,7 @@ let ask_modal_prompt_max_scroll (m : Model.t) (modal : Model.ask_modal) =
       else
         let pad_x = if inner_w >= 48 then 2 else 1 in
         let content_w = Int.max 1 (inner_w - (2 * pad_x)) in
-        let live_status = Model.ask_live_status m modal.ask.ask_id in
+        let live_status = Ask_modal_draft.ask_live_status m modal.ask.ask_id in
         let banner_h =
           match live_status with
           | Model.Ask_live_closed | Model.Ask_live_in_flight -> 1
@@ -32,7 +32,7 @@ let ask_modal_prompt_max_scroll (m : Model.t) (modal : Model.ask_modal) =
         let body_h = Int.max 0 (rem0 - footer_h) in
         let sep_h = if body_h >= 6 then 1 else 0 in
         let avail_h = Int.max 0 (body_h - sep_h) in
-        let total_rows = List.length (Model.ask_modal_rows q) in
+        let total_rows = List.length (Ask_modal_draft.ask_modal_rows q) in
         let min_rows_h =
           Int.min (Int.max 2 total_rows) (Int.max 2 ((avail_h + 1) / 2))
         in
@@ -44,7 +44,7 @@ let ask_modal_prompt_max_scroll (m : Model.t) (modal : Model.ask_modal) =
         else
           let theme = Theme.of_preset m.theme_preset in
           let prompt_md =
-            Model.ask_modal_prompt_markdown ~compact:(md_h <= 4) modal.ask q
+            Ask_modal_draft.ask_modal_prompt_markdown ~compact:(md_h <= 4) modal.ask q
           in
           let total_lines =
             List.length
@@ -103,7 +103,7 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
       match Masc_tui_term.Text_cursor.edit_of_key norm with
       | Some edit ->
           Some
-            ( { m with ask_modal = Some (Model.ask_modal_edit_free_text edit modal) }
+            ( { m with ask_modal = Some (Ask_modal_draft.ask_modal_edit_free_text edit modal) }
             , [] )
       | None -> (
           match norm.key with
@@ -112,11 +112,11 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
                 ( {
                     m with
                     ask_modal =
-                      Some (Model.ask_modal_set_editing_free_text false modal);
+                      Some (Ask_modal_draft.ask_modal_set_editing_free_text false modal);
                   }
                 , [] )
           | Keymap.Input.Enter when norm.mods.ctrl || norm.mods.alt ->
-              let modal', _confirmed = Model.ask_modal_confirm_free_text modal in
+              let modal', _confirmed = Ask_modal_draft.ask_modal_confirm_free_text modal in
               Some
                 (Attention_answers.submit_ask_modal ~now { m with ask_modal = Some modal' })
           | Keymap.Input.Enter ->
@@ -173,7 +173,7 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
                     m with
                     ask_modal =
                       Some
-                        (Model.ask_modal_scroll_prompt ~max_scroll ~delta:1
+                        (Ask_modal_draft.ask_modal_scroll_prompt ~max_scroll ~delta:1
                            modal);
                   }
                 , [] )
@@ -184,7 +184,7 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
                     m with
                     ask_modal =
                       Some
-                        (Model.ask_modal_scroll_prompt ~max_scroll ~delta:(-1)
+                        (Ask_modal_draft.ask_modal_scroll_prompt ~max_scroll ~delta:(-1)
                            modal);
                   }
                 , [] )
@@ -195,7 +195,7 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
                     m with
                     ask_modal =
                       Some
-                        (Model.ask_modal_scroll_prompt ~max_scroll ~delta:1
+                        (Ask_modal_draft.ask_modal_scroll_prompt ~max_scroll ~delta:1
                            modal);
                   }
                 , [] )
@@ -206,7 +206,7 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
                     m with
                     ask_modal =
                       Some
-                        (Model.ask_modal_scroll_prompt ~max_scroll ~delta:(-1)
+                        (Ask_modal_draft.ask_modal_scroll_prompt ~max_scroll ~delta:(-1)
                            modal);
                   }
                 , [] )
@@ -225,12 +225,12 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
           | Keymap.Input.Char " " when Update_key_text.is_printable_key norm ->
               Some (Update_actions.execute_action ~now m Keymap.Toggle_expand)
           | Keymap.Input.Char "i" when Update_key_text.is_printable_key norm -> (
-              match Model.ask_modal_current_question modal with
+              match Ask_modal_draft.ask_modal_current_question modal with
               | Some q when q.allow_free_text ->
                   Some
                     ( {
                         m with
-                        ask_modal = Some (Model.ask_modal_enter_free_text modal);
+                        ask_modal = Some (Ask_modal_draft.ask_modal_enter_free_text modal);
                       }
                     , [] )
               | Some _ | None -> Some (m, []))
@@ -250,16 +250,16 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
               Some (Update_actions.execute_action ~now m Keymap.Open_help)
           | Keymap.Input.Char s
             when Update_key_text.is_printable_key norm && Int.equal (String.length s) 1 -> (
-              match Model.ask_choice_index_of_char s.[0] with
+              match Ask_modal_draft.ask_choice_index_of_char s.[0] with
               | Some idx -> (
-                  match Model.ask_modal_current_question modal with
+                  match Ask_modal_draft.ask_modal_current_question modal with
                   | Some q when idx >= 0 && idx < List.length q.choices ->
                       Some
                         ( {
                             m with
                             ask_modal =
                               Some
-                                (Model.ask_modal_toggle_or_select_choice idx
+                                (Ask_modal_draft.ask_modal_toggle_or_select_choice idx
                                    modal);
                           }
                         , [] )

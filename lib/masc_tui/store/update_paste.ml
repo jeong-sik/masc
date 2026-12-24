@@ -151,7 +151,7 @@ let apply_paste ~now (m : Model.t) text =
                 m with
                 ask_modal =
                   Some
-                    (Model.ask_modal_edit_free_text (Insert text) modal);
+                    (Ask_modal_draft.ask_modal_edit_free_text (Insert text) modal);
               }
             , [] )
         | Some _ | None -> (m, []))
@@ -196,7 +196,7 @@ let apply_paste ~now (m : Model.t) text =
                     };
                 ] )
           else (next_m, cmds)
-        else if Model.personal_memory_confirming m then
+        else if Pane_focus.personal_memory_confirming m then
           ( { m with
               personal_memory =
                 Personal_memory_store.edit_reason
@@ -205,7 +205,7 @@ let apply_paste ~now (m : Model.t) text =
             }
           , [] )
         else if
-          Model.is_keeper_config_active m && Config_store.is_editing_field m.config
+          Pane_focus.is_keeper_config_active m && Config_store.is_editing_field m.config
         then
           ( {
               m with

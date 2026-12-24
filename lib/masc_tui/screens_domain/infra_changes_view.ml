@@ -126,7 +126,7 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
     if zoomed then (Rect.empty, rect)
     else
       let left_ratio =
-        Model.effective_split_ratio_for_width ~total_w:rect.w ~base:0.42 model
+        Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.42 model
       in
       Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
         ~top_ratio:0.46 bp rect
@@ -140,7 +140,7 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
   in
   let repos_inner =
     Card.draw ~cache grid ~rect:repos_rect ~theme
-      (H.card_spec ~focused:(Model.pane_focused model 0)
+      (H.card_spec ~focused:(Pane_focus.pane_focused model 0)
          ~hotkey:(Say.resolve lang (Say.make ~ko:"[n] 추가" ~en:"[n] Add"))
          (Say.resolve lang (Say.make ~ko:"등록된 Git 저장소" ~en:"Registered Repos")))
   in
@@ -223,7 +223,7 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
         ignore
           (Table.draw grid ~rect:repos_inner ~theme ~caps:H.default_caps ~lang
              ~col_gap:(Layout.table_col_gap bp) ~scroll:inf.scroll_offset
-             ~selected:inf.selected_index ~focused:(Model.pane_focused model 0)
+             ~selected:inf.selected_index ~focused:(Pane_focus.pane_focused model 0)
              ~columns rows)
     | Observed.Value _ ->
         H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp repos_inner) ~theme
@@ -250,7 +250,7 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
         Option.bind (Observed.to_option activity) (activity_gap_note ~lang)
     | None -> None
   in
-  let ch_focused = changes <> [] && Model.pane_focused model 1 in
+  let ch_focused = changes <> [] && Pane_focus.pane_focused model 1 in
   let ch_inner =
     Card.draw ~cache grid ~rect:changes_rect ~theme
       (H.card_spec ?subtitle:gap_note ~focused:ch_focused
@@ -331,7 +331,7 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
   let diff_inner =
     Card.draw ~cache grid ~rect:right_rect ~theme
       (H.card_spec ?subtitle:diff_subtitle
-         ~focused:(Model.detail_pane_focused ~detail_index:diff_pane_idx model)
+         ~focused:(Pane_focus.detail_pane_focused ~detail_index:diff_pane_idx model)
          ~hotkey:(Say.resolve lang (Say.make ~ko:"[o] URL 열기" ~en:"[o] Open URL"))
          (Say.resolve lang (Say.make ~ko:"변경 미리보기" ~en:"Change Preview")))
   in

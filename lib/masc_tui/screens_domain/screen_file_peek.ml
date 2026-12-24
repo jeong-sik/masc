@@ -105,7 +105,7 @@ let render ~(peek : Nav.file_peek) ~(model : Model.t) ~cache ~(rect : Rect.t) gr
         Masc_tui_screens_core.Render_util.draw_locked_panel grid ~cache
           ~rect:body ~theme ~model ~title:(Say.literal peek.path) ~reason
     | Rbac.Allowed ->
-        let focused = Model.pane_focused model 0 in
+        let focused = Pane_focus.pane_focused model 0 in
         let file_and_mode =
           Infra_store.file_peek_content ~keeper:peek.keeper ~path:peek.path model.infra
           |> Option.map (fun (file : Masc_tui_protocol.Wire_infra.workspace_file_content) ->

@@ -122,7 +122,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       (Rect.empty, body_rect)
     else
       let left_ratio =
-        Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.32
+        Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.32
           model
       in
       Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
@@ -131,7 +131,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   let reviewing = Infra_store.code_review_active inf in
   let left_inner =
     Card.draw ~cache grid ~rect:left_rect ~theme
-      (H.card_spec ~focused:(Model.pane_focused model 0)
+      (H.card_spec ~focused:(Pane_focus.pane_focused model 0)
          ~subtitle:(workspace_scope_label code.scope)
          ~hotkey:
            (Say.resolve lang
@@ -170,7 +170,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           let idx = start_i + local_i in
           if !y < bot then begin
             let is_sel = Int.equal idx sel in
-            let tree_focused = Model.pane_focused model 0 in
+            let tree_focused = Pane_focus.pane_focused model 0 in
             let row_rect =
               Rect.make ~x:left_inner.x ~y:!y ~w:left_inner.w ~h:1
             in
@@ -238,7 +238,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   let right_inner =
     Card.draw ~cache grid ~rect:right_rect ~theme
       (H.card_spec ?subtitle:right_subtitle
-         ~focused:(Model.detail_pane_focused ~detail_index:1 model)
+         ~focused:(Pane_focus.detail_pane_focused ~detail_index:1 model)
          ~hotkey:
            (Say.resolve lang
               (if reviewing then
@@ -371,7 +371,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               let bg = Color.of_rgb theme.surface_1 in
               let code_x = vis_rect.x + gutter_w + 1 in
               let code_w = Int.max 0 (vis_rect.w - gutter_w - 1) in
-              let focused = Model.detail_pane_focused ~detail_index:1 model in
+              let focused = Pane_focus.detail_pane_focused ~detail_index:1 model in
               List.iteri
                 (fun local_i segs ->
                   let py = vis_rect.y + local_i in
@@ -496,7 +496,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   if !y < bot then begin
                     let is_sel = Int.equal idx sel in
                     let res_focused =
-                      Model.detail_pane_focused ~detail_index:1 model
+                      Pane_focus.detail_pane_focused ~detail_index:1 model
                     in
                     let row_rect =
                       Rect.make ~x:vis_rect.x ~y:!y ~w:vis_rect.w ~h:1
@@ -557,7 +557,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   ~viewport_rows:(Int.max 1 vis_rect.h)
                   ~scroll:code.git_scroll_offset ~selected:(Some sel)
               in
-              let focused = Model.detail_pane_focused ~detail_index:1 model in
+              let focused = Pane_focus.detail_pane_focused ~detail_index:1 model in
               let outside =
                 Say.resolve lang (Say.make ~ko:"  · 작업 폴더 밖" ~en:"  · outside the tree")
               in
@@ -609,7 +609,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   ~viewport_rows:(Int.max 1 vis_rect.h)
                   ~scroll:code.git_scroll_offset ~selected:(Some sel)
               in
-              let focused = Model.detail_pane_focused ~detail_index:1 model in
+              let focused = Pane_focus.detail_pane_focused ~detail_index:1 model in
               let y = ref vis_rect.y and bot = Rect.bottom vis_rect in
               List.iteri
                 (fun local_i (depth, (symbol : Wire_infra.lsp_symbol)) ->

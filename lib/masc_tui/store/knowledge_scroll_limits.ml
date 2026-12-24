@@ -81,16 +81,16 @@ let code_right_pane_line_count (m : Model.t) : int =
       | Some _ | None -> 0)
   | Infra_store.Code_review ->
       let left_ratio =
-        Model.effective_split_ratio_for_width
-          ~total_w:(Model.inner_body_width m) ~base:0.32 m
+        Sidebar_layout.effective_split_ratio_for_width
+          ~total_w:(Pane_layout.inner_body_width m) ~base:0.32 m
       in
       let diff_cols =
         Code_review_layout.effective_diff_pane_width
           ~zoomed:(Model.is_zoomed_active m) ~viewport_rows:m.viewport.rows
-          ~sidebar_width:(Model.effective_sidebar_width m)
+          ~sidebar_width:(Sidebar_layout.effective_sidebar_width m)
           ~left_ratio
           ~viewport_cols:m.viewport.cols
-          ~sidebar_docked:(Model.sidebar_docked m) ()
+          ~sidebar_docked:(Sidebar_layout.sidebar_docked m) ()
       in
       List.length (Infra_store.review_diff_rows ~cols:diff_cols m.infra)
 
@@ -158,7 +158,7 @@ let knowledge_detail_max_scroll (m : Model.t) =
             if zoomed then body_after_bar
             else
               let left_ratio =
-                Model.effective_split_ratio_for_width ~total_w:body_after_bar.w
+                Sidebar_layout.effective_split_ratio_for_width ~total_w:body_after_bar.w
                   ~base:0.48 m
               in
               snd
@@ -258,7 +258,7 @@ let knowledge_detail_max_scroll (m : Model.t) =
             if zoomed then artifacts_body
             else
               let left_ratio =
-                Model.effective_split_ratio_for_width ~total_w:artifacts_body.w
+                Sidebar_layout.effective_split_ratio_for_width ~total_w:artifacts_body.w
                   ~base:0.44 m
               in
               snd
@@ -327,7 +327,7 @@ let knowledge_detail_max_scroll (m : Model.t) =
         if zoomed then body_after_bar
         else
           let left_ratio =
-            Model.effective_split_ratio_for_width ~total_w:body_after_bar.w
+            Sidebar_layout.effective_split_ratio_for_width ~total_w:body_after_bar.w
               ~base:0.48 m
           in
           snd

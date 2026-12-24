@@ -21,7 +21,7 @@ let render_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   in
   let inner =
     Card.draw ~cache grid ~rect ~theme
-      (H.card_spec ~focused:(Model.body_has_focus model) ~subtitle:sub_s
+      (H.card_spec ~focused:(Pane_focus.body_has_focus model) ~subtitle:sub_s
          ~hotkey:
            (Say.resolve lang
               (Say.make ~ko:"[Enter] 도구 상세 · [/] 필터"
@@ -253,7 +253,7 @@ let render_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         (Table.draw grid ~rect:inner ~theme ~caps:H.default_caps ~lang
            ~col_gap:(Layout.table_col_gap bp)
            ~scroll:rt.tools_catalog_scroll_offset ?selected
-           ~focused:(Model.body_has_focus model) ~columns rows)
+           ~focused:(Pane_focus.body_has_focus model) ~columns rows)
   end
 
 let render_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
@@ -266,7 +266,7 @@ let render_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       (Rect.empty, rect)
     else
       let left_ratio =
-        Model.effective_split_ratio_for_width ~total_w:rect.w ~base:0.52 model
+        Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.52 model
       in
       Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
         ~top_ratio:0.50 bp rect
@@ -276,7 +276,7 @@ let render_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   in
   let left_inner =
     Card.draw ~cache grid ~rect:left_rect ~theme
-      (H.card_spec ~focused:(Model.pane_focused model 0) ~subtitle:k_sub
+      (H.card_spec ~focused:(Pane_focus.pane_focused model 0) ~subtitle:k_sub
          ~hotkey:(Say.resolve lang (Say.make ~ko:"[↑↓] 스크롤" ~en:"[↑↓] Scroll"))
          (Say.resolve lang
             (Say.make ~ko:"키퍼 유효 도구 표면" ~en:"Effective Keeper Surface")))
@@ -398,7 +398,7 @@ let render_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   in
   let right_inner =
     Card.draw ~cache grid ~rect:right_rect ~theme
-      (H.card_spec ~focused:(Model.detail_pane_focused ~detail_index:1 model)
+      (H.card_spec ~focused:(Pane_focus.detail_pane_focused ~detail_index:1 model)
          ?hotkey:skill_hotkey
          (Say.resolve lang
             (Say.make ~ko:"스킬 프로파일 · 그림자 · 거절"
@@ -460,7 +460,7 @@ let render_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             (Int.max 0 rt.skill_scroll_offset)
         in
         let pane1_focused =
-          Model.detail_pane_focused ~detail_index:1 model
+          Pane_focus.detail_pane_focused ~detail_index:1 model
         in
         List.iteri
           (fun rel_i (sf : Wire_runtime.skill_surface_entry) ->
@@ -595,7 +595,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
       let slot = Runtime_tools_store.selected_tool_usage rt in
       match slot with
       | Observed.Value { data = summary; observed_at; _ } ->
-          Runtime_tool_series_view.draw ~table_focused:(Model.body_has_focus model)
+          Runtime_tool_series_view.draw ~table_focused:(Pane_focus.body_has_focus model)
             ~grid ~cache ~rect:body_rect ~theme ~bp ~model ~observed_at ~summary
       | Observed.Unreported | Observed.Loading _ | Observed.Absent | Observed.Failed _ ->
           let inner =

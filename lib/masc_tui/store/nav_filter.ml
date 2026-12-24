@@ -13,9 +13,9 @@ let current_filter_query (m : Model.t) =
       | Nav.Account
       | Nav.System_gate _ )
   | None ->
-      if Model.is_artifact_doc_search_active m then
+      if Pane_focus.is_artifact_doc_search_active m then
         m.knowledge.artifact_search_query
-      else if Model.is_keeper_config_active m then m.config.search_query
+      else if Pane_focus.is_keeper_config_active m then m.config.search_query
       else
         match m.nav.workspace with
         | Nav.Pulse | Nav.Keepers -> m.fleet.filter_query
@@ -84,9 +84,9 @@ let set_active_filter_query q (m : Model.t) =
         | Nav.Account
         | Nav.System_gate _ )
     | None ->
-        if Model.is_artifact_doc_search_active m then
+        if Pane_focus.is_artifact_doc_search_active m then
           { m with knowledge = Knowledge_documents_store.set_artifact_search q m.knowledge }
-        else if Model.is_keeper_config_active m then
+        else if Pane_focus.is_keeper_config_active m then
           {
             m with
             nav = { m.nav with keeper_detail_scroll_offset = 0 };
@@ -110,7 +110,7 @@ let set_active_filter_query q (m : Model.t) =
               { m with runtime = Runtime_store.set_filter q m.runtime }
           | Nav.Infra -> { m with infra = Infra_store.set_filter q m.infra }
   in
-  let max_pane = max 0 (Model.focusable_pane_count updated - 1) in
+  let max_pane = max 0 (Pane_layout.focusable_pane_count updated - 1) in
   let next, commands =
     follow_selected_repository
       (if updated.nav.pane_index > max_pane then

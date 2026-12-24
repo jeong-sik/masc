@@ -105,8 +105,8 @@ let render_help_overlay grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     let pad_x = if inner.w >= 72 then 2 else 1 in
     let content0 = Card.pad_inner ~pad_x inner in
     if not (Rect.is_empty content0) then begin
-      let tui_lbl = Model.tui_build_label model in
-      let server_lbl = Model.server_build_label model in
+      let tui_lbl = Server_build_label.tui_build_label model in
+      let server_lbl = Server_build_label.server_build_label model in
       let has_build_bar =
         ((not (String.equal tui_lbl "")) || Option.is_some server_lbl)
         && content0.h >= 4
@@ -122,7 +122,7 @@ let render_help_overlay grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           let struct_st = Typography.structure ~bg theme in
           let primary_st = Typography.primary ~bg theme in
           let whisper_st = Typography.whisper ~bg theme in
-          let mismatch = Model.build_commit_mismatch model in
+          let mismatch = Server_build_label.build_commit_mismatch model in
           let attn_st =
             Typography.status ~bg ~bold:true theme Theme.Status_attention
           in

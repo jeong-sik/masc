@@ -82,10 +82,10 @@ let render_verification_dive ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t)
       | None -> false
     in
     let verif_main_focused =
-      Model.body_has_focus model
+      Pane_focus.body_has_focus model
       &&
-      match Model.dive_work_json_pane_index model with
-      | Some idx -> not (Model.pane_focused model idx)
+      match Pane_layout.dive_work_json_pane_index model with
+      | Some idx -> not (Pane_focus.pane_focused model idx)
       | None -> true
     in
     let spec : Card.spec =

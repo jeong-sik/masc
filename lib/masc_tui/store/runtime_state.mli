@@ -126,7 +126,7 @@ type t = {
   preset_detail : (string * Wire_runtime.preset_detail) Observed.t;
   preset_restore : (string * preset_restore) option;
     (** The preset the last restore was of. After a step nothing is asked unless
-        {!Model.asks_to_restore_preset} holds. *)
+        {!Pane_focus.asks_to_restore_preset} holds. *)
   runtime_params : Wire_runtime.runtime_params_snapshot Observed.t;
   runtime_params_absent : bool;
   pp_customized_only : bool;

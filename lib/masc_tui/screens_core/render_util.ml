@@ -175,7 +175,7 @@ let freshness_pill ~(model : Model.t) ~compact =
       (Glyph.Transport_stale, lbl, Theme.Status_attention)
     in
     let is_degraded = Option.is_some model.fleet.fleet_degradation in
-    match Model.active_view_ssot_mode model with
+    match View_freshness.active_view_ssot_mode model with
     | Model.Live_sse { freshness; live_count; planned_count; _ } -> (
         match freshness with
         | Health.Disconnected _ ->

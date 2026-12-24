@@ -88,11 +88,11 @@ let parse_schedule_repeat raw =
            raw)
 
 let parse_bind_target ~id modal =
-  match Model.connector_form_names_scope modal with
+  match Modal_form.connector_form_names_scope modal with
   | Some Wire_runtime.Channel_names -> Ok (Wire_runtime.Channel_target id)
   | Some Wire_runtime.Server_names -> Ok (Wire_runtime.Server_target id)
   | Some Wire_runtime.Person_names | None ->
-      let raw = Model.modal_field_value ~key:"kind" modal in
+      let raw = Modal_form.modal_field_value ~key:"kind" modal in
       if String.equal (String.lowercase_ascii raw) "server" then
         Error (Say.make ~ko:"서버 전체 연결은 Discord에서 지원합니다."
                  ~en:"Server binding is available for Discord.")
@@ -171,10 +171,10 @@ let submit_inline_modal ~now (m : Model.t) =
           in
           match modal.kind with
           | Nav.Btw_query ->
-              let prompt = Model.modal_field_value ~key:"prompt" modal in
+              let prompt = Modal_form.modal_field_value ~key:"prompt" modal in
               Chat_submit.start_btw_query ~now ~prompt m
           | Nav.Gate_reject id ->
-              let reason = Model.modal_field_value ~key:"reason" modal in
+              let reason = Modal_form.modal_field_value ~key:"reason" modal in
               let attention =
                 Attention.mark_in_flight ~id:("gate:" ^ id) m.attention
                 |> Attention.advance_past_in_flight
@@ -198,8 +198,8 @@ let submit_inline_modal ~now (m : Model.t) =
                     };
                 ] )
           | Nav.Verification_reject verification_id -> (
-              let reason = Model.modal_field_value ~key:"reason" modal in
-              let notes_raw = Model.modal_field_value ~key:"notes" modal in
+              let reason = Modal_form.modal_field_value ~key:"reason" modal in
+              let notes_raw = Modal_form.modal_field_value ~key:"notes" modal in
               let notes =
                 if String.equal notes_raw "" then None else Some notes_raw
               in
@@ -240,9 +240,9 @@ let submit_inline_modal ~now (m : Model.t) =
           | Nav.Harness_overrule notes_hash -> (
               let verdict_raw =
                 String.lowercase_ascii
-                  (Model.modal_field_value ~key:"verdict" modal)
+                  (Modal_form.modal_field_value ~key:"verdict" modal)
               in
-              let reason = Model.modal_field_value ~key:"reason" modal in
+              let reason = Modal_form.modal_field_value ~key:"reason" modal in
               if not (Wire_verification.is_valid_notes_hash notes_hash) then
                 set_modal_error
                   "notes_hash must be 64 lowercase hex characters"
@@ -266,7 +266,7 @@ let submit_inline_modal ~now (m : Model.t) =
                 | _ ->
                     set_modal_error "Verdict must be 'approve' or 'reject'")
           | Nav.Task_cancel task_id -> (
-              let reason_raw = Model.modal_field_value ~key:"reason" modal in
+              let reason_raw = Modal_form.modal_field_value ~key:"reason" modal in
               let reason =
                 if String.equal reason_raw "" then None else Some reason_raw
               in
@@ -287,7 +287,7 @@ let submit_inline_modal ~now (m : Model.t) =
                         };
                     ] ))
           | Nav.Goal_drop goal_id -> (
-              let note = Model.modal_field_value ~key:"note" modal in
+              let note = Modal_form.modal_field_value ~key:"note" modal in
               match Model.expected_workspace_of m with
               | None ->
                   set_modal_error
@@ -310,13 +310,13 @@ let submit_inline_modal ~now (m : Model.t) =
                         };
                     ] ))
           | Nav.Schedule_form -> (
-              let keeper_name = Model.modal_field_value ~key:"keeper" modal in
-              let message = Model.modal_field_value ~key:"prompt" modal in
+              let keeper_name = Modal_form.modal_field_value ~key:"keeper" modal in
+              let message = Modal_form.modal_field_value ~key:"prompt" modal in
               match
                 ( parse_schedule_repeat
-                    (Model.modal_field_value ~key:"recurrence" modal),
+                    (Modal_form.modal_field_value ~key:"recurrence" modal),
                   parse_schedule_delay
-                    (Model.modal_field_value ~key:"first_run_in" modal) )
+                    (Modal_form.modal_field_value ~key:"first_run_in" modal) )
               with
               | Error err, (Ok _ | Error _) | Ok _, Error err ->
                   set_modal_error err
@@ -332,20 +332,20 @@ let submit_inline_modal ~now (m : Model.t) =
                         };
                     ] ))
           | Nav.Connector_form -> (
-              let connector = Model.modal_field_value ~key:"connector" modal in
-              let target_id = Model.modal_field_value ~key:"channel" modal in
-              let keeper_name = Model.modal_field_value ~key:"keeper" modal in
+              let connector = Modal_form.modal_field_value ~key:"connector" modal in
+              let target_id = Modal_form.modal_field_value ~key:"channel" modal in
+              let keeper_name = Modal_form.modal_field_value ~key:"keeper" modal in
               match
                 ( parse_bind_target ~id:target_id modal,
                   parse_bind_unmentioned
-                    (Model.modal_field_value ~key:"unmentioned" modal) )
+                    (Modal_form.modal_field_value ~key:"unmentioned" modal) )
               with
               | Error err, (Ok _ | Error _) | Ok _, Error err ->
                   set_modal_error (Say.resolve m.lang err)
               | Ok target, Ok requested_unmentioned ->
                   let requested_trigger =
                     match
-                      String.trim (Model.modal_field_value ~key:"trigger" modal)
+                      String.trim (Modal_form.modal_field_value ~key:"trigger" modal)
                     with
                     | "" -> None
                     | trigger -> Some trigger
@@ -370,7 +370,7 @@ let submit_inline_modal ~now (m : Model.t) =
                         };
                     ] ))
           | Nav.Board_comment { post_id; parent_id } ->
-              let content = Model.modal_field_value ~key:"content" modal in
+              let content = Modal_form.modal_field_value ~key:"content" modal in
               let modal_submission_id, submitting = Model.modal_mark_submitting_with_id modal m in
               ( submitting
               , [
@@ -382,8 +382,8 @@ let submit_inline_modal ~now (m : Model.t) =
                     };
                 ] )
           | Nav.Repo_add_form ->
-              let url = Model.modal_field_value ~key:"url" modal in
-              let branch_raw = Model.modal_field_value ~key:"branch" modal in
+              let url = Modal_form.modal_field_value ~key:"url" modal in
+              let branch_raw = Modal_form.modal_field_value ~key:"branch" modal in
               let branch =
                 if String.equal branch_raw "" then None else Some branch_raw
               in
@@ -410,9 +410,9 @@ let submit_inline_modal ~now (m : Model.t) =
                 in
                 (m_blocked, [])
               else
-                let title = Model.modal_field_value ~key:"title" modal in
-                let body = Model.modal_field_value ~key:"body" modal in
-                let hearth_raw = Model.modal_field_value ~key:"hearth" modal in
+                let title = Modal_form.modal_field_value ~key:"title" modal in
+                let body = Modal_form.modal_field_value ~key:"body" modal in
+                let hearth_raw = Modal_form.modal_field_value ~key:"hearth" modal in
                 let hearth =
                   if String.equal hearth_raw "" then None else Some hearth_raw
                 in
@@ -433,15 +433,15 @@ let submit_inline_modal ~now (m : Model.t) =
                       };
                   ] )
           | Nav.Board_goal_proposal -> (
-              let title = Model.modal_field_value ~key:"proposal_title" modal in
+              let title = Modal_form.modal_field_value ~key:"proposal_title" modal in
               let measure =
-                Model.modal_field_value ~key:"proposal_measure" modal
+                Modal_form.modal_field_value ~key:"proposal_measure" modal
               in
               let proc =
-                Model.modal_field_value ~key:"proposal_procedure" modal
+                Modal_form.modal_field_value ~key:"proposal_procedure" modal
               in
               let prio_raw =
-                Model.modal_field_value ~key:"proposal_priority" modal
+                Modal_form.modal_field_value ~key:"proposal_priority" modal
               in
               let prio_res =
                 if String.equal prio_raw "" then Ok 2
@@ -481,19 +481,19 @@ let submit_inline_modal ~now (m : Model.t) =
                     ] ))
           | Nav.Goal_confirmation_proof -> (
               let goal_id =
-                Model.modal_field_value ~key:"confirm_goal_id" modal
+                Modal_form.modal_field_value ~key:"confirm_goal_id" modal
               in
               let criterion_revision =
-                Model.modal_field_value ~key:"confirm_criterion_revision" modal
+                Modal_form.modal_field_value ~key:"confirm_criterion_revision" modal
               in
               let request_id =
-                Model.modal_field_value ~key:"confirm_request_id" modal
+                Modal_form.modal_field_value ~key:"confirm_request_id" modal
               in
               let verification_run_id =
-                Model.modal_field_value ~key:"confirm_verification_run_id" modal
+                Modal_form.modal_field_value ~key:"confirm_verification_run_id" modal
               in
               let expected_operator_id =
-                Model.modal_field_value ~key:"confirm_operator_id" modal
+                Modal_form.modal_field_value ~key:"confirm_operator_id" modal
               in
               match
                 Model.expected_workspace_of m, m.server_identity.observer_instance_id
@@ -527,13 +527,13 @@ let submit_inline_modal ~now (m : Model.t) =
                      loaded before confirming a goal")
           | Nav.Memory_act_form -> (
               let keeper =
-                Model.modal_field_value ~key:"memory_keeper" modal
+                Modal_form.modal_field_value ~key:"memory_keeper" modal
               in
               let act_raw =
                 String.lowercase_ascii
-                  (Model.modal_field_value ~key:"memory_act" modal)
+                  (Modal_form.modal_field_value ~key:"memory_act" modal)
               in
-              let arg = Model.modal_field_value ~key:"memory_arg" modal in
+              let arg = Modal_form.modal_field_value ~key:"memory_arg" modal in
               let parsed_act =
                 match act_raw with
                 | "resume" -> Ok Wire_world_memory.Act_resume
@@ -593,11 +593,11 @@ let submit_inline_modal ~now (m : Model.t) =
                         };
                     ] ))
           | Nav.Wiki_edit_form ->
-              let slug = Model.modal_field_value ~key:"wiki_slug" modal in
-              let title = Model.modal_field_value ~key:"wiki_title" modal in
-              let summary = Model.modal_field_value ~key:"wiki_summary" modal in
-              let body = Model.modal_field_value ~key:"wiki_body" modal in
-              let note_raw = Model.modal_field_value ~key:"wiki_note" modal in
+              let slug = Modal_form.modal_field_value ~key:"wiki_slug" modal in
+              let title = Modal_form.modal_field_value ~key:"wiki_title" modal in
+              let summary = Modal_form.modal_field_value ~key:"wiki_summary" modal in
+              let body = Modal_form.modal_field_value ~key:"wiki_body" modal in
+              let note_raw = Modal_form.modal_field_value ~key:"wiki_note" modal in
               let note =
                 if String.equal note_raw "" then "TUI inline edit" else note_raw
               in
@@ -645,8 +645,8 @@ let submit_inline_modal ~now (m : Model.t) =
                     };
                 ] )
           | Nav.Github_token_form keeper ->
-              let token = Model.modal_field_value ~key:"token" modal in
-              let hostname_raw = Model.modal_field_value ~key:"hostname" modal in
+              let token = Modal_form.modal_field_value ~key:"token" modal in
+              let hostname_raw = Modal_form.modal_field_value ~key:"hostname" modal in
               let hostname =
                 if String.equal hostname_raw "" then None else Some hostname_raw
               in
@@ -665,7 +665,7 @@ let submit_inline_modal ~now (m : Model.t) =
                     };
                 ] )
           | Nav.Code_finder_form ->
-              let query = Model.modal_field_value ~key:"query" modal in
+              let query = Modal_form.modal_field_value ~key:"query" modal in
               let scope = m.infra.code.scope in
               let path =
                 match Infra_lists.code_fuzzy_matches ~query m with
@@ -694,7 +694,7 @@ let submit_inline_modal ~now (m : Model.t) =
                     };
                 ] )
           | Nav.Code_search_form ->
-              let query = Model.modal_field_value ~key:"query" modal in
+              let query = Modal_form.modal_field_value ~key:"query" modal in
               let qlen = String.length query in
               if qlen < 2 || qlen > 200 then
                 set_modal_error "Query must be between 2 and 200 bytes"
@@ -722,17 +722,17 @@ let submit_inline_modal ~now (m : Model.t) =
                   ] )
           | Nav.Task_create_form -> (
               let title =
-                String.trim (Model.modal_field_value ~key:"task_title" modal)
+                String.trim (Modal_form.modal_field_value ~key:"task_title" modal)
               in
               let prio_raw =
-                String.trim (Model.modal_field_value ~key:"task_priority" modal)
+                String.trim (Modal_form.modal_field_value ~key:"task_priority" modal)
               in
               let goal_raw =
-                String.trim (Model.modal_field_value ~key:"task_goal_id" modal)
+                String.trim (Modal_form.modal_field_value ~key:"task_goal_id" modal)
               in
               let desc_raw =
                 String.trim
-                  (Model.modal_field_value ~key:"task_description" modal)
+                  (Modal_form.modal_field_value ~key:"task_description" modal)
               in
               let prio_res =
                 if String.equal prio_raw "" then Ok 3
@@ -770,10 +770,10 @@ let submit_inline_modal ~now (m : Model.t) =
                     ] ))
           | Nav.Task_transition_form { task_id } -> (
               let action_raw =
-                String.trim (Model.modal_field_value ~key:"task_action" modal)
+                String.trim (Modal_form.modal_field_value ~key:"task_action" modal)
               in
               let notes_raw =
-                String.trim (Model.modal_field_value ~key:"task_notes" modal)
+                String.trim (Modal_form.modal_field_value ~key:"task_notes" modal)
               in
               match Wire_tasks.task_transition_action_of_string action_raw with
               | None ->
@@ -806,7 +806,7 @@ let submit_inline_modal ~now (m : Model.t) =
                         ] )))
           | Nav.Task_link_goal { task_id } -> (
               let goal_id =
-                String.trim (Model.modal_field_value ~key:"link_goal_id" modal)
+                String.trim (Modal_form.modal_field_value ~key:"link_goal_id" modal)
               in
               let assignable_res =
                 match
@@ -845,25 +845,25 @@ let submit_inline_modal ~now (m : Model.t) =
                         ] )))
           | Nav.Goal_upsert_form id_opt -> (
               let title =
-                String.trim (Model.modal_field_value ~key:"goal_title" modal)
+                String.trim (Modal_form.modal_field_value ~key:"goal_title" modal)
               in
               let measure_kind =
                 String.trim
-                  (Model.modal_field_value ~key:"goal_measure_kind" modal)
+                  (Modal_form.modal_field_value ~key:"goal_measure_kind" modal)
               in
               let measure_spec =
                 String.trim
-                  (Model.modal_field_value ~key:"goal_measure_spec" modal)
+                  (Modal_form.modal_field_value ~key:"goal_measure_spec" modal)
               in
               let procedure =
                 String.trim
-                  (Model.modal_field_value ~key:"goal_procedure" modal)
+                  (Modal_form.modal_field_value ~key:"goal_procedure" modal)
               in
               let prio_raw =
-                String.trim (Model.modal_field_value ~key:"goal_priority" modal)
+                String.trim (Modal_form.modal_field_value ~key:"goal_priority" modal)
               in
               let due_raw =
-                String.trim (Model.modal_field_value ~key:"goal_due_date" modal)
+                String.trim (Modal_form.modal_field_value ~key:"goal_due_date" modal)
               in
               if String.equal procedure "" then
                 set_modal_error
@@ -924,7 +924,7 @@ let submit_inline_modal ~now (m : Model.t) =
           | Nav.Board_delete_post { post_id; _ } ->
               let confirm =
                 String.trim
-                  (Model.modal_field_value ~key:"confirm_post_delete" modal)
+                  (Modal_form.modal_field_value ~key:"confirm_post_delete" modal)
               in
               if
                 not
@@ -949,11 +949,11 @@ let submit_inline_modal ~now (m : Model.t) =
               let action_raw =
                 String.lowercase_ascii
                   (String.trim
-                     (Model.modal_field_value ~key:"lifecycle_action" modal))
+                     (Modal_form.modal_field_value ~key:"lifecycle_action" modal))
               in
               let confirm =
                 String.trim
-                  (Model.modal_field_value ~key:"confirm_keeper" modal)
+                  (Modal_form.modal_field_value ~key:"confirm_keeper" modal)
               in
               let ws_pair =
                 Option.map
@@ -967,7 +967,7 @@ let submit_inline_modal ~now (m : Model.t) =
                 | "pause" -> Ok (Wire_keeper_lifecycle.Keeper_pause, m)
                 | "resume" ->
                     let operator_operation_id, m1 =
-                      Model.get_or_create_resume_op_id ~keeper m
+                      Resume_ops.get_or_create_resume_op_id ~keeper m
                     in
                     Ok
                       (Wire_keeper_lifecycle.Keeper_resume { operator_operation_id }, m1)
@@ -1016,7 +1016,7 @@ let submit_inline_modal ~now (m : Model.t) =
           | Nav.Keeper_purge_confirm { keeper } -> (
               let confirm =
                 String.trim
-                  (Model.modal_field_value ~key:"confirm_purge_keeper" modal)
+                  (Modal_form.modal_field_value ~key:"confirm_purge_keeper" modal)
               in
               if not (String.equal confirm keeper) then
                 set_modal_error
@@ -1046,14 +1046,14 @@ let submit_inline_modal ~now (m : Model.t) =
           | Nav.Addon_attach_form -> (
               let manifest_path =
                 String.trim
-                  (Model.modal_field_value ~key:"addon_manifest_path" modal)
+                  (Modal_form.modal_field_value ~key:"addon_manifest_path" modal)
               in
               let run_id =
-                String.trim (Model.modal_field_value ~key:"addon_run_id" modal)
+                String.trim (Modal_form.modal_field_value ~key:"addon_run_id" modal)
               in
               let binding_raw =
                 String.trim
-                  (Model.modal_field_value ~key:"addon_binding_json" modal)
+                  (Modal_form.modal_field_value ~key:"addon_binding_json" modal)
               in
               let binding_res =
                 match Yojson.Safe.from_string binding_raw with
@@ -1080,7 +1080,7 @@ let submit_inline_modal ~now (m : Model.t) =
           | Nav.Addon_detach_confirm { instance_id; _ } ->
               let confirm =
                 String.trim
-                  (Model.modal_field_value ~key:"confirm_addon_detach" modal)
+                  (Modal_form.modal_field_value ~key:"confirm_addon_detach" modal)
               in
               if
                 not
@@ -1102,11 +1102,11 @@ let submit_inline_modal ~now (m : Model.t) =
           | Nav.Addon_invoke_action { instance_id; _ } -> (
               let action_name =
                 String.trim
-                  (Model.modal_field_value ~key:"addon_action_name" modal)
+                  (Modal_form.modal_field_value ~key:"addon_action_name" modal)
               in
               let payload_raw =
                 String.trim
-                  (Model.modal_field_value ~key:"addon_action_payload" modal)
+                  (Modal_form.modal_field_value ~key:"addon_action_payload" modal)
               in
               let action_res =
                 match Yojson.Safe.from_string payload_raw with
@@ -1153,7 +1153,7 @@ let submit_inline_modal ~now (m : Model.t) =
           | Nav.Setup_login_input_form { login_id } ->
               let trimmed =
                 String.trim
-                  (Model.modal_field_value ~key:"setup_login_input" modal)
+                  (Modal_form.modal_field_value ~key:"setup_login_input" modal)
               in
               let input =
                 match String.lowercase_ascii trimmed with
@@ -1185,7 +1185,7 @@ let submit_inline_modal ~now (m : Model.t) =
                     };
                 ] )
           | Nav.Keeper_control_confirm { keeper; action } -> (
-              let typed = String.trim (Model.modal_field_value ~key:"confirm" modal) in
+              let typed = String.trim (Modal_form.modal_field_value ~key:"confirm" modal) in
               if not (String.equal typed keeper) then
                 set_modal_error
                   (Printf.sprintf "Confirmation mismatch: type %S exactly" keeper)
@@ -1234,7 +1234,7 @@ let submit_inline_modal ~now (m : Model.t) =
                       ] )
                 | Nav.Keeper_act_delete_history ->
                     let raw_ids =
-                      Model.modal_field_value ~key:"snapshot_ids" modal
+                      Modal_form.modal_field_value ~key:"snapshot_ids" modal
                     in
                     let snapshot_ids =
                       String.split_on_char ',' raw_ids
@@ -1256,15 +1256,15 @@ let submit_inline_modal ~now (m : Model.t) =
                         ] ))
           | Nav.Keeper_clear_form keeper -> (
               let reason =
-                String.trim (Model.modal_field_value ~key:"reason" modal)
+                String.trim (Modal_form.modal_field_value ~key:"reason" modal)
               in
               let typed =
-                String.trim (Model.modal_field_value ~key:"confirm" modal)
+                String.trim (Modal_form.modal_field_value ~key:"confirm" modal)
               in
               let pres_raw =
                 String.lowercase_ascii
                   (String.trim
-                     (Model.modal_field_value ~key:"preserve_system_prompt" modal))
+                     (Modal_form.modal_field_value ~key:"preserve_system_prompt" modal))
               in
               if not (String.equal typed keeper) then
                 set_modal_error
@@ -1305,13 +1305,13 @@ let submit_inline_modal ~now (m : Model.t) =
                    in
                    if Discord_reply_store.can_compose (Discord_reply_draft.discord_reply_attempt m modal.kind) then
                      let content =
-                       Model.modal_field_raw_value
+                       Modal_form.modal_field_raw_value
                          ~key:(Discord_reply_store.field_key Discord_reply_store.Content)
                          modal
                      in
                      (match
                         Discord_reply_store.delivery_of_value
-                          (Model.modal_field_value
+                          (Modal_form.modal_field_value
                              ~key:
                                (Discord_reply_store.field_key
                                   Discord_reply_store.Delivery)
@@ -1342,7 +1342,7 @@ let submit_inline_modal ~now (m : Model.t) =
                         (Say.make ~ko:"워크스페이스 확인 후 다시 시도하세요"
                            ~en:"Retry after the workspace is identified")))
           | Nav.Keeper_operator_note_form keeper ->
-              let text = String.trim (Model.modal_field_value ~key:"text" modal) in
+              let text = String.trim (Modal_form.modal_field_value ~key:"text" modal) in
               if String.length text > 4096 then
                 set_modal_error "Operator note exceeds 4096-byte server cap"
               else
@@ -1353,10 +1353,10 @@ let submit_inline_modal ~now (m : Model.t) =
               let tool_name =
                 match tool_name with
                 | Some name -> name
-                | None -> Model.modal_field_value ~key:"tool_name" modal
+                | None -> Modal_form.modal_field_value ~key:"tool_name" modal
               in
               let args_raw =
-                String.trim (Model.modal_field_value ~key:"args_json" modal)
+                String.trim (Modal_form.modal_field_value ~key:"args_json" modal)
               in
               let args_str = if String.equal args_raw "" then "{}" else args_raw in
               if String.equal tool_name "" then
@@ -1392,17 +1392,17 @@ let submit_inline_modal ~now (m : Model.t) =
                     set_modal_error ("Invalid JSON arguments: " ^ msg))
           | Nav.Skill_create_form -> (
               let source_id =
-                String.trim (Model.modal_field_value ~key:"source_id" modal)
+                String.trim (Modal_form.modal_field_value ~key:"source_id" modal)
               in
               let package_id =
-                String.trim (Model.modal_field_value ~key:"package_id" modal)
+                String.trim (Modal_form.modal_field_value ~key:"package_id" modal)
               in
               let kind_raw =
                 String.lowercase_ascii
-                  (String.trim (Model.modal_field_value ~key:"kind" modal))
+                  (String.trim (Modal_form.modal_field_value ~key:"kind" modal))
               in
               let source_text =
-                Model.modal_field_raw_value ~key:"source_text" modal
+                Modal_form.modal_field_raw_value ~key:"source_text" modal
               in
               let kind_res =
                 match kind_raw with
@@ -1435,7 +1435,7 @@ let submit_inline_modal ~now (m : Model.t) =
                       ] ))
           | Nav.Skill_edit_form { reference } -> (
               let source_text =
-                Model.modal_field_raw_value ~key:"source_text" modal
+                Modal_form.modal_field_raw_value ~key:"source_text" modal
               in
               if String.equal (String.trim source_text) "" then
                 set_modal_error "source_text is required"
@@ -1458,7 +1458,7 @@ let submit_inline_modal ~now (m : Model.t) =
                       ] ))
           | Nav.Skill_delete_confirm { reference } -> (
               let typed =
-                String.trim (Model.modal_field_value ~key:"confirm" modal)
+                String.trim (Modal_form.modal_field_value ~key:"confirm" modal)
               in
               if not (String.equal (String.uppercase_ascii typed) "DELETE") then
                 set_modal_error "Type DELETE to confirm skill deletion"
@@ -1481,7 +1481,7 @@ let submit_inline_modal ~now (m : Model.t) =
                       ] ))
           | Nav.Prompt_override_form { key } ->
               let value =
-                Model.modal_field_raw_value ~key:"value" modal
+                Modal_form.modal_field_raw_value ~key:"value" modal
               in
               if String.equal (String.trim value) "" then
                 set_modal_error "Prompt text is required (use [x] or /prompt clear to reset)"
@@ -1498,10 +1498,10 @@ let submit_inline_modal ~now (m : Model.t) =
                   ] )
           | Nav.Preset_create_form ->
               let name =
-                String.trim (Model.modal_field_value ~key:"name" modal)
+                String.trim (Modal_form.modal_field_value ~key:"name" modal)
               in
               let description =
-                String.trim (Model.modal_field_value ~key:"description" modal)
+                String.trim (Modal_form.modal_field_value ~key:"description" modal)
               in
               if String.equal name "" then
                 set_modal_error "Preset name is required"
@@ -1516,7 +1516,7 @@ let submit_inline_modal ~now (m : Model.t) =
                   ] )
           | Nav.Runtime_param_set_form { param_key } ->
               let raw =
-                String.trim (Model.modal_field_value ~key:"value" modal)
+                String.trim (Modal_form.modal_field_value ~key:"value" modal)
               in
               if String.equal raw "" then
                 set_modal_error "Parameter value is required"
@@ -1539,10 +1539,10 @@ let submit_inline_modal ~now (m : Model.t) =
               let file_name =
                 match mode with
                 | `Save -> modal_fn
-                | `Create -> Model.modal_field_value ~key:"file_name" modal
+                | `Create -> Modal_form.modal_field_value ~key:"file_name" modal
               in
               let source_text =
-                Model.modal_field_raw_value ~key:"source_text" modal
+                Modal_form.modal_field_raw_value ~key:"source_text" modal
               in
               let cas_ok =
                 match mode with
@@ -1581,7 +1581,7 @@ let submit_inline_modal ~now (m : Model.t) =
                       };
                   ] )
           | Nav.Addon_act_form { instance_id; expected_incarnation } -> (
-              let raw = Model.modal_field_value ~key:"action" modal in
+              let raw = Modal_form.modal_field_value ~key:"action" modal in
               match Yojson.Safe.from_string raw with
               | `Assoc _ as action ->
                   let runtime, request_id =
@@ -1611,19 +1611,19 @@ let submit_inline_modal ~now (m : Model.t) =
                     ^ Chat_secrets.scrub_secrets_in_text msg))
           | Nav.Browser_interact_form { client_id; tab_id; expected_url } ->
               let action =
-                String.lowercase_ascii (Model.modal_field_value ~key:"action" modal)
+                String.lowercase_ascii (Modal_form.modal_field_value ~key:"action" modal)
               in
               let raw_selector =
-                let s = Model.modal_field_value ~key:"selector" modal in
+                let s = Modal_form.modal_field_value ~key:"selector" modal in
                 if String.equal s "" then None else Some s
               in
               let text =
-                let t = Model.modal_field_raw_value ~key:"text" modal in
+                let t = Modal_form.modal_field_raw_value ~key:"text" modal in
                 if String.equal action "fill" then Some t
                 else if String.equal (String.trim t) "" then None
                 else Some t
               in
-              let ys = Model.modal_field_value ~key:"y" modal in
+              let ys = Modal_form.modal_field_value ~key:"y" modal in
               let y_parsed =
                 if String.equal ys "" then Ok None
                 else
@@ -1663,7 +1663,7 @@ let submit_inline_modal ~now (m : Model.t) =
           | Nav.Ma_provider_login_form ->
               let integration_id =
                 String.trim
-                  (Model.modal_field_value ~key:"ma_login_integration" modal)
+                  (Modal_form.modal_field_value ~key:"ma_login_integration" modal)
               in
               if String.equal integration_id "" then
                 set_modal_error "Integration ID is required"
@@ -1693,10 +1693,10 @@ let submit_inline_modal ~now (m : Model.t) =
           | Nav.Ma_provider_key_add_form ->
               let integration_id =
                 String.trim
-                  (Model.modal_field_value ~key:"ma_key_integration" modal)
+                  (Modal_form.modal_field_value ~key:"ma_key_integration" modal)
               in
               let key =
-                String.trim (Model.modal_field_value ~key:"ma_key_secret" modal)
+                String.trim (Modal_form.modal_field_value ~key:"ma_key_secret" modal)
               in
               if String.equal integration_id "" then
                 set_modal_error "Integration ID is required"
@@ -1719,7 +1719,7 @@ let submit_inline_modal ~now (m : Model.t) =
                   ] )
           | Nav.Ma_provider_key_replace_form { provider_account_id; _ } ->
               let key =
-                String.trim (Model.modal_field_value ~key:"ma_key_secret" modal)
+                String.trim (Modal_form.modal_field_value ~key:"ma_key_secret" modal)
               in
               if String.equal key "" then
                 set_modal_error "API key is required"
@@ -1743,7 +1743,7 @@ let submit_inline_modal ~now (m : Model.t) =
           | Nav.Ma_provider_key_remove_confirm { provider_account_id; _ } ->
               let typed =
                 String.trim
-                  (Model.modal_field_value ~key:"confirm_provider_account_id"
+                  (Modal_form.modal_field_value ~key:"confirm_provider_account_id"
                      modal)
               in
               if not (String.equal typed provider_account_id) then
@@ -1794,7 +1794,7 @@ let submit_inline_modal ~now (m : Model.t) =
                           { epoch = m.epoch; req = Cmd.Post_setup_account_verify request };
                       ] )))
           | Nav.Ma_keeper_create_form -> (
-              let raw_id = Model.modal_field_value ~key:"ma_keeper_id" modal in
+              let raw_id = Modal_form.modal_field_value ~key:"ma_keeper_id" modal in
               match Wire_personal_keepers.validate_keeper_id raw_id with
               | Error reason -> set_modal_error reason
               | Ok keeper_id ->
@@ -1812,7 +1812,7 @@ let submit_inline_modal ~now (m : Model.t) =
                         };
                     ] ))
           | Nav.Ma_keeper_assign_form { keeper_id } -> (
-              let raw_rt = Model.modal_field_value ~key:"ma_runtime_id" modal in
+              let raw_rt = Modal_form.modal_field_value ~key:"ma_runtime_id" modal in
               match
                 Wire_personal_keepers.validate_authz_id ~field:"runtime_id"
                   raw_rt
@@ -1872,7 +1872,7 @@ let submit_inline_modal ~now (m : Model.t) =
                   , [] )
               | None -> (
                   let raw_msg =
-                    Model.modal_field_raw_value ~key:"ma_turn_message" modal
+                    Modal_form.modal_field_raw_value ~key:"ma_turn_message" modal
                   in
                   match Wire_personal_keepers.validate_turn_message raw_msg with
                   | Error Wire_personal_keepers.Message_blank ->

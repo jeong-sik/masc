@@ -237,7 +237,7 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
       (Rect.empty, body_rect, None)
     else if inf.acting_rail_open && body_rect.w >= 104 then
       let left_r, mid_r =
-        Model.activity_logs_three_pane_ratios ~total_w:body_rect.w model
+        Sidebar_layout.activity_logs_three_pane_ratios ~total_w:body_rect.w model
       in
       match
         Layout.split_h_bp bp body_rect
@@ -246,7 +246,7 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
       | [ a; b; c ] -> (a, b, Some c)
       | _ ->
           let left_ratio =
-            Model.effective_split_ratio_for_width ~total_w:body_rect.w
+            Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w
               ~base:0.62 model
           in
           let l, r =
@@ -256,7 +256,7 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
           (l, r, None)
     else
       let left_ratio =
-        Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.62
+        Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.62
           model
       in
       let l, r =
@@ -267,7 +267,7 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
   in
   let stream_inner =
     Card.draw ~cache grid ~rect:left_rect ~theme
-      (H.card_spec ~focused:(Model.pane_focused model 0)
+      (H.card_spec ~focused:(Pane_focus.pane_focused model 0)
          ~hotkey:
            (Say.resolve lang
               (Say.make ~ko:"[s] 소스 · [Space] 레벨 · [/] 필터"
@@ -436,7 +436,7 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
       ignore
         (Table.draw_virtual grid ~rect:stream_inner ~theme ~caps:H.default_caps
            ~lang ~col_gap:(Layout.table_col_gap bp) ~scroll:inf.scroll_offset
-           ~selected:sel ~focused:(Model.pane_focused model 0) ~columns
+           ~selected:sel ~focused:(Pane_focus.pane_focused model 0) ~columns
            ~total_rows:timeline_len row_at)
     end
   end;
@@ -460,7 +460,7 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
   let det_inner =
     Card.draw ~cache grid ~rect:right_rect ~theme
       (H.card_spec ?subtitle:det_subtitle
-         ~focused:(Model.detail_pane_focused ~detail_index:1 model)
+         ~focused:(Pane_focus.detail_pane_focused ~detail_index:1 model)
          ~hotkey:
            (Say.resolve lang
               (Say.make ~ko:"[Space] 속성 접기/펼치기 · [y] 복사"
@@ -705,7 +705,7 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
   | Some act_rect when not (Rect.is_empty act_rect) ->
       let act_inner =
         Card.draw ~cache grid ~rect:act_rect ~theme
-          (H.card_spec ~focused:(Model.pane_focused model 2)
+          (H.card_spec ~focused:(Pane_focus.pane_focused model 2)
              ~hotkey:
                (Say.resolve lang
                   (Say.make ~ko:"[Enter] 트레이스 · [a] 닫기"
@@ -732,7 +732,7 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
               let idx = start_i + local_i in
               if !y < bot then begin
                 let is_sel = Int.equal idx sel in
-                let act_focused = Model.pane_focused model 2 in
+                let act_focused = Pane_focus.pane_focused model 2 in
                 let row_rect =
                   Rect.make ~x:act_inner.x ~y:!y ~w:act_inner.w ~h:1
                 in

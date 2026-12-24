@@ -91,7 +91,7 @@ let split_dive_with_json ~(model : Model.t) (rect : Rect.t) =
   let bp = Ops_common.layout_bp model in
   if model.infra.show_raw_json && rect.w >= 88 then
     let ratio =
-      Model.effective_split_ratio_for_width ~total_w:rect.w ~base:0.58 model
+      Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.58 model
     in
     match Layout.split_h_bp bp rect [ Layout.Ratio ratio; Layout.Flex 1 ] with
     | [ l; r ] -> (l, r)
@@ -116,8 +116,8 @@ let render_opt_in_json_tree grid ~(rect : Rect.t) ~(theme : Theme.t)
            else "[↑↓] · [Tab] · [Space]");
       elevated = false;
       focused =
-        (match Model.dive_work_json_pane_index model with
-        | Some idx -> Model.pane_focused model idx
+        (match Pane_layout.dive_work_json_pane_index model with
+        | Some idx -> Pane_focus.pane_focused model idx
         | None -> false);
     }
   in

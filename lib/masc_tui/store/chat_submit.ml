@@ -117,7 +117,7 @@ let start_btw_query ~now ~prompt (m : Model.t) =
             nav;
             config = Config_store.cancel_edit_field m.config;
             drafts = Drafts.set_focus false drafts;
-            inline_modal = Some (Model.inline_modal_for Nav.Btw_query);
+            inline_modal = Some (Modal_form.inline_modal_for Nav.Btw_query);
           }
         in
         ( next

@@ -24,8 +24,8 @@ let help_max_scroll (m : Model.t) =
   else
     let pad_x = if inner_w >= 72 then 2 else 1 in
     let content_w = max 0 (inner_w - (2 * pad_x)) in
-    let tui_lbl = Model.tui_build_label m in
-    let server_lbl = Model.server_build_label m in
+    let tui_lbl = Server_build_label.tui_build_label m in
+    let server_lbl = Server_build_label.server_build_label m in
     let has_build_bar =
       ((not (String.equal tui_lbl "")) || Option.is_some server_lbl)
       && inner_h >= 4
@@ -358,7 +358,7 @@ let memory_reading_max_scroll (m : Model.t) =
                   if Model.is_zoomed_active m then body_after_bar
                   else
                     let left_ratio =
-                      Model.effective_split_ratio_for_width
+                      Sidebar_layout.effective_split_ratio_for_width
                         ~total_w:body_after_bar.w ~base:0.48 m
                     in
                     snd
@@ -415,7 +415,7 @@ let dive_max_scroll (m : Model.t) active =
   let theme = Theme.of_preset m.theme_preset in
   match active with
   | Nav.Tool_inspector tool_name ->
-      let top_h = Model.tool_inspector_top_height ~body_h:br.h in
+      let top_h = Sidebar_layout.tool_inspector_top_height ~body_h:br.h in
       let meta_rect =
         match
           Masc_tui_ui.Layout.split_v_bp bp br

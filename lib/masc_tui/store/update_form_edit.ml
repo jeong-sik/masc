@@ -8,7 +8,7 @@ let start_board_upload ~now ~notice ~upload (modal : Model.inline_modal_state) (
   , [upload (Cmd.Upload_for_board { upload_id })] )
 
 let edit_active_field (m : Model.t) (modal : Model.inline_modal_state) edit =
-  let before = Model.modal_active_field_value modal in
+  let before = Modal_form.modal_active_field_value modal in
   let text, cursor =
     Masc_tui_term.Text_cursor.apply edit ~text:before
       ~cursor:m.nav.modal_edit_cursor
@@ -24,6 +24,6 @@ let edit_active_field (m : Model.t) (modal : Model.inline_modal_state) edit =
         else m.runtime
       in
       let inline_modal =
-        Some (Model.modal_update_active_field (fun _ -> text) modal)
+        Some (Modal_form.modal_update_active_field (fun _ -> text) modal)
       in
       ({ m with runtime; inline_modal; nav }, [])

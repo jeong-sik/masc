@@ -1001,7 +1001,7 @@ let test_a_late_answer_finds_no_confirmation_to_take () =
 
 let test_a_confirmation_leaves_with_the_keyboard () =
   let composer_click (m : Model.t) =
-    match Model.composer_rect m with
+    match Pane_layout.composer_rect m with
     | Some rect ->
         (* The mouse counts cells from 1. *)
         Msg.Mouse_event

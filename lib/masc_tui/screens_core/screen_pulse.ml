@@ -19,9 +19,9 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         ~rows:(Cell_grid.rows grid)
     in
     let groups = Pulse_companies_view.company_groups_for_pulse model in
-    let sc = Model.effective_scorecard model in
+    let sc = Pulse_scorecard.effective_scorecard model in
     let hero =
-      Model.pulse_hero_metrics_with ~company_count:(List.length groups)
+      Pulse_scorecard.pulse_hero_metrics_with ~company_count:(List.length groups)
         ~scorecard:sc model
     in
     let live_failing_keepers = Pulse_companies_view.live_failing_keepers_of_groups groups in
@@ -77,7 +77,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             Layout.split_h ~gap:gap_x main_r
               [
                 Layout.Ratio
-                  (Model.effective_split_ratio_for_width ~total_w:main_r.w
+                  (Sidebar_layout.effective_split_ratio_for_width ~total_w:main_r.w
                      ~base:0.46 model);
                 Layout.Flex 1;
               ]

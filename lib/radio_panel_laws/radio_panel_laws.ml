@@ -215,8 +215,10 @@ let decides to0 from =
 
 let said_by a who p =
   (&&)
-    ((&&) ((&&) ((=) p.pc_channel a.ak_channel) (named p.pc_thread a.ak_thread))
-      (named p.pc_speaker who)) (voice p)
+    ((&&)
+      ((&&) ((=) p.pc_channel a.ak_channel) (named p.pc_thread a.ak_thread))
+      (named p.pc_speaker who))
+    (voice p)
 
 (** val question : exchange -> piece option **)
 
@@ -358,7 +360,8 @@ let hands_back now channel thread floor wanted talked_later e =
             (both_named floor e.ex_ask.ak_reply))
           (match wanted with
            | Some id -> named e.ex_ask.ak_reply id
-           | None -> true)) (negb talked_later))
+           | None -> true))
+        (negb talked_later))
       (match e.ex_question with
        | Some q -> reached now q.pc_ends
        | None -> false))
@@ -390,7 +393,8 @@ let heard e =
         | Some r ->
           if (&&)
                ((&&) ((&&) (finished q) (finished r))
-                 (alike q.pc_programme r.pc_programme)) (follows q r)
+                 (alike q.pc_programme r.pc_programme))
+               (follows q r)
           then Some (q, r)
           else None
         | None -> None)
@@ -516,8 +520,10 @@ let returns_after since programme song intro thread a =
                                 ((=) song.pc_channel a.ak_channel))
                               (on_air song))
                             (named song.pc_programme programme))
-                          (named song.pc_speaker a.ak_host)) (voice intro))
-                      (negb intro.pc_panel)) (finished intro))
+                          (named song.pc_speaker a.ak_host))
+                        (voice intro))
+                      (negb intro.pc_panel))
+                    (finished intro))
                   ((=) intro.pc_channel song.pc_channel))
                 (named intro.pc_programme programme))
               (named intro.pc_speaker a.ak_host))
@@ -528,7 +534,8 @@ let returns_after since programme song intro thread a =
          | None -> false))
       (match song.pc_started with
        | Some t -> reached t intro.pc_ends
-       | None -> false)) (within since a.ak_created song.pc_started)
+       | None -> false))
+    (within since a.ak_created song.pc_started)
 
 type decision =
 | Accepts
@@ -539,11 +546,12 @@ type decision =
 let ahead programme oldest closed stopped q =
   (&&)
     ((&&)
-      ((&&)
-        ((&&) (named q.pc_programme programme) ((<=) oldest q.pc_created))
+      ((&&) ((&&) (named q.pc_programme programme) ((<=) oldest q.pc_created))
         (match stopped with
          | Some t -> (<) t q.pc_created
-         | None -> true)) (negb (began q))) ((<) closed q.pc_admitted)
+         | None -> true))
+      (negb (began q)))
+    ((<) closed q.pc_admitted)
 
 (** val decided_early :
     string -> string -> int -> int -> int option -> exchange -> decision
@@ -613,5 +621,6 @@ let addressed guest l a =
   (&&)
     ((&&)
       ((&&) ((&&) ((=) a.ak_guest guest) (named l.lt_guest guest))
-        (named l.lt_host a.ak_host)) (named l.lt_channel a.ak_channel))
+        (named l.lt_host a.ak_host))
+      (named l.lt_channel a.ak_channel))
     (named l.lt_thread a.ak_thread)

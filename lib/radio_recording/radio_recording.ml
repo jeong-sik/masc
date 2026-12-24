@@ -243,6 +243,8 @@ let split_upload ~title ~uploader =
   let artist, song = L.artist_and_song normal (text title) (text uploader) in
   (L.show artist, L.show song)
 
+let untagged_title title = L.show (L.untagged_title (text title))
+
 let derive_search_plan r =
   match L.plan_for normal (reference r) with
   | Refused reason -> Error reason

@@ -44,6 +44,9 @@ Print Assumptions accepted_by_code_or_by_names.
 Print Assumptions the_winner_is_the_track.
 Print Assumptions a_split_invents_nothing.
 Print Assumptions an_upload_has_a_song.
+Print Assumptions an_untagged_title_stays.
+Print Assumptions a_title_is_never_lost.
+Print Assumptions an_untagged_title_is_part_of_it.
 
 From MascRadioRecording Require Import Composition.
 Print Assumptions verified_recording_clock_song_fits.

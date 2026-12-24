@@ -585,3 +585,59 @@ val choose_recording :
   list -> accepted_verdict option * evaluation list
 
 val settle_services : int -> candidate -> candidate -> pair_choice
+
+val english_language : phrase
+
+val own_language : phrase
+
+val language : phrase
+
+val loosely : phrase -> phrase -> phrase
+
+val and_perhaps : phrase -> phrase
+
+val languages : phrase
+
+val after_gap : phrase -> phrase
+
+val lyrics_shown : phrase
+
+val lyrics_label : phrase
+
+val whole_video : phrase
+
+val sound_label : phrase
+
+val sound_or_video : phrase
+
+val korean_lyrics : phrase
+
+val korean_language : phrase
+
+val joined_lyrics : phrase
+
+val apart_or_joined : phrase
+
+val korean_label : phrase
+
+val perhaps_official : phrase -> phrase
+
+val official_video : phrase
+
+val known_label : phrase
+
+val english_label : phrase
+
+val video_label : phrase
+
+val bracketed : string -> string -> phrase -> phrase
+
+val upload_tag : phrase
+
+val last_tag : phrase
+
+val past_tag : text -> text
+
+val untagged : text -> text option
+
+val untagged_title : text -> text

@@ -151,6 +151,11 @@ val split_upload : title:string -> uploader:string -> string * string
     {!Radio_recording_laws.artist_and_song}. The artist is empty when neither the
     title nor the uploader names one. *)
 
+val untagged_title : string -> string
+(** The title without what an upload says of itself at either end, such as
+    "[Official Video]" or "(가사)", by {!Radio_recording_laws.untagged_title}.
+    A performance or a guest in brackets stays: they belong to the song. *)
+
 val derive_search_plan : reference_track -> (search_plan, rejection_reason) result
 (** What to search for, by {!Radio_recording_laws.plan_for}. *)
 

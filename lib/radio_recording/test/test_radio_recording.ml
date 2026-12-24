@@ -493,6 +493,22 @@ let test_split_upload () =
       ("Some Song - Official Music Video", "", ("Some Song", "Official Music Video"));
       ("Some Song - Remastered", "Spotify", ("Some Song", "Remastered")) ]
 
+let test_untagged_title () =
+  List.iter
+    (fun (title, want) -> Alcotest.(check string) title want (R.untagged_title title))
+    [ ("밤편지 (가사)", "밤편지");
+      ("[Official Video] Song (Official Audio)", "Song");
+      ("Song (Lyrics English / 한국어)", "Song");
+      ("Song [한글 자막] ", "Song");
+      ("Song (Official Lyrics) subtitulado español", "Song");
+      ("Song (feat. IU) [M/V]", "Song (feat. IU)");
+      ("Song (Live)", "Song (Live)");
+      ("Song (Official Video) (2011 Remaster)", "Song (Official Video) (2011 Remaster)");
+      ("Song (Unofficial Video)", "Song (Unofficial Video)");
+      (* Nothing would be left of these. *)
+      ("(가사)", "(가사)");
+      ("[MV] (가사)", "[MV] (가사)") ]
+
 let () =
   Alcotest.run "radio_recording"
     [
@@ -512,5 +528,6 @@ let () =
           Alcotest.test_case "artists joined in one credit" `Quick test_split_artist_tokens;
           Alcotest.test_case "a title that starts with its artist" `Quick test_strip_leading_artist;
           Alcotest.test_case "an upload's artist and song" `Quick test_split_upload;
+          Alcotest.test_case "a title without its upload's tags" `Quick test_untagged_title;
         ] );
     ]

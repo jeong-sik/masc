@@ -32,12 +32,17 @@ let client_binding_path ~base_path ~keeper_name ~provider_id ~account =
 
 (* Kept to [name]: the one value this reads. A reference the scope names for
    another name is neither looked up nor refused here. *)
-let own_env_value ~base_path ~keeper_name ~name =
-  let* entries = Secrets.env_entries_named ~base_path ~keeper_name ~names:[ name ] in
+let own_env_value_opt ~base_path ~keeper_name ~name =
+  let+ entries = Secrets.env_entries_named ~base_path ~keeper_name ~names:[ name ] in
   match List.assoc_opt name entries with
-  | Some value when String.trim value <> "" -> Ok value
-  | Some _ | None ->
-    Error (Printf.sprintf "this keeper has no %s; attach it to the provider first" name)
+  | Some value when String.trim value <> "" -> Some value
+  | Some _ | None -> None
+;;
+
+let own_env_value ~base_path ~keeper_name ~name =
+  let* value = own_env_value_opt ~base_path ~keeper_name ~name in
+  Option.to_result value
+    ~none:(Printf.sprintf "this keeper has no %s; attach it to the provider first" name)
 ;;
 
 let shared_login ~(provider : Provider.t) (scope : Pending.scope) =
@@ -66,9 +71,16 @@ let access_token ~(provider : Provider.t) attachment =
 ;;
 
 let token_now ~base_path ~keeper_name ~(provider : Provider.t) ~account =
-  access_token ~provider
-    (Pending.capture_attachment (Pending.for_base_path base_path) ~keeper:keeper_name
-       ~provider_id:provider.id ~account)
+  let attachment =
+    Pending.capture_attachment (Pending.for_base_path base_path) ~keeper:keeper_name
+      ~provider_id:provider.id ~account
+  in
+  match Pending.attachment_place attachment with
+  | Pending.Its_own ->
+    own_env_value_opt ~base_path ~keeper_name
+      ~name:(Provider.places provider ~account).Provider.token_env
+  | Pending.Shared_login | Pending.Unreadable_place _ ->
+    access_token ~provider attachment |> Result.map Option.some
 ;;
 
 let moment_of_text value = float_of_string_opt (String.trim value)

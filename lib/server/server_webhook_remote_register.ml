@@ -751,15 +751,24 @@ let register_linear_direct ?(http_post = default_http_post) ~token ~endpoint_url
                     { status; message = "Linear response omitted data.webhookCreate" }))))
 ;;
 
+(* No declaration and no login were both read. Neither is a login that could
+   not be read, which is the [Error] of [linear_login]. *)
+type linear_login =
+  | Linear_token of string
+  | Linear_not_connected
+  | Linear_not_declared
+
 (* The Keeper's own login, or the shared one it uses. *)
-let linear_token ~base_path ~keeper_name =
+let linear_login ~base_path ~keeper_name =
   match Keeper_oauth_declarations.find linear_provider_id with
-  | None -> Error "Linear 연동 선언이 없습니다"
+  | None -> Ok Linear_not_declared
   | Some (Keeper_oauth_declarations.Unreadable { problem; _ }) -> Error problem
   | Some (Keeper_oauth_declarations.Declared provider) ->
     Keeper_login_files.token_now ~base_path ~keeper_name ~provider
       ~account:Keeper_oauth_account.default
-    |> Result.map String.trim
+    |> Result.map (function
+      | Some token -> Linear_token (String.trim token)
+      | None -> Linear_not_connected)
 ;;
 
 let keeper_has_github_host_token ~config ~keeper_name =
@@ -936,16 +945,24 @@ let register_linear ?(http_post = default_http_post) ~config ~installation_id
     in
     match
       Systhread_host.run ~label:"webhook-linear-selection" (fun () ->
-        linear_token ~base_path:config.Workspace.base_path ~keeper_name:request.keeper)
+        linear_login ~base_path:config.Workspace.base_path ~keeper_name:request.keeper)
     with
-    | Error problem ->
+    | Error detail ->
       Error
         (Credential_unavailable
            (Printf.sprintf
-              "Keeper %s의 Linear 로그인을 쓸 수 없습니다. Keeper Identity에서 먼저 Linear를 연결하세요. (%s)"
+              "Keeper %s의 Linear 로그인을 읽지 못했습니다: %s"
               request.keeper
-              problem))
-    | Ok token ->
+              detail))
+    | Ok Linear_not_declared ->
+      Error (Credential_unavailable "이 작업 공간에 Linear 연동 선언이 없습니다.")
+    | Ok Linear_not_connected ->
+      Error
+        (Credential_unavailable
+           (Printf.sprintf
+              "Keeper %s에 Linear가 연결되어 있지 않습니다. Keeper Identity에서 먼저 Linear를 연결하세요."
+              request.keeper))
+    | Ok (Linear_token token) ->
       let label =
         sanitize_label
           ~fallback:(Printf.sprintf "MASC (%s/%s)" installation_id binding_id)
@@ -962,6 +979,24 @@ let register_linear ?(http_post = default_http_post) ~config ~installation_id
         ())
 ;;
 
+;;
+
+(* One damaged shared file stops the read for every Keeper, so a reason is
+   said once, after the Keepers it is about. *)
+let unread_credentials = function
+  | [] -> None
+  | _ :: _ as unread ->
+    List.sort_uniq String.compare (List.map snd unread)
+    |> List.map (fun reason ->
+      let keepers =
+        List.filter_map
+          (fun (keeper_name, detail) ->
+             if String.equal detail reason then Some keeper_name else None)
+          unread
+      in
+      Printf.sprintf "Keeper %s: %s" (String.concat ", " keepers) reason)
+    |> String.concat "; "
+    |> Option.some
 ;;
 
 let targets_json ?(http_post = default_http_post) ~config ~protocol ~keepers
@@ -995,18 +1030,22 @@ let targets_json ?(http_post = default_http_post) ~config ~protocol ~keepers
                      ])))
           items
     in
-    let repo_cred =
+    let repo_token_label = "서버 Repositories 토큰 (runtime.toml)" in
+    let repo_cred, credentials_error =
       match Server_repository_pulls.reader_state ~config with
       | Repository_pulls.Reader_ready ->
-        [ `Assoc
-            [ "kind", `String "repositories_token"
-            ; "keeper", `Null
-            ; "label", `String "서버 Repositories 토큰 (runtime.toml)"
-            ]
-        ]
-      | Repository_pulls.Reader_not_declared
-      | Repository_pulls.Reader_declaration_invalid _
-      | Repository_pulls.Reader_token_unreadable _ -> []
+        ( [ `Assoc
+              [ "kind", `String "repositories_token"
+              ; "keeper", `Null
+              ; "label", `String repo_token_label
+              ]
+          ]
+        , None )
+      | Repository_pulls.Reader_not_declared -> [], None
+      | Repository_pulls.Reader_declaration_invalid reason ->
+        [], Some (repo_token_label ^ ": " ^ reason)
+      | Repository_pulls.Reader_token_unreadable error ->
+        [], Some (repo_token_label ^ ": " ^ Repository_pulls.token_file_error_to_string error)
     in
     let keeper_creds =
       List.filter_map
@@ -1029,20 +1068,34 @@ let targets_json ?(http_post = default_http_post) ~config ~protocol ~keepers
       ; "public_origin", Json_encode.string_opt public_origin
       ; "repositories", `List repos
       ; "credentials", `List (repo_cred @ keeper_creds)
+      ; "credentials_error", Json_encode.string_opt credentials_error
       ; "default_events", `List (List.map (fun s -> `String s) github_default_events)
       ; "available_events", `List (List.map (fun s -> `String s) github_allowed_events)
       ; "teams", `List []
       ; "teams_error", `Null
       ]
   | Lane_webhook_config.Linear_v1 ->
-    let keeper_tokens =
+    let reads =
       Systhread_host.run ~label:"webhook-linear-targets" (fun () ->
-        List.filter_map
+        List.map
           (fun keeper_name ->
-             match linear_token ~base_path:config.Workspace.base_path ~keeper_name with
-             | Ok token -> Some (keeper_name, token)
-             | Error _ -> None)
+             keeper_name, linear_login ~base_path:config.Workspace.base_path ~keeper_name)
           sorted_keepers)
+    in
+    let keeper_tokens =
+      List.filter_map
+        (function
+          | keeper_name, Ok (Linear_token token) -> Some (keeper_name, token)
+          | _, (Ok (Linear_not_connected | Linear_not_declared) | Error _) -> None)
+        reads
+    in
+    let credentials_error =
+      List.filter_map
+        (function
+          | keeper_name, Error detail -> Some (keeper_name, detail)
+          | _, Ok _ -> None)
+        reads
+      |> unread_credentials
     in
     let credentials =
       List.map
@@ -1078,6 +1131,7 @@ let targets_json ?(http_post = default_http_post) ~config ~protocol ~keepers
       ; "public_origin", Json_encode.string_opt public_origin
       ; "repositories", `List []
       ; "credentials", `List credentials
+      ; "credentials_error", Json_encode.string_opt credentials_error
       ; ( "default_events"
         , `List (List.map (fun s -> `String s) linear_default_resource_types) )
       ; ( "available_events"
@@ -1111,6 +1165,7 @@ let targets_json ?(http_post = default_http_post) ~config ~protocol ~keepers
       ; "public_origin", Json_encode.string_opt public_origin
       ; "repositories", `List []
       ; "credentials", `List []
+      ; "credentials_error", `Null
       ; "default_events", `List []
       ; "available_events", `List []
       ; "teams", `List []

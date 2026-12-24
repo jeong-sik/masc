@@ -261,8 +261,11 @@ export function RemoteWebhookPanel(props: { readonly remote: RemoteWebhook }) {
             <span>먼저 위의 <strong>공개 HTTPS 터널 열기</strong> 버튼을 눌러 공개 주소를 연결하면 ${name}에 바로 등록할 수 있습니다.</span>
           </div>
         `}
+        ${targets.credentialsError !== null && html`
+          <div className="pb-wiz-hint">읽지 못한 ${name} 인증이 있습니다. ${targets.credentialsError}</div>
+        `}
         ${targets.credentials.length === 0
-          ? html`
+          ? targets.credentialsError === null && html`
               <div className="pb-wiz-hint" data-testid="pb-wiz-remote-no-creds">
                 ${provider === 'github'
                   ? '사용할 GitHub 인증이 없습니다. runtime.toml [repositories] github_token_file을 설정하거나 Keeper Identity에서 GitHub 로그인을 연결하세요.'

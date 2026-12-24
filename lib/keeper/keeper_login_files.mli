@@ -43,9 +43,10 @@ val token_now :
   keeper_name:string ->
   provider:Keeper_oauth_provider.t ->
   account:Keeper_oauth_account.t ->
-  (string, string) result
+  (string option, string) result
 (** {!access_token} for a caller that makes one request with it and renews
-    nothing. *)
+    nothing. [Ok None] when the Keeper has no login of its own and uses no
+    shared one. *)
 
 val its_own_login :
   base_path:string ->

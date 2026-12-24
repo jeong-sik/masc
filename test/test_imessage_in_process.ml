@@ -645,7 +645,10 @@ let test_cursor_advances_only_on_a_terminal_outcome () =
     ]
 ;;
 
-let test_poll_interval_is_bounded () =
+(* The status also reads the channel bindings kept in the workspace, so the
+   test runs in one of its own. *)
+let test_poll_interval_is_bounded ~fs () =
+  Masc_test_deps.with_scratch_workspace ~fs @@ fun _config ->
   check bool "unset takes the default" true
     (Env_config_imessage.poll_interval_sec ()
      = Ok Env_config_imessage.Poll_interval.default);
@@ -726,6 +729,6 @@ let () =
         ; test_case "the cursor advances only on a terminal outcome" `Quick
             test_cursor_advances_only_on_a_terminal_outcome
         ; test_case "the poll interval is bounded" `Quick
-            test_poll_interval_is_bounded
+            (test_poll_interval_is_bounded ~fs:(Eio.Stdenv.fs env))
         ] )
     ]

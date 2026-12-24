@@ -2,6 +2,7 @@ module Address = Signal_bridge_address
 module Buf_read = Eio.Buf_read
 module Call_payload = Signal_triggers.Call_payload
 module Delivery = Signal_bridge_delivery
+module Laws = Signal_follow_laws
 module Ports = Signal_bridge_ports
 module Source = Signal_bridge_source
 module Text = Signal_triggers.Text
@@ -39,40 +40,28 @@ let read_head reader =
 let given head name =
   List.filter_map (fun (key, value) -> if String.equal key name then Some value else None) head.fields
 
-type refusal = Other_method | Web_page | Unknown_caller
-
 let bearer value = match String.index_opt value ' ' with
   | Some space when String.equal (String.lowercase_ascii (String.sub value 0 space)) "bearer" ->
     String.trim (String.sub value space (String.length value - space))
   | Some _ | None -> ""
 
-(* A caller may say the token in either field. What it says twice must be right
-   twice. *)
-let knows token head =
-  let said = List.map bearer (given head "authorization") @ given head "x-signal-token" in
-  match said with
-  | [] -> false
-  | _ :: _ -> List.for_all (Eqaf.equal token) said
-
-let refusal (door : Source.door) ~meth head =
+let enter (door : Source.door) ~meth head =
   let from_elsewhere = List.exists (fun site -> String.equal (String.lowercase_ascii site) "cross-site")
       (given head "sec-fetch-site") in
-  if not (String.equal head.meth meth) then Some Other_method
-  else if from_elsewhere || not (List.is_empty (given head "origin")) then Some Web_page
-  else match door with
+  let token = match door with
     | Anyone_on_this_computer -> None
-    | With_token { token; reach = _ } -> if knows token head then None else Some Unknown_caller
+    | With_token { token; reach = _ } -> Some token in
+  Laws.enter Eqaf.equal token
+    { Laws.asks_rightly = String.equal head.meth meth;
+      from_a_page = from_elsewhere || not (List.is_empty (given head "origin"));
+      (* A caller may say the token in either field. *)
+      said = List.map bearer (given head "authorization") @ given head "x-signal-token" }
 
 (* -- What it is told. -- *)
 
 type answer = { status : int; more : (string * string) list; said : (string * Yojson.Safe.t) list }
 
 let refused ?(more = []) status why = { status; more; said = [ "ok", `Bool false; "error", `String why ] }
-
-let refusal_answer ~meth = function
-  | Other_method -> refused 405 ("use " ^ meth) ~more:[ "Allow", meth ]
-  | Web_page -> refused 403 "a web page may not call this"
-  | Unknown_caller -> refused 401 "the token is missing or wrong" ~more:[ "WWW-Authenticate", "Bearer" ]
 
 let write_head flow status fields =
   Eio.Flow.copy_string
@@ -92,7 +81,7 @@ let most_clients = 32
 let patience = 5.
 let longest_body = 262_144
 
-let serve t (door : Source.door) address ~meth enter =
+let serve t (door : Source.door) address ~meth act =
   let clock = Eio.Stdenv.clock (Delivery.env t) in
   let reach = match door with
     | With_token { token = _; reach } -> reach
@@ -104,9 +93,12 @@ let serve t (door : Source.door) address ~meth enter =
     | exception (End_of_file | Buf_read.Buffer_limit_exceeded) -> ()
     | Ok (Error why) -> answer flow (refused 400 why)
     | Ok (Ok head) ->
-      (match refusal door ~meth head with
-       | Some why -> answer flow (refusal_answer ~meth why)
-       | None -> enter clock flow reader ~peer:(Ports.peer from) head) in
+      (match enter door ~meth head with
+       | Laws.Comes_in -> act clock flow reader ~peer:(Ports.peer from) head
+       | Laws.Other_method -> answer flow (refused 405 ("use " ^ meth) ~more:[ "Allow", meth ])
+       | Laws.Web_page -> answer flow (refused 403 "a web page may not call this")
+       | Laws.Unknown_caller ->
+         answer flow (refused 401 "the token is missing or wrong" ~more:[ "WWW-Authenticate", "Bearer" ])) in
   Eio.Switch.run (fun sw -> Ports.clients t ~sw (Ports.room most_clients) (Ports.listen t ~sw reach address) client)
 
 (* -- A call. -- *)

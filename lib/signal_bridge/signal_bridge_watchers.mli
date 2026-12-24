@@ -1,8 +1,10 @@
 (** The routes that look at something again and again and tell what changed
-    ({!Signal_watch_laws.watch}). The first look tells nothing. A look that
+    ({!Signal_watch_laws.to_tell}). The first look tells nothing. A look that
     fails is reported once for each trouble, and what was seen before it stays.
-    Each runs until it is cancelled or, for those that must not lose a change,
-    until masc refuses one. *)
+    What masc does not take is told again after the next look
+    ({!Signal_watch_laws.settle}), so masc catches up on where things stand and
+    not on what came and went meanwhile. What masc refuses does not keep the rest
+    waiting ({!Signal_watch_laws.in_turn}). Each runs until it is cancelled. *)
 
 module Delivery = Signal_bridge_delivery
 

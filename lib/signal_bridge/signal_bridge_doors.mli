@@ -14,13 +14,8 @@ type head = {
 val read_head : Eio.Buf_read.t -> (head, string) result
 (** At most 8,192 bytes. Raises as {!Eio.Buf_read.line} does. *)
 
-(** Why a client is turned away. *)
-type refusal =
-  | Other_method
-  | Web_page
-  | Unknown_caller
-
-val refusal : Signal_bridge_source.door -> meth:string -> head -> refusal option
+val enter : Signal_bridge_source.door -> meth:string -> head -> Signal_follow_laws.entry
+(** Whether this client comes in, or why it is turned away. *)
 
 val call_poke : Delivery.t -> Signal_bridge_source.door -> Address.t -> unit
 (** Answers 202 once masc took the signal and 502 when it did not. *)

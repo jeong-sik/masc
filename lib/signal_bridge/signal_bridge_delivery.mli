@@ -29,6 +29,19 @@ val send : t -> signal -> (unit, string) result
 val tell : t -> signal -> unit
 (** The route goes on when masc refuses. *)
 
+type 'about left = {
+  refused : 'about list;  (** masc refused these, or they cannot be written. *)
+  waiting : 'about list;
+      (** masc did not answer the first of these, or no more signals pass
+          ({!admit}). The others come after it. *)
+}
+
+val offers : t -> ('about * signal) list -> 'about left
+(** For a route that tells again what masc did not take: offers the signals in
+    their order, each with what it is about, and gives what is left of them.
+    [offers t] says a trouble again only after a round without it. A signal
+    that masc did not answer keeps its id when it comes first again, so masc
+    hears it once. *)
+
 val must : t -> signal -> unit
-(** Raises [Failure] when masc refuses: what the route looks at next would
-    otherwise hide what was lost. *)
+(** Raises [Failure] when masc refuses, for a source that says nothing twice. *)

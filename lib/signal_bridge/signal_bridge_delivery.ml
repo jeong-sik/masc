@@ -2,6 +2,8 @@ module Config = Signal_bridge_config
 module Flow = Signal_flow_laws
 module Kind = Signal_triggers.Kind
 module Payload = Signal_triggers.Payload
+module Protocol = Signal_triggers.Protocol
+module Secret = Signal_triggers.Secret
 module Sender = Signal_triggers.Sender
 module Text = Signal_triggers.Text
 module Time = Signal_triggers.Time
@@ -55,22 +57,77 @@ let unwritable = function
 
 let longest_post = 5.
 
-let post t (kind, fields) =
-  let clock = Eio.Stdenv.clock t.env in
-  let* now = Option.to_result (Time.of_seconds (Eio.Time.now clock)) ~none:"the clock of this computer is wrong" in
-  let* payload = Result.map_error unwritable (Payload.make kind fields ~observed_at:now) in
-  let* delivery_id = Sender.delivery_id ("sig-" ^ Text.hex (Crypto_rng.generate 8)) in
-  let request = Sender.build t.route.secret ~delivery_id ~now payload in
-  let* status = Trouble.attempt (fun () ->
-      Eio.Time.with_timeout_exn clock longest_post (fun () ->
-          Web.post t.web t.route.url ~headers:request.Sender.headers request.Sender.body)) in
-  if status >= 200 && status < 300 then Ok status else Error (Printf.sprintf "masc answered %d" status)
+(* A signal under the id that masc knows it by. *)
+type letter = { id : Sender.delivery_id; payload : Payload.t; written : Time.t }
 
-let send t signal = match post t signal with
+let clock_reads t = Eio.Time.now (Eio.Stdenv.clock t.env)
+
+let write t (kind, fields) =
+  let* written = Option.to_result (Time.of_seconds (clock_reads t)) ~none:"the clock of this computer is wrong" in
+  let* payload = Result.map_error unwritable (Payload.make kind fields ~observed_at:written) in
+  let* id = Sender.delivery_id ("sig-" ^ Text.hex (Crypto_rng.generate 8)) in
+  Ok { id; payload; written }
+
+type answer = Took of int | Refused of string | Silent of string
+
+(* masc takes a letter that it has already as one more copy of it, if its body
+   is the same. Linear writes the time into the body, the others at most into
+   what they sign (Signal_sender). *)
+let post t { id; payload; written } =
+  let now =
+    if Secret.protocol t.route.secret = Protocol.Linear_v1 then written
+    else Option.value (Time.of_seconds (clock_reads t)) ~default:written in
+  let request = Sender.build t.route.secret ~delivery_id:id ~now payload in
+  match Trouble.attempt (fun () ->
+      Eio.Time.with_timeout_exn (Eio.Stdenv.clock t.env) longest_post (fun () ->
+          Web.post t.web t.route.url ~headers:request.Sender.headers request.Sender.body)) with
+  | Ok status when status >= 200 && status < 300 -> Took status
+  | Ok status -> Refused (Printf.sprintf "masc answered %d" status)
+  | Error why -> Silent why
+
+let send t signal =
+  let sent = let* letter = write t signal in
+    match post t letter with
+    | Took status -> Ok status
+    | Refused why | Silent why -> Error why in
+  match sent with
   | Ok status -> say t "delivered (%d)" status; Ok ()
   | Error why -> say t "not delivered: %s" why; Error why
 
 let tell t signal = match send t signal with
   | Ok () | Error _ -> ()
+
+type 'about left = { refused : 'about list; waiting : 'about list }
+
+let offers t =
+  let known = ref [] in
+  let unanswered = ref None in
+  fun signals ->
+    let before = !known in
+    let now = ref [] in
+    let trouble why =
+      if not (List.mem why !now) then begin
+        now := why :: !now;
+        if not (List.mem why before) then say t "not delivered, and told again later: %s" why
+      end in
+    let rec go refused = function
+      | [] -> known := !now; { refused; waiting = [] }
+      | (about, signal) :: rest as left ->
+        let stop () =
+          (* What was not offered may still have its trouble. *)
+          known := List.sort_uniq String.compare (!now @ before);
+          { refused; waiting = List.map fst left } in
+        let letter = match !unanswered with
+          | Some (same, letter) when same = signal -> Ok letter
+          | Some _ | None -> write t signal in
+        (match letter with
+         | Error why -> trouble why; go (about :: refused) rest
+         | Ok letter ->
+           if not (admit t) then stop ()
+           else match post t letter with
+             | Took status -> unanswered := None; say t "delivered (%d)" status; go refused rest
+             | Refused why -> unanswered := None; trouble why; go (about :: refused) rest
+             | Silent why -> unanswered := Some (signal, letter); trouble why; stop ()) in
+    go [] signals
 
 let must t signal = Trouble.or_fail (send t signal)

@@ -21,11 +21,12 @@ import time
 
 def call(binary: Path, root: Path, config: Path, major: int, mode: str, argv: list[str],
          acceptance_frame: bool = False, framed_stdin: bytes = b"", *,
-         launcher: tuple[str, ...] = (), interactive_stdin: bool = False):
+         launcher: tuple[str, ...] = (), interactive_stdin: bool = False,
+         timeout_sec: int = 10, read_after_exit: bool = False):
     encode = lambda value: base64.b64encode(value.encode()).decode()
     request = {"v": major, "argv": [encode(arg) for arg in argv], "env": [],
                "cwd": encode(str(root)), "remote_root": encode(str(root)),
-               "timeout_sec": 10, "stdin_len": len(framed_stdin), "mode": mode}
+               "timeout_sec": timeout_sec, "stdin_len": len(framed_stdin), "mode": mode}
     if interactive_stdin:
         if framed_stdin:
             raise AssertionError("interactive request must have an empty initial payload")
@@ -40,6 +41,8 @@ def call(binary: Path, root: Path, config: Path, major: int, mode: str, argv: li
         assert process.stdin and process.stdout and process.stderr
         process.stdin.write(struct.pack(">Q", len(payload)) + payload)
         process.stdin.flush()
+        if read_after_exit:
+            process.wait(timeout=20)
         output = {"stdout": bytearray(), "stderr": bytearray()}
         with selectors.DefaultSelector() as selector:
             selector.register(process.stdout, selectors.EVENT_READ, "stdout")
@@ -282,6 +285,38 @@ def applied_effect(trailer):
         raise AssertionError(f"wrong execution boundary: {trailer!r}")
 
 
+def framed_output_cases(binary, root, config, major):
+    """A framed run answers its child's exit only when all its output went out."""
+    # More than the host's pipe holds and less than the shim can queue, so the
+    # child ends whether or not the host reads.
+    size = 256 * 1024
+    print_and_end = ["/bin/sh", "-c", f"head -c {size} /dev/zero"]
+    leave_a_silent_process = ["/bin/sh", "-c", "sleep 30 & printf done"]
+    print_until_stopped = ["/bin/cat", "/dev/zero"]
+    finished = {"transport": 0, "exit": 0, "signal": None, "timed_out": False, "shim_error": False}
+    records = []
+    for case, argv, options, expected in [
+            ("read while it runs", print_and_end, {}, finished),
+            ("not read until the shim ends", print_and_end, {"read_after_exit": True},
+             {**finished, "transport": 1, "exit": None, "shim_error": True}),
+            ("held open by a silent background process", leave_a_silent_process, {}, finished),
+            ("not read and stopped on its time", print_until_stopped,
+             {"read_after_exit": True, "timeout_sec": 1},
+             {**finished, "exit": None, "signal": signal.SIGTERM, "timed_out": True})]:
+        status, stdout, trailer, _ = call(binary, root, config, major, "effect", argv, **options)
+        applied_effect(trailer)
+        reported = {"transport": status, "exit": trailer["exit"], "signal": trailer["signal"],
+                    "timed_out": trailer["timed_out"],
+                    "shim_error": trailer["shim_error"] is not None}
+        if reported != expected:
+            raise AssertionError(f"framed output {case}: {status}, {trailer!r}")
+        if argv is print_and_end and (len(stdout) == size) != (trailer["exit"] == 0):
+            raise AssertionError(f"framed output {case}: {len(stdout)} of {size} bytes, {trailer!r}")
+        records.append({"case": f"framed output {case}", "transport_exit": status,
+                        "stdout_bytes": len(stdout), "trailer": trailer})
+    return records
+
+
 EXCHANGE = r'''
 import hashlib, os, struct
 def exact(count):
@@ -406,8 +441,8 @@ def interactive_cases(binary, root, config):
             if trailer["exit"] is not None or trailer["timed_out"] != timed_out:
                 raise AssertionError(f"cancellation cause/exit was fabricated: {trailer!r}")
             if output_pressure:
-                expected_error = "interactive_output_incomplete: output did not drain after child exit"
-                if status != 1 or trailer["shim_error"] != expected_error or trailer["signal"] is not None:
+                reported = (trailer["shim_error"] or "").startswith("output_incomplete: ")
+                if status != 1 or not reported or trailer["signal"] is not None:
                     raise AssertionError(f"incomplete output was reported as success: {status}, {trailer!r}")
             elif status != 0 or trailer["signal"] != signal.SIGKILL or trailer["shim_error"] is not None:
                 raise AssertionError(f"drained EOF cancellation lost its real signal: {status}, {trailer!r}")
@@ -487,6 +522,7 @@ def main():
                         "trailer": trailer})
         if major != 3 or "interactive_stdin" not in probe["capabilities"]:
             raise AssertionError("real shim must advertise V3 interactive_stdin before interactive requests")
+        records.extend(framed_output_cases(binary, root, config, major))
         records.extend(interactive_cases(binary, root, config))
         records.append(interactive_observe_case(binary, root, config))
         records.extend(observe_channel_refusals(binary, fault_helper, root, config, major))

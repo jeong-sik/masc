@@ -14,11 +14,14 @@
 
     Interactive supervision uses bounded nonblocking queues in both directions.
     A blocked output cannot prevent child cancellation or the per-call timeout.
-    Output not drained after the existing post-reap grace is reported as an
-    incomplete transport, never a successful complete payload stream. The
-    final trailer writer reuses that cleanup grace duration with its own
-    deadline, not the supervisor's already elapsed drain deadline. If it cannot
-    finish, the shim exits nonzero and the peer has no complete receipt.
+
+    Both supervisors report output that the peer has not taken by the end of
+    the post-reap grace as an incomplete transport, never as a successful
+    complete payload stream. A framed run stopped on [timeout_sec] is reported
+    as timed out either way. The final trailer writer reuses that cleanup
+    grace duration with its own deadline, not the supervisor's already elapsed
+    drain deadline. If it cannot finish, the shim exits nonzero and the peer
+    has no complete receipt.
 
     Both supervisors receive at most one Observe notification per ready
     multiplex iteration, then service stream I/O and cancellation again.
@@ -56,8 +59,8 @@
       whose [shim_error] is set and exits [1] — never [0], so a shim
       failure can never masquerade as a payload success.  When the
       payload was supervised to completion (exit, signal, or timeout
-      kill), the shim appends the trailer and exits [0]; the trailer
-      carries the payload outcome.
+      kill) and its output was delivered, the shim appends the trailer
+      and exits [0]; the trailer carries the payload outcome.
 
     {b Shim error codes} (the [shim_error] string always starts with one
     of these, or with a codec error code from [Exec_ssh_protocol]):
@@ -66,7 +69,9 @@
     - [remote_ssh_shim_config_error] — config file absent, unparseable, or
       invalid;
     - [remote_ssh_shim_error] — other shim-internal failures (e.g. empty
-      argv, fork failure). *)
+      argv, fork failure);
+    - [output_incomplete] — the payload ran, and the peer did not get all
+      of its output.  The text says how the payload ended. *)
 
 (** {1 Structured shim errors} *)
 

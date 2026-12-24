@@ -1446,6 +1446,10 @@ module Stream_pending = struct
     if empty t then clear t
 end
 
+(* Why the peer did not get all of a run's output. The run is then reported
+   as a shim error: its child's exit alone would read as a whole result. *)
+type output_failure = Output_peer_closed | Output_drain_incomplete
+
 (* Every instant in this loop is an interval's endpoint -- the timeout, the
    SIGKILL grace, the post-reap drain -- and none is reported as a time. So
    they are read off a clock no correction moves; see [Shim_clock]. *)
@@ -1470,6 +1474,9 @@ let supervise ~v ~pid ~stdin_w ~stdout_r ~stderr_r ~stdin_payload
   let kill_remaining = ref [] in
   let grace_until = ref None in
   let reaped_at = ref None in
+  let output_failure = ref None in
+  let fail_output failure =
+    match !output_failure with None -> output_failure := Some failure | Some _ -> () in
   let close_if_open flag fd =
     if !flag then begin
       flag := false;
@@ -1530,6 +1537,7 @@ let supervise ~v ~pid ~stdin_w ~stdout_r ~stderr_r ~stdin_payload
     | Unix.Unix_error ((Unix.EPIPE | Unix.ECONNRESET), _, _) ->
       dead := true;
       Pending.clear pending;
+      fail_output Output_peer_closed;
       start_kill On_eof
   in
   let unfinished () =
@@ -1573,6 +1581,13 @@ let supervise ~v ~pid ~stdin_w ~stdout_r ~stderr_r ~stdin_payload
        | Some t when now -. t > Shim_stream.drain_grace_sec ->
          close_if_open out_open stdout_r;
          close_if_open err_open stderr_r;
+         (* The last pass may have read bytes it had not written yet. A peer
+            that keeps up takes them here, so a background process that is
+            still printing does not make a finished run incomplete. *)
+         write_output Unix.stdout out_dead output;
+         write_output Unix.stderr err_dead errors;
+         if not (Pending.empty output && Pending.empty errors)
+         then fail_output Output_drain_incomplete;
          Pending.clear output;
          Pending.clear errors
        | Some _ | None -> ());
@@ -1641,9 +1656,10 @@ let supervise ~v ~pid ~stdin_w ~stdout_r ~stderr_r ~stdin_payload
     let st = match !status with
       | Some st -> st
       | None -> snd (Unix.waitpid [] pid) in
-    trailer_of_status ~v ~timed_out:!timed_out ~observed_syscalls:(List.rev !observed) st)))
-
-type interactive_output_failure = Output_peer_closed | Output_drain_incomplete
+    trailer_of_status ~v ~timed_out:!timed_out ~observed_syscalls:(List.rev !observed) st,
+    (* Nobody reads the output of a run stopped on its time budget as whole,
+       and the timeout is what its caller acts on. *)
+    if !timed_out then None else !output_failure)))
 
 (* Unlike a framed input, the channel is both payload input and cancellation
    authority. poll(HUP) remains active when the input buffer is full, so a
@@ -2155,7 +2171,7 @@ let run () =
                    let result = match req.Exec_ssh_protocol.stdin with
                      | Framed _ ->
                        supervise ~v ~pid ~stdin_w ~stdout_r ~stderr_r ~stdin_payload
-                         ~listener_fd ~timeout_sec:req.timeout_sec, None
+                         ~listener_fd ~timeout_sec:req.timeout_sec
                      | Interactive ->
                        supervise_interactive ~v ~pid ~stdin_w ~stdout_r ~stderr_r
                          ~listener_fd ~timeout_sec:req.timeout_sec
@@ -2167,9 +2183,16 @@ let run () =
                | Some reason ->
                  let detail = match reason with
                    | Output_peer_closed -> "peer closed an output stream"
-                   | Output_drain_incomplete -> "output did not drain after child exit" in
+                   | Output_drain_incomplete ->
+                     "output did not drain after child exit; print less in one call, \
+                      or write it to a file and read it in parts" in
+                 let ended = match trailer.exit, trailer.signal with
+                   | Some code, _ -> Printf.sprintf "the command ended with exit %d" code
+                   | None, Some signal -> Printf.sprintf "signal %d ended the command" signal
+                   | None, None -> "how the command ended is not known" in
                  { trailer with exit = None; signal = None;
-                   shim_error = Some ("interactive_output_incomplete: " ^ detail) }, 1 in
+                   shim_error =
+                     Some (Printf.sprintf "output_incomplete: %s. %s" ended detail) }, 1 in
              let delivered = emit_trailer_stderr ~execution_receipt:(receipt boundary) trailer in
              exit (if delivered then shim_exit else 1))))
 

@@ -285,7 +285,9 @@ type dispatch_failure =
       (** the request was written and no readable trailer came back: the
           connection, the transport's exit, or a trailer this build cannot
           read; a version error names itself in the detail *)
-  | Shim_refused  (** the shim answered a [shim_error]: jail, config, box *)
+  | Shim_refused
+      (** the shim answered a [shim_error]: jail, config, box, or a run whose
+          output did not all arrive *)
   | Trailer_disagreement  (** transport status and trailer contradict *)
 
 type dispatch_record =

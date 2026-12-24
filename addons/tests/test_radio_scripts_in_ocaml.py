@@ -549,7 +549,7 @@ class Work(panel.Work):
 
     def invited_to(self, name: str) -> list[Request]:
         """An editor is asked at once, when nothing is wrong."""
-        return [["to the editor", name, INSTALLATION, None, self.now()]] if self.rng.random() < 0.9 else []
+        return [["to the editor", name, INSTALLATION, None, self.now()]] if self.rng.random() < 0.8 else []
 
     def writes(self) -> list[Request]:
         rng, channel = self.rng, self.channel()
@@ -632,7 +632,7 @@ class Work(panel.Work):
 
     def records(self) -> list[Request]:
         accepted = "s.state = 'in_review' AND v.decision = 'approve'"
-        row = self.in_turn(accepted if self.rng.random() < 0.85 else "s.state = 'changes_requested'")
+        row = self.in_turn(accepted if self.rng.random() < 0.75 else "s.state = 'changes_requested'")
         if row is None or "text" not in (copy := json.loads(row["copy_json"])):
             return []
         if row["state"] != "in_review":

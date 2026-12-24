@@ -260,23 +260,21 @@ type turn = { tu_ask : string; tu_host : string; tu_guest : string;
 
 (** val shown_answer : string -> string -> turn option -> string option **)
 
-let shown_answer author guest latest =
-  match latest with
-  | Some t ->
-    if (&&)
-         ((&&) ((&&) ((=) t.tu_host author) ((=) t.tu_guest guest))
-           t.tu_answered)
-         t.tu_shared
-    then Some t.tu_ask
-    else None
-  | None -> None
+let shown_answer author guest = function
+| Some t ->
+  if (&&)
+       ((&&) ((&&) ((=) t.tu_host author) ((=) t.tu_guest guest))
+         t.tu_answered)
+       t.tu_shared
+  then Some t.tu_ask
+  else None
+| None -> None
 
 (** val equals : string -> string option -> bool **)
 
-let equals value kept =
-  match kept with
-  | Some v -> (=) v value
-  | None -> false
+let equals value = function
+| Some v -> (=) v value
+| None -> false
 
 type answer = { an_script : script; an_editor : string option;
                 an_ask : string; an_words : string option;

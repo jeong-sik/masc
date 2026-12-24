@@ -292,12 +292,12 @@ Definition can_help (until : nat) (p : posted) : bool :=
   | Undeliverable | Called_back => false
   end.
 
-Theorem nobody_waits_for_a_lost_message : forall until p,
-  can_help until p = true ->
+Theorem nobody_waits_for_a_lost_message : forall limit p,
+  can_help limit p = true ->
   po_called_back p = false /\ po_stopped p = false
-  /\ (po_arrived p = true \/ po_next p < until).
+  /\ (po_arrived p = true \/ po_next p < limit).
 Proof.
-  intros until p H. unfold can_help, delivery_of in H.
+  intros limit p H. unfold can_help, delivery_of in H.
   destruct (po_called_back p); [discriminate H |].
   destruct (po_stopped p); [discriminate H |].
   split; [reflexivity |]. split; [reflexivity |].

@@ -520,7 +520,7 @@ async function fetchPulseKeeperCosts(
   )
   if (!res.ok) return res
   const windowData = res.value.keeperCosts
-  if (!isRecord(windowData) || !Array.isArray(windowData.keepers)) {
+  if (!isRecord(windowData) || !Array.isArray(windowData.keepers as unknown)) {
     return err(decodeFailed('Keeper 비용 응답에서 keepers 목록을 확인할 수 없습니다.'))
   }
   const out: PulseKeeperCostRow[] = []
@@ -528,15 +528,14 @@ async function fetchPulseKeeperCosts(
     if (!isRecord(item)) continue
     const name = asNonEmptyString(item.keeperName)
     if (!name) continue
-    const costSamples = isRecord(item.costSamples) ? item.costSamples : null
     out.push({
       keeper_name: name,
       records_missing: item.recordsRead !== 'COMPLETE',
       total_cost_usd: asFiniteNumber(item.totalCostUsd),
-      cost_reported_samples: asFiniteNumber(costSamples?.reported) ?? 0,
-      cost_unreported_samples: asFiniteNumber(costSamples?.unreported) ?? 0,
+      cost_reported_samples: item.costSamples.reported,
+      cost_unreported_samples: item.costSamples.unreported,
       total_tokens: asFiniteNumber(item.totalTokens),
-      sample_count: asFiniteNumber(item.sampleCount) ?? 0,
+      sample_count: item.sampleCount,
     })
   }
   return ok(out)
@@ -771,7 +770,7 @@ export function mapRelayPulseBoardPosts(
       author,
       hearth: asNonEmptyString(p.hearth),
       created_at: asNonEmptyString(p.createdAtIso),
-      reply_count: asFiniteNumber(p.replyCount) ?? 0,
+      reply_count: p.replyCount,
       mentions: p.audience?.__typename === 'BoardAudienceTargets' ? p.audience.targets : [],
       succession_parent_id: parseBoardMetaSuccessionParent(p.metaJson),
     })
@@ -833,8 +832,8 @@ export function mapRelayPulseWorldMemory(
     conflicts_count: ledger_state === 'available' ? wm.conflicts.length : 0,
     briefing_status: digest ? 'current' : 'missing',
     briefing_text: digest ? asNonEmptyString(digest.text) : null,
-    wiki_count: ledger_state === 'available' ? (digest ? asFiniteNumber(digest.wikiCount) ?? 0 : 0) : null,
-    artifact_count: ledger_state === 'available' ? (digest ? asFiniteNumber(digest.artifactCount) ?? 0 : 0) : null,
+    wiki_count: ledger_state === 'available' ? (digest ? digest.wikiCount : 0) : null,
+    artifact_count: ledger_state === 'available' ? (digest ? digest.artifactCount : 0) : null,
   })
 }
 

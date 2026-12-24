@@ -453,15 +453,8 @@ async function fetchExecutionTasks(signal: AbortSignal): Promise<Result<Executio
         const task = readTaskItem(row)
         if (task) tasks.push(task)
       }
-      const backlog = tasksResult.backlog
-      const backlogTotal = backlog && typeof backlog === 'object'
-        ? (asSafeInt(backlog.todo) ?? 0)
-          + (asSafeInt(backlog.claimed) ?? 0)
-          + (asSafeInt(backlog.inProgress) ?? 0)
-          + (asSafeInt(backlog.awaitingVerification) ?? 0)
-          + (asSafeInt(backlog.done) ?? 0)
-          + (asSafeInt(backlog.cancelled) ?? 0)
-        : tasks.length
+      const { todo, claimed, inProgress, awaitingVerification, done, cancelled } = tasksResult.backlog
+      const backlogTotal = todo + claimed + inProgress + awaitingVerification + done + cancelled
       const omitted = Math.max(0, backlogTotal - tasks.length)
       return ok({ tasks, omitted, retained: false })
     }

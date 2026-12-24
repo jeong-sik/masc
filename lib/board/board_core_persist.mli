@@ -16,9 +16,6 @@ include module type of struct
 end
 
 val flush_interval_sec : unit -> float
-val flusher_inbox_capacity : int
-(** Module initialization value. Each store captures its own capacity at
-    creation and reserves room for a whole sweep/flush batch before enqueueing. *)
 
 val flusher_schedule_dropped_count : unit -> int
 (** Count of sweep/flush schedule messages skipped because the flusher inbox was

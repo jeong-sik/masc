@@ -4,15 +4,9 @@ val interval_sec_live : unit -> float
 (** Live production runner cadence in seconds (reflects [runtime.toml] boot
     overrides). *)
 
-val interval_sec : float
-(** Production runner cadence in seconds. *)
-
 val stale_after_sec_live : unit -> float
-(** Live liveness warning threshold in seconds. *)
-
-val stale_after_sec : float
-(** Liveness warning threshold in seconds. This only affects health/dashboard
-    projection; it never changes scheduling behavior. *)
+(** Live liveness warning threshold in seconds. This only affects
+    health/dashboard projection; it never changes scheduling behavior. *)
 
 val status :
   now:float -> Schedule_runner_status.snapshot -> Schedule_contract_values.runner_status

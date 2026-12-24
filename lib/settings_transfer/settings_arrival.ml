@@ -16,10 +16,78 @@ type t =
 let ( let* ) = Result.bind
 
 (* Where a server listens, its certificates, and where it finds [op] and the
-   token of 1Password are its own: they name addresses and files of one machine. *)
+   token of 1Password are its own: they name addresses and files of one machine.
+   Every table is named, so a new namespace table must be put on a side here. *)
+let namespace_stays = function
+  | Table.Transport
+  | Table.One_password -> true
+  | Table.Otel
+  | Table.Graphql_hive
+  | Table.Slack
+  | Table.Discord
+  | Table.Telegram
+  | Table.Imessage
+  | Table.Providers
+  | Table.Models
+  | Table.Media_readers
+  | Table.Model_sets
+  | Table.Runtime
+  | Table.Exec
+  | Table.Egress
+  | Table.Lsp
+  | Table.Typesafeai
+  | Table.Skills
+  | Table.Fusion
+  | Table.Keeper_readers
+  | Table.Voice
+  | Table.Tui
+  | Table.Repositories
+  | Table.Browser
+  | Table.Machines
+  | Table.Memory_os
+  | Table.Keeper_settings
+  | Table.Bootstrap
+  | Table.Reactive
+  | Table.Autonomous
+  | Table.Heartbeat
+  | Table.Wire_capture
+  | Table.Debug
+  | Table.Turn
+  | Table.Supervisor
+  | Table.Metrics
+  | Table.Wiki_contents
+  | Table.Vision
+  | Table.Generated_media
+  | Table.Peer_artifact
+  | Table.Result_filter
+  | Table.Attachments
+  | Table.Maintenance
+  | Table.Operator
+  | Table.Host_pressure
+  | Table.Sandbox
+  | Table.Web_search
+  | Table.Dashboard
+  | Table.Lane_addons
+  | Table.Session
+  | Table.Shutdown
+  | Table.Voice_bridge
+  | Table.Board
+  | Table.Process_memory_log
+  | Table.Official_clients
+  | Table.Slack_socket
+  | Table.Discord_files
+  | Table.Slack_files
+  | Table.Slack_events
+  | Table.Slack_caches
+  | Table.Patch_walks
+  | Table.Keeper_oauth
+  | Table.Mcp_client -> false
+;;
+
 let table_stays name =
-  let table = Table.of_key name in
-  table = Some Table.One_password || table = Some Table.Transport
+  match Table.of_key name with
+  | Some table -> namespace_stays table
+  | None -> false
 ;;
 
 type section =

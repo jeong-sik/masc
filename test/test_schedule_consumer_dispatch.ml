@@ -4532,7 +4532,7 @@ let test_unstarted_owner_accepts_the_occurrence_once () =
              config
              ~now:
                (first_tick_at
-                +. (Float.of_int index *. Env_config_runtime_services.ScheduleRunner.interval_sec)))
+                +. (Float.of_int index *. Env_config_runtime_services.ScheduleRunner.interval_sec_live ())))
        in
        let dispatches =
          List.concat_map

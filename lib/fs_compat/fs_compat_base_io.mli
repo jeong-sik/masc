@@ -27,6 +27,15 @@ val execution_context : unit -> execution_context
 
 exception Test_isolation_breach of string
 
+val test_allow_home_base_path_env : string
+
+val running_under_test_executable : unit -> bool
+
+val is_path_under_dir : dir:string -> string -> bool
+
+val test_home_isolation_breach :
+  ?read_env:(string -> string option) -> string -> string option
+
 val test_exec_home_guard : op:string -> string -> unit
 
 val with_fs_or_fallback :

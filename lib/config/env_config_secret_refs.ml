@@ -1,8 +1,8 @@
 (** Env_config_secret_refs — where the server reads 1Password references.
 
-    All three keys sit in [one_password], a table this leaf owns. They
-    are Toml_only: the store names are the boot store's slots, and the process
-    environment does not feed them. *)
+    All three keys sit in [one_password] ({!Runtime_toml_namespace.One_password}).
+    They are Toml_only: the store names are the boot store's slots, and the
+    process environment does not feed them. *)
 
 open Env_config_core
 

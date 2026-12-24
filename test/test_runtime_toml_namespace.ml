@@ -31,6 +31,20 @@ let test_connector_file_deadlines () =
   check Ns.Slack_files Env_config_slack.download_deadline_toml_key
 ;;
 
+let test_one_password_namespace_ssot () =
+  Alcotest.(check bool) "one_password resolves to One_password" true
+    (Ns.of_key "one_password" = Some Ns.One_password);
+  Alcotest.(check string) "One_password key spelling" "one_password" (Ns.key Ns.One_password);
+  Alcotest.(check string) "op_toml_key derived from One_password"
+    (Ns.path Ns.One_password "op") Env_config_secret_refs.op_toml_key;
+  Alcotest.(check string) "token_file_toml_key derived from One_password"
+    (Ns.path Ns.One_password "service_account_token_file")
+    Env_config_secret_refs.token_file_toml_key;
+  Alcotest.(check string) "read_timeout_toml_key derived from One_password"
+    (Ns.path Ns.One_password "read_timeout_sec")
+    Env_config_secret_refs.read_timeout_toml_key
+;;
+
 (* [reserved_provider_ids] is the list the dashboard receives, so it must
    hold every table and be exactly what the loader refuses. *)
 let test_no_provider_takes_a_table_another_reader_owns () =
@@ -779,6 +793,8 @@ let () =
             test_provider_typo_is_refused_by_file_loader
         ; Alcotest.test_case "connector file deadlines live under recognized tables" `Quick
             test_connector_file_deadlines
+        ; Alcotest.test_case "one_password namespace is owned by Runtime_toml_namespace" `Quick
+            test_one_password_namespace_ssot
         ; Alcotest.test_case "no provider takes a table another reader owns" `Quick
             test_no_provider_takes_a_table_another_reader_owns
         ; Alcotest.test_case "the names that loaded as providers are refused" `Quick

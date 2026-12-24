@@ -72,24 +72,20 @@ end
 (** {1 SSE reconnect guard} *)
 
 module Sse_connect_guard : sig
-  val reconnect_min_interval_seconds : float
-  (** Minimum interval between SSE reconnects for one session.
-      [<= 0.0] disables the per-session cooldown. *)
-
-  val connect_window_seconds : float
-  (** Sliding window over which reconnects are counted.
-      [<= 0.0] disables the window limit. *)
-
-  val connect_max_in_window : int
-  (** Reconnects admitted inside one window. [<= 0] disables the window
-      limit. *)
-
   (** The transport reads these at each check so boot-time TOML values reach
       it. Finite non-positive values disable the corresponding check. *)
   module Re_read : sig
     val reconnect_min_interval_seconds : unit -> float
+    (** Minimum interval between SSE reconnects for one session (seconds).
+        [<= 0.0] disables the per-session cooldown. *)
+
     val connect_window_seconds : unit -> float
+    (** Sliding window over which reconnects are counted (seconds).
+        [<= 0.0] disables the window limit. *)
+
     val connect_max_in_window : unit -> int
+    (** Reconnects admitted inside one window. [<= 0] disables the window
+        limit. *)
   end
 end
 
@@ -309,9 +305,6 @@ module Board : sig
   (** [board.flusher_inbox_capacity]: re-readable capacity of the board flusher
       inbox so boot-time [runtime.toml] overrides reach new stores. Smaller
       environment overrides are raised to [flusher_inbox_min_capacity]. *)
-
-  val flusher_inbox_capacity : int
-  (** Module initialization value. New stores use [flusher_inbox_capacity_live]. *)
 end
 
 (** {1 Tool surface} *)
@@ -476,8 +469,6 @@ end
 module Workspace_file : sig
   val max_read_bytes_live : unit -> int
   (** [operator.workspace_file_max_read_bytes], floored at 1. *)
-
-  val max_read_bytes : int
 end
 
 (** {1 Server GC tuning} *)

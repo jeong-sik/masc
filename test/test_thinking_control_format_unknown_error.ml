@@ -62,7 +62,6 @@ let test_valid_values_load_and_map_to_agent_core_variants () =
   let cases =
     Runtime_schema.
       [ "none", No_thinking_control
-      ; "no-thinking-control", No_thinking_control
       ; "thinking_object", Thinking_object
       ; "thinking-object", Thinking_object
       ; "thinking_object_adaptive", Thinking_object_adaptive
@@ -91,7 +90,19 @@ let test_valid_values_load_and_map_to_agent_core_variants () =
 
 let test_unknown_value_fails_load () =
   check bool "unknown thinking-control-format fails the load (Error)" true
-    (is_error (Runtime_toml.parse_string (toml_with_tcf "bogus-format")))
+    (is_error (Runtime_toml.parse_string (toml_with_tcf "bogus-format")));
+  check bool "retired no-thinking-control fails the load (Error)" true
+    (is_error (Runtime_toml.parse_string (toml_with_tcf "no-thinking-control")));
+  check bool "retired no_thinking_control fails the load (Error)" true
+    (is_error (Runtime_toml.parse_string (toml_with_tcf "no_thinking_control")));
+  check bool "retired max-prompt-bytes model key fails the load (Error)" true
+    (is_error
+       (Runtime_toml.parse_string
+          (model_without_capabilities ^ "max-prompt-bytes = 65536\n")));
+  check bool "retired supports-reasoning-budget capability key fails the load (Error)" true
+    (is_error
+       (Runtime_toml.parse_string
+          (model_with_capabilities [ "supports-reasoning-budget = true" ])))
 
 (* chat-template-token carries its token (mirrors agent-core boundary): the format
    requires a thinking-control-token key, blank/padded tokens fail, and an

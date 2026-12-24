@@ -30,16 +30,16 @@ let thinking_control_format_name format =
 let parse_thinking_control_format ~(path : string) ~(token : string option) (raw : string)
   : (Runtime_schema.thinking_control_format, parse_error list) result
   =
-  (* Normalize TOML kebab-case / legacy [no-thinking-control] spellings into
-     the single canonical vocabulary owned by [Llm_provider.Capability_vocab],
-     which validates both the format label and companion [thinking-control-token]. *)
+  (* Normalize TOML kebab-case spellings into the single canonical vocabulary
+     owned by [Llm_provider.Capability_vocab], which validates both the format
+     label and companion [thinking-control-token]. *)
   let normalized =
     String.lowercase_ascii (String.trim raw)
     |> String.map (function '-' -> '_' | c -> c)
   in
   let label =
     match normalized with
-    | "" | "no_thinking_control" -> "none"
+    | "" -> "none"
     | other -> other
   in
   match Llm_provider.Capability_vocab.decode_thinking_control_format { label; token } with
@@ -76,12 +76,6 @@ let parse_thinking_control_format ~(path : string) ~(token : string option) (raw
          "thinking-control-token must be a non-empty string without \
           leading or trailing whitespace")
 ;;
-
-(* Keys under [models.*.capabilities] a released masc once read and no longer
-   reads. Recognized rather than rejected so a capabilities table written by
-   an older build does not refuse every save of the file (#45985); exact-name
-   matching keeps the misspelt-key typo guard whole. The value is ignored. *)
-let legacy_model_capability_keys = [ "supports-reasoning-budget" ]
 
 let supports_image_input_key = "supports-image-input"
 let supports_image_output_key = "supports-image-output"
@@ -123,8 +117,6 @@ let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
       List.concat_map
         (fun (key, _) ->
            if List.mem key keys
-           then []
-           else if List.mem key legacy_model_capability_keys
            then []
            else
              error
@@ -607,24 +599,12 @@ let model_keys =
   ]
 ;;
 
-(* Keys a released masc once read from [models.*] and no longer reads. They
-   are recognized rather than rejected so an operator's file written by an
-   older build still saves: a save revalidates the whole file, and one dead
-   key anywhere in it would otherwise refuse every unrelated edit (#45985).
-   Recognition is by exact name, not a prefix rule, so a genuinely misspelt
-   key still fails the load with the "unknown key" the typo guard exists to
-   give. The value is ignored -- the semantics moved to [max-context] in
-   18b85e62df -- and [ignored_legacy_model_keys] says it was seen. *)
-let legacy_model_keys = [ "max-prompt-bytes" ]
-
 let model_unknown_key_errors ~path (tbl : Otoml.t) =
   match tbl with
   | Otoml.TomlTable entries | Otoml.TomlInlineTable entries ->
     List.concat_map
       (fun (key, _) ->
          if List.mem key model_keys
-         then []
-         else if List.mem key legacy_model_keys
          then []
          else
            error

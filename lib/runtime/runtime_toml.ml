@@ -1252,60 +1252,6 @@ let parse_string (content : string) : (Runtime_schema.config, parse_error list) 
   | Otoml_failed message -> unparsable (Printf.sprintf "otoml internal error: %s" message)
 ;;
 
-(* The legacy keys this text still carries, dotted paths like
-   ["models.gpt-5.max-prompt-bytes"], for a save to name in its warning.
-   Read straight off the parsed TOML rather than threading a side channel
-   through [parse_toml]: the keys are ignored there, and the reader that has
-   to name them is the caller, which already holds the document. *)
-let ignored_legacy_keys (content : string) : string list =
-  match Otoml.Parser.from_string_result content with
-  | Error _ -> []
-  | Ok toml ->
-    let entries_of = function
-      | Otoml.TomlTable entries | Otoml.TomlInlineTable entries -> entries
-      | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
-      | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
-      | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlArray _
-      | Otoml.TomlTableArray _ -> []
-    in
-    let model_entries id =
-      match Otoml.find_opt toml Fun.id [ "models"; id ] with
-      | Some tbl -> entries_of tbl
-      | None -> []
-    in
-    let models =
-      match Otoml.find_opt toml Fun.id [ "models" ] with
-      | Some tbl ->
-        List.filter_map
-          (fun (id, _) -> if id <> "" then Some id else None)
-          (entries_of tbl)
-      | None -> []
-    in
-    List.concat_map
-      (fun id ->
-         let caps =
-           match List.assoc_opt "capabilities" (model_entries id) with
-           | Some tbl -> entries_of tbl
-           | None -> []
-         in
-         List.filter_map
-           (fun (key, _) ->
-              if List.mem key legacy_model_keys
-              then Some (Printf.sprintf "models.%s.%s" id key)
-              else if List.mem key legacy_model_capability_keys
-              then Some (Printf.sprintf "models.%s.capabilities.%s" id key)
-              else None)
-           (model_entries id)
-         @ List.filter_map
-              (fun (key, _) ->
-                 if List.mem key legacy_model_capability_keys
-                 then Some (Printf.sprintf "models.%s.capabilities.%s" id key)
-                 else None)
-              caps)
-      models
-    |> List.sort_uniq String.compare
-;;
-
 (* A duplicate key and an Otoml failure leave as the exceptions
    [Otoml.Parser.from_file] raised for them. *)
 let read_file (path : string) : (string * Runtime_schema.config, parse_error list) result =

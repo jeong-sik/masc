@@ -1,10 +1,9 @@
-(** Env_config_runtime_services — env-var-backed runtime service config
-    (inference, rate limit, autonomy, agent selection, timeouts,
-    dashboard, model defaults, anti-rationalization).
+(** Env_config_runtime_services — env-var and [runtime.toml]-backed runtime
+    service config (rate limit cleanup, timeouts, schedule runner, maintenance,
+    telemetry, operator snapshot cache, host pressure).
 
-    Values other than the rate limit cleanup settings are cached at
-    module-init from env vars; the cache means a runtime env-var change
-    does not propagate without process restart. *)
+    All readers evaluate live on call so boot-time [runtime.toml] overrides
+    reach every consumer. *)
 
 (** {1 Rate limit cleanup} *)
 
@@ -67,16 +66,13 @@ module ScheduleRunner : sig
 
   val interval_sec_live : unit -> float
   (** [maintenance.schedule_runner_interval_sec] (file-owned once boot load
-      runs). Floor [1.0]. Re-readable so boot-time [runtime.toml] overrides
-      reach callers. *)
-
-  val interval_sec : float
-  (** Module-init snapshot of {!interval_sec_live}. Poll cadence of the schedule
-      runner; a poll granularity, not a wake authority. *)
+      runs). Floor [1.0]. Poll cadence of the schedule runner; a poll
+      granularity, not a wake authority. *)
 
   val clamp_interval_sec : float -> float
   (** Applies the [1.0] floor to a candidate interval. Exposed for
-      in-process floor-contract tests; [interval_sec] is the applied value. *)
+      in-process floor-contract tests; {!interval_sec_live} applies it to the
+      configured value. *)
 
 end
 
@@ -140,9 +136,6 @@ module Operator : sig
   (** [operator.cache_background_revalidate] (env:
       [MASC_OPERATOR_CACHE_BACKGROUND_REVALIDATE]). When [false], stale entries
       block on recompute like the original TTL cache. *)
-
-  val cache_background_revalidate : bool
-  (** Module-init snapshot of {!cache_background_revalidate_live}. *)
 
   val keeper_list_cache_ttl_env : string
   val keeper_list_cache_ttl_toml_key : string

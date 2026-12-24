@@ -404,20 +404,28 @@ let holds_nothing ~base_path ~keeper_name =
   let* _directory, paths = committed_paths ~base_path ~keeper_name in
   Ok (List.is_empty paths)
 
+(* [Ok None] is a receipt that a turn acknowledged after it was listed, also
+   while its file was read. *)
 let read_committed path =
-  let* json = read path in
-  match json with
-  | None -> Error "tool outbox receipt disappeared during load"
-  | Some json ->
+  match read path with
+  | Ok None -> Ok None
+  | Ok (Some json) ->
     let* () = validate path json in
-    Ok json
+    Ok (Some json)
+  | Error _ as unread ->
+    (match Fs_compat.path_kind ~follow:false path with
+     | Fs_compat.Missing -> Ok None
+     | Fs_compat.Directory | Fs_compat.Other -> unread)
 
 let inspect_committed ~base_path ~keeper_name =
   let* _directory, paths = committed_paths ~base_path ~keeper_name in
   Ok
-    (List.map
+    (List.filter_map
        (fun path ->
-          path, Result.map (fun (_ : Yojson.Safe.t) -> ()) (read_committed path))
+          match read_committed path with
+          | Ok None -> None
+          | Ok (Some (_ : Yojson.Safe.t)) -> Some (path, Ok ())
+          | Error detail -> Some (path, Error detail))
        paths)
 
 let start_host_producer ~sw ~base_path ~keeper_name ~runtime_label ~turn_count ~origin =
@@ -455,8 +463,11 @@ let load_committed ~base_path ~keeper_name =
   let* entries = List.fold_left (fun acc path ->
     let* acc = acc in
     let* json = read_committed path in
-    let* inactive = producer_inactive json in
-    if inactive then Ok (add_receipt {path; json} acc) else Ok acc) (Ok Receipts.empty) paths in
+    match json with
+    | None -> Ok acc
+    | Some json ->
+      let* inactive = producer_inactive json in
+      if inactive then Ok (add_receipt {path; json} acc) else Ok acc) (Ok Receipts.empty) paths in
   Ok {directory; consumed_directory; ownership_root=base_path;
       authority=Inspection; entries}
 

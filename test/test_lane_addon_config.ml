@@ -813,10 +813,11 @@ let a_declaration_names_a_carried_host_package () = with_directory (fun _root pa
   check bool "its worker is looked up beside MASC" true
     (lookup declaration = Lane_addon_types.Beside_masc);
   declare (Printf.sprintf "manifest_path = %S\n" (Filename.concat folder "lane.host.toml"));
-  (match load_declaration ~path with
-   | Ok _ -> fail "a manifest_path to the same folder was accepted"
-   | Error message ->
-       check bool "the refusal gives the line to write" true (contains message "package = \"dos-machine-host\""));
+  let by_path = unwrap (load_declaration ~path) in
+  check bool "a manifest_path to the same folder looks the worker up as written" true
+    (lookup by_path = Lane_addon_types.As_written);
+  check bool "so the two declarations have different revisions" false
+    (String.equal declaration.revision by_path.revision);
   declare "package = \"dos-machine-host\"\n";
   write (Filename.concat folder "skills/dos-play/SKILL.md") "another skill\n";
   match load_declaration ~path with
@@ -846,7 +847,12 @@ let a_declaration_names_a_carried_package () = with_directory (fun _root package
   check bool "the declaration records that it names the carried package" true
     (declaration.package_source = Config.Carried carried);
   declare (Printf.sprintf "manifest_path = %S\n" (Filename.concat folder "lane.toml"));
-  refused "a manifest_path to the same folder" ["package = \"candle-appraiser\""];
+  let by_path = unwrap (load_declaration ~path) in
+  check bool "a manifest_path to the same folder records the path" true
+    (by_path.package_source = Config.Manifest_path);
+  check string "and reads the same manifest" declaration.manifest_path by_path.manifest_path;
+  check bool "so the two declarations have different revisions" false
+    (String.equal declaration.revision by_path.revision);
   declare "package = \"candle-appraiser\"\n";
   let schema = Filename.concat folder "schemas/relation.json" in
   write schema "{}\n";

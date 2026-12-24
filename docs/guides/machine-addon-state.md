@@ -104,9 +104,8 @@ sources = []
   `package = "dos-machine-host"` and keep `operator_authority = true`. The
   revision changes, so the worker is replaced once. Its state directory stays:
   it follows the declaration ID and the package ID, and neither changes. A
-  declaration whose `manifest_path` leads to a copy of `dos-machine-host` or
-  `msx-machine-host` is refused; the container packages are still named by
-  `manifest_path`.
+  declaration that keeps `manifest_path` looks the worker up on `PATH`, and
+  its manifest changes only when someone copies a new one.
 - **Operator only:** only the operator saves `operator_authority = true`. A
   host process has no container isolation, no closed network and no CPU, memory
   or PID limits.

@@ -292,10 +292,7 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     expect(toml).toContain('package = "camera"')
     expect(toml).toContain('operator_authority = true')
     expect(toml).not.toContain('manifest_path')
-    const packages = container.querySelector<HTMLSelectElement>('select[aria-label="내장 패키지"]')!
-    expect(packages.value).toBe('camera')
-    fireEvent.change(packages, { target: { value: 'candle-appraiser' } })
-    expect(Array.from(packages.options, (option) => option.value)).toContain('camera')
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="내장 패키지"]')!.value).toBe('camera')
   })
 
   it('prefills from catalog, preserves draft on 409/422 refusal, posts mode=create, toasts, closes, and selects new module', async () => {

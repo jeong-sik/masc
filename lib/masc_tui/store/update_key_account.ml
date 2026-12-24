@@ -142,17 +142,17 @@ let dispatch_account_overlay_key ~now (m : Model.t)
     | Keymap.Input.Char "l" when Update_key_text.is_printable_key norm ->
         Some
           (require_ma_own_provider (fun () ->
-               Update_nav.open_inline_modal m Nav.Ma_provider_login_form))
+               Nav_forms.open_inline_modal m Nav.Ma_provider_login_form))
     | Keymap.Input.Char "K" when Update_key_text.is_printable_key norm ->
         Some
           (require_ma_own_provider (fun () ->
-               Update_nav.open_inline_modal m Nav.Ma_provider_key_add_form))
+               Nav_forms.open_inline_modal m Nav.Ma_provider_key_add_form))
     | Keymap.Input.Char "u" when Update_key_text.is_printable_key norm ->
         Some
           (require_ma_own_provider (fun () ->
                match Account_store.selected_provider_account m.account with
                | Some { provider_account_id; integration_id; kind = Wire_account.Provider_key _; _ } ->
-                   Update_nav.open_inline_modal m
+                   Nav_forms.open_inline_modal m
                      (Nav.Ma_provider_key_replace_form
                         { provider_account_id; integration_id })
                | Some { kind = Wire_account.Provider_login; _ } ->
@@ -173,7 +173,7 @@ let dispatch_account_overlay_key ~now (m : Model.t)
           (require_ma_own_provider (fun () ->
                match Account_store.selected_provider_account m.account with
                | Some { provider_account_id; integration_id; kind = Wire_account.Provider_key _; _ } ->
-                   Update_nav.open_inline_modal m
+                   Nav_forms.open_inline_modal m
                      (Nav.Ma_provider_key_remove_confirm
                         { provider_account_id; integration_id })
                | Some { kind = Wire_account.Provider_login; _ } ->
@@ -199,7 +199,7 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                        (Account_store.offer_of ~integration_id m.account)
                    with
                    | Ok (_ : Wire_account.person_model list) ->
-                       Update_nav.open_inline_modal m
+                       Nav_forms.open_inline_modal m
                          (Nav.Ma_provider_verify_form
                             { provider_account_id; integration_id })
                    | Error why ->
@@ -215,7 +215,7 @@ let dispatch_account_overlay_key ~now (m : Model.t)
           (require_ma_own_provider (fun () ->
                match Runtime_store.active_setup_login_id m.runtime with
                | Some login_id ->
-                   Update_nav.open_inline_modal m
+                   Nav_forms.open_inline_modal m
                      (Nav.Setup_login_input_form { login_id })
                | None ->
                    ( Model.with_toast ~now ~level:Model.Toast_info

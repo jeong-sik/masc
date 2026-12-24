@@ -258,7 +258,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
           in
           match norm.key with
           | Keymap.Input.Escape ->
-              let cleared, cmds = Update_nav.set_active_filter_query "" m in
+              let cleared, cmds = Nav_filter.set_active_filter_query "" m in
               ( { cleared with nav = { cleared.nav with filter_focused = false } }
               , cmds )
           | Keymap.Input.Enter ->
@@ -275,13 +275,13 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
           | Keymap.Input.Page_down when (not norm.mods.ctrl) && not norm.mods.alt ->
               Update_nav_move.apply_move m Keymap.Page_down
           | Keymap.Input.Backspace ->
-              let prev_q = Update_nav.current_filter_query m in
-              let q = Update_nav.drop_last_utf8 prev_q in
-              with_wiki_search ~prev_q (Update_nav.set_active_filter_query q m)
+              let prev_q = Nav_filter.current_filter_query m in
+              let q = Text_util.drop_last_utf8 prev_q in
+              with_wiki_search ~prev_q (Nav_filter.set_active_filter_query q m)
           | Keymap.Input.Char s when Update_key_text.is_printable_key norm ->
-              let prev_q = Update_nav.current_filter_query m in
+              let prev_q = Nav_filter.current_filter_query m in
               let q = prev_q ^ s in
-              with_wiki_search ~prev_q (Update_nav.set_active_filter_query q m)
+              with_wiki_search ~prev_q (Nav_filter.set_active_filter_query q m)
           | Keymap.Input.Char _
           | Keymap.Input.Delete
           | Keymap.Input.Insert
@@ -303,7 +303,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
           | Some Nav.Palette -> (
               match norm.key with
               | Keymap.Input.Backspace ->
-                  let query = Update_nav.drop_last_utf8 m.palette.query in
+                  let query = Text_util.drop_last_utf8 m.palette.query in
                   ( {
                       m with
                       palette = { m.palette with query; selected = 0 };
@@ -594,7 +594,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                    another one. It is reported and kept. *)
                                 let error =
                                   Say.resolve m.lang
-                                    Update_nav.discord_reply_unknown_delivery
+                                    Discord_reply_draft.discord_reply_unknown_delivery
                                 in
                                 Some
                                   ( { m with
@@ -709,8 +709,8 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                     | Some field
                       when editable && Model.modal_field_multiline field ->
                         apply_modal_edit
-                          (Update_nav.insert_at_cursor ~text:cur_val
-                             ~cursor:cur_pos ~insert:"\n")
+                          (Text_cursor.insert ~text:cur_val
+                             ~cursor:cur_pos "\n")
                     | Some _ | None -> (m, [])
                   in
                   match norm.key with
@@ -724,7 +724,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       | Some res -> sync_picker_cursor res
                       | None ->
                           let next_cur =
-                            Update_nav.move_cursor_utf8 `Left ~text:cur_val
+                            Text_cursor.move `Left ~text:cur_val
                               ~cursor:cur_pos
                           in
                           ( { m with nav = { m.nav with modal_edit_cursor = next_cur } }
@@ -734,7 +734,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       | Some res -> sync_picker_cursor res
                       | None ->
                           let next_cur =
-                            Update_nav.move_cursor_utf8 `Right ~text:cur_val
+                            Text_cursor.move `Right ~text:cur_val
                               ~cursor:cur_pos
                           in
                           ( { m with nav = { m.nav with modal_edit_cursor = next_cur } }
@@ -865,7 +865,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                     when editable && norm.mods.ctrl && (not norm.mods.alt)
                          && Option.is_some
                               (Discord_reply_store.target_of_form modal.kind) ->
-                      Update_nav.attach_to_discord_reply ~now m modal
+                      Discord_reply_draft.attach_to_discord_reply ~now m modal
                         ~name:"clipboard.png"
                         ~upload:(fun target ->
                           Cmd.Paste_clipboard_image { epoch = m.epoch; target })
@@ -873,16 +873,16 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                     when editable && norm.mods.ctrl && (not norm.mods.alt)
                          && Option.is_some
                               (Discord_reply_store.target_of_form modal.kind) ->
-                      Update_nav.remove_from_discord_reply ~now m modal
+                      Discord_reply_draft.remove_from_discord_reply ~now m modal
                   | Keymap.Input.Char "u" when editable && norm.mods.ctrl && not norm.mods.alt ->
                       apply_modal_edit
-                        (Update_nav.kill_to_start ~text:cur_val ~cursor:cur_pos)
+                        (Text_cursor.kill_line_start ~text:cur_val ~cursor:cur_pos)
                   | Keymap.Input.Char "w" when editable && norm.mods.ctrl && not norm.mods.alt ->
                       apply_modal_edit
-                        (Update_nav.kill_word_back ~text:cur_val ~cursor:cur_pos)
+                        (Text_cursor.kill_word ~text:cur_val ~cursor:cur_pos)
                   | Keymap.Input.Delete when editable ->
                       apply_modal_edit
-                        (Update_nav.delete_at_cursor ~text:cur_val ~cursor:cur_pos)
+                        (Text_cursor.delete ~text:cur_val ~cursor:cur_pos)
                   | Keymap.Input.Tab when editable ->
                       let delta = if norm.mods.shift then -1 else 1 in
                       let next_modal = Model.modal_cycle_field ~delta modal in
@@ -897,12 +897,12 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       , [] )
                   | Keymap.Input.Backspace when editable ->
                       apply_modal_edit
-                        (Update_nav.backspace_at_cursor ~text:cur_val
+                        (Text_cursor.backspace ~text:cur_val
                            ~cursor:cur_pos)
                   | Keymap.Input.Char s when editable && Update_key_text.is_printable_key norm ->
                       apply_modal_edit
-                        (Update_nav.insert_at_cursor ~text:cur_val ~cursor:cur_pos
-                           ~insert:s)
+                        (Text_cursor.insert ~text:cur_val ~cursor:cur_pos
+                           s)
                   | Keymap.Input.Char "y"
                     when (not editable)
                          && Nav.equal_inline_action_kind modal.kind Nav.Btw_query
@@ -1163,7 +1163,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                           match selected with
                           | None -> select (if delta < 0 then len - 1 else 0)
                           | Some index when wrap -> select ((index + delta + len) mod len)
-                          | Some index -> select (Store_scroll.clamp_index len (index + delta))
+                          | Some index -> select (Text_util.clamp_index len (index + delta))
                       in
                       let popup_home_end =
                         match context with
@@ -1280,11 +1280,11 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                       (Model.fast_approval_strip_item m) -> (
                               match Work_store.selected_goal m.work with
                               | Some g
-                                when Update_nav.goal_dive_measure_max_scroll
+                                when Work_scroll_limits.goal_dive_measure_max_scroll
                                        ~goal_id:g.id m
                                      > 0 ->
                                   Some
-                                    ( Update_nav.scroll_goal_dive_measure
+                                    ( Work_scroll_limits.scroll_goal_dive_measure
                                         ~delta:1 ~goal_id:g.id m
                                     , [] )
                               | Some _ | None -> None)
@@ -1293,11 +1293,11 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                  && Model.is_work_goal_zoomed m -> (
                               match Work_store.selected_goal m.work with
                               | Some g
-                                when Update_nav.goal_dive_measure_max_scroll
+                                when Work_scroll_limits.goal_dive_measure_max_scroll
                                        ~goal_id:g.id m
                                      > 0 ->
                                   Some
-                                    ( Update_nav.scroll_goal_dive_measure
+                                    ( Work_scroll_limits.scroll_goal_dive_measure
                                         ~delta:(-1) ~goal_id:g.id m
                                     , [] )
                               | Some _ | None -> None)
@@ -1308,7 +1308,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                               match Work_store.selected_goal m.work with
                               | Some g ->
                                   Some
-                                    ( Update_nav.scroll_goal_dive_measure
+                                    ( Work_scroll_limits.scroll_goal_dive_measure
                                         ~delta:1 ~goal_id:g.id m
                                     , [] )
                               | None -> None)
@@ -1319,7 +1319,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                               match Work_store.selected_goal m.work with
                               | Some g ->
                                   Some
-                                    ( Update_nav.scroll_goal_dive_measure
+                                    ( Work_scroll_limits.scroll_goal_dive_measure
                                         ~delta:(-1) ~goal_id:g.id m
                                     , [] )
                               | None -> None)
@@ -1332,7 +1332,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                       Nav.Knowledge_artifacts
                                  && Option.is_some (Model.focused_artifact m) ->
                               Some
-                                (Update_nav.open_overlay
+                                (Nav_open.open_overlay
                                    (Model.close_image_inspector m)
                                    (Nav.System_gate Nav.Media_viewer))
                           | None, Keymap.Input.Char "M"
@@ -1342,7 +1342,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                  && Nav.equal_keeper_tab
                                       m.fleet.keeper_dive_tab Nav.Keeper_chat -> (
                               let imgs =
-                                match Update_nav.resolve_target_keeper m with
+                                match Model.target_keeper m with
                                 | Some keeper ->
                                     Chat_media.collect_chat_images ~model:m
                                       ~keeper
@@ -1365,7 +1365,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                       ~images:imgs m
                                   in
                                   let m2, nav_cmds =
-                                    Update_nav.open_overlay m1
+                                    Nav_open.open_overlay m1
                                       (Nav.System_gate Nav.Media_viewer)
                                   in
                                   let fetch_cmds =
@@ -1429,7 +1429,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                       ~images:board_imgs m
                                   in
                                   let m2, nav_cmds =
-                                    Update_nav.open_overlay m1
+                                    Nav_open.open_overlay m1
                                       (Nav.System_gate Nav.Media_viewer)
                                   in
                                   let fetch_cmds =
@@ -1452,7 +1452,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                           | (Some _ | None), Keymap.Input.Char "D"
                             when Update_key_text.is_printable_key replayed
                                  && Model.is_memory_diff_pin_surface m ->
-                              Some (Update_nav.pin_memory_diff_range m)
+                              Some (Memory_diagram_open.pin_memory_diff_range m)
                           | ( ( Some _
                               | None )
                             , ( Keymap.Input.Char _
@@ -1774,7 +1774,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                           | Keymap.Input.Char "v"
                             when norm.mods.ctrl && not norm.mods.alt ->
                               let keeper =
-                                Option.value (Update_nav.resolve_target_keeper m)
+                                Option.value (Model.target_keeper m)
                                   ~default:(Drafts.target_keeper_key m.drafts)
                               in
                               let drafts =

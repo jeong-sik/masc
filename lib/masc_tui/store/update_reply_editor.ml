@@ -167,7 +167,7 @@ let refresh_skills ~close_inspector (m_base : Model.t) =
         Cmd.Http_get { epoch = m_base.epoch; req = Cmd.Get_skills } :: close_cmds
     in
     let m_closed, close_cmds =
-      Update_nav.close_inspector
+      Nav_open.close_inspector
         ~preserve_overlay:(Option.is_some m_base.nav.overlay) m_base
     in
     (m_closed, ensure_get_skills close_cmds)

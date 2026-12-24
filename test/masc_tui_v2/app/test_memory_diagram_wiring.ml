@@ -168,7 +168,7 @@ let model_in_keeper_memory_dive ~keeper =
   in
   let m1 = { m0 with fleet; knowledge } in
   let m2, _ =
-    Update_nav.jump_to_keeper ~preserve_return:false ~zoomed:true
+    Nav_jump.jump_to_keeper ~preserve_return:false ~zoomed:true
       ~tab:Nav.Keeper_memory m1 keeper
   in
   m2
@@ -626,7 +626,7 @@ let test_store_diagram_keybindings_and_scope_safety () =
     (Option.is_some (find_render_cmd cmds_tree));
 
   (* Scope safety: workspace switch, keeper switch, filter, c chat hotkey all close diagram *)
-  let m_ws, _ = Update_nav.switch_workspace m_tree Nav.Pulse in
+  let m_ws, _ = Nav_jump.switch_workspace m_tree Nav.Pulse in
   check bool "switch_workspace closes diagram" true
     (Option.is_none m_ws.knowledge.memory_diagram);
 
@@ -1196,7 +1196,7 @@ let test_visibility_enter_refresh_and_resize () =
     |> Knowledge_memory_store.set_keeper_memory_facts ~keeper:"alpha"
          (Observed.known ~observed_at:now0 (sample_facts ~keeper:"alpha"))
   in
-  let m_kp0, _ = Update_nav.switch_workspace { m0 with fleet; knowledge } Nav.Keepers in
+  let m_kp0, _ = Nav_jump.switch_workspace { m0 with fleet; knowledge } Nav.Keepers in
   (* Compact width (cols=80 < 104) on 4 Keepers > Memory opens diagram cleanly in full body card *)
   let m_compact0, _ =
     Update.step ~now:now0 m_kp0 (Msg.Resize { cols = 80; rows = 30 })
@@ -1361,7 +1361,7 @@ let test_visibility_enter_refresh_and_resize () =
          (Observed.known ~observed_at:now0 diff_snap)
   in
   let m_k3, _ =
-    Update_nav.switch_workspace { m0 with fleet; knowledge = k_mem } Nav.Knowledge
+    Nav_jump.switch_workspace { m0 with fleet; knowledge = k_mem } Nav.Knowledge
   in
   let m_k3_open, _ = Update.step ~now:now0 m_k3 (Msg.Key_event (key_char ".")) in
   check bool "3 -> Memory opens diagram" true
@@ -1645,7 +1645,7 @@ let test_all_subviews_and_orphan_fact_category_graph () =
       |> Knowledge_memory_store.set_keeper_memory_facts ~keeper:"alpha"
            (Observed.known ~observed_at:now0 (sample_facts ~keeper:"alpha"))
     in
-    fst (Update_nav.switch_workspace { m_init with knowledge } Nav.Knowledge)
+    fst (Nav_jump.switch_workspace { m_init with knowledge } Nav.Knowledge)
   in
   List.iter
     (fun (label, subview) ->
@@ -1686,7 +1686,7 @@ let test_all_subviews_and_orphan_fact_category_graph () =
       |> Knowledge_memory_store.set_memory_view_mode Knowledge_state.View_facts
     in
     let m1, _ =
-      Update_nav.jump_to_keeper ~preserve_return:false ~zoomed:true
+      Nav_jump.jump_to_keeper ~preserve_return:false ~zoomed:true
         ~tab:Nav.Keeper_memory { m_en with fleet; knowledge } "alpha"
     in
     (* Move selection down twice to reach m-orphan (index 2: m-1, m-3, m-orphan) *)
@@ -1986,7 +1986,7 @@ let test_multi_diagram_cycle_and_world_graph () =
       |> Knowledge_store.set_tab Nav.Knowledge_memory
       |> Knowledge_memory_store.apply_world_memory ~observed_at:now0 wm
     in
-    fst (Update_nav.switch_workspace { m_init with knowledge } Nav.Knowledge)
+    fst (Nav_jump.switch_workspace { m_init with knowledge } Nav.Knowledge)
   in
   let m_w_open, w_cmds =
     Update.step ~now:now0 m_world (Msg.Key_event (key_char "."))
@@ -2525,7 +2525,7 @@ let test_dot_without_selected_event_opens_nothing () =
          (obs (sample_facts ~keeper:"alpha"))
   in
   let m_knowledge, _ =
-    Update_nav.switch_workspace { m_init with knowledge } Nav.Knowledge
+    Nav_jump.switch_workspace { m_init with knowledge } Nav.Knowledge
   in
   List.iter
     (fun (label, subview) ->

@@ -66,28 +66,28 @@ let rec execute_slash ~now (m : Model.t) cmd =
   match cmd with
   | Slash.Discord_reply ->
       Update_slash_chat.discord_reply ~now m
-  | Slash.Pulse -> Update_nav.switch_workspace m Nav.Pulse
-  | Slash.Work -> Update_nav.switch_workspace m Nav.Work
-  | Slash.Knowledge -> Update_nav.switch_workspace m Nav.Knowledge
-  | Slash.Keepers -> Update_nav.switch_workspace m Nav.Keepers
-  | Slash.Runtime -> Update_nav.switch_workspace m Nav.Runtime
-  | Slash.Infra -> Update_nav.switch_workspace m Nav.Infra
-  | Slash.Keeper None -> Update_nav.open_palette m Model.Palette_keepers
+  | Slash.Pulse -> Nav_jump.switch_workspace m Nav.Pulse
+  | Slash.Work -> Nav_jump.switch_workspace m Nav.Work
+  | Slash.Knowledge -> Nav_jump.switch_workspace m Nav.Knowledge
+  | Slash.Keepers -> Nav_jump.switch_workspace m Nav.Keepers
+  | Slash.Runtime -> Nav_jump.switch_workspace m Nav.Runtime
+  | Slash.Infra -> Nav_jump.switch_workspace m Nav.Infra
+  | Slash.Keeper None -> Palette_search.open_palette m Model.Palette_keepers
   | Slash.Keeper (Some name) ->
-      Update_nav.jump_to_keeper ~preserve_return:false ~tab:Nav.Keeper_chat m
+      Nav_jump.jump_to_keeper ~preserve_return:false ~tab:Nav.Keeper_chat m
         name
   | Slash.Model -> open_models m
-  | Slash.Config None -> Update_nav.open_global_settings m
+  | Slash.Config None -> Nav_open.open_global_settings m
   | Slash.Config (Some query) ->
-      Update_nav.open_global_settings ~search_query:query m
-  | Slash.Account -> Update_nav.open_overlay m Nav.Account
+      Nav_open.open_global_settings ~search_query:query m
+  | Slash.Account -> Nav_open.open_overlay m Nav.Account
   | Slash.Incidents ->
       let incidents =
         m.incidents |> Incidents.reset_view |> Incidents.mark_all_read
       in
-      Update_nav.open_overlay { m with incidents } Nav.Incidents
-  | Slash.Jump -> Update_nav.teleport_blocked ~now m
-  | Slash.Voice -> Update_nav.toggle_voice ~now m
+      Nav_open.open_overlay { m with incidents } Nav.Incidents
+  | Slash.Jump -> Attention_answers.teleport_blocked ~now m
+  | Slash.Voice -> Voice_toggle.toggle_voice ~now m
   | Slash.Attach raw_path -> Update_slash_chat.attach ~now m raw_path
   | Slash.Detach which -> Update_slash_chat.detach ~now m which
   | Slash.Paste_image ->
@@ -95,7 +95,7 @@ let rec execute_slash ~now (m : Model.t) cmd =
   | Slash.Play arg_opt -> Update_slash_chat.play ~now m arg_opt
   | Slash.Stop -> (m, [ Cmd.Stop_media_playback ])
   | Slash.Page { page; target } -> Update_slash_chat.page ~now m ~page ~target
-  | Slash.Btw prompt -> Update_nav.start_btw_query ~now ~prompt m
+  | Slash.Btw prompt -> Chat_submit.start_btw_query ~now ~prompt m
   | Slash.Wake arg -> (
       match resolve_slash_lifecycle_keeper m arg with
       | Some name -> dispatch_keeper_smart_wake ~now ~name m
@@ -117,9 +117,9 @@ let rec execute_slash ~now (m : Model.t) cmd =
       | Some name -> dispatch_keeper_shutdown ~now ~name m
       | None -> missing_lifecycle_keeper_usage ~now ~cmd:"/down" m)
   | Slash.Queue ->
-      Update_nav.open_overlay m (Nav.Queue_context Nav.Drawer_queue)
+      Nav_open.open_overlay m (Nav.Queue_context Nav.Drawer_queue)
   | Slash.Context ->
-      Update_nav.open_overlay m (Nav.Queue_context Nav.Drawer_context)
+      Nav_open.open_overlay m (Nav.Queue_context Nav.Drawer_context)
   | Slash.Ctl { action; target } -> Update_slash_keeper.ctl ~now m ~action ~target
   | Slash.Gate gate_act -> Update_slash_keeper.gate ~now m gate_act
   | Slash.Exec { tool_name; args_json } -> Update_slash_keeper.exec ~now m ~tool_name ~args_json
@@ -136,7 +136,7 @@ let rec execute_slash ~now (m : Model.t) cmd =
       Update_slash_chat.theme ~now m opt
   | Slash.Lang opt ->
       Update_slash_chat.lang ~now m opt
-  | Slash.Help -> Update_nav.open_overlay m Nav.Help
+  | Slash.Help -> Nav_open.open_overlay m Nav.Help
   | Slash.Restart -> (m, [ Cmd.Restart_tui ])
   | Slash.Quit -> (m, [ Cmd.Quit Exit_reason.Quit_key ])
   | Slash.Music action ->
@@ -340,10 +340,10 @@ and submit_composer ~now ~mode (m : Model.t) =
               in
               ({ sent with drafts }, cmds))
         | None ->
-        match Update_nav.resolve_target_keeper m with
+        match Model.target_keeper m with
         | None ->
             let opened, cmds =
-              Update_nav.open_palette m Model.Palette_keepers
+              Palette_search.open_palette m Model.Palette_keepers
             in
             ( Model.with_toast ~now ~level:Model.Toast_warning
                 (Say.make ~ko:"대상 키퍼를 먼저 선택하세요"
@@ -375,18 +375,18 @@ and submit_composer ~now ~mode (m : Model.t) =
               else
                 match mode with
                 | Drafts.Mode_steer -> (
-                    match Update_nav.resolve_steer ~keeper m with
-                    | Update_nav.Steer_own { control_token; operation_id } ->
+                    match Chat_submit.resolve_steer ~keeper m with
+                    | Chat_submit.Steer_own { control_token; operation_id } ->
                         ( Drafts.Mode_steer
                         , Wire_fleet.Steer { control_token; operation_id }
                         , None )
-                    | Update_nav.Steer_autonomous_turn
+                    | Chat_submit.Steer_autonomous_turn
                         { control_token; interrupt_token } ->
                         ( Drafts.Mode_steer
                         , Wire_fleet.Steer_autonomous_turn
                             { control_token; interrupt_token }
                         , None )
-                    | Update_nav.Steer_refused refusal ->
+                    | Chat_submit.Steer_refused refusal ->
                         (Drafts.Mode_follow_up, Wire_fleet.Follow_up, Some refusal))
                 | Drafts.Mode_follow_up ->
                     (Drafts.Mode_follow_up, Wire_fleet.Follow_up, None)
@@ -411,26 +411,26 @@ and submit_composer ~now ~mode (m : Model.t) =
                 in
                 let fleet = Fleet_transcript_view.reset_chat_scroll fleet0 in
                 let cmd =
-                  Update_nav.build_chat_submit_cmd m tx ~mode:wire_mode
+                  Chat_submit.build_chat_submit_cmd m tx ~mode:wire_mode
                     ~is_btw:false
                 in
                 let sent = { m with drafts = drafts2; fleet } in
                 let sent =
                   match steer_refusal with
                   | None -> sent
-                  | Some Update_nav.Steer_turn_not_cuttable ->
+                  | Some Chat_submit.Steer_turn_not_cuttable ->
                       Model.with_toast ~now ~level:Model.Toast_warning
                         (Say.make
                            ~ko:"남이 보낸 요청이나 정리 작업이 돌고 있어서 끊지 않고 대기열에 넣었습니다"
                            ~en:"Another client's request or a maintenance run holds the Keeper: your message is queued, nothing was cut")
                         sent
-                  | Some Update_nav.Steer_no_turn_row ->
+                  | Some Chat_submit.Steer_no_turn_row ->
                       Model.with_toast ~now ~level:Model.Toast_warning
                         (Say.make
                            ~ko:"턴 목록에 도는 턴이 아직 없어서 끊지 않고 대기열에 넣었습니다"
                            ~en:"The turn list shows no running turn yet: your message is queued, nothing was cut")
                         sent
-                  | Some Update_nav.Steer_no_control_token ->
+                  | Some Chat_submit.Steer_no_control_token ->
                       Model.with_toast ~now ~level:Model.Toast_warning
                         (Say.make
                            ~ko:"Steer 토큰을 아직 받지 못해서 끊지 않고 대기열에 넣었습니다"
@@ -442,48 +442,48 @@ and submit_composer ~now ~mode (m : Model.t) =
 and confirm_palette ~now (m : Model.t) =
   match m.palette.mode with
   | Model.Palette_commands -> (
-      let items = Update_nav.palette_entries m in
+      let items = Palette_search.palette_entries m in
       match
         List.nth_opt items
-          (Update_nav.clamp_index (List.length items) m.palette.selected)
+          (Text_util.clamp_index (List.length items) m.palette.selected)
       with
       | None -> ({ m with nav = { m.nav with overlay = None } }, [])
       | Some entry -> (
           let m_closed = { m with nav = { m.nav with overlay = None } } in
           match entry.action with
-          | Update_nav.Pal_keymap_action act -> execute_action ~now m_closed act
-          | Update_nav.Pal_keeper_lifecycle { keeper; op } -> (
+          | Palette_search.Pal_keymap_action act -> execute_action ~now m_closed act
+          | Palette_search.Pal_keeper_lifecycle { keeper; op } -> (
               match op with
-              | Update_nav.Op_wake_or_online ->
+              | Palette_search.Op_wake_or_online ->
                   dispatch_keeper_smart_wake ~now ~name:keeper m_closed
-              | Update_nav.Op_pause ->
+              | Palette_search.Op_pause ->
                   dispatch_keeper_pause ~now ~name:keeper m_closed
-              | Update_nav.Op_resume ->
+              | Palette_search.Op_resume ->
                   dispatch_keeper_resume ~now ~name:keeper m_closed
-              | Update_nav.Op_shutdown ->
+              | Palette_search.Op_shutdown ->
                   open_keeper_lifecycle_modal m_closed ~keeper
                     ~default_action:"shutdown")
-          | Update_nav.Pal_menu_target target ->
-              Update_nav.navigate_menu_target m_closed target
-          | Update_nav.Pal_dive_keeper name ->
-              Update_nav.jump_to_keeper ~preserve_return:true
+          | Palette_search.Pal_menu_target target ->
+              Nav_open.navigate_menu_target m_closed target
+          | Palette_search.Pal_dive_keeper name ->
+              Nav_jump.jump_to_keeper ~preserve_return:true
                 ~tab:Nav.Keeper_chat m_closed name
-          | Update_nav.Pal_select_company company ->
+          | Palette_search.Pal_select_company company ->
               let fleet = Fleet_roster.set_filter company m_closed.fleet in
-              Update_nav.switch_workspace { m_closed with fleet } Nav.Keepers
-          | Update_nav.Pal_dive_goal id ->
-              Update_nav.jump_to_goal ~zoomed:true ~return_from:m_closed m_closed
+              Nav_jump.switch_workspace { m_closed with fleet } Nav.Keepers
+          | Palette_search.Pal_dive_goal id ->
+              Nav_jump.jump_to_goal ~zoomed:true ~return_from:m_closed m_closed
                 id
-          | Update_nav.Pal_dive_task id ->
-              Update_nav.jump_to_task ~zoomed:true ~return_from:m_closed m_closed
+          | Palette_search.Pal_dive_task id ->
+              Nav_jump.jump_to_task ~zoomed:true ~return_from:m_closed m_closed
                 id
-          | Update_nav.Pal_dive_thread id ->
-              Update_nav.jump_to_knowledge_thread ~return_from:m_closed m_closed
+          | Palette_search.Pal_dive_thread id ->
+              Nav_jump.jump_to_knowledge_thread ~return_from:m_closed m_closed
                 id
-          | Update_nav.Pal_dive_wiki slug ->
-              Update_nav.jump_to_knowledge_wiki ~return_from:m_closed m_closed
+          | Palette_search.Pal_dive_wiki slug ->
+              Nav_jump.jump_to_knowledge_wiki ~return_from:m_closed m_closed
                 slug
-          | Update_nav.Pal_dive_sandbox keeper ->
+          | Palette_search.Pal_dive_sandbox keeper ->
               let infra =
                 m_closed.infra
                 |> Infra_store.set_tab Nav.Infra_sandboxes
@@ -506,27 +506,27 @@ and confirm_palette ~now (m : Model.t) =
                          };
                      })
               in
-              Update_nav.jump_to_workspace ~pane_index:1 ~zoomed
+              Nav_jump.jump_to_workspace ~pane_index:1 ~zoomed
                 ~return_from:m_closed m' Nav.Infra
-          | Update_nav.Pal_open_infra_sandboxes pool ->
+          | Palette_search.Pal_open_infra_sandboxes pool ->
               let infra =
                 m_closed.infra
                 |> Infra_store.set_tab Nav.Infra_sandboxes
                 |> Infra_store.set_filter pool
               in
-              Update_nav.switch_workspace { m_closed with infra } Nav.Infra
-          | Update_nav.Pal_open_setting { full_key; tab } ->
+              Nav_jump.switch_workspace { m_closed with infra } Nav.Infra
+          | Palette_search.Pal_open_setting { full_key; tab } ->
               let config =
                 m_closed.config
                 |> Config_store.set_target Wire_config.Target_runtime
                 |> Config_store.set_tab tab
                 |> Config_store.set_search_query full_key
               in
-              Update_nav.open_overlay { m_closed with config }
+              Nav_open.open_overlay { m_closed with config }
                 (Nav.Settings config.active_tab)
-          | Update_nav.Pal_slash_spec spec ->
+          | Palette_search.Pal_slash_spec spec ->
               if Slash.equal_command_id spec.id Slash.Cmd_btw then
-                Update_nav.open_inline_modal m_closed Nav.Btw_query
+                Nav_forms.open_inline_modal m_closed Nav.Btw_query
               else if Slash.equal_command_id spec.id Slash.Cmd_ctl then
                 let drafts =
                   m_closed.drafts |> Drafts.set_current_text "/ctl "
@@ -540,7 +540,7 @@ and confirm_palette ~now (m : Model.t) =
                 in
                 ({ m_closed with drafts }, [])
               else if Slash.equal_command_id spec.id Slash.Cmd_exec then
-                Update_nav.open_inline_modal m_closed
+                Nav_forms.open_inline_modal m_closed
                   (Nav.Tool_execute_form
                      { tool_name = None; args_json = "{}" })
               else if Slash.equal_command_id spec.id Slash.Cmd_skill then
@@ -574,10 +574,10 @@ and confirm_palette ~now (m : Model.t) =
                 | Ok parsed -> execute_slash ~now m_closed parsed
                 | Error _ -> (m_closed, [])))
   | Model.Palette_discord_replies { workspace; _ } ->
-      let sources = Update_nav.palette_discord_sources m in
+      let sources = Palette_search.palette_discord_sources m in
       (match List.nth_opt sources m.palette.selected with
        | Some { target = { keeper; chat_id; origin }; _ } ->
-           Update_nav.open_inline_modal m
+           Nav_forms.open_inline_modal m
              (Nav.Discord_reply_form
                 { keeper; chat_id; guild_id = origin.guild_id;
                   channel_id = origin.channel_id; message_id = origin.original_message_id;
@@ -585,32 +585,32 @@ and confirm_palette ~now (m : Model.t) =
                   workspace_masc_root = workspace.masc_root })
        | None -> (m, []))
   | Model.Palette_keepers -> (
-      let items = Update_nav.palette_filtered_keepers m in
+      let items = Palette_search.palette_filtered_keepers m in
       match
         List.nth_opt items
-          (Update_nav.clamp_index (List.length items) m.palette.selected)
+          (Text_util.clamp_index (List.length items) m.palette.selected)
       with
       | None -> ({ m with nav = { m.nav with overlay = None } }, [])
       | Some k ->
           let m_closed = { m with nav = { m.nav with overlay = None } } in
-          Update_nav.jump_to_keeper ~preserve_return:true ~tab:Nav.Keeper_chat
+          Nav_jump.jump_to_keeper ~preserve_return:true ~tab:Nav.Keeper_chat
             m_closed k.name)
 
 and execute_action ~now (m : Model.t) action =
   match action with
-  | Keymap.Switch_workspace ws -> Update_nav.switch_workspace m ws
+  | Keymap.Switch_workspace ws -> Nav_jump.switch_workspace m ws
   | Keymap.Toggle_sidebar ->
       Update_action_focus.toggle_sidebar ~now m
   | Keymap.Sub_tab dir ->
       if Model.sidebar_has_focus m then (m, [])
-      else Update_nav.cycle_sub_tab m dir
+      else Nav_tabs.cycle_sub_tab m dir
   | Keymap.Cycle_focus_pane dir -> Update_action_focus.cycle_focus_pane ~now m dir
   | Keymap.Focus_composer -> Update_action_focus.focus_composer m
   | Keymap.Focus_filter -> Update_action_focus.focus_filter m
   | Keymap.Dive_selected -> Update_action_focus.dive_selected ~now m
   | Keymap.Confirm_selected -> (
       if Model.sidebar_has_focus m then
-        Update_nav.activate_sidebar_cursor m
+        Nav_open.activate_sidebar_cursor m
       else if Option.is_none m.nav.overlay && Drafts.is_focused m.drafts then
         submit_composer ~now ~mode:Drafts.Mode_follow_up m
       else
@@ -696,7 +696,7 @@ and execute_action ~now (m : Model.t) action =
                   | None -> (m_next, [])
                   | Some md -> (
                       match Model.ask_modal_build_answers md with
-                      | Ok _ -> Update_nav.submit_ask_modal ~now m_next
+                      | Ok _ -> Attention_answers.submit_ask_modal ~now m_next
                       | Error next_unanswered ->
                           ( {
                               m_next with
@@ -831,7 +831,7 @@ and execute_action ~now (m : Model.t) action =
         | Some (Nav.Queue_context Nav.Drawer_context) -> (
             match active_keeper_for_context m with
             | Some name ->
-                Update_nav.jump_to_keeper ~preserve_return:true
+                Nav_jump.jump_to_keeper ~preserve_return:true
                   ~tab:Nav.Keeper_trace
                   ~trace_section:Keeper_context_store.Trace_context m name
             | None -> (m, []))
@@ -840,23 +840,23 @@ and execute_action ~now (m : Model.t) action =
             | Nav.Help
             | Nav.System_gate _ ) ->
             (m, [])
-        | None -> Update_nav.dive_selected m)
+        | None -> Nav_enter.dive_selected m)
   | Keymap.Pop_back_or_close -> Update_action_focus.pop_back_or_close ~now m
-  | Keymap.Open_settings -> Update_nav.open_global_settings m
+  | Keymap.Open_settings -> Nav_open.open_global_settings m
   | Keymap.Open_account -> Update_action_focus.open_account m
-  | Keymap.Teleport_blocked -> Update_nav.teleport_blocked ~now m
+  | Keymap.Teleport_blocked -> Attention_answers.teleport_blocked ~now m
   | Keymap.Open_incidents ->
       let incidents =
         m.incidents |> Incidents.reset_view |> Incidents.mark_all_read
       in
-      Update_nav.open_overlay { m with incidents } Nav.Incidents
-  | Keymap.Voice_ptt_toggle -> Update_nav.toggle_voice ~now m
-  | Keymap.Fast_approve_top -> Update_nav.fast_approve_top ~now m
-  | Keymap.Fast_deny_top -> Update_nav.fast_deny_top ~now m
+      Nav_open.open_overlay { m with incidents } Nav.Incidents
+  | Keymap.Voice_ptt_toggle -> Voice_toggle.toggle_voice ~now m
+  | Keymap.Fast_approve_top -> Attention_answers.fast_approve_top ~now m
+  | Keymap.Fast_deny_top -> Attention_answers.fast_deny_top ~now m
   | Keymap.Ask_select_choice choice_1based -> Update_action_requests.ask_select_choice ~now m choice_1based
   | Keymap.Open_help -> Update_action_focus.open_help m
-  | Keymap.Open_palette -> Update_nav.open_palette m Model.Palette_commands
-  | Keymap.Open_keeper_switcher -> Update_nav.open_palette m Model.Palette_keepers
+  | Keymap.Open_palette -> Palette_search.open_palette m Model.Palette_commands
+  | Keymap.Open_keeper_switcher -> Palette_search.open_palette m Model.Palette_keepers
   | Keymap.Open_model_switcher -> open_models m
   | Keymap.Toggle_tool_details ->
       let in_memory_surface =
@@ -864,7 +864,7 @@ and execute_action ~now (m : Model.t) action =
         && Option.is_some (Memory_diagram.active_memory_scope_rect m)
       in
       if in_memory_surface then
-        Update_nav.open_memory_diagram ~now
+        Memory_diagram_open.open_memory_diagram ~now
           ~kind:Knowledge_state.Diagram_formation_tree m
       else apply_slash_tools ~now None m
   | Keymap.Open_queue_context -> Update_action_focus.open_queue_context m
@@ -996,7 +996,7 @@ and execute_action ~now (m : Model.t) action =
               | Nav.Knowledge -> (
                   match m.knowledge.active_tab with
                   | Nav.Knowledge_board ->
-                      Update_nav.open_inline_modal m Nav.Board_new_post
+                      Nav_forms.open_inline_modal m Nav.Board_new_post
                   | Nav.Knowledge_artifacts
                     when Model.is_artifact_doc_search_active m
                          && not
@@ -1013,9 +1013,9 @@ and execute_action ~now (m : Model.t) action =
                   match m.work.active_tab with
                   | Nav.Work_pipeline -> open_goal_upsert_modal m ()
                   | Nav.Work_tasks ->
-                      Update_nav.open_inline_modal m Nav.Task_create_form
+                      Nav_forms.open_inline_modal m Nav.Task_create_form
                   | Nav.Work_schedules ->
-                      Update_nav.open_schedule_form_populated m
+                      Nav_forms.open_schedule_form_populated m
                   | Nav.Work_harness ->
                       open_harness_overrule_for_selected ~verdict:Wire_verification.Harness_reject ~now m
                   | Nav.Work_inbox | Nav.Work_candle_scorecard ->
@@ -1039,7 +1039,7 @@ and execute_action ~now (m : Model.t) action =
                       | Runtime_store.Tools_prompts_presets -> (
                           match m.runtime.pp_section with
                           | Runtime_store.Sec_presets ->
-                              Update_nav.open_inline_modal m
+                              Nav_forms.open_inline_modal m
                                 Nav.Preset_create_form
                           | Runtime_store.Sec_prompts
                           | Runtime_store.Sec_params
@@ -1056,7 +1056,7 @@ and execute_action ~now (m : Model.t) action =
               | Nav.Infra -> (
                   match m.infra.active_tab with
                   | Nav.Infra_repos_changes ->
-                      Update_nav.open_inline_modal m Nav.Repo_add_form
+                      Nav_forms.open_inline_modal m Nav.Repo_add_form
                   | Nav.Infra_sandboxes
                   | Nav.Infra_code
                   | Nav.Infra_activity_logs ->
@@ -1068,9 +1068,9 @@ and execute_action ~now (m : Model.t) action =
                     |> Config_store.set_tab Nav.Settings_keepers_companies
                     |> Config_store.begin_edit_new_keeper_name
                   in
-                  Update_nav.open_overlay { m with config }
+                  Nav_open.open_overlay { m with config }
                     (Nav.Settings Nav.Settings_keepers_companies)
-              | Nav.Pulse -> Update_nav.open_inline_modal m Nav.Board_new_post)))
+              | Nav.Pulse -> Nav_forms.open_inline_modal m Nav.Board_new_post)))
   | Keymap.Refresh when Option.is_some m.work.memory_scene -> Memory_scene_view.retry m
   | Keymap.Refresh ->
       Update_action_requests.refresh ~now m
@@ -1079,11 +1079,11 @@ and execute_action ~now (m : Model.t) action =
   | Keymap.Toggle_zoom ->
       if Model.sidebar_has_focus m then (m, [])
       else if not (Model.can_zoom_current_view m) then
-        if m.nav.zoomed then (Update_nav.unzoom_view m, []) else (m, [])
+        if m.nav.zoomed then (Nav_enter.unzoom_view m, []) else (m, [])
       else
-        let next, _, cmds = Update_nav.toggle_zoom_view m in
+        let next, _, cmds = Nav_enter.toggle_zoom_view m in
         if Option.is_some (Memory_diagram.active_diagram next) then
-          Update_nav.refresh_open_memory_diagram ~now next
+          Memory_diagram_open.refresh_open_memory_diagram ~now next
         else (next, cmds)
   | (Keymap.Cycle_memory_view | Keymap.Cycle_view_mode)
     when Option.is_some (Model.personal_memory_focused m) ->
@@ -1128,7 +1128,7 @@ and execute_action ~now (m : Model.t) action =
   | Keymap.Reset_pane_sizes ->
       Update_action_views.reset_pane_sizes ~now m
   | Keymap.Cycle_doc_tab dir -> Update_action_views.cycle_doc_tab m dir
-  | Keymap.Close_doc_tab -> Update_nav.close_knowledge_doc_tab m
+  | Keymap.Close_doc_tab -> Nav_tabs.close_knowledge_doc_tab m
   | Keymap.Step_context_item dir -> Update_action_views.step_context_item ~now m dir
   | Keymap.Find_or_show_facts -> Update_action_requests.find_or_show_facts m
   | Keymap.Upvote_board_target -> Update_action_views.upvote_on_board ~now m
@@ -1145,7 +1145,7 @@ and execute_action ~now (m : Model.t) action =
                   String.equal v.request_id req_id)
                 (Work_store.verifications_list m.work)
             with
-            | Some v -> Update_nav.reject_verification_request ~now m v
+            | Some v -> Work_decisions.reject_verification_request ~now m v
             | None ->
                 ( Model.with_toast ~now ~level:Model.Toast_info
                     (Say.make ~ko:"검증 요청을 찾을 수 없습니다"
@@ -1166,14 +1166,14 @@ and execute_action ~now (m : Model.t) action =
                       && Model.work_pipeline_verifs_visible m
                     then
                       match Work_store.selected_verification m.work with
-                      | Some v -> Update_nav.reject_verification_request ~now m v
+                      | Some v -> Work_decisions.reject_verification_request ~now m v
                       | None -> (m, [])
                     else if
                       m.nav.pane_index = 1
                       && Model.work_pipeline_has_linked_card m
                     then
                       ( Model.with_toast ~now ~level:Model.Toast_warning
-                          (Update_nav.hidden_verif_toast_msg m)
+                          (Work_scroll_limits.hidden_verif_toast_msg m)
                           m
                       , [] )
                     else
@@ -1183,7 +1183,7 @@ and execute_action ~now (m : Model.t) action =
                 | Nav.Work_tasks -> (
                     match Work_store.selected_task m.work with
                     | Some tk ->
-                        Update_nav.open_inline_modal m (Nav.Task_cancel tk.id)
+                        Nav_forms.open_inline_modal m (Nav.Task_cancel tk.id)
                     | None -> (m, []))
                 | Nav.Work_harness ->
                     open_harness_overrule_for_selected ~verdict:Wire_verification.Harness_reject ~now m
@@ -1392,7 +1392,7 @@ and execute_action ~now (m : Model.t) action =
                       "{" ^ String.concat ", " fields ^ "}"
                   | Some _ | None -> "{}"
                 in
-                Update_nav.open_inline_modal m
+                Nav_forms.open_inline_modal m
                   (Nav.Tool_execute_form
                      { tool_name = Some tool_name; args_json = skeleton })
             | Some (Nav.Skill_inspector ref_s) ->
@@ -1423,7 +1423,7 @@ and execute_action ~now (m : Model.t) action =
                              (Wire_config.Target_keeper name)
                         |> Config_store.set_tab Nav.Settings_sandbox_ssh
                       in
-                      Update_nav.open_overlay { m with config }
+                      Nav_open.open_overlay { m with config }
                         (Nav.Settings Nav.Settings_sandbox_ssh)
                   | None -> (m, []))
                 else if
@@ -1440,7 +1440,7 @@ and execute_action ~now (m : Model.t) action =
                              (Wire_config.Target_keeper name)
                         |> Config_store.set_tab Nav.Settings_keepers_companies
                       in
-                      Update_nav.open_overlay { m with config }
+                      Nav_open.open_overlay { m with config }
                         (Nav.Settings Nav.Settings_keepers_companies)
                   | None -> (m, []))
                 else if
@@ -1472,7 +1472,7 @@ and execute_action ~now (m : Model.t) action =
                   && m.nav.pane_index = 0
                   && not (Model.is_zoomed_active m)
                 then
-                  Update_nav.open_inline_modal m
+                  Nav_forms.open_inline_modal m
                     (Nav.Addon_decl_form
                        { file_name = "addon.toml"; mode = `Create; expected_source_revision = None })
                 else if
@@ -1535,7 +1535,7 @@ and execute_action ~now (m : Model.t) action =
                 then (
                   match Runtime_store.selected_addon_instance m.runtime with
                   | Some inst ->
-                      Update_nav.open_inline_modal m
+                      Nav_forms.open_inline_modal m
                         (Nav.Addon_invoke_action
                            {
                              instance_id = inst.instance_id;
@@ -1558,7 +1558,7 @@ and execute_action ~now (m : Model.t) action =
                     |> Config_store.set_target Wire_config.Target_runtime
                     |> Config_store.set_tab Nav.Settings_voice_integrations
                   in
-                  Update_nav.open_overlay { m with config }
+                  Nav_open.open_overlay { m with config }
                     (Nav.Settings Nav.Settings_voice_integrations)
                 else if
                   Nav.equal_workspace m.nav.workspace Nav.Work
@@ -1571,7 +1571,7 @@ and execute_action ~now (m : Model.t) action =
                     |> Config_store.set_target Wire_config.Target_runtime
                     |> Config_store.set_tab Nav.Settings_board_memory_candle
                   in
-                  Update_nav.open_overlay { m with config }
+                  Nav_open.open_overlay { m with config }
                     (Nav.Settings Nav.Settings_board_memory_candle)
                 else if
                   Nav.equal_workspace m.nav.workspace Nav.Infra
@@ -1594,7 +1594,7 @@ and execute_action ~now (m : Model.t) action =
                          |> Config_store.set_target target
                          |> Config_store.set_tab Nav.Settings_sandbox_ssh
                        in
-                       Update_nav.open_overlay { m with config }
+                       Nav_open.open_overlay { m with config }
                          (Nav.Settings Nav.Settings_sandbox_ssh))
                 else (m, [])))
   | Keymap.Configure_provider_key -> Update_action_requests.configure_provider_key m

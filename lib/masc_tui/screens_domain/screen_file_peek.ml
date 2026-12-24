@@ -44,7 +44,7 @@ let draw_code_rows ~grid ~vis ~theme ~focused ~target_line ~skip ~language conte
           (Code_lexer.draw_row ~clip:row_rect grid ~x:(body_x + lnum_w) ~y
              ~max_w:code_w ~theme ~bg:(Color.of_rgb row_bg_rgb) segments)
       end)
-    (Store_scroll.drop skip rows)
+    (List.drop skip rows)
 
 let draw_wrapped_rows ~grid ~(vis : Rect.t) ~theme ~focused ~target_line ~skip display_lines =
   let rail_offset = 2 in
@@ -55,7 +55,7 @@ let draw_wrapped_rows ~grid ~(vis : Rect.t) ~theme ~focused ~target_line ~skip d
   List.iter
     (fun (num_opt, _) ->
       match num_opt with Some n -> last_line_num := n | None -> ())
-    (H.safe_take skip display_lines);
+    (List.take skip display_lines);
   List.iteri
     (fun i (num_opt, text) ->
       (match num_opt with Some n -> last_line_num := n | None -> ());
@@ -89,7 +89,7 @@ let draw_wrapped_rows ~grid ~(vis : Rect.t) ~theme ~focused ~target_line ~skip d
                   ~bg:row_bg)
              text)
       end)
-    (Store_scroll.drop skip display_lines)
+    (List.drop skip display_lines)
 
 
 let render ~(peek : Nav.file_peek) ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
@@ -157,7 +157,7 @@ let render ~(peek : Nav.file_peek) ~(model : Model.t) ~cache ~(rect : Rect.t) gr
                      ~max_w:content.w ~style:(H.whisper_style ~theme ()) text)
               in
               if wrapped then begin
-                let rows = Update_nav.file_peek_display_lines ~width:content.w
+                let rows = Inspector_lines.file_peek_display_lines ~width:content.w
                     ~wrapped:true file.content in
                 draw_header (Printf.sprintf "[%s] %d %s" badge (List.length rows) rows_label);
                 if not (Rect.is_empty vis) then
@@ -218,7 +218,7 @@ let render ~(peek : Nav.file_peek) ~(model : Model.t) ~cache ~(rect : Rect.t) gr
                             Markdown.draw_line grid
                               ~rect:(Rect.make ~x:vis.x ~y ~w:vis.w ~h:1)
                               line)
-                        (Store_scroll.drop bounded_skip md_lines);
+                        (List.drop bounded_skip md_lines);
                       n
                   in
                   draw_header
@@ -246,7 +246,7 @@ let render ~(peek : Nav.file_peek) ~(model : Model.t) ~cache ~(rect : Rect.t) gr
                                 (H.put_clipped ~grid ~clip:vis ~x:vis.x ~y
                                    ~max_w:vis.w ~style:(Typography.primary theme)
                                    line))
-                          (Store_scroll.drop bounded_skip tab_rows)
+                          (List.drop bounded_skip tab_rows)
                     | Error failure ->
                         let total =
                           List.length (String.split_on_char '\n' file.content)

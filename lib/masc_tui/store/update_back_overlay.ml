@@ -12,7 +12,7 @@ let close_and_sync ~overlay ~return_overlay (m : Model.t) =
       config = Config_store.cancel_edit_field m.config;
       inline_modal = None;
     }
-    |> Update_nav.sync_config_for_keeper_view
+    |> Nav_jump.sync_config_for_keeper_view
   in
   let cmds =
     if Config_store.equal_config_target m.config.target closed.config.target

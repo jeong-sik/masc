@@ -1,0 +1,49 @@
+open Masc_tui_core
+
+let clear_btw_if_leaving (m : Model.t) drafts =
+  if Option.exists (Nav.equal_overlay (Nav.Inline_action Nav.Btw_query)) m.nav.overlay then
+    Drafts.clear_btw drafts
+  else drafts
+
+let close_drawer_if_floating (m : Model.t) =
+  if Model.sidebar_drawer_open m then None else m.nav.sidebar_open
+
+let exit_sidebar_focus (m : Model.t) =
+  {
+    m with
+    nav =
+      {
+        m.nav with
+        sidebar_focused = false;
+        sidebar_open = close_drawer_if_floating m;
+      };
+  }
+
+let sidebar_inner_height (m : Model.t) =
+  match Model.sidebar_rect m with
+  | Some sr -> Int.max 1 (sr.h - 2)
+  | None -> Int.max 1 (Model.inner_body_height m - 2)
+
+let enter_sidebar_focus (m : Model.t) =
+  let cursor = Nav.menu_item_index (Model.active_menu_target m) in
+  let inner_h = sidebar_inner_height m in
+  let scroll =
+    Model.sidebar_viewport_start ~inner_h ~scroll:m.nav.sidebar_scroll ~cursor
+  in
+  {
+    m with
+    nav =
+      {
+        m.nav with
+        overlay = None;
+        filter_focused = false;
+        sidebar_focused = true;
+        sidebar_cursor = cursor;
+        sidebar_scroll = scroll;
+      };
+    drafts = m.drafts |> Drafts.set_focus false |> clear_btw_if_leaving m;
+    config = Config_store.cancel_edit_field m.config;
+    inline_modal = None;
+    ask_modal =
+      (if Model.has_preserved_ask_return m.nav then m.ask_modal else None);
+  }

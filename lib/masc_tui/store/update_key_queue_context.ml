@@ -6,7 +6,7 @@ let dispatch_queue_context_overlay_key ~now (m : Model.t)
   let norm = Keymap.replay_ime_event norm in
   match norm.key with
   | Keymap.Input.Char "n" when Update_key_text.is_printable_key norm ->
-      (match Update_nav.queue_run_next_target m with
+      (match Chat_submit.queue_run_next_target m with
        | None -> None
        | Some { keeper; request_id; interrupt_token; _ } ->
            let req = Cmd.Post_keeper_run_next { keeper; request_id; interrupt_token } in

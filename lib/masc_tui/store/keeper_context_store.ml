@@ -394,7 +394,7 @@ let selected_turn_entry ks =
   | None -> None
   | Some page ->
       let idx =
-        Store_scroll.clamp_index (List.length page.entries) ks.selected_turn_idx
+        Text_util.clamp_index (List.length page.entries) ks.selected_turn_idx
       in
       List.nth_opt page.entries idx
 
@@ -466,7 +466,7 @@ let selected_provider_part ks =
   | None -> None
   | Some mf ->
       let idx =
-        Store_scroll.clamp_index (List.length mf.parts) ks.selected_part_idx
+        Text_util.clamp_index (List.length mf.parts) ks.selected_part_idx
       in
       List.nth_opt mf.parts idx
 
@@ -476,7 +476,7 @@ let selected_prompt_block ks =
   | Some entry ->
       let blocks = entry.record.blocks in
       List.nth_opt blocks
-        (Store_scroll.clamp_index (List.length blocks) ks.selected_block_idx)
+        (Text_util.clamp_index (List.length blocks) ks.selected_block_idx)
 
 type block_text =
   | Block_text of string
@@ -877,7 +877,7 @@ let selected_tool_call ks =
   | None -> None
   | Some page ->
       let idx =
-        Store_scroll.clamp_index (List.length page.entries) ks.selected_call_idx
+        Text_util.clamp_index (List.length page.entries) ks.selected_call_idx
       in
       List.nth_opt page.entries idx
 
@@ -1118,7 +1118,7 @@ let step_turn ~keeper ~delta t =
         | Some page -> List.length page.entries
         | None -> 0
       in
-      let next_idx = Store_scroll.clamp_index total (ks.selected_turn_idx + delta) in
+      let next_idx = Text_util.clamp_index total (ks.selected_turn_idx + delta) in
       if Int.equal next_idx ks.selected_turn_idx then ks
       else
         reset_turn_scoped_slots
@@ -1149,7 +1149,7 @@ let move_part_selection ~keeper ~delta t =
         | Some mf -> List.length mf.parts
         | None -> 0
       in
-      let next_idx = Store_scroll.clamp_index total (ks.selected_part_idx + delta) in
+      let next_idx = Text_util.clamp_index total (ks.selected_part_idx + delta) in
       if Int.equal next_idx ks.selected_part_idx then ks
       else
         let next_ks = { ks with selected_part_idx = next_idx; scroll_offset = 0 } in
@@ -1167,7 +1167,7 @@ let move_block_selection ~keeper ~delta t =
         | None -> 0
       in
       let next_idx =
-        Store_scroll.clamp_index total (ks.selected_block_idx + delta)
+        Text_util.clamp_index total (ks.selected_block_idx + delta)
       in
       if Int.equal next_idx ks.selected_block_idx then ks
       else { ks with selected_block_idx = next_idx; scroll_offset = 0 })
@@ -1182,7 +1182,7 @@ let move_call_selection ~keeper ?(viewport_rows = 12) ~delta t =
         | None -> 0
       in
       let selected_call_idx =
-        Store_scroll.clamp_index total (ks.selected_call_idx + delta)
+        Text_util.clamp_index total (ks.selected_call_idx + delta)
       in
       let call_scroll_offset =
         Store_scroll.adjust_scroll ~viewport_rows ~scroll:ks.call_scroll_offset
@@ -1212,7 +1212,7 @@ let apply_turn_records ~observed_at ~keeper
     (fun ks ->
       let prev_ref = selected_turn_ref ks in
       let selected_turn_idx =
-        Store_scroll.clamp_index
+        Text_util.clamp_index
           (List.length page.Wire_turn_records.entries)
           ks.selected_turn_idx
       in
@@ -1248,7 +1248,7 @@ let apply_provider_input ~observed_at ~keeper ~turn_ref
       if not matches then ks
       else
         let selected_part_idx =
-          Store_scroll.clamp_index (List.length mf.parts) ks.selected_part_idx
+          Text_util.clamp_index (List.length mf.parts) ks.selected_part_idx
         in
         {
           ks with
@@ -1758,7 +1758,7 @@ let apply_tool_calls ~observed_at ~keeper page t =
   update_keeper ~keeper
     (fun ks ->
       let selected_call_idx =
-        Store_scroll.clamp_index
+        Text_util.clamp_index
           (List.length page.Wire_keeper_tool_calls.entries)
           ks.selected_call_idx
       in
@@ -2800,7 +2800,7 @@ let move_identity_selection ~keeper ~rows ?(max_scroll = 0) ~delta t =
     (fun ks ->
       match identity_row_index ~rows ks.identity_selected with
       | Some current ->
-          let next = Store_scroll.clamp_index (List.length rows) (current + delta) in
+          let next = Text_util.clamp_index (List.length rows) (current + delta) in
           {
             ks with
             identity_selected = List.nth_opt rows next;

@@ -104,7 +104,7 @@ let apply_paste ~now (m : Model.t) text =
                     (Int.min (String.length cur_val) m.nav.modal_edit_cursor)
                 in
                 Update_form_edit.edit_modal_field m modal
-                  (Update_nav.insert_at_cursor ~text:cur_val ~cursor:cur_pos ~insert:text)
+                  (Text_cursor.insert ~text:cur_val ~cursor:cur_pos text)
               in
               if Nav.equal_inline_action_kind modal.kind Nav.Board_new_post then
                 match Wire_attachment.resolve_local_media_file text with
@@ -122,7 +122,7 @@ let apply_paste ~now (m : Model.t) text =
               then
                 match Wire_attachment.resolve_local_media_file text with
                 | Some path ->
-                    Update_nav.attach_to_discord_reply ~now m modal
+                    Discord_reply_draft.attach_to_discord_reply ~now m modal
                       ~name:(Filename.basename path)
                       ~upload:(fun target ->
                         Cmd.Upload_attachment_file
@@ -148,8 +148,8 @@ let apply_paste ~now (m : Model.t) text =
           }
         , [] )
     | Some (Nav.Settings _ | Nav.Incidents | Nav.Help) when m.nav.filter_focused ->
-        let q = Update_nav.current_filter_query m ^ Update_key_text.strip_newlines text in
-        Update_nav.set_active_filter_query q m
+        let q = Nav_filter.current_filter_query m ^ Update_key_text.strip_newlines text in
+        Nav_filter.set_active_filter_query q m
     | Some Nav.Ask_answer -> (
         match m.ask_modal with
         | Some modal when modal.editing_free_text && not modal.submitting ->
@@ -174,9 +174,9 @@ let apply_paste ~now (m : Model.t) text =
         | Here next -> (next, [])
         | Not_here ->
         if m.nav.filter_focused then
-          let prev_q = Update_nav.current_filter_query m in
+          let prev_q = Nav_filter.current_filter_query m in
           let q = prev_q ^ Update_key_text.strip_newlines text in
-          let next_m, cmds = Update_nav.set_active_filter_query q m in
+          let next_m, cmds = Nav_filter.set_active_filter_query q m in
           let trimmed = String.trim next_m.knowledge.filter_query in
           let norm_next = String.lowercase_ascii trimmed in
           let norm_prev = String.lowercase_ascii (String.trim prev_q) in
@@ -223,7 +223,7 @@ let apply_paste ~now (m : Model.t) text =
           match Wire_attachment.resolve_local_media_file text with
           | Some path ->
               let keeper =
-                Option.value (Update_nav.resolve_target_keeper m)
+                Option.value (Model.target_keeper m)
                   ~default:(Drafts.target_keeper_key m.drafts)
               in
               let drafts =

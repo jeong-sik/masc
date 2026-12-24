@@ -237,15 +237,15 @@ let dispatch_settings_overlay_key ~now (m : Model.t)
   | Keymap.Input.Char "]" when Update_key_text.is_printable_key norm ->
       Some (Update_actions.execute_action ~now m (Keymap.Sub_tab Keymap.Next))
   | Keymap.Input.Char "1" when Update_key_text.is_printable_key norm ->
-      Some (Update_nav.select_settings_tab m Nav.Settings_general_ui)
+      Some (Nav_open.select_settings_tab m Nav.Settings_general_ui)
   | Keymap.Input.Char "2" when Update_key_text.is_printable_key norm ->
-      Some (Update_nav.select_settings_tab m Nav.Settings_keepers_companies)
+      Some (Nav_open.select_settings_tab m Nav.Settings_keepers_companies)
   | Keymap.Input.Char "3" when Update_key_text.is_printable_key norm ->
-      Some (Update_nav.select_settings_tab m Nav.Settings_sandbox_ssh)
+      Some (Nav_open.select_settings_tab m Nav.Settings_sandbox_ssh)
   | Keymap.Input.Char "4" when Update_key_text.is_printable_key norm ->
-      Some (Update_nav.select_settings_tab m Nav.Settings_voice_integrations)
+      Some (Nav_open.select_settings_tab m Nav.Settings_voice_integrations)
   | Keymap.Input.Char "5" when Update_key_text.is_printable_key norm ->
-      Some (Update_nav.select_settings_tab m Nav.Settings_board_memory_candle)
+      Some (Nav_open.select_settings_tab m Nav.Settings_board_memory_candle)
   | Keymap.Input.Char _
   | Keymap.Input.Enter
   | Keymap.Input.Backspace

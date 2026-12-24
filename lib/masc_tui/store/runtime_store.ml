@@ -404,10 +404,7 @@ let empty =
     filter_query = "";
   }
 
-let contains_ci = Store_scroll.contains_ci
 let adjust_grouped_scroll = Store_scroll.adjust_grouped_scroll
-let clamp_index = Store_scroll.clamp_index
-
 let set_tools_subview tools_subview t =
   {
     t with
@@ -469,7 +466,7 @@ let selected_tools_surface_keeper ~keeper_names t =
   let sorted = List.sort String.compare keeper_names in
   let len = List.length sorted in
   if len <= 0 then None
-  else List.nth_opt sorted (clamp_index len t.tools_surface_keeper_idx)
+  else List.nth_opt sorted (Text_util.clamp_index len t.tools_surface_keeper_idx)
 
 let step_tools_surface_keeper ~keeper_names ~delta t =
   let sorted = List.sort String.compare keeper_names in
@@ -715,14 +712,14 @@ let filtered_skill_surfaces t =
       else
         List.filter
           (fun (sf : Wire_runtime.skill_surface_entry) ->
-            contains_ci ~needle:q sf.reference
-            || contains_ci ~needle:q (Wire_runtime.skill_surface_kind_label sf.kind)
-            || Option.fold ~none:false ~some:(contains_ci ~needle:q) sf.summary)
+            Text_util.contains_ci ~needle:q sf.reference
+            || Text_util.contains_ci ~needle:q (Wire_runtime.skill_surface_kind_label sf.kind)
+            || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q) sf.summary)
           sk.surfaces
 
 let selected_skill_surface t =
   let xs = filtered_skill_surfaces t in
-  List.nth_opt xs (clamp_index (List.length xs) t.skill_selected_index)
+  List.nth_opt xs (Text_util.clamp_index (List.length xs) t.skill_selected_index)
 
 let find_skill_surface ~reference t =
   let needle = String.trim reference in
@@ -740,7 +737,7 @@ let find_skill_surface ~reference t =
       | None ->
           List.find_opt
             (fun (sf : Wire_runtime.skill_surface_entry) ->
-              contains_ci ~needle sf.reference)
+              Text_util.contains_ci ~needle sf.reference)
             sk.surfaces)
 
 (* A higher-priority source can replace a skill without changing its
@@ -762,7 +759,7 @@ let apply_skills ~observed_at snap t =
     { t with skills = Observed.settle (Observed.answer ~observed_at snap) t.skills }
   in
   let len = List.length (filtered_skill_surfaces base) in
-  let skill_selected_index = clamp_index len base.skill_selected_index in
+  let skill_selected_index = Text_util.clamp_index len base.skill_selected_index in
   let skill_scroll_offset =
     Int.min skill_selected_index (Int.max 0 base.skill_scroll_offset)
   in
@@ -861,9 +858,9 @@ let focus_prompts ~pp_customized_only ~filter_query
     let matches =
       List.filter
         (fun (p : Wire_runtime.prompt_item) ->
-          contains_ci ~needle:q p.key
-          || contains_ci ~needle:q p.category
-          || contains_ci ~needle:q p.description)
+          Text_util.contains_ci ~needle:q p.key
+          || Text_util.contains_ci ~needle:q p.category
+          || Text_util.contains_ci ~needle:q p.description)
         sorted
     in
     (matches, 0)
@@ -884,7 +881,7 @@ let filtered_prompts t =
 
 let selected_prompt_item t =
   let xs = filtered_prompts t in
-  List.nth_opt xs (clamp_index (List.length xs) t.pp_selected_index)
+  List.nth_opt xs (Text_util.clamp_index (List.length xs) t.pp_selected_index)
 
 let filtered_presets t =
   match Observed.to_option t.presets_listing with
@@ -895,12 +892,12 @@ let filtered_presets t =
       else
         List.filter
           (fun (p : Wire_runtime.preset_manifest) ->
-            contains_ci ~needle:q p.name || contains_ci ~needle:q p.description)
+            Text_util.contains_ci ~needle:q p.name || Text_util.contains_ci ~needle:q p.description)
           listing.presets
 
 let selected_preset_manifest t =
   let xs = filtered_presets t in
-  List.nth_opt xs (clamp_index (List.length xs) t.pp_selected_index)
+  List.nth_opt xs (Text_util.clamp_index (List.length xs) t.pp_selected_index)
 
 let find_preset_index ~name xs =
   let rec loop i = function
@@ -962,8 +959,8 @@ let focus_runtime_params ~pp_customized_only ~filter_query
     let matches =
       List.filter
         (fun (p : Wire_runtime.runtime_param_item) ->
-          contains_ci ~needle:q p.key
-          || Option.fold ~none:false ~some:(contains_ci ~needle:q)
+          Text_util.contains_ci ~needle:q p.key
+          || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q)
                p.description)
         sorted
     in
@@ -989,7 +986,7 @@ let filtered_runtime_params t =
 
 let selected_runtime_param t =
   let xs = filtered_runtime_params t in
-  List.nth_opt xs (clamp_index (List.length xs) t.pp_selected_index)
+  List.nth_opt xs (Text_util.clamp_index (List.length xs) t.pp_selected_index)
 
 let filtered_async_requests t =
   match Observed.to_option t.async_requests with
@@ -1000,14 +997,14 @@ let filtered_async_requests t =
       else
         List.filter
           (fun (r : Wire_runtime.async_request_row) ->
-            contains_ci ~needle:q r.request_id
-            || contains_ci ~needle:q r.keeper_name
-            || contains_ci ~needle:q r.status)
+            Text_util.contains_ci ~needle:q r.request_id
+            || Text_util.contains_ci ~needle:q r.keeper_name
+            || Text_util.contains_ci ~needle:q r.status)
           snap.requests
 
 let selected_async_request t =
   let xs = filtered_async_requests t in
-  List.nth_opt xs (clamp_index (List.length xs) t.pp_selected_index)
+  List.nth_opt xs (Text_util.clamp_index (List.length xs) t.pp_selected_index)
 
 let pp_section_len t =
   match t.pp_section with
@@ -1018,7 +1015,7 @@ let pp_section_len t =
 
 let clamp_pp_selection t =
   let len = pp_section_len t in
-  let pp_selected_index = clamp_index len t.pp_selected_index in
+  let pp_selected_index = Text_util.clamp_index len t.pp_selected_index in
   let pp_scroll_offset =
     Int.min pp_selected_index (Int.max 0 t.pp_scroll_offset)
   in
@@ -1986,7 +1983,7 @@ let keeper_spend_rows t : keeper_spend_row list =
   else
     List.filter
       (fun (r : keeper_spend_row) ->
-        contains_ci ~needle:q r.keeper || contains_ci ~needle:q r.company)
+        Text_util.contains_ci ~needle:q r.keeper || Text_util.contains_ci ~needle:q r.company)
       raw
 
 let cache_hit_pct_of_spend_rows rows =
@@ -2039,7 +2036,7 @@ let keeper_spend_display_rows t : keeper_spend_row list =
 
 let selected_keeper_spend_row t =
   let rows = keeper_spend_display_rows t in
-  List.nth_opt rows (clamp_index (List.length rows) t.selected_index)
+  List.nth_opt rows (Text_util.clamp_index (List.length rows) t.selected_index)
 
 let company_spend_rollups t =
   let rows = keeper_spend_rows t in
@@ -2086,15 +2083,15 @@ let filtered_tool_catalog_entries t =
   else
     List.filter
       (fun (e : Wire_runtime.tool_catalog_entry) ->
-        contains_ci ~needle:q e.name
-        || contains_ci ~needle:q e.backend_name
-        || contains_ci ~needle:q e.domain
-        || Option.fold ~none:false ~some:(contains_ci ~needle:q) e.family
-        || List.exists (contains_ci ~needle:q) e.public_names
-        || List.exists (contains_ci ~needle:q) e.surfaces
+        Text_util.contains_ci ~needle:q e.name
+        || Text_util.contains_ci ~needle:q e.backend_name
+        || Text_util.contains_ci ~needle:q e.domain
+        || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q) e.family
+        || List.exists (Text_util.contains_ci ~needle:q) e.public_names
+        || List.exists (Text_util.contains_ci ~needle:q) e.surfaces
         ||
         match e.description with
-        | Some d -> contains_ci ~needle:q d
+        | Some d -> Text_util.contains_ci ~needle:q d
         | None -> false)
       entries
 
@@ -2198,8 +2195,8 @@ let tool_catalog_after_move t ~delta =
   let entries = filtered_tool_catalog_entries t in
   let count = List.length entries in
   let groups = group_tools entries in
-  let current = clamp_index count t.tools_catalog_selected_index in
-  let index = clamp_index count (current + delta) in
+  let current = Text_util.clamp_index count t.tools_catalog_selected_index in
+  let index = Text_util.clamp_index count (current + delta) in
   let selected = locate_tool ~index groups in
   index, { groups; count; selected }
 
@@ -2224,13 +2221,13 @@ let filtered_mcp_clients t =
   else
     List.filter
       (fun (c : Wire_runtime.mcp_client_row) ->
-        contains_ci ~needle:q c.name
-        || contains_ci ~needle:q c.agent_type
-        || contains_ci ~needle:q c.status
+        Text_util.contains_ci ~needle:q c.name
+        || Text_util.contains_ci ~needle:q c.agent_type
+        || Text_util.contains_ci ~needle:q c.status
         || (match c.keeper_name with
-            | Some k -> contains_ci ~needle:q k
+            | Some k -> Text_util.contains_ci ~needle:q k
             | None -> false)
-        || List.exists (contains_ci ~needle:q) c.capabilities)
+        || List.exists (Text_util.contains_ci ~needle:q) c.capabilities)
       items
 
 let connector_name_page ~connector_id ~scope t =
@@ -2271,8 +2268,8 @@ let filtered_connectors t =
   else
     List.filter
       (fun (c : Wire_runtime.connector_row) ->
-        contains_ci ~needle:q c.connector_id
-        || contains_ci ~needle:q c.display_name
+        Text_util.contains_ci ~needle:q c.connector_id
+        || Text_util.contains_ci ~needle:q c.display_name
         || List.exists
              (fun (b : Wire_runtime.connector_binding) ->
                let channel_name =
@@ -2282,14 +2279,14 @@ let filtered_connectors t =
                        ~channel_id t
                  | Wire_runtime.Server_target _ -> None
                in
-               contains_ci ~needle:q (Wire_runtime.binding_target_id b.target)
-               || contains_ci ~needle:q b.keeper_name
-               || Option.fold ~none:false ~some:(contains_ci ~needle:q)
+               Text_util.contains_ci ~needle:q (Wire_runtime.binding_target_id b.target)
+               || Text_util.contains_ci ~needle:q b.keeper_name
+               || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q)
                     channel_name)
              (connector_bindings c)
         ||
         match c.error with
-        | Some err -> contains_ci ~needle:q err
+        | Some err -> Text_util.contains_ci ~needle:q err
         | None -> false)
       cs
 
@@ -2309,13 +2306,13 @@ let filtered_addon_instances t =
   else
     List.filter
       (fun (inst : Wire_runtime.addon_instance) ->
-        contains_ci ~needle:q inst.title
-        || contains_ci ~needle:q inst.addon_id
-        || contains_ci ~needle:q inst.instance_id
+        Text_util.contains_ci ~needle:q inst.title
+        || Text_util.contains_ci ~needle:q inst.addon_id
+        || Text_util.contains_ci ~needle:q inst.instance_id
         || (match inst.execution_kind with
-            | Some k -> contains_ci ~needle:q k
+            | Some k -> Text_util.contains_ci ~needle:q k
             | None -> false)
-        || List.exists (contains_ci ~needle:q) inst.action_names)
+        || List.exists (Text_util.contains_ci ~needle:q) inst.action_names)
       items
 
 let declaration_for_addon (inst : Wire_runtime.addon_instance) t =
@@ -2331,7 +2328,7 @@ let declaration_for_addon (inst : Wire_runtime.addon_instance) t =
 
 let selected_addon_instance t =
   let items = filtered_addon_instances t in
-  List.nth_opt items (clamp_index (List.length items) t.addon_selected_index)
+  List.nth_opt items (Text_util.clamp_index (List.length items) t.addon_selected_index)
 
 let selected_live_machine t =
   match selected_addon_instance t with
@@ -2416,21 +2413,21 @@ let filtered_browser_clients t =
   else
     List.filter
       (fun (c : Wire_runtime.browser_client_row) ->
-        contains_ci ~needle:q c.client_id
-        || contains_ci ~needle:q c.browser
-        || contains_ci ~needle:q c.transport
+        Text_util.contains_ci ~needle:q c.client_id
+        || Text_util.contains_ci ~needle:q c.browser
+        || Text_util.contains_ci ~needle:q c.transport
         || (match c.space with
-            | Some sp -> contains_ci ~needle:q sp.space_name
+            | Some sp -> Text_util.contains_ci ~needle:q sp.space_name
             | None -> false)
         || (match c.ownership with
-            | Some o -> contains_ci ~needle:q o
+            | Some o -> Text_util.contains_ci ~needle:q o
             | None -> false)
         || List.exists
              (fun (act : Wire_runtime.browser_interaction_row) ->
-               contains_ci ~needle:q act.action
+               Text_util.contains_ci ~needle:q act.action
                ||
                match act.actor with
-               | Some a -> contains_ci ~needle:q a
+               | Some a -> Text_util.contains_ci ~needle:q a
                | None -> false)
              c.interactions)
       items
@@ -2438,7 +2435,7 @@ let filtered_browser_clients t =
 let selected_browser_client t =
   let items = filtered_browser_clients t in
   List.nth_opt items
-    (clamp_index (List.length items) t.browser_client_selected_index)
+    (Text_util.clamp_index (List.length items) t.browser_client_selected_index)
 
 let filtered_browser_tabs t =
   match selected_browser_client t with
@@ -2452,18 +2449,18 @@ let filtered_browser_tabs t =
           else
             List.filter
               (fun (tb : Wire_runtime.browser_tab_row) ->
-                contains_ci ~needle:q tb.title
-                || contains_ci ~needle:q tb.url
+                Text_util.contains_ci ~needle:q tb.title
+                || Text_util.contains_ci ~needle:q tb.url
                 ||
                 match tb.label with
-                | Some l -> contains_ci ~needle:q l
+                | Some l -> Text_util.contains_ci ~needle:q l
                 | None -> false)
               resp.tabs)
 
 let selected_browser_tab t =
   let items = filtered_browser_tabs t in
   List.nth_opt items
-    (clamp_index (List.length items) t.browser_tab_selected_index)
+    (Text_util.clamp_index (List.length items) t.browser_tab_selected_index)
 
 let apply_browser_tabs ~observed_at ~client_id resp t =
   let selected_client_matches =
@@ -2520,17 +2517,17 @@ let job_runs t =
 
 let selected_job_run t =
   let runs = job_runs t in
-  List.nth_opt runs (clamp_index (List.length runs) t.selected_index)
+  List.nth_opt runs (Text_util.clamp_index (List.length runs) t.selected_index)
 
 let selected_connector t =
   let cs = filtered_connectors t in
-  List.nth_opt cs (clamp_index (List.length cs) t.connector_selected_index)
+  List.nth_opt cs (Text_util.clamp_index (List.length cs) t.connector_selected_index)
 
 let selected_connector_binding t =
   Option.bind (selected_connector t) (fun c ->
     let bindings = connector_bindings c in
     List.nth_opt bindings
-      (clamp_index (List.length bindings) t.connector_binding_selected_index))
+      (Text_util.clamp_index (List.length bindings) t.connector_binding_selected_index))
 
 (* A refresh can shrink the selected connector's binding list; the stored index
    stays on a row the screen draws. *)
@@ -2548,7 +2545,7 @@ let apply_connectors ~observed_at connectors t =
     | None -> 0
   in
   let connector_binding_selected_index =
-    clamp_index length t.connector_binding_selected_index
+    Text_util.clamp_index length t.connector_binding_selected_index
   in
   {
     t with
@@ -2586,7 +2583,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
   | Nav.Runtime_models -> map_models (Models_keys.scroll delta) t
   | Nav.Runtime_efficiency_spend ->
       let len = List.length (keeper_spend_display_rows t) in
-      let selected_index = clamp_index len (t.selected_index + delta) in
+      let selected_index = Text_util.clamp_index len (t.selected_index + delta) in
       let header_row, vis_row = visual_row_for_selection t ~selected_index in
       let scroll_offset =
         adjust_grouped_scroll ?viewport_rows ~scroll:t.scroll_offset ~header_row
@@ -2595,7 +2592,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
       { t with selected_index; scroll_offset }
   | Nav.Runtime_job_runs ->
       let runs = job_runs t in
-      { t with selected_index = clamp_index (List.length runs) (t.selected_index + delta) }
+      { t with selected_index = Text_util.clamp_index (List.length runs) (t.selected_index + delta) }
   | Nav.Runtime_tools_usage -> (
       match t.tools_subview with
       | Tools_usage_calls ->
@@ -2631,7 +2628,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
           if pane_index = 1 then
             let len = List.length (filtered_skill_surfaces t) in
             let skill_selected_index =
-              clamp_index len (t.skill_selected_index + delta)
+              Text_util.clamp_index len (t.skill_selected_index + delta)
             in
             let skill_scroll_offset =
               Store_scroll.adjust_scroll ?viewport_rows
@@ -2715,7 +2712,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
           else
             let len = pp_section_len t in
             let pp_selected_index =
-              clamp_index len (t.pp_selected_index + delta)
+              Text_util.clamp_index len (t.pp_selected_index + delta)
             in
             let pp_scroll_offset =
               Store_scroll.adjust_scroll ?viewport_rows
@@ -2741,7 +2738,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
       if pane_index = 2 then
         let len = List.length (filtered_mcp_clients t) in
         let mcp_client_selected_index =
-          clamp_index len (t.mcp_client_selected_index + delta)
+          Text_util.clamp_index len (t.mcp_client_selected_index + delta)
         in
         let mcp_client_scroll_offset =
           Store_scroll.adjust_scroll ?viewport_rows
@@ -2755,7 +2752,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
           | None -> 0
         in
         let connector_binding_selected_index =
-          clamp_index len (t.connector_binding_selected_index + delta)
+          Text_util.clamp_index len (t.connector_binding_selected_index + delta)
         in
         let connector_binding_scroll_offset =
           Store_scroll.adjust_scroll ?viewport_rows
@@ -2770,7 +2767,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
       else
         let len = List.length (filtered_connectors t) in
         let connector_selected_index =
-          clamp_index len (t.connector_selected_index + delta)
+          Text_util.clamp_index len (t.connector_selected_index + delta)
         in
         let connector_scroll_offset =
           Store_scroll.adjust_scroll ?viewport_rows
@@ -2810,22 +2807,22 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
                   List.filter
                     (function
                       | Wire_runtime.Catalog_issue { path; message } ->
-                          contains_ci ~needle:q path
-                          || contains_ci ~needle:q message
+                          Text_util.contains_ci ~needle:q path
+                          || Text_util.contains_ci ~needle:q message
                       | Wire_runtime.Catalog_package
                           { manifest_path; title; description; ui_category; _ }
                         ->
-                          contains_ci ~needle:q manifest_path
-                          || contains_ci ~needle:q title
+                          Text_util.contains_ci ~needle:q manifest_path
+                          || Text_util.contains_ci ~needle:q title
                           || Option.fold ~none:false
-                               ~some:(contains_ci ~needle:q) description
+                               ~some:(Text_util.contains_ci ~needle:q) description
                           || Option.fold ~none:false
-                               ~some:(contains_ci ~needle:q) ui_category)
+                               ~some:(Text_util.contains_ci ~needle:q) ui_category)
                     cat.entries
           in
           let len = List.length entries in
           let addon_catalog_selected_index =
-            clamp_index len (t.addon_catalog_selected_index + delta)
+            Text_util.clamp_index len (t.addon_catalog_selected_index + delta)
           in
           let addon_catalog_scroll_offset =
             Store_scroll.adjust_scroll ?viewport_rows
@@ -2843,7 +2840,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
         | `Clients ->
             let len = List.length (filtered_browser_clients t) in
             let browser_client_selected_index =
-              clamp_index len (t.browser_client_selected_index + delta)
+              Text_util.clamp_index len (t.browser_client_selected_index + delta)
             in
             let browser_client_scroll_offset =
               Store_scroll.adjust_scroll ?viewport_rows
@@ -2867,7 +2864,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
         | `Tabs ->
             let len = List.length (filtered_browser_tabs t) in
             let browser_tab_selected_index =
-              clamp_index len (t.browser_tab_selected_index + delta)
+              Text_util.clamp_index len (t.browser_tab_selected_index + delta)
             in
             let browser_tab_scroll_offset =
               Store_scroll.adjust_scroll ?viewport_rows
@@ -2877,7 +2874,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
       else
         let len = List.length (filtered_addon_instances t) in
         let addon_selected_index =
-          clamp_index len (t.addon_selected_index + delta)
+          Text_util.clamp_index len (t.addon_selected_index + delta)
         in
         let addon_scroll_offset =
           Store_scroll.adjust_scroll ?viewport_rows ~scroll:t.addon_scroll_offset
@@ -2988,7 +2985,7 @@ let apply_addon_package_catalog ~observed_at cat t =
     t with
     addon_package_catalog =
       Observed.settle (Observed.answer ~observed_at cat) t.addon_package_catalog;
-    addon_catalog_selected_index = clamp_index len t.addon_catalog_selected_index;
+    addon_catalog_selected_index = Text_util.clamp_index len t.addon_catalog_selected_index;
   }
 
 let apply_addon_package_preview ~observed_at ~manifest_path prev t =
@@ -3010,20 +3007,20 @@ let filtered_addon_catalog_entries t =
         List.filter
           (function
             | Wire_runtime.Catalog_issue { path; message } ->
-                contains_ci ~needle:q path || contains_ci ~needle:q message
+                Text_util.contains_ci ~needle:q path || Text_util.contains_ci ~needle:q message
             | Wire_runtime.Catalog_package
                 { manifest_path; title; description; ui_category; _ } ->
-                contains_ci ~needle:q manifest_path
-                || contains_ci ~needle:q title
-                || Option.fold ~none:false ~some:(contains_ci ~needle:q)
+                Text_util.contains_ci ~needle:q manifest_path
+                || Text_util.contains_ci ~needle:q title
+                || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q)
                      description
-                || Option.fold ~none:false ~some:(contains_ci ~needle:q)
+                || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q)
                      ui_category)
           cat.entries
 
 let selected_addon_catalog_entry t =
   let xs = filtered_addon_catalog_entries t in
-  List.nth_opt xs (clamp_index (List.length xs) t.addon_catalog_selected_index)
+  List.nth_opt xs (Text_util.clamp_index (List.length xs) t.addon_catalog_selected_index)
 
 let addon_preview_for ~manifest_path t =
   match Observed.to_option t.addon_package_preview with

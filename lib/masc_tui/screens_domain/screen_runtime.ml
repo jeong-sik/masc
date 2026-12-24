@@ -73,7 +73,7 @@ let render_inspector
           ~rect:body ~theme ~model ~title:locked_title ~reason
     | Rbac.Allowed ->
     let draw_inspector_lines ~(rect : Rect.t) ~scroll
-        (all_lines : Update_nav.styled_line list) =
+        (all_lines : Detail_text.styled_line list) =
       let skip =
         Int.max 0
           (Int.min
@@ -83,42 +83,42 @@ let render_inspector
       let y = ref rect.y and bot = Rect.bottom rect in
       let bg = Color.of_rgb theme.surface_1 in
       List.iter
-        (fun (ln : Update_nav.styled_line) ->
+        (fun (ln : Detail_text.styled_line) ->
           if !y < bot then begin
             (match ln.tone with
-             | Update_nav.Line_section ->
+             | Detail_text.Line_section ->
                  Card.draw_hairline ~pad_x:0 ~bg ~label:ln.text grid ~rect
                    ~y:!y ~theme
-             | Update_nav.Line_accent ->
+             | Detail_text.Line_accent ->
                  ignore
                    (H.put_clipped ~grid ~clip:rect ~x:rect.x ~y:!y
                       ~max_w:rect.w
                       ~style:(H.accent_style ~theme ~attrs:Attr.bold ())
                       ln.text)
-             | Update_nav.Line_warn ->
+             | Detail_text.Line_warn ->
                  ignore
                    (H.put_clipped ~grid ~clip:rect ~x:rect.x ~y:!y
                       ~max_w:rect.w
                       ~style:(H.status_style ~theme Theme.Status_attention)
                       ln.text)
-             | Update_nav.Line_error ->
+             | Detail_text.Line_error ->
                  ignore
                    (H.put_clipped ~grid ~clip:rect ~x:rect.x ~y:!y
                       ~max_w:rect.w
                       ~style:(H.status_style ~theme Theme.Status_critical)
                       ln.text)
-             | Update_nav.Line_ok ->
+             | Detail_text.Line_ok ->
                  ignore
                    (H.put_clipped ~grid ~clip:rect ~x:rect.x ~y:!y
                       ~max_w:rect.w
                       ~style:(H.status_style ~theme Theme.Status_ok) ln.text)
-             | Update_nav.Line_selected | Update_nav.Line_plain ->
+             | Detail_text.Line_selected | Detail_text.Line_plain ->
                  ignore
                    (H.put_clipped ~grid ~clip:rect ~x:rect.x ~y:!y
                       ~max_w:rect.w ~style:(H.text_style ~theme ()) ln.text));
             incr y
           end)
-        (Store_scroll.drop skip all_lines)
+        (List.drop skip all_lines)
     in
     match target with
     | `Tool tool_name ->
@@ -161,7 +161,7 @@ let render_inspector
         let mc = H.pad_content ~bp meta_inner in
         if not (Rect.is_empty mc) then begin
           let all_lines =
-            Update_nav.tool_inspector_lines ~width:mc.w ~theme model ~tool_name
+            Inspector_lines.tool_inspector_lines ~width:mc.w ~theme model ~tool_name
           in
           draw_inspector_lines ~rect:mc ~scroll:model.nav.inspector_scroll_offset
             all_lines
@@ -202,7 +202,7 @@ let render_inspector
           | Observed.Value { data = r, loaded; _ }
             when String.equal r ref_s || String.equal loaded.reference ref_s ->
               let all_lines =
-                Update_nav.skill_inspector_lines ~width:content.w model
+                Inspector_lines.skill_inspector_lines ~width:content.w model
                   ~reference:ref_s
               in
               draw_inspector_lines ~rect:content
@@ -245,7 +245,7 @@ let render_inspector
           match rt.exact_run_detail with
           | Observed.Value { data = rid, _; _ } when String.equal rid run_id ->
               let all_lines =
-                Update_nav.exact_run_inspector_lines ~width:content.w model
+                Inspector_lines.exact_run_inspector_lines ~width:content.w model
                   ~run_id
               in
               draw_inspector_lines ~rect:content

@@ -151,12 +151,12 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
               }
             , [] )
       | Keymap.Input.Char "n" when Update_key_text.is_printable_key norm ->
-          Some (Update_nav.open_inline_modal m Nav.Ma_keeper_create_form)
+          Some (Nav_forms.open_inline_modal m Nav.Ma_keeper_create_form)
       | Keymap.Input.Char "a" when Update_key_text.is_printable_key norm -> (
           match Personal_keepers_store.selected_keeper_id m.personal_keepers with
           | Some keeper_id ->
               Some
-                (Update_nav.open_inline_modal m
+                (Nav_forms.open_inline_modal m
                    (Nav.Ma_keeper_assign_form { keeper_id }))
           | None ->
               Some
@@ -250,7 +250,7 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
                                 { keeper_id; conversation_id = None } } ] )
                   | Compose_with expected_conversation_id ->
                     Some
-                      (Update_nav.open_inline_modal m
+                      (Nav_forms.open_inline_modal m
                          (Nav.Ma_keeper_turn_form { keeper_id; expected_conversation_id }))))
           | Some { keeper_id; runtime_id = None } ->
               Some
@@ -352,7 +352,7 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
         ->
           cycle_conv 1
       | Keymap.Input.Char "F" when Update_key_text.is_printable_key norm && single_pane ->
-          Some (Update_nav.cycle_sub_tab m Keymap.Next)
+          Some (Nav_tabs.cycle_sub_tab m Keymap.Next)
       | Keymap.Input.Char "r" when Update_key_text.is_printable_key norm ->
           let next =
             {

@@ -138,9 +138,6 @@ let empty =
     live_lang_fallback = None;
   }
 
-let contains_ci = Store_scroll.contains_ci
-let clamp_index = Store_scroll.clamp_index
-
 let equal_config_target a b =
   match a, b with
   | Wire_config.Target_runtime, Wire_config.Target_runtime
@@ -428,16 +425,16 @@ let dominant_reload_scope fields =
     Wire_config.Hot_reload fields
 
 let field_matches_query ?lang ~q (f : Wire_config.schema_field) =
-  contains_ci ~needle:q f.full_key
-  || contains_ci ~needle:q f.label
-  || contains_ci ~needle:q (field_label ~lang:Say.Lang_ko f)
-  || contains_ci ~needle:q (field_label ~lang:Say.Lang_en f)
+  Text_util.contains_ci ~needle:q f.full_key
+  || Text_util.contains_ci ~needle:q f.label
+  || Text_util.contains_ci ~needle:q (field_label ~lang:Say.Lang_ko f)
+  || Text_util.contains_ci ~needle:q (field_label ~lang:Say.Lang_en f)
   || (match lang with
-     | Some l -> contains_ci ~needle:q (field_label ~lang:l f)
+     | Some l -> Text_util.contains_ci ~needle:q (field_label ~lang:l f)
      | None -> false)
   ||
   match f.description with
-  | Some d -> contains_ci ~needle:q d
+  | Some d -> Text_util.contains_ci ~needle:q d
   | None -> false
 
 let is_changed_field t (f : Wire_config.schema_field) =
@@ -646,8 +643,8 @@ let tree_sections t =
           let matches =
             if String.equal q "" then is_field_visible_in_focus t f
             else
-              contains_ci ~needle:q title
-              || contains_ci ~needle:q subtitle
+              Text_util.contains_ci ~needle:q title
+              || Text_util.contains_ci ~needle:q subtitle
               || field_matches_query ~q f
           in
           if matches then
@@ -740,7 +737,7 @@ let visible_tree_rows t =
 
 let selected_tree_row t =
   let rows = visible_tree_rows t in
-  List.nth_opt rows (clamp_index (List.length rows) t.selected_section_idx)
+  List.nth_opt rows (Text_util.clamp_index (List.length rows) t.selected_section_idx)
 
 let first_section_index_for_tab tab t =
   let rows = visible_tree_rows t in
@@ -765,7 +762,7 @@ let first_section_index_for_tab tab t =
 
 let selected_section t =
   let rows = visible_tree_rows t in
-  match List.nth_opt rows (clamp_index (List.length rows) t.selected_section_idx) with
+  match List.nth_opt rows (Text_util.clamp_index (List.length rows) t.selected_section_idx) with
   | Some (Tree_section s) -> Some s
   | Some (Tree_category { category; _ }) ->
       List.find_opt
@@ -889,7 +886,7 @@ let adjust_scroll = Store_scroll.adjust_scroll
 let move_tree_selection ?viewport_rows ~delta t =
   let rows = visible_tree_rows t in
   let len = List.length rows in
-  let selected_section_idx = clamp_index len (t.selected_section_idx + delta) in
+  let selected_section_idx = Text_util.clamp_index len (t.selected_section_idx + delta) in
   let section_changed = not (Int.equal selected_section_idx t.selected_section_idx) in
   let tree_scroll_offset =
     adjust_scroll ?viewport_rows ~scroll:t.tree_scroll_offset
@@ -1061,7 +1058,7 @@ let set_focus_mode focus_mode t =
           Option.map
             (fun (f : Wire_config.schema_field) -> f.full_key)
             (List.nth_opt s.fields
-               (clamp_index (List.length s.fields) t.selected_field_index))
+               (Text_util.clamp_index (List.length s.fields) t.selected_field_index))
       | None -> None
     in
     preserve_selection_after_schema_update ~prev_sec_id ~prev_field_key
@@ -1086,7 +1083,7 @@ let apply_schema ?field_meta ~observed_at (schema : Wire_config.config_schema) t
           Option.map
             (fun (f : Wire_config.schema_field) -> f.full_key)
             (List.nth_opt s.fields
-               (clamp_index (List.length s.fields) t.selected_field_index))
+               (Text_util.clamp_index (List.length s.fields) t.selected_field_index))
       | None -> None
     in
     let field_meta =
@@ -1217,7 +1214,7 @@ let keeper_visible_fields ?lang t =
 
 let keeper_selected_field ?lang t =
   let fs = keeper_visible_fields ?lang t in
-  List.nth_opt fs (clamp_index (List.length fs) t.selected_field_index)
+  List.nth_opt fs (Text_util.clamp_index (List.length fs) t.selected_field_index)
 
 let is_tui_pref_key = function
   | "tui.theme"
@@ -1333,7 +1330,7 @@ let inspector_fields t =
 
 let clamp_inspector_selection t =
   let len = List.length (inspector_fields t) in
-  let selected_field_index = clamp_index len t.selected_field_index in
+  let selected_field_index = Text_util.clamp_index len t.selected_field_index in
   let scroll_offset =
     if len <= 0 then 0 else Int.min t.scroll_offset selected_field_index
   in
@@ -1414,7 +1411,7 @@ let expand_or_enter t =
 
 let selected_field t =
   let fs = inspector_fields t in
-  List.nth_opt fs (clamp_index (List.length fs) t.selected_field_index)
+  List.nth_opt fs (Text_util.clamp_index (List.length fs) t.selected_field_index)
 
 let apply_tui_pref_op ~observed_at ~full_key op t =
   let prefs0 =
@@ -2042,10 +2039,6 @@ let begin_edit_keeper_selected ?lang t =
   | None -> Error "No configuration field selected"
   | Some f -> begin_edit_field ~step_enum:true f t
 
-let clamp_edit_cursor = Masc_tui_core.Text_util.clamp_utf8_cursor
-let prev_utf8_boundary = Masc_tui_core.Text_util.prev_utf8_boundary
-let next_utf8_boundary = Masc_tui_core.Text_util.next_utf8_boundary
-
 let update_edit_buffer editing_buffer t =
   {
     t with
@@ -2054,100 +2047,33 @@ let update_edit_buffer editing_buffer t =
     discard_confirm_armed = false;
   }
 
+let edit_buffer edit t =
+  let text, editing_cursor =
+    edit ~text:t.editing_buffer ~cursor:t.editing_cursor
+  in
+  if String.equal text t.editing_buffer then t
+  else
+    {
+      t with
+      editing_buffer = text;
+      editing_cursor;
+      discard_confirm_armed = false;
+    }
+
 let append_edit_char s t =
-  if String.equal s "" then t
-  else
-    let buf = t.editing_buffer in
-    let c = clamp_edit_cursor buf t.editing_cursor in
-    let before = String.sub buf 0 c in
-    let after = String.sub buf c (String.length buf - c) in
-    {
-      t with
-      editing_buffer = before ^ s ^ after;
-      editing_cursor = c + String.length s;
-      discard_confirm_armed = false;
-    }
+  edit_buffer (fun ~text ~cursor -> Text_cursor.insert ~text ~cursor s) t
 
-let backspace_edit_buffer t =
-  let s = t.editing_buffer in
-  let c = clamp_edit_cursor s t.editing_cursor in
-  if c <= 0 then t
-  else
-    let prev = prev_utf8_boundary s c in
-    let before = String.sub s 0 prev in
-    let after = String.sub s c (String.length s - c) in
-    {
-      t with
-      editing_buffer = before ^ after;
-      editing_cursor = prev;
-      discard_confirm_armed = false;
-    }
-
-let delete_edit_forward t =
-  let s = t.editing_buffer in
-  let len = String.length s in
-  let c = clamp_edit_cursor s t.editing_cursor in
-  if c >= len then t
-  else
-    let nxt = next_utf8_boundary s c in
-    let before = String.sub s 0 c in
-    let after = String.sub s nxt (len - nxt) in
-    {
-      t with
-      editing_buffer = before ^ after;
-      editing_cursor = c;
-      discard_confirm_armed = false;
-    }
-
-let kill_edit_line_start t =
-  let s = t.editing_buffer in
-  let c = clamp_edit_cursor s t.editing_cursor in
-  if c <= 0 then t
-  else
-    let after = String.sub s c (String.length s - c) in
-    {
-      t with
-      editing_buffer = after;
-      editing_cursor = 0;
-      discard_confirm_armed = false;
-    }
-
-let kill_edit_word t =
-  let s = t.editing_buffer in
-  let c = clamp_edit_cursor s t.editing_cursor in
-  if c <= 0 then t
-  else
-    let is_sp ch = Char.equal ch ' ' || Char.equal ch '\t' in
-    let rec skip_sp i =
-      if i <= 0 then 0 else if is_sp s.[i - 1] then skip_sp (i - 1) else i
-    in
-    let rec skip_w i =
-      if i <= 0 then 0
-      else if is_sp s.[i - 1] then i
-      else skip_w (prev_utf8_boundary s i)
-    in
-    let start = skip_w (skip_sp c) in
-    let before = String.sub s 0 start in
-    let after = String.sub s c (String.length s - c) in
-    {
-      t with
-      editing_buffer = before ^ after;
-      editing_cursor = start;
-      discard_confirm_armed = false;
-    }
+let backspace_edit_buffer t = edit_buffer Text_cursor.backspace t
+let delete_edit_forward t = edit_buffer Text_cursor.delete t
+let kill_edit_line_start t = edit_buffer Text_cursor.kill_line_start t
+let kill_edit_word t = edit_buffer Text_cursor.kill_word t
 
 let move_edit_cursor dir t =
-  let s = t.editing_buffer in
-  let len = String.length s in
-  let c = clamp_edit_cursor s t.editing_cursor in
-  let editing_cursor =
-    match dir with
-    | `Left -> prev_utf8_boundary s c
-    | `Right -> next_utf8_boundary s c
-    | `Home -> 0
-    | `End -> len
-  in
-  { t with editing_cursor }
+  {
+    t with
+    editing_cursor =
+      Text_cursor.move dir ~text:t.editing_buffer ~cursor:t.editing_cursor;
+  }
 
 let cancel_edit_field t =
   { t with editing_field_key = None; editing_buffer = ""; editing_cursor = 0 }
@@ -2344,7 +2270,7 @@ let move_selection ?viewport_rows ~delta t =
   | Pane_inspector ->
       let len = List.length (inspector_fields t) in
       let selected_field_index =
-        clamp_index len (t.selected_field_index + delta)
+        Text_util.clamp_index len (t.selected_field_index + delta)
       in
       let scroll_offset =
         adjust_scroll ?viewport_rows ~scroll:t.scroll_offset
@@ -2363,7 +2289,7 @@ let move_keeper_selection ?viewport_rows ?lang ?(fallback_count = 5) ~delta t =
     else max 0 fallback_count
   in
   let selected_field_index =
-    clamp_index len (t.selected_field_index + delta)
+    Text_util.clamp_index len (t.selected_field_index + delta)
   in
   let scroll_offset =
     adjust_scroll ?viewport_rows ~scroll:t.scroll_offset selected_field_index

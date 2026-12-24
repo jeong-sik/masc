@@ -371,7 +371,7 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
                 bindings
             in
             let selected_index =
-              H.clamp_index (List.length bindings)
+              Text_util.clamp_index (List.length bindings)
                 rt.connector_binding_selected_index
             in
             let detail_lines =
@@ -427,7 +427,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
         | [] -> None
         | ns ->
             let preview =
-              ns |> H.safe_take 3
+              ns |> List.take 3
               |> List.map (fun (m : Wire_runtime.connector_name_mapping) ->
                      "#" ^ m.name)
               |> String.concat ", "
@@ -564,7 +564,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
               })
             cs
         in
-        let sel = H.clamp_index (List.length cs) rt.connector_selected_index in
+        let sel = Text_util.clamp_index (List.length cs) rt.connector_selected_index in
         ignore
           (Table.draw grid ~rect:left_inner ~theme ~caps:H.default_caps ~lang
              ~col_gap:(Layout.table_col_gap bp)
@@ -697,7 +697,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
              clients
          in
          let sel =
-           H.clamp_index (List.length clients) rt.mcp_client_selected_index
+           Text_util.clamp_index (List.length clients) rt.mcp_client_selected_index
          in
          ignore
            (Table.draw grid ~rect:mcp_rect ~theme ~caps:H.default_caps ~lang

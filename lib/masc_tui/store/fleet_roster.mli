@@ -150,3 +150,7 @@ val mark_keepers_stale : Fleet_state.t -> Fleet_state.t
 (** Also marks every keeper's [turn_records] stale. *)
 
 val has_persisted_op_match : (Masc_tui_protocol.Wire_fleet.chat_message -> String.t option) -> Masc_tui_protocol.Wire_fleet.chat_message list -> String.t list -> bool
+
+val keeper_health_glyph_and_tone :
+  Wire_fleet.keeper_health -> Glyph.t * Theme.status_token
+(** How a Keeper's health is drawn beside its name. *)

@@ -1,8 +1,6 @@
-[@@@ocaml.warning "+44"]
 open Masc_tui_core
 open Masc_tui_keymap
 open Masc_tui_protocol
-open Update_nav
 
 let move_sidebar (m : Model.t) (dir : Keymap.move_dir) =
   let n = List.length Nav.all_menu_items in
@@ -10,15 +8,15 @@ let move_sidebar (m : Model.t) (dir : Keymap.move_dir) =
   else
     let next_cursor =
       match dir with
-      | Keymap.Up -> clamp_index n (m.nav.sidebar_cursor - 1)
-      | Keymap.Down -> clamp_index n (m.nav.sidebar_cursor + 1)
-      | Keymap.Page_up -> clamp_index n (m.nav.sidebar_cursor - 6)
-      | Keymap.Page_down -> clamp_index n (m.nav.sidebar_cursor + 6)
+      | Keymap.Up -> Text_util.clamp_index n (m.nav.sidebar_cursor - 1)
+      | Keymap.Down -> Text_util.clamp_index n (m.nav.sidebar_cursor + 1)
+      | Keymap.Page_up -> Text_util.clamp_index n (m.nav.sidebar_cursor - 6)
+      | Keymap.Page_down -> Text_util.clamp_index n (m.nav.sidebar_cursor + 6)
       | Keymap.Home -> 0
       | Keymap.End -> n - 1
-      | Keymap.Left | Keymap.Right -> clamp_index n m.nav.sidebar_cursor
+      | Keymap.Left | Keymap.Right -> Text_util.clamp_index n m.nav.sidebar_cursor
     in
-    let inner_h = sidebar_inner_height m in
+    let inner_h = Nav_sidebar.sidebar_inner_height m in
     let scroll =
       Model.sidebar_viewport_start ~inner_h ~scroll:m.nav.sidebar_scroll
         ~cursor:next_cursor
@@ -59,7 +57,7 @@ let scroll_delta = function
 
 
 let identity_rows (m : Model.t) ~name =
-  List.map identity_row_of_entry (keeper_identity_entries m ~name)
+  List.map Keeper_identity_rows.identity_row_of_entry (Keeper_identity_rows.keeper_identity_entries m ~name)
 
 (* Keeps a Keeper's identity selection on what it named after its rows
    change. A selected account's row that went leaves the selection on its
@@ -174,12 +172,12 @@ let apply_move (m : Model.t) dir =
       | None ->
           (m, [])
   else
-    let viewport_rows = estimated_viewport_rows m in
+    let viewport_rows = Surface_frame.estimated_viewport_rows m in
     match m.nav.overlay with
     | Some Nav.Palette ->
         let delta = move_delta dir in
-        let len = palette_len m in
-        let selected = clamp_index len (m.palette.selected + delta) in
+        let len = Palette_search.palette_len m in
+        let selected = Text_util.clamp_index len (m.palette.selected + delta) in
         let list_h =
           let modal_h = min (max 0 (m.viewport.rows - 4)) 22 in
           let inner_h = max 0 (modal_h - 2) in
@@ -228,7 +226,7 @@ let apply_move (m : Model.t) dir =
         ({ m with nav; config }, [])
     | Some Nav.Incidents ->
         if m.incidents.zoomed then
-          let max_scroll = incidents_detail_max_scroll m in
+          let max_scroll = Infra_scroll_limits.incidents_detail_max_scroll m in
           ( {
               m with
               incidents =
@@ -316,7 +314,7 @@ let apply_move (m : Model.t) dir =
               match modal.kind with
               | Nav.Btw_query ->
                   let delta = scroll_delta dir in
-                  let max_scroll = btw_max_scroll m in
+                  let max_scroll = Chat_submit.btw_max_scroll m in
                   let btw_scroll_offset =
                     Store_scroll.clamp_scroll ~max_scroll
                       (m.nav.btw_scroll_offset + delta)
@@ -536,9 +534,9 @@ let apply_move (m : Model.t) dir =
                      && not
                           (Nav.equal_menu_target it.target
                              (Model.active_menu_target m)) ->
-                  activate_sidebar_cursor m
+                  Nav_open.activate_sidebar_cursor m
               | Some it ->
-                  let base = exit_sidebar_focus m in
+                  let base = Nav_sidebar.exit_sidebar_focus m in
                   let target_pane =
                     match it.target with
                     | Nav.Menu_keeper_tab _
@@ -561,21 +559,21 @@ let apply_move (m : Model.t) dir =
                     | Nav.Menu_help ->
                         0
                   in
-                  ( clamp_for_pane
+                  ( Nav_clamp.clamp_for_pane
                       { base with nav = { base.nav with pane_index = target_pane } }
                   , [] )
               | None ->
-                  let base = exit_sidebar_focus m in
-                  ( clamp_for_pane
+                  let base = Nav_sidebar.exit_sidebar_focus m in
+                  ( Nav_clamp.clamp_for_pane
                       { base with nav = { base.nav with pane_index = 0 } }
                   , [] ))
           | Keymap.Left -> (m, [])
         else (
         let step_spatial_pane next_pane =
           let next =
-            clamp_for_pane
+            Nav_clamp.clamp_for_pane
               { m with nav = { m.nav with pane_index = next_pane } }
-            |> sync_config_for_keeper_view
+            |> Nav_jump.sync_config_for_keeper_view
           in
           let cmds =
             if
@@ -591,7 +589,7 @@ let apply_move (m : Model.t) dir =
         | Keymap.Left ->
             if m.nav.pane_index > 0 then
               step_spatial_pane (m.nav.pane_index - 1)
-            else if Model.sidebar_visible m then (enter_sidebar_focus m, [])
+            else if Model.sidebar_visible m then (Nav_sidebar.enter_sidebar_focus m, [])
             else (m, [])
         | Keymap.Right ->
             let n = Model.focusable_pane_count m in
@@ -671,7 +669,7 @@ let apply_move (m : Model.t) dir =
                                 | _ -> parts_r
                             in
                             let text_h = max 1 (right_r.h - 1) in
-                            markdown_max_scroll ~theme ~width:(max 1 right_r.w)
+                            Detail_text.markdown_max_scroll ~theme ~width:(max 1 right_r.w)
                               ~height:text_h pc.text
                       in
                       Keeper_context_store.move_scroll ~keeper:name ~max_scroll
@@ -719,7 +717,7 @@ let apply_move (m : Model.t) dir =
                                       Keeper_context_store.prompt_block_text_rect
                                         pane block_text
                                     in
-                                    markdown_max_scroll ~theme
+                                    Detail_text.markdown_max_scroll ~theme
                                       ~width:(max 1 text_r.w)
                                       ~height:(max 1 text_r.h) text
                                 | Keeper_context_store.Block_text_differs
@@ -755,7 +753,7 @@ let apply_move (m : Model.t) dir =
                                 ks
                             with
                             | Some { pc_system_prompt = Some text; _ } ->
-                                markdown_max_scroll ~theme
+                                Detail_text.markdown_max_scroll ~theme
                                   ~width:(max 1 pane.w) ~height:body_pane_h text
                             | Some { pc_system_prompt = None; _ } | None -> 0)
                         | Keeper_context_store.Prompt_mode_assembled -> (
@@ -764,7 +762,7 @@ let apply_move (m : Model.t) dir =
                                 ks
                             with
                             | Some { pc_assembled = Some text; _ } ->
-                                markdown_max_scroll ~theme
+                                Detail_text.markdown_max_scroll ~theme
                                   ~width:(max 1 pane.w) ~height:body_pane_h text
                             | Some { pc_assembled = None; _ } | None -> 0)
                       in
@@ -1030,8 +1028,8 @@ let apply_move (m : Model.t) dir =
             | Some (Nav.Tool_inspector tool_name as active) ->
                 let sd = scroll_delta dir in
                 if m.nav.pane_index = 1 then
-                  let bp = ui_bp m in
-                  let br = ui_body_rect m in
+                  let bp = Surface_frame.ui_bp m in
+                  let br = Surface_frame.ui_body_rect m in
                   let top_h = Model.tool_inspector_top_height ~body_h:br.h in
                   let series_rect =
                     match
@@ -1049,7 +1047,7 @@ let apply_move (m : Model.t) dir =
                       (Runtime_store.tool_detail ~name:tool_name m.runtime)
                   in
                   let max_scroll =
-                    tool_series_buckets_max_scroll ~bp ~model:m
+                    Runtime_scroll_limits.tool_series_buckets_max_scroll ~bp ~model:m
                       ~rect:series_rect ~buckets_n
                   in
                   let scroll_offset =
@@ -1172,8 +1170,8 @@ let apply_move (m : Model.t) dir =
                                 ~name ~delta:(move_delta dir) m
                           | Nav.Keeper_identity ->
                               let rows =
-                                List.map identity_row_of_entry
-                                  (keeper_identity_entries m ~name)
+                                List.map Keeper_identity_rows.identity_row_of_entry
+                                  (Keeper_identity_rows.keeper_identity_entries m ~name)
                               in
                               let max_scroll =
                                 Update_nav_scroll_limits.keeper_tab_max_scroll ~embedded m ~name
@@ -1214,7 +1212,7 @@ let apply_move (m : Model.t) dir =
                                       | Some facts ->
                                           let cnt =
                                             List.length
-                                              (keeper_facts_categories facts)
+                                              (Memory_diagram_open.keeper_facts_categories facts)
                                           in
                                           Knowledge_memory_store.move_facts_selection
                                             ~count:cnt ~delta:(move_delta dir)
@@ -1326,7 +1324,7 @@ let apply_move (m : Model.t) dir =
                       in
                       let next =
                         { m with nav; fleet; drafts; knowledge }
-                        |> sync_config_for_keeper_view
+                        |> Nav_jump.sync_config_for_keeper_view
                       in
                       let cmds =
                         if selection_changed then
@@ -1342,7 +1340,7 @@ let apply_move (m : Model.t) dir =
                     | Nav.Work_inbox ->
                         if pane_index = 1 || zoomed_work then
                           let sd = scroll_delta dir in
-                          let max_detail_scroll = work_detail_max_scroll m in
+                          let max_detail_scroll = Work_scroll_limits.work_detail_max_scroll m in
                           ( {
                               m with
                               work =
@@ -1410,7 +1408,7 @@ let apply_move (m : Model.t) dir =
                                  | None -> false)
                         then
                           let sd = scroll_delta dir in
-                          let max_detail_scroll = work_detail_max_scroll m in
+                          let max_detail_scroll = Work_scroll_limits.work_detail_max_scroll m in
                           ( {
                               m with
                               work =
@@ -1439,10 +1437,10 @@ let apply_move (m : Model.t) dir =
                               match Work_store.selected_task m.work with
                               | None -> 0
                               | Some tk ->
-                                  let bp = ui_bp m in
+                                  let bp = Surface_frame.ui_bp m in
                                   let _, jr =
-                                    split_dive_with_json_store ~bp ~model:m
-                                      ~show_raw_json:true (ui_body_rect m)
+                                    Detail_text.split_dive_with_json_store ~bp ~model:m
+                                      ~show_raw_json:true (Surface_frame.ui_body_rect m)
                                   in
                                   if Rect.is_empty jr then 0
                                   else
@@ -1459,7 +1457,7 @@ let apply_move (m : Model.t) dir =
                             | None -> (m, [])
                             | Some tk ->
                                 let desc_max, verif_max =
-                                  task_dive_scroll_bounds m tk
+                                  Work_scroll_limits.task_dive_scroll_bounds m tk
                                 in
                                 let has_verif =
                                   Option.is_some
@@ -1489,8 +1487,8 @@ let apply_move (m : Model.t) dir =
                             match Work_store.selected_task m.work with
                             | None -> 0
                             | Some tk ->
-                                let bp = ui_bp m in
-                                let br = ui_body_rect m in
+                                let bp = Surface_frame.ui_bp m in
+                                let br = Surface_frame.ui_body_rect m in
                                 let _, body_r = Rect.split_v br ~top_h:1 in
                                 let detail_r =
                                   if body_r.w >= 96 then
@@ -1533,7 +1531,7 @@ let apply_move (m : Model.t) dir =
                             if pane_index = 1 then scroll_delta dir else delta
                           in
                           let max_detail_scroll =
-                            if pane_index = 1 then Some (work_detail_max_scroll m)
+                            if pane_index = 1 then Some (Work_scroll_limits.work_detail_max_scroll m)
                             else None
                           in
                           let work =
@@ -1571,7 +1569,7 @@ let apply_move (m : Model.t) dir =
                         | None ->
                             let eff_delta = if eff_pane = 1 then scroll_delta dir else delta in
                             let max_detail_scroll =
-                              if eff_pane = 1 then Some (work_detail_max_scroll m) else None
+                              if eff_pane = 1 then Some (Work_scroll_limits.work_detail_max_scroll m) else None
                             in
                             let work =
                               Work_store.move_selection ~pane_index:eff_pane
@@ -1590,10 +1588,10 @@ let apply_move (m : Model.t) dir =
                               match Work_store.selected_goal m.work with
                               | None -> 0
                               | Some g ->
-                                  let bp = ui_bp m in
+                                  let bp = Surface_frame.ui_bp m in
                                   let _, jr =
-                                    split_dive_with_json_store ~bp ~model:m
-                                      ~show_raw_json:true (ui_body_rect m)
+                                    Detail_text.split_dive_with_json_store ~bp ~model:m
+                                      ~show_raw_json:true (Surface_frame.ui_body_rect m)
                                   in
                                   if Rect.is_empty jr then 0
                                   else
@@ -1632,8 +1630,8 @@ let apply_move (m : Model.t) dir =
                               match Work_store.selected_goal m.work with
                               | None -> 0
                               | Some g ->
-                                  let bp = ui_bp m in
-                                  let br = ui_body_rect m in
+                                  let bp = Surface_frame.ui_bp m in
+                                  let br = Surface_frame.ui_body_rect m in
                                   let right_r =
                                     if br.w >= 96 then
                                       let ratio =
@@ -1686,7 +1684,7 @@ let apply_move (m : Model.t) dir =
                               if is_detail then scroll_delta dir else delta
                             in
                             let max_detail_scroll =
-                              if is_detail then Some (work_detail_max_scroll m)
+                              if is_detail then Some (Work_scroll_limits.work_detail_max_scroll m)
                               else None
                             in
                             let work =
@@ -1709,7 +1707,7 @@ let apply_move (m : Model.t) dir =
                           if pane_index = 1 then scroll_delta dir else delta
                         in
                         let max_detail_scroll =
-                          if pane_index = 1 then Some (work_detail_max_scroll m)
+                          if pane_index = 1 then Some (Work_scroll_limits.work_detail_max_scroll m)
                           else None
                         in
                         ( {
@@ -1727,7 +1725,7 @@ let apply_move (m : Model.t) dir =
                           if is_detail then scroll_delta dir else delta
                         in
                         let max_detail_scroll =
-                          if is_detail then Some (work_detail_max_scroll m)
+                          if is_detail then Some (Work_scroll_limits.work_detail_max_scroll m)
                           else None
                         in
                         ( {
@@ -1794,7 +1792,7 @@ let apply_move (m : Model.t) dir =
                           Some (Update_nav_scroll_limits.memory_diagram_max_scroll m)
                         else if has_matching_reading then
                           Some (Update_nav_scroll_limits.memory_reading_max_scroll m)
-                        else Some (knowledge_detail_max_scroll m)
+                        else Some (Knowledge_scroll_limits.knowledge_detail_max_scroll m)
                       else None
                     in
                     let knowledge =
@@ -1813,7 +1811,7 @@ let apply_move (m : Model.t) dir =
                         | Some post_id -> (
                             match Observed.to_option m.knowledge.active_thread with
                             | Some (tp, _ :: _) when String.equal tp.id post_id ->
-                                let max_scroll = knowledge_detail_max_scroll m in
+                                let max_scroll = Knowledge_scroll_limits.knowledge_detail_max_scroll m in
                                 let thread_comment_scroll =
                                   Store_scroll.clamp_scroll ~max_scroll
                                     (m.knowledge.thread_comment_scroll
@@ -1831,7 +1829,7 @@ let apply_move (m : Model.t) dir =
                                 m.knowledge.memory_subview
                                 Knowledge_state.Mem_diff_flow)
                       then
-                        let max_scroll = knowledge_detail_max_scroll m in
+                        let max_scroll = Knowledge_scroll_limits.knowledge_detail_max_scroll m in
                         Knowledge_memory_store.move_memory_subview_scroll ~max_scroll
                           ~delta:(scroll_delta dir) m.knowledge
                       else
@@ -1933,7 +1931,7 @@ let apply_move (m : Model.t) dir =
                       if Model.is_zoomed_active m then 1
                       else pane_index
                     in
-                    let rt = sync_runtime_companies_if_needed m in
+                    let rt = Model.sync_runtime_companies_if_needed m in
                     let prev_browser_cid =
                       Option.map
                         (fun (c : Wire_runtime.browser_client_row) -> c.client_id)
@@ -1988,13 +1986,13 @@ let apply_move (m : Model.t) dir =
                     in
                     let max_detail_scroll =
                       if not is_detail_scroll then None
-                      else Some (runtime_pane_max_scroll ~pane_index m)
+                      else Some (Runtime_scroll_limits.runtime_pane_max_scroll ~pane_index m)
                     in
                     let eff_viewport_rows =
                       match rt.active_tab, pane_index with
                       | Nav.Runtime_addons_browser, pane ->
-                          let bp = ui_bp m in
-                          let br = ui_body_rect m in
+                          let bp = Surface_frame.ui_bp m in
+                          let br = Surface_frame.ui_body_rect m in
                           let body_rect =
                             match
                               Masc_tui_ui.Layout.split_v br
@@ -2056,7 +2054,7 @@ let apply_move (m : Model.t) dir =
                             }
                           in
                           if pane = 0 then
-                            let left_inner = ui_card_inner left_rect in
+                            let left_inner = Surface_frame.ui_card_inner left_rect in
                             let detail_h =
                               if
                                 left_inner.h >= 10
@@ -2091,7 +2089,7 @@ let apply_move (m : Model.t) dir =
                                   ~align:Masc_tui_ui.Table.Left ();
                               ]
                           else
-                            let right_inner = ui_card_inner right_rect in
+                            let right_inner = Surface_frame.ui_card_inner right_rect in
                             let browser_issues =
                               match Observed.to_option rt.browser_lane with
                               | Some bl -> bl.issues
@@ -2151,8 +2149,8 @@ let apply_move (m : Model.t) dir =
                                       ~weight:3 ~align:Masc_tui_ui.Table.Left ();
                                   ])
                       | Nav.Runtime_tools_usage, pane -> (
-                          let bp = ui_bp m in
-                          let br = ui_body_rect m in
+                          let bp = Surface_frame.ui_bp m in
+                          let br = Surface_frame.ui_body_rect m in
                           let body_rect =
                             match
                               Masc_tui_ui.Layout.split_v br
@@ -2212,10 +2210,10 @@ let apply_move (m : Model.t) dir =
                                   | [] -> bottom_rect
                                 else bottom_rect
                               in
-                              let tbl_inner = ui_card_inner tbl_rect in
+                              let tbl_inner = Surface_frame.ui_card_inner tbl_rect in
                               max 1 (tbl_inner.h - 2)
                           | Runtime_store.Tools_catalog_tree ->
-                              let inner = ui_card_inner body_rect in
+                              let inner = Surface_frame.ui_card_inner body_rect in
                               max 1 (inner.h - 2)
                           | Runtime_store.Tools_keeper_skills ->
                               let left_ratio =
@@ -2231,7 +2229,7 @@ let apply_move (m : Model.t) dir =
                                 if pane = 1 then right_rect else left_rect
                               in
                               let c =
-                                ui_card_inner target_r |> ui_pad_content ~bp
+                                Surface_frame.ui_card_inner target_r |> Surface_frame.ui_pad_content ~bp
                               in
                               max 1 (c.h - 5)
                           | Runtime_store.Tools_quality_gate ->
@@ -2248,7 +2246,7 @@ let apply_move (m : Model.t) dir =
                                 if pane = 1 then right_rect else left_rect
                               in
                               let c =
-                                ui_card_inner target_r |> ui_pad_content ~bp
+                                Surface_frame.ui_card_inner target_r |> Surface_frame.ui_pad_content ~bp
                               in
                               max 1 c.h
                           | Runtime_store.Tools_prompts_presets ->
@@ -2265,7 +2263,7 @@ let apply_move (m : Model.t) dir =
                                 if pane = 1 then right_rect else left_rect
                               in
                               let c =
-                                ui_card_inner target_r |> ui_pad_content ~bp
+                                Surface_frame.ui_card_inner target_r |> Surface_frame.ui_pad_content ~bp
                               in
                               max 1 (c.h - 2))
                       | ( ( Nav.Runtime_models
@@ -2382,7 +2380,7 @@ let apply_move (m : Model.t) dir =
                         Nav.Infra_activity_logs
                       && m.infra.acting_rail_open && pane_index = 2
                     then
-                      let count = List.length (acting_keepers m) in
+                      let count = List.length (Infra_lists.acting_keepers m) in
                       let infra =
                         Infra_store.move_acting_selection ~count ~delta m.infra
                       in
@@ -2417,7 +2415,7 @@ let apply_move (m : Model.t) dir =
                     in
                     let max_detail_scroll =
                       if is_infra_detail_scroll then
-                        Some (infra_detail_max_scroll m)
+                        Some (Infra_scroll_limits.infra_detail_max_scroll m)
                       else None
                     in
                     let prev_code_path =
@@ -2449,4 +2447,4 @@ let apply_move (m : Model.t) dir =
                       let next_m = { m with infra = infra0 } in
                       (next_m, View_fetches.fetches_for_current_view next_m)
                     else
-                      follow_selected_repository { m with infra = infra0 })))
+                      Nav_filter.follow_selected_repository { m with infra = infra0 })))

@@ -122,7 +122,7 @@ let draw_incident_related_logs ~tz_offset_sec ~scroll ~grid ~(rect : Rect.t)
                    (Grapheme.truncate_to_width ~max_width:msg_w raw_msg));
             incr y
           end)
-        (Store_scroll.drop skip matching)
+        (List.drop skip matching)
 
 let render_incidents_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) =

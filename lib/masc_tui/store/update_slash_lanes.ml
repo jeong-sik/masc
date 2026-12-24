@@ -40,7 +40,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
               m
           , [] ))
   | Slash.Addon_detach instance_id ->
-      Update_nav.open_inline_modal m
+      Nav_forms.open_inline_modal m
         (Nav.Addon_detach_confirm { instance_id; title = instance_id })
   | Slash.Addon_observe instance_id ->
       ( Model.with_toast ~now ~level:Model.Toast_info
@@ -67,7 +67,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
             };
         ] )
   | Slash.Addon_act { instance_id; action_json = None } ->
-      Update_nav.open_inline_modal m
+      Nav_forms.open_inline_modal m
         (Nav.Addon_act_form
            { instance_id; expected_incarnation = instance_id })
   | Slash.Addon_act { instance_id; action_json = Some raw } -> (
@@ -144,7 +144,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
             };
         ] )
   | Slash.Addon_decl_new file_name ->
-      Update_nav.open_inline_modal m
+      Nav_forms.open_inline_modal m
         (Nav.Addon_decl_form
            {
              file_name;
@@ -367,7 +367,7 @@ let browser ~now (m : Model.t) (act : Slash.browser_action) =
   | Slash.Browser_interact { client_id; tab_id; action = None; _ } -> (
       match resolve_client_and_tab ~client_opt:client_id ~tab_opt:tab_id with
       | Some cid, Some tid, expected_url ->
-          Update_nav.open_inline_modal m
+          Nav_forms.open_inline_modal m
             (Nav.Browser_interact_form
                { client_id = cid; tab_id = tid; expected_url })
       | _ ->

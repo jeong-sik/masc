@@ -187,10 +187,6 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?(scroll = 0) ?selected
       in
       let has_selection_gutter = Option.is_some selected in
       let limit = Rect.right rect in
-      let rec drop k xs =
-        if k <= 0 then xs
-        else match xs with [] -> [] | _ :: rest -> drop (k - 1) rest
-      in
       let rec paint i = function
         | [] -> ()
         | line :: rest ->
@@ -336,7 +332,7 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?(scroll = 0) ?selected
               paint (i + 1) rest
             end
       in
-      paint 0 (drop start lines)
+      paint 0 (List.drop start lines)
     end;
     total
 

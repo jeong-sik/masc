@@ -1,8 +1,5 @@
-[@@@ocaml.warning "+44"]
-
 open Masc_tui_core
 open Masc_tui_protocol
-open Update_nav
 
 let discord_reply_held_back (held : Discord_reply_store.held_back) =
   let file_label = Wire_attachment.format_chip in
@@ -175,14 +172,14 @@ let submit_inline_modal ~now (m : Model.t) =
           match modal.kind with
           | Nav.Btw_query ->
               let prompt = Model.modal_field_value ~key:"prompt" modal in
-              start_btw_query ~now ~prompt m
+              Chat_submit.start_btw_query ~now ~prompt m
           | Nav.Gate_reject id ->
               let reason = Model.modal_field_value ~key:"reason" modal in
               let attention =
                 Attention.mark_in_flight ~id:("gate:" ^ id) m.attention
                 |> Attention.advance_past_in_flight
                      ~query:
-                       (active_attention_query
+                       (Attention_answers.active_attention_query
                           { m with nav = { m.nav with overlay = None } })
               in
               ( close_with_inflight_toast
@@ -217,7 +214,7 @@ let submit_inline_modal ~now (m : Model.t) =
                     (Printf.sprintf "Verification request %s not found"
                        verification_id)
               | Some v -> (
-                  match check_verification_verdict_precondition m v with
+                  match Work_decisions.check_verification_verdict_precondition m v with
                   | Error reason -> set_modal_error (Say.resolve m.lang reason)
                   | Ok () ->
                       ( close_with_inflight_toast
@@ -273,7 +270,7 @@ let submit_inline_modal ~now (m : Model.t) =
               let reason =
                 if String.equal reason_raw "" then None else Some reason_raw
               in
-              match expected_workspace_of m with
+              match Model.expected_workspace_of m with
               | None ->
                   set_modal_error
                     "Server workspace identity must be loaded before \
@@ -291,7 +288,7 @@ let submit_inline_modal ~now (m : Model.t) =
                     ] ))
           | Nav.Goal_drop goal_id -> (
               let note = Model.modal_field_value ~key:"note" modal in
-              match expected_workspace_of m with
+              match Model.expected_workspace_of m with
               | None ->
                   set_modal_error
                     "Server workspace identity must be loaded before \
@@ -499,7 +496,7 @@ let submit_inline_modal ~now (m : Model.t) =
                 Model.modal_field_value ~key:"confirm_operator_id" modal
               in
               match
-                expected_workspace_of m, m.server_identity.observer_instance_id
+                Model.expected_workspace_of m, m.server_identity.observer_instance_id
               with
               | Some expected_workspace, Some inst_id
                 when not (String.equal (String.trim inst_id) "") ->
@@ -671,7 +668,7 @@ let submit_inline_modal ~now (m : Model.t) =
               let query = Model.modal_field_value ~key:"query" modal in
               let scope = m.infra.code.scope in
               let path =
-                match code_fuzzy_matches ~query m with
+                match Infra_lists.code_fuzzy_matches ~query m with
                 | first :: _ -> first
                 | [] -> query
               in
@@ -754,7 +751,7 @@ let submit_inline_modal ~now (m : Model.t) =
                   let description =
                     if String.equal desc_raw "" then None else Some desc_raw
                   in
-                  let expected_workspace = expected_workspace_of m in
+                  let expected_workspace = Model.expected_workspace_of m in
                   ( mark_submitting m
                   , [
                       Cmd.Http_post
@@ -796,7 +793,7 @@ let submit_inline_modal ~now (m : Model.t) =
                         if String.equal notes_raw "" then None
                         else Some notes_raw
                       in
-                      let expected_workspace = expected_workspace_of m in
+                      let expected_workspace = Model.expected_workspace_of m in
                       ( mark_submitting m
                       , [
                           Cmd.Http_post
@@ -831,7 +828,7 @@ let submit_inline_modal ~now (m : Model.t) =
               match assignable_res with
               | Error err -> set_modal_error err
               | Ok () -> (
-                  match expected_workspace_of m with
+                  match Model.expected_workspace_of m with
                   | None ->
                       set_modal_error
                         "Server workspace identity must be loaded before linking a task to a goal"
@@ -905,7 +902,7 @@ let submit_inline_modal ~now (m : Model.t) =
                         let due_date =
                           if String.equal due_raw "" then None else Some due_raw
                         in
-                        let expected_workspace = expected_workspace_of m in
+                        let expected_workspace = Model.expected_workspace_of m in
                         ( mark_submitting m
                         , [
                             Cmd.Http_post
@@ -962,7 +959,7 @@ let submit_inline_modal ~now (m : Model.t) =
                 Option.map
                   (fun (ws : Wire_common.expected_workspace) ->
                     (ws.base_path, ws.masc_root))
-                  (expected_workspace_of m)
+                  (Model.expected_workspace_of m)
               in
               let op_res =
                 match action_raw with
@@ -1027,7 +1024,7 @@ let submit_inline_modal ~now (m : Model.t) =
                      "Type exact keeper name '%s' to confirm permanent purge"
                      keeper)
               else
-                match expected_workspace_of m with
+                match Model.expected_workspace_of m with
                 | None ->
                     set_modal_error
                       "Server workspace identity must be loaded before purging a keeper"
@@ -1290,7 +1287,7 @@ let submit_inline_modal ~now (m : Model.t) =
                     set_modal_error
                       "preserve_system_prompt must be 'true' or 'false'")
           | Nav.Discord_reply_form _ ->
-              (match discord_reply_form m modal.kind with
+              (match Discord_reply_draft.discord_reply_form m modal.kind with
                | Some (target, workspace) ->
                    let send (discord_replies, request) =
                      let inline_modal =
@@ -1306,7 +1303,7 @@ let submit_inline_modal ~now (m : Model.t) =
                      ({ m with discord_replies; inline_modal; nav },
                       [ Cmd.Http_post { epoch = m.epoch; req = Cmd.Post_discord_reply { request; workspace } } ])
                    in
-                   if Discord_reply_store.can_compose (discord_reply_attempt m modal.kind) then
+                   if Discord_reply_store.can_compose (Discord_reply_draft.discord_reply_attempt m modal.kind) then
                      let content =
                        Model.modal_field_raw_value
                          ~key:(Discord_reply_store.field_key Discord_reply_store.Content)
@@ -1322,7 +1319,7 @@ let submit_inline_modal ~now (m : Model.t) =
                       with
                       | None ->
                           set_modal_error
-                            (Say.resolve m.lang discord_reply_unknown_delivery)
+                            (Say.resolve m.lang Discord_reply_draft.discord_reply_unknown_delivery)
                       | Some delivery ->
                           (match
                              Discord_reply_store.compose ~epoch:m.epoch ~workspace target
@@ -1350,7 +1347,7 @@ let submit_inline_modal ~now (m : Model.t) =
                 set_modal_error "Operator note exceeds 4096-byte server cap"
               else
                 let sub_id, submitting = Model.modal_mark_submitting_with_id modal m in
-                post_keeper_operator_note ~keeper ~text ~modal_submission_id:(Some sub_id)
+                Work_decisions.post_keeper_operator_note ~keeper ~text ~modal_submission_id:(Some sub_id)
                   submitting
           | Nav.Tool_execute_form { tool_name; _ } -> (
               let tool_name =

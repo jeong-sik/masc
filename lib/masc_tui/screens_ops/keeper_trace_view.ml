@@ -12,18 +12,18 @@ let render_logs_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
     let content = Card.pad_inner ~pad_x rect in
     if not (Rect.is_empty content) then begin
       let ks = Keeper_context_store.get_keeper ~keeper:name model.keeper_context in
-      let lines = Update_nav.keeper_logs_lines ~width:content.w ~name ks in
+      let lines = Keeper_detail_lines.keeper_logs_lines ~width:content.w ~name ks in
       let max_skip = Int.max 0 (List.length lines - content.h) in
       let skip = Int.min max_skip (Int.max 0 ks.logs_scroll_offset) in
       let y = ref content.y and bot = Rect.bottom content in
       List.iter
-        (fun (ln : Update_nav.styled_line) ->
+        (fun (ln : Detail_text.styled_line) ->
           if !y < bot then begin
             (match ln.tone with
-            | Update_nav.Line_section ->
+            | Detail_text.Line_section ->
                 Card.draw_hairline ~pad_x:0 ~bg ~label:ln.text grid ~rect:content
                   ~y:!y ~theme
-            | Update_nav.Line_accent ->
+            | Detail_text.Line_accent ->
                 ignore
                   (Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
                      ~max_w:content.w
@@ -31,37 +31,37 @@ let render_logs_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                        (Typography.status ~bg ~bold:true theme
                           Theme.Status_active)
                      ln.text)
-            | Update_nav.Line_error ->
+            | Detail_text.Line_error ->
                 ignore
                   (Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
                      ~max_w:content.w
                      ~style:(Typography.status ~bg theme Theme.Status_critical)
                      ln.text)
-            | Update_nav.Line_warn ->
+            | Detail_text.Line_warn ->
                 ignore
                   (Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
                      ~max_w:content.w
                      ~style:(Typography.status ~bg theme Theme.Status_attention)
                      ln.text)
-            | Update_nav.Line_ok ->
+            | Detail_text.Line_ok ->
                 ignore
                   (Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
                      ~max_w:content.w
                      ~style:(Typography.status ~bg theme Theme.Status_ok)
                      ln.text)
-            | Update_nav.Line_selected ->
+            | Detail_text.Line_selected ->
                 ignore
                   (Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
                      ~max_w:content.w ~style:(Typography.anchor ~bg theme)
                      ln.text)
-            | Update_nav.Line_plain ->
+            | Detail_text.Line_plain ->
                 ignore
                   (Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
                      ~max_w:content.w ~style:(Typography.structure ~bg theme)
                      ln.text));
             incr y
           end)
-        (Store_scroll.drop skip lines)
+        (List.drop skip lines)
     end
 
 let render_runtime_trace_section grid ~(rect : Rect.t) ~(theme : Theme.t)

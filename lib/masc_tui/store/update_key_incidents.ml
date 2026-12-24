@@ -6,7 +6,7 @@ let dispatch_incidents_overlay_key ~now (m : Model.t)
   let norm = Keymap.replay_ime_event norm in
   match norm.key with
   | Keymap.Input.Char "J" when Update_key_text.is_printable_key norm ->
-      let max_scroll = Update_nav.incidents_detail_max_scroll m in
+      let max_scroll = Infra_scroll_limits.incidents_detail_max_scroll m in
       Some
         ( {
             m with
@@ -15,7 +15,7 @@ let dispatch_incidents_overlay_key ~now (m : Model.t)
           }
         , [] )
   | Keymap.Input.Char "K" when Update_key_text.is_printable_key norm ->
-      let max_scroll = Update_nav.incidents_detail_max_scroll m in
+      let max_scroll = Infra_scroll_limits.incidents_detail_max_scroll m in
       Some
         ( {
             m with
@@ -67,7 +67,7 @@ let dispatch_incidents_overlay_key ~now (m : Model.t)
           match inc.source with
           | Health.Source_keeper name ->
               Some
-                (Update_nav.jump_to_keeper ~preserve_return:true
+                (Nav_jump.jump_to_keeper ~preserve_return:true
                    ~tab:Nav.Keeper_chat m name)
           | Health.Source_sandbox name ->
               let infra =
@@ -93,12 +93,12 @@ let dispatch_incidents_overlay_key ~now (m : Model.t)
                      })
               in
               Some
-                (Update_nav.jump_to_workspace ~pane_index:1 ~zoomed
+                (Nav_jump.jump_to_workspace ~pane_index:1 ~zoomed
                    ~return_from:m m' Nav.Infra)
           | Health.Source_runtime _ ->
               let runtime = Runtime_store.set_tab Nav.Runtime_models m.runtime in
               Some
-                (Update_nav.jump_to_workspace ~pane_index:0 ~zoomed:false
+                (Nav_jump.jump_to_workspace ~pane_index:0 ~zoomed:false
                    ~return_from:m { m with runtime } Nav.Runtime)
           | Health.Source_client_http | Health.Source_stream ->
               if m.incidents.zoomed then Some (m, [])

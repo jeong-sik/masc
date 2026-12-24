@@ -38,8 +38,8 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
         H.draw_observed_placeholder ~grid ~rect:lc ~theme ~lang
           rt.tool_quality
     | Some tq ->
-        let plain s = (Update_nav.Line_plain, s) in
-        let sec s = (Update_nav.Line_section, s) in
+        let plain s = (Detail_text.Line_plain, s) in
+        let sec s = (Detail_text.Line_section, s) in
         let lines =
           [
             plain
@@ -64,7 +64,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
                      (Grapheme.pad_right ~width:28 r.name)
                      r.calls r.success_pct r.avg_ms
                      r.output_truncated_count))
-              (H.safe_take 20 tq.by_tool)
+              (List.take 20 tq.by_tool)
           @ (if tq.failure_categories = [] then []
              else
                plain ""
@@ -77,7 +77,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
                       plain
                         (Printf.sprintf "  [%4d] %s" fc.count
                            (H.redact_secrets_in_text fc.category)))
-                    (H.safe_take 12 tq.failure_categories))
+                    (List.take 12 tq.failure_categories))
           @ (if tq.by_keeper = [] then []
              else
                plain ""
@@ -90,7 +90,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
                         (Printf.sprintf "  @%s %5d  %5.1f%%"
                            (Grapheme.pad_right ~width:22 rk.name)
                            rk.calls rk.success_pct))
-                    (H.safe_take 10 tq.by_keeper))
+                    (List.take 10 tq.by_keeper))
           @ (if tq.by_runtime = [] then []
              else
                plain ""
@@ -103,7 +103,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
                         (Printf.sprintf "  %s %5d  %5.1f%%"
                            (Grapheme.pad_right ~width:23 rr.name)
                            rr.calls rr.success_pct))
-                    (H.safe_take 10 tq.by_runtime))
+                    (List.take 10 tq.by_runtime))
         in
         let skip =
           Int.max 0
@@ -116,19 +116,19 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
             if idx >= skip && idx - skip < lc.h then
               let py = lc.y + idx - skip in
               match tone with
-              | Update_nav.Line_section ->
+              | Detail_text.Line_section ->
                   Card.draw_hairline ~pad_x:0 ~bg ~label:line grid ~rect:lc
                     ~y:py ~theme
-              | Update_nav.Line_accent ->
+              | Detail_text.Line_accent ->
                   ignore
                     (Cell_grid.put_text ~clip:lc grid ~x:lc.x ~y:py
                        ~style:(Typography.accent ~bg theme)
                        (Grapheme.truncate_to_width ~max_width:lc.w line))
-              | Update_nav.Line_plain
-              | Update_nav.Line_selected
-              | Update_nav.Line_ok
-              | Update_nav.Line_warn
-              | Update_nav.Line_error ->
+              | Detail_text.Line_plain
+              | Detail_text.Line_selected
+              | Detail_text.Line_ok
+              | Detail_text.Line_warn
+              | Detail_text.Line_error ->
                   ignore
                     (Cell_grid.put_text ~clip:lc grid ~x:lc.x ~y:py
                        ~style:st_primary
@@ -152,8 +152,8 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
   in
   let rc = H.pad_content ~bp right_inner in
   if not (Rect.is_empty rc) then begin
-    let plain s = (Update_nav.Line_plain, s) in
-    let sec s = (Update_nav.Line_section, s) in
+    let plain s = (Detail_text.Line_plain, s) in
+    let sec s = (Detail_text.Line_section, s) in
     let gate_lines =
       match rt.gate_tool_events with
       | Observed.Loading _ ->
@@ -219,7 +219,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
                        plain
                          (Printf.sprintf "  [%3d] %s · %s" r.count r.tool
                             (H.redact_secrets_in_text r.reason)))
-                     (H.safe_take 12 ev.tool_rejections))
+                     (List.take 12 ev.tool_rejections))
     in
     let wait_lines =
       match sel_keeper with
@@ -264,7 +264,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
                             w.waiting_on
                             (H.redact_secrets_in_text w.what)
                             (H.redact_secrets_in_text w.next_action)))
-                     (H.safe_take 20 inv.rows)
+                     (List.take 20 inv.rows)
           | Observed.Loading _ ->
               [
                 plain
@@ -310,19 +310,19 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
         if idx >= skip && idx - skip < rc.h then
           let py = rc.y + idx - skip in
           match tone with
-          | Update_nav.Line_section ->
+          | Detail_text.Line_section ->
               Card.draw_hairline ~pad_x:0 ~bg ~label:line grid ~rect:rc
                 ~y:py ~theme
-          | Update_nav.Line_accent ->
+          | Detail_text.Line_accent ->
               ignore
                 (Cell_grid.put_text ~clip:rc grid ~x:rc.x ~y:py
                    ~style:(Typography.accent ~bg theme)
                    (Grapheme.truncate_to_width ~max_width:rc.w line))
-          | Update_nav.Line_plain
-          | Update_nav.Line_selected
-          | Update_nav.Line_ok
-          | Update_nav.Line_warn
-          | Update_nav.Line_error ->
+          | Detail_text.Line_plain
+          | Detail_text.Line_selected
+          | Detail_text.Line_ok
+          | Detail_text.Line_warn
+          | Detail_text.Line_error ->
               ignore
                 (Cell_grid.put_text ~clip:rc grid ~x:rc.x ~y:py
                    ~style:st_primary

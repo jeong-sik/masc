@@ -1469,10 +1469,6 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?(osc8 = true) ?(scroll = 0)
       let clear_style = Typography.primary ~bg theme in
       let fill_rect = Rect.make ~x:rect.x ~y:rect.y ~w:rect.w ~h:visible in
       Cell_grid.fill_rect ~clip:rect grid ~rect:fill_rect ~style:clear_style ();
-      let rec drop k xs =
-        if k <= 0 then xs
-        else match xs with [] -> [] | _ :: rest -> drop (k - 1) rest
-      in
       let rec paint i = function
         | [] -> ()
         | line :: rest ->
@@ -1482,6 +1478,6 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?(osc8 = true) ?(scroll = 0)
               paint (i + 1) rest
             end
       in
-      paint 0 (drop start lines)
+      paint 0 (List.drop start lines)
     end;
     total

@@ -1390,7 +1390,7 @@ let test_own_login_in_account_overlay () =
   Alcotest.(check bool) "the cancel of an earlier login does not settle this one" true
     (stale.runtime.setup_login_input_ready && Cmd.flatten stale_cmds = []);
   let input, _ =
-    Update_nav.open_inline_modal running (Nav.Setup_login_input_form { login_id = "own-1" })
+    Nav_forms.open_inline_modal running (Nav.Setup_login_input_form { login_id = "own-1" })
   in
   let may_not_sign_in =
     Update_session.purge_disallowed_state ~session:Rbac.service_worker input

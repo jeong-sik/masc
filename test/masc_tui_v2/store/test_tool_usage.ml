@@ -236,14 +236,14 @@ let test_followup_behind_hidden_notice () =
   in
   let invalidated, _ = notice ~now:t1 sent in
   let first = apply ~started_at:t0 ~now:t1 invalidated Tool_usage.daily (Ok (summary 35)) in
-  let hidden, _ = Update_nav.switch_workspace first Nav.Work in
+  let hidden, _ = Nav_jump.switch_workspace first Nav.Work in
   let pending, reads = notice ~now:t2 hidden in
   Alcotest.(check int) "hidden notice has no third GET" 0 (List.length (series_requests reads));
   let late = apply ~started_at:t1 ~now:t2 pending Tool_usage.daily (Ok (summary ~generated:7300. 80)) in
   let slot = Runtime_store.daily_tool_usage late.runtime in
   check_calls "keep the latest available observation" (Some 80) slot;
   Alcotest.(check bool) "the hidden notice postdates this follow-up" true (Observed.is_stale slot);
-  let _, cmds = Update_nav.switch_workspace late Nav.Pulse in
+  let _, cmds = Nav_jump.switch_workspace late Nav.Pulse in
   Alcotest.(check bool) "returning to a visible reader asks again" true
     (series_requests cmds = [Tool_usage.daily])
 
@@ -254,11 +254,11 @@ let test_leave_before_delivery () =
   let changed, reads = View_fetches.tool_metrics_changed stream in
   Alcotest.(check int) "the open stream owns the immediate refresh" 0
     (List.length (series_requests reads));
-  let _, cmds = Update_nav.switch_workspace changed Nav.Pulse in
+  let _, cmds = Nav_jump.switch_workspace changed Nav.Pulse in
   Alcotest.(check bool) "leaving the stream before delivery re-reads the daily report" true
     (series_requests cmds = [Tool_usage.daily]);
   let current = live changed (summary ~generated:7300. 120) in
-  let _, cmds = Update_nav.switch_workspace current Nav.Pulse in
+  let _, cmds = Nav_jump.switch_workspace current Nav.Pulse in
   Alcotest.(check int) "receipt of the newer sample settles the notice" 0
     (List.length (series_requests cmds))
 

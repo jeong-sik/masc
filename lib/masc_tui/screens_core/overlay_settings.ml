@@ -797,7 +797,7 @@ let draw_section_form grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
               | Form.Enum_val _
               | Form.Secret_val { revealed = true; _ } ->
                   let buf = model.config.editing_buffer in
-                  (buf, Config_store.clamp_edit_cursor buf model.config.editing_cursor)
+                  (buf, Text_util.clamp_utf8_cursor buf model.config.editing_cursor)
             in
             let raw_len = String.length raw in
             let before = String.sub raw 0 cur in

@@ -171,7 +171,7 @@ let is_failed (slot : _ Observed.t) =
 let not_found = Msg.Http_error { status = 404; body = ""; api_error = None }
 
 let open_peek (m : Model.t) path =
-  Update_nav.open_inspector m (Nav.File_inspector { keeper = "alpha"; path; line = 1 })
+  Nav_open.open_inspector m (Nav.File_inspector { keeper = "alpha"; path; line = 1 })
 
 let test_read_failure_is_kept_as_failed () =
   let m, _ = opened () in

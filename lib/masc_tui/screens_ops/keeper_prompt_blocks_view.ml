@@ -412,7 +412,7 @@ let draw_right_pane grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                            ~style line);
                       incr y
                     end)
-                  (Store_scroll.drop skip rows)))
+                  (List.drop skip rows)))
     | Keeper_context_store.Prompt_mode_system_prompt -> (
         match Keeper_context_store.prompt_capture_for_selected_turn st with
         | None ->

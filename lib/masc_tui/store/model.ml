@@ -1034,7 +1034,7 @@ let pulse_panes m =
 
 let active_pulse_pane m =
   let panes = pulse_panes m in
-  let idx = Store_scroll.clamp_index (List.length panes) m.nav.pane_index in
+  let idx = Text_util.clamp_index (List.length panes) m.nav.pane_index in
   match List.nth_opt panes idx with
   | Some p -> p
   | None -> Pulse_companies
@@ -4183,14 +4183,14 @@ let ask_modal_rows (q : Wire_approvals.ask_question) : ask_modal_row list =
 let ask_modal_current_question (modal : ask_modal) : Wire_approvals.ask_question option =
   let n = List.length modal.ask.questions in
   if n <= 0 then None
-  else List.nth_opt modal.ask.questions (Store_scroll.clamp_index n modal.question_idx)
+  else List.nth_opt modal.ask.questions (Text_util.clamp_index n modal.question_idx)
 
 let ask_modal_current_row (modal : ask_modal) : ask_modal_row option =
   match ask_modal_current_question modal with
   | None -> None
   | Some q ->
       let rows = ask_modal_rows q in
-      List.nth_opt rows (Store_scroll.clamp_index (List.length rows) modal.cursor)
+      List.nth_opt rows (Text_util.clamp_index (List.length rows) modal.cursor)
 
 let ask_question_draft_for (modal : ask_modal) (q : Wire_approvals.ask_question) :
     ask_question_draft =
@@ -4325,7 +4325,7 @@ let ask_modal_set_cursor idx (modal : ask_modal) : ask_modal =
   | None -> modal
   | Some q ->
       let rows = ask_modal_rows q in
-      let clamped = Store_scroll.clamp_index (List.length rows) idx in
+      let clamped = Text_util.clamp_index (List.length rows) idx in
       let editing_free_text =
         modal.editing_free_text
         &&
@@ -4381,7 +4381,7 @@ let ask_modal_select_question idx (modal : ask_modal) : ask_modal =
   let n = List.length modal.ask.questions in
   if n <= 0 then modal
   else
-    let question_idx = Store_scroll.clamp_index n idx in
+    let question_idx = Text_util.clamp_index n idx in
     let cursor =
       match List.nth_opt modal.ask.questions question_idx with
       | None -> 0
@@ -5963,3 +5963,13 @@ let keeper_diagnostic_banner_height ~name ~avail_h (m : t) =
     match keeper_diagnostic_banner ~name m with
     | [] -> 0
     | rows -> Int.min (List.length rows) (Int.max 1 (avail_h - 4))
+
+let expected_workspace_of (m : t) : Wire_common.expected_workspace option =
+  match m.server_identity.workspace with
+  | Some ws -> Some { base_path = ws.base_path; masc_root = ws.masc_root }
+  | None -> None
+
+let sync_runtime_companies_if_needed (m : t) =
+  match Observed.to_option m.fleet.keepers with
+  | Some ks when ks <> [] -> Runtime_store.sync_keeper_companies ks m.runtime
+  | Some _ | None -> m.runtime

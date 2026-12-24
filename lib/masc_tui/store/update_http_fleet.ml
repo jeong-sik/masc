@@ -45,7 +45,7 @@ let roster_updated ~now (m : Model.t) (fleet : Fleet_state.t) =
   in
   let next =
     { m with fleet; runtime; drafts; infra }
-    |> Update_nav.sync_config_for_keeper_view
+    |> Nav_jump.sync_config_for_keeper_view
     |> Model.sync_effective_scorecard ~now
   in
   (* A name can leave and rejoin before its previous GET finishes.

@@ -1886,26 +1886,12 @@ let compact_help_group ~lang (grp : help_group) : help_group =
 let compact_help_entries ~scope_chain ~lang =
   help_entries ~scope_chain ~lang |> List.map (compact_help_group ~lang)
 
-let contains_ci ~needle haystack =
-  let n = String.lowercase_ascii needle in
-  let h = String.lowercase_ascii haystack in
-  let nlen = String.length n and hlen = String.length h in
-  if nlen = 0 then true
-  else if nlen > hlen then false
-  else
-    let rec loop i =
-      if i + nlen > hlen then false
-      else if String.equal (String.sub h i nlen) n then true
-      else loop (i + 1)
-    in
-    loop 0
-
 let help_entry_matches_query ~needle (e : help_entry) =
-  List.exists (contains_ci ~needle) e.keys
-  || contains_ci ~needle e.desc
+  List.exists (Masc_tui_core.Text_util.contains_ci ~needle) e.keys
+  || Masc_tui_core.Text_util.contains_ci ~needle e.desc
   ||
   match e.slash_twin with
-  | Some s -> contains_ci ~needle s
+  | Some s -> Masc_tui_core.Text_util.contains_ci ~needle s
   | None -> false
 
 let filter_help_groups ~query groups =

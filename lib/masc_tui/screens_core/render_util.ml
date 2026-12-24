@@ -102,8 +102,6 @@ let voice_state_of_drafts (drafts : Drafts.t) =
       Composer.Voice_recording { levels = Array.of_list levels; elapsed_s }
   | Drafts.Voice_transcribing -> Composer.Voice_transcribing
 
-let contains_ci = Text_util.contains_ci
-
 let popup_of_draft (m : Model.t) (_draft : Drafts.keeper_draft) =
   let to_item (c : Composer_popup.candidate) : Composer.popup_item =
     { Composer.trigger = c.trigger; label = c.label; detail = c.detail }
@@ -284,17 +282,6 @@ let attention_kind_keeper = function
       Some keeper
   | Health.Goal_confirmation _ -> None
 
-let keeper_health_glyph_and_tone = function
-  | Wire_fleet.Keeper_healthy -> (Glyph.Live_healthy, Theme.Status_ok)
-  | Wire_fleet.Keeper_working -> (Glyph.Live_working, Theme.Status_active)
-  | Wire_fleet.Keeper_idle -> (Glyph.Live_idle, Theme.Status_historical)
-  | Wire_fleet.Keeper_degraded -> (Glyph.Warning_triangle, Theme.Status_attention)
-  | Wire_fleet.Keeper_recovering | Wire_fleet.Keeper_booting ->
-      (Glyph.Transport_reconnecting, Theme.Status_active)
-  | Wire_fleet.Keeper_failing | Wire_fleet.Keeper_offline ->
-      (Glyph.Live_failing, Theme.Status_critical)
-  | Wire_fleet.Keeper_paused -> (Glyph.Live_paused, Theme.Status_historical)
-
 let format_hhmm_with_offset ~tz_offset_sec ts =
   Format_val.format_hhmm_opt ~tz_offset_sec ts
 
@@ -328,7 +315,7 @@ let draw_pill ?clip grid ~x ~y ~fg ~bg ?(bold = false) text =
     let padded = " " ^ text ^ " " in
     Cell_grid.put_text ?clip grid ~x ~y ~style padded
 
-let extract_embedded_json = Update_nav.extract_embedded_json
+let extract_embedded_json = Detail_text.extract_embedded_json
 
 let redact_plain_text_secrets = Chat_secrets.scrub_secrets_in_text
 

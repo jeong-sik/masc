@@ -376,7 +376,7 @@ let build_keeper_form_state ~(model : Model.t) ~name ~target_matches
   let focused =
     if len = 0 then 0
     else if target_matches then
-      Store_scroll.clamp_index len cfg.selected_field_index
+      Text_util.clamp_index len cfg.selected_field_index
     else 0
   in
   ( {

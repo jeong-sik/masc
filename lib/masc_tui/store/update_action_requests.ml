@@ -9,9 +9,9 @@ let ask_select_choice ~now (m : Model.t) (choice_1based : int) =
   | Some ask -> (
       match ask.questions with
       | [ q ] when q.mode = Wire_approvals.Ask_single ->
-          Update_nav.submit_ask_choice ~now ask ~choice_1based m
+          Attention_answers.submit_ask_choice ~now ask ~choice_1based m
       | _ ->
-          Update_nav.open_ask_modal ~preselect_choice_1based:choice_1based
+          Nav_forms.open_ask_modal ~preselect_choice_1based:choice_1based
             m ask)
   | None -> (m, [])
 
@@ -120,7 +120,7 @@ let refresh ~now (m : Model.t) =
     let view_cmds = View_fetches.fetches_for_current_view ~force:true target in
     let next, diagram_cmds =
       if Option.is_some (Memory_diagram.active_diagram next) then
-        Update_nav.refresh_open_memory_diagram ~now next
+        Memory_diagram_open.refresh_open_memory_diagram ~now next
       else (next, [])
     in
     (* The OAuth refresh the selected identity row asks for, and what to say
@@ -129,22 +129,22 @@ let refresh ~now (m : Model.t) =
       match active_keeper_for_tab Nav.Keeper_identity next with
       | None -> ([], None)
       | Some keeper -> (
-          match Update_nav.selected_identity_entry next ~name:keeper with
+          match Keeper_identity_rows.selected_identity_entry next ~name:keeper with
           (* A service with account rows refreshes on each account's row. *)
           | Some
-              (Update_nav.Identity_oauth
-                 { provider; accounts = Update_nav.Account_rows_follow _; _ }) ->
+              (Keeper_identity_rows.Identity_oauth
+                 { provider; accounts = Keeper_identity_rows.Account_rows_follow _; _ }) ->
               ( [],
                 Some
                   (Say.make
                      ~ko:(provider ^ " 도구 갱신은 아래 계정 줄에서 합니다")
                      ~en:("Refresh " ^ provider ^ " tools from an account row below")) )
           | Some
-              (Update_nav.Identity_oauth
+              (Keeper_identity_rows.Identity_oauth
                  {
                    provider;
                    attached = true;
-                   accounts = Update_nav.Default_only | Update_nav.Accounts_unlisted _;
+                   accounts = Keeper_identity_rows.Default_only | Keeper_identity_rows.Accounts_unlisted _;
                    _;
                  }) ->
               ( [
@@ -157,7 +157,7 @@ let refresh ~now (m : Model.t) =
                     };
                 ],
                 None )
-          | Some (Update_nav.Identity_oauth_account { provider; account; _ }) ->
+          | Some (Keeper_identity_rows.Identity_oauth_account { provider; account; _ }) ->
               ( [
                   Cmd.Http_post
                     {
@@ -172,7 +172,7 @@ let refresh ~now (m : Model.t) =
                     };
                 ],
                 None )
-          | Some (Update_nav.Identity_oauth { attached = false; _ } | Update_nav.Identity_github)
+          | Some (Keeper_identity_rows.Identity_oauth { attached = false; _ } | Keeper_identity_rows.Identity_github)
           | None ->
               ([], None))
     in
@@ -191,7 +191,7 @@ let draft_wardrobe_request ~now (m : Model.t) =
       | None -> (m, [])
       | Some message ->
           let chat, commands =
-            Update_nav.jump_to_keeper ~tab:Nav.Keeper_chat
+            Nav_jump.jump_to_keeper ~tab:Nav.Keeper_chat
               ~zoomed:(Model.is_zoomed_active m) m target.keeper in
           let drafts = Drafts.set_focus true chat.drafts in
           let request = Say.resolve m.lang message in
@@ -351,14 +351,14 @@ let context_primary_action ~now (m : Model.t) =
                     m.attention
                 with
                 | Some { payload = Attention.Payload_ask ask; _ } ->
-                    Update_nav.jump_to_keeper ~preserve_return:true
+                    Nav_jump.jump_to_keeper ~preserve_return:true
                       ~tab:Nav.Keeper_chat m ask.keeper
                 | Some { payload = Attention.Payload_tool_approval ta; _ } ->
-                    Update_nav.jump_to_keeper ~preserve_return:true
+                    Nav_jump.jump_to_keeper ~preserve_return:true
                       ~tab:Nav.Keeper_chat m ta.keeper
                 | Some { payload = Attention.Payload_gate g; _ } ->
                     if not (String.equal (String.trim g.keeper) "") then
-                      Update_nav.jump_to_keeper ~preserve_return:true
+                      Nav_jump.jump_to_keeper ~preserve_return:true
                         ~tab:Nav.Keeper_chat m g.keeper
                     else (m, [])
                 | Some { payload = Attention.Payload_goal_confirmation _; _ }
@@ -367,7 +367,7 @@ let context_primary_action ~now (m : Model.t) =
             | Nav.Work
               when Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline -> (
                 match Work_store.selected_goal m.work with
-                | Some g -> Update_nav.request_goal_complete_guarded ~now m g
+                | Some g -> Work_decisions.request_goal_complete_guarded ~now m g
                 | None -> (m, []))
             | Nav.Work
               when Nav.equal_work_tab m.work.active_tab Nav.Work_tasks -> (
@@ -384,7 +384,7 @@ let context_primary_action ~now (m : Model.t) =
                     , Runtime_store.selected_browser_tab m.runtime )
                   with
                   | Some cl, Some tb ->
-                      Update_nav.open_inline_modal m
+                      Nav_forms.open_inline_modal m
                         (Nav.Browser_interact_form
                            {
                              client_id = cl.client_id;
@@ -410,7 +410,7 @@ let context_primary_action ~now (m : Model.t) =
                 else (
                   match Runtime_store.selected_addon_instance m.runtime with
                   | Some inst ->
-                      Update_nav.open_inline_modal m
+                      Nav_forms.open_inline_modal m
                         (Nav.Addon_act_form
                            {
                              instance_id = inst.instance_id;
@@ -461,7 +461,7 @@ let find_or_show_facts (m : Model.t) =
       match m.nav.workspace with
       | Nav.Infra when Nav.equal_infra_tab m.infra.active_tab Nav.Infra_code
         ->
-          Update_nav.open_inline_modal m Nav.Code_search_form
+          Nav_forms.open_inline_modal m Nav.Code_search_form
       | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Runtime
       | Nav.Infra ->
           (m, [])
@@ -486,25 +486,25 @@ let unbind_connector ~now (m : Model.t) =
       match Rbac.decide m.auth_session Rbac.Admin_only with
       | Rbac.Denied reason -> rbac_denied_toast ~now reason m
       | Rbac.Allowed ->
-      match Update_nav.selected_identity_entry m ~name:keeper with
+      match Keeper_identity_rows.selected_identity_entry m ~name:keeper with
       | Some
-          (Update_nav.Identity_oauth
+          (Keeper_identity_rows.Identity_oauth
              {
                provider;
-               accounts = Update_nav.Default_only | Update_nav.Accounts_unlisted _;
+               accounts = Keeper_identity_rows.Default_only | Keeper_identity_rows.Accounts_unlisted _;
                _;
              }) ->
           unbind_oauth ~now ~keeper ~provider
             ~account:Wire_keeper_oauth.default_account ~named:provider m
-      | Some (Update_nav.Identity_oauth_account { provider; account; _ }) ->
+      | Some (Keeper_identity_rows.Identity_oauth_account { provider; account; _ }) ->
           let account = Wire_keeper_oauth.oauth_account_name account in
           unbind_oauth ~now ~keeper ~provider ~account
             ~named:(Wire_keeper_oauth.account_scoped ~provider ~account) m
       (* The service's row reaches [default] alone: with account rows, each
          account is disconnected from its own row. *)
       | Some
-          (Update_nav.Identity_oauth
-             { provider; accounts = Update_nav.Account_rows_follow _; _ }) ->
+          (Keeper_identity_rows.Identity_oauth
+             { provider; accounts = Keeper_identity_rows.Account_rows_follow _; _ }) ->
           ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make
                  ~ko:
@@ -516,7 +516,7 @@ let unbind_connector ~now (m : Model.t) =
                       provider))
               m
           , [] )
-      | Some Update_nav.Identity_github | None -> (m, []))
+      | Some Keeper_identity_rows.Identity_github | None -> (m, []))
   | None ->
   if Option.is_some m.nav.overlay || Option.is_some (Model.active_inspector m)
   then (m, [])
@@ -604,10 +604,10 @@ let entity_approve_or_assign ~now (m : Model.t) =
   else
     match active_keeper_for_tab Nav.Keeper_identity m with
     | Some keeper -> (
-        match Update_nav.selected_identity_entry m ~name:keeper with
+        match Keeper_identity_rows.selected_identity_entry m ~name:keeper with
         | Some
-            ( Update_nav.Identity_oauth { provider; enabled; _ }
-            | Update_nav.Identity_oauth_account { provider; enabled; _ } ) -> (
+            ( Keeper_identity_rows.Identity_oauth { provider; enabled; _ }
+            | Keeper_identity_rows.Identity_oauth_account { provider; enabled; _ } ) -> (
             match
               Rbac.decide m.auth_session Rbac.Admin_only
             with
@@ -635,7 +635,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
                             { keeper; provider; enabled = next_enabled };
                       };
                   ] ))
-        | Some Update_nav.Identity_github | None -> (m, []))
+        | Some Keeper_identity_rows.Identity_github | None -> (m, []))
     | None ->
     match Model.active_inspector m with
     | Some (Nav.Verification_inspector req_id) -> (
@@ -645,7 +645,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
               String.equal v.request_id req_id)
             (Work_store.verifications_list m.work)
         with
-        | Some v -> Update_nav.approve_verification_request ~now m v
+        | Some v -> Work_decisions.approve_verification_request ~now m v
         | None -> (m, []))
     | Some
         ( Nav.Tool_inspector _
@@ -662,13 +662,13 @@ let entity_approve_or_assign ~now (m : Model.t) =
             if m.nav.pane_index = 1 && Model.work_pipeline_verifs_visible m
             then
               match Work_store.selected_verification m.work with
-              | Some v -> Update_nav.approve_verification_request ~now m v
+              | Some v -> Work_decisions.approve_verification_request ~now m v
               | None -> (m, [])
             else if
               m.nav.pane_index = 1 && Model.work_pipeline_has_linked_card m
             then
               ( Model.with_toast ~now ~level:Model.Toast_warning
-                  (Update_nav.hidden_verif_toast_msg m)
+                  (Work_scroll_limits.hidden_verif_toast_msg m)
                   m
               , [] )
             else
@@ -690,7 +690,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
               , [] )
             else
               let infra = Infra_store.toggle_acting_rail m.infra in
-              let next = Update_nav.clamp_for_pane { m with infra } in
+              let next = Nav_clamp.clamp_for_pane { m with infra } in
               (next, View_fetches.fetches_for_current_view next)
         | Nav.Knowledge
           when Nav.equal_knowledge_tab m.knowledge.active_tab
@@ -802,7 +802,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
 let configure_provider_key (m : Model.t) =
   match active_keeper_for_tab Nav.Keeper_identity m with
   | Some keeper ->
-      Update_nav.open_inline_modal m (Nav.Github_token_form keeper)
+      Nav_forms.open_inline_modal m (Nav.Github_token_form keeper)
   | None -> (m, [])
 
 let account_login ~now (m : Model.t) =
@@ -822,9 +822,9 @@ let account_login ~now (m : Model.t) =
               { epoch = m.epoch; req = Cmd.Post_oauth_login { keeper; provider } };
           ] )
       in
-      match Update_nav.selected_identity_entry m ~name:keeper with
-      | Some (Update_nav.Identity_oauth { provider; _ }) -> default_login provider
-      | Some (Update_nav.Identity_oauth_account { provider; account; _ }) ->
+      match Keeper_identity_rows.selected_identity_entry m ~name:keeper with
+      | Some (Keeper_identity_rows.Identity_oauth { provider; _ }) -> default_login provider
+      | Some (Keeper_identity_rows.Identity_oauth_account { provider; account; _ }) ->
           let account = Wire_keeper_oauth.oauth_account_name account in
           if String.equal account Wire_keeper_oauth.default_account then
             default_login provider
@@ -843,7 +843,7 @@ let account_login ~now (m : Model.t) =
                         (Wire_keeper_oauth.account_scoped ~provider ~account)))
                 m
             , [] )
-      | Some Update_nav.Identity_github ->
+      | Some Keeper_identity_rows.Identity_github ->
           let keeper_context =
             Keeper_context_store.start_github_login ~keeper m.keeper_context
           in
@@ -911,7 +911,7 @@ let dismiss_errors ~now (m : Model.t) =
   else
     match Model.active_inspector m with
     | Some (Nav.Verification_inspector _) ->
-        Update_nav.open_harness_overrule_for_context ~verdict:Wire_verification.Harness_reject ~now
+        Nav_forms.open_harness_overrule_for_context ~verdict:Wire_verification.Harness_reject ~now
           m
     | Some
         ( Nav.Tool_inspector _
@@ -929,7 +929,7 @@ let dismiss_errors ~now (m : Model.t) =
         | Nav.Work -> (
             match m.work.active_tab with
             | Nav.Work_pipeline | Nav.Work_tasks | Nav.Work_harness ->
-                Update_nav.open_harness_overrule_for_context
+                Nav_forms.open_harness_overrule_for_context
                   ~verdict:Wire_verification.Harness_reject ~now m
             | Nav.Work_schedules
             | Nav.Work_inbox
@@ -1076,7 +1076,7 @@ let probe_sandbox ~now (m : Model.t) =
     && Nav.equal_workspace m.nav.workspace Nav.Infra
     && Nav.equal_infra_tab m.infra.active_tab Nav.Infra_code
   then
-    let m1, _ = Update_nav.open_inline_modal m Nav.Code_finder_form in
+    let m1, _ = Nav_forms.open_inline_modal m Nav.Code_finder_form in
     let scope = m1.infra.code.scope in
     let need_files =
       match m1.infra.code.files_catalog with
@@ -1209,8 +1209,8 @@ let interrupt_turn ~now (m : Model.t) =
     then
       match Model.selected_keeper_name m with
       | Some _ as k -> k
-      | None -> Update_nav.resolve_target_keeper m
-    else Update_nav.resolve_target_keeper m
+      | None -> Model.target_keeper m
+    else Model.target_keeper m
   in
   match keeper_opt with
   | None ->
@@ -1249,7 +1249,7 @@ let delete_selected ~now (m : Model.t) =
   else
     match selected_board_post_for_crud m with
     | Some p ->
-        Update_nav.open_inline_modal m
+        Nav_forms.open_inline_modal m
           (Nav.Board_delete_post { post_id = p.id; title = p.title })
     | None -> (
         if
@@ -1261,7 +1261,7 @@ let delete_selected ~now (m : Model.t) =
         then
           match Runtime_store.selected_addon_instance m.runtime with
           | Some inst ->
-              Update_nav.open_inline_modal m
+              Nav_forms.open_inline_modal m
                 (Nav.Addon_detach_confirm
                    { instance_id = inst.instance_id; title = inst.title })
           | None -> (m, [])
@@ -1284,7 +1284,7 @@ let delete_selected ~now (m : Model.t) =
         else
           match selected_keeper_name_for_lifecycle m with
           | Some keeper ->
-              Update_nav.open_inline_modal m
+              Nav_forms.open_inline_modal m
                 (Nav.Keeper_purge_confirm { keeper })
           | None -> (m, []))
 

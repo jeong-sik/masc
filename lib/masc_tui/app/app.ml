@@ -1539,7 +1539,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
         let presented_run_next = ref None in
         let output_behind = poll_frame_output ~presenter ~work_selection ~presented_run_next ~scheduler in
         let pending_run_next = ref [] in
-        let same_queue_action (a : Update_nav.queue_run_next) (b : Update_nav.queue_run_next) =
+        let same_queue_action (a : Chat_submit.queue_run_next) (b : Chat_submit.queue_run_next) =
           String.equal a.keeper b.keeper
           && String.equal a.request_id b.request_id
           && String.equal a.body b.body
@@ -1627,7 +1627,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                 let behind = output_behind () in
                 let painted = !presented_run_next in
                 presented_run_next := None;
-                match painted, Update_nav.queue_run_next_target !model with
+                match painted, Chat_submit.queue_run_next_target !model with
                 | Some (epoch, shown), Some current
                   when not behind
                        && Epoch.equal epoch !model.epoch
@@ -2055,7 +2055,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                     end;
                     presented_run_next :=
                       Option.map (fun target -> frame_model.epoch, target)
-                        (Update_nav.queue_run_next_target frame_model);
+                        (Chat_submit.queue_run_next_target frame_model);
                     work_selection := Work_task_presentation.presented frame_model ~task_id;
                     let finished_ns = Clock.Mono.to_ns (Clock.Mono.now ()) in
                     scheduler :=

@@ -223,7 +223,7 @@ let apply_resize ~now (m : Model.t) ~cols ~rows =
       if
         (not (Option.equal Int.equal prev_w (Some content_rect.w)))
         && not (Memory_diagram.can_render_png_in_rect ~content_rect d)
-      then Update_nav.refresh_open_memory_diagram ~now next
+      then Memory_diagram_open.refresh_open_memory_diagram ~now next
       else (next, [])
   | (Some _ | None), (Some _ | None) -> (next, [])
 
@@ -749,7 +749,7 @@ let step_raw ~now (m : Model.t) = function
                     | None -> false, m)
                | Some _ | None -> false, m)
           | Cmd.Upload_for_discord_reply { upload_id } ->
-              Update_nav.finish_discord_reply_upload ~upload_id result m
+              Discord_reply_draft.finish_discord_reply_upload ~upload_id result m
         in
         if not accepted then (m, [])
         else

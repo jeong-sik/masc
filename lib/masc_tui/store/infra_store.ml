@@ -256,9 +256,6 @@ let empty =
     filter_query = "";
   }
 
-let contains_ci = Store_scroll.contains_ci
-let clamp_index = Store_scroll.clamp_index
-
 let parse_log_keeper_query raw =
   let len = String.length raw in
   let is_ws = function ' ' | '\t' | '\r' | '\n' -> true | _ -> false in
@@ -483,13 +480,13 @@ let select_rows ?index all_entries t =
       List.filter_map
         (fun row ->
           let entry = display row in
-          if contains_ci ~needle:query (entry_search_haystack entry) then Some entry else None)
+          if Text_util.contains_ci ~needle:query (entry_search_haystack entry) then Some entry else None)
         all_entries
   in
   let selected =
     match t.sandbox_target with
     | Browse_sandboxes ->
-        let index = clamp_index (List.length entries) t.selected_index in
+        let index = Text_util.clamp_index (List.length entries) t.selected_index in
         Option.map (fun entry -> index, entry) (List.nth_opt entries index)
     | Target_keeper keeper -> (
         match index with
@@ -819,12 +816,12 @@ let visible_logs t =
         let query_ok =
           if String.equal q "" then true
           else
-            contains_ci ~needle:q e.message
-            || contains_ci ~needle:q e.module_name
-            || contains_ci ~needle:q e.source
+            Text_util.contains_ci ~needle:q e.message
+            || Text_util.contains_ci ~needle:q e.module_name
+            || Text_util.contains_ci ~needle:q e.source
             ||
             match e.keeper with
-            | Some k -> contains_ci ~needle:q k
+            | Some k -> Text_util.contains_ci ~needle:q k
             | None -> false
         in
         level_ok && keeper_ok && query_ok)
@@ -858,12 +855,12 @@ let visible_activity_events t =
         let query_ok =
           if String.equal q "" then true
           else
-            contains_ci ~needle:q ev.summary
-            || contains_ci ~needle:q (activity_kind_label ev.kind)
-            || (match ev.keeper with Some k -> contains_ci ~needle:q k | None -> false)
+            Text_util.contains_ci ~needle:q ev.summary
+            || Text_util.contains_ci ~needle:q (activity_kind_label ev.kind)
+            || (match ev.keeper with Some k -> Text_util.contains_ci ~needle:q k | None -> false)
             ||
             match ev.detail with
-            | Some d -> contains_ci ~needle:q d
+            | Some d -> Text_util.contains_ci ~needle:q d
             | None -> false
         in
         keeper_ok && query_ok)
@@ -924,7 +921,7 @@ let anchor_timeline_selection ~prev_t next_t =
   then next_t
   else
     let prev_vis = visible_timeline prev_t in
-    let prev_idx = clamp_index (List.length prev_vis) prev_t.selected_index in
+    let prev_idx = Text_util.clamp_index (List.length prev_vis) prev_t.selected_index in
     match List.nth_opt prev_vis prev_idx with
     | None -> next_t
     | Some anchor ->
@@ -940,7 +937,7 @@ let anchor_timeline_selection ~prev_t next_t =
              let scroll_offset = max 0 (prev_t.scroll_offset + shift) in
              { next_t with selected_index = new_idx; scroll_offset }
          | None ->
-             let clamped = clamp_index (List.length next_vis) prev_idx in
+             let clamped = Text_util.clamp_index (List.length next_vis) prev_idx in
              { next_t with selected_index = clamped })
 
 let append_log (entry : Wire_infra.system_log_entry) t =
@@ -1063,12 +1060,12 @@ let set_log_keeper_filter log_keeper_filter t =
 let toggle_raw_json t = { t with show_raw_json = not t.show_raw_json }
 
 let repo_matches_metadata ~needle (r : Wire_infra.repository) =
-  contains_ci ~needle r.name
-  || contains_ci ~needle r.url
-  || contains_ci ~needle r.default_branch
+  Text_util.contains_ci ~needle r.name
+  || Text_util.contains_ci ~needle r.url
+  || Text_util.contains_ci ~needle r.default_branch
 
 let change_matches ~needle (fc : Wire_infra.file_change) =
-  contains_ci ~needle fc.path || contains_ci ~needle fc.keeper
+  Text_util.contains_ci ~needle fc.path || Text_util.contains_ci ~needle fc.keeper
 
 let loaded_activity_matches ~needle ~repo_id t =
   match t.repo_activity with
@@ -1089,7 +1086,7 @@ let filtered_repositories t =
       List.filter
         (fun (r : Wire_infra.repository) ->
           repo_matches_metadata ~needle:q r
-          || List.exists (fun kp -> contains_ci ~needle:q kp) r.keepers)
+          || List.exists (fun kp -> Text_util.contains_ci ~needle:q kp) r.keepers)
         all
     in
     match by_repo with
@@ -1109,7 +1106,7 @@ let select_sandbox_by_keeper ~fleet keeper t =
 
 let selected_repository t =
   let repos = filtered_repositories t in
-  List.nth_opt repos (clamp_index (List.length repos) t.selected_index)
+  List.nth_opt repos (Text_util.clamp_index (List.length repos) t.selected_index)
 
 (* The changes panel shows one repository's activity at a time: the slot
    names the repository it answers for. Any other repository has no read of
@@ -1190,7 +1187,7 @@ let repo_changes t =
 let selected_change t =
   let changes = repo_changes t in
   List.nth_opt changes
-    (clamp_index (List.length changes) t.change_selected_index)
+    (Text_util.clamp_index (List.length changes) t.change_selected_index)
 
 let unnumbered rows =
   List.map (fun nrow -> { Diff.nrow; old_line = None; new_line = None }) rows
@@ -1225,7 +1222,7 @@ let change_preview_rows (fc : Wire_infra.file_change) =
 
 let selected_timeline_entry t =
   let vis = visible_timeline t in
-  List.nth_opt vis (clamp_index (List.length vis) t.selected_index)
+  List.nth_opt vis (Text_util.clamp_index (List.length vis) t.selected_index)
 
 let sandbox_activity ~keeper t =
   let owns = Option.exists (String.equal keeper) in
@@ -1263,7 +1260,7 @@ let select_review_change ~delta t =
   let total = List.length changes in
   let target =
     match review_selected_index t with
-    | Some i -> clamp_index total (i + delta)
+    | Some i -> Text_util.clamp_index total (i + delta)
     | None -> if delta >= 0 then 0 else total - 1
   in
   match List.nth_opt changes target with
@@ -1338,7 +1335,7 @@ let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~d
               | Some (index, _) -> index + delta
               | None -> max 1 delta - 1
             in
-            let selected_index = clamp_index (List.length view.entries) next_index in
+            let selected_index = Text_util.clamp_index (List.length view.entries) next_index in
             let scroll_offset =
               adjust_scroll ?viewport_rows ~scroll:t.scroll_offset selected_index
             in
@@ -1383,7 +1380,7 @@ let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~d
       else if is_changes_pane then
         let len = List.length (repo_changes t) in
         let change_selected_index =
-          clamp_index len (t.change_selected_index + delta)
+          Text_util.clamp_index len (t.change_selected_index + delta)
         in
         let change_scroll_offset =
           adjust_scroll ?viewport_rows ~scroll:t.change_scroll_offset
@@ -1402,7 +1399,7 @@ let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~d
         }
       else
         let len = List.length (filtered_repositories t) in
-        let selected_index = clamp_index len (t.selected_index + delta) in
+        let selected_index = Text_util.clamp_index len (t.selected_index + delta) in
         let scroll_offset =
           adjust_scroll ?viewport_rows ~scroll:t.scroll_offset selected_index
         in
@@ -1434,7 +1431,7 @@ let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~d
             | Some picker ->
                 (* The list over the file takes the keys while it is open. *)
                 let selected =
-                  clamp_index (List.length picker.names) (picker.selected + delta)
+                  Text_util.clamp_index (List.length picker.names) (picker.selected + delta)
                 in
                 { t with code = { t.code with name_picker = Some { picker with selected } } }
             | None ->
@@ -1478,7 +1475,7 @@ let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~d
               | Some _ | None -> 0
             in
             let search_selected_index =
-              clamp_index len (t.code.search_selected_index + delta)
+              Text_util.clamp_index len (t.code.search_selected_index + delta)
             in
             let git_scroll_offset =
               adjust_scroll ?viewport_rows ~scroll:t.code.git_scroll_offset
@@ -1500,7 +1497,7 @@ let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~d
                 (* A list of places or of symbols: the keys select one, as in
                    search. *)
                 let lsp_selected_index =
-                  clamp_index rows (t.code.lsp_selected_index + delta)
+                  Text_util.clamp_index rows (t.code.lsp_selected_index + delta)
                 in
                 let git_scroll_offset =
                   adjust_scroll ?viewport_rows ~scroll:t.code.git_scroll_offset
@@ -1553,12 +1550,12 @@ let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~d
           else
             List.filter
               (fun (n : Wire_infra.workspace_tree_node) ->
-                contains_ci ~needle:q n.path || contains_ci ~needle:q n.label)
+                Text_util.contains_ci ~needle:q n.path || Text_util.contains_ci ~needle:q n.label)
               all_nodes
         in
         let len = List.length nodes in
         let tree_selected_index =
-          clamp_index len (t.code.tree_selected_index + delta)
+          Text_util.clamp_index len (t.code.tree_selected_index + delta)
         in
         let tree_scroll_offset =
           adjust_scroll ?viewport_rows ~scroll:t.code.tree_scroll_offset
@@ -1629,7 +1626,7 @@ let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~d
         { t with detail_scroll_offset }
       else
         let len = List.length (visible_timeline t) in
-        let selected_index = clamp_index len (t.selected_index + delta) in
+        let selected_index = Text_util.clamp_index len (t.selected_index + delta) in
         let scroll_offset =
           adjust_scroll ?viewport_rows ~scroll:t.scroll_offset selected_index
         in
@@ -1782,18 +1779,13 @@ let apply_activity_events_backfill (items : Wire_infra.activity_event_item list)
   in
   let new_rows = List.rev rev_rows in
   let new_entries = List.rev rev_entries in
-  let rec take n acc = function
-    | [] -> List.rev acc
-    | _ when n <= 0 -> List.rev acc
-    | x :: xs -> take (n - 1) (x :: acc) xs
-  in
   let combined =
     let merged =
       List.stable_sort
         (fun a b -> Float.compare b.at_unix a.at_unix)
         (new_rows @ t.activity_events)
     in
-    take max_activity [] merged
+    List.take max_activity merged
   in
   let min_retained_at =
     if List.length combined < max_activity then None
@@ -1842,7 +1834,7 @@ let toggle_acting_rail t =
 let move_acting_selection ~count ~delta t =
   {
     t with
-    acting_selected_index = clamp_index count (t.acting_selected_index + delta);
+    acting_selected_index = Text_util.clamp_index count (t.acting_selected_index + delta);
   }
 
 let apply_runtime_trace ~observed_at ~keeper snap t =
@@ -1943,12 +1935,12 @@ let visible_code_tree_nodes t =
   else
     List.filter
       (fun (n : Wire_infra.workspace_tree_node) ->
-        contains_ci ~needle:q n.path || contains_ci ~needle:q n.label)
+        Text_util.contains_ci ~needle:q n.path || Text_util.contains_ci ~needle:q n.label)
       all_nodes
 
 let selected_code_tree_node t =
   let nodes = visible_code_tree_nodes t in
-  List.nth_opt nodes (clamp_index (List.length nodes) t.code.tree_selected_index)
+  List.nth_opt nodes (Text_util.clamp_index (List.length nodes) t.code.tree_selected_index)
 
 let toggle_code_dir dir t =
   let expanded_dirs =
@@ -2169,7 +2161,7 @@ let outline_ask t =
 let picked_lsp_request ~question t =
   match t.code.scope, t.code.name_picker, open_file_for_current t with
   | Wire_infra.Ws_keeper keeper, Some picker, Some f -> (
-      match List.nth_opt picker.names (clamp_index (List.length picker.names) picker.selected) with
+      match List.nth_opt picker.names (Text_util.clamp_index (List.length picker.names) picker.selected) with
       | Some pick ->
           Some
             {
@@ -2350,14 +2342,14 @@ let apply_lsp_answer ~observed_at ~attempt answer t =
 let selected_lsp_location t =
   match t.code.lsp_asked, Observed.to_option t.code.lsp_answer with
   | Some ask, Some (Wire_infra.Lsp_locations locations) -> (
-      match List.nth_opt locations (clamp_index (List.length locations) t.code.lsp_selected_index) with
+      match List.nth_opt locations (Text_util.clamp_index (List.length locations) t.code.lsp_selected_index) with
       | Some (location : Wire_infra.lsp_location) when location.in_workspace ->
           Some (Wire_infra.lsp_ask_keeper ask, location)
       | Some _ | None -> None)
   | Some (Wire_infra.Lsp_outline { keeper; path }), Some (Wire_infra.Lsp_symbols _) -> (
       (* A symbol is in the file the outline was asked about. *)
       let rows = lsp_symbol_rows t in
-      match List.nth_opt rows (clamp_index (List.length rows) t.code.lsp_selected_index) with
+      match List.nth_opt rows (Text_util.clamp_index (List.length rows) t.code.lsp_selected_index) with
       | Some (_, (symbol : Wire_infra.lsp_symbol)) ->
           Some
             ( keeper,

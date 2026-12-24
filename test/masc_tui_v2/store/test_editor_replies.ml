@@ -29,7 +29,7 @@ let check_success (m : Model.t) reply =
     (Option.is_none next.inline_modal && Option.is_none next.nav.overlay)
 
 let submit m kind =
-  let opened, _ = Update_nav.open_inline_modal m kind in
+  let opened, _ = Nav_forms.open_inline_modal m kind in
   let modal =
     match opened.inline_modal with
     | None -> fail "editor did not open"
@@ -64,7 +64,7 @@ let check_reopened kind reply () =
 
 let check_skill action kind () =
   let m = initial () in
-  let opened, _ = Update_nav.open_inline_modal m kind in
+  let opened, _ = Nav_forms.open_inline_modal m kind in
   let form = match opened.inline_modal with
     | Some form -> form
     | None -> fail "skill form did not open"
@@ -137,7 +137,7 @@ let test_saved_after_escape () =
   List.iter (fun reference ->
     let m = loaded_skill ~requested:"a" ~reference:"alpha" |> with_preview reference in
     let kind = Nav.Skill_edit_form { reference = "alpha" } in
-    let opened, _ = Update_nav.open_inline_modal m kind in
+    let opened, _ = Nav_forms.open_inline_modal m kind in
     let id, pending = Model.modal_mark_submitting_with_id (Model.inline_modal_for kind) opened in
     let closed, _ =
       Update.execute_action ~now pending Masc_tui_keymap.Keymap.Pop_back_or_close
@@ -248,7 +248,7 @@ let read_later_revision m =
   fst (receive m (Msg.Reply_skill_editor_loaded { reference; reference_json = later_revision; result = Ok loaded }))
 
 let draft m kind text =
-  let opened, _ = Update_nav.open_inline_modal m kind in
+  let opened, _ = Nav_forms.open_inline_modal m kind in
   match opened.inline_modal with
   | None -> fail "expected an open draft"
   | Some modal ->
@@ -292,7 +292,7 @@ let test_reopened_delete_keeps_source () =
 
 let test_new_skill_preview () =
   let m = loaded_skill ~requested:"alpha" ~reference:"alpha" in
-  let m, _ = Update_nav.open_inline_modal m Nav.Skill_create_form in
+  let m, _ = Nav_forms.open_inline_modal m Nav.Skill_create_form in
   let m = with_preview None m in
   let next, _ = receive m (success ~action:`Save ~reference:"alpha" m.modal_submission_seq) in
   check bool "a previous save cannot clear a new skill's preview" true
@@ -335,7 +335,7 @@ let test_superseded_read () =
     { reference; reference_json = later_revision; result = Ok preview }) in
   check bool "current diagnostics apply" true
     (Observed.to_option m.runtime.skill_editor_preview = Some preview);
-  let creating, _ = Update_nav.open_inline_modal m Nav.Skill_create_form in
+  let creating, _ = Nav_forms.open_inline_modal m Nav.Skill_create_form in
   List.iter (fun result ->
     check_ignored m (Msg.Reply_skill_editor_preview { reference; reference_json; result });
     check_ignored creating (Msg.Reply_skill_editor_preview
@@ -349,7 +349,7 @@ let test_superseded_read () =
     (Epoch.equal recovered.epoch m.epoch)
 
 let create_form m =
-  let opened, _ = Update_nav.open_inline_modal m Nav.Skill_create_form in
+  let opened, _ = Nav_forms.open_inline_modal m Nav.Skill_create_form in
   let set (field : Model.modal_form_field) =
     if String.equal field.key "package_id" then { field with value = "alpha" }
     else if String.equal field.key "source_id" then { field with value = "workspace" }

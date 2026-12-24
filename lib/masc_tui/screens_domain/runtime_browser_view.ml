@@ -199,7 +199,7 @@ let draw ~(model : Model.t) ~cache
              clients
          in
          let sel =
-           H.clamp_index (List.length clients) rt.browser_client_selected_index
+           Text_util.clamp_index (List.length clients) rt.browser_client_selected_index
          in
          let clients_focused =
            Model.pane_focused model 1
@@ -239,7 +239,7 @@ let draw ~(model : Model.t) ~cache
                     iss.kind iss.message));
             incr iy
           end)
-        (H.safe_take issues_h browser_issues)
+        (List.take issues_h browser_issues)
     end;
     (* Bottom: Per-Tab Listing for selected client *)
     if tabs_h >= 2 then begin
@@ -386,7 +386,7 @@ let draw ~(model : Model.t) ~cache
                       tabs
                   in
                   let sel =
-                    H.clamp_index (List.length tabs) rt.browser_tab_selected_index
+                    Text_util.clamp_index (List.length tabs) rt.browser_tab_selected_index
                   in
                   let tabs_focused =
                     Model.pane_focused model 1

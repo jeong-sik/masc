@@ -16,7 +16,7 @@ let open_custom_inline_modal ~(kind : Nav.inline_action_kind) (m : Model.t)
     }
   in
   let drafts =
-    m.drafts |> Drafts.set_focus false |> Update_nav.clear_btw_if_leaving m
+    m.drafts |> Drafts.set_focus false |> Nav_sidebar.clear_btw_if_leaving m
   in
   let config = Config_store.cancel_edit_field m.config in
   ({ m with nav; drafts; config; inline_modal = Some modal }, [])
@@ -209,7 +209,7 @@ let open_task_link_goal_modal ~now (m : Model.t) (tk : Wire_tasks.task) =
               m
           , [] )
       | Ok () ->
-          Update_nav.open_inline_modal m (Nav.Task_link_goal { task_id = tk.id }))
+          Nav_forms.open_inline_modal m (Nav.Task_link_goal { task_id = tk.id }))
 
 let open_goal_upsert_modal (m : Model.t) ?(goal : Wire_goals.goal option) () =
   let id_opt = Option.map (fun (g : Wire_goals.goal) -> g.id) goal in
@@ -260,12 +260,12 @@ let open_board_comment_for_selected (m : Model.t) =
       then
         match Knowledge_board_store.selected_thread_comment ~post_id:p.id m.knowledge with
         | Some tc ->
-            Update_nav.open_inline_modal m
+            Nav_forms.open_inline_modal m
               (Nav.Board_comment
                  { post_id = p.id; parent_id = Some tc.comment.id })
         | None -> (m, [])
       else
-        Update_nav.open_inline_modal m
+        Nav_forms.open_inline_modal m
           (Nav.Board_comment { post_id = p.id; parent_id = None })
 
 let open_keeper_lifecycle_modal (m : Model.t) ~keeper ~default_action =
@@ -379,7 +379,7 @@ let open_addon_ask_modal ~now (m : Model.t) =
       , [] )
 
 let open_harness_overrule_for_selected ~verdict ~now (m : Model.t) =
-  Update_nav.open_harness_overrule_for_context ~verdict ~now m
+  Nav_forms.open_harness_overrule_for_context ~verdict ~now m
 
 let open_connector_form_populated (m : Model.t) =
   let connector_default =
@@ -396,7 +396,7 @@ let open_connector_form_populated (m : Model.t) =
     | [] -> ""
   in
   let keeper_default =
-    Option.value (Update_nav.resolve_target_keeper m) ~default:""
+    Option.value (Model.target_keeper m) ~default:""
   in
   let modal0 = Model.inline_modal_for Nav.Connector_form in
   let fields =
@@ -421,7 +421,7 @@ let open_connector_form_populated (m : Model.t) =
     }
   in
   let drafts =
-    m.drafts |> Drafts.set_focus false |> Update_nav.clear_btw_if_leaving m
+    m.drafts |> Drafts.set_focus false |> Nav_sidebar.clear_btw_if_leaving m
   in
   let config = Config_store.cancel_edit_field m.config in
   ({ m with nav; drafts; config; inline_modal = Some modal }, [])

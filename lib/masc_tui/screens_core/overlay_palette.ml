@@ -25,23 +25,23 @@ type palette_row =
     }
 
 let palette_section_header ~lang = function
-  | Update_nav.Pal_sec_commands ->
+  | Palette_search.Pal_sec_commands ->
       Say.resolve lang (Say.make ~ko:"명령" ~en:"Commands")
-  | Update_nav.Pal_sec_workspaces ->
+  | Palette_search.Pal_sec_workspaces ->
       Say.resolve lang (Say.make ~ko:"화면 · 메뉴" ~en:"Screens & Menus")
-  | Update_nav.Pal_sec_keepers ->
+  | Palette_search.Pal_sec_keepers ->
       Say.resolve lang (Say.make ~ko:"키퍼" ~en:"Keepers")
-  | Update_nav.Pal_sec_companies ->
+  | Palette_search.Pal_sec_companies ->
       Say.resolve lang (Say.make ~ko:"조직" ~en:"Companies")
-  | Update_nav.Pal_sec_goals_tasks ->
+  | Palette_search.Pal_sec_goals_tasks ->
       Say.resolve lang (Say.make ~ko:"목표 · 작업" ~en:"Goals & Tasks")
-  | Update_nav.Pal_sec_board_wiki ->
+  | Palette_search.Pal_sec_board_wiki ->
       Say.resolve lang (Say.make ~ko:"보드 · 위키" ~en:"Board & Wiki")
-  | Update_nav.Pal_sec_sandboxes ->
+  | Palette_search.Pal_sec_sandboxes ->
       Say.resolve lang (Say.make ~ko:"샌드박스" ~en:"Sandboxes")
-  | Update_nav.Pal_sec_settings ->
+  | Palette_search.Pal_sec_settings ->
       Say.resolve lang (Say.make ~ko:"설정 키" ~en:"Settings Keys")
-  | Update_nav.Pal_sec_slash ->
+  | Palette_search.Pal_sec_slash ->
       Say.resolve lang
         (Say.make
            ~ko:(Printf.sprintf "슬래시 명령 (%d)" (List.length Slash.all))
@@ -49,31 +49,31 @@ let palette_section_header ~lang = function
 
 let equal_palette_section a b =
   match a, b with
-  | Update_nav.Pal_sec_commands, Update_nav.Pal_sec_commands
-  | Update_nav.Pal_sec_workspaces, Update_nav.Pal_sec_workspaces
-  | Update_nav.Pal_sec_keepers, Update_nav.Pal_sec_keepers
-  | Update_nav.Pal_sec_companies, Update_nav.Pal_sec_companies
-  | Update_nav.Pal_sec_goals_tasks, Update_nav.Pal_sec_goals_tasks
-  | Update_nav.Pal_sec_board_wiki, Update_nav.Pal_sec_board_wiki
-  | Update_nav.Pal_sec_sandboxes, Update_nav.Pal_sec_sandboxes
-  | Update_nav.Pal_sec_settings, Update_nav.Pal_sec_settings
-  | Update_nav.Pal_sec_slash, Update_nav.Pal_sec_slash ->
+  | Palette_search.Pal_sec_commands, Palette_search.Pal_sec_commands
+  | Palette_search.Pal_sec_workspaces, Palette_search.Pal_sec_workspaces
+  | Palette_search.Pal_sec_keepers, Palette_search.Pal_sec_keepers
+  | Palette_search.Pal_sec_companies, Palette_search.Pal_sec_companies
+  | Palette_search.Pal_sec_goals_tasks, Palette_search.Pal_sec_goals_tasks
+  | Palette_search.Pal_sec_board_wiki, Palette_search.Pal_sec_board_wiki
+  | Palette_search.Pal_sec_sandboxes, Palette_search.Pal_sec_sandboxes
+  | Palette_search.Pal_sec_settings, Palette_search.Pal_sec_settings
+  | Palette_search.Pal_sec_slash, Palette_search.Pal_sec_slash ->
       true
-  | ( Update_nav.Pal_sec_commands
-    | Update_nav.Pal_sec_workspaces
-    | Update_nav.Pal_sec_keepers
-    | Update_nav.Pal_sec_companies
-    | Update_nav.Pal_sec_goals_tasks
-    | Update_nav.Pal_sec_board_wiki
-    | Update_nav.Pal_sec_sandboxes
-    | Update_nav.Pal_sec_settings
-    | Update_nav.Pal_sec_slash )
+  | ( Palette_search.Pal_sec_commands
+    | Palette_search.Pal_sec_workspaces
+    | Palette_search.Pal_sec_keepers
+    | Palette_search.Pal_sec_companies
+    | Palette_search.Pal_sec_goals_tasks
+    | Palette_search.Pal_sec_board_wiki
+    | Palette_search.Pal_sec_sandboxes
+    | Palette_search.Pal_sec_settings
+    | Palette_search.Pal_sec_slash )
     , _ ->
       false
 
 let build_universal_palette_rows (m : Model.t) =
   let lang = m.lang in
-  let entries, overflow = Update_nav.palette_entries_with_overflow m in
+  let entries, overflow = Palette_search.palette_entries_with_overflow m in
   let overflow_for sec =
     List.find_map
       (fun (s, n) -> if equal_palette_section s sec then Some n else None)
@@ -97,7 +97,7 @@ let build_universal_palette_rows (m : Model.t) =
         | Some _ | None -> ())
   in
   List.iteri
-    (fun idx (e : Update_nav.palette_entry) ->
+    (fun idx (e : Palette_search.palette_entry) ->
       let changed =
         match !prev_sec with
         | Some s -> not (equal_palette_section s e.section)
@@ -262,7 +262,7 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           match model.palette.mode with
           | Model.Palette_commands -> build_universal_palette_rows model
           | Model.Palette_discord_replies _ ->
-              Update_nav.palette_discord_sources model
+              Palette_search.palette_discord_sources model
               |> List.mapi (fun idx ({ target; speaker; excerpt } : Model.discord_source) ->
                      let id = target.origin.original_message_id in
                      let badge =
@@ -276,10 +276,10 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                          meta = target.origin.channel_id;
                          tone = None })
           | Model.Palette_keepers ->
-              Update_nav.palette_filtered_keepers model
+              Palette_search.palette_filtered_keepers model
               |> List.mapi (fun idx (k : Wire_fleet.keeper_summary) ->
                      let g, tone =
-                       Render_util.keeper_health_glyph_and_tone k.health
+                       Fleet_roster.keeper_health_glyph_and_tone k.health
                      in
                      Palette_item
                        {
@@ -312,7 +312,7 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               0 rows
           in
           let clamped_sel =
-            Update_nav.clamp_index selectable_count model.palette.selected
+            Text_util.clamp_index selectable_count model.palette.selected
           in
           let selected_row_pos =
             let rec find i =

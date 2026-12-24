@@ -506,7 +506,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                                     `Body (body_indent, `Markdown line)
                                   in
                                   if total_wrapped > 12 then
-                                    let shown_lines = H.safe_take 11 lines in
+                                    let shown_lines = List.take 11 lines in
                                     let more =
                                       Say.resolve lang
                                         (Say.make
@@ -631,14 +631,14 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                     Markdown.draw_line grid ~rect:row_rect ~osc8:true line;
                     paint_lines (i + 1) rest
               in
-              paint_lines 0 (Store_scroll.drop scroll body_lines);
+              paint_lines 0 (List.drop scroll body_lines);
               y := !y + body_vis
             end;
             let c_skip = Int.max 0 (scroll - body_count) in
             let c_avail = Int.max 0 (bottom - !y) in
             if c_avail > 0 && extra_count > 0 then begin
               let visible_rows =
-                Store_scroll.drop c_skip combined_rows |> H.safe_take c_avail
+                List.drop c_skip combined_rows |> List.take c_avail
               in
               List.iter
                 (function
@@ -891,7 +891,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   in
   let selected_list_post =
     List.nth_opt display_posts
-      (H.clamp_index (List.length display_posts) k.selected_index)
+      (Text_util.clamp_index (List.length display_posts) k.selected_index)
   in
   let selected_post =
     match k.active_thread_target with
@@ -987,13 +987,13 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       let live_hearths =
         match Observed.to_option k.board_hearths with
         | Some hs when hs <> [] ->
-            hs |> H.safe_take 8
+            hs |> List.take 8
             |> List.map (fun (h : Wire_board.board_hearth_entry) ->
                    (h.name, Some h.count))
         | Some _ | None ->
             all_posts
             |> List.filter_map (fun (p : Wire_board.board_post) -> p.hearth)
-            |> unique_strings |> H.safe_take 8
+            |> unique_strings |> List.take 8
             |> List.map (fun h -> (h, None))
       in
       let hearth_rows =

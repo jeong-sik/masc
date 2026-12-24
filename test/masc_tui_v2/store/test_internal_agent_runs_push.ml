@@ -193,7 +193,7 @@ let other_screen_cases =
 
 let with_run_detail () =
   let m, _ =
-    Update_nav.open_inspector (on_job_runs ()) (Nav.Exact_run_inspector "run-42")
+    Nav_open.open_inspector (on_job_runs ()) (Nav.Exact_run_inspector "run-42")
   in
   {
     m with

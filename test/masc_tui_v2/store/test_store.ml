@@ -4124,7 +4124,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     m_vjson.infra.show_raw_json;
 
   (* Zoomed Work > Tasks [x] -> Task_cancel modal -> submit *)
-  let m_tdive, _ = Update_nav.jump_to_task ~zoomed:true m_work "task-100" in
+  let m_tdive, _ = Nav_jump.jump_to_task ~zoomed:true m_work "task-100" in
   let m_tc, _ = step m_tdive (char_key "x") in
   Alcotest.(check bool) "Zoomed Work > Tasks [x] opens Task_cancel modal" true
     (Option.equal Nav.equal_overlay m_tc.nav.overlay
@@ -4257,7 +4257,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
 
   (* Connector form -> the bind route's only inputs: the connector as the
      [name] query parameter, and channel_id and keeper_name in the body. *)
-  let m_conn_modal, _ = Update_nav.open_inline_modal m_work Nav.Connector_form in
+  let m_conn_modal, _ = Nav_forms.open_inline_modal m_work Nav.Connector_form in
   let _, cmds_conn =
     step
       (fill_modal
@@ -4331,7 +4331,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     ];
 
   (* Zoomed Work > Goals: Awaiting_confirmation [a] NEVER fabricates proof — opens explicit server-proof modal *)
-  let m_gdive_conf, _ = Update_nav.jump_to_goal ~zoomed:true m_work "goal-100" in
+  let m_gdive_conf, _ = Nav_jump.jump_to_goal ~zoomed:true m_work "goal-100" in
   let m_gconf_mod, cmds_gconf0 = step m_gdive_conf (char_key "a") in
   Alcotest.(check bool) "Zoomed Goal [a] never fires fabricated Post_goal_confirmation directly"
     false
@@ -4498,7 +4498,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
              } -> true
          | _ -> false)
        cmds_gconf_auto);
-  let m_gdive_exec, _ = Update_nav.jump_to_goal ~zoomed:true m_work "goal-101" in
+  let m_gdive_exec, _ = Nav_jump.jump_to_goal ~zoomed:true m_work "goal-101" in
   let _, cmds_greq = step m_gdive_exec (char_key "a") in
   Alcotest.(check bool) "Zoomed Goal Executing [a] emits Request_complete" true
     (has_cmd
@@ -10198,10 +10198,10 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
   in
   let moved, _ = detail in_flight ssh_detail in
   let alpha_first, _ = reply ~now:t0 base [ "alpha"; "beta" ] in
-  let _, commands = Update_nav.set_active_filter_query "beta" alpha_first in
+  let _, commands = Nav_filter.set_active_filter_query "beta" alpha_first in
   Alcotest.(check (list string)) "filter change follows the new selection"
     [ "beta" ] (named_reads commands);
-  let docker_view, commands = Update_nav.set_active_filter_query "docker" alpha_first in
+  let docker_view, commands = Nav_filter.set_active_filter_query "docker" alpha_first in
   Alcotest.(check (list string)) "selection already pending" [] (named_reads commands);
   let _, commands = detail docker_view ssh_detail in
   Alcotest.(check (list string)) "late detail changing filtered membership follows the new selection"
@@ -10870,7 +10870,7 @@ let test_infra_changes_follow_the_selected_repository () =
         | _ -> None)
       cmds
   in
-  let m_docs, cmds_docs = Update_nav.set_active_filter_query "docs" on_repos in
+  let m_docs, cmds_docs = Nav_filter.set_active_filter_query "docs" on_repos in
   Alcotest.(check (list string))
     "a filter that moves the cursor asks for that repository's activity"
     [ "docs" ] (activity_gets cmds_docs);
@@ -10917,7 +10917,7 @@ let test_infra_changes_follow_the_selected_repository () =
     "the panel keeps masc's answer while the docs read is out"
     [ "lib/a.ml"; "lib/b.ml" ]
     (paths (Infra_store.move_selection ~fleet:Fleet_state.empty ~pane_index:0 ~delta:(-1) m_moved.infra));
-  let _, cmds_doc = Update_nav.set_active_filter_query "doc" m_docs in
+  let _, cmds_doc = Nav_filter.set_active_filter_query "doc" m_docs in
   Alcotest.(check (list string))
     "a filter edit that keeps the cursor asks for nothing" []
     (activity_gets cmds_doc)
@@ -11091,11 +11091,11 @@ let test_context_tab_reads_turn_records_and_costs () =
     (Cmd.get_request_path
        (Cmd.Get_keeper_turn_records { keeper = "alpha"; limit = 900 }));
   let m_queue, queue_cmds =
-    Update_nav.open_overlay m1 (Nav.Queue_context Nav.Drawer_queue)
+    Nav_open.open_overlay m1 (Nav.Queue_context Nav.Drawer_queue)
   in
   Alcotest.(check bool) "the Queue tab reads no turn records" false
     (sent_get turn_records queue_cmds);
-  let m_ctx, ctx_cmds = Update_nav.cycle_sub_tab m_queue Keymap.Next in
+  let m_ctx, ctx_cmds = Nav_tabs.cycle_sub_tab m_queue Keymap.Next in
   Alcotest.(check bool) "Tab moves to the Context tab" true
     (m_ctx.nav.overlay = Some (Nav.Queue_context Nav.Drawer_context));
   Alcotest.(check bool) "the Context tab reads alpha's turn records" true
@@ -11105,7 +11105,7 @@ let test_context_tab_reads_turn_records_and_costs () =
   Alcotest.(check bool) "the Context tab reads alpha's compaction facts" true
     (sent_get (Cmd.Get_keeper_memory_os_internals { keeper = "alpha" }) ctx_cmds);
   let _, opened_cmds =
-    Update_nav.open_overlay m1 (Nav.Queue_context Nav.Drawer_context)
+    Nav_open.open_overlay m1 (Nav.Queue_context Nav.Drawer_context)
   in
   Alcotest.(check bool) "opening straight on the Context tab reads them too" true
     (sent_get turn_records opened_cmds);
@@ -12308,7 +12308,7 @@ let test_feature_wave1_store_and_polish_nits () =
     (has_cmd
        (function
          | Cmd.Copy_clipboard s ->
-             Store_scroll.contains_ci ~needle:"ran cargo test" s
+             Text_util.contains_ci ~needle:"ran cargo test" s
          | _ -> false)
        cmds_evt_y);
   let m_logs_s1, _ = Update.step ~now:t1 m_logs (Msg.Key_event (char_key "s")) in
@@ -13001,12 +13001,12 @@ let test_unified_navigation_sidebar_focus_ring_and_mouse () =
       palette = { mode = Model.Palette_commands; query = "Artifacts"; selected = 0 };
     }
   in
-  let pal_entries = Update_nav.palette_entries m_pal in
+  let pal_entries = Palette_search.palette_entries m_pal in
   Alcotest.(check bool) "Ctrl+K finds first-class Artifacts route" true
     (List.exists
-       (fun (e : Update_nav.palette_entry) ->
+       (fun (e : Palette_search.palette_entry) ->
          match e.action with
-         | Update_nav.Pal_menu_target (Nav.Menu_knowledge Nav.Knowledge_artifacts) -> true
+         | Palette_search.Pal_menu_target (Nav.Menu_knowledge Nav.Knowledge_artifacts) -> true
          | _ -> false)
        pal_entries);
   (* 7. Mouse click on Sidebar item navigates directly to Artifacts; clicking right pane focuses pane 1 *)
@@ -13065,7 +13065,7 @@ let test_unified_navigation_sidebar_focus_ring_and_mouse () =
   (* Review regression 2: Mouse Wheel over unfocused docked sidebar focuses it
      and scrolls cleanly onto System overlay items (Settings) without snapping back *)
   let m_infra_logs, _ =
-    Update_nav.navigate_menu_target m0 (Nav.Menu_infra Nav.Infra_activity_logs)
+    Nav_open.navigate_menu_target m0 (Nav.Menu_infra Nav.Infra_activity_logs)
   in
   Alcotest.(check bool) "Unfocused docked sidebar on Infra > Logs" false
     (Model.sidebar_has_focus m_infra_logs);
@@ -13569,7 +13569,7 @@ let test_a_board_thread_failure_after_a_notice_is_retried () =
   let base =
     { base with knowledge = Knowledge_store.set_tab Nav.Knowledge_board base.knowledge }
   in
-  let reading, _ = Update_nav.jump_to_knowledge_thread base "post-x" in
+  let reading, _ = Nav_jump.jump_to_knowledge_thread base "post-x" in
   let reading =
     { reading with
       knowledge = { reading.knowledge with thread_selected_comment = Some "c-1" } }
@@ -14133,7 +14133,7 @@ let test_reopen_keeper_queue_and_reconcile () =
     false (List.exists (function Cmd.Http_get { req = Cmd.Get_chat_queue _; _ } -> true | _ -> false)
              (View_fetches.overlay_fetches progress));
   let loaded = receive progress ~keeper:"alpha" ~requested_at:t1 [op] (Some (Ok ())) in
-  let _, reopened = Update_nav.open_overlay loaded (Nav.Queue_context Nav.Drawer_queue) in
+  let _, reopened = Nav_open.open_overlay loaded (Nav.Queue_context Nav.Drawer_queue) in
   Alcotest.(check bool) "reopening asks again even after a complete read"
     true (List.exists (function Cmd.Http_get { req = Cmd.Get_chat_queue { keeper = "alpha" }; _ } -> true | _ -> false)
             (Cmd.flatten reopened));
@@ -15811,7 +15811,7 @@ let test_ux_batch2_modals_settings_overlays () =
   in
 
   (* UX-10: Ack_toast_only never closes an open inline modal; Ack_close_modal_and_refresh closes + refreshes; Reply_memory_act Error sets Toast_error *)
-  let m_modal, _ = Update_nav.open_inline_modal m_fleet Nav.Repo_add_form in
+  let m_modal, _ = Nav_forms.open_inline_modal m_fleet Nav.Repo_add_form in
   let m_after_bg, _ =
     Update.step ~now:t0 m_modal
       (Msg.Http_reply
@@ -15881,7 +15881,7 @@ let test_ux_batch2_modals_settings_overlays () =
     | Some _ | None -> false);
 
   (* UX-11: Inline modal cursor movement, mid-string insert, Delete, Ctrl+U, Ctrl+W *)
-  let m_m0, _ = Update_nav.open_inline_modal m_fleet Nav.Repo_add_form in
+  let m_m0, _ = Nav_forms.open_inline_modal m_fleet Nav.Repo_add_form in
   let m_m1, _ = step m_m0 (char_key "a") in
   let m_m2, _ = step m_m1 (char_key "c") in
   let m_m3, _ = step m_m2 (key Keymap.Input.Left) in
@@ -15903,7 +15903,7 @@ let test_ux_batch2_modals_settings_overlays () =
     (cur_val m_m8);
 
   (* UX-12: Settings 2-step Esc confirm on dirty_count > 0, per-target dirty preservation, Ack_editor_saved clears dirty *)
-  let m_set0, _ = Update_nav.open_global_settings m_fleet in
+  let m_set0, _ = Nav_open.open_global_settings m_fleet in
   let dirty_cfg =
     Config_store.stage_patch ~full_key:"runtime.timeout"
       (Wire_config.Set_int { table = "runtime"; key = "timeout"; value = 99 })
@@ -16080,7 +16080,7 @@ let test_ux_batch2_modals_settings_overlays () =
   let long_reply =
     String.concat "\n" (List.init 40 (fun i -> Printf.sprintf "line %d" i))
   in
-  let m_btw0, _ = Update_nav.open_inline_modal m_fleet Nav.Btw_query in
+  let m_btw0, _ = Nav_forms.open_inline_modal m_fleet Nav.Btw_query in
   let m_btw_ans =
     {
       m_btw0 with
@@ -16108,7 +16108,7 @@ let test_ux_batch2_modals_settings_overlays () =
 
   (* UX-16: Queue_context Drawer_schedules fetches Get_schedules; Drawer_context fetches Get_efficiency & scrolls *)
   let m_sched, cmds_sched =
-    Update_nav.open_overlay m_fleet (Nav.Queue_context Nav.Drawer_schedules)
+    Nav_open.open_overlay m_fleet (Nav.Queue_context Nav.Drawer_schedules)
   in
   ignore m_sched;
   Alcotest.(check bool) "UX-16 Drawer_schedules emits Get_schedules" true
@@ -16117,7 +16117,7 @@ let test_ux_batch2_modals_settings_overlays () =
          | Cmd.Http_get { req = Cmd.Get_schedules _; _ } -> true | _ -> false)
        cmds_sched);
   let m_ctx_short, cmds_ctx =
-    Update_nav.open_overlay
+    Nav_open.open_overlay
       { m_fleet with viewport = { cols = 100; rows = 14 } }
       (Nav.Queue_context Nav.Drawer_context)
   in
@@ -16146,10 +16146,10 @@ let test_ux_batch2_modals_settings_overlays () =
   Alcotest.(check bool)
     "UX-18 UTF-8 fuzzy_score rejects unrelated Korean sharing UTF-8 lead bytes"
     true
-    (Option.is_none (Update_nav.fuzzy_score ~query:"가나다" "마바사아자차카타파하"));
+    (Option.is_none (Palette_search.fuzzy_score ~query:"가나다" "마바사아자차카타파하"));
   Alcotest.(check bool) "UX-18 UTF-8 fuzzy_score matches Korean subsequence" true
-    (Option.is_some (Update_nav.fuzzy_score ~query:"가다" "가나다라"));
-  let _, overflow = Update_nav.palette_entries_with_overflow m_fleet in
+    (Option.is_some (Palette_search.fuzzy_score ~query:"가다" "가나다라"));
+  let _, overflow = Palette_search.palette_entries_with_overflow m_fleet in
   Alcotest.(check bool) "UX-18 palette_entries_with_overflow reports capped workspaces"
     true (overflow <> []);
 
@@ -16160,7 +16160,7 @@ let test_ux_batch2_modals_settings_overlays () =
       m_fleet.incidents
   in
   let m_inc, _ =
-    Update_nav.open_overlay { m_fleet with incidents = inc0 } Nav.Incidents
+    Nav_open.open_overlay { m_fleet with incidents = inc0 } Nav.Incidents
   in
   let m_inc_c1, _ = step m_inc (char_key "c") in
   Alcotest.(check bool) "UX-19 Incidents first c arms confirm without clearing"
@@ -16171,7 +16171,7 @@ let test_ux_batch2_modals_settings_overlays () =
   Alcotest.(check int) "UX-19 Incidents second c clears all entries" 0
     (Incidents.count m_inc_c2.incidents);
   let m_mv_empty, _ =
-    Update_nav.open_overlay m_fleet (Nav.System_gate Nav.Media_viewer)
+    Nav_open.open_overlay m_fleet (Nav.System_gate Nav.Media_viewer)
   in
   let m_mv_r, _ = step m_mv_empty (char_key "r") in
   Alcotest.(check bool) "UX-19 Media_viewer [r] without artifact emits warning toast"
@@ -16194,35 +16194,35 @@ let test_ux_batch2_modals_settings_overlays () =
         String.equal (Say.resolve Say.Lang_en message) "fatal"
     | Some _ | None -> false);
 
-  (* PR #54557 review regressions: UTF-8 cursor alignment across Update_nav & Config_store,
+  (* PR #54557 review regressions: UTF-8 cursor alignment across Text_cursor & Config_store,
      plus modal_edit_cursor/return_overlay initialization in all inline modal openers. *)
   let ko_str = "한글제목" in
   let mid_byte_cursor = 4 in
   (* Byte 4 is inside '글' (bytes 3..5); helpers must align to boundary 3 instead of splitting UTF-8. *)
   let ins_s, ins_c =
-    Update_nav.insert_at_cursor ~text:ko_str ~cursor:mid_byte_cursor ~insert:"!"
+    Text_cursor.insert ~text:ko_str ~cursor:mid_byte_cursor "!"
   in
-  Alcotest.(check string) "PR54557 insert_at_cursor aligns mid-UTF-8 byte to char start"
+  Alcotest.(check string) "PR54557 insert aligns mid-UTF-8 byte to char start"
     "한!글제목" ins_s;
-  Alcotest.(check int) "PR54557 insert_at_cursor advances past inserted char" 4 ins_c;
+  Alcotest.(check int) "PR54557 insert advances past inserted char" 4 ins_c;
   let bs_s, bs_c =
-    Update_nav.backspace_at_cursor ~text:ko_str ~cursor:mid_byte_cursor
+    Text_cursor.backspace ~text:ko_str ~cursor:mid_byte_cursor
   in
-  Alcotest.(check string) "PR54557 backspace_at_cursor aligns mid-UTF-8 safely"
+  Alcotest.(check string) "PR54557 backspace aligns mid-UTF-8 safely"
     "글제목" bs_s;
-  Alcotest.(check int) "PR54557 backspace_at_cursor cursor=0" 0 bs_c;
+  Alcotest.(check int) "PR54557 backspace cursor=0" 0 bs_c;
   let del_s, del_c =
-    Update_nav.delete_at_cursor ~text:ko_str ~cursor:mid_byte_cursor
+    Text_cursor.delete ~text:ko_str ~cursor:mid_byte_cursor
   in
-  Alcotest.(check string) "PR54557 delete_at_cursor aligns mid-UTF-8 safely"
+  Alcotest.(check string) "PR54557 delete aligns mid-UTF-8 safely"
     "한제목" del_s;
-  Alcotest.(check int) "PR54557 delete_at_cursor keeps aligned cursor" 3 del_c;
+  Alcotest.(check int) "PR54557 delete keeps aligned cursor" 3 del_c;
   let kw_s, kw_c =
-    Update_nav.kill_word_back ~text:"hello 한글 world" ~cursor:12
+    Text_cursor.kill_word ~text:"hello 한글 world" ~cursor:12
   in
-  Alcotest.(check string) "PR54557 kill_word_back deletes Korean word cleanly"
+  Alcotest.(check string) "PR54557 kill_word deletes Korean word cleanly"
     "hello  world" kw_s;
-  Alcotest.(check int) "PR54557 kill_word_back returns word start" 6 kw_c;
+  Alcotest.(check int) "PR54557 kill_word returns word start" 6 kw_c;
 
   (* Config_store UTF-8 mid-cursor editing & Ctrl+W *)
   let cfg_ins =
@@ -16390,12 +16390,12 @@ let test_ux_batch2_modals_settings_overlays () =
   let on_list (m : Model.t) = { m with nav = { m.nav with pane_index = 0; zoomed = false } } in
   List.iter
     (fun (label, (m : Model.t)) ->
-      let clamped = Update_nav.clamp_for_pane (on_list m) in
+      let clamped = Nav_clamp.clamp_for_pane (on_list m) in
       Alcotest.(check bool) (label ^ ": pane clamp keeps the selection empty") true
         (Option.is_none (Work_store.selected_harness_verdict clamped.work)
          && Option.is_none (overrule_overlay clamped)))
     [ ("removed", removed); ("filtered", filtered) ];
-  let moved_up, _ = step (Update_nav.clamp_for_pane (on_list removed)) (key Keymap.Input.Up) in
+  let moved_up, _ = step (Nav_clamp.clamp_for_pane (on_list removed)) (key Keymap.Input.Up) in
   Alcotest.(check bool) "an explicit Up after the clamp still picks a row" true
     (targets moved_up second.notes_hash)
 
@@ -16704,7 +16704,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
 
   (* UX-25: Zoomed Work > Tasks Raw JSON toggle exposes pane 1 with independent json_scroll_offset *)
   let m_dive =
-    let m_tz, _ = Update_nav.jump_to_task ~zoomed:true m_tasks "t-1" in
+    let m_tz, _ = Nav_jump.jump_to_task ~zoomed:true m_tasks "t-1" in
     {
       m_tz with
       infra = { m_tz.infra with show_raw_json = true };
@@ -16963,7 +16963,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
     { m_pin_inc with nav = { m_pin_inc.nav with overlay = None } }
   in
   let m_pal_jump, _ =
-    Update_nav.jump_to_workspace ~pane_index:1 ~return_from:m_pin_pal
+    Nav_jump.jump_to_workspace ~pane_index:1 ~return_from:m_pin_pal
       { m_pin_pal with
         infra = Infra_store.set_tab Nav.Infra_sandboxes m_pin_pal.infra }
       Nav.Infra
@@ -17223,7 +17223,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
     }
   in
   let m_pushed, _ =
-    Update_nav.open_inspector m_raw (Nav.Verification_inspector "ver-1")
+    Nav_open.open_inspector m_raw (Nav.Verification_inspector "ver-1")
   in
   Alcotest.(check bool) "UX-32 open_inspector resets show_raw_json to false" false
     m_pushed.infra.show_raw_json;
@@ -17401,7 +17401,7 @@ let check_replaced_board_form ~now ~kind ~input (first : Model.t) first_commands
   let dismissed, _ = step first (Msg.Key_event (key Keymap.Input.Escape)) in
   Alcotest.(check bool) "the first submitted form can be dismissed" true
     (Option.is_none dismissed.inline_modal);
-  let opened, _ = Update_nav.open_inline_modal dismissed kind in
+  let opened, _ = Nav_forms.open_inline_modal dismissed kind in
   let filled, _ = step opened (Msg.Paste_text input) in
   let replacement, replacement_commands = step filled (Msg.Key_event (key Keymap.Input.Enter)) in
   let deliver model commands result =
@@ -17688,7 +17688,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
 
   (* P2-9: open_overlay initializes inline_modal & orphaned overlay does not trap Esc/Ctrl+Q *)
   let m_open_inl, _ =
-    Update_nav.open_overlay (Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:40 ())
+    Nav_open.open_overlay (Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:40 ())
       (Nav.Inline_action (Nav.Task_cancel "t-9"))
   in
   Alcotest.(check bool) "open_overlay (Inline_action _) populates inline_modal"
@@ -17758,7 +17758,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
 
   (* P2-10: Duplicate Enter on submitting inline modal + scoped Reply_action_ack *)
   let m_comment, _ =
-    Update_nav.open_inline_modal (Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:40 ())
+    Nav_forms.open_inline_modal (Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:40 ())
       (Nav.Board_comment { post_id = "p-10"; parent_id = None })
   in
   let m_comment, _ = Update.step ~now:t0 m_comment (char_key "h") in
@@ -17904,7 +17904,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
      unlocks on Error or closes on Ok! *)
   let m_tc0 =
     let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:40 () in
-    let m_open, _ = Update_nav.open_inline_modal m0 (Nav.Task_cancel "t-10") in
+    let m_open, _ = Nav_forms.open_inline_modal m0 (Nav.Task_cancel "t-10") in
     {
       m_open with
       inline_modal =
@@ -18439,7 +18439,7 @@ let test_ux_sweep_12_fixes () =
     { base_with_ws with nav = { base_with_ws.nav with workspace = Nav.Pulse; pane_index = 2 } }
   in
   let m_dived_p2, _ =
-    Update_nav.open_inspector m_from_p2 (Nav.Tool_inspector "masc_status")
+    Nav_open.open_inspector m_from_p2 (Nav.Tool_inspector "masc_status")
   in
   let m_popped_p2, _ = step m_dived_p2 (mk_key Keymap.Input.Escape) in
   Alcotest.(check int) "Item 4: Esc restores exact Pulse pane_index=2" 2
@@ -18459,12 +18459,12 @@ let test_ux_sweep_12_fixes () =
     }
   in
   let m_z_dived, _ =
-    Update_nav.open_inspector m_zoom_know (Nav.Tool_inspector "masc_status")
+    Nav_open.open_inspector m_zoom_know (Nav.Tool_inspector "masc_status")
   in
   let m_z_popped, _ = step m_z_dived (mk_key Keymap.Input.Escape) in
   Alcotest.(check bool) "Item 4: Esc restores exact zoomed=true state" true
     m_z_popped.nav.zoomed;
-  let m_sw, _ = Update_nav.switch_workspace m_z_dived Nav.Pulse in
+  let m_sw, _ = Nav_jump.switch_workspace m_z_dived Nav.Pulse in
   Alcotest.(check bool) "Item 4: switch_workspace clears inspector and inspector_return" true
     (Option.is_none m_sw.nav.inspector && Option.is_none m_sw.nav.inspector_return);
 
@@ -18589,7 +18589,7 @@ let test_ux_sweep_12_fixes () =
         | [] -> false);
 
   (* Item 7: Zoomed Work > Goals 2 sections (Linked Tasks & Verifier Runs) + Enter drill *)
-  let m_gd, _ = Update_nav.jump_to_goal ~zoomed:true m_work "g-exec" in
+  let m_gd, _ = Nav_jump.jump_to_goal ~zoomed:true m_work "g-exec" in
   Alcotest.(check int) "Item 7: Zoomed Goal has 2 focusable panes" 2
     (Model.focusable_pane_count m_gd);
   let m_gd_down, _ = step m_gd (mk_key Keymap.Input.Down) in
@@ -18702,7 +18702,7 @@ let test_ux_sweep_12_fixes () =
   (* === 9. Eliminate 'a'/'x' HTTP 400 + Goal_drop note modal + error extraction === *)
   (* 9a. Already-approved verification 'a' and 'x' emit 0 HTTP POSTs *)
   let m_vd_done, _ =
-    Update_nav.open_inspector m_work (Nav.Verification_inspector "ver-2")
+    Nav_open.open_inspector m_work (Nav.Verification_inspector "ver-2")
   in
   let m_vd_done_a, cmds_vda = step m_vd_done (char_k "a") in
   let m_vd_done_x, cmds_vdx = step m_vd_done (char_k "x") in
@@ -18714,7 +18714,7 @@ let test_ux_sweep_12_fixes () =
     (Option.is_none m_vd_done_x.nav.overlay && List.length (Cmd.flatten cmds_vdx) = 0);
   (* 9b. Goal 'c' on Paused / Completed emits 0 POSTs *)
   let m_gd_paused, _ =
-    Update_nav.jump_to_goal ~zoomed:true m_work "g-paused"
+    Nav_jump.jump_to_goal ~zoomed:true m_work "g-paused"
   in
   let m_gp_c, cmds_gpc = step m_gd_paused (char_k "c") in
   Alcotest.(check bool) "Item 9: 'c' on Paused goal blocked locally (0 POSTs)" true
@@ -18849,7 +18849,7 @@ let test_ux_sweep_12_fixes () =
     true
     (String.is_valid_utf_8 sum_ko
      && Masc_tui_term.Grapheme.display_width sum_ko <= 160
-     && Store_scroll.contains_ci ~needle:"검증요청상태오류" sum_ko);
+     && Text_util.contains_ci ~needle:"검증요청상태오류" sum_ko);
   (* 9e. Finding #6: Review_failed + AwaitingVerification allows human recovery *)
   let tk_fail =
     mk_task "tk-fail" "g-exec"
@@ -18880,12 +18880,12 @@ let test_ux_sweep_12_fixes () =
       |> Work_store.apply_verifications ~coverage:awaiting_coverage ~observed_at:t0 [ v_fail ]
     in
     let m0 = { m_work with work } in
-    fst (Update_nav.open_inspector m0 (Nav.Verification_inspector "ver-fail"))
+    fst (Nav_open.open_inspector m0 (Nav.Verification_inspector "ver-fail"))
   in
   Alcotest.(check bool)
     "Item 9 (Finding #6): Review_failed + AwaitingVerification passes precondition"
     true
-    (Result.is_ok (Update_nav.check_verification_verdict_precondition m_vfail v_fail));
+    (Result.is_ok (Work_decisions.check_verification_verdict_precondition m_vfail v_fail));
   let _, cmds_vfail_a = step m_vfail (char_k "a") in
   Alcotest.(check bool)
     "Item 9 (Finding #6): 'a' approves Review_failed task still in AwaitingVerification"
@@ -18905,7 +18905,7 @@ let test_ux_sweep_12_fixes () =
       [ v_fail ] m_vfail.work
   in
   let recovered = { m_vfail with work = recovered_work } in
-  let _, approve_recovered = Update_nav.approve_verification_request ~now:t0 recovered v_fail in
+  let _, approve_recovered = Work_decisions.approve_verification_request ~now:t0 recovered v_fail in
   Alcotest.(check bool) "recovered rows remain available to read" true
     (Work_store.verifications_list recovered.work = [v_fail]);
   Alcotest.(check int) "recovered rows do not send an approval" 0 (List.length approve_recovered);
@@ -18914,10 +18914,10 @@ let test_ux_sweep_12_fixes () =
     |> Work_store.apply_verifications ~observed_at:t0 [v_fail]
   in
   let _, approve_history =
-    Update_nav.approve_verification_request ~now:t0 { m_vfail with work = history_work } v_fail
+    Work_decisions.approve_verification_request ~now:t0 { m_vfail with work = history_work } v_fail
   in
   Alcotest.(check int) "history rows do not authorize a verdict" 0 (List.length approve_history);
-  let opened, _ = Update_nav.reject_verification_request ~now:t0 m_vfail v_fail in
+  let opened, _ = Work_decisions.reject_verification_request ~now:t0 m_vfail v_fail in
   let typed =
     match opened.inline_modal with
     | Some modal -> Model.modal_update_active_field (fun _ -> "Missing fixture") modal
@@ -18984,7 +18984,7 @@ let test_ux_sweep_12_fixes () =
         work = Work_store.apply_harness_health ~observed_at:t0 hh_two m_work.work;
       }
     in
-    let m1, _ = Update_nav.jump_to_goal ~zoomed:true m0 "g-exec" in
+    let m1, _ = Nav_jump.jump_to_goal ~zoomed:true m0 "g-exec" in
     fst (step m1 (mk_key Keymap.Input.Down))
   in
   let m_gd_two_h, _ = step m_gd_two (char_k "h") in
@@ -19005,7 +19005,7 @@ let test_ux_sweep_12_fixes () =
      | None -> None);
   (* 9g. Finding #7: Zoomed Goal Raw JSON scrolls json_scroll_offset on wide & <88 cols *)
   let m_gd_json =
-    let m1, _ = Update_nav.jump_to_goal ~zoomed:true m_work "g-exec" in
+    let m1, _ = Nav_jump.jump_to_goal ~zoomed:true m_work "g-exec" in
     {
       m1 with
       viewport = { Model.cols = 140; rows = 16 };
@@ -19038,10 +19038,10 @@ let test_ux_sweep_12_fixes () =
      && m_gd_nj_dn.work.goal_dive_task_index = 0);
 
   (* === 10. Zoomed Task independent Description & Verification scroll + Enter === *)
-  let m_td1, _ = Update_nav.jump_to_task ~zoomed:true m_work "tk-1" in
+  let m_td1, _ = Nav_jump.jump_to_task ~zoomed:true m_work "tk-1" in
   Alcotest.(check int) "Item 10: Zoomed Task with linked verification has 2 panes" 2
     (Model.focusable_pane_count m_td1);
-  let desc_max, _ = Update_nav.task_dive_scroll_bounds m_td1 tk1 in
+  let desc_max, _ = Work_scroll_limits.task_dive_scroll_bounds m_td1 tk1 in
   Alcotest.(check bool) "Item 10: long Description yields positive desc_max" true
     (desc_max > 0);
   let m_td1_dn, _ = step m_td1 (mk_key Keymap.Input.Page_down) in
@@ -19245,7 +19245,7 @@ let test_ux_sweep_12_fixes () =
 
   (* Finding #4: Esc consumes quit arm & clears arm toast without popping active dive *)
   let m_dive_arm0, _ =
-    Update_nav.open_inspector m_work (Nav.Verification_inspector "ver-1")
+    Nav_open.open_inspector m_work (Nav.Verification_inspector "ver-1")
   in
   let m_dive_arm1, _ = step_at ~now:t0 m_dive_arm0 (char_k ~ctrl:true "q") in
   let m_dive_esc, _ = step_at ~now:t0 m_dive_arm1 (mk_key Keymap.Input.Escape) in
@@ -19293,14 +19293,14 @@ let test_ux_sweep_12_fixes () =
     in
     { m_work with work }
   in
-  let m_td_v2, _ = Update_nav.jump_to_task ~zoomed:true m_td_big "tk-1" in
+  let m_td_v2, _ = Nav_jump.jump_to_task ~zoomed:true m_td_big "tk-1" in
   let m_td_v2_p1, _ = step m_td_v2 (mk_key Keymap.Input.Tab) in
   let m_td_v2_pgdn, _ = step m_td_v2_p1 (mk_key Keymap.Input.Page_down) in
   Alcotest.(check bool)
     "Finding #9: Zoomed Task pane 1 PgDn increments task_dive_verif_scroll"
     true
     (m_td_v2_pgdn.work.task_dive_verif_scroll > 0);
-  let m_td_nd, _ = Update_nav.jump_to_task ~zoomed:true m_td_big "tk-nodesc" in
+  let m_td_nd, _ = Nav_jump.jump_to_task ~zoomed:true m_td_big "tk-nodesc" in
   let m_td_nd_dn, _ = step m_td_nd (mk_key Keymap.Input.Page_down) in
   let m_td_nd_enter, _ = step m_td_nd (mk_key Keymap.Input.Enter) in
   Alcotest.(check bool)
@@ -19317,7 +19317,7 @@ let test_ux_sweep_12_fixes () =
      2. Filtered Work > Inbox Gate_reject advance_past_in_flight
      3. Expired quit_armed_at (>2.5s) does NOT swallow Esc *)
   let m_gd_80 =
-    let m1, _ = Update_nav.jump_to_goal ~zoomed:true m_work "g-exec" in
+    let m1, _ = Nav_jump.jump_to_goal ~zoomed:true m_work "g-exec" in
     {
       m1 with
       viewport = { Model.cols = 80; rows = 24 };
@@ -19339,7 +19339,7 @@ let test_ux_sweep_12_fixes () =
      && Option.is_none (Model.active_inspector m_gd_80_ent)
      && m_gd_80_ent.nav.zoomed);
   let m_td_80 =
-    let m1, _ = Update_nav.jump_to_task ~zoomed:true m_td_big "tk-1" in
+    let m1, _ = Nav_jump.jump_to_task ~zoomed:true m_td_big "tk-1" in
     {
       m1 with
       viewport = { Model.cols = 80; rows = 24 };
@@ -19459,7 +19459,7 @@ let test_ux_sweep_12_fixes () =
     }
   in
   let post, _ =
-    Update_nav.jump_to_knowledge_thread ~zoomed:true reader "post-a"
+    Nav_jump.jump_to_knowledge_thread ~zoomed:true reader "post-a"
   in
   let post, _ = step post (mk_key Keymap.Input.Page_down) in
   let comment, switch_cmds = step post (char_k "v") in
@@ -19507,7 +19507,7 @@ let test_ux_sweep_12_fixes () =
           recovered.knowledge.thread_comment_scroll);
   (* Jumping to post-b marks active_thread Loading for post-b & clears comment selection *)
   let m_jump_b, cmds_jump_b =
-    Update_nav.jump_to_knowledge_thread ~zoomed:true m_thread_a "post-b"
+    Nav_jump.jump_to_knowledge_thread ~zoomed:true m_thread_a "post-b"
   in
   Alcotest.(check bool)
     "CR P2 #1: jump_to_knowledge_thread B marks active_thread Loading for B & clears comment selection"
@@ -19618,7 +19618,7 @@ let test_ux_sweep_12_fixes () =
     }
   in
   (* Scenario A: filter "beta" -> Down selects gate-b2 -> clear filter "" -> gate-b2 stays selected & Y approves gate-b2 *)
-  let m_f_beta, _ = Update_nav.set_active_filter_query "beta" m_inbox_3 in
+  let m_f_beta, _ = Nav_filter.set_active_filter_query "beta" m_inbox_3 in
   let m_f_b2, _ = step m_f_beta (mk_key Keymap.Input.Down) in
   Alcotest.(check (option string))
     "CR P2 #3: Down on filtered Inbox selects gate:gate-b2"
@@ -19627,13 +19627,13 @@ let test_ux_sweep_12_fixes () =
        (Attention.current_filtered_item ~query:m_f_b2.work.filter_query
           m_f_b2.attention));
   (* Opening an overlay (Help) over filtered Inbox never falls back to unfiltered Alpha (ta0) *)
-  let m_f_b2_help, _ = Update_nav.open_overlay m_f_b2 Nav.Help in
+  let m_f_b2_help, _ = Nav_open.open_overlay m_f_b2 Nav.Help in
   Alcotest.(check (option string))
     "CR P2 #3: overlay over filtered Inbox keeps strip on gate:gate-b2 (never Alpha)"
     (Some "gate:gate-b2")
     (Option.map (fun (e : Attention.entry) -> e.id)
        (Model.fast_approval_strip_item m_f_b2_help));
-  let m_f_cleared, _ = Update_nav.set_active_filter_query "" m_f_b2 in
+  let m_f_cleared, _ = Nav_filter.set_active_filter_query "" m_f_b2 in
   Alcotest.(check (option int))
     "CR P2 #3: clearing filter syncs selected_index_in_filtered to 2 (gate:gate-b2)"
     (Some 2)
@@ -19687,7 +19687,7 @@ let test_ux_sweep_12_fixes () =
   Alcotest.(check string) "filter edit exposes the Alpha row" "alpha"
     m_f_hidden.work.filter_query;
   check_disarmed "filter hides the selected Beta row" m_f_hidden;
-  let m_f_restored, _ = Update_nav.set_active_filter_query "" m_f_hidden in
+  let m_f_restored, _ = Nav_filter.set_active_filter_query "" m_f_hidden in
   Alcotest.(check (option string)) "clearing the filter restores Beta2"
     (Some "gate:gate-b2")
     (Option.map (fun (e : Attention.entry) -> e.id)
@@ -19724,8 +19724,8 @@ let test_ux_sweep_12_fixes () =
          | _ -> false)
        cmds_approve_alpha);
   (* Scenario B: acting on Beta1 (Gate_reject auto-advances to Beta2), then clearing filter & switching to Pulse keeps Beta2 *)
-  let m_gr_cleared, _ = Update_nav.set_active_filter_query "" m_gr_sub in
-  let m_gr_pulse, _ = Update_nav.switch_workspace m_gr_sub Nav.Pulse in
+  let m_gr_cleared, _ = Nav_filter.set_active_filter_query "" m_gr_sub in
+  let m_gr_pulse, _ = Nav_jump.switch_workspace m_gr_sub Nav.Pulse in
   Alcotest.(check (option string))
     "CR P2 #3: clearing filter after Gate_reject auto-advance stays on gate:gate-b2"
     (Some "gate:gate-b2")
@@ -22339,7 +22339,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
     && Option.is_none revalidated.ask_modal
     && Option.is_none revalidated.nav.overlay );
   let blocked, blocked_cmds =
-    Update_nav.submit_ask_modal ~now:t1 { m_ask_sel with auth_session = demoted_session }
+    Attention_answers.submit_ask_modal ~now:t1 { m_ask_sel with auth_session = demoted_session }
   in
   Alcotest.(check bool) "a stale Lane Add-on Ask cannot enter submitting after recheck" true
     (blocked_cmds = []
@@ -22988,7 +22988,7 @@ let test_skill_mutation_reference () =
         ~reference:"compile" (loaded reference_json access) available.runtime }
   in
   let submit m kind text =
-    let opened, _ = Update_nav.open_inline_modal m kind in
+    let opened, _ = Nav_forms.open_inline_modal m kind in
     match opened.inline_modal with
     | None -> Alcotest.fail "skill form did not open"
     | Some form ->
@@ -23676,7 +23676,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
   Alcotest.(check bool)
     "#5b: Tools_usage_calls scrolls using the selected report"
     true (m_tu_dn.runtime.scroll_offset > 0);
-  let m_tu_clamped = Update_nav.clamp_for_pane m_tu_dn in
+  let m_tu_clamped = Nav_clamp.clamp_for_pane m_tu_dn in
   Alcotest.(check int)
     "#5b: clamp_for_pane preserves Tools_usage_calls scroll_offset (no snap to 0)"
     m_tu_dn.runtime.scroll_offset m_tu_clamped.runtime.scroll_offset;
@@ -23844,7 +23844,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
             base.work;
       }
     in
-    fst (Update_nav.jump_to_goal ~zoomed:true m_seeded "g-long")
+    fst (Nav_jump.jump_to_goal ~zoomed:true m_seeded "g-long")
   in
   let m_gd_j, _ = step_k m_gd (char_key "J") in
   Alcotest.(check bool) "#14a: [J] in zoomed Goal scrolls Measure/Procedure down"
@@ -24152,7 +24152,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     in
     { base with nav = { base.nav with workspace = Nav.Runtime; pane_index = 0 }; fleet; runtime }
   in
-  let m_tks_clamped = Update_nav.clamp_for_pane (tools_model [ tools_owner ]) in
+  let m_tks_clamped = Nav_clamp.clamp_for_pane (tools_model [ tools_owner ]) in
   Alcotest.(check (option string)) "the roster selects the loaded surface owner"
     (Some tools_owner.name) (Model.tools_surface_keeper m_tks_clamped);
   Alcotest.(check int)
@@ -24160,7 +24160,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     m_tks_clamped.runtime.scroll_offset;
   List.iter
     (fun (keepers, selected) ->
-      let clamped = Update_nav.clamp_for_pane (tools_model keepers) in
+      let clamped = Nav_clamp.clamp_for_pane (tools_model keepers) in
       Alcotest.(check (option string)) "the snapshot cannot nominate its own Keeper"
         selected (Model.tools_surface_keeper clamped);
       Alcotest.(check int) "an unselected surface cannot retain a tools scroll"
@@ -24177,7 +24177,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     }
   in
   let m_vdive, _ =
-    Update_nav.open_inspector m_vtab (Nav.Verification_inspector "v-1")
+    Nav_open.open_inspector m_vtab (Nav.Verification_inspector "v-1")
   in
   Alcotest.(check bool)
     "#20b: open_inspector Verification_inspector resets tab to Verif_tab_evidence" true
@@ -24461,7 +24461,7 @@ let test_keeper_lifecycle_controls_and_guards () =
   (* 1d. Keepers Focus Mode for all 3 states + unknown-in-roster fallback to boot *)
   let dive_model name =
     let m_d, _ =
-      Update_nav.jump_to_keeper ~preserve_return:false ~zoomed:true
+      Nav_jump.jump_to_keeper ~preserve_return:false ~zoomed:true
         ~tab:Nav.Keeper_chat m0 name
     in
     m_d
@@ -24589,7 +24589,7 @@ let test_keeper_lifecycle_controls_and_guards () =
   Alcotest.(check bool) "non-D key disarms keeper_stop_armed" true
     (Option.is_none m_other_key.keeper_stop_armed);
   (* 2h. Sidebar focus blocks W and D *)
-  let m_sidebar = Update_nav.enter_sidebar_focus m_gamma in
+  let m_sidebar = Nav_sidebar.enter_sidebar_focus m_gamma in
   let _, cmds_sb_w =
     Update.step ~now:t0 m_sidebar (Msg.Key_event (char_key ~shift:true "W"))
   in
@@ -24687,32 +24687,32 @@ let test_keeper_lifecycle_controls_and_guards () =
   let m_pal, _ =
     Update.step ~now:t0 m_gamma (Msg.Key_event (char_key ~ctrl:true "k"))
   in
-  let entries = Update_nav.palette_entries m_pal in
+  let entries = Palette_search.palette_entries m_pal in
   let has_pal_op target_op =
     List.exists
-      (fun (e : Update_nav.palette_entry) ->
+      (fun (e : Palette_search.palette_entry) ->
         match e.action with
-        | Update_nav.Pal_keeper_lifecycle { keeper = "gamma"; op } ->
+        | Palette_search.Pal_keeper_lifecycle { keeper = "gamma"; op } ->
             op = target_op
         | _ -> false)
       entries
   in
   Alcotest.(check bool) "Ctrl+K lists Wake/Online" true
-    (has_pal_op Update_nav.Op_wake_or_online);
+    (has_pal_op Palette_search.Op_wake_or_online);
   Alcotest.(check bool) "Ctrl+K lists Pause" true
-    (has_pal_op Update_nav.Op_pause);
+    (has_pal_op Palette_search.Op_pause);
   Alcotest.(check bool) "Ctrl+K lists Resume" true
-    (has_pal_op Update_nav.Op_resume);
+    (has_pal_op Palette_search.Op_resume);
   Alcotest.(check bool) "Ctrl+K lists Shutdown" true
-    (has_pal_op Update_nav.Op_shutdown);
+    (has_pal_op Palette_search.Op_shutdown);
   (* Confirming Shutdown from Palette opens confirmation modal with default_action="shutdown" and emits 0 immediate POSTs *)
   let idx_shutdown =
     let rec find i = function
       | [] -> Alcotest.fail "shutdown palette entry missing"
-      | (e : Update_nav.palette_entry) :: rest -> (
+      | (e : Palette_search.palette_entry) :: rest -> (
           match e.action with
-          | Update_nav.Pal_keeper_lifecycle
-              { keeper = "gamma"; op = Update_nav.Op_shutdown } ->
+          | Palette_search.Pal_keeper_lifecycle
+              { keeper = "gamma"; op = Palette_search.Op_shutdown } ->
               i
           | _ -> find (i + 1) rest)
     in
@@ -24740,7 +24740,7 @@ let test_keeper_lifecycle_controls_and_guards () =
 
   (* 5. Reply_keeper_lifecycle success triggers Get_keepers_roster (+ tab fetch in Keepers Focus Mode) *)
   let m_dive_cfg, _ =
-    Update_nav.jump_to_keeper ~preserve_return:false ~zoomed:true
+    Nav_jump.jump_to_keeper ~preserve_return:false ~zoomed:true
       ~tab:Nav.Keeper_config m0 "gamma"
   in
   let m_ok_reply, cmds_ok_reply =
@@ -25981,7 +25981,7 @@ let test_studio_effects_reach_model_toast () =
       ~lang:Say.Lang_en ()
   in
   let m_studio, _ =
-    Update_nav.navigate_menu_target m0 (Nav.Menu_knowledge Nav.Knowledge_studio)
+    Nav_open.navigate_menu_target m0 (Nav.Menu_knowledge Nav.Knowledge_studio)
   in
   let step_key_ev (m : Model.t) ev =
     fst (Update.step ~now:t0 m (Msg.Key_event ev))
@@ -26744,11 +26744,11 @@ let discord_modal_kind (m : Model.t) =
   | None -> Alcotest.fail "the Discord reply form is not open"
 
 let discord_attempt m =
-  Update_nav.discord_reply_attempt m (discord_modal_kind m)
+  Discord_reply_draft.discord_reply_attempt m (discord_modal_kind m)
 
 (* Each file on the form of this kind: its attachment id once it is uploaded. *)
 let discord_files_on kind m =
-  Update_nav.discord_reply_files m kind
+  Discord_reply_draft.discord_reply_files m kind
   |> List.map (fun (file : Discord_reply_store.file) ->
          match file.upload with
          | Discord_reply_store.Uploading -> "uploading"
@@ -27087,7 +27087,7 @@ let test_discord_reply_late_upload_results () =
     (discord_files_on kind arrived_hidden);
   Alcotest.(check bool) "and is not announced" true
     (discord_toast_unchanged ~before:hidden.toast ~after:arrived_hidden.toast);
-  let reopened, _ = Update_nav.open_inline_modal arrived_hidden kind in
+  let reopened, _ = Nav_forms.open_inline_modal arrived_hidden kind in
   Alcotest.(check (list string)) "a reopened form starts with no file" []
     (discord_form_files reopened)
 
@@ -27297,7 +27297,7 @@ let test_discord_reply_source_and_receipt () =
    | Some (_, None) -> ()
    | Some (_, Some _) | None -> Alcotest.fail "dropping after a reconnect keeps no body");
   let delivered = received checking status workspace (Ok (Delivered "100004")) in
-  let attempt = Update_nav.discord_reply_attempt delivered (Option.get form.inline_modal).kind in
+  let attempt = Discord_reply_draft.discord_reply_attempt delivered (Option.get form.inline_modal).kind in
   Alcotest.(check bool) "server's delivered ID unlocks a fresh compose" true
     (Discord_reply_store.can_compose attempt)
 
@@ -27373,7 +27373,7 @@ let test_uncached_knowledge_jumps () =
     | Some _ | None -> None
   in
   (* Feed loaded, target absent from it. *)
-  let jumped, cmds = Update_nav.jump_to_knowledge_thread (on_board feed) "post-far" in
+  let jumped, cmds = Nav_jump.jump_to_knowledge_thread (on_board feed) "post-far" in
   Alcotest.(check (list string)) "the jump asks only for the target thread"
     [ "post-far" ] (thread_gets cmds);
   let shown = thread_reply jumped "post-far" (Ok (far, [])) in
@@ -27391,7 +27391,7 @@ let test_uncached_knowledge_jumps () =
     (Some "post-far") (detail_id other);
   (* Feed not loaded yet. *)
   let jumped_absent, _ =
-    Update_nav.jump_to_knowledge_thread (on_board Observed.absent) "post-far"
+    Nav_jump.jump_to_knowledge_thread (on_board Observed.absent) "post-far"
   in
   let shown_absent = thread_reply jumped_absent "post-far" (Ok (far, [])) in
   Alcotest.(check (option string)) "without a feed the detail shows the loaded thread"
@@ -27408,7 +27408,7 @@ let test_uncached_knowledge_jumps () =
         signal_only = true;
       }
   in
-  let jumped2, _ = Update_nav.jump_to_knowledge_thread (on_board two_feed) "post-far" in
+  let jumped2, _ = Nav_jump.jump_to_knowledge_thread (on_board two_feed) "post-far" in
   let shown2 = thread_reply jumped2 "post-far" (Ok (far, [])) in
   let moved =
     { shown2 with
@@ -27611,7 +27611,7 @@ let test_uncached_knowledge_jumps () =
       [ far_comment_img_url ] fetched_urls
   in
   let jumped_img, _ =
-    Update_nav.jump_to_knowledge_thread (on_board feed_with_img) "post-far"
+    Nav_jump.jump_to_knowledge_thread (on_board feed_with_img) "post-far"
   in
   let shown_img =
     thread_reply jumped_img "post-far" (Ok (far_with_img, [ comment_with_img ]))
@@ -27719,7 +27719,7 @@ let test_uncached_knowledge_jumps () =
     }
   in
   let wiki_jumped, jump_cmds =
-    Update_nav.jump_to_knowledge_wiki (on_board Observed.absent) "gamma"
+    Nav_jump.jump_to_knowledge_wiki (on_board Observed.absent) "gamma"
   in
   Alcotest.(check (list string)) "the jump asks for its target before the index arrives"
     [ "gamma" ]
@@ -27757,7 +27757,7 @@ let test_uncached_knowledge_jumps () =
     }
   in
   let wiki_stale_jump, wiki_stale_cmds =
-    Update_nav.jump_to_knowledge_wiki m_fresh_wiki "delta"
+    Nav_jump.jump_to_knowledge_wiki m_fresh_wiki "delta"
   in
   Alcotest.(check (option string))
     "fresh wiki index missing jumped slug keeps pending slug"
@@ -28067,9 +28067,9 @@ let test_wiki_body_link_follow_and_back () =
     (link_of m3 "page-b");
   Alcotest.(check bool) "the opened page has a way back" true
     (Option.is_some (Knowledge_documents_store.wiki_link_back ~slug:"page-b" m3.knowledge));
-  let m_jumped, _ = Update_nav.jump_to_knowledge_wiki ~zoomed:true m3 "page-b" in
+  let m_jumped, _ = Nav_jump.jump_to_knowledge_wiki ~zoomed:true m3 "page-b" in
   Alcotest.(check bool) "a jump to the page forgets the way back" false
-    (Update_nav.wiki_link_back_ready m_jumped);
+    (Wiki_links.wiki_link_back_ready m_jumped);
   let moved_back =
     Knowledge_store.move_selection ~delta:1
       (Knowledge_store.move_selection ~delta:(-1) m3.knowledge)
@@ -28089,7 +28089,7 @@ let test_wiki_body_link_follow_and_back () =
   let m5, _ = step m4 (key Keymap.Input.Escape) in
   Alcotest.(check bool) "with no trail left, Esc unzooms as before" false
     (Model.is_zoomed_active m5);
-  let m_b, _ = Update_nav.jump_to_knowledge_wiki ~zoomed:true m5 "page-b" in
+  let m_b, _ = Nav_jump.jump_to_knowledge_wiki ~zoomed:true m5 "page-b" in
   let m6, _ = step m_b (char_key ">") in
   Alcotest.(check (option string)) "> selects an embed of a listed page as its link"
     (Some "page-a.md") (link_of m6 "page-b");
@@ -30457,7 +30457,7 @@ let () =
                 (Model.active_inspector m_exec
                  = Some (Nav.Tool_inspector "masc_status"));
               let m_picker, _ =
-                Update_nav.open_inline_modal m1
+                Nav_forms.open_inline_modal m1
                   (Nav.Tool_execute_form { tool_name = None; args_json = "{}" })
               in
               let m_picker, _ =
@@ -30493,7 +30493,7 @@ let () =
                 | None -> Alcotest.fail "expected MCP tool call"
               in
               let m_form, _ =
-                Update_nav.open_inline_modal m_exec
+                Nav_forms.open_inline_modal m_exec
                   (Nav.Tool_execute_form
                      { tool_name = Some "masc_who"; args_json = "" })
               in
@@ -30960,7 +30960,7 @@ let () =
                      | _ -> false)
                    cmds_rst);
               let m_prompt, _ =
-                Update_nav.open_inline_modal m1
+                Nav_forms.open_inline_modal m1
                   (Nav.Prompt_override_form { key = "keeper" })
               in
               let first = "  line1\nPrintf.printf \"hi\\n\"" in
@@ -31051,7 +31051,7 @@ let () =
               in
               let m_ro_dive =
                 let m_d, _ =
-                  Update_nav.open_inspector m_skills_view
+                  Nav_open.open_inspector m_skills_view
                     (Nav.Skill_inspector "my-skill")
                 in
                 {
@@ -31138,9 +31138,9 @@ let () =
               in
               let detail_says needle m =
                 List.exists
-                  (fun (line : Update_nav.styled_line) ->
+                  (fun (line : Detail_text.styled_line) ->
                     Text_util.contains_ci ~needle line.text)
-                  (Update_nav.runtime_pp_detail_lines ~width:200 m)
+                  (Runtime_detail_lines.runtime_pp_detail_lines ~width:200 m)
               in
               let asks = detail_says "한 번 더 누르면 복원합니다" in
               let answered (m : Model.t) reply =
@@ -32503,7 +32503,7 @@ let () =
                 }
               in
               let m_jumped, _ =
-                Update_nav.jump_to_workspace ~zoomed:true m_ask Nav.Infra
+                Nav_jump.jump_to_workspace ~zoomed:true m_ask Nav.Infra
               in
               Alcotest.(check bool)
                 "jump_to_workspace moves to Infra zoomed and preserves ask_modal"
@@ -32530,23 +32530,23 @@ let () =
                      (Some Nav.Ask_answer)
                 && Option.is_some m_esc2.ask_modal
                 && m_esc2.nav.workspace_return_stack = []);
-              let m_sw, _ = Update_nav.switch_workspace m_jumped Nav.Pulse in
+              let m_sw, _ = Nav_jump.switch_workspace m_jumped Nav.Pulse in
               Alcotest.(check bool)
                 "Explicit switch_workspace clears workspace_return_stack and ask_modal"
                 true
                 (m_sw.nav.workspace_return_stack = []
                 && Option.is_none m_sw.ask_modal);
               (* 4. P1-1: Help/sidebar/dive while workspace_return_stack holds Ask_answer preserves ask_modal *)
-              let m_j_help, _ = Update_nav.open_overlay m_jumped Nav.Help in
+              let m_j_help, _ = Nav_open.open_overlay m_jumped Nav.Help in
               Alcotest.(check bool)
                 "Help opened after Ask_answer jump keeps ask_modal intact" true
                 (Option.is_some m_j_help.ask_modal);
-              let m_j_sb = Update_nav.enter_sidebar_focus m_jumped in
+              let m_j_sb = Nav_sidebar.enter_sidebar_focus m_jumped in
               Alcotest.(check bool)
                 "Sidebar focus after Ask_answer jump keeps ask_modal intact"
                 true (Option.is_some m_j_sb.ask_modal);
               let m_j_dive, _ =
-                Update_nav.open_inspector m_jumped
+                Nav_open.open_inspector m_jumped
                   (Nav.Verification_inspector "ver-1")
               in
               let m_j_dive_pop, _ =
@@ -32558,7 +32558,7 @@ let () =
                 (Option.is_some m_j_dive.ask_modal
                 && Option.is_some m_j_dive_pop.ask_modal);
               let m_j_pal, _ =
-                Update_nav.open_palette m_jumped Model.Palette_commands
+                Palette_search.open_palette m_jumped Model.Palette_commands
               in
               let m_j_pal_esc, _ =
                 step_k m_j_pal (key Keymap.Input.Escape)
@@ -32569,7 +32569,7 @@ let () =
                 (Option.is_some m_j_pal.ask_modal
                 && Option.is_some m_j_pal_esc.ask_modal);
               let m_j_from_dive, _ =
-                Update_nav.jump_to_workspace ~zoomed:false m_j_dive Nav.Runtime
+                Nav_jump.jump_to_workspace ~zoomed:false m_j_dive Nav.Runtime
               in
               let m_j_from_dive_back, _ =
                 step_k m_j_from_dive (key Keymap.Input.Escape)
@@ -32713,7 +32713,7 @@ let () =
                 "[z] unzoom clears show_raw_json cleanly" true
                 ((not m_z_unzoom.nav.zoomed)
                 && not m_z_unzoom.infra.show_raw_json);
-              let m_sw_raw, _ = Update_nav.switch_workspace m_raw_z Nav.Infra in
+              let m_sw_raw, _ = Nav_jump.switch_workspace m_raw_z Nav.Infra in
               Alcotest.(check bool)
                 "switch_workspace clears show_raw_json cleanly" false
                 m_sw_raw.infra.show_raw_json);
@@ -34544,7 +34544,7 @@ let () =
                 }
               in
               let m_art_p0_f, _ =
-                Update_nav.set_active_filter_query "W3" m_art_p0
+                Nav_filter.set_active_filter_query "W3" m_art_p0
               in
               Alcotest.(check bool)
                 "Artifacts pane 0 filter edits filter_query, not artifact_search_query"
@@ -34553,7 +34553,7 @@ let () =
                  && String.equal m_art_p0_f.knowledge.artifact_search_query "");
               let m_art_z, _ = step_k m_art_p0 (key Keymap.Input.Enter) in
               let m_art_q, _ =
-                Update_nav.set_active_filter_query "needle" m_art_z
+                Nav_filter.set_active_filter_query "needle" m_art_z
               in
               let m_art_n, _ = step_k m_art_q (char_key "n") in
               Alcotest.(check bool)
@@ -34576,7 +34576,7 @@ let () =
                 { m_board with nav = { m_board.nav with workspace = Nav.Pulse } }
               in
               let m_jumped, _ =
-                Update_nav.jump_to_knowledge_thread ~return_from:m_pulse m_pulse
+                Nav_jump.jump_to_knowledge_thread ~return_from:m_pulse m_pulse
                   "w3-p1"
               in
               Alcotest.(check bool) "jump_to_knowledge_thread lands on Knowledge_board with return stack"
@@ -34671,7 +34671,7 @@ let () =
               Alcotest.(check bool) "Work_tasks Esc clears show_raw_json first"
                 false m_t_esc.infra.show_raw_json;
               (* 3. Work_pipeline zoomed pane 1 (Linked Verifs) [e] opens Goal edit modal (never blocked by unzoomed verif guard) *)
-              let m_gz, _ = Update_nav.jump_to_goal ~zoomed:true m0 "w3-g1" in
+              let m_gz, _ = Nav_jump.jump_to_goal ~zoomed:true m0 "w3-g1" in
               let m_gz_p1, _ = step_k m_gz (key Keymap.Input.Tab) in
               Alcotest.(check int) "Zoomed Goal Tab moves to pane 1 (Verifier Runs)"
                 1 m_gz_p1.nav.pane_index;
@@ -34691,7 +34691,7 @@ let () =
               Alcotest.(check bool) "Zoomed Goal 2nd Esc unzooms to Work > Goals"
                 false m_gz_e2.nav.zoomed;
               (* 5. Zoomed Goal #2 -> Linked Task #2 -> Esc unzooms -> Esc restores Goal #2 (not Goal #1) *)
-              let m_g2z, _ = Update_nav.jump_to_goal ~zoomed:true m0 "w3-g2" in
+              let m_g2z, _ = Nav_jump.jump_to_goal ~zoomed:true m0 "w3-g2" in
               (* Pane 0 of a zoomed goal is Linked Tasks; Enter there drills. *)
               let m_g2_tk, _ = step_k m_g2z (key Keymap.Input.Enter) in
               Alcotest.(check bool)
@@ -34715,7 +34715,7 @@ let () =
                       (Some "w3-g2"));
               (* #54821 review: an unlisted goal or task ID never zooms whatever
                  stays selected. *)
-              let m_missing, missing_cmds = Update_nav.jump_to_goal ~zoomed:true m0 "w3-gone" in
+              let m_missing, missing_cmds = Nav_jump.jump_to_goal ~zoomed:true m0 "w3-gone" in
               Alcotest.(check bool)
                 "A jump to an unlisted goal stays put and pushes no return frame"
                 true
@@ -34725,7 +34725,7 @@ let () =
                  && List.is_empty m_missing.nav.workspace_return_stack
                  && List.is_empty missing_cmds
                  && Option.is_some m_missing.toast);
-              let m_task_missing, _ = Update_nav.jump_to_task ~zoomed:true m0 "w3-gone" in
+              let m_task_missing, _ = Nav_jump.jump_to_task ~zoomed:true m0 "w3-gone" in
               Alcotest.(check bool) "A jump to an unlisted task stays put" true
                 ((not m_task_missing.nav.zoomed)
                  && List.is_empty m_task_missing.nav.workspace_return_stack);
@@ -34756,13 +34756,13 @@ let () =
               in
               let zoomed_views =
                 [
-                  ("goal", fst (Update_nav.jump_to_goal ~zoomed:true m0 "w3-g1"));
+                  ("goal", fst (Nav_jump.jump_to_goal ~zoomed:true m0 "w3-g1"));
                   ("goal, narrow JSON",
-                    with_json (fst (Update_nav.jump_to_goal ~zoomed:true narrow "w3-g1")));
+                    with_json (fst (Nav_jump.jump_to_goal ~zoomed:true narrow "w3-g1")));
                   ("task without verifier runs",
-                    fst (Update_nav.jump_to_task ~zoomed:true m0 "w3-t2"));
+                    fst (Nav_jump.jump_to_task ~zoomed:true m0 "w3-t2"));
                   ("task, narrow JSON",
-                    with_json (fst (Update_nav.jump_to_task ~zoomed:true narrow "w3-t2")));
+                    with_json (fst (Nav_jump.jump_to_task ~zoomed:true narrow "w3-t2")));
                 ]
               in
               List.iter
@@ -34795,13 +34795,13 @@ let () =
                 }
               in
               let m_insp1, _ =
-                Update_nav.open_inspector m_origin (Nav.Tool_inspector "masc_status")
+                Nav_open.open_inspector m_origin (Nav.Tool_inspector "masc_status")
               in
               let m_insp1_sc =
                 { m_insp1 with nav = { m_insp1.nav with inspector_scroll_offset = 9 } }
               in
               let m_insp2, _ =
-                Update_nav.open_inspector m_insp1_sc (Nav.Skill_inspector "ocaml-coding")
+                Nav_open.open_inspector m_insp1_sc (Nav.Skill_inspector "ocaml-coding")
               in
               Alcotest.(check bool)
                 "Depth-1 replacement replaces inspector and resets inspector_scroll_offset while keeping keeper_detail_scroll_offset"
@@ -34837,10 +34837,10 @@ let () =
                 }
               in
               let m_a1, _ =
-                Update_nav.open_inspector m_ask (Nav.Tool_inspector "masc_status")
+                Nav_open.open_inspector m_ask (Nav.Tool_inspector "masc_status")
               in
               let m_a2, _ =
-                Update_nav.open_inspector m_a1 (Nav.Skill_inspector "ocaml-coding")
+                Nav_open.open_inspector m_a1 (Nav.Skill_inspector "ocaml-coding")
               in
               let m_a_back, _ = step_k m_a2 (key Keymap.Input.Escape) in
               Alcotest.(check bool)
@@ -34940,7 +34940,7 @@ let () =
                 }
               in
               let m_rt_insp, _ =
-                Update_nav.open_inspector m_rt_skills
+                Nav_open.open_inspector m_rt_skills
                   (Nav.Skill_inspector "ocaml-coding")
               in
               let m_rt_insp_ov =
@@ -34989,7 +34989,7 @@ let () =
                 }
               in
               let m_k_insp, _ =
-                Update_nav.open_inspector m_k_cfg
+                Nav_open.open_inspector m_k_cfg
                   (Nav.Skill_inspector "ocaml-coding")
               in
               let m_k_settings =
@@ -35875,12 +35875,12 @@ let () =
               Alcotest.(check int) "observer stream never creates Drafts pending_txs" 0
                 (List.length m5.drafts.pending_txs);
               Alcotest.(check bool) "observer stream is not steerable as own turn" true
-                (match Update_nav.resolve_steer ~keeper m5 with
-                | Update_nav.Steer_refused
-                    (Update_nav.Steer_turn_not_cuttable | Update_nav.Steer_no_turn_row) ->
+                (match Chat_submit.resolve_steer ~keeper m5 with
+                | Chat_submit.Steer_refused
+                    (Chat_submit.Steer_turn_not_cuttable | Chat_submit.Steer_no_turn_row) ->
                     true
-                | Update_nav.Steer_own _ | Update_nav.Steer_autonomous_turn _
-                | Update_nav.Steer_refused Update_nav.Steer_no_control_token ->
+                | Chat_submit.Steer_own _ | Chat_submit.Steer_autonomous_turn _
+                | Chat_submit.Steer_refused Chat_submit.Steer_no_control_token ->
                     false);
               (* 3. Observer RUN_FINISHED ends buffer, fetches history, and retires on persistence. *)
               let m6, cmds6 =
@@ -36233,12 +36233,12 @@ let () =
                    (Chat_live_phase.escape_interrupt_target ~model:m_obs2 ~keeper));
               Alcotest.(check bool)
                 "handed-off observer buffer is not steerable as own direct stream" true
-                (match Update_nav.resolve_steer ~keeper m_obs2 with
-                | Update_nav.Steer_refused
-                    (Update_nav.Steer_turn_not_cuttable | Update_nav.Steer_no_turn_row) ->
+                (match Chat_submit.resolve_steer ~keeper m_obs2 with
+                | Chat_submit.Steer_refused
+                    (Chat_submit.Steer_turn_not_cuttable | Chat_submit.Steer_no_turn_row) ->
                     true
-                | Update_nav.Steer_own _ | Update_nav.Steer_autonomous_turn _
-                | Update_nav.Steer_refused Update_nav.Steer_no_control_token ->
+                | Chat_submit.Steer_own _ | Chat_submit.Steer_autonomous_turn _
+                | Chat_submit.Steer_refused Chat_submit.Steer_no_control_token ->
                     false);
               Alcotest.(check bool)
                 "chat_status_fetches still polls Confirming_delivery tx after observer handoff"
@@ -36848,11 +36848,11 @@ let () =
               in
               Alcotest.(check int)
                 "btw_max_scroll matches scrubbed reply height"
-                (Update_nav.btw_max_scroll m_scrubbed)
-                (Update_nav.btw_max_scroll m_raw);
+                (Chat_submit.btw_max_scroll m_scrubbed)
+                (Chat_submit.btw_max_scroll m_raw);
               Alcotest.(check int)
                 "collapsed PEM block needs zero scroll in 20-row viewport" 0
-                (Update_nav.btw_max_scroll m_raw));
+                (Chat_submit.btw_max_scroll m_raw));
           Alcotest.test_case
             "Round 5 PR5: parallel tool approvals, handoff reopen, 7d KPI isolation, per-keeper waiting 404, approval modes SSE"
             `Quick
@@ -38247,7 +38247,7 @@ let () =
                 "Alt+M is intercepted when filter_focused=true" true
                 m_filter_after.runtime.pp_customized_only;
               let m_modal, _ =
-                Update_nav.open_inline_modal m_prompts Nav.Preset_create_form
+                Nav_forms.open_inline_modal m_prompts Nav.Preset_create_form
               in
               let m_modal_after, _ =
                 Update.step ~now:t0 m_modal (Msg.Key_event alt_m)

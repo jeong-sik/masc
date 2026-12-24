@@ -860,7 +860,7 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_store.t)
         let kp_len = List.length display_rows in
         if kp_len = 0 then None
         else
-          let clamped = H.clamp_index kp_len rt.selected_index in
+          let clamped = Text_util.clamp_index kp_len rt.selected_index in
           match List.nth_opt display_rows clamped with
           | None -> None
           | Some target_kp ->

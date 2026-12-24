@@ -103,9 +103,6 @@ val folded_footer_pill : lang:Say.lang -> state -> string
 (** Compact footer badge shown when {!resolve_mode} returns {!Auto_folded_pill}
     (e.g. ["› @alpha-keeper [i]"]). *)
 
-val insert_text : string -> state -> state
-val kill_word : state -> state
-
 val draw_popup :
   Cell_grid.t ->
   anchor:Rect.t ->

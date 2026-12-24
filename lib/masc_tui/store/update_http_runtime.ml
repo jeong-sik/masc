@@ -422,7 +422,7 @@ let mcp_tools_call ~now ~rpc_id ~tool_name
       if not owns_modal then (next, [])
       else if Option.equal Nav.equal_inspector (Model.active_inspector m) (Some insp) then
         ({ next with nav = { next.nav with overlay = None }; inline_modal = None }, [])
-      else Update_nav.open_inspector next insp
+      else Nav_open.open_inspector next insp
   | Error err ->
       let clean_err =
         Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)

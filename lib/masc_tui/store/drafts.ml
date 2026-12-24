@@ -178,10 +178,6 @@ let draft_for ~keeper t =
 
 let current_draft t = draft_for ~keeper:(target_keeper_key t) t
 
-let clamp_cursor = Masc_tui_core.Text_util.clamp_utf8_cursor
-let prev_utf8_boundary = Masc_tui_core.Text_util.prev_utf8_boundary
-let next_utf8_boundary = Masc_tui_core.Text_util.next_utf8_boundary
-
 let draft_is_completely_empty (d : keeper_draft) =
   String.equal d.text ""
   && d.attachments = []
@@ -280,14 +276,8 @@ let insert_text_for ~keeper snippet t =
   else
     with_keeper_draft ~keeper
       (fun d ->
-        let c = clamp_cursor d.text d.cursor in
-        let before = String.sub d.text 0 c in
-        let after = String.sub d.text c (String.length d.text - c) in
-        {
-          d with
-          text = before ^ snippet ^ after;
-          cursor = c + String.length snippet;
-        })
+        let text, cursor = Text_cursor.insert ~text:d.text ~cursor:d.cursor snippet in
+        { d with text; cursor })
       t
 
 let insert_text snippet t =
@@ -300,104 +290,42 @@ let set_current_text text t =
 
 let set_current_text_and_cursor ~text ~cursor t =
   with_current_draft
-    (fun d -> { d with text; cursor = clamp_cursor text cursor })
+    (fun d -> { d with text; cursor = Text_util.clamp_utf8_cursor text cursor })
     t
 
 let insert_newline t = insert_text "\n" t
 
-let backspace t =
+let edit_current edit t =
   with_current_draft
     (fun d ->
-      let c = clamp_cursor d.text d.cursor in
-      if c <= 0 then
-        if String.equal d.text "" && d.attachments <> [] then
-          match List.rev d.attachments with
-          | _ :: rest -> { d with attachments = List.rev rest }
-          | [] -> d
-        else d
-      else
-        let prev = prev_utf8_boundary d.text c in
-        let before = String.sub d.text 0 prev in
-        let after = String.sub d.text c (String.length d.text - c) in
-        { d with text = before ^ after; cursor = prev })
+      let text, cursor = edit ~text:d.text ~cursor:d.cursor in
+      { d with text; cursor })
     t
 
-let delete_forward t =
-  with_current_draft
-    (fun d ->
-      let len = String.length d.text in
-      let c = clamp_cursor d.text d.cursor in
-      if c >= len then d
-      else
-        let next = next_utf8_boundary d.text c in
-        let before = String.sub d.text 0 c in
-        let after = String.sub d.text next (len - next) in
-        { d with text = before ^ after; cursor = c })
-    t
-
-let is_space_char = function ' ' | '\t' | '\n' | '\r' -> true | _ -> false
-
-let kill_word t =
-  with_current_draft
-    (fun d ->
-      let c = clamp_cursor d.text d.cursor in
-      if c <= 0 then d
-      else
-        let rec skip_spaces i =
-          if i <= 0 then 0
-          else if is_space_char d.text.[i - 1] then skip_spaces (i - 1)
-          else i
-        in
-        let rec skip_word i =
-          if i <= 0 then 0
-          else if is_space_char d.text.[i - 1] then i
-          else skip_word (prev_utf8_boundary d.text i)
-        in
-        let start = skip_word (skip_spaces c) in
-        let before = String.sub d.text 0 start in
-        let after = String.sub d.text c (String.length d.text - c) in
-        { d with text = before ^ after; cursor = start })
-    t
-
-let kill_line_start t =
-  with_current_draft
-    (fun d ->
-      let c = clamp_cursor d.text d.cursor in
-      if c <= 0 then d
-      else
-        let rec find_nl i =
-          if i <= 0 then 0
-          else if Char.equal d.text.[i - 1] '\n' then i
-          else find_nl (i - 1)
-        in
-        let line_start = find_nl c in
-        let start = if line_start = c && c > 0 then prev_utf8_boundary d.text c else line_start in
-        let before = String.sub d.text 0 start in
-        let after = String.sub d.text c (String.length d.text - c) in
-        { d with text = before ^ after; cursor = start })
-    t
-
-let move_cursor dir t =
+let move_current move t =
   with_current_draft ~reset_popup:false
-    (fun d ->
-      let len = String.length d.text in
-      let c = clamp_cursor d.text d.cursor in
-      let cursor =
-        match dir with
-        | `Left -> prev_utf8_boundary d.text c
-        | `Right -> next_utf8_boundary d.text c
-        | `Home -> 0
-        | `End -> len
-      in
-      { d with cursor })
+    (fun d -> { d with cursor = move ~text:d.text ~cursor:d.cursor })
     t
+
+(* With nothing typed, the key takes the last attachment instead. *)
+let backspace t =
+  let d = current_draft t in
+  match (d.text, List.rev d.attachments) with
+  | "", _ :: rest ->
+      with_current_draft (fun d -> { d with attachments = List.rev rest }) t
+  | _, _ -> edit_current Text_cursor.backspace t
+
+let delete_forward t = edit_current Text_cursor.delete t
+let kill_word t = edit_current Text_cursor.kill_word t
+let kill_line_start t = edit_current Text_cursor.kill_line_start t
+let move_cursor dir t = move_current (Text_cursor.move dir) t
 
 let move_cursor_vertical dir t =
   with_current_draft ~reset_popup:false
     (fun d ->
       let s = d.text in
       let len = String.length s in
-      let c = clamp_cursor s d.cursor in
+      let c = Text_util.clamp_utf8_cursor s d.cursor in
       let line_start i =
         let rec scan k =
           if k <= 0 then 0
@@ -417,7 +345,7 @@ let move_cursor_vertical dir t =
       let target_col =
         let rec count_chars i acc =
           if i >= c then acc
-          else count_chars (next_utf8_boundary s i) (acc + 1)
+          else count_chars (Text_util.next_utf8_boundary s i) (acc + 1)
         in
         count_chars cur_start 0
       in
@@ -425,7 +353,7 @@ let move_cursor_vertical dir t =
         let rec step i rem =
           if rem <= 0 || i >= limit then i
           else
-            let nxt = next_utf8_boundary s i in
+            let nxt = Text_util.next_utf8_boundary s i in
             if nxt > limit then i else step nxt (rem - 1)
         in
         step start n
@@ -449,63 +377,17 @@ let move_cursor_vertical dir t =
     t
 
 let move_cursor_word dir t =
-  with_current_draft ~reset_popup:false
-    (fun d ->
-      let len = String.length d.text in
-      let c = clamp_cursor d.text d.cursor in
-      let cursor =
-        match dir with
-        | `Left ->
-            let rec skip_ws i =
-              if i <= 0 then 0
-              else if is_space_char d.text.[i - 1] then skip_ws (i - 1)
-              else i
-            in
-            let rec skip_word i =
-              if i <= 0 then 0
-              else if is_space_char d.text.[i - 1] then i
-              else skip_word (prev_utf8_boundary d.text i)
-            in
-            skip_word (skip_ws c)
-        | `Right ->
-            let rec skip_word i =
-              if i >= len then len
-              else if is_space_char d.text.[i] then i
-              else skip_word (next_utf8_boundary d.text i)
-            in
-            let rec skip_ws i =
-              if i >= len then len
-              else if is_space_char d.text.[i] then skip_ws (i + 1)
-              else i
-            in
-            skip_ws (skip_word c)
-      in
-      { d with cursor })
+  move_current
+    (match dir with
+    | `Left -> Text_cursor.word_left
+    | `Right -> Text_cursor.word_right)
     t
 
 let move_cursor_line dir t =
-  with_current_draft ~reset_popup:false
-    (fun d ->
-      let len = String.length d.text in
-      let c = clamp_cursor d.text d.cursor in
-      let cursor =
-        match dir with
-        | `Start ->
-            let rec scan i =
-              if i <= 0 then 0
-              else if Char.equal d.text.[i - 1] '\n' then i
-              else scan (i - 1)
-            in
-            scan c
-        | `End ->
-            let rec scan i =
-              if i >= len then len
-              else if Char.equal d.text.[i] '\n' then i
-              else scan (i + 1)
-            in
-            scan c
-      in
-      { d with cursor })
+  move_current
+    (match dir with
+    | `Start -> Text_cursor.line_start
+    | `End -> Text_cursor.line_end)
     t
 
 let clear_current_draft_text t =
@@ -522,7 +404,7 @@ let set_keeper_draft_slot ~keeper ~text ~cursor ~attachments ~uploading_count t 
       {
         d with
         text;
-        cursor = clamp_cursor text cursor;
+        cursor = Text_util.clamp_utf8_cursor text cursor;
         attachments;
         uploading_count = Int.max 0 uploading_count;
       })

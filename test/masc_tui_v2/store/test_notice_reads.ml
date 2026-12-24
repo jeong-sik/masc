@@ -842,7 +842,7 @@ let test_work_entry_shares_the_current_planning_read () =
     Update.step ~now:t0 work
       (Msg.Http_reply { epoch = work.epoch; reply = Msg.Reply_planning_goals [] })
   in
-  let tasks, cmds = Update_nav.navigate_menu_target goals (Nav.Menu_work Nav.Work_tasks) in
+  let tasks, cmds = Nav_open.navigate_menu_target goals (Nav.Menu_work Nav.Work_tasks) in
   Alcotest.(check int) "Tasks joins its outstanding call after Goals land" 0 (count cmds);
   let check label expected cmds = Alcotest.(check int) label expected (count cmds) in
   check "explicit refresh still reads" 1 (View_fetches.fetches_for_current_view ~force:true tasks);

@@ -1,0 +1,602 @@
+open Masc_tui_core
+open Masc_tui_keymap
+open Masc_tui_protocol
+
+let utf8_folded_uchars s =
+  let len = String.length s in
+  let rec loop i acc =
+    if i >= len then Array.of_list (List.rev acc)
+    else
+      let d = String.get_utf_8_uchar s i in
+      let n = Uchar.utf_decode_length d in
+      let u = Uchar.utf_decode_uchar d in
+      let code = Uchar.to_int u in
+      let folded =
+        if code >= Char.code 'A' && code <= Char.code 'Z' then
+          Uchar.of_int (code + 32)
+        else u
+      in
+      loop (i + max 1 n) (folded :: acc)
+  in
+  loop 0 []
+
+let fuzzy_score ~query target =
+  let q = String.lowercase_ascii (String.trim query) in
+  let q_len = String.length q in
+  if q_len = 0 then Some 100
+  else
+    let t = String.lowercase_ascii target in
+    let t_len = String.length t in
+    if String.equal q t then Some 1000
+    else if String.starts_with ~prefix:q t then Some (800 - (t_len - q_len))
+    else if Text_util.contains_ci ~needle:q t then Some (500 - (t_len - q_len))
+    else
+      let qa = utf8_folded_uchars q in
+      let ta = utf8_folded_uchars t in
+      let qn = Array.length qa in
+      let tn = Array.length ta in
+      if qn > tn then None
+      else
+        let rec match_seq qi ti score consecutive =
+          if qi >= qn then Some (Int.max 1 score)
+          else if ti >= tn then None
+          else if Uchar.equal qa.(qi) ta.(ti) then
+            let bonus = if consecutive then 12 else 4 in
+            let start_bonus = if ti = 0 then 10 else 0 in
+            match_seq (qi + 1) (ti + 1) (score + bonus + start_bonus) true
+          else match_seq qi (ti + 1) (score - 1) false
+        in
+        match_seq 0 0 100 false
+
+type palette_section =
+  | Pal_sec_commands
+  | Pal_sec_workspaces
+  | Pal_sec_keepers
+  | Pal_sec_companies
+  | Pal_sec_goals_tasks
+  | Pal_sec_board_wiki
+  | Pal_sec_sandboxes
+  | Pal_sec_settings
+  | Pal_sec_slash
+
+type keeper_lifecycle_op =
+  | Op_wake_or_online
+  | Op_pause
+  | Op_resume
+  | Op_shutdown
+
+type palette_action =
+  | Pal_keymap_action of Keymap.action
+  | Pal_keeper_lifecycle of {
+      keeper : string;
+      op : keeper_lifecycle_op;
+    }
+  | Pal_menu_target of Nav.menu_target
+  | Pal_dive_keeper of string
+  | Pal_select_company of string
+  | Pal_dive_goal of string
+  | Pal_dive_task of string
+  | Pal_dive_thread of string
+  | Pal_dive_wiki of string
+  | Pal_dive_sandbox of string
+  | Pal_open_infra_sandboxes of string
+  | Pal_open_setting of {
+      full_key : string;
+      tab : Nav.settings_tab;
+    }
+  | Pal_slash_spec of Slash.spec
+
+type palette_entry = {
+  section : palette_section;
+  badge : string;
+  title : string;
+  meta : string;
+  tone : Theme.status_token option;
+  action : palette_action;
+}
+
+let open_palette (m : Model.t) mode =
+  let palette = { Model.mode; query = ""; selected = 0 } in
+  let nav =
+    {
+      m.nav with
+      overlay = Some Nav.Palette;
+      return_overlay = None;
+      filter_focused = false;
+      sidebar_focused = false;
+      sidebar_open = Nav_sidebar.close_drawer_if_floating m;
+      palette_scroll_offset = 0;
+    }
+  in
+  let drafts = m.drafts |> Drafts.set_focus false |> Nav_sidebar.clear_btw_if_leaving m in
+  let config = Config_store.cancel_edit_field m.config in
+  let ask_modal =
+    if Model.has_preserved_ask_return nav then m.ask_modal else None
+  in
+  let next =
+    { m with nav; drafts; config; palette; inline_modal = None; ask_modal }
+  in
+  (next, [])
+
+let palette_filtered_commands (m : Model.t) =
+  let q = String.trim m.palette.query in
+  let all =
+    Keymap.palette_commands ~lang:m.lang
+    |> List.filter (fun (c : Keymap.palette_command) ->
+           Rbac_policy.can_run_keymap_action_in_model m c.action)
+  in
+  if String.equal q "" then all
+  else
+    List.filter
+      (fun (c : Keymap.palette_command) ->
+        Text_util.contains_ci ~needle:q c.title
+        || Text_util.contains_ci ~needle:q c.shortcut
+        ||
+        match c.slash_twin with
+        | Some s -> Text_util.contains_ci ~needle:q s
+        | None -> false)
+      all
+
+let palette_filtered_keepers (m : Model.t) =
+  let q = String.trim m.palette.query in
+  let all = Fleet_roster.filtered_keepers { m.fleet with filter_query = "" } in
+  if String.equal q "" then all
+  else
+    List.filter
+      (fun (k : Wire_fleet.keeper_summary) ->
+        Text_util.contains_ci ~needle:q k.name || Text_util.contains_ci ~needle:q k.company)
+      all
+
+let palette_entries_with_overflow (m : Model.t) :
+    palette_entry list * (palette_section * int) list =
+  let lang = m.lang in
+  let q = String.trim m.palette.query in
+  let fuzzy_opt s = fuzzy_score ~query:q s in
+  let overflow = ref [] in
+  let cap_section sec limit items =
+    let total = List.length items in
+    let shown = List.take limit items in
+    let hidden = total - List.length shown in
+    if hidden > 0 then overflow := (sec, hidden) :: !overflow;
+    shown
+  in
+  let keeper_lifecycle_entries =
+    if not (Rbac.can_admin m.auth_session) then []
+    else
+    match Model.target_keeper_for_lifecycle m with
+    | None -> []
+    | Some name ->
+        let specs =
+          [
+            ( Op_wake_or_online
+            , "W"
+            , "/wake"
+            , Theme.Status_active
+            , Say.make
+                ~ko:(Printf.sprintf "키퍼: 깨우기 / 온라인 (%s)" name)
+                ~en:(Printf.sprintf "Keeper: Wake / Online (%s)" name)
+            , "wake online boot up 깨우기 온라인 부팅 " ^ name );
+            ( Op_pause
+            , "—"
+            , "/pause"
+            , Theme.Status_active
+            , Say.make
+                ~ko:(Printf.sprintf "키퍼: 일시정지 (%s)" name)
+                ~en:(Printf.sprintf "Keeper: Pause (%s)" name)
+            , "pause 일시정지 " ^ name );
+            ( Op_resume
+            , "—"
+            , "/resume"
+            , Theme.Status_active
+            , Say.make
+                ~ko:(Printf.sprintf "키퍼: 재개 (%s)" name)
+                ~en:(Printf.sprintf "Keeper: Resume (%s)" name)
+            , "resume online 재개 온라인 " ^ name );
+            ( Op_shutdown
+            , "D"
+            , "/down"
+            , Theme.Status_attention
+            , Say.make
+                ~ko:(Printf.sprintf "키퍼: 중지 / 오프라인 (%s)" name)
+                ~en:(Printf.sprintf "Keeper: Shutdown (%s)" name)
+            , "shutdown down stop offline 중지 오프라인 " ^ name );
+          ]
+        in
+        List.filter_map
+          (fun (op, badge, slash, tone, title_say, keywords) ->
+            let haystack =
+              Printf.sprintf "%s %s %s %s %s" badge slash
+                (Say.resolve Say.Lang_ko title_say)
+                (Say.resolve Say.Lang_en title_say)
+                keywords
+            in
+            if String.equal q "" || Option.is_some (fuzzy_opt haystack) then
+              Some
+                {
+                  section = Pal_sec_commands;
+                  badge;
+                  title = Say.resolve lang title_say;
+                  meta = slash;
+                  tone = Some tone;
+                  action = Pal_keeper_lifecycle { keeper = name; op };
+                }
+            else None)
+          specs
+  in
+  let cmd_entries =
+    (palette_filtered_commands m
+    |> List.map (fun (c : Keymap.palette_command) ->
+           let slash_s =
+             match c.slash_twin with Some s -> s | None -> ""
+           in
+           {
+             section = Pal_sec_commands;
+             badge = c.shortcut;
+             title = c.title;
+             meta = slash_s;
+             tone = Some Theme.Status_active;
+             action = Pal_keymap_action c.action;
+           }))
+    @ keeper_lifecycle_entries
+  in
+  let ws_entries =
+    Nav.all_menu_items
+    |> List.filter (fun (it : Nav.menu_item) ->
+           Rbac_policy.can_access_menu_target m.auth_session it.target)
+    |> List.filter_map (fun (it : Nav.menu_item) ->
+           let lbl = Say.resolve lang it.label in
+           let sec_lbl = Say.resolve lang (Nav.menu_section_label it.section) in
+           let sec_en = Say.resolve Say.Lang_en (Nav.menu_section_label it.section) in
+           let sec_ko = Say.resolve Say.Lang_ko (Nav.menu_section_label it.section) in
+           let lbl_en = Say.resolve Say.Lang_en it.label in
+           let lbl_ko = Say.resolve Say.Lang_ko it.label in
+           let sc_s =
+             match it.shortcut with
+             | Some s -> s
+             | None ->
+                 Option.value (Nav.menu_section_shortcut it.section) ~default:""
+           in
+           let extra_aliases =
+             match it.target with
+             | Nav.Menu_infra Nav.Infra_repos_changes ->
+                 [ "workspace"; "워크스페이스"; "repo"; "repos"; "repository";
+                   "저장소"; "git"; "diff"; "변경" ]
+             | Nav.Menu_infra Nav.Infra_code ->
+                 [ "workspace"; "워크스페이스"; "code"; "코드"; "files"; "파일";
+                   "tree"; "트리"; "git" ]
+             | Nav.Menu_infra Nav.Infra_sandboxes ->
+                 [ "sandbox"; "vm"; "ssh"; "docker"; "container"; "샌드박스" ]
+             | Nav.Menu_account ->
+                 [ "account"; "session"; "token"; "pat"; "provider"; "auth";
+                   "계정"; "세션"; "토큰"; "인증"; "프로바이더" ]
+             | Nav.Menu_infra Nav.Infra_activity_logs
+             | Nav.Menu_pulse
+             | Nav.Menu_work _
+             | Nav.Menu_knowledge _
+             | Nav.Menu_keepers
+             | Nav.Menu_keeper_tab _
+             | Nav.Menu_runtime _
+             | Nav.Menu_settings
+             | Nav.Menu_incidents
+             | Nav.Menu_queue_context
+             | Nav.Menu_help ->
+                 []
+           in
+           let search_s =
+             Printf.sprintf "%s %s %s %s %s" sc_s sec_ko sec_en lbl_ko lbl_en
+           in
+           let matches_alias =
+             List.exists (String.equal (String.lowercase_ascii q)) extra_aliases
+           in
+           if Option.is_none (fuzzy_opt search_s) && not matches_alias then None
+           else
+               let badge =
+                 match it.shortcut with
+                 | Some s -> Printf.sprintf "[%s]" s
+                 | None -> "→"
+               in
+               Some
+                 {
+                   section = Pal_sec_workspaces;
+                   badge;
+                   title = lbl;
+                   meta = sec_lbl;
+                   tone = Some Theme.Status_ok;
+                   action = Pal_menu_target it.target;
+                 })
+    |> cap_section Pal_sec_workspaces (if String.equal q "" then 6 else 12)
+  in
+  let keeper_entries =
+    if not (Rbac.is_allowed m.auth_session Rbac.Workspace_read) then []
+    else
+    Fleet_roster.filtered_keepers { m.fleet with filter_query = "" }
+    |> List.filter_map (fun (k : Wire_fleet.keeper_summary) ->
+           match fuzzy_opt (k.name ^ " " ^ k.company) with
+           | None -> None
+           | Some _ ->
+               let g, tone = Fleet_roster.keeper_health_glyph_and_tone k.health in
+               Some
+                 {
+                   section = Pal_sec_keepers;
+                   badge = Glyph.to_utf8 g;
+                   title = k.name;
+                   meta = Printf.sprintf "%s · %s" k.company k.runtime_id;
+                   tone = Some tone;
+                   action = Pal_dive_keeper k.name;
+                 })
+    |> cap_section Pal_sec_keepers (if String.equal q "" then 3 else 6)
+  in
+  let company_entries =
+    if not (Rbac.is_allowed m.auth_session Rbac.Workspace_read) then []
+    else
+    Fleet_roster.company_groups m.fleet
+    |> List.filter_map (fun (g : Wire_fleet.company_group) ->
+           match fuzzy_opt g.company with
+           | None -> None
+           | Some _ ->
+               Some
+                 {
+                   section = Pal_sec_companies;
+                   badge = "CO";
+                   title = g.company;
+                   meta = Printf.sprintf "%d keepers" (List.length g.keepers);
+                   tone = None;
+                   action = Pal_select_company g.company;
+                 })
+    |> cap_section Pal_sec_companies (if String.equal q "" then 2 else 5)
+  in
+  let goal_entries =
+    if not (Rbac.is_allowed m.auth_session Rbac.Workspace_read) then []
+    else
+    Work_store.goals m.work
+    |> List.filter_map (fun (g : Wire_goals.goal) ->
+           match fuzzy_opt (g.id ^ " " ^ g.title) with
+           | None -> None
+           | Some _ ->
+               Some
+                 {
+                   section = Pal_sec_goals_tasks;
+                   badge = "G";
+                   title = g.title;
+                   meta = Wire_goals.goal_phase_to_string g.phase;
+                   tone = Some Theme.Status_ok;
+                   action = Pal_dive_goal g.id;
+                 })
+  in
+  let task_entries =
+    if not (Rbac.is_allowed m.auth_session Rbac.Workspace_read) then []
+    else
+    Work_store.tasks m.work
+    |> List.filter_map (fun (t : Wire_tasks.task) ->
+           match fuzzy_opt (t.id ^ " " ^ t.title) with
+           | None -> None
+           | Some _ ->
+               Some
+                 {
+                   section = Pal_sec_goals_tasks;
+                   badge = "T";
+                   title = t.title;
+                   meta = t.id;
+                   tone = None;
+                   action = Pal_dive_task t.id;
+                 })
+  in
+  let goals_tasks_entries =
+    cap_section Pal_sec_goals_tasks
+      (if String.equal q "" then 2 else 5)
+      (goal_entries @ task_entries)
+  in
+  let board_entries =
+    if not (Rbac.is_allowed m.auth_session Rbac.Member_read) then []
+    else
+    Knowledge_board_store.filtered_posts { m.knowledge with filter_query = "" }
+    |> List.filter_map (fun (p : Wire_board.board_post) ->
+           match fuzzy_opt (p.title ^ " " ^ p.author) with
+           | None -> None
+           | Some _ ->
+               Some
+                 {
+                   section = Pal_sec_board_wiki;
+                   badge = "#";
+                   title = p.title;
+                   meta = p.author;
+                   tone = None;
+                   action = Pal_dive_thread p.id;
+                 })
+  in
+  let wiki_entries =
+    if not (Rbac.is_allowed m.auth_session Rbac.Workspace_read) then []
+    else
+    match Observed.to_option m.knowledge.wiki_index with
+    | None -> []
+    | Some wi ->
+        wi.pages
+        |> List.filter_map (fun (p : Wire_wiki.wiki_page_summary) ->
+               match fuzzy_opt (p.slug ^ " " ^ p.title) with
+               | None -> None
+               | Some _ ->
+                   Some
+                     {
+                       section = Pal_sec_board_wiki;
+                       badge = "W";
+                       title = p.title;
+                       meta = p.slug;
+                       tone = Some Theme.Status_active;
+                       action = Pal_dive_wiki p.slug;
+                     })
+  in
+  let board_wiki_entries =
+    cap_section Pal_sec_board_wiki
+      (if String.equal q "" then 2 else 5)
+      (board_entries @ wiki_entries)
+  in
+  let sandbox_entries =
+    if not (Rbac.is_allowed m.auth_session Rbac.Admin_only) then []
+    else
+    let items =
+      match Infra_store.sandbox_snapshot m.infra with
+      | None -> []
+      | Some sb ->
+          let vms =
+            List.filter_map
+              (fun (g : Wire_infra.microvm_guest) ->
+                match fuzzy_opt (g.keeper ^ " " ^ g.guest_name) with
+                | None -> None
+                | Some _ ->
+                    Some
+                      {
+                        section = Pal_sec_sandboxes;
+                        badge = "VM";
+                        title = g.keeper;
+                        meta = g.backend;
+                        tone = Some Theme.Status_active;
+                        action = Pal_dive_sandbox g.keeper;
+                      })
+              sb.microvm_guests
+          in
+          let sshs =
+            List.filter_map
+              (fun (p : Wire_infra.ssh_pool) ->
+                match fuzzy_opt (p.pool_name ^ " " ^ p.host) with
+                | None -> None
+                | Some _ ->
+                    Some
+                      {
+                        section = Pal_sec_sandboxes;
+                        badge = "SSH";
+                        title = p.pool_name;
+                        meta = Printf.sprintf "%s:%d" p.host p.port;
+                        tone = Some Theme.Status_active;
+                        action = Pal_open_infra_sandboxes p.pool_name;
+                      })
+              sb.ssh_pools
+          in
+          vms @ sshs
+    in
+    cap_section Pal_sec_sandboxes (if String.equal q "" then 2 else 4) items
+  in
+  let settings_entries =
+    if not (Rbac.can_admin m.auth_session) then []
+    else
+    let items =
+      match Observed.to_option m.config.schema with
+      | None -> []
+      | Some sc ->
+          sc.sections
+          |> List.concat_map (fun (s : Wire_config.schema_section) ->
+                 let tab = Wire_config.settings_tab_of_category s.category in
+                 List.filter_map
+                   (fun (f : Wire_config.schema_field) ->
+                     let leaf = Config_store.field_label ~lang f in
+                     match fuzzy_opt (f.full_key ^ " " ^ leaf) with
+                     | None -> None
+                     | Some _ ->
+                         Some
+                           {
+                             section = Pal_sec_settings;
+                             badge = "CFG";
+                             title = leaf;
+                             meta = f.full_key;
+                             tone = None;
+                             action =
+                               Pal_open_setting { full_key = f.full_key; tab };
+                           })
+                   s.fields)
+    in
+    cap_section Pal_sec_settings (if String.equal q "" then 2 else 5) items
+  in
+  let slash_entries =
+    Slash.filter ~query:q ~lang
+    |> List.filter (fun (s : Slash.spec) ->
+           Rbac_policy.can_run_slash_command_id m.auth_session s.id)
+    |> List.map (fun (s : Slash.spec) ->
+           {
+             section = Pal_sec_slash;
+             badge = s.name;
+             title = Say.resolve lang s.description;
+             meta =
+               (match s.arg_hint with
+               | Some h -> Say.resolve lang h
+               | None -> "");
+             tone = Some Theme.Status_active;
+             action = Pal_slash_spec s;
+           })
+  in
+  ( cmd_entries @ ws_entries @ keeper_entries @ company_entries
+    @ goals_tasks_entries @ board_wiki_entries @ sandbox_entries
+    @ settings_entries @ slash_entries
+  , List.rev !overflow )
+
+let palette_entries (m : Model.t) : palette_entry list =
+  fst (palette_entries_with_overflow m)
+
+let discord_sources_in_history ~keeper (m : Model.t) =
+  let single_line text =
+    text |> Chat_secrets.scrub_secrets_in_text
+    |> String.map (function '\r' | '\n' | '\t' -> ' ' | c -> c)
+    |> Masc_tui_term.Grapheme.truncate_to_width ~max_width:100
+  in
+  let source (row : Wire_fleet.chat_message) =
+    let discord_source name origin =
+      if String.equal row.id "" then None
+      else
+        Some ({ target = { keeper; chat_id = row.id; origin };
+                speaker = single_line name; excerpt = single_line row.content }
+              : Model.discord_source)
+    in
+    match row.role with
+    | Wire_fleet.Role_user
+    | Wire_fleet.Role_assistant
+    | Wire_fleet.Role_system
+    | Wire_fleet.Role_tool
+    | Wire_fleet.Role_request_failure -> None
+    | Wire_fleet.Role_peer
+        { peer =
+            ( Wire_fleet.Peer_keeper _
+            | Wire_fleet.Peer_agent_session _
+            | Wire_fleet.Peer_unresolved _ );
+          surface = _ } ->
+        None
+    | Wire_fleet.Role_peer { peer = Wire_fleet.Peer_external name; surface } ->
+        (match surface with
+         | Some (Wire_fleet.Surface_discord { reply_origin = Some origin; _ }) ->
+             discord_source name origin
+         | Some (Wire_fleet.Surface_discord { reply_origin = None; _ })
+         | Some
+             ( Wire_fleet.Surface_dashboard
+             | Wire_fleet.Surface_agent
+             | Wire_fleet.Surface_broadcast
+             | Wire_fleet.Surface_slack _
+             | Wire_fleet.Surface_telegram _
+             | Wire_fleet.Surface_webhook
+             | Wire_fleet.Surface_gate _ )
+         | None -> None)
+  in
+  match Option.bind (Fleet_state.String_map.find_opt keeper m.fleet.chat_histories)
+          Observed.to_option with
+  | Some page -> List.rev page.messages |> List.filter_map source
+  | None -> []
+
+let palette_discord_sources (m : Model.t) =
+  match m.palette.mode with
+  | Model.Palette_discord_replies { epoch; workspace; sources }
+    when Epoch.is_current ~current:m.epoch ~reply:epoch
+         && Model.expected_workspace_of m = Some workspace ->
+      List.filter
+        (fun ({ target; speaker; excerpt } : Model.discord_source) ->
+          let origin = target.origin in
+          Option.is_some
+            (fuzzy_score ~query:m.palette.query
+               (String.concat " " [ speaker; excerpt; origin.channel_id;
+                                    origin.original_message_id ])))
+        sources
+  | Model.Palette_commands
+  | Model.Palette_keepers
+  | Model.Palette_discord_replies _ ->
+      []
+
+let palette_len (m : Model.t) =
+  match m.palette.mode with
+  | Model.Palette_commands -> List.length (palette_entries m)
+  | Model.Palette_keepers -> List.length (palette_filtered_keepers m)
+  | Model.Palette_discord_replies _ -> List.length (palette_discord_sources m)

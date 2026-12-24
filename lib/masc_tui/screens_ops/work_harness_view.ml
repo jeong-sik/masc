@@ -213,14 +213,14 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
       if not (Rect.is_empty content) then begin
         let bg = Color.of_rgb theme.surface_1 in
         let lines =
-          Update_nav.harness_verdict_detail_lines ~width:content.w model
+          Work_detail_lines.harness_verdict_detail_lines ~width:content.w model
         in
         let max_s = Int.max 0 (List.length lines - Int.max 1 content.h) in
         let scroll =
           Int.min max_s (Int.max 0 model.work.detail_scroll_offset)
         in
         List.iteri
-          (fun i (ln : Update_nav.styled_line) ->
+          (fun i (ln : Detail_text.styled_line) ->
             let py = content.y + i in
             if py < Rect.bottom content then
               let put st =
@@ -229,23 +229,23 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                      ~max_w:content.w ~style:st ln.text)
               in
               match ln.tone with
-              | Update_nav.Line_section ->
+              | Detail_text.Line_section ->
                   Card.draw_hairline ~pad_x:0 ~bg ~label:ln.text grid ~rect:content
                     ~y:py ~theme
-              | Update_nav.Line_accent ->
+              | Detail_text.Line_accent ->
                   put (Typography.accent ~bg ~bold:true theme)
-              | Update_nav.Line_ok ->
+              | Detail_text.Line_ok ->
                   put (Typography.status ~bg ~bold:true theme Theme.Status_ok)
-              | Update_nav.Line_warn ->
+              | Detail_text.Line_warn ->
                   put
                     (Typography.status ~bg ~bold:true theme
                        Theme.Status_attention)
-              | Update_nav.Line_error ->
+              | Detail_text.Line_error ->
                   put
                     (Typography.status ~bg ~bold:true theme
                        Theme.Status_critical)
-              | Update_nav.Line_plain | Update_nav.Line_selected ->
+              | Detail_text.Line_plain | Detail_text.Line_selected ->
                   put (Typography.primary ~bg theme))
-          (Store_scroll.drop scroll lines |> List.take content.h)
+          (List.drop scroll lines |> List.take content.h)
       end
     end

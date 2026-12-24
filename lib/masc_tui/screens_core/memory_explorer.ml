@@ -265,7 +265,7 @@ let render_full_reading ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                 Option.iter (Cell_grid.register_document_image_part grid ~rect) line.image_part);
             incr y
           end)
-        (Store_scroll.drop skip lines)
+        (List.drop skip lines)
     end
 
 (* --- Interactive Memory Diagram Renderer (Pele SVG / Mermaid / Formation Tree) --- *)
@@ -376,7 +376,7 @@ let render_memory_diagram ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                      line);
                 incr y
               end)
-            (Store_scroll.drop skip lines)
+            (List.drop skip lines)
         end
       in
       match diagram.render with
@@ -685,7 +685,7 @@ let render_evolution_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
             let rows_per_entry = if avail_rows >= 8 then 2 else 1 in
             let visible_entries = Int.max 1 (avail_rows / rows_per_entry) in
             let total = List.length events in
-            let sel = Store_scroll.clamp_index total k.selected_activity_index in
+            let sel = Text_util.clamp_index total k.selected_activity_index in
             let start, _ =
               Table.compute_viewport ~total_rows:total
                 ~viewport_rows:visible_entries ~scroll:k.activity_scroll_offset
@@ -798,13 +798,7 @@ let render_evolution_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                     incr y
                   end
                 end)
-              (Store_scroll.drop start events |> fun xs ->
-               let rec take n acc = function
-                 | _ when n <= 0 -> List.rev acc
-                 | [] -> List.rev acc
-                 | hd :: tl -> take (n - 1) (hd :: acc) tl
-               in
-               take visible_entries [] xs)
+              (List.drop start events |> List.take visible_entries)
           end
         end
     | ( Observed.Loading _
@@ -896,7 +890,7 @@ let render_facts_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
             let rows_per_entry = if avail_rows >= 8 then 2 else 1 in
             let visible_entries = Int.max 1 (avail_rows / rows_per_entry) in
             let total = List.length rows in
-            let sel = Store_scroll.clamp_index total k.selected_fact_index in
+            let sel = Text_util.clamp_index total k.selected_fact_index in
             let start, _ =
               Table.compute_viewport ~total_rows:total
                 ~viewport_rows:visible_entries ~scroll:k.facts_scroll_offset
@@ -971,13 +965,7 @@ let render_facts_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                     incr y
                   end
                 end)
-              (Store_scroll.drop start rows |> fun xs ->
-               let rec take n acc = function
-                 | _ when n <= 0 -> List.rev acc
-                 | [] -> List.rev acc
-                 | hd :: tl -> take (n - 1) (hd :: acc) tl
-               in
-               take visible_entries [] xs)
+              (List.drop start rows |> List.take visible_entries)
           end
         end
     | ( Observed.Loading _
@@ -1164,13 +1152,7 @@ let build_diff_visual_rows ~theme ~bg ~lang ~now_unix ~wrap_w ~selected_idx
                });
           let fmt_kvs j =
             json_kv_summary j
-            |> (fun xs ->
-                 let rec take n acc = function
-                   | _ when n <= 0 -> List.rev acc
-                   | [] -> List.rev acc
-                   | hd :: tl -> take (n - 1) (hd :: acc) tl
-                 in
-                 take 3 [] xs)
+            |> List.take 3
             |> List.map (fun (k, v) -> k ^ "=" ^ v)
             |> String.concat " · "
           in
@@ -1314,7 +1296,7 @@ let draw_diff_rows ~grid ~content ~y ~bottom ~(theme : Theme.t) ~bg ~scroll
                  ~style:{ style with bg = row_bg } text));
         incr y
       end)
-    (Store_scroll.drop skip rows)
+    (List.drop skip rows)
 
 let render_keeper_diff_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(lang : Say.lang) ~now_unix ~bg ~keeper ~(k : Knowledge_state.t) ~focused
@@ -1473,7 +1455,7 @@ let render_keeper_diff_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
             end
             else
               let sel_idx =
-                Store_scroll.clamp_index (List.length items) k.selected_diff_index
+                Text_util.clamp_index (List.length items) k.selected_diff_index
               in
               let rows =
                 build_diff_visual_rows ~theme ~bg ~lang ~now_unix
@@ -1591,7 +1573,7 @@ let draw_world_stories ~grid ~(rect : Rect.t) ~theme ~lang ~bg ~(k : Knowledge_s
     let row_h = if avail >= 4 then 2 else 1 in
     let count = Int.max 0 (avail / row_h) in
     let total = List.length stories in
-    let sel = Store_scroll.clamp_index total k.selected_diff_index in
+    let sel = Text_util.clamp_index total k.selected_diff_index in
     let start, _ = Table.compute_viewport ~total_rows:total ~viewport_rows:(Int.max 1 count)
         ~scroll:k.diff_scroll_offset ~selected:(Some sel) in
     List.drop start stories |> List.take count |> List.iteri (fun i (story : Knowledge_state.world_story) ->
@@ -1804,7 +1786,7 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                 end
                 else
                   let sel_idx =
-                    Store_scroll.clamp_index (List.length items)
+                    Text_util.clamp_index (List.length items)
                       k.selected_diff_index
                   in
                   let rows =

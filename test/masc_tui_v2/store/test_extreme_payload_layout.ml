@@ -37,13 +37,13 @@ let check_max_width ~label ~width lines =
           "%s: line %d exceeded width %d (got %d): %S" label idx width dw text)
     lines
 
-let check_styled_max_width ~label ~width (lines : Update_nav.styled_line list) =
+let check_styled_max_width ~label ~width (lines : Detail_text.styled_line list) =
   List.iteri
-    (fun idx (ln : Update_nav.styled_line) ->
+    (fun idx (ln : Detail_text.styled_line) ->
       match ln.tone with
-      | Update_nav.Line_section -> ()
-      | Update_nav.Line_plain | Update_nav.Line_selected | Update_nav.Line_ok
-      | Update_nav.Line_warn | Update_nav.Line_error | Update_nav.Line_accent ->
+      | Detail_text.Line_section -> ()
+      | Detail_text.Line_plain | Detail_text.Line_selected | Detail_text.Line_ok
+      | Detail_text.Line_warn | Detail_text.Line_error | Detail_text.Line_accent ->
           let dw = Grapheme.display_width ln.text in
           if dw > width then
             Alcotest.failf
@@ -391,7 +391,7 @@ let test_tool_inspector_wrap_fold_and_unreadable_access () =
     |> Runtime_store.apply_mcp_call_result ~observed_at:t0 mcp_res
   in
   let m0, _ =
-    Update_nav.open_inspector { base with runtime = rt }
+    Nav_open.open_inspector { base with runtime = rt }
       (Nav.Tool_inspector "masc_extreme_tool")
   in
   Alcotest.(check bool) "Tool_inspector opens in Fold_compact" true
@@ -399,7 +399,7 @@ let test_tool_inspector_wrap_fold_and_unreadable_access () =
   List.iter
     (fun w ->
       let lines_c =
-        Update_nav.tool_inspector_lines ~width:w ~theme m0
+        Inspector_lines.tool_inspector_lines ~width:w ~theme m0
           ~tool_name:"masc_extreme_tool"
       in
       check_styled_max_width
@@ -407,14 +407,14 @@ let test_tool_inspector_wrap_fold_and_unreadable_access () =
         ~width:w lines_c)
     [ 24; 60; 100; 180 ];
   let compact_lines =
-    Update_nav.tool_inspector_lines ~width:80 ~theme m0
+    Inspector_lines.tool_inspector_lines ~width:80 ~theme m0
       ~tool_name:"masc_extreme_tool"
   in
   (* Unreadable Access must appear near the top before Schema/MCP Out *)
   let access_idx =
     List.find_index
-      (fun (ln : Update_nav.styled_line) ->
-        ln.tone = Update_nav.Line_warn && String.starts_with ~prefix:"Access:" ln.text)
+      (fun (ln : Detail_text.styled_line) ->
+        ln.tone = Detail_text.Line_warn && String.starts_with ~prefix:"Access:" ln.text)
       compact_lines
   in
   Alcotest.(check bool) "unreadable Access is near top (idx <= 4)" true
@@ -424,7 +424,7 @@ let test_tool_inspector_wrap_fold_and_unreadable_access () =
   Alcotest.(check bool) "[Space] toggles to Fold_expanded" true
     (Model.equal_fold_mode m_exp.nav.inspector_fold Model.Fold_expanded);
   let expanded_lines =
-    Update_nav.tool_inspector_lines ~width:80 ~theme m_exp
+    Inspector_lines.tool_inspector_lines ~width:80 ~theme m_exp
       ~tool_name:"masc_extreme_tool"
   in
   check_styled_max_width ~label:"Tool_inspector expanded w=80" ~width:80
@@ -439,7 +439,7 @@ let test_tool_inspector_wrap_fold_and_unreadable_access () =
   Alcotest.(check bool) "refold clamps scroll <= compact end" true
     (m_refold.nav.inspector_scroll_offset <= end_exp);
   (* close_inspector resets inspector_fold *)
-  let m_closed, _ = Update_nav.close_inspector m_exp in
+  let m_closed, _ = Nav_open.close_inspector m_exp in
   Alcotest.(check bool) "close_inspector resets inspector_fold to Fold_compact"
     true
     (Model.equal_fold_mode m_closed.nav.inspector_fold Model.Fold_compact)
@@ -454,7 +454,7 @@ let test_workspace_detail_wrap_and_fold () =
     `Assoc [ ("payload", `String (String.make 200 'J')) ]
     |> Yojson.Safe.to_string
   in
-  let wrapped_art = Update_nav.artifact_json_wrapped_lines ~width:40 long_json in
+  let wrapped_art = Inspector_lines.artifact_json_wrapped_lines ~width:40 long_json in
   Alcotest.(check bool) "artifact JSON wraps into multiple lines" true
     (List.length wrapped_art >= 5);
   check_max_width ~label:"artifact JSON w=40" ~width:40 wrapped_art;
@@ -499,10 +499,10 @@ let test_workspace_detail_wrap_and_fold () =
       runtime = rt_p;
     }
   in
-  let pp_exp = Update_nav.runtime_pp_detail_lines ~width:56 m_pp in
+  let pp_exp = Runtime_detail_lines.runtime_pp_detail_lines ~width:56 m_pp in
   check_styled_max_width ~label:"Prompts expanded w=56" ~width:56 pp_exp;
   let m_pp_fold, _ = step m_pp (char_key " ") in
-  let pp_fold = Update_nav.runtime_pp_detail_lines ~width:56 m_pp_fold in
+  let pp_fold = Runtime_detail_lines.runtime_pp_detail_lines ~width:56 m_pp_fold in
   check_styled_max_width ~label:"Prompts folded w=56" ~width:56 pp_fold;
   Alcotest.(check bool) "Prompts pane 1 [Space] folds long prompt body" true
     (List.length pp_fold < List.length pp_exp);
@@ -529,10 +529,10 @@ let test_workspace_detail_wrap_and_fold () =
     Json_tree.flatten ~max_depth:5 ~redact_secrets:true big_log.details
   in
   let vis_exp, hid_exp =
-    Update_nav.log_detail_visible_tree_lines ~fold:Model.Fold_expanded tree
+    Inspector_lines.log_detail_visible_tree_lines ~fold:Model.Fold_expanded tree
   in
   let vis_cmp, hid_cmp =
-    Update_nav.log_detail_visible_tree_lines ~fold:Model.Fold_compact tree
+    Inspector_lines.log_detail_visible_tree_lines ~fold:Model.Fold_compact tree
   in
   Alcotest.(check int) "Logs expanded hides 0 lines" 0 hid_exp;
   Alcotest.(check int) "Logs expanded shows all lines" (List.length tree)

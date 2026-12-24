@@ -501,16 +501,6 @@ let toggle_secret_reveal (st : state) =
           f)
     st
 
-let drop_last_utf8_scalar s =
-  let len = String.length s in
-  if len = 0 then ""
-  else
-    let i = ref (len - 1) in
-    while !i > 0 && (Char.code s.[!i] land 0xC0) = 0x80 do
-      decr i
-    done;
-    String.sub s 0 !i
-
 let edit_string_field fn (st : state) =
   update_focused_if_visible
     (fun f ->
@@ -561,7 +551,7 @@ let handle_key (ev : Input.key_event) (st : state) =
                 if cur.read_only then st else { st with editing = not st.editing })
         | Input.Escape -> if st.editing then { st with editing = false } else st
         | Input.Backspace ->
-            if st.editing then edit_string_field drop_last_utf8_scalar st else st
+            if st.editing then edit_string_field Masc_tui_core.Text_util.drop_last_utf8 st else st
         | Input.Char s ->
             if st.editing && String.length s > 0 then
               edit_string_field (fun prev -> prev ^ s) st

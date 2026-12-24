@@ -22,24 +22,16 @@ import { html } from '../../lib/html'
 import { approvalProblems, ApprovalRules, approvalSummary, mergeApprovalRules } from './patchbay-approval-rules'
 import { Webhook, Zap } from 'lucide-react'
 import {
-  fetchLaneAddonWebhooks,
   isDynamicWebhookPackage,
   POKE_ARMED_LABEL,
-  pokeInboundWebhook,
-  pokeReceiptLabel,
-  webhookSelectionKey,
-  signalTransportForBinding,
   protocolShortLabel,
   signalTransportLabelForPort,
   type WebhookBindingInventory,
   type WebhookDeclarationInventory,
-  type WebhookInventoryPayload,
-  type WebhookInventoryRead,
 } from '../runtime/addon-webhooks'
-import {
-  PatchbayWebhooksDrawer,
-  type PatchbayWebhooksDrawerTab,
-} from './patchbay-webhooks-drawer'
+import { useCanvasPoke } from './patchbay-canvas-poke'
+import { useWebhookInventory } from './patchbay-webhook-inventory'
+import { PatchbayWebhooksDrawer } from './patchbay-webhooks-drawer'
 import type { WizardPatchActionOutcome, WizardPatchActionTarget, WizardPatchTarget, WizardWireOutcome } from './patchbay-trigger-wizard'
 import { addonSettingsPath, entityPath, ROUTE, type PatchbayPractice, type PatchbayTriggersRequest } from '../../routes/paths'
 import {
@@ -285,7 +277,6 @@ import {
   walkKey,
   wiredOutPortsFor,
   type BayPort,
-  type GateBuilderOptions,
   type GroupForm,
   type NewPatchForm,
   type OpenPopover,
@@ -479,184 +470,21 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const keeperCardId = useId()
   const [openKeeperKey, setOpenKeeperKey] = useState<string | null>(null)
 
-  // First-class Webhook declarations & inline drawer inside Patchbay.
-  const webhookReadSeq = useRef(0)
-  const [webhookInventory, setWebhookInventory] = useState<WebhookInventoryPayload & WebhookInventoryRead>({
-    declarations: props.initialWebhookDeclarations ?? [], complete: false, id: 0,
-  })
-  const webhookDecls = webhookInventory.declarations
-  const [webhookLoading, setWebhookLoading] = useState(false)
-  const [webhookError, setWebhookError] = useState<string | null>(null)
-  const [webhookDrawerOpen, setWebhookDrawerOpen] = useState(false)
-  const [webhookDrawerTarget, setWebhookDrawerTarget] = useState<string | null>(null)
-  const [webhookDrawerKeeper, setWebhookDrawerKeeper] = useState<string | null>(null)
-  const [webhookDrawerTab, setWebhookDrawerTab] = useState<PatchbayWebhooksDrawerTab>('wizard')
-  const [webhookDrawerChoice, setWebhookDrawerChoice] = useState<string>()
-  const [webhookDrawerReqSeq, setWebhookDrawerReqSeq] = useState(0)
-  const webhookAbortRef = useRef<AbortController | null>(null)
-  const webhookInFlightRef = useRef(false)
   const savingInFlightRef = useRef(false)
 
-  const refreshWebhookInventory = useCallback(async () => {
-    if (!props.isAdmin || practice !== null) return
-    const id = ++webhookReadSeq.current
-    webhookAbortRef.current?.abort()
-    const ctrl = new AbortController()
-    webhookAbortRef.current = ctrl
-    webhookInFlightRef.current = true
-    const startEpoch = currentSessionEpoch()
-    setWebhookLoading(true)
-    try {
-      const res = await fetchLaneAddonWebhooks(undefined, ctrl.signal)
-      if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
-      if (res.ok) {
-        setWebhookInventory({ ...res.value, id })
-        setWebhookError(null)
-        return
-      }
-      if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
-      if (res.error.status === 401 || res.error.status === 403 || res.error.status === 404) {
-        setWebhookInventory({ declarations: [], complete: true, id })
-        setWebhookError(null)
-        return
-      }
-      setWebhookError(res.error.message)
-    } finally {
-      if (webhookAbortRef.current === ctrl) {
-        webhookInFlightRef.current = false
-        if (mountedRef.current) setWebhookLoading(false)
-      }
-    }
-  }, [props.isAdmin, practice])
-
-  const [canvasPokeBusyKey, setCanvasPokeBusyKey] = useState<string | null>(null)
-  // The poke button one more press sends. See pressCanvasPoke.
-  const [armedPoke, setArmedPoke] = useState<{
-    key: string
-    source: string
-    button: HTMLButtonElement
-  } | null>(null)
-  const canvasPokeArmedKey = armedPoke?.key ?? null
-  // Removing a focused control need not fire blur. A refresh can also
-  // reuse that control for a different output under the same binding ID.
-  useLayoutEffect(() => {
-    if (armedPoke && (!armedPoke.button.isConnected || armedPoke.button.disabled
-      || !webhookDecls.some(decl => webhookSelectionKey(decl) === armedPoke.source))) setArmedPoke(null)
-  })
-  const canvasPokeGenRef = useRef(0)
-  const canvasPokeInFlightRef = useRef(false)
-
   const epoch = sessionEpoch.value
-  const lastSessionEpochRef = useRef(epoch)
-
-  useEffect(() => {
-    const handleEpochAdvance = (nextEpoch: number) => {
-      if (lastSessionEpochRef.current === nextEpoch) return
-      lastSessionEpochRef.current = nextEpoch
-      webhookAbortRef.current?.abort()
-      canvasPokeGenRef.current += 1
-      canvasPokeInFlightRef.current = false
-      setCanvasPokeBusyKey(null)
-      setArmedPoke(null)
-      setWebhookDrawerOpen(false)
-      if (props.initialWebhookDeclarations === undefined) {
-        setWebhookInventory({ declarations: [], complete: false, id: 0 })
-      }
-    }
-    handleEpochAdvance(epoch)
-    return sessionEpoch.subscribe(handleEpochAdvance)
-  }, [epoch, props.initialWebhookDeclarations])
-
-  useEffect(() => {
-    if (!canMutateWebhooks) {
-      canvasPokeGenRef.current += 1
-      canvasPokeInFlightRef.current = false
-      setCanvasPokeBusyKey(null)
-      setArmedPoke(null)
-      setWebhookDrawerOpen(false)
-    }
-  }, [canMutateWebhooks])
-
-  useEffect(() => {
-    if (!props.isAdmin || practice !== null) {
-      webhookAbortRef.current?.abort()
-      webhookInFlightRef.current = false
-      canvasPokeGenRef.current += 1
-      canvasPokeInFlightRef.current = false
-      setCanvasPokeBusyKey(null)
-      setArmedPoke(null)
-      setWebhookDrawerOpen(false)
-      if (props.initialWebhookDeclarations === undefined) {
-        setWebhookInventory({ declarations: [], complete: false, id: 0 })
-      }
-      return undefined
-    }
-    if (props.initialWebhookDeclarations === undefined && transport === defaultPatchbayTransport) {
-      void refreshWebhookInventory()
-    }
-    return () => {
-      webhookAbortRef.current?.abort()
-      webhookInFlightRef.current = false
-    }
-  }, [props.isAdmin, practice, epoch, props.initialWebhookDeclarations, transport, props.refreshToken, refreshWebhookInventory])
-
-  const webhookDeclByKey = useMemo(() => {
-    const map = new Map<string, WebhookDeclarationInventory>()
-    for (const decl of webhookDecls) {
-      map.set(addonKey(decl), decl)
-    }
-    return map
-  }, [webhookDecls])
-
-  const webhookSummaryStats = useMemo(() => {
-    const relevant = webhookDecls.filter((d) => isDynamicWebhookPackage(d.packageId) || d.bindings.length > 0)
-    let bindingsCount = 0
-    let unreadyCount = 0
-    for (const d of relevant) {
-      bindingsCount += d.bindings.length
-      if (!d.operatorAuthority) unreadyCount += Math.max(1, d.bindings.length)
-      else unreadyCount += d.bindings.filter((b) => b.credentialStatus !== 'ready').length
-    }
-    return { installationCount: relevant.length, bindingsCount, unreadyCount }
-  }, [webhookDecls])
-
-  const openWebhookDrawer = useCallback((
-    installationId?: string,
-    tab?: PatchbayWebhooksDrawerTab,
-    options?: { readonly skipIfInFlight?: boolean; readonly choiceId?: string; readonly keeper?: string | null },
-  ) => {
-    if (!canMutateWebhooks) return
-    setWebhookDrawerTarget(installationId ?? null)
-    setWebhookDrawerChoice(options?.choiceId)
-    setWebhookDrawerKeeper(options?.keeper ?? null)
-    setWebhookDrawerTab(tab ?? (installationId !== undefined ? 'webhooks' : 'wizard'))
-    setWebhookDrawerReqSeq((n) => n + 1)
-    setWebhookDrawerOpen(true)
-    if (props.initialWebhookDeclarations === undefined && !(options?.skipIfInFlight && webhookInFlightRef.current)) {
-      void refreshWebhookInventory()
-    }
-  }, [canMutateWebhooks, props.initialWebhookDeclarations, refreshWebhookInventory])
-
-  const consumedTriggersKeyRef = useRef<string | null>(null)
-  const onConsumeRequestedTriggersRef = useRef(props.onConsumeRequestedTriggers)
-  onConsumeRequestedTriggersRef.current = props.onConsumeRequestedTriggers
-  useEffect(() => {
-    const req = props.requestedTriggers
-    if (req === null || req === undefined) {
-      consumedTriggersKeyRef.current = null
-      return
-    }
-    if (!canMutateWebhooks) return
-    const key = JSON.stringify([req.tab, req.installationId, req.choiceId, req.keeper])
-    if (consumedTriggersKeyRef.current === key) return
-    consumedTriggersKeyRef.current = key
-    openWebhookDrawer(req.installationId ?? undefined, req.tab, {
-      skipIfInFlight: true,
-      choiceId: req.choiceId,
-      keeper: req.keeper ?? null,
-    })
-    onConsumeRequestedTriggersRef.current?.()
-  }, [props.requestedTriggers, canMutateWebhooks, openWebhookDrawer])
+  const webhooks = useWebhookInventory({
+    isAdmin: props.isAdmin,
+    practice,
+    canMutate: canMutateWebhooks,
+    epoch,
+    initialDeclarations: props.initialWebhookDeclarations,
+    transport,
+    refreshToken: props.refreshToken,
+    requested: props.requestedTriggers,
+    onConsumeRequested: props.onConsumeRequestedTriggers,
+    mountedRef,
+  })
 
   // These fields have not yet reached the patch or its dirty flag. Only the
   // form's own submit or cancel should decide what happens to typed input.
@@ -738,8 +566,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
-      canvasPokeGenRef.current += 1
-      canvasPokeInFlightRef.current = false
       if (waveTimerRef.current !== null) clearTimeout(waveTimerRef.current)
     }
   }, [])
@@ -940,73 +766,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
     rereads.restart(0)
   }, [props.refreshToken, transport, rereads])
 
-  const handleCanvasPoke = useCallback(async (
-    decl: WebhookDeclarationInventory,
-    binding: WebhookBindingInventory,
-  ) => {
-    if (
-      !props.isAdmin
-      || !props.canWrite
-      || practice !== null
-      || activePresetId !== null
-      || activeWalkthroughId !== null
-      || !decl.enabled
-      || !decl.operatorAuthority
-    ) return
-    if (binding.direction !== 'inbound' || binding.credentialStatus !== 'ready' || !binding.canProvision) return
-    if (canvasPokeInFlightRef.current) return
-    canvasPokeInFlightRef.current = true
-    const pokeKey = `${decl.installationId}:${binding.id}`
-    const startEpoch = currentSessionEpoch()
-    const gen = ++canvasPokeGenRef.current
-    setCanvasPokeBusyKey(pokeKey)
-    try {
-      const res = await pokeInboundWebhook({
-        expectedSourceRevision: decl.sourceRevision,
-        installationId: decl.installationId,
-        bindingId: binding.id,
-        payload: { trigger_kind: signalTransportForBinding(binding)?.id ?? binding.port, source: 'patchbay_canvas' },
-      })
-      if (!mountedRef.current || canvasPokeGenRef.current !== gen || !isEpochCurrent(startEpoch)) return
-      if (!res.ok) {
-        if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
-        pushShellToast(`${binding.id} 테스트 신호 전송 실패 · ${res.error.message}`, 'error')
-        return
-      }
-      pushShellToast(`${decl.installationId}/${binding.id} (out.${binding.port}) · ${pokeReceiptLabel(res.value)} · ${res.value.eventId}`, 'success')
-      rereads.restart(0)
-    } finally {
-      if (canvasPokeGenRef.current === gen) {
-        canvasPokeInFlightRef.current = false
-        if (mountedRef.current) setCanvasPokeBusyKey(null)
-      }
-    }
-  }, [props.isAdmin, props.canWrite, practice, activePresetId, activeWalkthroughId, rereads])
-
-  // A test signal reaches the active patch and can start a Keeper's work, so
-  // the first press of a poke button only arms it and the second one sends.
-  // `clickCount` is the click's `detail`: the second click of a double click
-  // is the same press, so it neither arms nor sends.
-  const pressCanvasPoke = useCallback((
-    decl: WebhookDeclarationInventory,
-    binding: WebhookBindingInventory,
-    clickCount: number,
-    button: HTMLButtonElement,
-  ) => {
-    if (clickCount > 1) return
-    const pokeKey = `${decl.installationId}:${binding.id}`
-    const source = webhookSelectionKey(decl)
-    if (armedPoke?.key !== pokeKey || armedPoke.source !== source || armedPoke.button !== button) {
-      setArmedPoke({ key: pokeKey, source, button })
-      return
-    }
-    setArmedPoke(null)
-    void handleCanvasPoke(decl, binding)
-  }, [armedPoke, handleCanvasPoke])
-
-  const disarmCanvasPoke = useCallback((pokeKey: string) => {
-    setArmedPoke(armed => armed?.key === pokeKey ? null : armed)
-  }, [])
+  const poke = useCanvasPoke({
+    declarations: webhooks.inventory.declarations,
+    canMutate: canMutateWebhooks,
+    sandboxed: activePresetId !== null || activeWalkthroughId !== null,
+    epoch,
+    mountedRef,
+    onDelivered: () => rereads.restart(0),
+  })
 
   useEffect(() => {
     // A preset preview or a walkthrough shows a sandbox. The patch it set aside stays the one kept.
@@ -3226,7 +2993,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const renderGateBuilder = (
     rawGate: string | null,
     onChange: (next: string | null) => void,
-    opts: GateBuilderOptions,
+    opts: Parameters<typeof renderPatchbayGateBuilder>[3],
   ) =>
     renderPatchbayGateBuilder(
       rawGate,
@@ -3576,7 +3343,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       ? snapshot?.availableAddons.find(item => item.runId === addon.runId && item.installationId === addon.installationId)
       : undefined
     const isExpanded = expandedStrips.has(key)
-    const webhookDecl = webhookDeclByKey.get(key) ?? null
+    const webhookDecl = webhooks.byModule.get(key) ?? null
     const isWebhookAddon = webhookDecl !== null && (isDynamicWebhookPackage(webhookDecl.packageId) || webhookDecl.bindings.length > 0)
     const isPureWebhook = webhookDecl !== null && isDynamicWebhookPackage(webhookDecl.packageId)
     const inboundByPort = new Map<string, WebhookBindingInventory>()
@@ -3698,7 +3465,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 data-testid=${`pb-webhook-manage-${addon.installationId}`}
                 onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
                   e.stopPropagation()
-                  openWebhookDrawer(addon.installationId, 'webhooks')
+                  webhooks.openDrawer(addon.installationId, 'webhooks')
                 }}
               >
                 Webhook 관리
@@ -3708,15 +3475,15 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 .slice(0, 2)
                 .map((readyBinding, _idx, arr) => {
                   const pokeKey = `${webhookDecl.installationId}:${readyBinding.id}`
-                  const isPoking = canvasPokeBusyKey === pokeKey
-                  const isArmed = canvasPokeArmedKey === pokeKey
+                  const isPoking = poke.busyKey === pokeKey
+                  const isArmed = poke.armedKey === pokeKey
                   return html`
                     <button
                       key=${readyBinding.id}
                       type="button"
                       className="pb-wh-card-btn pb-wh-card-btn--poke"
                       data-testid=${`pb-canvas-poke-${webhookDecl.installationId}-${readyBinding.id}`}
-                      disabled=${canvasPokeBusyKey !== null}
+                      disabled=${poke.busyKey !== null}
                       title=${`${readyBinding.id} (out.${readyBinding.port}) 테스트 · 활성 패치에서 실제 작업이 시작될 수 있습니다`}
                       onMouseDown=${(e: ReactMouseEvent<HTMLButtonElement>) => {
                         // Safari clears focus when a button is pressed, which would
@@ -3727,10 +3494,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
                       onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
                         e.stopPropagation()
                         e.currentTarget.focus({ preventScroll: true })
-                        pressCanvasPoke(webhookDecl, readyBinding, e.detail, e.currentTarget)
+                        poke.press(webhookDecl, readyBinding, e.detail, e.currentTarget)
                       }}
                       onKeyDown=${preventRepeatedEnter}
-                      onBlur=${() => disarmCanvasPoke(pokeKey)}
+                      onBlur=${() => poke.disarm(pokeKey)}
                     >
                       <${Zap} size=${11} aria-hidden="true" />
                       ${isPoking ? '전송 중...' : isArmed ? POKE_ARMED_LABEL : arr.length === 1 ? '테스트 신호 보내기' : `${readyBinding.id} 테스트`}
@@ -5670,21 +5437,21 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 type="button"
                 className="pb-btn pb-btn--sm pb-btn--quiet pb-webhooks-btn"
                 data-testid="pb-webhooks-btn"
-                aria-expanded=${webhookDrawerOpen}
+                aria-expanded=${webhooks.drawer.open}
                 title="Patchbay 안에서 모든 Webhook 수신·발신 연결과 서명 키를 관리합니다"
                 onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
                   e.stopPropagation()
-                  if (webhookDrawerOpen) setWebhookDrawerOpen(false)
-                  else openWebhookDrawer(undefined, 'wizard')
+                  if (webhooks.drawer.open) webhooks.closeDrawer()
+                  else webhooks.openDrawer(undefined, 'wizard')
                 }}
               >
                 <${Webhook} size=${14} aria-hidden="true" />
                 <span>트리거 · Webhook</span>
-                ${webhookSummaryStats.bindingsCount > 0 && html`
+                ${webhooks.counts.bindings > 0 && html`
                   <span
                     className="pb-wh-btn-count"
-                    data-tone=${webhookSummaryStats.unreadyCount > 0 ? 'err' : 'ok'}
-                  >${webhookSummaryStats.bindingsCount}</span>
+                    data-tone=${webhooks.counts.unready > 0 ? 'err' : 'ok'}
+                  >${webhooks.counts.bindings}</span>
                 `}
               </button>
             `}
@@ -5711,28 +5478,28 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
       ${canMutateWebhooks && html`
         <${PatchbayWebhooksDrawer}
-          open=${webhookDrawerOpen}
-          initialTab=${webhookDrawerTab}
-          initialChoiceId=${webhookDrawerChoice}
-          tabRequestSeq=${webhookDrawerReqSeq}
-          declarations=${webhookDecls}
-          inventoryRead=${webhookInventory}
-          loading=${webhookLoading}
-          error=${webhookError}
-          selectedInstallationId=${webhookDrawerTarget}
-          preferredKeeper=${webhookDrawerKeeper}
+          open=${webhooks.drawer.open}
+          initialTab=${webhooks.drawer.tab}
+          initialChoiceId=${webhooks.drawer.choiceId}
+          tabRequestSeq=${webhooks.drawer.requestSeq}
+          declarations=${webhooks.inventory.declarations}
+          inventoryRead=${webhooks.inventory}
+          loading=${webhooks.loading}
+          error=${webhooks.error}
+          selectedInstallationId=${webhooks.drawer.target}
+          preferredKeeper=${webhooks.drawer.keeper}
           keepers=${workspaceKeeperNames}
           groups=${wizardGroups}
           wirePatch=${wizardPatch}
-          onSelectInstallation=${(id: string) => setWebhookDrawerTarget(id)}
+          onSelectInstallation=${webhooks.selectInstallation}
           onWireCable=${handleWizardWireCable}
           onSaveDraftPatch=${(target: WizardPatchActionTarget) => handleWizardFinalizePatch('save_draft', target)}
           onActivatePatch=${(target: WizardPatchActionTarget) => handleWizardFinalizePatch('activate', target)}
-          onClose=${() => setWebhookDrawerOpen(false)}
+          onClose=${webhooks.closeDrawer}
           onRefreshAll=${() => {
-            void refreshWebhookInventory()
+            const readId = webhooks.refresh()
             rereads.restart(0)
-            return webhookReadSeq.current
+            return readId
           }}
         />
       `}
@@ -6142,7 +5909,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           activity=${activity}
           workByCable=${workByCable}
           onOpenTriggerWizard=${canMutateWebhooks
-            ? () => openWebhookDrawer(webhookDrawerTarget ?? undefined, 'wizard')
+            ? () => webhooks.openDrawer(webhooks.drawer.target ?? undefined, 'wizard')
             : undefined}
           dock=${transport.dock}
           dockTargets=${transport.dockTargets}
@@ -6150,14 +5917,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
           fusionAvailable=${props.isAdmin && snapshot?.outJacks.some(({ jack }) => parseOutJack(jack)?.owner.kind === 'fusion')}
           reseat=${transport.reseat}
           seatOccupants=${seatOccupants}
-          webhookByAddress=${webhookDeclByKey}
+          webhookByAddress=${webhooks.byModule}
           onOpenWebhookDrawer=${canMutateWebhooks
-            ? (installationId: string) => openWebhookDrawer(installationId, 'webhooks')
+            ? (installationId: string) => webhooks.openDrawer(installationId, 'webhooks')
             : undefined}
-          onPokeWebhook=${canMutateWebhooks ? pressCanvasPoke : undefined}
-          pokingWebhookKey=${canvasPokeBusyKey}
-          armedPokeWebhookKey=${canvasPokeArmedKey}
-          onPokeWebhookBlur=${disarmCanvasPoke}
+          onPokeWebhook=${canMutateWebhooks ? poke.press : undefined}
+          pokingWebhookKey=${poke.busyKey}
+          armedPokeWebhookKey=${poke.armedKey}
+          onPokeWebhookBlur=${poke.disarm}
           connectBlockedReason=${editBlockedReason
             ?? (activePreset !== null
               ? '프리셋 미리보기에서는 선반에서 잇습니다.'

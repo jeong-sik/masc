@@ -1,8 +1,4 @@
-/**
- * Pure constants, types, port/wiring helpers, and stateless UI builders
- * extracted from `patchbay-rack.ts` so the rack component focuses on state,
- * transport coordination, and layout orchestration.
- */
+/** Constants, types, port and wiring helpers, and stateless templates the parts of the rack share. */
 
 import type { SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
@@ -244,6 +240,10 @@ export function foldLabel(expanded: boolean, hidden: number): string {
 
 export const keeperKey = (name: string) => moduleAddrKey({ kind: 'keeper', name })
 export const walkKey = (id: string) => moduleAddrKey({ kind: 'walk', id })
+export const groupKey = (id: string) => moduleAddrKey({ kind: 'group', id })
+export const utilityKey = (id: string) => moduleAddrKey({ kind: 'utility', id })
+export const fusionKey = (id: string) => moduleAddrKey({ kind: 'fusion', id })
+export const scheduleKey = (id: string) => moduleAddrKey({ kind: 'schedule', id })
 export const toolKey = (tool: PatchbayToolPort) => moduleAddrKey({ kind: 'tool', name: tool.toolName })
 export const addonKey = (addon: Pick<PatchbayAddonPort, 'runId' | 'installationId'>) =>
   moduleAddrKey({ kind: 'addon', runId: addon.runId, installationId: addon.installationId })
@@ -510,13 +510,14 @@ export function isParsedFilterKind(raw: string): raw is ParsedFilterKind {
   )
 }
 
-interface GateBuilderContext {
+/** What a gate can be written about. */
+export interface GateBuilderContext {
   readonly groups: readonly PatchbayGroup[]
   readonly goalFilterIds: readonly string[]
   readonly goalTitleById: ReadonlyMap<string, string>
 }
 
-export interface GateBuilderOptions {
+interface GateBuilderOptions {
   readonly idPrefix: string
   readonly optional: boolean
   readonly disabled: boolean

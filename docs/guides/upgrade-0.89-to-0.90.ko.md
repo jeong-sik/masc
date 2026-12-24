@@ -1,7 +1,7 @@
 # 0.89.0에서 0.90.0으로 올리기
 
 위에서 아래로 한 번만 따라 하면 됩니다. 0.89.0의 기본 `runtime.toml`은 고치지 않아도
-0.90.0에서 읽힙니다. 쓰지 않게 된 키 일곱 개가 들어 있어 시작할 때마다 경고가
+0.90.0에서 읽힙니다. 쓰지 않게 된 키 여덟 개가 들어 있어 시작할 때마다 경고가
 나올 뿐입니다. 그 줄을 지우는 명령은 3단계에 있습니다.
 
 0.88.0에서 바로 올리지 않습니다. 먼저
@@ -81,8 +81,9 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 없어지는 것을 읽는 앱이나 도구가 있으면 고친 판을 준비한 뒤에 올립니다. 제때 고칠 수
 없으면 여기서 멈추고 0.89.0에 머뭅니다. 없으면 1-2로 갑니다.
 
-**GraphQL을 직접 읽는 앱.** 다음 이름이 없어집니다 (#62204, #62215). 쿼리나 필터에 이
-이름을 쓰는 앱은 요청 전체가 거절됩니다.
+**GraphQL을 직접 읽는 앱.** 다음 이름이 없어집니다
+(#62204, #62215, #62224, #62225, #62416). 쿼리나 필터에 이 이름을 쓰는 앱은 요청 전체가
+거절됩니다.
 
 | 없어지는 것 | 대신 읽을 것 |
 |---|---|
@@ -91,22 +92,34 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 | `PresetLane.available`, `slots`, `thinking` | `steps`. 단계마다 `thinking`이 있고, 기본 순서를 따르면 `null`입니다. 켜져 있는지는 전처럼 `enabled`입니다 |
 | `PresetSnapshot.preservedLaneSettings`, `skippedLanes` | 없습니다. 되돌리면 기본 순서로 가는 작업은 `PresetDetailFound.jobsBackToDefault`에 있습니다 |
 | 타입 `PresetBoolSetting`, `PresetIntSetting`, `PresetSavedSettingState`, `PresetPreservedLaneSetting`, `PresetSkippedLane` | 없습니다. 위 칸만 쓰던 타입입니다 |
+| `Query.dashboardShell`의 인자 `light`, `DashboardShell.light`, `source`, `capabilities`, `configResolution` | 없습니다 |
+| `DashboardShellCounts.tasksDone24h`, `persistedKeepers`, `totalRuntimes`, `DashboardShellScorecard.goalsCompleted24h` | 24시간 동안 끝난 Task 수는 `DashboardShellScorecard.tasksDone24h`에 있습니다. 나머지는 없습니다 |
+| `DashboardToolsReady`, `DashboardToolsWarming`, `DashboardToolsResult` | `Query.dashboardTools`가 `DashboardTools`를 바로 돌려줍니다. `... on DashboardToolsReady`를 벗기고 그 안의 칸을 바로 묻습니다 |
+| `volumeGcSummary`, `keeperCleanupSummary`, `DashboardToolInventoryEntry.registeredSchema` | 없습니다. Keeper마다 한 저장소 정리는 새 `Query.keeperCleanup`에 있습니다 |
+| `Query.runtimeDefaults` | `Query.modelSettings` |
+| `SetupInventory.defaultRuntimeId`, 그리고 `SetupIntegration`에서 `id`와 `configuredRuntimeIds`를 뺀 모든 칸 | `Query.modelSettings` |
 
 `PresetLane.maxOutputTokens`는 남지만 이제 숫자이거나 `null`입니다. `state`와 `value`를 묻는
 쿼리는 거절됩니다.
+
+`DashboardShellCounts.tasks`와 `DashboardShellScorecard`의 Task 수도 이제 `null`일 수 있습니다.
+Task를 읽지 못했다는 뜻이고 0이 아닙니다. 전에는 마지막으로 읽은 수를 보여 줬습니다 (#62224).
 
 Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **Hive에 기록이 없다고 쓰는
 앱이 없는 것은 아닙니다.** 기록을 보내지 않는 앱은 나오지 않으므로, 앱을 만든 사람에게
 묻거나 앱의 소스에서 위 이름을 찾습니다.
 
 **HTTP 주소, 이벤트, 지표를 읽는 도구.** 다음은 모두 없어집니다
-(#62222, #62223, #62286, #62289, #62380).
+(#62222, #62223, #62225, #62286, #62289, #62380, #62416).
 
 | | 없어지는 것 |
 |---|---|
-| 주소 | `/api/v1/operator`, `/api/v1/keepers/asks`. Keeper의 질문은 GraphQL `Query.keeperAsks`로 읽습니다 |
-| 주소, `/api/v1/dashboard/` 아래 | `shell`, `project-snapshot`, `execution`, `execution/publication`, `execution-trust`, `bootstrap`, `goals/candle`, `tasks/search-text`, `tasks/detail`, `tasks/deletions`, `tasks/deletions/retry`, `telemetry`, `telemetry/summary` |
+| 명령 | `masc runtime-resume`, `masc runtime-probe` |
+| 주소 | `/api/v1/operator`, `/api/v1/tool-metrics`, `/api/v1/keepers/asks`. Keeper의 질문은 GraphQL `Query.keeperAsks`로 읽습니다 |
+| 주소, `/api/v1/dashboard/` 아래 | `shell`, `project-snapshot`, `execution`, `execution/publication`, `execution-trust`, `bootstrap`, `goals/candle`, `tasks/search-text`, `tasks/detail`, `tasks/deletions`, `tasks/deletions/retry`, `telemetry`, `telemetry/summary`, `tools` |
 | 주소, `/api/v1/keepers/<이름>/` 아래 | `metrics`, `board-attention/status`, `chat/history/initial-reply`, `file-changes`, `trajectory`, `transitions`, `lifecycle`, `eval`, `state-diagram`. 앞의 둘은 GraphQL로 읽습니다 |
+| 주소, `/api/v1/runtime/` 아래 | `config/assignment`, `config/routing`, `config/fusion`, `setup/resume`, `official-client/probe` |
+| 주소, `/api/v1/setup/` 아래 | `inventory`, `account-emails`, `accounts/removal`, `accounts/remove`, `host-accounts/add`, `host-accounts/models/…`, `host-accounts/unused/check`, `host-accounts/unused/add`, `host-accounts/unused/remove`, `host-providers/add`, `host-providers/models` |
 | 이벤트 | `execution_snapshot`, `operator_snapshot`, `operator_digest`, `project_snapshot`, `transport_health_snapshot`, `workspace_message_delivery_changed` |
 | 응답 헤더 | `x-masc-execution-publication-epoch` |
 | 지표 | `masc_dashboard_execution_render_phase_seconds`, `masc_dashboard_snapshot_latency_seconds`, `masc_dashboard_metric_all_zeros`, `masc_keeper_lifecycle_malformed_total`, `masc_telemetry_unified_source_read_failures_total`, `masc_tool_assignment_telemetry_failures_total`. 이 지표로 만든 알림은 더는 울리지 않습니다 |
@@ -118,8 +131,13 @@ Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **
 # [찾기-0]
 WATCHERS=/path/to/monitoring-config
 grep -rnE \
-  -e '/api/v1/(operator|keepers/asks)([^a-zA-Z/_-]|$)' \
-  -e '/api/v1/dashboard/(shell|project-snapshot|execution|execution/publication|execution-trust|bootstrap|goals/candle|tasks/search-text|tasks/detail|tasks/deletions|tasks/deletions/retry|telemetry|telemetry/summary)([^a-zA-Z/_-]|$)' \
+  -e '/api/v1/(operator|tool-metrics|keepers/asks)([^a-zA-Z/_-]|$)' \
+  -e '/api/v1/runtime/(config/(assignment|routing|fusion|raw)|setup/resume|official-client/probe)([^a-zA-Z/_-]|$)' \
+  -e '/api/v1/setup/(inventory|account-emails|credential|accounts/(removal|remove))([^a-zA-Z/_-]|$)' \
+  -e '/api/v1/setup/host-(accounts/(add|login|models|unused/(check|add|remove))|providers/(add|models))' \
+  -e 'runtime-(resume|probe)([^a-zA-Z/_-]|$)' \
+  -e '(dashboardShell|dashboardTools|DashboardTools(Ready|Warming|Result)|runtimeDefaults|setupInventory)' \
+  -e '/api/v1/dashboard/(shell|project-snapshot|execution|execution/publication|execution-trust|bootstrap|goals/candle|tasks/search-text|tasks/detail|tasks/deletions|tasks/deletions/retry|telemetry|telemetry/summary|tools)([^a-zA-Z/_-]|$)' \
   -e '/api/v1/keepers/[^/]+/(metrics|board-attention/status|chat/history/initial-reply|file-changes|trajectory|transitions|lifecycle|eval|state-diagram)([^a-zA-Z/_-]|$)' \
   -e 'MASC_KEEPER_MEMORY_OS_(RECALL|LIBRARIAN)' \
   -e '(execution_snapshot|operator_snapshot|operator_digest|project_snapshot|transport_health_snapshot|workspace_message_delivery_changed|x-masc-execution-publication-epoch)' \
@@ -137,6 +155,29 @@ grep -rnE \
 - `/api/v1/operator/digest`는 남지만 쿼리 매개변수를 받지 않습니다.
   `/api/v1/dashboard/transport-health`의 응답에서는 `source_notification_failures`가
   빠집니다 (#62222).
+- `dashboardShell`, `dashboardTools`, `setupInventory`는 이름은 남고 안의 칸이 줄었습니다. 위
+  표의 칸을 묻는지 봅니다.
+- 모델 설정을 바꾸거나 읽던 스크립트는 아래처럼 고칩니다 (#62416). 대신 쓸 주소와
+  `modelSettings`는 0.89.0에도 있습니다.
+
+  | 쓰던 것 | 대신 쓸 것 |
+  |---|---|
+  | `runtime/config/assignment`, `runtime/config/routing` | `POST /api/v1/runtime/models`. `[runtime.orders]`에 적습니다. `[runtime.lanes.<이름>]`으로 적힌 레인은 `POST /api/v1/runtime/config/raw`로 파일의 글을 고칩니다 |
+  | `runtime/config/fusion` | `POST /api/v1/runtime/config/raw`로 `[fusion]`을 고칩니다 |
+  | `setup/host-accounts/add`, `models`, `unused/check`, `unused/add`, `setup/host-providers/add`, `models` | `POST /api/v1/runtime/models/accounts` |
+  | `setup/host-accounts/unused/remove` | `POST /api/v1/runtime/models/logins/remove` |
+  | `setup/accounts/removal`, `setup/accounts/remove` | `POST /api/v1/runtime/models`의 `disconnect_account` |
+  | `setup/inventory`, `setup/account-emails` | GraphQL `modelSettings` |
+  | `masc runtime-resume`, `runtime/setup/resume` | 모델 화면의 **다시 읽기**나 `masc setup` |
+  | `masc runtime-probe`, `runtime/official-client/probe` | 없습니다 |
+
+- 남아 있지만 달라진 주소도 있습니다 (#62416).
+  - `/api/v1/runtime/config/raw`의 응답에서 `account_groups`, `account_emails`,
+    `model_bindings`가 빠집니다. GraphQL `modelSettings`로 읽습니다.
+  - `POST /api/v1/setup/credential`은 `expected_scope_id`를 받지 않습니다. `source_revision`이
+    지금 파일의 것이 아니면 키를 거절합니다.
+  - `POST /api/v1/setup/host-accounts/login`은 `runtime.toml`에 없는 `integration_id`를
+    거절합니다. 새 계정에 로그인할 때는 `service`를 보냅니다.
 - `POST /api/v1/runtime/models`의 `disconnect_account`를 부르는 스크립트는 `with_steps`에
   `true`나 `false` 대신, 함께 지워도 되는 단계의 목록을 보냅니다. 예:
   `[{"order": "main", "step": 1}]` (#62202).
@@ -166,7 +207,7 @@ grep -rnE \
 ```sh
 # [찾기-1]
 echo '== 3-1 runtime.toml의 없어진 키'
-grep -nE '(^|[^A-Za-z0-9_])(listener_retry_interval_sec|refresh_interval_sec|execution_timeout_sec|execution_trust_timeout_sec|shell_light_timeout_sec|shell_prewarm_inner_timeout_sec|shell_prewarm_outer_timeout_sec)[[:space:]"]*=' \
+grep -nE '(^|[^A-Za-z0-9_])(listener_retry_interval_sec|refresh_interval_sec|execution_timeout_sec|execution_trust_timeout_sec|shell_timeout_sec|shell_light_timeout_sec|shell_prewarm_inner_timeout_sec|shell_prewarm_outer_timeout_sec)[[:space:]"]*=' \
   "$M/config/runtime.toml"
 echo '== 3-2 TRPG 테이블 선언'
 if [ -d "$M/config/lane-addons" ]; then
@@ -187,6 +228,28 @@ if [ -d "$M/config/lane-addons" ]; then
   find -L "$M/config/lane-addons" -type f -name '*.toml' \
     -exec grep -nE '^[[:space:]]*(package|manifest_path)[[:space:]]*=.*candle-appraiser' /dev/null {} +
 fi
+echo '== 3-6 외부 글 규칙'
+python3 - "$M/config/patches" <<'PY'
+import os, re, sys
+
+folder = sys.argv[1]
+names = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+for path in [os.path.join(folder, name) for name in names if name.endswith(".toml")]:
+    with open(path, encoding="utf-8") as f:
+        text = re.sub(r"#[^\n]*", "", f.read())
+    rules = re.split(r"(?m)^\s*\[\[\s*outside_text\s*\]\]", text)[1:]
+    if not rules and "outside_text" in text:
+        print("직접 보세요: %s" % path)
+    for rule in rules:
+        rule = re.split(r"(?m)^\s*\[", rule)[0]
+        asks = re.search(r"(?ms)^\s*ask\s*=\s*\[(.*?)\]", rule)
+        if not asks:
+            print("직접 보세요: %s" % path)
+            continue
+        found = {name for name in ("writes_outside", "sends_to_network") if name in asks.group(1)}
+        if len(found) == 1:
+            print("%s만 있음: %s" % (found.pop(), path))
+PY
 echo '== 5-2 없어진 프롬프트에 저장한 글'
 GONE='^(keeper\.(recall\.(status|body)\..*|world\.autonomous_trigger\.since_last)|librarian\.(working_context_input|turn_inputs|continuity|admission_policy|retirement_policy|absorb_.*))$'
 if [ -e "$M/prompt_overrides.json" ]; then
@@ -196,16 +259,17 @@ fi
 echo '== 끝'
 ```
 
-- 「3-1」에는 대개 일곱 줄이 나옵니다. 0.89.0의 기본 파일에 들어 있던 키입니다.
-- 「3-2」, 「3-3」, 「3-5」, 「5-2」는 나온 것만 해당합니다. 적어 두세요. 3-4는 서버를 멈춘
+- 「3-1」에는 대개 여덟 줄이 나옵니다. 0.89.0의 기본 파일에 들어 있던 키입니다.
+- 「3-2」, 「3-3」, 「3-5」, 「3-6」, 「5-2」는 나온 것만 해당합니다. 적어 두세요. 3-4는 서버를 멈춘
   뒤에 봅니다.
 - `== 끝`이 나오지 않거나, `Permission denied`나 「읽지 못했습니다」가 나오면 확인하지
   못한 것입니다. 풀고 다시 실행합니다.
 
 없어진 키와 같은 일을 하던 환경 변수도 읽지 않습니다. 남아 있어도 서버는 시작합니다
-(#62222): `MASC_KEEPER_BOOTSTRAP_LISTENER_RETRY_INTERVAL_SEC`,
+(#62222, #62224): `MASC_KEEPER_BOOTSTRAP_LISTENER_RETRY_INTERVAL_SEC`,
 `MASC_OPERATOR_REFRESH_INTERVAL_S`, `MASC_DASHBOARD_EXECUTION_TIMEOUT_SEC`,
-`MASC_DASHBOARD_EXECUTION_TRUST_TIMEOUT_SEC`, `MASC_DASHBOARD_SHELL_LIGHT_TIMEOUT_SEC`,
+`MASC_DASHBOARD_EXECUTION_TRUST_TIMEOUT_SEC`, `MASC_DASHBOARD_SHELL_TIMEOUT_SEC`,
+`MASC_DASHBOARD_SHELL_LIGHT_TIMEOUT_SEC`,
 `MASC_DASHBOARD_SHELL_PREWARM_TIMEOUT_SEC`,
 `MASC_DASHBOARD_SHELL_PREWARM_OUTER_TIMEOUT_SEC`.
 
@@ -425,18 +489,18 @@ PY
 
 ### 3-1. `runtime.toml`의 없어진 키
 
-**지우지 않아도 서버는 시작합니다.** 0.90.0은 이 일곱 개를 쓰지 않고, 남아 있으면
-시작할 때마다 키마다 경고를 로그에 남깁니다 (#62222, #62353). 지우면 경고가 없어집니다.
+**지우지 않아도 서버는 시작합니다.** 0.90.0은 이 여덟 개를 쓰지 않고, 남아 있으면
+시작할 때마다 키마다 경고를 로그에 남깁니다 (#62222, #62224, #62353). 지우면 경고가 없어집니다.
 값을 옮길 곳은 없습니다. 이 키가 조절하던 배경 갱신이 없어졌습니다.
 
-이 일곱 개가 아닌 모르는 키는 전처럼 거절합니다. 이름을 잘못 적은 키가 있으면 4단계의
+이 여덟 개가 아닌 모르는 키는 전처럼 거절합니다. 이름을 잘못 적은 키가 있으면 4단계의
 검사가 알려 줍니다.
 
 | 표 | 지울 수 있는 키 |
 |---|---|
 | `[bootstrap]` | `listener_retry_interval_sec` |
 | `[operator]` | `refresh_interval_sec` |
-| `[dashboard]` | `execution_timeout_sec`, `execution_trust_timeout_sec`, `shell_light_timeout_sec`, `shell_prewarm_inner_timeout_sec`, `shell_prewarm_outer_timeout_sec` |
+| `[dashboard]` | `execution_timeout_sec`, `execution_trust_timeout_sec`, `shell_timeout_sec`, `shell_light_timeout_sec`, `shell_prewarm_inner_timeout_sec`, `shell_prewarm_outer_timeout_sec` |
 
 ```sh
 # [고치기-키]
@@ -446,8 +510,9 @@ import os, re, shutil, sys
 GONE = {
     "bootstrap": {"listener_retry_interval_sec"},
     "operator": {"refresh_interval_sec"},
-    "dashboard": {"execution_timeout_sec", "execution_trust_timeout_sec", "shell_light_timeout_sec",
-                  "shell_prewarm_inner_timeout_sec", "shell_prewarm_outer_timeout_sec"},
+    "dashboard": {"execution_timeout_sec", "execution_trust_timeout_sec", "shell_timeout_sec",
+                  "shell_light_timeout_sec", "shell_prewarm_inner_timeout_sec",
+                  "shell_prewarm_outer_timeout_sec"},
 }
 path = os.path.realpath(sys.argv[1])
 with open(path, encoding="utf-8", newline="") as f:
@@ -601,6 +666,20 @@ rm "$M/gate/late-approval.log.jsonl"
 [감정사의 README](../../addons/candle-appraiser/README.md#moving-an-installation-from-the-container)에
 있습니다.
 
+### 3-6. 다른 사람의 글을 읽은 뒤에 묻는 규칙
+
+[찾기-1]의 「3-6」에 출력이 있을 때만 합니다. 기본으로 주는 규칙은 두 낱말이 모두 있어서
+해당하지 않습니다.
+
+Patchbay의 `[[outside_text]]` 규칙은 `ask`에 적힌 종류의 일을 하기 전에 승인을 묻습니다. 0.89.0은
+연결된 서비스(Jira 등)의 도구를 모두 `writes_outside`로 봤습니다. 0.90.0은 서비스 선언의
+`read_tools`에 적힌 조회 도구를 `sends_to_network`로 봅니다 (#62424).
+
+- **`writes_outside만 있음`이면 조회 도구를 더는 묻지 않습니다.** 전처럼 물으려면 그 규칙의 `ask`에
+  `"sends_to_network"`를 더합니다. 그러면 웹 검색과 웹 가져오기도 묻습니다.
+- **`sends_to_network만 있음`이면 묻지 않던 조회 도구를 묻습니다.** 괜찮으면 그대로 둡니다.
+- `직접 보세요`가 나오면 파일을 열어 `ask`에 두 낱말이 있는지 봅니다.
+
 ## 4. 검사하고 설치하기
 
 **서버: 멈춤.** 검사는 잃는 것이 없습니다.
@@ -629,7 +708,8 @@ MASC_DEPLOYMENT_PREFLIGHT_HELPER="$NEW" "$GATE" --base-path "$BASE"
 ```
 
 이 검사가 TRPG 선언(3-2), Slack 답변 조건(3-3), Candle 감정사 선언(3-5)을 보는지는 확인하지
-못했습니다. masc 밖의 앱(1-1)과 늦은 승인 기록(3-4)은 보지 않습니다. 직접 다시 봅니다.
+못했습니다. masc 밖의 앱(1-1), 늦은 승인 기록(3-4), 외부 글 규칙(3-6)은 보지 않습니다. 직접
+다시 봅니다.
 
 모두 확인했으면 설치합니다. 처음 설치할 때와 같은 `--prefix`와 `--base-path`를
 씁니다. `MASC_PORT`를 주던 스크립트로 설치한다면 `MASC_HTTP_PORT`로 바꿉니다.
@@ -674,10 +754,13 @@ curl -fsS "$SERVER/health?full=1" |
 - `operator_action_required`가 `true`이거나 `overall_status`가 `ok`가 아니면 이유를
   읽습니다. 이번 업그레이드로 생긴 것이면 풉니다.
 
-**열려 있던 대시보드 탭은 모두 새로 고칩니다.** 옛 화면은 없어진 주소와 값을 읽습니다
-(#62204, #62215, #62222). TUI도 함께 올리기를 권합니다. 3-2를 했다면 대시보드의 **Lanes →
-Add-ons**에 `trpg-table`이 붙었고 캠페인이 보이는지 확인합니다. 3-5를 했다면 새 이름의
-감정사가 붙었는지 봅니다.
+**열려 있던 대시보드 탭은 모두 새로 고치고, 켜 둔 TUI는 0.90.0으로 올려 다시 시작합니다.** 둘 다
+꼭 해야 합니다. 옛 화면과 옛 TUI는 없어진 주소와 값을 읽어서, 그 전까지 Shell과 도구 목록 읽기가 거절됩니다
+(#62204, #62215, #62222, #62224, #62225). TUI를 다른 컴퓨터에서 쓴다면 그곳에도 0.90.0을
+설치합니다.
+
+3-2를 했다면 대시보드의 **Lanes → Add-ons**에 `trpg-table`이 붙었고 캠페인이 보이는지
+확인합니다. 3-5를 했다면 새 이름의 감정사가 붙었는지 봅니다.
 
 **Music Studio를 쓰면 0.90.0 소스에서 `scripts/install-alphatex.sh`를 다시 실행합니다.** 새
 대시보드와 전에 설치한 Studio는 함께 재생되지 않습니다. 대시보드를 소스에서 직접 빌드한다면
@@ -716,8 +799,10 @@ Add-ons**에 `trpg-table`이 붙었고 캠페인이 보이는지 확인합니다
 - **모델을 고치는 화면이 하나로 모였습니다.** 대시보드의 **모델** 화면이 Observability의 Model
   Routing과 설정 원문, Settings의 Providers & Models와 Routing & Failover를 대신합니다. 옛
   주소는 이어지지 않습니다. `runtime.toml` 원문은 **Settings → Advanced**에서 고칩니다
-  (#62206). TUI에서는 `Ctrl+L`이 여는 모델 화면이 Quotas & Credits와 Failover Lanes 탭,
-  `/lane` 명령, 계정 창(`@`)의 Keeper용 계정을 대신합니다 (#62246, #62249).
+  (#62206). 서버가 도는 동안 편집기로 직접 고쳤으면 모델 화면의 **다시 읽기**를 누르거나
+  `masc setup`을 실행해야 적용됩니다 (#62416). TUI에서는 `Ctrl+L`이 여는 모델 화면이
+  Quotas & Credits와 Failover Lanes 탭, `/lane` 명령, 계정 창(`@`)의 Keeper용 계정을
+  대신합니다 (#62246, #62249).
 - 0.89.0이 MCP `tasks/`로 남긴 일은 0.90.0에서 모르는 일이라고 답합니다. 끝난 일의 결과는
   `.masc/mcp-tasks/<taskId>.json`의 `status.result`에 있으니 필요하면 옮겨 둡니다 (#62345).
 - 화면 이름이 바뀌었습니다. Logs는 「서버 로그」와 「활동 기록」으로 나뉘고, 옛
@@ -1096,6 +1181,8 @@ mv -f "$F.before-orders" "$F"
 - [고치기-링크]로 바꾼 것이 있으면, 링크가 가리키던 옛 폴더도 다른 곳에서 쓰지 않는지
   확인하고 지웁니다.
 - [새로-1]을 실행했다면 `runtime.toml` 옆의 `runtime.toml.before-orders`를 지웁니다.
+- `.masc/tool_usage/` 폴더를 지울 수 있습니다. 0.90.0은 쓰지 않습니다. 도구 호출 기록은 전처럼
+  `.masc/tool_calls`와 `.masc/audit`에 남습니다 (#62227).
 - `.masc/mcp-tasks/`에 0.89.0이 남긴 파일은 필요한 결과를 옮긴 뒤, 이 작업 공간을 쓰는 서버를
   모두 멈추고 지울 수 있습니다. 0.90.0이 남긴 결과도 같은 폴더에 있으면 함께 지워집니다.
   0.90.0도 `taskId`를 준 호출의 결과를 이 폴더에 남기고 스스로 지우지 않습니다. 도구가 돌려준

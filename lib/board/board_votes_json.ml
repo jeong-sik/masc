@@ -28,6 +28,7 @@ let replace_loaded_posts store posts =
   in
   Hashtbl.clear store.posts;
   Hashtbl.clear store.posts_by_turn_ref;
+  Board_content_removal.forget_scan store;
   List.iter (fun (post : post) ->
     let id = Post_id.to_string post.id in
     Hashtbl.replace store.posts id (keep_activity id post);
@@ -43,6 +44,7 @@ let replace_loaded_posts store posts =
 let replace_loaded_comments store comments =
   Hashtbl.clear store.comments;
   Hashtbl.clear store.comments_by_post;
+  Board_content_removal.forget_scan store;
   List.iter (fun (comment : comment) ->
     Hashtbl.replace store.comments (Comment_id.to_string comment.id) comment) comments;
   (* Build [comments_by_post] from the deduplicated [store.comments] table in
@@ -56,6 +58,7 @@ let replace_loaded_comments store comments =
   store.karma_cache <- None
 
 let merge_loaded_comments store comments =
+  Board_content_removal.forget_scan store;
   List.iter (fun (comment : comment) ->
     Hashtbl.replace store.comments (Comment_id.to_string comment.id) comment) comments;
   Hashtbl.clear store.comments_by_post;
@@ -67,6 +70,7 @@ let merge_loaded_comments store comments =
   invalidate_comment_caches store
 
 let merge_loaded_posts store posts =
+  Board_content_removal.forget_scan store;
   List.iter (fun (post : post) ->
     Hashtbl.replace store.posts (Post_id.to_string post.id) post;
     index_post_origin store post) posts;

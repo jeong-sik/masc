@@ -1203,6 +1203,13 @@ end
     The provisional row of a confirmed comment is not a reason either. It goes
     when something else makes the comments due. *)
 
+(** What the sweeper knows about the rows in memory that can expire. *)
+type next_expiry =
+  | Expiry_unscanned
+      (** Rows came from a file since the last scan, so nothing is known. *)
+  | Expires_no_earlier_than of float
+      (** No row expires before this time; [infinity] when no row can. *)
+
 type store = {
   (** Canonical posts observation/refusal/uncertainty, owned by persist_mutex.
       Successful loads and writes advance it. A post in memory can be ahead of
@@ -1235,6 +1242,9 @@ type store = {
       ledger preserves the original cast time. *)
   post_count : int ref;
   mutable last_sweep : float;
+  mutable next_expiry : next_expiry;
+  (** Read and written under [mutex]. Whoever adds a row that can expire
+      lowers it, and whoever replaces the rows from a file resets it. *)
   mutex : Eio.Mutex.t;
   persist_mutex : Eio.Mutex.t;
   mutable karma_cache : ((string * int) list * (string * (string * int) list) list) option;

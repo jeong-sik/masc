@@ -235,6 +235,7 @@ let add_comment_with_audience
                    let post_key = Post_id.to_string pid in
                    let comment_key = Comment_id.to_string comment.id in
                    Hashtbl.add store.comments comment_key comment;
+                   Board_content_removal.note_added store ~expires_at:comment.expires_at;
                    let existing =
                      Hashtbl.find_opt store.comments_by_post post_key
                      |> Option.value ~default:[]

@@ -68,6 +68,32 @@ let expired (store : store) ~now =
   in
   { posts; comments }
 
+let may_have_expired (store : store) ~now =
+  match store.next_expiry with
+  | Expiry_unscanned -> true
+  | Expires_no_earlier_than at -> Float.compare at now < 0
+
+let sooner expires_at earliest =
+  if Float.compare expires_at 0.0 > 0 then Float.min expires_at earliest else earliest
+
+let note_added (store : store) ~expires_at =
+  match store.next_expiry with
+  | Expiry_unscanned -> ()
+  | Expires_no_earlier_than earliest ->
+    store.next_expiry <- Expires_no_earlier_than (sooner expires_at earliest)
+
+let forget_scan (store : store) = store.next_expiry <- Expiry_unscanned
+
+let record_scan (store : store) =
+  let earliest =
+    Hashtbl.fold (fun _ (post : post) acc -> sooner post.expires_at acc) store.posts infinity
+  in
+  let earliest =
+    Hashtbl.fold (fun _ (comment : comment) acc -> sooner comment.expires_at acc)
+      store.comments earliest
+  in
+  store.next_expiry <- Expires_no_earlier_than earliest
+
 let remove_dependents store batch =
   if Ids.is_empty batch.posts && Ids.is_empty batch.comments then 0, 0
   else

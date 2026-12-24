@@ -1445,6 +1445,13 @@ module Rewrites = struct
   include Set.Make (struct type t = file let compare = Stdlib.compare end)
 end
 
+(** What the sweeper knows about the rows in memory that can expire. *)
+type next_expiry =
+  | Expiry_unscanned
+      (** Rows came from a file since the last scan, so nothing is known. *)
+  | Expires_no_earlier_than of float
+      (** No row expires before this time; [infinity] when no row can. *)
+
 type store = {
   (** Canonical posts observation/refusal/uncertainty, owned by persist_mutex.
       Successful loads and writes advance it. A post in memory can be ahead of
@@ -1474,6 +1481,7 @@ type store = {
   vote_log: (string, vote_direction * float) Hashtbl.t;
   post_count: int ref;
   mutable last_sweep: float;
+  mutable next_expiry: next_expiry;
   mutex: Eio.Mutex.t;
   persist_mutex: Eio.Mutex.t;
   (* Phase 2 caches *)

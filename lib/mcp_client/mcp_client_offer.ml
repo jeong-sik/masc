@@ -1,8 +1,8 @@
 (** See mcp_client_offer.mli. *)
 
-type features = { resources : bool; prompts : bool }
+type features = { resources : bool }
 
-let no_features = { resources = false; prompts = false }
+let no_features = { resources = false }
 
 type resource = {
   uri : string;
@@ -15,21 +15,6 @@ type resource = {
 type contents =
   | Text of { uri : string; mime_type : string option; text : string; annotations : Yojson.Safe.t option }
   | Blob of { uri : string; mime_type : string option; base64 : string; annotations : Yojson.Safe.t option }
-
-type prompt_argument = { name : string; description : string option; required : bool }
-
-type prompt = {
-  name : string;
-  title : string option;
-  description : string option;
-  arguments : prompt_argument list;
-}
-
-type role = User | Assistant
-type prompt_message = { role : role; content : Yojson.Safe.t }
-type prompt_result = { description : string option; messages : prompt_message list }
-
-module Prompt_arguments = Map.Make (String)
 
 open Result.Syntax
 
@@ -57,12 +42,13 @@ let optional_string key json =
   | Some _ -> Error (Printf.sprintf "%S is not a string" key)
 
 let features_of_result result =
-  let declared kind =
+  let resources =
     match member "capabilities" result with
-    | Ok (Some caps) -> (match member kind caps with Ok (Some (`Assoc _)) -> true | Ok _ | Error _ -> false)
+    | Ok (Some caps) ->
+      (match member "resources" caps with Ok (Some (`Assoc _)) -> true | Ok _ | Error _ -> false)
     | Ok None | Error _ -> false
   in
-  { resources = declared "resources"; prompts = declared "prompts" }
+  { resources }
 
 let resource_of_json json =
   let* uri = required_string "uri" json in
@@ -98,53 +84,3 @@ let rec read_rows_rev ~read acc = function
   | row :: rest ->
     let* value = read row in
     read_rows_rev ~read (value :: acc) rest
-
-let all read = function
-  | `List rows -> Result.map List.rev (read_rows_rev ~read [] rows)
-  | _ -> Error "not a list"
-
-let prompt_argument_of_json json =
-  let* name = required_string "name" json in
-  let* description = optional_string "description" json in
-  let* required = member "required" json in
-  match required with
-  | None | Some `Null -> Ok { name; description; required = false }
-  | Some (`Bool required) -> Ok { name; description; required }
-  | Some _ -> Error "\"required\" is not a boolean"
-
-let prompt_of_json json =
-  let* name = required_string "name" json in
-  let* title = optional_string "title" json in
-  let* description = optional_string "description" json in
-  let* arguments = member "arguments" json in
-  let* arguments =
-    match arguments with
-    | None | Some `Null -> Ok []
-    | Some rows -> all prompt_argument_of_json rows
-  in
-  Ok { name; title; description; arguments }
-
-let prompt_message_of_json json =
-  let* role = required_string "role" json in
-  let* role =
-    match role with
-    | "user" -> Ok User
-    | "assistant" -> Ok Assistant
-    | other -> Error (Printf.sprintf "role %S is neither user nor assistant" other)
-  in
-  let* content = member "content" json in
-  match content with
-  | Some (`Assoc _ as content) ->
-    let* _kind = required_string "type" content in
-    Ok { role; content }
-  | Some _ | None -> Error "a message has no content object"
-
-let prompt_result_of_json json =
-  let* description = optional_string "description" json in
-  let* messages = member "messages" json in
-  let* messages =
-    match messages with
-    | Some rows -> all prompt_message_of_json rows
-    | None -> Error "\"messages\" is missing"
-  in
-  Ok { description; messages }

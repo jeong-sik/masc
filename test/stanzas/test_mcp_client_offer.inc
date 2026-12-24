@@ -1,4 +1,4 @@
-; mcp_client_offer: resources and prompts read from somebody else's MCP server
+; mcp_client_offer: resources read from somebody else's MCP server
 
 (test
  (name test_mcp_client_offer)

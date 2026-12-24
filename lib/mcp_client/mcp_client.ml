@@ -407,7 +407,7 @@ let listen ~transport ~max_frame_bytes ~resources ~on_closing ~on_event t =
 let rpc_attempt ?discovery_version ?deadline ?(capabilities = `Assoc []) ~extra_headers ~post t ~include_protocol_version ~id ~method_ ~params =
   let name =
     match method_ with
-    | "tools/call" | "prompts/get" -> (match member "name" params with Some (`String name) -> Some name | _ -> None)
+    | "tools/call" -> (match member "name" params with Some (`String name) -> Some name | _ -> None)
     | "resources/read" -> (match member "uri" params with Some (`String uri) -> Some uri | _ -> None)
     | _ -> None
   in
@@ -779,18 +779,16 @@ let list_tools ~post t =
 
 let offers t = t.offers
 
-(* Dropping a resource or prompt would expose a partial answer as complete. *)
+(* Dropping a resource would expose a partial answer as complete. *)
 let read_rows_rev ~method_ ~read acc rows =
   Mcp_client_offer.read_rows_rev ~read acc rows
   |> Result.map_error (fun detail -> malformed (Printf.sprintf "%s: %s" method_ detail))
 
-let list_offers ~post t ~method_ ~key ~read =
-  list_pages ~post ~deadline:(operation_deadline post) t ~method_ ~key
-    ~next_id:(fun () -> Ok (fresh_id t)) ~append:(read_rows_rev ~method_ ~read)
-
 let list_resources ~post t =
-  list_offers ~post t ~method_:"resources/list" ~key:"resources"
-    ~read:Mcp_client_offer.resource_of_json
+  let method_ = "resources/list" in
+  list_pages ~post ~deadline:(operation_deadline post) t ~method_ ~key:"resources"
+    ~next_id:(fun () -> Ok (fresh_id t))
+    ~append:(read_rows_rev ~method_ ~read:Mcp_client_offer.resource_of_json)
 
 let read_resource ~post t ~uri =
   let method_ = "resources/read" in
@@ -801,23 +799,6 @@ let read_resource ~post t ~uri =
   let contents = List.rev rev in
   let* () = check_deadline deadline in
   Ok contents
-
-let list_prompts ~post t =
-  list_offers ~post t ~method_:"prompts/list" ~key:"prompts" ~read:Mcp_client_offer.prompt_of_json
-
-let get_prompt ~post t ~name ~arguments =
-  let method_ = "prompts/get" in
-  let arguments =
-    match Mcp_client_offer.Prompt_arguments.bindings arguments with
-    | [] -> []
-    | bindings -> [ "arguments", `Assoc (List.map (fun (key, value) -> key, `String value) bindings) ]
-  in
-  let* result =
-    ask ~post ~deadline:(operation_deadline post) t ~method_
-      ~params:(`Assoc (("name", `String name) :: arguments))
-  in
-  Mcp_client_offer.prompt_result_of_json result
-  |> Result.map_error (fun detail -> malformed (method_ ^ ": " ^ detail))
 
 (* Text blocks joined; anything else named by its type. A model shown a
    shorter answer than the one that arrived would reason from a gap it

@@ -81,16 +81,16 @@ let awaiting_verification =
     }
 ;;
 
-let write_backlog config tasks =
-  Workspace_backlog.write_backlog
-    config
-    { Masc_domain.tasks
-    ; patchbay_task_inputs = Masc_domain.empty_patchbay_task_inputs; task_creation_receipts = []; task_deletion_receipts = []
-    ; pending_completion_approvals = []; pending_completion_rejections = []; delivered_completion_rejections = []
-    ; last_updated = "2026-09-29T00:00:00Z"
-    ; version = 1
-    }
+let backlog_of tasks =
+  { Masc_domain.tasks
+  ; patchbay_task_inputs = Masc_domain.empty_patchbay_task_inputs; task_creation_receipts = []; task_deletion_receipts = []
+  ; pending_completion_approvals = []; pending_completion_rejections = []; delivered_completion_rejections = []
+  ; last_updated = "2026-09-29T00:00:00Z"
+  ; version = 1
+  }
 ;;
+
+let write_backlog config tasks = Workspace_backlog.write_backlog config (backlog_of tasks)
 
 let write_archive config tasks =
   match Workspace.append_archive_tasks config tasks with
@@ -348,7 +348,11 @@ let test_a_completion_time_the_ledger_cannot_hold_is_an_error () =
 let test_a_blank_assignee_is_unreadable () =
   with_workspace
   @@ fun config ->
-  write_backlog config [ make_task ~id:"task-1" (done_by ~assignee:"  " ()) ];
+  (* [write_backlog] refuses this row, so the file is written directly. *)
+  backlog_of [ make_task ~id:"task-1" (done_by ~assignee:"  " ()) ]
+  |> Masc_domain.backlog_to_yojson
+  |> Yojson.Safe.to_string
+  |> write_file (Workspace_backlog.backlog_path config);
   error_names "blank performer" ~needle:"assignee" (lookups config [ "task-1" ])
 ;;
 

@@ -50,15 +50,17 @@ let inside (config : Workspace.config) path =
   path
 ;;
 
+let backlog_of tasks =
+  { Masc_domain.tasks
+  ; patchbay_task_inputs = Masc_domain.empty_patchbay_task_inputs; task_creation_receipts = []; task_deletion_receipts = []
+  ; pending_completion_approvals = []; pending_completion_rejections = []; delivered_completion_rejections = []
+  ; last_updated = "2026-09-29T00:00:00Z"
+  ; version = 1
+  }
+;;
+
 let write_backlog (config : Workspace.config) tasks =
-  Workspace_backlog.write_backlog
-    config
-    { Masc_domain.tasks
-    ; patchbay_task_inputs = Masc_domain.empty_patchbay_task_inputs; task_creation_receipts = []; task_deletion_receipts = []
-    ; pending_completion_approvals = []; pending_completion_rejections = []; delivered_completion_rejections = []
-    ; last_updated = "2026-09-29T00:00:00Z"
-    ; version = 1
-    }
+  Workspace_backlog.write_backlog config (backlog_of tasks)
 ;;
 
 (* A server's workspace: the Task stores readable, and a Keepers directory. The
@@ -630,7 +632,9 @@ let test_boundary_survives_unreadable_assignee_and_duplicate_task_rows () =
     let assignee = if duplicate then "keeper-a" else "" in
     let boundary = make_task ~id:"task-fragment" (done_by assignee "2026-09-20T01:00:00Z") in
     let rows = if duplicate then [boundary;make_task ~id:"task-fragment" Masc_domain.Todo] else [boundary] in
-    write_backlog config rows;
+    (* [write_backlog] refuses the blank assignee, so the file is written directly. *)
+    Workspace_utils_ops.write_json config (Workspace_backlog.backlog_path config)
+      (Masc_domain.backlog_to_yojson (backlog_of rows));
     seed_payout config ~goal_id:"goal-fragment" ~linked_task_ids:["task-fragment"];
     (match Candle_candidates.drain_once ~now:(fun () -> 1_790_000_000.) config |> ok_or_fail with
      | [Candle_candidates.Held_window {recorded=true;_}] -> ()

@@ -185,8 +185,7 @@ when the game asks.
 
 ## Reading the screen
 
-Bitmap modes (GRAPHIC6 openings and scenes) leave name-table residue:
-`screen_text` there is not OCR of the visible scene. Read the PNG image returned by the attached `masc_msx_screen` tool. The
+In bitmap modes (GRAPHIC6 openings and scenes) `screen_text` is empty. Read the PNG image returned by the attached `masc_msx_screen` tool. The
 Add-on’s `msx-observe` Skill explains how to preserve the captured frame
 and report uncertain text.
 

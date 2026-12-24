@@ -125,7 +125,8 @@ Accept or decline with `radio_panel_reply` for that `ask_id`. Acceptance require
 A relief invitation covers one break. The presenter keeps the shift.
 `radio_inbox.standby_offers` identifies current offers for the notified channel
 with the programme, topic, presenter, `remaining_seconds` and `expires_at`.
-Compare `last_host_line.ended_at` with the `ends_at` of finished panel turns.
+Call `radio_inbox(include_history=true)` to also get `last_host_line` and
+`previous_relief`. Compare `last_host_line.ended_at` with the `ends_at` of finished panel turns.
 The presenter may already have moved on, or a guest may have answered since.
 When `previous_relief` is present, read your last aired words and check
 `primary_spoke_since`. Build on what was said or decline if you have nothing to add.

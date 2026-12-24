@@ -12,7 +12,7 @@
 | 탭을 조작했다 | open_tab 전후 목록, 실제 id, 특정 탭 close 뒤 남은 목록 |
 | 화면을 판독했다 | 캡처 artifact와 그 artifact를 사용한 이미지 분석 호출 |
 | 파일을 전송했다 | 실제 입력 파일과 수신 파일의 바이트·해시, 제출 호출과 수신 시점 |
-| Space를 끝냈다 | `finish_space` 영수증과 그 뒤 `list_spaces`의 Space 목록 |
+| Space를 끝냈다 | `finish_space` 영수증, 그 뒤 다른 ego 연결에서 읽은 `list_spaces`의 Space 목록(끝낸 연결은 `space_status`에만 답한다) |
 
 실측에서는 source commit·실행 파일 hash·runtime instance를 기록하고 도중 변경을
 구분한다. model tool call의 시작·종료·실제 인자·오류·artifact를 연결한다.
@@ -23,9 +23,9 @@ screenshot 호출은 모델이 한 것만 세고, 운영자의 별도 HTTP 캡�
 수정된 조건에서 필요한 부분을 다시 확인한다. 같은 입력의 반복은 실패 수만 늘린다.
 실행하지 않은 단계는 실패 원인과 함께 미완료로 남긴다.
 
-## TUI와 이미지
+## 이미지
 
-브라우저 PNG, Keeper artifact, TUI가 내보낸 이미지 bytes를 해시로 연결할 수 있다.
+브라우저 PNG와 Keeper artifact를 해시로 연결할 수 있다.
 실제 PTY의 이미지 프로토콜 출력 검증과 물리 터미널 화면의 렌더링 검증은 별개다.
 어느 것을 어느 터미널에서 측정했는지 명시한다. 결과는 그 터미널에만 해당한다.
 

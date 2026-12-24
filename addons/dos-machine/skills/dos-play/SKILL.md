@@ -131,7 +131,8 @@ With no machine loaded (after an eject, or after a restart with no
 what the two autosave slots hold: `autosave` and `previous_autosave` in the
 result, each with the program, steps, who saved it, when, and a `resume`
 command. A file that is there but cannot be read shows as `unreadable` with the
-reason. Read the fields and call `masc_dos_restore` yourself when you want a
+reason. An `autosave` that failed to restore at start carries
+`restore_failed_at_start` with the reason instead of `resume`. Read the fields and call `masc_dos_restore` yourself when you want a
 slot back.
 
 There are two lane-owned slots. `autosave` is the machine's latest state.

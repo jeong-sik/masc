@@ -25,10 +25,10 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 |---|---|---|
 | **허용** | 인라인 `<style>`, CSS 변수·Grid/Flexbox, `:checked` 라디오 탭, `<details>/<summary>` | 스크립트 없이 반응형 레이아웃과 접이식/탭 인터랙션을 제공한다 |
 | **허용** | 인라인 `<svg viewBox="...">`, `<figure data-masc-chart="column\|bar\|line\|pie">` | 인라인 `<svg>`는 선명한 벡터로 그려진다. `data-masc-chart` 표는 대시보드 프리뷰와 다운로드에서 자동 SVG 차트로 합성되고, 공유 링크에서는 표로 보인다 (Word/HWPX 편집 차트 내보내기는 Markdown 초안 전용) |
-| **허용** | `/api/v1/attachments/att_<sha256>` (`<img src>`) | 대시보드가 인증된 워크스페이스 이미지를 인라인 `data:` URI로 사전 주입한다 |
+| **허용** | `/api/v1/attachments/att_<sha256>` (`<img src>`) | 대시보드가 인증된 워크스페이스 이미지를 인라인 `data:` URI로 사전 주입한다. 공유 링크는 주입하지 않아 그 자리가 빈다 |
 | **차단** | `<script>`, 인라인 `on*` 핸들러, `<canvas>` JS 렌더링, `<form>` 제출, 대시보드 API 직접 호출 | `sandbox=""`가 스크립트 실행·폼·동일 출처(인증 쿠키) 접근을 차단한다 |
 | **금지** | `<a href="#...">` 문서 내 앵커 목차·점프 링크 | `srcdoc` iframe은 프래그먼트 URL(`#...`)을 부모 대시보드 URL 기준으로 해석해 `about:srcdoc`을 벗어나 프리뷰를 비워 버린다. 섹션 전환에는 `<details>/<summary>` 아코디언이나 순수 CSS `:checked` 라디오 탭을 쓴다 |
-| **금지** | 외부 CDN `<link rel="stylesheet">`/`<script>`/`@import`/웹폰트/외부 이미지 URL | `sandbox=""`는 스크립트·폼·동일 출처 접근만 막으며 별도 CSP가 없으면 `<img>`·`<link rel="stylesheet">`·외부 웹폰트 요청은 차단되지 않는다. 뷰어 브라우저가 제3자 요청을 보내지 않도록 외부 URL을 넣지 않는다 |
+| **금지** | 외부 CDN `<link rel="stylesheet">`/`<script>`/`@import`/웹폰트/외부 이미지 URL | 대시보드와 공유 링크의 CSP가 외부 요청을 막아 그 자리가 비어 보인다. 내려받아 연 파일에는 이 CSP가 없어 제3자 요청이 나간다 |
 
 ## 2. MASC 파운데이션 디자인 시스템 (`@layer masc-foundation`)
 
@@ -65,25 +65,11 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 | `.masc-code-block` | 제목 표시줄이 있는 코드·증명 블록 | `.masc-code-head` + `.masc-code-lang` + `<pre><code>` |
 | `<div role="region">` | 넓은 표를 감싸는 가로 스크롤 칸. 안의 셀은 단어를 중간에서 자르지 않는다 | `<div role="region" tabindex="0" aria-label="…"><table>…</table></div>` |
 
-### 원본만 쓰이는 곳 대비 & 옵트아웃
+### 켜고 끄기
 
-대시보드와 공유 링크가 주입하는 스타일시트는 맨 앞에서 `@layer masc-fallback, masc-foundation;` 순서를 선언한다.
-우선순위는 **`@layer masc-fallback` < `@layer masc-foundation` < 레이어 없는 일반 `<style>`** 순서로 높아진다.
-
-- **원본 HTML fallback**: 「본문 복사」로 원본을 다른 곳에 붙일 때를 위해 `:root` 기본값을 넣으려면 반드시 `@layer masc-fallback` 안에 넣는다. 레이어 없이 `:root { --bg-0: ... }`를 쓰면 CSS Cascade Layers 규칙상 대시보드의 라이트·세피아·프리셋 테마를 덮어써 버린다.
-- **명시적 옵트인·옵트아웃**: 자체 색을 일부 쓰면서도 실시간 MASC 다크/라이트·프리셋 추적을 명시적으로 켜려면 `<html lang="ko" data-masc-foundation="on">`을 선언하고, 파운데이션 일부만 바꾸려면 일반(unlayered) `<style>` 규칙을 쓴다(옵트인 없이 자체 색상만 지정한 문서는 색상 보존 모드로 렌더링되어 라이트 차트 카드 fallback 토큰만 받는다). 파운데이션 주입 자체를 끄려면 루트에 `<html lang="ko" data-masc-foundation="off">`를 선언한다(원본 HTML을 수정 없이 그대로 반환하므로 파운데이션 CSS 주입과 `data-masc-chart` 자동 SVG 합성이 **모두** 비활성화된다).
-
-```html
-<style>
-  @layer masc-fallback {
-    :root {
-      --bg-0: #151922; --bg-1: #1c222e; --bg-2: #242b3a;
-      --fg-1: #eef2f7; --fg-2: #c5cedb; --fg-3: #95a2b8;
-      --line-1: #313a4b; --brass-1: #d4a14a; --ok: #45b87a; --err: #e06458;
-    }
-  }
-</style>
-```
+- 자체 색을 일부 쓰면서 테마도 따라가려면 `<html lang="ko" data-masc-foundation="on">` 을 선언한다.
+- `:root` 에 토큰 기본값을 레이어 없이 쓰면 대시보드 테마를 덮어쓴다. `@layer masc-fallback` 안에 넣는다.
+- 주입을 끄거나 원본을 다른 곳에 붙일 문서를 만들 때는 `references/foundation-opt-in-and-out.md` 를 읽는다.
 
 ## 3. 표현 대상별 시각 구조 선택표 (8가지 아키타입)
 
@@ -104,53 +90,6 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 - `<svg>`에 `fill`을 지정하지 않은 채 `<text>`의 `fill`도 생략하지 않는다. 모든 `<text>`/`<tspan>`에 `fill="var(--fg-1)"`(보조 라벨은 `fill="var(--fg-2)"` 또는 `fill="var(--fg-3)"`)를 명시한다.
 - 루트 `<svg fill="none">`을 두어 내부 `<text>`가 투명하게 사라지게 하지 않는다. 윤곽선만 필요한 도형에는 각 `<circle>`/`<path>`/`<rect>`에 `fill="none"`을 준다.
 - 다크·투명 표면 위에 `#000`/`#111`/`#222`/`#333`/`black` 같은 어두운 고정 색을 쓰지 않는다. 밝은 배경판 `<rect fill="#ffffff">` 위가 아닌 한 항상 `currentColor` 또는 `var(--fg-*)`를 사용한다.
-
-### 아키타입 #8 최소 예시 (형식 증명 · FSM · 성질 표)
-
-```html
-<!DOCTYPE html>
-<html lang="ko" data-masc-foundation="on">
-<head><meta charset="utf-8"><title>이항 관계와 상태 전이</title></head>
-<body>
-  <main class="masc-doc">
-    <section class="masc-section">
-      <h2>정의와 증명 스케치</h2>
-      <p>이항 관계 <code>leR</code>는 반사성·추이성을 만족하는 전이 닫힘이다.</p>
-      <div class="masc-code-block">
-        <div class="masc-code-head">
-          <span>Rocq 예시</span>
-          <span class="masc-code-lang">rocq</span>
-        </div>
-        <pre><code class="language-rocq">Theorem leR_refl : forall n : nat, leR n n.
-Proof. intros n. constructor. Qed.</code></pre>
-      </div>
-    </section>
-    <section class="masc-section">
-      <h2>상태 전이 도해</h2>
-      <div class="masc-diagram">
-        <svg viewBox="0 0 420 96" role="img" aria-label="짝수와 홀수 상태 전이">
-          <circle cx="110" cy="48" r="30" fill="none" stroke="var(--brass-1)" stroke-width="2"/>
-          <text x="110" y="53" text-anchor="middle" fill="var(--fg-1)" font-size="13">짝수 (Even)</text>
-          <circle cx="310" cy="48" r="30" fill="none" stroke="var(--info)" stroke-width="2"/>
-          <text x="310" y="53" text-anchor="middle" fill="var(--fg-1)" font-size="13">홀수 (Odd)</text>
-          <line x1="142" y1="42" x2="278" y2="42" stroke="var(--fg-2)" stroke-width="1.5"/>
-          <text x="210" y="34" text-anchor="middle" fill="var(--fg-2)" font-size="11">succ (+1)</text>
-        </svg>
-      </div>
-      <div role="region" tabindex="0" aria-label="성질 및 전이 요약">
-        <table>
-          <thead><tr><th>항목</th><th>입력 상태</th><th>전이</th><th>성질</th></tr></thead>
-          <tbody>
-            <tr><td><code>S_even</code></td><td><code>Even n</code></td><td><code>Odd (S n)</code></td><td>홀짝 교대</td></tr>
-            <tr><td><code>leR_refl</code></td><td><code>n : nat</code></td><td><code>leR n n</code></td><td>반사성</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-  </main>
-</body>
-</html>
-```
 
 ## 4. `data-masc-chart` 표 규격 (대시보드 프리뷰·다운로드)
 
@@ -174,91 +113,11 @@ Proof. intros n. constructor. Qed.</code></pre>
 - 루트 `<html>`에 `data-masc-foundation="off"`가 설정되어 있으면 파운데이션 CSS와 함께 `data-masc-chart` 자동 SVG 합성도 비활성화된다.
 - `data-masc-chart` 자동 차트 합성은 대시보드 프리뷰와 다운로드에서만 일어난다. 공유 링크에서는 표 그대로 보인다(Word/HWPX 내보내기는 Markdown 초안에만 적용된다).
 
-## 5. 바로 응용하는 조합 예시
+## 5. 완성 예시
 
-```html
-<!DOCTYPE html>
-<html lang="ko" data-masc-foundation="on">
-<head>
-  <meta charset="utf-8">
-  <title>릴리스 검증 보고</title>
-  <style>
-    @layer masc-fallback {
-      :root {
-        --bg-0: #151922; --bg-1: #1c222e; --bg-2: #242b3a;
-        --fg-1: #eef2f7; --fg-2: #c5cedb; --fg-3: #95a2b8;
-        --line-1: #313a4b; --line-2: #414d63;
-        --brass-1: #d4a14a; --brass-soft: rgba(212, 161, 74, 0.14); --brass-border: rgba(212, 161, 74, 0.36);
-        --ok: #45b87a; --ok-soft: rgba(69, 184, 122, 0.14); --ok-border: rgba(69, 184, 122, 0.36);
-        --err: #e06458;
-      }
-    }
-  </style>
-</head>
-<body>
-  <main class="masc-doc">
-    <section class="masc-hero">
-      <span class="masc-eyebrow">Release Verification</span>
-      <h1>게이트웨이 p95 지연 개선 결과</h1>
-      <p class="masc-subtitle">커넥션 풀 조정 후 피크 구간 지연과 오류율을 비교했다.</p>
-      <div class="masc-meta">
-        <span class="masc-badge" data-tone="ok">PASS</span>
-        <span class="mono">rev 2 · 2026-12-08</span>
-      </div>
-    </section>
-
-    <section class="masc-grid" data-cols="3">
-      <article class="masc-kpi">
-        <span class="masc-kpi-label">p95 응답시간</span>
-        <span class="masc-kpi-value tnum">142 ms</span>
-        <span class="masc-kpi-delta" data-tone="ok">-38% vs 이전</span>
-      </article>
-      <article class="masc-kpi">
-        <span class="masc-kpi-label">오류율</span>
-        <span class="masc-kpi-value tnum">0.12%</span>
-        <span class="masc-kpi-delta" data-tone="ok">-0.41%p</span>
-      </article>
-      <article class="masc-kpi">
-        <span class="masc-kpi-label">목표 달성률</span>
-        <span class="masc-kpi-value tnum">94%</span>
-        <div class="masc-bar"><div class="masc-bar-fill" data-tone="ok" style="--fill: 94%"></div></div>
-      </article>
-    </section>
-
-    <section class="masc-section">
-      <h2>요청 경로 구조</h2>
-      <div class="masc-diagram">
-        <svg viewBox="0 0 640 120" role="img" aria-label="클라이언트에서 워커까지 요청 흐름">
-          <defs>
-            <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--fg-3)"/>
-            </marker>
-          </defs>
-          <rect x="20" y="34" width="150" height="52" rx="8" fill="var(--bg-2)" stroke="var(--line-2)"/>
-          <text x="95" y="65" text-anchor="middle" fill="var(--fg-1)" font-size="13">Client</text>
-          <line x1="170" y1="60" x2="238" y2="60" stroke="var(--fg-3)" stroke-width="1.5" marker-end="url(#arr)"/>
-          <rect x="245" y="34" width="160" height="52" rx="8" fill="var(--brass-soft)" stroke="var(--brass-border)"/>
-          <text x="325" y="65" text-anchor="middle" fill="var(--fg-1)" font-size="13">Pooled Gateway</text>
-          <line x1="405" y1="60" x2="473" y2="60" stroke="var(--fg-3)" stroke-width="1.5" marker-end="url(#arr)"/>
-          <rect x="480" y="34" width="140" height="52" rx="8" fill="var(--ok-soft)" stroke="var(--ok-border)"/>
-          <text x="550" y="65" text-anchor="middle" fill="var(--fg-1)" font-size="13">Worker Pool</text>
-        </svg>
-      </div>
-    </section>
-
-    <figure data-masc-chart="line">
-      <figcaption>시간대별 p95 지연 (ms)</figcaption>
-      <table>
-        <tr><th>항목</th><th>적용 전</th><th>적용 후</th></tr>
-        <tr><td>09:00</td><td>210</td><td>135</td></tr>
-        <tr><td>12:00</td><td>265</td><td>150</td></tr>
-        <tr><td>18:00</td><td>230</td><td>142</td></tr>
-      </table>
-    </figure>
-  </main>
-</body>
-</html>
-```
+`references/examples.md` 에 그대로 게시할 수 있는 문서 두 개가 있다. 하나는 지표 카드·구조도·차트를 담은 보고서,
+하나는 형식 증명·상태 전이·성질 표를 담은 문서다. 처음부터 쓰기보다 가까운 쪽을 고쳐 쓴다.
+`keeper_skill` 을 이 스킬과 같은 `identity` 에 `file` 을 더해 부르면 온다.
 
 ## 6. 안티패턴 체크리스트
 

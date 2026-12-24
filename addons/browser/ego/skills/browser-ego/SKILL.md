@@ -5,11 +5,11 @@ description: "Operates an ego lite task space: reads pages through snapshots and
 
 For assigned Task work, first call `BrowserTabs {}` without `mode`, `lane` or
 `clientId`. Automatic initial discovery consults the current Task's Goal binding
-when present. Retain the returned `browserSelection.lane` and `clientId` for
-subsequent calls, and preserve `browserGoal` when returned. `BrowserTabs`
+when present. Retain the returned `browserSelection.clientId` for subsequent
+calls and leave `lane` out; BrowserInteract and BrowserGoto refuse it. Preserve `browserGoal` when returned. `BrowserTabs`
 `mode = "connections"` is global connection diagnostics; it does not select the
 current Task's Goal. Never pick its first listed client as a substitute for
-Task-aware discovery. An intentional advanced `lane`/`clientId` override selects
+Task-aware discovery. An intentional `clientId` override selects
 that browser instead of consulting the Task's Goal.
 
 When the selected client's transport is `ego_task_space`, start with
@@ -55,13 +55,13 @@ returns a receipt. Its no-dialog receipt settles the command, while
 application drop acceptance still requires observation.
 
 Uploads use `BrowserAct` `action = "upload"` on the live ego connection
-(`lane = "live"` with its observed `clientId`) and the observed `tabId`. The
+(its observed `clientId`) and the observed `tabId`. The
 host must first authorize and snapshot the requested files through the
 Keeper's file-read context. A raw path is not that authority. Never invent an
 `uploadId` or reuse a grant from another call.
 
-For Ego downloads, read `page.downloads` with the observed live client and tab
-ID, or use BrowserRead with `mode = "downloads"`. Read completed files only when
+For Ego downloads, use BrowserRead `mode = "downloads"` with the observed
+`clientId` and `tabId`. Read completed files only when
 their row contains a finalized artifact; invoke its returned
 `keeper_artifact_read` reader and arguments. Completion without that reference
 does not prove that bytes were retained. Pending or failed downloads are not
@@ -91,7 +91,7 @@ An interrupted save has no completed artifact. Registry recovery after SDK
 process/worker replacement is not implemented; retained files alone are not
 proof of completion or permission to adopt them.
 
-To inspect who owns the already bound Ego Space, send `page.act` with
+To inspect who owns the already bound Ego Space, call `BrowserAct` with
 `{"action":"space_status"}` on that exact live client. It reads native Space
 metadata only, even when delegated to the operator, without Page calls, claim
 or takeover. The receipt carries current SDK name/ownership and `observedAt`;
@@ -116,7 +116,7 @@ then use an adopted native Page without changing its origin.
 
 A Profile holds the sign-ins; a Space is a set of tabs inside one Profile. A
 name the operator gives may be either, and the connection list shows only the
-Spaces that have a connection. To read the whole browser, send `page.act` with
+Spaces that have a connection. To read the whole browser, call `BrowserAct` with
 `{"action":"list_spaces"}` on an ego client of that browser; it is answered
 also while the operator holds that client's Space. It answers `profiles`
 (`id`, `name`, `isDefault`) and `spaces` (`id`, `name`, `ownership`,

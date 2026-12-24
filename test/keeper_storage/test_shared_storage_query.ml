@@ -812,7 +812,7 @@ let test_audit_logging ~base_path (_query : query) =
     "shared" (Json.member "target" preset_event |> Json.to_string);
   let register_entry =
     List.find (fun (e : Rows.row) ->
-      Rows.has_action (Audit.Custom "shared_storage_register") e
+      Rows.has_action Audit.(Shared_storage Register) e
       && Json.member "backend" e.details = `String "s3"
       && e.outcome = Audit.Success) entries
   in
@@ -826,7 +826,7 @@ let test_audit_logging ~base_path (_query : query) =
        (Json.member "summary" reg_event |> Json.to_string));
   let keeper_read =
     List.find (fun (e : Rows.row) ->
-      Rows.has_action (Audit.Custom "shared_storage_transfer") e
+      Rows.has_action Audit.(Shared_storage Transfer) e
       && String.equal e.agent_id "audit-keeper"
       && e.outcome = Audit.Success) entries
   in
@@ -836,7 +836,7 @@ let test_audit_logging ~base_path (_query : query) =
      && Json.member "direction" keeper_read.details = `String "from_storage");
   let keeper_deferred =
     List.exists (fun (e : Rows.row) ->
-      Rows.has_action (Audit.Custom "shared_storage_transfer") e
+      Rows.has_action Audit.(Shared_storage Transfer) e
       && String.equal e.agent_id "audit-keeper"
       && Json.member "write_status" e.details = `String "deferred"
       && e.outcome = Audit.Failure "sandbox_write_deferred") entries
@@ -845,14 +845,14 @@ let test_audit_logging ~base_path (_query : query) =
     keeper_deferred;
   let keeper_denied =
     List.exists (fun (e : Rows.row) ->
-      Rows.has_action (Audit.Custom "shared_storage_transfer") e
+      Rows.has_action Audit.(Shared_storage Transfer) e
       && String.equal e.agent_id "audit-keeper"
       && e.outcome = Audit.Failure "not_allowed") entries
   in
   Alcotest.(check bool) "denied keeper write is audited as Failure not_allowed" true keeper_denied;
   let lane_write =
     List.exists (fun (e : Rows.row) ->
-      Rows.has_action (Audit.Custom "shared_storage_transfer") e
+      Rows.has_action Audit.(Shared_storage Transfer) e
       && String.equal e.agent_id "lane:worker-1"
       && e.outcome = Audit.Success) entries
   in

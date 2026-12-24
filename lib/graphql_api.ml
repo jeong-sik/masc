@@ -28,40 +28,6 @@ type http_response = {
   has_errors : bool;
 }
 
-type cache_ready_state = Cache_stats_types.cache_ready_state =
-  | Cache_fresh
-  | Cache_stale
-  | Cache_expired
-
-type cache_entry_stat = Cache_stats_types.cache_entry_stat =
-  | Cache_ready_entry of {
-      key : string;
-      state : cache_ready_state;
-      ttl_remaining_ms : int;
-      stale_remaining_ms : int;
-    }
-  | Cache_computing_entry of {
-      key : string;
-      computing_for_ms : int;
-      has_stale_fallback : bool;
-    }
-
-type cache_stats_snapshot = Cache_stats_types.cache_stats_snapshot = {
-  entries : int;
-  fresh : int;
-  stale : int;
-  expired : int;
-  computing : int;
-  max_entries : int;
-  hits_total : int;
-  misses_total : int;
-  hit_ratio : float;
-  timeout_circuit_open : int;
-  timeout_circuit_tracked : int;
-  entries_truncated_to : int;
-  entry_details : cache_entry_stat list;
-}
-
 let max_query_depth = Graphql_schema_meta.max_query_depth
 let planning_cache_ttl_s = 60.0
 let harness_health_cache_ttl_s = 60.0
@@ -106,7 +72,6 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "mcpClients", Holds Masc_domain.CanReadState)
   ; ("Query", "repositories", Holds Masc_domain.CanReadState)
   ; ("Query", "workspaceMemoryLedger", Holds Masc_domain.CanReadState)
-  ; ("Query", "cacheStats", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeResolved", Holds Masc_domain.CanReadState)
   (* The accounts, their logins and the limits they have used, as
      runtimeAccounts is. *)
@@ -471,11 +436,6 @@ let graphql_mcp_client_source_name = function
   | Gmcs_workspace_state -> "WORKSPACE_STATE"
   | Gmcs_keeper_registry -> "KEEPER_REGISTRY"
 
-let cache_ready_state_name = function
-  | Cache_fresh -> "FRESH"
-  | Cache_stale -> "STALE"
-  | Cache_expired -> "EXPIRED"
-
 type task_loop_window =
   | Tlw_day
   | Tlw_week
@@ -791,7 +751,6 @@ type live_ctx = {
   workspace_config : Workspace_utils.config;
   candle_request : Graphql_candle.request;
   caller : Auth_gate.authenticated;
-  read_cache_stats : (unit -> cache_stats_snapshot) option;
   (* The cost window over the workspace's Keepers, for a window the caller
      named in minutes. [None] when the entry point did not supply one; a field
      that reads it then fails instead of answering no Keepers. The reader
@@ -1337,7 +1296,7 @@ let project_goal_activity config goal_links_lookup =
       in
       Ok lookup
 
-let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
+let make_live_ctx ~(config : Workspace_utils.config) ~caller
     ?keeper_costs ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
     ?(keeper_turn_census = Server_keeper_waiting_inventory.keeper_turns_by_name)
     ?board_reader ?reads_attachment ?authz_state
@@ -1362,7 +1321,6 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       workspace_config = config;
       candle_request = Graphql_candle.create_request config;
       caller;
-      read_cache_stats;
       keeper_costs;
       runtime_probe;
       tool_series;
@@ -7701,93 +7659,6 @@ let read_board_hearths (live : live_ctx) =
           (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
                Board_dispatch.list_hearths ~reader ()))
 
-let dashboard_cache_ready_state_typ =
-  Schema.enum "DashboardCacheReadyState"
-    ~values:
-      (List.map
-         (fun v -> Schema.enum_value (cache_ready_state_name v) ~value:v)
-         Cache_stats_types.all_of_cache_ready_state)
-
-let dashboard_cache_ready_entry_typ =
-  Schema.obj "DashboardCacheReadyEntry"
-    ~fields:
-      [ Schema.field "key"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (key, _, _, _) -> key)
-      ; Schema.field "state"
-          ~typ:(Schema.non_null dashboard_cache_ready_state_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (_, state, _, _) -> state)
-      ; Schema.field "ttlRemainingMs"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (_, _, ttl_remaining_ms, _) -> ttl_remaining_ms)
-      ; Schema.field "staleRemainingMs"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (_, _, _, stale_remaining_ms) -> stale_remaining_ms)
-      ]
-
-let dashboard_cache_computing_entry_typ =
-  Schema.obj "DashboardCacheComputingEntry"
-    ~fields:
-      [ Schema.field "key"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (key, _, _) -> key)
-      ; Schema.field "computingForMs"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (_, computing_for_ms, _) -> computing_for_ms)
-      ; Schema.field "hasStaleFallback"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (_, _, has_stale_fallback) -> has_stale_fallback)
-      ]
-
-let dashboard_cache_entry_typ :
-    (ctx, [ `DashboardCacheEntry ]) Schema.abstract_typ =
-  Schema.union "DashboardCacheEntry"
-
-let cache_entry_as_ready =
-  Schema.add_type dashboard_cache_entry_typ dashboard_cache_ready_entry_typ
-
-let cache_entry_as_computing =
-  Schema.add_type dashboard_cache_entry_typ dashboard_cache_computing_entry_typ
-
-let wrap_cache_entry = function
-  | Cache_ready_entry { key; state; ttl_remaining_ms; stale_remaining_ms } ->
-      cache_entry_as_ready (key, state, ttl_remaining_ms, stale_remaining_ms)
-  | Cache_computing_entry { key; computing_for_ms; has_stale_fallback } ->
-      cache_entry_as_computing (key, computing_for_ms, has_stale_fallback)
-
-let cache_entry_key = function
-  | Cache_ready_entry { key; _ } -> key
-  | Cache_computing_entry { key; _ } -> key
-
-let dashboard_cache_entry_key_codec :
-    string Graphql_relay_connection.key_codec =
-  {
-    prefix = "DashboardCacheEntry";
-    encode_key = Fun.id;
-    decode_key =
-      (fun raw ->
-        if String.length raw = 0 then
-          Error "Empty DashboardCacheEntry cursor key"
-        else Ok raw);
-    equal_key = String.equal;
-    compare_key = String.compare;
-  }
-
-let dashboard_cache_entry_connection_typ =
-  make_connection_typ ~prefix:"DashboardCacheEntry"
-    ~total_count_doc:
-      "Count of cache entries in this snapshot's truncated detail window (at \
-       most DashboardCacheStats.entriesTruncatedTo), not the full \
-       DashboardCacheStats.entries store total."
-    dashboard_cache_entry_typ
-
 (* ------------------------------------------------------------------------- *)
 (* Prompt catalog: every registered prompt with the text it resolves to       *)
 (* ------------------------------------------------------------------------- *)
@@ -7987,76 +7858,6 @@ let prompt_catalog_typ =
             (Schema.non_null (Schema.list (Schema.non_null prompt_held_back_typ)))
           ~args:Arg.[]
           ~resolve:(fun _ (c : prompt_catalog) -> c.pc_held_back)
-      ]
-
-let dashboard_cache_stats_typ =
-  Schema.obj "DashboardCacheStats"
-    ~fields:
-      [ Schema.field "entries"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.entries)
-      ; Schema.field "fresh"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.fresh)
-      ; Schema.field "stale"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.stale)
-      ; Schema.field "expired"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.expired)
-      ; Schema.field "computing"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.computing)
-      ; Schema.field "maxEntries"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.max_entries)
-      ; Schema.field "hitsTotal"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.hits_total)
-      ; Schema.field "missesTotal"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.misses_total)
-      ; Schema.field "hitRatio"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.hit_ratio)
-      ; Schema.field "timeoutCircuitOpen"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.timeout_circuit_open)
-      ; Schema.field "timeoutCircuitTracked"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.timeout_circuit_tracked)
-      ; Schema.field "entriesTruncatedTo"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.entries_truncated_to)
-      ; Schema.field "entryDetails"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null dashboard_cache_entry_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : cache_stats_snapshot) ->
-            List.map wrap_cache_entry s.entry_details)
-      ; keyset_connection_field
-          ~doc:
-            "Relay cursor connection over the snapshot's truncated cache entry \
-             window (up to entriesTruncatedTo), sorted canonically by \
-             ascending cache key with keyset cursors; totalCount reflects the \
-             truncated window, not DashboardCacheStats.entries."
-          ~name:"entriesConnection" ~codec:dashboard_cache_entry_key_codec
-          ~key_of:cache_entry_key ~map_node:wrap_cache_entry
-          ~conn_typ:dashboard_cache_entry_connection_typ
-          ~items:(fun (s : cache_stats_snapshot) -> s.entry_details)
       ]
 
 let runtime_media_overrides_typ =
@@ -16299,20 +16100,6 @@ let execution =
                          ; arr_record_errors =
                              List.length inventory.record_errors
                          })))
-    ; Schema.io_field "cacheStats"
-        ~typ:(Schema.non_null dashboard_cache_stats_typ)
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match authorize_entry info.ctx ~parent:"Query" ~field:"cacheStats" with
-          | Error msg -> Error msg
-          | Ok live ->
-              (* Reads the in-memory Dashboard_cache snapshot; no file is read. *)
-              (match live.read_cache_stats with
-               | Some read -> Ok (read ())
-               | None ->
-                   Error
-                     (Gql_field_error.Failed
-                        "Dashboard cache stats reader is not configured")))
     ; Schema.io_field "runtimeResolved"
         ~typ:(Schema.non_null runtime_resolved_typ)
         ~args:Arg.[]
@@ -18131,7 +17918,7 @@ let observe_usage ~started ~client ~document_id ~query ~operation_name ~raw_vars
           usage_document_id = document_id;
         }
 
-let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
+let handle_query_http ~config ~caller ?keeper_costs ?runtime_probe
     ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ?document_id ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
     http_response =
@@ -18202,7 +17989,7 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
                      }
                  | None ->
                      let ctx =
-                       make_live_ctx ~config ~caller ?read_cache_stats
+                       make_live_ctx ~config ~caller
                          ?keeper_costs ?runtime_probe ?tool_series
                          ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader
                          ?reads_attachment ?authz_state ?observer_instance_id ()
@@ -18273,11 +18060,11 @@ let response_of_http (r : http_response) : response =
   in
   { status = r.http_status; body }
 
-let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
+let handle_query ~config ~caller ?keeper_costs ?runtime_probe
     ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?allow_mutations ?variables_json ?operation_name ~query () :
     response =
-  handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
+  handle_query_http ~config ~caller ?keeper_costs ?runtime_probe
     ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?allow_mutations ?variables_json ?operation_name ~query ()
   |> response_of_http
@@ -18289,7 +18076,7 @@ let string_member fields name =
   | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _) ->
       Error (Printf.sprintf "Field %S must be a string" name)
 
-let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
+let handle_request_http ~config ~caller ?keeper_costs
     ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client
     ~find_document body_str : http_response =
@@ -18326,17 +18113,17 @@ let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
                 error_http_response `Bad_request msg
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
-                handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs
+                handle_query_http ~config ~caller ?keeper_costs
                   ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ?document_id:(document_id_of document) ~allow_mutations:true ?variables_json ?operation_name ~query
                   ()))
   | Ok _ ->
       error_http_response `Bad_request "Request body must be a JSON object"
 
-let handle_request ~config ~caller ?read_cache_stats ?keeper_costs
+let handle_request ~config ~caller ?keeper_costs
     ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ~find_document body_str :
     response =
-  handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
+  handle_request_http ~config ~caller ?keeper_costs
     ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ~find_document body_str
   |> response_of_http

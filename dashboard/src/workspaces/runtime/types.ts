@@ -461,37 +461,6 @@ export interface LaneAddonAsksResponse {
   readonly asks: readonly LaneAddonAskRow[]
 }
 
-export interface CacheStatsPayload {
-  readonly entries: number
-  readonly fresh: number
-  readonly stale: number
-  readonly expired: number
-  readonly ready_fresh: number
-  readonly ready_stale: number
-  readonly computing: number
-  readonly max_entries: number
-  readonly hits_total: number
-  readonly misses_total: number
-  readonly hit_ratio: number
-  readonly timeout_circuit_open: number
-  readonly timeout_circuit_tracked: number
-  readonly entries_truncated_to: number
-  readonly entry_details: readonly (
-    | {
-        readonly key: string
-        readonly kind: 'fresh' | 'stale' | 'expired'
-        readonly ttl_remaining_ms: number
-        readonly stale_remaining_ms: number
-      }
-    | {
-        readonly key: string
-        readonly kind: 'computing'
-        readonly computing_for_ms: number
-        readonly has_stale_fallback: boolean
-      }
-  )[]
-}
-
 export type ModelMetricsCachedInput = CachedInputMetric
 
 export interface ModelMetricsBucket {

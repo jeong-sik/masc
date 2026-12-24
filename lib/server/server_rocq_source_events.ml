@@ -31,9 +31,9 @@ let owns worker publication =
    successor acquired the slot, so do not retry against that successor. *)
 let publish worker coverage =
   let observed = Atomic.get state in
-  match Runtime_concurrency_laws.settle_slot (owns worker observed) (Published coverage) with
-  | Preserve | Evict -> None
-  | Install coverage ->
+  match Runtime_concurrency_laws.publish_while_current (owns worker observed) coverage with
+  | None -> None
+  | Some coverage ->
     let owner = match coverage with
       | Stopped -> None
       | Starting | Available | Unavailable _ -> observed.owner in

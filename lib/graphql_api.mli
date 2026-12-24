@@ -8,7 +8,6 @@
     [goalVerificationRuns : GoalVerificationRunsSnapshot!],
     [runtimeObservables : RuntimeObservablesSnapshot!],
     [mcpClients : McpClientsSnapshot!],
-    [cacheStats : DashboardCacheStats!],
     [taskLoop(window: TaskLoopWindow!) : TaskLoopResult!],
     [harnessHealth(since: String, until: String) : HarnessHealthSnapshot!],
     [tasks : TasksResult!], and [patchbay : PatchbaySnapshot!]) and [Mutation]
@@ -54,42 +53,6 @@ type http_response = {
   has_errors : bool;
 }
 
-(** {1 Dashboard cache stats snapshot} *)
-
-type cache_ready_state = Cache_stats_types.cache_ready_state =
-  | Cache_fresh
-  | Cache_stale
-  | Cache_expired
-
-type cache_entry_stat = Cache_stats_types.cache_entry_stat =
-  | Cache_ready_entry of {
-      key : string;
-      state : cache_ready_state;
-      ttl_remaining_ms : int;
-      stale_remaining_ms : int;
-    }
-  | Cache_computing_entry of {
-      key : string;
-      computing_for_ms : int;
-      has_stale_fallback : bool;
-    }
-
-type cache_stats_snapshot = Cache_stats_types.cache_stats_snapshot = {
-  entries : int;
-  fresh : int;
-  stale : int;
-  expired : int;
-  computing : int;
-  max_entries : int;
-  hits_total : int;
-  misses_total : int;
-  hit_ratio : float;
-  timeout_circuit_open : int;
-  timeout_circuit_tracked : int;
-  entries_truncated_to : int;
-  entry_details : cache_entry_stat list;
-}
-
 (** {1 Authorization table} *)
 
 (** Who may enter a field. *)
@@ -128,9 +91,7 @@ val runtime_observable_served_metric_names : string list
 
 val invalidate_planning_cache : ?base_path:string -> unit -> unit
 (** Drop the cached domain planning snapshot for [base_path], or for every
-    workspace when omitted. Called from
-    [Server_dashboard_http_core_cache.invalidate_planning_projections] on Goal
-    and Task mutations. *)
+    workspace when omitted. Called on Goal and Task mutations. *)
 
 val invalidate_harness_health_cache : ?base_path:string -> unit -> unit
 (** Drop cached domain harness-health snapshots for [base_path], or for every
@@ -223,7 +184,6 @@ val usage_record :
 val handle_query :
   config:Workspace.config ->
   caller:Auth_gate.authenticated ->
-  ?read_cache_stats:(unit -> cache_stats_snapshot) ->
   ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
   ?runtime_probe:(force:bool -> Runtime_probe_view.envelope) ->
   ?tool_series:
@@ -256,8 +216,7 @@ val handle_query :
     {!handle_request}). Never raises on malformed input or invalid queries.
     [caller] is the caller the auth gate admitted. Every field permission
     and every Patchbay read and write is judged against it.
-    When [read_cache_stats] is omitted, queries selecting [Query.cacheStats]
-    fail closed with a GraphQL error. [keeper_costs] reads the cost window for
+    [keeper_costs] reads the cost window for
     a window in minutes and refuses one outside its range; when it is omitted,
     queries selecting [Query.keeperCosts] fail closed with a GraphQL error.
     [runtime_probe] reads the runtime reachability probe the server's probe loop
@@ -328,7 +287,6 @@ val document_id_of : request_document -> string option
 val handle_query_http :
   config:Workspace.config ->
   caller:Auth_gate.authenticated ->
-  ?read_cache_stats:(unit -> cache_stats_snapshot) ->
   ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
   ?runtime_probe:(force:bool -> Runtime_probe_view.envelope) ->
   ?tool_series:
@@ -369,7 +327,6 @@ val handle_query_http :
 val handle_request_http :
   config:Workspace.config ->
   caller:Auth_gate.authenticated ->
-  ?read_cache_stats:(unit -> cache_stats_snapshot) ->
   ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
   ?runtime_probe:(force:bool -> Runtime_probe_view.envelope) ->
   ?tool_series:
@@ -401,7 +358,6 @@ val handle_request_http :
 val handle_request :
   config:Workspace.config ->
   caller:Auth_gate.authenticated ->
-  ?read_cache_stats:(unit -> cache_stats_snapshot) ->
   ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
   ?runtime_probe:(force:bool -> Runtime_probe_view.envelope) ->
   ?tool_series:

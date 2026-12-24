@@ -1,7 +1,7 @@
 (include_subdirs no)
 
-;; Pure Rocq-extracted laws for Eio_context switch resolution and
-;; Dashboard_cache claim/stale-restore transitions
+;; Pure Rocq-extracted laws for Eio_context switch resolution and for a
+;; worker's result that is published only while the worker is current
 ;; (proofs/runtime_concurrency/RuntimeConcurrencyLaws.v).
 
 (library

@@ -3,8 +3,7 @@ From MascRuntimeConcurrency Require Composition.
 
 Print Assumptions all_enumerations_complete_and_nodup.
 Print Assumptions resolve_switch_laws.
-Print Assumptions claim_holder_single_winner_and_abandon_safe.
-Print Assumptions decide_stale_restore_laws.
+Print Assumptions publish_while_current_iff.
 Print Assumptions ksh_safety_invariant.
 Print Assumptions bug_ksh_server_fork_during_turn_violates_safety.
 Print Assumptions kfls_safety_under_server_fork_race.
@@ -13,8 +12,6 @@ Print Assumptions pool_no_double_close.
 Print Assumptions bug_pool_naive_double_release_violates_no_double_close.
 Print Assumptions cooperative_drain_no_starvation.
 Print Assumptions bug_cooperative_drain_spin_violates_no_starvation.
-Print Assumptions dcs_no_zombie_slot.
-Print Assumptions bug_dcs_bg_cancel_creates_zombie_slot.
 Print Assumptions fls_single_mutex_per_path.
 Print Assumptions bug_fls_prune_while_held_creates_duplicate_mutex.
 Print Assumptions obi_balanced_never_fails.
@@ -24,19 +21,6 @@ Print Assumptions bug_sse_blocking_push_causes_permanent_block.
 Print Assumptions slot_sched_never_stuck_and_fifo_nodup.
 Print Assumptions bug_slot_sched_timeout_causes_permanent_stuck.
 
-Print Assumptions cache_claim_sources.
-Print Assumptions cache_settlement.
-Print Assumptions CacheClaim.invariant.
-Print Assumptions CacheClaim.no_inversion_single_runner.
-Print Assumptions CacheClaim.claim_settles.
-Print Assumptions CacheClaim.owner_returns.
-Print Assumptions CacheClaim.waiter_can_win.
-Print Assumptions CacheClaim.polling_without_claim_inverts.
-Print Assumptions CacheClaim.ignoring_claim_doubles_runners.
-Print Assumptions CacheClaim.failed_runner_must_settle.
-Print Assumptions CacheClaim.owner_cannot_evict_claimant.
-Print Assumptions CacheClaim.late_poll_after_abandon.
-Print Assumptions waiter_and_slot_are_independent.
 Print Assumptions Composition.Startup.accepted_iff.
 Print Assumptions Composition.Startup.delivered.
 Print Assumptions Composition.Startup.no_stale_publication.

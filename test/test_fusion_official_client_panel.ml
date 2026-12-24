@@ -630,7 +630,7 @@ let test_client_timeouts_project_to_timeout () =
   check bool "Codex timeout" true
     (is_timeout
        (Masc.Fusion_official_client.Codex_failure
-          (Runtime_codex_app_server.Timeout
+          (Runtime_codex_error.Timeout
              (Runtime_timeout_payload.of_codex ~seconds:3.0 ~turn_accepted:false))));
   let turn_failed =
     Masc.Fusion_official_client.Claude_failure (Runtime_claude_code.Turn_failed "boom")
@@ -1404,15 +1404,15 @@ let test_official_client_usage_preserves_vendor_cache_conventions () =
         reported_cache_read_input_tokens = Some 50 } in
   check int "Claude exclusive input adds both cache components" 170 claude.Fusion_types.input_tokens;
   check int "Claude reported output unchanged" 7 claude.output_tokens;
-  let tokens = { Runtime_codex_app_server.input_tokens = 100; cached_input_tokens = 50;
+  let tokens = { Runtime_codex_turn.input_tokens = 100; cached_input_tokens = 50;
     cache_write_input_tokens = Some 20; output_tokens = 7; reasoning_output_tokens = 3; total_tokens = 107 } in
-  let codex = Usage.codex_usage (Runtime_codex_app_server.Thread_count
+  let codex = Usage.codex_usage (Runtime_codex_turn.Thread_count
       {last = Request_usage tokens; thread_total = tokens}) in
   check int "Codex inclusive input does not double count cache" 100 codex.Fusion_types.input_tokens;
   check int "Codex inclusive output does not double count reasoning" 7 codex.output_tokens;
   check bool "replaced counter is not charged as an observed total" true
     (Fusion_types.equal_usage Fusion_types.zero_usage
-      (Usage.codex_usage Runtime_codex_app_server.Thread_count_replaced))
+      (Usage.codex_usage Runtime_codex_turn.Thread_count_replaced))
 ;;
 
 (* The ordinary host omits the model list and never answers its prompt.

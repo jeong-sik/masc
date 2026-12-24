@@ -147,7 +147,7 @@ let execution (bodies : 'rejection bodies) (cause : Exact.execution_error_cause)
   (* The body deadline of a request that was sent. *)
   | Response_body_deadline_exceeded -> Silent Overdue
 
-let codex_info (info : Runtime_codex_app_server.Codex_error_info.t) : 'rejection Outcome.unanswered =
+let codex_info (info : Runtime_codex_error.Codex_error_info.t) : 'rejection Outcome.unanswered =
   match info with
   | Cyber_policy | Misalignment_policy_violation | Bad_request -> Refused Unsized
   | Usage_limit_exceeded | Rate_limit_exceeded | Server_overloaded | Internal_server_error ->
@@ -166,7 +166,7 @@ let codex_info (info : Runtime_codex_app_server.Codex_error_info.t) : 'rejection
    deadline did not finish in time. The error does not say which. It is
    [Lost], as the idle phases of {!timeout_phase} are. *)
 
-let codex (error : Runtime_codex_app_server.error) : 'rejection Outcome.unanswered =
+let codex (error : Runtime_codex_error.error) : 'rejection Outcome.unanswered =
   match error with
   | Context_window_exceeded { tool_effect_attempted = false; _ } -> Refused (Sized Input_too_large)
   | Context_window_exceeded { tool_effect_attempted = true; _ } -> Refused (Sized Window_reached)

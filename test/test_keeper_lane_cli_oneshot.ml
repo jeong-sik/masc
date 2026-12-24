@@ -1189,7 +1189,7 @@ let test_input_size_refusal_classification () =
       { runtime_id = "codex.gpt-5.4"
       ; cause =
           Masc.Fusion_official_client.Codex_failure
-            (Runtime_codex_app_server.Context_window_exceeded
+            (Runtime_codex_error.Context_window_exceeded
                { message = "context window exceeded"
                ; tool_effect_attempted = false
                ; response_emitted = false
@@ -1270,20 +1270,20 @@ let test_codex_session_budget_and_acp_quota_refusal () =
   let codex_session_budget =
     mk_exec "codex.gpt-5-6"
       (Masc.Fusion_official_client.Codex_failure
-         (Runtime_codex_app_server.Turn_failed
+         (Runtime_codex_error.Turn_failed
             { detail = "session budget exceeded"
             ; codex_error_info =
-                Some Runtime_codex_app_server.Codex_error_info.Session_budget_exceeded
+                Some Runtime_codex_error.Codex_error_info.Session_budget_exceeded
             ; tool_effect_attempted = false; response_emitted = false
             }))
   in
   let codex_usage_limit =
     mk_exec "codex.gpt-5-6"
       (Masc.Fusion_official_client.Codex_failure
-         (Runtime_codex_app_server.Turn_failed
+         (Runtime_codex_error.Turn_failed
             { detail = "usage limit exceeded"
             ; codex_error_info =
-                Some Runtime_codex_app_server.Codex_error_info.Usage_limit_exceeded
+                Some Runtime_codex_error.Codex_error_info.Usage_limit_exceeded
             ; tool_effect_attempted = false; response_emitted = false
             }))
   in

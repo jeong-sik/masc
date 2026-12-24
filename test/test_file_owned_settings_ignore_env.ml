@@ -857,7 +857,7 @@ let test_the_official_client_numbers_come_from_the_file () =
   Config_boot_overrides.reset_for_tests ();
   let admission_waits () =
     [ (Runtime_claude_code.default_config ~cwd:"/tmp").admission_timeout_s
-    ; (Runtime_codex_app_server.default_config ()).admission_timeout_s
+    ; (Runtime_codex_config.default_config ()).admission_timeout_s
     ]
   in
   let half_full () =

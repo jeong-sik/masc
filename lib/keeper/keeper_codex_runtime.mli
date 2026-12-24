@@ -16,7 +16,7 @@ type attempt_outcome =
     terminal. *)
 
 val request_context_of_last_usage :
-  Runtime_codex_app_server.last_usage -> Runtime_observation.request_context
+  Runtime_codex_turn.last_usage -> Runtime_observation.request_context
 (** The turn's newest occupancy reading as a runtime observation. A counted
     request is a measured request; the post-compaction estimate carries
     {!Turn_input_provenance.Context_estimate}, so a durable record or a reader
@@ -24,7 +24,7 @@ val request_context_of_last_usage :
 
 
 val session_failure_of_client_error :
-  Runtime_codex_app_server.error ->
+  Runtime_codex_error.error ->
   Keeper_official_client_session_store.failure
 (** Which session-store failure a client error settles the claim as. The
     handshake's [account/read] refusal is a pre-dispatch failure -- nothing
@@ -96,7 +96,7 @@ val run :
   effect_cell:Keeper_official_client_attempt.Effect_cell.t ->
   (* This attempt's reading, shared with a caller that shows the text of
      [on_event] to a reader and reports that. *)
-  account:Runtime_codex_app_server.authorized_account ->
+  account:Runtime_codex_config.authorized_account ->
   (* The account the app-server starts on ({!Runtime_account_access.authorize}).
      The turn reads the account home, its environment and its quota window
      from this value, not from [config]. *)
@@ -150,13 +150,13 @@ val run :
 
 module For_testing : sig
   val observe_failed_dispatch :
-    observe_transport_uncertain:(unit -> unit) -> Runtime_codex_app_server.error -> unit
+    observe_transport_uncertain:(unit -> unit) -> Runtime_codex_error.error -> unit
 
   val observe_stream_native_action :
     turn_count:int ->
     observe:(official_turn:int -> identity:Runtime_native_tools.action_identity ->
       tool_name:string -> unit) ->
-    Runtime_codex_app_server.stream_event -> unit
+    Runtime_codex_turn.stream_event -> unit
   (** Resolves the managed guidance for native read mode. Other postures add
       no guidance. Missing or invalid text returns an error before a session
       is claimed or a model request is dispatched. *)
@@ -166,13 +166,13 @@ module For_testing : sig
       errors; rotation class per constructor is pinned by
       [test_keeper_codex_error_carriage]. *)
   val codex_error_to_core_error :
-    runtime_id:string -> Runtime_codex_app_server.error -> Agent_core.Error.t
+    runtime_id:string -> Runtime_codex_error.error -> Agent_core.Error.t
 
   (** Typed map from a Codex app-server client error to the failure the
       session record keeps. A typed context overflow becomes [Input_rejected] so the
       session admission fence holds instead of auto-replaying. *)
   val session_failure_of_client_error :
-    Runtime_codex_app_server.error -> Keeper_official_client_session_store.failure
+    Runtime_codex_error.error -> Keeper_official_client_session_store.failure
 
   (** A Gate continuation's resume that overflowed is [Vendor_session_full],
       [Activity_observed] when a tool effect came first and
@@ -180,9 +180,9 @@ module For_testing : sig
       when [reading] forbids a second send, because the least input was then
       never asked for. Everything else is {!session_failure_of_client_error}. *)
   val session_failure_of_attempt :
-    thread_mode:Runtime_codex_app_server.thread_mode -> gate_continuation:bool ->
+    thread_mode:Runtime_codex_config.thread_mode -> gate_continuation:bool ->
     reading:Keeper_provider_attempt_effect.t ->
-    Runtime_codex_app_server.error -> Keeper_official_client_session_store.failure
+    Runtime_codex_error.error -> Keeper_official_client_session_store.failure
 
   val carried_projection
     :  input_source:Keeper_request_source.t ->

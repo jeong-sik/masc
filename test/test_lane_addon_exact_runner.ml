@@ -1376,7 +1376,7 @@ supports-image-input = true
             on_refusal runtime.id Fusion_official_client.Turn_rerouted;
             if late_answer then Ok (Yojson.Safe.to_string question)
             else Error (Fusion_official_client.Codex_failure
-              (Runtime_codex_app_server.Protocol_error {stage="model/rerouted";detail="fixture"})))
+              (Runtime_codex_error.Protocol_error {stage="model/rerouted";detail="fixture"})))
           else Ok (Yojson.Safe.to_string question)
       in
       let guard = route_guard (fixture_runtime first).model.api_name slots in
@@ -1901,7 +1901,7 @@ let test_terminal_cli_dispatch_receipt () =
   let slot = cli_slot id in
   let fail_on runtime_id = Keeper_lane_cli_oneshot.Execution_failed
     {runtime_id;cause=Fusion_official_client.Codex_failure
-      (Runtime_codex_app_server.Protocol_error {stage="turn";detail="fixture"})} in
+      (Runtime_codex_error.Protocol_error {stage="turn";detail="fixture"})} in
   let failed = Walk.Failed {slot;failure=Exact_lane_slots.Cli_failed
     {runtime_id=id;failure=fail_on id}} in
   let old declared walk =

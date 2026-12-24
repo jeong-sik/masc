@@ -173,8 +173,8 @@ let argv ~cli_path t =
 
 let client_environment = function
   | Native {client=Codex_home; account_home} ->
-    Runtime_codex_app_server.login_environment ~account_home
-    |> Result.map_error Runtime_codex_app_server.error_to_string
+    Runtime_codex_process.login_environment ~account_home
+    |> Result.map_error Runtime_codex_error.error_to_string
   | Native {client=Claude_home; account_home} ->
     Runtime_claude_code.login_environment ~account_home
     |> Result.map_error Runtime_claude_code.error_to_string
@@ -246,12 +246,12 @@ let authorize ~account_request ~client ~account_home =
 
 (* A login is complete only on an account the client signs in to. *)
 let codex_signed_in :
-    (Runtime_codex_app_server.probe_result, Runtime_codex_app_server.error) result ->
+    (Runtime_codex_config.probe_result, Runtime_codex_error.error) result ->
     (observation, string) result = function
   | Ok { subscription = Chatgpt _ | Api_key; user_agent = _ } -> Ok Authenticated
   | Ok { subscription = Provider_managed | Amazon_bedrock; user_agent = _ } ->
     Error "Codex did not report authentication for this selected login account."
-  | Error error -> Error (Runtime_codex_app_server.error_to_string error)
+  | Error error -> Error (Runtime_codex_error.error_to_string error)
 
 let claude_signed_in :
     (Runtime_claude_code.subscription, Runtime_claude_code.error) result ->
@@ -264,8 +264,8 @@ let claude_signed_in :
 let observe ~mgr ~clock ~cwd ~cli_path ~account_request t = match t.login with
   | Native { client = Codex_home; account_home } ->
     let* account = authorize ~account_request ~client:Codex ~account_home in
-    let config = { (Runtime_codex_app_server.default_config ()) with cli_path } in
-    codex_signed_in (Runtime_codex_app_server.probe_subscription ~mgr ~clock ~cwd ~account config)
+    let config = { (Runtime_codex_config.default_config ()) with cli_path } in
+    codex_signed_in (Runtime_codex_account_probe.probe_subscription ~mgr ~clock ~cwd ~account config)
   | Native { client = Claude_home; account_home } ->
     let* account = authorize ~account_request ~client:Claude_code ~account_home in
     let config = { (Runtime_claude_code.default_config ~cwd:account_home) with cli_path } in

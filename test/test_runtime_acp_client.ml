@@ -2996,7 +2996,7 @@ let test_acp_80_pct_rollover_marker_and_overflow_classification () =
     (* evict_keeper_for_workspace also clears armed rollover marker on teardown *)
     Keeper_acp_runtime.For_testing.record_rollover_marker
       ~base_path ~keeper_id:"k1" ~runtime_id:"vibe_acp.m1" ~session_id:"sess-1";
-    Keeper_acp_runtime.evict_keeper_for_workspace ~base_path ~keeper_name:"k1";
+    Keeper_acp_host.evict_keeper_for_workspace ~base_path ~keeper_name:"k1";
     check bool "evict_keeper_for_workspace clears armed rollover marker" false
       (Keeper_acp_runtime.For_testing.rollover_marker_matches
          ~base_path ~keeper_id:"k1" ~runtime_id:"vibe_acp.m1" ~session_id:"sess-1"));
@@ -3607,13 +3607,13 @@ let test_an_unreaped_host_is_reported_under_its_keeper_name () =
            | Runtime_acp_client.Child_not_reaped -> true
            | Runtime_acp_client.Closed | Runtime_acp_client.Host_folders_left _ -> false);
         check bool "the Keeper's eviction finds a host that has not ended" true
-          (match Keeper_acp_runtime.evict_keeper ~keeper_name with
+          (match Keeper_acp_host.evict_keeper ~keeper_name with
            | Runtime_acp_client.Child_not_reaped -> true
            | Runtime_acp_client.Closed | Runtime_acp_client.Host_folders_left _ -> false);
         check bool "the SIGKILL after the grace lets a later close see it reaped" true
           (closed (Runtime_acp_client.close_awaiting_reap client));
         check bool "the Keeper's eviction then finds every host ended" true
-          (closed (Keeper_acp_runtime.evict_keeper ~keeper_name)))))
+          (closed (Keeper_acp_host.evict_keeper ~keeper_name)))))
 ;;
 
 (* A folder made for a host that its removal leaves is part of how the host
@@ -3663,9 +3663,9 @@ let test_a_host_folder_left_is_reported_under_its_keeper_name () =
            check bool "the close names the folder that stayed" true
              (left_host_folder (Runtime_acp_client.close_awaiting_reap client));
            check bool "the Keeper's eviction names it too" true
-             (left_host_folder (Keeper_acp_runtime.evict_keeper ~keeper_name));
+             (left_host_folder (Keeper_acp_host.evict_keeper ~keeper_name));
            check bool "a second eviction has nothing more to report" true
-             (closed (Keeper_acp_runtime.evict_keeper ~keeper_name));
+             (closed (Keeper_acp_host.evict_keeper ~keeper_name));
            check bool "the folder is where its removal left it" true
              (Sys.file_exists (Filename.concat locked "kept")))))
 ;;
@@ -3681,19 +3681,19 @@ let test_a_folder_left_waits_for_the_running_host () =
     observe Runtime_acp_client.Host_began;
     observe (Runtime_acp_client.Host_ended (Error (left, [])));
     check bool "the eviction finds a host still running" true
-      (match Keeper_acp_runtime.evict_keeper ~keeper_name with
+      (match Keeper_acp_host.evict_keeper ~keeper_name with
        | Runtime_acp_client.Child_not_reaped -> true
        | Runtime_acp_client.Closed | Runtime_acp_client.Host_folders_left _ -> false);
     observe (Runtime_acp_client.Host_ended (Ok ()));
     check bool "once it ends, the eviction names the folder the other left" true
-      (match Keeper_acp_runtime.evict_keeper ~keeper_name with
+      (match Keeper_acp_host.evict_keeper ~keeper_name with
        | Runtime_acp_client.Host_folders_left ({ path; detail = _ }, []) ->
          String.equal path left.path
        | Runtime_acp_client.Host_folders_left (_, _ :: _)
        | Runtime_acp_client.Closed
        | Runtime_acp_client.Child_not_reaped -> false);
     check bool "a later eviction has nothing to report" true
-      (closed (Keeper_acp_runtime.evict_keeper ~keeper_name)))
+      (closed (Keeper_acp_host.evict_keeper ~keeper_name)))
 ;;
 
 let with_environment bindings f =
@@ -3762,7 +3762,7 @@ let test_a_removal_that_raises_still_ends_the_host () =
       check bool "the close names the folder, with the exception as its detail" true
         (Option.fold ~none:false ~some:breach_left !outcome);
       check bool "the Keeper's eviction names it too" true
-        (breach_left (Keeper_acp_runtime.evict_keeper ~keeper_name));
+        (breach_left (Keeper_acp_host.evict_keeper ~keeper_name));
       check bool "the folder stays" true (Sys.file_exists host_folder)))
 ;;
 

@@ -904,7 +904,7 @@ let test_codex_and_acp_image_output_decoders () =
       ; "revisedPrompt", `String "sunset over ocean"
       ]
   in
-  (match Runtime_codex_app_server.decode_image_generation_item_for_tests codex_data_uri_item with
+  (match Runtime_codex_item.decode_image_generation_item_for_tests codex_data_uri_item with
    | Some out ->
      check string "codex item_id" "ig-1" out.item_id;
      check string "codex mime_type" "image/png" out.mime_type;
@@ -919,7 +919,7 @@ let test_codex_and_acp_image_output_decoders () =
       ; "result", `String b64
       ]
   in
-  (match Runtime_codex_app_server.decode_image_generation_item_for_tests codex_raw_b64_item with
+  (match Runtime_codex_item.decode_image_generation_item_for_tests codex_raw_b64_item with
    | Some out ->
      check string "codex raw base64 sniffed as image/png" "image/png" out.mime_type;
      check string "codex raw bytes exact" sample_png out.data_bytes
@@ -927,7 +927,7 @@ let test_codex_and_acp_image_output_decoders () =
 
   check bool "non-imageGeneration Codex item returns None" true
     (Option.is_none
-       (Runtime_codex_app_server.decode_image_generation_item_for_tests
+       (Runtime_codex_item.decode_image_generation_item_for_tests
           (`Assoc [ "type", `String "agentMessage"; "text", `String "hi" ])));
 
   let acp_update =
@@ -2085,7 +2085,7 @@ let test_codex_wrapped_base64_and_synthetic_id () =
       ; "result", `String wrapped_b64
       ]
   in
-  match Runtime_codex_app_server.decode_image_generation_item_for_tests item with
+  match Runtime_codex_item.decode_image_generation_item_for_tests item with
   | Some out ->
     check string "missing Codex id gets deterministic indexed synthetic id"
       "image_generation_0" out.item_id;

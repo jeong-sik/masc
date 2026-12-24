@@ -41,7 +41,7 @@ let measured runtime_id actual max_chars =
     (Keeper_lane_cli_oneshot.Execution_failed
        { runtime_id
        ; cause = Fusion_official_client.Codex_failure
-           (Runtime_codex_app_server.Rpc_error
+           (Runtime_codex_error.Rpc_error
               { method_ = "turn/start"
               ; code = Some (-32602)
               ; message = "input too large"

@@ -28,7 +28,7 @@
       of deferred tools, no MCP server of MASC, and the client's own system
       prompt.
     - Codex: {!Runtime_codex_app_server.run_turn} on an [Ephemeral] thread,
-      in the posture of {!Runtime_codex_app_server.default_config}:
+      in the posture of {!Runtime_codex_config.default_config}:
       read-only permissions with no shell, no tool of MASC, and the client's
       own instructions. Codex keeps no rollout or history of the thread.
 

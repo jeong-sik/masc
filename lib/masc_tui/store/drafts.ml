@@ -276,7 +276,9 @@ let insert_text_for ~keeper snippet t =
   else
     with_keeper_draft ~keeper
       (fun d ->
-        let text, cursor = Text_cursor.insert ~text:d.text ~cursor:d.cursor snippet in
+        let text, cursor =
+          Masc_tui_term.Text_cursor.apply (Insert snippet) ~text:d.text ~cursor:d.cursor
+        in
         { d with text; cursor })
       t
 
@@ -295,99 +297,23 @@ let set_current_text_and_cursor ~text ~cursor t =
 
 let insert_newline t = insert_text "\n" t
 
-let edit_current edit t =
-  with_current_draft
+let edit (edit : Masc_tui_term.Text_cursor.edit) t =
+  let moves =
+    match edit with
+    | Move _ -> true
+    | Insert _ | Backspace | Delete | Kill_word | Kill_line_start -> false
+  in
+  with_current_draft ~reset_popup:(not moves)
     (fun d ->
-      let text, cursor = edit ~text:d.text ~cursor:d.cursor in
-      { d with text; cursor })
-    t
-
-let move_current move t =
-  with_current_draft ~reset_popup:false
-    (fun d -> { d with cursor = move ~text:d.text ~cursor:d.cursor })
-    t
-
-(* With nothing typed, the key takes the last attachment instead. *)
-let backspace t =
-  let d = current_draft t in
-  match (d.text, List.rev d.attachments) with
-  | "", _ :: rest ->
-      with_current_draft (fun d -> { d with attachments = List.rev rest }) t
-  | _, _ -> edit_current Text_cursor.backspace t
-
-let delete_forward t = edit_current Text_cursor.delete t
-let kill_word t = edit_current Text_cursor.kill_word t
-let kill_line_start t = edit_current Text_cursor.kill_line_start t
-let move_cursor dir t = move_current (Text_cursor.move dir) t
-
-let move_cursor_vertical dir t =
-  with_current_draft ~reset_popup:false
-    (fun d ->
-      let s = d.text in
-      let len = String.length s in
-      let c = Text_util.clamp_utf8_cursor s d.cursor in
-      let line_start i =
-        let rec scan k =
-          if k <= 0 then 0
-          else if Char.equal s.[k - 1] '\n' then k
-          else scan (k - 1)
-        in
-        scan i
-      in
-      let line_end i =
-        let rec scan k =
-          if k >= len || Char.equal s.[k] '\n' then k else scan (k + 1)
-        in
-        scan i
-      in
-      let cur_start = line_start c in
-      let cur_end = line_end c in
-      let target_col =
-        let rec count_chars i acc =
-          if i >= c then acc
-          else count_chars (Text_util.next_utf8_boundary s i) (acc + 1)
-        in
-        count_chars cur_start 0
-      in
-      let advance_chars start limit n =
-        let rec step i rem =
-          if rem <= 0 || i >= limit then i
-          else
-            let nxt = Text_util.next_utf8_boundary s i in
-            if nxt > limit then i else step nxt (rem - 1)
-        in
-        step start n
-      in
-      let cursor =
-        match dir with
-        | `Up ->
-            if cur_start = 0 then 0
-            else
-              let prev_end = cur_start - 1 in
-              let prev_start = line_start prev_end in
-              advance_chars prev_start prev_end target_col
-        | `Down ->
-            if cur_end >= len then len
-            else
-              let next_start = cur_end + 1 in
-              let next_end = line_end next_start in
-              advance_chars next_start next_end target_col
-      in
-      { d with cursor })
-    t
-
-let move_cursor_word dir t =
-  move_current
-    (match dir with
-    | `Left -> Text_cursor.word_left
-    | `Right -> Text_cursor.word_right)
-    t
-
-let move_cursor_line dir t =
-  move_current
-    (match dir with
-    | `Start -> Text_cursor.line_start
-    | `End -> Text_cursor.line_end)
+      match (edit, d.text, List.rev d.attachments) with
+      | Backspace, "", _ :: rest ->
+          (* With nothing typed, the key takes the last attachment instead. *)
+          { d with attachments = List.rev rest }
+      | ( (Insert _ | Backspace | Delete | Kill_word | Kill_line_start | Move _)
+        , _
+        , _ ) ->
+          let text, cursor = Masc_tui_term.Text_cursor.apply edit ~text:d.text ~cursor:d.cursor in
+          { d with text; cursor })
     t
 
 let clear_current_draft_text t =

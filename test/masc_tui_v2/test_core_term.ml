@@ -1378,27 +1378,6 @@ let test_text_util () =
     (Text_util.clamp_utf8_cursor u (-5));
   Alcotest.(check int) "clamp_utf8_cursor clamps overflow to len" 5
     (Text_util.clamp_utf8_cursor u 99);
-  Alcotest.(check int) "prev_utf8_boundary from 'b' lands on '가'" 1
-    (Text_util.prev_utf8_boundary u 4);
-  Alcotest.(check int) "next_utf8_boundary from '가' lands on 'b'" 4
-    (Text_util.next_utf8_boundary u 1);
-  let edited = Alcotest.(pair string int) in
-  let path = "read lib/가나/b.ml" in
-  let at_end = String.length path in
-  Alcotest.check edited "kill_word takes one part of a path" ("read lib/가나/", 16)
-    (Text_cursor.kill_word ~text:path ~cursor:at_end);
-  Alcotest.(check int) "word_left stops where kill_word cuts" 16
-    (Text_cursor.word_left ~text:path ~cursor:at_end);
-  Alcotest.(check int) "word_right goes to the next part" 9
-    (Text_cursor.word_right ~text:path ~cursor:5);
-  let two_lines = "one\ntwo" in
-  Alcotest.check edited "kill_line_start keeps the lines above" ("one\n", 4)
-    (Text_cursor.kill_line_start ~text:two_lines ~cursor:7);
-  Alcotest.check edited "at the start of a line it joins the line above"
-    ("onetwo", 3)
-    (Text_cursor.kill_line_start ~text:two_lines ~cursor:4);
-  Alcotest.(check string) "drop_last_utf8 removes full multi-byte char" "a"
-    (Text_util.drop_last_utf8 "a가");
   (* Format_val shared age / hhmm helpers *)
   Alcotest.(check string) "format_age_short <5s is now" "now"
     (Format_val.format_age_short ~now_unix:1000.0 997.0);
@@ -1410,6 +1389,65 @@ let test_text_util () =
     (Some "10:30") (Format_val.format_hhmm_opt ~tz_offset_sec:32400 5400.0);
   Alcotest.(check (option string)) "format_hhmm_opt invalid <=0"
     None (Format_val.format_hhmm_opt 0.0)
+
+(* ---- Text_cursor: one line editor for every place that takes text ---- *)
+
+(* A text with [|] where the cursor stands. *)
+let with_cursor marked =
+  let at = String.index marked '|' in
+  ( String.sub marked 0 at
+    ^ String.sub marked (at + 1) (String.length marked - at - 1)
+  , at )
+
+let test_text_cursor_edits () =
+  List.iter
+    (fun (what, edit, before, after) ->
+      let text, cursor = with_cursor before in
+      Alcotest.(check (pair string int)) what (with_cursor after)
+        (Text_cursor.apply edit ~text ~cursor))
+    [
+      ("Backspace takes a joined emoji whole", Text_cursor.Backspace, "a👨‍👩‍👧|b", "a|b");
+      ("Backspace takes a flag whole", Backspace, "a🇰🇷|", "a|");
+      ("Backspace at the start changes nothing", Backspace, "|ab", "|ab");
+      ("Delete takes a joined emoji whole", Delete, "a|👨‍👩‍👧b", "a|b");
+      ("the cursor stands after a typed tab", Insert "\t", "a|b", "a\t|b");
+      ("a word ends at a slash", Kill_word, "read lib/가나/b.ml|", "read lib/가나/|");
+      ("a word ends at a space", Kill_word, "hello 한글| world", "hello | world");
+      ("a word to the left", Move Word_left, "read lib/가나/|", "read lib/|가나/");
+      ("a word to the right", Move Word_right, "read |lib/가나/", "read lib/|가나/");
+      ("the lines above stay", Kill_line_start, "one\ntwo|", "one\n|");
+      ("at the start of a line it joins the line above", Kill_line_start, "one\n|two", "one|two");
+      ("the line above, under the same column", Move Line_up, "가나다\nabcd|e", "가나|다\nabcde");
+      ("a wide character is not entered", Move Line_up, "가나다\nabc|de", "가|나다\nabcde");
+      ("the line below, under the same column", Move Line_down, "가나|다\nabcde", "가나다\nabcd|e");
+      ("the line below is shorter", Move Line_down, "abcd|\nab", "abcd\nab|");
+      ("the ends of a line", Move Line_start, "one\ntw|o", "one\n|two");
+      ("the ends of the text", Move Text_start, "one\ntw|o", "|one\ntwo");
+    ];
+  Alcotest.(check (pair string int)) "a cursor inside a character steps back"
+    ("한!글", 4)
+    (Text_cursor.apply (Insert "!") ~text:"한글" ~cursor:4)
+
+let test_text_cursor_keys () =
+  let typed ?(ctrl = false) ?(alt = false) key before =
+    let event : Input_decoder.key_event =
+      { key; mods = { Input_decoder.no_mods with ctrl; alt } }
+    in
+    let text, cursor = with_cursor before in
+    Text_cursor.edit_of_key event
+    |> Option.map (fun edit -> Text_cursor.apply edit ~text ~cursor)
+  in
+  let edited = Alcotest.(option (pair string int)) in
+  Alcotest.check edited "Alt+Backspace takes a word" (Some (with_cursor "one |"))
+    (typed ~alt:true Input_decoder.Backspace "one two|");
+  Alcotest.check edited "Ctrl+Left goes a word back" (Some (with_cursor "one |two"))
+    (typed ~ctrl:true Input_decoder.Left "one two|");
+  Alcotest.check edited "Home stays in the line" (Some (with_cursor "one\n|two"))
+    (typed Input_decoder.Home "one\ntwo|");
+  Alcotest.check edited "Ctrl+Home goes to the start" (Some (with_cursor "|one\ntwo"))
+    (typed ~ctrl:true Input_decoder.Home "one\ntwo|");
+  Alcotest.check edited "Ctrl+K is not an edit" None
+    (typed ~ctrl:true (Input_decoder.Char "k") "one|")
 
 let () =
   Alcotest.run "masc_tui_v2_core_term"
@@ -1437,6 +1475,11 @@ let () =
       ( "input_decoder",
         [
           Alcotest.test_case "Kitty CSI u + legacy + mouse + paste + Korean" `Quick test_input_decoder;
+        ] );
+      ( "text_cursor",
+        [
+          Alcotest.test_case "every edit" `Quick test_text_cursor_edits;
+          Alcotest.test_case "keys" `Quick test_text_cursor_keys;
         ] );
       ( "theme",
         [

@@ -2047,11 +2047,11 @@ let update_edit_buffer editing_buffer t =
     discard_confirm_armed = false;
   }
 
-let edit_buffer edit t =
+let edit_field edit t =
   let text, editing_cursor =
-    edit ~text:t.editing_buffer ~cursor:t.editing_cursor
+    Masc_tui_term.Text_cursor.apply edit ~text:t.editing_buffer ~cursor:t.editing_cursor
   in
-  if String.equal text t.editing_buffer then t
+  if String.equal text t.editing_buffer then { t with editing_cursor }
   else
     {
       t with
@@ -2059,21 +2059,6 @@ let edit_buffer edit t =
       editing_cursor;
       discard_confirm_armed = false;
     }
-
-let append_edit_char s t =
-  edit_buffer (fun ~text ~cursor -> Text_cursor.insert ~text ~cursor s) t
-
-let backspace_edit_buffer t = edit_buffer Text_cursor.backspace t
-let delete_edit_forward t = edit_buffer Text_cursor.delete t
-let kill_edit_line_start t = edit_buffer Text_cursor.kill_line_start t
-let kill_edit_word t = edit_buffer Text_cursor.kill_word t
-
-let move_edit_cursor dir t =
-  {
-    t with
-    editing_cursor =
-      Text_cursor.move dir ~text:t.editing_buffer ~cursor:t.editing_cursor;
-  }
 
 let cancel_edit_field t =
   { t with editing_field_key = None; editing_buffer = ""; editing_cursor = 0 }

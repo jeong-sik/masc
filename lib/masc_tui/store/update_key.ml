@@ -256,72 +256,31 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       ] )
             else (next_m, cmds)
           in
-          match norm.key with
-          | Keymap.Input.Escape ->
-              let cleared, cmds = Nav_filter.set_active_filter_query "" m in
-              ( { cleared with nav = { cleared.nav with filter_focused = false } }
-              , cmds )
-          | Keymap.Input.Enter ->
-              with_wiki_search
-                ({ m with nav = { m.nav with filter_focused = false } }, [])
-          | Keymap.Input.Tab ->
-              ({ m with nav = { m.nav with filter_focused = false } }, [])
-          | Keymap.Input.Up when (not norm.mods.ctrl) && not norm.mods.alt ->
-              Update_nav_move.apply_move m Keymap.Up
-          | Keymap.Input.Down when (not norm.mods.ctrl) && not norm.mods.alt ->
-              Update_nav_move.apply_move m Keymap.Down
-          | Keymap.Input.Page_up when (not norm.mods.ctrl) && not norm.mods.alt ->
-              Update_nav_move.apply_move m Keymap.Page_up
-          | Keymap.Input.Page_down when (not norm.mods.ctrl) && not norm.mods.alt ->
-              Update_nav_move.apply_move m Keymap.Page_down
-          | Keymap.Input.Backspace ->
+          match Masc_tui_term.Text_cursor.edit_at_end_of_key norm with
+          | Some edit ->
               let prev_q = Nav_filter.current_filter_query m in
-              let q = Text_util.drop_last_utf8 prev_q in
-              with_wiki_search ~prev_q (Nav_filter.set_active_filter_query q m)
-          | Keymap.Input.Char s when Update_key_text.is_printable_key norm ->
-              let prev_q = Nav_filter.current_filter_query m in
-              let q = prev_q ^ s in
-              with_wiki_search ~prev_q (Nav_filter.set_active_filter_query q m)
-          | Keymap.Input.Char _
-          | Keymap.Input.Delete
-          | Keymap.Input.Insert
-          | Keymap.Input.Up
-          | Keymap.Input.Down
-          | Keymap.Input.Left
-          | Keymap.Input.Right
-          | Keymap.Input.Home
-          | Keymap.Input.End
-          | Keymap.Input.Page_up
-          | Keymap.Input.Page_down
-          | Keymap.Input.Function _ -> (
-              match Keymap.dispatch ~scope_chain:[ Keymap.Global ] norm with
-              | Some act -> Update_key_settings.guard_settings_dirty_leave ~now m act
-              | None -> (m, []))
-        else
-          (* 2. Active text-owning and action-owning overlays *)
-          match m.nav.overlay with
-          | Some Nav.Palette -> (
+              with_wiki_search ~prev_q (Nav_filter.set_active_filter_query (edit prev_q) m)
+          | None -> (
               match norm.key with
-              | Keymap.Input.Backspace ->
-                  let query = Text_util.drop_last_utf8 m.palette.query in
-                  ( {
-                      m with
-                      palette = { m.palette with query; selected = 0 };
-                      nav = { m.nav with palette_scroll_offset = 0 };
-                    }
-                  , [] )
-              | Keymap.Input.Char s when Update_key_text.is_printable_key norm ->
-                  let query = m.palette.query ^ s in
-                  ( {
-                      m with
-                      palette = { m.palette with query; selected = 0 };
-                      nav = { m.nav with palette_scroll_offset = 0 };
-                    }
-                  , [] )
+              | Keymap.Input.Escape ->
+                  let cleared, cmds = Nav_filter.set_active_filter_query "" m in
+                  ( { cleared with nav = { cleared.nav with filter_focused = false } }
+                  , cmds )
+              | Keymap.Input.Enter ->
+                  with_wiki_search
+                    ({ m with nav = { m.nav with filter_focused = false } }, [])
+              | Keymap.Input.Tab ->
+                  ({ m with nav = { m.nav with filter_focused = false } }, [])
+              | Keymap.Input.Up when (not norm.mods.ctrl) && not norm.mods.alt ->
+                  Update_nav_move.apply_move m Keymap.Up
+              | Keymap.Input.Down when (not norm.mods.ctrl) && not norm.mods.alt ->
+                  Update_nav_move.apply_move m Keymap.Down
+              | Keymap.Input.Page_up when (not norm.mods.ctrl) && not norm.mods.alt ->
+                  Update_nav_move.apply_move m Keymap.Page_up
+              | Keymap.Input.Page_down when (not norm.mods.ctrl) && not norm.mods.alt ->
+                  Update_nav_move.apply_move m Keymap.Page_down
+              | Keymap.Input.Backspace
               | Keymap.Input.Char _
-              | Keymap.Input.Enter
-              | Keymap.Input.Tab
-              | Keymap.Input.Escape
               | Keymap.Input.Delete
               | Keymap.Input.Insert
               | Keymap.Input.Up
@@ -333,12 +292,45 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
               | Keymap.Input.Page_up
               | Keymap.Input.Page_down
               | Keymap.Input.Function _ -> (
-                  match
-                    Keymap.dispatch ~scope_chain:(Model.focus_scope_chain m)
-                      norm
-                  with
-                  | Some act -> Update_actions.execute_action ~now m act
+                  match Keymap.dispatch ~scope_chain:[ Keymap.Global ] norm with
+                  | Some act -> Update_key_settings.guard_settings_dirty_leave ~now m act
                   | None -> (m, [])))
+        else
+          (* 2. Active text-owning and action-owning overlays *)
+          match m.nav.overlay with
+          | Some Nav.Palette -> (
+              match Masc_tui_term.Text_cursor.edit_at_end_of_key norm with
+              | Some edit ->
+                  ( {
+                      m with
+                      palette = { m.palette with query = edit m.palette.query; selected = 0 };
+                      nav = { m.nav with palette_scroll_offset = 0 };
+                    }
+                  , [] )
+              | None -> (
+                  match norm.key with
+                  | Keymap.Input.Backspace
+                  | Keymap.Input.Char _
+                  | Keymap.Input.Enter
+                  | Keymap.Input.Tab
+                  | Keymap.Input.Escape
+                  | Keymap.Input.Delete
+                  | Keymap.Input.Insert
+                  | Keymap.Input.Up
+                  | Keymap.Input.Down
+                  | Keymap.Input.Left
+                  | Keymap.Input.Right
+                  | Keymap.Input.Home
+                  | Keymap.Input.End
+                  | Keymap.Input.Page_up
+                  | Keymap.Input.Page_down
+                  | Keymap.Input.Function _ -> (
+                      match
+                        Keymap.dispatch ~scope_chain:(Model.focus_scope_chain m)
+                          norm
+                      with
+                      | Some act -> Update_actions.execute_action ~now m act
+                      | None -> (m, []))))
           | Some (Nav.Inline_action _) -> (
               match m.inline_modal with
               | None -> (
@@ -699,18 +691,12 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                     ( { m_out with nav = { m_out.nav with modal_edit_cursor = cursor } }
                     , cmds )
                   in
-                  let cur_val = Model.modal_active_field_value modal in
-                  let cur_pos =
-                    Int.max 0 (Int.min (String.length cur_val) m.nav.modal_edit_cursor)
-                  in
-                  let apply_modal_edit = Update_form_edit.edit_modal_field m modal in
+                  let edit_field = Update_form_edit.edit_active_field m modal in
                   let insert_newline () =
                     match List.nth_opt modal.fields modal.active_field with
                     | Some field
                       when editable && Model.modal_field_multiline field ->
-                        apply_modal_edit
-                          (Text_cursor.insert ~text:cur_val
-                             ~cursor:cur_pos "\n")
+                        edit_field (Insert "\n")
                     | Some _ | None -> (m, [])
                   in
                   match norm.key with
@@ -722,47 +708,11 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                   | Keymap.Input.Left when editable && (not norm.mods.ctrl) && not norm.mods.alt -> (
                       match cycle_modal_picker ~delta:(-1) with
                       | Some res -> sync_picker_cursor res
-                      | None ->
-                          let next_cur =
-                            Text_cursor.move `Left ~text:cur_val
-                              ~cursor:cur_pos
-                          in
-                          ( { m with nav = { m.nav with modal_edit_cursor = next_cur } }
-                          , [] ))
+                      | None -> edit_field (Move Left))
                   | Keymap.Input.Right when editable && (not norm.mods.ctrl) && not norm.mods.alt -> (
                       match cycle_modal_picker ~delta:1 with
                       | Some res -> sync_picker_cursor res
-                      | None ->
-                          let next_cur =
-                            Text_cursor.move `Right ~text:cur_val
-                              ~cursor:cur_pos
-                          in
-                          ( { m with nav = { m.nav with modal_edit_cursor = next_cur } }
-                          , [] ))
-                  | Keymap.Input.Home when editable && (not norm.mods.ctrl) && not norm.mods.alt ->
-                      ({ m with nav = { m.nav with modal_edit_cursor = 0 } }, [])
-                  | Keymap.Input.End when editable && (not norm.mods.ctrl) && not norm.mods.alt ->
-                      ( {
-                          m with
-                          nav =
-                            {
-                              m.nav with
-                              modal_edit_cursor = String.length cur_val;
-                            };
-                        }
-                      , [] )
-                  | Keymap.Input.Char "a" when editable && norm.mods.ctrl && not norm.mods.alt ->
-                      ({ m with nav = { m.nav with modal_edit_cursor = 0 } }, [])
-                  | Keymap.Input.Char "e" when editable && norm.mods.ctrl && not norm.mods.alt ->
-                      ( {
-                          m with
-                          nav =
-                            {
-                              m.nav with
-                              modal_edit_cursor = String.length cur_val;
-                            };
-                        }
-                      , [] )
+                      | None -> edit_field (Move Right))
                   | Keymap.Input.Char "p"
                     when editable && norm.mods.ctrl && (not norm.mods.alt)
                          && (not norm.mods.shift)
@@ -874,15 +824,6 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                          && Option.is_some
                               (Discord_reply_store.target_of_form modal.kind) ->
                       Discord_reply_draft.remove_from_discord_reply ~now m modal
-                  | Keymap.Input.Char "u" when editable && norm.mods.ctrl && not norm.mods.alt ->
-                      apply_modal_edit
-                        (Text_cursor.kill_line_start ~text:cur_val ~cursor:cur_pos)
-                  | Keymap.Input.Char "w" when editable && norm.mods.ctrl && not norm.mods.alt ->
-                      apply_modal_edit
-                        (Text_cursor.kill_word ~text:cur_val ~cursor:cur_pos)
-                  | Keymap.Input.Delete when editable ->
-                      apply_modal_edit
-                        (Text_cursor.delete ~text:cur_val ~cursor:cur_pos)
                   | Keymap.Input.Tab when editable ->
                       let delta = if norm.mods.shift then -1 else 1 in
                       let next_modal = Model.modal_cycle_field ~delta modal in
@@ -895,14 +836,6 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                           nav = { m.nav with modal_edit_cursor };
                         }
                       , [] )
-                  | Keymap.Input.Backspace when editable ->
-                      apply_modal_edit
-                        (Text_cursor.backspace ~text:cur_val
-                           ~cursor:cur_pos)
-                  | Keymap.Input.Char s when editable && Update_key_text.is_printable_key norm ->
-                      apply_modal_edit
-                        (Text_cursor.insert ~text:cur_val ~cursor:cur_pos
-                           s)
                   | Keymap.Input.Char "y"
                     when (not editable)
                          && Nav.equal_inline_action_kind modal.kind Nav.Btw_query
@@ -960,99 +893,52 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                   | Keymap.Input.Page_down
                   | Keymap.Input.Function _ -> (
                       match
+                        if editable then
+                          Masc_tui_term.Text_cursor.edit_of_key norm
+                        else None
+                      with
+                      | Some edit -> edit_field edit
+                      | None -> (
+                          match
+                            Keymap.dispatch
+                              ~scope_chain:(Model.focus_scope_chain m) norm
+                          with
+                          | Some act -> Update_actions.execute_action ~now m act
+                          | None -> (m, [])))))
+          | Some (Nav.Settings _) when Config_store.is_editing_field m.config -> (
+              match Masc_tui_term.Text_cursor.edit_of_key norm with
+              | Some edit ->
+                  ({ m with config = Config_store.edit_field edit m.config }, [])
+              | None -> (
+                  match norm.key with
+                  | Keymap.Input.Tab when (not norm.mods.ctrl) && not norm.mods.alt ->
+                      Update_actions.execute_action ~now m
+                        (Keymap.Cycle_focus_pane
+                           (if norm.mods.shift then Keymap.Prev else Keymap.Next))
+                  | Keymap.Input.Left
+                  | Keymap.Input.Right
+                  | Keymap.Input.Up
+                  | Keymap.Input.Down
+                  | Keymap.Input.Home
+                  | Keymap.Input.End
+                  | Keymap.Input.Page_up
+                  | Keymap.Input.Page_down ->
+                      (m, [])
+                  | Keymap.Input.Backspace
+                  | Keymap.Input.Delete
+                  | Keymap.Input.Char _
+                  | Keymap.Input.Enter
+                  | Keymap.Input.Tab
+                  | Keymap.Input.Escape
+                  | Keymap.Input.Insert
+                  | Keymap.Input.Function _ -> (
+                      match
                         Keymap.dispatch ~scope_chain:(Model.focus_scope_chain m)
                           norm
                       with
-                      | Some act -> Update_actions.execute_action ~now m act
-                      | None -> (m, []))))
-          | Some (Nav.Settings _) when Config_store.is_editing_field m.config -> (
-              match norm.key with
-              | Keymap.Input.Backspace ->
-                  ( {
-                      m with
-                      config = Config_store.backspace_edit_buffer m.config;
-                    }
-                  , [] )
-              | Keymap.Input.Delete ->
-                  ( {
-                      m with
-                      config = Config_store.delete_edit_forward m.config;
-                    }
-                  , [] )
-              | Keymap.Input.Left when (not norm.mods.ctrl) && not norm.mods.alt ->
-                  ( {
-                      m with
-                      config = Config_store.move_edit_cursor `Left m.config;
-                    }
-                  , [] )
-              | Keymap.Input.Right when (not norm.mods.ctrl) && not norm.mods.alt ->
-                  ( {
-                      m with
-                      config = Config_store.move_edit_cursor `Right m.config;
-                    }
-                  , [] )
-              | Keymap.Input.Home when (not norm.mods.ctrl) && not norm.mods.alt ->
-                  ( {
-                      m with
-                      config = Config_store.move_edit_cursor `Home m.config;
-                    }
-                  , [] )
-              | Keymap.Input.End when (not norm.mods.ctrl) && not norm.mods.alt ->
-                  ( {
-                      m with
-                      config = Config_store.move_edit_cursor `End m.config;
-                    }
-                  , [] )
-              | Keymap.Input.Char "a" when norm.mods.ctrl && not norm.mods.alt ->
-                  ( {
-                      m with
-                      config = Config_store.move_edit_cursor `Home m.config;
-                    }
-                  , [] )
-              | Keymap.Input.Char "e" when norm.mods.ctrl && not norm.mods.alt ->
-                  ( {
-                      m with
-                      config = Config_store.move_edit_cursor `End m.config;
-                    }
-                  , [] )
-              | Keymap.Input.Char "u" when norm.mods.ctrl && not norm.mods.alt ->
-                  ( {
-                      m with
-                      config = Config_store.kill_edit_line_start m.config;
-                    }
-                  , [] )
-              | Keymap.Input.Char "w" when norm.mods.ctrl && not norm.mods.alt ->
-                  ( { m with config = Config_store.kill_edit_word m.config }
-                  , [] )
-              | Keymap.Input.Char s when Update_key_text.is_printable_key norm ->
-                  ( { m with config = Config_store.append_edit_char s m.config }
-                  , [] )
-              | Keymap.Input.Tab when (not norm.mods.ctrl) && not norm.mods.alt ->
-                  Update_actions.execute_action ~now m
-                    (Keymap.Cycle_focus_pane
-                       (if norm.mods.shift then Keymap.Prev else Keymap.Next))
-              | Keymap.Input.Left
-              | Keymap.Input.Right
-              | Keymap.Input.Up
-              | Keymap.Input.Down
-              | Keymap.Input.Home
-              | Keymap.Input.End
-              | Keymap.Input.Page_up
-              | Keymap.Input.Page_down ->
-                  (m, [])
-              | Keymap.Input.Char _
-              | Keymap.Input.Enter
-              | Keymap.Input.Tab
-              | Keymap.Input.Escape
-              | Keymap.Input.Insert
-              | Keymap.Input.Function _ -> (
-                  match
-                    Keymap.dispatch ~scope_chain:(Model.focus_scope_chain m)
-                      norm
-                  with
-                  | Some act when Update_key_settings.settings_edit_allows_global_action act ->
-                      Update_actions.execute_action ~now m act
-                  | Some _ | None -> (m, [])))
+                      | Some act when Update_key_settings.settings_edit_allows_global_action act ->
+                          Update_actions.execute_action ~now m act
+                      | Some _ | None -> (m, []))))
           | Some (Nav.Settings _) -> (
               let m =
                 if Keymap.Input.equal_key norm.key Keymap.Input.Escape then m
@@ -1749,28 +1635,6 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         (* 4. Contextual workspace hotkeys & Composer raw editing keys *)
                         if Drafts.is_focused m.drafts then
                           match norm.key with
-                          | Keymap.Input.Char "a"
-                            when norm.mods.ctrl && not norm.mods.alt ->
-                              ( {
-                                  m with
-                                  drafts =
-                                    Drafts.move_cursor_line `Start m.drafts;
-                                }
-                              , [] )
-                          | Keymap.Input.Char "e"
-                            when norm.mods.ctrl && not norm.mods.alt ->
-                              ( {
-                                  m with
-                                  drafts = Drafts.move_cursor_line `End m.drafts;
-                                }
-                              , [] )
-                          | Keymap.Input.Char "u"
-                            when norm.mods.ctrl && not norm.mods.alt ->
-                              ( {
-                                  m with
-                                  drafts = Drafts.kill_line_start m.drafts;
-                                }
-                              , [] )
                           | Keymap.Input.Char "v"
                             when norm.mods.ctrl && not norm.mods.alt ->
                               let keeper =
@@ -1792,69 +1656,13 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                       target = Cmd.Upload_for_keeper keeper;
                                     };
                                 ] )
-                          | Keymap.Input.Backspace when norm.mods.alt ->
-                              ({ m with drafts = Drafts.kill_word m.drafts }, [])
-                          | Keymap.Input.Backspace ->
-                              ({ m with drafts = Drafts.backspace m.drafts }, [])
-                          | Keymap.Input.Delete ->
-                              ( {
-                                  m with
-                                  drafts = Drafts.delete_forward m.drafts;
-                                }
-                              , [] )
-                          | Keymap.Input.Left
-                            when norm.mods.ctrl || norm.mods.alt ->
-                              ( {
-                                  m with
-                                  drafts =
-                                    Drafts.move_cursor_word `Left m.drafts;
-                                }
-                              , [] )
-                          | Keymap.Input.Right
-                            when norm.mods.ctrl || norm.mods.alt ->
-                              ( {
-                                  m with
-                                  drafts =
-                                    Drafts.move_cursor_word `Right m.drafts;
-                                }
-                              , [] )
-                          | Keymap.Input.Left ->
-                              ( {
-                                  m with
-                                  drafts = Drafts.move_cursor `Left m.drafts;
-                                }
-                              , [] )
-                          | Keymap.Input.Right ->
-                              ( {
-                                  m with
-                                  drafts = Drafts.move_cursor `Right m.drafts;
-                                }
-                              , [] )
-                          | Keymap.Input.Home ->
-                              ( {
-                                  m with
-                                  drafts = Drafts.move_cursor `Home m.drafts;
-                                }
-                              , [] )
-                          | Keymap.Input.End ->
-                              ( {
-                                  m with
-                                  drafts = Drafts.move_cursor `End m.drafts;
-                                }
-                              , [] )
-                          | Keymap.Input.Char s when Update_key_text.is_printable_key norm ->
-                              ( {
-                                  m with
-                                  drafts = Drafts.insert_text s m.drafts;
-                                }
-                              , [] )
                           | Keymap.Input.Up
                             when (not norm.mods.ctrl) && (not norm.mods.alt)
                                  && Drafts.current_draft_is_multiline m.drafts ->
                               ( {
                                   m with
                                   drafts =
-                                    Drafts.move_cursor_vertical `Up m.drafts;
+                                    Drafts.edit (Move Line_up) m.drafts;
                                 }
                               , [] )
                           | Keymap.Input.Down
@@ -1863,7 +1671,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                               ( {
                                   m with
                                   drafts =
-                                    Drafts.move_cursor_vertical `Down m.drafts;
+                                    Drafts.edit (Move Line_down) m.drafts;
                                 }
                               , [] )
                           | Keymap.Input.Page_up
@@ -1875,12 +1683,21 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                           | Keymap.Input.Char _
                           | Keymap.Input.Enter
                           | Keymap.Input.Tab
+                          | Keymap.Input.Backspace
                           | Keymap.Input.Escape
+                          | Keymap.Input.Delete
                           | Keymap.Input.Insert
                           | Keymap.Input.Up
                           | Keymap.Input.Down
+                          | Keymap.Input.Left
+                          | Keymap.Input.Right
+                          | Keymap.Input.Home
+                          | Keymap.Input.End
                           | Keymap.Input.Page_up
                           | Keymap.Input.Page_down
-                          | Keymap.Input.Function _ ->
-                              (m, [])
+                          | Keymap.Input.Function _ -> (
+                              match Masc_tui_term.Text_cursor.edit_of_key norm with
+                              | Some edit ->
+                                  ({ m with drafts = Drafts.edit edit m.drafts }, [])
+                              | None -> (m, []))
                         else Update_key_hotkeys.dispatch_contextual_hotkey ~now m norm))

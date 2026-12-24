@@ -100,114 +100,50 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
               Some (Update_actions.execute_action ~now m Keymap.Quit_app)
           | Some _ | None -> Some (m, [])))
   | Some modal when modal.editing_free_text -> (
-      match norm.key with
-      | Keymap.Input.Escape ->
+      match Masc_tui_term.Text_cursor.edit_of_key norm with
+      | Some edit ->
           Some
-            ( {
-                m with
-                ask_modal =
-                  Some (Model.ask_modal_set_editing_free_text false modal);
-              }
+            ( { m with ask_modal = Some (Model.ask_modal_edit_free_text edit modal) }
             , [] )
-      | Keymap.Input.Enter when norm.mods.ctrl || norm.mods.alt ->
-          let modal', _confirmed = Model.ask_modal_confirm_free_text modal in
-          Some
-            (Attention_answers.submit_ask_modal ~now { m with ask_modal = Some modal' })
-      | Keymap.Input.Enter ->
-          Some (Update_actions.execute_action ~now m Keymap.Confirm_selected)
-      | Keymap.Input.Backspace ->
-          Some
-            ( {
-                m with
-                ask_modal = Some (Model.ask_modal_backspace_free_text modal);
-              }
-            , [] )
-      | Keymap.Input.Delete ->
-          Some
-            ( {
-                m with
-                ask_modal = Some (Model.ask_modal_delete_free_text modal);
-              }
-            , [] )
-      | Keymap.Input.Left ->
-          Some
-            ( {
-                m with
-                ask_modal =
-                  Some (Model.ask_modal_move_free_text_cursor `Left modal);
-              }
-            , [] )
-      | Keymap.Input.Right ->
-          Some
-            ( {
-                m with
-                ask_modal =
-                  Some (Model.ask_modal_move_free_text_cursor `Right modal);
-              }
-            , [] )
-      | Keymap.Input.Home ->
-          Some
-            ( {
-                m with
-                ask_modal =
-                  Some (Model.ask_modal_move_free_text_cursor `Home modal);
-              }
-            , [] )
-      | Keymap.Input.End ->
-          Some
-            ( {
-                m with
-                ask_modal =
-                  Some (Model.ask_modal_move_free_text_cursor `End modal);
-              }
-            , [] )
-      | Keymap.Input.Char "a" when norm.mods.ctrl && not norm.mods.alt ->
-          Some
-            ( {
-                m with
-                ask_modal =
-                  Some (Model.ask_modal_move_free_text_cursor `Home modal);
-              }
-            , [] )
-      | Keymap.Input.Char "e" when norm.mods.ctrl && not norm.mods.alt ->
-          Some
-            ( {
-                m with
-                ask_modal =
-                  Some (Model.ask_modal_move_free_text_cursor `End modal);
-              }
-            , [] )
-      | Keymap.Input.Char "u" when norm.mods.ctrl && not norm.mods.alt ->
-          Some
-            ( {
-                m with
-                ask_modal = Some (Model.ask_modal_kill_free_text_start modal);
-              }
-            , [] )
-      | Keymap.Input.Tab when (not norm.mods.ctrl) && not norm.mods.alt ->
-          Some
-            (Update_actions.execute_action ~now m
-               (Keymap.Cycle_focus_pane
-                  (if norm.mods.shift then Keymap.Prev else Keymap.Next)))
-      | Keymap.Input.Char s when Update_key_text.is_printable_key norm ->
-          Some
-            ( {
-                m with
-                ask_modal = Some (Model.ask_modal_insert_free_text s modal);
-              }
-            , [] )
-      | Keymap.Input.Up
-      | Keymap.Input.Down
-      | Keymap.Input.Page_up
-      | Keymap.Input.Page_down
-      | Keymap.Input.Insert
-      | Keymap.Input.Function _ ->
-          Some (m, [])
-      | Keymap.Input.Char _ | Keymap.Input.Tab -> (
-          match Keymap.dispatch ~scope_chain:[ Keymap.Global ] norm with
-          | Some act when Keymap.equal_action act Keymap.Quit_app ->
-              Some (Update_actions.execute_action ~now m Keymap.Quit_app)
-          | Some _ | None -> Some (m, [])))
+      | None -> (
+          match norm.key with
+          | Keymap.Input.Escape ->
+              Some
+                ( {
+                    m with
+                    ask_modal =
+                      Some (Model.ask_modal_set_editing_free_text false modal);
+                  }
+                , [] )
+          | Keymap.Input.Enter when norm.mods.ctrl || norm.mods.alt ->
+              let modal', _confirmed = Model.ask_modal_confirm_free_text modal in
+              Some
+                (Attention_answers.submit_ask_modal ~now { m with ask_modal = Some modal' })
+          | Keymap.Input.Enter ->
+              Some (Update_actions.execute_action ~now m Keymap.Confirm_selected)
+          | Keymap.Input.Tab when (not norm.mods.ctrl) && not norm.mods.alt ->
+              Some
+                (Update_actions.execute_action ~now m
+                   (Keymap.Cycle_focus_pane
+                      (if norm.mods.shift then Keymap.Prev else Keymap.Next)))
+          | Keymap.Input.Up
+          | Keymap.Input.Down
+          | Keymap.Input.Page_up
+          | Keymap.Input.Page_down
+          | Keymap.Input.Insert
+          | Keymap.Input.Function _ ->
+              Some (m, [])
+          | Keymap.Input.Backspace
+          | Keymap.Input.Delete
+          | Keymap.Input.Left
+          | Keymap.Input.Right
+          | Keymap.Input.Home
+          | Keymap.Input.End
+          | Keymap.Input.Char _ | Keymap.Input.Tab -> (
+              match Keymap.dispatch ~scope_chain:[ Keymap.Global ] norm with
+              | Some act when Keymap.equal_action act Keymap.Quit_app ->
+                  Some (Update_actions.execute_action ~now m Keymap.Quit_app)
+              | Some _ | None -> Some (m, []))))
   | Some modal -> (
       match norm.key with
       | Keymap.Input.Enter when norm.mods.ctrl || norm.mods.alt ->

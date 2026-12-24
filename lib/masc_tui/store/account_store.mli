@@ -55,9 +55,10 @@ val masked_draft_display : token_editor -> string
 
 val open_token_editor : t -> t
 val close_token_editor : t -> t
-val wipe_token_draft : t -> t
-val append_token_text : string -> t -> t
-val backspace_token_text : t -> t
+
+val edit_token_draft : (string -> string) -> t -> t
+(** Control characters of the edited draft are left out. *)
+
 val set_token_editor_error : string -> t -> t
 val mark_token_runtime_set : t -> t
 val mark_token_runtime_cleared : t -> t

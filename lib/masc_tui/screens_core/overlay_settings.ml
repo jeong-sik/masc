@@ -352,12 +352,7 @@ let settings_form_of_model (m : Model.t) : Form.state =
     if n <= 0 then 0
     else Int.max 0 (Int.min (n - 1) m.config.selected_field_index)
   in
-  {
-    st0 with
-    focused;
-    editing = Config_store.is_editing_field m.config;
-    filter = "";
-  }
+  { st0 with focused; editing = Config_store.is_editing_field m.config }
 
 let numbered_diff_of_patch_response (resp : Wire_config.patch_response) =
   if resp.diff_hunks <> [] then

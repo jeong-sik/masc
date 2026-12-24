@@ -46,72 +46,47 @@ let dispatch_keeper_config_key ~now (m : Model.t)
     (norm : Keymap.Input.key_event) =
   if not (Rbac.can_admin m.auth_session) then None
   else if Config_store.is_editing_field m.config then
-    match norm.key with
-    | Keymap.Input.Backspace ->
-        Some
-          ({ m with config = Config_store.backspace_edit_buffer m.config }, [])
-    | Keymap.Input.Delete ->
-        Some ({ m with config = Config_store.delete_edit_forward m.config }, [])
-    | Keymap.Input.Left when (not norm.mods.ctrl) && not norm.mods.alt ->
-        Some
-          ({ m with config = Config_store.move_edit_cursor `Left m.config }, [])
-    | Keymap.Input.Right when (not norm.mods.ctrl) && not norm.mods.alt ->
-        Some
-          ({ m with config = Config_store.move_edit_cursor `Right m.config }, [])
-    | Keymap.Input.Home when (not norm.mods.ctrl) && not norm.mods.alt ->
-        Some
-          ({ m with config = Config_store.move_edit_cursor `Home m.config }, [])
-    | Keymap.Input.End when (not norm.mods.ctrl) && not norm.mods.alt ->
-        Some
-          ({ m with config = Config_store.move_edit_cursor `End m.config }, [])
-    | Keymap.Input.Char "a" when norm.mods.ctrl && not norm.mods.alt ->
-        Some
-          ({ m with config = Config_store.move_edit_cursor `Home m.config }, [])
-    | Keymap.Input.Char "e" when norm.mods.ctrl && not norm.mods.alt ->
-        Some
-          ({ m with config = Config_store.move_edit_cursor `End m.config }, [])
-    | Keymap.Input.Char "u" when norm.mods.ctrl && not norm.mods.alt ->
-        Some
-          ({ m with config = Config_store.kill_edit_line_start m.config }, [])
-    | Keymap.Input.Char "w" when norm.mods.ctrl && not norm.mods.alt ->
-        Some ({ m with config = Config_store.kill_edit_word m.config }, [])
-    | Keymap.Input.Char s when Update_key_text.is_printable_key norm ->
-        Some
-          ({ m with config = Config_store.append_edit_char s m.config }, [])
-    | Keymap.Input.Enter -> (
-        match Config_store.commit_edit_field m.config with
-        | Ok config ->
-            Some
-              ( Model.with_toast ~now ~level:Model.Toast_info
-                  (Say.make
-                     ~ko:"변경값이 스테이징됨 (Ctrl+S: 저장 · d: 미리보기)"
-                     ~en:"Staged field change (Ctrl+S: save · d: dry-run)")
-                  { m with config }
-              , [] )
-        | Error reason ->
-            Some
-              ( Model.with_toast ~now ~level:Model.Toast_warning
-                  (Say.literal reason) m
-              , [] ))
-    | Keymap.Input.Escape ->
-        Some ({ m with config = Config_store.cancel_edit_field m.config }, [])
-    | Keymap.Input.Tab
-    | Keymap.Input.Left
-    | Keymap.Input.Right
-    | Keymap.Input.Up
-    | Keymap.Input.Down
-    | Keymap.Input.Home
-    | Keymap.Input.End
-    | Keymap.Input.Page_up
-    | Keymap.Input.Page_down ->
-        Some (m, [])
-    | Keymap.Input.Char _
-    | Keymap.Input.Insert
-    | Keymap.Input.Function _ -> (
-        match Keymap.dispatch ~scope_chain:[ Keymap.Global ] norm with
-        | Some act when Keymap.equal_action act Keymap.Quit_app ->
-            Some (Update_actions.execute_action ~now m Keymap.Quit_app)
-        | Some _ | None -> Some (m, []))
+    match Masc_tui_term.Text_cursor.edit_of_key norm with
+    | Some edit ->
+        Some ({ m with config = Config_store.edit_field edit m.config }, [])
+    | None -> (
+        match norm.key with
+        | Keymap.Input.Enter -> (
+            match Config_store.commit_edit_field m.config with
+            | Ok config ->
+                Some
+                  ( Model.with_toast ~now ~level:Model.Toast_info
+                      (Say.make
+                         ~ko:"변경값이 스테이징됨 (Ctrl+S: 저장 · d: 미리보기)"
+                         ~en:"Staged field change (Ctrl+S: save · d: dry-run)")
+                      { m with config }
+                  , [] )
+            | Error reason ->
+                Some
+                  ( Model.with_toast ~now ~level:Model.Toast_warning
+                      (Say.literal reason) m
+                  , [] ))
+        | Keymap.Input.Escape ->
+            Some ({ m with config = Config_store.cancel_edit_field m.config }, [])
+        | Keymap.Input.Tab
+        | Keymap.Input.Left
+        | Keymap.Input.Right
+        | Keymap.Input.Up
+        | Keymap.Input.Down
+        | Keymap.Input.Home
+        | Keymap.Input.End
+        | Keymap.Input.Page_up
+        | Keymap.Input.Page_down ->
+            Some (m, [])
+        | Keymap.Input.Backspace
+        | Keymap.Input.Delete
+        | Keymap.Input.Char _
+        | Keymap.Input.Insert
+        | Keymap.Input.Function _ -> (
+            match Keymap.dispatch ~scope_chain:[ Keymap.Global ] norm with
+            | Some act when Keymap.equal_action act Keymap.Quit_app ->
+                Some (Update_actions.execute_action ~now m Keymap.Quit_app)
+            | Some _ | None -> Some (m, [])))
   else
     let norm = Keymap.replay_ime_event norm in
     let step_lr delta =

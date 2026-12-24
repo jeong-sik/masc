@@ -839,12 +839,11 @@ val ask_modal_enter_free_text : ask_modal -> ask_modal
 val ask_modal_toggle_or_select_choice : int -> ask_modal -> ask_modal
 val ask_modal_toggle_skip : ask_modal -> ask_modal
 val ask_modal_set_skipped : ask_modal -> ask_modal
-val ask_modal_insert_free_text : string -> ask_modal -> ask_modal
-val ask_modal_backspace_free_text : ask_modal -> ask_modal
-val ask_modal_delete_free_text : ask_modal -> ask_modal
-val ask_modal_move_free_text_cursor :
-  [ `Left | `Right | `Home | `End ] -> ask_modal -> ask_modal
-val ask_modal_kill_free_text_start : ask_modal -> ask_modal
+val ask_modal_edit_free_text :
+  Masc_tui_term.Text_cursor.edit -> ask_modal -> ask_modal
+(** Edits the typed answer while it is being typed. The answer is one line, so
+    a line break or a tab in inserted text becomes a space. *)
+
 val ask_modal_confirm_free_text : ask_modal -> ask_modal * bool
 
 val with_toast :

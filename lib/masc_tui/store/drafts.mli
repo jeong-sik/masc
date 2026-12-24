@@ -136,14 +136,11 @@ val insert_text : string -> t -> t
 val set_current_text : string -> t -> t
 val set_current_text_and_cursor : text:string -> cursor:int -> t -> t
 val insert_newline : t -> t
-val backspace : t -> t
-val delete_forward : t -> t
-val kill_word : t -> t
-val kill_line_start : t -> t
-val move_cursor : [ `Left | `Right | `Home | `End ] -> t -> t
-val move_cursor_vertical : [ `Up | `Down ] -> t -> t
-val move_cursor_word : [ `Left | `Right ] -> t -> t
-val move_cursor_line : [ `Start | `End ] -> t -> t
+
+val edit : Masc_tui_term.Text_cursor.edit -> t -> t
+(** Edits the active keeper's draft at its cursor. With nothing typed,
+    [Backspace] takes the last attachment. *)
+
 val clear_current_draft_text : t -> t
 (** Clear only the active keeper's draft text and cursor, preserving draft
     attachments and [uploading_count]. Use for slash-command dispatch, bare

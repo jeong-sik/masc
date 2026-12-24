@@ -104,26 +104,13 @@ let open_token_editor t =
 let close_token_editor t =
   { t with token_editor = empty_token_editor; clear_token_armed = false }
 
-let wipe_token_draft t =
-  { t with token_editor = { t.token_editor with draft = ""; error = None } }
-
-let append_token_text raw t =
-  let clean = sanitize_token_chunk raw in
-  if String.equal clean "" then t
-  else
-    {
-      t with
-      token_editor =
-        { t.token_editor with draft = t.token_editor.draft ^ clean; error = None };
-    }
-
-let backspace_token_text t =
+let edit_token_draft edit t =
   {
     t with
     token_editor =
       {
         t.token_editor with
-        draft = Text_util.drop_last_utf8 t.token_editor.draft;
+        draft = sanitize_token_chunk (edit t.token_editor.draft);
         error = None;
       };
   }

@@ -92,9 +92,7 @@ val withdraw_confirmation : t -> t
 (** Something else ends the confirmation. Its reason is dropped and the view
     says nothing was sent. *)
 
-val append_reason : string -> t -> t
-val backspace_reason : t -> t
-val clear_reason : t -> t
+val edit_reason : (string -> string) -> t -> t
 
 val send :
   plan_id:string -> t -> (t * Wire_personal_memory.retraction_request) option

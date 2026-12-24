@@ -137,10 +137,10 @@ let apply_move (m : Model.t) dir =
     if not is_page_scroll then
       let drafts =
         match dir with
-        | Keymap.Left -> Drafts.move_cursor `Left m.drafts
-        | Keymap.Right -> Drafts.move_cursor `Right m.drafts
-        | Keymap.Home -> Drafts.move_cursor `Home m.drafts
-        | Keymap.End -> Drafts.move_cursor `End m.drafts
+        | Keymap.Left -> Drafts.edit (Move Left) m.drafts
+        | Keymap.Right -> Drafts.edit (Move Right) m.drafts
+        | Keymap.Home -> Drafts.edit (Move Line_start) m.drafts
+        | Keymap.End -> Drafts.edit (Move Line_end) m.drafts
         | Keymap.Up | Keymap.Down | Keymap.Page_up | Keymap.Page_down ->
             m.drafts
       in
@@ -409,11 +409,11 @@ let apply_move (m : Model.t) dir =
             let next_modal =
               if modal.editing_free_text then
                 match dir with
-                | Keymap.Left -> Model.ask_modal_move_free_text_cursor `Left modal
+                | Keymap.Left -> Model.ask_modal_edit_free_text (Move Left) modal
                 | Keymap.Right ->
-                    Model.ask_modal_move_free_text_cursor `Right modal
-                | Keymap.Home -> Model.ask_modal_move_free_text_cursor `Home modal
-                | Keymap.End -> Model.ask_modal_move_free_text_cursor `End modal
+                    Model.ask_modal_edit_free_text (Move Right) modal
+                | Keymap.Home -> Model.ask_modal_edit_free_text (Move Line_start) modal
+                | Keymap.End -> Model.ask_modal_edit_free_text (Move Line_end) modal
                 | Keymap.Up | Keymap.Down | Keymap.Page_up | Keymap.Page_down ->
                     modal
               else

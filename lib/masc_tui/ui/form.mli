@@ -18,7 +18,6 @@ module Rect = Masc_tui_core.Rect
 module Say = Masc_tui_core.Say
 module Theme = Masc_tui_core.Theme
 module Cell_grid = Masc_tui_term.Cell_grid
-module Input = Masc_tui_term.Input_decoder
 
 type provenance =
   | Prov_default
@@ -76,7 +75,6 @@ type state = {
   fields : field array;
   focused : int;
   editing : bool;
-  filter : string;
 }
 
 val int_val : int -> field_value
@@ -114,21 +112,6 @@ val reload_scope_label : reload_scope -> Say.t
 val reload_scope_token : reload_scope -> Theme.status_token
 
 val validate_field : field -> Say.t option
-val validate_all : state -> state * bool
-(** Validate every field, updating {!field.error} and returning [true] iff all
-    fields pass. *)
-
-val is_dirty : state -> bool
-val visible_indices : state -> int list
-(** Indices of fields matching {!state.filter} across key and bilingual labels. *)
-
-val set_filter : string -> state -> state
-(** Update {!state.filter}, exit editing mode, and re-anchor {!state.focused}
-    onto the first visible field so hidden fields can never remain focused. *)
-
-val set_value : key:string -> field_value -> state -> state
-val handle_key : Input.key_event -> state -> state
-
 val diff_preview : state -> Diff.numbered list
 (** Compute an inline unified diff of all modified fields against their initial
     values. Secret fields always render as ["[redacted]"] in diffs. *)

@@ -7,8 +7,15 @@ let start_board_upload ~now ~notice ~upload (modal : Model.inline_modal_state) (
       { m with inline_modal = Some { modal with board_attachments } }
   , [upload (Cmd.Upload_for_board { upload_id })] )
 
-let edit_modal_field (m : Model.t) (modal : Model.inline_modal_state) (value, cursor) =
+let edit_active_field (m : Model.t) (modal : Model.inline_modal_state) edit =
+  let before = Model.modal_active_field_value modal in
+  let text, cursor =
+    Masc_tui_term.Text_cursor.apply edit ~text:before
+      ~cursor:m.nav.modal_edit_cursor
+  in
+  let nav = { m.nav with modal_edit_cursor = cursor } in
   match List.nth_opt modal.fields modal.active_field with
+  | Some _ | None when String.equal text before -> ({ m with nav }, [])
   | Some field when Account_check_form.is_field field.key -> (m, [])
   | Some _ | None ->
       let runtime =
@@ -16,5 +23,7 @@ let edit_modal_field (m : Model.t) (modal : Model.inline_modal_state) (value, cu
           { m.runtime with skill_editor_preview = Observed.absent }
         else m.runtime
       in
-      let inline_modal = Some (Model.modal_update_active_field (fun _ -> value) modal) in
-      { m with runtime; inline_modal; nav = { m.nav with modal_edit_cursor = cursor } }, []
+      let inline_modal =
+        Some (Model.modal_update_active_field (fun _ -> text) modal)
+      in
+      ({ m with runtime; inline_modal; nav }, [])

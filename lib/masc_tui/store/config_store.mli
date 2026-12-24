@@ -276,12 +276,10 @@ val stage_remove_selected : t -> (t, string) result
     for the currently selected writable field. *)
 val stage_remove_keeper_selected : ?lang:Say.lang -> t -> (t, string) result
 val update_edit_buffer : string -> t -> t
-val append_edit_char : string -> t -> t
-val backspace_edit_buffer : t -> t
-val delete_edit_forward : t -> t
-val kill_edit_line_start : t -> t
-val kill_edit_word : t -> t
-val move_edit_cursor : [ `Left | `Right | `Home | `End ] -> t -> t
+val edit_field : Masc_tui_term.Text_cursor.edit -> t -> t
+(** Edits the value being typed. An edit that changes nothing leaves the
+    question about dropping the changes as it is. *)
+
 val cancel_edit_field : t -> t
 val commit_edit_field : t -> (t, string) result
 (** Strictly parse [editing_buffer] against the selected field's

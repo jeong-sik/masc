@@ -104,6 +104,9 @@ function menuNames(entry: APlusRouteEntry): readonly string[] {
   return tab ? [ko, en, tab.labelCopy.ko, tab.labelCopy.en] : [ko, en]
 }
 
+/** How many unread items the digest notice names; it counts the others. */
+const UNREAD_NAMES_IN_NOTICE = 2
+
 export function buildPaletteCommands(session: AuthSession, mobile = false): readonly PaletteCommand[] {
   const cmds: PaletteCommand[] = []
   const adminLocked = isRouteLockedForSession('admin', session)
@@ -487,6 +490,13 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
           : typeof res.value?.status === 'string'
             ? res.value.status
             : 'ok'
+        const unread = Array.isArray(res.value?.read_errors) ? res.value.read_errors.map(String) : []
+        if (unread.length > 0) {
+          const more = unread.length - UNREAD_NAMES_IN_NOTICE
+          const names = unread.slice(0, UNREAD_NAMES_IN_NOTICE).join(', ')
+          pushShellToast(`Operator digest: ${status}, 읽지 못한 항목: ${names}${more > 0 ? ` 외 ${more}건` : ''}`, 'warning')
+          return
+        }
         pushShellToast(`Operator digest: ${status}`, 'success')
       },
     },

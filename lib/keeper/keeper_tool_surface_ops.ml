@@ -475,11 +475,10 @@ let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
   in
   let attention, _ = Keeper_status_bridge.runtime_attention ~meta reading in
   let context =
-    (Keeper_context_observation_projection.context_observation
-       ~config
-       ~keeper_name:meta.name
-       ~current_trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id))
-      .reading
+    Keeper_context_observation_projection.context_reading
+      ~config
+      ~keeper_name:meta.name
+      ~current_trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
   in
   Some ({ runtime_class
   ; name

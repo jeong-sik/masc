@@ -1,30 +1,14 @@
 include module type of Operator_pending_confirm
 include module type of Operator_digest
 
-val invalidate_snapshot_cache : unit -> unit
-
-val snapshot_read :
-  ?read_policy:Dashboard_projection_read.t ->
-  ?actor:string ->
-  ?view:string ->
-  ?include_messages:bool ->
-  ?include_keepers:bool ->
-  ?include_summary_fields:bool ->
-  ?lightweight_summary:bool ->
-  audience:Dashboard_projection_read.audience ->
-  'a context -> Operator_control_snapshot.snapshot_read
-
 val snapshot_json :
-  ?read_policy:Dashboard_projection_read.t ->
   ?actor:string ->
   ?view:string ->
   ?include_messages:bool ->
   ?include_keepers:bool ->
-  ?include_summary_fields:bool ->
-  ?lightweight_summary:bool ->
-  audience:Dashboard_projection_read.audience ->
-  'a context ->
+  Workspace.config ->
   Yojson.Safe.t
+(** {!Operator_control_snapshot.snapshot_json}. *)
 
 type actor =
   | Actor_name of string

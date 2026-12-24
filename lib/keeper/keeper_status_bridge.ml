@@ -400,8 +400,7 @@ let with_read_diagnostics reading json =
   match read_completeness reading with
   | Complete -> json
   | Partial _ as completeness ->
-    Dashboard_projection_read.json_with_read_diagnostics
-      { json; completeness; next_deadline_unix = None }
+    Dashboard_projection_read.json_with_read_diagnostics { json; completeness }
 ;;
 
 let fault_and_keepalive ~registry_entry ~latest_receipt ~disposition surface =

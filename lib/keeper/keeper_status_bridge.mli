@@ -226,11 +226,6 @@ val attention_of_reading :
 (** Derive attention and completeness from one observation of the receipt,
     registration and approvals. A replacement trace has no current action. *)
 
-val read_approval_queue_attention :
-  Workspace_utils.config -> keeper_meta -> approval_queue_attention
-(** The Keeper's pending approval count from the workspace queue, or why it
-    could not be read. *)
-
 val attention_fields_json_of :
   keeper_meta ->
   approval_queue_attention ->

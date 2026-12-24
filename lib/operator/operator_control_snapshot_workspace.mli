@@ -1,6 +1,5 @@
 (** Operator dashboard workspace descriptor extracted from [Operator_control_snapshot]. *)
 
-val workspace_observation : Workspace.config -> Dashboard_projection_read.observation
-(** The workspace summary and its same-read backlog completeness. Readable
-    recovery rows remain visible but retain the primary authority failure.
-    Workspace counts have no elapsed-time deadline. *)
+val workspace_json : Workspace.config -> Yojson.Safe.t
+(** The workspace summary. A backlog that did not read, or that was read from
+    its recovery copy, is named in the task fields. *)

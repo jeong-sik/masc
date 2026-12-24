@@ -94,10 +94,6 @@ let metric_slack_feedback =
   Otel_metric_store_core.declare_counter "masc_slack_feedback_total"
 ;;
 
-let metric_operator_snapshot_stale_served_total =
-  Otel_metric_store_core.declare_counter "masc_operator_snapshot_stale_served_total"
-;;
-
 let metric_cache_hits_total = Otel_metric_store_core.declare_counter "masc_cache_hits_total"
 let metric_cache_misses_total = Otel_metric_store_core.declare_counter "masc_cache_misses_total"
 let metric_cache_stuck_evictions_total = Otel_metric_store_core.declare_counter "masc_cache_stuck_evictions_total"

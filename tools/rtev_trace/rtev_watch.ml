@@ -66,20 +66,18 @@ let () =
   let handler_begins : (int, int64 list) Hashtbl.t = Hashtbl.create 16 in
   let barriers : (int * int64 * int64) list ref = ref [] in
   let runtime_begin domain ts phase =
-    (match RE.runtime_phase_name phase with
-     | "stw_handler" ->
-       let l = Option.value ~default:[] (Hashtbl.find_opt handler_begins domain) in
-       Hashtbl.replace handler_begins domain (ns_of ts :: l)
-     | _ -> ());
+    if phase = RE.EV_STW_HANDLER then begin
+      let l = Option.value ~default:[] (Hashtbl.find_opt handler_begins domain) in
+      Hashtbl.replace handler_begins domain (ns_of ts :: l)
+    end;
     Hashtbl.replace opens (domain, phase) (ns_of ts) in
   let runtime_end domain ts phase =
     match Hashtbl.find_opt opens (domain, phase) with
     | None -> ()
     | Some t0 ->
       Hashtbl.remove opens (domain, phase);
-      (match RE.runtime_phase_name phase with
-       | "stw_api_barrier" -> barriers := (domain, t0, ns_of ts) :: !barriers
-       | _ -> ());
+      if phase = RE.EV_STW_API_BARRIER then
+        barriers := (domain, t0, ns_of ts) :: !barriers;
       push (find_or_add spans (domain, phase) new_acc) (Int64.sub (ns_of ts) t0)
   in
   let runtime_counter domain _ts counter value =
@@ -148,15 +146,12 @@ let () =
     rows;
   (* per-domain view of the phases that decide stop-the-world cost *)
   let key_phases =
-    List.filter_map
-      (fun (phase, _) ->
-        match RE.runtime_phase_name phase with
-        | "minor" | "stw_leader" | "stw_api_barrier" | "stw_handler" | "major_slice"
-        | "major" | "major_gc_stw" | "minor_leave_barrier" | "interrupt_remote"
-        | "empty_minor" | "domain_condition_wait" ->
-          Some phase
-        | _ -> None)
-      rows
+    List.map fst rows
+    |> List.filter (fun phase ->
+      List.mem phase
+        RE.[ EV_MINOR; EV_STW_LEADER; EV_STW_API_BARRIER; EV_STW_HANDLER; EV_MAJOR_SLICE
+           ; EV_MAJOR; EV_MAJOR_GC_STW; EV_MINOR_LEAVE_BARRIER; EV_INTERRUPT_REMOTE
+           ; EV_EMPTY_MINOR; EV_DOMAIN_CONDITION_WAIT ])
   in
   let domain_list = List.sort compare (Hashtbl.fold (fun d () l -> d :: l) domains []) in
   Printf.printf "\nper-domain count/total_ms/max_ms\n%-8s" "domain";

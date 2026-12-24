@@ -47,6 +47,12 @@ fn learn_from(sound: i32, which: i32, last: i32, to: i32, movers: &[[i32; 5]]) -
         .concat(),
     )
 }
+/// The same recording, from another sample on.
+fn from_sample(first: i32, mut learn: Vec<i32>) -> Vec<i32> {
+    assert_eq!(learn[4], 0);
+    learn[4] = first;
+    learn
+}
 fn line(which: i32) -> Vec<i32> {
     order(2, &[which, 0, 8192, 2, 0, 8192, 64])
 }
@@ -79,6 +85,18 @@ fn a_note_sounds_until_it_is_ended() {
 }
 
 #[test]
+fn a_recording_can_begin_inside_the_part_that_goes_round() {
+    let mut sound = sound();
+    let learn = from_sample(299, learn(0, 400, 300));
+    sound
+        .follow(&[learn, line(0), begin(7, 0, 0)].concat())
+        .unwrap();
+    // It goes on far longer than there are samples behind its begin.
+    assert!(!is_quiet(&mut sound));
+    assert!(!is_quiet(&mut sound));
+}
+
+#[test]
 fn wrong_orders_stop_the_sound_and_say_why() {
     let wrong = [
         (vec![4], Trouble::CutShort),
@@ -93,6 +111,7 @@ fn wrong_orders_stop_the_sound_and_say_why() {
         (learn(1, 0, 400), Trouble::Outside),
         (learn(1, 400, 401), Trouble::Outside),
         (learn(1, 400, 100), Trouble::Outside),
+        (from_sample(300, learn(1, 400, 300)), Trouble::Outside),
         (learn_from(0, 1, 400, 400, &[]), Trouble::Outside),
         (learn_from(2, 1, 400, 400, &[]), Trouble::Outside),
         (learn_from(-1, 1, 400, 400, &[]), Trouble::NotAnOrder),

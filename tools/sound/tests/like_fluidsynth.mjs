@@ -4,13 +4,15 @@
 // wave FluidSynth gives, and so does a song that moves its controllers. The
 // sound comes from the module of the rules and the WebAssembly that a page
 // loads. The WebAssembly is built with the feature `fluidsynth-pitch`, and
-// `fluidsynth` has to be on the path.
+// `fluidsynth` has to be on the path. Before the fonts it compares one of its own,
+// whose recordings name the part that goes round in odd ways.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
+import { oddLoops } from './odd_loops.mjs'
 import { arithmetic, BLOCK, Player } from './player.mjs'
 
 const RATE = 44100
@@ -108,11 +110,12 @@ function presets(bytes) {
   return Array.from({ length: count }, (_, i) => one(i)).sort((a, b) => a[0] - b[0] || a[1] - b[1])
 }
 
-/** Every preset plays six notes, each held for 0.6 s. The drums play nine. */
-function everyInstrument(presets) {
+const NOTES = [[36, 100], [48, 60], [60, 100], [67, 40], [72, 110], [84, 90]]
+
+/** Every preset plays these notes, each held for 0.6 s. The drums play nine. */
+function everyInstrument(presets, notes = NOTES) {
   const NEXT = 900
   const HELD = 413
-  const notes = [[36, 100], [48, 60], [60, 100], [67, 40], [72, 110], [84, 90]]
   const drums = [35, 36, 38, 42, 46, 49, 51, 45, 56].map((key) => [key, 100])
   const messages = []
   const windows = []
@@ -260,6 +263,21 @@ if (!isMainThread) {
       worker.once('error', failed)
     })
   const wrong = []
+  const folder = mkdtempSync(join(tmpdir(), 'odd-loops-'))
+  try {
+    const { font, notes } = oddLoops()
+    const path = join(folder, 'odd.sf2')
+    writeFileSync(path, font)
+    const all = presets(font)
+    const song = everyInstrument(all, notes)
+    // Without the room only the recordings are compared.
+    song.messages.unshift(set(0, 91, 0), set(0, 93, 0))
+    const seen = await listen(path, song)
+    assert.ok(seen.length > all.length * 3, `odd loops: only ${seen.length} windows had sound`)
+    wrong.push(...judge('odd loops', seen))
+  } finally {
+    rmSync(folder, { recursive: true })
+  }
   for (const font of fonts) {
     const name = basename(font)
     const all = presets(readFileSync(font))

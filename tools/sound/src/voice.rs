@@ -247,7 +247,7 @@ impl Voice {
         let around = self.around(recording);
         let reader = Reader {
             pcm: &world.sounds[recording.sound],
-            start: recording.first,
+            start: recording.lowest(),
             end: around.map_or(recording.last, |a| a.1),
             around,
             step: (cents.clamp(-FARTHEST, FARTHEST) / 1200.).exp2() as f64

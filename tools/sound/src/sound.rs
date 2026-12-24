@@ -105,13 +105,14 @@ impl Sound {
         Ok(())
     }
 
-    /// The recording is there, and so is the part of it that goes round.
+    /// The recording is there, and so is the part that goes round. That can begin
+    /// before the recording, which never begins behind it.
     fn holds(&self, r: &Recording) -> bool {
         let samples = self.sounds.get(r.sound).map_or(0, Vec::len);
         let turns = match r.turns {
             Turns::Never => true,
             Turns::Always(from, to) | Turns::WhileHeld(from, to) => {
-                r.first <= from && from < to && to <= samples
+                r.first < to && from < to && to <= samples
             }
         };
         r.first < r.last && r.last <= samples && r.rate > 0. && turns

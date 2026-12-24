@@ -64,6 +64,17 @@ pub struct Recording {
     pub movers: Vec<Mover>,
 }
 
+impl Recording {
+    /// The lowest sample that it plays. A note that was let go of can still be
+    /// in the part that went round.
+    pub fn lowest(&self) -> usize {
+        match self.turns {
+            Turns::Never => self.first,
+            Turns::Always(from, _) | Turns::WhileHeld(from, _) => self.first.min(from),
+        }
+    }
+}
+
 /// How a line is set. The rules tell all of it each time it changes.
 #[derive(Debug)]
 pub struct Line {

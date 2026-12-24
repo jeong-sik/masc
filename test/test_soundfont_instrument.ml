@@ -77,9 +77,7 @@ let test_same () =
             in
             let all = List.concat_map (fun (i : Font.zones) -> i.single) one.instruments in
             check int "a header for each zone" (List.length all) (List.length one.headers);
-            (* A recording that turns is read on up to where it turns, and that can lie
-               behind its end. *)
-            List.iter (fun (h : Font.header) -> use h.begins (max h.ends h.turns_at)) one.headers;
+            List.iter (fun (h : Font.header) -> use h.begins h.ends) one.headers;
             check bool "no sample that nothing plays" true (Array.for_all (fun n -> n > 0) used);
             heard := !heard + List.length after;
             if Array.exists (fun n -> n > 1) used then incr shared)

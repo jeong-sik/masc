@@ -43,18 +43,19 @@ let turns (r : Font.recording) =
   | Font.Never -> None
   | Always (from, at) | While_held (from, at) -> Some (from, at)
 
-let last_sample (r : Font.recording) =
-  match turns r with Some (_, at) -> max r.last at | None -> r.last
+(* All samples that a recording can play. The part that turns can begin before the
+   recording and end behind it. *)
+let reach (r : Font.recording) =
+  match turns r with
+  | Some (from, at) -> (min r.first from, max r.last at)
+  | None -> (r.first, r.last)
 
 (* Samples from [from] up to [till], which begin at [put] in the new file. *)
 type piece = { from : int; till : int; put : int }
 
 (* Recordings share samples, so pieces that meet are one. *)
 let pieces recordings =
-  let spans =
-    List.map (fun (r : Font.recording) -> (r.first, last_sample r)) recordings
-    |> List.sort compare
-  in
+  let spans = List.map reach recordings |> List.sort compare in
   let joined =
     List.fold_left
       (fun joined (from, till) ->
@@ -157,14 +158,12 @@ let preset_table bank program zones =
       record b 0 0 (List.length zones))
 
 let header b pieces ((h : Font.header), (r : Font.recording)) =
-  let first = moved pieces r.first in
-  let from, at =
-    match turns r with
-    | Some (from, at) -> (moved pieces from, moved pieces at)
-    | None -> (first, first)
-  in
+  let begins, ends = reach r in
+  (* What names no samples does not turn. *)
+  let from, at = Option.value (turns r) ~default:(begins, begins) in
   no_name b;
-  List.iter (u32 b) [ first; moved pieces r.last; from; at; h.speed ];
+  List.iter (fun at -> u32 b (moved pieces at)) [ begins; ends; from; at ];
+  u32 b h.speed;
   Buffer.add_uint8 b h.root;
   Buffer.add_int8 b h.tuning;
   u16 b 0;
@@ -172,7 +171,7 @@ let header b pieces ((h : Font.header), (r : Font.recording)) =
 
 (* ---- One instrument ---- *)
 
-(* The new headers already say where a recording begins and ends and turns. *)
+(* The new headers say where a recording turns, and with [reach] where it lies. *)
 let offsets =
   Font.
     [
@@ -182,6 +181,27 @@ let offsets =
 
 let without_offsets (z : Font.zone) =
   { z with settings = List.filter (fun (which, _) -> not (List.mem which offsets)) z.settings }
+
+(* How far a place is moved, as a zone says it: in steps of 32,768 samples and
+   what is left. *)
+let coarse_bits = 15
+
+let by fine coarse samples =
+  if samples = 0 then []
+  else [ (fine, samples land ((1 lsl coarse_bits) - 1)); (coarse, samples asr coarse_bits) ]
+
+(* The zone says where in its samples a recording begins and ends. The setting that
+   names the recording stays the last. *)
+let within_reach (r : Font.recording) (z : Font.zone) =
+  let begins, ends = reach r in
+  let moves =
+    by Font.start_fine Font.start_coarse (r.first - begins)
+    @ by Font.end_fine Font.end_coarse (r.last - ends)
+  in
+  let put ((which, _) as setting) =
+    if which = Font.names_recording then moves @ [ setting ] else [ setting ]
+  in
+  { z with settings = List.concat_map put z.settings }
 
 (* The zone names another thing now. *)
 let naming names index (z : Font.zone) =
@@ -214,7 +234,8 @@ let of_font (font : Font.font) slice bank program =
       (fun first ((instrument : Font.zones), zones) ->
         let single =
           List.mapi
-            (fun i (z, _, _) -> without_offsets (naming Font.names_recording (first + i) z))
+            (fun i (z, _, r) ->
+              naming Font.names_recording (first + i) (within_reach r (without_offsets z)))
             zones
         in
         (first + List.length zones, List.map without_offsets instrument.for_all @ single))

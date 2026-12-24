@@ -400,6 +400,16 @@ val holds : (int * int) -> int -> bool
 
 val is_some : (int * int) -> bool
 
+val shortest_turn : int
+
+val named_place : int -> header -> int -> int -> int
+
+val kept_inside : int -> header -> int -> int
+
+val turns_of : int -> header -> zone -> turns
+
+val first_of : int -> turns -> int
+
 val recording_of : int -> header -> zone -> zone -> recording list
 
 val recordings : font -> preset -> recording list

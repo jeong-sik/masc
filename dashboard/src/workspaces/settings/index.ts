@@ -789,7 +789,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
                 title="각 설정이 runtime.toml에서 쓰는 키를 함께 보여 줍니다."
                 onClick=${() => setShowKeyPaths((v) => !v)}
               >
-                TOML 키 보기
+                파일 속 이름 보기
               </button>
               <${RefreshButton} targetLabel="설정" onRefresh=${() => loadSchema('manual')} />
             </div>

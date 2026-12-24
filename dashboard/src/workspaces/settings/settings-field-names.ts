@@ -95,12 +95,12 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
 
   // 게시판 · 기억
   'memory_os.recall': ['턴마다 기억 보내기', '켜면 Keeper가 턴마다 자기 기억을 받습니다.'],
-  'memory_os.librarian': ['턴이 끝나면 기억 뽑기', '켜면 Librarian이 턴에서 기억할 것을 뽑습니다.'],
-  'memory_os.facts_max_bytes': ['기억을 정리하기 시작하는 크기', '넘으면 Librarian이 일부를 보관소로 옮깁니다.'],
+  'memory_os.librarian': ['턴이 끝나면 기억 뽑기', '켜면 턴에서 기억할 것을 뽑습니다. 뽑는 모델은 「모델」 화면의 「기억 정리」에서 정합니다.'],
+  'memory_os.facts_max_bytes': ['기억을 정리하기 시작하는 크기', '넘으면 일부를 보관소로 옮깁니다.'],
   'memory_os.digest_max_bytes': ['턴마다 보내는 기억의 크기', '넘는 기억은 Keeper가 기억 검색으로 찾습니다.'],
-  'memory_os.read_max_turns': ['Librarian이 한 번에 읽는 턴 수', '남은 턴은 바로 이어서 읽습니다.'],
+  'memory_os.read_max_turns': ['기억을 뽑을 때 한 번에 읽는 턴 수', '남은 턴은 바로 이어서 읽습니다.'],
   'typesafeai.enabled': ['TypeSafe AI 쓰기', '주어진 답 가운데 하나를 고르고 얼마나 확실한지 알려 주는 외부 서비스입니다. 아래 서버 가운데 하나라도 키가 있어야 씁니다.'],
-  'typesafeai.destinations': ['TypeSafe AI 서버', '적은 차례대로 묻습니다.'],
+  'typesafeai.destinations': ['TypeSafe AI 서버', '적은 차례대로 묻습니다. 키는 서버마다 정한 환경변수에 넣습니다. 처음 들어 있는 서버의 키는 `TYPESAFEAI_API_KEY`에 넣습니다.'],
   'typesafeai.board_attention': ['새 글을 볼 Keeper 고르기', '새 게시글과 댓글의 내용, Keeper의 관심사를 TypeSafe AI로 보내 서로 관련 있는지 묻습니다.'],
   'typesafeai.board_attention_confidence_floor': ['답을 그대로 따르는 확신', '0부터 1까지입니다. 확신이 이보다 낮으면 모델이 다시 판단합니다.'],
   'typesafeai.context_review': ['정리한 요청이 원래 뜻과 같은지 묻기', '받은 요청과 정리한 글을 TypeSafe AI로 보냅니다.'],
@@ -124,14 +124,14 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'voice_bridge.audio_test_tone_timeout_sec': ['시험 소리가 끝나기를 기다리는 시간'],
 
   // 샌드박스
-  'sandbox.microvm_memory': ['microVM 메모리', '`2048m`이나 `2g`처럼 적습니다.'],
+  'sandbox.microvm_memory': ['microVM 메모리'],
   'sandbox.microvm_cpus': ['microVM CPU 수'],
   'sandbox.microvm_work_volume_size': ['microVM 작업 공간의 크기', 'Keeper 하나가 쓸 수 있는 최대 크기입니다.'],
   'sandbox.microvm_build_volume_size': ['microVM 빌드 공간의 크기', 'Keeper 하나가 쓸 수 있는 최대 크기입니다.'],
   'sandbox.microvm_dns': ['microVM DNS 서버', 'IP 주소를 적습니다. 비우면 이 컴퓨터의 첫 DNS 서버를 씁니다.'],
   'sandbox.microvm_remove_timeout_sec': ['microVM을 지울 때 기다리는 시간'],
-  'sandbox.memory': ['컨테이너 메모리', '`2g`처럼 적습니다.'],
-  'sandbox.tmpfs_size': ['컨테이너 /tmp의 크기', '`256m`처럼 적습니다.'],
+  'sandbox.memory': ['컨테이너 메모리'],
+  'sandbox.tmpfs_size': ['컨테이너 /tmp의 크기'],
   'sandbox.pids_limit': ['컨테이너 프로세스 수'],
   'sandbox.nofile_limit': ['컨테이너가 열 수 있는 파일 수'],
   'sandbox.preflight_enabled': ['시작하기 전에 샌드박스 확인', 'Keeper를 켜거나 진단할 때 샌드박스가 준비됐는지 봅니다.'],
@@ -235,6 +235,12 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'maintenance.repo_sync_interval_sec': ['맞출 저장소를 찾는 간격', '자동으로 맞추는 Git 저장소 가운데 때가 된 것을 찾습니다.'],
   'maintenance.schedule_runner_interval_sec': ['때가 된 예약을 찾는 간격'],
 }
+
+/** Sizes the file holds as text with a unit letter, which Docker or the microVM reads. */
+export const SIZES_IN_TEXT: ReadonlySet<string> = new Set([
+  'sandbox.microvm_memory', 'sandbox.microvm_work_volume_size', 'sandbox.microvm_build_volume_size',
+  'sandbox.memory', 'sandbox.tmpfs_size',
+])
 
 /** Tables whose next part the workspace names itself, such as one Fusion preset. */
 const NAMED_TABLES = ['fusion.presets', 'exec.ssh.endpoints'] as const

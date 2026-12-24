@@ -8,10 +8,12 @@ import { html } from '../../lib/html'
 import { RUNTIME_TOML_PATH } from '../../routes/paths'
 import { changeValueText, numberAfterSave, ReloadPill, secretValueText, variableAfterSave } from './settings-change-preview'
 import type { FieldDraft } from './settings-drafts'
+import { SIZES_IN_TEXT } from './settings-field-names'
 import { isChanged, isOwnValue } from './settings-field-state'
 import { scalesOf, unitWord } from './settings-number-format'
 import { invalidNumberText, NumberInScale, type TypedNumber } from './settings-number-input'
 import { NumberPicture, NumberUnitSuffix } from './settings-number-units'
+import { parseSizeText, SizeInUnit, sizeOfDraft } from './settings-size-input'
 
 /** Text longer than this gets the whole width of the row under its name. */
 const LONG_TEXT = 40
@@ -185,7 +187,16 @@ export function SettingsFieldRow({
               `}
           </span>
         `
-      case 'string':
+      case 'string': {
+        const size = !SIZES_IN_TEXT.has(field.full_key)
+          ? null
+          : draft?.op === 'invalid_number' ? sizeOfDraft(draft) : parseSizeText(display)
+        return size === null ? input(null) : html`
+          <${SizeInUnit} size=${size} control=${control} unitLabel=${`${title} 단위`} disabled=${disabled}
+            onSize=${(text: string) => onChange(field, text)}
+            onNoSize=${(typed: TypedNumber) => onTypedNumber(field, typed)} />
+        `
+      }
       case 'structured':
       case 'secret':
         return input(null)

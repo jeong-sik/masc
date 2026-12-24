@@ -18,6 +18,8 @@ const placed = (...categories: ReturnType<typeof category>[]) => placeSettings(c
   .flatMap((page) => page.sections.map((section) => [
     page.id, section.title, section.closed, section.fields.map((entry) => entry.full_key),
   ]))
+const titleOf = (pageId: string, sectionId: string) =>
+  SETTINGS_PAGES.find(({ id }) => id === pageId)!.sections.find(({ id }) => id === sectionId)!.title.ko
 
 describe('where a setting is listed', () => {
   it('gives each table and key one section', () => {
@@ -29,7 +31,7 @@ describe('where a setting is listed', () => {
     expect(placed(category('sandbox_infra', [
       field('sandbox.exec_timeout_sec'), field('sandbox.pids_limit'), field('sandbox.memory'),
     ]))).toEqual([
-      ['sandbox', '컨테이너', false, ['sandbox.memory', 'sandbox.pids_limit']],
+      ['sandbox', titleOf('sandbox', 'container'), false, ['sandbox.memory', 'sandbox.pids_limit']],
       ['sandbox', '도구와 프로그램', true, ['sandbox.exec_timeout_sec']],
     ])
   })
@@ -42,7 +44,7 @@ describe('where a setting is listed', () => {
       ['keepers', 'Fusion', true, ['fusion.enabled']],
       ['keepers', 'Fusion · trio', true, ['fusion.presets.trio.judge']],
       ['keepers', 'Fusion · duo', true, ['fusion.presets.duo.judge']],
-      ['sandbox', 'SSH · build box', true, ['exec.ssh.pools."build box".host']],
+      ['sandbox', `${titleOf('sandbox', 'ssh')} · build box`, true, ['exec.ssh.pools."build box".host']],
     ])
   })
 

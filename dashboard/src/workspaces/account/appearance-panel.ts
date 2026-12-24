@@ -92,7 +92,10 @@ export function AppearancePanel(): ReactElement {
   return html`
     <section className="ap-card" data-testid="account-appearance" aria-labelledby="account-appearance-title">
       <header className="ap-card-head">
-        <h2 id="account-appearance-title" className="ap-card-title">이 브라우저의 화면</h2>
+        <div>
+          <h2 id="account-appearance-title" className="ap-card-title">이 브라우저의 화면</h2>
+          <p className="ap-card-sub">고르면 바로 바뀝니다. 다른 브라우저에는 적용되지 않습니다.</p>
+        </div>
         <button type="button" className="btn-ghost" onClick=${() => resetAppearancePrefs()}>화면을 처음 값으로</button>
       </header>
 

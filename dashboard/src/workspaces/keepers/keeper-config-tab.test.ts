@@ -131,7 +131,7 @@ describe('KeeperConfigTab multi-line instructions', () => {
     expect(view.getAllByRole('region')[0]!.contains(editor)).toBe(true)
     expect(view.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['기본', '컨텍스트'])
     expect(view.queryByText('keeper.instructions')).toBeNull()
-    fireEvent.click(view.getByRole('button', { name: 'TOML 키 보기' }))
+    fireEvent.click(view.getByTestId('keeper-config-show-keys'))
     expect(view.getByText('keeper.instructions')).toBeTruthy()
   })
 })

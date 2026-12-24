@@ -87,12 +87,14 @@ export function PersonConnectList({
   readonly onLogin: (integrationId: string) => void
   readonly onKey: (integrationId: string) => void
 }): ReactElement {
+  const offered = rows.filter((row) => row.refusal === null)
+  const refused = rows.filter((row) => row.refusal !== null)
   return html`
     <div data-testid="person-connect-list" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
       <div style=${{ fontWeight: 600, fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>${resolveCopy({ ko: '연결할 수 있는 서비스', en: 'Services you can connect' })}</div>
-      ${rows.length === 0
+      ${offered.length === 0
         ? html`<div className="dtable-absent">${resolveCopy({ ko: '이 서버에는 연결할 수 있는 서비스가 없습니다. 관리자에게 문의하세요.', en: 'This server has no service to connect. Ask its administrator.' })}</div>`
-        : rows.map((row) => html`
+        : offered.map((row) => html`
             <div
               key=${row.integrationId}
               data-testid="person-connect-row"
@@ -104,18 +106,20 @@ export function PersonConnectList({
                   ${row.integrationId}${row.connected ? ` · ${resolveCopy({ ko: '연결됨', en: 'Connected' })}` : ''}
                   ${row.unknownWays.length > 0 ? ` · ${resolveCopy({ ko: '모르는 연결 방식', en: 'Unknown way to connect' })}: ${row.unknownWays.join(', ')}` : ''}
                 </div>
-                ${row.refusal !== null && html`<div className="ap-muted">${refusalWords(row.refusal)}</div>`}
               </div>
-              ${row.refusal === null && html`
-                <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
-                  ${row.ways.map((way) => way === 'login'
-                    ? html`<button key="login" type="button" className="btn-ghost" disabled=${busy} onClick=${() => onLogin(row.integrationId)}>${resolveCopy({ ko: '로그인으로 연결', en: 'Connect by signing in' })}</button>`
-                    : html`<button key="key" type="button" className="btn-ghost" disabled=${busy} onClick=${() => onKey(row.integrationId)}>${resolveCopy({ ko: 'API 키로 연결', en: 'Connect with an API key' })}</button>`)}
-                </div>
-              `}
-              ${row.refusal === null && keyForm?.integrationId === row.integrationId && keyForm.form}
+              <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
+                ${row.ways.map((way) => way === 'login'
+                  ? html`<button key="login" type="button" className="btn-ghost" disabled=${busy} onClick=${() => onLogin(row.integrationId)}>${resolveCopy({ ko: '로그인으로 연결', en: 'Connect by signing in' })}</button>`
+                  : html`<button key="key" type="button" className="btn-ghost" disabled=${busy} onClick=${() => onKey(row.integrationId)}>${resolveCopy({ ko: 'API 키로 연결', en: 'Connect with an API key' })}</button>`)}
+              </div>
+              ${keyForm?.integrationId === row.integrationId && keyForm.form}
             </div>
           `)}
+      ${refused.map((row) => html`
+        <p key=${row.integrationId} data-testid="person-connect-refused" className="ap-muted" style=${{ margin: 0 }}>
+          <strong>${row.displayName}</strong> ${row.refusal !== null && refusalWords(row.refusal)}
+        </p>
+      `)}
     </div>
   `
 }

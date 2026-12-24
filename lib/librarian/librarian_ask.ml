@@ -96,16 +96,23 @@ let snapshot_path (place : Librarian_machine.place) =
 
 (* The tail is read on both sides of the bytes. A direct write that commits
    in between changes it, and the bytes are read again under the new line:
-   they were never another snapshot than the log names. *)
+   they were never another snapshot than the log names.
+
+   The bytes are read and decoded on the pool. [tail] waits for the writer to
+   finish its event, whose own work runs on the pool, so it is not called
+   from a pool worker. *)
 let rec read_memory unread ~tail ~snapshot_path =
   match tail () with
   | None -> Error not_open
   | Some line ->
-    let read = Librarian_store.read_snapshot_bytes snapshot_path in
+    let read =
+      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+        memory_of_bytes unread line (Librarian_store.read_snapshot_bytes snapshot_path))
+    in
     (match tail () with
      | None -> Error not_open
      | Some again when not (same_line line again) -> read_memory unread ~tail ~snapshot_path
-     | Some (_ : Librarian_log.line) -> memory_of_bytes unread line read)
+     | Some (_ : Librarian_log.line) -> read)
 ;;
 
 (* --- The units and the question (§7.1 step 3) --- *)
@@ -305,18 +312,11 @@ let walk env (input : input) ~which ~schema (question : Read_result.question) te
   | Lane_unanswered slots -> Ok (Read_result.No_answer { question; slots })
 ;;
 
-let ask env (input : input) =
-  let* tail, memory =
-    read_memory read_unread ~tail:input.tail ~snapshot_path:(snapshot_path input.place)
-  in
-  (* The item alone is read as the head item is at the narrowest width, and
-     the snapshot is still read under the tail: the question is made against
-     it whether or not it shows it. *)
-  let width, shows, which =
-    match input.asked with
-    | Read_range width -> width, Librarian_question.With_memory memory, Librarian_bottom.With_memory
-    | Read_item_alone -> Librarian_width.head_item, Librarian_question.Item_alone, Librarian_bottom.Alone
-  in
+(* What the question is made of is read, and its text is written, as one pool
+   job: the unread turns, the content of each unit and the world index. *)
+let compose (input : input) ~width ~shows tail =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__
+  @@ fun () ->
   let* range = read_units input ~width tail in
   let* ({ units; reach; trace; offered } : Librarian_question_units.contents) =
     read_range input ~width range
@@ -332,8 +332,41 @@ let ask env (input : input) =
       ~offered units
   with
   | Nothing_readable { reach; missing } ->
-    Ok (Read_result.Nothing_readable { reach; missing; offered })
-  | Made { question; text; schema } -> walk env input ~which ~schema question text
+    Error (Ended (Read_result.Nothing_readable { reach; missing; offered }))
+  | Made { question; text; schema } -> Ok (question, text, schema)
+;;
+
+let ask env (input : input) =
+  let* tail, memory =
+    read_memory read_unread ~tail:input.tail ~snapshot_path:(snapshot_path input.place)
+  in
+  (* The item alone is read as the head item is at the narrowest width, and
+     the snapshot is still read under the tail: the question is made against
+     it whether or not it shows it. *)
+  let width, shows, which =
+    match input.asked with
+    | Read_range width -> width, Librarian_question.With_memory memory, Librarian_bottom.With_memory
+    | Read_item_alone -> Librarian_width.head_item, Librarian_question.Item_alone, Librarian_bottom.Alone
+  in
+  let* question, text, schema = compose input ~width ~shows tail in
+  walk env input ~which ~schema question text
+;;
+
+let compose_room env (input : room_input) ~memory tail =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__
+  @@ fun () ->
+  let world_index =
+    World_memory.read_index_snapshot_for_librarian ~base_path:env.base_dir
+  in
+  Librarian_question.make_room
+    ?world_index
+    ?molt_trigger:input.asked.molt_trigger
+    ?category_filter:input.asked.category_filter
+    ~lane:input.lane.question
+    ~from:tail
+    ~memory
+    ~trace:input.asked.trace
+    ()
 ;;
 
 (* §7.4 「자리 내기」: Memory under the tail, then one walk. No turn log is
@@ -343,20 +376,7 @@ let ask_room env (input : room_input) =
   let* tail, memory =
     read_memory room_unread ~tail:input.tail ~snapshot_path:(snapshot_path input.place)
   in
-  let world_index =
-    World_memory.read_index_snapshot_for_librarian ~base_path:env.base_dir
-  in
-  let room =
-    Librarian_question.make_room
-      ?world_index
-      ?molt_trigger:input.asked.molt_trigger
-      ?category_filter:input.asked.category_filter
-      ~lane:input.lane.question
-      ~from:tail
-      ~memory
-      ~trace:input.asked.trace
-      ()
-  in
+  let room = compose_room env input ~memory tail in
   let* walked =
     walk_lane env ~lane:input.lane ~resolved:input.resolved ~known:[] ~schema:room.schema
       ~asked:room.question.id room.text

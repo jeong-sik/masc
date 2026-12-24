@@ -1638,6 +1638,26 @@ let contextual_help_entries ~lang =
       action = Probe_sandbox;
     };
     {
+      keys = [ "%" ];
+      desc =
+        Say.resolve lang
+          (Say.make
+             ~ko:"[키퍼] 상점 영수증 열기·닫기"
+             ~en:"[Keepers] Open or close shop receipts");
+      slash_twin = None;
+      action = Draft_wardrobe_request;
+    };
+    {
+      keys = [ "*" ];
+      desc =
+        Say.resolve lang
+          (Say.make
+             ~ko:"[키퍼] 이어지는 창문(주고받은 선물)을 브라우저로 열기"
+             ~en:"[Keepers] Open the gift windows in the browser");
+      slash_twin = None;
+      action = Draft_wardrobe_request;
+    };
+    {
       keys = [ "J/K"; "S-↑↓" ];
       desc =
         Say.resolve lang

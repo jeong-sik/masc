@@ -29,6 +29,7 @@ val equal : t -> t -> bool
 val kind_of_mime : string -> kind
 
 val attachments_upload_path : string
+val attachment_limits_path : string
 val attachment_path_prefix : string
 val media_path_prefix : string
 
@@ -95,10 +96,7 @@ val is_playable_media_mime : string -> bool
 (** [true] for supported audio/MIDI or video MIME types playable via [/play]. *)
 
 val normalize_mime : string -> string
-(** Normalize common MIME aliases ([audio/x-midi]/[audio/mid] -> [audio/midi],
-    [audio/x-wav]/[audio/wave] -> [audio/wav], [video/x-m4v] -> [video/mp4],
-    [image/jpg] -> [image/jpeg], [audio/x-m4a] -> [audio/mp4], and HWP/HWPX
-    aliases -> {!Document_format.wire_mime}). *)
+(** {!Mime_alias.canonical} of the trimmed, lowercased name. *)
 
 type document_format =
   | Doc_pdf
@@ -125,16 +123,6 @@ val document_format_badge : string -> string
 (** Uppercase badge for a document MIME type (e.g. ["PDF"], ["DOCX"], ["HWPX"]),
     or ["DOC"] for a MIME type outside {!document_format}. *)
 
-val max_non_video_upload_bytes : int
-(** Default 20 MiB upload limit for images, audio, and documents. *)
-
-val max_video_upload_bytes : int
-(** Default 50 MiB upload limit for video attachments. *)
-
-val max_upload_bytes_for_mime : string -> int
-(** Return {!max_video_upload_bytes} for video MIME types and
-    {!max_non_video_upload_bytes} otherwise. *)
-
 val extension_of_mime : string -> string
 (** Canonical file extension including leading dot (e.g. [".png"], [".jpg"]). *)
 
@@ -157,9 +145,15 @@ val sniff_mime : string -> string option
     Determined strictly from byte structure without filename fallback. *)
 
 val has_supported_media_extension : string -> bool
-(** [true] for supported image, 9-format document ({!Document_format.all}),
-    audio, and video file extensions (picker/paste candidate check only; format
-    is always determined from bytes by {!sniff_attachment}). *)
+(** [true] for supported image, document ({!Document_format.all}), text
+    ({!Text_format.of_extension}), audio, and video file extensions. It only
+    decides whether a pasted path is a file to attach; the server reads the
+    format from the bytes. *)
+
+val declared_upload_mime : string option -> string
+(** The content type an upload declares for this file name: the text format its
+    extension names, since text has no signature, else
+    [application/octet-stream], which leaves the format to the server. *)
 
 val normalize_pasted_path : string -> string option
 (** Pure normalization of a single bracketed-paste token into a local path:
@@ -181,6 +175,11 @@ val pasted_media_files : string -> string list
 
 val decode_attachment_ref : Yojson.Safe.t -> (t, string) result
 (** Decode a canonical server [AttachmentRef] JSON object. *)
+
+val decode_upload_limit : filename:string -> Yojson.Safe.t -> (int, string) result
+(** Decode [GET /api/v1/attachments/limits] for one file: the document limit
+    when its name says it is a document or a text file, else the larger of the
+    two, since the server reads from the bytes whether it is a video. *)
 
 val decode_upload_response : Yojson.Safe.t -> (t, string) result
 (** Decode [POST /api/v1/attachments] [{ "ok": true, "data": <AttachmentRef> }]

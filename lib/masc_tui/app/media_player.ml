@@ -106,7 +106,9 @@ let find_soundfont ?(getenv = Sys.getenv_opt)
            [
              Filename.concat h ".local/share/masc/sonivox.sf2";
              Filename.concat h ".local/bin/sonivox.sf2";
-             Filename.concat h ".masc/music/sonivox.sf2";
+             Filename.concat
+               (Filename.concat (Common.masc_dir_from_base_path ~base_path:h) "music")
+               "sonivox.sf2";
            ]
        | None -> [])
     @ [

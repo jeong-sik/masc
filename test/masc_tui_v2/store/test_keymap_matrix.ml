@@ -2976,9 +2976,9 @@ let test_journeys_tab_multipane_dives_safety () =
     step m_h (mk_key Keymap.Input.End)
   in
   let m_h_dn, _ = step m_h_end (mk_key Keymap.Input.Down) in
-  (* Help filter header consumes 2 rows and Alt+M adds 1 contextual entry (+3 vs 60). *)
-  Alcotest.(check bool) "R8 Help End scroll bounded (<= 64)" true
-    (m_h_end.nav.help_scroll_offset <= 64);
+  (* Help filter header consumes 2 rows; Alt+M, [%] and [*] add 3 contextual entries (+5 vs 60). *)
+  Alcotest.(check bool) "R8 Help End scroll bounded (<= 66)" true
+    (m_h_end.nav.help_scroll_offset <= 66);
   Alcotest.(check int) "R8 Help Down at End clamps"
     m_h_end.nav.help_scroll_offset m_h_dn.nav.help_scroll_offset;
   let m_micro = populated_model ~cols:60 ~rows:20 () in

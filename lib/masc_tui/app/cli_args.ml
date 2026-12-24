@@ -95,12 +95,6 @@ let has_whitespace_or_ctl s =
   in
   loop 0
 
-let strip_trailing_slashes s =
-  let rec loop n =
-    if n > 0 && Char.equal s.[n - 1] '/' then loop (n - 1) else n
-  in
-  String.sub s 0 (loop (String.length s))
-
 let parse_host_port authority =
   let len = String.length authority in
   if len = 0 then Error "URL host must not be empty"
@@ -146,7 +140,7 @@ let parse_host_port authority =
                    port_str)
 
 let parse_url raw =
-  let trimmed = strip_trailing_slashes (String.trim raw) in
+  let trimmed = Host_address.trim_trailing_slashes (String.trim raw) in
   if String.equal trimmed "" || has_whitespace_or_ctl trimmed then
     Error (Printf.sprintf "invalid --url %S" raw)
   else

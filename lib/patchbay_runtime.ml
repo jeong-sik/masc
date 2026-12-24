@@ -250,6 +250,9 @@ type members_unread = {
    a broadcast does not reach it. *)
 let read_group_members ~owner_of ~base_path ~config_root :
     (Patchbay_first_class.slug * string list) list * members_unread =
+  (* The scan of the group files and the match of Keepers to groups are one
+     pool job. The Keeper snapshot, a pool job of its own, runs inside it. *)
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let scan = Keeper_group_config.scan_dir ~config_root in
   let group_table, valid_ids = group_table_of scan in
   let indexed, aliases, keepers_dir =
@@ -1727,6 +1730,7 @@ type patches_read = {
 }
 
 let read_patches ~config_root =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let scan = Patchbay_toml.scan_dir ~config_root in
   let unread =
     List.filter_map
@@ -2004,8 +2008,10 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
         (patches, Patchbay_engine.step_walk_end ~patch_id ~cable_ids)
   in
   let now = match now with Some t -> t | None -> Time_compat.now () in
-  match enabled_patches with
-  | [] ->
+  (* A pass runs for every tool call that settles, and most patches listen to
+     no tool. The rosters are read only for an event some cable can hear. *)
+  if not (Patchbay_engine.some_port_hears ~patches:enabled_patches envelope)
+  then
       {
         passed_at = now;
         unread = patches_unread;
@@ -2013,7 +2019,7 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
         effects = [];
         run = (fun (_ : Patchbay_engine.dispatched_effect list) -> []);
       }
-  | _ :: _ ->
+  else
       (* One reading of the authorization records for the step: who is a
          group's member, whose Keeper each one is, the standing of each patch
          owner and the reason the passage record gives come from the same
@@ -3238,7 +3244,8 @@ let on_addon_action_settled ~base_path ~instance_id:_ ~request_id ~requester =
 (* The outputs some enabled patch draws a cable from. This is the source side
    of the engine's own match, without the cable's filter, so an output
    left out here would have routed nowhere. An add-on commits far more often
-   than a patch listens, and a routing pass reads every patch and roster.
+   than a patch listens, and a routing pass whose port some cable leaves reads
+   every roster.
    Nothing keeps a commit to route it later, so a patch that could not be read
    is not asked, as the routing pass does not ask it. *)
 let cabled_addon_outputs ~(config : Workspace.config) ~run_id ~installation_id

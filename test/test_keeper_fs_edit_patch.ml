@@ -117,7 +117,19 @@ let make_meta ?(sandbox = Keeper_types_profile_sandbox.Docker) name =
     { m with Masc.Keeper_meta_contract.sandbox_profile = sandbox }
   | Error e -> Alcotest.fail e
 
-let with_eio_fs f =
+let with_pool ~sw env f =
+  let previous = Domain_pool_ref.get () in
+  Fun.protect
+    ~finally:(fun () ->
+      match previous with
+      | None -> Domain_pool_ref.clear_for_tests ()
+      | Some pool -> Domain_pool_ref.set pool)
+  @@ fun () ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  f ()
+
+let with_eio_fs ~pool f =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let fs = Eio.Stdenv.fs env in
@@ -126,10 +138,10 @@ let with_eio_fs f =
     ~cwd_default:(Eio.Stdenv.cwd env)
     ~proc_mgr:(Eio.Stdenv.process_mgr env)
     ~clock:(Eio.Stdenv.clock env);
-  f ~fs ~sw ()
+  if pool then with_pool ~sw env (f ~fs ~sw) else f ~fs ~sw ()
 
-let setup ?(sandbox = Keeper_types_profile_sandbox.Docker) f =
-  with_eio_fs @@ fun ~fs ~sw () ->
+let setup ?(sandbox = Keeper_types_profile_sandbox.Docker) ?(pool = false) f =
+  with_eio_fs ~pool @@ fun ~fs ~sw () ->
   let base = temp_dir () in
   ensure_dir (Filename.concat base Common.masc_dirname);
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
@@ -1662,6 +1674,54 @@ let test_insert_step_edges () =
                         "the file has 2 lines; line 3 does not exist." message
    | Ok _ -> Alcotest.fail "a line past the end took an insert")
 
+let stored_snapshot ~(config : Workspace.config) snapshots key =
+  let store = Tool_blob_store.create ~base_path:config.base_path in
+  match Tool_output.normalized_artifact_ref_of_json (Json.member key snapshots) with
+  | Tool_output.Decoded_normalized_artifact_ref reference ->
+    (match Tool_blob_store.fetch store ~sha256:reference.sha256 with
+     | Ok (Some bytes) -> bytes
+     | _ -> Alcotest.fail ("failed to fetch snapshot " ^ key))
+  | _ -> Alcotest.fail ("missing ref for " ^ key)
+
+(* The Keeper's own value has no shape a general pattern knows, so only the
+   values copied to the worker's domain can mask it there. *)
+let test_patch_edit_snapshots_redact_a_keepers_own_value_on_the_pool () =
+  setup ~pool:true
+  @@ fun ~config ~(meta : Keeper_meta_contract.keeper_meta) ~playground ~publication_recovery ->
+  let own_value = "plain words of one keeper" in
+  let env_dir =
+    Filename.concat
+      (Masc.Keeper_secret_projection.secret_root ~base_path:config.Workspace.base_path
+         ~keeper_name:meta.name)
+      "env"
+  in
+  ensure_dir env_dir;
+  Fs_compat.save_file (Filename.concat env_dir "GREETING") (own_value ^ "\n");
+  let path = Filename.concat playground "notes.txt" in
+  Fs_compat.save_file path ("said: " ^ own_value ^ "\nMODE=dev\n");
+  let raw =
+    handle_file_write
+      ~turn_sandbox_factory:None
+      ~config
+      ~meta
+      ~publication_recovery
+      ~args:
+        (`Assoc
+          [ "path", `String path
+          ; "mode", `String "patch"
+          ; "old_string", `String "MODE=dev"
+          ; "new_string", `String "MODE=prod"
+          ])
+      ()
+  in
+  Alcotest.(check bool) "edit succeeded" true (parse_ok raw);
+  let snapshots = Yojson.Safe.from_string raw |> Json.member "edit_snapshots" in
+  Alcotest.(check string) "before is masked" "said: [REDACTED]\nMODE=dev\n"
+    (stored_snapshot ~config snapshots "before");
+  Alcotest.(check string) "after is masked" "said: [REDACTED]\nMODE=prod\n"
+    (stored_snapshot ~config snapshots "after")
+;;
+
 let test_patch_edit_snapshots_redact_secrets () =
   setup @@ fun ~config ~meta ~playground ~publication_recovery ->
   let path = Filename.concat playground "config.env" in
@@ -1687,15 +1747,7 @@ let test_patch_edit_snapshots_redact_secrets () =
   let snapshots = Yojson.Safe.from_string raw |> Json.member "edit_snapshots" in
   Alcotest.(check string) "snapshots stored" "stored"
     (Json.member "status" snapshots |> Json.to_string);
-  let store = Tool_blob_store.create ~base_path:config.Workspace.base_path in
-  let read_snap key =
-    match Tool_output.normalized_artifact_ref_of_json (Json.member key snapshots) with
-    | Tool_output.Decoded_normalized_artifact_ref reference ->
-      (match Tool_blob_store.fetch store ~sha256:reference.sha256 with
-       | Ok (Some bytes) -> bytes
-       | _ -> Alcotest.fail ("failed to fetch snapshot " ^ key))
-    | _ -> Alcotest.fail ("missing ref for " ^ key)
-  in
+  let read_snap = stored_snapshot ~config snapshots in
   let before_blob = read_snap "before" in
   let after_blob = read_snap "after" in
   Alcotest.(check bool) "before snapshot redacts secret" false
@@ -1718,6 +1770,8 @@ let () =
         [
           Alcotest.test_case "patch edit snapshots redact secrets before tool_blobs persistence" `Quick
             test_patch_edit_snapshots_redact_secrets;
+          Alcotest.test_case "patch edit snapshots mask a Keeper's own value on the pool" `Quick
+            test_patch_edit_snapshots_redact_a_keepers_own_value_on_the_pool;
           Alcotest.test_case "patch rejection recovers with corrected arguments" `Quick test_patch_rejection_recovers_with_corrected_arguments;
           Alcotest.test_case "identical edit is an observed no change" `Quick test_identical_edit_preserves_file_and_records_no_change;
           Alcotest.test_case "unique match replaces" `Quick

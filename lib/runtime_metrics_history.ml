@@ -7,32 +7,42 @@ let refresh ~name ~base_path ~now =
     .Model_inference_metrics_kept.reading
 ;;
 
+(* An answer goes over every row of the day even when none is new, so it is a
+   pool job of its own. It starts after the shared refresh has given its worker
+   back: a caller that waits for another caller's refresh holds no worker. *)
+let answer_json ~observed_at reading =
+  Pool_work.submit
+    (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+       Model_inference_metrics.runtime_metrics_json ~observed_at ~window_minutes ~bucket_minutes
+         reading))
+;;
+
+let answer reading =
+  Pool_work.submit
+    (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+       Model_inference_metrics.runtime_history ~bucket_minutes reading))
+;;
+
 let read ~base_path ~now =
-  Model_inference_metrics.runtime_metrics_json ~observed_at:now ~window_minutes ~bucket_minutes
-    (refresh ~name:__FUNCTION__ ~base_path ~now)
+  answer_json ~observed_at:now (refresh ~name:__FUNCTION__ ~base_path ~now)
 ;;
 
 let read_now ~base_path =
   let shared =
     Model_inference_metrics_kept.refresh_shared_now ~name:__FUNCTION__ ~base_path ~window_minutes ()
   in
-  Model_inference_metrics.runtime_metrics_json
-    ~observed_at:shared.Model_inference_metrics_kept.observed_at
-    ~window_minutes ~bucket_minutes shared.Model_inference_metrics_kept.reading
+  answer_json ~observed_at:shared.Model_inference_metrics_kept.observed_at
+    shared.Model_inference_metrics_kept.reading
 ;;
 
-let history ~base_path ~now =
-  Model_inference_metrics.runtime_history ~bucket_minutes
-    (refresh ~name:__FUNCTION__ ~base_path ~now)
-;;
+let history ~base_path ~now = answer (refresh ~name:__FUNCTION__ ~base_path ~now)
 
 let history_now ~base_path =
   let shared =
     Model_inference_metrics_kept.refresh_shared_now ~name:__FUNCTION__ ~base_path ~window_minutes ()
   in
   ( shared.Model_inference_metrics_kept.observed_at
-  , Model_inference_metrics.runtime_history ~bucket_minutes
-      shared.Model_inference_metrics_kept.reading )
+  , answer shared.Model_inference_metrics_kept.reading )
 ;;
 
 let next_change ~base_path ~after =

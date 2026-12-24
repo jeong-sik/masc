@@ -27,11 +27,22 @@ include Keeper_tool_filesystem_runtime_publication
 let store_edit_snapshots ~config ~keeper_name ~before ~after =
   let store = Tool_blob_store.create ~base_path:config.Workspace.base_path in
   let redaction =
-    Keeper_secret_redaction.snapshot ~base_path:config.Workspace.base_path ~keeper_name
+    Keeper_secret_redaction.snapshot_with_additional_secret_files_waiting
+      ~redact_identity_scalars:true
+      ~additional_secret_files:[]
+      ~base_path:config.Workspace.base_path
+      ~keeper_name
   in
   let persist bytes =
     Option.iter (fun hook -> hook ()) (Eio.Fiber.get before_edit_snapshot_key);
-    let redacted = Keeper_secret_redaction.redact_text redaction bytes in
+    (* The whole file is scanned. The worker scans with its own copy of the
+       compiled values, which may not be shared between domains. *)
+    let redacted =
+      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+        Keeper_secret_redaction.redact_text
+          (Keeper_secret_redaction.copy_for_current_domain redaction)
+          bytes)
+    in
     Tool_blob_store.put_durable store ~bytes:redacted ~mime:"application/octet-stream"
     |> fun reference -> Tool_output.with_preview reference ""
     |> Tool_output.normalized_artifact_ref_to_json

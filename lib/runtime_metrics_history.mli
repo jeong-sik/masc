@@ -3,7 +3,8 @@
     rows of the last day, per executed runtime.
 
     The rows are kept between reads ({!Model_inference_metrics_kept}), so a
-    read after a [runtime_metrics] push reads only the rows written since. *)
+    read after a [runtime_metrics] push reads only the rows written since. Both
+    the read and the answer made from its rows are pool jobs. *)
 
 val window_minutes : int
 val bucket_minutes : int

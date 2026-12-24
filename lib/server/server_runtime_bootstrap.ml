@@ -236,8 +236,13 @@ let first_registry : Runtime.first_registry =
   }
 ;;
 
+let check_certificate_chain check =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ check
+;;
+
 let install_domain_pool_references ?read domain_pool =
   Domain_pool_ref.set domain_pool;
+  Llm_provider.Api_common.install_certificate_check_runner check_certificate_chain;
   Executor_pool_ref.set (Domain_pool.executor_pool domain_pool);
   Option.iter
     (fun read ->

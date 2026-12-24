@@ -32,7 +32,8 @@ let create env =
   let trust = match Ca_certs.authenticator () with
     | Error (`Msg why) -> Error why
     | Ok authenticator ->
-      Result.map_error (fun (`Msg why) -> why) (Tls.Config.client ~authenticator ()) in
+      Result.map_error (fun (`Msg why) -> why)
+        (Tls.Config.client ~authenticator ~ciphers:Tls_ciphers.preferred ()) in
   { env; trust }
 
 type connection = [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t

@@ -551,7 +551,7 @@
 (test
  (name test_tls_config_cache)
  (modules test_tls_config_cache)
- (libraries agent_core_test_deps llm_provider alcotest))
+ (libraries agent_core_test_deps llm_provider masc.tls_ciphers tls x509 alcotest))
 
 (test
  (name test_llm_provider_cov)

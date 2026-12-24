@@ -290,6 +290,19 @@ val https_init_error_to_string : https_init_error -> string
     retried on the next call. *)
 val tls_client_config : unit -> (Tls.Config.client, https_init_error) result
 
+type certificate_check_runner = (unit -> X509.Validation.r) -> X509.Validation.r
+
+(** Where {!tls_client_config} checks a peer's certificate chain. The check is
+    signature arithmetic, 0.2 to 5 ms of it, in the middle of the handshake;
+    until a host installs a runner it runs on the fiber that opens the
+    connection.
+
+    The runner may run the check on another domain and wait for it. The check
+    reads only the chain, the trust anchors and the clock. No other fiber holds
+    the connection yet, and this client refuses renegotiation, so a handshake
+    is the only time it is called. The last install wins. *)
+val install_certificate_check_runner : certificate_check_runner -> unit
+
 (** The name a TLS peer's certificate is checked against: a URL host is
     either an address, checked against the certificate's iPAddress names,
     or a host name, sent as SNI and checked against its dNSName names. *)

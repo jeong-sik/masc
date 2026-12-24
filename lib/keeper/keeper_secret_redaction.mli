@@ -50,6 +50,18 @@ val snapshot_with_additional_secret_files :
     again only when a file's identity, size or mtime differs from the
     snapshot memoised on the calling domain for the same arguments. *)
 
+val snapshot_with_additional_secret_files_waiting :
+  redact_identity_scalars:bool ->
+  additional_secret_files:string list ->
+  base_path:string ->
+  keeper_name:string ->
+  t
+(** {!snapshot_with_additional_secret_files} for a fiber that may wait: a pool
+    job lists and stats the source files, which for a Keeper with 73 of them
+    is about half a millisecond of system calls. The answer is the same
+    snapshot of the calling domain. The fiber can be cancelled while it waits,
+    and must not hold a [Stdlib.Mutex]. *)
+
 val redact_text : t -> string -> string
 (** Replace exact projected secret values and generic sensitive patterns
     with [\[REDACTED\]], preserving message length semantics except for

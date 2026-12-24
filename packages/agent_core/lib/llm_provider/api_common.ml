@@ -904,6 +904,21 @@ let%test "the https gate leaves the RNG default installed" =
   | exception Mirage_crypto_rng.No_default_generator -> false
 ;;
 
+type certificate_check_runner = (unit -> X509.Validation.r) -> X509.Validation.r
+
+let certificate_check_runner : certificate_check_runner Atomic.t =
+  Atomic.make (fun check -> check ())
+;;
+
+let install_certificate_check_runner run = Atomic.set certificate_check_runner run
+
+(* The cached configuration outlives an install, so the runner is read at each
+   handshake. *)
+let run_check_of (authenticator : X509.Authenticator.t) : X509.Authenticator.t =
+  fun ?ip ~host chain ->
+  (Atomic.get certificate_check_runner) (fun () -> authenticator ?ip ~host chain)
+;;
+
 let tls_client_config () : (Tls.Config.client, https_init_error) result =
   ensure_rng_default ();
   match Atomic.get tls_client_config_cache with
@@ -912,7 +927,12 @@ let tls_client_config () : (Tls.Config.client, https_init_error) result =
     (match Ca_certs.authenticator () with
      | Error (`Msg msg) -> Error (Ca_certs_unavailable msg)
      | Ok authenticator ->
-       (match Tls.Config.client ~authenticator () with
+       (match
+          Tls.Config.client
+            ~authenticator:(run_check_of authenticator)
+            ~ciphers:Tls_ciphers.preferred
+            ()
+        with
         | Error (`Msg msg) -> Error (Tls_config_unavailable msg)
         | Ok config ->
           Atomic.set tls_client_config_cache (Some config);

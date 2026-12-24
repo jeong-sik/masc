@@ -152,6 +152,7 @@ type fixture =
   ; resolved : Registry.resolved_lane
   ; server : Fixture.test_server
   ; clock : float Eio.Time.clock_ty Eio.Resource.t (** The real clock. *)
+  ; domain_mgr : Eio.Domain_manager.ty Eio.Resource.t
   }
 
 (* A Keeper with one unread turn, and a registry whose one Librarian slot is
@@ -217,6 +218,7 @@ let with_fixture ?(binding = "") ?cli reply f =
     ; resolved
     ; server
     ; clock
+    ; domain_mgr = Eio.Stdenv.domain_mgr stdenv
     }
 ;;
 
@@ -598,6 +600,70 @@ let test_a_direct_write_during_the_read_is_read_again () =
      | Item_alone _ -> None)
 ;;
 
+(* --- The pool --- *)
+
+let jobs_named suffix =
+  let open Yojson.Safe.Util in
+  let counted = Pool_wait.to_json () in
+  List.concat_map
+    (fun lane -> counted |> member lane |> member "by_name" |> to_list)
+    [ "read"; "background" ]
+  |> List.filter (fun job -> String.ends_with ~suffix (job |> member "name" |> to_string))
+  |> List.fold_left (fun sum job -> sum + (job |> member "count" |> to_int)) 0
+;;
+
+(* An ask reads Memory as one pool job and makes its question as another.
+   [tail] waits for the writer, so it stays on the domain that asks. *)
+let test_an_ask_makes_its_question_on_the_pool () =
+  with_fixture echo
+  @@ fun fixture ->
+  let state = boot fixture in
+  let asking = Domain.self () in
+  let tail_domains = ref [] in
+  let tail () =
+    tail_domains := Domain.self () :: !tail_domains;
+    tail_of state ()
+  in
+  Eio.Switch.run
+  @@ fun sw ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 fixture.domain_mgr);
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests
+  @@ fun () ->
+  let names =
+    [ "Librarian_ask.read_memory"
+    ; "Librarian_ask.compose"
+    ; "Librarian_ask.compose_room"
+    ; "World_memory_store.read_index_snapshot"
+    ; "decode_chunk"
+    ]
+  in
+  let jobs_of ask =
+    let before = List.map jobs_named names in
+    ask ();
+    List.map2 (fun name before -> jobs_named name - before) names before
+  in
+  check (list int) "a reading ask: Memory, then the question" [ 1; 1; 0; 0; 0 ]
+    (jobs_of (fun () ->
+       check string "the slot answers" answered
+         (result_text (Ask.run fixture.env (input fixture tail)))));
+  check (list int) "an ask that makes room: Memory, then the question" [ 1; 0; 1; 0; 0 ]
+    (jobs_of (fun () ->
+       match
+         Ask.run_room fixture.env
+           { place = fixture.place
+           ; tail
+           ; lane = fixture.lane
+           ; resolved = fixture.resolved
+           ; asked = { trace = session; molt_trigger = None; category_filter = None }
+           }
+       with
+       | Room_answered { slot; _ } -> check string "the slot answers" slot_id slot
+       | Room_not_answered _ | Room_memory_diverged _ | Room_snapshot_fault _ | Room_failed _ ->
+         fail "the question that makes room was not answered"));
+  check bool "the tail is read where the ask runs" true
+    (List.for_all (fun domain -> domain = asking) !tail_domains)
+;;
+
 (* G4. Ten body deadlines pass on the ask's clock while another request
    holds the slot's one seat. The request sent once the seat frees still has
    its whole deadline, so it answers. *)
@@ -669,6 +735,10 @@ let () =
             test_a_snapshot_the_store_would_not_open
         ; test_case "a direct write during the read is read again" `Quick
             test_a_direct_write_during_the_read_is_read_again
+        ] )
+    ; ( "pool"
+      , [ test_case "an ask makes its question on the pool" `Quick
+            test_an_ask_makes_its_question_on_the_pool
         ] )
     ; ( "deadline"
       , [ test_case "a seat wait does not shorten the body deadline" `Quick

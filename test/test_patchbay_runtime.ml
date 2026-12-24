@@ -1229,6 +1229,69 @@ let test_tool_dispatch_async_under_root_switch () =
       Alcotest.(check int) "fresh switch drainer queued the second row" 2
         (delivered ()))
 
+(* Jobs a pool worker took under a name ending with [suffix]. Work run in place
+   is not counted. *)
+let pool_jobs_named suffix =
+  let open Yojson.Safe.Util in
+  let json = Pool_wait.to_json () in
+  List.fold_left
+    (fun acc lane ->
+      match member lane json with
+      | `Null -> acc
+      | lane_json ->
+          List.fold_left
+            (fun acc entry ->
+              if String.ends_with ~suffix (to_string (member "name" entry))
+              then acc + to_int (member "count" entry)
+              else acc)
+            acc
+            (to_list (member "by_name" lane_json)))
+    0
+    [ "read"; "background" ]
+
+(* Every tool call that settles starts a pass. The pass reads the patches in
+   one pool job, and the rosters in another only when some cable leaves a port
+   that rings for the event. *)
+let test_a_pass_reads_the_rosters_only_for_an_event_a_port_hears () =
+  with_workspace_env @@ fun ~env ~base_path:_ ~config_root ~config ->
+  write_carry_patch ~config_root ~name:"task-only" [ task_carry_cable ];
+  let previous_pool = Domain_pool_ref.get () in
+  Eio.Switch.run @@ fun sw ->
+  Fun.protect
+    ~finally:(fun () ->
+      match previous_pool with
+      | None -> Domain_pool_ref.clear_for_tests ()
+      | Some pool -> Domain_pool_ref.set pool)
+  @@ fun () ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  let pass envelope =
+    let patches_before = pool_jobs_named "Patchbay_runtime.read_patches" in
+    let rosters_before = pool_jobs_named "Patchbay_runtime.read_group_members" in
+    let effects = Patchbay_runtime.emit_trigger ~config ~now:t0 envelope in
+    ( List.length effects
+    , pool_jobs_named "Patchbay_runtime.read_patches" - patches_before
+    , pool_jobs_named "Patchbay_runtime.read_group_members" - rosters_before )
+  in
+  let tool_call =
+    Patchbay_producer.envelope
+      (Patchbay_producer.Tool_settled
+         {
+           event_id = "ev-unheard-tool";
+           tool_name = "masc_board_post";
+           outcome = Patchbay_producer.Succeeded;
+           actor = Some "alpha";
+         })
+  in
+  Alcotest.(check (triple int int int))
+    "a tool call no port hears: no effect, the patches, no roster" (0, 1, 0)
+    (pass tool_call);
+  Alcotest.(check (triple int int int))
+    "a submission a cable hears: one effect, the patches, the rosters" (1, 1, 1)
+    (pass (task_submitted ~event_id:"ev-heard" ~task_id:"task-heard"));
+  Alcotest.(check int) "and its receiver has the row" 1
+    (List.length (queued_events ~config "gamma"))
+
 let test_runtime_heard_at_keeper_and_group_jacks () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
   let groups_dir = Filename.concat config_root "groups" in
@@ -3903,6 +3966,9 @@ let () =
         ; Alcotest.test_case
             "observe_tool_dispatch drains asynchronously under Eio root switch"
             `Quick test_tool_dispatch_async_under_root_switch
+        ; Alcotest.test_case
+            "a pass reads the rosters only for an event some port hears"
+            `Quick test_a_pass_reads_the_rosters_only_for_an_event_a_port_hears
         ; Alcotest.test_case
             "live task_submitted and verdict producer heard at keeper and group"
             `Quick test_runtime_heard_at_keeper_and_group_jacks

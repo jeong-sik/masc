@@ -56,6 +56,7 @@
   masc.media_format
   masc.sample_rank
   masc.secret_patterns
+  masc.tls_ciphers
   agent_core_strings
   base64
   yojson
@@ -71,6 +72,7 @@
   http
   tls
   tls-eio
+  x509
   ca-certs
    masc.agent_core.digest
   cstruct

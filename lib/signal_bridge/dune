@@ -27,6 +27,7 @@
   masc.signal_follow_laws
   masc.signal_triggers
   masc.signal_watch_laws
+  masc.tls_ciphers
   mtime
   re
   tls

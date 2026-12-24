@@ -5794,6 +5794,70 @@ let test_provider_retry_with_duplicate_field_is_ignored_without_failing_turn () 
       check int "malformed retry notice is dropped" 0 (List.length !reports))
 ;;
 
+let test_system_prompt_file_is_written_on_the_pool_and_never_stays () =
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests
+  @@ fun () ->
+  let contents = String.make 100_000 'p' in
+  let prompt_files () =
+    let own = Printf.sprintf "masc-claude-system-%d-" (Unix.getpid ()) in
+    Sys.readdir (Filename.get_temp_dir_name ())
+    |> Array.to_list
+    |> List.filter (String.starts_with ~prefix:own)
+    |> List.sort String.compare
+  in
+  let with_file use =
+    Runtime_claude_code.with_system_prompt_file (Some contents) (function
+      | None -> fail "a prompt was given but no file was made"
+      | Some path -> use path)
+  in
+  let finished =
+    with_file (fun path ->
+      check bool "absolute path" false (Filename.is_relative path);
+      check int "owner only" 0o600 ((Unix.stat path).st_perm land 0o777);
+      check string "the whole prompt" contents
+        (In_channel.with_open_bin path In_channel.input_all);
+      path)
+  in
+  check bool "removed after use" false (Sys.file_exists finished);
+  let raised = ref None in
+  (match with_file (fun path -> raised := Some path; raise Exit) with
+   | () -> fail "the exception was lost"
+   | exception Exit -> ());
+  check (option bool) "removed after an exception" (Some false)
+    (Option.map Sys.file_exists !raised);
+  let cancelled = ref None in
+  Eio.Fiber.first
+    (fun () -> with_file (fun path -> cancelled := Some path; Eio.Fiber.await_cancel ()))
+    (fun () -> while Option.is_none !cancelled do Eio.Fiber.yield () done);
+  check (option bool) "removed after a cancellation" (Some false)
+    (Option.map Sys.file_exists !cancelled);
+  (* The turn ends while the only worker is busy: the job that waits its turn
+     never writes, and the turn does not wait for the worker. *)
+  let busy = Atomic.make false and release = Atomic.make false in
+  let named_before = prompt_files () in
+  Eio.Fiber.both
+    (fun () ->
+      Domain_pool_ref.submit_cpu_or_inline ~name:"busy-worker" (fun () ->
+        Atomic.set busy true;
+        while not (Atomic.get release) do Domain.cpu_relax () done))
+    (fun () ->
+      Fun.protect ~finally:(fun () -> Atomic.set release true)
+      @@ fun () ->
+      while not (Atomic.get busy) do Eio.Fiber.yield () done;
+      Eio.Fiber.first
+        (fun () -> with_file (fun _ -> fail "the client was launched"))
+        Eio.Fiber.yield);
+  check (list string) "a waiting job writes nothing" named_before (prompt_files ());
+  check bool "written on the pool" true
+    (String_util.contains_substring (Yojson.Safe.to_string (Pool_wait.to_json ()))
+       "write_system_prompt_file_on_pool")
+;;
+
 let () =
   run
     "runtime_claude_code"
@@ -6215,6 +6279,9 @@ let () =
         test_case "command recovers after child or unscoped partial start" `Quick test_input_command_recovers_after_unowned_partial_start;
         test_case "command owns native Agent with reused model ID" `Quick test_input_command_owns_native_agent_with_reused_model_id;
         test_case "strict duplicate and session boundary" `Quick test_input_metadata_duplicate_and_foreign_session_stay_protocol_errors]
+    ; "system prompt file",
+      [ test_case "written on the pool, never left behind" `Quick
+          test_system_prompt_file_is_written_on_the_pool_and_never_stays ]
     ; "session", [ test_case "resume identity" `Quick test_resume_preserves_session_identity ]
     ; "live", [ test_case "subscription turn" `Slow test_live_subscription ]
     ]

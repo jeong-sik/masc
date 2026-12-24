@@ -87,7 +87,7 @@ end = struct
 
   let https ~authenticator =
     let tls_config =
-      match Tls.Config.client ~authenticator () with
+      match Tls.Config.client ~authenticator ~ciphers:Tls_ciphers.preferred () with
       | Error (`Msg msg) ->
         invalid_arg ("opentelemetry_client: tls configuration problem: " ^ msg)
       | Ok tls_config -> tls_config

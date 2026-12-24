@@ -608,6 +608,52 @@ let test_live_and_explicit_now_metrics_flights_are_isolated_and_cost_warmer_coal
              (rt_json |> member "unattributed_entries" |> to_int))))
 ;;
 
+(* Jobs a pool worker took whose name ends with [suffix]. Work run in place is
+   not counted. *)
+let jobs_named suffix =
+  let counted = Pool_wait.to_json () in
+  List.concat_map
+    (fun lane -> counted |> member lane |> member "by_name" |> to_list)
+    [ "read"; "background" ]
+  |> List.filter (fun job -> String.ends_with ~suffix (job |> member "name" |> to_string))
+  |> List.fold_left (fun sum job -> sum + (job |> member "count" |> to_int)) 0
+;;
+
+(* With every row already read, an answer still goes over the whole day. It
+   does so on a worker, and says what it says without a pool. *)
+let test_runtime_history_is_answered_on_the_pool env () =
+  with_workspace (fun config ->
+    let module History = Masc.Runtime_metrics_history in
+    Kept.For_testing.reset_shared ();
+    let base_path = config.Masc.Workspace.base_path in
+    let now = Unix.gettimeofday () in
+    append config (row ~id:"answer-1" ~at:(now -. 20.0));
+    append config (row ~id:"answer-2" ~at:(now -. 10.0));
+    let unattributed = function
+      | Model_inference_metrics.Runtime_history_ready ready ->
+        ready.Model_inference_metrics.rh_unattributed_entries
+      | Model_inference_metrics.Runtime_history_unavailable _ ->
+        Alcotest.fail "the history did not read"
+    in
+    let in_place = Yojson.Safe.to_string (History.read ~base_path ~now) in
+    with_read_pool env ~domain_count:1 (fun _sw _read ->
+      Pool_lane.with_read (fun () ->
+        let json_before = jobs_named "Runtime_metrics_history.answer_json" in
+        let typed_before = jobs_named "Runtime_metrics_history.answer" in
+        Alcotest.(check string) "the pool gives the same answer" in_place
+          (Yojson.Safe.to_string (History.read ~base_path ~now));
+        Alcotest.(check int) "the live answer has both rows" 2
+          (History.read_now ~base_path |> member "unattributed_entries" |> to_int);
+        Alcotest.(check int) "one job for each JSON answer" (json_before + 2)
+          (jobs_named "Runtime_metrics_history.answer_json");
+        Alcotest.(check int) "the typed answer has both rows" 2
+          (unattributed (History.history ~base_path ~now));
+        Alcotest.(check int) "the live typed answer has both rows" 2
+          (unattributed (snd (History.history_now ~base_path)));
+        Alcotest.(check int) "one job for each typed answer" (typed_before + 2)
+          (jobs_named "Runtime_metrics_history.answer"))))
+;;
+
 let eio_test name f = Alcotest.test_case name `Quick (fun () -> Eio_main.run (fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env); Fun.protect ~finally:Fs_compat.clear_fs f))
 
@@ -637,4 +683,6 @@ let () = Alcotest.run "Native model metrics query"
       test_worker_joining_trailing_flight_does_not_deadlock_single_worker_pool;
     eio_env_test "live and explicit-now metrics flights are isolated and cost warmer coalesces"
       test_live_and_explicit_now_metrics_flights_are_isolated_and_cost_warmer_coalesces;
+    eio_env_test "the runtime history is answered on the pool"
+      test_runtime_history_is_answered_on_the_pool;
     Alcotest.test_case "typed query and invalidation" `Quick test_typed_query_and_invalidation]]

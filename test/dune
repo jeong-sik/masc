@@ -1775,7 +1775,7 @@
 (tests
  (names test_executor_pool_eio_mutex)
  (modules test_executor_pool_eio_mutex)
- (libraries masc_test_deps))
+ (libraries masc_test_deps tls x509))
 
 (test
  (name test_executor_pool_cancellation)
@@ -2781,6 +2781,8 @@
 (include stanzas/test_discord_gateway_client.inc)
 
 (include stanzas/test_discord_tls_config_cache.inc)
+
+(include stanzas/test_tls_ciphers.inc)
 
 (include stanzas/test_discord_presence_bridge.inc)
 
@@ -5154,7 +5156,7 @@
 (test
  (name test_runtime_official_client_json)
  (modules test_runtime_official_client_json)
- (libraries masc.runtime alcotest astring eio eio.mock))
+ (libraries masc.runtime masc.masc_core alcotest astring eio eio.mock eio_main yojson))
 
 ; Mock clock orders a watcher's wake-up ahead of the work's: the work's
 ; outcome stands.

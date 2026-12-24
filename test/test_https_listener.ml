@@ -199,7 +199,12 @@ let h2_request_handler ~trust_policy ~stream_end:_ _addr reqd =
 ;;
 
 let h2_error_handler _addr ?request:_ _error _respond = fail "unexpected h2 server error"
-let authenticator ?ip:_ ~host:_ _chain = Ok None
+(* The check waits in the middle of the handshake, as a provider client's does
+   for the pool. *)
+let authenticator ?ip:_ ~host:_ _chain =
+  Eio.Fiber.yield ();
+  Ok None
+;;
 
 let tls_client ~sw ~net ~port ~alpn =
   let config =
@@ -211,6 +216,9 @@ let tls_client ~sw ~net ~port ~alpn =
   let session = Tls_eio.client_of_flow config flow in
   match Tls_eio.epoch session with
   | Ok epoch ->
+    (* This client names AES first, as a browser does. *)
+    check bool "the listener chose ChaCha20-Poly1305" true
+      (epoch.Tls.Core.ciphersuite = `CHACHA20_POLY1305_SHA256);
     epoch.Tls.Core.alpn_protocol, Tls_stream_socket.wrap ~on_send_shutdown:ignore session
   | Error () -> fail "no session after the client handshake"
 ;;

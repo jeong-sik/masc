@@ -20,3 +20,11 @@ refresh_token_file = "/home/keeper/.huggingface/refresh_token"
 # Margin, not a copy of a lifetime: the server states its own expiry on every
 # exchange and this only decides how early to go back.
 renew_before_sec = 600
+
+# The tools that only read, from this server's tool list on 2026-12-21.
+# Any other tool counts as one that writes (atlassian.toml).
+read_tools = [
+  "hf_fs",
+  "hf_whoami",
+  "hub_repo_details",
+]

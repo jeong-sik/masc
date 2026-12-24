@@ -19,3 +19,37 @@ refresh_token_file = "/home/keeper/.notion/refresh_token"
 # Margin, not a copy of a lifetime: the server states its own expiry on every
 # exchange and this only decides how early to go back.
 renew_before_sec = 600
+
+# The tools that only read, from this server's tool list on 2026-12-21.
+# Any other tool counts as one that writes (atlassian.toml).
+read_tools = [
+  "notion-calendar-list-calendar-resources",
+  "notion-calendar-list-calendars",
+  "notion-calendar-list-contacts",
+  "notion-calendar-list-coworkers-events",
+  "notion-calendar-list-events",
+  "notion-download-attachment",
+  "notion-download-skill",
+  "notion-fetch",
+  "notion-get-async-task",
+  "notion-get-comments",
+  "notion-get-context",
+  "notion-get-enabled-skills",
+  "notion-get-file-content",
+  "notion-get-file-download-urls",
+  "notion-get-groups",
+  "notion-get-self",
+  "notion-get-setup-guide",
+  "notion-get-sidebar-tabs",
+  "notion-get-suggested-edit",
+  "notion-get-teams",
+  "notion-get-tool-access",
+  "notion-get-users",
+  "notion-get-version-changes",
+  "notion-list-page-backlinks",
+  "notion-list-pages",
+  "notion-memory-search",
+  "notion-query-data-sources",
+  "notion-search",
+  "notion-view-version",
+]

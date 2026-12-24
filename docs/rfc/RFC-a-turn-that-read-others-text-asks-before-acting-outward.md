@@ -268,8 +268,8 @@ type effect_kind =
   | Posts_elsewhere   (* 다른 대화·채널·사람에게 글이나 반응, 공유 폴더로 파일 *)
   | Hands_off         (* 다른 Keeper 에게 위임·메시지, Board 글, Task 만들기 *)
   | Persists          (* 기억, 헌장, 스킬, 위키, 목표, 예약, 작업 공간 파일처럼 다음 세션이 읽을 곳에 남김 *)
-  | Writes_outside    (* 연결된 서비스(Jira 등), Add-on 동작, 브라우저 폼 제출 *)
-  | Sends_to_network  (* 모델이 고른 주소·검색어로 요청: 웹 가져오기·검색, 브라우저 이동, 파일 올리기 *)
+  | Writes_outside    (* 조회로 선언하지 않은 연결된 서비스(Jira 등) 도구, Add-on 동작, 브라우저 폼 제출 *)
+  | Sends_to_network  (* 모델이 고른 주소·검색어로 요청: 웹 가져오기·검색, 연결된 서비스 조회, 브라우저 이동, 파일 올리기 *)
   | Runs_code         (* 샌드박스 명령, 언어 서버 질문 *)
 ```
 

@@ -8,13 +8,13 @@ type viewport = {
   rows : int;
 }
 
-type breakpoint =
+type breakpoint = Masc_tui_ui.Layout.breakpoint =
   | Wide
   | Standard
   | Compact
   | Micro
 
-type composer_mode =
+type composer_mode = Masc_tui_ui.Composer.mode =
   | Auto_folded_pill
   | Collapsed_bar
   | Expanded_multiline
@@ -351,25 +351,8 @@ let modal_mark_submitting_with_id (modal : inline_modal_state) m =
           };
     } )
 
-let equal_breakpoint a b =
-  match a, b with
-  | Wide, Wide | Standard, Standard | Compact, Compact | Micro, Micro -> true
-  | Wide, (Standard | Compact | Micro)
-  | Standard, (Wide | Compact | Micro)
-  | Compact, (Wide | Standard | Micro)
-  | Micro, (Wide | Standard | Compact) ->
-      false
-
-let equal_composer_mode a b =
-  match a, b with
-  | Auto_folded_pill, Auto_folded_pill
-  | Collapsed_bar, Collapsed_bar
-  | Expanded_multiline, Expanded_multiline ->
-      true
-  | Auto_folded_pill, (Collapsed_bar | Expanded_multiline)
-  | Collapsed_bar, (Auto_folded_pill | Expanded_multiline)
-  | Expanded_multiline, (Auto_folded_pill | Collapsed_bar) ->
-      false
+let equal_breakpoint = Masc_tui_ui.Layout.equal_breakpoint
+let equal_composer_mode = Masc_tui_ui.Composer.equal_mode
 
 let equal_palette_mode a b =
   match a, b with
@@ -406,10 +389,7 @@ let equal_pulse_pane a b =
       false
 
 let classify_viewport { cols; rows } =
-  if cols >= 140 && rows >= 36 then Wide
-  else if cols >= 100 && rows >= 28 then Standard
-  else if cols >= 80 && rows >= 24 then Compact
-  else Micro
+  Masc_tui_ui.Layout.classify_viewport ~cols ~rows
 
 let is_too_small_viewport { cols; rows } = cols < 40 || rows < 12
 

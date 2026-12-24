@@ -25,7 +25,7 @@ export function decodeSharedLoginChange(raw: unknown): SharedLoginChange {
     notAdded: strings(answer.not_added),
     problems: [
       ...strings([answer.stopped, answer.tools_problem]),
-      ...withoutTools.map(row => `${String(row.keeper)}: ${String(row.reason)}`),
+      ...withoutTools.map(row => `${String(row.keeper)}: 도구 목록을 받지 못함, ${String(row.reason)}`),
     ],
   }
 }

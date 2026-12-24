@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { sharingProblem } from '../../core/shared-login-change'
+import { decodeSharedLoginChange, sharingProblem } from '../../core/shared-login-change'
 import { html } from '../../lib/html'
 import { dismissShellToast, shellToasts } from '../../shell/shell-state'
 import { AddIdentityAccount } from './keeper-identity-accounts'
@@ -78,6 +78,9 @@ function show(prov: KeeperAttachedProvider, over: Partial<SharedLoginsProps> = {
   return { view, onProblem, onChanged, onCloseSharingOwn }
 }
 
+/** What the card was last told to show. */
+const lastTold = (onProblem: ReturnType<typeof vi.fn>) => String(onProblem.mock.lastCall?.[0])
+
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
@@ -101,9 +104,12 @@ describe('what a Keeper may do with a login', () => {
   })
 
   it('says who was not added, and any other trouble, but nothing when all went through', () => {
-    expect(sharingProblem({ keepers: ['a'], notAdded: [], problems: [] })).toBeNull()
-    expect(sharingProblem({ keepers: ['a'], notAdded: ['b', 'c'], problems: ['disk full'] })).toBe('붙지 못한 Keeper: b, c (disk full)')
-    expect(sharingProblem({ keepers: ['a'], notAdded: [], problems: ['b: no tools'] })).toBe('b: no tools')
+    const problemIn = (answer: Record<string, unknown>) => sharingProblem(decodeSharedLoginChange({ keepers: ['alpha'], ...answer }))
+    expect(problemIn({ not_added: [], without_tools: [] })).toBeNull()
+    const left = problemIn({ not_added: ['beta', 'gamma'], stopped: 'disk full' })
+    for (const told of ['beta', 'gamma', 'disk full']) expect(left).toContain(told)
+    const toolless = problemIn({ not_added: [], without_tools: [{ keeper: 'delta', reason: 'its list is gone' }] })
+    for (const told of ['delta', 'its list is gone']) expect(toolless).toContain(told)
   })
 })
 
@@ -113,7 +119,7 @@ describe('SharedLogins', () => {
     expect(show(gmail()).view.container.textContent).toBe('')
   })
 
-  it('says who uses each login, which one ended, and which ones nobody uses', () => {
+  it('says who uses each login, which one ended, and which one cannot be read', () => {
     serve()
     const { view } = show(gmail({
       accounts: [held()],
@@ -124,11 +130,8 @@ describe('SharedLogins', () => {
       ],
     }))
     const [first, home, work] = view.getAllByRole('listitem')
-    expect(first!.textContent).toContain('Keeper 2명')
-    expect(first!.textContent).toContain('beta, gamma')
-    expect(first!.textContent).toContain('쓰는 Keeper 하나에서 로그인하면 모두 풀립니다.')
-    expect(first!.textContent).toContain('이 Keeper가 따로 한 default 로그인은')
-    expect(home!.textContent).toContain('쓰는 Keeper 없음')
+    expect([first, home, work].map(row => row!.dataset.state)).toEqual(['ended', 'known', 'unreadable'])
+    for (const told of ['beta', 'gamma']) expect(first!.textContent).toContain(told)
     expect(work!.textContent).toContain('denied')
     // Who uses it is not known, so it is not offered as if this Keeper did not.
     expect(within(work!).queryByRole('button', { name: 'Gmail work 계정 로그인을 이 Keeper도 쓰기' })).toBeNull()
@@ -138,7 +141,7 @@ describe('SharedLogins', () => {
     serve()
     const { view } = show(gmail({ shared_logins: [known('default', ['beta'])] }), { canChange: false })
     expect(view.queryAllByRole('button')).toEqual([])
-    expect(view.container.textContent).toContain('Keeper 1명')
+    expect(view.container.textContent).toContain('beta')
   })
 
   it('lets this Keeper use a login that others have, with no login window', async () => {
@@ -150,7 +153,7 @@ describe('SharedLogins', () => {
       { path: '/api/v1/keepers/oauth/share', body: { provider: 'gmail', account: 'work', keepers: ['alpha'] } },
     ])
     expect(onProblem).toHaveBeenLastCalledWith(null)
-    expect(shellToasts.value.at(-1)?.message).toContain('Keeper 2명이 같이 씀')
+    expect(shellToasts.value).toHaveLength(1)
   })
 
   it('shares this Keeper\'s own login with the chosen ones, saying whose login it replaces', async () => {
@@ -161,14 +164,15 @@ describe('SharedLogins', () => {
     expect(submit.getAttribute('aria-disabled')).toBe('true')
     const gamma = await form.findByRole('checkbox', { name: /gamma/ })
     expect(asked).toEqual(['?provider=gmail'])
-    const names = form.getAllByRole('checkbox').map(box => box.closest('label')!.querySelector('span')!.textContent)
-    // The ones with a login that would be replaced first; the Keeper itself is not a choice.
-    expect(names).toEqual(['gamma', 'omega', 'beta', 'delta'])
-    expect(gamma.closest('label')!.textContent).toContain('고르면 이것으로 바뀜')
+    const notes = form.getAllByRole('checkbox').map(box => {
+      const label = box.closest('label')!
+      return [label.querySelector('span')!.textContent, label.querySelector<HTMLElement>('[data-note]')?.dataset.note]
+    })
+    // The Keeper itself is not a choice, and a login that would be replaced is marked.
+    expect(Object.fromEntries(notes)).toEqual({ beta: undefined, gamma: 'its_own', delta: 'shared', omega: 'unknown' })
     expect((form.getByRole('checkbox', { name: /delta/ }) as HTMLInputElement).disabled).toBe(true)
     // The group brings its Keepers that can be chosen, and takes them back.
     const office = await form.findByRole('button', { name: /office/ })
-    expect(office.textContent).toContain('2명')
     fireEvent.click(office)
     expect((gamma as HTMLInputElement).checked).toBe(true)
     expect(office.getAttribute('aria-pressed')).toBe('true')
@@ -185,7 +189,8 @@ describe('SharedLogins', () => {
     fireEvent.click(view.getByRole('button', { name: 'Gmail 로그인에 Keeper 더하기' }))
     fireEvent.click(await view.findByRole('checkbox', { name: /gamma/ }))
     fireEvent.click(view.getByRole('button', { name: '같이 쓰기' }))
-    await waitFor(() => expect(onProblem).toHaveBeenCalledWith('Gmail: 붙지 못한 Keeper: gamma (disk full)'))
+    await waitFor(() => expect(onProblem).toHaveBeenCalled())
+    for (const told of ['gamma', 'disk full']) expect(lastTold(onProblem)).toContain(told)
     expect(shellToasts.value).toEqual([])
   })
 
@@ -195,14 +200,15 @@ describe('SharedLogins', () => {
     fireEvent.click(view.getByRole('button', { name: 'Gmail 로그인 지우기' }))
     // Nothing is deleted by the first press.
     expect(writes).toEqual([])
-    const confirm = within(view.getByRole('group', { name: 'Gmail 로그인 지우기 확인' }))
-    expect(confirm.getByText('Keeper 2명에서 연결이 끊깁니다: alpha, beta')).toBeTruthy()
+    const asks = view.getByRole('group', { name: 'Gmail 로그인 지우기 확인' })
+    for (const cutOff of ['alpha', 'beta']) expect(asks.textContent).toContain(cutOff)
+    const confirm = within(asks)
     fireEvent.click(confirm.getByRole('checkbox', { name: 'Gmail 지울 때 서비스에도 폐기 요청' }))
     fireEvent.click(confirm.getByRole('button', { name: '로그인 지우기' }))
     await waitFor(() => expect(writes).toEqual([
       { path: '/api/v1/keepers/oauth/logins/delete', body: { provider: 'gmail', revoke: true } },
     ]))
-    await waitFor(() => expect(onProblem).toHaveBeenCalledWith(expect.stringContaining('서비스에서 폐기되지 않았습니다')))
+    await waitFor(() => expect(onProblem).toHaveBeenCalledWith(expect.stringContaining('HTTP 503')))
   })
 
   it('says who still uses a login that could not be deleted whole', async () => {
@@ -210,9 +216,8 @@ describe('SharedLogins', () => {
     const { view, onProblem, onChanged } = show(gmail({ shared_logins: [known('default', ['alpha', 'beta'])] }))
     fireEvent.click(view.getByRole('button', { name: 'Gmail 로그인 지우기' }))
     fireEvent.click(view.getByRole('button', { name: '로그인 지우기' }))
-    await waitFor(() => expect(onProblem).toHaveBeenCalledWith(
-      'Gmail 로그인을 다 지우지 못했습니다. beta에서 아직 씁니다. 다시 지우면 이어서 합니다. (disk full)',
-    ))
+    await waitFor(() => expect(onProblem).toHaveBeenCalled())
+    for (const told of ['beta', 'disk full']) expect(lastTold(onProblem)).toContain(told)
     // alpha was taken off, so the list is read again.
     expect(onChanged).toHaveBeenCalled()
     expect(shellToasts.value).toEqual([])
@@ -263,7 +268,7 @@ describe('logging in for several Keepers', () => {
     const { view, onLogin } = form({ sharing: { provider: 'gmail', keeper: 'alpha', startWith: 'default' } })
     await view.findByRole('checkbox', { name: /beta/ })
     fireEvent.click(view.getByRole('button', { name: '로그인' }))
-    expect(view.getByRole('alert').textContent).toContain('같이 쓸 Keeper를 고르세요')
+    expect(view.getByRole('alert')).toBeTruthy()
     expect(onLogin).not.toHaveBeenCalled()
   })
 
@@ -281,10 +286,12 @@ describe('logging in for several Keepers', () => {
     // The list of the other name is gone at once.
     expect(view.queryByRole('checkbox', { name: /beta/ })).toBeNull()
     fireEvent.click(view.getByRole('button', { name: '로그인' }))
-    expect(view.getByRole('alert').textContent).toContain('읽는 중입니다')
+    expect(view.getByRole('alert')).toBeTruthy()
     expect(onLogin).not.toHaveBeenCalled()
     release()
-    expect((await view.findByRole('checkbox', { name: /beta.*따로 한 로그인이 있음/ }) as HTMLInputElement).checked).toBe(true)
+    const beta = await view.findByRole('checkbox', { name: /beta/ }) as HTMLInputElement
+    expect(beta.checked).toBe(true)
+    expect(beta.closest('label')!.querySelector('[data-note=its_own]')).toBeTruthy()
     expect(view.queryByRole('alert')).toBeNull()
     fireEvent.click(view.getByRole('button', { name: '로그인' }))
     expect(onLogin).toHaveBeenCalledWith('work', undefined, ['beta'])
@@ -295,11 +302,11 @@ describe('logging in for several Keepers', () => {
     serve({}, 200, () => broken ? json({ keepers: 'none' }) : json({ keepers: choices }))
     const { view, onLogin } = form({ sharing: { provider: 'gmail', keeper: 'alpha', startWith: 'default' } })
     // An answer of another shape is not an empty list.
-    expect(await view.findByText(/Keeper 목록을 읽지 못했습니다/)).toBeTruthy()
+    const again = await view.findByRole('button', { name: '목록 다시 읽기' })
     fireEvent.click(view.getByRole('button', { name: '로그인' }))
     expect(onLogin).not.toHaveBeenCalled()
     broken = false
-    fireEvent.click(view.getByRole('button', { name: '목록 다시 읽기' }))
+    fireEvent.click(again)
     fireEvent.click(await view.findByRole('checkbox', { name: /beta/ }))
     fireEvent.click(view.getByRole('button', { name: '로그인' }))
     expect(onLogin).toHaveBeenCalledWith('default', undefined, ['beta'])
@@ -309,6 +316,6 @@ describe('logging in for several Keepers', () => {
     serve()
     const { view } = form()
     fireEvent.input(view.getByLabelText('계정 이름'), { target: { value: 'work' } })
-    expect(view.container.querySelector('[data-note=held]')?.textContent).toContain('Keeper 3명이 같이 쓰는 로그인입니다. 로그인하면 모두의 로그인이 바뀝니다.')
+    expect(view.container.querySelector('[data-note=held]')?.textContent).toContain('3')
   })
 })

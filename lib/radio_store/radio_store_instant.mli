@@ -1,8 +1,9 @@
 (** The laws compare whole numbers, and the records hold seconds as floats. *)
 
 val parts : float -> int
-(** Since 2004 every instant that a float can hold is a whole number of these
-    parts of a second, so nothing is rounded. *)
+(** From 2004 on every instant that a float can hold is a whole number of these
+    parts of a second, so nothing is rounded. Seconds of 2{^40} and more, from
+    the year 36812 on, do not fit into an [int]. *)
 
 val second : float -> int
 (** The whole second that an instant is in. A shift starts and ends on one, so

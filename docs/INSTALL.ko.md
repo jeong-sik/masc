@@ -299,8 +299,8 @@ Apple Container, SSH 서버, 브라우저/확장, Slack/Discord 계정, 자동 �
 화면이 다시 나오고, 고칠 방법(로그인, 다른 키, 다시 묻기)이 맨 위에 옵니다.
 
 MASC는 끝낸 일이 정말 끝났는지 확인하는 것 같은 일을 같은 계정으로 직접 합니다. 연결한 계정이
-아무도 못 하는 일이 있으면 setup이 알려 줍니다. 예를 들어 Codex만 연결하면 끝낸 일을 확인하지
-못합니다. MASC가 검토자에게 주는 도구를 Codex가 받지 않기 때문입니다.
+아무도 못 하는 일이 있으면 setup이 알려 줍니다. 예를 들어 연결한 모델 가운데 도구 지원을
+선언하거나 검토자가 요구하는 응답 형식을 받는 모델이 없을 때입니다.
 
 직접 띄운 서버의 모델이 한 번에 받는 글의 양은 그 서버에서 읽습니다. Ollama는 고른 모델을
 불러온 뒤 실행 중인 컨텍스트를 읽고, 모델 구조상 최대치는 쓰지 않습니다. 단일 모델
@@ -607,11 +607,6 @@ Apple에서 측정한 host descriptor 특성이 Linux에서도 같다고 보장�
 `"inherit"`를 쓸 때 호스트의 `/etc/resolv.conf`에 루프백, 링크 로컬, 미지정 주소만
 있으면 `runtime.toml`의 `[sandbox]` 아래 `microvm_dns`에 게스트가 접근할 수
 있는 업스트림 DNS 서버를 지정하세요.
-`scripts/smoke-nerdctl-kata-volume.sh`는 Kata의 볼륨·격리를 검사합니다.
-설치된 Keeper까지 검증하려면 `Kata volume smoke` workflow의 `release_run`에
-Linux x64 작업이 성공한 Release 실행 번호를 지정합니다. 이 경로는 해당 바이너리와
-shim을 설치하고 이미지 생성·Keeper 도구 실행·정본 checkpoint·게스트 재생성 후
-파일 보존을 확인합니다. 단순 볼륨 검사 통과만으로 설치된 Keeper 실행을 보장하지 않습니다.
 Keeper별로 접속할 목적지를 지정하려면 Apple Container 백엔드를 씁니다.
 지원 범위는 [egress 정책 런북](operations/egress-policy-runbook.md#availability)에
 있습니다. Microsandbox의 부팅 상태와 백엔드별 볼륨 차이는

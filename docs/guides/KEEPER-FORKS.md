@@ -58,14 +58,14 @@ admission. Completion arrives as a stimulus.
 ## Who can fork and when
 
 A Keeper can fork when it is an active operator Keeper and its assigned
-model route can run isolated work without tools. A person Keeper never
+model route has at least one loaded candidate. A person Keeper never
 forks. One check answers this for both the tool list and every new start.
 
-- Use a runtime lane with a candidate supporting `Native_none` and an
-  isolated session. Agent Core, Claude Code and eligible ACP candidates can
-  run these requests. The adapter excludes ACP drivers that keep sessions
-  in the server home and Codex App Server candidates that cannot enforce
-  this tool posture. It uses the Keeper's assigned lane and account rules,
+- Every loaded candidate — Agent Core, Claude Code, Codex App Server, and
+  every ACP driver — can run an isolated fork without its own tools and
+  without keeping input in the server home (Claude Code and Codex save no
+  session, an ACP client uses a disposable host folder, and Agent Core has
+  no session). Forks use the Keeper's assigned lane and account rules,
   including eligible fallback candidates. Being able to fork does not
   guarantee an available account, model capacity, or that a given model
   will follow the decision format.
@@ -99,10 +99,10 @@ run at once.
 - Agent Core runtimes wait in the provider admission queue. The process
   keeps one queue per endpoint and credential. See
   [provider admission](provider-admission-fairness.md).
-- Official-client runtimes (Claude Code, ACP) take the same account seats
-  (`max-concurrent`) that exact lanes take. A fork waits for a seat with the
-  standalone verdicts and only as long as a Keeper turn waits for its call
-  slot. A Codex app server cannot run a fork.
+- Official-client runtimes (Claude Code, Codex App Server, ACP) take the
+  same account seats (`max-concurrent`) that exact lanes take. A fork waits
+  for a seat with the standalone verdicts and only as long as a Keeper turn
+  waits for its call slot.
 - Forks in the same room, conversation or ordering key run one at a time.
 
 ### Stop new forks

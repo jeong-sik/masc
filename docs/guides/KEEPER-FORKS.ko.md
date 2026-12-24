@@ -17,8 +17,9 @@
 
 ## 누가 언제 분기하나
 
-활성 운영 Keeper만 분기합니다. 맡은 모델 경로가 도구 없이 따로 떨어진 작업을 돌릴 수 있어야 합니다.
-개인 Keeper와 주인이 불분명한 요청은 분기하지 않습니다.
+활성 운영 Keeper만 분기합니다. 맡은 모델 경로에 로드된 후보가 하나 이상 있어야 합니다.
+Agent Core, Claude Code, Codex App Server, 모든 ACP 드라이버가 도구 없는 격리 분기를
+돌릴 수 있습니다. 개인 Keeper와 주인이 불분명한 요청은 분기하지 않습니다.
 도구를 보여 줄지와 새 분기를 받을지는 같은 판단 하나로 정합니다.
 
 - Slack·Discord 답장과 방송 패널 초대는 Keeper가 바쁠 때만 분기합니다.
@@ -45,9 +46,8 @@
 
 - Agent Core runtime은 공급자 대기열에서 기다립니다. 대기열은 endpoint와 자격 증명마다 프로세스 전체에 하나입니다.
   설정은 [공급자 대기열 안내](provider-admission-fairness.md)를 보세요.
-- 공식 클라이언트 runtime(Claude Code, ACP)은 exact lane과 같은 계정 자리(`max-concurrent`)를 잡습니다.
+- 공식 클라이언트 runtime(Claude Code, Codex App Server, ACP)은 exact lane과 같은 계정 자리(`max-concurrent`)를 잡습니다.
   분기는 독립 판정 lane과 같은 순서로 자리를 기다립니다. Keeper 턴이 호출 자리를 기다리는 시간만큼만 기다립니다.
-  Codex app server에서는 분기가 돌지 않습니다.
 - 같은 방, 같은 대화, 같은 순서 키의 분기는 하나씩 차례로 돕니다.
 
 ## Slack과 Discord 메시지에 답하기

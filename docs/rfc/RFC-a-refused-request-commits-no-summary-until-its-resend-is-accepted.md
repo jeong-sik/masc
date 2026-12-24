@@ -7,14 +7,14 @@ updated: 2026-12-06
 author: claude
 supersedes: []
 superseded_by: null
-related: ["librarian-lifecycle", "compaction-anchor-names-a-turn-atom", "the-anchor-keeps-what-a-person-asked", "a-request-part-sits-where-its-change-rate-fits"]
+related: ["compaction-anchor-names-a-turn-atom", "the-anchor-keeps-what-a-person-asked", "a-request-part-sits-where-its-change-rate-fits"]
 ---
 
 # RFC: 거절에 답해 만든 압축 요약은 다시 보낸 요청이 받아들여질 때 커밋한다
 
 ## 0. 요약
 
-- provider 가 요청을 거절하면 Keeper 는 요청의 앞을 턴 경계로 옮겨 같은 후보에 한 번 더 보낸다(RFC librarian-lifecycle §4.10 규칙 1·8).
+- provider 가 요청을 거절하면 Keeper 는 요청의 앞을 턴 경계로 옮겨 같은 후보에 한 번 더 보낸다(`turn_boundary_resend_sequence`, `this_turn_start_resend_sequence`).
 - 지금은 다시 보내기 **전에** 밀려난 구간의 압축 요약을 저장소에 커밋한다.
 - 다시 보낸 요청이 크기와 무관한 이유로 또 거절되면 앞은 되돌리지만 커밋은 남는다. 거절이 턴마다 되풀이되면 요약 회차가 턴마다 오르고, 기록이 턴마다 요약으로 접힌다(#57364).
 - 이 RFC 는 요약을 만들어 다시 보내는 요청에 싣되, 저장소에는 그 요청이 받아들여지거나 크기로 거절될 때만 커밋하게 바꾼다. 앞을 그대로 두는 조건과 요약을 커밋하는 조건을 같게 맞춘다.
@@ -28,7 +28,7 @@ related: ["librarian-lifecycle", "compaction-anchor-names-a-turn-atom", "the-anc
 
 ## 2. 지금 동작
 
-1. 요청이 `boundary_resend_on` 이 고르는 거절로 끝난다: `ContextOverflow`, `Request_body_refused_by_provider`, `Unknown_invalid_request`, `Unclassified_status`. 뒤의 둘은 사유를 모르는 거절인데, 측정한 크기 거절이 모두 그 모양으로 와서 크기 거절과 같게 다룬다(librarian-lifecycle §4.10 규칙 1).
+1. 요청이 `boundary_resend_on` 이 고르는 거절로 끝난다: `ContextOverflow`, `Request_body_refused_by_provider`, `Unknown_invalid_request`, `Unclassified_status`. 뒤의 둘은 사유를 모르는 거절인데, 측정한 크기 거절이 모두 그 모양으로 와서 크기 거절과 같게 다룬다.
 2. 걸음(`turn_boundary_step`, `this_turn_start_step`)이 앞을 옮기고(`hold_front`) `on_turn_start`·`on_this_turn_start` 를 부른다.
 3. 그 콜백이 `commit_compaction_for_evicted ~trigger:Provider_context_overflow` 를 부른다. `Keeper_compaction.compact_evicted_messages` 가 한 트랜잭션 안에서 직전 요약을 읽고, 밀려난 구간을 접고, 다음 회차 번호로 커밋한다. 결과는 `state.compaction_anchor` 에도 올라가 다시 보내는 요청 맨 앞에 실린다. 크기는 거절된 요청의 바이트로 묶인다(`refusal_anchor_budget`).
 4. 다시 보낸다. 크기와 무관한 거절이면 `resend_holding` 이 앞을 되돌린다. 커밋은 되돌리지 않는다.

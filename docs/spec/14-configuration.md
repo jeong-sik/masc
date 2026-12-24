@@ -8,8 +8,9 @@ status: reference
 
 For Dashboard editing, draft retention, revision conflicts and workspace changes,
 see [runtime.toml drafts](../guides/runtime-toml-drafts.md).
-For the key-by-key reference of the provider/model/binding/lane tables
-(`[providers.<id>]`, `[models.<id>]`, `[<provider>.<model>]`, lanes,
+For the key-by-key reference of the provider/model/binding/order/lane tables
+(`[providers.<id>]`, `[models.<id>]`, `[<provider>.<model>]`,
+`[runtime.orders.<name>]`, `[runtime.services.<service>]`, lanes,
 exact-output lanes, assignments), see
 [Runtime TOML reference](../RUNTIME-TOML-REFERENCE.md).
 For configuration-preserving Exact Lane activity and its Required/Optional
@@ -46,13 +47,13 @@ operator choice. Configurability is not added speculatively.
 
 ## 3. Keeper runtime selection
 
-`.masc/config/runtime.toml` uses a five-table schema:
+`.masc/config/runtime.toml` declares provider accounts, model orders, explicit bindings/lanes, and Keeper assignments:
 
-1. `[providers.<id>]` — transport protocol (`openai`, `anthropic`, `gemini`, `codex-app-server`, `claude-code`, `acp`, etc.), endpoint/command, and account or credential reference;
-2. `[models.<id>]` — `api-name`, `max-context`, and model capability declarations;
-3. `[<provider>.<model>]` — concrete runtime binding combining a provider and model (with optional binding-level overrides such as `max-context`);
-4. `[runtime.lanes]` and `[runtime.exact_output_lanes]` — ordered candidate lists of `<provider>.<model>` bindings for general turns and structured exact-output system tasks;
-5. `[runtime.assignments]` — maps a Keeper name (or `default`) to a declared lane id or single `<provider>.<model>` binding.
+1. `[providers.<id>]` — transport protocol (`openai-compatible-http`, `messages-http`, `ollama-http`, `gemini-http`, `vertex-gemini`, `claude-code`, `codex-app-server`, `acp`), endpoint/command, and account or credential reference;
+2. `[runtime.orders.<name>]` and `[runtime.services.<service>]` — ordered `steps` of `{ service, model, effort, ... }` (shipped `config/runtime.toml` uses `[runtime.orders.main]` as `[runtime].default`) plus optional per-service account ordering (`accounts`, `start`) and uncatalogued model facts (`[runtime.services.<service>.models.<name>]`);
+3. `[models.<id>]` and `[<provider>.<model>]` — explicit model declarations (`api-name`, `max-context`, capability flags) and concrete `<provider>.<model>` runtime bindings (with optional binding-level overrides such as `max-context`);
+4. `[runtime.lanes]` and `[runtime.exact_output_lanes]` — ordered candidate lists (`steps` or `<provider>.<model>` `slots`) for general turns and structured exact-output system tasks;
+5. `[runtime.assignments]` (and `[runtime].default`) — maps a Keeper name (or the workspace default) to a declared order, lane id, or single `<provider>.<model>` binding.
 
 The configurable builtin exact-output routes are `librarian_exact`,
 `hitl_auto_judge`, `board_attention_exact`, `verifier_exact`,
@@ -122,9 +123,10 @@ Responses endpoints cannot accidentally reuse each other's provider.
 
 Setup reuses an enabled configured provider only when its transport, credential
 reference, account home and HTTP surface match. It does not enable disabled
-providers. The terminal renderer's `--base-path` prepares model identities against
-that workspace before selection, and the batch writer repeats the match while
-checking the source revision. Operator-owned provider IDs and settings survive a
+providers. `masc models` (`found`, `connect`, `listed`, `check`, `check-default`)
+and the server's `/api/v1/setup/*` / runtime-models routes read and update
+accounts and orders against the selected `--base-path`, checking
+`expected_revision` on writes. Operator-owned provider IDs and settings survive a
 new model or context variant; ambiguous matching accounts are refused.
 
 `max-context` is an optional positive integer on a binding (`[provider.model]`),

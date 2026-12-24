@@ -5,7 +5,7 @@ status: Draft
 created: 2026-09-24
 updated: 2026-12-22
 author: claude
-related: ["librarian-lifecycle", "0440", "0454", "0492", "typed-terminal-reason", "exact-lane-walks-one-slot-list"]
+related: ["0440", "0454", "0492", "typed-terminal-reason", "exact-lane-walks-one-slot-list"]
 ---
 
 # 다음 후보로 넘길지는 한 곳에서 정한다
@@ -82,7 +82,7 @@ exact 걸음이 이것으로 멈춘 53번은 모두 Librarian lane 이었고, �
 
 - exact 표는 오류 종류마다 PR 로 넓혀 왔다: #37319 (5xx), #38262 (402), #38437 (보낸 뒤 헤더·전체 기한),
   #38454 (창 초과, 창에서 멈춘 빈 답). #38449 (본문 없는 5xx)는 같은 칸을 하나 더 제안한다.
-  RFC-librarian-lifecycle D8 이 이 결함을 적었고, 위 PR 들이 칸 단위로 그것을 메운다.
+  위 PR 들이 이 결함을 칸 단위로 메운다.
 - Keeper 쪽은 predicate 를 하나씩 더했다: #37563, #37584, #37631 (접근 오류).
 
 ### 1.4 연결을 열지 못한 실패 (2026-11-14)

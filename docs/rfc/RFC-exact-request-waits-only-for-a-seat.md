@@ -361,7 +361,7 @@ native stack 으로 올린다. 층마다 Draft PR 이다.
 
 L4 를 내기 전에 확인할 것 둘:
 
-- (a) curator, candle, lesson, quiz, hitl-auto-judge 의 요청이 같은 목록 안에서 순서에 기대는지 package 마다 확인하고 결과를 PR 에 적는다. 이 package 들은 키가 없어서 지금 하나씩 돈다. lesson 은 장면 요청이 서로 기대지 않는다(`RFC-operator-lesson-lane.md` §4.3).
+- (a) curator, candle, quiz, hitl-auto-judge 의 요청이 같은 목록 안에서 순서에 기대는지 package 마다 확인하고 결과를 PR 에 적는다. 이 package 들은 키가 없어서 지금 하나씩 돈다.
 - (b) `cut` 원본이 선언 교체 없이 풀린다. Librarian 재설계의 전환 층이 먼저 들어가 원본이 없어지거나, `cut` 을 `interrupted` 처럼 정리하는 수리가 먼저 들어간다.
 
 배포 때 운영자가 할 일:

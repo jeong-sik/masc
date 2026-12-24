@@ -2,6 +2,7 @@ module Owner = Lane_addon_tool_request_owner
 module Progress = Lane_addon_request_progress
 module Approval = Lane_addon_request_approval
 module Fingerprint = Keeper_approval_request_fingerprint
+open Result.Syntax
 
 type reference =
   { request : Fingerprint.exact_request
@@ -14,7 +15,9 @@ let read ~base_path =
       ~root:(Lane_addon_store.directory
         ~masc_dir:(Config_dir_resolver.masc_root ~base_path)) in
   Eio_guard.run_in_systhread ~label:"approval-original-readers" (fun () ->
-    Owner.fold_all_records ~store ~init:[] ~f:(fun found record ->
+    let* records = Owner.discover ~store ~scope:Approval.scope in
+    List.fold_left (fun found record ->
+      let* found = found in
       let captured = match Progress.approval (Owner.Record.progress record) with
         | None -> None
         | Some (Progress.Intent_pending intent) -> Some (intent, None)
@@ -38,7 +41,8 @@ let read ~base_path =
           | Some waiting ->
             Ok ({ request; approval_id = Some (Approval.approval_id waiting) } :: found)
           | None -> Ok ({ request; approval_id = None } :: found))
-    |> Result.map_error Owner.error_to_string)
+      (Ok []) records)
+  |> Result.map_error Owner.error_to_string
 
 let protects references ~approval_id ~matches =
   List.exists (fun reference ->

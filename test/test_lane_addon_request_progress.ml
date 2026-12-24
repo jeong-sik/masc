@@ -7,7 +7,7 @@ let owned value = get (Result.map_error Owner.error_to_string value)
 let updated value = get (Result.map_error Owner.update_error_to_string value)
 let some = function Some value -> value | None -> Alcotest.fail "missing original request"
 let json = Alcotest.testable Yojson.Safe.pp Yojson.Safe.equal
-let scope = "workspace-curator"
+let scope = Lane_addon_request_approval.scope
 let request_id = "original-accepted-work"
 let request = `Assoc ["input",`String "Complete original captured input"]
 let evidence text = `Assoc ["receipt",`String text]
@@ -685,6 +685,16 @@ let test_approval_facts_survive_restart_and_lost_ack () = with_store (fun root s
   check_events "idempotent retain preserves both approval facts" (events waiting) (load store);
   Alcotest.check json "approval facts never rewrite original input" request waiting_again.request)
 
+(* The approval queue reads the originals of one scope before it drops a
+   decision, so an approval kept in another would lose its decision. *)
+let test_an_approval_is_refused_outside_its_scope () = with_store (fun _root store ->
+  let scope = "another-scope" in
+  owned (Owner.retain ~store ~scope ~request_id ~installation_id:"original-installation"
+    ~package_id:"curator" ~tool:"classify" ~summary:`Null ~request);
+  let load () = some (owned (Owner.load ~store ~scope ~request_id)) in
+  invalid store (load ()) (Progress.Approval_intended (approval_intent ()));
+  check_events "the original stays without an approval" (Progress.to_json Progress.captured) (load ()))
+
 let test_approval_facts_preserve_every_execution_phase () =
   let intent = approval_intent () in
   let wait = approval_wait intent "approval-preserved" in
@@ -839,6 +849,8 @@ let () = Alcotest.run "Original Add-on request progress" ["owner",[
   Alcotest.test_case "post-reply transport fact survives owner reopen" `Quick test_transport_fact_survives_owner_reopen;
   Alcotest.test_case "approval intent and wait survive restart and lost ACK" `Quick
     test_approval_facts_survive_restart_and_lost_ack;
+  Alcotest.test_case "an approval is refused outside its scope" `Quick
+    test_an_approval_is_refused_outside_its_scope;
   Alcotest.test_case "approval facts preserve every execution phase without a generic gate" `Quick
     test_approval_facts_preserve_every_execution_phase;
   Alcotest.test_case "approval facts require Captured and cannot rebind" `Quick

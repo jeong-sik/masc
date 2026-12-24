@@ -5,6 +5,12 @@
 type intent
 type wait
 
+val scope : string
+(** The one original-request scope whose records carry approval facts. Before
+    the approval queue drops a decision it reads the originals of this scope
+    alone, so [Lane_addon_tool_request_owner] refuses an approval fact on a
+    record of any other. *)
+
 val intent :
   request_id:string -> request_digest:string ->
   request:Keeper_approval_request_fingerprint.exact_request ->

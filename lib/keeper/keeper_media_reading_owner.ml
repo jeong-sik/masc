@@ -37,7 +37,7 @@ let error_to_string = function
   | Transport_blob_write_failed detail -> "media transport blob publication failed: " ^ detail
   | Transport_update_error error -> Owner.update_error_to_string error
 
-let scope = "keeper-media-reading-originals"
+let scope = Lane_addon_request_approval.scope
 let installation_id = Owner.installation_id (Owner.Manual "keeper-media-reader-host")
 let package_id = "keeper-media-reader"
 let tool = "read"

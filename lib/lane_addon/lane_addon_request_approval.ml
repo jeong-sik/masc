@@ -15,6 +15,7 @@ type wait =
   ; json : Yojson.Safe.t
   }
 
+let scope = "keeper-media-reading-originals"
 let intent_schema = "lane.addon.request-approval-intent.v1"
 let wait_schema = "lane.addon.request-approval-wait.v1"
 

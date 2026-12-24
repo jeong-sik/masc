@@ -682,7 +682,7 @@ type assignment_refusal =
   | Assignment_missing
 
 let assignment_refusal_to_string = function
-  | Assignment_missing -> "the assignment names no configured lane or runtime"
+  | Assignment_missing -> "the assignment names neither an order nor a person's runtime"
 ;;
 
 let ordered_visits ~now ~walk ~spill lane =

@@ -2634,6 +2634,29 @@ let is_text_fact (f : world_fact) =
   String.equal f.fact_id (fact_id_of_claim ~scope:f.scope ~claim:f.claim)
 ;;
 
+(* An active text fact and the shared claims its proposers' sources name. *)
+type text_fact =
+  { fact : world_fact
+  ; named : shared_claim list
+  }
+
+let text_facts ~shared_claim active =
+  List.filter_map
+    (fun fact ->
+       if is_text_fact fact
+       then Some { fact; named = List.filter_map Fun.id (names_shared_claims ~shared_claim fact) }
+       else None)
+    active
+;;
+
+(* Whether the fact folds into [shared]'s fact, which shows [claim]: its
+   sources name that claim and no other, or name none and it holds [claim]. *)
+let folds_into ~scope ~claim ~(shared : shared_claim) { fact; named } =
+  fact.scope = scope
+  && List.for_all (fun (other : shared_claim) -> String.equal other.claim_id shared.claim_id) named
+  && (named <> [] || String.equal fact.claim claim)
+;;
+
 let lifecycle_rank = function
   | Working -> 0
   | Consolidated -> 1
@@ -2667,30 +2690,23 @@ let join_same_text_in_tx db ~now ~keeper_id ~receipt ~(target : world_fact) ~fac
    [Canonical] once two Keepers proposed it and [Consolidated] while the
    ledger counts more than one Keeper supporting the claim; it never stands
    below itself or a fact it folds. [None] when the claim's fact is terminal
-   or nothing proposes it. *)
+   or nothing proposes it.
+
+   [text_facts] are the active ones as this transaction left them. The join
+   changes no other text fact than those it folds, so the list returned with
+   the answer is what a new read would give. *)
 let join_shared_claim_in_tx ?promotion db ~now ~actor ~scope ~claim ~facets ~category
-    ~(proposal : proposal option) ~(shared : shared_claim) ~shared_claim =
+    ~(proposal : proposal option) ~(shared : shared_claim) ~text_facts =
   let fact_id = fact_id_of_shared_claim ~scope ~claim_id:shared.claim_id in
   let* existing = get_fact_on_db db ~fact_id in
   match existing with
   | Some prev when not (is_active_lifecycle prev.lifecycle) ->
     Log.Server.warn "world_memory join of shared claim %s dropped: its fact %s is %s"
       shared.claim_id fact_id (lifecycle_to_string prev.lifecycle);
-    Ok None
+    Ok (None, text_facts)
   | Some _ | None ->
-    let* active = list_facts_on_db ~include_inactive:false db in
-    let joining =
-      List.filter
-        (fun (f : world_fact) ->
-           (not (String.equal f.fact_id fact_id))
-           && f.scope = scope
-           && is_text_fact f
-           &&
-           let named = List.filter_map Fun.id (names_shared_claims ~shared_claim f) in
-           List.for_all (fun (other : shared_claim) -> String.equal other.claim_id shared.claim_id) named
-           && (named <> [] || String.equal f.claim claim))
-        active
-    in
+    let folding, left = List.partition (folds_into ~scope ~claim ~shared) text_facts in
+    let joining = List.map (fun { fact; named = _ } -> fact) folding in
     let proposals =
       List.concat
         [ Option.fold ~none:[] ~some:(fun (prev : world_fact) -> proposals_of_provenance prev.provenance) existing
@@ -2699,7 +2715,7 @@ let join_shared_claim_in_tx ?promotion db ~now ~actor ~scope ~claim ~facets ~cat
         ]
     in
     (match proposals with
-     | [] -> Ok None
+     | [] -> Ok (None, text_facts)
      | first :: rest ->
        let provenance = List.fold_left add_proposal (Proposed_by first) rest in
        let reached = World_memory_write.reached provenance ~corroborated:shared.corroborated in
@@ -2741,7 +2757,7 @@ let join_shared_claim_in_tx ?promotion db ~now ~actor ~scope ~claim ~facets ~cat
            fold (edge :: edges) rest
        in
        let* edges = fold [] joining in
-       Ok (Some (fact, edges)))
+       Ok (Some (fact, edges), left))
 ;;
 
 let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions : Librarian_lifecycle.world_promotion list) =
@@ -2774,12 +2790,13 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
             in
             match shared with
             | Some shared ->
-              let* joined =
+              let* active = list_facts_on_db ~include_inactive:false db in
+              let* joined, (_ : text_fact list) =
                 join_shared_claim_in_tx ~promotion:(keeper_id, promo.receipt) db ~now
                   ~actor ~scope ~claim ~facets:promo_facets
                   ~category:promo.category
                   ~proposal:(Some { keeper_id; source_fact_ids })
-                  ~shared ~shared_claim
+                  ~shared ~text_facts:(text_facts ~shared_claim active)
               in
               (match joined with
                | None -> apply_promos acc joined_edges rest
@@ -2940,18 +2957,20 @@ let fold_shared_claims ~base_path ~now ~shared_claim =
                (scope_to_string (fst a), snd a)
                (scope_to_string (fst b), snd b))
       in
-      let rec fold_claims edges = function
+      (* The facts are read once: a read for each claim decodes every fact as
+         many times as there are claims, with the write transaction open. *)
+      let rec fold_claims ~text_facts edges = function
         | [] -> Ok (List.rev edges)
         | (_, ((shared : shared_claim), (f : world_fact))) :: rest ->
-          let* joined =
+          let* joined, text_facts =
             join_shared_claim_in_tx db ~now ~actor:"world_curator" ~scope:f.scope ~claim:f.claim
-              ~facets:f.facets ~category:f.category ~proposal:None ~shared ~shared_claim
+              ~facets:f.facets ~category:f.category ~proposal:None ~shared ~text_facts
           in
           (match joined with
-           | None -> fold_claims edges rest
-           | Some (_, added) -> fold_claims (List.rev_append added edges) rest)
+           | None -> fold_claims ~text_facts edges rest
+           | Some (_, added) -> fold_claims ~text_facts (List.rev_append added edges) rest)
       in
-      let* edges = fold_claims [] claims in
+      let* edges = fold_claims ~text_facts:(text_facts ~shared_claim active) [] claims in
       let* (_ : world_digest), digest_changed = commit_digest_in_tx db ~now ~actor:"world_curator" in
       Ok (edges, digest_changed))
 ;;

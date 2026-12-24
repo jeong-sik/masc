@@ -77,8 +77,8 @@ val new_request :
 val inside : (int * int) -> (int * int) list -> bool
 
 val keeper_reads :
-  ('a4 -> 'a4 -> bool) -> ('a1 -> 'a4) -> 'a4 -> ('a1 * ('a2, 'a3)
-  progress) option -> ('a2, 'a3) step
+  ('a4 -> 'a4 -> bool) -> ('a1 -> 'a4) -> 'a4 -> ('a1 * ('a2, 'a3) progress)
+  option -> ('a2, 'a3) step
 
 val hand_in :
   ('a2 -> 'a2 -> bool) -> ('a4 -> 'a4 -> bool) -> ('a1 -> 'a4) -> ('a1 ->

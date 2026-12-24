@@ -19,7 +19,7 @@ pub enum Trouble {
     NotAnOrder = 2,
     /// A recording has another number than the next one.
     WrongNumber = 3,
-    /// A recording lies outside the samples.
+    /// A recording lies outside its samples, or nobody gave them.
     Outside = 4,
     /// A note is told of a recording that was not taught.
     NoRecording = 5,
@@ -52,6 +52,8 @@ pub enum Turns {
 
 #[derive(Debug)]
 pub struct Recording {
+    /// The samples that it lies in.
+    pub sound: usize,
     pub first: usize,
     pub last: usize,
     pub turns: Turns,
@@ -135,7 +137,7 @@ fn index(word: i32) -> Option<usize> {
 }
 
 fn learn(words: &[i32]) -> Option<Order> {
-    let (&[which, first, last, way, from, to, rate, root, tuning], rest) =
+    let (&[which, sound, first, last, way, from, to, rate, root, tuning], rest) =
         words.split_first_chunk()?;
     let (settings, movers) = rest.split_first_chunk::<SETTINGS>()?;
     if movers.len() % MOVER != 0 {
@@ -157,6 +159,7 @@ fn learn(words: &[i32]) -> Option<Order> {
         })
     });
     let recording = Recording {
+        sound: index(sound)?,
         first: index(first)?,
         last: index(last)?,
         turns,

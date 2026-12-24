@@ -1031,6 +1031,15 @@ Definition opening (r : request) (w : nat) : place lane :=
   if 0 <? line_end (count_in r) then start_at p Count_in 0
   else start_at p Song (start_of r w).
 
+(** How many events of the song lie behind a place. What they set is in force
+    there. While a bar counts the song in, that is asked of the place where the
+    song will begin. *)
+Definition behind (r : request) (w : nat) (s : place lane) : nat :=
+  match on s with
+  | Count_in => first_from (plan_of r w) Song (start_of r w)
+  | Song => next s
+  end.
+
 Lemma in_order_right : forall t left i,
   in_order t left i = true ->
   forall a b, i <= a -> a <= b -> b <= i + left -> t a <= t b.
@@ -1112,6 +1121,24 @@ Proof.
   destruct (Nat.ltb_spec 0 (line_end (count_in r))) as [Hc | Hc].
   - apply start_is_a_place; [exact Hp | exact Hc].
   - apply start_is_a_place; [exact Hp | exact (start_of_inside most r w H)].
+Qed.
+
+(** They are the events before the place, and those on its frame once they have
+    sounded. *)
+Theorem what_lies_behind : forall most r w s,
+  request_ok most r = true -> place_ok (plan_of r w) s ->
+  splits (line_time (song r)) (line_count (song r))
+    (match on s with
+     | Count_in => start_of r w
+     | Song => if waiting s then whole s else S (whole s)
+     end)
+    (behind r w s).
+Proof.
+  intros most r w s H (_ & _ & Hs).
+  pose proof (a_request_that_is_taken_is_a_plan most r w H) as Hp.
+  unfold behind. destruct (on s).
+  - exact (first_from_splits _ (plan_of r w) Song (start_of r w) Hp).
+  - exact Hs.
 Qed.
 
 (** Where a repeated part begins. *)

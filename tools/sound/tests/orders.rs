@@ -5,10 +5,15 @@ use masc_sound::sound::Sound;
 
 const RATE: f32 = 44100.;
 const SAMPLES: usize = 400;
+const SOUND: i32 = 1;
 
 fn sound() -> Sound {
     let wave = |i: usize| (8000. * (i as f32 / 20. * std::f32::consts::TAU).sin()) as i16;
-    Sound::new((0..SAMPLES).map(wave).collect(), RATE)
+    let mut sound = Sound::new(RATE);
+    // The recordings here are in the second one.
+    assert_eq!(sound.add(vec![0; 10]), 0);
+    assert_eq!(sound.add((0..SAMPLES).map(wave).collect()), SOUND as usize);
+    sound
 }
 
 fn order(kind: i32, words: &[i32]) -> Vec<i32> {
@@ -22,6 +27,9 @@ fn learn(which: i32, last: i32, to: i32) -> Vec<i32> {
 }
 /// The same, with controllers that move its settings.
 fn learn_moved(which: i32, last: i32, to: i32, movers: &[[i32; 5]]) -> Vec<i32> {
+    learn_from(SOUND, which, last, to, movers)
+}
+fn learn_from(sound: i32, which: i32, last: i32, to: i32, movers: &[[i32; 5]]) -> Vec<i32> {
     let mut settings = [0; SETTINGS];
     settings[8] = 13500; // the filter lets everything through
     settings[46] = -1; // the key that was struck is the one that sounds
@@ -29,7 +37,7 @@ fn learn_moved(which: i32, last: i32, to: i32, movers: &[[i32; 5]]) -> Vec<i32> 
     order(
         1,
         &[
-            &[which, 0, last, 1, 100, to, 44100, 60, 0],
+            &[which, sound, 0, last, 1, 100, to, 44100, 60, 0],
             &settings[..],
             &movers.concat(),
         ]
@@ -82,6 +90,9 @@ fn wrong_orders_stop_the_sound_and_say_why() {
         (learn(1, 0, 400), Trouble::Outside),
         (learn(1, 400, 401), Trouble::Outside),
         (learn(1, 400, 100), Trouble::Outside),
+        (learn_from(0, 1, 400, 400, &[]), Trouble::Outside),
+        (learn_from(2, 1, 400, 400, &[]), Trouble::Outside),
+        (learn_from(-1, 1, 400, 400, &[]), Trouble::NotAnOrder),
         (begin(8, 0, 1), Trouble::NoRecording),
         (begin(8, 1, 0), Trouble::NoLine),
         (begin(7, 0, 0), Trouble::SoundsAlready),

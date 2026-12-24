@@ -6,19 +6,18 @@ module Font = Soundfont_reading_laws
 module Notes = Music_notes_laws
 module Stages = Music_stages_laws
 
-(* Which recordings a channel can play is found once for each preset. Their
-   numbers go on from preset to preset. *)
+(* Which recordings an instrument has is found before the music that uses it
+   plays. Instruments can come from several fonts. The numbers of their
+   recordings go on from one to the next. *)
 type t = {
-  font : Font.font;
   rate : int;
   presets : (int * int, (int * Font.recording) list) Hashtbl.t;
   recordings : (int, Font.recording) Hashtbl.t;
   mutable state : Notes.state;
 }
 
-let make font rate =
+let make rate =
   {
-    font;
     rate;
     presets = Hashtbl.create 16;
     recordings = Hashtbl.create 256;
@@ -44,7 +43,7 @@ let tone t key r = Stages.lengths_of t.rate key (shape r tone_settings)
 
 let order kind words = kind :: List.length words :: words
 
-let learn (which, (r : Font.recording)) =
+let learn sound (which, (r : Font.recording)) =
   let way, turn_from, turn_at =
     match r.around with
     | Font.Never -> (0, 0, 0)
@@ -55,7 +54,7 @@ let learn (which, (r : Font.recording)) =
     [ m.source; m.target; m.amount; m.scaled_by; m.transform ]
   in
   order 1
-    ([ which; r.first; r.last; way; turn_from; turn_at; r.rate; r.root_key; r.root_tuning ]
+    ([ which; sound; r.first; r.last; way; turn_from; turn_at; r.rate; r.root_key; r.root_tuning ]
     @ r.values
     @ List.concat_map mover r.moves)
 
@@ -95,29 +94,33 @@ let words t = function
 
 (* ---- What is asked ---- *)
 
-(* The recordings of a preset, and the orders that teach them, the first time. *)
-let recordings_for t bank program =
-  match Hashtbl.find_opt t.presets (bank, program) with
-  | Some known -> (known, [])
-  | None ->
-      let found =
-        match Font.preset_for t.font bank program with
-        | None -> []
-        | Some preset ->
-            Font.numbered (Hashtbl.length t.recordings)
-              (Font.recordings t.font preset)
-      in
-      List.iter (fun (which, r) -> Hashtbl.replace t.recordings which r) found;
-      Hashtbl.replace t.presets (bank, program) found;
-      (found, List.concat_map learn found)
+(* From now on [font] gives the instrument, and the orders teach its recordings.
+   The arithmetic has the samples of the font as [sound]. An instrument that is
+   there already stays as it is. *)
+let prepare t font sound bank program =
+  if Hashtbl.mem t.presets (bank, program) then []
+  else begin
+    let found =
+      match Font.preset_for font bank program with
+      | None -> []
+      | Some preset ->
+          Font.numbered (Hashtbl.length t.recordings) (Font.recordings font preset)
+    in
+    List.iter (fun (which, r) -> Hashtbl.replace t.recordings which r) found;
+    Hashtbl.replace t.presets (bank, program) found;
+    List.concat_map (learn sound) found
+  end
 
-let prepare t bank program = snd (recordings_for t bank program)
+(* A song asked for an instrument that nobody prepared: its bank and program. *)
+exception Not_prepared of int * int
 
 let hear t port status first second =
-  let learned = ref [] in
   let takes bank program key velocity =
-    let known, taught = recordings_for t bank program in
-    learned := taught;
+    let known =
+      match Hashtbl.find_opt t.presets (bank, program) with
+      | Some known -> known
+      | None -> raise (Not_prepared (bank, program))
+    in
     List.map
       (fun (which, (r : Font.recording)) ->
         {
@@ -137,7 +140,7 @@ let hear t port status first second =
       t.state
   in
   t.state <- state;
-  !learned @ List.concat_map (words t) orders
+  List.concat_map (words t) orders
 
 let told t (orders, state) =
   t.state <- state;
@@ -154,6 +157,22 @@ let hear_silently state port status first second =
     state
 
 let take_up t moment = told t (Notes.take_up moment t.state)
+
+(* The instruments that a song asks for, whatever a font has. No note is kept:
+   which instrument the next one asks for does not depend on them. *)
+let uses seen state port status first second =
+  let takes bank program _ _ =
+    Hashtbl.replace seen (bank, program) ();
+    []
+  in
+  let _, state =
+    Notes.hear
+      { Notes.takes; cut_fades = 0 }
+      (port, status mod channels_of_a_port)
+      (Notes.read (status / channels_of_a_port) first second)
+      state
+  in
+  Notes.without_notes state
 
 (* ---- Fonts ---- *)
 

@@ -43,13 +43,10 @@ let vertical_chrome_bands m =
       | Model.Collapsed_bar -> 1
       | Model.Expanded_multiline ->
           let max_h = max 2 (min 6 (rows / 4)) in
-          let cap = max 1 (min 6 max_h) in
-          let draft_lines =
-            List.length
-              (String.split_on_char '\n' (Drafts.current_draft m.Model.drafts).text)
-          in
-          let extra = if Drafts.is_voice_active m.Model.drafts then 1 else 0 in
-          max 2 (min cap (draft_lines + 1 + extra))
+          let draft = Drafts.current_draft m.Model.drafts in
+          Masc_tui_ui.Composer.expanded_height ~max_height:max_h ~draft:draft.text
+            ~voice_active:(Drafts.is_voice_active m.Model.drafts)
+            ~has_tray:(draft.attachments <> [] || draft.uploading_count > 0)
     in
     let comp_h = min raw_comp_h (max 0 (avail - 3)) in
     let approval_h =

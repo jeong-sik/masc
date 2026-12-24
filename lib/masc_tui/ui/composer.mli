@@ -94,6 +94,11 @@ val resolve_mode : breakpoint:Layout.breakpoint -> state -> mode
     into the footer pill strictly when unfocused with empty draft, voice off,
     and {!Tx_idle}. *)
 
+val expanded_height :
+  max_height:int -> draft:string -> voice_active:bool -> has_tray:bool -> int
+(** Rows of an {!Expanded_multiline} composer. The screen and the scroll limits
+    both count them here. *)
+
 val desired_height :
   breakpoint:Layout.breakpoint -> max_height:int -> state -> int
 (** Rows reserved above the footer ([0] when {!Auto_folded_pill}, [1] when

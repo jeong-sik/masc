@@ -1399,7 +1399,7 @@ def build_app(
                 and air.local.playing_channel == air.local_channel
                 and req_ch.strip() != air.local_channel):
             return web.json_response({"stopped": False, "reason": "different_channel"})
-        result = await asyncio.to_thread(spotify.stop)
+        result = await asyncio.to_thread(spotify.stop, again=True)
         return web.json_response(result)
 
     async def handle_playlist(request: web.Request) -> web.Response:

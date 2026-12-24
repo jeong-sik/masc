@@ -161,7 +161,7 @@ class FakeSpotify(SpotifySync):
         self.synced.append((key, uri))
         return {"synced": True, "uri": uri, "key": key, "force": force}
 
-    def stop(self) -> dict:
+    def stop(self, *, again: bool = False) -> dict:
         self.stopped += 1
         return {"stopped": True}
 

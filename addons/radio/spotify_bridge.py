@@ -124,6 +124,8 @@ class SpotifySync:
         self._current_key: tuple[str, str] | None = None
         self._proc: subprocess.Popen | None = None
         self._attempt: str | None = None
+        # A wrapper refused the last pause or did not answer it, so its player may still be playing.
+        self._pause_failed = False
 
     def ended_native_attempt(self) -> str | None:
         """Never wait for a start or stop while answering a live station poll."""
@@ -175,18 +177,22 @@ class SpotifySync:
             self._current_key = pair
             return {"synced": True, "uri": uri, "result": result}
 
-    def stop(self) -> dict:
+    def stop(self, *, again: bool = False) -> dict:
+        """Raises Refusal if a pause fails. `again` repeats a pause that failed.
+
+        The station clock waits for its own stops. It never repeats one, because a player
+        that does not answer would then hold up every clip.
+        """
         with self._lock:
-            if self._current_key is None and self._proc is None:
-                return {"stopped": True, "unchanged": True}
+            if self._current_key is None and self._proc is None and not (again and self._pause_failed):
+                return {"stopped": not self._pause_failed, "unchanged": True}
             self._current_key = None
             if self.soloist.mode == "native":
                 self._terminate_proc_locked()
                 self._proc = None
                 self._attempt = None
                 return {"stopped": True, "mode": "native"}
-            try:
-                self.soloist.run("pause")
-            except Refusal:
-                pass
+            self._pause_failed = True
+            self.soloist.run("pause")
+            self._pause_failed = False
             return {"stopped": True}

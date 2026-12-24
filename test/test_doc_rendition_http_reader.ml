@@ -780,7 +780,7 @@ let test_keeper_builtin_document_text_reader () =
        check string "pdf reader revision" "1" reader.Reading.revision
      | Reading.Unavailable
          (( Reading.Resolution_failed _
-          | Reading.Invalid_source_reference _
+          | Reading.Invalid_source_reference
           | Reading.Source_unavailable _
           | Reading.External_failed _ ) as failure) ->
        Alcotest.failf
@@ -900,7 +900,7 @@ let test_keeper_builtin_document_text_reader () =
          Alcotest.fail "expected Document_renderer_unavailable")
     | Reading.Read _ -> Alcotest.fail "expected Document_renderer_unavailable Image_missing"
     | Reading.Unavailable
-        (( Reading.Invalid_source_reference _
+        (( Reading.Invalid_source_reference
          | Reading.Source_unavailable _
          | Reading.Reader_failed _
          | Reading.External_failed _ ) as failure) ->

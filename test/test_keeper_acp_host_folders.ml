@@ -630,6 +630,26 @@ let test_a_replaced_host_leaves_the_files_of_the_next () =
     check (list string) "once" [] (left_by second))
 ;;
 
+(* The folder's [antigravity-cli] led to the operator's own agy folder. *)
+let test_a_linked_antigravity_folder_is_refused_and_left () =
+  let module Kept = Runtime_antigravity_kept_dir in
+  let root = Filename.temp_dir "masc-agy-linked-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
+  let folder = Filename.concat root "keeper" in
+  let operator = Filename.concat root "operator" in
+  let login = Filename.concat operator "antigravity-oauth-token" in
+  Unix.mkdir folder 0o700;
+  Unix.mkdir operator 0o700;
+  Out_channel.with_open_bin login (fun output -> output_string output "login");
+  Unix.symlink operator (Filename.concat folder "antigravity-cli");
+  Eio_main.run (fun _env ->
+    (match Kept.take folder with
+     | (_ : Kept.t) -> fail "a host took a folder that leads elsewhere"
+     | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+    check int "a sweep fails on nothing" 0 (List.length (Kept.sweep folder)));
+  check bool "the operator's login stays" true (exists login)
+;;
+
 (* A [Native_none] host's folder that its removal cannot empty is what the
    Keeper's eviction names, so the eviction learned how the host ended. *)
 let test_an_isolated_host_folder_left_is_named host_switch () =
@@ -1528,6 +1548,8 @@ let () =
                   ~earlier_stays:true)
            ; test_case "a replaced host leaves the files of the next" `Quick
                test_a_replaced_host_leaves_the_files_of_the_next
+           ; test_case "a link to another folder is refused and left" `Quick
+               test_a_linked_antigravity_folder_is_refused_and_left
            ] ]
      @ [ "handoff list"
          , [ test_case "a fresh start sends every turn Memory has not read" `Quick

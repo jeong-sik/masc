@@ -29,11 +29,13 @@ let lock = Eio.Mutex.create ()
 let take dir =
   let host = ref () in
   Eio.Mutex.use_ro lock (fun () ->
-    List.iter Fs_compat.remove_tree (written_by_masc dir);
+    (* First: behind a link the removals below would take another folder's
+       login. *)
     (match Unix.mkdir (cli dir) 0o700 with
      | () -> ()
      | exception Unix.Unix_error (Unix.EEXIST, _, _)
        when (Unix.lstat (cli dir)).Unix.st_kind = Unix.S_DIR -> ());
+    List.iter Fs_compat.remove_tree (written_by_masc dir);
     Hashtbl.replace last_host dir host);
   { dir; host }
 ;;

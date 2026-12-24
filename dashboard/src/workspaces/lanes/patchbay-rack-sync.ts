@@ -1,0 +1,149 @@
+/**
+ * When the rack reads the patchbay, and in what order a read and a write reach it.
+ *
+ * One reader serves the mount, the refresh button, the server's announcements and the reads a write asks
+ * for. Otherwise Relay can join a read after a receipt to a request sent before it.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { markViewSynced } from '../../core/observer'
+import { usePatchbayLiveReread } from './patchbay-live'
+import type { PatchbayAddonPort, PatchbayPatch, PatchbaySnapshot } from './patchbay-model'
+import type { RackSnapshot } from './patchbay-rack-snapshot'
+import type { PatchbayTransport } from './patchbay-relay'
+
+/** What a read was asked for: by the reader, for a free patch id, or to take an edit back. Null when no one asked. */
+type RequestedRead = 'refresh' | { readonly takenId: string } | { readonly discard: PatchbayPatch }
+
+export interface RackSync {
+  /** Reads now. A read in flight is dropped. Stable. */
+  readonly readNow: () => void
+  /** Reads the stored patches in place of `edited`, if that is still the draft on the rack. */
+  readonly readToDiscard: (edited: PatchbayPatch) => void
+  readonly readForFreeId: (takenId: string) => void
+  /** Reads once the write in progress has ended. */
+  readonly readAfterWrite: () => void
+  /** Drops a read that began before the write that has just ended. True when there was one no one waits on by name. */
+  readonly dropOverlapping: () => boolean
+  /** Drops the read in flight and reads again after the write. */
+  readonly replayOverlapping: () => void
+  /** The Add-on ports of a read that came while a preset was being applied. */
+  readonly portsDuringApplyRef: RefObject<readonly PatchbayAddonPort[] | undefined>
+}
+
+export interface RackSyncInput {
+  readonly transport: PatchbayTransport
+  readonly mountedRef: RefObject<boolean>
+  readonly store: RackSnapshot
+  readonly refreshToken: number | undefined
+  /** The caller gave the first snapshot, so the mount reads none. */
+  readonly startsRead: boolean
+  /** On a practice rack a read supplies the port catalogue and templates. It never selects a saved patch over a lesson. */
+  readonly practising: boolean
+  readonly saving: boolean
+  readonly writeInFlightRef: RefObject<boolean>
+  /** A preset's groups and patch are being written. */
+  readonly applyingPreset: boolean
+  /** A form holds typed text. */
+  readonly holdsInput: boolean
+  readonly draft: PatchbayPatch | null
+  /** Puts a read on the rack that the reader asked for. */
+  readonly onRefreshed: (next: PatchbaySnapshot, discard: PatchbayPatch | undefined) => void
+  /** Puts a read on the rack that no one is waiting for. */
+  readonly onAnnounced: (next: PatchbaySnapshot) => void
+  /** `listed` is null when the list could not be read. */
+  readonly onTakenId: (takenId: string, listed: PatchbaySnapshot | null) => void
+}
+
+export function useRackSync(input: RackSyncInput): RackSync {
+  const { transport, mountedRef, store, saving, writeInFlightRef } = input
+  const { setLoading, setLoadError } = store
+  const requestedRef = useRef<RequestedRead | null>(null)
+  const [refreshAfterWrite, setRefreshAfterWrite] = useState(false)
+  const portsDuringApplyRef = useRef<readonly PatchbayAddonPort[] | undefined>(undefined)
+
+  const rereads = usePatchbayLiveReread(transport, (res) => {
+    if (!mountedRef.current) return
+    const request = requestedRef.current
+    if (input.practising) {
+      requestedRef.current = null
+      setLoading(false)
+      setLoadError(res.ok ? null : res.error.message)
+      if (res.ok) {
+        store.update(res.value)
+        if (request === null) markViewSynced()
+      }
+      return
+    }
+    // A read between the group writes and the patch write is partial.
+    // Never let it tear down the sheet and expose a different editable patch.
+    if (input.applyingPreset && (request === null || request === 'refresh')) {
+      // Still honor a port withdrawal before the next write.
+      if (res.ok) portsDuringApplyRef.current = res.value.availableAddons
+      requestedRef.current = null
+      setLoading(false)
+      setRefreshAfterWrite(true)
+      return
+    }
+    // A read that overlaps a write can show a change newer than its
+    // receipt. Resolve that ordering with one fresh read after settlement.
+    if (writeInFlightRef.current && res.ok) setRefreshAfterWrite(true)
+    if (request !== null) {
+      requestedRef.current = null
+      setLoading(false)
+      if (request !== 'refresh' && 'takenId' in request) input.onTakenId(request.takenId, res.ok ? res.value : null)
+      else if (!res.ok) setLoadError(res.error.message)
+      else if (input.holdsInput || writeInFlightRef.current || (request !== 'refresh' && request.discard !== input.draft)) {
+        input.onAnnounced(res.value)
+      } else input.onRefreshed(res.value, request === 'refresh' ? undefined : request.discard)
+      return
+    }
+    if (res.ok) {
+      input.onAnnounced(res.value)
+      markViewSynced()
+    } else setLoadError(res.error.message)
+  }, false)
+
+  useEffect(() => {
+    if (saving || !refreshAfterWrite) return
+    setRefreshAfterWrite(false)
+    rereads.restart(0)
+  }, [refreshAfterWrite, rereads, saving])
+
+  const skipInitialReadRef = useRef(!input.startsRead)
+  useEffect(() => {
+    if (skipInitialReadRef.current) {
+      skipInitialReadRef.current = false
+      return
+    }
+    requestedRef.current ??= 'refresh'
+    setLoading(true)
+    rereads.restart(0)
+  }, [input.refreshToken, transport, rereads, setLoading])
+
+  const readNow = useCallback(() => rereads.restart(0), [rereads])
+  return useMemo(() => ({
+    readNow,
+    readToDiscard: (edited) => {
+      requestedRef.current = { discard: edited }
+      setLoading(true)
+      readNow()
+    },
+    readForFreeId: (takenId) => {
+      requestedRef.current = { takenId }
+      readNow()
+    },
+    readAfterWrite: () => setRefreshAfterWrite(true),
+    dropOverlapping: () => {
+      const request = requestedRef.current
+      if ((request !== null && request !== 'refresh') || !rereads.cancelPending()) return false
+      requestedRef.current = null
+      setLoading(false)
+      return true
+    },
+    replayOverlapping: () => {
+      if (rereads.cancelPending()) setRefreshAfterWrite(true)
+    },
+    portsDuringApplyRef,
+  }), [readNow, rereads, setLoading])
+}

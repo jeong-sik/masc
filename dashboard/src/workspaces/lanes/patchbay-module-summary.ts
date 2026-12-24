@@ -353,8 +353,7 @@ function ModuleSummaryCard(props: {
 }
 
 /**
- * The open card. The rack fills `modules` while it draws its module cards; this component
- * renders after the rack has returned, so every card drawn this time is in it.
+ * The open card. `modules` holds every card the shelves draw, by the module's key.
  */
 export function ModuleSummaryLayer(props: {
   readonly shown: SummaryAnchor | null

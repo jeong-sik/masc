@@ -22,12 +22,15 @@ import {
   type GateEvalContext,
   type PatchbayCable,
   type PatchbayGateState,
+  type PatchbayGroup,
   type PatchbayOutJack,
+  type PatchbayPatch,
   type PatchbaySignalKind,
   type PatchbayUtility,
   SILENT_JACK_WORD,
   UNDELIVERED_WORD,
 } from './patchbay-model'
+import { groupNames, NO_PULSE } from './patchbay-rack-helpers'
 
 type GateCable = Pick<PatchbayCable, 'fromJack' | 'gate'>
 
@@ -265,4 +268,24 @@ export function readPatchStatus(input: PatchStatusInput): PatchStatusParts {
     flowingCount: flowing,
     blockedCount: blocked.length,
   }
+}
+
+/** Each saved patch's line in the patch list, by patch id. */
+export function patchListLines(snapshot: {
+  readonly patches: readonly PatchbayPatch[]
+  readonly outJacks: readonly PatchbayOutJack[]
+  readonly groups: readonly PatchbayGroup[]
+}, goalPhases: ReadonlyMap<string, string>, nowSec: number): ReadonlyMap<string, string> {
+  const { groups, outJacks } = snapshot
+  const groupNameById = groupNames(groups)
+  return new Map(snapshot.patches.map(({ id, enabled, cables, utilities }) => {
+    // Each saved patch answers for its own cables' jacks, as the open one does on the rack.
+    const producedByJack = jackRingsFor(outJacks, cables)
+    const states = drawnCableStates(
+      cables,
+      { utilities, gateContext: { groups, goalPhases }, nowSec, producedByJack },
+      NO_PULSE,
+    )
+    return [id, patchListLine(readPatchStatus({ enabled, cables, states, utilities, groupNameById, nowSec }))]
+  }))
 }

@@ -91,10 +91,8 @@ import {
 import { JACK_DRAG_START_DISTANCE_PX } from './patchbay-jack-drag'
 import { forgetUnsavedPatch, keepUnsavedPatch } from './patchbay-drafts'
 import { hiddenModulesByPatch } from './patchbay-hidden-modules'
-import {
-  PatchbayRack,
-  storageFailureMessage,
-} from './patchbay-rack'
+import { PatchbayRack } from './patchbay-rack'
+import { storageFailureMessage } from './patchbay-rack-helpers'
 import {
   PATCHBAY_PRESET_CATEGORIES,
   resolvePatchbayPresets,

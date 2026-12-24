@@ -1,0 +1,88 @@
+/** Edits of the patch on the rack: its controls, its walks and the picked cable. */
+
+import type { CableFocus } from './patchbay-cable-focus'
+import {
+  cableTouches,
+  nextUniqueSlug,
+  removeUtilityFromPatch,
+  removeWalkFromPatch,
+  type PatchbayCable,
+  type PatchbayControlKind,
+  type PatchbayPatch,
+  type PatchbayUtility,
+  type PatchbayWalk,
+} from './patchbay-model'
+import { utilityKey, walkKey } from './patchbay-rack-helpers'
+import type { WalkChange } from './patchbay-walk-form'
+
+const newControl = (kind: PatchbayControlKind, id: string): PatchbayUtility => (kind === 'GATE'
+  ? { id, kind: 'GATE', gate: 'approval_clear', branches: [] }
+  : { id, kind: 'SWITCH', gate: null, branches: ['ok=verdict:approved', 'fix=verdict:rejected'] })
+
+export function moduleEdits(input: {
+  readonly draft: PatchbayPatch | null
+  readonly cables: readonly PatchbayCable[]
+  readonly focus: CableFocus
+  /** The shape of the patch cannot change. */
+  readonly locked: boolean
+  /** The reader may write a walk now. */
+  readonly writesWalks: boolean
+  readonly edit: (updater: (prev: PatchbayPatch) => PatchbayPatch) => void
+  readonly closeWalkForm: () => void
+}) {
+  const { draft, cables, focus, locked, writesWalks, edit } = input
+  const { selectedCableId, selectCable } = focus
+  /** A module that goes takes the picked cable with it when the cable ends there. */
+  const putDownCableOf = (moduleKey: string) => {
+    const picked = cables.find((c) => c.id === selectedCableId)
+    if (picked !== undefined && cableTouches(picked, moduleKey)) selectCable(null)
+  }
+
+  return {
+    addControl: (kind: PatchbayControlKind) => {
+      if (locked || draft === null) return
+      const id = nextUniqueSlug(kind === 'GATE' ? 'gate' : 'switch', draft.utilities.map((u) => u.id))
+      edit((prev) => ({ ...prev, utilities: [...prev.utilities, newControl(kind, id)] }))
+    },
+    removeControl: (utilityId: string) => {
+      if (locked) return
+      edit((prev) => removeUtilityFromPatch(prev, utilityId))
+      putDownCableOf(utilityKey(utilityId))
+    },
+    setControlGate: (utilityId: string, gate: string | null) => {
+      if (locked) return
+      edit((prev) => ({
+        ...prev,
+        utilities: prev.utilities.map((u) => (u.id === utilityId ? { ...u, gate: gate ?? 'true' } : u)),
+      }))
+    },
+
+    addWalk: (walk: PatchbayWalk) => {
+      if (!writesWalks) return
+      edit((prev) => ({ ...prev, walks: [...prev.walks, walk] }))
+      input.closeWalkForm()
+    },
+    changeWalk: (walkId: string, change: WalkChange) => {
+      if (!writesWalks) return
+      edit((prev) => ({ ...prev, walks: prev.walks.map((w) => (w.id === walkId ? { ...w, ...change } : w)) }))
+    },
+    removeWalk: (walkId: string) => {
+      if (!writesWalks) return
+      edit((prev) => removeWalkFromPatch(prev, walkId))
+      putDownCableOf(walkKey(walkId))
+    },
+
+    changePickedCable: (fields: Partial<PatchbayCable>) => {
+      if (locked || selectedCableId === null) return
+      edit((prev) => ({
+        ...prev,
+        cables: prev.cables.map((c) => (c.id === selectedCableId ? { ...c, ...fields } : c)),
+      }))
+    },
+    unplugPickedCable: () => {
+      if (locked || selectedCableId === null) return
+      edit((prev) => ({ ...prev, cables: prev.cables.filter((c) => c.id !== selectedCableId) }))
+      selectCable(null)
+    },
+  }
+}

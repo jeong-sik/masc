@@ -1,0 +1,147 @@
+/** The forms of the rack: renaming a patch, a new patch, a new group, a new walk and a new Keeper. */
+
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { pushShellToast } from '../../shell/shell-state'
+import type { PatchbayPatch } from './patchbay-model'
+import {
+  hasGroupInput,
+  hasNewPatchInput,
+  hideGroupForm,
+  type GroupForm,
+  type NewPatchForm,
+} from './patchbay-rack-helpers'
+
+export interface RenameForm {
+  /** The patch the form was opened for. Another one can be on the rack by now. */
+  readonly patchId: string
+  readonly name: string
+  readonly description: string
+}
+
+/** The form owns the fields the user has typed. Untouched ones still come from the latest copy of the patch. */
+interface Renaming {
+  readonly initial: Pick<PatchbayPatch, 'id' | 'name' | 'description'>
+  readonly name?: string
+  readonly description?: string
+}
+
+const EMPTY_GROUP: GroupForm['fields'] = { id: '', name: '', goals: '' }
+
+export interface RackForms {
+  /** The first field of the form that is open. */
+  readonly inputRef: RefObject<HTMLInputElement | null>
+  /** The second bar shows a form. */
+  readonly naming: boolean
+  /** A form holds text that has not reached the patch or its dirty flag. */
+  readonly hasInput: boolean
+  /** Sends the reader back to a form that holds typed text. True when it did, and the step they took is off. */
+  readonly keepBeforeMove: () => boolean
+  /** Closes the forms of the second bar. Typed text of a new patch or group is kept. */
+  readonly putAway: () => void
+
+  readonly rename: RenameForm | null
+  readonly openRename: (patch: Pick<PatchbayPatch, 'id' | 'name' | 'description'>) => void
+  readonly typeRename: (fields: { readonly name?: string; readonly description?: string }) => void
+  readonly closeRename: () => void
+
+  readonly newPatch: NewPatchForm | null
+  readonly setNewPatch: (form: NewPatchForm | null) => void
+
+  /** The fields of the new group's form while it is open. Only an operator opens it. */
+  readonly newGroup: GroupForm['fields'] | null
+  /** A form put away with typed text in it waits to be opened again. */
+  readonly holdsGroupDraft: boolean
+  readonly openNewGroup: () => void
+  readonly typeNewGroup: (fields: GroupForm['fields']) => void
+  readonly closeNewGroup: () => void
+  readonly putAwayNewGroup: () => void
+  /** Clears the form that held `submitted`. One the user typed in or opened since stays. */
+  readonly finishNewGroup: (submitted: GroupForm['fields']) => void
+
+  /** The patch whose new-walk form is open. */
+  readonly walkFor: string | null
+  readonly openWalk: (patchId: string | null) => void
+  readonly closeWalk: () => void
+
+  readonly creatingKeeper: boolean
+  readonly setCreatingKeeper: (open: boolean) => void
+}
+
+export function useRackForms(input: {
+  readonly isAdmin: boolean
+  readonly draft: PatchbayPatch | null
+  readonly closePopover: () => void
+}): RackForms {
+  const { isAdmin, draft } = input
+  const [newPatch, setNewPatch] = useState<NewPatchForm | null>(null)
+  const [renaming, setRenaming] = useState<Renaming | null>(null)
+  const [groupForm, setGroupForm] = useState<GroupForm | null>(null)
+  const [walkFor, openWalk] = useState<string | null>(null)
+  const [creatingKeeper, setCreatingKeeper] = useState(false)
+  const newGroup = isAdmin && groupForm?.open ? groupForm.fields : null
+
+  const renameBase = renaming !== null && draft?.id === renaming.initial.id ? draft : renaming?.initial
+  const renameName = renaming?.name ?? renameBase?.name ?? ''
+  const renameDescription = renaming?.description ?? renameBase?.description ?? ''
+
+  const inputRef = useRef<HTMLInputElement>(null)
+  const hasInput = (renaming !== null && (renameName !== renameBase?.name || renameDescription !== renameBase?.description))
+    || hasNewPatchInput(newPatch)
+    || (newGroup !== null && hasGroupInput(newGroup))
+  useEffect(() => {
+    if (isAdmin) return
+    setGroupForm(null)
+    setCreatingKeeper(false)
+  }, [isAdmin])
+
+  const putAway = useCallback(() => {
+    // The server can withdraw a preview while the user is naming a different patch.
+    setNewPatch((form) => hasNewPatchInput(form) ? form : null)
+    setGroupForm(hideGroupForm)
+    setRenaming(null)
+  }, [])
+  const closeRename = useCallback(() => setRenaming(null), [])
+  const closeNewGroup = useCallback(() => setGroupForm(null), [])
+  const closeWalk = useCallback(() => openWalk(null), [])
+
+  return {
+    inputRef,
+    naming: renaming !== null || newPatch !== null || newGroup !== null,
+    hasInput,
+    // Only the form's own submit or cancel decides what happens to typed input.
+    keepBeforeMove: () => {
+      if (!hasInput) return false
+      input.closePopover()
+      inputRef.current?.focus()
+      const action = newPatch !== null ? '만들기' : newGroup !== null ? '그룹 저장' : '적용'
+      pushShellToast(`입력한 내용이 있습니다. 먼저 「${action}」 또는 「취소」를 선택해 주세요.`, 'info')
+      return true
+    },
+    putAway,
+
+    rename: renaming === null
+      ? null
+      : { patchId: renaming.initial.id, name: renameName, description: renameDescription },
+    openRename: ({ id, name, description }) => setRenaming({ initial: { id, name, description } }),
+    typeRename: (fields) => setRenaming((prev) => (prev === null ? null : { ...prev, ...fields })),
+    closeRename,
+
+    newPatch,
+    setNewPatch,
+
+    newGroup,
+    holdsGroupDraft: groupForm?.open === false,
+    openNewGroup: () => setGroupForm((form) => ({ open: true, fields: form?.fields ?? EMPTY_GROUP })),
+    typeNewGroup: (fields) => setGroupForm({ open: true, fields }),
+    closeNewGroup,
+    putAwayNewGroup: () => setGroupForm(hideGroupForm),
+    finishNewGroup: (submitted) => setGroupForm((current) => (current?.fields === submitted ? null : current)),
+
+    walkFor,
+    openWalk,
+    closeWalk,
+
+    creatingKeeper,
+    setCreatingKeeper,
+  }
+}

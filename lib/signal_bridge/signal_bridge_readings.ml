@@ -82,8 +82,8 @@ let ports_of_system_profiler text =
 (* Bus 001 Device 002: ID 1d6b:0002 Linux Foundation 2.0 root hub *)
 let ports_of_lsusb text =
   List.filter_map (fun line -> match Text.split line with
-      | "Bus" :: bus :: "Device" :: device :: "ID" :: ids :: name ->
-        let id = Printf.sprintf "usb|%s|%s:%s" ids bus device in
+      | "Bus" :: bus :: "Device" :: device :: "ID" :: ids :: name when String.ends_with ~suffix:":" device ->
+        let id = Printf.sprintf "usb|%s|%s:%s" ids bus (String.sub device 0 (String.length device - 1)) in
         let name = match name with [] -> ids | _ :: _ -> String.concat " " name in
         let vendor, product = match String.index_opt ids ':' with
           | None -> ids, None

@@ -54,7 +54,7 @@ Dashboard의 **New TOML / Edit TOML**과 Keeper의 선언 편집 도구도 같�
 | `webhook` | `host_process`, `masc-addon-worker webhook` | `addons/webhook/lane.toml` |
 | `camera` | `host_process`, `masc-addon-worker camera` | `addons/camera/lane.toml` |
 | `operator-quiz` | `host_process`, `masc-addon-worker operator-quiz` | `addons/operator-quiz/lane.toml`과 `schemas/` 아래 `.json` 파일 |
-| `signal-triggers` | `host_process`, `masc-addon-worker signal-triggers` | `addons/signal-triggers/lane.toml` |
+| `signal-triggers` | `host_process`, `masc-addon-worker signal-triggers`. 신호를 듣고 보내는 다리는 운영자가 따로 돌린다([README](../../addons/signal-triggers/README.md)) | `addons/signal-triggers/lane.toml` |
 | `trpg-table` | `host_process`, `masc-addon-worker trpg-table` | `addons/trpg-table/lane.toml`과 `schemas/` 아래 `.json`, `skills/` 아래 `.md` 파일 |
 
 서버는 이름을 `<base-path>/.masc/packages/<이름>-<revision>-<digest>/` 폴더로 바꿔 읽는다.

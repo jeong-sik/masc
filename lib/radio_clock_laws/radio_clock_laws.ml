@@ -662,7 +662,23 @@ let describes minute0 w obs aired candidate row =
       | PA_none -> false
       | PA_waiting -> false
       | PA_answer_ready -> false
-      | PA_pickup -> (&&) notice (holds candidate))
+      | PA_pickup ->
+        (&&)
+          ((||) notice
+            (match aired with
+             | A_continue -> false
+             | A_stop -> false
+             | A_silence -> false
+             | A_ambience -> false
+             | A_opening -> false
+             | A_timed -> false
+             | A_queue -> false
+             | A_panel -> false
+             | A_report -> true
+             | A_song -> false
+             | A_news -> false
+             | A_read -> false))
+          (holds candidate))
    | Timed_waits_for_turn ->
      (match candidate with
       | A_continue -> false

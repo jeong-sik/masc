@@ -6080,7 +6080,8 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
   (match h0.age_bins with
   | Some bins ->
       Alcotest.(check int) "facts of 30 days or older" 23
-        Keeper_memory_age_bins.(count bins (edge_bin Month))
+        (Keeper_memory_age_bins.count bins
+           (Keeper_memory_age_bins.edge_bin Keeper_memory_age_bins.Month))
   | None -> Alcotest.fail "expected Some age_bins");
   Alcotest.(check bool) "beta absent age_bins is None" true (Option.is_none h1.age_bins);
   ignore

@@ -1,4 +1,4 @@
-module Age_bins = Masc.Keeper_memory_age_bins
+module Age_bins = Keeper_memory_age_bins
 
 let now = 1_000_000_000.0
 let hour = Masc_time_constants.hour

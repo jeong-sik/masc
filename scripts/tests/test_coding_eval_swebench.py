@@ -247,6 +247,11 @@ call_mcp_tool() {
   esac
   LAST_TOOL_RAW="$(jq -cn --arg body "$payload" '{result:{content:[{type:"text",text:$body}]}}')"
 }
+fixture_report() {
+  [[ "$1" == docker-workspace ]] || return 1
+  printf '%s/.masc/playground/docker/%s/workspace\n' "$2" "$3"
+}
+CLI_EXE=fixture_report
 case_dir="$(selected_case_dirs)"
 request="$(python3 "$SWEBENCH_TOOL" worker-request "$case_dir" --plan "$OUT_DIR/swebench-plan.json")"
 fixture_state=unavailable

@@ -146,7 +146,7 @@ function Approval({ row, controls }: Props) {
     ${tool && html`<small>${tool.timeoutSec === null ? '응답 대기 중 (만료 없음)' : `응답 기한 · ${when(tool.askedAt + tool.timeoutSec)}`}</small>`}
     ${[tool?.question, tool?.because, brief?.context_summary, ...brief?.key_questions ?? [], brief?.rationale]
       .map((text, i) => text && html`<${MarkdownContent} key=${i} text=${text} class="ct-prose" />`)}
-    ${input && html`<${ApprovalInputPreview} key=${row.id} source=${input} label="요청 인자" testId="ct-tool-args"
+    ${input && html`<${ApprovalInputPreview} key=${row.id} source=${input} headersMasked=${decision.kind === 'approval'} label="요청 인자" testId="ct-tool-args"
       formatMasked=${decision.kind === 'gate' && decision.identity ? formatIdentityArguments : undefined} />`}
     ${input === null && html`<p>요청 인자 원문이 제공되지 않았습니다.</p>`}
     ${controls.canWrite(row) && html`<fieldset className="ct-submit" disabled=${!controls.fresh(row) || controls.sending !== null}>

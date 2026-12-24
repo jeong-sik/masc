@@ -82,6 +82,9 @@ function headerValueSpans(text: string): TextSpan[] {
   return spans
 }
 
+type HeaderSpans = (text: string) => TextSpan[]
+const noHeaderSpans: HeaderSpans = () => []
+
 function maskSpans(text: string, spans: readonly TextSpan[]): string {
   if (spans.length === 0) return text
   let offset = 0
@@ -104,8 +107,8 @@ function encodedStringOffsets(token: string): number[] {
   return offsets
 }
 
-function maskedLiteral(value: string, token: string): string {
-  const spans = headerValueSpans(value)
+function maskedLiteral(value: string, token: string, headerSpans: HeaderSpans): string {
+  const spans = headerSpans(value)
   if (isSecretJsonValue(maskSpans(value, spans))) return JSON.stringify(REDACTED)
   if (spans.length === 0) return token
   const offsets = encodedStringOffsets(token)
@@ -115,8 +118,8 @@ function maskedLiteral(value: string, token: string): string {
   })))
 }
 
-function maskedTruncatedHeader(value: string, token: string): string | undefined {
-  const lastHeader = headerValueSpans(value).at(-1)
+function maskedTruncatedHeader(value: string, token: string, headerSpans: HeaderSpans): string | undefined {
+  const lastHeader = headerSpans(value).at(-1)
   if (!lastHeader || lastHeader.end !== value.length ||
     value.slice(lastHeader.start, lastHeader.end) !== REDACTED) return undefined
   // Tool approval redaction can remove the rest of the serialized JSON after
@@ -127,15 +130,15 @@ function maskedTruncatedHeader(value: string, token: string): string | undefined
   } catch {
     return undefined
   }
-  return maskedLiteral(value, completed).slice(0, -1)
+  return maskedLiteral(value, completed, headerSpans).slice(0, -1)
 }
 
 /** Mask secret values in place so an approval displays the submitted number
  * tokens, duplicate keys, escaping, and whitespace exactly as received. */
-function maskedApprovalInput(source: string): string {
+function maskedApprovalInput(source: string, headerSpans: HeaderSpans): string {
   const first = source.trimStart()[0]
   if (first !== '{' && first !== '[' && first !== '"') {
-    const masked = maskSpans(source, headerValueSpans(source))
+    const masked = maskSpans(source, headerSpans(source))
     return isSecretJsonValue(masked) ? REDACTED : masked
   }
   const parts: string[] = []
@@ -150,7 +153,7 @@ function maskedApprovalInput(source: string): string {
       const secretKey = path().some((key) => typeof key === 'string' && isSecretJsonKey(key))
       let masked: string
       if (offset === trailingErrorOffset && offset + length === source.length) {
-        const recovered = typeof value === 'string' ? maskedTruncatedHeader(value, token) : undefined
+        const recovered = typeof value === 'string' ? maskedTruncatedHeader(value, token, headerSpans) : undefined
         if (recovered === undefined) {
           malformed = true
           return
@@ -159,7 +162,7 @@ function maskedApprovalInput(source: string): string {
         recoveredHeader = true
       } else {
         masked = secretKey ? JSON.stringify(REDACTED)
-          : (typeof value === 'string' ? maskedLiteral(value, token) : token)
+          : (typeof value === 'string' ? maskedLiteral(value, token, headerSpans) : token)
       }
       if (masked !== token) {
         parts.push(source.slice(start, offset), masked)
@@ -181,8 +184,11 @@ function maskedApprovalInput(source: string): string {
   return parts.length ? parts.join('') + source.slice(start) : source
 }
 
-export function ApprovalInputPreview({ source, label, testId, formatMasked, drawRaw }: {
+export function ApprovalInputPreview({ source, headersMasked = false, label, testId, formatMasked, drawRaw }: {
   readonly source: string
+  /** The server has masked the header values in `source`, and nothing behind them (`Approval_text_mask`). The rule
+   *  here does not know where such a value ends, and would hide the command that follows it. */
+  readonly headersMasked?: boolean
   readonly label: string
   readonly testId: string
   /** Optional display of the masked bytes. Revealing always shows the original. */
@@ -190,7 +196,9 @@ export function ApprovalInputPreview({ source, label, testId, formatMasked, draw
   /** Optional drawing of the raw text, masked or revealed. Without it the characters stand as they are. */
   readonly drawRaw?: (text: string) => ReactNode
 }) {
-  const masked = useMemo(() => maskedApprovalInput(source), [source])
+  const masked = useMemo(
+    () => maskedApprovalInput(source, headersMasked ? noHeaderSpans : headerValueSpans), [source, headersMasked],
+  )
   const [revealedSource, setRevealedSource] = useState<string | null>(null)
   const revealed = revealedSource === source
   const formatted = useMemo(() => formatMasked?.(masked), [formatMasked, masked])

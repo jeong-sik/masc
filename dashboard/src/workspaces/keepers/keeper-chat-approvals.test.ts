@@ -73,8 +73,6 @@ function tool(id: string, askedAt: number, overrides: Partial<PendingApprovalIte
   }
 }
 
-const MASK_NOTICE = '민감값 말고 다른 내용도 있었을 수 있습니다'
-
 const heldInput = (text: string) => JSON.stringify({
   tool: 'keeper_surface_post', arguments: JSON.stringify({ text }), fingerprint: 'f', effect: 'posts_elsewhere',
   sources: ['slack_account'], scope: 's',
@@ -433,36 +431,35 @@ describe('approvals in the Keeper chat', () => {
     const { card } = open()
     expect(card('ap-1')!.textContent).toContain('this call reaches outside masc')
     expect(card('ap-1')!.textContent).not.toContain('Run Execute on')
-    expect(card('ap-1')!.textContent).not.toContain(MASK_NOTICE)
   })
 
-  it.each([
-    ['the end of the arguments', '{"command":"curl -H \\"Authorization: [REDACTED]'],
-    ['one value', '{"command":"echo [REDACTED]"}'],
-  ])('says that the mask over %s can hide more, and then draws the question, which can still name it', (_, args) => {
-    pendingApprovals.value = [tool('ap-1', 100, { args, question: 'Run Execute on …//api.example.com/v1/repos?' })]
+  // The server masks the value alone, so what runs behind it is in the text it sends.
+  const shownHeaders = 'curl -H Cookie:[REDACTED] https://h.test; ./run.sh'
+  const nestedHeader = 'ssh h "curl -H \\"Authorization: Basic [REDACTED]\\" u; ./run.sh"'
+
+  it.each([shownHeaders, nestedHeader])('draws what runs behind a header the server has masked: %s', (command) => {
+    pendingApprovals.value = [tool('ap-1', 100, { args: JSON.stringify({ command }) })]
     const { card } = open()
-    expect(card('ap-1')!.textContent).toContain(MASK_NOTICE)
-    expect(card('ap-1')!.textContent).toContain('api.example.com/v1/repos')
+    expect(card('ap-1')!.querySelector('dd')!.textContent).toBe(command)
+    expect(card('ap-1')!.textContent).not.toContain('민감값 표시')
   })
 
-  it.each([
-    ['held inside the review', JSON.stringify({ ...JSON.parse(heldInput('')), arguments: '{"command":"curl -H \\"Cookie: [REDACTED]' })],
-    ['held inside the review as whole JSON', heldInput('[REDACTED]')],
-  ])('says so on a Gate request too: %s', async (_, inputJson) => {
-    queue[0] = { ...queue[0], inputJson }
-    pendingGateApprovals.value = [gate('appr-1', 100), gate('appr-2', 90)]
+  it('draws it in a call held over outside text, and still masks a header the server has not', async () => {
+    const raw = 'curl -H Cookie:abc https://h.test; ./run.sh'
+    queue[0] = { ...queue[0], inputJson: heldInput(shownHeaders) }
+    queue[1] = { ...queue[1], toolName: 'write_file', inputJson: JSON.stringify({ content: raw }) }
+    pendingGateApprovals.value = [gate('appr-1', 100), gate('appr-2', 90, { toolName: 'write_file' })]
     const { card } = open()
-    await waitFor(() => expect(card('appr-1')!.textContent).toContain(MASK_NOTICE))
-    expect(card('appr-2')!.textContent).not.toContain(MASK_NOTICE)
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain(shownHeaders))
+    await waitFor(() => expect(card('appr-2')!.textContent).toContain('curl -H Cookie:[REDACTED]'))
+    expect(card('appr-2')!.textContent).not.toContain('Cookie:abc')
   })
 
-  it('says nothing of a mask on a Gate request that the server does not mask', async () => {
-    queue[0] = { ...queue[0], toolName: 'write_file', inputJson: '{"content":"token: [REDACTED]"}' }
-    pendingGateApprovals.value = [gate('appr-1', 100, { toolName: 'write_file' })]
+  it('still masks a value by its name in the arguments of a held call', () => {
+    pendingApprovals.value = [tool('ap-1', 100, { args: '{"signing_key":"abc"}' })]
     const { card } = open()
-    await waitFor(() => expect(card('appr-1')!.textContent).toContain('token: [REDACTED]'))
-    expect(card('appr-1')!.textContent).not.toContain(MASK_NOTICE)
+    expect(card('ap-1')!.textContent).not.toContain('abc')
+    expect(button(card('ap-1'), /민감값 표시/)).toBeTruthy()
   })
 
   it('hides a reason of a held call that holds a secret the server left', () => {

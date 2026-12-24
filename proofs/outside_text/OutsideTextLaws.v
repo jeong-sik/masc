@@ -962,8 +962,8 @@ Section Model.
     end.
 
   (** Rows or a record that could not be read leave the question to a person.
-      An account that could not be read does not: its text is one more source
-      the judge model is told about. *)
+      An account that could not be read does not: its text is one more
+      source, and the judge model is told only the kinds of the sources. *)
   Definition needs_person (rules : rules_state K) (record : record_state P S) : bool :=
     match rules, record with
     | Rules_read _, Recorded _ => false

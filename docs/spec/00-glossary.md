@@ -2699,7 +2699,8 @@ status: reference
     Candle이 비활성화되면 지급을 미루되 의무를 취소하지 않고 원장에 보존한다.
   - 정산: 백그라운드 지급 일꾼이 기여 Task와 Keeper를 후보(`Candidates`)로 선별해 모델 평가를
     거쳐 `Paid` 이벤트 한 줄로 지급을 기록한다. 분배는 한 줄에 원자적으로 적히므로 일부
-    Keeper만 지급되는 불완전 상태가 없다. 기여자가 없으면 `Unattributed`, 오류 시 `Payout_failed`를 남긴다.
+    Keeper만 지급되는 불완전 상태가 없다. 기여자가 없으면 `Unattributed`, 기한을 읽을 수 없거나
+    모든 모델 슬롯이 판정 질문을 거절하면 `Payout_failed`를 남긴다.
   - 사용처 한정: Candle로 살 수 있는 것은 초상화 장신구(**Keeper Portrait**의 장비 아이템)뿐이다.
     도구, 스킬, 모델, 런타임 예산 등 다른 자원은 구매할 수 없다(헌법 불변식). 상점 구매는
     `Purchased`로 기록해 소유권을 부여하고, 소유한 아이템은 `keeper_candle_equip` 도구로 각 슬롯에 착용한다.

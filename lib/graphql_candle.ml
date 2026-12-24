@@ -699,7 +699,11 @@ let read_candle_ledger { cfg; ledger; now } ~limit ~keeper =
                         ~kind:Cek_payout_failed)
                      with
                      ev_goal_id = Some f.goal_id
-                   ; ev_due_date = Some f.due_date
+                   ; ev_reason = Some (Candle_event.payout_failure_kind f.reason)
+                   ; ev_due_date =
+                       (match f.reason with
+                        | Candle_event.Unreadable_due_date due_date -> Some due_date
+                        | Candle_event.Judgment_refused _ -> None)
                    })
       in
       Ledger_ready
@@ -1548,7 +1552,7 @@ let make_fields (type ctx)
               | Candle_goal_observation.Held { identity; _ }
               | Candle_goal_observation.Paid { identity; _ }
               | Candle_goal_observation.Unattributed { identity; _ }
-              | Candle_goal_observation.Payout_failed { identity } ->
+              | Candle_goal_observation.Payout_failed { identity; _ } ->
                   Some identity.request_id
               | Candle_goal_observation.No_recorded_obligation
               | Candle_goal_observation.Inconsistent -> None)
@@ -1561,7 +1565,7 @@ let make_fields (type ctx)
               | Candle_goal_observation.Held { identity; _ }
               | Candle_goal_observation.Paid { identity; _ }
               | Candle_goal_observation.Unattributed { identity; _ }
-              | Candle_goal_observation.Payout_failed { identity } ->
+              | Candle_goal_observation.Payout_failed { identity; _ } ->
                   Some identity.verification_run_id
               | Candle_goal_observation.No_recorded_obligation
               | Candle_goal_observation.Inconsistent -> None)
@@ -1666,8 +1670,8 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (p : Candle_goal_observation.payout) ->
               match p with
-              | Candle_goal_observation.Payout_failed _ ->
-                  Some "recorded_unreadable_due_date"
+              | Candle_goal_observation.Payout_failed { reason; _ } ->
+                  Some (Candle_goal_observation.failure_reason_text reason)
               | Candle_goal_observation.No_recorded_obligation
               | Candle_goal_observation.Owed _
               | Candle_goal_observation.Held _

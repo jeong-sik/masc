@@ -142,7 +142,8 @@ let state_testable =
     (fun ppf (state : Candle_payout.state) ->
        match state with
        | Candle_payout.No_obligation -> Format.pp_print_string ppf "No_obligation"
-       | Candle_payout.Failed w -> Format.fprintf ppf "Failed %s/%s" w.goal_id w.verification_run_id
+       | Candle_payout.Failed (w, reason) ->
+         Format.fprintf ppf "Failed %s/%s: %s" w.goal_id w.verification_run_id (E.payout_failure_kind reason)
        | Candle_payout.Settled -> Format.pp_print_string ppf "Settled"
        | Candle_payout.Waiting w -> Format.fprintf ppf "Waiting %s/%s" w.goal_id w.request_id)
     ( = )
@@ -221,7 +222,7 @@ let test_history_orders_obligations_and_scopes_evidence () =
   let grant = { E.at = at pass_text; body = E.Granted {keeper="k";amount_milli=1;reason="gift"} } in
   let before = List.fold_left (fun h row -> ok_or_fail (H.replay h row))
     H.empty [a; b; first; grant; second] in
-  let after = ok_or_fail (H.append before revision) in
+  let after = ok_or_fail (H.replay before revision) in
   let visited = ref [] in
   let pending = H.map_waiting after (fun w rows ->
     visited := w.goal_id :: !visited;
@@ -233,6 +234,30 @@ let test_history_orders_obligations_and_scopes_evidence () =
   Alcotest.(check bool) "the original snapshot is unchanged" true (H.events before ~goal_id:"b" = [b;first]);
   Alcotest.(check bool) "unrelated terminal row refused" true
     (Result.is_error (H.append after (unattributed ~goal_id:"unknown" ())))
+;;
+
+let test_a_new_obligation_needs_a_goal_that_owes_nothing () =
+  let given_up : E.t =
+    { at = at "2026-09-29T05:20:00Z"
+    ; body =
+        E.Payout_failed
+          { goal_id = "goal-1"; request_id = "req-1"; verification_run_id = "run-1"
+          ; reason = E.Unreadable_due_date "bad" }
+    }
+  in
+  let another_run = owed ~request_id:"req-2" ~verification_run_id:"run-2" () in
+  List.iter
+    (fun (what, rows, (row : E.t), admitted) ->
+       Alcotest.(check bool) (what ^ ": written") admitted
+         (Result.is_ok (Candle_payout.validate_record rows row.body));
+       Alcotest.(check bool) (what ^ ": read back") true
+         (Result.is_ok (Candle_payout.validate_replay rows row.body)))
+    [ "nothing was owed yet", [ snapshot () ], owed (), true
+    ; "another run while one is open", [ snapshot (); owed () ], another_run, false
+    ; "another run after a settlement", [ snapshot (); owed (); unattributed () ], another_run, false
+    ; "another run after a failure", [ snapshot (); owed (); given_up ], another_run, true
+    ; "the run that was given up", [ snapshot (); owed (); given_up ], owed (), false
+    ]
 ;;
 
 let test_a_payout_takes_its_pass_from_the_matching_snapshot () =
@@ -527,7 +552,7 @@ let test_validate_settlement_requires_matching_failed_due_date () =
       { goal_id = "goal-1"
       ; request_id = "req-1"
       ; verification_run_id = "run-1"
-      ; due_date
+      ; reason = E.Unreadable_due_date due_date
       }
   in
   let waiting = waiting_for () in
@@ -608,10 +633,12 @@ let test_goal_observation_preserves_owed_held_and_terminal_facts () =
   (match project ~goal_id:"goal-1" (base @ [unattributed ()]) with
    | Unattributed {reason=No_candidates;_} -> ()
    | _ -> Alcotest.fail "unattributed was confused with paid");
-  let failed = {E.at=at "2026-09-29T05:20:00Z"; body=E.Payout_failed
-    {goal_id="goal-1"; request_id="req-1";verification_run_id="run-1";due_date="bad"}} in
-  (match project ~goal_id:"goal-1" (base @ [failed]) with
-   | Payout_failed _ -> () | _ -> Alcotest.fail "failed obligation was hidden")
+  let failed reason = {E.at=at "2026-09-29T05:20:00Z"; body=E.Payout_failed
+    {goal_id="goal-1"; request_id="req-1";verification_run_id="run-1";reason}} in
+  (match project ~goal_id:"goal-1" (base @ [failed (E.Unreadable_due_date "bad")]) with
+   | Payout_failed {reason=Unreadable_due_date;_} -> () | _ -> Alcotest.fail "failed obligation was hidden");
+  (match project ~goal_id:"goal-1" (base @ [failed (E.Judgment_refused {appraisal_id="appraisal-1"})]) with
+   | Payout_failed {reason=Judgment_refused;_} -> () | _ -> Alcotest.fail "refused judgment was hidden")
 ;;
 
 let test_goal_observation_wire_is_closed_and_goal_bound () =
@@ -625,6 +652,8 @@ let test_goal_observation_wire_is_closed_and_goal_bound () =
       issues=Complete_issues [Candle_payout.Same_second {task_id="task-1"; boundary=Human_confirmed;
                                                         completed_at=at "2026-09-29T05:00:00Z"}]})};
     {configuration=Off; ledger=Observed (Unattributed {identity=id; recorded_at=at pass_text; reason=No_candidates})};
+    {configuration=Off; ledger=Observed (Payout_failed {identity=id; reason=Unreadable_due_date})};
+    {configuration=Off; ledger=Observed (Payout_failed {identity=id; reason=Judgment_refused})};
     {configuration=Off; ledger=Observed (Paid {identity=id; recorded_at=at pass_text;
       allocations=[{keeper="keeper-a"; weight=7; amount_milli=max_int}]})}
   ] in
@@ -699,6 +728,8 @@ let () =
             test_every_waiting_goal_is_listed_once_in_the_order_it_first_owed
         ; Alcotest.test_case "payout histories isolate evidence and preserve obligation order" `Quick
             test_history_orders_obligations_and_scopes_evidence
+        ; Alcotest.test_case "a new obligation needs a goal that owes nothing" `Quick
+            test_a_new_obligation_needs_a_goal_that_owes_nothing
         ; Alcotest.test_case "a payout takes its pass from the matching snapshot" `Quick
             test_a_payout_takes_its_pass_from_the_matching_snapshot
         ; Alcotest.test_case "a payout finds the candidates written for its request" `Quick

@@ -13,17 +13,21 @@ type waiting =
   }
 (** A confirmed pass whose payout has not finished. *)
 
-type state =
+type ('owed, 'reason) payout = ('owed, 'reason) Candle_payout_laws.payout =
   | No_obligation  (** Nothing is owed: no [PayoutOwed] is left open. *)
-  | Waiting of waiting  (** The last [PayoutOwed], still open. *)
-  | Failed of waiting (** Deterministic failure for this exact verifier run. *)
+  | Waiting of 'owed  (** The last [PayoutOwed], still open. *)
+  | Failed of 'owed * 'reason
+      (** The last [PayoutOwed] can never be decided for this verifier run. *)
   | Settled  (** The Goal was paid, or found to have nobody to pay. *)
+
+type state = (waiting, Candle_event.payout_failure) payout
 
 val state : goal_id:string -> Candle_event.t list -> state
 (** A Goal is [Settled] once it has a [Paid] or [Unattributed] row. A deterministic
     [Payout_failed] is [Failed], distinct from no obligation. Otherwise it is [Waiting]
     for the payout of its last [PayoutOwed], if it has one. The Goal's phase is
-    not consulted: reopening or dropping the Goal leaves the payout as it was. *)
+    not consulted: reopening or dropping the Goal leaves the payout as it was
+    ([Candle_payout_laws.stands]). *)
 
 val waiting : Candle_event.t list -> waiting list
 (** Every Goal that is [Waiting], in the order of their first [PayoutOwed]. *)
@@ -44,7 +48,8 @@ val owed_pass :
     - the Goal already owes a payout, open or settled. A payout is owed once per
       Goal, and confirming again, or confirming a later pass after a reopen,
       adds no second one. A [Failed] obligation admits a different, not-yet-failed
-      verifier run, so a corrected due date can be verified and confirmed again. *)
+      verifier run, so a corrected due date can be verified and confirmed again
+      ([Candle_payout_laws.may_owe]). *)
 
 type pass =
   { goal_created_at : Candle_time.t
@@ -159,23 +164,27 @@ val validate_settlement : waiting -> Candle_event.t list -> Candle_event.body ->
     atomic append. *)
 
 val validate_record : Candle_event.t list -> Candle_event.body -> (unit, string) result
-(** Admit a new settlement, candidate-window observation or release against
-    preceding rows in file order, under today's rules. A hold must match the open payout
-    and complete linked-Task observations; later Candidates, replacement
-    obligations and settlements for that Goal are refused, and a hold cannot
-    be written again for a released window. A release closes an open hold and
-    admits fresh observations and settlements again. A settlement otherwise requires a matching Snapshot
-    and durable Candidates whose list equals today's eligible subset. *)
+(** Admit a new obligation, settlement, candidate-window observation or release
+    against preceding rows in file order, under today's rules. A Goal can owe a
+    payout when none is open and none was settled, and never again for a run that
+    was given up ([Candle_payout_laws.may_owe]). A hold must match the open payout
+    and complete linked-Task observations; later Candidates and settlements for
+    that Goal are refused, and a hold cannot be written again for a released
+    window. A release closes an open hold and admits fresh observations and
+    settlements again. A settlement names the run of the open payout
+    ([Candle_payout_laws.closes]). It otherwise requires a matching Snapshot and
+    durable Candidates whose list equals today's eligible subset. *)
 
 val validate_replay : Candle_event.t list -> Candle_event.body -> (unit, string) result
-(** Read a stored settlement back against preceding rows in file order. It
-    checks everything {!validate_record} checks except that the Candidates
-    row's candidate list equals today's eligibility rule: that list was decided
-    when the row was written, and re-deciding it under a later rule would make
-    one old row unreadable for every Goal. The list must still name observed,
-    Snapshot-linked tasks, and the open obligation, durable Candidates, relation
-    coverage, recipient eligibility and weights are checked as before. A prior
-    held-window fact is never bypassed by replay. *)
+(** Read a stored row back against preceding rows in file order. It checks
+    everything {!validate_record} checks except that the Candidates row's
+    candidate list equals today's eligibility rule, and that the Goal may owe the
+    payout of a stored obligation: both were decided when the row was written, and
+    re-deciding them under a later rule would make one old row unreadable for
+    every Goal. The list must still name observed, Snapshot-linked tasks, and the
+    open obligation of a settlement, durable Candidates, relation coverage,
+    recipient eligibility and weights are checked as before. A prior held-window
+    fact is never bypassed by replay. *)
 
 module History : sig
   (** Persistent index of Goal-scoped records. The order in which obligations

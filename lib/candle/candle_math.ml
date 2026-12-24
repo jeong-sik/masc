@@ -1,12 +1,16 @@
-type share_rounding = Largest_remainder | Down
+module Laws = Candle_payout_laws
+
+type share_rounding = Laws.share_rounding = Largest_remainder | Down
 type tie_break = Name_ascending | Name_descending
-type deduction_rounding = Floor | Ceil
+type deduction_rounding = Laws.rounding = Floor | Ceil
 type rounding = deduction_rounding = Floor | Ceil
 type distribution = {
   share_rounding : share_rounding;
   tie_break : tie_break;
   deduction_rounding : deduction_rounding;
 }
+type allocation = { keeper : string; weight : int; share_milli : int; amount_milli : int }
+type payout = { coefficient : int; unallocated_milli : int; allocations : allocation list }
 
 (* See candle_math.mli. *)
 
@@ -14,7 +18,6 @@ open Result.Syntax
 
 type error =
   | Negative_total
-  | Negative_share of int
   | No_weight
   | Negative_weight of string
   | Duplicate_name of string
@@ -24,7 +27,6 @@ type error =
 
 let error_to_string = function
   | Negative_total -> "the total is negative"
-  | Negative_share share -> Printf.sprintf "the share %d is negative" share
   | No_weight -> "there is no weight to share by"
   | Negative_weight name -> Printf.sprintf "the weight of %s is negative" name
   | Duplicate_name name -> Printf.sprintf "%s is named twice" name
@@ -48,33 +50,6 @@ let check_thousandths value =
   if value < 0 || value > thousand then Error (Rate_out_of_range value) else Ok ()
 ;;
 
-let deduction_coefficient ~rate ~floor ~overdue_hours =
-  let* () = check_thousandths rate in
-  let* () = check_thousandths floor in
-  if overdue_hours < 0
-  then Error (Negative_hours overdue_hours)
-  else (
-    (* A rate of zero takes nothing however late; otherwise the product is
-       checked before it is made. *)
-    let taken =
-      if rate = 0
-      then 0
-      else if overdue_hours > max_int / rate
-      then max_int
-      else rate * overdue_hours
-    in
-    Ok (max floor (thousand - taken)))
-;;
-
-(* The callers validate nonnegative inputs and a positive denominator. Keep
-   the product and remainder exact; only the public monetary quotient is int. *)
-let scaled ~a ~b ~c =
-  let quotient, remainder = Z.div_rem (Z.mul (Z.of_int a) (Z.of_int b)) c in
-  if Z.fits_int quotient
-  then Ok (Z.to_int quotient, remainder)
-  else Error Overflow
-;;
-
 let round_div ~rounding numerator denominator =
   let quotient, remainder = Z.div_rem numerator denominator in
   match rounding with
@@ -88,69 +63,85 @@ let rec first_duplicate seen = function
     if List.mem name seen then Some name else first_duplicate (name :: seen) rest
 ;;
 
-let weight_sum weights =
-  List.fold_left
-    (fun sum (name, weight) ->
-       let* sum = sum in
-       if weight < 0
-       then Error (Negative_weight name)
-       else Ok (Z.add sum (Z.of_int weight)))
-    (Ok Z.zero)
-    weights
+let check_weights weights =
+  match first_duplicate [] weights with
+  | Some name -> Error (Duplicate_name name)
+  | None ->
+    (match List.find_opt (fun (_, weight) -> weight < 0) weights with
+     | Some (name, _) -> Error (Negative_weight name)
+     | None ->
+       if List.exists (fun (_, weight) -> weight > 0) weights then Ok () else Error No_weight)
 ;;
 
-(* The names that get one more milli-candle, in the order they get it: the
-   largest remainder first, with the explicit name-order policy for equals. *)
-let by_remainder ~tie_break (name_a, remainder_a) (name_b, remainder_b) =
-  match Z.compare remainder_b remainder_a with
-  | 0 -> (match tie_break with Name_ascending -> String.compare name_a name_b
-    | Name_descending -> String.compare name_b name_a)
-  | order -> order
+(* The rules of a payout count in Rocq's own integers. Those have no largest
+   value, so no product wraps, and only what a payout says has to fit an [int]. *)
+let rec positive n =
+  if Z.equal n Z.one
+  then Laws.XH
+  else (
+    let half = positive (Z.shift_right n 1) in
+    if Z.is_even n then Laws.XO half else Laws.XI half)
 ;;
 
-let split ~rounding ~tie_break ~total weights =
-  if total < 0
-  then Error Negative_total
-  else
-    let* () =
-      match first_duplicate [] weights with
-      | Some name -> Error (Duplicate_name name)
-      | None -> Ok ()
-    in
-    let* sum = weight_sum weights in
-    if Z.equal sum Z.zero
-    then Error No_weight
-    else
-      let* parts =
-        List.fold_left
-          (fun parts (name, weight) ->
-             let* parts = parts in
-             let* base, remainder = scaled ~a:total ~b:weight ~c:sum in
-             Ok ((name, base, remainder) :: parts))
-          (Ok [])
-          weights
-      in
-      let parts = List.rev parts in
-      let left = total - List.fold_left (fun acc (_, base, _) -> acc + base) 0 parts in
-      let extra =
-        List.map (fun (name, _, remainder) -> name, remainder) parts
-        |> List.sort (by_remainder ~tie_break)
-        |> List.filteri (fun index _ -> match rounding with
-      | Largest_remainder -> index < left | Down -> false)
-        |> List.map fst
-      in
-      Ok
-        (List.map
-           (fun (name, base, _) -> name, if List.mem name extra then base + 1 else base)
-           parts)
+let exact n =
+  if n = 0
+  then Laws.Z0
+  else if n > 0
+  then Laws.Zpos (positive (Z.of_int n))
+  else Laws.Zneg (positive (Z.neg (Z.of_int n)))
 ;;
 
-let deduct ~rounding ~coefficient share =
-  let* () = check_thousandths coefficient in
-  if share < 0 then Error (Negative_share share)
-  else
-    let* deducted, remainder = scaled ~a:share ~b:coefficient ~c:(Z.of_int thousand) in
-    Ok (match rounding with
-      | Floor -> deducted
-      | Ceil -> if Z.equal remainder Z.zero then deducted else deducted + 1)
+let rec magnitude = function
+  | Laws.XH -> Z.one
+  | Laws.XO half -> Z.shift_left (magnitude half) 1
+  | Laws.XI half -> Z.succ (Z.shift_left (magnitude half) 1)
+;;
+
+let to_int number =
+  let value =
+    match number with
+    | Laws.Z0 -> Z.zero
+    | Laws.Zpos n -> magnitude n
+    | Laws.Zneg n -> Z.neg (magnitude n)
+  in
+  if Z.fits_int value then Ok (Z.to_int value) else Error Overflow
+;;
+
+let rec allocations_of = function
+  | [] -> Ok []
+  | (one : string Laws.allocation) :: rest ->
+    let* weight = to_int one.Laws.weight in
+    let* share_milli = to_int one.Laws.share in
+    let* amount_milli = to_int one.Laws.amount in
+    let* rest = allocations_of rest in
+    Ok ({ keeper = one.Laws.keeper; weight; share_milli; amount_milli } :: rest)
+;;
+
+let payout { share_rounding; tie_break; deduction_rounding } ~rate ~floor ~overdue_hours ~total weights =
+  let* () = check_thousandths rate in
+  let* () = check_thousandths floor in
+  let* () = if overdue_hours < 0 then Error (Negative_hours overdue_hours) else Ok () in
+  let* () = if total < 0 then Error Negative_total else Ok () in
+  let* () = check_weights weights in
+  let served_first one other =
+    match tie_break with
+    | Name_ascending -> String.compare one other < 0
+    | Name_descending -> String.compare other one < 0
+  in
+  let worked_out =
+    Laws.worked_out
+      String.equal
+      served_first
+      share_rounding
+      deduction_rounding
+      (exact rate)
+      (exact floor)
+      (exact overdue_hours)
+      (exact total)
+      (List.map (fun (keeper, weight) -> keeper, exact weight) weights)
+  in
+  let* coefficient = to_int worked_out.Laws.coefficient in
+  let* unallocated_milli = to_int worked_out.Laws.unallocated in
+  let* allocations = allocations_of worked_out.Laws.allocations in
+  Ok { coefficient; unallocated_milli; allocations }
 ;;

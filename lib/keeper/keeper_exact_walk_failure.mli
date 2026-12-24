@@ -65,6 +65,14 @@ val api_observation_is_body_deadline : api_observation -> bool
 val of_api_observation : api_observation -> t
 val dispatched_valid_output_failure : api_observation -> bool
 
+(** Whether a slot refused the input itself. [May_have_refused]: it failed, and
+    its observation does not keep whether for the input. *)
+type input_answer = Input_refused | May_have_refused | Not_refused
+val api_input_answer : api_observation -> input_answer
+(** An HTTP 400 or 422 refusal, or one that names the size. An answer that
+    cannot be used, a stop at the output limit or at the window, and a status
+    that no refusal has are not one. *)
+
 (** Context refusals retain their actual native flags (and original message),
     so decoding rederives safe named-capacity evidence rather than accepting a
     precomputed authority boolean. Measured input limits remain separate. *)
@@ -76,6 +84,7 @@ val cli_invalid_domain_answer : runtime_id:string -> cli_observation
 val cli_observation_to_yojson : cli_observation -> Yojson.Safe.t
 val cli_observation_of_yojson : Yojson.Safe.t -> (cli_observation,string) result
 val of_cli_observation : cli_observation -> t
+val cli_input_answer : cli_observation -> input_answer
 val cli_observation_slot : cli_observation -> string
 val cli_was_dispatched : cli_observation -> bool
 (** The original per-slot runner observes dispatch before native execution or
@@ -91,5 +100,6 @@ type local_rejection = Runtime_unavailable | Runtime_contract | Input_contract
 [@@deriving yojson]
 val local_rejection : Agent_core.Exact_output.candidate_rejection_disposition -> local_rejection
 val of_local_rejection : local_rejection -> t
+val local_input_answer : local_rejection -> input_answer
 
 val api_generation_dispatched : api_observation -> bool

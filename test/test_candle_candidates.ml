@@ -503,10 +503,34 @@ let test_a_payout_closed_while_its_missing_unattributed_was_being_written_is_lef
     (kinds base_path)
 ;;
 
-(* The open payout is the one the Goal's last PayoutOwed names. If a later one
-   replaces it while the Tasks are read, the rows written for the first are not
-   this payout's. *)
+(* The open payout is the one the Goal's last PayoutOwed names. While the Tasks
+   are read, the first one can end as failed and another run can be confirmed.
+   The rows written for the first are not that payout's. *)
 let test_a_payout_replaced_while_the_tasks_were_read_is_left_alone () =
+  let failed_meanwhile : E.t list =
+    [ { at = at "2026-09-29T05:10:00Z"
+      ; body =
+          E.Candidates_fenced
+            { goal_id = "goal-1"
+            ; request_id = "req-1"
+            ; verification_run_id = "run-1"
+            ; tasks = [ "task-1", done_by "keeper-a" ]
+            ; candidate_task_ids = [ "task-1" ]
+            ; candidate_keepers = [ "keeper-a" ]
+            ; candidate_task_keepers = [ "task-1", Some "keeper-a" ]
+            }
+      }
+    ; { at = at "2026-09-29T05:20:00Z"
+      ; body =
+          E.Payout_failed
+            { goal_id = "goal-1"
+            ; request_id = "req-1"
+            ; verification_run_id = "run-1"
+            ; reason = E.Judgment_refused { appraisal_id = "appraisal-1" }
+            }
+      }
+    ]
+  in
   List.iter (fun replacement ->
   with_base_path
   @@ fun base_path ->
@@ -515,7 +539,7 @@ let test_a_payout_replaced_while_the_tasks_were_read_is_left_alone () =
   let replacing =
     sources
       ~lookups:(fun ~goal_id:_ task_ids ->
-        seed base_path [ replacement ];
+        seed base_path (failed_meanwhile @ [ replacement ]);
         Ok (List.map (fun id -> id, done_by "keeper-a") task_ids))
       ()
   in
@@ -524,7 +548,8 @@ let test_a_payout_replaced_while_the_tasks_were_read_is_left_alone () =
     "superseded"
     [ Candle_candidates.Superseded { goal_id = "goal-1" } ]
     (drained ~sources:replacing base_path);
-  check (list string) "no Candidates for the replaced payout" [ "snapshot"; "payout_owed"; "payout_owed" ] (kinds base_path)
+  check (list string) "only the other writer's rows were added"
+    [ "snapshot"; "payout_owed"; "candidates"; "payout_failed"; "payout_owed" ] (kinds base_path)
   ) [ owed ~request_id:"req-2" (); owed ~verification_run_id:"run-2" () ]
 ;;
 

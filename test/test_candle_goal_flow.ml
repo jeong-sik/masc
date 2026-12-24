@@ -1,4 +1,4 @@
-let appraise ~identity:_ _ = Error (Candle_appraisal.Transport_unavailable "fixture stops after durable Candidates")
+let appraise (_ : Candle_payout_laws.wake) ~identity:_ _ = Error (Candle_appraisal.Transport_unavailable "fixture stops after durable Candidates")
 
 let () = Candle_status.install_appraiser_check (fun () -> Ok ())
 
@@ -768,7 +768,7 @@ let test_a_confirmed_goal_pays_its_keeper_once_across_reopen_and_restart () =
   let calls = ref [] in
   let grade_started, signal_grade_started = Eio.Promise.create () in
   let grade_release, release_grade = Eio.Promise.create () in
-  let appraise ~identity request =
+  let appraise (_ : Candle_payout_laws.wake) ~identity request =
     (* Record entry before assertions: the worker converts callback exceptions
        to Retry_later, so rejected extra invocations must remain observable. *)
     calls := A.stage request :: !calls;

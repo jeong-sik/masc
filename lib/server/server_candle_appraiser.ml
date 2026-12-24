@@ -1,5 +1,6 @@
 module A = Candle_appraisal
 module Intent = Candle_appraisal_intent
+module Laws = Candle_payout_laws
 module Exact = Lane_addon_exact
 module Runs = Exact_lane_run_registry
 open Result.Syntax
@@ -92,14 +93,11 @@ let exact_request intent =
     "request_id",`String (Intent.request_id intent);"output",`String (A.stage (Intent.request intent));
     "messages",`List [`Assoc ["role",`String "user";"text",Yojson.Safe.Util.member "prompt" snapshot]];
     "schema",Yojson.Safe.Util.member "schema" snapshot])
-let run_with ~registry ~base_path ~retain ~call ?(observe_slots=(fun _ -> None)) ~identity request =
-  let key = prompt_key request in
-  let resolution = Prompt_registry.resolve_prompt key in
-  let* prompt = Prompt_registry.render_resolved_prompt_template key resolution
-      ["appraisal_input", Yojson.Safe.to_string (A.input request)]
-    |> Result.map_error (fun detail -> A.Transport_unavailable detail) in
-  let* intent = Intent.make ~identity ~prompt request
-    |> Result.map_error (fun detail -> A.Execution_rejected detail) in
+(* Hands one attempt over if the worker does not have it, and reads how it
+   stands. Once the attempt is retained, whatever keeps its ending from being
+   read leaves it [Unanswered]: the next call finds the same attempt. *)
+let look_at ~registry ~base_path ~retain ~call ~slot_endings ~observe_slots intent =
+  let request = Intent.request intent in
   let run_id = Intent.request_id intent in
   let* () = retain ~request_id:run_id ~request:(Intent.to_worker_request intent)
     |> Result.map_error call_error in
@@ -113,10 +111,6 @@ let run_with ~registry ~base_path ~retain ~call ?(observe_slots=(fun _ -> None))
   let invoke arguments =
     let* reply = call ~arguments |> Result.map_error call_error in
     read_reply intent reply in
-  let* state = invoke (Intent.read_arguments intent) in
-  let* state = match state with
-    | Absent -> invoke (Intent.submit_arguments intent)
-    | Pending | Finished _ -> Ok state in
   let complete ?usage ~slot outcome result =
     let output = `Assoc ["result", result; "semantic_verification", `String "not_performed"] in
     let same_receipt ~recorded_outcome ~recorded_output ~recorded_slot ~recorded_usage =
@@ -127,13 +121,11 @@ let run_with ~registry ~base_path ~retain ~call ?(observe_slots=(fun _ -> None))
       (match elapsed_s with
        | Some elapsed_s -> Runs.mark_completed registry ~run_id ~outcome ~elapsed_s ~selected_slot:slot ?usage ?slot_observations ~output ()
        | None -> Runs.mark_completed_unmeasured registry ~run_id ~outcome ~selected_slot:slot ?usage ?slot_observations ~output ())
-      |> Result.map_error (fun error -> A.Transport_unavailable (Runs.completion_error_to_string error)) in
+      |> Result.map_error Runs.completion_error_to_string in
     let readable = function
       | Some Runs.Available -> Ok ()
-      | Some (Runs.Unavailable error) ->
-        Error (A.Transport_unavailable (Runs.payload_read_error_to_string error))
-      | None | Some Runs.Not_loaded ->
-        Error (A.Transport_unavailable "Candle terminal receipt output was not observed") in
+      | Some (Runs.Unavailable error) -> Error (Runs.payload_read_error_to_string error)
+      | None | Some Runs.Not_loaded -> Error "Candle terminal receipt output was not observed" in
     let elapsed_now () = max 0. (Time_compat.now () -. started_at) in
     match Runs.get registry ~run_id with
     | None | Some {status=Runs.Running;_} -> write (Some (elapsed_now ()))
@@ -146,56 +138,140 @@ let run_with ~registry ~base_path ~retain ~call ?(observe_slots=(fun _ -> None))
           ~recorded_slot:recorded.selected_slot ~recorded_usage:recorded.usage then Ok ()
       else (match recorded.origin with
         | Runs.Restart_replay -> write None
-        | Runs.Producer -> Error (A.Transport_unavailable "Original Candle producer receipt conflicts with the retained terminal"))
+        | Runs.Producer -> Error "Original Candle producer receipt conflicts with the retained terminal")
     | Some {status=Runs.Completion_persistence_failed recorded;output_availability;_} ->
       let* () = readable output_availability in
       if same_receipt ~recorded_outcome:recorded.intended_outcome ~recorded_output:recorded.output
           ~recorded_slot:recorded.selected_slot ~recorded_usage:recorded.usage then
         write recorded.elapsed_s
-      else Error (A.Transport_unavailable "Original Candle pending producer receipt conflicts with the retained terminal") in
-  let reject ~slot ~code error result =
-    (* A failed observer write cannot change a terminal judgment into a
-       retryable dispatch. The retained worker result remains authoritative. *)
-    let detail = A.error_to_string error in
+      else Error "Original Candle pending producer receipt conflicts with the retained terminal" in
+  (* A failed observer write cannot change how the attempt ended. The retained
+     worker result remains authoritative. *)
+  let receipted ~slot ~code detail result =
     match complete ~slot (Runs.Failed {code;detail}) result with
-    | Ok () -> Error error
-    | Error receipt_error ->
-      let detail = detail ^ "; receipt: " ^ A.error_to_string receipt_error in
-      Error (match error with
-        | A.Invalid_response _ -> A.Invalid_response detail
-        | A.Execution_rejected _ -> A.Execution_rejected detail
-        | A.Transport_unavailable _ -> A.Transport_unavailable detail) in
+    | Ok () -> detail
+    | Error receipt_error -> detail ^ "; receipt: " ^ receipt_error in
+  let state =
+    let* state = invoke (Intent.read_arguments intent) in
+    match state with
+    | Absent -> invoke (Intent.submit_arguments intent)
+    | Pending | Finished _ -> Ok state in
   match state with
-  | Absent -> Error (A.Invalid_response "Candle Add-on did not retain the submitted intent")
-  | Pending -> Error (A.Transport_unavailable "Candle appraisal is retained and awaiting its original host result")
-  | Finished final ->
+  | Error (A.Transport_unavailable detail) -> Ok (Laws.Unanswered detail)
+  | Error ((A.Asked_again _ | A.Invalid_response _ | A.Execution_rejected _ | A.Judgment_refused _) as error) ->
+    Error error
+  | Ok Absent -> Error (A.Invalid_response "Candle Add-on did not retain the submitted intent")
+  | Ok Pending -> Ok (Laws.Unanswered "Candle appraisal is retained and awaiting its original host result")
+  | Ok (Finished final) ->
     match final with
     | Exact.Call_final (Exact.Answered {output;slot;usage=reported_usage}) ->
       let raw = Exact.checked_json output in
-      (match A.decode request raw with
-       | Error detail -> reject ~slot:(Some slot) ~code:"candle_appraisal_rejected" (A.Invalid_response detail) raw
-       | Ok decision ->
-         let* trace = A.trace_of_json (A.trace_json {run_id;slot_id=slot})
-           |> Result.map_error (fun detail -> A.Invalid_response detail) in
-         let* () = complete ?usage:(Option.map usage reported_usage) ~slot:(Some slot) Runs.Succeeded raw in
-         Ok {A.decision;trace})
+      let usable =
+        let* decision = A.decode request raw in
+        let* trace = A.trace_of_json (A.trace_json {run_id;slot_id=slot}) in
+        Ok {A.decision;trace} in
+      (match usable with
+       | Error detail -> Ok (Laws.Lost (A.Invalid_response
+           (receipted ~slot:(Some slot) ~code:"candle_appraisal_rejected" detail raw)))
+       | Ok answer ->
+         match complete ?usage:(Option.map usage reported_usage) ~slot:(Some slot) Runs.Succeeded raw with
+         | Ok () -> Ok (Laws.Answered answer)
+         | Error detail -> Ok (Laws.Unanswered detail))
     | Exact.Call_final (Exact.Invalid_output {detail} | Exact.Output_limit_reached {detail}) ->
-      reject ~slot:None ~code:"candle_appraisal_rejected" (A.Invalid_response detail) (Exact.final_to_json final)
+      Ok (Laws.Lost (A.Invalid_response
+        (receipted ~slot:None ~code:"candle_appraisal_rejected" detail (Exact.final_to_json final))))
     | Exact.Call_final (Exact.Input_refused refusal) ->
-      reject ~slot:None ~code:"candle_appraisal_execution_rejected"
-        (A.Execution_rejected (refusal_detail refusal)) (Exact.final_to_json final)
+      let detail = receipted ~slot:None ~code:"candle_appraisal_execution_rejected" (refusal_detail refusal)
+        (Exact.final_to_json final) in
+      (* The result says that one model slot refused the input. The host's proof
+         says what became of it at the others, and without the proof nothing
+         shows that every slot refused. *)
+      Ok (match slot_endings intent with
+        | Ok slots -> Laws.without_an_answer slots
+            (A.Judgment_refused {appraisal_id=run_id;detail})
+            (A.Execution_rejected (detail ^ "; a model slot did not refuse the input itself"))
+        | Error unread -> Laws.Lost (A.Execution_rejected
+            (detail ^ "; the endings of its model slots cannot be read: " ^ unread)))
     | Exact.Outcome_unknown ->
-      reject ~slot:None ~code:"candle_appraisal_outcome_unknown"
-        (A.Execution_rejected "Candle appraisal outcome is unknown; the original request will not be dispatched again")
-        (Exact.final_to_json final)
+      Ok (Laws.Lost (A.Execution_rejected
+        (receipted ~slot:None ~code:"candle_appraisal_outcome_unknown"
+           "Candle appraisal outcome is unknown; the original request will not be dispatched again"
+           (Exact.final_to_json final))))
     | Exact.Not_allowed {reason} ->
-      reject ~slot:None ~code:"candle_appraisal_not_allowed"
-        (A.Execution_rejected (Exact.not_allowed_reason_detail reason)) (Exact.final_to_json final)
+      Ok (Laws.Lost (A.Execution_rejected
+        (receipted ~slot:None ~code:"candle_appraisal_not_allowed"
+           (Exact.not_allowed_reason_detail reason)
+           (Exact.final_to_json final))))
     | Exact.Request_id_reused ->
-      reject ~slot:None ~code:"candle_appraisal_request_id_reused"
-        (A.Execution_rejected "Candle appraisal request ID already belongs to different input") (Exact.final_to_json final)
+      Ok (Laws.Lost (A.Execution_rejected
+        (receipted ~slot:None ~code:"candle_appraisal_request_id_reused"
+           "Candle appraisal request ID already belongs to different input" (Exact.final_to_json final))))
+(* [asked] counts the attempts that are retained for one question. Attempts are
+   numbered without a gap, so the last one is the one that counts. *)
+let run_with ~registry ~base_path ~asked ~retain ~call ~slot_endings ?(observe_slots=(fun _ -> None)) why ~identity request =
+  let key = prompt_key request in
+  let resolution = Prompt_registry.resolve_prompt key in
+  let* prompt = Prompt_registry.render_resolved_prompt_template key resolution
+      ["appraisal_input", Yojson.Safe.to_string (A.input request)]
+    |> Result.map_error (fun detail -> A.Transport_unavailable detail) in
+  let* question = Intent.question ~identity ~prompt request
+    |> Result.map_error (fun detail -> A.Execution_rejected detail) in
+  let* asked = asked ~request_id_at:(fun number -> Intent.request_id (Intent.attempt question number))
+    |> Result.map_error (fun detail -> A.Transport_unavailable detail) in
+  let look number learned =
+    let* stands = look_at ~registry ~base_path ~retain ~call ~slot_endings ~observe_slots (Intent.attempt question number) in
+    learned stands in
+  let learned asked_again = function
+    | Laws.Answered answer -> Ok answer
+    | Laws.Refused error | Laws.Lost error -> Error error
+    | Laws.Unanswered detail ->
+      Error (if asked_again then A.Asked_again detail else A.Transport_unavailable detail) in
+  Laws.judge look learned why asked
 let scope = "candle-appraisals"
-let run ~config ~identity request =
+(* The declaration an attempt was submitted to and the Exact request its worker
+   makes of it, which name the host's own record of the call. [None] for an
+   Add-on attached by hand: it owns no lane, so the host asks no slot for it. *)
+let host_original ~store intent =
+  let* owner = Lane_addon_tool_request_owner.load ~store ~scope ~request_id:(Intent.request_id intent)
+    |> Result.map_error Lane_addon_tool_request_owner.error_to_string in
+  let* owner = Option.to_result ~none:"Candle appraisal has no retained original" owner in
+  let* actual = Lane_addon_action.canonical owner.request in
+  let* expected = Lane_addon_action.canonical (Intent.to_worker_request intent) in
+  let* () = if Yojson.Safe.equal actual expected then Ok ()
+    else Error "Candle appraisal's retained original differs" in
+  let* installation = Lane_addon_tool_request_owner.installation_of_id owner.installation_id in
+  match installation with
+  | Lane_addon_tool_request_owner.Manual _ -> Ok None
+  | Configuration declaration_id ->
+    let* exact = exact_request intent in
+    Ok (Some (declaration_id, exact))
+(* A call ends with an input refusal only when none of its failures may pass by
+   itself (Server_lane_addon_exact). So a client or a local limit that failed
+   without a kept reason refused the input too. *)
+let slot_ending = function
+  | Keeper_exact_walk_failure.Input_refused | May_have_refused -> Laws.Refused_it
+  | Not_refused -> Laws.Failed_otherwise
+(* How each model slot ended an attempt that came back as refused. A worker
+   refuses a request that does not fit its page without handing it to the host:
+   then there is no record, and no slot was asked. *)
+let slot_endings ~store intent =
+  Systhread_host.run (fun () ->
+    let* original = host_original ~store intent in
+    match original with
+    | None -> Ok []
+    | Some (declaration_id, exact) ->
+      let schema = A.schema (Intent.request intent) in
+      let* latest = Exact.read_latest_execution ~store ~declaration_id ~schema exact in
+      match latest with
+      | Exact.Not_retained -> Ok []
+      | Exact.Without_proof -> Error "the host has no proof of its call"
+      | Exact.Executed {execution={outcome=Exact.Call_ended (Exact.Input_refused _);receipt};_} ->
+        Ok (List.map slot_ending (Keeper_exact_walk_receipt.input_answers receipt))
+      | Exact.Executed {execution={outcome=
+          (Exact.Call_ended (Exact.Answered _ | Exact.Invalid_output _ | Exact.Output_limit_reached _)
+          | Exact.Call_refused _);_};_} ->
+        Error "the host's proof holds another ending")
+let run ~config why ~identity request =
   let reserved = Unified_tool_registry.reserved_tool_names () in
   let* export = resolve ~config ~reserved |> Result.map_error (fun detail -> A.Transport_unavailable detail) in
   let call ~arguments = Lane_addon_runtime.call_exported_tool_with_principal
@@ -205,29 +281,25 @@ let run ~config ~identity request =
   let retain ~request_id ~request = Lane_addon_runtime.retain_tool_request_owner
     ~config ~access:Lane_addon_sources.Operator_configuration ~reserved ~export
     ~scope ~request_id ~summary:`Null ~request in
+  let store = Lane_addon_store.of_config config in
+  let asked ~request_id_at =
+    Lane_addon_tool_request_owner.load_chain ~store ~scope ~request_id_at
+    |> Result.map List.length
+    |> Result.map_error Lane_addon_tool_request_owner.error_to_string in
   let observe_slots intent =
-    let store=Lane_addon_store.of_config config in
     match Systhread_host.run (fun () ->
-      let* owner=Lane_addon_tool_request_owner.load ~store ~scope ~request_id:(Intent.request_id intent)
-        |> Result.map_error Lane_addon_tool_request_owner.error_to_string in
-      match owner with
+      let* original = host_original ~store intent in
+      match original with
       | None -> Ok None
-      | Some owner ->
-        let* actual=Lane_addon_action.canonical owner.request in
-        let* expected=Lane_addon_action.canonical (Intent.to_worker_request intent) in
-        let* ()=if Yojson.Safe.equal actual expected then Ok ()
-          else Error "Candle diagnostic original request differs" in
-        let* installation=Lane_addon_tool_request_owner.installation_of_id owner.installation_id in
-        match installation with
-        | Lane_addon_tool_request_owner.Manual _ -> Ok None
-        | Configuration declaration_id ->
-          let* exact=exact_request intent in
-          Exact.read_latest_slot_observations ~store ~declaration_id
-            ~schema:(A.schema (Intent.request intent)) exact) with
+      | Some (declaration_id, exact) ->
+        Exact.read_latest_slot_observations ~store ~declaration_id
+          ~schema:(A.schema (Intent.request intent)) exact) with
     | Ok observations -> observations
     | Error detail -> Log.Misc.warn "Candle slot observations unavailable: %s" detail; None in
-  run_with ~registry:(Runs.global ()) ~base_path:config.base_path ~retain ~call ~observe_slots ~identity request
+  run_with ~registry:(Runs.global ()) ~base_path:config.base_path ~asked ~retain ~call
+    ~slot_endings:(slot_endings ~store) ~observe_slots why ~identity request
 module For_testing = struct
-  let run ~registry ~base_path ~retain ~call ~identity request =
-    run_with ~registry ~base_path ~retain ~call ~identity request
+  let slot_endings = slot_endings
+  let run ~registry ~base_path ~asked ~retain ~call ~slot_endings why ~identity request =
+    run_with ~registry ~base_path ~asked ~retain ~call ~slot_endings why ~identity request
 end

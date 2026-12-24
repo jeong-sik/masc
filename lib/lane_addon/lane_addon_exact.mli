@@ -421,27 +421,28 @@ val read_original_execution : store:Lane_addon_store.t -> declaration_id:string 
     includes the original Store root; moving the workspace directory makes
     that proof a conflicting identity and returns [Error]. Offload the whole
     blocking scope to a system thread. *)
-type latest_original_execution =
-  | No_completed_latest
-  | Completed_latest of { attempt_ordinal : int; execution : execution_result }
+type latest_execution =
+  | Not_retained  (** The host holds no record of the request. *)
+  | Without_proof
+      (** The last attempt has no proof: none was made, or it is open, was
+          deferred before its call, or ended as unknown. *)
+  | Executed of { attempt_ordinal : int; schema : Yojson.Safe.t; execution : execution_result }
 
-val read_latest_original_execution : store:Lane_addon_store.t -> declaration_id:string ->
-  schema:Yojson.Safe.t -> request -> (latest_original_execution, string) result
-(** Strictly read the actual last original attempt and its matching host proof.
-    Delivery refusals appended after a retained final are observations of that
-    final, not later executions; their original audit entries remain intact.
-    A later unresolved or never-dispatched attempt never borrows an earlier
-    proof. Validate the complete original history and all sparse proofs before
-    returning the actual ordinal; no caller guesses it from a worker result.
-    Missing evidence remains unproven. This read performs no effect and grants
-    no retry, partition, worker delivery, Memory or ACK authority. Offload the
-    complete blocking scope in Eio contexts. *)
+val read_latest_execution : store:Lane_addon_store.t -> declaration_id:string ->
+  schema:Yojson.Safe.t -> request -> (latest_execution, string) result
+(** What the last attempt of a request did, with the receipt of its walk.
+    [schema] is the one the request was sent under. The whole original record
+    and all its proofs are validated first. A refusal to deliver a retained
+    final is not an execution, so it does not count as the last attempt. An
+    attempt without a proof never borrows an earlier one. Reads only, on the
+    calling thread. *)
 
 val read_latest_slot_observations : store:Lane_addon_store.t -> declaration_id:string ->
   schema:Yojson.Safe.t -> request -> (Exact_lane_slot_observation.t list option,string) result
-(** Validate the actual latest original execution first, then read only its
-    digest-bound passive companion. Old originals have [None]; current config,
-    another attempt or another request never fills a missing endpoint/time.
+(** Read what {!read_latest_execution} does, then only the passive companion
+    bound to the digest of that proof. Without a proof there is [None]. Old
+    originals have [None]; current config, another attempt or another request
+    never fills a missing endpoint/time.
     Diagnostic errors must not change dispatch, final delivery or domain ACK.
     Offload the whole read to a system thread in Eio contexts. *)
 val proof_directory : declaration_id:string -> string

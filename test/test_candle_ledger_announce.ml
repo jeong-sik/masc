@@ -32,7 +32,7 @@ let test_keepers_touched_names_the_moved_rows () =
     (Candle_observe.keepers_touched
        [ event (E.Payout_failed
            { goal_id = "goal"; request_id = "req"; verification_run_id = "run"
-           ; due_date = "2026-09-30" }) ])
+           ; reason = E.Unreadable_due_date "2026-09-30" }) ])
 ;;
 
 let test_ledger_appends_announce_their_keepers () =

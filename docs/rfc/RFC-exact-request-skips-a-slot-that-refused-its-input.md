@@ -14,6 +14,8 @@ related: ["exact-lane-walks-one-slot-list", "operator-quiz-lane", "host-cycle-ru
 
 이슈 #51559 의 설계다. 코드 줄 번호는 main `fe02caf20e0a` 기준이다. 인용한 줄은 main `1157fd7b7b96` 에서도 같다. L1 을 다루는 §2.1·§2.2·§2.5·§2.6·§3.1·§3.2·§3.5 는 예외다. 그 절이 인용한 일곱 파일의 줄은 L1 을 넣기 전인 main `55d2bb205b11` 기준이다. `lane_addon_exact.ml`, `server_lane_addon_exact.ml`, `exact_lane_failure.ml`, `keeper_exact_walk_receipt.ml`, `keeper_librarian_admission_parts.ml`, `keeper_memory_execution_availability.ml`, `lane-addon-host-requests.ts` 다.
 
+이 글이 `read_latest_original_execution` 이라고 부르는 읽기는 지금 `read_latest_execution` 이다. 기록이 없는 요청과 증거가 없는 시도를 나눠서 답한다.
+
 ## 0. 요약
 
 Lane Add-on exact 요청 하나가 끝나지 않고 242번 실행됐다. 실행할 때마다 같은 slot 이 같은 입력을 같은 이유로 거절했다. 그 요청의 실행 증거 파일은 915 MB 가 됐다.

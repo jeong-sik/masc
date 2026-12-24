@@ -225,12 +225,13 @@ sources = []
       let original = await (Eio.Stdenv.clock env) (fun () -> reconcile ();find_export config) in
       let grade = match Candle_grade.of_string "medium" with Some grade -> grade
         | None -> fail "fixture Grade is not valid" in
-      let intent = Candle_appraisal_intent.make
+      let question = Candle_appraisal_intent.question
         ~identity:{Candle_appraisal.goal_id="deferred-goal";request_id="deferred-payout";
           verification_run_id="deferred-proof"}
         ~prompt:"Judge the immutable deferred-tool fixture only."
         (Candle_appraisal.Grade {goal={title="Deferred tool fixture";measure=Goal_measure_fixture.measure;procedure="read the fixture"};
           grades=[grade,"Observed execution"]}) |> get in
+      let intent = Candle_appraisal_intent.attempt question 0 in
       let submit = Candle_appraisal_intent.submit_arguments intent in
       let read = Candle_appraisal_intent.read_arguments intent in
       with_bundle ~config ~meta ~net:(Eio.Stdenv.net env) ~export:original ~deny:[] (fun _bundle agent ->

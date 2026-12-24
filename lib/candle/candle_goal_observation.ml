@@ -6,6 +6,7 @@ type hold_origin = Stored | Derived_candidates
 type issue_observation = Complete_issues of Candle_payout.window_issue list
   | Snapshot_independent_issues of Candle_payout.window_issue list | Issues_unavailable
 type unattributed_reason = No_candidates | All_unrelated | No_related_keepers | Window_released
+type failure_reason = Unreadable_due_date | Judgment_refused
 type identity = { request_id : string; verification_run_id : string }
 type allocation = { keeper : string; weight : int; amount_milli : int }
 
@@ -20,7 +21,7 @@ type payout =
       }
   | Paid of { identity : identity; recorded_at : Candle_time.t; allocations : allocation list }
   | Unattributed of { identity : identity; recorded_at : Candle_time.t; reason : unattributed_reason }
-  | Payout_failed of { identity : identity }
+  | Payout_failed of { identity : identity; reason : failure_reason }
   | Inconsistent
 
 type ledger = Missing | Unavailable of unavailable | Observed of payout
@@ -113,7 +114,11 @@ let project ~goal_id events =
   match Candle_payout.state ~goal_id events with
   | Candle_payout.No_obligation -> No_recorded_obligation
   | Waiting waiting -> payout_waiting events waiting
-  | Failed waiting -> Payout_failed { identity = identity waiting }
+  | Failed (waiting, reason) ->
+    let reason = match reason with
+      | Candle_event.Unreadable_due_date _ -> Unreadable_due_date
+      | Candle_event.Judgment_refused _ -> Judgment_refused in
+    Payout_failed { identity = identity waiting; reason }
   | Settled -> Option.value ~default:Inconsistent (settlement ~goal_id events)
 ;;
 
@@ -126,6 +131,11 @@ let snapshot_text = function
   | Snapshot_matching -> "matching"
   | Snapshot_missing -> "missing"
   | Snapshot_conflicting -> "conflicting"
+;;
+
+let failure_reason_text = function
+  | Unreadable_due_date -> "recorded_unreadable_due_date"
+  | Judgment_refused -> "recorded_judgment_refused"
 ;;
 
 let issue_json = function
@@ -166,8 +176,8 @@ let payout_json = function
   | Unattributed {identity; recorded_at; reason} ->
     `Assoc (["state", `String "unattributed"; "recorded_at", `String (Candle_time.to_rfc3339 recorded_at);
              "reason", `String (match reason with No_candidates -> "no_candidates" | All_unrelated -> "all_unrelated" | No_related_keepers -> "no_related_keepers" | Window_released -> "window_released")] @ identity_fields identity)
-  | Payout_failed {identity} ->
-    `Assoc (["state", `String "payout_failed"; "reason", `String "recorded_unreadable_due_date"] @ identity_fields identity)
+  | Payout_failed {identity; reason} ->
+    `Assoc (["state", `String "payout_failed"; "reason", `String (failure_reason_text reason)] @ identity_fields identity)
   | Inconsistent -> `Assoc ["state", `String "inconsistent"]
 ;;
 
@@ -307,7 +317,10 @@ let of_yojson ~goal_id json =
          Ok (Unattributed {identity; recorded_at; reason})
        | Some (`String "payout_failed") ->
          let* entries, identity = with_identity ["reason"] json in
-         (match get "reason" entries with `String "recorded_unreadable_due_date" -> Ok (Payout_failed {identity}) | _ -> invalid ())
+         let* reason = match get "reason" entries with
+           | `String "recorded_unreadable_due_date" -> Ok Unreadable_due_date
+           | `String "recorded_judgment_refused" -> Ok Judgment_refused | _ -> invalid () in
+         Ok (Payout_failed {identity; reason})
        | _ -> invalid ())
     | _ -> invalid () in
   let* root = fields ["schema"; "goal_id"; "config"; "ledger"; "execution"] json in

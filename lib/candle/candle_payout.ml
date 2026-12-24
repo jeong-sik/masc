@@ -1,5 +1,7 @@
 (* See candle_payout.mli. *)
 
+module Laws = Candle_payout_laws
+
 type waiting =
   { goal_id : string
   ; request_id : string
@@ -8,11 +10,13 @@ type waiting =
   ; confirmed_at : Candle_time.t
   }
 
-type state =
+type ('owed, 'reason) payout = ('owed, 'reason) Laws.payout =
   | No_obligation
-  | Waiting of waiting
-  | Failed of waiting
+  | Waiting of 'owed
+  | Failed of 'owed * 'reason
   | Settled
+
+type state = (waiting, Candle_event.payout_failure) payout
 
 type pass =
   { goal_created_at : Candle_time.t
@@ -43,57 +47,43 @@ type held_window =
   ; task_keepers : (string * Candle_event.keeper_observation) list
   }
 
-let is_settled ~goal_id events =
-  List.exists
+(* The rows that move the payout of one Goal, in file order. A run is named by
+   its verification request and its verifier run. *)
+let payout_rows ~goal_id events =
+  List.filter_map
     (fun (event : Candle_event.t) ->
-       match event.body with
-       | Candle_event.Unattributed unattributed -> String.equal unattributed.goal_id goal_id
-       | Candle_event.Paid p -> String.equal p.identity.goal_id goal_id
-       | Candle_event.Half_life_set _ | Candle_event.Equipped _ | Candle_event.Purchased _ | Candle_event.Granted _ | Candle_event.Gifted _ | Candle_event.Gifted_item _ | Candle_event.Payout_failed _ -> false
-       | Candle_event.Snapshot _ | Candle_event.Payout_owed _ | Candle_event.Candidates _ | Candle_event.Candidates_fenced _
-       | Candle_event.Candidate_window_held _ | Candle_event.Candidate_window_released _ ->
-         false)
-    events
-;;
-
-let last_owed ~goal_id events =
-  List.fold_left
-    (fun last (event : Candle_event.t) ->
        match event.body with
        | Candle_event.Payout_owed owed when String.equal owed.goal_id goal_id ->
          Some
-           { goal_id
-           ; request_id = owed.request_id
-           ; verification_run_id = owed.verification_run_id
-           ; passed_at = owed.passed_at
-           ; confirmed_at = owed.confirmed_at
-           }
-       | Candle_event.Payout_owed _
-       | Candle_event.Snapshot _
-       | Candle_event.Candidates _ | Candle_event.Candidates_fenced _
+           (Laws.Owed
+              { goal_id
+              ; request_id = owed.request_id
+              ; verification_run_id = owed.verification_run_id
+              ; passed_at = owed.passed_at
+              ; confirmed_at = owed.confirmed_at
+              })
+       | Candle_event.Paid p when String.equal p.identity.goal_id goal_id ->
+         Some (Laws.Ended (p.identity.request_id, p.identity.verification_run_id))
+       | Candle_event.Unattributed u when String.equal u.goal_id goal_id ->
+         Some (Laws.Ended (u.request_id, u.verification_run_id))
+       | Candle_event.Payout_failed f when String.equal f.goal_id goal_id ->
+         Some (Laws.Given_up ((f.request_id, f.verification_run_id), f.reason))
+       | Candle_event.Payout_owed _ | Candle_event.Paid _ | Candle_event.Unattributed _
+       | Candle_event.Payout_failed _
+       | Candle_event.Snapshot _ | Candle_event.Candidates _ | Candle_event.Candidates_fenced _
        | Candle_event.Candidate_window_held _ | Candle_event.Candidate_window_released _
-       | Candle_event.Unattributed _ | Candle_event.Paid _ | Candle_event.Half_life_set _ | Candle_event.Equipped _ | Candle_event.Purchased _ | Candle_event.Granted _ | Candle_event.Gifted _ | Candle_event.Gifted_item _ | Candle_event.Payout_failed _ -> last)
-    None
+       | Candle_event.Half_life_set _ | Candle_event.Equipped _ | Candle_event.Purchased _
+       | Candle_event.Granted _ | Candle_event.Gifted _ | Candle_event.Gifted_item _ -> None)
     events
 ;;
 
-let failed_run ~goal_id ~request_id ~verification_run_id events =
-  List.exists (fun (event : Candle_event.t) -> match event.body with
-    | Candle_event.Payout_failed f -> f.goal_id = goal_id && f.request_id = request_id
-        && f.verification_run_id = verification_run_id
-    | Candle_event.Snapshot _ | Candle_event.Payout_owed _ | Candle_event.Candidates _ | Candle_event.Candidates_fenced _
-    | Candle_event.Candidate_window_held _ | Candle_event.Candidate_window_released _
-    | Candle_event.Unattributed _ | Candle_event.Paid _ | Candle_event.Half_life_set _ | Candle_event.Equipped _ | Candle_event.Purchased _ | Candle_event.Granted _ | Candle_event.Gifted _ | Candle_event.Gifted_item _ -> false) events
+let run_of (waiting : waiting) = waiting.request_id, waiting.verification_run_id
 
-let state ~goal_id events =
-  if is_settled ~goal_id events
-  then Settled
-  else (
-    match last_owed ~goal_id events with
-    | Some owed when failed_run ~goal_id ~request_id:owed.request_id ~verification_run_id:owed.verification_run_id events -> Failed owed
-    | Some owed -> Waiting owed
-    | None -> No_obligation)
+let same_run (request_id, verification_run_id) (request_id', verification_run_id') =
+  String.equal request_id request_id' && String.equal verification_run_id verification_run_id'
 ;;
+
+let state ~goal_id events = Laws.stands run_of same_run (payout_rows ~goal_id events)
 
 (* The pass a Snapshot fixed for this Goal, request and verifier run. A time
    is evidence about a run, not its identity: distinct runs can share a second. *)
@@ -121,12 +111,14 @@ let find_pass ~goal_id ~request_id ~verification_run_id ~passed_at events =
     events
 ;;
 
+let may_owe ~goal_id ~request_id ~verification_run_id events =
+  Laws.may_owe run_of same_run (payout_rows ~goal_id events) (request_id, verification_run_id)
+;;
+
 let owed_pass ~goal_id ~request_id ~verification_run_id ~passed_at events =
-  match state ~goal_id events with
-  | Waiting _ | Settled -> None
-  | (No_obligation | Failed _) when failed_run ~goal_id ~request_id ~verification_run_id events -> None
-  | No_obligation | Failed _ ->
-    Option.map fst (find_pass ~goal_id ~request_id ~verification_run_id ~passed_at events)
+  if may_owe ~goal_id ~request_id ~verification_run_id events
+  then Option.map fst (find_pass ~goal_id ~request_id ~verification_run_id ~passed_at events)
+  else None
 ;;
 
 let pass_of (waiting : waiting) events =
@@ -335,11 +327,12 @@ let is_candidate ~goal_created_at ~confirmed_at = function
   | Candle_event.Found_uncertain _ | Candle_event.Deleted | Candle_event.Unobserved -> false
 ;;
 
-(* Which eligibility rule judges the candidate list of a stored [Candidates]
-   row. A new settlement is held to today's window ([Current_rules]). A
-   settlement read back from the ledger is judged against the list recorded
-   when it was written ([Recorded_rules]): that list was decided under the rules
-   of its time, and re-deciding it under a later rule would make one old row
+(* Whether a row is about to be written ([Current_rules]) or was read back from
+   the ledger ([Recorded_rules]). A new settlement is held to today's window for
+   its candidate list, and a new obligation asks whether the Goal may owe it. A
+   stored settlement is judged against the list recorded when it was written, and
+   a stored obligation is not asked again: both were decided under the rules of
+   their time, and re-deciding them under a later rule would make one old row
    unreadable for every Goal. *)
 type rules =
   | Current_rules
@@ -473,8 +466,12 @@ let validate_settlement_under ~rules (waiting : waiting) events body =
        (* decided above, without durable candidates *)
        Error "window_released closure is decided without durable candidates")
   | Candle_event.Payout_failed f when matches f.goal_id f.request_id f.verification_run_id ->
-    if pass.due_date = Some f.due_date then Ok ()
-    else Error "failed due date differs from the confirmed Snapshot"
+    (match f.reason with
+     | Candle_event.Unreadable_due_date due_date ->
+       if pass.due_date = Some due_date then Ok ()
+       else Error "failed due date differs from the confirmed Snapshot"
+     | Candle_event.Judgment_refused {appraisal_id = _} ->
+       if keepers = [] then Error "a payout with no candidate keeper asks for no judgment" else Ok ())
     | Candle_event.Paid _ | Candle_event.Unattributed _ | Candle_event.Half_life_set _ | Candle_event.Equipped _ | Candle_event.Purchased _ | Candle_event.Granted _ | Candle_event.Gifted _ | Candle_event.Gifted_item _ | Candle_event.Payout_failed _
     | Candle_event.Snapshot _ | Candle_event.Payout_owed _ | Candle_event.Candidates _ | Candle_event.Candidates_fenced _
     | Candle_event.Candidate_window_held _ | Candle_event.Candidate_window_released _ ->
@@ -531,10 +528,17 @@ let validate_under ~rules events body =
     && String.equal waiting.verification_run_id verification_run_id in
   match body with
   | Candle_event.Payout_owed owed ->
-    (match state ~goal_id:owed.goal_id events with
-     | Waiting waiting when Option.is_some (held_window_of waiting events) ->
-       Error "candidate window is held; a new payout obligation cannot replace it"
-     | Waiting _ | No_obligation | Failed _ | Settled -> Ok ())
+    (match rules with
+     | Current_rules ->
+       if may_owe ~goal_id:owed.goal_id ~request_id:owed.request_id
+            ~verification_run_id:owed.verification_run_id events
+       then Ok ()
+       else Error "a new payout obligation requires a Goal whose payout is neither open nor settled, and a run that was not given up"
+     | Recorded_rules ->
+       (match state ~goal_id:owed.goal_id events with
+        | Waiting waiting when Option.is_some (held_window_of waiting events) ->
+          Error "candidate window is held; a new payout obligation cannot replace it"
+        | Waiting _ | No_obligation | Failed _ | Settled -> Ok ()))
   | Candle_event.Candidate_window_held held ->
     (match state ~goal_id:held.goal_id events with
      | Waiting waiting when identity_matches waiting held.goal_id held.request_id held.verification_run_id ->
@@ -554,21 +558,15 @@ let validate_under ~rules events body =
      | Waiting waiting when Option.is_some (held_window_of waiting events) ->
        Error "candidate window is held"
      | Waiting _ | No_obligation | Failed _ | Settled -> Ok ())
-  | (Candle_event.Paid _ | Unattributed _ | Payout_failed _ | Snapshot _
-    | Half_life_set _ | Equipped _ | Purchased _ | Granted _ | Gifted _ | Gifted_item _) ->
-  let goal_id = match body with
-    | Candle_event.Paid p -> Some p.identity.goal_id
-    | Candle_event.Unattributed u -> Some u.goal_id
-    | Candle_event.Payout_failed f -> Some f.goal_id
-    | Candle_event.Snapshot _ | Candle_event.Payout_owed _ | Candle_event.Candidates _ | Candle_event.Candidates_fenced _
-    | Candle_event.Candidate_window_held _ | Candle_event.Candidate_window_released _
-    | Candle_event.Half_life_set _ | Candle_event.Equipped _ | Candle_event.Purchased _ | Candle_event.Granted _ | Candle_event.Gifted _ | Candle_event.Gifted_item _ -> None in
-  match goal_id with
-  | None -> Ok ()
-  | Some goal_id ->
-    match state ~goal_id events with
-    | No_obligation | Failed _ | Settled -> Error "settlement requires an open payout obligation"
-    | Waiting waiting -> validate_settlement_under ~rules waiting events body
+  | Candle_event.Paid {identity = {goal_id; request_id; verification_run_id}; _}
+  | Candle_event.Unattributed {goal_id; request_id; verification_run_id; _}
+  | Candle_event.Payout_failed {goal_id; request_id; verification_run_id; _} ->
+    (match Laws.closes run_of same_run (payout_rows ~goal_id events) (request_id, verification_run_id) with
+     | None -> Error "settlement requires the open payout obligation of the run it names"
+     | Some waiting -> validate_settlement_under ~rules waiting events body)
+  | Candle_event.Snapshot _ | Candle_event.Half_life_set _ | Candle_event.Equipped _
+  | Candle_event.Purchased _ | Candle_event.Granted _ | Candle_event.Gifted _
+  | Candle_event.Gifted_item _ -> Ok ()
 
 let validate_record events body = validate_under ~rules:Current_rules events body
 let validate_replay events body = validate_under ~rules:Recorded_rules events body

@@ -5,22 +5,33 @@
     own: the operator's confirmation wakes it, and so does the maintenance tick,
     which is how source and transport failures are tried again. Each Goal has
     at most one in-flight appraisal fiber, so a slow provider does not block
-    another Goal. A held candidate window is not appraised. Invalid responses wait for an event wake. A wake that
-    arrives while a pass runs is kept, so no pass misses it. *)
+    another Goal. A held candidate window is not appraised. A wake that arrives
+    while a pass runs is kept, so no pass misses it.
 
-val start : ?appraiser_declaration_changed:(unit -> bool) -> sw:Eio.Switch.t -> appraise:Candle_appraisal.runner -> config:Workspace_utils_backend_setup.config -> unit -> unit
-(** Starts the daemon in [sw]. A second start for the same base path is
-    refused with a log line, and so is a start for another base path while one
-    runs. The daemon stops with [sw]. A changed appraiser declaration releases
-    rejection on the next enabled pass, including a change seen in flight. *)
+    [Candle_payout_laws] says when a payout is looked at again. A rejection
+    waits for the next event. An event stays with each open payout until a call
+    has used it, and pays for one further asking of a lost judgment. *)
+
+val start : ?appraiser_declaration_changed:(unit -> bool) -> sw:Eio.Switch.t -> appraise:(Candle_payout_laws.wake -> Candle_appraisal.runner) -> config:Workspace_utils_backend_setup.config -> unit -> unit
+(** Starts the daemon in [sw], which is an event for every open payout. A second
+    start for the same base path is refused with a log line, and so is a start
+    for another base path while one runs. The daemon stops with [sw].
+    [appraise] is told whether an event or a pulse asks.
+
+    A changed payout policy is an event too, and so is each start of the
+    appraiser's worker process, which [appraiser_declaration_changed] reports.
+    That process is started for a changed declaration, and again when it ended by
+    itself, so every start asks for the lost judgments once more. The next
+    enabled pass sees both, also for a payout that is in flight. *)
 
 val wake : unit -> unit
-(** Asks the running worker for one more pass. Does nothing when none runs. *)
+(** Tells the running worker that something happened which can make an appraisal
+    come out differently, and asks for a pass. Does nothing when none runs. *)
 
 val pulse : unit -> unit
-(** Maintenance retries source/transport failures, and reconsiders rejection
-    when the supplied probe reports a changed appraiser declaration. Otherwise
-    invalid output waits for startup, confirmation or another terminal payout. *)
+(** Asks for a pass without an event. It retries source and transport failures,
+    reads attempts that have no answer yet, and lets the pass see a changed
+    policy or a started appraiser. *)
 module For_testing : sig
   val await_idle : ?goal_id:string -> unit -> unit
   (** From the worker's Eio domain, wait until queued passes have run and

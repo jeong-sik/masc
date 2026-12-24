@@ -15,6 +15,10 @@ type candle_allocation = {
   weight : int;
 }
 
+type candle_payout_failure =
+  | Candle_unreadable_due_date of string
+  | Candle_judgment_refused
+
 type candle_event_kind =
   | Candle_paid of {
       goal_id : string;
@@ -66,7 +70,7 @@ type candle_event_kind =
       observation : string;
       diagnostic_hint : string option;
     }
-  | Candle_payout_failed of { goal_id : string; due_date : string }
+  | Candle_payout_failed of { goal_id : string; failure : candle_payout_failure }
 
 type candle_event = {
   seq : int;

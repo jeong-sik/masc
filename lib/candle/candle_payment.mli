@@ -3,7 +3,7 @@
     existing receipt without applying today's rounding or allocation rules.
     The payout producer must still prove the obligation is open and its
     candidates are the same. *)
-type allocation = { keeper : string; weight : int; share_milli : int; amount_milli : int }
+type allocation = Candle_math.allocation = { keeper : string; weight : int; share_milli : int; amount_milli : int }
 type t = private {
   identity : Candle_appraisal.identity;
   grade : Candle_grade.t; total_milli : int; grade_trace : Candle_appraisal.trace;

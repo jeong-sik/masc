@@ -1,15 +1,15 @@
 (* One in-flight appraisal per Goal. Durable obligations/candidates remain in
    the ledger; these owners only coordinate scheduling inside this process. *)
-type wake_reason = Event | Pulse
+module Laws = Candle_payout_laws
 type owner = {
   waiting : Candle_payout.waiting;
   mutable in_flight : bool;
-  mutable rejected : bool;
+  mutable next : Laws.next_call;
   mutable event_queued : bool;
 }
 type runtime = {
   config : Workspace_utils_backend_setup.config;
-  appraise : Candle_appraisal.runner;
+  appraise : Laws.wake -> Candle_appraisal.runner;
   appraiser_declaration_changed : unit -> bool;
   mutable payout_policy : Candle_config.payout_policy option;
   wake : Eio.Condition.t;
@@ -22,39 +22,51 @@ type runtime = {
 }
 let active : runtime option Atomic.t = Atomic.make None
 let request_pass runtime reason =
-  (match reason with Event -> Atomic.set runtime.event true | Pulse -> ());
+  (match reason with Laws.Event -> Atomic.set runtime.event true | Laws.Pulse -> ());
   Atomic.set runtime.pending true;
   Eio.Condition.broadcast runtime.wake
 let request reason = match Atomic.get active with None -> () | Some runtime -> request_pass runtime reason
-let wake () = request Event
-let pulse () = request Pulse
+let wake () = request Laws.Event
+let pulse () = request Laws.Pulse
 let report = function
   | Candle_appraise.Settled goal_id -> Log.Candle.info "payout settled goal_id=%s" goal_id
+  | Candle_appraise.Failed {goal_id;detail} -> Log.Candle.warn "payout failed goal_id=%s: %s" goal_id detail
   | Candle_appraise.Superseded _ -> ()
   | Candle_appraise.Rejected {goal_id;detail} -> Log.Candle.warn "appraisal rejected, awaiting payout event goal_id=%s: %s" goal_id detail
+  | Candle_appraise.Asked_again {goal_id;detail} -> Log.Candle.warn "lost appraisal asked again goal_id=%s: %s" goal_id detail
   | Candle_appraise.Retry_later {goal_id;detail} -> Log.Candle.warn "appraisal pending goal_id=%s: %s" goal_id detail
-let launch ~sw runtime owner =
+(* An event that comes during a call is kept for after it: the call may have
+   read things before the event changed them. *)
+let reach owner reason =
+  if owner.in_flight then (match reason with Laws.Event -> owner.event_queued <- true | Laws.Pulse -> ())
+  else owner.next <- Laws.woken reason owner.next
+let launch ~sw runtime owner why =
   owner.in_flight <- true;
   owner.event_queued <- false;
   Eio.Fiber.fork_daemon ~sw (fun () ->
     Fun.protect ~finally:(fun () ->
       owner.in_flight <- false;
       Eio.Condition.broadcast runtime.progress) (fun () ->
-      let outcome = Candle_appraise.settle_one ~now:Time_compat.now ~appraise:runtime.appraise
+      let outcome = Candle_appraise.settle_one ~now:Time_compat.now ~appraise:(runtime.appraise why)
         ~base_path:runtime.config.base_path owner.waiting in
       report outcome;
-      (match outcome with
-       | Candle_appraise.Settled _ ->
-         Hashtbl.remove runtime.owners owner.waiting.goal_id;
-         request_pass runtime Event
-       | Candle_appraise.Superseded _ -> Hashtbl.remove runtime.owners owner.waiting.goal_id
-       | Candle_appraise.Rejected _ -> owner.rejected <- true
-       | Candle_appraise.Retry_later _ -> owner.rejected <- false);
-      (* Only an event can release semantic or execution rejection. A pulse received during
-         the call cannot turn a later rejection into an immediate retry loop. *)
-      if owner.event_queued then request_pass runtime Event);
+      (* The queued event is this payout's own. The other payouts had it when
+         it came, and a second one would have them ask again. *)
+      let still_owed how =
+        owner.next <- Laws.after_call why how owner.event_queued;
+        if owner.event_queued then request_pass runtime Laws.Pulse in
+      match outcome with
+      | Candle_appraise.Settled _ | Candle_appraise.Failed _ ->
+        Hashtbl.remove runtime.owners owner.waiting.goal_id;
+        request_pass runtime Laws.Event
+      | Candle_appraise.Superseded _ ->
+        Hashtbl.remove runtime.owners owner.waiting.goal_id;
+        if owner.event_queued then request_pass runtime Laws.Event
+      | Candle_appraise.Retry_later _ -> still_owed Laws.Nothing_new
+      | Candle_appraise.Asked_again _ -> still_owed Laws.Asked_again
+      | Candle_appraise.Rejected _ -> still_owed Laws.Rejected);
     `Stop_daemon)
-type pass_result = Scanned | Deferred of wake_reason
+type pass_result = Scanned | Deferred of Laws.wake
 
 type preparation = Ready | Retain_hold
 
@@ -76,7 +88,7 @@ let index_preparation ~reported_holds reason outcomes =
     | Wrote_candidates {goal_id} | Already_prepared {goal_id} ->
       Hashtbl.replace by_goal goal_id Ready;
       reason
-    | Wrote_unattributed _ -> Event
+    | Wrote_unattributed _ -> Laws.Event
     | Superseded _ | Waiting_task _ -> reason) reason outcomes in
   Hashtbl.filter_map_inplace (fun goal_id issues ->
     match Hashtbl.find_opt by_goal goal_id with
@@ -108,9 +120,7 @@ let pass ~sw runtime reason =
     (* Retain recovery on each existing owner before fallible ledger reads.
        An in-flight refusal must not consume a changed declaration's event. *)
     if policy_changed || declaration_changed then
-      Hashtbl.iter (fun _ owner ->
-        if owner.in_flight then owner.event_queued <- true
-        else owner.rejected <- false) runtime.owners;
+      Hashtbl.iter (fun _ owner -> reach owner Laws.Event) runtime.owners;
     match Candle_appraise.pending ~base_path:runtime.config.base_path with
     | Error detail ->
       Log.Candle.warn "payout pass could not read ledger: %s" detail;
@@ -121,20 +131,20 @@ let pass ~sw runtime reason =
         let owner = match Hashtbl.find_opt runtime.owners w.goal_id with
           | Some owner when owner.in_flight || owner.waiting=w -> owner
           | Some _ | None ->
-            let owner = {waiting=w;in_flight=false;rejected=false;event_queued=false} in
+            let owner = {waiting=w;in_flight=false;next=Laws.Call reason;event_queued=false} in
             Hashtbl.replace runtime.owners w.goal_id owner; owner in
-        if owner.in_flight then (match reason with Event -> owner.event_queued <- true | Pulse -> ())
-        else (
-          (* An event releases a rejection even if this pass cannot prepare the
-             Goal. A later pulse may then dispatch after its source recovers. *)
-          (match reason with Event -> owner.rejected <- false | Pulse -> ());
-          if not owner.rejected && Hashtbl.find_opt preparation w.goal_id = Some Ready then
-            launch ~sw runtime owner)) waiting;
+        (* An event reaches the payout even if this pass cannot prepare the
+           Goal. A later pulse may then dispatch after its source recovers. *)
+        reach owner reason;
+        if not owner.in_flight && Hashtbl.find_opt preparation w.goal_id = Some Ready then
+          match owner.next with
+          | Laws.Call why -> launch ~sw runtime owner why
+          | Laws.Wait_for_an_event -> ()) waiting;
       Scanned
 let run ~sw runtime : [ `Stop_daemon ] =
   Eio.Condition.loop_no_mutex runtime.wake (fun () ->
     if Atomic.exchange runtime.pending false then (
-      let reason = if Atomic.exchange runtime.event false then Event else Pulse in
+      let reason = if Atomic.exchange runtime.event false then Laws.Event else Laws.Pulse in
       runtime.scanning <- true;
       Fun.protect ~finally:(fun () ->
         runtime.scanning <- false;
@@ -146,12 +156,12 @@ let run ~sw runtime : [ `Stop_daemon ] =
             Log.Candle.error "payout scheduling failed: %s" (Printexc.to_string exn);
             Deferred reason in
         match outcome with
-        | Deferred Event ->
+        | Deferred Laws.Event ->
           (* Retain the event without scheduling another immediate pass. A later
              pulse can resume it once availability or the authoritative read
              recovers; a rejected owner must not lose its explicit retry. *)
           Atomic.set runtime.event true
-        | Scanned | Deferred Pulse -> ()));
+        | Scanned | Deferred Laws.Pulse -> ()));
     None)
 let start ?(appraiser_declaration_changed = fun () -> false)
     ~sw ~appraise ~(config : Workspace_utils_backend_setup.config) () =

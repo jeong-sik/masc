@@ -1509,14 +1509,13 @@ let materialize_provider_binding ~construction cfg binding =
   materialize_provider_binding_with ~person_account:None ~construction cfg binding
 ;;
 
-(* The official-client executions spawn the path
-   {!Runtime_official_cli_install.locate} finds for the configured command:
-   on PATH as the shell finds it, else in the vendor installer's directory
-   when the command is the client's own name. Found here, at materialization,
-   for the seed's [command = "claude"] and the wizard's stored path alike; a
-   client nowhere at that time is spawned as configured and the spawn names
-   it. Before this the runtime spawned the configured name through PATH
-   alone, so a shell without ~/.local/bin on PATH -- the one the installer was
+(* An execution keeps the command of an official client as it is declared, the
+   seed's [command = "codex"] and the wizard's stored path alike. Each start
+   looks for it with {!Runtime_official_cli_install.spawn_path}: on PATH as the
+   shell finds it, else in the vendor installer's directory when the command is
+   the client's own name. Nothing reads the settings again when a client is
+   installed or moved, so a path that was found here would go stale. Through
+   PATH alone, a shell without ~/.local/bin on PATH -- the one the installer was
    run from -- could pick the client in the wizard and then fail to start it
    (masc #37747). *)
 let validate_codex_provider (provider : Runtime_schema.provider) =
@@ -1540,11 +1539,6 @@ let validate_codex_provider (provider : Runtime_schema.provider) =
      | None -> Ok command)
 ;;
 
-let official_cli_path client ~command =
-  Runtime_official_cli_install.spawn_path client ~command
-  |> Result.map_error Runtime_official_cli_install.path_error_message
-;;
-
 (* The account keeps its runtimes: the table names what they are of, and only
    their own calls are refused. *)
 let seal_unread_account ~client ~key_file (provider : Runtime_schema.provider) why =
@@ -1564,7 +1558,6 @@ let codex_app_server_execution (provider : Runtime_schema.provider)
     (spec : Runtime_schema.model_spec) : (Runtime_execution.t, string) result =
   let open Result.Syntax in
   let* command = validate_codex_provider provider in
-  let* cli_path = official_cli_path Codex ~command in
   let* account_home =
     match
       Runtime_official_account.capture_home ~client:Codex ~declaration:provider.account_home
@@ -1580,7 +1573,7 @@ let codex_app_server_execution (provider : Runtime_schema.provider)
   in
   Ok
     (Runtime_execution.Codex_app_server
-       { cli_path
+       { cli_path = command
        ; account_home
        ; model = Some spec.api_name
        ; timeout_s = Env_config_runtime.Official_clients.admission_timeout_sec ()
@@ -1597,11 +1590,10 @@ let codex_app_server_person_execution
   =
   let open Result.Syntax in
   let* command = validate_codex_provider provider in
-  let* cli_path = official_cli_path Codex ~command in
   let* home = Runtime_account_home.of_string account_home in
   Ok
     (Runtime_execution.Codex_app_server
-       { cli_path
+       { cli_path = command
        ; account_home =
            Runtime_account_access.seal_person
              ~client:Codex
@@ -1643,9 +1635,9 @@ let validate_claude_provider (provider : Runtime_schema.provider) =
      | Some (Runtime_schema.File path) -> Ok (command, Key_file path))
 ;;
 
-let claude_code_execution_of ~cli_path ~account_home ~(spec : Runtime_schema.model_spec) =
+let claude_code_execution_of ~command ~account_home ~(spec : Runtime_schema.model_spec) =
   Runtime_execution.Claude_code
-    { cli_path
+    { cli_path = command
     ; account_home
     ; model = Some spec.api_name
     ; timeout_s = Env_config_runtime.Official_clients.admission_timeout_sec ()
@@ -1656,11 +1648,10 @@ let claude_code_execution (provider : Runtime_schema.provider)
     (spec : Runtime_schema.model_spec) : (Runtime_execution.t, string) result =
   let open Result.Syntax in
   let* command, credential = validate_claude_provider provider in
-  let* cli_path = official_cli_path Claude ~command in
   match credential with
   | No_claude_credential ->
     let* captured = Runtime_official_account.capture ~client:Claude_code ~declaration:provider.account_home in
-    Ok (claude_code_execution_of ~cli_path ~account_home:(Runtime_account_access.seal captured) ~spec)
+    Ok (claude_code_execution_of ~command ~account_home:(Runtime_account_access.seal captured) ~spec)
   | Key_file path ->
     (* The key goes the way of the declaration of the provider (RFC
        a-persons-api-key-is-their-own-provider-account 3.4): read by the
@@ -1675,7 +1666,7 @@ let claude_code_execution (provider : Runtime_schema.provider)
          ~key_file:path
      with
      | Ok captured ->
-       Ok (claude_code_execution_of ~cli_path ~account_home:(Runtime_account_access.seal captured) ~spec)
+       Ok (claude_code_execution_of ~command ~account_home:(Runtime_account_access.seal captured) ~spec)
      | Error (Runtime_official_account.Key_not_read error) ->
        let+ account_home =
          seal_unread_account
@@ -1684,7 +1675,7 @@ let claude_code_execution (provider : Runtime_schema.provider)
            provider
            (Runtime_account_fault.Key_file error)
        in
-       claude_code_execution_of ~cli_path ~account_home ~spec
+       claude_code_execution_of ~command ~account_home ~spec
      | Error (Runtime_official_account.Key_not_captured detail) -> Error detail)
 ;;
 
@@ -1706,7 +1697,6 @@ let claude_code_person_execution
           credentials in runtime configuration"
          provider.id)
   | No_claude_credential ->
-    let* cli_path = official_cli_path Claude ~command in
     let* home = Runtime_account_home.of_string account_home in
     let account_home =
       Runtime_account_access.seal_person
@@ -1715,7 +1705,7 @@ let claude_code_person_execution
         ~integration_id
         ~account_home:home
     in
-    Ok (claude_code_execution_of ~cli_path ~account_home ~spec)
+    Ok (claude_code_execution_of ~command ~account_home ~spec)
 ;;
 
 let acp_execution (provider : Runtime_schema.provider)
@@ -1730,12 +1720,9 @@ let acp_execution (provider : Runtime_schema.provider)
     Error (Printf.sprintf "provider %S declares an empty ACP CLI command" provider.id)
   | Cli command ->
     let make_acp_execution (options : Runtime_schema.acp_options) ~oauth_source =
-      let open Result.Syntax in
-      let install_client = Runtime_acp_client.install_client_of_driver options.driver in
-      let+ cli_path = official_cli_path install_client ~command in
       Runtime_execution.Acp
         { driver = options.driver
-        ; cli_path
+        ; cli_path = command
         ; args = options.args
         ; strip_env = options.strip_env
         ; skills_dirs = options.skills_dirs
@@ -1764,8 +1751,8 @@ let acp_execution (provider : Runtime_schema.provider)
             "provider %S uses protocol acp with a relative credential path %S"
             provider.id
             path)
-     | Some options, Some (File path) -> make_acp_execution options ~oauth_source:(Some path)
-     | Some options, None -> make_acp_execution options ~oauth_source:None)
+     | Some options, Some (File path) -> Ok (make_acp_execution options ~oauth_source:(Some path))
+     | Some options, None -> Ok (make_acp_execution options ~oauth_source:None))
 ;;
 
 let refuse_anthropic_thinking_control_on_official_client

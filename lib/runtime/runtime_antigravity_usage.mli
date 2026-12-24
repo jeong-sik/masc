@@ -49,7 +49,8 @@ val read
   -> cli_path:string
   -> oauth_source:string
   -> (Runtime_provider_usage_window.report, error) result
-(** Prepare a disposable HOME from [oauth_source], check the CLI version, run
-    [/usage], and decode its JSON with
+(** Look for the client command [cli_path] as a turn does, prepare a disposable
+    HOME from [oauth_source], check the version, run [/usage], and decode its
+    JSON with
     {!Runtime_provider_usage_window.decode_antigravity_usage}. Nothing is
     recorded here. *)

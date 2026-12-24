@@ -10,7 +10,7 @@ val source_url : client -> string
 (** {1 Where a client runs from}
 
     One lookup for the official clients. The runtime spawns what it
-    answers ({!Runtime_adapter}), the vendor installer checks its result with
+    answers at each start, the vendor installer checks its result with
     it, and the setup wizard shows and stores it ([masc runtime-client-path]),
     so the list, the selection, the verification and the turn agree on
     whether a client is there (masc #37747). *)
@@ -42,6 +42,10 @@ val locate : client -> command:string -> string option
 
 (** {!locate} for the client's own name. *)
 val executable : client -> string option
+
+val finder : unit -> client -> command:string -> bool
+(** Whether {!locate} finds it. Make one for each view: it looks for each command
+    once, and does not see a program that is installed or removed after that. *)
 
 (** What to spawn for a configured [command]. A path is anchored to the lookup
     cwd so a later workspace cannot redirect it. A bare command with no match

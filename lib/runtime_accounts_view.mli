@@ -32,8 +32,11 @@ type account =
             document. Empty for an account that only reported usage. *)
   ; credential_state : Runtime_credential_state.t
         (** The best state among the runtimes sharing the account. *)
+  ; home_unread : bool
+        (** {!Runtime_credential_state.home_unread} of any of them. *)
   ; declared_credential : Runtime_standing.declared_credential
-        (** [credential_state] as [standing] is read against it. *)
+        (** [credential_state], and whether the program of its client is here, as
+            [standing] is read against them. *)
   ; providers : provider_ref list
   ; usage : Runtime_provider_usage_window.scope_state
   ; standing : Runtime_standing.standing option

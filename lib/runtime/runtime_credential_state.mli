@@ -31,10 +31,24 @@ val is_operator_ready : t -> bool
     without a person's per-turn credential: {!Configured}, {!Not_required}, or
     {!Client_managed}. *)
 
-val for_standing : t -> Runtime_instance.t list -> Runtime_standing.declared_credential
+val home_unread : Runtime_instance.t -> bool
+(** MASC cannot use the [config.toml] in the client home of the runtime. *)
+
+val look_for_programs : unit -> Runtime_instance.t -> bool
+(** Whether the program a call of the runtime starts is on this computer, as
+    {!Runtime_official_cli_install.locate} finds it. A runtime called over HTTP
+    starts none. Make one for each view: it looks for each program once, and does
+    not see one that is installed or removed after that. *)
+
+val for_standing :
+  finds_program:(Runtime_instance.t -> bool) ->
+  t ->
+  Runtime_instance.t list ->
+  Runtime_standing.declared_credential
 (** The state as the standing of the account of these runtimes takes it. An
     account whose home cannot be used is [Client_managed] here and has
-    [No_login] there. *)
+    [No_login] there. One none of whose runtimes finds its program has
+    [No_program], whatever its key or its login is. *)
 
 val why_not_callable : Runtime_instance.t -> string option
 (** Why a request to the runtime could only be refused, in words that name no

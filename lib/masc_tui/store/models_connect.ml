@@ -29,11 +29,9 @@ type own = {
 type page = Choosing of choosing | Placing of placing | Own of own
 
 type t =
-  | Reading
+  | Reading of string option
   | Unread of Say.t
   | Open of { connections : Connections.t; page : page }
-
-let read connections = Open { connections; page = Choosing { query = ""; cursor = 0 } }
 
 (* {1 What there is} *)
 
@@ -61,6 +59,16 @@ let items (connections : Connections.t) ~query =
       connections.connectable
   in
   List.filter (fun item -> Models_words.matches ~query (words item)) (here @ every)
+
+let read ?service connections =
+  let is_it = function
+    | Known (Listed { name; _ }) -> Option.equal String.equal service (Some name)
+    | Known (Here _) | Own_server _ -> false
+  in
+  let cursor =
+    Option.value ~default:0 (List.find_index is_it (items connections ~query:""))
+  in
+  Open { connections; page = Choosing { query = ""; cursor } }
 
 let clamp ~last value = Int.max 0 (Int.min last value)
 
@@ -101,6 +109,7 @@ type next =
   | Signs_in of Models_entry.fresh
   | Not_here of { label : string; page : string option }
   | Only_one of string
+  | Misdirected of { service : Connections.service; account : string }
   | Already_here
 
 let way_in (source : Connections.source) : Wire_models_write.way_in =
@@ -146,11 +155,12 @@ let to_place (settings : Wire_models.t) connections known =
 
 let next settings connections from = function
   | Own_server _ -> Page (Own { from; address = ""; label = ""; key = ""; field = Address })
-  | Known (Listed { takes_another = false; way; name; _ }) -> (
-      match way with
-      | Open -> Already_here
-      | Login | Terminal _ | Key -> Only_one name)
   | Known (Listed { installed = Some false; label; page; _ }) -> Not_here { label; page }
+  | Known (Listed ({ takes_another = false; way; name; _ } as service)) -> (
+      match way, service.misdirected_accounts with
+      | Open, _ -> Already_here
+      | (Login | Terminal _ | Key), account :: _ -> Misdirected { service; account }
+      | (Login | Terminal _ | Key), [] -> Only_one name)
   | Known ((Here _ | Listed _) as known) -> (
       match to_place settings connections known with
       | Some model ->
@@ -240,7 +250,7 @@ let key_page settings connections account =
 
 let takes_text = function
   | Open { page = Choosing _ | Own _; _ } -> true
-  | Open { page = Placing _; _ } | Reading | Unread _ -> false
+  | Open { page = Placing _; _ } | Reading _ | Unread _ -> false
 
 let write change = function
   | Open { connections; page = Choosing { query; _ } } ->
@@ -253,7 +263,7 @@ let write change = function
         | Key -> { own with key = change own.key }
       in
       Open { connections; page = Own own }
-  | (Open { page = Placing _; _ } | Reading | Unread _) as t -> t
+  | (Open { page = Placing _; _ } | Reading _ | Unread _) as t -> t
 
 let type_text more = write (fun text -> text ^ more)
 let backspace = write Models_words.without_last
@@ -263,7 +273,7 @@ let paste text t =
   match t with
   | Open { page = Own { field = Key; _ }; _ } -> write (fun _ -> text) t
   | Open { page = Choosing _ | Placing _ | Own { field = Address | Label; _ }; _ }
-  | Reading | Unread _ ->
+  | Reading _ | Unread _ ->
       type_text text t
 
 let move settings by = function
@@ -273,7 +283,7 @@ let move settings by = function
   | Open { connections; page = Placing placing } ->
       let chosen = Models_pick.move Fun.id by placing.chosen (places settings) in
       Open { connections; page = Placing { placing with chosen } }
-  | (Open { page = Own _; _ } | Reading | Unread _) as t -> t
+  | (Open { page = Own _; _ } | Reading _ | Unread _) as t -> t
 
 (* The one [by] places on, going around. *)
 let turned by is_now choices =
@@ -289,16 +299,16 @@ let turn_model by = function
       match turned by is_now (models connections placing) with
       | None -> t
       | Some model -> Open { connections; page = Placing { placing with model } })
-  | (Open { page = Choosing _ | Own _; _ } | Reading | Unread _) as t -> t
+  | (Open { page = Choosing _ | Own _; _ } | Reading _ | Unread _) as t -> t
 
 let on_field field = function
   | Open { connections; page = Own own } ->
       Open { connections; page = Own { own with field } }
-  | (Open { page = Choosing _ | Placing _; _ } | Reading | Unread _) as t -> t
+  | (Open { page = Choosing _ | Placing _; _ } | Reading _ | Unread _) as t -> t
 
 let turn_field by = function
   | Open { page = Own own; _ } as t ->
       Option.fold ~none:t
         ~some:(fun field -> on_field field t)
         (turned by (fun field -> field = own.field) [ Address; Label; Key ])
-  | (Open { page = Choosing _ | Placing _; _ } | Reading | Unread _) as t -> t
+  | (Open { page = Choosing _ | Placing _; _ } | Reading _ | Unread _) as t -> t

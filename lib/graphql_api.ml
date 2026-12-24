@@ -10695,6 +10695,7 @@ let runtime_standing_cause_name = function
   | Runtime_standing_laws.Cause_connection -> "CONNECTION"
   | Runtime_standing_laws.Cause_request -> "REQUEST"
   | Runtime_standing_laws.Cause_key_missing -> "KEY_MISSING"
+  | Runtime_standing_laws.Cause_program_missing -> "PROGRAM_MISSING"
 
 let runtime_standing_cause_typ =
   Schema.enum "RuntimeStandingCause"
@@ -16328,8 +16329,8 @@ let execution =
           | Error msg -> Error msg
           | Ok live ->
               (* Reads the runtime snapshot and the quota cells held in
-                 memory, and lists the keeper directory, as the REST
-                 builder does. *)
+                 memory, looks for each program of a client once, and lists
+                 the keeper directory, as the REST builder does. *)
               Ok
                 { rr_generated_at = Masc_domain.now_iso ()
                 ; rr_view =
@@ -16449,8 +16450,9 @@ let execution =
           | Error msg -> Error msg
           | Ok _live ->
               (* Reads the runtime snapshot, the quota cells and the usage
-                 table held in memory, as the REST route does: no file is
-                 read, so this does not go to the I/O pool. *)
+                 table held in memory, as the REST route does. No file is
+                 read. Each program of a client is looked for once, by its
+                 path, so this does not go to the I/O pool. *)
               let view = Runtime_accounts_view.load ~now:(Time_compat.now ()) in
               Ok
                 (List.map

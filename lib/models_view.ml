@@ -129,13 +129,19 @@ type path =
   | Callable
   | Held_until of float
   | Needs_a_person
-    (** It is called and refused, until someone gives the account a key, logs it
-        in or pays for it. The walk goes on to the next one. *)
+    (** It is called and refused, until someone installs its program, gives the
+        account a key, logs it in or pays for it. The walk goes on to the next
+        one. *)
 
 let path_of ~now (runtime : Runtime_instance.t) (standing : Standing.standing) =
   match standing.st_state, standing.st_cause with
   | ( Laws.Blocked_account
-    , Some (Laws.Cause_key_missing | Cause_credential | Cause_payment | Cause_request) ) ->
+    , Some
+        ( Laws.Cause_program_missing
+        | Cause_key_missing
+        | Cause_credential
+        | Cause_payment
+        | Cause_request ) ) ->
     Needs_a_person
   | ( Blocked_account
     , (Some (Cause_rate | Cause_window | Cause_provider | Cause_connection) | None) )
@@ -159,13 +165,15 @@ type reading =
 
 let read_runtimes ~now runtimes =
   let read = Standing.reader ~now ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec in
+  let finds_program = Runtime_credential_state.look_for_programs () in
   let readings = Hashtbl.create (List.length runtimes) in
   List.iter
     (fun (runtime : Runtime_instance.t) ->
        let reading =
          read
            ~credential:
-             Runtime_credential_state.(for_standing (of_runtime runtime) [ runtime ])
+             Runtime_credential_state.(
+               for_standing ~finds_program (of_runtime runtime) [ runtime ])
            ~scope:(Runtime_instance.quota_scope_of_runtime runtime)
            runtime.candidate_backpressure
        in

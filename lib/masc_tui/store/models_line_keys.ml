@@ -114,7 +114,7 @@ let account settings name =
       let has_to_get_in =
         match Models_standing.wants service account with
         | Some (New_login | New_key) -> true
-        | Some Its_environment | None -> false
+        | Some Its_environment | None -> Models_standing.has_no_program account
       in
       (* A model server that nobody signs in to has nothing to get into, unless
          it turns out to want a key. Only its list of models says so then, and

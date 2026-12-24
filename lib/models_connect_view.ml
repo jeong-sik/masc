@@ -37,6 +37,7 @@ type connectable =
   ; billing : Accounts.billing
   ; by : by
   ; installed : bool option
+  ; misdirected_accounts : string list
   ; signed_in : bool option
   ; page : string option
   ; connected : int
@@ -49,8 +50,6 @@ type t =
   { found : found list
   ; services : connectable list
   }
-
-let is_installed client = Option.is_some (Install.executable client)
 
 (* --- What is here already --- *)
 
@@ -86,7 +85,7 @@ type own_login =
       (** The client is not installed, or keeps its login where or in a shape
           masc cannot read. *)
 
-let own_login config logins (service : Services.t) =
+let own_login ~is_installed config logins (service : Services.t) =
   match Client.official_client service.service with
   | Some client when is_installed client ->
     account_of config service Unstated
@@ -125,7 +124,7 @@ let service_of_home : Runtime_account_home_layout.client -> Runtime_service.t = 
   | Claude_home -> Claude_code
 ;;
 
-let kept_logins ~base_path config logins =
+let kept_logins ~is_installed ~base_path config logins =
   match
     Homes.list
       ~runtime_root:(Common.masc_dir_from_base_path ~base_path)
@@ -226,14 +225,47 @@ let local_server config (service : Services.t) =
 (* --- What can be connected --- *)
 
 let accounts_of (config : Runtime_schema.config) answers_for =
-  List.length
-    (List.filter
-       (fun account -> answers_for (Runtime_schema.service_of_provider account))
-       config.providers)
+  List.filter
+    (fun account -> answers_for (Runtime_schema.service_of_provider account))
+    config.providers
 ;;
 
-let connectable (config : Runtime_schema.config) snapshot (row : Services.t) own_login =
+(* A start goes by the command of the account, which is not always the name of
+   the client. *)
+let with_its_program (is_here : Install.client -> command:string -> bool) client accounts =
+  List.filter_map
+    (fun (account : Runtime_schema.provider) ->
+       match account.transport with
+       | Cli command -> Some (account, is_here client ~command)
+       | Http _ -> None)
+    accounts
+;;
+
+let connectable
+      (is_here : Install.client -> command:string -> bool)
+      (config : Runtime_schema.config)
+      snapshot
+      (row : Services.t)
+      own_login
+  =
   let client = Client.official_client row.service in
+  let accounts = accounts_of config (Runtime_service.equal row.service) in
+  let programs =
+    Option.fold
+      ~none:[]
+      ~some:(fun client -> with_its_program is_here client accounts)
+      client
+  in
+  let takes_another =
+    match row.way, row.service with
+    (* What connects without a question connects once: the one login of an ACP
+       client, the server at its usual address. *)
+    | Open, _ | Login, Acp _ ->
+      (match account_of config row Unstated with
+       | Some (_, None) -> true
+       | Some (_, Some _) | None -> false)
+    | Login, (Claude_code | Codex | Http _) | Key _, _ -> true
+  in
   { service = Some row.service
   ; label = row.label
   ; billing =
@@ -248,7 +280,18 @@ let connectable (config : Runtime_schema.config) snapshot (row : Services.t) own
        | Login, (Some _ | None) -> Login
        | Key _, (Some _ | None) -> Key
        | Open, (Some _ | None) -> Nothing)
-  ; installed = Option.map is_installed client
+  ; installed =
+      (* A new account is called by the name of its client. *)
+      Option.map
+        (fun client ->
+           is_here client ~command:(Install.name client)
+           || ((not takes_another) && List.exists snd programs))
+        client
+  ; misdirected_accounts =
+      List.filter_map
+        (fun ((account : Runtime_schema.provider), has_its_program) ->
+           if account.enabled && not has_its_program then Some account.id else None)
+        programs
   ; signed_in =
       (match own_login with
        | Signed_in _ -> Some true
@@ -259,16 +302,8 @@ let connectable (config : Runtime_schema.config) snapshot (row : Services.t) own
        | Login -> Option.map Install.source_url client
        | Key { page; _ } -> Some page
        | Open -> None)
-  ; connected = accounts_of config (Runtime_service.equal row.service)
-  ; takes_another =
-      (match row.way, row.service with
-       (* What connects without a question connects once: the one login of an ACP
-          client, the server at its usual address. *)
-       | Open, _ | Login, Acp _ ->
-         (match account_of config row Unstated with
-          | Some (_, None) -> true
-          | Some (_, Some _) | None -> false)
-       | Login, (Claude_code | Codex | Http _) | Key _, _ -> true)
+  ; connected = List.length accounts
+  ; takes_another
   ; suggested = row.first_step
   ; offers = Runtime_model_offers.of_service snapshot config row.service
   }
@@ -280,9 +315,11 @@ let own_server config =
   ; billing = Local
   ; by = Address
   ; installed = None
+  ; misdirected_accounts = []
   ; signed_in = None
   ; page = None
-  ; connected = accounts_of config (fun service -> not (Accounts.in_catalog service))
+  ; connected =
+      List.length (accounts_of config (fun service -> not (Accounts.in_catalog service)))
   ; takes_another = true
   ; suggested = None
     (* It is called like OpenAI's API, which has a field for a level, and nobody
@@ -296,8 +333,10 @@ let load ~base_path (config : Runtime_schema.config) =
   let snapshot = Llm_provider.Catalog_snapshot.current () in
   let here, listed =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      let is_here = Install.finder () in
+      let is_installed client = is_here client ~command:(Install.name client) in
       let logins = Accounts.logins config.providers in
-      let own_logins = List.map (own_login config logins) services in
+      let own_logins = List.map (own_login ~is_installed config logins) services in
       let clients =
         List.filter_map
           (function
@@ -305,9 +344,9 @@ let load ~base_path (config : Runtime_schema.config) =
             | Signed_out | Unread -> None)
           own_logins
       in
-      ( each_login_once (clients @ kept_logins ~base_path config logins)
+      ( each_login_once (clients @ kept_logins ~is_installed ~base_path config logins)
         @ keys ~clients:(List.map snd clients) config services
-      , List.map2 (connectable config snapshot) services own_logins ))
+      , List.map2 (connectable is_here config snapshot) services own_logins ))
   in
   { found = here @ List.filter_map (local_server config) services
   ; services = listed @ [ own_server config ]

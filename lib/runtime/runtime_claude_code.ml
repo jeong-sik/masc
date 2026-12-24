@@ -3940,6 +3940,20 @@ let validate_process_config config =
   else Ok ()
 ;;
 
+(* A person can install the client or move it while the server runs, so it is
+   looked for at each start and not when the settings are read. A name that is
+   found nowhere stays as it is, and the start refuses it. *)
+let find_program ~command =
+  Runtime_official_cli_install.spawn_path Runtime_official_cli_install.Claude ~command
+;;
+
+let with_program config =
+  match find_program ~command:config.cli_path with
+  | Ok cli_path -> Ok { config with cli_path }
+  | Error (Runtime_official_cli_install.Working_directory_unavailable error) ->
+    Error (Spawn_refused (Process_eio.Spawn_failed { executable = config.cli_path; error }))
+;;
+
 let validate_prompt config ~session_mode ~prompt =
   let* () = validate_process_config config in
   if String.trim prompt = ""
@@ -3993,6 +4007,7 @@ let validate_turn ?(dynamic_tools = []) ?(session_mode = Start_unsaved) config ~
 
 let probe_subscription ~mgr ~clock ~cwd ~account config =
   let* () = validate_process_config config in
+  let* config = with_program config in
   try
     with_idle_timeout clock config.admission_timeout_s (fun () ->
       read_subscription ~mgr ~cwd ~account config)
@@ -4060,7 +4075,7 @@ let run_to_file ~mgr ~cwd ~env ~stderr_buf argv =
 (* The exit status decides, never the words the CLI prints: 2.1.322 exits 1
    both for a path it holds no state of and for an option it does not know
    (measured 2026-11-13), so only 0 says that the copy went. *)
-let purge_project ~mgr ~clock ~cwd ~account ~cli_path ~timeout_s ~project =
+let purge_project_with_program ~mgr ~clock ~cwd ~account ~cli_path ~timeout_s ~project =
   let env = client_environment account in
   let stderr_buf = Buffer.create 256 in
   let with_stderr detail =
@@ -4128,6 +4143,14 @@ let purge_project ~mgr ~clock ~cwd ~account ~cli_path ~timeout_s ~project =
   | exn -> Project_not_purged (with_stderr (Printexc.to_string exn))
 ;;
 
+let purge_project ~mgr ~clock ~cwd ~account ~cli_path ~timeout_s ~project =
+  match find_program ~command:cli_path with
+  | Ok cli_path ->
+    purge_project_with_program ~mgr ~clock ~cwd ~account ~cli_path ~timeout_s ~project
+  | Error error ->
+    Project_not_purged (Runtime_official_cli_install.path_error_message error)
+;;
+
 let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?reasoning_effort
     ?(session_mode = Start_unsaved) ?admitted_subscription ?on_spawned
     ?(on_prompt_sent = fun () -> ()) ~mgr ~clock ~cwd
@@ -4147,6 +4170,7 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?reasoning_eff
     in
     let* () = validate_turn ~dynamic_tools ~session_mode config ~prompt ~images in
     let* _ = reasoning_args reasoning_effort in
+    let* config = with_program config in
     let* subscription =
       match admitted_subscription with
       | Some subscription -> Ok subscription

@@ -10,10 +10,10 @@ let equal_cli_binding (left : cli_binding) (right : cli_binding) =
 let pp_cli_binding fmt (_ : cli_binding) = Format.pp_print_string fmt "<cli binding>"
 
 (* Project the materialized inputs used by Keeper_lane_cli_oneshot and
-   Fusion_official_client. The declared command may resolve to a different
-   executable after a reload. Account paths and arguments never escape
-   the digests. Routing comes from the captured account, never a fresh
-   environment lookup. *)
+   Fusion_official_client. The command is the declared one: each start looks for
+   its program, so a client that is installed or moved is still the same slot.
+   Account paths and arguments never escape the digests. Routing comes from the
+   captured account, never a fresh environment lookup. *)
 let cli_binding (runtime : Runtime_instance.t) =
   let text value = `String value in
   let strings values = `List (List.map text values) in

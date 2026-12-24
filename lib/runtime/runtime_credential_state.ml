@@ -114,8 +114,29 @@ let home_unread (runtime : Runtime_instance.t) =
   | Some (Key_file (_ : Runtime_api_key_file.read_error)) | None -> false
 ;;
 
-let for_standing state runtimes : Runtime_standing.declared_credential =
-  if key_missing state
+let program_of (runtime : Runtime_instance.t) =
+  match runtime.execution with
+  | Runtime_execution.Agent_core (_ : Runtime_account_access.api_sealed) -> None
+  | Runtime_execution.Claude_code { cli_path; _ } -> Some (Runtime_official_cli_install.Claude, cli_path)
+  | Runtime_execution.Codex_app_server { cli_path; _ } -> Some (Runtime_official_cli_install.Codex, cli_path)
+  | Runtime_execution.Acp { driver; cli_path; _ } ->
+    Some (Runtime_acp_client.install_client_of_driver driver, cli_path)
+;;
+
+let look_for_programs () =
+  let is_here = Runtime_official_cli_install.finder () in
+  fun runtime ->
+    match program_of runtime with
+    | None -> true
+    | Some (client, command) -> is_here client ~command
+;;
+
+(* An account blocks each of its runtimes, so one whose program is here keeps the
+   account from it. *)
+let for_standing ~finds_program state runtimes : Runtime_standing.declared_credential =
+  if (not (List.is_empty runtimes)) && not (List.exists finds_program runtimes)
+  then No_program
+  else if key_missing state
   then No_key
   else if List.exists home_unread runtimes
   then No_login

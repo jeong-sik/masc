@@ -461,6 +461,8 @@ let types ~standing ~failed_attempt ~request_value ~job_lack =
             | Terminal command -> Some command
             | Login | Key | Address | Nothing -> None)
         ; field "installed" bool (fun (row : Connect.connectable) -> row.installed)
+        ; field "misdirectedAccounts" (all string) (fun (row : Connect.connectable) ->
+            row.misdirected_accounts)
         ; field "page" string (fun (row : Connect.connectable) -> row.page)
         ; field "connected" (req int) (fun (row : Connect.connectable) -> row.connected)
         ; field "takesAnother" (req bool) (fun (row : Connect.connectable) -> row.takes_another)

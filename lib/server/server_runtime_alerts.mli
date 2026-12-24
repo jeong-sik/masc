@@ -66,10 +66,11 @@ val current : config:Workspace.config -> now:float -> (alert list, unread) resul
 (** The alerts that hold at [now]: [Outside_mac_login], then account alerts by
     scope id, then assignment alerts by assignment id.
 
-    An account is configured when a runtime uses it. What the configuration
-    says of its credential
-    ({!Runtime_accounts_view.account.declared_credential}) is named first; for
-    a usable one {!Runtime_credential_refusal.held_for_person} names the cause.
+    An account is configured when a runtime uses it. A missing key or a home
+    that cannot be used is named first; without either,
+    {!Runtime_credential_refusal.held_for_person} names the cause. A program
+    that is not on this computer is no cause, and hides none: an alert that
+    held before the program went still holds.
     A refusal held from before is about the key that is gone, and it still
     clears only when a call is answered.
 

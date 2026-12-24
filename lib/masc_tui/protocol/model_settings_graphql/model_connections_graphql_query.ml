@@ -5,10 +5,10 @@
 let operation_name = "TuiModelConnectionsQuery"
 
 let query =
-  "query TuiModelConnectionsQuery {\n  modelConnections {\n    found {\n      service\n      label\n      source\n      keptLogin\n      variable\n      login\n      sameLoginAs\n    }\n    services {\n      service\n      label\n      billing\n      by\n      command\n      installed\n      page\n      connected\n      takesAnother\n      suggested {\n        model\n        effort\n      }\n      offers {\n        model\n        window\n        efforts\n        thinkingSwitch\n        takesTools\n        takesImages\n        makesImages\n        described\n      }\n    }\n  }\n}\n"
+  "query TuiModelConnectionsQuery {\n  modelConnections {\n    found {\n      service\n      label\n      source\n      keptLogin\n      variable\n      login\n      sameLoginAs\n    }\n    services {\n      service\n      label\n      billing\n      by\n      command\n      installed\n      misdirectedAccounts\n      page\n      connected\n      takesAnother\n      suggested {\n        model\n        effort\n      }\n      offers {\n        model\n        window\n        efforts\n        thinkingSwitch\n        takesTools\n        takesImages\n        makesImages\n        described\n      }\n    }\n  }\n}\n"
 
 let compact_query =
-  "query TuiModelConnectionsQuery{modelConnections{found{service label source keptLogin variable login sameLoginAs}services{service label billing by command installed page connected takesAnother suggested{model effort}offers{model window efforts thinkingSwitch takesTools takesImages makesImages described}}}}"
+  "query TuiModelConnectionsQuery{modelConnections{found{service label source keptLogin variable login sameLoginAs}services{service label billing by command installed misdirectedAccounts page connected takesAnother suggested{model effort}offers{model window efforts thinkingSwitch takesTools takesImages makesImages described}}}}"
 
 let get_path =
-  "/graphql?query=query%20TuiModelConnectionsQuery%7BmodelConnections%7Bfound%7Bservice%20label%20source%20keptLogin%20variable%20login%20sameLoginAs%7Dservices%7Bservice%20label%20billing%20by%20command%20installed%20page%20connected%20takesAnother%20suggested%7Bmodel%20effort%7Doffers%7Bmodel%20window%20efforts%20thinkingSwitch%20takesTools%20takesImages%20makesImages%20described%7D%7D%7D%7D"
+  "/graphql?query=query%20TuiModelConnectionsQuery%7BmodelConnections%7Bfound%7Bservice%20label%20source%20keptLogin%20variable%20login%20sameLoginAs%7Dservices%7Bservice%20label%20billing%20by%20command%20installed%20misdirectedAccounts%20page%20connected%20takesAnother%20suggested%7Bmodel%20effort%7Doffers%7Bmodel%20window%20efforts%20thinkingSwitch%20takesTools%20takesImages%20makesImages%20described%7D%7D%7D%7D"

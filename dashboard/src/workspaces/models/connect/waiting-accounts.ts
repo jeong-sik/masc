@@ -12,6 +12,7 @@ import { accountRow, type ConnectSession } from './connect-session'
 import type { ConnectableService } from './connections-read'
 import { KeyForm } from './key-forms'
 import { LoginForm } from './login-form'
+import { Misdirected } from './misdirected'
 import { RowResult } from './row-result'
 import { IDLE } from './row-state'
 import type { LoginInput } from './sign-in'
@@ -70,7 +71,10 @@ export function AccountAgain({ flow, service, account, connectable }: {
   }
 }
 
-/** The accounts of these services that wait for a person, the one the window was opened for, and those that were let in again just now. */
+/**
+ * The accounts of these services that wait for a person, the one the window was opened for, and those that were let in
+ * again just now. Nobody can sign in to one whose command finds no program.
+ */
 export function WaitingAccounts({ session, services, connectable }: {
   readonly session: ConnectSession
   readonly services: readonly ModelService[]
@@ -80,22 +84,26 @@ export function WaitingAccounts({ session, services, connectable }: {
   const { flow } = session
   const rows = flow.rows.value
   const isNamed = ({ name }: ModelAccount): boolean => name === session.account
+  const misdirected = connectable?.misdirectedAccounts ?? []
   const waiting = services
     .flatMap((service) => service.accounts.flatMap((account) => {
       const asked = askedOf(service.kind, account)
-      return asked !== null || isNamed(account) || rows.has(accountRow(account.name)) ? [{ service, account, asked }] : []
+      const row = rows.get(accountRow(account.name))
+      const isShown = misdirected.includes(account.name) ? row?.account != null : asked !== null || isNamed(account) || row !== undefined
+      return isShown ? [{ service, account, asked }] : []
     }))
     .sort((a, b) => Number(isNamed(b.account)) - Number(isNamed(a.account)))
-  if (waiting.length === 0) return null
+  if (waiting.length + misdirected.length === 0) return null
   return html`
-    <ul className="mdl-waiting">${waiting.map(({ service, account, asked }) => html`
+    ${connectable && html`<${Misdirected} session=${session} service=${connectable} />`}
+    ${waiting.length > 0 && html`<ul className="mdl-waiting">${waiting.map(({ service, account, asked }) => html`
       <li key=${account.name}>
         ${!rows.get(accountRow(account.name))?.account && html`<p>${
           asked === null ? resolveCopy(accountName(stored, account.name)) : waitingWords(stored, service.kind, account, asked)
         }</p>`}
         <${AccountAgain} flow=${flow} service=${service} account=${account} connectable=${connectable} />
       </li>
-    `)}</ul>
+    `)}</ul>`}
     <h4>${say('계정 하나 더 연결', 'Connect another account')}</h4>
   `
 }

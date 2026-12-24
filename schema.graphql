@@ -5478,6 +5478,7 @@ type ModelConnectableService {
   by: ModelConnectBy!
   command: String
   installed: Boolean
+  misdirectedAccounts: [String!]!
   page: String
   connected: Int!
   takesAnother: Boolean!
@@ -7778,6 +7779,7 @@ enum RuntimeStandingCause {
   CONNECTION
   REQUEST
   KEY_MISSING
+  PROGRAM_MISSING
 }
 
 enum RuntimeStandingState {

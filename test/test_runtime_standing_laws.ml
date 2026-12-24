@@ -59,7 +59,7 @@ let test_enumerations () =
     check bool name true (B.attempt_failure_of_wire_name name = Some failure))
     L.all_attempt_failures names;
   check bool "unknown failure" true (B.attempt_failure_of_wire_name "other" = None);
-  check int "8 causes" 8 (List.length L.all_causes);
+  check int "9 causes" 9 (List.length L.all_causes);
   check int "5 states" 5 (List.length L.all_states);
   check int "3 classes" 3 (List.length L.all_demotions);
   check int "2 until owners" 2 (List.length L.all_until_bys)

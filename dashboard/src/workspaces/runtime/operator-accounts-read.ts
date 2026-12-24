@@ -387,6 +387,8 @@ function mapStandingCause(
       return 'request'
     case 'KEY_MISSING':
       return 'key_missing'
+    case 'PROGRAM_MISSING':
+      return 'program_missing'
     default: {
       const _: '%future added value' = raw
       void _

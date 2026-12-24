@@ -71,6 +71,8 @@ export function standingCauseLabel(cause: StandingCause, state: StandingState): 
       return state === 'blocked_account' ? '모든 요청 거절' : '요청 거절'
     case 'key_missing':
       return '키 없음'
+    case 'program_missing':
+      return '프로그램 없음'
   }
 }
 

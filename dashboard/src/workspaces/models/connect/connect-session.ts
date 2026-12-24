@@ -23,6 +23,7 @@ export interface ConnectSession {
   readonly account: string | null
   /** Unfolds a row and folds the one before. A login that runs in that one ends. */
   unfold(row: string | null): void
+  /** Has the settings read again as well. */
   lookAgain(): Promise<void>
   close(): void
 }
@@ -72,9 +73,9 @@ export function openConnectSession(server: FlowServer, fetch: typeof fetchConnec
       if (unfolded.peek() === row) unfolded.value = null
       const kept = look.peek().connections?.found.find((one) => one.way.kind === 'kept_login' && foundRow(one) === row)
       if (kept) flow.forgetLogin(serviceRow(kept))
-      void lookAgain()
+      void find()
     },
-    onFailed: () => { void lookAgain() },
+    onFailed: () => { void find() },
     onMissed: (row, outcome) => {
       // Whoever has signed in since did not begin it.
       if (sessionEpoch.peek() === epoch) tellMissed({ service: labelOf(look.peek().connections, row), outcome })
@@ -86,7 +87,7 @@ export function openConnectSession(server: FlowServer, fetch: typeof fetchConnec
     return state !== undefined && (state.account !== null || state.outcome?.kind === 'undone' || state.outcome?.kind === 'perhaps')
   }
 
-  async function lookAgain(): Promise<void> {
+  async function find(): Promise<void> {
     looking?.abort()
     const mine = new AbortController()
     looking = mine
@@ -114,7 +115,11 @@ export function openConnectSession(server: FlowServer, fetch: typeof fetchConnec
       if (unfolded.peek() !== row) flow.leave()
       unfolded.value = row
     },
-    lookAgain,
+    // No notice comes of a program that was installed, and the screen behind goes by the settings. The window does not wait for them.
+    lookAgain() {
+      void server.reread()
+      return find()
+    },
     close() {
       looking?.abort()
       looking = null

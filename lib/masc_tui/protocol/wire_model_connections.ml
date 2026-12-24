@@ -25,6 +25,7 @@ type service = {
   billing : billing;
   way : way;
   installed : bool option;
+  misdirected_accounts : string list;
   page : string option;
   connected : int;
   takes_another : bool;
@@ -89,6 +90,7 @@ let service path (s : G.connectable_service) way =
          billing;
          way;
          installed = s.installed;
+         misdirected_accounts = s.misdirected_accounts;
          page = s.page;
          connected = s.connected;
          takes_another = s.takes_another;

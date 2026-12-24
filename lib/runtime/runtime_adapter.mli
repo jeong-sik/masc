@@ -218,10 +218,10 @@ val materialize_execution
     declaring either are refused. Other CLI protocols remain rejected.
 
     Official-client credentials retain their adapter-specific interpretation.
-    The command is spawned from where {!Runtime_official_cli_install.locate}
-    finds it at this call: PATH first, then the vendor installer's directory
-    for the client's own name. A command found nowhere is kept as configured;
-    its absence surfaces when the client is spawned, not here. *)
+    The command is kept as configured. Each start looks for it with
+    {!Runtime_official_cli_install.spawn_path}: PATH first, then the vendor
+    installer's directory for the client's own name. That it is nowhere
+    surfaces when the client is started, not here. *)
 
 val materialize_person_execution
   :  construction:construction

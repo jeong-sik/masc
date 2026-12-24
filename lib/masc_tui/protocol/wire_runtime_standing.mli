@@ -27,6 +27,8 @@ type cause =
   | Cause_connection
   | Cause_request  (** the provider refused the request *)
   | Cause_key_missing
+  | Cause_program_missing
+      (** the program of its client is not on the computer the server runs on *)
 
 (** Who set the time a deferral ends. *)
 type until_by =

@@ -5,7 +5,11 @@
     [Claude_code] means the same for the official Claude Code client;
     [Acp] means an official client reached over the Agent Client Protocol
     owns its model and built-in tool loop. MASC owns admission, process
-    lifetime, durable session identity, and result projection. *)
+    lifetime, durable session identity, and result projection.
+
+    The [cli_path] of a client is the command as the settings declare it. Where
+    its program is can change while the server runs, so each start looks for it
+    ({!Runtime_official_cli_install.spawn_path}). *)
 
 type codex_app_server =
   { cli_path : string

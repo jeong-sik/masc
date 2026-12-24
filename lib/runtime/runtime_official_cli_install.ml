@@ -119,6 +119,17 @@ let locate client ~command =
 
 let executable client = locate client ~command:(name client)
 
+let finder () =
+  let looked_for = Hashtbl.create 8 in
+  fun client ~command ->
+    match Hashtbl.find_opt looked_for (client, command) with
+    | Some is_here -> is_here
+    | None ->
+      let is_here = Option.is_some (locate client ~command) in
+      Hashtbl.add looked_for (client, command) is_here;
+      is_here
+;;
+
 let spawn_path client ~command =
   if String.contains command '/'
   then absolute_path command

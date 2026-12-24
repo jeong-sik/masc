@@ -30,13 +30,14 @@ function Behind() {
 }
 
 /** The server has not read the file as it is on disk. Somebody changed it by hand, so it may not be able to use it. */
-function FileChanged() {
+function FileChanged({ onReadIn }: { readonly onReadIn?: () => void }) {
   const { stored } = useModels()
   const [trouble, setTrouble] = useState<NotSaved | null>(null)
   const readIn = async () => {
     if (modelsLine.now.peek() !== null) return
     const outcome = await modelsLine.readFile()
     setTrouble(outcome.kind === 'saved' ? null : outcome)
+    if (outcome.kind === 'saved') onReadIn?.()
   }
   const text = () => {
     switch (trouble?.kind) {
@@ -68,9 +69,12 @@ function FileChanged() {
   return html`<${Banner} text=${text()} action=${action} onAct=${() => { void readIn() }} />`
 }
 
-/** Stands at the top of the screen, and in a form that is open: neither can save until it is gone. */
-export function Blocked() {
+/**
+ * Stands at the top of the screen, and in a form that is open: neither can save until it is gone. `onReadIn` is called
+ * once the server goes by the file, for what else on the screen was read before that.
+ */
+export function Blocked({ onReadIn }: { readonly onReadIn?: () => void }) {
   const { stored, isBehind } = useModels()
   if (isBehind) return html`<${Behind} />`
-  return typeof stored.changedRevision === 'string' && html`<${FileChanged} key=${stored.changedRevision} />`
+  return typeof stored.changedRevision === 'string' && html`<${FileChanged} key=${stored.changedRevision} onReadIn=${onReadIn} />`
 }

@@ -77,6 +77,11 @@ val handle_with_endpoint :
 
 type content_mode =
   | Replace_whole
+  | Replace_source of { source_bytes : int }
+      (** Replace the file a patch was made from. When that file is not
+          [source_bytes] long, the payload writes nothing and exits
+          {!patch_source_changed_exit} with both lengths on stderr: the file
+          changed after the read, or the read lost its end. *)
   | Append_tail
 
 val write_argv : mode:content_mode -> remote_path:string -> string list
@@ -92,12 +97,13 @@ val declared_root_write_argv :
     target is neither a symbolic link nor a directory. It exits
     {!declared_root_unresolved_exit} when no root, or a directory on the way,
     can be resolved. The roots are resolved when it runs: a root that is itself
-    a link is followed. Both modes rename a new file over the target, Append
-    after copying the current bytes into it, so neither writes into an inode
-    the target shares through a hard link. *)
+    a link is followed. Every mode renames a new file over the target, Append
+    after copying the current bytes into it, so none writes into an inode the
+    target shares through a hard link. *)
 
 val declared_root_escape_exit : int
 val declared_root_unresolved_exit : int
+val patch_source_changed_exit : int
 
 val read_source_argv : remote_path:string -> string list
 (** The payload that prints a regular file, or exits

@@ -105,11 +105,10 @@ let declared_root_prelude =
     ]
 ;;
 
-let declared_root_overwrite_script =
-  declared_root_prelude
-  ^ "\nw=$(mktemp ./.masc-write.XXXXXX); cat > \"$w\"; \
-     if [ -e \"./$b\" ]; then chmod \"$(stat -c %a \"./$b\")\" \"$w\"; else chmod 0644 \"$w\"; fi; \
-     mv -f -T \"$w\" \"./$b\""
+let declared_root_replace =
+  "w=$(mktemp ./.masc-write.XXXXXX); cat > \"$w\"; \
+   if [ -e \"./$b\" ]; then chmod \"$(stat -c %a \"./$b\")\" \"$w\"; else chmod 0644 \"$w\"; fi; \
+   mv -f -T \"$w\" \"./$b\""
 ;;
 
 (* Append never opens the target by name for writing: [>>] would follow a
@@ -138,16 +137,32 @@ let read_source_script =
   Printf.sprintf "if [ -f \"$1\" ]; then cat \"$1\"; else exit %d; fi" patch_source_missing_exit
 ;;
 
+(* A patch writes back a whole file made from the bytes this host received, so
+   the endpoint replaces the file only while it is as long as those bytes. The
+   read's exit code does not show that: it says that [cat] ended there, not
+   that its last bytes arrived here. *)
+let patch_source_changed_exit = 4
+
+let patch_source_check ~file ~source_bytes =
+  Printf.sprintf
+    "n=$(wc -c < %s); \
+     [ \"$n\" -eq %d ] || { echo \"it holds $n bytes and %d were read\" >&2; exit %d; }; "
+    file source_bytes source_bytes patch_source_changed_exit
+;;
+
 let script_name = "masc-remote-write"
 
 type content_mode =
   | Replace_whole
+  | Replace_source of { source_bytes : int }
   | Append_tail
 
 let write_argv ~mode ~remote_path =
   let script =
     match mode with
     | Replace_whole -> overwrite_script
+    | Replace_source { source_bytes } ->
+      "set -e; " ^ patch_source_check ~file:"\"$1\"" ~source_bytes ^ overwrite_script
     | Append_tail -> append_script
   in
   [ "sh"; "-c"; script; script_name; remote_path ]
@@ -156,7 +171,11 @@ let write_argv ~mode ~remote_path =
 let declared_root_write_argv ~mode ~endpoint_path ~roots =
   let script =
     match mode with
-    | Replace_whole -> declared_root_overwrite_script
+    | Replace_whole -> declared_root_prelude ^ "\n" ^ declared_root_replace
+    | Replace_source { source_bytes } ->
+      declared_root_prelude ^ "\n"
+      ^ patch_source_check ~file:"\"./$b\"" ~source_bytes
+      ^ declared_root_replace
     | Append_tail -> declared_root_append_script
   in
   [ "sh"; "-c"; script; script_name; endpoint_path ] @ roots
@@ -418,6 +437,16 @@ let handle_content_with_endpoint
                     target
                     (String.trim (Exec_policy.truncate_for_log stderr))
                     (String.concat ", " roots))
+             | Unix.WEXITED code, (None | Some _) when code = patch_source_changed_exit ->
+               ran_failure ~class_:Tool_result.Workflow_rejection
+                 ~effect_disposition:Tool_result.Proven_pre_effect ~target
+                 (Printf.sprintf
+                    "patch_source_changed: on endpoint %s, %s is not as long as the text this \
+                     edit read (%s). The file changed after the read, or the read lost its end. \
+                     Nothing was written"
+                    (Keeper_sandbox_remote.name endpoint)
+                    target
+                    (String.trim (Exec_policy.truncate_for_log stderr)))
              | Unix.WEXITED 0, (None | Some _) ->
                Log.Keeper.info
                  "WRITE_AUDIT: keeper=%s fs_edit path=%s mode=%s bytes=%d via=remote endpoint=%s"
@@ -554,7 +583,9 @@ let handle_content_with_endpoint
                             ; "bytes_written", `Int 0 ])
                        |> with_file_target None
                      | Ok application ->
-                       write ~content_mode:Replace_whole ~mode_label:"patch"
+                       write
+                         ~content_mode:(Replace_source { source_bytes = String.length current })
+                         ~mode_label:"patch"
                          ~body:application.updated
                          ~extra_fields:
                            [ "changed", `Bool true

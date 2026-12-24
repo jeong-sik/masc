@@ -123,6 +123,10 @@ let stub_main () =
         write_all Unix.stderr
           (trailer ~exit:Keeper_tool_filesystem_remote_write.declared_root_escape_exit ());
         exit 0
+      | "source-changed" ->
+        write_all Unix.stderr
+          (trailer ~exit:Keeper_tool_filesystem_remote_write.patch_source_changed_exit ());
+        exit 0
       | other -> failwith ("unknown remote write stub mode: " ^ other))
 ;;
 
@@ -298,7 +302,8 @@ let test_append_uses_the_append_payload () =
 let test_patch_reads_then_replaces () =
   with_eio @@ fun () ->
   let f = fixture ~mode:"ok" in
-  save (f.frame_path ^ ".source") "let x = 1\nlet y = 1\n";
+  let source = "let x = 1\nlet y = 1\n" in
+  save (f.frame_path ^ ".source") source;
   let result =
     handle f
       [ "path", `String "src/a.ml"; "mode", `String "patch"
@@ -308,8 +313,10 @@ let test_patch_reads_then_replaces () =
   check bool "mode" true (member "mode" result = `String "patch");
   check bool "edit evidence" true (Option.is_some result.file_change_evidence);
   let request, stdin = write_frame f in
-  check (list string) "patched content is written back as a whole-file replace"
-    (Keeper_tool_filesystem_remote_write.write_argv ~mode:Replace_whole ~remote_path:remote_target)
+  check (list string) "patched content replaces the source that was read"
+    (Keeper_tool_filesystem_remote_write.write_argv
+       ~mode:(Replace_source { source_bytes = String.length source })
+       ~remote_path:remote_target)
     request.argv;
   check string "patched body" "let x = 2\nlet y = 1\n" stdin
 ;;
@@ -335,6 +342,21 @@ let test_patch_keeps_every_byte_of_a_source_past_the_text_capture () =
   let expected = "let x = 2" ^ rest in
   check int "length of the written file" (String.length expected) (String.length stdin);
   check bool "every byte is written back" true (String.equal expected stdin)
+;;
+
+let test_a_patch_source_that_changed_is_a_rejection_before_any_effect () =
+  with_eio @@ fun () ->
+  let f = fixture ~mode:"source-changed" in
+  save (f.frame_path ^ ".source") "let x = 1\n";
+  let result =
+    handle f
+      [ "path", `String "src/a.ml"; "mode", `String "patch"
+      ; "old_string", `String "let x = 1"; "new_string", `String "let x = 2" ]
+  in
+  check bool "workflow rejection" true (failed_as Tool_result.Workflow_rejection result);
+  check bool "the file is known to be untouched" true
+    (result.failure_effect_disposition = Tool_result.Proven_pre_effect);
+  check bool "no edit is recorded" true (Option.is_none result.file_change_evidence)
 ;;
 
 let test_remote_patch_arguments_recover_but_write_failure_stays_runtime () =
@@ -583,7 +605,8 @@ let test_refused_declared_roots_keep_the_playground_jail () =
 let test_declared_root_patch_asks_with_the_patched_body () =
   with_eio @@ fun () ->
   let f = declared_fixture ~mode:"ok" in
-  save (f.frame_path ^ ".source") "a = 1\nb = 1\n";
+  let source = "a = 1\nb = 1\n" in
+  save (f.frame_path ^ ".source") source;
   let result, asked =
     handle_declared f ~decision:allow
       [ "path", `String "/app/conf.py"; "mode", `String "patch"
@@ -604,7 +627,8 @@ let test_declared_root_patch_asks_with_the_patched_body () =
     read_request.argv;
   let request, stdin = write_frame f in
   check (list string) "replaced at the endpoint path"
-    (Keeper_tool_filesystem_remote_write.declared_root_write_argv ~mode:Replace_whole
+    (Keeper_tool_filesystem_remote_write.declared_root_write_argv
+       ~mode:(Replace_source { source_bytes = String.length source })
        ~endpoint_path:"/app/conf.py" ~roots:[ "/app" ])
     request.argv;
   check string "patched body" "a = 2\nb = 1\n" stdin
@@ -663,12 +687,12 @@ let run_payload ?env ~stdin argv =
 
 (* The payloads are written for the endpoint's GNU userland: [mv -T], [stat -c]
    and [cp --remove-destination]. The BSD tools macOS ships take none of them,
-   so there the payload's write step fails whatever the links are, and the two
-   cases below fail for that and not for the links. They skip on macOS when the
-   forms are missing, and on no other host: anywhere else a missing form is a
-   failure to see, not a reason to go quiet. The forms are tried on scratch
-   files and not through the payload, so a payload that breaks on a GNU host
-   still fails the cases. *)
+   so there the payload's write step fails whatever a case checks, and the cases
+   below that run it fail for that alone. They skip on macOS when the forms are
+   missing, and on no other host: anywhere else a missing form is a failure to
+   see, not a reason to go quiet. The forms are tried on scratch files and not
+   through the payload, so a payload that breaks on a GNU host still fails the
+   cases. *)
 let host_is_macos () =
   run_payload ~stdin:"" [ "sh"; "-c"; "[ \"$(uname -s)\" = Darwin ]" ] = Unix.WEXITED 0
 ;;
@@ -751,6 +775,33 @@ let test_declared_payload_does_not_follow_a_link_out_of_the_root () =
           ~endpoint_path:(Filename.concat root "absent/f.txt")
           ~roots:[ Filename.concat root "absent" ])
      = Unix.WEXITED Keeper_tool_filesystem_remote_write.declared_root_unresolved_exit)
+;;
+
+let test_patch_payload_replaces_only_a_source_as_long_as_the_read () =
+  skip_on_macos_without_the_payload_forms ();
+  let source = "one two three" in
+  let check_payload name argv_of =
+    let dir = temp_dir () in
+    let file = Filename.concat dir "a.txt" in
+    save file source;
+    let payload source_bytes =
+      run_payload ~stdin:"patched"
+        (argv_of ~dir ~file (Keeper_tool_filesystem_remote_write.Replace_source { source_bytes }))
+    in
+    check bool (name ^ ": a read that lost its end replaces nothing") true
+      (payload (String.length source - 1)
+       = Unix.WEXITED Keeper_tool_filesystem_remote_write.patch_source_changed_exit);
+    check string (name ^ ": the file keeps its bytes") source (read_file file);
+    check (array string) (name ^ ": nothing is left beside it") [| "a.txt" |] (Sys.readdir dir);
+    check bool (name ^ ": a whole read replaces it") true
+      (payload (String.length source) = Unix.WEXITED 0);
+    check string (name ^ ": with the patched bytes") "patched" (read_file file)
+  in
+  check_payload "Keeper tree" (fun ~dir:_ ~file mode ->
+    Keeper_tool_filesystem_remote_write.write_argv ~mode ~remote_path:file);
+  check_payload "declared root" (fun ~dir ~file mode ->
+    Keeper_tool_filesystem_remote_write.declared_root_write_argv ~mode ~endpoint_path:file
+      ~roots:[ dir ])
 ;;
 
 let executable_on_path name =
@@ -1208,6 +1259,8 @@ let () =
           ; test_case "patch reads then replaces" `Quick test_patch_reads_then_replaces
           ; test_case "patch keeps every byte of a source past the text capture" `Quick
               test_patch_keeps_every_byte_of_a_source_past_the_text_capture
+          ; test_case "a patch source that changed is a rejection before any effect" `Quick
+              test_a_patch_source_that_changed_is_a_rejection_before_any_effect
           ; test_case "SSH successes name the endpoint file" `Quick test_ssh_success_names_the_endpoint_file
           ; test_case "declared root write lands when the Gate allows" `Quick
               test_declared_root_write_lands_when_the_gate_allows
@@ -1227,6 +1280,8 @@ let () =
               test_another_host_behind_the_name_is_another_gate_input
           ; test_case "a declared root escape is refused as the caller's" `Quick
               test_declared_root_escape_is_refused_as_the_callers
+          ; test_case "the patch payload replaces only a source as long as the read" `Quick
+              test_patch_payload_replaces_only_a_source_as_long_as_the_read
           ; test_case "the declared payload does not follow a link out of the root" `Quick
               test_declared_payload_does_not_follow_a_link_out_of_the_root
           ; test_case "the declared payload does not write through a later link" `Quick

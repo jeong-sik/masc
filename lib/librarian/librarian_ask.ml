@@ -158,15 +158,15 @@ let validate_http ~asked success
   | Error rejection -> Reject_and_advance rejection
 ;;
 
-(* What the walk left at one slot it passed, read as every exact lane reads
-   it ({!Exact_lane_slot_visit.of_passed}). A flow that ended on masc's own
+(* What an exhausted walk left at one slot it passed, read as every exact lane
+   reads it ({!Exact_lane_slot_visit.of_passed}). A flow that ended on masc's own
    failure is no visit: the cases {!Exact.flow_execution_terminal_kind} calls
    [Non_advanceable_terminal] end the ask as a stopped walk does. *)
 let slot_visit
   (passed :
     ( Exact_lane_slots.t
       , (Librarian_answer.rejection, no_callback_error) Exact_lane_slots.failure )
-      Exact_lane_walk.passed)
+      Exact_lane_walk.ruled_out)
   : (Librarian_answer.rejection Exact_lane_slot_visit.slot_visit, 'result ended) result
   =
   match Exact_lane_slot_visit.of_passed passed with
@@ -193,8 +193,13 @@ let rec slot_visits visits = function
     slot_visits (entry :: visits) rest
 ;;
 
-let stop_detail : (Librarian_answer.rejection, no_callback_error) Exact_lane_slots.stop -> string =
-  function
+let stop_detail
+  : ( Librarian_answer.rejection
+      , no_callback_error
+      , Exact_lane_slots.no_wait_end )
+      Exact_lane_slots.stop
+    -> string
+  = function
   | Exact_lane_slots.Cli_rerouted { runtime_id; _ } ->
     runtime_id ^ ": the client rerouted the requested turn"
   | Exact_lane_slots.Http_unstartable { slot_id; reason } -> slot_id ^ ": " ^ reason
@@ -210,6 +215,7 @@ let stop_detail : (Librarian_answer.rejection, no_callback_error) Exact_lane_slo
       { slot_id; error = Exact.Flow_semantic_candidates_exhausted { rejections = _; evidence = _ } }
     -> slot_id ^ ": every answer was rejected"
   | Exact_lane_slots.Record_failed _ -> .
+  | Exact_lane_slots.Wait_ended _ -> .
 ;;
 
 (* One outcome for every slot of the lane value, in its order. A slot with a
@@ -272,6 +278,7 @@ let walk_lane env ~(lane : Lane.t) ~resolved ~known ~schema ~asked text =
       ~validate_http:(validate_http ~asked)
       ~validate_cli:(Librarian_answer.of_json ~asked)
       ~before_cli_visit:(fun ~runtime_id:_ -> proceed ())
+      ~on_failed:(fun ~failed:_ -> Ok ())
       ~on_advance:(fun ~failed:_ ~next:_ -> proceed ())
       (Lane.matching_slots lane resolved)
   with

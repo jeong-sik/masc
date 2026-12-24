@@ -9,9 +9,15 @@
     one slot per step until a slot answers, a visit stops the walk, or no
     slot remains.
 
-    Two things end a walk early. A visit or [on_advance] answers [Stop],
-    because masc failed to record its own fact. Or the fiber is cancelled.
-    Every other failure of a slot moves on to the next slot. *)
+    A busy slot is not a failed one. While another slot can be called the
+    walk goes past it, and when none can the walk waits for its seat. So an
+    exhausted walk had a failure or a stated time from every slot.
+
+    Three things end a walk early. A visit answers [Stop], or [on_failed] or
+    [on_advance] answers an [Error], because masc failed to record its own
+    fact. Or [await_stop] returns while the walk waits for a seat. Or the
+    fiber is cancelled. Every other failure of a slot moves on to the next
+    slot. *)
 
 type kind =
   | Http  (** A catalog slot: an AGENT_CORE flow sends it. *)
@@ -33,33 +39,37 @@ type ('value, 'failure, 'stop) visit_end =
   | Advance of 'failure  (** The slot failed; the walk moves on. *)
   | Stop of 'stop  (** masc failed to record its own fact; the walk ends. *)
 
-(** What happened to one slot the walk did not end on. *)
-type ('slot, 'failure) passed =
+(** A slot that is out of the walk. *)
+type ('slot, 'failure) ruled_out =
   | Held of
       { slot : 'slot
       ; until : float
       }
       (** Not called: its provider stated a time, [until] in Unix epoch
           seconds, before which it is not to be called. *)
-  | Seats_full of 'slot
-      (** Not called: its seats were full and a later slot gave a seat
-          first. *)
   | Failed of
       { slot : 'slot
       ; failure : 'failure
       }
       (** Called, and it failed. *)
 
+(** What happened to one slot the walk did not end on. *)
+type ('slot, 'failure) passed =
+  | Ruled_out of ('slot, 'failure) ruled_out
+  | Seats_full of 'slot
+      (** Not called: its seats were all taken when the walk ended on a
+          later slot. *)
+
 type standing =
   | Every_slot_resting
       (** The walk passed at least one slot, and every slot it passed was
-          held, passed as full, or failed on a refusal of its account's
-          standing ([rests]). A full slot was not asked anything: its
-          account was busy, which says nothing about the request. *)
+          held or failed on a refusal of its account's standing
+          ([rests]). *)
   | Not_every_slot_resting
 
-(** [passed] lists every slot the walk passed, in the order it passed
-    them. *)
+(** [passed] lists every slot the walk passed, in the order it passed them.
+    An exhausted walk ruled out every slot: a busy one stays in the walk until
+    it is called or held. *)
 type ('slot, 'value, 'failure, 'stop) walk_result =
   | Answered of
       { slot : 'slot
@@ -67,7 +77,7 @@ type ('slot, 'value, 'failure, 'stop) walk_result =
       ; passed : ('slot, 'failure) passed list
       }
   | Exhausted of
-      { passed : ('slot, 'failure) passed list
+      { passed : ('slot, 'failure) ruled_out list
       ; standing : standing
       }
   | Stopped of
@@ -76,7 +86,10 @@ type ('slot, 'value, 'failure, 'stop) walk_result =
       ; passed : ('slot, 'failure) passed list
       }
       (** [slot] is the slot the walk stopped at: the one visited, or the
-          one [on_advance] was about to move to. *)
+          one [on_advance] was about to move to. When [on_failed] stopped the
+          walk, it is the slot that failed, and [passed] does not list it.
+          When [await_stop] stopped it, it is the first of the slots the walk
+          waited for. That slot was not called. *)
 
 (** Walk [slots] in the order given.
 
@@ -89,10 +102,10 @@ type ('slot, 'value, 'failure, 'stop) walk_result =
     split holds is passed as [Held] and not called in this walk. A slot
     resting on a rest MASC chose waits behind every slot nothing rests: the
     walk chooses among the resting slots only when no slot nothing rests
-    remains, because each was called and failed or was passed as full, or
-    there was none. Its provider gave no time, so that call tells whether
-    the rest is over. The split reads one list: kind plays no part, so a CLI
-    slot declared ahead of an HTTP slot is walked ahead of it.
+    remains, because each was called and failed, or there was none. Its
+    provider gave no time, so that call tells whether the rest is over. The
+    split reads one list: kind plays no part, so a CLI slot declared ahead
+    of an HTTP slot is walked ahead of it.
 
     {b Seats.} Among the slots it chooses from, up to the first
     [Refused_before_seat] one, the walk calls the first whose source gives
@@ -104,30 +117,53 @@ type ('slot, 'value, 'failure, 'stop) walk_result =
     slot whose seat comes first
     ({!Llm_provider.Provider_admission.take_first_seat}). A resting slot's
     free seat does not end that wait: an account that refuses every
-    request at once keeps its seat free. The slots with seats ahead of a
-    slot called with a seat are passed as [Seats_full] and not called in
-    this walk. A refused slot passes none: the busy slots ahead of it were
-    asked nothing, stay in the walk, and a later step waits for their
-    seats. Kind plays no part.
+    request at once keeps its seat free. The busy slots ahead of the called
+    one were asked nothing. When its visit fails they stay in the walk, and
+    a later step takes their seats or waits for them. When its visit ends
+    the walk they are passed as [Seats_full], except beside a refused slot,
+    which took no seat in their place. Kind plays no part.
 
     {b Visit.} The seat goes to [visit] and is returned when the visit
     ends: answered, failed, stopped or raised. A visit may hand the seat on
     to a flow that returns it earlier; a seat returned twice is returned
-    once. Before the walk calls a slot after a failed one,
-    [on_advance ~failed ~next] records the move with the last failure and
-    the slot about to be called, while that slot's seat is held. An
-    [Error] ends the walk as [Stopped] at [next].
+    once.
+
+    {b After a failed visit.} Two callbacks hear of the failure, because the
+    wait for the next seat has no limit and lies between them.
+
+    [on_failed ~failed] runs first, as soon as the visit has ended, when
+    slots remain: before the next step's order, before any wait, and with no
+    seat held. The call is over, so a lane whose durable record says that a
+    call is in flight takes that back here. An [Error] ends the walk as
+    [Stopped] at the slot that failed. It does not run for the failure that
+    leaves no slot, because the walk then ends at once. It does run when the
+    next order holds every slot that remains.
+
+    [await_stop], when given, runs beside each wait, for a lane whose
+    question can end before a seat frees. When it returns, the walk leaves
+    every line it stands in, calls nothing more and ends as [Stopped] with
+    that value. A seat that comes at the same moment is used or given back.
+    When it is used, the visit says what the lane's record holds.
+    [await_stop] has no say while a slot is being visited, and none when a
+    seat is free at once.
+
+    [on_advance ~failed ~next] runs once the walk has the seat of the slot it
+    calls next, and while it holds that seat: it records the move with the
+    last failure and the slot about to be called. An [Error] ends the walk as
+    [Stopped] at [next].
 
     {b Passes.} [on_pass] hears of each slot the walk passes when it
     passes it, in the order of [passed]: a held slot when a step's order
-    sets it aside; a full slot while the seat of the slot called in its
-    place is held, before [on_advance] and the visit; a failed slot after
-    its visit. A raise in [on_pass] for a full slot returns that seat. A
-    lane records its run there.
+    sets it aside, a failed slot after its visit and [on_failed], and a full
+    slot after the visit that ended the walk. A visit that is cancelled or
+    raises ends it too: the full slots ahead of it are heard before the
+    exception goes on. An exception of [on_pass] would take its place. The
+    walk holds no seat while [on_pass] runs. A lane records its run there.
 
     Cancellation propagates, and a seat the walk holds is returned. *)
 val walk
-  :  now:(unit -> float)
+  :  ?await_stop:(unit -> 'stop)
+  -> now:(unit -> float)
   -> quota_scope_of:('slot -> Runtime_quota_window.scope option)
   -> candidate_backpressure_of:('slot -> Runtime_candidate_backpressure.candidate option)
   -> seats:('slot -> seats)
@@ -135,6 +171,7 @@ val walk
        ('slot
         -> Llm_provider.Provider_admission.seat option
         -> ('value, 'failure, 'stop) visit_end)
+  -> on_failed:(failed:'failure -> (unit, 'stop) result)
   -> on_advance:(failed:'failure -> next:'slot -> (unit, 'stop) result)
   -> on_pass:(('slot, 'failure) passed -> unit)
   -> rests:('failure -> bool)

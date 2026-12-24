@@ -92,7 +92,9 @@ let flow_detail cause =
     cause
 ;;
 
-let stop_detail : ('rejection, no_callback_error) Slots.stop -> string = function
+let stop_detail
+  : ('rejection, no_callback_error, Slots.no_wait_end) Slots.stop -> string
+  = function
   | Cli_rerouted { runtime_id; _ } -> runtime_id ^ ": the client rerouted the requested turn"
   | Http_unstartable { slot_id; reason } -> slot_id ^ ": " ^ reason
   | Http_stopped { slot_id = _; error = Flow_execution_terminal { cause; prior_rejections = _ } } ->
@@ -100,6 +102,7 @@ let stop_detail : ('rejection, no_callback_error) Slots.stop -> string = functio
   | Http_stopped { slot_id; error = Flow_semantic_candidates_exhausted _ } ->
     slot_id ^ ": every answer was rejected"
   | Record_failed _ -> .
+  | Wait_ended _ -> .
 ;;
 
 (* One walk over [slots], HTTP and CLI alike
@@ -134,6 +137,7 @@ let walk_slots ~base_path ~schema ~rendered_prompt ~validate slots =
            | Error rejection -> Exact.Reject_and_advance rejection)
          ~validate_cli:validate
          ~before_cli_visit:(fun ~runtime_id:_ -> proceed ())
+         ~on_failed:(fun ~failed:_ -> Ok ())
          ~on_advance:(fun ~failed:_ ~next:_ -> proceed ())
          slots)
 ;;
@@ -179,8 +183,8 @@ let briefing_word : rejection Outcome.unanswered -> Briefing_narrowing.word = fu
     Briefing_narrowing.Quiet
 ;;
 
-(* What each slot a walk passed said, by the id the lane declares it by, in
-   the stage's [word]. [Error] is a flow that ended on masc's own failure
+(* What each slot an exhausted walk passed said, by the id the lane declares it
+   by, in the stage's [word]. [Error] is a flow that ended on masc's own failure
    ({!Visit.of_passed}). *)
 let heard ~word passed =
   let rec read said = function

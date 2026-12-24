@@ -4660,27 +4660,6 @@ let test_exact_attempt_staged_durability_and_idempotent_rewrite () =
          (run_exact_transition
             AQ.release_summary_exact_attempt_before_dispatch
             release_identity);
-       List.iter
-         (fun (label, cause) ->
-            match quarantine_exact release_identity cause with
-            | Error
-                (Masc.Keeper_approval_queue_result.Exact_attempt_rejected
-                  (Masc.Keeper_approval_queue_result.Exact_attempt_status_conflict _)) ->
-              ()
-            | Error error ->
-              Alcotest.fail
-                (Masc.Keeper_approval_queue_result.exact_attempt_error_to_string error)
-            | Ok _ ->
-              Alcotest.failf
-                "released binding accepted %s"
-                label)
-         [ "domain-invalid output", Rule_types.Exact_domain_invalid_output
-         ; "attempt replay", Rule_types.Exact_attempt_replay
-         ];
-       assert_status
-         "rejected causes preserve release"
-         release_id
-         "released_before_dispatch";
        check_exact_update
          "typed release uncertainty terminalization"
          true
@@ -4724,6 +4703,12 @@ let test_exact_attempt_staged_durability_and_idempotent_rewrite () =
        terminalize_released
          "release-flow-execution-failed"
          Rule_types.Exact_flow_execution_failed;
+       terminalize_released
+         "release-domain-invalid-output"
+         Rule_types.Exact_domain_invalid_output;
+       terminalize_released
+         "release-attempt-replay"
+         Rule_types.Exact_attempt_replay;
        let quarantine_id, quarantine_identity = prepare "quarantine" in
        check_exact_update
          "bind quarantine fixture"

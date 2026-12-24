@@ -146,7 +146,7 @@ let submit_pending
            with
            | Error error -> Error error
            | Ok () ->
-             Atomic.set pending updated;
+             write_pending updated;
              Atomic.set
                next_sequences
                (SMap.add base_path following_sequence (Atomic.get next_sequences));

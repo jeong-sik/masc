@@ -8,8 +8,8 @@ let waits_for_person ~base_path =
   let judge_takes = Keeper_gate_auto_judge_queue.judge_takes ~base_path in
   fun (row : Types.pending_approval) ->
     match
-      Types.phase_of_disposition_and_summary ~disposition:row.summary_attempt_disposition
-        ~summary_status:row.summary_status
+      Types.phase_of_summary_attempt ~disposition:row.summary_attempt_disposition
+        ~exact_attempt:row.exact_attempt ~summary_status:row.summary_status
     with
     | Types.Phase_judging -> false
     | Types.Phase_human_required | Types.Phase_blocked -> true

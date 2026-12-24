@@ -97,7 +97,10 @@ let quarantine ~(candidate : exact_attempt_binding) ~cause (entry : pending_appr
     Error (Exact_attempt_rejected (Exact_attempt_identity_conflict existing))
   | Exact_bound existing ->
     (match existing.status with
-     | Exact_dispatch_uncertain ->
+     (* A walk releases an identity as soon as its call failed and slots
+        remain. When those are all held, the walk ends there and the released
+        identity takes the cause of its own failure, whichever it is. *)
+     | Exact_dispatch_uncertain | Exact_released_before_dispatch ->
        let quarantined =
          exact_attempt_binding_with_status existing (Exact_quarantined cause)
        in
@@ -119,24 +122,7 @@ let quarantine ~(candidate : exact_attempt_binding) ~cause (entry : pending_appr
          ; updated_entry =
              { entry with summary_attempt_disposition = Summary_attempt_settled }
          }
-     | Exact_released_before_dispatch
-       when cause = Exact_terminal_persistence_failure
-            || cause = Exact_cancellation
-            || cause = Exact_flow_execution_failed ->
-       let quarantined =
-         exact_attempt_binding_with_status existing (Exact_quarantined cause)
-       in
-       Ok
-         { changed = true
-         ; updated_entry =
-             { entry with
-               summary_status = exact_attempt_quarantine_summary_status cause
-             ; exact_attempt = Exact_bound quarantined
-             ; summary_attempt_disposition = Summary_attempt_settled
-             }
-         }
      | Exact_quarantined _
-     | Exact_released_before_dispatch
      | Exact_released_recovery_required
      | Exact_restart_quarantined
      | Exact_completed ->

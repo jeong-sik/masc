@@ -965,8 +965,9 @@ let hitl_rows keeper_name pending =
                 entry.summary_attempt_disposition )
           ; ( "phase"
             , Keeper_approval_queue_rules_types.approval_queue_phase_to_yojson
-                (Keeper_approval_queue_rules_types.phase_of_disposition_and_summary
+                (Keeper_approval_queue_rules_types.phase_of_summary_attempt
                    ~disposition:entry.summary_attempt_disposition
+                   ~exact_attempt:entry.exact_attempt
                    ~summary_status:entry.summary_status) )
           ; "turn_id", Json_util.int_opt_to_json entry.turn_id
           ; "task_id", Json_util.string_opt_to_json entry.task_id

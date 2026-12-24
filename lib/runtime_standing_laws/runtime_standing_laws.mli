@@ -15,6 +15,8 @@ val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
 val forallb : ('a1 -> bool) -> 'a1 list -> bool
 
+val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
+
 val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
 
 type attempt_failure =
@@ -244,6 +246,27 @@ module Exact :
     option -> ('a1, 'a2) cell -> 'a1 placement
 
   val all_resting : ('a1 -> bool) -> 'a1 list -> bool
+ end
+
+module Walk :
+ sig
+  val offer : 'a1 list -> 'a1 list -> 'a1 list
+
+  type ('value, 'failure, 'reason) visit_end =
+  | Answer of 'value
+  | Advance of 'failure
+  | Stop of 'reason
+
+  type ('slot, 'value, 'failure, 'reason) after =
+  | Answered of 'value * 'slot list
+  | Stopped of 'reason * 'slot list
+  | Goes_on of 'failure * 'slot list
+
+  val spent : ('a1 -> 'a1 -> bool) -> ('a1 * 'a2) list -> 'a1 -> 'a1 -> bool
+
+  val after_visit :
+    ('a1 -> 'a1 -> bool) -> 'a1 list -> ('a1 * 'a2) list -> 'a1 -> 'a1 list
+    -> ('a3, 'a4, 'a5) visit_end -> ('a1, 'a3, 'a4, 'a5) after
  end
 
 module ModelPool :

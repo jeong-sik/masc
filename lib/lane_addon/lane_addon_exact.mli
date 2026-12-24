@@ -8,17 +8,19 @@
     attempt (or ends as [Not_allowed] when the request sets [unconfigured] to
     [Refuse_when_unconfigured]), and nothing was sent. Then the request is retained and the call
     is entered. The call may wait for a provider admission permit; when it
-    reaches its first generation dispatch, one attempt is marked as started
-    and written, and the request is sent. Its outcome is written after. So a
-    request listed again after a restart gets the retained final result. A
-    request whose call was cancelled, or whose process stopped, before the
-    marker was written is tried again. A request whose attempt was started but
-    has no outcome gets [Outcome_unknown]: the host cannot tell whether the
-    provider received it, so it does not call again. A call that raises an
-    exception after the marker was written ends its request as
-    [Outcome_unknown]. A call that raises before [run] saved the marker sent no
-    generation request: [run] is an [Error] and writes no attempt, so the next
-    run reads the record as it was.
+    reaches a generation dispatch, one attempt is marked as started and
+    written, and the request is sent. When that slot fails and the call goes on
+    to another, the marker is taken back until the next dispatch: the call may
+    wait for a permit without a limit, and nothing is in flight meanwhile. The
+    outcome of the call is written after. So a request listed again after a
+    restart gets the retained final result. A request whose call was cancelled,
+    or whose process stopped, while the record held no marker is tried again. A
+    request whose attempt is marked but has no outcome gets [Outcome_unknown]:
+    the host cannot tell whether the provider received it, so it does not call
+    again. A call that raises an exception while the marker is written ends its
+    request as [Outcome_unknown]. A call that raises without one has no
+    generation request in flight: [run] is an [Error] and writes no attempt, so
+    the next run reads the record as it was.
 
     The Lane store lives under the base path, and only the server process that
     holds the base-path lease ([Server_startup_takeover.acquire_base_path_lock])
@@ -249,8 +251,8 @@ type execution_result = {
 
 type call = validate:(Yojson.Safe.t -> (checked, string) result) -> execution_result
 (** Sends the call. [validate] checks one answer against the package's
-    declared schema. Raising other than [Eio.Cancel.Cancelled] is recorded as
-    [Outcome_unknown]. *)
+    declared schema. Raising other than [Eio.Cancel.Cancelled] while a
+    generation request may be in flight is recorded as [Outcome_unknown]. *)
 
 type dispatch_veto =
   | Not_now of { detail : string }
@@ -290,6 +292,7 @@ type dispatch = Measurement | Generation
     leaves a started attempt. *)
 
 type runner = before_dispatch:(dispatch -> (unit, string) result) ->
+  after_failed_call:(string -> unit) ->
   admission_class:Agent_core.Llm_provider.Admission_class.t ->
   lane_key:string -> schema:Yojson.Safe.t ->
   size_refused:Keeper_exact_walk_receipt.http_slot list -> request -> (call, lane_unavailable) result
@@ -308,10 +311,15 @@ type runner = before_dispatch:(dispatch -> (unit, string) result) ->
     does both. The call must invoke the supplied [before_dispatch] after any
     provider admission wait, before every measurement, generation or
     official-client dispatch, naming which one it is. {!run} writes the
-    started marker inside the first [Generation] guard
+    started marker inside a [Generation] guard, unless it is written already,
     and then checks the authority. A guard error stops candidate progression;
     it is not a provider/input refusal. A guard is never called to rejudge an
-    already returned provider result. *)
+    already returned provider result.
+    The call must invoke [after_failed_call] with what the slot said when a
+    slot failed and it goes on to another, before it waits for that one: it has
+    no request in flight then, and {!run} takes the started marker back. If the
+    run is cut later, {!run} logs what the failed slots said, because the
+    request's record names none of them. *)
 
 type output_validator = Yojson.Safe.t -> (unit, string) result
 type execution_scope = (unit -> (attempt, string) result) -> (attempt, string) result
@@ -547,12 +555,14 @@ val run :
     publication. Confirmed proof plus its original started marker permits
     publication-only recovery without resolving or invoking a runner. Missing
     proof keeps [Outcome_unknown]; invalid or unreadable proof refuses recovery.
-    A call cancelled after the first generation guard wrote the marker leaves
-    its attempt started, even when the request was not sent yet. A call
-    cancelled before that leaves the request retained with no started attempt,
-    and the next run reads the guard for it again: the request is tried, or
-    ended when its declaration was replaced. A call that ends without a generation
-    dispatch writes the marker before its proof. A marker save that reports a
-    failure stops the call before its dispatch and is an [Error]. An exception
+    A call cancelled after a generation guard wrote the marker leaves its
+    attempt started, even when the request was not sent yet. A call cancelled
+    while no marker is on the record, before its first dispatch or once a slot
+    failed, leaves the request retained with no started attempt, and the next
+    run reads the guard for it again: the request is tried from its first slot,
+    or ended when its declaration was replaced. A call that ends with no marker
+    on the record writes one before its proof. A marker save that reports a
+    failure stops the call before its dispatch and is an [Error]. A marker that
+    cannot be taken back stays, and the call goes on. An exception
     from the runner's resolution step propagates; nothing was sent and no
     attempt was written for it. *)

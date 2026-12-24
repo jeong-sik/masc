@@ -471,7 +471,6 @@ let samples =
   ; at acp_refused "Signal_provider_unavailable" (Retry.Signal_provider_unavailable { message = "" })
   ; plain "the ask's own fold" "a declared slot with no visit" (Visit.Unanswered Not_visited)
   ; plain "Exact_lane_walk.walk" "an HTTP slot passed as Held" (Visit.Unanswered (Http Held))
-  ; plain "Exact_lane_walk.walk" "a CLI slot passed as Seats_full" (Visit.Unanswered (Cli Cli_seats_full))
   ; plain "Exact_lane_slots.walk" "a CLI slot it cannot serve" (Visit.Unanswered (Cli Cli_unservable))
   ; plain answer_check "Not_json" (Visit.Unanswered (Http (Answer_rejected Not_json)))
   ; plain answer_check "Not_json" (Visit.Unanswered (Cli (Cli_answer_rejected Not_json)))

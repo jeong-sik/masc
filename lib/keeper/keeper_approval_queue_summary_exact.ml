@@ -44,7 +44,7 @@ let persist_exact_attempt_entry_unlocked
   with
   | Error error -> Error (Exact_attempt_storage_error error)
   | Ok write_outcome ->
-    Atomic.set pending updated;
+    write_pending updated;
     Ok { changed; write_outcome }
 ;;
 

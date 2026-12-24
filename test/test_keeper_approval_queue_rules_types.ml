@@ -522,7 +522,7 @@ let test_approval_lifecycle_decoder_is_closed () =
     [ ""; "unknown"; "Requested"; "approval_requested"; "requested "; "queued" ]
 ;;
 
-let test_phase_of_disposition_and_summary () =
+let test_phase_of_summary_attempt () =
   let available_summary judgment =
     Q.Summary_available
       { summary_version = 1
@@ -540,72 +540,96 @@ let test_phase_of_disposition_and_summary () =
       ; operator_detail = "unavailable"
       }
   in
+  let phase_unbound = Q.phase_of_summary_attempt ~exact_attempt:Q.Exact_unbound in
   (* Identity unbound -> blocked *)
   check bool "identity_unbound -> blocked" true
-    (Q.phase_of_disposition_and_summary
+    (phase_unbound
        ~disposition:Q.Summary_attempt_identity_unbound
        ~summary_status:Q.Summary_not_requested
      = Q.Phase_blocked);
   (* Persistence uncertain -> blocked *)
   check bool "persistence_uncertain -> blocked" true
-    (Q.phase_of_disposition_and_summary
+    (phase_unbound
        ~disposition:Q.Summary_attempt_persistence_uncertain
        ~summary_status:Q.Summary_pending
      = Q.Phase_blocked);
   (* Pre-worker unavailable (start_reserved) -> blocked *)
   check bool "start_reserved -> blocked" true
-    (Q.phase_of_disposition_and_summary
+    (phase_unbound
        ~disposition:(pre_worker_unavailable Q.Summary_pre_worker_start_reserved)
        ~summary_status:Q.Summary_pending
      = Q.Phase_blocked);
   (* Pre-worker unavailable (auto_judge_unavailable) -> blocked *)
   check bool "auto_judge_unavailable -> blocked" true
-    (Q.phase_of_disposition_and_summary
+    (phase_unbound
        ~disposition:(pre_worker_unavailable Q.Summary_pre_worker_auto_judge_unavailable)
        ~summary_status:Q.Summary_not_requested
      = Q.Phase_blocked);
   (* Summary failed -> blocked *)
   check bool "summary_failed -> blocked" true
-    (Q.phase_of_disposition_and_summary
+    (phase_unbound
        ~disposition:Q.Summary_attempt_ready
        ~summary_status:(Q.Summary_failed { reason = "model error" })
      = Q.Phase_blocked);
   (* Require human -> human_required *)
   check bool "require_human -> human_required" true
-    (Q.phase_of_disposition_and_summary
+    (phase_unbound
        ~disposition:Q.Summary_attempt_settled
        ~summary_status:(available_summary Q.Require_human)
      = Q.Phase_human_required);
   (* In flight -> judging *)
   check bool "in_flight -> judging" true
-    (Q.phase_of_disposition_and_summary
+    (phase_unbound
        ~disposition:Q.Summary_attempt_in_flight
        ~summary_status:Q.Summary_not_requested
      = Q.Phase_judging);
   (* Summary pending -> judging *)
   check bool "summary_pending -> judging" true
-    (Q.phase_of_disposition_and_summary
+    (phase_unbound
        ~disposition:Q.Summary_attempt_ready
        ~summary_status:Q.Summary_pending
      = Q.Phase_judging);
   (* Settled + Approve -> judging *)
   check bool "settled + approve -> judging" true
-    (Q.phase_of_disposition_and_summary
+    (phase_unbound
        ~disposition:Q.Summary_attempt_settled
        ~summary_status:(available_summary Q.Approve)
      = Q.Phase_judging);
   (* Settled + Deny -> judging *)
   check bool "settled + deny -> judging" true
-    (Q.phase_of_disposition_and_summary
+    (phase_unbound
        ~disposition:Q.Summary_attempt_settled
        ~summary_status:(available_summary Q.Deny)
      = Q.Phase_judging);
   (* Ready + not_requested -> queued *)
   check bool "ready + not_requested -> queued" true
-    (Q.phase_of_disposition_and_summary
+    (phase_unbound
        ~disposition:Q.Summary_attempt_ready
        ~summary_status:Q.Summary_not_requested
-     = Q.Phase_queued)
+     = Q.Phase_queued);
+  (* In flight and pending: the bound identity says whether a call is in flight *)
+  let phase_bound status =
+    Q.phase_of_summary_attempt
+      ~disposition:Q.Summary_attempt_in_flight
+      ~exact_attempt:
+        (Q.Exact_bound
+           (Q.exact_attempt_binding_with_status
+              (Q.make_exact_attempt_binding
+                 ~approval_id:"approval-1"
+                 ~input_hash:"input-1"
+                 ~sequence:1
+                 ~slot_id:"slot-1"
+                 ~call_id:"call-1"
+                 ~plan_fingerprint:"plan-1"
+                 ~request_body_sha256:"body-1"
+                 ())
+              status))
+      ~summary_status:Q.Summary_pending
+  in
+  check bool "in_flight + bound call -> judging" true
+    (phase_bound Q.Exact_dispatch_uncertain = Q.Phase_judging);
+  check bool "in_flight + released call -> blocked" true
+    (phase_bound Q.Exact_released_before_dispatch = Q.Phase_blocked)
 ;;
 
 let () =
@@ -655,8 +679,8 @@ let () =
     ; ( "phase"
       , [ test_case "round trip" `Quick test_approval_queue_phase_round_trip
         ; test_case "decoder is closed" `Quick test_approval_queue_phase_decoder_is_closed
-        ; test_case "phase derivation from disposition and summary" `Quick
-            test_phase_of_disposition_and_summary
+        ; test_case "phase derivation from the summary attempt" `Quick
+            test_phase_of_summary_attempt
         ] )
     ; ( "approval lifecycle phase"
       , [ test_case "labels are pinned and round trip" `Quick

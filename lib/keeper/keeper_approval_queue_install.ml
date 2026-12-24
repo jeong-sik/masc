@@ -415,7 +415,7 @@ let install_persistence_internal_with_replay_projection
                      base_path
                      error
                      (Atomic.get replay_projection_errors));
-              Atomic.set pending pending_map;
+              write_pending pending_map;
               after_pending_publish ();
               Atomic.set deliveries delivery_map;
               Atomic.set

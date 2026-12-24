@@ -376,6 +376,9 @@ exact-output 행은 예외다. 이 persistence finalization barrier 뒤의 작�
 적용한다. 뒤 작업은 그 owner의 다음 drain이 시작한다. 새 승인 요청과 다른 판정의 정상
 완료가 drain을 부른다.
 
+worker가 계정 자리를 기다리는 동안 사람이 그 승인에 답하면 worker는 바로 끝난다. 그
+Keeper의 다음 승인이 빈 worker 자리를 받는다.
+
 판정 worker는 서버 switch에서 띄운 fiber다. worker의 실패는 그 승인에서 끝나고 서버
 switch로 올라가지 않는다. 취소나 메모리 부족처럼 예약된 예외만 올라간다. fsync가
 확정되지 않은 판정의 승인은 `persistence_uncertain`으로 남아 사람이 정할 수 있고,

@@ -66,11 +66,11 @@ type step =
       { candidate_id : string
       ; detail : string
       }
-      (** Every slot the lane walked refused for its account's standing or
-          was busy: an HTTP rate limit, quota, full capacity or payment
-          refusal, or an HTTP slot passed over while all its seats were held,
-          then a typed CLI quota or usage-limit refusal. The partition is [Ready] again at the
-          next generation and the candidate stays Pending.
+      (** Every slot the lane walked was held until a time its provider
+          stated or refused for its account's standing: an HTTP rate limit,
+          quota, full capacity or payment refusal, or a typed CLI quota or
+          usage-limit refusal. The partition is [Ready] again at the next
+          generation and the candidate stays Pending.
           [detail] is the lane's sentence, the one its run record closed
           with. *)
   | Registry_fenced

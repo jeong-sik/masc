@@ -51,19 +51,25 @@ type projection =
 
 type slot_failure = (Keeper_librarian.parse_error, no_callback_error) Exact_lane_slots.failure
 
+type slot_stop =
+  ( Keeper_librarian.parse_error
+    , no_callback_error
+    , Exact_lane_slots.no_wait_end )
+    Exact_lane_slots.stop
+
+(* How the walk ended, with the slots it passed in order. *)
 type walk_end =
-  | Exhausted
+  | Exhausted of (Exact_lane_slots.t, slot_failure) Exact_lane_walk.ruled_out list
   | Stopped of
       { slot : Exact_lane_slots.t
-      ; stop : (Keeper_librarian.parse_error, no_callback_error) Exact_lane_slots.stop
+      ; stop : slot_stop
+      ; passed : (Exact_lane_slots.t, slot_failure) Exact_lane_walk.passed list
       }
 
-(* A walk no slot answered: the slots left out, the slots it passed in
-   order, how it ended, and its receipt, which the failure evidence is read
-   from. *)
+(* A walk no slot answered: the slots left out, how it ended, and its receipt,
+   which the failure evidence is read from. *)
 type unanswered =
   { projection : projection
-  ; passed : (Exact_lane_slots.t, slot_failure) Exact_lane_walk.passed list
   ; ended : walk_end
   ; receipt : Keeper_exact_walk_receipt.t
   }
@@ -73,7 +79,7 @@ type error =
   | Unanswered of unanswered
 
 (* A slot answered and the lane rejected the answer. *)
-let domain_rejected : (Exact_lane_slots.t, slot_failure) Exact_lane_walk.passed -> bool
+let domain_rejected : (Exact_lane_slots.t, slot_failure) Exact_lane_walk.ruled_out -> bool
   = function
   | Exact_lane_walk.Failed
       { slot = _
@@ -92,19 +98,22 @@ let domain_rejected : (Exact_lane_slots.t, slot_failure) Exact_lane_walk.passed 
           | Exact_lane_slots.Cli_unfit _
           | Exact_lane_slots.Cli_seats_unpublished _ )
       }
-  | Exact_lane_walk.Held _ | Exact_lane_walk.Seats_full _ -> false
+  | Exact_lane_walk.Held _ -> false
+;;
+
+let passed = function
+  | Setup_failed (_ : setup_error) -> []
+  | Unanswered { ended = Exhausted passed; projection = _; receipt = _ } ->
+    List.map (fun slot -> Exact_lane_walk.Ruled_out slot) passed
+  | Unanswered { ended = Stopped { passed; slot = _; stop = _ }; projection = _; receipt = _ } ->
+    passed
 ;;
 
 (* An exhausted walk in which some slot's answer was rejected, whatever else
    failed beside it. A walk that stopped ended on masc's own failure. *)
-let passed = function
-  | Setup_failed (_ : setup_error) -> []
-  | Unanswered { passed; projection = _; ended = _; receipt = _ } -> passed
-;;
-
 let answer_rejected = function
   | { ended = Stopped _; _ } -> false
-  | { ended = Exhausted; passed; _ } -> List.exists domain_rejected passed
+  | { ended = Exhausted passed; _ } -> List.exists domain_rejected passed
 ;;
 
 let resolve_error_to_string = function
@@ -148,17 +157,21 @@ let failure_detail : slot_failure -> string = function
     runtime_id ^ ": account " ^ provider_id ^ " published no seats"
 ;;
 
-let passed_detail = function
+let ruled_out_detail = function
   | Exact_lane_walk.Held { slot; until } ->
     Exact_lane_slots.id slot
     ^ ": waiting for its provider until "
     ^ Runtime_candidate_standing.provider_hold_until_text until
     ^ ", not called"
-  | Exact_lane_walk.Seats_full slot -> Exact_lane_slots.id slot ^ ": seats full, passed"
   | Exact_lane_walk.Failed { slot = _; failure } -> failure_detail failure
 ;;
 
-let stop_detail = function
+let passed_detail = function
+  | Exact_lane_walk.Ruled_out slot -> ruled_out_detail slot
+  | Exact_lane_walk.Seats_full slot -> Exact_lane_slots.id slot ^ ": seats full, passed"
+;;
+
+let stop_detail : slot_stop -> string = function
   | Exact_lane_slots.Cli_rerouted { runtime_id; _ } ->
     runtime_id ^ ": the client rerouted the requested turn"
   | Exact_lane_slots.Http_unstartable { slot_id; reason } ->
@@ -166,6 +179,7 @@ let stop_detail = function
   | Exact_lane_slots.Http_stopped { slot_id; error } ->
     slot_id ^ ": stopped: " ^ validated_flow_error_detail error
   | Exact_lane_slots.Record_failed _ -> .
+  | Exact_lane_slots.Wait_ended _ -> .
 ;;
 
 let projection_detail = function
@@ -177,26 +191,26 @@ let projection_detail = function
 ;;
 
 let generation_dispatch = function
-  | Unanswered { receipt; projection = _; passed = _; ended = _ } ->
+  | Unanswered { receipt; projection = _; ended = _ } ->
     Keeper_exact_walk_receipt.generation_dispatch receipt
   | Setup_failed (_ : setup_error) -> Exact_output.No_generation_dispatch
 ;;
 
-let walk_failure_to_string ({ projection; passed; ended; receipt = _ } as unanswered) =
+let walk_failure_to_string ({ projection; ended; receipt = _ } as unanswered) =
   let outward_effect =
     match generation_dispatch (Unanswered unanswered) with
     | Exact_output.No_generation_dispatch -> "none"
     | Exact_output.Generation_dispatch_started -> "started"
   in
-  let ending =
+  let walked =
     match ended with
-    | Exhausted -> []
-    | Stopped { slot = _; stop } -> [ stop_detail stop ]
+    | Exhausted passed -> List.map ruled_out_detail passed
+    | Stopped { slot = _; stop; passed } -> List.map passed_detail passed @ [ stop_detail stop ]
   in
   Printf.sprintf
     "exact execution failed outward_effect=%s cause=%s"
     outward_effect
-    (String.concat "; " (projection_detail projection @ List.map passed_detail passed @ ending))
+    (String.concat "; " (projection_detail projection @ walked))
 ;;
 
 let error_to_string = function
@@ -213,7 +227,7 @@ let evidence = function
    last slot the walk asked, of either kind. A walk that asked none names
    none. *)
 let selected_slot = function
-  | Unanswered { receipt; projection = _; passed = _; ended = _ } ->
+  | Unanswered { receipt; projection = _; ended = _ } ->
     Keeper_exact_walk_receipt.last_dispatched_slot receipt
   | Setup_failed (_ : setup_error) -> None
 ;;
@@ -351,6 +365,7 @@ let execute
           | Error rejection -> Exact_output.Reject_and_advance rejection)
         ~validate_cli:(fun output -> Result.map (fun answer -> answer, output) (validate output))
         ~before_cli_visit:(fun ~runtime_id:_ -> Ok ())
+        ~on_failed:(fun ~failed:_ -> Ok ())
         ~on_advance:(fun ~failed ~next ->
           Log.Keeper.warn
             ~keeper_name:keeper_id
@@ -361,7 +376,7 @@ let execute
           Ok ())
         walked
     in
-    let unanswered passed ended =
+    let unanswered ended =
       match
         Keeper_exact_walk_receipt.of_walk
           ~callback_error_to_string:no_callback_error_to_string
@@ -370,7 +385,7 @@ let execute
           ~excluded
           result
       with
-      | Ok receipt -> Error (Unanswered { projection; passed; ended; receipt })
+      | Ok receipt -> Error (Unanswered { projection; ended; receipt })
       | Error detail -> invalid_arg ("invalid Librarian walk: " ^ detail)
     in
     (match result with
@@ -384,6 +399,6 @@ let execute
      | Exact_lane_walk.Answered
          { slot = _; value = Exact_lane_slots.Cli_answered { runtime_id; accepted }; passed = _ } ->
        Ok (accepted, Cli_slot runtime_id)
-     | Exact_lane_walk.Exhausted { passed; standing = _ } -> unanswered passed Exhausted
-     | Exact_lane_walk.Stopped { slot; stop; passed } -> unanswered passed (Stopped { slot; stop }))
+     | Exact_lane_walk.Exhausted { passed; standing = _ } -> unanswered (Exhausted passed)
+     | Exact_lane_walk.Stopped { slot; stop; passed } -> unanswered (Stopped { slot; stop; passed }))
 ;;

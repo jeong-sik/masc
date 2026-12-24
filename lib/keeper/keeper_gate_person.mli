@@ -8,7 +8,9 @@ val waits_for_person :
 (** [waits_for_person ~base_path] reads the modes of both Gate lanes once; the
     function it returns judges the rows of that workspace under them.
 
-    A row the Auto Judge handed over or stopped on waits for a person. One it is
-    working on does not. A queued one waits for a person unless the judge may
-    take it ({!Keeper_gate_auto_judge_queue.judge_takes}), the same rule every
-    judge start, resume and retry asks. *)
+    A row the Auto Judge handed over or stopped on waits for a person. So does
+    one whose judge has started and has no call in flight, because it may be
+    waiting for an account's seat, and that wait has no limit. One whose judge
+    has a call in flight does not. A queued one waits for a person unless the
+    judge may take it ({!Keeper_gate_auto_judge_queue.judge_takes}), the same
+    rule every judge start, resume and retry asks. *)

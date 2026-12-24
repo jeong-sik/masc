@@ -1180,8 +1180,10 @@ boundary.
 
 A Keeper's question, a tool call or a Gate request held for approval, and a Goal
 whose completion needs your confirmation are told as they begin to wait. A Gate
-request the Auto Judge takes is told only if the judge hands it to a person or
-stops on it.
+request the Auto Judge takes is told if the judge hands it to a person or stops
+on it. It can also be told when an account the judge called failed and another
+is left: no call runs then, and the judge may wait for a free seat. That notice
+ends, as for a decided item, when the judge calls a model again.
 
 | Where | What it needs |
 |---|---|

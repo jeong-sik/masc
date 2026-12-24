@@ -3,7 +3,7 @@ rfc: "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line
 title: "Librarian 의 모델 호출은 제안만 하고, 반영은 Keeper 마다 하나인 쓰는 쪽이 기록 한 줄로 한다"
 status: Draft
 created: 2026-11-18
-updated: 2026-12-23
+updated: 2026-12-24
 author: vincent + claude
 supersedes: []
 superseded_by: null
@@ -700,7 +700,7 @@ type slot_outcome = Slot_answered | Unanswered of unanswered
 | `Refused (Sized Output_over_reserve)` | `Output_limit_reached` | – |
 | `Refused (Sized Window_reached)` | 창에서 멈춘 응답(새 생성자) | Claude 와 Codex 의 `Context_window_exceeded` 가운데 생성이 시작된 것, ACP host 가 돌린 턴에 타입으로 알린 넘침 |
 | `Refused Unsized` | `Invalid_request`(400, 422), stop reason 이 `Refusal` 이나 `ContentFilter` | Codex 가 타입으로 알린 요청 거절(`Bad_request`, `Cyber_policy`, `Misalignment_policy_violation`) |
-| `Silent Not_called` | 걷기의 정렬이 잡고 있다(`Held`), `Seats_full`, 방문이 없다 | `Held`(걷기의 정렬이 잡고 있다), 계정 자리가 꽉 차 뒤 slot 이 먼저 받음(`Cli_seats_full`), Antigravity 의 `Spawn_capacity_busy`, 방문이 없다 |
+| `Silent Not_called` | 걷기의 정렬이 잡고 있다(`Held`), `Seats_full`, 방문이 없다 | `Held`(걷기의 정렬이 잡고 있다), Antigravity 의 `Spawn_capacity_busy`, 방문이 없다 |
 | `Silent Unavailable` | slot 이나 runtime 을 선언대로 쓸 수 없다. 계약, 준비, 인증, 결제(402), 측정 불가, 어느 갈래에도 들지 않은 status | 모르는 runtime, official client 아님, 계정이 자리를 발행하지 않음(`Cli_unservable`), client 를 띄우지 못함(`Setup_failure`, 설정 오류, 로그인 없음), ACP host 가 타입으로 알린 인증 거절 |
 | `Silent Busy` | rate limit, 과부하, 서버 오류, quota | `refused_for_binding_rest`, ACP host 가 타입으로 알린 quota·rate limit·서버 장애 |
 | `Silent Lost` | 네트워크, 연결, 본문 시한, 본문을 못 받음, provider 가 끊음, 원인을 타입으로 알 수 없는 provider 오류 | 원인을 타입으로 알 수 없는 실행 실패 |

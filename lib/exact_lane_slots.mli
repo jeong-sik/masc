@@ -96,7 +96,7 @@ type ('rejection, 'record_error) failure =
           moves on, as RFC exact-lane-walks-one-slot-list section 3.3 Q1
           requires, because another slot can still serve the request. *)
 
-type ('rejection, 'record_error) stop =
+type ('rejection, 'record_error, 'wait_end) stop =
   | Cli_rerouted of { runtime_id : string; failure : Keeper_lane_cli_oneshot.failure }
       (** The guarded turn was dispatched. No other seat may be requested. *)
   | Http_unstartable of
@@ -112,8 +112,14 @@ type ('rejection, 'record_error) stop =
       (** The flow stopped on masc's own failure: a record callback, a
           replayed flow, or an identity it could not allocate. *)
   | Record_failed of 'record_error
-      (** The lane failed to record a CLI visit or a move to the next
-          slot. *)
+      (** The lane failed to record a CLI visit, the end of a failed one, or
+          a move to the next slot. *)
+  | Wait_ended of 'wait_end
+      (** The lane's [await_stop] returned this while the walk waited for a
+          seat. The question ended, and nothing failed. *)
+
+type no_wait_end = |
+(** What [await_stop] returns in a walk that was given none. *)
 
 val rests : ('rejection, 'record_error) failure -> bool
 (** [true] when the failure is a refusal of the account's standing, which
@@ -127,11 +133,11 @@ val rests : ('rejection, 'record_error) failure -> bool
     walk that passed one never ends [Every_slot_resting], so such a lane
     reads as failing, not as waiting for its accounts. *)
 
-type ('accepted, 'rejection, 'record_error) walk_result =
+type ('accepted, 'rejection, 'record_error, 'wait_end) walk_result =
   ( t
     , ('accepted, 'rejection) answer
     , ('rejection, 'record_error) failure
-    , ('rejection, 'record_error) stop )
+    , ('rejection, 'record_error, 'wait_end) stop )
     Exact_lane_walk.walk_result
 
 type cli_model_guard
@@ -168,8 +174,10 @@ val selection_unavailable : cli_model_guard -> string -> bool
     or an answer itself only for an injected runner. A shared quota does
     not become an additional candidate throttle on the default path.
 
-    [on_advance] records a move after a failed slot, as in
-    {!Exact_lane_walk.walk}.
+    [on_failed] hears that a slot failed while others remain, and
+    [on_advance] records the move once the next seat is held, as in
+    {!Exact_lane_walk.walk}. [await_stop] ends a wait for a seat there: the
+    walk stops with [Wait_ended] of what it returned.
 
     {b Capture.} Inside a run's {!Exact_lane_slot_capture.with_capture},
     each flow and each client run is recorded as the walks before this one
@@ -180,6 +188,7 @@ val walk
   :  ?runner:Keeper_lane_cli_oneshot.runner
   -> ?cli_model_guard:cli_model_guard
   -> ?cli_images:Fusion_official_client.image_input list
+  -> ?await_stop:(unit -> 'wait_end)
   -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> clock:_ Eio.Time.clock
   -> base_dir:string
@@ -198,7 +207,8 @@ val walk
         -> ('accepted, 'rejection) Agent_core.Exact_output.semantic_verdict)
   -> validate_cli:(Yojson.Safe.t -> ('accepted, 'rejection) result)
   -> before_cli_visit:(runtime_id:string -> (unit, 'record_error) result)
+  -> on_failed:(failed:('rejection, 'record_error) failure -> (unit, 'record_error) result)
   -> on_advance:
        (failed:('rejection, 'record_error) failure -> next:t -> (unit, 'record_error) result)
   -> t list
-  -> ('accepted, 'rejection, 'record_error) walk_result
+  -> ('accepted, 'rejection, 'record_error, 'wait_end) walk_result

@@ -18,7 +18,7 @@ val of_walk :
   rejection_to_string:('rejection -> string) ->
   declared:Exact_lane_slots.t list ->
   excluded:string list ->
-  ('accepted, 'rejection, 'record_error) Exact_lane_slots.walk_result ->
+  ('accepted, 'rejection, 'record_error, 'wait_end) Exact_lane_slots.walk_result ->
   (t, string) result
 (** The receipt of one {!Exact_lane_slots.walk}. [declared] is the lane's
     complete effective declaration in its order, not current configuration.
@@ -32,7 +32,9 @@ val of_walk :
     passed as full, or visited and failed. A walk that answered or stopped
     ends on the step of that slot. A walk stopped because the lane failed to
     record a visit or the move to a slot ends on a step for that slot, which
-    was sent nothing; no step follows it. An HTTP visit keeps its
+    was sent nothing; no step follows it. So a lane that keeps a receipt does
+    not stop its walk in [on_failed]: the slot there was called, and that step
+    would say it was not. An HTTP visit keeps its
     one-candidate flow evidence, same-attempt HTTP status, completed
     response-body digest and Responses lifecycle observations; missing
     observations stay missing and do not establish remote completion, and an

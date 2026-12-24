@@ -37,8 +37,8 @@ type no_callback_error = |
 type slot_failure = (Keeper_librarian.parse_error, no_callback_error) Exact_lane_slots.failure
 
 type unanswered
-(** A walk no slot answered: the slots left out before it, the slots it
-    passed in order, how it ended, and its receipt. *)
+(** A walk no slot answered: the slots left out before it, how it ended with
+    the slots it passed in order, and its receipt. *)
 
 type error =
   | Setup_failed of setup_error

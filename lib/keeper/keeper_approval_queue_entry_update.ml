@@ -9,6 +9,13 @@ let find_pending_entry_unchecked ~id : pending_approval option =
   SMap.find_opt id (Atomic.get pending)
 ;;
 
+let await_resolved ~id =
+  Eio.Condition.loop_no_mutex pending_written (fun () ->
+    match find_pending_entry_unchecked ~id with
+    | Some (_ : pending_approval) -> None
+    | None -> Some ())
+;;
+
 let summary_transition_rejection (entry : pending_approval) =
   match entry.exact_attempt with
   | Exact_unbound -> None
@@ -25,7 +32,7 @@ let persist_pending_entry_unlocked ~map ~(entry : pending_approval) updated_entr
   with
   | Error _ as error -> error
   | Ok () ->
-    Atomic.set pending updated;
+    write_pending updated;
     Ok true
 ;;
 

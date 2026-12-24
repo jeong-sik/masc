@@ -500,6 +500,7 @@ let dispatch_veto_detail = function
   | Declaration_replaced -> not_allowed_reason_detail Replaced_declaration
 type dispatch = Measurement | Generation
 type runner = before_dispatch:(dispatch -> (unit, string) result) ->
+  after_failed_call:(string -> unit) ->
   admission_class:Agent_core.Llm_provider.Admission_class.t ->
   lane_key:string -> schema:Yojson.Safe.t ->
   size_refused:Keeper_exact_walk_receipt.http_slot list -> request -> (call, lane_unavailable) result
@@ -1432,19 +1433,36 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner ~au
              stays deferred and the next run reads the veto at the start. *)
           let guard_walk () =
             authorization.before_dispatch () |> Result.map_error dispatch_veto_detail in
-          (* The started marker says a generation request may have reached a
-             provider, or that a call which sent none is publishing its
-             proof. It is written when the call reaches its first generation
-             dispatch: after any provider admission wait, before the request
-             is sent. A call cut off while it waited leaves no marker, so the
-             next run reads the guard for the request again. *)
-          let started = ref false and marker_failure = ref None in
+          (* The started marker says a generation request may be in flight, or
+             that a call is publishing its proof. It is written when the call
+             reaches a generation dispatch: after any provider admission wait,
+             before the request is sent. It is taken back when that slot failed
+             and the walk goes on, because the walk may then wait for a seat
+             without a limit and has nothing in flight. So a call cut off while
+             it waits leaves no marker, before its first request and between
+             two of them alike, and the next run asks again. *)
+          let started = ref false and marker_failure = ref None and failed_calls = ref [] in
           let mark_started () =
             if !started then Ok ()
             else
               match save {previous with attempts = previous.attempts @ [Started (incarnation ())]} with
               | Ok () -> started := true; marker_failure := None; Ok ()
               | Error detail -> marker_failure := Some detail; Error detail in
+          let after_failed_call detail =
+            failed_calls := detail :: !failed_calls;
+            if !started then (
+              (* Cleared before the save: whatever becomes of it, the next
+                 dispatch writes the marker again. The save is protected: the
+                 call has ended, and a cancellation that arrived meanwhile must
+                 not leave it marked as in flight. *)
+              started := false;
+              match Eio.Cancel.protect (fun () -> save previous) with
+              | Ok () -> ()
+              | Error detail ->
+                (* The marker stays on the record. A call cut off before the
+                   next save then ends as one cut off in flight does. The walk
+                   goes on, because a slot that is left may still answer. *)
+                Log.Misc.warn "Exact started marker was not taken back: %s" detail) in
           let before_dispatch = function
             | Measurement -> guard_walk ()
             | Generation ->
@@ -1453,8 +1471,8 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner ~au
                  it returns. A cancelled started attempt remains unknown. *)
               Eio.Fiber.check ();
               guard_walk () in
-          match runner ~before_dispatch ~admission_class:authorization.admission_class ~lane_key ~schema
-                  ~size_refused:(size_refused_slots ~schema proofs) request with
+          match runner ~before_dispatch ~after_failed_call ~admission_class:authorization.admission_class
+                  ~lane_key ~schema ~size_refused:(size_refused_slots ~schema proofs) request with
           | Error unavailable ->
             (match request.unconfigured, unavailable with
              | Refuse_when_unconfigured, Lane_unconfigured ->
@@ -1479,6 +1497,14 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner ~au
                after it returns. *)
             Eio.Fiber.check ();
             let slot_capture=Exact_lane_slot_capture.create ~owner:(Runtime_schema.Addon lane) () in
+            (* The proof of an execution names the slots that failed. A run
+               that ends without one keeps what they said in the log only. *)
+            let log_failed_calls ending =
+              match List.rev !failed_calls with
+              | [] -> ()
+              | failed ->
+                Log.Misc.info "Exact request %s %s after %d failed call(s): %s"
+                  request.request_id ending (List.length failed) (String.concat "; " failed) in
             let called =
               match Exact_lane_slot_capture.with_capture slot_capture (fun () -> call ~validate) with
               | execution ->
@@ -1486,16 +1512,24 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner ~au
                     | Call_ended final -> Completed_call final
                     | Call_refused refusal -> Deferred (Provider_refused refusal) in
                   Ok (attempt_of_outcome execution.outcome, recorded, Some execution)
-              | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+              | exception (Eio.Cancel.Cancelled _ as exn) ->
+                  (* A run cut while it waited has nothing in flight and its
+                     record reads as it did before, so the next run asks
+                     again. A run cut in a call leaves its marker, and the
+                     next run ends the request with an unknown outcome. *)
+                  log_failed_calls "was cut";
+                  raise exn
               | exception exn ->
                   let raised = Printexc.to_string exn in
-                  (* The marker is what says a generation request may have
-                     reached a provider. A call that raised before this run
-                     saved it sent none, so there is no outcome to be unsure
-                     of: the run fails and writes no attempt, and the next
-                     run reads the record as it was. *)
+                  (* The marker is what says a generation request may be in
+                     flight. A call that raised without one has no outcome to
+                     be unsure of: the run fails and writes no attempt, and
+                     the next run reads the record as it was. *)
                   if !started then Ok (Final Outcome_unknown, Unknown_raised raised, None)
-                  else Error ("the Exact call raised before its first generation dispatch: " ^ raised) in
+                  else Error ("the Exact call raised with no generation request in flight: " ^ raised) in
+            (match !marker_failure, called with
+             | None, Ok (_, _, Some _) -> ()
+             | Some _, _ | None, (Error _ | Ok (_, _, None)) -> log_failed_calls "ended without a proof");
             match !marker_failure with
             | Some detail ->
               (* The marker save reported a failure, so the guard stopped the
@@ -1508,13 +1542,15 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner ~au
               let* () = match execution with
                 | None -> Ok ()
                 | Some execution ->
-                  (* A proof is read against its started attempt, so a call
-                     that ended without a generation dispatch writes the
-                     marker before its proof. *)
-                  let* () = mark_started () in
-                  Systhread_host.run ~label:"addon-exact-proof-retain" (fun () ->
-                    retain_proof ~store ~declaration_id bound ~schema
-                      ~attempt_ordinal:(List.length previous.attempts + 1) execution) in
+                  let retained =
+                    (* A proof is read against its started attempt, so a call
+                       that ended without a marker writes one before its proof. *)
+                    let* () = mark_started () in
+                    Systhread_host.run ~label:"addon-exact-proof-retain" (fun () ->
+                      retain_proof ~store ~declaration_id bound ~schema
+                        ~attempt_ordinal:(List.length previous.attempts + 1) execution) in
+                  if Result.is_error retained then log_failed_calls "ended without a proof";
+                  retained in
               (* Optional observations have their own proof-bound link. A
                  failed diagnostic write cannot undo accepted original work. *)
               (match execution,Exact_lane_slot_capture.observations slot_capture with

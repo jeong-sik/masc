@@ -1660,9 +1660,11 @@ Qed.
 
 End Decisions.
 
-(** The walk reports in reverse visit order. A seat passed as full and
-    a slot held by its provider both count as resting. An actual failure
-    counts only when the caller classifies it as a standing refusal. *)
+(** The walk reports in reverse visit order. A slot held by its provider
+    counts as resting, and so does a busy one, which was asked nothing. An
+    actual failure counts only when the caller classifies it as a standing
+    refusal. [Walk.exhausted_walk_left_no_slot_busy] shows that an exhausted
+    walk passes no busy slot. *)
 Definition all_resting {P : Type} (rests : P -> bool) (passed : list P) :=
   match passed with
   | [] => false
@@ -1687,6 +1689,352 @@ Proof.
 Qed.
 
 End Exact.
+
+(** One walk over an exact lane. A step reads the slots that remain, takes
+    a seat from one it may call and visits that slot. [offer] names the
+    slots a step may call and [after_visit] says what its visit leaves. The
+    host reads the rests, waits for the seat and makes the visit. *)
+Module Walk.
+Section Steps.
+Context {Slot T Value Failure Reason : Type}.
+Variable same : Slot -> Slot -> bool.
+
+(** A slot resting on a rest MASC chose is offered only once no slot that
+    nothing rests remains. An empty offer ends the walk. *)
+Definition offer (ready resting : list Slot) :=
+  match ready with
+  | [] => resting
+  | _ :: _ => ready
+  end.
+
+Inductive visit_end :=
+| Answer (value : Value)
+| Advance (failure : Failure)
+| Stop (reason : Reason).
+
+(** [busy] are the slots ahead of the called one whose seats were all
+    taken. They were asked nothing, so a failure leaves them in the walk.
+    Only a walk that ends on the called slot gives them up. *)
+Inductive after :=
+| Answered (value : Value) (busy : list Slot)
+| Stopped (reason : Reason) (busy : list Slot)
+| Goes_on (failure : Failure) (remaining : list Slot).
+
+Definition spent (held : list (Slot * T)) called s :=
+  same s called || existsb (fun h => same s (fst h)) held.
+
+Definition after_visit remaining held called busy v :=
+  match v with
+  | Answer value => Answered value busy
+  | Stop reason => Stopped reason busy
+  | Advance failure =>
+    Goes_on failure (filter (fun s => negb (spent held called s)) remaining)
+  end.
+
+(** What a walk passed, in order, and how it ended. *)
+Inductive entry :=
+| Held (s : Slot) (until : T)
+| Seats_full (s : Slot)
+| Failed (s : Slot) (failure : Failure).
+
+Definition slot_of e :=
+  match e with
+  | Held s _ | Seats_full s | Failed s _ => s
+  end.
+
+Inductive result :=
+| Answered_by (s : Slot) (value : Value) (passed : list entry)
+| Stopped_at (s : Slot) (reason : Reason) (passed : list entry)
+| Exhausted (passed : list entry).
+
+Definition passed_by r :=
+  match r with
+  | Answered_by _ _ passed | Stopped_at _ _ passed | Exhausted passed => passed
+  end.
+
+Definition ended_on r :=
+  match r with
+  | Answered_by s _ _ | Stopped_at s _ _ => Some s
+  | Exhausted _ => None
+  end.
+
+(** The host's three facts about a step. Its reading of the rests puts each
+    remaining slot in one group. The seat comes from an offered slot, and
+    the busy ones are those ahead of it. A slot refused before it had a seat
+    is called past busy ones too, with none counted as busy. When the lane
+    stops a walk that waits for a seat, the walk stops at the first offered
+    slot, which it did not call, with none counted as busy. *)
+Definition split remaining ready resting (held : list (Slot * T)) :=
+  Permutation remaining (ready ++ resting ++ map fst held).
+
+Definition seated (offered : list Slot) called busy :=
+  exists ahead behind,
+    offered = ahead ++ called :: behind /\ (busy = ahead \/ busy = []).
+
+Definition told_apart slots :=
+  NoDup slots /\
+  forall a b, In a slots -> In b slots -> (same a b = true <-> a = b).
+
+Definition holds := map (fun h : Slot * T => Held (fst h) (snd h)).
+
+Inductive walk : list Slot -> list entry -> result -> Prop :=
+| walk_exhausted remaining passed ready resting held :
+    split remaining ready resting held ->
+    offer ready resting = [] ->
+    walk remaining passed (Exhausted (passed ++ holds held))
+| walk_answered remaining passed ready resting held called busy v value unasked :
+    split remaining ready resting held ->
+    seated (offer ready resting) called busy ->
+    after_visit remaining held called busy v = Answered value unasked ->
+    walk remaining passed
+      (Answered_by called value (passed ++ holds held ++ map Seats_full unasked))
+| walk_stopped remaining passed ready resting held called busy v reason unasked :
+    split remaining ready resting held ->
+    seated (offer ready resting) called busy ->
+    after_visit remaining held called busy v = Stopped reason unasked ->
+    walk remaining passed
+      (Stopped_at called reason (passed ++ holds held ++ map Seats_full unasked))
+| walk_goes_on remaining passed ready resting held called busy v failure left r :
+    split remaining ready resting held ->
+    seated (offer ready resting) called busy ->
+    after_visit remaining held called busy v = Goes_on failure left ->
+    walk left (passed ++ holds held ++ [Failed called failure]) r ->
+    walk remaining passed r.
+
+Lemma offered_slot remaining ready resting held called busy :
+  NoDup remaining ->
+  split remaining ready resting held ->
+  seated (offer ready resting) called busy ->
+  In called remaining /\ ~ In called (map fst held) /\ ~ In called busy /\
+  forall s, In s busy -> In s remaining /\ ~ In s (map fst held).
+Proof.
+  intros Distinct Split [ahead [behind [Offer Busy]]].
+  assert (Part : exists rest,
+    ready ++ resting ++ map fst held = ahead ++ called :: behind ++ rest ++ map fst held).
+  { destruct ready as [|r more]; simpl in Offer |- *.
+    - exists []. rewrite Offer. now rewrite <- app_assoc.
+    - exists resting. change (r :: more ++ resting ++ map fst held)
+        with ((r :: more) ++ resting ++ map fst held).
+      rewrite Offer. now rewrite <- app_assoc. }
+  destruct Part as [rest Part]. unfold split in Split. rewrite Part in Split.
+  pose proof (Permutation_NoDup Split Distinct) as Parts.
+  assert (Within : forall s, In s (ahead ++ called :: behind ++ rest ++ map fst held) ->
+    In s remaining) by (intros s; apply Permutation_in, Permutation_sym, Split).
+  assert (Called : ~ In called (ahead ++ behind ++ rest ++ map fst held))
+    by now apply NoDup_remove_2.
+  rewrite !in_app_iff in Called.
+  split; [apply Within, in_elt|]. split; [tauto|].
+  split; [destruct Busy as [-> | ->]; simpl; tauto|].
+  intros s I. destruct Busy as [-> | ->]; [|destruct I].
+  split; [apply Within, in_app_iff; now left|].
+  intro H. apply in_split in I as [before [more ->]].
+  rewrite <- app_assoc in Parts. simpl in Parts. apply NoDup_remove_2 in Parts.
+  apply Parts. rewrite !in_app_iff. simpl. rewrite !in_app_iff. tauto.
+Qed.
+
+(** A failure spends the called slot and the held ones, each once. Every
+    other slot stays in the walk. *)
+Theorem failure_spends_only_called_and_held
+    remaining ready resting held called busy v failure left :
+  told_apart remaining ->
+  split remaining ready resting held ->
+  seated (offer ready resting) called busy ->
+  after_visit remaining held called busy v = Goes_on failure left ->
+  told_apart left /\ Permutation remaining (map fst held ++ called :: left).
+Proof.
+  intros [Distinct Same] Split Seat After.
+  destruct v as [value|failed|reason]; simpl in After; inversion After; subst; clear After.
+  destruct (offered_slot _ _ _ _ _ _ Distinct Split Seat) as [Called [Free _]].
+  assert (Holds : forall h, In h held -> In (fst h) remaining).
+  { intros h H. apply (Permutation_in _ (Permutation_sym Split)).
+    rewrite !in_app_iff. right. right. now apply in_map. }
+  assert (Spent : forall s, In s remaining ->
+    (spent held called s = true <-> s = called \/ In s (map fst held))).
+  { intros s I. unfold spent. rewrite orb_true_iff, existsb_exists, in_map_iff.
+    rewrite (Same s called I Called). split; (intros [E|[h [A B]]]; [now left|right; exists h]).
+    - split; [symmetry; apply Same; auto|exact A].
+    - split; [exact B|]. apply Same; auto. }
+  assert (Left : forall s, In s (filter (fun s => negb (spent held called s)) remaining) <->
+    In s remaining /\ ~ (s = called \/ In s (map fst held))).
+  { intro s. rewrite filter_In, negb_true_iff, <- not_true_iff_false.
+    split; intros [I N]; (split; [exact I|]); now rewrite (Spent s I) in *. }
+  split.
+  - split; [now apply NoDup_filter|]. intros a b A B.
+    apply Left in A as [A _]. apply Left in B as [B _]. now apply Same.
+  - apply NoDup_Permutation; [exact Distinct| |].
+    + apply NoDup_app.
+      * apply (Permutation_NoDup Split) in Distinct.
+        now apply NoDup_app_remove_l, NoDup_app_remove_l in Distinct.
+      * constructor; [rewrite Left; tauto|now apply NoDup_filter].
+      * intros s H [<-|L]; [contradiction|]. apply Left in L. tauto.
+    + intro s. rewrite in_app_iff. simpl. rewrite Left. split.
+      * intro I. destruct (spent held called s) eqn:E.
+        -- apply Spent in E as [->|E]; auto.
+        -- right. right. split; [exact I|]. rewrite <- (Spent s I). congruence.
+      * intros [H|[<-|[I _]]]; [|exact Called|exact I].
+        apply in_map_iff in H as [h [<- H]]. auto.
+Qed.
+
+(** The slots a failure passed because they were busy are still there to
+    be called, so the next step takes their seat or waits for it. *)
+Theorem busy_slot_stays_in_the_walk
+    remaining ready resting held called busy v failure left s :
+  told_apart remaining ->
+  split remaining ready resting held ->
+  seated (offer ready resting) called busy ->
+  after_visit remaining held called busy v = Goes_on failure left ->
+  In s busy -> In s left.
+Proof.
+  intros Apart Split Seat After Busy.
+  destruct (offered_slot _ _ _ _ _ _ (proj1 Apart) Split Seat) as [_ [_ [Other Asked]]].
+  destruct (Asked s Busy) as [I Free].
+  destruct (failure_spends_only_called_and_held _ _ _ _ _ _ _ _ _ Apart Split Seat After)
+    as [_ Whole].
+  apply (Permutation_in _ Whole), in_app_iff in I as [I|[E|I]];
+    [contradiction|subst; contradiction|exact I].
+Qed.
+
+(** Every step that goes on leaves fewer slots, so a walk makes no more
+    visits than it has slots. How long one step waits for a seat is not said
+    here. *)
+Theorem failure_leaves_fewer_slots
+    remaining ready resting held called busy v failure left :
+  told_apart remaining ->
+  split remaining ready resting held ->
+  seated (offer ready resting) called busy ->
+  after_visit remaining held called busy v = Goes_on failure left ->
+  length left < length remaining.
+Proof.
+  intros Apart Split Seat After.
+  destruct (failure_spends_only_called_and_held _ _ _ _ _ _ _ _ _ Apart Split Seat After)
+    as [_ Whole].
+  rewrite (Permutation_length Whole), length_app. simpl. rewrite <- plus_n_Sm.
+  apply le_n_S, PeanoNat.Nat.le_add_l.
+Qed.
+
+Lemma ended_walk remaining passed r :
+  walk remaining passed r ->
+  told_apart remaining -> (forall s, ~ In (Seats_full s) passed) ->
+  match r with
+  | Exhausted all =>
+    Permutation (map slot_of all) (map slot_of passed ++ remaining) /\
+    forall s, ~ In (Seats_full s) all
+  | Answered_by called _ all | Stopped_at called _ all =>
+    forall s, In (Seats_full s) all -> s <> called
+  end.
+Proof.
+  assert (Holds : forall held s, ~ In (Seats_full s) (holds held)).
+  { intros held s I. apply in_map_iff in I as [h [E _]]. discriminate. }
+  assert (Slots : forall held, map slot_of (holds held) = map fst held).
+  { intro held. unfold holds. rewrite map_map. reflexivity. }
+  assert (Ends : forall remaining passed ready resting held called busy,
+    split remaining ready resting held -> seated (offer ready resting) called busy ->
+    NoDup remaining -> (forall s, ~ In (Seats_full s) passed) ->
+    forall s, In (Seats_full s) (passed ++ holds held ++ map Seats_full busy) -> s <> called).
+  { intros left before ready resting held called busy Split Seat Distinct Clean s I ->.
+    rewrite !in_app_iff in I. destruct I as [I|[I|I]];
+      [exact (Clean _ I)|exact (Holds _ _ I)|].
+    apply in_map_iff in I as [s [E I]]. injection E as ->.
+    now apply (offered_slot _ _ _ _ _ _ Distinct Split Seat). }
+  induction 1 as [remaining passed ready resting held Split Over
+    |remaining passed ready resting held called busy v value unasked Split Seat After
+    |remaining passed ready resting held called busy v reason unasked Split Seat After
+    |remaining passed ready resting held called busy v failure left r Split Seat After _ IH];
+    intros Apart Clean.
+  - split.
+    + destruct ready; [simpl in Over; subst resting|discriminate].
+      rewrite map_app, Slots. apply Permutation_app_head, Permutation_sym. exact Split.
+    + intros s I. apply in_app_iff in I as [I|I]; [exact (Clean s I)|exact (Holds held s I)].
+  - destruct v; inversion After; subst.
+    exact (Ends _ _ _ _ _ _ _ Split Seat (proj1 Apart) Clean).
+  - destruct v; inversion After; subst.
+    exact (Ends _ _ _ _ _ _ _ Split Seat (proj1 Apart) Clean).
+  - destruct (failure_spends_only_called_and_held _ _ _ _ _ _ _ _ _ Apart Split Seat After)
+      as [Next Whole].
+    specialize (IH Next).
+    assert (Still : forall s, ~ In (Seats_full s) (passed ++ holds held ++ [Failed called failure])).
+    { intros s I. rewrite !in_app_iff in I. destruct I as [I|[I|[I|[]]]];
+        [exact (Clean s I)|exact (Holds held s I)|discriminate]. }
+    specialize (IH Still). destruct r as [| |all]; [exact IH|exact IH|].
+    destruct IH as [Cover Full]. split; [|exact Full].
+    rewrite Cover, !map_app, Slots. simpl. rewrite <- !app_assoc. simpl.
+    now apply Permutation_app_head, Permutation_sym.
+Qed.
+
+(** An exhausted walk accounts for every slot of the lane once. Its
+    provider held the slot, or the slot was called and failed. None is
+    written off for a taken seat. *)
+Theorem exhausted_walk_left_no_slot_busy slots passed :
+  told_apart slots -> walk slots [] (Exhausted passed) ->
+  Permutation (map slot_of passed) slots /\ forall s, ~ In (Seats_full s) passed.
+Proof.
+  intros Apart Walked. exact (ended_walk _ _ _ Walked Apart (fun s I => I)).
+Qed.
+
+(** A slot is written down as busy only beside another slot the walk ended
+    on. *)
+Theorem busy_slot_only_beside_an_end slots r s :
+  told_apart slots -> walk slots [] r -> In (Seats_full s) (passed_by r) ->
+  exists called, ended_on r = Some called /\ s <> called.
+Proof.
+  intros Apart Walked Busy. pose proof (ended_walk _ _ _ Walked Apart (fun s I => I)) as End.
+  destruct r as [called value passed|called reason passed|passed]; simpl in *;
+    [exists called; auto|exists called; auto|]. now apply End in Busy.
+Qed.
+
+(** How [Exact.all_resting] reads an entry. [refused] are the failures that
+    say only that the account rests. *)
+Definition at_rest (refused : Failure -> bool) e :=
+  match e with
+  | Held _ _ | Seats_full _ => true
+  | Failed _ failure => refused failure
+  end.
+
+(** When an exhausted walk reads as resting, every slot of the lane
+    was held or refused for its account. No busy slot is among them. *)
+Theorem resting_walk_rests_at_every_slot refused slots passed s :
+  told_apart slots -> walk slots [] (Exhausted passed) ->
+  Exact.all_resting (at_rest refused) passed = true -> In s slots ->
+  (exists until, In (Held s until) passed) \/
+  (exists failure, In (Failed s failure) passed /\ refused failure = true).
+Proof.
+  intros Apart Walked Rests I.
+  destruct (exhausted_walk_left_no_slot_busy _ _ Apart Walked) as [Cover Full].
+  apply Exact.all_resting_iff in Rests as [_ Each].
+  apply (Permutation_in _ (Permutation_sym Cover)), in_map_iff in I as [e [<- I]].
+  specialize (Each e I). destruct e as [s until|s|s failure]; simpl in Each |- *;
+    [left; eauto|now apply Full in I|right; eauto].
+Qed.
+End Steps.
+
+(** Slot 0 has no free seat, and the accounts of 1 and 2 refuse at once.
+    The walk comes back to slot 0 and gets its answer. *)
+Theorem busy_slot_answers_witness :
+  let accounts := [0; 1; 2] in
+  told_apart Nat.eqb accounts /\
+  @walk nat unit unit unit unit Nat.eqb accounts []
+    (Answered_by 0 tt [Failed 1 tt; Failed 2 tt]).
+Proof.
+  split.
+  - split; [repeat constructor; simpl; intuition discriminate|].
+    intros a b _ _. apply PeanoNat.Nat.eqb_eq.
+  - eapply (walk_goes_on Nat.eqb _ _ [0; 1; 2] [] [] 1 [0] (Advance tt));
+      [apply Permutation_refl|exists [0], [2]; auto|reflexivity|].
+    eapply (walk_goes_on Nat.eqb _ _ [0; 2] [] [] 2 [0] (Advance tt));
+      [apply Permutation_refl|exists [0], []; auto|reflexivity|].
+    refine (walk_answered Nat.eqb [0] [Failed 1 tt; Failed 2 tt] [0] [] [] 0 []
+      (Answer tt) tt [] _ _ _);
+      [apply Permutation_refl|exists [], []; auto|reflexivity].
+Qed.
+
+(** Dropping the busy slot together with the failed one ends the same walk
+    after 1 and 2, with slot 0 never asked. *)
+Theorem dropped_busy_slot_mutant :
+  let drop remaining called busy :=
+    filter (fun s => negb (existsb (Nat.eqb s) (called :: busy))) remaining in
+  drop [0; 1; 2] 1 [0] = [2] /\ drop [2] 2 [] = [].
+Proof. split; reflexivity. Qed.
+End Walk.
 
 (** A dated limit on one model restricts that candidate. Its account
     and every sibling keep the original account observation. The path

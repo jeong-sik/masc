@@ -240,7 +240,9 @@ val run_with_images
     undated quota before final usage callbacks and caller validation.
     Dated provider resets survive. Typed
     Codex rate refusals mark only this candidate, never sibling quota or a new
-    Fleet failure recorder. Codex and Claude
+    Fleet failure recorder. A sign-in found missing before the turn, by the
+    Claude probe or as an absent ACP login file, is recorded on the account
+    as one the provider refused. Codex and Claude
     execute the admitted runtime snapshot and carry the supplied image bytes
     through their native transports. An ACP host without a system-prompt
     channel gets a nonempty [system_prompt] framed into its input

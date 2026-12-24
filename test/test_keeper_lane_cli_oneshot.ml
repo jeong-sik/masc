@@ -113,6 +113,9 @@ let walk_slots ?runner ~env ~base_dir runtime_ids =
             ( Slots.Http_failed _ | Slots.Cli_rejected _ | Slots.Cli_unfit _
             | Slots.Cli_seats_unpublished _ | Slots.Http_unfit _ )
         } -> failf "%s was passed without a client failure" (Slots.id slot)
+  in
+  let as_passed_failure = function
+    | Walk.Ruled_out slot -> as_failure slot
     | Walk.Seats_full slot -> failf "%s was passed for its seats" (Slots.id slot)
   in
   match
@@ -125,6 +128,7 @@ let walk_slots ?runner ~env ~base_dir runtime_ids =
         Exact_output.Reject_and_advance "the lane declares no HTTP slot")
       ~validate_cli:(fun json -> Ok json)
       ~before_cli_visit:(fun ~runtime_id:_ -> Ok ())
+      ~on_failed:(fun ~failed:_ -> Ok ())
       ~on_advance:(fun ~failed:_ ~next:_ -> Ok ())
       (List.map
          (fun runtime_id ->
@@ -132,7 +136,7 @@ let walk_slots ?runner ~env ~base_dir runtime_ids =
          runtime_ids)
   with
   | Walk.Answered { slot = _; value = Slots.Cli_answered { runtime_id; accepted }; passed } ->
-    Some (runtime_id, accepted), List.map as_failure passed
+    Some (runtime_id, accepted), List.map as_passed_failure passed
   | Walk.Answered { slot; value = Slots.Http_answered _; passed = _ } ->
     failf "%s answered as an HTTP slot" (Slots.id slot)
   | Walk.Exhausted { passed; standing = _ } -> None, List.map as_failure passed
@@ -830,6 +834,7 @@ let test_official_client_is_the_only_standing_writer () =
       ~before_measurement_dispatch:proceed ~on_measurement_terminal:proceed
       ~before_dispatch:proceed ~validate_http:(fun _ -> Exact_output.Accept ())
       ~validate_cli:(fun _ -> Ok ()) ~before_cli_visit:(fun ~runtime_id:_ -> Ok ())
+      ~on_failed:(fun ~failed:_ -> Ok ())
       ~on_advance:(fun ~failed:_ ~next:_ -> Ok ())
       [Slots.Cli_slot { runtime_id = c; runtime = Some runtime }]);
     check (list string) "one client call" ["C"] (calls marker);

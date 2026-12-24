@@ -436,6 +436,11 @@ val get_pending_entry_for_workspace :
   -> id:string
   -> (pending_approval option, storage_error) result
 
+val await_resolved : id:string -> unit
+(** Wait until the approval [id] is no longer pending: a person, the Auto Judge
+    or a rule resolved it. Returns at once when it is not pending now. The wait
+    has no limit of its own. *)
+
 val bind_summary_exact_attempt :
   id:string ->
   input_hash:string ->
@@ -463,11 +468,11 @@ val release_summary_exact_attempt_before_dispatch :
   request_body_sha256:string ->
   (exact_attempt_transition, exact_attempt_error) result
 
-(** Mark the matching binding released only after AGENT_CORE proves the attempt stayed
-    before dispatch. Only [Fsync_completed] permits failover. A visible
+(** Mark the matching binding released once no request of the attempt is in
+    flight: AGENT_CORE proved that it stayed before dispatch, or the called
+    slot failed. Only [Fsync_completed] permits failover. A visible
     unconfirmed release retains the original identity, forbids a successor, and
-    may be terminalized only with [Exact_terminal_persistence_failure],
-    [Exact_cancellation], or [Exact_flow_execution_failed]. The same release is
+    may be terminalized with any public exact cause. The same release is
     idempotently strict-rewritten. *)
 
 val quarantine_summary_exact_attempt :
@@ -482,14 +487,12 @@ val quarantine_summary_exact_attempt :
   (exact_attempt_transition, exact_attempt_error) result
 
 (** Terminally quarantine a matching exact binding with one closed typed cause.
-    A dispatch-uncertain binding accepts any public exact cause. A released
-    binding accepts only [Exact_terminal_persistence_failure],
-    [Exact_cancellation], or [Exact_flow_execution_failed]. The same identity
-    and cause is idempotently strict-rewritten. The same strict snapshot
-    atomically records a non-retryable [Summary_failed] with a stable MASC-owned
-    cause. It can never return to the summary mutation path. Restart-only states
-    are not values of
-    [exact_attempt_quarantine_cause] and cannot enter this surface. *)
+    A dispatch-uncertain and a released binding accept any public exact cause.
+    The same identity and cause is idempotently strict-rewritten. The same
+    strict snapshot atomically records a non-retryable [Summary_failed] with a
+    stable MASC-owned cause. It can never return to the summary mutation path.
+    Restart-only states are not values of [exact_attempt_quarantine_cause] and
+    cannot enter this surface. *)
 
 val complete_summary_exact_attempt :
   id:string ->

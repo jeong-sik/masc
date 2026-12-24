@@ -182,6 +182,7 @@ let test_the_cli_visit_uses_its_seat_runtime () =
         ~validate_http:(fun (_ : Exact.flow_success) -> Exact.Reject_and_advance "unused")
         ~validate_cli:(fun (_ : Yojson.Safe.t) -> Ok ())
         ~before_cli_visit:(fun ~runtime_id:_ -> replace_cli root "/usr/bin/false"; Ok ())
+        ~on_failed:(fun ~failed:_ -> Ok ())
         ~on_advance:(fun ~failed:_ ~next:_ -> Ok ()) slots
     in
     (match result with

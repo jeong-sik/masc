@@ -428,7 +428,7 @@ let retire_summary_owner ~base_path ~keeper_name ~reason =
          | Error error ->
            Error (Summary_owner_retirement_storage_error error)
          | Ok () ->
-           Atomic.set pending next;
+           write_pending next;
            Ok (List.rev ids)))
   in
   match result with

@@ -351,20 +351,29 @@ let failure_detail ~callback_error_to_string = function
   | Exact_lane_slots.Http_unfit { slot_id; reason } -> slot_id ^ ": " ^ reason
 ;;
 
-let passed_detail ~callback_error_to_string = function
+let ruled_out_detail ~callback_error_to_string = function
   | Exact_lane_walk.Held { slot; until } ->
     Exact_lane_slots.id slot
     ^ ": waits until "
     ^ Runtime_candidate_standing.provider_hold_until_text until
-  | Exact_lane_walk.Seats_full slot -> Exact_lane_slots.id slot ^ ": seats full"
   | Exact_lane_walk.Failed { slot = _; failure } ->
     failure_detail ~callback_error_to_string failure
 ;;
 
-let walk_detail ~callback_error_to_string passed ~last =
-  match List.map (passed_detail ~callback_error_to_string) passed @ last with
+let passed_detail ~callback_error_to_string = function
+  | Exact_lane_walk.Ruled_out slot -> ruled_out_detail ~callback_error_to_string slot
+  | Exact_lane_walk.Seats_full slot -> Exact_lane_slots.id slot ^ ": seats full"
+;;
+
+let exhausted_detail ~callback_error_to_string = function
   | [] -> "no slot was walked"
-  | details -> String.concat "; " details
+  | passed ->
+    String.concat "; " (List.map (ruled_out_detail ~callback_error_to_string) passed)
+;;
+
+(* [stop] says what ended the walk, after the slots it passed before. *)
+let stopped_detail ~callback_error_to_string passed ~stop =
+  String.concat "; " (List.map (passed_detail ~callback_error_to_string) passed @ [ stop ])
 ;;
 
 (* How a walk reads that stopped on an HTTP slot's flow. [Exact_lane_slots]
@@ -393,14 +402,19 @@ let terminal_of_stopped_flow ~callback_error_to_string ~slot_id cause =
    slots it passed before. A semantic exhaustion is not a stop either:
    [Exact_lane_slots] moves on from it, so the lane failing is its reading
    here as well. *)
-let stopped_error ~callback_error_to_string ~passed ~slot stop =
+let stopped_error
+      ~callback_error_to_string
+      ~passed
+      ~slot
+      (stop : (_, _, Exact_lane_slots.no_wait_end) Exact_lane_slots.stop)
+  =
   let after_passed = function
     | Lane_exhausted { standing; detail } ->
       Lane_exhausted
-        { standing; detail = walk_detail ~callback_error_to_string passed ~last:[ detail ] }
+        { standing; detail = stopped_detail ~callback_error_to_string passed ~stop:detail }
     | Walk_stopped { stop; detail } ->
       Walk_stopped
-        { stop; detail = walk_detail ~callback_error_to_string passed ~last:[ detail ] }
+        { stop; detail = stopped_detail ~callback_error_to_string passed ~stop:detail }
   in
   after_passed
     (match stop with
@@ -414,6 +428,7 @@ let stopped_error ~callback_error_to_string ~passed ~slot stop =
          { stop = Record_failed cause
          ; detail = Exact_lane_slots.id slot ^ ": " ^ callback_error_to_string cause
          }
+     | Exact_lane_slots.Wait_ended _ -> .
      | Exact_lane_slots.Http_unstartable { slot_id; reason } ->
        Walk_stopped { stop = Flow_bookkeeping_failed; detail = slot_id ^ ": " ^ reason }
      | Exact_lane_slots.Http_stopped
@@ -642,7 +657,7 @@ let observe_terminal prepared ~jev_first result =
 let rec last_called = function
   | [] -> None
   | Exact_lane_walk.Failed { slot; failure = _ } :: _ -> Some (Exact_lane_slots.id slot)
-  | (Exact_lane_walk.Held _ | Exact_lane_walk.Seats_full _) :: earlier -> last_called earlier
+  | Exact_lane_walk.Held _ :: earlier -> last_called earlier
 ;;
 
 let execute
@@ -709,6 +724,7 @@ let execute
                ; call_id = Random_id.prefixed ~prefix:"cli-board-attention-" ~bytes:16
                ; prompt_sha256
                }))
+        ~on_failed:(fun ~failed:_ -> Ok ())
         ~on_advance:(fun ~failed ~next ->
           on_advance ~left:(failed_slot failed) ~next:(partition_slot next))
         prepared.slots
@@ -724,7 +740,7 @@ let execute
     | Exact_lane_walk.Exhausted { passed; standing } ->
       ( Error
           (Lane_exhausted
-             { standing; detail = walk_detail ~callback_error_to_string passed ~last:[] })
+             { standing; detail = exhausted_detail ~callback_error_to_string passed })
       , last_called (List.rev passed)
       , None )
     | Exact_lane_walk.Stopped { slot; stop; passed } ->

@@ -17,13 +17,14 @@ type execution_boundary =
   | Exact_rejection_blocked of exact_attempt_rejection
 
 (* The slot a run record names (RFC exact-lane-walks-one-slot-list 3.7): the
-   one that answered, the one the walk stopped at, or the last one it
-   called. *)
+   one that answered or the one the walk stopped at. A walk that ran out of
+   slots, or whose approval was answered while it waited for a seat, names
+   the last slot it called. [passed] is newest first. *)
 let rec last_called = function
   | [] -> None
-  | Exact_lane_walk.Failed { slot; failure = (_ : walk_failure) } :: _ ->
+  | Exact_lane_walk.Ruled_out (Failed { slot; failure = (_ : walk_failure) }) :: _ ->
     Some (Exact_lane_slots.id slot)
-  | (Exact_lane_walk.Held _ | Exact_lane_walk.Seats_full _) :: earlier -> last_called earlier
+  | Exact_lane_walk.(Ruled_out (Held _) | Seats_full _) :: earlier -> last_called earlier
 ;;
 
 let execute_prepared_flow_with_queue_ops_current
@@ -45,7 +46,11 @@ let execute_prepared_flow_with_queue_ops_current
   let prompt = cli_prompt ~context_bundle:prepared.context_bundle in
   let prompt_sha256 = Agent_core_sha256.(digest_string prompt |> to_hex) in
   (* What the queue holds for this walk. A visit binds before its slot is
-     called; every move past a slot releases what that slot bound. *)
+     called. A visit that failed while slots remain is released at once: the
+     walk may then wait for a seat without a limit, and a row with no call in
+     flight waits for a person. Their answer takes the approval out of the
+     queue and ends the wait, so this judge gives its place to the Keeper's
+     next approval. *)
   let binding = ref Nothing_bound in
   let bind identity =
     let* () = bind_visit ~queue_ops entry identity in
@@ -73,6 +78,7 @@ let execute_prepared_flow_with_queue_ops_current
     match
       Exact_lane_slots.walk
         ?runner:cli_runner
+        ~await_stop:(fun () -> Keeper_approval_queue.await_resolved ~id:entry.id)
         ~net
         ~clock
         ~base_dir:entry.audit_base_path
@@ -94,7 +100,8 @@ let execute_prepared_flow_with_queue_ops_current
                ~runtime_id
                ~call_id:(Random_id.prefixed ~prefix:"cli-hitl-" ~bytes:16)
                ~prompt_sha256))
-        ~on_advance:(fun ~failed:_ ~next:_ -> release ())
+        ~on_failed:(fun ~failed:_ -> release ())
+        ~on_advance:(fun ~failed:_ ~next:_ -> Ok ())
         prepared.slots
     with
     | Exact_lane_walk.Answered
@@ -125,11 +132,18 @@ let execute_prepared_flow_with_queue_ops_current
         accepted;
       Executed
     | Exact_lane_walk.Exhausted { passed; standing } ->
-      report_selected_slot (last_called (List.rev passed));
+      report_selected_slot
+        (last_called (List.rev_map (fun entry -> Exact_lane_walk.Ruled_out entry) passed));
       handle_exhausted ~queue_ops prepared ~binding:!binding ~standing passed;
       Executed
-    | Exact_lane_walk.Stopped { slot; stop; passed = _ } ->
-      report_selected_slot (Some (Exact_lane_slots.id slot));
+    | Exact_lane_walk.Stopped { slot; stop; passed } ->
+      report_selected_slot
+        (match stop with
+         | Exact_lane_slots.Wait_ended () -> last_called (List.rev passed)
+         | Exact_lane_slots.Cli_rerouted _
+         | Exact_lane_slots.Http_unstartable _
+         | Exact_lane_slots.Http_stopped _
+         | Exact_lane_slots.Record_failed _ -> Some (Exact_lane_slots.id slot));
       handle_stopped ~queue_ops prepared stop;
       Executed
   with

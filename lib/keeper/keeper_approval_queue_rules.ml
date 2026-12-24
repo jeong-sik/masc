@@ -34,6 +34,16 @@ let rec atomic_update atomic f =
 
 let pending : pending_approval SMap.t Atomic.t = Atomic.make SMap.empty
 
+(* Told of every write of [pending]. A judge that waits for a provider seat
+   waits on it too, because its approval may be answered meanwhile. *)
+let pending_written : Eio.Condition.t = Eio.Condition.create ()
+
+(* Every write of [pending] goes through here. *)
+let write_pending entries =
+  Atomic.set pending entries;
+  Eio.Condition.broadcast pending_written
+;;
+
 (* This module used to own an RNG and a mutex to reimplement what [Random_id]
    already provides. Its own entropy source meant the guarantee here was
    whatever [Random.State.make_self_init] gives, separate from the one the

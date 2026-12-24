@@ -64,11 +64,11 @@ let record_failure_reason partition = function
    result decides; no sentence is read. *)
 type execution_disposition =
   | Execution_deferred of { detail : string }
-      (** The lane's own state: every slot the walk passed rested, a slot
-          passed over because all its seats were held included, so the same
-          candidate can be judged once one frees. The root returns to [Ready]
-          and the candidate stays Pending. On 2026-09-25 every slot of this
-          lane was spent and 1,459 candidates stopped instead of waiting. *)
+      (** The lane's own state: every slot the walk passed rested, so the same
+          candidate can be judged once one's rest ends. The root returns to
+          [Ready] and the candidate stays Pending. On 2026-09-25 every slot of
+          this lane was spent and 1,459 candidates stopped instead of
+          waiting. *)
   | Execution_failed of { detail : string }
       (** Not every slot the walk passed rested, so a failure can be about
           this input. A waiting root is claimed first again (Ready roots are

@@ -45,7 +45,7 @@ let register_wake_target config keeper_name =
      | Error detail -> fail ("keeper meta write failed: " ^ detail))
 ;;
 
-let with_config f =
+let with_config_on f =
   Eio_main.run
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -62,7 +62,29 @@ let with_config f =
     | Ok None -> Ok false
     | Error detail -> Error detail);
   register_wake_target config wake_keeper;
-  f config
+  f ~sw ~domain_mgr:(Eio.Stdenv.domain_mgr env) config
+;;
+
+let with_config f = with_config_on (fun ~sw:_ ~domain_mgr:_ config -> f config)
+
+(* The same with a worker domain, as the server runs. *)
+let with_pooled_config f =
+  with_config_on
+  @@ fun ~sw ~domain_mgr config ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 domain_mgr);
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests (fun () -> f config)
+;;
+
+(* Jobs of the function [name] that a worker took. Work done in place is not
+   counted. *)
+let jobs_on_the_pool name =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    String.ends_with ~suffix:name (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
 ;;
 
 let schedule_ctx config : Tool_schedule.context =
@@ -853,7 +875,7 @@ let test_a_row_names_the_turn_that_wrote_its_message () =
 (* A wake waits with the message its schedule had. The ledger says who wrote
    that message as long as it holds the same instance of the schedule. *)
 let test_a_waiting_row_names_the_turn_that_wrote_its_message () =
-  with_config
+  with_pooled_config
   @@ fun config ->
   let meta = wake_target_meta config in
   let waiting (request : Schedule_domain.schedule_request) =
@@ -908,10 +930,19 @@ let test_a_waiting_row_names_the_turn_that_wrote_its_message () =
       ~schedule_id:due.schedule_id ~due_at:due.due_at
       ~payload_digest:(Schedule_domain.payload_digest due.payload)
   in
-  brought "a schedule a patchbay cable carried here" [ "5" ]
-    (carried
-       (Patchbay_producer.schedule_tick_event_id
-          ~occurrence_id:(Schedule_occurrence_id.to_string occurrence)));
+  let tick =
+    carried
+      (Patchbay_producer.schedule_tick_event_id
+         ~occurrence_id:(Schedule_occurrence_id.to_string occurrence))
+  in
+  brought "a schedule a patchbay cable carried here" [ "5" ] tick;
+  let walks () = jobs_on_the_pool "Keeper_earlier_turns.wakes_of_ticks" in
+  let before = walks () in
+  check (list string) "each of a turn's rows by its own event" [ "5"; "5" ]
+    (turns
+       (Keeper_earlier_turns.of_events ~config ~keeper_name:wake_keeper
+          [ carried "ev-1"; tick; carried "ev-2"; waiting due ]));
+  check int "one walk of the wakes for them all" 1 (walks () - before);
   brought "any other event a cable carried" [] (carried "ev-1");
   brought "the answer to a delegation, whose request notes no turn" [ "-" ]
     { (waiting due) with

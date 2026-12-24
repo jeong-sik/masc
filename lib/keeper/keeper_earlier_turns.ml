@@ -45,36 +45,54 @@ let of_instance ~keeper_name ~schedule_id ~schedule_instance_id (ledger : Schedu
 ;;
 
 (* A patchbay row is named after its event, and the event of a schedule's tick
-   after the occurrence, which the ledger keeps a wake of. Any other row about
-   work is the host's sentence. *)
-let of_patchbay_row ~keeper_name ~post_id (ledger : Schedule_store.state) =
-  let carries (wake : Schedule_domain.wake_record) =
-    let occurrence =
-      Schedule_occurrence_id.make
-        ~schedule_instance_id:wake.schedule_instance_id
-        ~schedule_id:wake.schedule_id
-        ~due_at:wake.due_at
-        ~payload_digest:wake.payload_digest
-    in
-    let event_id =
-      Patchbay_producer.schedule_tick_event_id
-        ~occurrence_id:(Schedule_occurrence_id.to_string occurrence)
-    in
-    String.equal post_id (Keeper_event_queue.patchbay_post_id ~event_id)
+   after the occurrence, which the ledger keeps a wake of. *)
+let tick_post_id (wake : Schedule_domain.wake_record) =
+  let occurrence =
+    Schedule_occurrence_id.make
+      ~schedule_instance_id:wake.schedule_instance_id
+      ~schedule_id:wake.schedule_id
+      ~due_at:wake.due_at
+      ~payload_digest:wake.payload_digest
   in
-  match List.find_opt carries ledger.wakes with
-  | None -> []
-  | Some { schedule_id; schedule_instance_id; _ } ->
-    of_instance ~keeper_name ~schedule_id ~schedule_instance_id ledger
+  let event_id =
+    Patchbay_producer.schedule_tick_event_id
+      ~occurrence_id:(Schedule_occurrence_id.to_string occurrence)
+  in
+  Keeper_event_queue.patchbay_post_id ~event_id
+;;
+
+module Post_ids = Set.Make (String)
+module By_post_id = Map.Make (String)
+
+(* The wakes whose ticks are among these rows, by the row's name. A row does
+   not name its schedule, so the wakes are named instead, a hash each, and the
+   ledger keeps thousands. One walk serves all the rows, as one job on the
+   domain pool when one is installed, and stops once each row has its wake.
+   Attempts at one occurrence share the name and the schedule instance, so any
+   of them answers for the row. *)
+let wakes_of_ticks (events : Observation.pending_board_event list) (ledger : Schedule_store.state) =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    let rows =
+      Post_ids.of_list
+        (List.map (fun (event : Observation.pending_board_event) -> event.post_id) events)
+    in
+    let rec walk found waiting = function
+      | (wake : Schedule_domain.wake_record) :: rest when not (Post_ids.is_empty waiting) ->
+        let post_id = tick_post_id wake in
+        if Post_ids.mem post_id waiting
+        then walk (By_post_id.add post_id wake found) (Post_ids.remove post_id waiting) rest
+        else walk found waiting rest
+      | (_ : Schedule_domain.wake_record list) -> found
+    in
+    walk By_post_id.empty rows ledger.wakes)
 ;;
 
 let of_events ~config ~keeper_name events =
-  (* Read once, and only when a row asks for it. *)
+  (* Each is read once, and only when a row asks for it. *)
   let ledger = lazy (Schedule_store.read_state_result config) in
-  let in_ledger find =
-    match Lazy.force ledger with
-    | Ok state -> find state
-    | Error (_ : Schedule_store.read_error) -> [ None ]
+  let ledger_and_ticks =
+    lazy
+      (Result.map (fun state -> state, wakes_of_ticks events state) (Lazy.force ledger))
   in
   List.concat_map
     (fun (event : Observation.pending_board_event) ->
@@ -85,9 +103,18 @@ let of_events ~config ~keeper_name events =
          [ original_ask.source_turn_ref ]
        | Observation.Delegate_completed _ -> [ None ]
        | Observation.Schedule_due { schedule_id; schedule_instance_id; _ } ->
-         in_ledger (of_instance ~keeper_name ~schedule_id ~schedule_instance_id)
+         (match Lazy.force ledger with
+          | Ok state -> of_instance ~keeper_name ~schedule_id ~schedule_instance_id state
+          | Error (_ : Schedule_store.read_error) -> [ None ])
        | Observation.Work_event _ ->
-         in_ledger (of_patchbay_row ~keeper_name ~post_id:event.post_id)
+         (match Lazy.force ledger_and_ticks with
+          | Ok (state, ticks) ->
+            (match By_post_id.find_opt event.post_id ticks with
+             | Some { schedule_id; schedule_instance_id; _ } ->
+               of_instance ~keeper_name ~schedule_id ~schedule_instance_id state
+             (* Any other row about work is the host's sentence. *)
+             | None -> [])
+          | Error (_ : Schedule_store.read_error) -> [ None ])
        | Observation.Board_post_created _ | Observation.Board_post_updated _
        | Observation.Board_comment_added _ | Observation.Board_reaction_changed _
        | Observation.Board_vote_cast _ | Observation.Composition_completed

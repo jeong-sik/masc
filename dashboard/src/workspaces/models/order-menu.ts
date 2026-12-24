@@ -12,7 +12,7 @@ import { useModels } from './models-view'
 import { removeOrder, renameOrder } from './order-edits'
 import type { Reading } from './readings'
 import { releasedWords, useAsDefault, useAsSpare, useForEverybody } from './who-uses-edits'
-import { say, usersWords } from './words'
+import { fusionUses, say, usersWords } from './words'
 
 function isUsed(settings: ModelSettings, order: ModelOrder): boolean {
   return keepersOf(settings, order.name).length > 0 || settings.defaultOrder === order.name || order.fusionSeats.length > 0
@@ -101,10 +101,7 @@ export function OrderRemoval({ order, onClose }: { readonly order: ModelOrder; r
   const others = shown.orders.filter((other) => other.name !== order.name)
   const isFixed = order.fusionSeats.length > 0
   const question = isFixed
-    ? say(
-        `Fusion의 ${order.fusionSeats.join(', ')} 자리가 이 순서를 씁니다. Fusion 설정에서 먼저 바꾸세요.`,
-        `Fusion uses this order for ${order.fusionSeats.join(', ')}. Change that in the Fusion settings first.`,
-      )
+    ? `${resolveCopy(fusionUses(order.fusionSeats))} ${say('Fusion 설정에서 먼저 바꾸세요.', 'Change that in the Fusion settings first.')}`
     : others.length === 0
       ? say('하나뿐인 순서라 지울 수 없습니다. 새 순서를 먼저 만드세요.', 'This is the only order. Make another one first.')
       : users !== null

@@ -66,6 +66,7 @@ let saved ?(undo : Yojson.Safe.t = `List undo_json) revision =
         ("ok", `Bool true);
         ("revision", `String revision);
         ("undo", undo);
+        ("keys_left", `List []);
         ("warnings", `List []);
       ]
   in

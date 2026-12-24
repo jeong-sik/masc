@@ -6,6 +6,7 @@ import type { Edit } from './edit'
 import { accountsInOrder, serviceNamed, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
 import type { Lost } from './only-steps'
 import { callerSpot, type ModelPlace } from './parts'
+import type { Stays } from './what-stays'
 import { callerWords, modelWords } from './words'
 
 /** The accounts in the order a change starts from. Those nobody has put in order are shown as they come; the first drag or press puts them so. */
@@ -165,8 +166,8 @@ function takenOut(places: readonly ModelPlace[]): readonly BilingualCopy[] {
  * Takes an account away, and the steps of `lost` with it. The server refuses unless just those go. On newer settings
  * other steps can stand at their places, so those are not sent. `stays` says what is left of the account.
  */
-export function disconnectAccount({ name, label }: ModelAccount, lost: Lost, stays: BilingualCopy | null): Edit {
-  const says = [{ ko: `「${label}」 계정의 연결을 끊었습니다.`, en: `Disconnected “${label}”.` }, ...takenOut(lost.places), ...(stays ? [stays] : [])]
+export function disconnectAccount({ name, label }: ModelAccount, lost: Lost, stays: Stays | null): Edit {
+  const says = [{ ko: `「${label}」 계정의 연결을 끊었습니다.`, en: `Disconnected “${label}”.` }, ...takenOut(lost.places), ...(stays?.told === 'here' ? [stays.words] : [])]
   return {
     target: { kind: 'account', account: name, field: 'there' },
     title: { ko: `「${label}」 계정 연결 끊기`, en: `Disconnect “${label}”` },
@@ -174,6 +175,7 @@ export function disconnectAccount({ name, label }: ModelAccount, lost: Lost, sta
     deed: { ko: `「${label}」 계정의 연결을 끊은 것`, en: `disconnecting “${label}”` },
     gone: { ko: '그 사이에 설정이 바뀌어 연결을 끊지 않았습니다. 다시 확인하세요.', en: 'The settings changed meanwhile, so it was not disconnected. Look again.' },
     held: { ko: `「${label}」 계정은 이미 연결이 끊겨 있습니다.`, en: `“${label}” was already disconnected.` },
+    ...(stays?.told === 'by_server' && { unanswered: stays.words }),
     isUndrawn: true,
     draw: (settings) => {
       const isIt = (account: ModelAccount): boolean => account.name === name

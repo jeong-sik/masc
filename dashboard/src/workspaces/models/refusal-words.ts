@@ -3,7 +3,7 @@
 import type { BilingualCopy } from '../../lib/copy'
 import { serviceNamed, type ModelSettings } from './model-types'
 import type { Refusal } from './refusals'
-import { accountName, counted, jobWords, seatWords, tokenWords } from './words'
+import { accountName, counted, fusionWords, jobWords, seatWords, tokenWords } from './words'
 
 const list = (names: readonly string[]): string => names.join(', ')
 
@@ -53,11 +53,12 @@ export function refusalWords(refusal: Refusal, settings: ModelSettings): Bilingu
       return { ko: `${service} 계정 순서를 먼저 정해 주세요.`, en: `Put the ${service} accounts in order first.` }
     }
     case 'order_in_use': {
+      const fusion = fusionWords(refusal.fusionSeats)
       const uses: readonly BilingualCopy[] = [
         ...(refusal.keepers.length > 0 ? [{ ko: `Keeper ${refusal.keepers.length}명`, en: `by ${counted(refusal.keepers.length, 'Keeper')}` }] : []),
         ...(refusal.isDefault ? [{ ko: '따로 정하지 않은 Keeper', en: 'as the default' }] : []),
         ...(refusal.isSpare ? [{ ko: '예비', en: 'as the spare' }] : []),
-        ...(refusal.fusionSeats.length > 0 ? [{ ko: `Fusion ${list(refusal.fusionSeats)}`, en: `by Fusion ${list(refusal.fusionSeats)}` }] : []),
+        ...(refusal.fusionSeats.length > 0 ? [{ ko: fusion.ko, en: `by ${fusion.en}` }] : []),
       ]
       return {
         ko: `「${refusal.order}」 순서를 아직 쓰는 곳이 있습니다: ${list(uses.map((use) => use.ko))}`,
@@ -101,10 +102,17 @@ export function refusalWords(refusal: Refusal, settings: ModelSettings): Bilingu
       return { ko: '이 서비스는 내부 작업에 쓸 수 없습니다.', en: 'This service is not for internal jobs.' }
     case 'cannot_judge':
       return { ko: '이 모델은 이 일을 할 수 없습니다.', en: 'This model cannot do this job.' }
+    // Of images the server refuses a model that nobody has said it of, too.
     case 'reads_no_images':
-      return { ko: '이 모델은 그림을 읽지 못합니다.', en: 'This model cannot read images.' }
+      return {
+        ko: '이 모델은 그림을 읽는다고 확인되지 않았습니다. 다른 모델을 고르세요.',
+        en: 'This model is not known to read images. Choose another model.',
+      }
     case 'makes_no_images':
-      return { ko: '이 모델은 그림을 만들지 못합니다.', en: 'This model cannot make images.' }
+      return {
+        ko: '이 모델은 그림을 만든다고 확인되지 않았습니다. 다른 모델을 고르세요.',
+        en: 'This model is not known to make images. Choose another model.',
+      }
     case 'limit_missing':
       return { ko: `「${jobWords(refusal.job).name.ko}」 작업은 답 길이를 정해야 돌아갑니다.`, en: `“${jobWords(refusal.job).name.en}” runs only with a limit on its answers.` }
     case 'invalid':

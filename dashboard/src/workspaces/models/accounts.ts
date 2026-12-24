@@ -22,7 +22,7 @@ export function Accounts() {
   return html`
     <section className="mdl-services" aria-labelledby="mdl-accounts-title">
       <header className="mdl-section-head">
-        <h2 id="mdl-accounts-title">${say('계정', 'Accounts')}</h2>
+        <h2 id="mdl-accounts-title">${say('함께 쓰는 모델 계정', 'Shared model accounts')}</h2>
         ${ranked.length > 0 && html`<p className="mdl-hint">${ranked.some(({ start }) => start === 'BY_KEEPER')
           ? say('한 계정이 안 되면 다음 계정을 씁니다.', 'When one cannot answer, the next one is used.')
           : say('위에 있는 계정부터 쓰고, 안 되면 다음 계정을 씁니다.', 'The one on top is used first. When it cannot answer, the next one is.')}</p>`}

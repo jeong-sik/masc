@@ -428,11 +428,54 @@ let test_a_key_makes_an_account () =
     check int ("the way back: " ^ Yojson.Safe.to_string gone) 200 status;
     check (list string) "the account is gone" [ "own"; "first" ] (accounts_of (on_disk ()));
     check bool "its key is not" true (Sys.file_exists kept);
-    match texts "warnings" gone with
-    | [ warning ] ->
-      check bool ("the key is told by the name of its account: " ^ warning) true
-        (String_util.contains_substring warning "DeepSeek API")
-    | warnings -> failf "not one warning: %s" (String.concat " | " warnings))
+    check (list string) "it says whose key it is" [ "DeepSeek API" ] (texts "keys_left" gone);
+    check (list string) "and in no sentence of its own" [] (texts "warnings" gone))
+;;
+
+let test_only_a_file_that_holds_a_key_is_told () =
+  with_route (fun { fx; post; on_disk; write; _ } ->
+    let saved changes =
+      let status, answer =
+        post
+          ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx)
+          (request ~on:(on_disk ()) changes)
+      in
+      check int (Yojson.Safe.to_string answer) 200 status;
+      answer
+    in
+    write
+      (file
+       ^ {|
+[providers.spare]
+display-name = "Spare"
+protocol = "claude-code"
+command = "claude"
+credentials = { type = "file", path = "/nowhere/key" }
+
+[providers.helper]
+display-name = "Helper"
+protocol = "acp"
+driver = "antigravity"
+command = "agy"
+credentials = { type = "file", path = "/nowhere/login" }
+
+[runtime.services.claude-code]
+accounts = ["first", "spare"]
+|});
+    let (_ : Yojson.Safe.t) = saved (`List []) in
+    let keys_left account =
+      saved
+        (`List
+            [ `Assoc
+                [ "change", `String "disconnect_account"
+                ; "account", `String account
+                ; "with_steps", `List []
+                ]
+            ])
+      |> texts "keys_left"
+    in
+    check (list string) "the login a client keeps is no key" [] (keys_left "helper");
+    check (list string) "it says whose key it is" [ "Spare" ] (keys_left "spare"))
 ;;
 
 let test_an_address_makes_an_account () =
@@ -910,6 +953,10 @@ let () =
         ] )
     ; ( "the accounts route"
       , [ test_case "a key makes an account" `Quick test_a_key_makes_an_account
+        ; test_case
+            "only a file that holds a key is told"
+            `Quick
+            test_only_a_file_that_holds_a_key_is_told
         ; test_case "an address makes an account" `Quick test_an_address_makes_an_account
         ; test_case
             "a refused server is not named in the audit"

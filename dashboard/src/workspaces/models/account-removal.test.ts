@@ -1,16 +1,17 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { BilingualCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { makeAccount, makeCall, makeExample, makeJob, makeKeeper, makeOrder, makeService, makeStep } from '../../test-support/model-settings'
 import type { ProviderCredentialSource } from '../runtime/types'
-import { moveAccount, setAccount } from './account-edits'
+import { disconnectAccount, moveAccount, setAccount } from './account-edits'
 import type { ModelSettings } from './model-types'
 import { Body } from './models-body'
 import { modelsLine } from './models-read'
 import { ModelsContext, useModelsView } from './models-view'
 import { setContextCap } from './order-edits'
 import type { RefusedPlace } from './refusals'
-import type { SaveAnswer } from './save'
+import { keyLeft, type SaveAnswer } from './save'
 import { staysWords } from './what-stays'
 
 const { server } = await vi.hoisted(async () => {
@@ -120,12 +121,30 @@ it('names the job that could call nothing any more, instead of asking for the sa
 
 it('says that a key or a login stays only where it is known to', () => {
   const read = (credential_source: ProviderCredentialSource, credential_state: 'configured' | 'missing' = 'configured') =>
-    staysWords({ name: 'work', login: null }, [{ providers: [{ id: 'work', display_name: 'work' }], credential_source, credential_state }])?.ko ?? null
-  expect(read({ kind: 'file', path: '/keys/work' })).toBe('키는 이 컴퓨터에 남아 있습니다.')
+    staysWords({ name: 'work', label: 'work', login: null }, 'key', [{ providers: [{ id: 'work', display_name: 'work' }], credential_source, credential_state }])?.words.ko ?? null
   expect(read({ kind: 'env', name: 'WORK_KEY' })).toBe('키는 환경 변수 WORK_KEY에 남아 있습니다.')
   // One that is written in the settings goes with the account, and one that is not there cannot stay.
-  expect([read({ kind: 'provider_row', provider: 'work' }), read({ kind: 'file', path: '/keys/work' }, 'missing')]).toEqual([null, null])
-  expect([staysWords({ name: 'work', login: 'a@example.test' }, [])?.ko, staysWords({ name: 'work', login: null }, [])]).toEqual(['로그인은 이 컴퓨터에 남아 있습니다.', null])
+  expect([read({ kind: 'provider_row', provider: 'work' }), read({ kind: 'env', name: 'WORK_KEY' }, 'missing')]).toEqual([null, null])
+  expect([staysWords({ name: 'work', label: 'work', login: 'a@example.test' }, 'login', [])?.words.ko, staysWords({ name: 'work', label: 'work', login: null }, 'login', [])]).toEqual(['로그인은 이 컴퓨터에 남아 있습니다.', null])
+})
+
+it('calls the file a client keeps its own login in a login, and no key', () => {
+  const file = { providers: [{ id: 'work', display_name: 'work' }], credential_source: { kind: 'file', path: '/client/login' }, credential_state: 'configured' } as const
+  expect(staysWords({ name: 'work', label: 'work', login: null }, 'login', [file])).toEqual({ words: { ko: '로그인은 이 컴퓨터에 남아 있습니다.', en: 'Its login is still on this computer.' }, told: 'here' })
+})
+
+it.each<[string, readonly BilingualCopy[] | null]>([
+  ['the answer of the server', [keyLeft('work')]],
+  ['the screen, when that answer is lost', null],
+])('says once that a key in a file stays, from %s', async (_, warnings) => {
+  const work = makeAccount('work', 0)
+  const key = staysWords(work, 'key', [{ providers: [{ id: 'work', display_name: 'work' }], credential_source: { kind: 'file', path: '/keys/work' }, credential_state: 'configured' }])
+  server.next((): SaveAnswer => {
+    server.now = at('r2', { services: [makeService('codex', [])], orders: [makeOrder('main', [glm])] })
+    return warnings ? { kind: 'saved', revision: 'r2', undo: null, warnings } : { kind: 'failed', message: 'network' }
+  })
+  await act(() => modelsLine.save(disconnectAccount(work, { on: 'r1', places: [] }, key)))
+  expect(screen.getByTestId('models-undo').textContent?.split('키는 이 컴퓨터에 남아 있습니다')).toHaveLength(2)
 })
 
 it('takes an account that is gone already for disconnected, and keeps the way back of the save before', async () => {

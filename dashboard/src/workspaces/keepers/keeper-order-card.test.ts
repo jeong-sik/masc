@@ -33,7 +33,7 @@ function serve(settings: ModelSettings, saved = settings) {
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
     if (String(url).includes('/api/v1/runtime/models')) {
       sent.push(JSON.parse(String(init?.body)))
-      return json({ ok: true, revision: 'r2', undo: [{ change: 'assign', keepers: ['planner'], order: null }], warnings: [] })
+      return json({ ok: true, revision: 'r2', undo: [{ change: 'assign', keepers: ['planner'], order: null }], keys_left: [], warnings: [] })
     }
     return json(String(url).includes('modelsScreenQuery') ? { data: { modelSettings: sent.length > 0 ? saved : settings } } : {})
   }))

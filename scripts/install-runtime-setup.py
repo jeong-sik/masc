@@ -1058,7 +1058,15 @@ class ModelStep:
                 # The settings are in the way, and this screen shows a part of them.
                 raise Refused(str(refused) + '. The Models screen can change that.', refusals=refused.refusals)
             raise
-        for warning in answer['warnings']:
+        try:
+            keys = ['The key of ' + label + ' is still on this computer. If nothing else uses it, revoke it where it was made.'
+                    for label in answer['keys_left']]
+            warnings = keys + answer['warnings']
+        except (KeyError, TypeError):
+            # The command hands on what the running server says, and that can be another version.
+            raise SetupError('MASC answered in a form setup does not know, so the accounts may be connected already. '
+                             'If MASC was updated while its server was running, restart the server, then run masc setup again')
+        for warning in warnings:
             print(paint('! ', 'warn') + terminal_text(warning), file=sys.stderr)
         self.look()
         return answer

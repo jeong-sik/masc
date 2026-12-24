@@ -44,7 +44,7 @@ def connect(workspace, request):
     if workspace['refusals']:
         return refuse('not saved', workspace['refusals'].pop(0))
     assert request['expected_revision'] == workspace['revision'], 'an old revision'
-    made = []
+    made, keys_left = [], []
     for wanted in request['accounts']:
         way, service = wanted['with'], wanted.get('service')
         for account in workspace['accounts']:
@@ -55,7 +55,7 @@ def connect(workspace, request):
         if any(account['name'] == name for account in workspace['accounts']):
             name, label = name + '-2', wanted.get('label') or label + ' 2'
         workspace['accounts'].append({'name': name, 'label': label, 'service': service or name, 'home': None,
-                                      'address': way.get('address'), 'enabled': True})
+                                      'address': way.get('address'), 'enabled': True, 'has_key_file': 'key' in way})
         made.append({'account': name, 'orders': [], 'jobs': [], 'seats': [],
                      'models': workspace['served'] if 'address' in way else None})
         for row in workspace['found']:
@@ -72,9 +72,12 @@ def connect(workspace, request):
                 if account['name'] == change['account']:
                     account['enabled'] = change['enabled']
         elif change['change'] == 'disconnect_account':
+            keys_left += [row['label'] for row in workspace['accounts']
+                          if row['name'] == change['account'] and row.get('has_key_file')]
             workspace['accounts'] = [row for row in workspace['accounts'] if row['name'] != change['account']]
     workspace['revision'] += '+'
-    say({'ok': True, 'revision': workspace['revision'], 'undo': None, 'warnings': [], 'accounts': made})
+    say(dict({'ok': True, 'revision': workspace['revision'], 'undo': None, 'warnings': [], 'accounts': made},
+             **({} if workspace['is_earlier'] else {'keys_left': keys_left})))
     return 0
 
 

@@ -822,6 +822,9 @@ and logs a warning for each. Delete the lines to stop the warnings.
   `shell_light_timeout_sec`, `shell_prewarm_inner_timeout_sec`,
   `shell_prewarm_outer_timeout_sec`
 
+What changes in the model settings and the prompt presets is in
+[the guide from 0.89.0 to 0.90.0 (Korean)](guides/upgrade-0.89-to-0.90.ko.md).
+
 A running server is not replaced by the install alone. Wind down the work in
 progress, restart the server, and check `masc --version`, `/health?full=1`,
 and the dashboard again. To go back to an earlier version, use that tag's

@@ -41,6 +41,7 @@ That page leaves out two:
 
 - `efforts`, in `[models.<id>]` or `[<account>.<model>]`, makes one entry for each level
   it lists, named `<id>-<level>`. With `include-base = true` the plain `<id>` stays too.
+  Beside `reasoning-effort` or `reasoning-uncontrolled = true` it is refused.
 - `model-set` gives an account the models of a `[model_sets.<name>]` table. The
   [config/runtime.toml](https://github.com/jeong-sik/masc/blob/v0.88.0/config/runtime.toml)
   of 0.88.0 has one.

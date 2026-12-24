@@ -111,16 +111,6 @@ let is_named model (it : Wire_model_listing.model) = String.equal it.model model
 let said_of listings line =
   List.find_opt (is_named (model_of line)) (said listings (service_of line))
 
-let says_efforts (model : Wire_model_listing.model) =
-  Option.is_some model.efforts || model.thinking_switch
-
-let some_account_says_efforts listings = function
-  | Offered _ | Written _ -> false
-  | Listed { service; model } ->
-      List.exists
-        (fun it -> is_named model.model it && says_efforts it)
-        (List.concat_map (answer_of listings) service.accounts)
-
 let found_on listings = function
   | Offered _ | Written _ -> []
   | Listed { service; model } ->

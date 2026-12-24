@@ -68,6 +68,9 @@ val spread_over_accounts : Say.t
 (** Of a service that begins with another account for each Keeper. Two Keepers can
     begin with the same one. *)
 
+val key_left : string -> Say.t
+(** Of an account that is gone, by its label. *)
+
 val only_where_chosen : Say.t
 (** Of an account that is kept aside. *)
 

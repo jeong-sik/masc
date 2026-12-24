@@ -24,6 +24,8 @@ export interface Edit {
   readonly gone?: BilingualCopy
   /** What the line says when the settings have it already, and nothing is sent. Without it nothing is said. */
   readonly held?: BilingualCopy
+  /** What the server says in its answer to the save. It is told from here only when that answer is lost. */
+  readonly unanswered?: BilingualCopy
   /** The screen shows it once it is saved, and not while it is out: what asks about it stands on what goes with it. */
   readonly isUndrawn?: boolean
   /** `null` when there is nothing left to change. */

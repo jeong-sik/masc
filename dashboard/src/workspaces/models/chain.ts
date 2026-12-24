@@ -135,8 +135,8 @@ export function Chain({ chain, answersNow, isAwaited, startsOpen = false, onOpen
         <li>
           <button
             ref=${register(ADD)} type="button" className="mdl-add" aria-expanded=${open?.kind === 'add' ? 'true' : 'false'}
-            aria-label=${say(`${where}에 모델 더하기`, `Add a model to ${where}`)}
-            title=${say('모델 더하기', 'Add a model')}
+            aria-label=${say(`${where}의 맨 뒤에 모델 더하기`, `Add a model at the end of ${where}`)}
+            title=${say('맨 뒤에 모델 더하기', 'Add a model at the end')}
             onClick=${() => (open?.kind === 'add' ? close() : start({ kind: 'add' }))}
           ><${ShellIcon} name="plus" size=${14} /></button>
         </li>
@@ -153,7 +153,7 @@ export function Chain({ chain, answersNow, isAwaited, startsOpen = false, onOpen
     ${mayChange && open?.kind === 'add' && html`
       <${StepEditor}
         key=${ADD}
-        label=${say(`${where}에 모델 더하기`, `Add a model to ${where}`)}
+        label=${say(`${where}의 맨 뒤에 모델 더하기`, `Add a model at the end of ${where}`)}
         first=${[]}
         many=${true}
         from=${saved.length}

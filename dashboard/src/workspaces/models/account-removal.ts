@@ -8,13 +8,14 @@ import { disconnectAccount } from './account-edits'
 import { callersIn } from './connect/connect-plan'
 import { useOpener } from './inline-field'
 import { keyOf, LostSteps } from './lost-steps'
-import type { Caller, ModelAccount, ModelSettings } from './model-types'
+import type { Caller, ModelAccount, ModelService, ModelSettings } from './model-types'
 import { useModels } from './models-view'
 import { emptied, namedBy, placesOnlyOf, type Lost } from './only-steps'
 import { callerSpot, type ModelPlace } from './parts'
 import type { NotSaved } from './save-line'
 import { FormNote } from './save-note'
 import { SaveButton, useSaving } from './saving'
+import { credentialOf } from './standing-words'
 import { useWhatStays } from './what-stays'
 import { callerWords, listWords, say } from './words'
 
@@ -42,11 +43,17 @@ function calledBy(settings: ModelSettings, account: string, places: readonly Mod
     : say('부르는 곳이 없습니다.', 'Nothing calls it.')
 }
 
-export function AccountRemoval({ account, onClose }: { readonly account: ModelAccount; readonly onClose: () => void }) {
+export interface AccountRemovalProps {
+  readonly service: ModelService
+  readonly account: ModelAccount
+  readonly onClose: () => void
+}
+
+export function AccountRemoval({ service, account, onClose }: AccountRemovalProps) {
   const { stored } = useModels()
   const saving = useSaving()
   const giveBack = useOpener()
-  const stays = useWhatStays(account)
+  const stays = useWhatStays(account, credentialOf(service.kind, account.billing))
   const named = namedIn(saving.unsaved?.why)
   // While the answer is on its way, what the person agreed to stays in sight.
   const [agreed, setAgreed] = useState<Lost | null>(null)

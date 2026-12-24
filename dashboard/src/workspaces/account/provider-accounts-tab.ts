@@ -332,7 +332,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
                 data-testid="goto-models"
                 onClick=${() => props.onNavigate?.(ROUTE.models)}
               >
-                함께 쓰는 계정과 모델 →
+                함께 쓰는 모델 계정 →
               </button>
             `}
             <${RefreshButton} onRefresh=${() => loadProviderAccounts('manual')} />

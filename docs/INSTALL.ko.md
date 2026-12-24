@@ -754,6 +754,9 @@ Goal 등)은 정리할 때까지 비어 있거나 오류를 반환합니다.
   `shell_light_timeout_sec`, `shell_prewarm_inner_timeout_sec`,
   `shell_prewarm_outer_timeout_sec`
 
+모델 설정과 프롬프트 프리셋에서 달라지는 것은
+[0.89.0에서 0.90.0으로 올리기](guides/upgrade-0.89-to-0.90.ko.md)에 있습니다.
+
 실행 중인 서버는 설치만으로 교체되지 않습니다. 진행 중인 작업을 정리한 뒤 서버를
 재시작하고 `masc --version`, `/health?full=1`, 대시보드를 다시 확인합니다.
 이전 버전으로 돌아갈 때도 그 태그의 설치 스크립트를 사용합니다. 이전 버전의

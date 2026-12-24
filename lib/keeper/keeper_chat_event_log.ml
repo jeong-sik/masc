@@ -1405,8 +1405,8 @@ type replay_position =
 
 (* The wire spells the position as an optional non-negative integer: absent
    is the whole turn, [n >= 0] is the last seq held. A negative integer is no
-   position at all. Decoded here once; the handlers and the fold see only the
-   sum type. *)
+   position at all. Decoded here once; the page read sees only the sum
+   type. *)
 let replay_position_of_wire = function
   | None -> Some Whole_turn
   | Some raw -> if raw >= 0 then Some (After_seq raw) else None

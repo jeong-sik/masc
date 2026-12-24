@@ -23,6 +23,8 @@ renew_before_sec = 600
 
 # The tools that only read, from this server's tool list on 2026-12-21.
 # Any other tool counts as one that writes (atlassian.toml).
+# hf_fs takes a command, and each one reads: ls, cat, attach, stat, find,
+# search. Writing is another tool, hf_fs_write.
 read_tools = [
   "hf_fs",
   "hf_whoami",

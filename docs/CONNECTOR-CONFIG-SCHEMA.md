@@ -514,14 +514,14 @@ thread can see the reply.
 
 The trigger policy is not an env var: `[slack].trigger_policy` in
 the resolved `runtime.toml` is the only configured plane. Closed sum:
-`mention_only`, `mention_or_thread`, `user_only:<slack_user_id>`, or `all`.
+`mention_only`, `mention_or_thread`, or `all`. It names no person: each
+Keeper's app has its own owner and invited guests.
 A non-empty invalid value is a configuration error and no app opens.
 The policy selects **candidate** messages. Sender authorization still
 applies. With `mention_or_thread` a reply without a mention qualifies when
 the bot opened that thread or the Keeper recorded a triggered message in it.
 An eligible owner message outside that rule can become an ambient record.
-DMs qualify under every policy except that `user_only:<slack_user_id>`
-filters the sender. It also filters mentions. This filter grants no access.
+DMs qualify under every policy.
 The gateway accepts human messages without a subtype or with `file_share`,
 `thread_broadcast` or `me_message`. It acknowledges edits, deletions, joins
 and bot posts without starting a turn.

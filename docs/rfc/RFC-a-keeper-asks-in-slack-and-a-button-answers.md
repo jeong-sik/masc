@@ -100,7 +100,7 @@ Slack 문서(2026-12-17 읽음):
 
 - **누를 수 있는 사람이 있다**는 것은 둘을 모두 채운다는 뜻이다. 도구 승인과 같은 조건이다.
   - Operator Keeper 다.
-  - Slack 계정 연결을 쓰는 설치이거나, 그 연결의 `trigger_policy` 에 `user_only` 운영자가 있다.
+  - 그 앱에 등록된 주인이 있다.
 - Person Keeper 는 이 RFC 범위 밖이다. 질문 글과 대시보드 안내만 올린다. 소유자가 Slack 에서 답하게 하려면 `Ask_answered` 로 깬 턴부터 열려야 하므로 따로 정한다.
 - 25개와 75자는 Slack 상한이다. masc 가 따로 정한 수가 아니다. 긴 라벨은 자르지 않는다. 자르면 사람이 본 글자와 기록이 달라진다.
 - 글 답 안내는 `free_text` 값과 상관없이 붙인다. 글 답은 어느 질문이나 받는다(§1).
@@ -115,7 +115,7 @@ Slack 문서(2026-12-17 읽음):
 ### D3. 누를 수 있는 사람은 도구 승인과 같다
 
 - 질문 답은 운영자의 결정이고, 대시보드 길도 `Private_mutate` 권한을 요구한다(§1).
-- 그래서 클릭한 사람은 `Slack_tool_approval.authorize_actor` 로 판정한다. 같은 `presser` 규칙(Slack 계정 연결, `user_only` 운영자)을 쓴다.
+- 그래서 클릭한 사람은 `Slack_tool_approval.authorize_actor` 로 판정한다. 같은 `presser` 규칙(그 앱에 등록된 주인)을 쓴다.
 - 권한이 없으면 누른 사람에게만 이유를 보인다(ephemeral). 메시지와 질문은 그대로 둔다.
 - 워크스페이스·DM 경계는 리치 RFC §3.6 의 확인을 그대로 쓴다(앱의 Keeper 와 value 의 `keeper` 가 같아야 한다, `team_id` 가 같아야 한다).
 

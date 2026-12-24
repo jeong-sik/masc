@@ -527,23 +527,6 @@
   font-weight: 600;
 }
 
-.conn-preview-choices {
-  display: flex;
-  gap: var(--sp-1);
-  flex-wrap: wrap;
-  margin-top: var(--sp-1);
-}
-
-.conn-preview-choices > span {
-  padding: var(--sp-0) var(--sp-2);
-  border-radius: var(--radius-sm);
-  background: var(--bg-1);
-  border: 1px solid var(--info-border);
-  color: var(--info-fg);
-  font-size: var(--fs-11);
-  font-weight: 600;
-}
-
 /* ── Row Lists & Inline Forms ── */
 .conn-row-list {
   display: flex;

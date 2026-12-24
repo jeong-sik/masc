@@ -3,7 +3,7 @@
 
 import type { ReactElement } from 'react'
 import { html } from '../../lib/html'
-import type { TriggerPolicyMode } from './connectors-shared'
+import type { SlackTriggerPolicyMode, TriggerPolicyMode } from './connectors-shared'
 
 const OPERATOR_AVATAR_STYLE = {
   borderColor: 'var(--info-border)',
@@ -15,7 +15,7 @@ interface PolicyScenarioMeta {
   readonly foot: string
 }
 
-const SLACK_POLICY_META: Readonly<Record<TriggerPolicyMode, PolicyScenarioMeta>> = {
+const SLACK_POLICY_META: Readonly<Record<SlackTriggerPolicyMode, PolicyScenarioMeta>> = {
   mention_or_thread: {
     tag: '미리보기 · @멘션 + 스레드',
     foot: '일반 잡담에는 끼어들지 않고, @부른 스레드에서는 매번 멘션 없이 자연스럽게 이어서 답합니다.',
@@ -28,13 +28,9 @@ const SLACK_POLICY_META: Readonly<Record<TriggerPolicyMode, PolicyScenarioMeta>>
     tag: '미리보기 · 모든 글 응답',
     foot: '주인과 코드로 등록한 손님에게만 멘션 없이 답합니다.',
   },
-  user_only: {
-    tag: '미리보기 · 지정한 한 사람',
-    foot: '주인이 질문에 답하는 예시입니다. 응답 대상을 바꿔도 주인과 도구 승인 권한은 그대로입니다.',
-  },
 }
 
-function renderSlackPolicyMessages(policyMode: TriggerPolicyMode, operatorDisplay: string): ReactElement {
+function renderSlackPolicyMessages(policyMode: SlackTriggerPolicyMode): ReactElement {
   switch (policyMode) {
     case 'mention_or_thread':
       return html`
@@ -166,60 +162,15 @@ function renderSlackPolicyMessages(policyMode: TriggerPolicyMode, operatorDispla
           </div>
         </div>
       `
-    case 'user_only':
-      return html`
-        <div className="cmsg is-dim">
-          <span className="cmsg-av" aria-hidden="true">팀</span>
-          <div className="cmsg-main">
-            <div className="cmsg-head">
-              <span className="cmsg-name">다른 팀원</span>
-              <span className="cmsg-time">14:04</span>
-              <span className="cmsg-outcome">답장 안 함 (지정한 사용자만)</span>
-            </div>
-            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 이번 주 주문량 정리해 줘</div>
-          </div>
-        </div>
-        <div className="cmsg">
-          <span className="cmsg-av" style=${OPERATOR_AVATAR_STYLE} aria-hidden="true">지</span>
-          <div className="cmsg-main">
-            <div className="cmsg-head">
-              <span className="cmsg-name">지정 사용자 (${operatorDisplay})</span>
-              <span className="cmsg-time">14:05</span>
-            </div>
-            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 이번 주 주문량 정리해 줘</div>
-          </div>
-        </div>
-        <div className="cthread">
-          <div className="cmsg">
-            <span className="cmsg-av bot" aria-hidden="true">K</span>
-            <div className="cmsg-main">
-              <div className="cmsg-head">
-                <span className="cmsg-name">Keeper</span>
-                <span className="cmsg-app">APP</span>
-                <span className="cmsg-time">14:05</span>
-                <span className="cmsg-outcome info">응답 형식 선택</span>
-              </div>
-              <div className="cmsg-text">날짜별 주문량을 어떻게 보여 드릴까요?</div>
-              <div className="conn-preview-choices" aria-label="선택지 예시">
-                <span>표로 보기</span>
-                <span>차트로 보기</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      `
   }
 }
 
 export function SlackPolicyPreview({
   policyMode,
-  operatorId,
 }: {
-  readonly policyMode: TriggerPolicyMode
-  readonly operatorId?: string
+  readonly policyMode: SlackTriggerPolicyMode
 }): ReactElement {
   const meta = SLACK_POLICY_META[policyMode]
-  const operatorDisplay = operatorId?.trim() || 'U0123...'
   return html`
     <div className="chat-preview" data-testid="slack-policy-preview" data-policy-mode=${policyMode} aria-label="Slack 실제 동작 미리보기">
       <div className="chat-preview-bar">
@@ -227,7 +178,7 @@ export function SlackPolicyPreview({
         <span className="chat-preview-tag">${meta.tag}</span>
       </div>
       <div className="chat-preview-body">
-        ${renderSlackPolicyMessages(policyMode, operatorDisplay)}
+        ${renderSlackPolicyMessages(policyMode)}
       </div>
       <div className="chat-preview-foot">${meta.foot}</div>
     </div>

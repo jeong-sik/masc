@@ -231,13 +231,11 @@ type gateway_effect =
 type trigger_policy =
   | Mention_only
   | Mention_or_thread
-  | User_only of string
   | All
 
 let trigger_policy_to_string = function
   | Mention_only -> "mention_only"
   | Mention_or_thread -> "mention_or_thread"
-  | User_only id -> "user_only:" ^ id
   | All -> "all"
 ;;
 
@@ -246,11 +244,10 @@ let parse_trigger_policy raw =
   | "mention_only" -> Ok Mention_only
   | "mention_or_thread" -> Ok Mention_or_thread
   | "all" -> Ok All
-  | s when String.starts_with ~prefix:"user_only:" s ->
-    let prefix_len = String.length "user_only:" in
-    let id = String.sub s prefix_len (String.length s - prefix_len) in
-    if String.length id > 0 then Ok (User_only id) else Error "user_only:<id> requires a non-empty id"
-  | other -> Error (Printf.sprintf "unknown trigger_policy: %S" other)
+  | other ->
+    Error
+      (Printf.sprintf
+         "unknown trigger_policy: %S (expected mention_only, mention_or_thread or all)" other)
 ;;
 
 type config =
@@ -281,13 +278,14 @@ let config t = t.config
 let with_trigger_policy t trigger_policy =
   { t with config = { t.config with trigger_policy } }
 
-(* A direct message is written to the app itself, so only [User_only] still
-   narrows it; the other policies are about which channel messages the app
-   should answer. *)
-(* What the policy makes of one event. [Thread_reply] is the case the state
-   machine cannot settle: whether a person's reply in a channel thread starts a
-   turn depends on whether the Keeper joined that thread, which only the host's
-   records know (RFC a-keeper-has-its-own-slack-app §3.5). *)
+(* What the policy makes of one event. A direct message is written to the app
+   itself, so no policy narrows it: the policy says which channel messages the
+   app answers. Whose messages it answers is the sender gate's to say.
+
+   [Thread_reply] is the case the state machine cannot settle: whether a
+   person's reply in a channel thread starts a turn depends on whether the
+   Keeper joined that thread, which only the host's records know (RFC
+   a-keeper-has-its-own-slack-app §3.5). *)
 type admission =
   | Turn
   | Thread_reply
@@ -304,7 +302,6 @@ let is_self bot_user_id user_id =
 let admission (cfg : config) = function
   | Message_create m -> (
       match cfg.trigger_policy, m.conversation with
-      | User_only id, _ -> turn_if (String.equal m.user_id id)
       | (All | Mention_only | Mention_or_thread), Some (Direct_message | App_home_messages) ->
         (* The app's own replies in the DM arrive here too; they are not a
            person talking to it. *)
@@ -320,18 +317,13 @@ let admission (cfg : config) = function
           (* A bot's thread post: the host's loop guard drops it, as before. *)
           Turn
         | false, None, (Some _ | None) -> Not_a_turn))
-  | App_mention m -> (
-      (* An app_mention is, by definition, a mention, so every policy that
-         answers mentions takes it. [User_only] names who may start a turn
-         at all: a channel mention also arrives as a message, which that
-         policy already holds to the one person, and this copy follows it. *)
-      match cfg.trigger_policy with
-      | User_only id -> turn_if (String.equal m.user_id id)
-      | All | Mention_only | Mention_or_thread -> Turn)
+  | App_mention _ ->
+    (* An app_mention is, by definition, a mention, and every policy answers
+       mentions. *)
+    Turn
   | Reaction_added { message_author_id; user_id; _ } ->
     (* A reaction on this app's own message is said to the Keeper (RFC
-       a-keeper-uses-slack-to-the-full §3.3). [User_only] narrows it to
-       that person, as for a direct message. [Mention_only] closes it: a
+       a-keeper-uses-slack-to-the-full §3.3). [Mention_only] closes it: a
        reaction mentions no one, so under that policy it is only counted
        (user decision 2026-12-18). *)
     let on_own_message =
@@ -339,7 +331,6 @@ let admission (cfg : config) = function
       && not (is_self cfg.bot_user_id user_id)
     in
     (match cfg.trigger_policy with
-     | User_only id -> turn_if (on_own_message && String.equal user_id id)
      | Mention_only -> Not_a_turn
      | All | Mention_or_thread -> turn_if on_own_message)
   | Agent_session_stopped _ ->

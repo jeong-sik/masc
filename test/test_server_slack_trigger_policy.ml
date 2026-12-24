@@ -125,7 +125,7 @@ let test_valid_values_parse_through () =
       | Error e ->
         failf "expected %S to resolve, got error: %s" raw
           (load_error_to_string e))
-    [ "mention_only"; "mention_or_thread"; "all"; "user_only:U123" ]
+    [ "mention_only"; "mention_or_thread"; "all" ]
 ;;
 
 let test_invalid_value_is_load_error () =
@@ -140,16 +140,17 @@ let test_invalid_value_is_load_error () =
   | Ok p -> failf "invalid value must not resolve, got %s" (ps p)
 ;;
 
-let test_user_only_empty_id_is_load_error () =
-  (* The strict grammar rejects an empty id; the boundary must surface that
-     rather than constructing User_only "" or falling back. *)
+let test_policy_that_names_a_person_is_load_error () =
+  (* One Slack id cannot be the owner of every Keeper's app. A file that still
+     names one stops the gateway: falling back would answer more people than
+     the operator wrote down. *)
   with_temp_dir @@ fun dir ->
-  write_policy dir "user_only:";
+  write_policy dir "user_only:U123";
   Masc_test_deps.with_workspace dir @@ fun () ->
   match G.resolved_trigger_policy () with
   | Error (G.Trigger_policy_invalid _) -> ()
   | Error e -> failf "expected policy_invalid, got: %s" (load_error_to_string e)
-  | Ok p -> failf "empty user_only id must not resolve, got %s" (ps p)
+  | Ok p -> failf "a policy that names a person must not resolve, got %s" (ps p)
 ;;
 
 let test_blank_value_is_unset () =
@@ -621,15 +622,6 @@ let test_clear_returns_to_configured () =
     Runtime_params.clear Connector_trigger_params.slack;
     check string "clearing returns to what env and TOML said, not the baseline"
       (ps Gw.Mention_or_thread) (installed_policy ()))
-;;
-
-(* The parameterized form is not offered by the picker but must still round
-   trip, or an operator who types it loses it on the next read. *)
-let test_user_only_round_trips_through_the_param () =
-  with_clean_override (fun () ->
-    set_override (Gw.User_only "123456789");
-    check string "user_only survives serialize and deserialize"
-      (ps (Gw.User_only "123456789")) (installed_policy ()))
 ;;
 
 (* The runtime parameter commits before persistence/audit. Status must follow
@@ -3991,7 +3983,7 @@ let test_tool_approval_bystander_refused_and_requester_still_settles () =
         with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
         | Ok _ | Error _ -> fail "external user self-approval must fail closed");
-       (* Bystander under User_only MUST NOT settle. *)
+       (* A bystander MUST NOT settle. *)
        (match
           click ~operator_keeper_authorized:true
             ~user_id:"U_BYSTANDER" Slack_tool_approval.Approve
@@ -4004,7 +3996,7 @@ let test_tool_approval_bystander_refused_and_requester_still_settles () =
             ~user_id:"U0OPERATOR" Slack_tool_approval.Approve
         with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
-        | Ok _ | Error _ -> fail "Person Keeper must deny global User_only approval");
+        | Ok _ | Error _ -> fail "a Person Keeper takes no approval from Slack");
        drain_keeper_lane ingress ~keeper_name:"luna";
        check int "wait remains pending after all unauthorized clicks" 1
          (List.length (Keeper_tool_approval_registry.pending ~base_path:base registry));
@@ -4321,8 +4313,8 @@ let () =
             test_valid_values_parse_through
         ; test_case "invalid value => load error (no silent default)" `Quick
             test_invalid_value_is_load_error
-        ; test_case "user_only empty id => load error" `Quick
-            test_user_only_empty_id_is_load_error
+        ; test_case "a policy that names a person => load error" `Quick
+            test_policy_that_names_a_person_is_load_error
         ; test_case "blank value => unset" `Quick test_blank_value_is_unset
         ; test_case "all unset => default" `Quick test_all_unset_is_default
         ] )
@@ -4474,8 +4466,6 @@ let () =
             test_override_wins_over_configured
         ; test_case "clear returns to configured" `Quick
             test_clear_returns_to_configured
-        ; test_case "user_only round trips" `Quick
-            test_user_only_round_trips_through_the_param
         ; test_case "status follows set, clear and post-commit audit failure" `Quick
             test_status_follows_param_set_clear_and_failed_audit
         ] )

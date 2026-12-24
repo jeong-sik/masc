@@ -89,7 +89,7 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
   - 사람이 쓴 메시지: `subtype` 이 없거나 `file_share`·`thread_broadcast`·`me_message` 다. Socket Mode 해석이 이 분류 함수를 쓴다.
   - 나머지(`message_changed`, `message_deleted`, `bot_message`, 입퇴장 등)는 `Ignored_event` 로 ack 하고 끝낸다.
 - `channel_type` 을 닫힌 합으로 읽는다: `Channel | Group | Im | Mpim | App_home`. 필드가 없으면 `None` 이고 채널 메시지로 다룬다.
-- `Im` 메시지는 트리거 정책 `user_only:<id>` 일 때만 그 사람으로 거른다. 다른 정책(`mention_only`, `mention_or_thread`, `all`)에서는 언제나 턴을 시작한다. 그 앱에게 직접 보낸 말이기 때문이다.
+- `Im` 메시지는 어느 트리거 정책(`mention_only`, `mention_or_thread`, `all`)에서나 턴을 시작한다. 그 앱에게 직접 보낸 말이기 때문이다.
 - 주의 등급(urgency)은 `Direct_message` 다(`keeper_external_attention.mli:53`).
 - 자기 메시지를 거르는 지금 검사(`server_slack_in_process_gateway.ml:493-497` 의 `bot_id`)는 이 `Im` 규칙보다 앞에 그대로 둔다. Keeper 가 DM 에 쓴 답이 사람 메시지로 돌아와 턴을 다시 여는 일이 없다.
 - 다시 넣는 길(`recover_triggered`)은 원래 이벤트를 되살릴 때 대화 종류와 감싸개의 팀을 다시 온 이벤트에서 읽는다. 같은 Slack 메시지라 값이 같다. 그래서 저장된 `Surface_ref.Slack` 에 대화 종류를 더하지 않는다.
@@ -172,7 +172,7 @@ A 가 DM 으로 한 말은 Keeper 의 기억과 대화 기록에 남고, B 와 �
 운영자는 이것을 나누지 않기로 정했다(12-11). Slack 에이전트도 그냥 Keeper 다.
 
 - DM 기록을 사람마다 나누는 코드는 만들지 않는다. 나눠도 Keeper 기억(Memory)은 하나라서 반쪽짜리 분리가 된다.
-- 한 사람만 쓰게 하려면 트리거 정책 `user_only:<Slack 사용자 ID>` 를 쓴다(§3.2).
+- 한 사람만 쓰게 하려면 그 앱의 주인만 등록하고 손님을 초대하지 않는다. 트리거 정책은 모든 앱이 같이 쓰는 값이라 사람을 적지 않는다.
 
 ### 3.7 사용자 범위 검색 도구는 따로 정한다
 

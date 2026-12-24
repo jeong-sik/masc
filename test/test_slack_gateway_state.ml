@@ -43,7 +43,6 @@ let policy_equal a b =
   | S.Mention_only, S.Mention_only -> true
   | S.Mention_or_thread, S.Mention_or_thread -> true
   | S.All, S.All -> true
-  | S.User_only x, S.User_only y -> String.equal x y
   | _ -> false
 
 let waits ~first ~max : S.reconnect_waits = { first_wait_sec = first; max_wait_sec = max }
@@ -78,7 +77,6 @@ let test_parse_trigger_policy_accepts () =
     [ "mention_only", S.Mention_only
     ; "mention_or_thread", S.Mention_or_thread
     ; "all", S.All
-    ; "user_only:U123", S.User_only "U123"
     ]
   in
   List.iter
@@ -92,7 +90,7 @@ let test_parse_trigger_policy_accepts () =
 let test_parse_trigger_policy_rejects () =
   (* "all " is intentionally NOT here: parse_trigger_policy trims, so "all "
      is a valid [All] policy. Trim-tolerance is the contract. *)
-  let bad = [ "mention"; "user_only:"; "USER_ONLY:1"; "everything"; "" ] in
+  let bad = [ "mention"; "user_only:U123"; "everything"; "" ] in
   List.iter
     (fun input ->
       match S.parse_trigger_policy input with
@@ -229,27 +227,6 @@ let test_app_mention_is_a_mention () =
   check bool "emit (app_mention is a mention)" true
     (List.mem "emit_event" effects)
 
-(* A channel mention arrives twice: as a message that mentions the app and as
-   an app_mention. [User_only] names the one person whose words start a turn,
-   so the app_mention copy follows it just as the message copy does. *)
-let test_user_only_narrows_an_app_mention () =
-  let effects ~policy ~user =
-    let t = full_connect_config (cfg ~policy ~bot_user_id:"UBOT" ()) in
-    effects_of t
-      (S.Envelope_received
-         (env_events_api ~envelope_id:"E4"
-            (S.App_mention
-               { channel_id = "C1"; thread_ts = None; user_id = user; user_name = None
-               ; text = "<@UBOT> hi"
-               ; figures = []
-               ; ts = "1"; bot_id = None; files = []; team_id = None; sender_team_id = None
-               })))
-  in
-  check (list string) "another person's mention is only acknowledged" [ "send_ack" ]
-    (effects ~policy:(S.User_only "UOWNER") ~user:"U9");
-  check bool "the named person's mention starts a turn" true
-    (List.mem "emit_event" (effects ~policy:(S.User_only "UOWNER") ~user:"UOWNER"))
-
 (* The writer's own workspace, which a Slack link is found by: [user_team]
    in a Slack Connect channel, where [team] and the wrapper name the host;
    [team] elsewhere; nothing when the event names neither. *)
@@ -361,8 +338,6 @@ let test_reaction_on_the_bots_message_is_a_turn () =
   in
   let turn policy = List.mem "emit_event" (effects policy) in
   check bool "under the default policy" true (turn S.Mention_or_thread);
-  check bool "only of the user User_only names" false (turn (S.User_only "UOWNER"));
-  check bool "and of that user" true (turn (S.User_only "U1"));
   check bool "never under Mention_only" false (turn S.Mention_only);
   check bool "where it is only counted" true
     (List.mem "emit_ambient" (effects S.Mention_only))
@@ -1218,21 +1193,6 @@ let test_direct_message_starts_a_turn_without_a_mention () =
          (message ~bot_id:"B1" ()))
     [ "im"; "app_home" ]
 
-let test_user_only_still_narrows_a_direct_message () =
-  let effects =
-    step_wire ~policy:(S.User_only "UOWNER")
-      (wire_message ~channel_type:"im" ~user:"U9" ~text:"hi" ())
-  in
-  check (list string) "another person's DM is recorded, not answered"
-    [ "emit_ambient" ] effects
-
-(* The message copy of a channel mention carries what the app_mention copy
-   leaves out under [User_only]: another person's mention is recorded. *)
-let test_user_only_records_another_persons_mention () =
-  check (list string) "the message copy is ambient" [ "emit_ambient" ]
-    (step_wire ~policy:(S.User_only "UOWNER")
-       (wire_message ~channel_type:"channel" ~user:"U9" ~text:"<@UBOT> hi" ()))
-
 let test_channel_message_still_needs_a_mention () =
   let effects =
     step_wire ~policy:S.Mention_or_thread
@@ -1346,7 +1306,7 @@ let test_the_stop_button_reaches_the_host () =
       check (list string)
         ("a stop reaches the host under " ^ S.trigger_policy_to_string policy)
         [ "emit_event" ] (step_wire ~policy wire_stop))
-    [ S.Mention_only; S.User_only "UOWNER" ]
+    [ S.Mention_only; S.Mention_or_thread; S.All ]
 
 (* RFC §3.5: a feedback click under a Keeper's answer reaches the host,
    naming the Keeper, the turn and the rating its button carried. Other
@@ -1420,7 +1380,7 @@ let test_a_feedback_click_reaches_the_host () =
        | Ok _ -> fail "a feedback click decodes as feedback"
        | Error e -> failf "feedback parse error: %s" e);
       check (list string) "feedback is acknowledged before the owner lookup"
-        [ "send_ack"; "emit_event" ] (step_wire ~policy:(S.User_only "UOWNER") wire))
+        [ "send_ack"; "emit_event" ] (step_wire ~policy:S.Mention_only wire))
     [ Slack_feedback.Good; Slack_feedback.Bad ];
   List.iter (fun actor ->
     check (list string) "no rating without an explicit actor and home team"
@@ -1892,7 +1852,7 @@ let test_slack_tool_approval_codec_and_blocks () =
        ~operator_keeper_authorized:true ~clicking_user_id:"U_OP"
    with
    | A.Unauthorized _ -> ()
-   | A.Authorized -> fail "user_only must not admit a presser the link refuses");
+   | A.Authorized -> fail "a presser the link refuses must not be admitted");
   (match
      A.authorize_actor ~presser:A.Linked_and_allowed
        ~operator_keeper_authorized:false ~clicking_user_id:"U_ADMIN"
@@ -1944,7 +1904,7 @@ let test_tool_approval_interactive_decode_and_routing () =
         | Error e -> failf "unexpected parse error: %s" e);
        check (list string) "approval click reaches host under any policy"
          [ "emit_event" ]
-         (step_wire ~policy:(S.User_only "UOWNER") wire))
+         (step_wire ~policy:S.Mention_only wire))
     [ A.Approve, A.approve_action_id; A.Deny, A.deny_action_id ];
   (* thread_ts falls back to payload.message.thread_ts when container omits it. *)
   let payload_msg_thread =
@@ -2304,7 +2264,6 @@ let () =
         ; test_case "mention_only suppresses non-mention" `Quick
             test_mention_only_suppresses_non_mention
         ; test_case "app_mention is a mention" `Quick test_app_mention_is_a_mention
-        ; test_case "user_only narrows an app_mention" `Quick test_user_only_narrows_an_app_mention
         ; test_case "the sender's own workspace" `Quick
             test_events_carry_the_senders_own_workspace
         ]
@@ -2324,10 +2283,6 @@ let () =
     ; "direct message"
       , [ test_case "a DM starts a turn without a mention" `Quick
             test_direct_message_starts_a_turn_without_a_mention
-        ; test_case "user_only still narrows a DM" `Quick
-            test_user_only_still_narrows_a_direct_message
-        ; test_case "user_only records another person's mention" `Quick
-            test_user_only_records_another_persons_mention
         ; test_case "a channel message still needs a mention" `Quick
             test_channel_message_still_needs_a_mention
         ; test_case "a thread reply is the host's call under mention_or_thread" `Quick

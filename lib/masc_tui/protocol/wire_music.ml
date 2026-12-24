@@ -11,7 +11,7 @@ type capabilities = {
 let capabilities_path = "/api/v1/music/capabilities"
 
 let decode_capabilities json =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* version = required_int_field json "protocol" in
   if version <> 1 then Error "Unsupported Music Studio protocol"
   else

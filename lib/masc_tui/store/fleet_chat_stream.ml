@@ -13,19 +13,7 @@ let add_seen_position s seen =
       | None -> next
     else next
 
-let empty_model_activity = Fleet_state.Waiting_for_content
-
-let current_model_content buf =
-  match buf.Fleet_state.model_activity with
-  | Fleet_state.Waiting_for_content | Fleet_state.Response_stopped _ -> None
-  | Fleet_state.Receiving_delta channel -> Some channel
-  | Fleet_state.Receiving_response { blocks; _ } ->
-      List.find_map
-        (fun (block : Wire_fleet.model_content_activity) ->
-          match block.content_state with
-          | Content_observed -> Some block.channel
-          | Content_ended -> None)
-        blocks
+let current_model_content buf = Model_activity.current_channel buf.Fleet_state.model_activity
 
 let current_tool buf =
   let receiving_content = Option.is_some (current_model_content buf) in
@@ -93,65 +81,8 @@ let set_chat_queue ~keeper queue t =
 
 let queue_read_slot (queue : Fleet_state.chat_queue) = Observed.without_value queue.Fleet_state.read
 
-let note_model_content current (event : Wire_fleet.model_content_activity) =
-  let compare = Wire_chat_journal.compare_response_owner in
-  let start () = Some (Fleet_state.Receiving_response { owner = event.owner; blocks = [ event ] }) in
-  match current with
-  | Fleet_state.Waiting_for_content | Fleet_state.Receiving_delta _ -> start ()
-  | Fleet_state.Response_stopped owner ->
-      if compare event.owner owner > 0 then start () else None
-  | Fleet_state.Receiving_response { owner; blocks } ->
-      let order = compare event.owner owner in
-      if order < 0 then None
-      else if order > 0 then start ()
-      else
-        let same_block (block : Wire_fleet.model_content_activity) =
-          Int.equal block.block_index event.block_index
-        in
-        match blocks with
-        | latest :: _ when same_block latest
-                           && latest.content_state = event.content_state
-                           && latest.channel = event.channel ->
-            Some current
-        | _ :: _ | [] -> (
-            match List.find_opt same_block blocks with
-            | Some block when block.content_state = Content_ended || block.channel <> event.channel ->
-                None
-            | Some _ | None ->
-                Some (Fleet_state.Receiving_response
-                  { owner; blocks = event :: List.filter (fun block -> not (same_block block)) blocks }))
-
-let stop_model_response current owner =
-  match current with
-  | Fleet_state.Receiving_response { owner = prev; _ } ->
-      if Wire_chat_journal.compare_response_owner owner prev = 0 then
-        Fleet_state.Response_stopped owner
-      else current
-  | Fleet_state.Response_stopped _ -> current
-  | Fleet_state.Waiting_for_content | Fleet_state.Receiving_delta _ -> Fleet_state.Response_stopped owner
-
-(* A tool start ends delta activity that names no response; a known response
-   keeps its owner. *)
-let end_unowned_activity = function
-  | Fleet_state.Waiting_for_content | Fleet_state.Receiving_delta _ -> Fleet_state.Waiting_for_content
-  | (Fleet_state.Receiving_response _ | Fleet_state.Response_stopped _) as current -> current
-
-let retire_model_activity = function
-  | Fleet_state.Waiting_for_content | Fleet_state.Receiving_delta _ -> Fleet_state.Waiting_for_content
-  | Fleet_state.Receiving_response { owner; _ } | Fleet_state.Response_stopped owner -> Fleet_state.Response_stopped owner
-
-let note_unscoped_delta current channel delta =
-  match current with
-  | Fleet_state.Waiting_for_content | Fleet_state.Receiving_delta _ ->
-      if String.equal delta "" then current else Fleet_state.Receiving_delta channel
-  | Fleet_state.Receiving_response _ | Fleet_state.Response_stopped _ -> current
-
-let model_response_owner = function
-  | Fleet_state.Receiving_response { owner; _ } | Fleet_state.Response_stopped owner -> Some owner
-  | Fleet_state.Waiting_for_content | Fleet_state.Receiving_delta _ -> None
-
 let admit_model_bytes b owner =
-  match owner, model_response_owner b.Fleet_state.model_activity with
+  match owner, Model_activity.response_owner b.Fleet_state.model_activity with
   | Wire_chat_journal.Observed_response incoming, Some current
     when Wire_chat_journal.compare_response_owner incoming current < 0 -> Cut_reply.Drop
   | (Wire_chat_journal.Observed_response _ | Server_text), _ ->
@@ -174,7 +105,7 @@ let retire_tool_from_earlier_scope ~stream_scope tool =
   else tool
 
 let start_model_response b ~content_generation ~stream_scope =
-  let current = model_response_owner b.Fleet_state.model_activity in
+  let current = Model_activity.response_owner b.Fleet_state.model_activity in
   let owner = { Wire_chat_journal.content_generation; stream_scope } in
   let order = Option.map (Wire_chat_journal.compare_response_owner owner) current in
   if Option.exists (fun n -> n < 0) order then b
@@ -189,7 +120,7 @@ let start_model_response b ~content_generation ~stream_scope =
               Fleet_turns.retire_pending_tools b.Fleet_state.tools
           | Some _ | None -> List.map (retire_tool_from_earlier_scope ~stream_scope) b.Fleet_state.tools
         in
-        { b with Fleet_state.model_activity = Fleet_state.Receiving_response { owner; blocks = [] };
+        { b with Fleet_state.model_activity = Model_activity.start_response owner;
           text_ownership; tools }
 
 let note_tool_during_model_output ~stream_scope tool =
@@ -229,7 +160,7 @@ let fresh_stream_buffer ~from_observer ~operation_id ~request_id =
     Fleet_state.text = "";
     Fleet_state.text_ownership = Cut_reply.fresh_ownership;
     Fleet_state.thinking = "";
-    Fleet_state.model_activity = empty_model_activity;
+    Fleet_state.model_activity = Model_activity.idle;
     Fleet_state.tools = [];
     Fleet_state.attachments = [];
     Fleet_state.active_runtime_id = None;
@@ -397,7 +328,7 @@ let apply_thinking b ~operation_id ~owner ~thought ~update =
         run_started = true;
         thinking = update b.Fleet_state.thinking thought;
         text_ownership;
-        model_activity = note_unscoped_delta b.Fleet_state.model_activity Content_thinking thought;
+        model_activity = Model_activity.note_delta b.Fleet_state.model_activity Content_thinking thought;
         tools = note_tools_during_delta ~delta:thought (Some owner) b.Fleet_state.tools;
         retry_notice = None;
         active = true }
@@ -413,7 +344,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
   | Wire_fleet.Chunk_model_content { operation_id; activity } ->
       update_live_stream ~from_observer ~keeper ~request_id ~operation_id
         (fun b ->
-          match note_model_content b.Fleet_state.model_activity activity with
+          match Model_activity.note_content b.Fleet_state.model_activity activity with
           | None -> b
           | Some model_activity ->
               let tools =
@@ -431,7 +362,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
         (fun b -> start_model_response b ~content_generation ~stream_scope) t
   | Wire_fleet.Chunk_model_response_stop { operation_id; owner } ->
       update_model_activity ~from_observer ~keeper ~request_id ~operation_id
-        (fun current -> stop_model_response current owner) t
+        (fun current -> Model_activity.stop_response current owner) t
   | Wire_fleet.Chunk_provider_retry { operation_id; runtime_id; attempt; max_retries; retry_delay_ms; error_status } ->
       update_live_stream ~from_observer ~keeper ~request_id ~operation_id
         (fun buf ->
@@ -701,7 +632,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                   text = "";
                   text_ownership = Cut_reply.fresh_ownership;
                   thinking = "";
-                  model_activity = empty_model_activity;
+                  model_activity = Model_activity.idle;
                   tools = Fleet_turns.retire_pending_tools prev.Fleet_state.tools;
                   retry_notice = None;
                   checkpoint_notice = None;
@@ -717,7 +648,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                   text = "";
                   text_ownership = Cut_reply.retire_attempt prev.Fleet_state.text_ownership;
                   thinking = "";
-                  model_activity = retire_model_activity prev.Fleet_state.model_activity;
+                  model_activity = Model_activity.retire prev.Fleet_state.model_activity;
                   tools = Fleet_turns.retire_pending_tools prev.Fleet_state.tools;
                   active_runtime_id =
                     (match runtime_id with
@@ -745,7 +676,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                       text = prev.Fleet_state.text ^ delta;
                       text_ownership;
                       model_activity =
-                        note_unscoped_delta prev.Fleet_state.model_activity Content_text delta;
+                        Model_activity.note_delta prev.Fleet_state.model_activity Content_text delta;
                       tools = note_tools_during_delta ~delta response_owner prev.Fleet_state.tools;
                       retry_notice = None;
                       active = true;
@@ -759,7 +690,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
               when Option.exists
                      (fun (current : Wire_chat_journal.response_owner) ->
                         scope < current.stream_scope)
-                     (model_response_owner prev.Fleet_state.model_activity) ->
+                     (Model_activity.response_owner prev.Fleet_state.model_activity) ->
                 prev
             | Wire_fleet.Chunk_tool_start
                 {
@@ -803,7 +734,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                   prev with
                   Fleet_state.operation_id = merge_opt_op prev.Fleet_state.operation_id operation_id;
                   run_started = true;
-                  model_activity = end_unowned_activity prev.Fleet_state.model_activity;
+                  model_activity = Model_activity.end_unowned prev.Fleet_state.model_activity;
                   tools;
                   retry_notice = None;
                   active = true;
@@ -914,7 +845,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                   run_started = true;
                   text;
                   tool_only_settled = prev.Fleet_state.tool_only_settled || tool_only;
-                  model_activity = retire_model_activity prev.Fleet_state.model_activity;
+                  model_activity = Model_activity.retire prev.Fleet_state.model_activity;
                   active = true;
                 }
             | Wire_fleet.Chunk_turn_done { operation_id; turn_ref; reply } ->

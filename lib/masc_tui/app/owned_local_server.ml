@@ -57,7 +57,7 @@ let execute_start_local_server t =
                 | None -> ());
                 let health_ok () =
                   let ep =
-                    Http_client.with_credential (Atomic.get t.Executor_state.endpoint)
+                    Http_client.with_credential (Executor_state.current_endpoint t)
                       Http_client.No_credential
                   in
                   match

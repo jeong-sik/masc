@@ -116,7 +116,7 @@ let fetch_startup_probe ~timeout_sec t ep ~path ~decode =
       Result.map_error (fun err -> Msg.startup_probe_error err) (decode_raw_json t ~decode raw)
 
 let fetch_and_decode_get ~timeout_sec t ~path ~decode =
-  fetch_and_decode_get_with_endpoint ~timeout_sec t (Atomic.get t.Executor_state.endpoint)
+  fetch_and_decode_get_with_endpoint ~timeout_sec t (Executor_state.current_endpoint t)
     ~path ~decode
 
 (* A POST with the wait {!Cmd.wait_for_post} gives it: a window, or none when
@@ -136,7 +136,7 @@ let post_raw_for ~wait t ~body ep ~path =
   | Error err -> Error err
 
 let post_and_decode ~wait t ~path ~body ~decode =
-  let ep = Atomic.get t.Executor_state.endpoint in
+  let ep = Executor_state.current_endpoint t in
   let body_str = Yojson.Safe.to_string body in
   match post_raw_for ~wait t ~body:body_str ep ~path with
   | Error err -> Error (msg_error_of_http err)
@@ -144,7 +144,7 @@ let post_and_decode ~wait t ~path ~body ~decode =
 
 (* A refusal is an answer: its body says what was wrong. *)
 let post_with_refusals ~wait t ~path ~body ~decode ~decode_declined =
-  let ep = Atomic.get t.Executor_state.endpoint in
+  let ep = Executor_state.current_endpoint t in
   match post_raw_for ~wait t ~body:(Yojson.Safe.to_string body) ep ~path with
   | Ok raw -> decode_raw_json t ~decode raw
   | Error (Http_client.Http_error { body = declined; _ } as err) -> (
@@ -157,7 +157,7 @@ let post_with_refusals ~wait t ~path ~body ~decode ~decode_declined =
       Error (msg_error_of_http err)
 
 let post_mcp_and_decode ~wait t ~method_ ~tool_name ~path ~body ~decode =
-  let ep = Atomic.get t.Executor_state.endpoint in
+  let ep = Executor_state.current_endpoint t in
   let body_str = Yojson.Safe.to_string body in
   let extra_headers = Wire_runtime.mcp_headers ~method_ ?tool_name () in
   match post_response_for ~wait t ~extra_headers ~body:body_str ep ~path with
@@ -244,7 +244,7 @@ let parse_post_ack_body raw =
         Ok ()
 
 let post_ack ~wait t ~path ~body =
-  let ep = Atomic.get t.Executor_state.endpoint in
+  let ep = Executor_state.current_endpoint t in
   let body_str = Yojson.Safe.to_string body in
   match post_raw_for ~wait t ~body:body_str ep ~path with
   | Error err -> Error (msg_error_of_http err)

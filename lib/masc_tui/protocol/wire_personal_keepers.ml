@@ -2,7 +2,7 @@ open Masc_tui_core
 open Json_decode_fields
 open Wire_common
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let keepers_path = "/api/v1/auth/keepers"
 let keepers_list_path = Personal_keepers_graphql_query.get_path

@@ -5150,7 +5150,7 @@ let enter_hint (m : Model.t) =
 
 let check_verification_verdict_precondition (m : Model.t)
     (v : Wire_verification.verification_request) : (unit, Say.t) result =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* () =
     match Rbac.decide m.auth_session Rbac.Admin_only with
     | Rbac.Allowed -> Ok ()

@@ -1,7 +1,7 @@
 open Masc_tui_core
 open Json_decode_fields
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let max_error_json_parse_bytes = 65_536
 

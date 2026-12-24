@@ -40,6 +40,10 @@ type ask_row_view
 
 type 'ctx bundle =
   { query_fields : ('ctx, unit) Gql_field_error.Schema.field list
+  ; pool_fields : ('ctx, unit) Gql_field_error.Schema.field list
+        (** [[laneAddons]], for {!Graphql_execution.create}: its root reads the
+            instances as a pool job already, and every field below takes its
+            value from that reading. *)
   ; ask_typ : ('ctx, ask_row_view option) Gql_field_error.Schema.typ
   }
 

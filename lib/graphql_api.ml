@@ -16016,7 +16016,9 @@ let execution =
     ~mutations:
       (patchbay_mutation_fields @ storage_mutation_fields @ wiki_bundle.mutation_fields
       @ web_push_mutation_fields)
-    ~pool_fields:keepers_query_fields
+    ~pool_fields:
+      (keepers_query_fields @ patchbay_query_fields @ lane_addons_bundle.pool_fields
+      @ gate_bundle.pool_fields)
     ([ Schema.io_field "node"
         ~typ:node_typ
         ~args:Arg.[ Arg.arg "id" ~typ:(Arg.non_null Arg.guid) ]

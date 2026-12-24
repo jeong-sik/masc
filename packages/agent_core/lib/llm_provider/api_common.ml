@@ -912,7 +912,7 @@ let tls_client_config () : (Tls.Config.client, https_init_error) result =
     (match Ca_certs.authenticator () with
      | Error (`Msg msg) -> Error (Ca_certs_unavailable msg)
      | Ok authenticator ->
-       (match Tls.Config.client ~authenticator () with
+       (match Tls.Config.client ~authenticator ~ciphers:Tls_ciphers.preferred () with
         | Error (`Msg msg) -> Error (Tls_config_unavailable msg)
         | Ok config ->
           Atomic.set tls_client_config_cache (Some config);

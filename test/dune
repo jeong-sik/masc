@@ -2782,6 +2782,8 @@
 
 (include stanzas/test_discord_tls_config_cache.inc)
 
+(include stanzas/test_tls_ciphers.inc)
+
 (include stanzas/test_discord_presence_bridge.inc)
 
 (include stanzas/test_discord_observability.inc)

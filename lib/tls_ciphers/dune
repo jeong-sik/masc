@@ -1,0 +1,13 @@
+; The order in which masc's TLS clients and servers name their ciphers. It sits
+; below masc so agent_core's llm_provider can link it.
+
+(include_subdirs no)
+
+(library
+ (name masc_tls_ciphers)
+ (public_name masc.tls_ciphers)
+ (wrapped false)
+ (modules tls_ciphers)
+ (flags
+  (:standard -w +4 -w +33))
+ (libraries tls))

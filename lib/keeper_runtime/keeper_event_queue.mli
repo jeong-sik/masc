@@ -487,6 +487,10 @@ val fork_completion : stimulus -> fork_completion option
 (** Only the original Keeper can read a fork delivery. Its source cannot
     be transferred to another owner. *)
 
+val hitl_resolution : stimulus -> hitl_resolution option
+(** The approval decision carried by [stimulus], or [None] for every other
+    kind. *)
+
 val validate_fork_completion : stimulus -> (unit, string) result
 (** Validate both digests and their binding to the durable post id. *)
 

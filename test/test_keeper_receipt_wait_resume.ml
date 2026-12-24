@@ -928,7 +928,7 @@ let test_a_turn_on_another_client_does_not_end_the_wait () =
     goes_on_after "a turn that a server stop cut")
 ;;
 
-(* Three requests wait for one approval each. No record answers the first, the
+(* Requests wait for one approval each. No record answers the first, the
    conversation of the second went on with another turn, and the conversation
    of the third stands where it was left. The server stopped in a later turn on
    a client that none of them uses. One pass answers all of them: the first two
@@ -936,7 +936,8 @@ let test_a_turn_on_another_client_does_not_end_the_wait () =
    so a turn takes that one. The third also asked for something that it does not
    stop for, and a turn takes that decision once the request has stopped. The
    answers come before the third has stopped, when nobody can tell yet which of
-   its two it stops for. *)
+   its two it stops for. A fourth request was called off with its answer
+   there: no turn takes that one, and its approval ends with it. *)
 let test_every_approval_wait_gets_its_answer () =
   with_workspace (fun ~sw ~clock config ->
     let base_path = config.Workspace.base_path in
@@ -956,12 +957,15 @@ let test_every_approval_wait_gets_its_answer () =
     let storage result =
       get (Result.map_error Keeper_approval_queue_result.storage_error_to_string result)
     in
+    (* The Keeper makes this call itself, so the end of a turn is enough to
+       settle its approval. *)
+    let tool_name = "external-effect" in
     let ask ?command name =
       let submitted =
         storage
           (Approval.submit_pending
              ~keeper_name
-             ~tool_name:"tool_execute"
+             ~tool_name
              ~input:(`Assoc [ "command", `String (Option.value command ~default:name) ])
              ~call_summary:None
              ~base_path
@@ -977,18 +981,19 @@ let test_every_approval_wait_gets_its_answer () =
       in
       submitted.approval_id, stored.waiting_request.input_hash
     in
-    let approve approval_id =
+    let decide decision approval_id =
       ignore
         (get
            (Approval.resolve_with_policy
               ~base_path
               ~id:approval_id
-              ~decision:Keeper_approval_queue_rules_types.Decision.Approve
+              ~decision
               ~source:Keeper_approval_queue_rules_types.Auto_judge
               ()
             |> Result.map_error Approval.resolve_error_to_string)
          : Keeper_approval_queue_result.resolution_result)
     in
+    let approve = decide Keeper_approval_queue_rules_types.Decision.Approve in
     let request name ~client_kind ~runtime_id (approval_id, input_hash) =
       let id = operation_id name in
       let frame =
@@ -998,7 +1003,7 @@ let test_every_approval_wait_gets_its_answer () =
         |> Result.get_ok
       in
       let obligation =
-        get (Semantic.gate_obligation ~approval_id ~tool_name:"tool_execute" ~input_hash)
+        get (Semantic.gate_obligation ~approval_id ~tool_name ~input_hash)
       in
       let waiting =
         get
@@ -1028,6 +1033,8 @@ let test_every_approval_wait_gets_its_answer () =
     let moved = ask "kmsg-moved" in
     let stands = ask "kmsg-stands" in
     let post = ask ~command:"post a question" "kmsg-stands" in
+    let called_off = ask "kmsg-called-off" in
+    let refused = ask "kmsg-refused" in
     let module Intake = Keeper_heartbeat_stimulus_intake in
     let lent () =
       Intake.ready_hitl_resolution_peek ~base_path ~keeper_name
@@ -1051,7 +1058,7 @@ let test_every_approval_wait_gets_its_answer () =
       | Intake.Tool_result_hint_retired | Intake.Absent_grant_retired _ ->
         fail "an answered approval was retired as something else"
     in
-    let requests =
+    let answered =
       [ request "kmsg-lost" ~client_kind:Semantic.Codex ~runtime_id:"codex.moved"
           ("approval-without-a-record", String.make 64 'a')
       ; request "kmsg-moved" ~client_kind:Semantic.Codex ~runtime_id:"codex.moved" moved
@@ -1059,9 +1066,16 @@ let test_every_approval_wait_gets_its_answer () =
           stands
       ]
     in
-    let every_one count (resolver : unit Eio.Promise.u) =
+    let dropped =
+      List.map
+        (fun (name, asked) ->
+           request name ~client_kind:Semantic.Codex ~runtime_id:"codex.moved" asked)
+        [ "kmsg-called-off", called_off; "kmsg-refused", refused ]
+    in
+    let requests = answered @ dropped in
+    let every_one count ~of_ (resolver : unit Eio.Promise.u) =
       incr count;
-      if !count = List.length requests then Eio.Promise.resolve resolver ()
+      if !count = List.length of_ then Eio.Promise.resolve resolver ()
     in
     let deferred = ref 0 in
     let ended = ref 0 in
@@ -1097,12 +1111,13 @@ let test_every_approval_wait_gets_its_answer () =
            Keeper_direct_gate_continuation.load ~config ~meta ~operation_id:id ~session_dir:""
          with
          | Ok (Some admission) ->
-           (* The end of a client turn, as [complete_native] writes it. *)
+           (* The end of a client turn, as [finish_run] writes it. *)
            (match
               get
-                (Approval.record_native_continuation_delivery
+                (Approval.ensure_settled_continuation_chat_projection
                    ~base_path
                    ~keeper_name
+                   ~keep_unused:false
                    ~resolution:(Keeper_direct_gate_continuation.resolution admission))
             with
             | Approval.Continuation_projection_recorded -> ()
@@ -1128,9 +1143,9 @@ let test_every_approval_wait_gets_its_answer () =
         ; on_execution_settled =
             (fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution ->
                match execution with
-               | Operation_deferred -> every_one deferred resolve_all_wait
+               | Operation_deferred -> every_one deferred ~of_:requests resolve_all_wait
                | Operation_succeeded _ | Operation_failed _ ->
-                 every_one ended resolve_all_ended)
+                 every_one ended ~of_:answered resolve_all_ended)
         ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ())
         ; on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())
         }
@@ -1153,6 +1168,26 @@ let test_every_approval_wait_gets_its_answer () =
       !lent_before_it_stopped;
     check (option string) "a turn borrows what no request stopped for"
       (Some (fst post)) (lent ());
+    approve (fst called_off);
+    decide (Keeper_approval_queue_rules_types.Decision.Reject "not now") (fst refused);
+    List.iter2
+      (fun (id, _) asked ->
+         ignore
+           (command_ok (Registry.cancel_queued_operation ~base_path ~keeper_name id)
+            : Chat_operation.t);
+         check bool "no turn opens for a request that was called off" false
+           (opens_a_turn asked);
+         check bool "no start sends its decision again" true
+           (Approval.continuation_settled_chat_projection_present ~base_path ~keeper_name
+              ~approval_id:(fst asked)))
+      dropped
+      [ called_off; refused ];
+    check bool "its approval ended with it" true
+      ((get
+          (Approval.approved_resolution_delivery ~base_path ~id:(fst called_off)
+           |> Result.map_error Keeper_approval_queue_result.grant_error_to_string))
+         .progress
+       = Spent None);
     get (Keeper_direct_gate_continuation.reconcile ~config ~meta);
     await ~clock all_ended;
     let outcome (id, _) =
@@ -1167,7 +1202,7 @@ let test_every_approval_wait_gets_its_answer () =
       | None -> "no outcome"
     in
     check (list string) "lost, moved on, still there" [ "ended"; "ended"; "went on" ]
-      (List.map outcome requests);
+      (List.map outcome answered);
     let sender_asks_again name =
       match List.assoc_opt name !not_resumed with
       | Some (Keeper_direct_gate_continuation.Decision_unusable _) -> true

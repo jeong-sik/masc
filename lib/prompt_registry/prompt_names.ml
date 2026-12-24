@@ -676,14 +676,10 @@ let keeper_tool_filesystem_patch_target_missing =
   "keeper.tool_filesystem.patch_target_missing"
 ;;
 
-(* keeper.gate_replay.* — one slot per replay resolution state / artifact
-   integrity failure; composed per state arm, never one shared template. *)
+(* keeper.gate_replay.* — one slot per replay resolution state; composed per
+   state arm, never one shared template. *)
 let keeper_gate_replay_resolution_consumed_without_outcome =
   "keeper.gate_replay.resolution_consumed_without_outcome"
-;;
-
-let keeper_gate_replay_resolution_invalid_replay_state =
-  "keeper.gate_replay.resolution_invalid_replay_state"
 ;;
 
 let keeper_gate_replay_resolution_journal_unreadable =
@@ -693,11 +689,7 @@ let keeper_gate_replay_resolution_journal_unreadable =
 let keeper_gate_replay_resolution_absent = "keeper.gate_replay.resolution_absent"
 
 let keeper_gate_replay_resolution_rejected = "keeper.gate_replay.resolution_rejected"
-let keeper_gate_replay_artifact_missing = "keeper.gate_replay.artifact_missing"
-
-let keeper_gate_replay_artifact_length_mismatch =
-  "keeper.gate_replay.artifact_length_mismatch"
-;;
+let keeper_gate_replay_call_not_readable = "keeper.gate_replay.call_not_readable"
 
 let keeper_gate_replay_approval_input_drifted =
   "keeper.gate_replay.approval_input_drifted"
@@ -709,10 +701,6 @@ let keeper_gate_replay_approval_consumption_mismatch =
 
 let keeper_gate_replay_replay_outcome_missing_after_restart =
   "keeper.gate_replay.replay_outcome_missing_after_restart"
-;;
-
-let keeper_gate_replay_replay_outcome_before_consumption =
-  "keeper.gate_replay.replay_outcome_before_consumption"
 ;;
 
 let keeper_gate_replay_replay_effect_raised = "keeper.gate_replay.replay_effect_raised"

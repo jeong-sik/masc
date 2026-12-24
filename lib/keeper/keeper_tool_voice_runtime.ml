@@ -43,6 +43,8 @@ type external_effect_authorizer =
   continue:(unit -> Keeper_tool_execution.t) ->
   Keeper_tool_execution.t
 
+type exempt_starter = (unit -> Keeper_tool_execution.t) -> Keeper_tool_execution.t
+
 (* The one argument a speak is for. Read once here for both the handler and
    the approval row: a [message] that is absent, not a string, or blank is
    not a speak, so there is nothing to play and nothing to state. *)
@@ -124,6 +126,7 @@ let handle_speak_with_outcome
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
       ~(authorize_external_effect : external_effect_authorizer)
+      ~(start_exempt : exempt_starter)
       ~(args : Yojson.Safe.t)
   =
   let provider =
@@ -226,7 +229,7 @@ let handle_speak_with_outcome
                 else Reviewed_by_gate))
       in
       (match route with
-       | Exempt_from_gate -> run_speak ()
+       | Exempt_from_gate -> start_exempt run_speak
        | Refused_by_voice_config reason ->
          Keeper_tool_execution.failure
            ~class_:Tool_result.Runtime_failure
@@ -424,13 +427,14 @@ let handle_with_outcome
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
       ~(authorize_external_effect : external_effect_authorizer)
+      ~(start_exempt : exempt_starter)
       ~(command : voice_command)
       ~(args : Yojson.Safe.t)
       ()
   =
   match command with
   | Speak ->
-    handle_speak_with_outcome ~config ~meta ~authorize_external_effect ~args
+    handle_speak_with_outcome ~config ~meta ~authorize_external_effect ~start_exempt ~args
   | Clip -> handle_clip_with_outcome ~config ~meta ~args
   | Listen -> handle_listen_with_outcome ~meta ~args ()
   | Agent -> handle_agent_with_outcome ~meta
@@ -439,23 +443,32 @@ let handle_voice_tool_with_outcome
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
       ~(authorize_external_effect : external_effect_authorizer)
+      ~(start_exempt : exempt_starter)
       ~(name : string)
       ~(args : Yojson.Safe.t)
       ()
   =
   match command_of_string name with
   | Some command ->
-    handle_with_outcome ~config ~meta ~authorize_external_effect ~command ~args ()
+    handle_with_outcome
+      ~config
+      ~meta
+      ~authorize_external_effect
+      ~start_exempt
+      ~command
+      ~args
+      ()
   | None ->
     Keeper_tool_execution.failure
       ~class_:Tool_result.Runtime_failure
       (error_json ~fields:[ "tool", `String name ] "unknown_voice_tool")
 
-let handle_voice_tool ~config ~meta ~authorize_external_effect ~name ~args () =
+let handle_voice_tool ~config ~meta ~authorize_external_effect ~start_exempt ~name ~args () =
   (handle_voice_tool_with_outcome
      ~config
      ~meta
      ~authorize_external_effect
+     ~start_exempt
      ~name
      ~args
      ())

@@ -11,7 +11,8 @@
     has permission, and its effect is not reported as applied until a replay
     row exists. The continuation settles once, at the continuation slot:
     [Approval_continuation_recorded] when the turn that received the replay
-    completed or durably checkpointed, [Approval_continuation_failed] when
+    completed or durably checkpointed, or when the chat request that asked was
+    called off and no turn will receive it; [Approval_continuation_failed] when
     that turn failed after the provider answered. Either settlement retires
     the approval's queued wake; a turn that failed before any answer leaves
     the slot empty so the evidence is delivered again. *)

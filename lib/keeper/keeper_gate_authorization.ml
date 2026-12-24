@@ -73,6 +73,32 @@ let carried_grant_matches entry (request : request) =
        (Keeper_approval_request_fingerprint.request_fingerprint request.input)
 ;;
 
+(* The host is making the call of this approval, and the approval is not what
+   lets it start: the input is no longer the approved one, so the call is
+   judged as a new request, or the call needs no decision here. The approval
+   is spent before that: while it is unspent, the next wake takes it that
+   nothing has begun and makes the call again. The approval of a call that the
+   Keeper makes stays, because the turn that holds it makes other calls too. *)
+let spend_host_approval ~base_path ~id =
+  let open Result.Syntax in
+  let* approved = Keeper_approval_queue.approved_resolution_request ~base_path ~id in
+  match approved with
+  | None -> Ok ()
+  | Some { keeper_name; tool_name; input } ->
+    (match maker_of_operation tool_name with
+     | Keeper_makes -> Ok ()
+     | Host_makes (_ : replayable) ->
+       let+ (_ : Keeper_approval_queue_result.grant_consumption) =
+         Keeper_approval_queue.consume_approved_resolution
+           ~base_path
+           ~id
+           ~keeper_name
+           ~tool_name
+           ~input
+       in
+       ())
+;;
+
 let take_matching_cycle_grant grant request =
   match Atomic.get grant.state with
   | Cycle_grant_consumed -> Cycle_grant_not_applicable
@@ -91,6 +117,10 @@ let take_matching_cycle_grant grant request =
             (entry.carried_approval_id, entry.consumption_audit_receipt))
         else Cycle_grant_not_applicable
       | Cycle_grant_available entry ->
+        let unavailable error =
+          Cycle_grant_temporarily_unavailable
+            (entry.approval_id, Approval_grant_unavailable error)
+        in
         (match
            Keeper_approval_queue.consume_approved_resolution
              ~base_path:request.base_path
@@ -99,17 +129,34 @@ let take_matching_cycle_grant grant request =
              ~tool_name:request.operation
              ~input:request.input
          with
-         | Error error ->
-           Cycle_grant_temporarily_unavailable
-             (entry.approval_id, Approval_grant_unavailable error)
+         | Error error -> unavailable error
          | Ok Keeper_approval_queue_result.Consumption_not_matching ->
-           Cycle_grant_not_applicable
+           Result.fold
+             ~ok:(fun () -> Cycle_grant_not_applicable)
+             ~error:unavailable
+             (spend_host_approval ~base_path:request.base_path ~id:entry.approval_id)
          | Ok Keeper_approval_queue_result.Consumption_already_committed ->
            Atomic.set grant.state Cycle_grant_consumed;
            Cycle_grant_not_applicable
          | Ok (Keeper_approval_queue_result.Consumption_committed audit_receipt) ->
            Atomic.set grant.state Cycle_grant_consumed;
            Cycle_grant_authorized (entry.approval_id, audit_receipt)))
+;;
+
+let start_exempt ?cycle_grant ~base_path () =
+  match cycle_grant with
+  | None -> Ok ()
+  | Some grant ->
+    (match canonical_base_path base_path with
+     | Error reason -> Error (Queue_storage_unavailable { path = base_path; reason })
+     | Ok base_path ->
+       Cross_context_mutex.with_lock grant.mutex (fun () ->
+         match Atomic.get grant.state with
+         | Cycle_grant_consumed | Cycle_grant_carried _ -> Ok ()
+         | Cycle_grant_available
+             { approval_id; channel = (_ : Keeper_continuation_channel.t) } ->
+           spend_host_approval ~base_path ~id:approval_id
+           |> Result.map_error (fun error -> Approval_grant_unavailable error)))
 ;;
 
 let cycle_grant_covers grant ~base_path ~keeper_name ~operation ~input =

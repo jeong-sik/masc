@@ -94,19 +94,18 @@ let eligible_partition ~base_path ~keeper_name
       if not (String.equal delivery.request.keeper_name keeper_name)
       then single (Different_keeper delivery.request.keeper_name)
       else
-        match delivery.state, delivery.replay_outcome with
-        | Keeper_approval_queue_result.Resolution_consumed, _
-        | Resolution_unconsumed, Some _ -> single Recovery_resolution
-        | Resolution_unconsumed, None ->
-          match Keeper_gate.replayable_operation delivery.request.tool_name with
-          | None -> single (Model_issued_operation delivery.request.tool_name)
-          | Some Keeper_gate.Replay_connector_post ->
-            single (Terminal_operation delivery.request.tool_name)
-          | Some (Keeper_gate.Replay_write | Replay_execute | Replay_network_read
+        let operation = delivery.request.tool_name in
+        match delivery.progress, Keeper_gate.maker_of_operation operation with
+        | Spent (_ : Keeper_approval_queue_result.resolution_replay_outcome option), _ ->
+          single Recovery_resolution
+        | Unspent, Keeper_makes -> single (Model_issued_operation operation)
+        | Unspent, Host_makes Keeper_gate.Replay_connector_post ->
+          single (Terminal_operation operation)
+        | Unspent, Host_makes (Keeper_gate.Replay_write | Replay_execute | Replay_network_read
                  | Replay_connector_reaction | Replay_connector_thread
                  | Replay_connector_slack_session | Replay_identity
                  | Replay_voice_speak | Replay_media_read | Replay_code_query) ->
-            Ok (partition resolution.channel)
+          Ok (partition resolution.channel)
 
 let try_append ~base_path ~keeper_name batch
     (resolution : Keeper_event_queue.hitl_resolution) =

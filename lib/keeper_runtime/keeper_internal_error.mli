@@ -96,9 +96,7 @@ val host_turn_stop_of_string : string -> host_turn_stop option
 
 type gate_replay_repair_stage =
   | Replay_resolution_lookup
-  | Replay_request_decode
   | Replay_evidence_storage
-  | Replay_evidence_retrieval
   | Replay_journal
   | Replay_stale_grant_retirement
   | Replay_invalid_resolution_state

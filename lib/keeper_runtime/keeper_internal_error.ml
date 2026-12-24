@@ -175,18 +175,14 @@ let host_turn_stop_of_string = function
 
 type gate_replay_repair_stage =
   | Replay_resolution_lookup
-  | Replay_request_decode
   | Replay_evidence_storage
-  | Replay_evidence_retrieval
   | Replay_journal
   | Replay_stale_grant_retirement
   | Replay_invalid_resolution_state
 
 let gate_replay_repair_stage_to_string = function
   | Replay_resolution_lookup -> "resolution_lookup"
-  | Replay_request_decode -> "request_decode"
   | Replay_evidence_storage -> "evidence_storage"
-  | Replay_evidence_retrieval -> "evidence_retrieval"
   | Replay_journal -> "replay_journal"
   | Replay_stale_grant_retirement -> "stale_grant_retirement"
   | Replay_invalid_resolution_state -> "invalid_resolution_state"
@@ -194,9 +190,7 @@ let gate_replay_repair_stage_to_string = function
 
 let gate_replay_repair_stage_of_string = function
   | "resolution_lookup" -> Some Replay_resolution_lookup
-  | "request_decode" -> Some Replay_request_decode
   | "evidence_storage" -> Some Replay_evidence_storage
-  | "evidence_retrieval" -> Some Replay_evidence_retrieval
   | "replay_journal" -> Some Replay_journal
   | "stale_grant_retirement" -> Some Replay_stale_grant_retirement
   | "invalid_resolution_state" -> Some Replay_invalid_resolution_state

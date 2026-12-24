@@ -327,6 +327,7 @@ let test_keeper_voice_speak_refuses_before_the_gate_when_unconfigured () =
         ~config
         ~meta
         ~authorize_external_effect:review_then_continue
+        ~start_exempt:(fun continue -> continue ())
         ~name:"keeper_voice_speak"
         ~args:(`Assoc [ "message", `String "hello from sync voice test" ])
         ()
@@ -376,6 +377,7 @@ let test_keeper_voice_speak_exempt_keeper_is_refused_when_unconfigured () =
         ~config
         ~meta
         ~authorize_external_effect:review_then_continue
+        ~start_exempt:(fun continue -> continue ())
         ~name:"keeper_voice_speak"
         ~args:(`Assoc [ "message", `String "hello from an exempt keeper" ])
         ()
@@ -404,6 +406,7 @@ let test_keeper_voice_speak_text_fallback_reports_no_memory_fields () =
       ~config
       ~meta
       ~authorize_external_effect:allow_external_effect
+      ~start_exempt:(fun continue -> continue ())
       ~name:"keeper_voice_speak"
       ~args:(`Assoc [ "message", `String message ])
       ()
@@ -433,6 +436,7 @@ let test_keeper_voice_agent_reports_turn_based_capability () =
         ~config
         ~meta
         ~authorize_external_effect:allow_external_effect
+        ~start_exempt:(fun continue -> continue ())
         ~name:"keeper_voice_agent"
         ~args:(`Assoc [])
         ()
@@ -522,6 +526,7 @@ let test_keeper_voice_speak_under_an_invalid_config_is_refused_without_review ()
           ~config
           ~meta
           ~authorize_external_effect:refuse_review
+          ~start_exempt:(fun continue -> continue ())
           ~name:"keeper_voice_speak"
           ~args:(`Assoc [ "message", `String "hello under a config that does not parse" ])
           ()

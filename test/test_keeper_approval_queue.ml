@@ -1176,9 +1176,9 @@ let test_resolve_waits_for_domain_two_map_publication () =
           Alcotest.fail (Masc.Keeper_approval_queue_result.install_error_to_string error)
         | Some (`Raised exn) -> raise exn
         | None -> Alcotest.fail "installer domain did not finish");
-       (match AQ.approved_resolution_state ~base_path ~id with
-        | Ok Masc.Keeper_approval_queue_result.Resolution_unconsumed -> ()
-        | Ok Masc.Keeper_approval_queue_result.Resolution_consumed -> Alcotest.fail "resolve consumed the existing grant"
+       (match AQ.approved_resolution_request ~base_path ~id with
+        | Ok (Some _) -> ()
+        | Ok None -> Alcotest.fail "resolve consumed the existing grant"
         | Error error ->
           Alcotest.fail (Masc.Keeper_approval_queue_result.grant_error_to_string error)))
 ;;
@@ -2267,11 +2267,8 @@ let test_resolution_is_durable_and_origin_scoped () =
        ignore (install_exn ~base_path);
        (match AQ.approved_resolution_delivery ~base_path ~id with
         | Ok
-            { state = Masc.Keeper_approval_queue_result.Resolution_consumed
-            ; replay_outcome = Some (Masc.Keeper_approval_queue_result.Replay_applied
-                { artifact_ref = output_ref; retained_artifacts })
-            ; _
-            } ->
+            { progress = Spent (Some (Masc.Keeper_approval_queue_result.Replay_applied
+                { artifact_ref = output_ref; retained_artifacts })); _ } ->
           Alcotest.(check string)
             "replay output identity survives restart"
             replay_output_ref.sha256
@@ -2660,9 +2657,9 @@ let test_cycle_grant_uses_exact_effect_and_is_consumed_once () =
        AQ.For_testing.reset_runtime_state ();
        let report = install_exn ~base_path in
        Alcotest.(check int) "unconsumed grant restored" 1 report.replayed_deliveries;
-       (match AQ.approved_resolution_state ~base_path ~id:approval_id with
-        | Ok Masc.Keeper_approval_queue_result.Resolution_unconsumed -> ()
-        | Ok Masc.Keeper_approval_queue_result.Resolution_consumed -> Alcotest.fail "restart lost the unconsumed grant"
+       (match AQ.approved_resolution_request ~base_path ~id:approval_id with
+        | Ok (Some _) -> ()
+        | Ok None -> Alcotest.fail "restart lost the unconsumed grant"
         | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.grant_error_to_string error));
        let grant =
          match Gate.cycle_grant_of_resolution resolution with
@@ -2751,9 +2748,9 @@ let test_cycle_grant_uses_exact_effect_and_is_consumed_once () =
           Alcotest.fail "one-shot grant was consumed more than once");
        AQ.For_testing.reset_runtime_state ();
        let _ = install_exn ~base_path in
-       (match AQ.approved_resolution_state ~base_path ~id:approval_id with
-        | Ok Masc.Keeper_approval_queue_result.Resolution_consumed -> ()
-        | Ok Masc.Keeper_approval_queue_result.Resolution_unconsumed ->
+       (match AQ.approved_resolution_request ~base_path ~id:approval_id with
+        | Ok None -> ()
+        | Ok (Some _) ->
           Alcotest.fail "consumed grant reappeared after restart"
         | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.grant_error_to_string error));
        drop_resolution ~base_path ~keeper_name resolution)
@@ -2836,7 +2833,7 @@ let check_delivery_retired ~base_path approval_id =
     "durable store no longer holds the delivery"
     false
     (List.mem approval_id (durable_delivery_ids ~base_path));
-  match AQ.approved_resolution_state ~base_path ~id:approval_id with
+  match AQ.approved_resolution_request ~base_path ~id:approval_id with
   | Error (Masc.Keeper_approval_queue_result.Grant_resolution_missing actual) ->
     Alcotest.(check string) "missing names the approval" approval_id actual
   | Ok _ -> Alcotest.fail "retired delivery is still readable"
@@ -3089,9 +3086,9 @@ let test_consumed_delivery_with_queued_wake_survives_a_restart () =
     let report = reinstall_exn ~base_path in
     Alcotest.(check int) "queued wake keeps the delivery" 0 report.retired_deliveries;
     check_delivery_kept ~base_path approval_id;
-    (match AQ.approved_resolution_state ~base_path ~id:approval_id with
-     | Ok Masc.Keeper_approval_queue_result.Resolution_consumed -> ()
-     | Ok Masc.Keeper_approval_queue_result.Resolution_unconsumed -> Alcotest.fail "consumed grant reappeared"
+    (match AQ.approved_resolution_request ~base_path ~id:approval_id with
+     | Ok None -> ()
+     | Ok (Some _) -> Alcotest.fail "consumed grant reappeared"
      | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.grant_error_to_string error));
     Alcotest.(check bool)
       "wake is still queued"
@@ -3108,9 +3105,9 @@ let test_unconsumed_delivery_without_a_wake_survives_and_replays () =
     let report = reinstall_exn ~base_path in
     Alcotest.(check int) "unconsumed delivery is not retired" 0 report.retired_deliveries;
     Alcotest.(check int) "unconsumed delivery replayed" 1 report.replayed_deliveries;
-    (match AQ.approved_resolution_state ~base_path ~id:approval_id with
-     | Ok Masc.Keeper_approval_queue_result.Resolution_unconsumed -> ()
-     | Ok Masc.Keeper_approval_queue_result.Resolution_consumed -> Alcotest.fail "restart consumed the grant"
+    (match AQ.approved_resolution_request ~base_path ~id:approval_id with
+     | Ok (Some _) -> ()
+     | Ok None -> Alcotest.fail "restart consumed the grant"
      | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.grant_error_to_string error));
     let replayed =
       durable_resolution_opt ~base_path ~keeper_name ~approval_id
@@ -3291,10 +3288,10 @@ let test_exact_lookup_preserves_all_states_and_known_identity () =
     (match aq_resolve ~base_path ~id:approval_id ~decision:Rule_types.Decision.Approve with
      | Ok () -> () | Error error -> Alcotest.fail (AQ.resolve_error_to_string error));
     check_exact_state "approval is still unconsumed"
-      Queue_result.Exact_approved_unconsumed request;
+      (Queue_result.Exact_approved Unspent) request;
     consume_grant_exn ~base_path ~keeper_name ~input approval_id;
     check_exact_state "consumed without result remains unknown"
-      (Queue_result.Exact_approved_consumed None) request;
+      (Queue_result.Exact_approved (Spent None)) request;
     let artifact = store_replay_artifact ~base_path "exact durable replay evidence" in
     let outcome = Queue_result.Replay_indeterminate (replay_evidence artifact) in
     (match AQ.record_consumed_resolution_replay ~base_path ~id:approval_id ~outcome with
@@ -3302,7 +3299,7 @@ let test_exact_lookup_preserves_all_states_and_known_identity () =
          (result = Queue_result.Replay_recorded)
      | Error error -> Alcotest.fail (Queue_result.grant_error_to_string error));
     check_exact_state "complete consumed outcome preserved"
-      (Queue_result.Exact_approved_consumed (Some outcome)) request;
+      (Queue_result.Exact_approved (Spent (Some outcome))) request;
     let rejected_id = submit ~base_path ~keeper_name
         ~input:(`Assoc ["target", `String "rejected"]) in
     let rejected_request = exact_request_of_entry (pending_entry_exn rejected_id) in
@@ -3523,7 +3520,7 @@ let test_linked_original_keeps_consumed_delivery_for_gone_keeper () =
     Alcotest.(check int) "live original precedes Keeper_gone" 0 kept.retired_deliveries;
     check_delivery_kept ~base_path approval_id;
     check_exact_state "consumed without outcome is not replayable"
-      (Queue_result.Exact_approved_consumed None) request;
+      (Queue_result.Exact_approved (Spent None)) request;
     archive_refused_original ~store retained;
     let retired = reinstall_exn ~base_path in
     Alcotest.(check int) "gone Keeper delivery retires after original leaves" 1 retired.retired_deliveries;
@@ -3733,9 +3730,9 @@ let test_not_current_meta_keeps_the_delivery_until_the_meta_file_is_gone () =
     let report = reinstall_exn ~base_path in
     Alcotest.(check int) "not-current meta keeps the delivery" 0 report.retired_deliveries;
     check_delivery_kept ~base_path approval_id;
-    (match AQ.approved_resolution_state ~base_path ~id:approval_id with
-     | Ok Masc.Keeper_approval_queue_result.Resolution_unconsumed -> ()
-     | Ok Masc.Keeper_approval_queue_result.Resolution_consumed -> Alcotest.fail "restart consumed the grant"
+    (match AQ.approved_resolution_request ~base_path ~id:approval_id with
+     | Ok (Some _) -> ()
+     | Ok None -> Alcotest.fail "restart consumed the grant"
      | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.grant_error_to_string error));
     (match
        Masc.Keeper_meta_store.remove_snapshot
@@ -3803,7 +3800,6 @@ let test_pre_effect_replay_failure_retires_grant_and_unblocks_continuation () =
           Masc.Keeper_gate_replay.For_testing.settle_pre_effect_failure
             ~base_path
             ~approval_id
-            ~operation:"external-effect"
             ~detail:"sandbox unavailable before effect"
         with
         | Ok
@@ -3818,10 +3814,7 @@ let test_pre_effect_replay_failure_retires_grant_and_unblocks_continuation () =
         | Error detail -> Alcotest.fail detail);
        (match AQ.approved_resolution_delivery ~base_path ~id:approval_id with
         | Ok
-            { state = Masc.Keeper_approval_queue_result.Resolution_consumed
-            ; replay_outcome = Some (Masc.Keeper_approval_queue_result.Replay_failed _)
-            ; _
-            } -> ()
+            { progress = Spent (Some (Masc.Keeper_approval_queue_result.Replay_failed _)); _ } -> ()
         | Ok _ -> Alcotest.fail "pre-effect failure left an actionable grant"
         | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.grant_error_to_string error));
        Alcotest.(check bool)
@@ -3836,6 +3829,7 @@ let test_pre_effect_replay_failure_retires_grant_and_unblocks_continuation () =
           AQ.ensure_settled_continuation_chat_projection
             ~base_path
             ~keeper_name
+            ~keep_unused:false
             ~resolution
         with
         | Ok AQ.Continuation_projection_recorded -> ()
@@ -3846,10 +3840,7 @@ let test_pre_effect_replay_failure_retires_grant_and_unblocks_continuation () =
        ignore (install_exn ~base_path);
        (match AQ.approved_resolution_delivery ~base_path ~id:approval_id with
         | Ok
-            { state = Masc.Keeper_approval_queue_result.Resolution_consumed
-            ; replay_outcome = Some (Masc.Keeper_approval_queue_result.Replay_failed _)
-            ; _
-            } -> ()
+            { progress = Spent (Some (Masc.Keeper_approval_queue_result.Replay_failed _)); _ } -> ()
         | Ok _ -> Alcotest.fail "restart revived the failed replay grant"
         | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.grant_error_to_string error));
        Alcotest.(check bool)
@@ -3880,7 +3871,21 @@ let test_failed_continuation_receipt_settles_once_after_the_grant_is_spent () =
       cleanup_dir base_path)
     (fun () ->
        ignore (install_exn ~base_path);
-       let approval_id = submit ~base_path ~keeper_name ~input in
+       let approval_id =
+         match
+           AQ.submit_pending
+             ~origin:Keeper_approval_origin.unavailable
+             ~keeper_name
+             ~tool_name:Gate.tool_execute_gate_operation
+             ~call_summary:None
+             ~input
+             ~base_path
+             ()
+         with
+         | Ok submission -> submission.approval_id
+         | Error error ->
+           Alcotest.fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
+       in
        (match
           aq_resolve
             ~base_path
@@ -3900,8 +3905,8 @@ let test_failed_continuation_receipt_settles_once_after_the_grant_is_spent () =
            ~resolution
            ~route
        in
-       (* The grant is unspent: the failed turn never showed the model its
-          outcome, so nothing may settle it. *)
+       (* The host makes this call and has not made it: the failed turn never
+          showed the model its outcome, so nothing may settle it. *)
        (match ensure_failed () with
         | Ok AQ.Continuation_projection_not_ready -> ()
         | Ok AQ.Continuation_projection_recorded ->
@@ -3918,7 +3923,6 @@ let test_failed_continuation_receipt_settles_once_after_the_grant_is_spent () =
           Masc.Keeper_gate_replay.For_testing.settle_pre_effect_failure
             ~base_path
             ~approval_id
-            ~operation:"external-effect"
             ~detail:"sandbox unavailable before effect"
         with
         | Ok _ -> ()
@@ -3975,6 +3979,7 @@ let test_failed_continuation_receipt_settles_once_after_the_grant_is_spent () =
           AQ.ensure_settled_continuation_chat_projection
             ~base_path
             ~keeper_name
+            ~keep_unused:false
             ~resolution
         with
         | Error _ -> ()
@@ -6444,9 +6449,9 @@ let test_observed_delivery_preserves_grant_without_replaying_wake () =
                ~base_path
                ~keeper_name
                ~approval_id:id));
-       (match AQ.approved_resolution_state ~base_path ~id with
-        | Ok Masc.Keeper_approval_queue_result.Resolution_unconsumed -> ()
-        | Ok Masc.Keeper_approval_queue_result.Resolution_consumed ->
+       (match AQ.approved_resolution_request ~base_path ~id with
+        | Ok (Some _) -> ()
+        | Ok None ->
           Alcotest.fail "wake acknowledgement consumed the exact grant"
         | Error error ->
           Alcotest.fail (Masc.Keeper_approval_queue_result.grant_error_to_string error));
@@ -6570,9 +6575,9 @@ let test_cancelled_delivery_preserves_grant_without_replaying_wake () =
                ~base_path
                ~keeper_name
                ~approval_id:id));
-       match AQ.approved_resolution_state ~base_path ~id with
-       | Ok Masc.Keeper_approval_queue_result.Resolution_unconsumed -> ()
-       | Ok Masc.Keeper_approval_queue_result.Resolution_consumed ->
+       match AQ.approved_resolution_request ~base_path ~id with
+       | Ok (Some _) -> ()
+       | Ok None ->
          Alcotest.fail "wake cancellation consumed the exact grant"
        | Error error ->
          Alcotest.fail (Masc.Keeper_approval_queue_result.grant_error_to_string error))
@@ -6930,7 +6935,7 @@ let test_canonical_replay_repairs_stale_chat_receipt_once () =
           Alcotest.fail "canonical replay outcome was not recorded");
        let canonical_outcome =
          match AQ.approved_resolution_delivery ~base_path ~id:approval_id with
-         | Ok { replay_outcome = Some outcome; _ } -> outcome
+         | Ok { progress = Spent (Some outcome); _ } -> outcome
          | Ok _ -> Alcotest.fail "canonical replay outcome is absent"
          | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.grant_error_to_string error)
        in

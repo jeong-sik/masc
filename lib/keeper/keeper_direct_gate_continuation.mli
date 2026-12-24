@@ -20,12 +20,13 @@ val load : config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta ->
 (** Where a claimed request goes on once its approval is decided. [Error] ends
     the request. *)
 val reload : config:Workspace.config -> keeper_name:string ->
-  operation_id:Keeper_chat_operation.Operation_id.t -> checkpoint:Agent_core.Checkpoint.t ->
+  operation_id:Keeper_chat_operation.Operation_id.t ->
   (admission option, string) result
-(** The admission of a run that a server stop cut, when its open native call
-    goes on from [checkpoint]. The model has the decision already. [Some] while
-    the request owes the approval, so the run can still make the approved call
-    and {!finish_run} settles it. *)
+(** The approval that a request takes along when it goes on after an earlier run
+    read the decision: from a checkpoint, on another runtime, or with the native
+    call that a server stop cut. The admission has no checkpoint of its own.
+    [Some] while the request owes the approval, so the run can still make the
+    approved call and {!finish_run} settles it. *)
 val runtime_lane : admission -> Keeper_turn_driver.deferred_runtime_lane option
 type yield_source =
   | Captured_agent_core of Keeper_turn_history.snapshot
@@ -46,8 +47,8 @@ val discharge : config:Workspace.config -> keeper_name:string -> operation_id:Ke
     that has either.
 
     An approved call that the host does not make stays open: the model makes it
-    again in this run, and {!finish_run} settles it. Nothing is left to do for
-    an admission of {!reload}. *)
+    again in this run or in one that goes on from it, and {!finish_run} settles
+    it. *)
 
 (** A checkpoint-less Gate reconciliation is nonterminal but cannot supply a
     resume reference. The original request and obligations remain durable. *)
@@ -66,25 +67,46 @@ val pending : base_path:string -> keeper_name:string -> operation_id:Keeper_chat
     [transmitted] equals the prepared text, or [blocks] end with exactly the
     prepared [resolution_blocks] of {!Keeper_gate_replay.model_message}. *)
 val observe_native_input : ?blocks:Agent_core.Types.content_block list -> prepared:Keeper_gate_replay.model_message -> config:Workspace.config -> user_message:string -> admission -> transmitted:string -> (unit, string) result
-(** Discharge only after transmitted input and a later native turn settled in the original session.
-    The order is that of {!discharge}. For an Agent Core run it settles the
-    approved call that {!discharge} left open, and nothing else. *)
-val complete_native : config:Workspace.config -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
-  admission -> (unit, string) result
+
+(** What the end of a run did with the decision. *)
+type run_end =
+  | Received  (** The request is past the approval. *)
+  | Taken_along
+      (** The request goes on, and the unused approval with it. The request
+          still names it, so no turn takes it. *)
+  | Left
+      (** The request does not go on, and no model is known to have read the
+          decision: the Keeper's next turn has it. *)
+
+val finish_run : config:Workspace.config -> keeper_name:string ->
+  operation_id:Keeper_chat_operation.Operation_id.t -> model_answered:bool ->
+  goes_on:bool -> admission ->
+  ('a, Agent_core.Error.t) result -> ('a, Agent_core.Error.t) result * run_end
+(** Settle the decision at the end of a run, also when output acceptance failed.
+    [model_answered] says whether any model request of this run was answered.
+    An official client counts as answered once a later native turn settled in
+    the original session. [goes_on] says that the run left something to go on
+    from and asked for no new approval. A request that still owes another
+    approval does not go on, and neither does one whose official-client
+    continuation failed.
+
+    A used approval is settled. An unused one is closed when the model read it
+    and the request does not go on. An unread or a taken along one stays open.
+    The original output error is retained. A completed run whose decision cannot
+    be settled ends with that error. *)
 
 (** The cause a failed official-client continuation ends its operation with.
     Such a continuation cannot be suspended again: its lane returns no Agent
     Core checkpoint and the failed resume left its session unsettled. The cause
     is [Gate_session_full] when the session is durably [Vendor_session_full]
     from this Gate's own resume, and the cause that [run_error] names otherwise.
-    An Agent Core admission ends with that cause while the request still names
-    its decided approval, because a wait for it would be over at once. After that
-    it is [None]: the failed attempt's checkpoint is what the caller suspends
-    from. When the client refused to go on before it read the decision, the cause
-    says what {!Request_ended} says. *)
+    Any other run ends its operation with that cause when it {!Left} the
+    decision, because a wait for a decided approval would be over at once.
+    Otherwise it is [None], and the request goes on or ends like any other. When
+    the client refused to go on before it read the decision, the cause says what
+    {!Request_ended} says. *)
 val failed_run_end : config:Workspace.config -> keeper_name:string ->
-  operation_id:Keeper_chat_operation.Operation_id.t ->
-  run_error:Agent_core.Error.t -> admission ->
+  run_error:Agent_core.Error.t -> admission * run_end ->
   (Keeper_request_failure.cause option, string) result
 
 (** The full-session decision {!failed_run_end} makes once the session is
@@ -94,19 +116,6 @@ val failed_run_end : config:Workspace.config -> keeper_name:string ->
 val session_full_cause : checkpoint:Keeper_semantic_execution.official_client_checkpoint ->
   approval_id:string -> Keeper_official_client_session_store.t option ->
   Keeper_request_failure.cause option
-
-val finish_run : config:Workspace.config -> keeper_name:string ->
-  operation_id:Keeper_chat_operation.Operation_id.t -> model_answered:bool -> admission ->
-  ('a, Agent_core.Error.t) result -> ('a, Agent_core.Error.t) result
-(** Settle delivered native Gate input even when output acceptance failed.
-    [model_answered] says whether any model request of this run was answered. An
-    Agent Core run that failed without an answer settles nothing: the model did
-    not read the decision, so the request still owes the approval and
-    {!failed_run_end} ends it. An admission of {!reload} was answered before the
-    stop.
-    The original output error is retained; an untransmitted or unsettled input
-    does not discharge its obligation. A completed run whose input cannot be
-    settled ends with that error. *)
 
 module For_testing : sig
   val resume_runtime_lane : keeper_name:string -> Keeper_semantic_execution.runtime_retry ->

@@ -799,100 +799,46 @@ let reconcile_spent_source
   | Hitl_resolved {approval_id; decision=Keeper_event_queue.Hitl_approved; _}
     when Keeper_approval_queue.continuation_settled_chat_projection_present
       ~base_path:config.Workspace_utils.base_path ~keeper_name ~approval_id ->
-    (* The native input receipt proves delivery, independently of whether the
-       model chose to spend a non-replayable one-shot grant. Keep that grant's
-       authority untouched while retiring the delivered input wake. *)
+    (* A turn took this approval and ended. The approval was settled before
+       this receipt of it was written, so the row has nothing left to do. *)
     (match Keeper_registry_event_queue.ack_pending_result
        ~base_path:config.Workspace_utils.base_path keeper_name ~selection with
      | Ok () -> Ok Spent_grant_replay_acknowledged
-     | Error message -> Error ("native continuation input ack failed: " ^ message))
+     | Error message -> Error ("settled approval ack failed: " ^ message))
   | Hitl_resolved
       { approval_id; decision = Keeper_event_queue.Hitl_approved; _ } ->
-    (* An approved grant is one-shot, but consumption alone is not terminal:
-       host replay consumes before running the effect, then durably records the
-       outcome. If evidence or journal persistence fails after the effect,
-       [Keeper_gate_replay] keeps the raw result in-process and needs this wake
-       to repair publication without running the effect again.
-
-       Retire only [consumed + durable outcome + continuation settlement]. The
-       settlement is written after the replay-owning model turn completed,
-       durably checkpointed, or failed after the provider answered (#32956:
-       a failed continuation used to leave no receipt, so the same approval
-       rode 24 turns); without it, a crash between effect journaling and
-       model continuation must replay the evidence into a fresh turn instead of
-       silently draining the wake. A read error, an unconsumed grant, or a
-       consumed grant without its outcome stays actionable. *)
-    (match Keeper_approval_queue.approved_resolution_delivery
-             ~base_path:config.Workspace_utils.base_path
-             ~id:approval_id
-     with
-     | Ok
-         { request
-         ; state = Keeper_approval_queue_result.Resolution_consumed
-         ; replay_outcome = Some replay_outcome
-         ; _
-         } ->
+    (* No turn has ended with this approval, so the row stays worth one,
+       whatever the store says of the call. A call that has not begun begins
+       there, a recorded result is told there, and a result that could not be
+       written is written there from the value that this process still holds
+       ([Keeper_gate_replay]). *)
+    let base_path = config.Workspace_utils.base_path in
+    (match Keeper_approval_queue.approved_resolution_delivery ~base_path ~id:approval_id with
+     | Ok { request; progress } ->
+       let tool_name = Some request.tool_name in
        (match
           Keeper_approval_queue.ensure_resolution_chat_projection
-            ~base_path:config.Workspace_utils.base_path
+            ~base_path
             ~keeper_name
             ~approval_id
-            ~tool_name:(Some request.tool_name)
+            ~tool_name
             ~decision:Keeper_approval_queue_rules_types.Decision.Approve
         with
         | Error message -> Error ("approval resolution projection failed: " ^ message)
         | Ok () ->
-          (match
-             Keeper_approval_queue.ensure_replay_chat_projection
-               ~base_path:config.Workspace_utils.base_path
-               ~keeper_name
-               ~approval_id
-               ~tool_name:(Some request.tool_name)
-               ~outcome:replay_outcome
-           with
-           | Error message -> Error ("approval replay projection failed: " ^ message)
-           | Ok () ->
-             if
-               not
-                 (Keeper_approval_queue.continuation_settled_chat_projection_present
-                    ~base_path:config.Workspace_utils.base_path
-                    ~keeper_name
-                    ~approval_id)
-             then Ok Selection_actionable
-             else
-               (match
-                  Keeper_registry_event_queue.ack_pending_result
-                    ~base_path:config.Workspace_utils.base_path
-                    keeper_name
-                    ~selection
-                with
-                | Error message ->
-                  Error ("spent grant replay ack failed: " ^ message)
-                | Ok () -> Ok Spent_grant_replay_acknowledged)))
-     | Ok
-         { request
-         ; state =
-             ( Keeper_approval_queue_result.Resolution_unconsumed
-             | Keeper_approval_queue_result.Resolution_consumed )
-         ; replay_outcome = None
-         ; _
-         }
-     | Ok
-         { request
-         ; state = Keeper_approval_queue_result.Resolution_unconsumed
-         ; replay_outcome = Some _
-         ; _
-         } ->
-       (match
-          Keeper_approval_queue.ensure_resolution_chat_projection
-            ~base_path:config.Workspace_utils.base_path
-            ~keeper_name
-            ~approval_id
-            ~tool_name:(Some request.tool_name)
-            ~decision:Keeper_approval_queue_rules_types.Decision.Approve
-        with
-        | Ok () -> Ok Selection_actionable
-        | Error message -> Error ("approval resolution projection failed: " ^ message))
+          (match progress with
+           | Unspent | Spent None -> Ok Selection_actionable
+           | Spent (Some outcome) ->
+             (match
+                Keeper_approval_queue.ensure_replay_chat_projection
+                  ~base_path
+                  ~keeper_name
+                  ~approval_id
+                  ~tool_name
+                  ~outcome
+              with
+              | Error message -> Error ("approval replay projection failed: " ^ message)
+              | Ok () -> Ok Selection_actionable)))
      | Error error ->
        let project_approved () =
          Keeper_approval_queue.ensure_resolution_chat_projection
@@ -1008,6 +954,14 @@ let reconcile_unspent_row ~config ~keeper_name
   in
   match owner, reconciled with
   | Decision_line.Nobody, Selection_actionable ->
+    let* () =
+      match Keeper_event_queue.hitl_resolution selection.source with
+      | None -> Ok ()
+      | Some resolution ->
+        Keeper_approval_queue.settle_called_off ~base_path ~keeper_name ~resolution
+        |> Result.map_error (fun detail ->
+          "the decision of a chat request that was called off was not settled: " ^ detail)
+    in
     Keeper_registry_event_queue.ack_pending_result ~base_path keeper_name ~selection
     |> Result.map (fun () -> Spent_grant_replay_acknowledged)
     |> Result.map_error (fun detail -> "chat request approval ack failed: " ^ detail)
@@ -1065,30 +1019,27 @@ let reconcile_spent_selection ~config ~keeper_name selection =
   |> Result.map fst
 ;;
 
-(* A Slack or Discord conversation gets a turn of its own, so the woken turn
-   can name it and answer there (RFC a-keeper-asks-in-discord-and-edits-its-own-post
-   D1). A row of any other channel shares a turn with work that has none. *)
-type intake_source_scope =
-  | General_sources
-  | Routed_attention
-  | Conversation_attention of Keeper_continuation_channel.t
-  | Conversation_approval of Keeper_continuation_channel.t
-  | Fork_delivery
-  | Unrouted_scheduled_work
-  | Scheduled_delivery of Keeper_continuation_channel.t
+(* Which rows open one turn together ([Turn_rows] of the keeper_scheduling
+   proofs). A Slack or Discord conversation gets a turn of its own, so the woken
+   turn can name it and answer there (RFC
+   a-keeper-asks-in-discord-and-edits-its-own-post D1). A row of any other
+   channel shares a turn with work that has none, except the decision of an
+   approval: a reviewed call is let through only on the route where it was
+   asked, so the turn that takes the decision runs there. *)
+module Turn_rows = Keeper_scheduling_laws.Turn_rows
 
-let routed_scope ~approval channel =
-  if not (Keeper_continuation_channel.has_own_turn channel) then Routed_attention
-  else if approval then Conversation_approval channel
-  else Conversation_attention channel
+let place_of ~keeper_name channel =
+  if not (Keeper_continuation_channel.is_routable channel) then Turn_rows.Nowhere
+  else if Keeper_continuation_channel.has_own_turn channel then Apart
+  else if Keeper_continuation_channel.is_lane_of ~keeper_name channel then Home
+  else Shared
+;;
 
-let source_scope (selection : Keeper_event_queue_state.pending_selection) =
+let intake_row (selection : Keeper_event_queue_state.pending_selection) =
   match selection.source.payload with
-  | Keeper_event_queue.Fork_completed _ -> Fork_delivery
-  | Keeper_event_queue.Hitl_resolved r -> routed_scope ~approval:true r.channel
-  | Keeper_event_queue.Schedule_due { result_delivery = None; _ } -> Unrouted_scheduled_work
-  | Keeper_event_queue.Schedule_due { result_delivery = Some channel; _ } ->
-    Scheduled_delivery channel
+  | Keeper_event_queue.Fork_completed { fk_channel; _ } -> Turn_rows.Fork (Some fk_channel)
+  | Keeper_event_queue.Hitl_resolved r -> Decision r.channel
+  | Keeper_event_queue.Schedule_due { result_delivery; _ } -> Due result_delivery
   (* A tool result always carries a channel. One started by a turn without a
      channel carries the kind that names no conversation, so it replies
      nowhere and shares a turn with scheduled work that has no result
@@ -1097,51 +1048,29 @@ let source_scope (selection : Keeper_event_queue_state.pending_selection) =
      because an approved replay turn does not write the message that carries
      a scheduled request. *)
   | Keeper_event_queue.Tool_result_ready { tr_channel; _ }
-    when not (Keeper_continuation_channel.is_routable tr_channel) -> General_sources
+    when not (Keeper_continuation_channel.is_routable tr_channel) -> News None
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _ | Board_attention _ | Bootstrap
   | Connector_attention _
   | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
   | Workspace_message _ | Delegate_completed _ | Composition_completed _
   | Tool_result_ready _ | Check_run_finished _ | Task_outcome _ | Patchbay_event _ ->
-    match Keeper_event_queue.continuation_channel_of_payload selection.source.payload with
-    | None -> General_sources
-    | Some channel -> routed_scope ~approval:false channel
+    News (Keeper_event_queue.continuation_channel_of_payload selection.source.payload)
 
-let merge_source_scope left right = match left,right with
-  (* A conversation turn has one thread. Bind the whole batch on the first
-     successful read, including asks and tool results. Resuming a grant
-     additionally requires the original sender and delivery binding. *)
-  | Conversation_attention a, Conversation_attention b ->
-    if Keeper_continuation_channel.same_conversation a b then Some left else None
-  | Conversation_approval a, Conversation_approval b ->
-    if Keeper_continuation_channel.same_route a b then Some left else None
-  | (Conversation_attention _ | Conversation_approval _),
-    (General_sources | Routed_attention | Fork_delivery | Unrouted_scheduled_work | Scheduled_delivery _)
-  | (General_sources | Routed_attention | Fork_delivery | Unrouted_scheduled_work | Scheduled_delivery _),
-    (Conversation_attention _ | Conversation_approval _)
-  | Conversation_approval _, Conversation_attention _
-  | Conversation_attention _, Conversation_approval _ -> None
-  (* A successful read admits just this pocket. Two occurrences can name
-     the same destination yet belong to different source turns. *)
-  | Fork_delivery, (General_sources | Routed_attention | Unrouted_scheduled_work
-                   | Scheduled_delivery _ | Fork_delivery)
-  | (General_sources | Routed_attention | Unrouted_scheduled_work | Scheduled_delivery _),
-    Fork_delivery -> None
-  | General_sources, General_sources -> Some General_sources
-  | General_sources, Routed_attention | Routed_attention, General_sources
-  | Routed_attention, Routed_attention -> Some Routed_attention
-  | General_sources, Unrouted_scheduled_work | Unrouted_scheduled_work, General_sources
-  | Unrouted_scheduled_work, Unrouted_scheduled_work -> Some Unrouted_scheduled_work
-  | Scheduled_delivery left, Scheduled_delivery right ->
-    if Keeper_continuation_channel.same_route left right then Some (Scheduled_delivery left)
-    else None
-  | Routed_attention, Unrouted_scheduled_work | Unrouted_scheduled_work, Routed_attention
-  | Scheduled_delivery _, (General_sources | Routed_attention | Unrouted_scheduled_work)
-  | (General_sources | Routed_attention | Unrouted_scheduled_work), Scheduled_delivery _ -> None
+let source_scope ~keeper_name selection =
+  Turn_rows.scope_of (place_of ~keeper_name) (intake_row selection)
+;;
 
-let extended_source_scope admitted selection =
-  let scope = source_scope selection in
-  match admitted with None -> Some scope | Some current -> merge_source_scope current scope
+let extended_source_scope ~keeper_name admitted selection =
+  let scope = source_scope ~keeper_name selection in
+  match admitted with
+  | None -> Some scope
+  | Some current ->
+    Turn_rows.merge
+      Keeper_continuation_channel.same_conversation
+      Keeper_continuation_channel.same_route
+      current
+      scope
+;;
 
 let immediate_patchbay stimulus =
   Option.is_some (Keeper_event_queue.patchbay_event stimulus)
@@ -1261,8 +1190,8 @@ let intake
        work disabled, it cannot open that turn, even at a periodic boundary.
        Let a ready schedule or carry supply its own authority. The actual
        intake still selects, verifies and settles only what it observed. *)
-    let exclusive s = match source_scope s with
-      | Fork_delivery | Conversation_attention _ | Conversation_approval _ -> true
+    let exclusive s = match source_scope ~keeper_name s with
+      | Turn_rows.Fork_delivery | Conversation_attention _ | Conversation_approval _ -> true
       | General_sources | Routed_attention | Unrouted_scheduled_work | Scheduled_delivery _ -> false in
     let periodic, resume = match wake with
       | Keeper_world_observation.Periodic_tick -> true, false
@@ -1326,7 +1255,7 @@ let intake
           (fun (selection : Keeper_event_queue_state.pending_selection) ->
             match connector_attention_event_id selection.source with
             | None -> true
-            | Some _ when Option.is_none (extended_source_scope !admitted_scope selection) -> false
+            | Some _ when Option.is_none (extended_source_scope ~keeper_name !admitted_scope selection) -> false
             | Some event_id when not (Connector_item_map.mem event_id items) ->
               incr missing_count;
               (match !first_missing with
@@ -1362,7 +1291,7 @@ let intake
         , first_withdrawn
         , None )
       | _, (selection : Keeper_event_queue_state.pending_selection) :: rest
-        when Option.is_none (extended_source_scope !admitted_scope selection) ->
+        when Option.is_none (extended_source_scope ~keeper_name !admitted_scope selection) ->
         (* Another invocation/conversation, or a channel-less general source,
            stays durable for its own turn. Skipping does not ACK it or spend
            this batch's existing admission allowance. *)
@@ -1593,7 +1522,7 @@ let intake
             | Stimulus_observed observations ->
               (* Choose only after the source read succeeds. An unread
                  Add-on must not anchor the batch and starve independent work. *)
-              admitted_scope := extended_source_scope !admitted_scope selection;
+              admitted_scope := extended_source_scope ~keeper_name !admitted_scope selection;
               loop
                 (remaining - 1)
                 (List.rev_append observations observations_rev)

@@ -297,7 +297,7 @@ let find_unconsumed_grant_id_in_deliveries
           | Decision.Reject _ -> None
           | Decision.Approve ->
             if
-              (not delivery.grant_consumed)
+              (not (is_spent delivery))
               && pending_entry_matches
                    delivery.entry
                    ~base_path

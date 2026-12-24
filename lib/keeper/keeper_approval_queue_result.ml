@@ -79,10 +79,6 @@ type resolution_absence =
   | Resolution_not_approved
   | Resolution_workspace_mismatch of { stored_base_path : string }
 
-type approved_resolution_state =
-  | Resolution_unconsumed
-  | Resolution_consumed
-
 type replay_evidence =
   { artifact_ref : Tool_output.artifact_ref
   ; retained_artifacts : Tool_output.artifact_ref list
@@ -96,17 +92,13 @@ type resolution_replay_outcome =
 
 type approved_resolution_delivery =
   { request : approved_resolution_request
-  ; state : approved_resolution_state
-  ; replay_outcome : resolution_replay_outcome option
+  ; progress : resolution_replay_outcome Approved_effect_laws.progress
   }
 
 type exact_request_state =
   | Exact_pending
   | Exact_rejected of string
-  | Exact_approved_unconsumed
-  | Exact_approved_consumed of resolution_replay_outcome option
-(** [Exact_approved_consumed None] retains the absence of a recorded replay
-    outcome. It never permits another execution. *)
+  | Exact_approved of resolution_replay_outcome Approved_effect_laws.progress
 
 type exact_request_observation =
   { exact_approval_id : string
@@ -131,14 +123,6 @@ type exact_request_lookup =
 type continuation_readiness =
   | Continuation_waiting_for_replay
   | Continuation_ready of string option
-
-let continuation_readiness_of_delivery (delivery : approved_resolution_delivery) =
-  match delivery.state, delivery.replay_outcome with
-  | Resolution_consumed, Some _ ->
-    Continuation_ready (Some delivery.request.tool_name)
-  | Resolution_unconsumed, (None | Some _)
-  | Resolution_consumed, None -> Continuation_waiting_for_replay
-;;
 
 type continuation_projection_result =
   | Continuation_projection_recorded

@@ -161,8 +161,14 @@ val is_routable : t -> bool
     the conversation and speak there. A row of any other channel shares a turn
     with work that has none. Intake partitions by it, a question records only
     such a conversation as where its answer goes, and a fallback grant lookup
-    stays out of such a turn, so the three agree. *)
+    stays out of such a turn, so the three agree. The decision of an approval
+    gets a turn of the conversation where its call was asked, of any kind
+    ({!Keeper_scheduling_laws.Turn_rows}). *)
 val has_own_turn : t -> bool
+
+(** [is_lane_of ~keeper_name t] is [true] for the channel of [keeper_name]
+    itself, where a turn without a conversation runs. *)
+val is_lane_of : keeper_name:string -> t -> bool
 
 (** The connector named by a stored channel word, decoded once. [kind_label]
     above names a full route [t]; this names only the connector word, for

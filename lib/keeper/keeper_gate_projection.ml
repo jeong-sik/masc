@@ -164,19 +164,20 @@ let decision_to_yojson = function
        made only for operations [replayable_operation] recognizes: over
        an unrecognized one it starves the approved effect silently
        (#32668), so those are told the truth — the one-shot
-       authorization arrives on the next turn and the exact call spends
-       it. *)
+       authorization arrives on the next turn, the exact call spends it, and
+       it ends with that turn. *)
     let on_approve =
-      match replayable_operation operation with
-      | Some _ ->
+      match maker_of_operation operation with
+      | Host_makes (_ : replayable) ->
         "The host replays this exact call and delivers its output to you \
          automatically. Do not resubmit it; a resubmission folds onto this \
          same approval."
-      | None ->
+      | Keeper_makes ->
         "The resolution reaches your next turn. If approved, a one-shot \
          authorization for this exact operation and input is delivered \
-         there; re-issue the exact call to spend it. A different call while \
-         this one is pending opens a new request."
+         there; re-issue the exact call in that turn to spend it, because the \
+         authorization ends with the turn. A different call while this one is \
+         pending opens a new request."
     in
     `Assoc
       ([ "decision", `String "deferred"

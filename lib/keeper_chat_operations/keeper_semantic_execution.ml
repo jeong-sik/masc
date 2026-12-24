@@ -278,7 +278,7 @@ type phase =
   | Resuming_gate of gate_wait * gate_resolution
   | Recovering of recovery
   | Suspended of Keeper_checkpoint_ref.t
-  | Settled of terminal
+  | Settled of { terminal : terminal; unbound_approvals : string list }
 
 type t =
   { id : Keeper_execution_scope_id.t
@@ -404,13 +404,15 @@ let gate_preparation_heads execution = match execution.phase with
    the Gate store: a wait observes its obligations, a binding observes its
    approval ids, and a resuming wait still carries the obligation it resumed
    with. An obligation stays on the execution until its evidence is discharged,
-   so one that failed or was cancelled before that keeps it. *)
+   so one that failed or was cancelled before that keeps it. One that ended with
+   a binding keeps the ids that had no obligation yet. *)
 let gate_approval_ids execution =
   let of_obligations = List.map (fun (obligation : gate_obligation) -> obligation.approval_id) in
   let of_wait (waiting : gate_wait) = of_obligations waiting.obligations in
   of_obligations execution.gate_obligations @
   match execution.phase with
-  | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Preparation_wait _ | Suspended _ | Settled _ -> []
+  | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Preparation_wait _ | Suspended _ -> []
+  | Settled {unbound_approvals; _} -> unbound_approvals
   | Resuming_gate (waiting, _) -> of_wait waiting
   | Recovering {origin; _} ->
     (match origin with
@@ -420,6 +422,15 @@ let gate_approval_ids execution =
      | Gate_binding binding ->
        binding.approval_ids @ of_obligations binding.obligations
        @ (match binding.unconfirmed_wait with Some waiting -> of_wait waiting | None -> []))
+(* The approvals that only a binding names. [gate_obligations] has the others. *)
+let unbound_approvals execution = match execution.phase with
+  | Recovering {origin = Gate_binding binding; _} ->
+    let bound = List.map (fun (obligation : gate_obligation) -> obligation.approval_id) binding.obligations in
+    List.filter (fun id -> not (List.mem id bound)) binding.approval_ids
+  | Recovering {origin = (Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Checkpointed _
+      | Official_checkpointed _ | Interrupted_execution | Runtime_retry _ | Gate_wait _ | Input_wait _); _}
+  | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _
+  | Preparation_wait _ | Suspended _ | Settled _ -> []
 let valid_terminal = function Failed detail -> String.trim detail <> "" | Completed | Cancelled -> true
 
 let validate_sources sources =
@@ -909,11 +920,12 @@ let apply ~now action current =
             | Completed ->
                 (match current.phase with
                  | Running | Resuming_runtime_retry _ | Resuming_gate _ ->
-                   if current.gate_obligations = [] then unchanged (Settled terminal) else reject ()
+                   if current.gate_obligations = [] then unchanged (Settled {terminal; unbound_approvals=[]}) else reject ()
                  | Preparing | Ready | Preparing_checkpoint _ | Recovering _ | Preparation_wait _ | Suspended _ | Settled _ -> reject ())
             | Cancelled | Failed _ ->
                 (match current.phase with
-                 | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _ | Recovering _ | Preparation_wait _ | Suspended _ -> unchanged (Settled terminal)
+                 | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _ | Recovering _ | Preparation_wait _ | Suspended _ ->
+                   unchanged (Settled {terminal; unbound_approvals=unbound_approvals current})
                  | Settled _ -> reject ())) in
     let* native_call = match current.native_call with
       | Keeper_native_call.No_native_call -> Ok Keeper_native_call.No_native_call
@@ -1122,7 +1134,10 @@ let phase_json = function
               "detail", `String recovery.diagnostic]
   | Suspended checkpoint ->
       `Assoc ["kind", `String "suspended"; "checkpoint", checkpoint_json checkpoint]
-  | Settled terminal -> `Assoc ["kind", `String "settled"; "terminal", terminal_json terminal]
+  | Settled {terminal; unbound_approvals} -> `Assoc (["kind", `String "settled"; "terminal", terminal_json terminal]
+      @ (match unbound_approvals with
+         | [] -> []
+         | _ :: _ -> ["unbound_approvals", `List (List.map (fun id -> `String id) unbound_approvals)]))
 
 let input_response_intent_json (intent : input_response_intent) =
   `Assoc ["waiting",recovery_origin_json (Input_wait intent.waiting);
@@ -1440,8 +1455,23 @@ let phase_of_json json =
       checkpoint_of_json (field "checkpoint" fields)
       |> Result.map (fun reference -> Suspended reference)
   | "settled" ->
-      let* fields = exact ["kind";"terminal"] json in
-      terminal_of_json (field "terminal" fields) |> Result.map (fun terminal -> Settled terminal)
+      let* fields, unbound_approvals = match json with
+        | `Assoc fields when List.mem_assoc "unbound_approvals" fields ->
+          let* fields = exact ["kind";"terminal";"unbound_approvals"] json in
+          let* ids = match field "unbound_approvals" fields with
+            | `List (_ :: _ as rows) ->
+              decode_list (function
+                | `String id when String.trim id <> "" -> Ok id
+                | _ -> Error "approval id must be a string") rows
+            | _ -> Error "unbound approvals must be a list of approval ids" in
+          Ok (fields, ids)
+        | _ ->
+          let* fields = exact ["kind";"terminal"] json in
+          Ok (fields, []) in
+      let* terminal = terminal_of_json (field "terminal" fields) in
+      (match terminal, unbound_approvals with
+       | Completed, _ :: _ -> Error "a completed execution names an unbound approval"
+       | (Completed | Cancelled | Failed _), _ -> Ok (Settled {terminal; unbound_approvals}))
   | _ -> Error "unknown execution phase"
 
 let input_response_intent_of_json json =

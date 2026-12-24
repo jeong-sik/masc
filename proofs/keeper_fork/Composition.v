@@ -599,18 +599,19 @@ Proof. repeat split. Qed.
 End RoomTurn.
 
 (** After the warm-up, a heartbeat turn that took no approval's row can carry
-    the first ready approval in the queue, unless that approval or one of the
-    turn's rows came from a Slack or Discord conversation, or a row reports a
-    finished fork ([select_hitl_resolutions]). A turn that completes, stops at
-    a checkpoint or fails after the provider answered records the approvals
-    that it carried, except an approved call that has no recorded outcome yet
-    ([settle_hitl_continuations]). A conversation's approval belongs to its own
-    thread. *)
+    the first ready approval in the queue, unless that approval goes to another
+    turn, or one of the turn's rows came from a Slack or Discord conversation
+    or reports a finished fork ([select_hitl_resolutions]). A turn that
+    completes, stops at a checkpoint or fails after the provider answered
+    records the approvals that it carried, except a call of the host whose
+    result is not written yet ([settle_hitl_continuations]). *)
 Module Grant.
 Module E := MascKeeperCycle.KeeperCycleLaws.Exit.
+Module T := MascKeeperScheduling.KeeperSchedulingLaws.Turn_rows.
 
 Section Turn.
 Context {Meta Route Approval : Type}.
+(** The approval goes to a turn of its own route ([elsewhere] below). *)
 Variable conversation : Approval -> bool.
 
 (** One admitted row. *)
@@ -639,9 +640,12 @@ Definition carried (warm : bool) batch (waiting : option Approval) :=
   | own => own
   end.
 
-(** [settled] is false for an approved call that has no recorded outcome when
-    the turn ends. A rejected one has nothing to wait for
-    ([Keeper_approval_queue_delivery.settled_continuation_readiness]). *)
+(** [settled] is false for an approved call of the host whose result is not
+    written when the turn ends, and for the unused approval of a call that the
+    Keeper makes when the work of the turn goes on. When the work ends that
+    approval is closed. A rejected one has nothing to wait for
+    ([Keeper_approval_queue_delivery.settled_continuation_readiness], which
+    asks [approved_effect]). *)
 Variable settled : Approval -> bool.
 Definition recorded (answered : Route -> bool) (x : E.outcome Meta Route)
     (approvals : list Approval) :=
@@ -685,9 +689,9 @@ Proof.
     simpl; intuition congruence.
 Qed.
 
-(** However the turn ends, it records a conversation's approval only when it
-    took that approval's own row. An approval that waits for another thread's
-    turn stays unrecorded. *)
+(** However the turn ends, it records an approval that goes to a turn of its
+    own route only when it took that approval's own row. An approval that waits
+    for another thread's turn stays unrecorded. *)
 Theorem conversation_approval_needs_its_row answered x warm batch waiting a :
   In a (recorded answered x (carried warm batch waiting)) ->
   conversation a = true -> In a (own_approvals batch).
@@ -701,4 +705,73 @@ Proof.
   destruct Carried as [->|[]]. congruence.
 Qed.
 End Turn.
+
+(** The approvals that a turn can use. *)
+Section Use.
+Context {Approval Channel : Type}.
+Variables same_talk same_route : Channel -> Channel -> bool.
+Variable place_of : Channel -> T.place.
+Variable home : Channel.
+Hypothesis route_self : forall c, place_of c <> T.Nowhere -> same_route c c = true.
+Hypothesis route_sym : forall a b, same_route a b = true -> same_route b a = true.
+Hypothesis route_trans : forall a b c,
+  same_route a b = true -> same_route b c = true -> same_route a c = true.
+Hypothesis route_talks : forall a b, same_route a b = true -> same_talk a b = true.
+Hypothesis talk_sym : forall a b, same_talk a b = true -> same_talk b a = true.
+Hypothesis talk_trans : forall a b c,
+  same_talk a b = true -> same_talk b c = true -> same_talk a c = true.
+Hypothesis home_is : forall c, place_of c = T.Home -> same_route c home = true.
+Hypothesis home_route : forall c, same_talk c home = true -> same_route c home = true.
+
+(** [asked]: where the call of the approval was asked. [reviewed]: the Gate
+    lets the call through only on that route. *)
+Variable asked : Approval -> Channel.
+Variable reviewed : Approval -> bool.
+Hypothesis a_review_names_a_place : forall a,
+  reviewed a = true -> place_of (asked a) <> T.Nowhere.
+Variable row_of : stimulus (Approval := Approval) -> T.row (Channel := Channel).
+Hypothesis a_decision_row : forall s a,
+  resolved s = Some a -> row_of s = T.Decision (asked a).
+
+Definition usable (route : Channel) (a : Approval) : bool :=
+  negb (reviewed a) || same_route (asked a) route.
+
+(** Asked of an approval whose row the turn did not take. [opens]: that row
+    opens a turn. It opens none of a person's Keeper, where an approval that
+    is not lent would wait for good. *)
+Variable opens : bool.
+Definition elsewhere (route : Channel) (a : Approval) : bool :=
+  match place_of (asked a) with
+  | T.Apart => true
+  | T.Nowhere | T.Home | T.Shared => opens && negb (usable route a)
+  end.
+
+(** A turn that hears of an approved call can make it. The rows that a turn
+    takes run it on the route of each decision among them, and an approval of
+    another route is not lent. *)
+Theorem a_turn_can_use_what_it_carries batch turn warm waiting route a :
+  batch = nil \/ T.joined same_talk same_route place_of (map row_of batch) turn ->
+  T.runs_on same_talk place_of home (map row_of batch) route -> opens = true ->
+  In a (carried (elsewhere route) warm batch waiting) -> usable route a = true.
+Proof.
+  intros Batch Runs Opens Carried. unfold carried in Carried.
+  destruct (own_approvals batch) as [|first rest] eqn:Own.
+  - destruct (negb warm || existsb fork_done batch); [contradiction|].
+    destruct waiting as [b|]; [|contradiction].
+    destruct (F.allow_peek _ _) eqn:Lent; [|contradiction].
+    destruct Carried as [->|[]]. apply F.peek_has_no_conversation in Lent.
+    destruct Lent as [_ Here]. unfold elsewhere in Here. rewrite Opens in Here.
+    destruct (place_of (asked a)); try discriminate; now apply negb_false_iff in Here.
+  - rewrite <- Own in Carried. unfold own_approvals in Carried.
+    apply in_flat_map in Carried. destruct Carried as [s [Of Resolved]].
+    destruct (resolved s) as [b|] eqn:Row; [|contradiction].
+    destruct Resolved as [->|[]]. unfold usable.
+    destruct (reviewed a) eqn:Review; [|reflexivity]. simpl.
+    destruct Batch as [->|Joined]; [contradiction|].
+    refine (T.a_decision_is_good_in_its_turn _ _ _ _ _ _ _ _ _ _ _ _ _ turn (asked a) route
+      Joined _ _ Runs); try assumption.
+    + rewrite <- (a_decision_row _ _ Row). now apply in_map.
+    + now apply a_review_names_a_place.
+Qed.
+End Use.
 End Grant.

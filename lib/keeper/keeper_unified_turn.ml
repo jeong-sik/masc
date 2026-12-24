@@ -111,9 +111,11 @@ let turn_success_of_stop_reason ~meta = function
    members already agree on the workspace, channel, DM binding and thread
    root, but not on who wrote. A post in the conversation reaches every one of
    them, so a member whose writer the Keeper's own posts may not reach is
-   chosen over the last one. *)
+   chosen over the last one. Either way the turn runs on the route of every
+   decision in the wake ([Turn_rows.a_decision_is_good_in_its_turn] of the
+   keeper_scheduling proofs). *)
 let wake_conversation = function
-  | Keeper_registry.Woken (_ :: _ as payloads) ->
+  | Keeper_registry.Woken payloads ->
     let routable payload =
       match Keeper_event_queue.continuation_channel_of_payload payload with
       | Some channel when Keeper_continuation_channel.is_routable channel ->
@@ -121,17 +123,10 @@ let wake_conversation = function
       | Some _ | None -> None
     in
     let members = List.rev_map routable payloads in
-    (match members with
-     | Some newest :: older
-       when List.for_all
-              (function
-                | Some channel ->
-                  Keeper_continuation_channel.same_conversation channel newest
-                | None -> false)
-              older ->
-       Some (newest, members)
-     | Some _ :: _ | None :: _ | [] -> None)
-  | Keeper_registry.Woken []
+    Keeper_scheduling_laws.Turn_rows.conversation
+      Keeper_continuation_channel.same_conversation
+      members
+    |> Option.map (fun newest -> newest, members)
   | Keeper_registry.Proactive_tick
   | Keeper_registry.Chat_request -> None
 ;;

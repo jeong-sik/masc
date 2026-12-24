@@ -94,7 +94,7 @@ let test_a_stalled_turn_waits_then_runs_again_from_its_input () = with_path (fun
     check bool "the operation completes" true
       (match complete.state with Operation.Succeeded _ -> true | _ -> false);
     check bool "the execution settles with it" true
-      ((execution store).phase = Semantic.Settled Semantic.Completed)))
+      ((execution store).phase = Semantic.Settled {terminal=Semantic.Completed; unbound_approvals=[]})))
 
 let test_a_claimed_restart_survives_a_crash_before_it_begins () = with_path (fun path ->
   with_open path (fun store ->

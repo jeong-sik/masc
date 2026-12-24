@@ -110,7 +110,11 @@ let carry ~base_path ~keeper_name ~input grant =
     ()
 ;;
 
-let state ~base_path id = AQ.approved_resolution_state ~base_path ~id |> get AQR.grant_error_to_string
+let unspent ~base_path id =
+  AQ.approved_resolution_request ~base_path ~id
+  |> get AQR.grant_error_to_string
+  |> Option.is_some
+;;
 
 let audit_count ~base_path event =
   Keeper_approval.Audit.read_recent ~base_path ()
@@ -147,8 +151,8 @@ let test_carried_grant_authorizes_one_matching_decision () =
       carry ~base_path ~keeper_name ~input (approved_grant id)
       |> get Gate.carried_grant_refusal_to_string
     in
-    Alcotest.(check bool) "the approval is consumed before the run is handed over" true
-      (state ~base_path id = AQR.Resolution_consumed);
+    Alcotest.(check bool) "the approval is consumed before the run is handed over" false
+      (unspent ~base_path id);
     Alcotest.(check int) "consumption is audited once, at the carry" 1
       (audit_count ~base_path "grant_consumed");
     Alcotest.(check int) "nothing is allowed yet" 0 (audit_count ~base_path "gate_allowed");
@@ -192,8 +196,7 @@ let test_carry_refuses_a_mismatched_or_spent_approval () =
     (match carry ~base_path ~keeper_name ~input:(execute_input [ "./other" ]) grant with
      | Error Gate.Carried_grant_not_matching -> ()
      | Ok _ | Error _ -> Alcotest.fail "a different input was carried");
-    Alcotest.(check bool) "a mismatch leaves the approval unconsumed" true
-      (state ~base_path id = AQR.Resolution_unconsumed);
+    Alcotest.(check bool) "a mismatch leaves the approval unconsumed" true (unspent ~base_path id);
     ignore (carry ~base_path ~keeper_name ~input grant |> get Gate.carried_grant_refusal_to_string);
     (match carry ~base_path ~keeper_name ~input grant with
      | Error Gate.Carried_grant_already_consumed -> ()

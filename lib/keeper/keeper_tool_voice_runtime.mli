@@ -34,6 +34,11 @@ type external_effect_authorizer =
   continue:(unit -> Keeper_tool_execution.t) ->
   Keeper_tool_execution.t
 
+(** Caller-owned start of a speak that needs no review, because the Keeper or
+    the voice config exempts it. The caller runs the speak it is given, after
+    what it must write first. *)
+type exempt_starter = (unit -> Keeper_tool_execution.t) -> Keeper_tool_execution.t
+
 val speak_message_of_args : Yojson.Safe.t -> (string, string) result
 (** The one argument a speak is for, read once for the handler and for the
     approval row: [message], trimmed. Absent, non-string, or blank is an
@@ -54,6 +59,7 @@ val handle_voice_tool :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
   authorize_external_effect:external_effect_authorizer ->
+  start_exempt:exempt_starter ->
   name:string ->
   args:Yojson.Safe.t ->
   unit ->
@@ -63,6 +69,7 @@ val handle_voice_tool_with_outcome :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
   authorize_external_effect:external_effect_authorizer ->
+  start_exempt:exempt_starter ->
   name:string ->
   args:Yojson.Safe.t ->
   unit ->

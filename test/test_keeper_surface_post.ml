@@ -2522,7 +2522,9 @@ let replay_approved_document ~config ~base_path ~meta ~hidden_id ~attachment_id 
     ];
   check int "an interrupted review sends nothing" 0 !posted;
   check bool "and leaves the approval" true
-    (Approval.approved_resolution_state ~base_path ~id = Ok Masc.Keeper_approval_queue_result.Resolution_unconsumed);
+    (match Approval.approved_resolution_request ~base_path ~id with
+     | Ok (Some _) -> true
+     | Ok None | Error _ -> false);
   let result = post () in
   (match result.disposition with
    | Tool_result.Completed () -> ()
@@ -2530,7 +2532,7 @@ let replay_approved_document ~config ~base_path ~meta ~hidden_id ~attachment_id 
   assert_post_group ~base_path ~keeper:"alice" ~service:"discord"
     ~expected:"confirmed" ~count:2 ["377700000000000001"];
   check bool "the exact grant was consumed" true
-    (Approval.approved_resolution_state ~base_path ~id = Ok Masc.Keeper_approval_queue_result.Resolution_consumed);
+    (Approval.approved_resolution_request ~base_path ~id = Ok None);
   ignore (post ());
   check int "one grant, one post" 1 !posted;
   let history = match Store.load_all_result ~base_dir:base_path ~keeper_name:"alice" with

@@ -102,10 +102,6 @@ type resolution_absence =
           approved *)
   | Resolution_workspace_mismatch of { stored_base_path : string }
 
-type approved_resolution_state =
-  | Resolution_unconsumed
-  | Resolution_consumed
-
 type replay_evidence =
   { artifact_ref : Tool_output.artifact_ref
   ; retained_artifacts : Tool_output.artifact_ref list
@@ -130,16 +126,17 @@ type resolution_replay_outcome =
 
 type approved_resolution_delivery =
   { request : approved_resolution_request
-  ; state : approved_resolution_state
-  ; replay_outcome : resolution_replay_outcome option
+  ; progress : resolution_replay_outcome Approved_effect_laws.progress
   }
+(** [progress] is how far the approved call got: the approval is unspent, or it
+    is spent and the row holds the call's result or none.
+    [Approved_effect_laws.visit] answers what comes next. *)
 
 type exact_request_state =
   | Exact_pending
   | Exact_rejected of string
-  | Exact_approved_unconsumed
-  | Exact_approved_consumed of resolution_replay_outcome option
-(** [Exact_approved_consumed None] retains the absence of a recorded replay
+  | Exact_approved of resolution_replay_outcome Approved_effect_laws.progress
+(** [Exact_approved (Spent None)] retains the absence of a recorded replay
     outcome. It never permits another execution. *)
 
 type exact_request_observation =
@@ -166,13 +163,10 @@ type continuation_readiness =
   | Continuation_waiting_for_replay
   | Continuation_ready of string option
 (** [Continuation_ready None] is a rejection, which needs no replay or tool
-    name. An approved replay is ready with its tool name only after its grant
-    is consumed and its outcome is durable. Native instruction delivery has
-    a separate admission authority and may construct readiness without replay. *)
-
-val continuation_readiness_of_delivery :
-  approved_resolution_delivery -> continuation_readiness
-(** Pure projection of an already acquired approved delivery. *)
+    name. An approval is ready with its tool name once nothing more comes of it
+    ([Approved_effect_laws.after_the_turn]): the result of the host's call is
+    durable, or the approval was for a call the Keeper makes itself and the
+    turn that was told is over. *)
 
 type continuation_projection_result =
   | Continuation_projection_recorded
@@ -188,8 +182,9 @@ type pending_submission_disposition =
   | Pending_deduplicated
   | Folded_onto_unconsumed_grant
       (** The same effect request is already approved and its one-shot grant
-          has not been consumed: the host owes the Keeper a replay of exactly
-          this call, so no second approval is opened. Rejected and
+          has not been consumed: the host still calls it, or the turn that was
+          told of the approval may still make the call, so no second approval
+          is opened. Rejected and
           grant-consumed deliveries never fold — those retries are a new
           approval cycle and a new effect respectively. *)
 

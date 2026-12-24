@@ -92,8 +92,9 @@ let test_a_recorded_answer_is_not_taken_back () = with_path (fun path -> with_st
 
 (* The intake of an autonomous turn asks the stored request whose decision it
    holds: where the request is, and whether it still names the approval. One
-   that was cancelled while it waited does. One that received the decision does
-   not. *)
+   that was cancelled while it waited does, also when its stop was not saved
+   whole and it knew the approval by its id alone. One that received the
+   decision does not. *)
 let test_an_ended_request_answers_for_its_approval () =
   let shown path =
     Keeper_chat_operation_inspection.inspect_request_approvals ~path ~operation_id:original |> ok
@@ -110,6 +111,16 @@ let test_an_ended_request_answers_for_its_approval () =
       check facts "it waits" (Some ("Queued", true)) (shown path);
       Keeper_chat_operation_settlement.cancel_queued store ~now:4. ~operation_id:original |> ok |> ignore;
       check facts "it was cancelled" (Some ("Cancelled", true)) (shown path)));
+  with_path (fun path -> with_store path (fun store ->
+    let operation = admit store in
+    Keeper_chat_gate_wait.defer_direct_gate_reconciliation store ~now:3. ~operation_id:original
+      ~execution_digest:operation.Operation.execution_digest
+      ~binding:(Semantic.gate_binding ~preparation ~approval_ids:[obligation.approval_id] ~obligations:[]
+        ~runtime_suffix:None |> require)
+      ~diagnostic:"the approval could not be read" |> ok |> ignore;
+    check facts "it waits, and its stop is not saved whole" (Some ("Queued", true)) (shown path);
+    Keeper_chat_operation_settlement.cancel_queued store ~now:4. ~operation_id:original |> ok |> ignore;
+    check facts "it was cancelled there" (Some ("Cancelled", true)) (shown path)));
   with_path (fun path -> with_store path (fun store ->
     let operation = admit store in
     suspend store operation |> ignore;
@@ -156,30 +167,50 @@ let test_wait_restart_resolution decision () = with_path (fun path ->
     check bool "same original request resumes" true (Operation.Operation_id.equal original operation.operation_id);
     let changed = Semantic.gate_wait ~checkpoint:(checkpoint "another invocation") ~obligations:[obligation] |> require in
     rejected (Keeper_chat_gate_wait.resume_direct_gate store ~now:9. ~operation_id:original ~waiting:changed ~resolution);
-    let resumed () = Keeper_chat_gate_wait.direct_gate_resumed store ~operation_id:original |> ok in
-    check bool "a claimed request has not gone on yet" true (resumed () = None);
+    let told () = Keeper_chat_gate_wait.direct_gate_told store ~operation_id:original |> ok in
+    check bool "a claimed request has not gone on yet" true (told () = None);
     Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_after_commit;
     Keeper_chat_gate_wait.resume_direct_gate store ~now:9. ~operation_id:original ~waiting ~resolution |> ok;
-    check bool "it went on with its decision and owes it" true (resumed () = Some resolution);
+    check bool "it went on with its decision and owes it" true (told () = Some obligation);
     rejected (Keeper_chat_operation_settlement.succeed_running store ~now:10. ~operation_id:original ~outcome_ref:"premature-success");
     Keeper_chat_gate_wait.discharge_direct_gate store ~now:11. ~operation_id:original ~obligation |> ok;
-    check bool "it owes nothing more" true (resumed () = None);
+    check bool "it owes nothing more" true (told () = None);
     Keeper_chat_operation_settlement.succeed_running store ~now:12. ~operation_id:original ~outcome_ref:"actual-original-result" |> ok |> ignore))
 
-let test_runtime_failure_retains_gate_obligations () = with_path (fun path -> with_store path (fun store ->
-  let operation = admit store in
-  suspend store operation |> ignore;
-  let resolution = {Semantic.obligation; decision=Semantic.Gate_approved} in
-  Keeper_chat_gate_wait.resolve_direct_gate store ~now:4. ~operation_id:original ~resolution |> ok |> ignore;
-  let operation = match claim store with Some value -> value | None -> fail "resolved original missing" in
-  Keeper_chat_gate_wait.resume_direct_gate store ~now:5. ~operation_id:original ~waiting ~resolution |> ok;
+(* A run that did not use the approval is over, and the request goes on: on
+   another runtime, and then from a checkpoint. It owes the approval all the
+   way, across a restart too, and it cannot finish before it is past it. *)
+let test_a_request_that_goes_on_takes_its_approval_along () = with_path (fun path ->
+  let told store = Keeper_chat_gate_wait.direct_gate_told store ~operation_id:original |> ok in
+  let claimed store = match claim store with Some operation -> operation | None -> fail "the request cannot go on" in
   let continuation = Semantic.runtime_retry ~not_before:None ~checkpoint:(checkpoint "replay and failed provider")
       ~assignment_id:"frozen" ~failed_runtime_id:"first" ~next_runtime_id:"alternate" ~later_runtime_ids:[] |> require in
-  Keeper_chat_retry_wait.defer_direct_runtime_retry store ~now:6. ~operation_id:original
-    ~execution_digest:operation.execution_digest ~continuation |> ok |> ignore;
-  check bool "runtime fallback retains exact Gate effect identity" true
-    ((Keeper_chat_gate_wait.direct_gate_obligations store ~operation_id:original |> ok) = [obligation]);
-  check bool "runtime fallback retains original request" true ((get store).input = Some input)))
+  let saved = Semantic.Agent_core (checkpoint "stopped for newer work") in
+  with_store path (fun store ->
+    suspend store (admit store) |> ignore;
+    let resolution = {Semantic.obligation; decision=Semantic.Gate_approved} in
+    Keeper_chat_gate_wait.resolve_direct_gate store ~now:4. ~operation_id:original ~resolution |> ok |> ignore;
+    let operation = claimed store in
+    Keeper_chat_gate_wait.resume_direct_gate store ~now:5. ~operation_id:original ~waiting ~resolution |> ok;
+    Keeper_chat_retry_wait.defer_direct_runtime_retry store ~now:6. ~operation_id:original
+      ~execution_digest:operation.Operation.execution_digest ~continuation |> ok |> ignore);
+  with_store path (fun store ->
+    Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:7. |> ok |> ignore;
+    check bool "the original request is kept" true ((get store).input = Some input);
+    check bool "it waits for another runtime with its approval" true (told store = Some obligation);
+    let operation = claimed store in
+    Keeper_chat_retry_wait.resume_direct_runtime_retry store ~now:8. ~operation_id:original ~observed:continuation |> ok;
+    check bool "the next runtime has the approval" true (told store = Some obligation);
+    Keeper_chat_checkpoint_wait.defer_direct_checkpoint store ~now:9. ~operation_id:original
+      ~execution_digest:operation.Operation.execution_digest ~checkpoint:saved |> ok |> ignore;
+    check bool "it waits at a checkpoint with its approval" true (told store = Some obligation);
+    claimed store |> ignore;
+    Keeper_chat_checkpoint_wait.resume_direct_checkpoint store ~now:10. ~operation_id:original ~observed:saved |> ok;
+    check bool "it goes on from there with its approval" true (told store = Some obligation);
+    rejected (Keeper_chat_operation_settlement.succeed_running store ~now:11. ~operation_id:original ~outcome_ref:"premature-success");
+    Keeper_chat_gate_wait.discharge_direct_gate store ~now:12. ~operation_id:original ~obligation |> ok;
+    check bool "it owes nothing more" true (told store = None);
+    Keeper_chat_operation_settlement.succeed_running store ~now:13. ~operation_id:original ~outcome_ref:"actual-original-result" |> ok |> ignore))
 
 let test_unconfirmed_checkpoint_survives_restart () = with_path (fun path ->
   with_store path (fun store ->
@@ -394,4 +425,4 @@ let () = run "direct Gate waiting" ["journal", [
   test_case "a lost approval survives restart as the answer" `Quick (test_wait_restart_resolution Semantic.Gate_record_lost);
   test_case "a recorded answer is not taken back" `Quick test_a_recorded_answer_is_not_taken_back;
   test_case "an ended request answers for its approval" `Quick test_an_ended_request_answers_for_its_approval;
-  test_case "runtime fallback retains Gate effect references" `Quick test_runtime_failure_retains_gate_obligations]]
+  test_case "a request that goes on takes its approval along" `Quick test_a_request_that_goes_on_takes_its_approval_along]]

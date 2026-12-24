@@ -587,12 +587,8 @@ let prepare_agent_setup
                   (match stage with
                    | Keeper_gate_replay.Resolution_lookup ->
                      Keeper_internal_error.Replay_resolution_lookup
-                   | Keeper_gate_replay.Request_decode ->
-                     Keeper_internal_error.Replay_request_decode
                    | Keeper_gate_replay.Evidence_storage ->
                      Keeper_internal_error.Replay_evidence_storage
-                   | Keeper_gate_replay.Evidence_retrieval ->
-                     Keeper_internal_error.Replay_evidence_retrieval
                    | Keeper_gate_replay.Replay_journal ->
                      Keeper_internal_error.Replay_journal
                    | Keeper_gate_replay.Stale_grant_retirement ->

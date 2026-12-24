@@ -7,10 +7,11 @@ val direct_gate_state : Keeper_chat_operation_store.t -> operation_id:Operation.
 
 val direct_gate_obligations : Keeper_chat_operation_store.t -> operation_id:Operation.Operation_id.t -> (Semantic.gate_obligation list, Keeper_chat_operation_store.error) result
 
-val direct_gate_resumed : Keeper_chat_operation_store.t -> operation_id:Operation.Operation_id.t -> (Semantic.gate_resolution option, Keeper_chat_operation_store.error) result
-(** The decision that the operation went on with, while it still owes that
-    approval. A server stop leaves it here for the run that takes the same
-    native call up again. *)
+val direct_gate_told : Keeper_chat_operation_store.t -> operation_id:Operation.Operation_id.t -> (Semantic.gate_obligation option, Keeper_chat_operation_store.error) result
+(** The one approval request that the operation went on from, while it still
+    owes it: the decision is in the operation's history, and an approved call
+    can still be made. A run that goes on takes it along: on another runtime,
+    from a checkpoint, or with the native call that a server stop cut. *)
 
 val defer_direct_gate : Keeper_chat_operation_store.t -> now:float -> operation_id:Operation.Operation_id.t -> execution_digest:string ->
   waiting:Semantic.gate_wait -> (Operation.t, Keeper_chat_operation_store.error) result

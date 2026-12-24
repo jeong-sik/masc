@@ -101,13 +101,36 @@ let handle_file_write_content_with_outcome
   let visible_path = docker_path_of_confined ~keeper_name:meta.name in
   let after_gate ~confined ~target ~input continue =
     Option.iter (fun hook -> hook ()) (Eio.Fiber.get before_write_authorization_key);
+    let gate_unavailable reason =
+      Ok
+        (Write_failed
+           { payload =
+               error_json
+                 ~fields:
+                   [ "path", `String (visible_path confined)
+                   ; "error", `String "gate_unavailable"
+                   ; "gate_reason"
+                   , `String (Keeper_gate.unavailable_reason_to_string reason)
+                   ]
+                 (fs_guidance_text Gate_record_unavailable)
+           ; class_ = Tool_result.Dependency_unavailable
+           })
+    in
     if confined_write_is_keeper_playground ~config ~meta confined
     then (
-      Log.Keeper.info
-        ~keeper_name:meta.name
-        "internal playground write authorized by confined capability path=%s"
-        target;
-      continue ())
+      match
+        Keeper_gate.start_exempt
+          ?cycle_grant:gate_grant
+          ~base_path:config.Workspace.base_path
+          ()
+      with
+      | Error reason -> gate_unavailable reason
+      | Ok () ->
+        Log.Keeper.info
+          ~keeper_name:meta.name
+          "internal playground write authorized by confined capability path=%s"
+          target;
+        continue ())
     else
       match
         decide_file_write
@@ -130,20 +153,7 @@ let handle_file_write_content_with_outcome
                 ~audit_receipts
                 ~context:(`Assoc [ "path", `String (visible_path confined) ])
                 ()))
-      | Keeper_gate.Unavailable reason ->
-        Ok
-          (Write_failed
-             { payload =
-                 error_json
-                   ~fields:
-                     [ "path", `String (visible_path confined)
-                     ; "error", `String "gate_unavailable"
-                     ; "gate_reason"
-                     , `String (Keeper_gate.unavailable_reason_to_string reason)
-                     ]
-                   (fs_guidance_text Gate_record_unavailable)
-             ; class_ = Tool_result.Dependency_unavailable
-             })
+      | Keeper_gate.Unavailable reason -> gate_unavailable reason
       | Keeper_gate.Allow authorization ->
         Log.Keeper.info
           ~keeper_name:meta.name

@@ -124,12 +124,12 @@ let test_speak_replays_while_listen_never_reaches_the_gate () =
     "approved speak is spent by host replay"
     true
     (Option.is_some
-       (Keeper_gate_replay.replayable_of_operation "keeper_voice_speak"));
+       (Keeper_gate.replayable_operation "keeper_voice_speak"));
   check bool
     "listen is not a replayable operation"
     true
     (Option.is_none
-       (Keeper_gate_replay.replayable_of_operation "keeper_voice_listen"))
+       (Keeper_gate.replayable_operation "keeper_voice_listen"))
 ;;
 
 let () =

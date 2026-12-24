@@ -318,9 +318,9 @@ let test_human_scope_rechecks_before_release () =
     (* A reentrant read proves that the policy does not hold the store
        lock. Revocation between durable consumption and release still wins. *)
     denied (fun ~answer:_ ~approved:_ ->
-      match AQ.approved_resolution_state ~base_path ~id with
-      | Ok Masc.Keeper_approval_queue_result.Resolution_unconsumed -> Gate.Eligible
-      | Ok Resolution_consumed -> Gate.Ineligible
+      match AQ.approved_resolution_request ~base_path ~id with
+      | Ok (Some _) -> Gate.Eligible
+      | Ok None -> Gate.Ineligible
       | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.grant_error_to_string error));
     refused call (human_grant call id))
 ;;
@@ -332,9 +332,9 @@ let test_human_review_unverified_after_consume () =
     let id = ask call in
     resolve_human ~base_path id;
     let authorize ~answer:_ ~approved:_ =
-      match AQ.approved_resolution_state ~base_path ~id with
-      | Ok Resolution_unconsumed -> Gate.Eligible
-      | Ok Resolution_consumed -> Gate.Unverified
+      match AQ.approved_resolution_request ~base_path ~id with
+      | Ok (Some _) -> Gate.Eligible
+      | Ok None -> Gate.Unverified
       | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.grant_error_to_string error)
     in
     (match Gate.decide_review ~authorize ~cycle_grant:(human_grant call id) call with
@@ -464,10 +464,10 @@ let test_human_wake_settlement () =
         selection, resolution
       | [] -> Alcotest.fail "the keeper lost its wake"
     in
-    let settle record id =
+    let settle id =
       let selection, resolution = first_wake id in
       let write () =
-        match record ~base_path ~keeper_name ~resolution with
+        match AQ.ensure_settled_continuation_chat_projection ~base_path ~keeper_name ~keep_unused:false ~resolution with
         | Ok AQ.Continuation_projection_recorded -> ()
         | Ok Continuation_projection_not_ready -> Alcotest.fail "no host replay is due"
         | Error reason -> Alcotest.fail reason
@@ -478,10 +478,11 @@ let test_human_wake_settlement () =
       let delivery = AQ.approved_resolution_delivery ~base_path ~id
         |> get Result_row.grant_error_to_string in
       Alcotest.(check bool) "a closed review claims no host replay" true
-        (delivery.state = Resolution_consumed && delivery.replay_outcome = None);
+        (delivery.progress = Spent None);
       let message = Masc.Keeper_gate_replay.user_message_with_hitl_resolution
           ~base_path ~user_message:"continue" (Some resolution) in
-      Alcotest.(check string) "no retry or lost-result prompt" "continue" message.text;
+      Alcotest.(check bool) "nothing asks for the call again or claims a result of it" true
+        (List.is_empty message.instruction_resolutions && List.is_empty message.replay_evidence);
       (match Intake.reconcile_spent_selection ~config ~keeper_name selection with
        | Ok Spent_grant_replay_acknowledged -> ()
        | Ok _ -> Alcotest.fail "the next decision is still blocked"
@@ -492,6 +493,7 @@ let test_human_wake_settlement () =
     let _, wake = first_wake first in
     let other = Keeper_continuation_channel.dashboard ~thread_id:"other" |> get Fun.id in
     (match AQ.ensure_settled_continuation_chat_projection ~base_path ~keeper_name
+             ~keep_unused:false
              ~resolution:{ wake with channel = other } with
      | Error _ | Ok Continuation_projection_not_ready -> ()
      | Ok Continuation_projection_recorded -> Alcotest.fail "a different route cannot close a review");
@@ -505,18 +507,18 @@ let test_human_wake_settlement () =
      | _ -> Alcotest.fail "the writers changed");
     let next = ask changed in
     resolve_human ~base_path next;
-    settle AQ.ensure_settled_continuation_chat_projection first;
+    settle first;
     ignore (first_wake next);
     (match Gate.decide_review ~authorize ~cycle_grant:(human_grant changed next) changed with
      | Ok (Gate.Allow { source = One_shot_resolution id; _ }) ->
        Alcotest.(check string) "only the new decision authorizes the effect" next id
      | _ -> Alcotest.fail "the new call cannot run");
-    settle AQ.ensure_settled_continuation_chat_projection next;
+    settle next;
     let unused = ask call in
     Alcotest.(check bool) "the skipped decision cannot return" false (String.equal first unused);
     resolve_human ~base_path unused;
-    settle AQ.record_native_continuation_delivery unused;
-    Alcotest.(check bool) "a settled native review grants no further call" false
+    settle unused;
+    Alcotest.(check bool) "a settled review grants no further call" false
       (String.equal unused (ask call));
     Alcotest.(check int) "no pending wake after a settled turn" 0 (List.length (pending_wakes ())))
 ;;

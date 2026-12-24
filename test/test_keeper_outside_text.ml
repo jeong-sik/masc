@@ -953,9 +953,9 @@ let test_approved_review_waits_for_accounts ~resuming () =
     Keeper_gate.cycle_grant_of_resolution { approval_id = id; channel; decision = Hitl_approved }
     |> Option.get
   in
-  let state () = Queue.approved_resolution_state ~base_path ~id
-    |> Result.map_error Result_row.grant_error_to_string |> ok in
-  check bool "the approved call is ready" true (state () = Result_row.Resolution_unconsumed);
+  let unspent () = Queue.approved_resolution_request ~base_path ~id
+    |> Result.map_error Result_row.grant_error_to_string |> ok |> Option.is_some in
+  check bool "the approved call is ready" true (unspent ());
   let review = match Outside.check turn ~identity_tool_index ~tool_name ~input with
     | Ask review -> review
     | Reject detail -> fail detail
@@ -971,7 +971,7 @@ let test_approved_review_waits_for_accounts ~resuming () =
     (* The records can also go away after the question was put. *)
     waits "the tool must wait for the reviewer check" (gate ?cycle_grant review));
   install ();
-  check bool "the same durable grant remains" true (state () = Result_row.Resolution_unconsumed);
+  check bool "the same durable grant remains" true (unspent ());
   check int "the caller received no replacement question" 1 (List.length !ids);
   check int "there is no new question after restart" 0
     (Queue.list_pending_entries_for_workspace ~base_path
@@ -980,7 +980,7 @@ let test_approved_review_waits_for_accounts ~resuming () =
    | Continue -> ()
    | _ -> fail "the original wake should release the reviewed call after recovery");
   install ();
-  check bool "the original grant is spent once" true (state () = Result_row.Resolution_consumed)
+  check bool "the original grant is spent once" false (unspent ())
 ;;
 
 (* In a chat, a call the judge answers is not offered to the person first. It
@@ -1138,12 +1138,12 @@ let test_an_approval_from_a_persons_turn wake () =
   if wake = `New_writer then ok (Record.enter place [L.Bot_app "B1"]);
   let woken = restart ~asked_for () in
   let run () = call ~cycle_grant ~origin:Keeper_approval_origin.unavailable woken in
-  let state () = Queue.approved_resolution_state ~base_path ~id
-    |> Result.map_error Result_row.grant_error_to_string |> ok in
+  let unspent () = Queue.approved_resolution_request ~base_path ~id
+    |> Result.map_error Result_row.grant_error_to_string |> ok |> Option.is_some in
   let outcome = run () in
   match wake, outcome, !ids with
   | `Asker, Continue, [Some _] ->
-    check bool "the approval is spent" true (state () = Result_row.Resolution_consumed);
+    check bool "the approval is spent" false (unspent ());
     let again = run () in
     (match again, !ids with
      | Block _, [Some next; Some _] ->

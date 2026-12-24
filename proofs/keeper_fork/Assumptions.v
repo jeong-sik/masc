@@ -161,3 +161,4 @@ Print Assumptions Composition.RoomTurn.room_order_control.
 Print Assumptions Composition.Grant.recorded_iff.
 Print Assumptions Composition.Grant.borrowed_iff.
 Print Assumptions Composition.Grant.conversation_approval_needs_its_row.
+Print Assumptions Composition.Grant.a_turn_can_use_what_it_carries.

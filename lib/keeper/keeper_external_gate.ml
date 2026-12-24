@@ -9,6 +9,28 @@ type external_gate_non_allow =
   | Gate_deferred of Keeper_gate_deferred_payload.t
   | Gate_unavailable of external_gate_block
 
+let gate_unavailable reason =
+  { payload =
+      Yojson.Safe.to_string
+        (`Assoc
+           [ "error", `String "gate_unavailable"
+           ; "message"
+           , `String
+               "External effect was not executed because the Gate could not durably record its decision state. This Keeper remains active and may continue other work."
+           ; "gate_reason"
+           , `String (Keeper_gate.unavailable_reason_to_string reason)
+           ])
+  ; failure_class = Tool_result.Dependency_unavailable
+  }
+;;
+
+let execution_of_gate_block blocked =
+  Keeper_tool_execution.failure
+    ~class_:blocked.failure_class
+    ~effect_disposition:Tool_result.Proven_pre_effect
+    blocked.payload
+;;
+
 (* [intent] is required here, so no caller reaches the Gate by leaving it
    out: [Auto] lets the Gate sort an observation before it pays the judge,
    [Request_effect] sends the call to the judge (or the operator) as an
@@ -50,21 +72,7 @@ let gate_decision
             ~reason
             ~audit_receipts
             ()))
-  | Keeper_gate.Unavailable reason ->
-    Error
-      (Gate_unavailable
-         { payload =
-             Yojson.Safe.to_string
-               (`Assoc
-                  [ "error", `String "gate_unavailable"
-                  ; "message"
-                  , `String
-                      "External effect was not executed because the Gate could not durably record its decision state. This Keeper remains active and may continue other work."
-                  ; "gate_reason"
-                  , `String (Keeper_gate.unavailable_reason_to_string reason)
-                  ])
-         ; failure_class = Tool_result.Dependency_unavailable
-         })
+  | Keeper_gate.Unavailable reason -> Error (Gate_unavailable (gate_unavailable reason))
   | Keeper_gate.Allow authorization ->
     Log.Keeper.info
       ~keeper_name:meta.name
@@ -162,14 +170,21 @@ let with_gate_execution
     continue authorization.source |> Keeper_tool_execution.with_gate_authorization authorization
   | Error (Gate_deferred deferred) ->
     Keeper_gate_deferred_payload.to_execution deferred
-  | Error (Gate_unavailable blocked) ->
-    Keeper_tool_execution.failure
-      ~class_:blocked.failure_class
-      ~effect_disposition:Tool_result.Proven_pre_effect
-      blocked.payload
+  | Error (Gate_unavailable blocked) -> execution_of_gate_block blocked
 ;;
 
 let with_external_gate_execution = with_gate_execution ~intent:Keeper_tool_execute_typed_input.Auto
+
+let with_exempt_execution ~config ?gate_grant continue =
+  match
+    Keeper_gate.start_exempt
+      ?cycle_grant:gate_grant
+      ~base_path:config.Workspace.base_path
+      ()
+  with
+  | Ok () -> continue ()
+  | Error reason -> execution_of_gate_block (gate_unavailable reason)
+;;
 
 (* An approval that was spent without a recorded outcome reads as an effect
    that may have happened. So a call that brings its approval does its long work

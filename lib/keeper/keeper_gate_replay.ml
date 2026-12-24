@@ -1,13 +1,10 @@
 type replay_journal =
   | Replay_journal_recorded
   | Replay_journal_already_recorded
-  | Replay_grant_not_consumed
 
 type repair_stage =
   | Resolution_lookup
-  | Request_decode
   | Evidence_storage
-  | Evidence_retrieval
   | Replay_journal
   | Stale_grant_retirement
   | Invalid_resolution_state
@@ -44,9 +41,7 @@ type outcome =
 
 let repair_stage_to_string = function
   | Resolution_lookup -> "resolution_lookup"
-  | Request_decode -> "request_decode"
   | Evidence_storage -> "evidence_storage"
-  | Evidence_retrieval -> "evidence_retrieval"
   | Replay_journal -> "replay_journal"
   | Stale_grant_retirement -> "stale_grant_retirement"
   | Invalid_resolution_state -> "invalid_resolution_state"
@@ -55,7 +50,6 @@ let repair_stage_to_string = function
 let replay_journal_to_string = function
   | Replay_journal_recorded -> "recorded"
   | Replay_journal_already_recorded -> "already_recorded"
-  | Replay_grant_not_consumed -> "grant_not_consumed"
 ;;
 
 let payload_fingerprint payload =
@@ -101,9 +95,7 @@ let persist_replay_evidence ~base_path payload =
 (* Every model-facing Gate replay/resolution instruction lives in a managed
    template under the keeper.gate_replay prefix; the execution path only picks
    the key and supplies the data. A template that does not render is logged
-   and falls back to the bare data, never to prose written here. Defined
-   ahead of [retrieve_replay_artifact]: the artifact-integrity arms below
-   render through the same contract. *)
+   and falls back to the bare data, never to prose written here. *)
 let render_gate_replay_prompt key vars ~fallback =
   match Prompt_registry.render_prompt_template key vars with
   | Ok text -> String.trim text
@@ -113,37 +105,6 @@ let render_gate_replay_prompt key vars ~fallback =
       key
       detail;
     fallback
-;;
-
-let retrieve_replay_artifact ~base_path artifact_ref =
-  let store = Tool_blob_store.create ~base_path in
-  match Tool_blob_store.fetch store ~sha256:artifact_ref.Tool_output.sha256 with
-  | Error error ->
-    Error (Tool_blob_store.fetch_error_to_string error)
-  | Ok None ->
-    Error
-      (render_gate_replay_prompt
-         Prompt_names.keeper_gate_replay_artifact_missing
-         [ "sha256", artifact_ref.Tool_output.sha256 ]
-         ~fallback:artifact_ref.Tool_output.sha256)
-  | Ok (Some payload) ->
-    let actual_bytes = String.length payload in
-    if actual_bytes = artifact_ref.Tool_output.bytes
-    then Ok payload
-    else
-      Error
-        (render_gate_replay_prompt
-           Prompt_names.keeper_gate_replay_artifact_length_mismatch
-           [ "sha256", artifact_ref.Tool_output.sha256
-           ; "expected", string_of_int artifact_ref.Tool_output.bytes
-           ; "actual", string_of_int actual_bytes
-           ]
-           ~fallback:
-             (Printf.sprintf
-                "replay artifact %s expected=%d actual=%d"
-                artifact_ref.Tool_output.sha256
-                artifact_ref.Tool_output.bytes
-                actual_bytes))
 ;;
 
 let outcome_to_string = function
@@ -188,73 +149,82 @@ let outcome_to_string = function
       (Keeper_approval_queue_result.resolution_absence_to_string absence)
 ;;
 
-(* Replay recognizes exactly the identity its producer submits; every other
-   approved operation stays with its own producer. The vocabulary and the
-   replayable set live in the Gate itself ({!Keeper_gate}), so the deferred
-   payload's on_approve promise cannot drift from what this engine spends. *)
-let write_operation = Keeper_gate.filesystem_write_gate_operation
-let execute_operation = Keeper_gate.tool_execute_gate_operation
-let network_read_operation = Keeper_gate.network_read_gate_operation
-let connector_post_operation = Keeper_gate.connector_post_gate_operation
-let connector_reaction_operation = Keeper_gate.connector_reaction_gate_operation
-let connector_thread_operation = Keeper_gate.connector_thread_gate_operation
-let connector_slack_session_operation =
-  Keeper_gate.connector_slack_session_gate_operation
-let identity_operation = Keeper_gate.identity_call_gate_operation
+(* An approved call, read back once from the input that the store holds. The
+   producer owns both the argument schema and the effect encoding, so it owns
+   the inversion. [start] says what each of these does, so an operation that
+   the Gate promises to replay is one that this engine makes. *)
+type call =
+  | Write_file of Yojson.Safe.t
+  | Execute of Yojson.Safe.t
+  | Search_web of Yojson.Safe.t
+  | Fetch_web of Yojson.Safe.t
+  | Post of Keeper_connector_post_replay.connector_post_replay
+  | React of Keeper_surface_reaction.reaction
+  | Open_thread of Keeper_surface_thread.thread
+  | Control_slack_session of Keeper_surface_slack_session.session_control
+  | Call_identity of Keeper_identity_gate.replay_call
+  | Speak of Yojson.Safe.t
+  | Read_media of Yojson.Safe.t
+  | Query_code of Yojson.Safe.t
 
-(* Speak is the one voice leaf the Gate authorizes: the spoken text leaves
-   for a TTS endpoint, so its content stays judge-reviewed, and playback is
-   not wall-clock bound — a post-approval replay still lands. Listen is the
-   opposite: its microphone window expires while the judge runs, so it never
-   enters the Gate (see keeper_tool_voice_runtime.ml). *)
-let voice_speak_operation = Keeper_gate.voice_speak_gate_operation
-let media_read_operation = Keeper_gate.media_read_gate_operation
-let code_query_operation = Keeper_gate.code_query_gate_operation
+type stored_call = (call, string) Approved_effect_laws.stored
+
+let stored_call (replayable : Keeper_gate.replayable) input : stored_call =
+  let read_back decode call =
+    match decode input with
+    | Ok its -> Approved_effect_laws.Readable (call its)
+    | Error detail -> Approved_effect_laws.Unreadable detail
+  in
+  match replayable with
+  | Replay_write ->
+    read_back Keeper_tool_filesystem_runtime.replay_args_of_gate_input (fun args ->
+      Write_file args)
+  | Replay_execute ->
+    read_back Keeper_tool_execute_runtime.replay_args_of_gate_input (fun args -> Execute args)
+  | Replay_network_read ->
+    read_back Keeper_tool_in_process_runtime.network_read_replay_of_gate_input (function
+      | Keeper_tool_in_process_runtime.Replay_web_search args -> Search_web args
+      | Keeper_tool_in_process_runtime.Replay_web_fetch args -> Fetch_web args)
+  | Replay_connector_post ->
+    read_back Keeper_connector_post_replay.connector_post_replay_of_gate_input (fun post ->
+      Post post)
+  | Replay_connector_reaction ->
+    read_back Keeper_surface_reaction.of_gate_input (fun reaction -> React reaction)
+  | Replay_connector_thread ->
+    read_back Keeper_surface_thread.of_gate_input (fun thread -> Open_thread thread)
+  | Replay_connector_slack_session ->
+    read_back Keeper_surface_slack_session.of_gate_input (fun control ->
+      Control_slack_session control)
+  | Replay_identity ->
+    read_back Keeper_identity_gate.replay_of_gate_input (fun call -> Call_identity call)
+  | Replay_code_query ->
+    read_back Keeper_tool_code_query.call_of_gate_input (fun args -> Query_code args)
+  | Replay_voice_speak ->
+    (* Speak is the one voice leaf the Gate authorizes: the spoken text leaves
+       for a TTS endpoint, so its content stays judge-reviewed, and playback is
+       not wall-clock bound, so a post-approval replay still lands. Listen is
+       the opposite: its microphone window expires while the judge runs, so it
+       never enters the Gate (see keeper_tool_voice_runtime.ml). The approved
+       input is the tool call verbatim. *)
+    Readable (Speak input)
+  | Replay_media_read ->
+    (* The producer checks it against the original that it names. *)
+    Readable (Read_media input)
 ;;
 
-(* The producer owns both the argument schema and the effect encoding, so it
-   owns the inversion; replay only decides whether to spend the grant. *)
-let write_args_of_gate_input =
-  Keeper_tool_filesystem_runtime.replay_args_of_gate_input
+let maker_of_request (request : Keeper_approval_queue_result.approved_resolution_request)
+  : stored_call Approved_effect_laws.maker
+  =
+  match Keeper_gate.maker_of_operation request.tool_name with
+  | Host_makes replayable -> Host_makes (stored_call replayable request.input)
+  | Keeper_makes -> Keeper_makes
 ;;
 
-let execute_args_of_gate_input =
-  Keeper_tool_execute_runtime.replay_args_of_gate_input
-;;
-
-let network_read_of_gate_input =
-  Keeper_tool_in_process_runtime.network_read_replay_of_gate_input
-;;
-
-let connector_post_of_gate_input =
-  Keeper_connector_post_replay.connector_post_replay_of_gate_input
-;;
-
-let connector_reaction_of_gate_input = Keeper_surface_reaction.of_gate_input
-
-let connector_thread_of_gate_input = Keeper_surface_thread.of_gate_input
-let connector_slack_session_of_gate_input =
-  Keeper_surface_slack_session.of_gate_input
-
-let identity_of_gate_input = Keeper_identity_gate.replay_of_gate_input
-
-(* Which approved operations this module can spend without the Keeper
-   re-emitting the call. The set and its operation vocabulary live in the
-   Gate ({!Keeper_gate.replayable_operation}) so the deferred payload's
-   promise and this engine's dispatch answer to one definition; separated
-   from the replay body so the set stays assertable: a decode function that
-   exists but is never dispatched to looks exactly like a working replay
-   from the outside. *)
-type replayable = Keeper_gate.replayable
-
-let replayable_of_operation = Keeper_gate.replayable_operation
-;;
-
-type effect_outcome =
-  | Effect_applied of string
-  | Effect_applied_with_warning of string
-  | Effect_failed of string
-  | Effect_indeterminate of string
+(* What was approved is done. The text is the output of the call, or what went
+   wrong after it was done. *)
+type ending =
+  | Applied_as_asked of string
+  | Applied_but of string
 
 type replay_execution =
   { outcome : outcome
@@ -262,21 +232,22 @@ type replay_execution =
       Keeper_tool_execution.terminal_effect_receipt option
   }
 
-let replay_execution ?terminal_effect_receipt outcome =
-  { outcome; terminal_effect_receipt }
-;;
-
-let applied_terminal_effect_receipt replay_effect receipt =
-  match replay_effect with
-  | Effect_applied _ | Effect_applied_with_warning _ -> receipt
-  | Effect_failed _ | Effect_indeterminate _ -> None
-;;
+let replay_execution outcome = { outcome; terminal_effect_receipt = None }
 
 let replay_artifact_identity artifact_ref =
   Tool_output.with_preview artifact_ref ""
 ;;
 
-let persist_replay_effect ~base_path ~retained_artifacts ~model_artifact =
+(* What a call ended with, until its result is written. *)
+type ended =
+  { call : (ending, string) Approved_effect_laws.outcome
+  ; retained_artifacts : Tool_output.artifact_ref list
+  ; model_artifact : Tool_output.artifact_ref option
+  }
+
+let ended call = { call; retained_artifacts = []; model_artifact = None }
+
+let persist_replay_effect ~base_path { call; retained_artifacts; model_artifact } =
   let evidence artifact_ref : Keeper_approval_queue_result.replay_evidence =
     { artifact_ref = replay_artifact_identity artifact_ref
     ; retained_artifacts = List.map replay_artifact_identity retained_artifacts
@@ -285,26 +256,26 @@ let persist_replay_effect ~base_path ~retained_artifacts ~model_artifact =
   let persist payload = match model_artifact with
     | Some reference -> Ok reference
     | None -> persist_replay_evidence ~base_path payload in
-  function
-  | Effect_applied output ->
+  match call with
+  | Ended (Applied_as_asked output) ->
     Result.map
       (fun output_ref ->
          Keeper_approval_queue_result.Replay_applied
            (evidence output_ref))
       (persist output)
-  | Effect_applied_with_warning detail ->
+  | Ended (Applied_but detail) ->
     Result.map
       (fun detail_ref ->
          Keeper_approval_queue_result.Replay_applied_with_warning
            (evidence detail_ref))
       (persist detail)
-  | Effect_failed detail ->
+  | Not_started detail ->
     Result.map
       (fun detail_ref ->
          Keeper_approval_queue_result.Replay_failed
            (evidence detail_ref))
       (persist detail)
-  | Effect_indeterminate detail ->
+  | Unknown detail ->
     Result.map
       (fun detail_ref ->
          Keeper_approval_queue_result.Replay_indeterminate
@@ -312,74 +283,74 @@ let persist_replay_effect ~base_path ~retained_artifacts ~model_artifact =
       (persist detail)
 ;;
 
-module Repair_map = Map.Make (String)
-
-type pending_repair =
-  { operation : string
-  ; replay_effect : effect_outcome
-  ; retained_artifacts : Tool_output.artifact_ref list
-  ; model_artifact : Tool_output.artifact_ref option
-  ; terminal_effect_receipt :
-      Keeper_tool_execution.terminal_effect_receipt option
-  }
+module Approval_map = Map.Make (String)
 
 (* A Keeper turn already owns the per-Keeper admission mutex before replay
    setup. This map is not another execution owner: it retains a completed
    effect's exact result only while its durable evidence/journal is repaired. *)
-let pending_repairs = Atomic.make Repair_map.empty
+let unwritten = Atomic.make Approval_map.empty
 
-let repair_key ~base_path ~approval_id =
+let unwritten_key ~base_path ~approval_id =
   base_path ^ "\000" ^ approval_id
 ;;
 
-let rec update_pending_repairs update =
-  let current = Atomic.get pending_repairs in
+let rec update_unwritten update =
+  let current = Atomic.get unwritten in
   let next = update current in
-  if not (Atomic.compare_and_set pending_repairs current next)
-  then update_pending_repairs update
+  if not (Atomic.compare_and_set unwritten current next)
+  then update_unwritten update
 ;;
 
-let remember_pending_repair ~base_path ~approval_id repair =
-  let key = repair_key ~base_path ~approval_id in
-  update_pending_repairs (Repair_map.add key repair)
+let remember_ended ~base_path ~approval_id (ended : ended) =
+  let key = unwritten_key ~base_path ~approval_id in
+  update_unwritten (Approval_map.add key ended)
 ;;
 
-let forget_pending_repair ~base_path ~approval_id =
-  let key = repair_key ~base_path ~approval_id in
-  update_pending_repairs (Repair_map.remove key)
+let forget_ended ~base_path ~approval_id =
+  let key = unwritten_key ~base_path ~approval_id in
+  update_unwritten (Approval_map.remove key)
 ;;
 
-let find_pending_repair ~base_path ~approval_id =
-  Repair_map.find_opt
-    (repair_key ~base_path ~approval_id)
-    (Atomic.get pending_repairs)
+let find_ended ~base_path ~approval_id =
+  Approval_map.find_opt
+    (unwritten_key ~base_path ~approval_id)
+    (Atomic.get unwritten)
 ;;
 
-let summarize_execution ~operation (execution : Keeper_tool_execution.t) =
+let call_of_execution ~operation (execution : Keeper_tool_execution.t)
+  : (ending, string) Approved_effect_laws.outcome
+  =
   match execution.disposition with
-  | Tool_result.Completed _ -> Effect_applied execution.raw_output
+  | Tool_result.Completed _ -> Ended (Applied_as_asked execution.raw_output)
   | Tool_result.Deferred _ ->
     (* The re-derived canonical input no longer matches the approval — what
        the approval pinned is not what replay would act on now. The effect
        stays unapplied and its new request follows the ordinary Gate. *)
-    Effect_failed
+    Not_started
       (render_gate_replay_prompt
          Prompt_names.keeper_gate_replay_approval_input_drifted
          [ "operation", operation ]
          ~fallback:("approval_input_drifted operation=" ^ operation))
   | Tool_result.Failed _ ->
     (match execution.failure_effect_disposition with
-     | Tool_result.Proven_pre_effect -> Effect_failed execution.raw_output
-     | Tool_result.Proven_post_effect ->
-       Effect_applied_with_warning execution.raw_output
-     | Tool_result.Effect_outcome_unknown ->
-       Effect_indeterminate execution.raw_output)
+     | Tool_result.Proven_pre_effect -> Not_started execution.raw_output
+     | Tool_result.Proven_post_effect -> Ended (Applied_but execution.raw_output)
+     | Tool_result.Effect_outcome_unknown -> Unknown execution.raw_output)
 ;;
 
+let ended_of_execution ~operation (execution : Keeper_tool_execution.t) =
+  { call = call_of_execution ~operation execution
+  ; retained_artifacts = execution.retained_artifacts
+  ; model_artifact = execution.model_artifact
+  }
+;;
+
+(* Spends the approval unless it is spent, and says which it was. *)
 let retire_stale_grant
       ~base_path
       ~approval_id
       (request : Keeper_approval_queue_result.approved_resolution_request)
+  : (Approved_effect_laws.spend, string) result
   =
   match
     Keeper_approval_queue.consume_approved_resolution
@@ -389,9 +360,8 @@ let retire_stale_grant
       ~tool_name:request.tool_name
       ~input:request.input
   with
-  | Ok (Keeper_approval_queue_result.Consumption_committed _)
-  | Ok Keeper_approval_queue_result.Consumption_already_committed ->
-    Ok ()
+  | Ok (Keeper_approval_queue_result.Consumption_committed _) -> Ok Spent_by_this_write
+  | Ok Keeper_approval_queue_result.Consumption_already_committed -> Ok Spent_before
   | Ok Keeper_approval_queue_result.Consumption_not_matching ->
     Error
       (render_gate_replay_prompt
@@ -402,199 +372,118 @@ let retire_stale_grant
     Error (Keeper_approval_queue_result.grant_error_to_string error)
 ;;
 
-let replay_journal ~base_path ~approval_id outcome =
-  Keeper_approval_queue.record_consumed_resolution_replay
-    ~base_path
-    ~id:approval_id
-    ~outcome
-;;
-
-let replay_journal_status ~base_path ~approval_id replay_outcome =
-  match replay_journal ~base_path ~approval_id replay_outcome with
+let journal_result ~base_path ~approval_id result =
+  match
+    Keeper_approval_queue.record_consumed_resolution_replay
+      ~base_path
+      ~id:approval_id
+      ~outcome:result
+  with
   | Ok Keeper_approval_queue_result.Replay_recorded -> Ok Replay_journal_recorded
   | Ok Keeper_approval_queue_result.Replay_already_recorded ->
     Ok Replay_journal_already_recorded
-  | Error (Keeper_approval_queue_result.Grant_replay_not_consumed _) ->
-    Ok Replay_grant_not_consumed
-  | Error
-      (( Keeper_approval_queue_result.Grant_store_unavailable _
-       | Keeper_approval_queue_result.Grant_replay_projection_unavailable _
-       | Keeper_approval_queue_result.Grant_workspace_mismatch _
-       | Keeper_approval_queue_result.Grant_still_pending _
-       | Keeper_approval_queue_result.Grant_resolution_not_approved _
-       | Keeper_approval_queue_result.Grant_resolution_missing _
-       | Keeper_approval_queue_result.Grant_replay_outcome_conflict _ ) as error) ->
-    Error (Keeper_approval_queue_result.grant_error_to_string error)
+  | Error error -> Error (Keeper_approval_queue_result.grant_error_to_string error)
 ;;
 
-let project_replay_outcome_to_chat ~base_path ~approval_id replay_outcome =
-  match
-    Keeper_approval_queue.approved_resolution_delivery
-      ~base_path
-      ~id:approval_id
-  with
-  | Error error ->
-    Log.Keeper.warn
-      "approved Gate replay chat projection lookup failed approval=%s: %s"
-      approval_id
-      (Keeper_approval_queue_result.grant_error_to_string error)
-  | Ok { request; _ } ->
-    (match
-       Keeper_approval_queue.ensure_replay_chat_projection
-         ~base_path
-         ~keeper_name:request.keeper_name
-         ~approval_id
-         ~tool_name:(Some request.tool_name)
-         ~outcome:replay_outcome
-     with
-     | Ok () -> ()
-     | Error detail ->
-       Log.Keeper.warn
-         ~keeper_name:request.keeper_name
-         "approved Gate replay chat projection deferred approval=%s: %s"
-         approval_id
-         detail)
-;;
-
-let replayed_outcome
-      ~base_path
-      ~approval_id
-      ~operation
-      ?terminal_effect_receipt
-      ?(retained_artifacts = [])
-      ?model_artifact
-      replay_effect
-  =
-  let terminal_effect_receipt =
-    applied_terminal_effect_receipt replay_effect terminal_effect_receipt
-  in
-  remember_pending_repair
-    ~base_path
-    ~approval_id
-    { operation; replay_effect; retained_artifacts; model_artifact; terminal_effect_receipt };
-  match persist_replay_effect ~base_path ~retained_artifacts ~model_artifact replay_effect with
-  | Error detail ->
-    replay_execution
-      ?terminal_effect_receipt
-      (Repair_required { operation; stage = Evidence_storage; detail })
-  | Ok replay_outcome ->
-    (match replay_journal_status ~base_path ~approval_id replay_outcome with
-     | Error detail ->
-       replay_execution
-         ?terminal_effect_receipt
-         (Repair_required { operation; stage = Replay_journal; detail })
-     | Ok Replay_grant_not_consumed ->
-       replay_execution
-         ?terminal_effect_receipt
-         (Repair_required
-            { operation
-            ; stage = Stale_grant_retirement
-            ; detail = replay_journal_to_string Replay_grant_not_consumed
-            })
-     | Ok (Replay_journal_recorded | Replay_journal_already_recorded as journal) ->
-       forget_pending_repair ~base_path ~approval_id;
-       project_replay_outcome_to_chat ~base_path ~approval_id replay_outcome;
-       let outcome =
-         match replay_outcome with
-         | Keeper_approval_queue_result.Replay_applied { artifact_ref = output_ref; _ } ->
-           Applied { operation; output_ref; journal }
-         | Keeper_approval_queue_result.Replay_applied_with_warning { artifact_ref = detail_ref; _ } ->
-           Applied_with_warning { operation; detail_ref; journal }
-         | Keeper_approval_queue_result.Replay_failed { artifact_ref = detail_ref; _ } ->
-           Failed { operation; detail_ref; journal }
-         | Keeper_approval_queue_result.Replay_indeterminate { artifact_ref = detail_ref; _ } ->
-           Indeterminate { operation; detail_ref; journal }
-       in
-       replay_execution ?terminal_effect_receipt outcome)
-;;
-
-let settle_replay_effect
+let project_result_to_chat
       ~base_path
       ~approval_id
       ~(request : Keeper_approval_queue_result.approved_resolution_request)
-      ?terminal_effect_receipt
-      ?(retained_artifacts = [])
-      ?model_artifact
-      ~operation
-      replay_effect
+      result
   =
-  (* A producer normally consumes the one-shot grant immediately before its
-     exact effect. A proven pre-effect failure can return before that boundary
-     (for example, while creating its sandbox, or when the answer cable holds a
-     post). Retire any such still-unconsumed grant before publishing a terminal
-     replay result so the same failed operation is not attempted on every
-     queued wake. *)
-  remember_pending_repair
-    ~base_path
-    ~approval_id
-    { operation; replay_effect; retained_artifacts; model_artifact; terminal_effect_receipt };
-  match retire_stale_grant ~base_path ~approval_id request with
-  | Error detail ->
-    replay_execution
-      ?terminal_effect_receipt
-      (Repair_required
-         { operation
-         ; stage = Stale_grant_retirement
-         ; detail
-         })
-  | Ok () ->
-    replayed_outcome
+  match
+    Keeper_approval_queue.ensure_replay_chat_projection
       ~base_path
+      ~keeper_name:request.keeper_name
       ~approval_id
-      ~operation
-      ?terminal_effect_receipt
-      ~retained_artifacts
-      ?model_artifact
-      replay_effect
+      ~tool_name:(Some request.tool_name)
+      ~outcome:result
+  with
+  | Ok () -> ()
+  | Error detail ->
+    Log.Keeper.warn
+      ~keeper_name:request.keeper_name
+      "approved Gate replay chat projection deferred approval=%s: %s"
+      approval_id
+      detail
 ;;
 
-let durable_replay_execution
-      ~base_path
+let outcome_of_result
       ~operation
       ~journal
-      ?terminal_effect_receipt
-      replay_outcome
+      (result : Keeper_approval_queue_result.resolution_replay_outcome)
   =
-  let verified =
-    match replay_outcome with
-    | Keeper_approval_queue_result.Replay_applied { artifact_ref = output_ref; _ } ->
-      Result.map
-        (fun _ -> `Applied output_ref)
-        (retrieve_replay_artifact ~base_path output_ref)
-    | Keeper_approval_queue_result.Replay_applied_with_warning { artifact_ref = detail_ref; _ } ->
-      Result.map
-        (fun _ -> `Applied_with_warning detail_ref)
-        (retrieve_replay_artifact ~base_path detail_ref)
-    | Keeper_approval_queue_result.Replay_failed { artifact_ref = detail_ref; _ } ->
-      Result.map
-        (fun _ -> `Failed detail_ref)
-        (retrieve_replay_artifact ~base_path detail_ref)
-    | Keeper_approval_queue_result.Replay_indeterminate { artifact_ref = detail_ref; _ } ->
-      Result.map
-        (fun _ -> `Indeterminate detail_ref)
-        (retrieve_replay_artifact ~base_path detail_ref)
-  in
-  let outcome =
-    match verified with
-    | Ok (`Applied output_ref) -> Applied { operation; output_ref; journal }
-    | Ok (`Applied_with_warning detail_ref) ->
-      Applied_with_warning { operation; detail_ref; journal }
-    | Ok (`Failed detail_ref) -> Failed { operation; detail_ref; journal }
-    | Ok (`Indeterminate detail_ref) ->
-      Indeterminate { operation; detail_ref; journal }
-    | Error detail ->
-      Repair_required { operation; stage = Evidence_retrieval; detail }
-  in
-  replay_execution ?terminal_effect_receipt outcome
+  match result with
+  | Replay_applied { artifact_ref = output_ref; _ } ->
+    Applied { operation; output_ref; journal }
+  | Replay_applied_with_warning { artifact_ref = detail_ref; _ } ->
+    Applied_with_warning { operation; detail_ref; journal }
+  | Replay_failed { artifact_ref = detail_ref; _ } ->
+    Failed { operation; detail_ref; journal }
+  | Replay_indeterminate { artifact_ref = detail_ref; _ } ->
+    Indeterminate { operation; detail_ref; journal }
 ;;
 
-let durable_replay_outcome ~base_path ~operation ~journal replay_outcome =
-  (durable_replay_execution
-     ~base_path
-     ~operation
-     ~journal
-     replay_outcome)
-    .outcome
+(* A post that landed is the turn's answer. One whose stored input cannot be
+   read back any more is told as applied, and the turn goes on. *)
+let terminal_effect_receipt
+      (maker : stored_call Approved_effect_laws.maker)
+      (result : Keeper_approval_queue_result.resolution_replay_outcome)
+  =
+  match result, maker with
+  | (Replay_applied _ | Replay_applied_with_warning _), Host_makes (Readable (Post post)) ->
+    Some
+      (Keeper_tool_execution.Surface_post_completed
+         (Keeper_connector_post_replay.connector_post_replay_target post))
+  | ( (Replay_applied _ | Replay_applied_with_warning _)
+    , ( Host_makes
+          ( Readable
+              ( Write_file _ | Execute _ | Search_web _ | Fetch_web _ | React _ | Open_thread _
+              | Control_slack_session _ | Call_identity _ | Speak _ | Read_media _
+              | Query_code _ )
+          | Unreadable _ )
+      | Keeper_makes ) )
+  | (Replay_failed _ | Replay_indeterminate _), (Host_makes _ | Keeper_makes) -> None
+;;
+
+let tell
+      ~journal
+      ~maker
+      (request : Keeper_approval_queue_result.approved_resolution_request)
+      result
+  =
+  { outcome = outcome_of_result ~operation:request.tool_name ~journal result
+  ; terminal_effect_receipt = terminal_effect_receipt maker result
+  }
+;;
+
+(* A producer spends the approval just before its call starts, and one that
+   stopped earlier left it unspent (its sandbox did not start, or the answer
+   cable held a post). It is spent here before the result is written, so that
+   no later wake takes the same approval again. The answer to that write names
+   an end that the producer could not: nothing had started when the approval
+   was still unspent. *)
+let settle ~base_path ~approval_id ~maker request ended =
+  remember_ended ~base_path ~approval_id ended;
+  let repair stage detail =
+    replay_execution
+      (Repair_required
+         { operation = request.Keeper_approval_queue_result.tool_name; stage; detail })
+  in
+  match retire_stale_grant ~base_path ~approval_id request with
+  | Error detail -> repair Stale_grant_retirement detail
+  | Ok answer ->
+    let ended = { ended with call = Approved_effect_laws.known answer ended.call } in
+    remember_ended ~base_path ~approval_id ended;
+    (match persist_replay_effect ~base_path ended with
+     | Error detail -> repair Evidence_storage detail
+     | Ok result ->
+       (match journal_result ~base_path ~approval_id result with
+        | Error detail -> repair Replay_journal detail
+        | Ok journal ->
+          forget_ended ~base_path ~approval_id;
+          project_result_to_chat ~base_path ~approval_id ~request result;
+          tell ~journal ~maker request result))
 ;;
 
 type replay_evidence_effect =
@@ -875,8 +764,8 @@ let project_model_input ~base_path evidence messages =
 ;;
 
 let approved_resolution_fragment ~approval_id ~tool_name ~input =
-  match replayable_of_operation tool_name with
-  | Some _ ->
+  match Keeper_gate.maker_of_operation tool_name with
+  | Host_makes (_ : Keeper_gate.replayable) ->
     render_gate_replay_prompt
       Prompt_names.keeper_gate_replay_resolution_without_replay_outcome
       [ "approval_id", approval_id; "operation", tool_name ]
@@ -886,9 +775,7 @@ let approved_resolution_fragment ~approval_id ~tool_name ~input =
            [ Printf.sprintf "- approval_id: %s" approval_id
            ; Printf.sprintf "- operation: %s" tool_name
            ])
-  | None when Keeper_gate_types.is_scoped_review tool_name ->
-    (* The host cannot run this call itself. Its approval is spent only when
-       the Keeper makes the call in the turn it woke. *)
+  | Keeper_makes when Keeper_gate_types.is_scoped_review tool_name ->
     let reviewed_call = Yojson.Safe.to_string input in
     render_gate_replay_prompt
       Prompt_names.keeper_gate_replay_resolution_reviewed_call
@@ -900,7 +787,7 @@ let approved_resolution_fragment ~approval_id ~tool_name ~input =
            ; "- decision: approved, not run yet"
            ; reviewed_call
            ])
-  | None ->
+  | Keeper_makes ->
     let exact_input = Yojson.Safe.to_string input in
     render_gate_replay_prompt
       Prompt_names.keeper_gate_replay_resolution_exact_input
@@ -934,42 +821,27 @@ let message_for_stored_resolution ~base_path ~user_message = function
          ~base_path
          ~id:approval_id
      with
-     | Ok
-         { request
-         ; state = Keeper_approval_queue_result.Resolution_unconsumed
-         ; replay_outcome = None
-         } ->
+     | Ok { request; progress = Unspent } ->
        let message = resolved_model_message ~user_message
          (approved_resolution_fragment
             ~approval_id
             ~tool_name:request.tool_name
             ~input:request.input) in
        { message with instruction_resolutions = [ resolution ] }
-     | Ok
-         { request
-         ; state = Keeper_approval_queue_result.Resolution_consumed
-         ; replay_outcome = Some replay_outcome
-         } ->
+     | Ok { request; progress = Spent (Some result) } ->
        Log.Keeper.info
          "approved Gate replay result already durable approval=%s"
          approval_id;
-       durable_replay_outcome
-         ~base_path
+       outcome_of_result
          ~operation:request.tool_name
          ~journal:Replay_journal_already_recorded
-         replay_outcome
+         result
        |> append_model_evidence ~approval_id ~user_message
-     | Ok { request; state = Keeper_approval_queue_result.Resolution_consumed
-          ; replay_outcome = None } when Keeper_gate_types.is_scoped_review request.tool_name ->
-       (* Retiring a review records no tool outcome and grants no new call. *)
-       plain_model_message user_message
-     | Ok
-         { request
-         ; state = Keeper_approval_queue_result.Resolution_consumed
-         ; replay_outcome = None
-         } ->
-       Log.Keeper.error
-         "approved Gate grant consumed without replay result approval=%s operation=%s"
+     | Ok { request; progress = Spent None } ->
+       (* A turn that did not end as it should used this approval. It made the
+          call or let it go, and nobody wrote which. *)
+       Log.Keeper.info
+         "approved Gate request is used up without a result approval=%s operation=%s"
          approval_id
          request.tool_name;
        resolved_model_message ~user_message
@@ -981,24 +853,8 @@ let message_for_stored_resolution ~base_path ~user_message = function
                  "\n"
                  [ Printf.sprintf "- approval_id: %s" approval_id
                  ; Printf.sprintf "- operation: %s" request.tool_name
-                 ; "- state: authorization consumed, replay outcome unavailable"
+                 ; "- state: used up, no result recorded"
                  ]))
-     | Ok
-         { state = Keeper_approval_queue_result.Resolution_unconsumed
-         ; replay_outcome = Some _
-         ; _
-         } ->
-       Log.Keeper.error
-         "approved Gate replay result exists before grant consumption approval=%s"
-         approval_id;
-       resolved_model_message ~user_message
-         (render_gate_replay_prompt
-            Prompt_names.keeper_gate_replay_resolution_invalid_replay_state
-            [ "approval_id", approval_id ]
-            ~fallback:
-              (Printf.sprintf
-                 "- approval_id: %s\n- state: invalid durable replay state"
-                 approval_id))
      | Error error ->
        Log.Keeper.error
          "approved Gate request unavailable approval=%s: %s"
@@ -1121,39 +977,239 @@ let compose_model_message
   }
 ;;
 
-let connector_post_terminal_effect_receipt connector_post =
-  Keeper_tool_execution.Surface_post_completed
-    (Keeper_connector_post_replay.connector_post_replay_target connector_post)
+(* The call may have run. A media reading keeps the reply with the original
+   that it read. No other call has a record of its own. *)
+let look_back
+      ~config
+      ~(meta : Keeper_meta_contract.keeper_meta)
+      ~approval_id
+      ~otherwise
+      (its : stored_call)
+  =
+  let unknown = ended (Unknown otherwise) in
+  match its with
+  | Readable (Read_media input) ->
+    (match Keeper_media_reading_producer.recover_reply ~config ~meta ~approval_id ~input with
+     | Ok (Some execution) ->
+       ended_of_execution ~operation:Keeper_gate.media_read_gate_operation execution
+     | Ok None -> unknown
+     | Error error ->
+       (* The reply stays with its original, and a new reading of the same
+          attachment finds it there. *)
+       Log.Keeper.error
+         ~keeper_name:meta.name
+         "the kept reply of an approved media reading cannot be read approval=%s: %s"
+         approval_id
+         (Keeper_media_reading_producer.error_to_string error);
+       unknown)
+  | Readable
+      ( Write_file _ | Execute _ | Search_web _ | Fetch_web _ | Post _ | React _ | Open_thread _
+      | Control_slack_session _ | Call_identity _ | Speak _ | Query_code _ )
+  | Unreadable (_ : string) -> unknown
 ;;
 
-let terminal_effect_receipt_of_durable_replay request replay_outcome =
-  match
-    replayable_of_operation request.Keeper_approval_queue_result.tool_name,
-    replay_outcome
-  with
-  | ( Some Replay_connector_post
-    , ( Keeper_approval_queue_result.Replay_applied _
-      | Keeper_approval_queue_result.Replay_applied_with_warning _ ) ) ->
-    Result.map
-      (fun connector_post ->
-         Some (connector_post_terminal_effect_receipt connector_post))
-      (connector_post_of_gate_input request.input)
-  | ( ( Some Replay_write
-      | Some Replay_execute
-      | Some Replay_network_read
-      | Some Replay_connector_reaction
-      | Some Replay_connector_thread
-      | Some Replay_connector_slack_session
-      | Some Replay_identity
-      | Some Replay_voice_speak
-      | Some Replay_media_read
-      | Some Replay_code_query
-      | None )
-    , _ )
-  | Some Replay_connector_post,
-    ( Keeper_approval_queue_result.Replay_failed _
-    | Keeper_approval_queue_result.Replay_indeterminate _ ) ->
-    Ok None
+(* Hands one approved call to its producer, which spends [grant] just before
+   the call starts. [Error] says why the producer returned no execution. *)
+let start
+      ~media_replayer
+      ~(config : Workspace.config)
+      ~(meta : Keeper_meta_contract.keeper_meta)
+      ~publication_recovery
+      ~turn_sandbox_factory
+      ~release_post
+      ?continuation_channel
+      ?gate_context
+      ?identity_transports
+      ~grant
+      ~approval_id
+      ~(request : Keeper_approval_queue_result.approved_resolution_request)
+      call
+  =
+  match call with
+  | Write_file args ->
+    Ok
+      (Keeper_tool_filesystem_runtime.handle_file_write_with_outcome
+         ~turn_sandbox_factory
+         ~config
+         ~meta
+         ~publication_recovery
+         ?continuation_channel
+         ?gate_context
+         ~gate_grant:grant
+         ~replay_gate_input:request.input
+         ~args
+         ())
+  | Execute args ->
+    let run_execute ?defer gate_grant =
+      Keeper_tool_execute_runtime.handle_tool_execute_with_outcome
+        ~turn_sandbox_factory
+        ~config
+        ~meta
+        ?continuation_channel
+        ?gate_context
+        ~gate_grant
+        ~replay_gate_input:request.input
+        ?defer
+        (* The host replays; there is no turn here, so no descriptor can be
+           looked up and no tool dispatched. The line is refused rather
+           than run as a host program of that name (#32730). *)
+        ~shell_ir_rewrite:Keeper_shell_tool_command.refuse_reserved_command
+        (* No turn means no lane to resolve, so the descriptor's own
+           projection stands, as [Keeper_tool_runtime.result_projection_for]
+           does for a caller that resolved none. *)
+        ~result_projection:Tool_output.default_model_projection
+        ~args
+        ()
+    in
+    if not (Keeper_tool_execute_typed_input.requests_background args)
+    then Ok (run_execute grant)
+    else (
+      (* A run the Keeper asked to run in the background starts in the
+         background here too, so it does not hold this turn until it ends. Its
+         Gate decision runs later on the worker, after this replay has settled
+         the approval, so the approval is consumed first and the worker is
+         handed that consumption. A refusal starts nothing. *)
+      match
+        Keeper_gate.carry_committed_cycle_grant
+          grant
+          ~base_path:config.base_path
+          ~keeper_name:request.keeper_name
+          ~operation:request.tool_name
+          ~input:request.input
+          ?turn_id:
+            (Option.bind gate_context (fun current ->
+               (current () : Keeper_gate.causal_context).turn_id))
+          ?task_id:(Option.map Keeper_id.Task_id.to_string meta.current_task_id)
+          ()
+      with
+      | Error refusal ->
+        let class_ =
+          match refusal with
+          | Keeper_gate.Carried_grant_unavailable _ -> Tool_result.Dependency_unavailable
+          | Keeper_gate.Carried_grant_already_consumed
+          | Keeper_gate.Carried_grant_not_matching -> Tool_result.Policy_rejection
+        in
+        let reason = Keeper_gate.carried_grant_refusal_to_string refusal in
+        Ok
+          (Keeper_tool_execution.failure
+             ~class_
+             ~effect_disposition:Tool_result.Proven_pre_effect
+             (render_gate_replay_prompt
+                Prompt_names.keeper_gate_replay_background_start_not_authorized
+                [ "reason", reason ]
+                ~fallback:reason))
+      | Ok carried ->
+        Ok
+          (run_execute
+             ~defer:
+               (Keeper_execute_background.defer
+                  ?continuation_channel
+                  ~made_in:
+                    (Option.bind gate_context (fun current ->
+                       (current () : Keeper_gate.causal_context).origin.turn_ref))
+                  ~config
+                  ~meta
+                  ~args)
+             carried))
+  | Search_web args ->
+    Ok
+      (Keeper_tool_in_process_runtime.handle_web_search_with_outcome
+         ~config
+         ~meta
+         ?continuation_channel
+         ?gate_context
+         ~gate_grant:grant
+         ~args
+         ())
+  | Fetch_web args ->
+    Ok
+      (Keeper_tool_in_process_runtime.handle_web_fetch_with_outcome
+         ~config
+         ~meta
+         ?continuation_channel
+         ?gate_context
+         ~gate_grant:grant
+         ~args
+         ())
+  | Post post ->
+    Ok
+      (Keeper_surface_post_send.replay_connector_post_with_outcome
+         ~config
+         ~meta
+         ~release_post
+         ?continuation_channel
+         ?gate_context
+         ~gate_grant:grant
+         post)
+  | React reaction ->
+    Ok
+      (Keeper_surface_react_tool.replay_connector_reaction_with_outcome
+         ~config
+         ~meta
+         ?continuation_channel
+         ?gate_context
+         ~gate_grant:grant
+         reaction)
+  | Open_thread thread ->
+    Ok
+      (Keeper_surface_thread_tool.replay_connector_thread_with_outcome
+         ~config
+         ~meta
+         ~release_post
+         ?continuation_channel
+         ?gate_context
+         ~gate_grant:grant
+         thread)
+  | Control_slack_session control ->
+    Ok
+      (Keeper_surface_slack_session_tool.replay_connector_slack_session_with_outcome
+         ~config
+         ~meta
+         ~release_post
+         ?continuation_channel
+         ?gate_context
+         ~gate_grant:grant
+         control)
+  | Call_identity call ->
+    Ok
+      (Keeper_identity_gate.replay_call_with_outcome
+         ?transports:identity_transports
+         ~config
+         ~meta
+         ?continuation_channel
+         ?gate_context
+         ~gate_grant:grant
+         call)
+  | Speak args ->
+    Ok
+      (Keeper_tool_in_process_runtime.handle_voice_with_outcome
+         ~config
+         ~meta
+         ?continuation_channel
+         ?gate_context
+         ~gate_grant:grant
+         ~name:Keeper_gate.voice_speak_gate_operation
+         ~args
+         ())
+  | Read_media input ->
+    media_replayer ~grant ~approval_id ~input
+    |> Result.map_error Keeper_media_reading_producer.error_to_string
+  | Query_code args ->
+    (* The stored input holds the call and what it was about to run. The
+       call is asked again with the one-shot grant; the Gate admits it only
+       if the server and root it resolves to now are the ones approved, so
+       a changed server or root is parked again rather than run. *)
+    Ok
+      (Keeper_tool_in_process_runtime.handle_keeper_code_query_with_outcome
+         ~turn_sandbox_factory
+         ~config
+         ~meta
+         ?continuation_channel
+         ?gate_context
+         ~gate_grant:grant
+         ~name:Keeper_gate.code_query_gate_operation
+         ~args
+         ())
 ;;
 
 let replay_approved_effect_with_receipt_using
@@ -1171,415 +1227,84 @@ let replay_approved_effect_with_receipt_using
       ~approval_id
       ()
   =
-  match
-    Keeper_approval_queue.approved_resolution_delivery
-      ~base_path:config.base_path
-      ~id:approval_id
-  with
+  let base_path = config.base_path in
+  match Keeper_approval_queue.approved_resolution_delivery ~base_path ~id:approval_id with
   | Error error ->
-    (match
-       find_pending_repair
-         ~base_path:config.base_path
-         ~approval_id
-     with
-     | Some { operation; replay_effect; retained_artifacts; model_artifact; terminal_effect_receipt } ->
-       replayed_outcome
-         ~base_path:config.base_path
-         ~approval_id
-         ~operation
-         ?terminal_effect_receipt
-         ~retained_artifacts
-         ?model_artifact
-         replay_effect
+    (match Keeper_approval_queue_result.resolution_absence_of_grant_error error with
+     | Some absence ->
+       (* The store has no resolution behind this id and will not grow one
+          by being read again. The turn goes on with this told to the
+          model; the queue entry is retired at intake
+          ([Keeper_heartbeat_stimulus_intake.reconcile_spent_selection]). *)
+       forget_ended ~base_path ~approval_id;
+       replay_execution (Resolution_absent { absence })
      | None ->
-       (match Keeper_approval_queue_result.resolution_absence_of_grant_error error with
-        | Some absence ->
-          (* The store has no resolution behind this id and will not grow one
-             by being read again. The turn goes on with this told to the
-             model; the queue entry is retired at intake
-             ([Keeper_heartbeat_stimulus_intake.reconcile_spent_selection]). *)
-          replay_execution (Resolution_absent { absence })
-        | None ->
-          replay_execution
-            (Repair_required
-               { operation = "unknown"
-               ; detail = Keeper_approval_queue_result.grant_error_to_string error
-               ; stage = Resolution_lookup
-               })))
-  | Ok
-      { request
-      ; state = Keeper_approval_queue_result.Resolution_consumed
-      ; replay_outcome = Some replay_outcome
-      } ->
-    forget_pending_repair ~base_path:config.base_path ~approval_id;
-    (match terminal_effect_receipt_of_durable_replay request replay_outcome with
-     | Error detail ->
        replay_execution
          (Repair_required
-            { operation = request.tool_name
-            ; stage = Request_decode
-            ; detail
-            })
-     | Ok terminal_effect_receipt ->
-       durable_replay_execution
-         ~base_path:config.base_path
-         ~operation:request.tool_name
-         ~journal:Replay_journal_already_recorded
-         ?terminal_effect_receipt
-         replay_outcome)
-  | Ok { request; state = Keeper_approval_queue_result.Resolution_consumed
-       ; replay_outcome = None } when Keeper_gate_types.is_scoped_review request.tool_name ->
-    replay_execution Not_applicable
-  | Ok
-      { request
-      ; state = Keeper_approval_queue_result.Resolution_consumed
-      ; replay_outcome = None
-      } ->
+            { operation = "unknown"
+            ; detail = Keeper_approval_queue_result.grant_error_to_string error
+            ; stage = Resolution_lookup
+            }))
+  | Ok { request; progress } ->
+    let operation = request.tool_name in
+    let maker = maker_of_request request in
+    let settle = settle ~base_path ~approval_id ~maker request in
+    let look_back = look_back ~config ~meta ~approval_id in
+    (* No execution came back, and [settle] says whether the call can have
+       begun. *)
+    let stopped call detail = settle (look_back ~otherwise:detail (Readable call)) in
     (match
-       find_pending_repair
-         ~base_path:config.base_path
-         ~approval_id
+       Approved_effect_laws.visit progress (find_ended ~base_path ~approval_id) maker
      with
-     | Some { operation; replay_effect; retained_artifacts; model_artifact; terminal_effect_receipt } ->
-       replayed_outcome
-         ~base_path:config.base_path
-         ~approval_id
-         ~operation
-         ?terminal_effect_receipt
-         ~retained_artifacts
-         ?model_artifact
-         replay_effect
-     | None ->
-       let unknown () =
-         replayed_outcome
-           ~base_path:config.base_path
-           ~approval_id
-           ~operation:request.tool_name
-           (Effect_indeterminate
+     | Leave -> replay_execution Not_applicable
+     | Tell result ->
+       forget_ended ~base_path ~approval_id;
+       tell ~journal:Replay_journal_already_recorded ~maker request result
+     | Write ended -> settle ended
+     | Refuse detail ->
+       settle
+         (ended
+            (Not_started
+               (render_gate_replay_prompt
+                  Prompt_names.keeper_gate_replay_call_not_readable
+                  [ "operation", operation; "detail", detail ]
+                  ~fallback:detail)))
+     | Look_back its ->
+       settle
+         (look_back
+            ~otherwise:
               (render_gate_replay_prompt
                  Prompt_names.keeper_gate_replay_replay_outcome_missing_after_restart
                  []
-                 ~fallback:"replay_outcome_missing_after_restart"))
-       in
-       (match replayable_of_operation request.tool_name with
-        | Some Replay_media_read ->
-          (* The grant was already spent. Only original-owned reply/transport
-             evidence may repair this result; no factory or invocation port
-             is supplied to this observation. *)
-          (match Keeper_media_reading_producer.recover_reply
-              ~config ~meta ~approval_id ~input:request.input with
-           | Error error ->
-             replay_execution
-               (Repair_required
-                  { operation = media_read_operation
-                  ; stage = Evidence_retrieval
-                  ; detail = Keeper_media_reading_producer.error_to_string error
-                  })
-           | Ok None -> unknown ()
-           | Ok (Some execution) ->
-             replayed_outcome ~base_path:config.base_path ~approval_id
-               ~operation:media_read_operation
-               ~retained_artifacts:execution.Keeper_tool_execution.retained_artifacts
-               (summarize_execution ~operation:media_read_operation execution))
-        | Some (Replay_write | Replay_execute | Replay_network_read
-          | Replay_connector_post | Replay_connector_reaction | Replay_connector_thread
-          | Replay_connector_slack_session
-          | Replay_identity | Replay_voice_speak | Replay_code_query)
-        | None -> unknown ()))
-  | Ok
-      { request
-      ; state = Keeper_approval_queue_result.Resolution_unconsumed
-      ; replay_outcome = Some _
-      } ->
-    replay_execution
-      (Repair_required
-         { operation = request.tool_name
-         ; stage = Invalid_resolution_state
-         ; detail =
-             render_gate_replay_prompt
-               Prompt_names.keeper_gate_replay_replay_outcome_before_consumption
-               []
-               ~fallback:"replay_outcome_before_consumption"
-         })
-  | Ok
-      { request
-      ; state = Keeper_approval_queue_result.Resolution_unconsumed
-      ; replay_outcome = None
-      } ->
-    let settle_effect =
-      settle_replay_effect
-        ~base_path:config.base_path
-        ~approval_id
-        ~request
-    in
-    let run_effect ?terminal_effect_receipt operation run =
-      let execution =
-        try Ok (run ()) with
-        | Eio.Cancel.Cancelled _ as exn -> raise exn
-        | exn ->
-          Error
+                 ~fallback:"replay_outcome_missing_after_restart")
+            its)
+     | Start call ->
+       (match
+          start
+            ~media_replayer
+            ~config
+            ~meta
+            ~publication_recovery
+            ~turn_sandbox_factory
+            ~release_post
+            ?continuation_channel
+            ?gate_context
+            ?identity_transports
+            ~grant
+            ~approval_id
+            ~request
+            call
+        with
+        | Ok execution -> settle (ended_of_execution ~operation execution)
+        | Error detail -> stopped call detail
+        | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+        | exception exn ->
+          stopped
+            call
             (render_gate_replay_prompt
                Prompt_names.keeper_gate_replay_replay_effect_raised
                [ "detail", Printexc.to_string exn ]
-               ~fallback:(Printexc.to_string exn))
-      in
-      match execution with
-      | Error detail ->
-        settle_effect
-          ?terminal_effect_receipt
-          ~operation
-          (Effect_indeterminate detail)
-      | Ok execution ->
-        settle_effect
-          ?terminal_effect_receipt
-          ~operation
-          ~retained_artifacts:execution.Keeper_tool_execution.retained_artifacts
-          ?model_artifact:execution.model_artifact
-          (summarize_execution ~operation execution)
-    in
-    let replay ?terminal_effect_receipt_of_args operation decode run =
-      match decode request.input with
-      | Error detail ->
-        replay_execution
-          (Repair_required { operation; stage = Request_decode; detail })
-      | Ok args ->
-        let terminal_effect_receipt =
-          Option.map
-            (fun make_receipt -> make_receipt args)
-            terminal_effect_receipt_of_args
-        in
-        run_effect ?terminal_effect_receipt operation (fun () -> run args)
-    in
-    (match find_pending_repair ~base_path:config.base_path ~approval_id with
-     | Some { operation; replay_effect; retained_artifacts; model_artifact; terminal_effect_receipt } ->
-       settle_effect ?terminal_effect_receipt ~retained_artifacts ?model_artifact ~operation replay_effect
-     | None ->
-       (match replayable_of_operation request.tool_name with
-     | None -> replay_execution Not_applicable
-     | Some Replay_write ->
-       replay write_operation write_args_of_gate_input (fun args ->
-         Keeper_tool_filesystem_runtime.handle_file_write_with_outcome
-           ~turn_sandbox_factory
-           ~config
-           ~meta
-           ~publication_recovery
-           ?continuation_channel
-           ?gate_context
-           ~gate_grant:grant
-           ~replay_gate_input:request.input
-           ~args
-           ())
-     | Some Replay_execute ->
-       let run_execute ?defer gate_grant args =
-         Keeper_tool_execute_runtime.handle_tool_execute_with_outcome
-           ~turn_sandbox_factory
-           ~config
-           ~meta
-           ?continuation_channel
-           ?gate_context
-           ~gate_grant
-           ~replay_gate_input:request.input
-           ?defer
-           (* The host replays; there is no turn here, so no descriptor can be
-              looked up and no tool dispatched. The line is refused rather
-              than run as a host program of that name (#32730). *)
-           ~shell_ir_rewrite:Keeper_shell_tool_command.refuse_reserved_command
-           (* No turn means no lane to resolve, so the descriptor's own
-              projection stands, as [Keeper_tool_runtime.result_projection_for]
-              does for a caller that resolved none. *)
-           ~result_projection:Tool_output.default_model_projection
-           ~args
-           ()
-       in
-       (match execute_args_of_gate_input request.input with
-        | Error detail ->
-          replay_execution
-            (Repair_required
-               { operation = execute_operation; stage = Request_decode; detail })
-        | Ok args when not (Keeper_tool_execute_typed_input.requests_background args) ->
-          run_effect execute_operation (fun () -> run_execute grant args)
-        | Ok args ->
-          (* A run the Keeper asked to run in the background starts in the
-             background here too, so it does not hold this turn until it
-             ends. Its Gate decision runs later on the worker, after this
-             replay has settled the approval, so the approval is consumed
-             first and the worker is handed that consumption. A refusal
-             starts nothing; settling retires the approval as the
-             pre-effect failures above do. The consumption runs inside
-             [run_effect], as the foreground consumption does, so a raise
-             after it settles as indeterminate. *)
-          run_effect execute_operation (fun () ->
-            match
-              Keeper_gate.carry_committed_cycle_grant
-                grant
-                ~base_path:config.base_path
-                ~keeper_name:request.keeper_name
-                ~operation:request.tool_name
-                ~input:request.input
-                ?turn_id:
-                  (Option.bind gate_context (fun current ->
-                     (current () : Keeper_gate.causal_context).turn_id))
-                ?task_id:(Option.map Keeper_id.Task_id.to_string meta.current_task_id)
-                ()
-            with
-            | Error refusal ->
-              let class_ =
-                match refusal with
-                | Keeper_gate.Carried_grant_unavailable _ -> Tool_result.Dependency_unavailable
-                | Keeper_gate.Carried_grant_already_consumed
-                | Keeper_gate.Carried_grant_not_matching -> Tool_result.Policy_rejection
-              in
-              let reason = Keeper_gate.carried_grant_refusal_to_string refusal in
-              Keeper_tool_execution.failure
-                ~class_
-                ~effect_disposition:Tool_result.Proven_pre_effect
-                (render_gate_replay_prompt
-                   Prompt_names.keeper_gate_replay_background_start_not_authorized
-                   [ "reason", reason ]
-                   ~fallback:reason)
-            | Ok carried ->
-              run_execute
-                ~defer:
-                  (Keeper_execute_background.defer
-                     ?continuation_channel
-                     ~made_in:
-                       (Option.bind gate_context (fun current ->
-                          (current () : Keeper_gate.causal_context).origin.turn_ref))
-                     ~config
-                     ~meta
-                     ~args)
-                carried
-                args))
-     | Some Replay_network_read ->
-       (match network_read_of_gate_input request.input with
-        | Error detail ->
-          replay_execution
-            (Repair_required
-               { operation = network_read_operation
-               ; stage = Request_decode
-               ; detail
-               })
-        | Ok (Keeper_tool_in_process_runtime.Replay_web_search args) ->
-          run_effect network_read_operation (fun () ->
-            Keeper_tool_in_process_runtime.handle_web_search_with_outcome
-              ~config
-              ~meta
-              ?continuation_channel
-              ?gate_context
-              ~gate_grant:grant
-              ~args
-              ())
-        | Ok (Keeper_tool_in_process_runtime.Replay_web_fetch args) ->
-          run_effect network_read_operation (fun () ->
-            Keeper_tool_in_process_runtime.handle_web_fetch_with_outcome
-              ~config
-              ~meta
-              ?continuation_channel
-              ?gate_context
-              ~gate_grant:grant
-              ~args
-              ()))
-     | Some Replay_connector_post ->
-       replay
-         ~terminal_effect_receipt_of_args:connector_post_terminal_effect_receipt
-         connector_post_operation
-         connector_post_of_gate_input
-         (fun connector_post ->
-            Keeper_surface_post_send.replay_connector_post_with_outcome
-              ~config
-              ~meta
-              ~release_post
-              ?continuation_channel
-              ?gate_context
-              ~gate_grant:grant
-              connector_post)
-     | Some Replay_connector_reaction ->
-       replay connector_reaction_operation connector_reaction_of_gate_input
-         (fun reaction ->
-            Keeper_surface_react_tool.replay_connector_reaction_with_outcome
-              ~config
-              ~meta
-              ?continuation_channel
-              ?gate_context
-              ~gate_grant:grant
-              reaction)
-     | Some Replay_connector_thread ->
-       replay connector_thread_operation connector_thread_of_gate_input
-         (fun thread ->
-            Keeper_surface_thread_tool.replay_connector_thread_with_outcome
-              ~config
-              ~meta
-              ~release_post
-              ?continuation_channel
-              ?gate_context
-              ~gate_grant:grant
-              thread)
-     | Some Replay_connector_slack_session ->
-       replay connector_slack_session_operation connector_slack_session_of_gate_input
-         (fun session_control ->
-            Keeper_surface_slack_session_tool.replay_connector_slack_session_with_outcome
-              ~config
-              ~meta
-              ~release_post
-              ?continuation_channel
-              ?gate_context
-              ~gate_grant:grant
-              session_control)
-     | Some Replay_identity ->
-       replay identity_operation identity_of_gate_input (fun call ->
-         Keeper_identity_gate.replay_call_with_outcome
-           ?transports:identity_transports
-           ~config
-           ~meta
-           ?continuation_channel
-           ?gate_context
-           ~gate_grant:grant
-           call)
-     | Some Replay_media_read ->
-       let repair detail = replay_execution
-           (Repair_required {operation=media_read_operation;stage=Evidence_storage;detail}) in
-       (* A received reply can already be durable when its publication ACK or
-          later receipt retention fails. Do not replace that recoverable
-          original with a terminal indeterminate Gate result. *)
-       (match media_replayer ~grant ~approval_id ~input:request.input with
-        | Error error -> repair (Keeper_media_reading_producer.error_to_string error)
-        | Ok execution ->
-          settle_effect ~operation:media_read_operation
-            ~retained_artifacts:execution.Keeper_tool_execution.retained_artifacts
-            (summarize_execution ~operation:media_read_operation execution)
-        | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-        | exception exn -> repair (Printexc.to_string exn))
-     | Some Replay_voice_speak ->
-       (* The approved input is the tool call verbatim — speak takes the
-          descriptor JSON itself, so replay passes it through unchanged and
-          [summarize_execution] treats any Deferred it meets (input drifted
-          from what was approved) as not-applied. *)
-       replay voice_speak_operation (fun input -> Ok input) (fun args ->
-         Keeper_tool_in_process_runtime.handle_voice_with_outcome
-           ~config
-           ~meta
-           ?continuation_channel
-           ?gate_context
-           ~gate_grant:grant
-           ~name:voice_speak_operation
-           ~args
-           ())
-     | Some Replay_code_query ->
-       (* The stored input holds the call and what it was about to run. The
-          call is asked again with the one-shot grant; the Gate admits it only
-          if the server and root it resolves to now are the ones approved, so
-          a changed server or root is parked again rather than run. *)
-       replay code_query_operation Keeper_tool_code_query.call_of_gate_input (fun args ->
-         Keeper_tool_in_process_runtime.handle_keeper_code_query_with_outcome
-           ~turn_sandbox_factory
-           ~config
-           ~meta
-           ?continuation_channel
-           ?gate_context
-           ~gate_grant:grant
-           ~name:code_query_operation
-           ~args
-           ())))
+               ~fallback:(Printexc.to_string exn))))
 ;;
 
 let replay_approved_effect_with_receipt
@@ -1695,31 +1420,21 @@ module For_testing = struct
 
   let persist_replay_artifact = persist_replay_artifact
 
-  let settle_pre_effect_failure ~base_path ~approval_id ~operation ~detail =
+  let settle_pre_effect_failure ~base_path ~approval_id ~detail =
     match
       Keeper_approval_queue.approved_resolution_delivery
         ~base_path
         ~id:approval_id
     with
-    | Ok
-        { request
-        ; state = Keeper_approval_queue_result.Resolution_unconsumed
-        ; replay_outcome = None
-        } ->
+    | Ok { request; progress = Unspent } ->
       Ok
-        (settle_replay_effect
+        (settle
            ~base_path
            ~approval_id
-           ~request
-           ~operation
-           (Effect_failed detail))
-    | Ok
-        { state = Keeper_approval_queue_result.Resolution_unconsumed
-        ; replay_outcome = Some _
-        ; _
-        }
-    | Ok { state = Keeper_approval_queue_result.Resolution_consumed; _ } ->
-      Error "invalid_state"
+           ~maker:(maker_of_request request)
+           request
+           (ended (Not_started detail)))
+    | Ok { progress = Spent _; request = _ } -> Error "invalid_state"
     | Error error -> Error (Keeper_approval_queue_result.grant_error_to_string error)
   ;;
 

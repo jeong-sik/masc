@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<0502e9070ecf8653c02323ede00c19f2>>
- * @relayHash 51875e8000de1845414d786b59656582
+ * @generated SignedSource<<b43f4c0a756ad28ef114d968ae44fcb3>>
+ * @relayHash 2288c2fa859ede6641f9bec156cb37b2
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 7331a8fb9045bff432d11ce4438591a43bfb59d9aff5dbcb8f63ab2ff8934228
+// @relayRequestID 5773cdd8eb262c6713c05c7be3f465fdcbca44035e10752fb35bb10a8749f392
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -166,13 +166,6 @@ v8 = [
     "args": null,
     "kind": "ScalarField",
     "name": "modelTableId",
-    "storageKey": null
-  },
-  {
-    "alias": null,
-    "args": null,
-    "kind": "ScalarField",
-    "name": "bindingTableKey",
     "storageKey": null
   },
   {
@@ -841,12 +834,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "51875e8000de1845414d786b59656582",
-    "id": "7331a8fb9045bff432d11ce4438591a43bfb59d9aff5dbcb8f63ab2ff8934228",
+    "cacheID": "2288c2fa859ede6641f9bec156cb37b2",
+    "id": "5773cdd8eb262c6713c05c7be3f465fdcbca44035e10752fb35bb10a8749f392",
     "metadata": {},
     "name": "RuntimeResolvedQuery",
     "operationKind": "query",
-    "text": "query RuntimeResolvedQuery {\n  runtimeResolved {\n    generatedAt\n    configPath\n    defaultRoute\n    spareLane\n    defaultRuntime {\n      ...RuntimeResolvedRuntime_runtime\n    }\n    runtimes {\n      ...RuntimeResolvedRuntime_runtime\n    }\n    lanes {\n      laneId\n      declared\n      runtimeIds\n      order\n    }\n    exactLanes {\n      __typename\n      ... on RuntimeExactLanesRead {\n        lanes {\n          laneId\n          runtimeIds\n        }\n      }\n      ... on RuntimeExactLanesUnavailable {\n        reason\n      }\n    }\n    assignments {\n      keeper\n      assignmentSource\n      resolved {\n        __typename\n        ... on RuntimeAssignmentLane {\n          laneId\n        }\n        ... on RuntimeAssignmentMissing {\n          missing\n        }\n        ... on RuntimeAssignmentUnavailable {\n          runtimeId\n          message\n          providerId\n          providerLabel\n          modelId\n        }\n      }\n    }\n    media {\n      visionReader\n      imageGenerator\n    }\n    reviewModelCatalog {\n      families {\n        modelIdentity\n        variantModelIds\n      }\n      unspecifiedModels\n    }\n  }\n}\n\nfragment RuntimeResolvedRuntime_runtime on RuntimeResolvedRuntime {\n  runtimeId\n  provider\n  providerId\n  model\n  modelTableId\n  bindingTableKey\n  declaredReasoningEffort\n  exactSlotKind\n  exactBodyDeadlineMissing\n  effectiveMaxContext\n  maxContextSource\n  maxOutputTokens\n  isLocal\n  isDefault\n  credentialState\n  credentialReady\n  reviewModel {\n    modelIdentity\n    displayLabel\n    effectiveEffort\n    isAntigravity\n    status\n  }\n  supportsImageInput\n  supportsImageOutput\n  lastAnsweredAt\n  quotaRest {\n    cause\n    resetStated\n    until\n  }\n  failedAttempt {\n    notedAt\n    failure\n    recordedBy\n  }\n  standing {\n    state\n    cause\n    until {\n      at\n      by\n    }\n  }\n  accountFactNotedAt\n  admission {\n    scope\n    declaredMax\n    enforcedForRuntime\n    slots {\n      maxSlots\n      active\n      available\n      queueLength\n    }\n  }\n}\n"
+    "text": "query RuntimeResolvedQuery {\n  runtimeResolved {\n    generatedAt\n    configPath\n    defaultRoute\n    spareLane\n    defaultRuntime {\n      ...RuntimeResolvedRuntime_runtime\n    }\n    runtimes {\n      ...RuntimeResolvedRuntime_runtime\n    }\n    lanes {\n      laneId\n      declared\n      runtimeIds\n      order\n    }\n    exactLanes {\n      __typename\n      ... on RuntimeExactLanesRead {\n        lanes {\n          laneId\n          runtimeIds\n        }\n      }\n      ... on RuntimeExactLanesUnavailable {\n        reason\n      }\n    }\n    assignments {\n      keeper\n      assignmentSource\n      resolved {\n        __typename\n        ... on RuntimeAssignmentLane {\n          laneId\n        }\n        ... on RuntimeAssignmentMissing {\n          missing\n        }\n        ... on RuntimeAssignmentUnavailable {\n          runtimeId\n          message\n          providerId\n          providerLabel\n          modelId\n        }\n      }\n    }\n    media {\n      visionReader\n      imageGenerator\n    }\n    reviewModelCatalog {\n      families {\n        modelIdentity\n        variantModelIds\n      }\n      unspecifiedModels\n    }\n  }\n}\n\nfragment RuntimeResolvedRuntime_runtime on RuntimeResolvedRuntime {\n  runtimeId\n  provider\n  providerId\n  model\n  modelTableId\n  declaredReasoningEffort\n  exactSlotKind\n  exactBodyDeadlineMissing\n  effectiveMaxContext\n  maxContextSource\n  maxOutputTokens\n  isLocal\n  isDefault\n  credentialState\n  credentialReady\n  reviewModel {\n    modelIdentity\n    displayLabel\n    effectiveEffort\n    isAntigravity\n    status\n  }\n  supportsImageInput\n  supportsImageOutput\n  lastAnsweredAt\n  quotaRest {\n    cause\n    resetStated\n    until\n  }\n  failedAttempt {\n    notedAt\n    failure\n    recordedBy\n  }\n  standing {\n    state\n    cause\n    until {\n      at\n      by\n    }\n  }\n  accountFactNotedAt\n  admission {\n    scope\n    declaredMax\n    enforcedForRuntime\n    slots {\n      maxSlots\n      active\n      available\n      queueLength\n    }\n  }\n}\n"
   }
 };
 })();

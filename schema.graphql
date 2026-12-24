@@ -5347,6 +5347,7 @@ type ModelAccount {
   accountFactNotedAt: Float
   usage: [ModelUsage!]!
   maxConcurrent: Int
+  takesJobs: Boolean!
   listsModels: Boolean!
 }
 
@@ -7291,7 +7292,6 @@ type RuntimeConfigRaw {
   path: String!
   sourceRevision: String!
   sourceText: String!
-  matchesLoadedConfig: Boolean!
 }
 
 type RuntimeConsoleSinkMetrics {
@@ -7617,7 +7617,6 @@ type RuntimeResolvedRuntime {
   providerId: String!
   model: String!
   modelTableId: String!
-  bindingTableKey: String
   declaredReasoningEffort: String
   transport: RuntimeTransport!
   exactSlotKind: ExactSlotKind!

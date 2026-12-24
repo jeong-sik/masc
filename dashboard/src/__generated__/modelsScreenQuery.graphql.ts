@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<156b83d5a0bc754dc52c29cd1c334224>>
- * @relayHash 9f1a9d7f357922ae95004954ab1bb5a7
+ * @generated SignedSource<<2bb969f27efa645af87dd0a149f4a00c>>
+ * @relayHash 4e6fa1e182f564aa7d9a12abd7af5772
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 0d492103ab76562f99de2fa0e412d6c851975b3325825c0b17135db0ac87342e
+// @relayRequestID c255aea3edffe9802eee8f2c6f1645707cdceb1c4f7d3ec934f15695f322d6d4
 
 import { ConcreteRequest } from 'relay-runtime';
 export type ModelBilling = "API_KEY" | "LOCAL" | "SUBSCRIPTION" | "%future added value";
@@ -192,6 +192,7 @@ export type modelsScreenQuery$data = {
             readonly by: RuntimeStandingUntilBy;
           } | null | undefined;
         } | null | undefined;
+        readonly takesJobs: boolean;
         readonly usage: ReadonlyArray<{
           readonly currency: string | null | undefined;
           readonly label: string | null | undefined;
@@ -719,6 +720,13 @@ v18 = [
                 "alias": null,
                 "args": null,
                 "kind": "ScalarField",
+                "name": "takesJobs",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
                 "name": "listsModels",
                 "storageKey": null
               }
@@ -956,16 +964,16 @@ return {
     "selections": (v18/*:: as any*/)
   },
   "params": {
-    "cacheID": "9f1a9d7f357922ae95004954ab1bb5a7",
-    "id": "0d492103ab76562f99de2fa0e412d6c851975b3325825c0b17135db0ac87342e",
+    "cacheID": "4e6fa1e182f564aa7d9a12abd7af5772",
+    "id": "c255aea3edffe9802eee8f2c6f1645707cdceb1c4f7d3ec934f15695f322d6d4",
     "metadata": {},
     "name": "modelsScreenQuery",
     "operationKind": "query",
-    "text": "query modelsScreenQuery {\n  modelSettings {\n    generatedAt\n    revision\n    running\n    changedRevision\n    refusal\n    contextCap\n    defaultOrder\n    spareOrder\n    orders {\n      name\n      contextLimit\n      window\n      steps {\n        service\n        model\n        effort\n        thinking\n        ownAccounts\n        request {\n          key\n          valueJson\n        }\n        window\n        calls {\n          account\n          enabled\n          standing {\n            state\n            cause\n            until {\n              at\n              by\n            }\n          }\n        }\n        refusal\n      }\n      answersNow {\n        step\n        account\n      }\n      resumesAt\n      fusionSeats\n      spareUnreached\n      goesOnToSpare\n    }\n    services {\n      name\n      label\n      kind\n      start\n      undecided\n      accounts {\n        name\n        label\n        place\n        enabled\n        billing\n        login\n        loginCommand\n        sameLoginAs\n        scopeId\n        standing {\n          state\n          cause\n          until {\n            at\n            by\n          }\n        }\n        accountFactNotedAt\n        usage {\n          window\n          minutes\n          label\n          usedFraction\n          remaining\n          currency\n          resetsAt\n          observedAt\n        }\n        maxConcurrent\n        listsModels\n      }\n      offers {\n        model\n        window\n        efforts\n        thinkingSwitch\n        takesTools\n        takesImages\n        makesImages\n        described\n      }\n      unknownModelEfforts\n    }\n    keepers {\n      name\n      order\n      followsDefault\n      next {\n        order\n        step\n        account\n      }\n      nextAfter {\n        order\n        step\n        account\n      }\n      outsideOrders\n      resumesAt\n      skipped {\n        order\n        step\n        account\n        standing {\n          state\n          cause\n          until {\n            at\n            by\n          }\n        }\n      }\n      lastAnswered {\n        runtimeId\n        model\n        effort\n        at\n      }\n    }\n    jobs {\n      name\n      required\n      enabled\n      maxOutputTokens\n      followsDefault\n      steps {\n        service\n        model\n        effort\n        thinking\n        ownAccounts\n        request {\n          key\n          valueJson\n        }\n        window\n        calls {\n          account\n          enabled\n          standing {\n            state\n            cause\n            until {\n              at\n              by\n            }\n          }\n        }\n        refusal\n      }\n      lacks\n      answersNow {\n        step\n        account\n      }\n      resumesAt\n    }\n    media {\n      seat\n      step {\n        service\n        model\n        effort\n        thinking\n        ownAccounts\n        request {\n          key\n          valueJson\n        }\n        window\n        calls {\n          account\n          enabled\n          standing {\n            state\n            cause\n            until {\n              at\n              by\n            }\n          }\n        }\n        refusal\n      }\n    }\n  }\n}\n"
+    "text": "query modelsScreenQuery {\n  modelSettings {\n    generatedAt\n    revision\n    running\n    changedRevision\n    refusal\n    contextCap\n    defaultOrder\n    spareOrder\n    orders {\n      name\n      contextLimit\n      window\n      steps {\n        service\n        model\n        effort\n        thinking\n        ownAccounts\n        request {\n          key\n          valueJson\n        }\n        window\n        calls {\n          account\n          enabled\n          standing {\n            state\n            cause\n            until {\n              at\n              by\n            }\n          }\n        }\n        refusal\n      }\n      answersNow {\n        step\n        account\n      }\n      resumesAt\n      fusionSeats\n      spareUnreached\n      goesOnToSpare\n    }\n    services {\n      name\n      label\n      kind\n      start\n      undecided\n      accounts {\n        name\n        label\n        place\n        enabled\n        billing\n        login\n        loginCommand\n        sameLoginAs\n        scopeId\n        standing {\n          state\n          cause\n          until {\n            at\n            by\n          }\n        }\n        accountFactNotedAt\n        usage {\n          window\n          minutes\n          label\n          usedFraction\n          remaining\n          currency\n          resetsAt\n          observedAt\n        }\n        maxConcurrent\n        takesJobs\n        listsModels\n      }\n      offers {\n        model\n        window\n        efforts\n        thinkingSwitch\n        takesTools\n        takesImages\n        makesImages\n        described\n      }\n      unknownModelEfforts\n    }\n    keepers {\n      name\n      order\n      followsDefault\n      next {\n        order\n        step\n        account\n      }\n      nextAfter {\n        order\n        step\n        account\n      }\n      outsideOrders\n      resumesAt\n      skipped {\n        order\n        step\n        account\n        standing {\n          state\n          cause\n          until {\n            at\n            by\n          }\n        }\n      }\n      lastAnswered {\n        runtimeId\n        model\n        effort\n        at\n      }\n    }\n    jobs {\n      name\n      required\n      enabled\n      maxOutputTokens\n      followsDefault\n      steps {\n        service\n        model\n        effort\n        thinking\n        ownAccounts\n        request {\n          key\n          valueJson\n        }\n        window\n        calls {\n          account\n          enabled\n          standing {\n            state\n            cause\n            until {\n              at\n              by\n            }\n          }\n        }\n        refusal\n      }\n      lacks\n      answersNow {\n        step\n        account\n      }\n      resumesAt\n    }\n    media {\n      seat\n      step {\n        service\n        model\n        effort\n        thinking\n        ownAccounts\n        request {\n          key\n          valueJson\n        }\n        window\n        calls {\n          account\n          enabled\n          standing {\n            state\n            cause\n            until {\n              at\n              by\n            }\n          }\n        }\n        refusal\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "d3cb8286749a1674adf7cc66cbe3b98a";
+(node as any).hash = "a26b0246433fbdbb7c53669d5821fbf6";
 
 export default node;

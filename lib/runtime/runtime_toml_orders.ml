@@ -615,18 +615,10 @@ let expand_order ~providers ~expand_steps made { id; steps; max_context } =
   Ok (made, { Schema.id; steps; max_context })
 ;;
 
-(* Whether the account is on and takes jobs. Each call of a client starts a
-   process here, so its account says how many run at once; an HTTP account says
-   how long a whole request may take. *)
 let takes_jobs ~providers (call : Schema.step_call) =
-  let takes (provider : Schema.provider) =
-    match Schema.exact_slot_kind_of_api_format provider.api_format with
-    | Exact_cli -> Option.is_some provider.max_concurrent
-    | Exact_http -> Option.is_some provider.exact_body_timeout_s
-  in
   List.exists
     (fun (provider : Schema.provider) ->
-       provider.enabled && String.equal provider.id call.account && takes provider)
+       String.equal provider.id call.account && Schema.takes_jobs provider)
     providers
 ;;
 

@@ -2668,104 +2668,35 @@ let runtime_resolved_toml =
    [runtime.services.codex.models.sol]\n\
    max-context = 400000\n"
 
-let test_runtime_raw_matches_loaded_config () =
+let test_runtime_without_a_body_deadline () =
   with_workspace @@ fun ~base_path ~config ->
-  Masc_test_deps.with_workspace base_path @@ fun () ->
   let saved = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved)
-    (fun () ->
-      let root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
-      mkdir_p root;
-      let config_path = Filename.concat root Config_dir_resolver.runtime_toml_filename in
-      let source model =
-        runtime_resolved_toml
-        ^ Printf.sprintf {|
+  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) @@ fun () ->
+  let config_path = Filename.concat base_path "runtime.toml" in
+  write_raw config_path
+    (runtime_resolved_toml
+     ^ {|
 [providers.rr_http]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:9/v1"
-[models.reader]
-api-name = %S
+[runtime.orders.http]
+steps = [{ service = "rr_http", model = "reader" }]
+[runtime.services.rr_http.models.reader]
 max-context = 32000
-[rr_http.reader]
-|} model
-      in
-      let original = source "first" in
-      write_raw config_path original;
-      ok_or_fail "load fixture" (Runtime.init_default ~config_path);
-      let open Yojson.Safe.Util in
-      let resolved = exec_ok ~config
-        {|{ runtimeResolved { runtimes { runtimeId exactBodyDeadlineMissing } } }|}
-      in
-      let missing =
-        resolved |> member "data" |> member "runtimeResolved" |> member "runtimes" |> to_list
-        |> List.filter_map (fun row ->
-          if row |> member "exactBodyDeadlineMissing" |> to_bool
-          then Some (row |> member "runtimeId" |> to_string)
-          else None)
-      in
-      Alcotest.(check (list string)) "only the HTTP slot lacks a body deadline"
-        [ "rr_http.reader" ] missing;
-      let matches () =
-        let raw = exec_ok ~config {|{ runtimeConfigRaw { matchesLoadedConfig } }|} in
-        raw |> member "data" |> member "runtimeConfigRaw" |> member "matchesLoadedConfig" |> to_bool
-      in
-      Alcotest.(check bool) "active source" true (matches ());
-      write_raw config_path ("# comment only\n" ^ original);
-      Alcotest.(check bool) "same declarations" true (matches ());
-      write_raw config_path (source "second");
-      Alcotest.(check bool) "same slot with a pending model change" false (matches ());
-      write_raw config_path "[runtime\n";
-      Alcotest.(check bool) "unreadable source" false (matches ()))
-
-let test_runtime_binding_tables () =
-  with_workspace @@ fun ~base_path ~config ->
-  Masc_test_deps.with_workspace base_path @@ fun () ->
-  let saved = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) @@ fun () ->
-  let root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
-  mkdir_p root;
-  let config_path = Filename.concat root Config_dir_resolver.runtime_toml_filename in
-  let source = runtime_resolved_toml ^ {|
-[models.panel-high]
-api-name = "panel"
-max-context = 200000
-[models.panel-max]
-api-name = "panel"
-max-context = 200000
-|} in
-  let shared = source ^ {|
-[rr_claude.panel]
-efforts = ["high", "max"]
-max-concurrent = 3
-|} in
-  write_raw config_path shared;
-  ok_or_fail "load separate models with a shared binding" (Runtime.init_default ~config_path);
-  let open Yojson.Safe.Util in
-  let rows = exec_ok ~config
-    {|{ runtimeResolved { runtimes { runtimeId modelTableId bindingTableKey } } }|}
-    |> member "data" |> member "runtimeResolved" |> member "runtimes" |> to_list in
-  let row id = List.find (fun r -> member "runtimeId" r |> to_string = id) rows in
-  List.iter (fun id ->
-    let r = row ("rr_claude." ^ id) in
-    Alcotest.(check string) "independent model table" id (member "modelTableId" r |> to_string);
-    Alcotest.(check string) "shared binding" "panel" (member "bindingTableKey" r |> to_string))
-    ["panel-high"; "panel-max"];
-  Alcotest.(check bool) "an order does not own an editable binding" true
-    (member "bindingTableKey" (row "rr_codex.sol") = `Null);
-  let matches () =
-    exec_ok ~config {|{ runtimeConfigRaw { matchesLoadedConfig } }|}
-    |> member "data" |> member "runtimeConfigRaw" |> member "matchesLoadedConfig" |> to_bool
-  in
-  Alcotest.(check bool) "the shared table is current" true (matches ());
-  write_raw config_path (source ^ {|
-[rr_claude.panel-high]
-effort = "high"
-max-concurrent = 3
-[rr_claude.panel-max]
-effort = "max"
-max-concurrent = 3
+tools-support = true
 |});
-  Alcotest.(check bool) "moving the bindings changes the editing target" false (matches ())
+  ok_or_fail "load fixture" (Runtime.init_default ~config_path);
+  let open Yojson.Safe.Util in
+  let missing =
+    exec_ok ~config {|{ runtimeResolved { runtimes { runtimeId exactBodyDeadlineMissing } } }|}
+    |> member "data" |> member "runtimeResolved" |> member "runtimes" |> to_list
+    |> List.filter_map (fun row ->
+      if row |> member "exactBodyDeadlineMissing" |> to_bool
+      then Some (row |> member "runtimeId" |> to_string)
+      else None)
+  in
+  Alcotest.(check (list string)) "only the HTTP slot lacks a body deadline"
+    [ "rr_http.reader" ] missing
 
 let test_runtime_resolved_review_model_catalog () =
   with_workspace @@ fun ~base_path ~config ->
@@ -2789,7 +2720,7 @@ effort = "low"
 
 [providers.http_missing]
 protocol = "messages-http"
-kind = "anthropic"
+catalog-provider = "claude"
 endpoint = "https://api.anthropic.com"
 credentials = { type = "env", key = "MASC_TEST_MISSING_REVIEW_KEY_XYZ" }
 
@@ -2803,6 +2734,7 @@ steps = [
   { service = "antigravity", model = "default", accounts = ["agy_rev"] },
   { service = "antigravity", model = "gemini-4-neon", accounts = ["agy_low"] },
   { service = "antigravity", model = "gemini-4-carbon-high", accounts = ["agy_low"] },
+  { service = "claude", model = "claude-opus-5-6", accounts = ["http_missing"] },
 ]
 
 [runtime.services.antigravity.models.gemini-4-neon-high]
@@ -2828,12 +2760,6 @@ max-context = 1048576
 
 [runtime.services.antigravity.models.gemini-4-carbon-high]
 max-context = 1048576
-
-[models.opus]
-api-name = "claude-opus-5-6"
-max-context = 1000000
-
-[http_missing.opus]
 |};
   ok_or_fail "load review catalog fixture" (Runtime.init_default ~config_path);
   let open Yojson.Safe.Util in
@@ -2889,7 +2815,7 @@ max-context = 1000000
     ~label:"gemini-4-neon low" ~effort:(Some "low") ~agy:true ~status:"ELIGIBLE";
   check_rm "agy_low.gemini-4-carbon-high" ~ready:true ~identity:"gemini-4-carbon"
     ~label:"gemini-4-carbon high" ~effort:(Some "high") ~agy:true ~status:"EFFORT_INVALID";
-  check_rm "http_missing.opus" ~ready:false ~identity:"claude-opus-5-6"
+  check_rm "http_missing.claude-opus-5-6" ~ready:false ~identity:"claude-opus-5-6"
     ~label:"claude-opus-5-6" ~effort:None ~agy:false ~status:"ELIGIBLE";
   let catalog = member "reviewModelCatalog" resolved in
   let family_ids =
@@ -14002,10 +13928,8 @@ let () =
             `Quick test_runtime_resolved_query
         ; test_case "the binding marked is-default is the default"
             `Quick test_runtime_resolved_is_default
-        ; test_case "raw declarations match the active catalogue before editing"
-            `Quick test_runtime_raw_matches_loaded_config
-        ; test_case "model tables and editable binding tables have separate identities"
-            `Quick test_runtime_binding_tables
+        ; test_case "only an HTTP slot can lack a body deadline"
+            `Quick test_runtime_without_a_body_deadline
         ; test_case "review model identity, labels, effort eligibility and readiness come from server catalog SSOT"
             `Quick test_runtime_resolved_review_model_catalog
         ] )

@@ -10,7 +10,7 @@ import { useModels } from './models-view'
 import { accountWords, toneOf } from './standing-words'
 import { useAreHeld } from './saving'
 import { ALL_EFFORTS, foundApart, howItThinks, isDescribedByHand, takesEffort, usesTools, type StepDraft, type Thinks } from './step-draft'
-import { effortWords, NO_EFFORT, readTokens, say, tokenText } from './words'
+import { EFFORT_NOT_TAKEN, effortWords, NO_EFFORT, readTokens, say, tokenText } from './words'
 
 /** The segment that leaves a value to the service. No effort is an empty text. */
 const UP_TO_SERVICE = ''
@@ -41,7 +41,7 @@ function EffortField({ draft, thinks, isApi, onChange }: FieldProps & { readonly
   if (efforts.length === 0) return null
   const label = say('추론 강도', 'Effort')
   const note = thinks.efforts
-    ? isTaken ? undefined : say('이 모델이 받지 않는 강도입니다. 다른 것을 고르세요.', 'This model does not take it. Choose another one.')
+    ? isTaken ? undefined : resolveCopy(EFFORT_NOT_TAKEN)
     : isApi
       ? say(
           '이 모델의 추론 강도를 모르는 계정이 있습니다. 고른 값을 그대로 보냅니다.',

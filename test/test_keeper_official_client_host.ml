@@ -302,7 +302,7 @@ let test_cancellation_records_terminal_raw_observation () =
 ;;
 
 let scoped_observation : Masc.Keeper_agent_result.tool_call_detail =
-  let hash text = Agent_core_sha256.(digest_string text |> to_hex) in
+  let hash text = Agent_core_sha256.digest_string text in
   { tool_name = "effect"; provider = "fixture"; execution_outcome = Tool_result.Ok
   ; typed_outcome = None; latency_ms = 1.; task_id = None; route_evidence = None
   ; input_fingerprint = Some (hash "same-input")
@@ -398,7 +398,7 @@ let test_scoped_boundary_error_stops_immediately () =
       let tool, terminal_error = one_dynamic_tool ~active ~runtime_label
         ~on_result_handoff:(fun ~invocation:_ ~content:_ ->
           Scope.Execution.observe execution ~target
-            { scoped_observation with input_fingerprint = Some "invalid-hash" })
+            { scoped_observation with tool_name = " " })
         ~on_tool_boundary:(fun ~tool_name ->
           Masc.Keeper_agent_run.For_testing.official_client_tool_boundary
             ~repetition_execution:(Some execution) ~tool_name)

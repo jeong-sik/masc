@@ -4,8 +4,8 @@
     progress or authorize stopping a turn. *)
 
 type io_fingerprints =
-  { input_fingerprint : string
-  ; output_fingerprint : string
+  { input_fingerprint : Agent_core_sha256.t
+  ; output_fingerprint : Agent_core_sha256.t
   }
 
 (** Stored semantic declarations require [base_path] and are recomputed from

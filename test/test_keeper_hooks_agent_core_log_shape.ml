@@ -28,7 +28,7 @@ let test_output_fingerprint_keeps_json_looking_text_opaque () =
         ~input:(`Assoc [ "value", `Int 1 ])
         ~output_text ()
     with
-    | Some fingerprints -> fingerprints.output_fingerprint
+    | Some fingerprints -> Agent_core_sha256.to_hex fingerprints.output_fingerprint
     | None -> fail "expected fingerprints"
   in
   check bool
@@ -46,7 +46,7 @@ let test_input_fingerprint_canonicalizes_typed_field_order () =
         ~input
         ~output_text:"opaque" ()
     with
-    | Some fingerprints -> fingerprints.input_fingerprint
+    | Some fingerprints -> Agent_core_sha256.to_hex fingerprints.input_fingerprint
     | None -> fail "expected fingerprints"
   in
   check string

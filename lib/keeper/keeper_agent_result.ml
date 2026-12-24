@@ -21,8 +21,8 @@ type tool_call_detail =
   ; latency_ms : float
   ; task_id : string option
   ; route_evidence : Yojson.Safe.t option
-  ; input_fingerprint : string option
-  ; output_fingerprint : string option
+  ; input_fingerprint : Agent_core_sha256.t option
+  ; output_fingerprint : Agent_core_sha256.t option
   }
 
 type operator_disposition =
@@ -48,12 +48,14 @@ let tool_call_detail_to_json (detail : tool_call_detail) =
   in
   let input_fingerprint_field =
     match detail.input_fingerprint with
-    | Some fingerprint -> [ ("input_fingerprint", `String fingerprint) ]
+    | Some fingerprint ->
+      [ ("input_fingerprint", `String (Agent_core_sha256.to_hex fingerprint)) ]
     | None -> []
   in
   let output_fingerprint_field =
     match detail.output_fingerprint with
-    | Some fingerprint -> [ ("output_fingerprint", `String fingerprint) ]
+    | Some fingerprint ->
+      [ ("output_fingerprint", `String (Agent_core_sha256.to_hex fingerprint)) ]
     | None -> []
   in
   `Assoc

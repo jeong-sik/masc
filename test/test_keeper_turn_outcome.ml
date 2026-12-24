@@ -483,7 +483,7 @@ let test_receipt_wait_ends_the_turn_on_a_checkpoint () =
     fail "a posted update stopped completing the turn"
   | Error error -> fail (Agent_core.Error.to_string error)
 
-let tool_call ?(input = Some "input") ?(output = Some "output") ?typed_outcome tool_name
+let tool_call ?typed_outcome tool_name
     : Masc.Keeper_agent_result.tool_call_detail =
   { tool_name
   ; provider = "test"
@@ -492,8 +492,8 @@ let tool_call ?(input = Some "input") ?(output = Some "output") ?typed_outcome t
   ; latency_ms = 1.
   ; task_id = None
   ; route_evidence = None
-  ; input_fingerprint = input
-  ; output_fingerprint = output
+  ; input_fingerprint = Some (Agent_core_sha256.digest_string "input")
+  ; output_fingerprint = Some (Agent_core_sha256.digest_string "output")
   }
 
 let digest tool_name input output_text =
@@ -501,7 +501,7 @@ let digest tool_name input output_text =
     Masc.Keeper_tool_progress_identity.digest_tool_io ~tool_name ~input ~output_text ()
   with
   | Some { Masc.Keeper_tool_progress_identity.input_fingerprint; output_fingerprint } ->
-    input_fingerprint, output_fingerprint
+    Agent_core_sha256.(to_hex input_fingerprint, to_hex output_fingerprint)
   | None -> fail "digest_tool_io refused the fixture"
 ;;
 
@@ -675,7 +675,8 @@ let test_history_memo_answers_a_purged_body_from_its_new_bytes () =
       Masc.Keeper_tool_progress_identity.digest_history_pairs history_memo
         [ { tool_name = "masc_status"; input; output_text = body } ]
     with
-    | [ Some { Masc.Keeper_tool_progress_identity.output_fingerprint; _ } ] -> output_fingerprint
+    | [ Some { Masc.Keeper_tool_progress_identity.output_fingerprint; _ } ] ->
+      Agent_core_sha256.to_hex output_fingerprint
     | _ -> fail "expected one fingerprinted history pair"
   in
   let live body =
@@ -685,7 +686,8 @@ let test_history_memo_answers_a_purged_body_from_its_new_bytes () =
         ~input
         ~output_text:body ()
     with
-    | Some { Masc.Keeper_tool_progress_identity.output_fingerprint; _ } -> output_fingerprint
+    | Some { Masc.Keeper_tool_progress_identity.output_fingerprint; _ } ->
+      Agent_core_sha256.to_hex output_fingerprint
     | None -> fail "digest_tool_io refused the fixture"
   in
   let body = "{\"ok\":true,\"rows\":3}" in

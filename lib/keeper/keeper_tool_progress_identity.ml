@@ -1,8 +1,8 @@
 (** Opaque tool I/O fingerprints for observability. *)
 
 type io_fingerprints =
-  { input_fingerprint : string
-  ; output_fingerprint : string
+  { input_fingerprint : Agent_core_sha256.t
+  ; output_fingerprint : Agent_core_sha256.t
   }
 
 let sort_json_fields fields =
@@ -19,10 +19,8 @@ let rec normalize_json = function
   | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _) as json -> json
 ;;
 
-let sha256_hex raw = Agent_core_sha256.(digest_string raw |> to_hex)
-
 let digest_json json =
-  json |> normalize_json |> Yojson.Safe.to_string |> sha256_hex
+  Agent_core_sha256.digest_string (Yojson.Safe.to_string (normalize_json json))
 ;;
 
 let redacted_input input =
@@ -204,7 +202,7 @@ let inline_output_fingerprint value =
       |> Safe_ops.sanitize_text_utf8
       |> Observability_redact.redact_preview ~max_len:4000
     in
-    Some (sha256_hex text)
+    Some (Agent_core_sha256.digest_string text)
 ;;
 
 let evidence_fingerprint = function

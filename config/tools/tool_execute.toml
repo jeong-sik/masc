@@ -9,7 +9,10 @@ the path jail.
 Effects: intent=auto, the default, asks for no effect permission and is not a \
 dry run: where the Gate already allows this Keeper, a write persists. An \
 observation-only run returns its real exit status and output, failed writes \
-included. \
+included. It cannot open a socket, so a command that hides its network error \
+can end with exit 0 and an empty answer. refused_socket_calls in \
+shim_execution_evidence counts the refused calls; without it, none was \
+recorded. \
 Use intent=request_effect when the command needs persistent writes or network \
 effects; the configured Gate decides before it runs. A nonzero exit alone is \
 not a permission request.

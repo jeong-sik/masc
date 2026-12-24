@@ -86,6 +86,10 @@ let stub_main () =
     | "recorded" | "recorded-long" | "timed-out-long" ->
         Exec_ssh_protocol.render_trailer
           ~execution_receipt:{ mode = request.mode; boundary = Sandbox_applied } trailer
+    | "refused-sockets" ->
+        Exec_ssh_protocol.render_trailer
+          ~execution_receipt:{ mode = request.mode; boundary = Sandbox_applied }
+          { trailer with observed_syscalls = [41; 41] }
     | "missing" -> Exec_ssh_protocol.render_trailer trailer
     | "shim-refused-missing" -> Exec_ssh_protocol.render_trailer trailer
     | "shim-refused-recorded" ->
@@ -263,6 +267,19 @@ let test_observe_result_is_reused_by_actual_owner () =
        (field "shim_execution_evidence" payload));
   check (list string) "completed Observe was not dispatched again as Effect" ["observe"]
     (List.map (text "mode") (requests ()))
+
+(* The program can hide its network error and exit 0, so the refused calls are
+   what tells the Keeper why the answer is empty. A receipt that recorded none
+   does not claim there were none. *)
+let test_refused_socket_calls_reach_the_model () =
+  List.iter (fun (response_kind, refused) ->
+    with_workspace ~private_home:true ~response_kind @@ fun execute _requests _run _base_path ->
+    let (payload, _) as result = execute ~always_allow:false ["git"; "status"] in
+    assert_payload ~ordinal:1 ~exit_code:0 result;
+    check (option int) (response_kind ^ ": the model reads what was recorded") refused
+      (single_receipt payload |> field "outcome" |> field "refused_socket_calls"
+       |> Yojson.Safe.Util.to_int_option))
+    ["refused-sockets", Some 2; "recorded", None]
 
 let test_unavailable_receipt_does_not_erase_process_result () =
   List.iter (fun (response_kind, reason) ->
@@ -694,6 +711,7 @@ let () =
       test_case "a relative path is read from the folder on the endpoint" `Quick test_a_relative_path_is_read_from_the_endpoint_folder;
       test_case "an observed run reads a relative path the same way" `Quick test_an_observed_run_reads_a_relative_path_the_same_way;
       test_case "Observe result is reused without Effect redispatch" `Quick test_observe_result_is_reused_by_actual_owner;
+      test_case "refused socket calls reach the model" `Quick test_refused_socket_calls_reach_the_model;
       test_case "missing and malformed receipts preserve exit and streams" `Quick test_unavailable_receipt_does_not_erase_process_result;
       test_case "boxed observation publishes no unapproved content" `Quick test_box_observation_stream_hides_unapproved_content;
       test_case "cancelled boxed observation closes unknown" `Quick test_cancelled_box_observation_closes_unknown;

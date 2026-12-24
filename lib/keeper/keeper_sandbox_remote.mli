@@ -426,6 +426,12 @@ type execution_observation =
   | Execution_unavailable of receipt_unavailable
 
 val execution_observation_to_yojson : execution_observation -> Yojson.Safe.t
+(** The receipt as a tool result and the tool-call ledger show it.
+    [outcome.refused_socket_calls] counts the calls the box refused and
+    recorded because they make a socket, or an io_uring that could make one.
+    With none recorded the field is absent, which does not prove that none
+    was refused: a [Guest_local] run, an older shim and a kernel without
+    seccomp user notifications refuse without recording. *)
 
 (** Internal preparation/ownership port shared by the interactive runner.
     A prepared request is bound to its endpoint; its carrier, payload argv,

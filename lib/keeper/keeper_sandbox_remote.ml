@@ -1270,13 +1270,21 @@ let execution_observation_to_yojson = function
       ([ "status", `String "unavailable"; "reason", `String (receipt_unavailable_name reason) ] @ detail)
   | Execution_observed (receipt, outcome) ->
     let optional_int = function None -> `Null | Some value -> `Int value in
+    (* An empty list is left out, not shown as zero: a shim that cannot record
+       refused calls sends the same list as a run that made none. *)
+    let refused_socket_calls =
+      match outcome.observed_syscalls with
+      | [] -> []
+      | _ :: _ as calls -> ["refused_socket_calls", `Int (List.length calls)]
+    in
     `Assoc
       ["status", `String "observed";
        "receipt", Exec_ssh_protocol.execution_receipt_to_yojson receipt;
        "outcome", `Assoc
-         ["exit", optional_int outcome.exit; "signal", optional_int outcome.signal;
-          "timed_out", `Bool outcome.timed_out;
-          "shim_error", `Bool (Option.is_some outcome.shim_error)]]
+         (["exit", optional_int outcome.exit; "signal", optional_int outcome.signal;
+           "timed_out", `Bool outcome.timed_out;
+           "shim_error", `Bool (Option.is_some outcome.shim_error)]
+          @ refused_socket_calls)]
 ;;
 
 (* A shim refusal and a child exit both may lack the optional receipt, but

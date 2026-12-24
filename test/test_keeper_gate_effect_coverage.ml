@@ -545,10 +545,9 @@ let test_auto_judge_allows_speak_as_local_output_without_a_judge () =
 ;;
 
 (* Task-635 (#26058) narrow gap, owner-conditioned, then owner-narrowed:
-   review 5192723206 — until a path can observe attempts AFTER "A"
-   (SECCOMP_RET_USER_NOTIF / audit logs), every [Observed_refused] keeps
-   the judge: the setup channel can only report the box failing to apply,
-   never the payload being blocked, so no refusal kind stands in for the
+   review 5192723206 — every [Observed_refused] keeps the judge under every
+   network mode: the program never started, so a refusal says nothing about
+   what it would have reached, and no refusal kind stands in for the
    route the boundary forecloses. [Observation_unavailable] also always
    defers: silence about what a box would have reached says nothing about
    what it would have touched (a plain filesystem write inside the
@@ -605,12 +604,11 @@ let with_network_probe_workspace f =
 
 let test_observed_refused_still_defers_without_network_isolation () =
   with_clean_gate_runtime @@ fun () ->
-  (* The owner's narrowing (review 5192723206): the setup channel can
-     only report the box failing to apply — even a socket-rule refusal
-     says "the filter never engaged", so no refusal kind may stand in
-     for the route the boundary forecloses. Every refusal keeps the
-     judge until a path can observe attempts after "A"
-     (SECCOMP_RET_USER_NOTIF / audit logs, separate PR). *)
+  (* The owner's narrowing (review 5192723206): in every refusal kind the
+     program never started — even a socket-rule refusal says "the filter
+     never engaged", not that a call was blocked — so no refusal kind may
+     stand in for the route the boundary forecloses. Every refusal keeps
+     the judge. *)
   List.iter
     (fun refusal_kind ->
        with_clean_gate_runtime @@ fun () ->

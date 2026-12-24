@@ -8,7 +8,6 @@ let has_quit cmds =
   List.exists
     (function
       | Cmd.Quit _ -> true
-      | Cmd.Batch _
       | Cmd.Http_get _
       | Cmd.Http_post _
       | Cmd.Http_put _ | Cmd.Http_delete _
@@ -23,7 +22,7 @@ let has_quit cmds =
       | Cmd.Start_local_server
       | Cmd.Restart_tui ->
           false)
-    (Cmd.flatten cmds)
+    cmds
 
 (* 6. Keymap actions & all 27 Slash commands *)
 let test_keymap_and_slash_commands () =
@@ -211,7 +210,7 @@ let test_music_command () =
     let _, cmds =
       Update.step ~now:t0 model (Msg.Key_event (key Keymap.Input.Enter))
     in
-    Cmd.flatten cmds
+    cmds
   in
   let requests_workbench model =
     List.exists
@@ -383,7 +382,7 @@ let test_slash_popup_keeps_draft_arguments () =
         | Cmd.Http_post { req = Cmd.Post_keeper_directive { keeper; _ }; _ } ->
             Some (keeper, `Directive)
         | _ -> None)
-      (Cmd.flatten cmds)
+      cmds
   in
   let text = "/tools\tfu" in
   let completed, _ =
@@ -468,7 +467,7 @@ let test_slash_popup_navigation_stays_with_its_query () =
         | Cmd.Http_post { req = Cmd.Post_keeper_lifecycle { keeper; op; _ }; _ } ->
             Some (keeper, op)
         | _ -> None)
-      (Cmd.flatten cmds)
+      cmds
   in
   List.iter
     (fun (text, cursor, expected) ->
@@ -534,7 +533,7 @@ let test_slash_popup_navigation_stays_with_its_query () =
       Alcotest.(check bool) "Enter still opens the written /music command" true
         (List.exists
            (function Cmd.Open_terminal_program Cmd.Music_workbench -> true | _ -> false)
-           (Cmd.flatten cmds));
+           cmds);
       Alcotest.(check int) "The command emits no Keeper lifecycle action" 0
         (List.length (lifecycle cmds)))
     [ (Keymap.Input.Home, 0); (Keymap.Input.End, 6) ]
@@ -653,7 +652,7 @@ let test_hidden_score_command () =
         | Cmd.Open_terminal_program (Cmd.Score_view { sources; index }) ->
             Some (sources, index)
         | _ -> None)
-      (Cmd.flatten cmds)
+      cmds
   in
   let newest_first = [ "three"; "two"; "one" ] in
   Alcotest.(check (list (pair (list string) int)))
@@ -669,11 +668,11 @@ let test_hidden_score_command () =
   in
   let past_end, past_end_cmds = run viewing "/score 4" in
   Alcotest.(check int) "/score past the last block requests nothing" 0
-    (List.length (Cmd.flatten past_end_cmds));
+    (List.length past_end_cmds);
   Alcotest.(check bool) "/score past the last block warns" true (warned past_end);
   let nowhere, nowhere_cmds = run base "/score" in
   Alcotest.(check int) "/score without an open conversation requests nothing" 0
-    (List.length (Cmd.flatten nowhere_cmds));
+    (List.length nowhere_cmds);
   Alcotest.(check bool) "/score without an open conversation warns" true
     (warned nowhere);
   let focused : Model.t =

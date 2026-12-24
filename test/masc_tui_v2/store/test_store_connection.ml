@@ -137,7 +137,6 @@ let test_three_channel_separation () =
         | Cmd.Http_post { req; _ } ->
             String.equal (Cmd.post_request_path req)
               Wire_approvals.keeper_tool_approval_path
-        | Cmd.Batch _
         | Cmd.Http_get _
         | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _
@@ -171,7 +170,6 @@ let test_three_channel_separation () =
         | Cmd.Http_post { req; _ } ->
             String.equal (Cmd.post_request_path req)
               Wire_approvals.keeper_ask_answer_path
-        | Cmd.Batch _
         | Cmd.Http_get _
         | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _
@@ -412,7 +410,7 @@ let test_exact_settlement_releases_last_attention_selection () =
     let next, cmds = Update.execute_action ~now:t2 m Keymap.Fast_approve_top in
     let ids = List.filter_map (function
       | Cmd.Http_post { req = Cmd.Post_tool_approval { approval_id; _ }; _ } -> Some approval_id
-      | _ -> None) (Cmd.flatten cmds) in
+      | _ -> None) cmds in
     next, ids in
   let select index (m : Model.t) =
     { m with attention = Attention.select_triage_index index m.attention } in
@@ -922,7 +920,6 @@ let test_workspace_mismatch_recovery () =
       (function
         | Cmd.Update_workspace_guard { instance_id = Some "inst-2"; _ } -> true
         | Cmd.Update_workspace_guard { instance_id = Some _ | None; _ }
-        | Cmd.Batch _
         | Cmd.Http_get _
         | Cmd.Http_post _
         | Cmd.Http_put _ | Cmd.Http_delete _
@@ -1278,7 +1275,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
     Alcotest.(check bool) (label ^ ": Cancel_memory_diagram emitted") true
       (List.exists
          (function Cmd.Cancel_memory_diagram -> true | _ -> false)
-         (Cmd.flatten cmds));
+         cmds);
     Alcotest.(check bool) (label ^ ": pending_wiki_edit_slug cleared") true
       (Option.is_none m.knowledge.pending_wiki_edit_slug);
     Alcotest.(check bool) (label ^ ": pending_artifact_revision cleared") true
@@ -1401,7 +1398,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
   Alcotest.(check bool) "Esc clears orphaned Inline_action overlay" true
     (Option.is_none m_orphan_esc.nav.overlay);
   let quit_emitted cmds =
-    List.exists (function Cmd.Quit _ -> true | _ -> false) (Cmd.flatten cmds)
+    List.exists (function Cmd.Quit _ -> true | _ -> false) cmds
   in
   let m_orphan_quit, cmds_orphan_quit =
     Update.step ~now:t0 m_orphan (char_key ~ctrl:true "q")
@@ -1503,13 +1500,13 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
           (function
             | Cmd.Http_post { req = Cmd.Post_board_comment _; _ } -> true
             | _ -> false)
-          (Cmd.flatten cmds_sub1)));
+          cmds_sub1));
   (* Second Enter while submitting -> NO duplicate POST *)
   let m_sub2, cmds_sub2 =
     Update.step ~now:t0 m_sub1 (key Keymap.Input.Enter)
   in
   Alcotest.(check int) "second Enter while submitting emits 0 commands" 0
-    (List.length (Cmd.flatten cmds_sub2));
+    (List.length cmds_sub2);
   (* Background Reply_action_ack (Ok & Error, for_modal=None or mismatched) while
      Board_comment is submitting MUST NOT close or unlock it! *)
   let m_sub_bg_ok, _ =
@@ -1741,7 +1738,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
              } ->
              c.last_seq = 5 && c.next_offset = 100
          | _ -> false)
-       (Cmd.flatten cmds_cut1));
+       cmds_cut1);
   let m_cut2, cmds_cut2 =
     Update.step ~now:t0 m_cut1
       (Msg.Http_reply
@@ -1758,7 +1755,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
          })
   in
   Alcotest.(check int) "repeated cursor stops HTTP loop (0 cmds)" 0
-    (List.length (Cmd.flatten cmds_cut2));
+    (List.length cmds_cut2);
   Alcotest.(check bool) "repeated cursor marks slot Failed non-retryable" true
     (match
        Fleet_transcript_view.cut_reply_for ~keeper:"alpha" ~operation_id:"op-loop"

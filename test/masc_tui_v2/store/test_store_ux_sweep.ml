@@ -15,7 +15,7 @@ let test_ux_sweep_12_fixes () =
     mk_key ~ctrl ~alt ~shift (Keymap.Input.Char c)
   in
   let has_cmd pred cmds =
-    List.exists pred (Cmd.flatten cmds)
+    List.exists pred cmds
   in
   let ws_id : Wire_common.workspace_identity =
     {
@@ -197,7 +197,7 @@ let test_ux_sweep_12_fixes () =
     (Option.is_none (Fast_approval_strip.fast_approval_strip_item m_p2_inflight));
   let _, cmds_inflight_y = step m_p2_inflight (char_k ~shift:true "Y") in
   Alcotest.(check int) "Item 1: Y on in-flight row 2 never approves row 0" 0
-    (List.length (Cmd.flatten cmds_inflight_y));
+    (List.length cmds_inflight_y);
 
   (* === 2. Chat Composer PgUp/PgDn scrolling with draft & cursor preserved === *)
   let chat_msgs =
@@ -465,7 +465,7 @@ let test_ux_sweep_12_fixes () =
     (Work_store.equal_goal_phase_filter m_f1.work.goal_phase_filter
        Work_store.Goal_filter_active
      && List.length (Work_store.filtered_goals m_f1.work) = 1
-     && List.length (Cmd.flatten cmds_f1) = 0);
+     && List.length cmds_f1 = 0);
   let m_f2, _ = step m_f1 (char_k " ") in
   Alcotest.(check bool) "Item 6: 2nd Space filters to Verifying" true
     (Work_store.equal_goal_phase_filter m_f2.work.goal_phase_filter
@@ -610,27 +610,27 @@ let test_ux_sweep_12_fixes () =
   let m_vd_done_x, cmds_vdx = step m_vd_done (char_k "x") in
   Alcotest.(check bool) "Item 9: 'a' on approved verification blocked locally (0 POSTs)"
     true
-    (Option.is_some m_vd_done_a.toast && List.length (Cmd.flatten cmds_vda) = 0);
+    (Option.is_some m_vd_done_a.toast && List.length cmds_vda = 0);
   Alcotest.(check bool) "Item 9: 'x' on approved verification blocked locally (no modal)"
     true
-    (Option.is_none m_vd_done_x.nav.overlay && List.length (Cmd.flatten cmds_vdx) = 0);
+    (Option.is_none m_vd_done_x.nav.overlay && List.length cmds_vdx = 0);
   (* 9b. Goal 'c' on Paused / Completed emits 0 POSTs *)
   let m_gd_paused, _ =
     Nav_jump.jump_to_goal ~zoomed:true m_work "g-paused"
   in
   let m_gp_c, cmds_gpc = step m_gd_paused (char_k "c") in
   Alcotest.(check bool) "Item 9: 'c' on Paused goal blocked locally (0 POSTs)" true
-    (Option.is_some m_gp_c.toast && List.length (Cmd.flatten cmds_gpc) = 0);
+    (Option.is_some m_gp_c.toast && List.length cmds_gpc = 0);
   (* 9c. Goal 'x' on Paused opens Goal_drop modal and submits non-empty note *)
   let m_gp_x, cmds_gpx = step m_gd_paused (char_k "x") in
   Alcotest.(check bool) "Item 9: 'x' on Paused goal opens Goal_drop modal (0 immediate POSTs)"
     true
     (Option.equal Nav.equal_overlay m_gp_x.nav.overlay
        (Some (Nav.Inline_action (Nav.Goal_drop "g-paused")))
-     && List.length (Cmd.flatten cmds_gpx) = 0);
+     && List.length cmds_gpx = 0);
   let m_gp_empty_err, cmds_gp_empty = step m_gp_x (mk_key Keymap.Input.Enter) in
   Alcotest.(check bool) "Item 9: Goal_drop refuses blank note" true
-    (List.length (Cmd.flatten cmds_gp_empty) = 0
+    (List.length cmds_gp_empty = 0
      && match m_gp_empty_err.inline_modal with
         | Some md -> Option.is_some md.error
         | None -> false);
@@ -1055,7 +1055,7 @@ let test_ux_sweep_12_fixes () =
     "Finding #1: Composer PgDn on Knowledge > Board never moves selection or fires fetches"
     true
     (m_comp_nc_dn.knowledge.selected_index = 0
-     && List.length (Cmd.flatten cmds_nc_dn) = 0
+     && List.length cmds_nc_dn = 0
      && Drafts.is_focused m_comp_nc_dn.drafts
      && String.equal (Drafts.current_draft m_comp_nc_dn.drafts).text "keep me");
   let m_comp_compact_k =
@@ -1072,7 +1072,7 @@ let test_ux_sweep_12_fixes () =
   Alcotest.(check bool)
     "Finding #1: Compact unzoomed Keepers > Chat (1 pane) PgUp never scrolls hidden chat"
     true
-    (m_comp_ck_up.fleet.chat_scroll_offset = 0 && List.length (Cmd.flatten cmds_ck_up) = 0);
+    (m_comp_ck_up.fleet.chat_scroll_offset = 0 && List.length cmds_ck_up = 0);
 
   (* Finding #2: Reply_board_feed auto-fetches selected post; non-retryable 404 prevents refetch *)
   let m_board_cold =
@@ -1362,7 +1362,7 @@ let test_ux_sweep_12_fixes () =
   let comment, _ = step comment (mk_key Keymap.Input.Page_down) in
   Alcotest.(check bool) "thread reader scrolls its full comment without sending"
     true
-    (List.is_empty (Cmd.flatten switch_cmds)
+    (List.is_empty switch_cmds
      && comment.knowledge.thread_comment_scroll > 0
      && Int.equal post.knowledge.detail_scroll_offset
           comment.knowledge.detail_scroll_offset);

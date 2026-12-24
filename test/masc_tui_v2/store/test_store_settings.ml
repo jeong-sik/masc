@@ -224,7 +224,6 @@ let test_round1_settings_and_overlay_transitions () =
         | Cmd.Http_get { req; _ } ->
             String.equal (Cmd.get_request_path req)
               (Wire_config.config_schema_path Wire_config.Target_runtime)
-        | Cmd.Batch _
         | Cmd.Http_post _
         | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _
@@ -239,7 +238,7 @@ let test_round1_settings_and_overlay_transitions () =
         | Cmd.Restart_tui
         | Cmd.Quit _ ->
             false)
-      (Cmd.flatten cmds_set)
+      cmds_set
   in
   Alcotest.(check bool) "global Settings fetches runtime schema" true
     fetches_runtime_schema;
@@ -1113,7 +1112,7 @@ let suites =
                     | Cmd.Http_post { req = Cmd.Post_tui_preference ch; _ } ->
                         pred ch
                     | _ -> false)
-                  (Cmd.flatten cmds)
+                  cmds
               in
               let m_r, cmds_r =
                 Update.step ~now:t1 m_set
@@ -1218,7 +1217,7 @@ let suites =
               let has_any_http_post cmds =
                 List.exists
                   (function Cmd.Http_post _ -> true | _ -> false)
-                  (Cmd.flatten cmds)
+                  cmds
               in
               let m_sp_theme, cmds_sp_theme =
                 Update.step ~now:t1 m_set (Msg.Key_event (char_key " "))
@@ -1481,7 +1480,7 @@ let suites =
                         } ->
                         Int.equal r want_rev
                     | _ -> false)
-                  (Cmd.flatten cmds)
+                  cmds
               in
               let m_art =
                 {
@@ -1599,7 +1598,7 @@ let suites =
                    (function
                      | Cmd.Http_get { req = Cmd.Get_config_schema _; _ } -> true
                      | _ -> false)
-                   (Cmd.flatten cmds2));
+                   cmds2);
               let m3, _ =
                 Update.step ~now:t2 m2
                   (Msg.Http_reply

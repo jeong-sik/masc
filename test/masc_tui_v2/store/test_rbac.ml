@@ -23,7 +23,7 @@ let char_key ?(mods = Keymap.Input.no_mods) s : Keymap.Input.key_event =
 let key_of ?(mods = Keymap.Input.no_mods) key : Keymap.Input.key_event =
   { key; mods }
 
-let has_cmd pred cmds = List.exists pred (Cmd.flatten cmds)
+let has_cmd pred cmds = List.exists pred cmds
 
 let has_get_req pred cmds =
   has_cmd
@@ -870,7 +870,7 @@ let submit_personal_keeper m =
     Update.step ~now:t1 m (Msg.Key_event (key_of Keymap.Input.Enter))
   in
   let posts =
-    Cmd.flatten commands
+    commands
     |> List.filter_map (function
         | Cmd.Http_post { req; _ } -> Some req
         | _ -> None)
@@ -1524,7 +1524,7 @@ let test_own_login_in_account_overlay () =
         | Cmd.Http_post { req = (Cmd.Post_setup_login_cancel _ as req); _ } ->
             Some (Cmd.post_request_path req)
         | _ -> None)
-      (Cmd.flatten cmds)
+      cmds
   in
   Alcotest.(check (list string)) "[L] reads where the login is"
     [ "/api/v1/setup/accounts/login/own-1" ]
@@ -1553,7 +1553,7 @@ let test_own_login_in_account_overlay () =
     (routes acknowledged);
   let stale, stale_cmds = cancel_reply ~login_id:"own-0" (Ok ()) in
   Alcotest.(check bool) "the cancel of an earlier login does not settle this one" true
-    (stale.runtime.setup_login_input_ready && Cmd.flatten stale_cmds = []);
+    (stale.runtime.setup_login_input_ready && stale_cmds = []);
   let input, _ =
     Nav_forms.open_inline_modal running (Nav.Setup_login_input_form { login_id = "own-1" })
   in

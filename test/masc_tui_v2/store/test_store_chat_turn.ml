@@ -336,7 +336,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
        (function
          | Cmd.Http_post { req = Cmd.Post_keeper_turn_interrupt _; _ } -> true
          | _ -> false)
-       (Cmd.flatten cmds_m0_esc));
+       cmds_m0_esc);
   (* 2. Submitting a follow-up while autonomous turn runs queues the message,
      requests fresh Get_keeper_turns on Accepted_queued, and keeps the running
      turn visible ahead of the queued message. *)
@@ -357,7 +357,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
        (function
          | Cmd.Http_post { req = Cmd.Post_keeper_turn_interrupt _; _ } -> true
          | _ -> false)
-       (Cmd.flatten sending_esc_cmds));
+       sending_esc_cmds);
   let sending_maintenance =
     {
       m1 with
@@ -377,7 +377,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
        (function
          | Cmd.Http_post { req = Cmd.Post_keeper_turn_interrupt _; _ } -> true
          | _ -> false)
-       (Cmd.flatten maintenance_cmds));
+       maintenance_cmds);
   let tx_q =
     match Drafts.active_tx_for_keeper ~keeper m1.drafts with
     | Some tx -> tx
@@ -408,7 +408,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
        (function
          | Cmd.Http_get { req = Cmd.Get_keeper_turns; _ } -> true
          | _ -> false)
-       (Cmd.flatten cmds_acc));
+       cmds_acc);
   let phase2 = Chat_live_phase.live_chat_phase ~model:m2 ~keeper in
   Alcotest.(check bool)
     "queued follow-up behind active turn keeps Phase_turn_running with queued_count=1"
@@ -431,7 +431,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
        (function
          | Cmd.Http_post { req = Cmd.Post_keeper_turn_interrupt _; _ } -> true
          | _ -> false)
-       (Cmd.flatten cmds_m2_esc));
+       cmds_m2_esc);
   Alcotest.(check bool) "Esc preserves the queued follow-up" true
     (match Drafts.active_tx_for_keeper ~keeper m2_esc.drafts with
     | Some tx -> Drafts.equal_tx_state tx.state Drafts.Queued
@@ -506,7 +506,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
            when String.equal k keeper ->
              true
          | _ -> false)
-       (Cmd.flatten cmds_int));
+       cmds_int);
   Alcotest.(check bool) "Ctrl+X transitions observed turn into Phase_interrupting"
     true
     (Chat_live_phase.equal_live_chat_phase
@@ -525,7 +525,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
        (function
          | Cmd.Http_post { req = Cmd.Post_keeper_turn_interrupt _; _ } -> true
          | _ -> false)
-       (Cmd.flatten cmds_int_dup));
+       cmds_int_dup);
   (* 4b. Maintenance turns cannot be interrupted via Ctrl+X. *)
   let maint_turn =
     { active_turn_no_tail with lane = Wire_keeper_turns.Lane_maintenance }
@@ -546,7 +546,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
        (function
          | Cmd.Http_post { req = Cmd.Post_keeper_turn_interrupt _; _ } -> true
          | _ -> false)
-       (Cmd.flatten cmds_maint));
+       cmds_maint);
   (* 5. Roster refresh (apply_keepers with active_turn = None) preserves overlaid
      active_turn from fleet.turns and reflects it in keeper_live_state/counts. *)
   let roster_row : Wire_keepers_roster.keeper_summary =
@@ -617,7 +617,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
        (function
          | Cmd.Http_get { req = Cmd.Get_keeper_turns; _ } -> true
          | _ -> false)
-       (Cmd.flatten cmds_sse_same));
+       cmds_sse_same);
   let _, cmds_sse_other =
     Update.step ~now:t1 m_work_dive
       (Msg.Sse_event
@@ -641,7 +641,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
        (function
          | Cmd.Http_get { req = Cmd.Get_keeper_turns; _ } -> true
          | _ -> false)
-       (Cmd.flatten cmds_sse_other));
+       cmds_sse_other);
   let m_queue =
     { m0 with
       drafts = Drafts.set_active_keeper keeper m0.drafts;
@@ -664,7 +664,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
                  { cursor = None; decoded = Wire_observer.Event event };
            })
     in
-    Cmd.flatten cmds
+    cmds
   in
   let queue_fetches_turns keeper =
     queue_event (Wire_observer.Keeper_turn_changed { keeper; preview_only = true })
@@ -805,7 +805,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
        (function
          | Cmd.Http_get { req = Cmd.Get_keeper_turns; _ } -> true
          | _ -> false)
-       (Cmd.flatten cmds_acc_run));
+       cmds_acc_run);
   let m_orphan_modal =
     {
       m0 with
@@ -904,7 +904,7 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let has_fleet_read cmds =
     List.exists
       (function Cmd.Http_get { req = Cmd.Get_keeper_turns; _ } -> true | _ -> false)
-      (Cmd.flatten cmds)
+      cmds
   in
   let a = row ~keeper_name:keeper ~token:"first-owner" ~ref_id:"trace#1"
       ~revision:8 ~text:"earlier response" in
@@ -955,7 +955,7 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
         (not (has_fleet_read commands) && invalidated.fleet.turns_refresh_queued);
       let awaiting, followup = reply_step invalidated [ a; other ] in
       let read_count =
-        Cmd.flatten followup
+        followup
         |> List.filter (function Cmd.Http_get { req = Cmd.Get_keeper_turns; _ } -> true
                               | _ -> false)
         |> List.length
@@ -1197,7 +1197,7 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
         | Cmd.Http_post { req = Cmd.Post_keeper_turn_interrupt { target; _ }; _ } ->
             Some target
         | _ -> None)
-      (Cmd.flatten interrupt_cmds)
+      interrupt_cmds
     with
     | Some target -> target
     | None -> Alcotest.fail "expected an operation interrupt"
@@ -1300,7 +1300,7 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
          | Cmd.Http_get { req = Cmd.Get_chat_history { keeper = name; _ }; _ } ->
              String.equal name keeper
          | _ -> false)
-       (Cmd.flatten completion_cmds));
+       completion_cmds);
   let escaped, cmds =
     Update.step ~now:t2 m_esc_int (Msg.Key_event (key Keymap.Input.Escape))
   in
@@ -1312,7 +1312,7 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
        (function
          | Cmd.Http_post { req = Cmd.Post_keeper_turn_interrupt _; _ } -> true
          | _ -> false)
-       (Cmd.flatten cmds));
+       cmds);
   let m_submitted, _ =
     Update.execute_action ~now:t2
       { m_esc_int with drafts = Drafts.insert_text "next request" m_esc_int.drafts }
@@ -1362,7 +1362,7 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
              { req = Cmd.Post_keeper_turn_interrupt { target = `Operation_id id; _ }; _ } ->
              String.equal id new_request_id
          | _ -> false)
-       (Cmd.flatten second_cmds));
+       second_cmds);
   let m_after_old_receipt, _ =
     reply_to target
       (Ok

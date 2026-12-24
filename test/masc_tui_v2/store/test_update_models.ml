@@ -17,9 +17,7 @@ let on_screen ?(auth_session = Rbac.admin_session) () =
     freshness = { m.freshness with last_wall_unix = Fixture.now };
   }
 
-let step msg m =
-  let m, cmds = Update.step ~now m msg in
-  (m, Cmd.flatten cmds)
+let step msg m = Update.step ~now m msg
 
 let reply answer (m : Model.t) = step (Msg.Http_reply { epoch = m.epoch; reply = answer }) m
 let settings_come settings = reply (Msg.Reply_model_settings (Ok settings))
@@ -80,7 +78,7 @@ let saved revision =
 let test_opening_reads_the_settings () =
   let asked auth_session =
     reads
-      (Cmd.flatten (View_fetches.fetches_for_current_view (on_screen ~auth_session ())))
+      (View_fetches.fetches_for_current_view (on_screen ~auth_session ()))
   in
   Alcotest.(check int) "an operator's screen reads them once" 1 (asked Rbac.admin_session);
   Alcotest.(check int) "nobody else asks for them" 0 (asked Rbac.worker_session)
@@ -130,7 +128,7 @@ let test_a_notice () =
   Alcotest.(check int) "a hidden one does not" 0 (reads cmds);
   let back = { hidden with nav = { hidden.nav with workspace = Nav.Runtime } } in
   Alcotest.(check int) "but it does when it is opened again" 1
-    (reads (Cmd.flatten (View_fetches.fetches_for_current_view back)))
+    (reads (View_fetches.fetches_for_current_view back))
 
 (* The Keepers listed to be moved, when that list is in front. *)
 let listed (m : Model.t) =

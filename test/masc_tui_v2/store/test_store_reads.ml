@@ -135,7 +135,7 @@ let test_failure_is_asked_again_for_a_new_question () =
       (function
         | Cmd.Http_get { req = Cmd.Get_keeper_sandbox { keeper }; _ } ->
             String.equal keeper "beta"
-        | Cmd.Http_get _ | Cmd.Batch _ | Cmd.Http_post _ | Cmd.Http_put _ | Cmd.Http_delete _
+        | Cmd.Http_get _ | Cmd.Http_post _ | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _ | Cmd.Sync_streams _
         | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _ | Cmd.Voice_cmd _
@@ -145,7 +145,7 @@ let test_failure_is_asked_again_for_a_new_question () =
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _ | Cmd.Start_local_server
         | Cmd.Restart_tui | Cmd.Quit _ ->
             false)
-      (Cmd.flatten (View_fetches.fetches_for_current_view beta))
+      (View_fetches.fetches_for_current_view beta)
   in
   Alcotest.(check bool) "a keeper's sandbox is asked after another 400" true
     asks_beta
@@ -211,7 +211,7 @@ let test_answers_land_on_their_own_target () =
         | Cmd.Http_get { req = Cmd.Get_keeper_sandbox { keeper = k }; _ } ->
             String.equal k keeper
         | _ -> false)
-      (Cmd.flatten (View_fetches.fetches_for_current_view on_beta_sandbox))
+      (View_fetches.fetches_for_current_view on_beta_sandbox)
   in
   Alcotest.(check bool) "beta's 400 is not asked again on the next plan" false
     (asks_sandbox_of "beta");
@@ -279,7 +279,7 @@ let test_first_reads_wait_on_the_get_that_went_out () =
          })
   in
   let sent (m : Model.t) cmds req =
-    List.mem (Cmd.Http_get { epoch = m.epoch; req }) (Cmd.flatten cmds)
+    List.mem (Cmd.Http_get { epoch = m.epoch; req }) cmds
   in
   let waits_on (m : Model.t) req = function
     | Observed.Loading (read : Observed.read) ->
@@ -484,7 +484,7 @@ let test_a_harness_failure_after_a_notice_is_retried () =
       (function
         | Cmd.Http_get { req = Cmd.Get_harness_health; _ } -> true
         | _ -> false)
-      (Cmd.flatten (View_fetches.fetches_for_current_view m))
+      (View_fetches.fetches_for_current_view m)
   in
   Alcotest.(check bool) "the read is out" true (Observed.is_loading reading.work.harness_read);
   let unnoticed = receive reading forbidden in
@@ -593,7 +593,7 @@ let test_a_board_thread_failure_after_a_notice_is_retried () =
       (function
         | Cmd.Http_get { req = Cmd.Get_board_thread { post_id = "post-x"; _ }; _ } -> true
         | _ -> false)
-      (Cmd.flatten (View_fetches.fetches_for_current_view m))
+      (View_fetches.fetches_for_current_view m)
   in
   Alcotest.(check bool) "the read is out" true (Observed.is_loading reading.knowledge.active_thread);
   let unnoticed = gone reading in
@@ -656,7 +656,7 @@ let test_a_first_chat_history_failure_after_a_notice_is_retried () =
         | Cmd.Http_get { req = Cmd.Get_chat_history { keeper = "alpha"; cursor = None; _ }; _ } ->
             true
         | _ -> false)
-      (Cmd.flatten (View_fetches.fetches_for_current_view m))
+      (View_fetches.fetches_for_current_view m)
   in
   let reading =
     refresh (in_alpha_chat (Model.initial ~auth_session:Rbac.admin_session ()))
@@ -818,7 +818,7 @@ let test_a_write_refresh_turns_the_slots_it_rereads_stale () =
               Some ("planning",
                     Observed.is_stale m.work.planning && Observed.is_stale m.work.planning_goals)
           | _ -> None)
-        (Cmd.flatten cmds)
+        cmds
     in
     Alcotest.(check bool) (label ^ ": the refresh re-reads planning") true
       (List.mem_assoc "planning" reread);
@@ -859,7 +859,7 @@ let test_a_refused_read_replaces_the_value_and_keeps_a_notice () =
       (function
         | Cmd.Http_get { req = Cmd.Get_lane_addon_asks { include_resolved = false }; _ } -> true
         | _ -> false)
-      (Cmd.flatten (View_fetches.fetches_for_current_view ~force m))
+      (View_fetches.fetches_for_current_view ~force m)
   in
   let failed_with ~retryable = function
     | Observed.Failed f -> Bool.equal f.retryable retryable
@@ -914,7 +914,7 @@ let test_a_newer_verification_generation_takes_the_slot () =
           | Cmd.Http_get { req = Cmd.Get_verifications { view; generation; _ }; _ } ->
               Some (view, generation)
           | _ -> None)
-        (Cmd.flatten cmds)
+        cmds
     with
     | Some request -> (m, request)
     | None -> Alcotest.fail "expected a verification GET"
@@ -1054,7 +1054,7 @@ let test_run_next_overtakes_the_queue_read_out () =
   Alcotest.(check bool) "run-next reads the queue again" true
     (List.mem
        (Cmd.Http_get { epoch = moved.epoch; req = Cmd.Get_chat_queue { keeper = "alpha" } })
-       (Cmd.flatten cmds));
+       cmds);
   Alcotest.(check bool) "the queue waits on the read sent after run-next" true
     (match (Fleet_chat_stream.chat_queue_for ~keeper:"alpha" moved.fleet).read with
      | Observed.Loading (read : Observed.read) -> Clock.Mono.equal read.since_ns t2
@@ -1144,7 +1144,7 @@ let test_single_slot_dive_error_target_guards () =
         (Printf.sprintf "Verification_inspector B ignores stale verif-A %s (0 cmds)"
            label)
         0
-        (List.length (Cmd.flatten cmds_stale)))
+        (List.length cmds_stale))
     [
       ("403", err_403 "forbidden A");
       ("401", err_401 "unauthorized A");

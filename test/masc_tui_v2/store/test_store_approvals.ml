@@ -40,7 +40,6 @@ let test_p1_work_inbox_ask_approval_sync () =
       (function
         | Cmd.Http_post { req = Cmd.Post_ask_answer { ask_id; _ }; _ } ->
             Some ask_id
-        | Cmd.Batch _
         | Cmd.Http_get _
         | Cmd.Http_post _
         | Cmd.Http_put _ | Cmd.Http_delete _
@@ -56,7 +55,7 @@ let test_p1_work_inbox_ask_approval_sync () =
         | Cmd.Restart_tui
         | Cmd.Quit _ ->
             None)
-      (Cmd.flatten cmds)
+      cmds
   in
   Alcotest.(check (option string))
     "pressing '1' on tool approval emits 0 Post_ask_answer" None
@@ -95,7 +94,6 @@ let test_p1_work_inbox_ask_approval_sync () =
     List.find_map
       (function
         | Cmd.Copy_clipboard s -> Some s
-        | Cmd.Batch _
         | Cmd.Http_get _
         | Cmd.Http_post _
         | Cmd.Http_put _ | Cmd.Http_delete _
@@ -110,7 +108,7 @@ let test_p1_work_inbox_ask_approval_sync () =
         | Cmd.Restart_tui
         | Cmd.Quit _ ->
             None)
-      (Cmd.flatten cmds_copy)
+      cmds_copy
   in
   Alcotest.(check (option string))
     "Work_inbox 'y' on triage_index=2 copies ask-2" (Some "ask-2") copied;
@@ -155,7 +153,7 @@ let test_p1_work_inbox_ask_approval_sync () =
           when String.equal approval_id "ap-1" ->
             Some decision
         | _ -> None)
-      (Cmd.flatten cmds)
+      cmds
   in
   let m_local_inbox = local m_inbox in
   Alcotest.(check bool) "local Admin can approve or deny the held tool call" true
@@ -318,7 +316,7 @@ let suites =
                 match Slash.parse cmd_str with
                 | Ok p ->
                     let m_next, cmds = Update.execute_slash ~now:t0 m p in
-                    (m_next, Cmd.flatten cmds)
+                    (m_next, cmds)
                 | Error _ -> Alcotest.fail ("slash parse failed: " ^ cmd_str)
               in
               let _, cmds_mode = run_slash m1 "/gate mode manual" in
@@ -435,7 +433,7 @@ let suites =
                          { req = Cmd.Post_mcp_tools_call { tool_name = "masc_who"; _ }; _ } ->
                          true
                      | _ -> false)
-                   (Cmd.flatten picker_cmds));
+                   picker_cmds);
               let rpc_id cmds =
                 match
                   List.find_map
@@ -444,7 +442,7 @@ let suites =
                           { req = Cmd.Post_mcp_tools_call { rpc_id; _ }; _ } ->
                           Some rpc_id
                       | _ -> None)
-                    (Cmd.flatten cmds)
+                    cmds
                 with
                 | Some id -> id
                 | None -> Alcotest.fail "expected MCP tool call"
@@ -467,7 +465,7 @@ let suites =
                              { tool_name = "masc_who"; arguments = `Assoc []; _ }; _ } ->
                          true
                      | _ -> false)
-                   (Cmd.flatten form_cmds));
+                   form_cmds);
               let m_stale, _ =
                 Update.step ~now:t0 m_pending
                   (Msg.Http_reply
@@ -751,7 +749,7 @@ let suites =
                    (function
                      | Cmd.Http_get { req = Cmd.Get_async_requests; _ } -> true
                      | _ -> false)
-                   (Cmd.flatten cmds_async));
+                   cmds_async);
               let step_chunk m chunk =
                 Update.step ~now:t1 m
                   (Msg.Chat_stream_chunk
@@ -805,7 +803,7 @@ let suites =
                    (function
                      | Cmd.Http_get { req = Cmd.Get_tool_approvals; _ } -> true
                      | _ -> false)
-                   (Cmd.flatten cmds_apr1));
+                   cmds_apr1);
               let m_s4, _ =
                 step_chunk m_s3
                   (Wire_chat_stream.Chunk_tool_approval_event
@@ -1049,7 +1047,7 @@ let suites =
                    (function
                      | Cmd.Http_get { req = Cmd.Get_tool_approval_modes; _ } -> true
                      | _ -> false)
-                   (Cmd.flatten cmds_modes));
+                   cmds_modes);
               (* 5. Per-keeper waiting inventory 404 does not poison other keepers *)
               let rt_404 =
                 Runtime_tools_store.mark_keeper_waiting_inventory_absent ~keeper:"gone"

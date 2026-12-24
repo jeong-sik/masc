@@ -1,10 +1,9 @@
 let max_depth = 64
 let max_integer_digits = 4300
 
-(* _check_json_nesting_depth: brackets outside strings, counted on the text.
-   A closing bracket never takes the count below zero. Quotes, backslashes
-   and brackets are ASCII, and no byte of a multi-byte UTF-8 character is,
-   so counting bytes gives Python's count of characters. *)
+(* Brackets outside strings, counted on the text. A closing bracket never takes
+   the count below zero. Quotes, backslashes and brackets are ASCII, and no byte
+   of a multi-byte UTF-8 character is. *)
 let check_depth text =
   let length = String.length text in
   let rec outside index depth =
@@ -31,9 +30,9 @@ let digit_count digits =
 
 module Keys = Map.Make (String)
 
-(* Python's dict: a key named again keeps its first place and takes the
-   later value. A map, not Hashtbl: the keys come from the network, and an
-   unseeded Hashtbl turns keys made to collide into quadratic work. *)
+(* A key named again keeps its first place and takes the later value. A map, not
+   Hashtbl: the keys come from the network, and an unseeded Hashtbl turns keys
+   made to collide into quadratic work. *)
 let last_values fields =
   let last = List.fold_left (fun last (key, value) -> Keys.add key value last) Keys.empty fields in
   let rec keep kept last = function
@@ -81,10 +80,9 @@ type unwritable =
   | Repeated_key of string
   | Not_an_int
 
-(* What repr writes for a Python int: an optional minus, then 0 or digits
-   that do not start with 0 (never -0), at most max_integer_digits of them,
-   as str() refuses more. The reader's lexer only makes such text. *)
-let python_int text =
+(* An optional minus, then 0 or digits that do not start with 0 (never -0), at
+   most max_integer_digits of them. The reader's lexer only makes such text. *)
+let shortest_int text =
   let length = String.length text in
   let start = if length > 0 && Char.equal text.[0] '-' then 1 else 0 in
   let is_digit = function '0' .. '9' -> true | _ -> false in
@@ -97,7 +95,7 @@ let python_int text =
    checked first. *)
 let rec ints_written value =
   match value with
-  | `Intlit text -> python_int text
+  | `Intlit text -> shortest_int text
   | `Null | `Bool _ | `Int _ | `Float _ | `String _ -> true
   | `List values -> List.for_all ints_written values
   | `Assoc fields -> List.for_all (fun (_, value) -> ints_written value) fields

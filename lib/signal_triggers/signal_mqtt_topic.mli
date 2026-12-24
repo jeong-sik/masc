@@ -18,10 +18,8 @@ type filter_error =
   | Filter_too_long  (** Past {!max_string} bytes. *)
 
 val filter : string -> (filter, filter_error) result
-(** [validate_mqtt_topic_filter]: levels split at [/], each checked in
-    order for [#] then [+]; then the text must be UTF-8 and at most
-    {!max_string} bytes, which Python found only when it encoded
-    SUBSCRIBE. *)
+(** Levels split at [/], each checked in order for [#] then [+]; then the text
+    must be UTF-8 and at most {!max_string} bytes. *)
 
 val text : filter -> string
 

@@ -1,7 +1,7 @@
 let guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
-(* 16 bytes in strict base64: 22 digits, the last holding 4 bits Python
-   did not check, then two pads. *)
+(* 16 bytes in strict base64: 22 digits, the last holding 4 bits that are not
+   checked, then two pads. *)
 let key_digits = 22
 let key_padding = "=="
 let is_base64_digit = function 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '+' | '/' -> true | _ -> false

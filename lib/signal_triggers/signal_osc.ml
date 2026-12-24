@@ -42,12 +42,11 @@ let read_string raw offset =
     else if padded (nul + 1) > String.length raw then Error Truncated_string_padding
     else Ok (text, padded (nul + 1))
 
-(* round(value, 6): the decimal text correctly rounded to six places, read
-   back, as CPython's double_round does with dtoa. *)
+(* The decimal text correctly rounded to six places, read back. *)
 let round6 value = float_of_string (Printf.sprintf "%.6f" value)
 
-(* Characters, not bytes: len(typetags) - 1 in Python. The tags are UTF-8
-   by now, so every byte that does not continue a character starts one. *)
+(* Characters, not bytes, without the comma. The tags are UTF-8 by now, so every
+   byte that does not continue a character starts one. *)
 let tag_count tags =
   String.fold_left (fun count byte -> if Char.code byte land 0xC0 = 0x80 then count else count + 1) 0 tags - 1
 

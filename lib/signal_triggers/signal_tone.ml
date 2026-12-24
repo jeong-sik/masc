@@ -26,8 +26,8 @@ let key_to_string = function
   | Hash -> "#"
   | D -> "D"
 
-(* Each product rounded on its own: ocamlopt on arm64 turns [a +. b *. c]
-   into one fused multiply-add, which rounds once where Python rounded
+(* Each product rounded on its own: ocamlopt on arm64 turns [a +. b *. c] into
+   one fused multiply-add, which rounds once, and other processors round
    twice. *)
 let product a b = Sys.opaque_identity (a *. b)
 let pcm_scale = 32768.0
@@ -37,14 +37,14 @@ let samples pcm =
   Array.init (String.length pcm / bytes_per_sample) (fun index ->
     Float.of_int (String.get_int16_le pcm (bytes_per_sample * index)) /. pcm_scale)
 
-(* Python's max(a, b): [a] unless [b] is strictly greater. *)
-let py_max a b = if b > a then b else a
+(* [a] unless [b] is strictly greater, so NaN never replaces [a]. *)
+let larger a b = if b > a then b else a
 
 (* Strictly between 0 and half the rate: a frequency the samples can hold.
    False for NaN. *)
 let heard ~sample_rate hz = hz > 0.0 && hz < Float.of_int sample_rate /. 2.0
 
-(* Fewer give no power: Python returned 0. *)
+(* Fewer give no power. *)
 let min_goertzel_samples = 2
 
 let goertzel_power samples ~sample_rate target =
@@ -57,13 +57,12 @@ let goertzel_power samples ~sample_rate target =
       else go (index + 1) (samples.(index) +. product coefficient previous -. before) previous in
     let previous, before = go 0 0.0 0.0 in
     let power = product before before +. product previous previous -. product (coefficient *. previous) before in
-    py_max 0.0 power /. (Float.of_int count *. Float.of_int count)
+    larger 0.0 power /. (Float.of_int count *. Float.of_int count)
   end
 
-(* sum(s * s for s in samples) / len(samples). CPython's sum starts from
-   the int 0, takes the first float as it is, then adds the rest with
-   Neumaier's compensation and adds the compensation at the end when it is
-   finite and not zero. *)
+(* Takes the first square as it is, then adds the rest with Neumaier's
+   compensation and adds the compensation at the end when it is finite and not
+   zero. *)
 let mean_square samples =
   let count = Array.length samples in
   if count = 0 then 0.0
@@ -100,7 +99,6 @@ let full_scale_db = 0.0
 let frame_seconds = 0.1
 let min_frame_bytes = 4
 
-(* int(sample_rate * 0.1) * 2, as the watcher read a frame. *)
 let frame_bytes_at sample_rate = bytes_per_sample * Float.to_int (Float.of_int sample_rate *. frame_seconds)
 let dtmf_heard sample_rate = Array.for_all (heard ~sample_rate) rows && Array.for_all (heard ~sample_rate) columns
 
@@ -167,11 +165,10 @@ let analyze detector pcm =
     | Some Laws.Wanted, None | None, (Some _ | None) -> None
   end
 
-(* round(x, n): the decimal text correctly rounded, read back, as
-   CPython's double_round does with dtoa. *)
+(* The decimal text correctly rounded, read back. *)
 let round_to places value = float_of_string (Printf.sprintf "%.*f" places value)
 
-(* The places FrequencyHit.to_payload kept. *)
+(* The decimal places of a signal's numbers. *)
 let rms_places = 2
 let hz_places = 2
 let ratio_places = 4

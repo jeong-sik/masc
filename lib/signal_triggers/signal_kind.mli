@@ -1,5 +1,5 @@
-(** The 22 signals the bridge turns into webhooks, as [hub.py] names them in
-    [ALL_SIGNAL_KINDS]. A payload's [trigger_kind] is one of these names. *)
+(** The 22 signals the bridge turns into webhooks. A payload's [trigger_kind] is
+    one of these names. *)
 
 type t =
   | Udp
@@ -26,7 +26,6 @@ type t =
   | Power_battery
 
 val all : t list
-(** In [ALL_SIGNAL_KINDS] order. *)
 
 val to_string : t -> string
 val of_string : string -> t option

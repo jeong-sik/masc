@@ -1,11 +1,9 @@
 (** Five-field cron expressions ([minute hour day-of-month month
-    day-of-week]), as [parse_cron_expression] and [CronSchedule.matches]
-    of [detectors.py] read and matched them. *)
+    day-of-week]). *)
 
 type t
 
-(** Why an expression is refused, one constructor per [ValueError] of
-    [detectors.py]. Each carries the text it names. *)
+(** Why an expression is refused. Each carries the text it names. *)
 type error =
   | Field_count of string  (** Not five fields once split at whitespace. *)
   | Empty_element of string  (** A field with an empty item, as [1,,2]; carries the whole field. *)
@@ -15,21 +13,17 @@ type error =
   | Bad_token of string  (** Not [*], a range or a number. *)
   | Range_out_of_bounds of string  (** A range that leaves the bounds or runs backwards. *)
   | Too_many_digits of string
-      (** A number longer than {!Signal_json.max_integer_digits}, where
-          Python's [int()] raised. *)
+      (** A number longer than {!Signal_json.max_integer_digits}. *)
 
 val parse : string -> (t, error) result
 (** Whitespace is stripped from both ends and splits the fields
-    ({!Signal_text.split}). Each field is items split at [,]: [*], a
-    number, or a range [a-b], each optionally followed by [/step]. A
-    number with a step runs from it to the field's top. The bounds are
-    minutes 0 to 59, hours 0 to 23, days of the month 1 to 31, months 1
-    to 12, days of the week 0 to 6 with Sunday 0. In the day of the week
-    7 is Sunday too, alone and at the end of a range ([5-7] is Friday,
-    Saturday, Sunday). Names such as [MON] or [JAN] are refused.
-
-    Differs from Python on purpose: numbers are ASCII digits only. Python
-    also took the other digits [int()] reads, such as Arabic-Indic. *)
+    ({!Signal_text.split}). Each field is items split at [,]: [*], a number, or
+    a range [a-b], each optionally followed by [/step]. A number with a step
+    runs from it to the field's top. The bounds are minutes 0 to 59, hours 0 to
+    23, days of the month 1 to 31, months 1 to 12, days of the week 0 to 6 with
+    Sunday 0. In the day of the week 7 is Sunday too, alone and at the end of a
+    range ([5-7] is Friday, Saturday, Sunday). Numbers are ASCII digits; names
+    such as [MON] or [JAN] are refused. *)
 
 val expression : t -> string
 (** The expression without the whitespace around it. *)

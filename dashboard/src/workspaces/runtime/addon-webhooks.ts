@@ -697,6 +697,10 @@ export function signalArgumentError(kind: SignalTriggerKind, raw: string): strin
     && (!/^\d+(?:\.\d+)?$/.test(value) || !Number.isFinite(Number(value)) || Number(value) < 1)) {
     return '실행 주기를 1초 이상으로 입력하거나 다섯 필드의 크론 표현식을 입력하세요.'
   }
+  if (kind === 'net_presence' && value.toLowerCase() !== 'wifi') {
+    const port = /:\s*(\d+)$/.exec(value)?.[1]
+    if (port === undefined || Number(port) > 65535) return 'wifi 또는 호스트:포트를 입력하세요.'
+  }
   if (kind === 'serial_uart' && value.lastIndexOf('@') > 0) {
     const baud = value.slice(value.lastIndexOf('@') + 1).trim()
     if (!/^\d+$/.test(baud) || !Number.isSafeInteger(Number(baud)) || Number(baud) <= 0) {

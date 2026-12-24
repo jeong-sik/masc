@@ -1,8 +1,6 @@
 (** MIDI 1.0 channel messages over UDP, raw or in RTP-MIDI (RFC 6295, Apple
-    Network MIDI): [decode_midi_bytes] and [encode_midi_message] of
-    [detectors.py], and the filter [MidiUdpTriggerListener.serve] of
-    [bridge.py] put before a [midi] signal. Channels are 1 to 16; notes,
-    velocities and other data bytes 0 to 127. *)
+    Network MIDI), and the filter before a [midi] signal. Channels are 1 to 16;
+    notes, velocities and other data bytes 0 to 127. *)
 
 (* Only {!decode} makes a message, so every field is in its range. *)
 type message = private
@@ -38,12 +36,11 @@ val decode : string -> message list
     ends the section. A message cut short ends the stream. *)
 
 val message_json : message -> Yojson.Safe.t
-(** The dict Python made: [type], [channel], then [note], [note_name]
-    (scientific pitch, [C4] for 60, [C-1] for 0) and [velocity] or
-    [pressure]; or [controller] and [value]; or [program]; or
-    [pressure]; or [value]. *)
+(** [type], [channel], then [note], [note_name] (scientific pitch, [C4] for 60,
+    [C-1] for 0) and [velocity] or [pressure]; or [controller] and [value]; or
+    [program]; or [pressure]; or [value]. *)
 
-(** The messages the [--send-midi] flag sends. *)
+(** The messages [masc-addon-worker signal-send midi] sends. *)
 type command = Send_note_off | Send_note_on | Send_control_change | Send_program_change | Send_pitch_bend
 
 val command_of_string : string -> command option
@@ -52,12 +49,10 @@ val command_of_string : string -> command option
     ({!Signal_text.strip}) and ASCII letters are lowercased. *)
 
 val encode : command -> channel:int -> data1:int -> data2:int -> (string, int) result
-(** [encode_midi_message(kind, channel, data1, data2)]. [Error channel]
-    when the channel is not 1 to 16. Data bytes keep their low seven bits.
-    A program change is two bytes and ignores [data2]. A pitch bend takes
-    its 14-bit value from [data1], clamped to 0 to 16383, and ignores
-    [data2]. Python checked the channel before the kind; a caller that
-    parses the kind first names the kind when both are wrong. *)
+(** The message's bytes. [Error channel] when the channel is not 1 to 16. Data
+    bytes keep their low seven bits. A program change is two bytes and ignores
+    [data2]. A pitch bend takes its 14-bit value from [data1], clamped to 0 to
+    16383, and ignores [data2]. *)
 
 type filter
 (** Which messages make a [midi] signal. *)
@@ -69,8 +64,6 @@ val filter : ?channel:int -> ?note:int -> unit -> (filter, filter_error) result
     127) only: a note filter drops every message that has no note. *)
 
 val signal : filter -> peer:string -> string -> (Signal_kind.t * (string * Yojson.Safe.t) list) option
-(** The [midi] signal one datagram from [peer] makes, without
-    [trigger_kind] and [observed_at]: [peer] and the [messages] the filter
-    keeps; [None] when it keeps none. Python's listener read at most 4096
-    bytes of a datagram ([recvfrom(4096)]); the caller cuts it the same
-    way before it comes here. *)
+(** The [midi] signal one datagram from [peer] makes, without [trigger_kind] and
+    [observed_at]: [peer] and the [messages] the filter keeps; [None] when it
+    keeps none. *)

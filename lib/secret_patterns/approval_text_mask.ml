@@ -245,6 +245,82 @@ let header_values text =
   List.rev spans
 ;;
 
+(* {1 A bearer token with no header name} *)
+
+(* Where the quoted texts of a command start, behind their quote signs. The marks
+   before a [#] of a comment, a [<<], a [$'] or a command inside double quotes
+   say nothing about the ones behind it, so the reading ends there. A command
+   between backticks has its own quotes, and none of them reaches out of it. *)
+let quoted_starts text =
+  let len = String.length text in
+  let starts_word i =
+    i = 0
+    ||
+    match text.[i - 1] with
+    | ' ' | '\t' | '\n' | '\r' | ';' | '&' | '|' | '(' | ')' -> true
+    | _ -> false
+  in
+  let rec behind_backticks i =
+    if i >= len then len
+    else (
+      match text.[i] with
+      | '\\' -> behind_backticks (i + 2)
+      | '`' -> i + 1
+      | _ -> behind_backticks (i + 1))
+  in
+  let rec outside i starts =
+    if i >= len then starts
+    else (
+      match text.[i] with
+      | '\\' -> outside (i + 2) starts
+      | '"' -> double (i + 1) ((i + 1) :: starts)
+      | '\'' -> single (i + 1) ((i + 1) :: starts)
+      | '`' -> outside (behind_backticks (i + 1)) starts
+      | '#' when starts_word i -> starts
+      | '<' when starts_at text i "<<" -> starts
+      | '$' when starts_at text i "$'" -> starts
+      | _ -> outside (i + 1) starts)
+  and double i starts =
+    if i >= len then starts
+    else (
+      match text.[i] with
+      | '\\' -> double (i + 2) starts
+      | '"' -> outside (i + 1) starts
+      | '`' -> starts
+      | '$' when starts_at text i "$(" || starts_at text i "${" -> starts
+      | _ -> double (i + 1) starts)
+  and single i starts =
+    match String.index_from_opt text i '\'' with
+    | Some closing -> outside (closing + 1) starts
+    | None -> starts
+  in
+  List.rev (outside 0 [])
+;;
+
+(* Where the token of [AUTH="Bearer x1"] starts. The scheme has to stand right behind the quote sign: in
+   [A=bearer run1] and [A=""bearer run1] the second word is what runs. A token
+   holds a digit, so [Bearer token] in a sentence stays. *)
+let quoted_bearer_tokens text =
+  let scheme = "bearer" in
+  List.filter_map
+    (fun start ->
+       let past_scheme = start + String.length scheme in
+       if past_scheme < String.length text
+          && String.equal (String.lowercase_ascii (String.sub text start (String.length scheme))) scheme
+       then (
+         let from = skip text past_scheme is_space in
+         match value_at text from with
+         | Some { first; past; behind = _ }
+           when from > past_scheme
+                && String.exists
+                     (function '0' .. '9' -> true | _ -> false)
+                     (String.sub text first (past - first)) ->
+           Some first
+         | Some _ | None -> None)
+       else None)
+    (quoted_starts text)
+;;
+
 (* {1 Keys and URLs} *)
 
 let offsets re text = List.map (fun found -> Re.Group.offset found 0) (Re.all re text)
@@ -395,15 +471,22 @@ let seams text =
   List.sort_uniq Int.compare (bearers @ headers @ keys @ urls)
 ;;
 
+(* The quotes are read in [text] as it is: a mask can take the [#] or the quote
+   sign that tells what is quoted. The token goes after [redact_text] has seen it
+   whole, for a known secret can go on where a token ends. *)
 let redact ~redact_text text =
-  let cuts = seams text in
-  let reversed, last =
-    List.fold_left
-      (fun (parts, from) cut -> redact_text (String.sub text from (cut - from)) :: parts, cut)
-      ([], 0)
-      cuts
+  let tokens = quoted_bearer_tokens text in
+  let cuts = List.sort_uniq Int.compare (tokens @ seams text) in
+  let part from past =
+    let shown = redact_text (String.sub text from (past - from)) in
+    if List.exists (Int.equal from) tokens
+    then cover shown [ 0, skip shown 0 is_value_char ]
+    else shown
   in
-  let rest = redact_text (String.sub text last (String.length text - last)) in
+  let reversed, last =
+    List.fold_left (fun (parts, from) cut -> part from cut :: parts, cut) ([], 0) cuts
+  in
+  let rest = part last (String.length text) in
   let text = String.concat "" (List.rev (rest :: reversed)) in
   let text = cover text (offsets plain_url_credential_re text) in
   let text = cover text (key_lines text) in

@@ -303,6 +303,7 @@ let read_gate view state request reqd =
     let can_resolve =
       Access.is_admin_session caller && Result.is_ok (Auth_gate.holds caller Masc_domain.CanAdmin)
     in
+    let decides keeper = Option.is_some (Keeper_access.gate_decider ~state:authz ~caller ~keeper) in
     let scoped names =
       (* Resolve the reader before crossing into the executor. The workspace
          cache and its validators are not authority for a personal response. *)
@@ -315,7 +316,8 @@ let read_gate view state request reqd =
       in
       Http.Response.json_value_from_cpu ~name:__FUNCTION__ ~request
         ~extra_headers:(("cache-control", "private, no-store") :: admitted_cors_headers request)
-        (fun () -> `OK, scoped_gate_http_json request ~base_path ~keepers ~include_input:can_resolve ~principal)
+        (fun () -> `OK, scoped_gate_http_json request ~base_path ~keepers
+            ~decides:(if can_resolve then Some decides else None) ~principal)
         reqd
     in
     let owned () = scoped (Access.owned_keeper_names ~state:authz caller) in
@@ -326,7 +328,11 @@ let read_gate view state request reqd =
     in
     (match view, caller.binding with
      | Dashboard, _ when can_resolve ->
-       Server_cached_read_http.respond ~request reqd (dashboard_gate_http_payload request ~base_path)
+       let decided_keepers =
+         List.filter decides (Access.visible_keeper_names ~state:authz caller)
+       in
+       Server_cached_read_http.respond ~request reqd
+         (dashboard_gate_http_payload request ~base_path ~decided_keepers)
      | Dashboard, _ when Auth_gate.is_human_member caller -> owned ()
      | Personal, Auth_gate.Session _ when Auth_gate.is_human_member caller -> timeline owned
      | Operators, Session _ when can_resolve ->

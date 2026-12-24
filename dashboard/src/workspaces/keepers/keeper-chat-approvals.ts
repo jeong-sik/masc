@@ -48,7 +48,7 @@ import {
 } from '../../shell/shell-state'
 import { approvalRuleLabel } from '../lanes/patchbay-approval-labels'
 import { drawnText, formatCallArguments } from './argument-fields'
-import { ApprovalInputPreview } from '../work/approval-input-preview'
+import { ApprovalInputPreview, GateInputPreview } from '../work/approval-input-preview'
 import { outsideTextQuestion } from '../work/outside-text-question'
 
 // ── The composer commands ────────────────────────────────────────────────
@@ -103,7 +103,11 @@ interface GateRequest {
   readonly tool: string
   readonly effect: string | null
   readonly sources: readonly string[]
+  /** The whole input, with its secret values masked by the server. */
   readonly input: string | null
+  readonly inputMasked: boolean
+  /** Null when nothing is masked, and for a reader that may not decide. */
+  readonly original: string | null
   /** What the Auto Judge wrote for the person it handed the row to: its summary, its questions, its reason. */
   readonly judge: readonly string[]
 }
@@ -133,6 +137,7 @@ async function readGateRequests(signal: AbortSignal): Promise<Result<ReadonlyMap
   const requests = new Map<string, GateRequest>()
   for (const row of queue.items) {
     const input = row.inputJson || null
+    const original = row.originalInputJson ?? null
     const held = outsideTextQuestion(row.toolName, input)
     const status = row.summaryStatus ? readRelaySummaryStatusData(row.summaryStatus) : null
     const judged = status?.__typename === 'DashboardGateSummaryAvailable' ? status.summary : null
@@ -143,6 +148,8 @@ async function readGateRequests(signal: AbortSignal): Promise<Result<ReadonlyMap
       effect: held?.effect ?? null,
       sources: held?.sources ?? [],
       input: held?.args ?? input,
+      inputMasked: row.inputMasked,
+      original: outsideTextQuestion(row.toolName, original)?.args ?? original,
       judge: judged ? [judged.contextSummary, ...judged.keyQuestions, judged.rationale] : [],
     })
   }
@@ -227,6 +234,10 @@ function WaitedFor({ askedAt }: { readonly askedAt: number }) {
   useNowSecondsTicker()
   return html`<span className="kp-waiting-age">${formatDuration(Math.max(0, nowSecondsSignal.value - askedAt))}째 대기</span>`
 }
+
+const preview = {
+  label: '요청 내용', testId: 'chat-approval-input', formatMasked: formatCallArguments, drawRaw: drawnText,
+} as const
 
 /** What the Auto Judge wrote. The server masks nothing in it, so a note that holds a secret is hidden whole until the
  *  operator asks for it. */
@@ -407,8 +418,6 @@ export function KeeperChatApprovals(props: {
           const revision = revisionOf(row)
           const tool = row.kind === 'tool' ? row.item.tool || row.item.toolCallId : request?.tool ?? row.item.toolName
           const input = row.kind === 'tool' ? row.item.args : request?.input ?? null
-          // Of the Gate requests the server masks only a call held over outside text, which has an effect.
-          const serverMasked = row.kind === 'tool' || request?.effect != null
           const unreadRow = row.kind === 'gate' && request?.phase !== row.item.phase
           const busy = sending.has(row.id)
           const hint = answers === row.id && !mobile
@@ -518,8 +527,10 @@ export function KeeperChatApprovals(props: {
               `}
               ${input && html`
                 <div className="kp-approval-request">
-                  <${ApprovalInputPreview} source=${input} serverMasked=${serverMasked} label="요청 내용" testId="chat-approval-input"
-                    formatMasked=${formatCallArguments} drawRaw=${drawnText} />
+                  ${request
+                    ? html`<${GateInputPreview} ...${preview} input=${input} inputMasked=${request.inputMasked}
+                        original=${request.original} />`
+                    : html`<${ApprovalInputPreview} ...${preview} source=${input} />`}
                 </div>
               `}
             </li>

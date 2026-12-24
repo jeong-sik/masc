@@ -298,7 +298,7 @@ let scrub_secrets_in_text_with ~replacement raw =
                         Char.equal sc ':' || Char.equal sc '=')
                   then
                     let key = String.sub raw i (key_end - i) in
-                    if Json_tree.is_secret_key key then begin
+                    if Secret_key_name.is_secret key then begin
                       let val_start = scan_sep_ws raw (sep_pos + 1) in
                       if val_start >= len then ()
                       else
@@ -430,7 +430,7 @@ let rec scrub_json_secrets (j : Yojson.Safe.t) : Yojson.Safe.t =
       `Assoc
         (List.map
            (fun (k, v) ->
-             if Json_tree.is_secret_key k then (k, v)
+             if Secret_key_name.is_secret k then (k, v)
              else (k, scrub_json_secrets v))
            kvs)
   | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _) as leaf -> leaf

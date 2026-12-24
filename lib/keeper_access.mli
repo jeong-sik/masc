@@ -67,6 +67,17 @@ val turn_tool_name : string
     non-PAT binding (browser session). Admin PATs always return [false]. *)
 val is_admin_session : Auth_gate.authenticated -> bool
 
+(** The signed-in person who may decide a Gate request of [keeper] in [state]: a
+    browser session that holds [CanAdmin] and may do [Private_mutate] to the
+    Keeper. An administrator does not decide what another person's own Keeper
+    asks. The route that resolves a request and every reader that sends an
+    original input ask this. *)
+val gate_decider
+  :  state:Authz_state.t
+  -> caller:Auth_gate.authenticated
+  -> keeper:string
+  -> Authz_types.User_id.t option
+
 (** Whether [caller] may change a Keeper with its credential: a browser
     session always may, a PAT only when its scope holds [Manage_own_keeper]
     ([Effect_scope.mem]). The HTTP Keeper subpaths ask it for unsafe methods,

@@ -474,6 +474,8 @@ export function gqlDashboardGatePendingItem(
       keeperName: 'fixture-origin-recipient',
     },
     inputJson: '{}',
+    inputMasked: false,
+    originalInputJson: null,
     inputPreview: '{}',
     summaryStatus: {
       __typename: 'DashboardGateSummaryNotRequested',

@@ -254,6 +254,8 @@ const dashboardGateQuery = graphql`
               }
             }
             inputJson
+            inputMasked
+            originalInputJson
             inputPreview
             summaryStatus {
               ...DashboardGateReadSummaryStatus_status
@@ -1080,6 +1082,7 @@ function mapRelayPendingApprovalItem(item: RelayPendingItem): KeeperApprovalQueu
     goal_id: asNonEmptyString(item.goalId),
     input: parsedInput,
     input_preview: asNonEmptyString(item.inputPreview),
+    input_masked: item.inputMasked,
     phase,
     summary_status: summaryStatus,
     exact_attempt: exactAttempt,

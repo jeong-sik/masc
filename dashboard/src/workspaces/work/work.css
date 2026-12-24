@@ -987,6 +987,12 @@
   font-size: var(--fs-12);
 }
 
+.wk-input-masked {
+  margin: 0;
+  color: var(--warn);
+  font-size: var(--fs-13);
+}
+
 .wk-code-preview {
   margin: 0;
   padding: var(--sp-2);

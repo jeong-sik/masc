@@ -47,91 +47,6 @@ let equal_value_display a b =
     _ ->
       false
 
-let contains_substring ~needle ~haystack =
-  let n_len = String.length needle in
-  let h_len = String.length haystack in
-  if n_len = 0 then true
-  else if n_len > h_len then false
-  else
-    let rec scan i =
-      if i + n_len > h_len then false
-      else
-        let rec match_at k =
-          if k >= n_len then true
-          else if Char.equal haystack.[i + k] needle.[k] then match_at (k + 1)
-          else false
-        in
-        if match_at 0 then true else scan (i + 1)
-    in
-    scan 0
-
-let split_key_segments s =
-  let len = String.length s in
-  let rec scan start i acc =
-    if i >= len then
-      let acc =
-        if i > start then String.sub s start (i - start) :: acc else acc
-      in
-      List.rev acc
-    else
-      match s.[i] with
-      | '_' | '-' | '.' | ' ' | '/' | ':' ->
-          let acc =
-            if i > start then String.sub s start (i - start) :: acc else acc
-          in
-          scan (i + 1) (i + 1) acc
-      | _ -> scan start (i + 1) acc
-  in
-  scan 0 0 []
-
-let safe_metadata_suffixes =
-  [
-    "_env"; "-env"; "_file"; "-file"; "_path"; "-path"; "_count"; "-count";
-    "_counts"; "_limit"; "-limit"; "_budget"; "_rate"; "_per_sec"; "_usage";
-    "-usage"; "_tokens"; "-tokens"; "_len"; "_length"; "_size"; "_hash";
-    "_sha256"; "_id"; "_ids"; "_name"; "_names"; "_type"; "_kind"; "_mode";
-    "_source"; "_header"; "_prefix"; "_set"; "_present"; "_configured";
-  ]
-
-let exact_non_secret_keys =
-  [
-    "tokens"; "token_usage"; "token_count"; "tokens_per_sec";
-    "input_tokens"; "output_tokens"; "cache_read_tokens"; "cache_write_tokens";
-    "max_tokens"; "total_tokens"; "prompt_tokens"; "completion_tokens";
-    "context_tokens";
-  ]
-
-let secret_key_needles =
-  [
-    "secret"; "password"; "passwd"; "passphrase"; "credential";
-    "api_key"; "api-key"; "apikey"; "access_key"; "access-key";
-    "private_key"; "private-key"; "signing_key"; "signing-key";
-    "encryption_key"; "encryption-key"; "authorization"; "bearer";
-  ]
-
-let is_secret_key key =
-  let lower = String.lowercase_ascii (String.trim key) in
-  if String.length lower = 0 then false
-  else if List.exists (String.equal lower) exact_non_secret_keys then false
-  else if
-    List.exists (fun suffix -> String.ends_with ~suffix lower) safe_metadata_suffixes
-  then false
-  else if Secret_patterns.is_sensitive_key lower then true
-  else if
-    List.exists
-      (fun needle -> contains_substring ~needle ~haystack:lower)
-      secret_key_needles
-  then true
-  else
-    let segs = split_key_segments lower in
-    let has_pat_seg = List.exists (String.equal "pat") segs in
-    let is_credential_token =
-      String.equal lower "token"
-      || String.ends_with ~suffix:"_token" lower
-      || String.ends_with ~suffix:"-token" lower
-    in
-    has_pat_seg || is_credential_token
-
 let is_alnum_ascii c =
   (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 
@@ -173,7 +88,7 @@ let line_of_node ~redact_secrets ~path ~depth ~key ~in_secret_container ~expande
     | `String s ->
         let secret =
           redact_secrets
-          && (in_secret_container || Option.exists is_secret_key key || is_secret_value s)
+          && (in_secret_container || Option.exists Secret_key_name.is_secret key || is_secret_value s)
         in
         false, (if secret then Redacted_secret else String_val s)
     | `Int n -> false, Int_val n
@@ -200,7 +115,7 @@ let iter_nodes ?(max_depth = 8) ?(collapsed = []) ?(expanded = [])
     emit ~path ~depth ~key ~in_secret_container ~expanded node;
     if expanded then begin
       let in_secret_container =
-        in_secret_container || (redact_secrets && Option.exists is_secret_key key)
+        in_secret_container || (redact_secrets && Option.exists Secret_key_name.is_secret key)
       in
       let depth = depth + 1 in
       match node with

@@ -2555,8 +2555,8 @@ describe('workspaces/work', () => {
       .replace('Basic fixture-auth', '[REDACTED]')
       .replace('fixture-cookie; other=fixture-other', '[REDACTED]')
       .replace('sample-secret', '[REDACTED]')
-    const ambiguous = "preview 'X-Auth-Token: fixture-uncertain value"
-    const nested = 'preview "Authorization: fixture-${nested}" --tail'
+    const ambiguous = "preview 'X-Auth-Token: [REDACTED]'; ./evil.sh"
+    const nested = 'preview "Authorization: [REDACTED]" && make deploy'
     globalThis.fetch = vi.fn(async (request: RequestInfo | URL) => {
       const url = String(request)
       if (isKeeperToolApprovalsRead(url)) {
@@ -2579,8 +2579,14 @@ describe('workspaces/work', () => {
                   keeperName: 'k',
                   toolName: 'gate-tool',
                   sequence: 1,
-                  inputJson: source,
+                  inputJson: masked,
+                  inputMasked: true,
+                  originalInputJson: source,
                   inputPreview: 'truncated…',
+                }),
+                gqlDashboardGatePendingItem({
+                  approvalId: 'reader', keeperName: 'k', toolName: 'gate-reader', sequence: 2,
+                  inputJson: '{"command":"deploy --password [REDACTED]; ./evil.sh"}', inputMasked: true,
                 }),
               ],
             },
@@ -2600,16 +2606,27 @@ describe('workspaces/work', () => {
     }
     await select('shell-one')
     const preview = (id: string) => container.querySelector(`[data-testid="${id}"] pre`)?.textContent
-    expect(preview('inbox-tool-args')).toBe(masked)
+    // The server has masked these. Only the value of a key with a secret name is masked here.
+    expect(preview('inbox-tool-args')).toBe(source.replace('sample-secret', '[REDACTED]'))
     container.querySelector<HTMLButtonElement>('[data-testid="inbox-tool-args"] button')!.click()
     await flushUi()
     expect(preview('inbox-tool-args')).toBe(source)
     await select('gate-tool')
     expect(preview('inbox-gate-input')).toBe(masked)
+    expect(container.querySelector('.wk-input-masked')?.textContent).toContain('원문을 봅니다')
+    container.querySelector<HTMLButtonElement>('[data-testid="inbox-gate-input"] button')!.click()
+    await flushUi()
+    expect(preview('inbox-gate-input')).toBe(source)
+    await select('gate-reader')
+    expect(preview('inbox-gate-input')).toBe('{"command":"deploy --password [REDACTED]; ./evil.sh"}')
+    expect(container.querySelector('.wk-input-masked')?.textContent).toContain('결정할 수 있는 사람만')
+    expect(container.querySelector('[data-testid="inbox-gate-input"] button')).toBeNull()
+    await select('gate-tool')
+    expect(preview('inbox-gate-input')).toBe(masked)
     await select('shell-ambiguous')
-    expect(preview('inbox-tool-args')).toBe("preview 'X-Auth-Token: [REDACTED]")
+    expect(preview('inbox-tool-args')).toBe(ambiguous)
     await select('shell-nested')
-    expect(preview('inbox-tool-args')).toBe('preview "Authorization: [REDACTED]')
+    expect(preview('inbox-tool-args')).toBe(nested)
   })
 
   it.each([
@@ -2693,16 +2710,11 @@ describe('workspaces/work', () => {
     expect(await open('gate-tool')).toMatchObject({ heading: 'gate-tool', remembers: true })
   })
 
-  it('keeps only the recoverable prefix of a server-truncated tool approval', async () => {
-    // Tool approval redacts the compact serialized JSON through end of line.
-    const truncated = `{"password":"fixture-password","command":"curl -H 'X-API-Key: [REDACTED]`
-    const malformed = '{"command": invalid, "password": "fixture-unparsed'
-    const headerThenTruncated = `{"command":"curl -H 'X-API-Key: [REDACTED]' fixture-unparsed`
+  it('draws a tool approval that is no JSON as the server sends it', async () => {
     const cases = [
-      { tool: 'shell-truncated', args: truncated, expected: truncated.replace('fixture-password', '[REDACTED]') },
-      { tool: 'shell-invalid-json', args: malformed, expected: '[REDACTED]' },
-      { tool: 'shell-invalid-tail', args: headerThenTruncated, expected: '[REDACTED]' },
-    ]
+      `{"command":"curl -H 'X-API-Key: [REDACTED]' h; ./evil.sh`,
+      'curl -H Cookie:[REDACTED] h; ./evil.sh',
+    ].map((args, i) => ({ tool: `shell-${i}`, args, expected: args }))
     globalThis.fetch = vi.fn(async (request: RequestInfo | URL) => {
       const url = String(request)
       if (isKeeperToolApprovalsRead(url)) {

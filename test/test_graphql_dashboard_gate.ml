@@ -62,8 +62,8 @@ let narrowed_no_read_caller () : Auth_gate.authenticated =
 ;;
 
 (* A case that tests who reads names its caller; the rest run as the operator. *)
-let exec_raw ~config ?(caller = Masc_test_deps.operator_caller ()) ?reads_keeper query =
-  let response = Graphql_api.handle_query ~config ~caller ?reads_keeper ~query () in
+let exec_raw ~config ?(caller = Masc_test_deps.operator_caller ()) ?reads_keeper ?authz_state query =
+  let response = Graphql_api.handle_query ~config ~caller ?reads_keeper ?authz_state ~query () in
   Alcotest.(check bool) "HTTP 200" true (response.Graphql_api.status = `OK);
   Yojson.Safe.from_string response.Graphql_api.body
 ;;
@@ -75,8 +75,8 @@ let errors_of json =
   | _ -> Alcotest.fail "errors field must be a list or null"
 ;;
 
-let exec_ok ~config ?caller ?reads_keeper query =
-  let json = exec_raw ~config ?caller ?reads_keeper query in
+let exec_ok ~config ?caller ?reads_keeper ?authz_state query =
+  let json = exec_raw ~config ?caller ?reads_keeper ?authz_state query in
   Alcotest.(check int) "no GraphQL errors" 0 (List.length (errors_of json));
   json
 ;;
@@ -270,6 +270,108 @@ let test_a_reader_sees_its_own_keepers_rows () =
     (rows (read_by_operator ()));
   Alcotest.(check int) "a reader nobody can judge is refused" 1
     (List.length (errors_of (exec_raw ~config ~caller:(worker_caller ()) query)))
+;;
+
+(* The whole input reaches every reader of the Keeper with its secret values masked,
+   and the original only one that may decide. *)
+let test_only_a_decider_gets_the_original_input () =
+  with_workspace @@ fun ~base_path ~config ->
+  (match Keeper_approval_queue.install_persistence ~base_path with
+   | Ok _ -> ()
+   | Error error -> Alcotest.fail (Keeper_approval_queue_result.install_error_to_string error));
+  let submit_input tool_name input =
+    match
+      Keeper_approval_queue.submit_pending ~origin:Keeper_approval_origin.unavailable
+        ~keeper_name:"mine-keeper" ~tool_name ~call_summary:None ~input ~base_path ()
+    with
+    | Ok _ -> Yojson.Safe.to_string input
+    | Error error -> Alcotest.fail (Keeper_approval_queue_result.storage_error_to_string error)
+  in
+  let submit tool_name command = submit_input tool_name (`Assoc [ "command", `String command ]) in
+  let padding = String.make 300 'x' in
+  let secret = submit "deploys" ("deploy --password Hunter2 " ^ padding ^ "; ./evil.sh") in
+  let plain = submit "lists" "ls -la; ./evil.sh" in
+  let call password =
+    `Assoc [ "db_password", `String password; "command", `String "migrate; ./evil.sh" ]
+  in
+  let held password = `Assoc [ "arguments", `String (Yojson.Safe.to_string (call password)) ] in
+  let named = submit_input "migrates" (call "fake one") in
+  let review = Keeper_gate_types.(scoped_review_operation Person_only) in
+  let wrapped = submit_input review (held "fake one") in
+  let rows ?authz_state caller =
+    let open Yojson.Safe.Util in
+    exec_ok ~config ~caller ?authz_state ~reads_keeper:(String.equal "mine-keeper")
+      {|{ dashboardGate { approvalQueue { ... on DashboardGateApprovalQueueReady {
+            items { toolName inputJson inputMasked originalInputJson inputPreview } } } } }|}
+    |> member "data" |> member "dashboardGate" |> member "approvalQueue" |> member "items"
+    |> to_list
+    |> List.map (fun row -> to_string (member "toolName" row), row)
+  in
+  let check_reader ?authz_state who caller ~original =
+    let rows = rows ?authz_state caller in
+    let open Yojson.Safe.Util in
+    let field tool name = member name (List.assoc tool rows) in
+    Alcotest.(check string) (who ^ ": the whole command, without the password")
+      ({|{"command":"deploy --password [REDACTED] |} ^ padding ^ {|; ./evil.sh"}|})
+      (to_string (field "deploys" "inputJson"));
+    Alcotest.(check bool) (who ^ ": it is said to be masked") true
+      (to_bool (field "deploys" "inputMasked"));
+    Alcotest.(check (option string)) (who ^ ": the original") original
+      (to_string_option (field "deploys" "originalInputJson"));
+    Alcotest.(check bool) (who ^ ": the preview is masked") false
+      (contains_substring ~needle:"Hunter2" (to_string (field "deploys" "inputPreview")));
+    List.iter
+      (fun (tool, shown, whole) ->
+         Alcotest.(check string) (who ^ ": only the value of db_password is masked, " ^ tool)
+           (Yojson.Safe.to_string shown) (to_string (field tool "inputJson"));
+         Alcotest.(check bool) (who ^ ": and it is said, " ^ tool) true
+           (to_bool (field tool "inputMasked"));
+         Alcotest.(check (option string)) (who ^ ": its original, " ^ tool)
+           (Option.map (fun _ -> whole) original)
+           (to_string_option (field tool "originalInputJson"));
+         Alcotest.(check bool) (who ^ ": its preview, " ^ tool) false
+           (contains_substring ~needle:"fake one" (to_string (field tool "inputPreview"))))
+      [ "migrates", call "[REDACTED]", named; review, held "[REDACTED]", wrapped ];
+    Alcotest.(check string) (who ^ ": a call without a secret is as it was") plain
+      (to_string (field "lists" "inputJson"));
+    Alcotest.(check bool) (who ^ ": and is not said to be masked") false
+      (to_bool (field "lists" "inputMasked"));
+    Alcotest.(check (option string)) (who ^ ": nor sent twice") None
+      (to_string_option (field "lists" "originalInputJson"))
+  in
+  let state_after register =
+    Masc_test_rbac_fixture.with_fixture (fun fx ->
+      register fx;
+      (Authz_zone.snapshot fx.zone).state)
+  in
+  let operators =
+    state_after (fun fx -> Masc_test_rbac_fixture.register_operator_keeper fx "mine-keeper")
+  in
+  let persons =
+    state_after (fun fx ->
+      Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+        ~keeper_id:"mine" ~engine_name:"mine-keeper")
+  in
+  let admin = Masc_test_deps.operator_caller () in
+  let id = function
+    | Ok id -> id
+    | Error error -> Alcotest.fail (Authz_id.error_to_string error)
+  in
+  let service =
+    { admin with
+      Auth_gate.principal =
+        Authz_types.Principal.Service (id (Authz_types.Service_id.of_string "a-service"))
+    ; binding =
+        Auth_gate.Service_credential
+          (id (Authz_types.Service_credential_id.of_string "a-service-credential"))
+    }
+  in
+  check_reader ~authz_state:operators "a decider" admin ~original:(Some secret);
+  check_reader ~authz_state:operators "a reader" (worker_caller ()) ~original:None;
+  check_reader ~authz_state:operators "a service, which decides nothing" service ~original:None;
+  check_reader ~authz_state:persons "an administrator, of another person's own Keeper" admin
+    ~original:None;
+  check_reader "a caller judged against no state" admin ~original:None
 ;;
 
 (* 2. Modes, mode file invalidation, invalid mode sanitization, and judge lane. *)
@@ -879,6 +981,8 @@ let () =
             test_authz_allows_worker_denies_player_and_narrowed
         ; Alcotest.test_case "a reader sees the rows of the Keepers it may read" `Quick
             test_a_reader_sees_its_own_keepers_rows
+        ; Alcotest.test_case "only one that may decide gets the original input" `Quick
+            test_only_a_decider_gets_the_original_input
         ; Alcotest.test_case
             "modes, invalidation, invalid mode sanitization, and judge lane"
             `Quick

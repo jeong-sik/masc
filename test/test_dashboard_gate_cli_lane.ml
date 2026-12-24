@@ -45,7 +45,7 @@ let project lanes =
   Sys.remove root;
   Unix.mkdir root 0o700;
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
-  let json = Dashboard_gate.dashboard_json ~base_path:root ~limit:10 ~window_minutes:60 in
+  let json = Dashboard_gate.dashboard_json ~decides:(Fun.const false) ~base_path:root ~limit:10 ~window_minutes:60 in
   Yojson.Safe.Util.(json |> member "hitl" |> member "judge_lane")
 
 let lane slot_ids : Runtime_schema.exact_output_lane_decl =

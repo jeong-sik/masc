@@ -3776,7 +3776,8 @@
 (test
  (name test_approval_text_mask)
  (modules test_approval_text_mask)
- (libraries alcotest masc masc.gate masc.secret_patterns yojson))
+ (deps fixtures/secret-display.json)
+ (libraries alcotest masc masc.gate masc.secret_patterns re yojson))
 
 (test
  (name test_keeper_tool_approval_policy)

@@ -14,7 +14,8 @@ export type Decision =
   | { readonly kind: 'ask'; readonly item: TimelineAsk }
   | { readonly kind: 'approval'; readonly item: KeeperToolApprovalRow }
   | { readonly kind: 'settled'; readonly askedAt: number; readonly result: Settlement }
-  | { readonly kind: 'gate'; readonly item: KeeperApprovalQueueItem; readonly inputSource: string | null; readonly identity?: IdentityOperation }
+  | { readonly kind: 'gate'; readonly item: KeeperApprovalQueueItem; readonly inputSource: string | null
+    readonly originalInput: string | null; readonly identity?: IdentityOperation }
   | { readonly kind: 'resolved'; readonly item: KeeperResolvedApprovalItem; readonly identity?: IdentityOperation }
 
 export const decisionStates = {
@@ -177,11 +178,15 @@ function gateOutcome(item: KeeperApprovalQueueItem): TimelineDecision['outcome']
 
 // The ordinary Gate decoder trims optional strings and collapses malformed
 // IDs to null. Pair accepted rows with the original IDs by wire position.
-function gateWork(raw: unknown, violations: readonly { index: number }[] = []) {
+function acceptedRows(raw: unknown, violations: readonly { index: number }[] = []): unknown[] {
   const skipped = new Set(violations.map(v => v.index))
-  return Array.isArray(raw) ? raw.filter((_, i) => !skipped.has(i)).map(item =>
-    isRecord(item) ? { task: item.task_id, goal: item.goal_id } : null) : []
+  return Array.isArray(raw) ? raw.filter((_, i) => !skipped.has(i)) : []
 }
+const gateWork = (raw: unknown, violations?: readonly { index: number }[]) => acceptedRows(raw, violations)
+  .map(item => isRecord(item) ? { task: item.task_id, goal: item.goal_id } : null)
+const gateOriginals = (raw: unknown, violations?: readonly { index: number }[]) =>
+  acceptedRows(raw, violations)
+    .map(item => isRecord(item) && typeof item.original_input === 'string' ? item.original_input : null)
 
 // Only the scoped Gate endpoint projects these labels. Do not extract
 // identities from a truncated preview, a nested argument or the prompt.
@@ -212,13 +217,14 @@ export function gatePage(data: DashboardGateResponse, readers: ReadonlySet<strin
   if (!data.approval_queue || data.approval_queue_state.state !== 'ready') problems.push('승인 대기열 확인 불가')
   else {
     const work = gateWork(raw.approval_queue, data.approval_queue_violations)
+    const originals = gateOriginals(raw.approval_queue, data.approval_queue_violations)
     for (const [i, item] of data.approval_queue.entries()) {
       if (!readers.has(item.keeper_name)) continue
-      // readGatePayload replaces the preview with the full token when
-      // supplied. A restricted account can still see the request status.
+      // readGatePayload replaces the preview and the original with their full
+      // tokens when supplied. A restricted account can still see the request status.
       const inputSource = item.input === undefined ? null : item.input_preview ?? null
       const ts = item.requested_at ? Date.parse(item.requested_at) / 1000 : null
-      rows.push(row('gate', { kind: 'gate', item, inputSource, identity: identity(item) }, item.keeper_name, item.id, ts,
+      rows.push(row('gate', { kind: 'gate', item, inputSource, originalInput: originals[i] ?? null, identity: identity(item) }, item.keeper_name, item.id, ts,
         item.tool_name, gateOutcome(item), work[i] ?? null, ['승인 요청']))
     }
   }

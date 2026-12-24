@@ -55,15 +55,20 @@ val board_memory_cache_key :
     with its length, so it cannot read as the part after it. *)
 
 val dashboard_gate_http_payload :
-  Httpun.Request.t -> base_path:string -> Dashboard_cache.cached_payload
+  Httpun.Request.t ->
+  base_path:string ->
+  decided_keepers:string list ->
+  Dashboard_cache.cached_payload
 (** Pre-encoded cached Gate snapshot payload so HTTP
-    reads reuse prepared zstd/gzip bytes and weak ETags. *)
+    reads reuse prepared zstd/gzip bytes and weak ETags. It lists every Keeper's
+    requests, and holds the original input of those of [decided_keepers]. Only
+    callers that decide for the same Keepers share a snapshot. *)
 
 val scoped_gate_http_json :
   Httpun.Request.t ->
   base_path:string ->
   keepers:string list ->
-  include_input:bool ->
+  decides:(string -> bool) option ->
   principal:(string -> string option) option ->
   Yojson.Safe.t
 (** A fresh Gate projection for one authorized reader. Never reuses or

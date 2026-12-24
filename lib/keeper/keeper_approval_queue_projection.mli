@@ -7,8 +7,32 @@ val input_preview_of_json : Yojson.Safe.t -> string
 (** Marker-aware, redacted 200-char preview of a pending approval input JSON,
     shared by REST/SSE queue rows and GraphQL [Query.dashboardGate]. *)
 
+type shown_input =
+  { input : Yojson.Safe.t
+        (** The whole input with its secret values masked, as in a chat approval
+            ({!Keeper_tool_approval_policy.printed_input}), and the value of every
+            key that {!Secret_key_name.is_secret} knows. *)
+  ; masked : bool  (** [input] differs from what the call holds. *)
+  ; original : Yojson.Safe.t option
+        (** The input as the call holds it, when [masked]. Only for a caller that
+            may decide the request. *)
+  }
+
+val shown_input : pending_approval -> shown_input
+(** Reads the Keeper's registered secrets, so they are masked too. *)
+
+(** What a row says of the input. *)
+type input_fields =
+  | No_input
+  | Masked_input
+      (** [input] and [input_preview], both masked, and [input_masked]. *)
+  | Masked_and_original_input of { decides : string -> bool }
+      (** Also [original_input]: null when nothing is masked, and in a row of a
+          Keeper whose requests the caller may not decide, as [decides] says of
+          its name. *)
+
 val pending_entry_json_fields :
-  ?include_input:bool -> pending_approval -> (string * Yojson.Safe.t) list
+  input:input_fields -> pending_approval -> (string * Yojson.Safe.t) list
 val record_pending :
   call_summary:string option -> pending_approval -> Keeper_approval.Audit.receipt
 val record_summary_updated : now:float -> pending_approval -> unit

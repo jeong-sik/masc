@@ -25,6 +25,12 @@ let test_a_mask_ends_with_the_value () =
       , {|ssh h "curl -H \"Authorization: Basic [REDACTED]\" u; run"|} )
     ; ( {|curl -H "Authorization: Custom abc" u|}
       , {|curl -H "Authorization: Custom [REDACTED]" u|} )
+    ; ( {|AUTH="Bearer abcdef123456"; ./evil.sh --all|}
+      , {|AUTH="Bearer [REDACTED]"; ./evil.sh --all|} )
+    ; ( {|export AUTH='Bearer abcdef123456' && curl -H "$AUTH" h; run|}
+      , {|export AUTH='Bearer [REDACTED]' && curl -H "$AUTH" h; run|} )
+    ; ( {|A="x" AUTH="Bearer  abcdef123456; run" u|}
+      , {|A="x" AUTH="Bearer  [REDACTED]; run" u|} )
     ; "curl -H Authorization:abc u", "curl -H Authorization:[REDACTED] u"
     ; ( {|curl -H 'Authorization: OAuth realm="a b", oauth_token="abc"' u; run|}
       , {|curl -H 'Authorization: OAuth realm="a b", oauth_token="[REDACTED]"' u; run|} )
@@ -55,6 +61,19 @@ let test_what_may_run_is_shown () =
     ; {|curl -H "Authorization: Bearer $TOKEN" u|}
     ; "A=cookie: run"
     ; "A=bearer run1"
+    ; {|A=""bearer run1""|}
+    ; {|A="B="bearer run1""|}
+    ; {|echo it\'s; A=""bearer run1|}
+    ; "# \"\nA=\"B=\"bearer run1\"\""
+    ; "x=`# '`\nA='B='bearer run1''"
+    ; "x=`echo it's`; A=''bearer run1"
+    ; "x=`echo \\` it's`; A=''bearer run1"
+    ; "cat <<E\n\"\nE\nA=\"B=\"bearer run1"
+    ; {|A="$(echo ")" "bearer run1"|}
+    ; {|AUTH="Bearer $TOKEN"; run|}
+    ; {|AUTH="Bearer ${TOKEN1}"; run|}
+    ; {|AUTH="Bearer $(cat t1)"; run|}
+    ; {|echo "Bearer token"; run1|}
     ; "> cookie: run"
     ; "> \\\n cookie: run"
     ; "A=\\\ncookie: run"
@@ -74,6 +93,31 @@ let test_what_may_run_is_shown () =
     ; "echo -----BEGIN PRIVATE KEY-----\nrun\necho -----END PRIVATE KEY-----"
     ]
 
+(* A mask can take the quote sign or the [#] that tells what is quoted, and what
+   runs is shown all the same. *)
+let test_a_mask_moves_no_quote () =
+  List.iter
+    (fun command ->
+       let shown = Mask.redact ~redact_text command in
+       check bool command true (String.ends_with ~suffix:"A=''bearer run1" shown))
+    [ "Authorization" ^ ": # '\nA=''bearer run1"
+    ; "echo https" ^ "://u:px'" ^ "@h/' ; A=''bearer run1"
+    ];
+  List.iter
+    (fun behind ->
+       check string ("a token behind " ^ behind) (behind ^ {|; AUTH="Bearer [REDACTED]" ./go|})
+         (Mask.redact ~redact_text (behind ^ {|; AUTH="Bearer abcdef123456" ./go|})))
+    [ "x=`date`"; {|x=`echo "it's"`|}; "x=`date`#1" ]
+
+(* A known secret can hold a sign that ends a token here. *)
+let test_a_known_secret_goes_whole () =
+  let known = "abc1,rest2" in
+  let redact_text text =
+    Re.replace_string (Re.compile (Re.str known)) ~by:"[REDACTED]" text |> redact_text
+  in
+  check string "none of it is left" {|AUTH="Bearer [REDACTED]"; ./evil.sh|}
+    (Mask.redact ~redact_text ({|AUTH="Bearer |} ^ known ^ {|"; ./evil.sh|}))
+
 let contains text part =
   let len = String.length part in
   let rec loop i =
@@ -92,10 +136,15 @@ let test_every_place_shows_the_next_line () =
     {|{"command":"echo Cookie:\nmake\nls"}|}
     (Mask.redact_arguments ~redact_text
        (Yojson.Safe.to_string (`Assoc [ "command", `String "echo Cookie:\nmake\nls" ])));
+  check string "a quoted token with no header name"
+    {|{"command":"AUTH=\"Bearer [REDACTED]\"; ./evil.sh"}|}
+    (Mask.redact_arguments ~redact_text
+       (Yojson.Safe.to_string (`Assoc [ "command", `String {|AUTH="Bearer abcdef123456"; ./evil.sh|} ])));
   let printed command = Yojson.Safe.to_string (`Assoc [ "command", `String command ]) in
   let shows what command =
     check string what (printed command) (Mask.redact_arguments ~redact_text (printed command))
   in
+  shows "a program behind two empty quotes" {|A=""bearer run1""|};
   shows "a long path behind a key block" (short_key ^ long_path);
   shows "a long path behind an open one" "echo -----BEGIN PRIVATE KEY-----\n/opt/release/current/tools/deploy/bin/startserver";
   check string "the question" "Run Execute on curl -H 'Cookie: [REDACTED]' h; ./run.sh?"
@@ -131,11 +180,43 @@ let test_every_place_shows_the_next_line () =
     check bool "Slack shows the next line" true (contains text "./run.sh");
     check bool "and not the cookie" false (contains text "abc")
 
+(* The dashboard's test reads the same names. *)
+let test_a_key_name_says_its_value_is_a_secret () =
+  let open Yojson.Safe.Util in
+  Yojson.Safe.from_file "fixtures/secret-display.json" |> member "keys" |> to_list
+  |> List.iter (fun case ->
+    let key = to_string (member "key" case) in
+    check bool key (to_bool (member "secret" case)) (Secret_key_name.is_secret key));
+  let masked text = Yojson.Safe.to_string (Secret_key_name.mask_json (Yojson.Safe.from_string text)) in
+  check string "every value below the name"
+    {|{"db_password":"[REDACTED]","credentials":{"user":"[REDACTED]","pins":["[REDACTED]"]},"run":"./next.sh"}|}
+    (masked {|{"db_password":"fake one","credentials":{"user":"a","pins":[7]},"run":"./next.sh"}|});
+  check string "the text of an object"
+    {|{"db_password":"[REDACTED]","run":"./next.sh"}|}
+    (Secret_key_name.mask_json_text {|{"db_password": "fake one", "run": "./next.sh"}|});
+  List.iter
+    (fun text -> check string "stays as written" text (Secret_key_name.mask_json_text text))
+    [ {|{ "run": "./next.sh" }|}; "{ not json"; "" ];
+  (* A shell runs [run1] in each. *)
+  List.iter
+    (fun command ->
+       let input = Yojson.Safe.to_string (`Assoc [ "command", `String command ]) in
+       check string "a command that reads as JSON" input (masked input);
+       check string "also in the text of the arguments" input (Secret_key_name.mask_json_text input))
+    [ {|{"db_password":1} // ; run1|}
+    ; {|{"db_password":1} /* ; run1 ; */|}
+    ; "{\"db_password\":\n\"run1\"\n}"
+    ]
+
 let () =
   run "approval_text_mask"
     [ ( "commands"
       , [ test_case "a mask ends with the value" `Quick test_a_mask_ends_with_the_value
         ; test_case "what may run is shown" `Quick test_what_may_run_is_shown
+        ; test_case "a mask moves no quote" `Quick test_a_mask_moves_no_quote
+        ; test_case "a known secret goes whole" `Quick test_a_known_secret_goes_whole
         ; test_case "every place shows the next line" `Quick test_every_place_shows_the_next_line
+        ; test_case "a key name says its value is a secret" `Quick
+            test_a_key_name_says_its_value_is_a_secret
         ] )
     ]

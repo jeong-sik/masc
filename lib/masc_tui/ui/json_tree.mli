@@ -26,14 +26,6 @@ type line = {
 
 val equal_value_display : value_display -> value_display -> bool
 
-val is_secret_key : string -> bool
-(** [true] for key names indicating sensitive credentials (e.g. [api_key],
-    [x-api-key], [access_token], [secret], [password], [passphrase],
-    [credential], [authorization], [bearer], [pat]), while excluding LLM
-    token telemetry ([input_tokens], [output_tokens], [cache_read_tokens],
-    [max_tokens], [tokens_per_sec], [token_usage]) and non-secret pointer keys
-    ([api_key_env], [token_file], [secret_path]). *)
-
 val is_secret_value : string -> bool
 (** [true] for string values matching structural secret patterns (e.g. [sk-...],
     [ghp_/gho_/ghu_/ghs_/ghr_/github_pat_...], [AKIA...], [xoxb-...],

@@ -70,12 +70,7 @@ let gate_reviewer { request } ~keeper =
     | None -> None
     | Some caller ->
       let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-      match caller.Auth_gate.binding, caller.principal with
-      | Session _, Human user
-        when Server_auth_context.check_keeper_access ~state ~caller ~scope:Private_mutate ~keeper ->
-        Some user
-      | (Session _ | Pat _ | Service_credential _ | Player_credential _), (Human _ | Service _) ->
-        None)
+      Keeper_access.gate_decider ~state ~caller ~keeper)
 ;;
 
 let manages_operator { request } ~keeper =

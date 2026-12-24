@@ -246,28 +246,36 @@ let gate_page_bounds request =
   limit, window_minutes
 ;;
 
-let scoped_gate_http_json request ~base_path ~keepers ~include_input ~principal =
+let scoped_gate_http_json request ~base_path ~keepers ~decides ~principal =
   let limit, window_minutes = gate_page_bounds request in
-  Dashboard_gate.scoped_json ~base_path ~keepers ~include_input ~principal ~limit ~window_minutes
+  Dashboard_gate.scoped_json ~base_path ~keepers ~decides ~principal ~limit ~window_minutes
 ;;
 
-let dashboard_gate_http_payload request ~base_path : Dashboard_cache.cached_payload =
+(* An administrator decides the Operator Keepers' requests and those of their own
+   Keepers, so two of them can be owed different originals. The Keepers a caller
+   decides for are part of the key: a snapshot answers only callers that decide
+   for the same ones. *)
+let dashboard_gate_http_payload request ~base_path ~decided_keepers
+  : Dashboard_cache.cached_payload =
   let limit, window_minutes = gate_page_bounds request in
+  let decided_keepers = List.sort_uniq String.compare decided_keepers in
+  let decides keeper = List.exists (String.equal keeper) decided_keepers in
   let force = bool_query_param request "force" ~default:false in
   let approval_queue_revision =
     Keeper_approval_queue.store_revision_for_workspace ~base_path
   in
   let cache_key =
     Printf.sprintf
-      "%s%d;%d;%d"
+      "%s%d;%d;%d;%s"
       (gate_cache_prefix ~base_path)
       limit
       window_minutes
       approval_queue_revision
+      Agent_core_sha256.(digest_string (String.concat "\n" decided_keepers) |> to_hex)
   in
   let compute =
     Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-      Dashboard_gate.dashboard_json ~base_path ~limit ~window_minutes)
+      Dashboard_gate.dashboard_json ~decides ~base_path ~limit ~window_minutes)
   in
   if force then Dashboard_cache.invalidate cache_key;
   Dashboard_cache.get_or_compute_payload

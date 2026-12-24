@@ -8,8 +8,10 @@
 
 (** Whose rows an answer holds. *)
 type reader =
-  | Decides_requests
-      (** Every Keeper's requests, decisions and rules. *)
+  | Decides_requests of { decides : string -> bool }
+      (** Every Keeper's requests, decisions and rules. A request holds its
+          original input only when [decides] says of its Keeper that the caller
+          may decide it. *)
   | Reads_keepers of (string -> bool)
       (** The requests, decisions and rules of the Keepers the function lets
           the caller read. The history page counts these Keepers' decisions
@@ -26,8 +28,8 @@ val make_fields :
   ('ctx, unit) Gql_field_error.Schema.field list
 (** [make_fields ~authorize ~keeper] returns [[ dashboardGate ]].
     [authorize] must enforce [CanReadState] before accessing workspace Gate
-    state, and give {!Decides_requests} only to a caller that may resolve a
-    request. *)
+    state, and give {!Decides_requests} only to a caller that holds
+    [CanAdmin], with {!Keeper_access.gate_decider} as [decides]. *)
 
 module For_testing : sig
   val clear_caches : unit -> unit

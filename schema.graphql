@@ -1116,6 +1116,8 @@ type DashboardGatePendingApproval {
   origin: DashboardGateApprovalOrigin!
   continuationChannel: DashboardGateContinuationChannel!
   inputJson: String!
+  inputMasked: Boolean!
+  originalInputJson: String
   inputPreview: String!
   summaryStatus: DashboardGateSummaryStatus!
   exactAttempt: DashboardGateExactAttempt!

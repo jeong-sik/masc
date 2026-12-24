@@ -14,6 +14,82 @@ let input_preview_of_json (json : Yojson.Safe.t) =
   Observability_redact.approval_preview_of_json ~max_len:200 json
 ;;
 
+type shown_input =
+  { input : Yojson.Safe.t
+  ; masked : bool
+  ; original : Yojson.Safe.t option
+  }
+
+(* An outside-text review holds the arguments of the held call as the JSON text
+   [Keeper_outside_text] printed. In any other request a string is the caller's
+   own, whatever its field is called, and may be what runs. *)
+let mask_secret_keys (entry : pending_approval) =
+  let input =
+    match entry.input with
+    | `Assoc fields when Keeper_gate_types.is_scoped_review entry.tool_name ->
+      `Assoc
+        (List.map
+           (function
+             | "arguments", `String text ->
+               "arguments", `String (Secret_key_name.mask_json_text text)
+             | field -> field)
+           fields)
+    | input -> input
+  in
+  Secret_key_name.mask_json input
+;;
+
+(* The masks of a chat approval, on the stored input, and the value of every key
+   that names a secret: a chat approval shows [db_password], for it has no original
+   to open. The printed line is masked once more there, and a mask over a number
+   leaves text that is no JSON: that text is shown as one string. *)
+let shown_input (entry : pending_approval) =
+  let redaction =
+    Keeper_secret_redaction.snapshot
+      ~base_path:entry.audit_base_path
+      ~keeper_name:entry.keeper_name
+  in
+  let printed =
+    Keeper_tool_approval_policy.printed_input
+      ~redact_text:(Keeper_secret_redaction.redact_approval_text redaction)
+      (mask_secret_keys entry)
+  in
+  if String.equal printed (Yojson.Safe.to_string entry.input)
+  then { input = entry.input; masked = false; original = None }
+  else
+    { input =
+        (match Yojson.Safe.from_string printed with
+         | json -> json
+         | exception Yojson.Json_error _ -> `String printed)
+    ; masked = true
+    ; original = Some entry.input
+    }
+;;
+
+type input_fields =
+  | No_input
+  | Masked_input
+  | Masked_and_original_input of { decides : string -> bool }
+
+let input_json_fields (entry : pending_approval) = function
+  | No_input -> []
+  | (Masked_input | Masked_and_original_input _) as fields ->
+    let shown = shown_input entry in
+    [ "input", shown.input
+    ; "input_preview", `String (input_preview_of_json shown.input)
+    ; "input_masked", `Bool shown.masked
+    ]
+    @
+    (match fields with
+     | Masked_and_original_input { decides } ->
+       [ ( "original_input"
+         , match shown.original with
+           | Some original when decides entry.keeper_name -> original
+           | Some _ | None -> `Null )
+       ]
+     | No_input | Masked_input -> [])
+;;
+
 (* The audit witness keeps the stored route. The dashboard and SSE show
    only its public coordinates. *)
 let origin_json_fields ~channel (entry : pending_approval) =
@@ -24,10 +100,7 @@ let origin_json_fields ~channel (entry : pending_approval) =
 
 let audit_origin = origin_json_fields ~channel:Keeper_continuation_channel.to_yojson
 
-let pending_entry_json_fields
-      ?(include_input = false)
-      (entry : pending_approval)
-  =
+let pending_entry_json_fields ~input (entry : pending_approval) =
   [ "id", `String entry.id
   ; "keeper_name", `String entry.keeper_name
   ; "tool_name", `String entry.tool_name
@@ -40,14 +113,7 @@ let pending_entry_json_fields
   ; "goal_id", Json_util.string_opt_to_json entry.goal_id
   ]
   @ origin_json_fields ~channel:Keeper_continuation_channel.public_yojson entry
-  @ (if include_input
-     then
-       [ "input", entry.input
-       ; "input_preview", `String (input_preview_of_json entry.input)
-       ]
-     else [])
-    (* The [include_input] conditional stays parenthesized so the trailing
-       canonical [summary_status] field is present in every wire shape. *)
+  @ input_json_fields entry input
     @ [ "summary_status", summary_status_to_yojson entry.summary_status
       ; "exact_attempt", exact_attempt_state_to_yojson entry.exact_attempt
       ; ( "summary_attempt_disposition"
@@ -62,6 +128,7 @@ let pending_entry_json_fields
       ]
 ;;
 
+(* Every reader of the Keeper gets this event, and not all of them may decide. *)
 let broadcast_pending entry audit_receipt =
   try
     Option.iter
@@ -72,7 +139,7 @@ let broadcast_pending entry audit_receipt =
               ; ( "payload"
                 , `Assoc
                     (pending_entry_json_fields
-                       ~include_input:true
+                       ~input:Masked_input
                        entry
                      @ [ "audit", Keeper_approval.Audit.receipt_to_yojson audit_receipt ]) )
               ]))
@@ -180,7 +247,7 @@ let record_summary_updated ~now (entry : pending_approval) =
              ; ( "payload"
                , `Assoc
                    (pending_entry_json_fields
-                      ~include_input:false
+                      ~input:No_input
                       entry) )
              ]))
       (Keeper_event_topic.of_keeper_name entry.keeper_name)

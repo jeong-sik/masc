@@ -15477,8 +15477,10 @@ let published_artifact_node =
     load = Graphql_published_artifacts.load_published_artifact;
   }
 
-(* [CanAdmin] is what the resolve route asks. A caller without it is judged
-   Keeper by Keeper, as [visible_keeper_tool_approvals] judges its waits. *)
+(* [CanAdmin] is what the resolve route asks first. It then asks
+   [Keeper_access.gate_decider] of the Keeper, and so does each original input
+   here. A caller without [CanAdmin] is judged Keeper by Keeper, as
+   [visible_keeper_tool_approvals] judges its waits. *)
 let dashboard_gate_fields =
   Graphql_dashboard_gate.make_fields ~keeper:keeper_edge
     ~authorize:(fun ctx ~parent ~field ->
@@ -15486,7 +15488,15 @@ let dashboard_gate_fields =
       let* live = authorize_entry ctx ~parent ~field in
       let* reader =
         match Auth_gate.holds live.caller Masc_domain.CanAdmin, live.reads_keeper with
-        | Ok _, _ -> Ok Graphql_dashboard_gate.Decides_requests
+        | Ok _, _ ->
+            let decides keeper =
+              match live.authz_state with
+              | None -> false
+              | Some state ->
+                  Option.is_some
+                    (Keeper_access.gate_decider ~state ~caller:live.caller ~keeper)
+            in
+            Ok (Graphql_dashboard_gate.Decides_requests { decides })
         | Error _, Some reads_keeper -> Ok (Graphql_dashboard_gate.Reads_keepers reads_keeper)
         | Error _, None ->
             Error (Gql_field_error.Failed "Keeper read judge is not configured")

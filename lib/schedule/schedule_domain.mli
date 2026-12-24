@@ -78,11 +78,12 @@ type cancellation = private
   ; reason : string
   }
 
-(** One turn of a Keeper. A trace id does not say whose it is, so the Keeper is
-    named beside it. *)
+(** A turn of a Keeper. A trace id does not say whose it is, so the Keeper is
+    named beside it. [turn_ref] is [None] when the call did not know which turn
+    made it. *)
 type keeper_turn =
   { keeper_name : string
-  ; turn_ref : Shared_types.Turn_ref.t
+  ; turn_ref : Shared_types.Turn_ref.t option
   }
 
 type schedule_request =
@@ -97,10 +98,10 @@ type schedule_request =
   ; edited_at : float option
       (** The ledger's latest definition replacement, independent of dispatch. *)
   ; written_in : keeper_turn option
-      (** The Keeper turn whose model wrote the payload the row holds. An edit
-          replaces it with the payload. [None] when no turn is noted: an
-          operator or the host wrote the payload, the call did not know its
-          turn, or the row is older than the note. *)
+      (** The last turn of a Keeper whose model wrote the payload. An edit by
+          anybody else keeps it, since what they save can still hold what that
+          turn wrote ([Schedule_store.update_request]). [None] when no Keeper
+          wrote the payload, or the row is older than the note. *)
   ; prior_instance_ids : string list
       (** Instances replaced by a committed edit with retained wake evidence. *)
   ; due_at : float

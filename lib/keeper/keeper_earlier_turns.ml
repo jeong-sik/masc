@@ -27,7 +27,7 @@ let of_owed_lines ~keeper_name lines =
 let of_schedule ~keeper_name (request : Schedule_domain.schedule_request) =
   match request.written_in with
   | Some { keeper_name = writer; turn_ref } ->
-    if String.equal writer keeper_name then [ Some turn_ref ] else []
+    if String.equal writer keeper_name then [ turn_ref ] else []
   | None ->
     (match request.requested_by.kind with
      | Schedule_domain.Automated_actor ->

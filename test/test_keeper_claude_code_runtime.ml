@@ -3717,7 +3717,7 @@ let a_due_schedule ~config ~(meta : Keeper_meta_contract.keeper_meta) =
     match
       Schedule_service.create config ~now:1. ~runner_tick_sec:1. ~schedule_id:"look-again"
         ~requested_at:1.
-        ~written_in:{ keeper_name = meta.name; turn_ref = ended_turn 3 }
+        ~written_in:{ keeper_name = meta.name; turn_ref = Some (ended_turn 3) }
         ~requested_by:itself ~scheduled_by:itself ~due_at:2.
         ~payload:
           (`Assoc

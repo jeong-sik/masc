@@ -1231,8 +1231,8 @@ type write_target =
       ; stored : Schedule_domain.schedule_request
       }
 
-(* [written_in] is the Keeper turn that makes the call, when the dispatch
-   boundary knows one: its model wrote the arguments. *)
+(* [written_in] is the Keeper turn that makes the call: its model wrote the
+   arguments. A person's call and an agent session's have none. *)
 let handle_write
       ?judged_keeper
       ?keeper_caller

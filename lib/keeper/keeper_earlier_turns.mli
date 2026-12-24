@@ -29,9 +29,10 @@ val of_owed_lines :
 val of_schedule :
   keeper_name:string -> Schedule_domain.schedule_request -> Ids.Turn_ref.t option list
 (** The turn of [keeper_name] that wrote the message this schedule holds.
-    Empty when somebody else wrote it. [None] when the schedule notes no turn
-    ({!Schedule_domain.schedule_request.written_in}) and [keeper_name] asked
-    for it. *)
+    Empty when somebody else wrote it. [None] when the schedule does not know
+    in which turn [keeper_name] wrote it
+    ({!Schedule_domain.schedule_request.written_in}), or notes nobody and
+    [keeper_name] asked for it. *)
 
 val of_events :
   config:Workspace.config ->

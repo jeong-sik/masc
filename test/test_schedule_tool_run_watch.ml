@@ -760,16 +760,17 @@ let test_a_row_the_tool_created_is_woken_and_still_dispatchable () =
 (* The Keeper the schedule wakes makes these calls itself, in turn [turn] when
    the dispatch knows it. *)
 let own_call ?turn config ~name fields =
-  let written_in =
-    Option.map
-      (fun absolute_turn : Schedule_domain.keeper_turn ->
-        { keeper_name = wake_keeper
-        ; turn_ref = Ids.Turn_ref.make ~trace_id:("trace-" ^ wake_keeper) ~absolute_turn
-        })
-      turn
+  let written_in : Schedule_domain.keeper_turn =
+    { keeper_name = wake_keeper
+    ; turn_ref =
+        Option.map
+          (fun absolute_turn ->
+            Ids.Turn_ref.make ~trace_id:("trace-" ^ wake_keeper) ~absolute_turn)
+          turn
+    }
   in
   let ctx = { (schedule_ctx config) with caller = Tool_schedule.Named_caller wake_keeper } in
-  match Tool_schedule.dispatch ?written_in ctx ~name ~args:(`Assoc fields) with
+  match Tool_schedule.dispatch ~written_in ctx ~name ~args:(`Assoc fields) with
   | Some result -> check_success name result
   | None -> fail ("schedule dispatch returned None: " ^ name)
 ;;
@@ -811,7 +812,7 @@ let test_a_keepers_call_notes_its_turn () =
   match (stored_exn config "watched").written_in with
   | Some { keeper_name; turn_ref = noted } ->
     check string "the Keeper" wake_keeper keeper_name;
-    check bool "its turn" true (Ids.Turn_ref.equal turn_ref noted)
+    check bool "its turn" true (Option.equal Ids.Turn_ref.equal (Some turn_ref) noted)
   | None -> fail "the schedule names no turn"
 ;;
 
@@ -836,6 +837,14 @@ let test_a_row_names_the_turn_that_wrote_its_message () =
    | Ok _ -> fail "expected one watched schedule"
    | Error detail -> fail detail);
   wrote "still that turn once the run's outcome is in front" [ "5" ];
+  let person = { (schedule_ctx config) with caller = Tool_schedule.Operator_caller "operator" } in
+  (match
+     Tool_schedule.dispatch person ~name:update_name
+       ~args:(`Assoc (rewrite "second, and thank them"))
+   with
+   | Some result -> check_success "a person's edit" result
+   | None -> fail ("schedule dispatch returned None: " ^ update_name));
+  wrote "still that turn once a person changed it" [ "5" ];
   own_call config ~name:update_name (rewrite "third");
   wrote "a call that did not know its turn" [ "-" ];
   wrote ~keeper_name:"another-keeper" "still nobody else's" []

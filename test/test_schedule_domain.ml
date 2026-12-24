@@ -285,7 +285,7 @@ let test_schedule_roundtrip () =
 let test_the_turn_that_wrote_the_payload () =
   let turn =
     { keeper_name = "imp"
-    ; turn_ref = Shared_types.Turn_ref.make ~trace_id:"trace-imp" ~absolute_turn:3
+    ; turn_ref = Some (Shared_types.Turn_ref.make ~trace_id:"trace-imp" ~absolute_turn:3)
     }
   in
   let reads written_in =
@@ -297,6 +297,7 @@ let test_the_turn_that_wrote_the_payload () =
     | Ok decoded -> check bool "the note comes back" true (written_in = decoded.written_in)
   in
   reads (Some turn);
+  reads (Some { turn with turn_ref = None });
   reads None;
   match schedule_request_to_yojson (request ()) with
   | `Assoc fields ->

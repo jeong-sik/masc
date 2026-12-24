@@ -55,7 +55,7 @@ type cancellation =
 
 type keeper_turn =
   { keeper_name : string
-  ; turn_ref : Shared_types.Turn_ref.t
+  ; turn_ref : Shared_types.Turn_ref.t option
   }
 
 type schedule_request =
@@ -725,15 +725,19 @@ let cancellation_of_yojson = function
 let keeper_turn_to_yojson { keeper_name; turn_ref } =
   `Assoc
     [ "keeper_name", `String keeper_name
-    ; "turn_ref", Shared_types.Turn_ref.to_yojson turn_ref
+    ; "turn_ref", Option.fold ~none:`Null ~some:Shared_types.Turn_ref.to_yojson turn_ref
     ]
 ;;
 
 let keeper_turn_of_yojson = function
   | `Assoc fields ->
     let* keeper_name = string_field "keeper_name" fields in
-    let* turn_ref_json = assoc_field "turn_ref" fields in
-    let* turn_ref = Shared_types.Turn_ref.of_yojson turn_ref_json in
+    let* turn_ref =
+      match List.assoc_opt "turn_ref" fields with
+      | None -> Error "keeper_turn does not say whether its turn is known"
+      | Some `Null -> Ok None
+      | Some value -> Result.map Option.some (Shared_types.Turn_ref.of_yojson value)
+    in
     Ok { keeper_name; turn_ref }
   | _ -> Error "expected keeper_turn object"
 ;;

@@ -992,7 +992,7 @@ let test_a_receipt_brings_the_writers_its_message_was_written_after
     match
       Schedule_service.create config ~runner_tick_sec ~now:100.0
         ~schedule_id:"keeper-receipt-own" ~requested_at:100.0
-        ~written_in:{ keeper_name; turn_ref = turn written_in }
+        ~written_in:{ keeper_name; turn_ref = Some (turn written_in) }
         ~requested_by:(automated keeper_name) ~scheduled_by:(automated keeper_name)
         ~due_at:200.0 ~payload:keeper_receipt_payload
         ~source:Schedule_domain.Automated_request ()

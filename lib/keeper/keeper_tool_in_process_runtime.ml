@@ -931,11 +931,7 @@ let handle_masc_schedule_with_outcome
       ~args
       ()
   =
-  let written_in =
-    Option.map
-      (fun turn_ref : Schedule_domain.keeper_turn -> { keeper_name = meta.name; turn_ref })
-      turn_ref
-  in
+  let written_in : Schedule_domain.keeper_turn = { keeper_name = meta.name; turn_ref } in
   let ctx : Tool_schedule.context =
     { config
     ; caller = Tool_schedule.Named_caller meta.name
@@ -957,11 +953,11 @@ let handle_masc_schedule_with_outcome
   | Keeper_tool_access.Refused refusal ->
     Some refusal |> dispatch_option_to_execution ~name
   | Keeper_tool_access.Judged_keeper k ->
-    Tool_schedule.dispatch ~judged_keeper:k ~keeper_caller:turn_caller ?written_in ctx ~name
+    Tool_schedule.dispatch ~judged_keeper:k ~keeper_caller:turn_caller ~written_in ctx ~name
       ~args
     |> dispatch_option_to_execution ~name
   | Keeper_tool_access.No_keeper_named | Keeper_tool_access.Judged_timeline _ ->
-    Tool_schedule.dispatch ~keeper_caller:turn_caller ?written_in ctx ~name ~args
+    Tool_schedule.dispatch ~keeper_caller:turn_caller ~written_in ctx ~name ~args
     |> dispatch_option_to_execution ~name
 ;;
 

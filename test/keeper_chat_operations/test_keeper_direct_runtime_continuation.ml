@@ -691,7 +691,8 @@ let test_official_checkpoint_retains_session_input_and_cancel_boundary () = with
       | Ok value -> value | Error error -> fail (Semantic.error_to_string error) in
     let checkpoint : Semantic.official_client_checkpoint =
       { client_kind = Codex; runtime_id = "codex.test"; session_id = "original-thread";
-        turn_id = "yielded-turn"; tool_surface_sha256 = String.make 64 'a'; frame = seed.frame } in
+        turn_id = "yielded-turn"; tool_surface_sha256 = Agent_core_sha256.digest_string "original tools";
+        frame = seed.frame } in
     let authority = Semantic.Official_client checkpoint in
     ignore (Keeper_chat_operation_queue.submit store ~now:11. ~operation_id:steering ~source
       ~input:(`Assoc ["message", `String "New steering for the original task"]) |> ok);

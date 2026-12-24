@@ -70,7 +70,7 @@ val start_unless_stopped : stop:unit Eio.Promise.t -> (unit -> ('a, Runtime_acp_
 type launch =
   { keeper_name : string
   ; runtime_id : string
-  ; tool_surface_sha256 : string
+  ; tool_surface_sha256 : Agent_core_sha256.t
   ; cwd : Keeper_acp_pool.host_cwd
   ; config : Runtime_execution.acp_client
   ; native_posture : Runtime_native_tools.posture

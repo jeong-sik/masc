@@ -324,7 +324,8 @@ let test_exact_source_reconciliation_after_restart () = with_path (fun path ->
       (Keeper_repetition_snapshot.Fresh (Keeper_execution_scope_id.direct_operation other)) |> require in
     let native_wait = Semantic.official_client_gate_wait ~obligations:[obligation]
       ~checkpoint:{Semantic.client_kind=Semantic.Codex; runtime_id="native.fixture"; session_id="native-session";
-        turn_id="native-turn"; tool_surface_sha256=String.make 64 'a'; frame=wrong_frame} |> require in
+        turn_id="native-turn"; tool_surface_sha256=Agent_core_sha256.digest_string "original tools";
+        frame=wrong_frame} |> require in
     let wrong_binding = Semantic.gate_binding
       ~preparation:(preparation_source native_wait.checkpoint)
       ~approval_ids:[obligation.approval_id] ~obligations:[] ~runtime_suffix:None |> require in
@@ -420,12 +421,12 @@ let test_invalid_native_preparation () =
     (Keeper_repetition_snapshot.Fresh (Keeper_execution_scope_id.direct_operation original)) |> require in
   let valid : Semantic.official_client_checkpoint =
     {client_kind=Semantic.Codex;runtime_id="native.fixture";session_id="original-session";
-     turn_id="original-turn";tool_surface_sha256=String.make 64 'a';frame} in
+     turn_id="original-turn";tool_surface_sha256=Agent_core_sha256.digest_string "original tools";frame} in
   List.iter (fun checkpoint ->
     rejected (Semantic.gate_binding ~preparation:(Semantic.Prepared_official_client checkpoint)
       ~approval_ids:[obligation.approval_id] ~obligations:[] ~runtime_suffix:None))
     [{valid with runtime_id=""};{valid with session_id=" "};{valid with turn_id=""};
-     {valid with tool_surface_sha256="invalid"};{valid with frame=Keeper_repetition_snapshot.empty}]
+     {valid with frame=Keeper_repetition_snapshot.empty}]
 
 let () = run "direct Gate waiting" ["journal", [
   test_case "approval releases behind waiting input once" `Quick (test_gate_release_goes_behind_waiting_input Semantic.Gate_approved);

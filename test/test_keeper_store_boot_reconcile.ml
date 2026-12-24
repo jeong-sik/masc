@@ -1102,7 +1102,7 @@ let test_an_unreadable_session_binding_refuses_boot () =
       ~client_kind:Keeper_official_client_session_store.Claude_code
       ~owner_epoch:(Keeper_official_client_session_store.process_epoch ())
       ~runtime_id:"claude_code.fixture"
-      ~tool_surface_sha256:(String.make 64 'a')
+      ~tool_surface_sha256:(Agent_core_sha256.digest_string "fixture tools")
       ~updated_at:1_700_000_003.0
   with
   | Error detail -> failf "the claim after the quarantine failed: %s" detail

@@ -9,11 +9,6 @@ type source_member =
   ; source_sha256 : Agent_core_sha256.t
   }
 
-let canonical_sha value =
-  match Agent_core_sha256.consistent_of_hex_opt value with
-  | Some digest -> String.equal value (Agent_core_sha256.to_hex digest)
-  | None -> false
-
 let source_member ~post_id ~admitted_revision ~checkpoint_retentions ~source_sha256 =
   if String.trim post_id = "" then Error "source post_id must not be blank"
   else if admitted_revision < 0L || checkpoint_retentions < 0 then
@@ -90,7 +85,7 @@ let official_client_kind_of_string = function
   | _ -> None
 type official_client_checkpoint =
   { client_kind : official_client_kind; runtime_id : string; session_id : string;
-    turn_id : string; tool_surface_sha256 : string; frame : Keeper_repetition_snapshot.t }
+    turn_id : string; tool_surface_sha256 : Agent_core_sha256.t; frame : Keeper_repetition_snapshot.t }
 type gate_checkpoint = Agent_core of Keeper_checkpoint_ref.t | Official_client of official_client_checkpoint
 type gate_wait =
   { checkpoint : gate_checkpoint; obligations : gate_obligation list; runtime_retry : runtime_retry option }
@@ -102,7 +97,6 @@ let gate_wait ~checkpoint ~obligations =
 let validate_official_client_checkpoint (checkpoint : official_client_checkpoint) =
   if List.exists (fun value -> String.trim value = "")
       [checkpoint.runtime_id; checkpoint.session_id; checkpoint.turn_id]
-     || not (canonical_sha checkpoint.tool_surface_sha256)
   then Error "invalid official-client Gate session identity"
   else match Snapshot.active checkpoint.frame with
     | None -> Error "official-client Gate has no original execution scope"
@@ -121,7 +115,8 @@ let equal_gate_checkpoint left right = match left, right with
   | Official_client left, Official_client right ->
     left.client_kind = right.client_kind && left.runtime_id = right.runtime_id
     && left.session_id = right.session_id && left.turn_id = right.turn_id
-    && left.tool_surface_sha256 = right.tool_surface_sha256 && Snapshot.equal left.frame right.frame
+    && Agent_core_sha256.equal left.tool_surface_sha256 right.tool_surface_sha256
+    && Snapshot.equal left.frame right.frame
   | Agent_core _, Official_client _ | Official_client _, Agent_core _ -> false
 let gate_wait_with_runtime_retry ~checkpoint ~obligations ~(runtime_retry : runtime_retry) =
   match gate_wait ~checkpoint ~obligations with
@@ -1082,7 +1077,8 @@ let runtime_suffix_json (suffix : runtime_suffix) = `Assoc [
 let official_client_checkpoint_json value = `Assoc [
   "client_kind", `String (official_client_kind_to_string value.client_kind);
   "runtime_id", `String value.runtime_id; "session_id", `String value.session_id;
-  "turn_id", `String value.turn_id; "tool_surface_sha256", `String value.tool_surface_sha256;
+  "turn_id", `String value.turn_id;
+  "tool_surface_sha256", `String (Agent_core_sha256.to_hex value.tool_surface_sha256);
   "frame", Snapshot.to_json value.frame]
 let gate_wait_json (value : gate_wait) = `Assoc ([(match value.checkpoint with
   | Agent_core checkpoint -> "checkpoint", checkpoint_json checkpoint
@@ -1306,7 +1302,8 @@ let official_client_checkpoint_of_json json =
     let* runtime_id = string "runtime_id" native in
     let* session_id = string "session_id" native in
     let* turn_id = string "turn_id" native in
-    let* tool_surface_sha256 = string "tool_surface_sha256" native in
+    let* tool_surface_sha256 =
+      sha256 ~invalid:"invalid official-client Gate session identity" "tool_surface_sha256" native in
     let* frame = Snapshot.of_json (field "frame" native) |> Result.map_error Snapshot.error_to_string in
     let checkpoint = {client_kind; runtime_id; session_id; turn_id; tool_surface_sha256; frame} in
     let* () = validate_official_client_checkpoint checkpoint in

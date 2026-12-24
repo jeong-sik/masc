@@ -160,7 +160,7 @@ let effective_keeper_surface_of_outcome = function
         ; eks_skill_tool_surface_bytes = s.skill_tool_surface_bytes
         ; eks_skill_discovery_bytes = s.skill_discovery_bytes
         ; eks_skill_body_bytes = s.skill_body_bytes
-        ; eks_tool_surface_sha256 = s.tool_surface_sha256
+        ; eks_tool_surface_sha256 = Option.map Agent_core_sha256.to_hex s.tool_surface_sha256
         ; eks_tools
         ; eks_skills_left_out = s.skills_left_out
         ; eks_lane_addon_conflicts

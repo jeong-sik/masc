@@ -141,7 +141,7 @@ let test_owner_preparation_wait_and_explicit_retry ?(generic_failure=false)
       (Keeper_repetition_snapshot.Fresh scope) |> Result.get_ok in
   let checkpoint = Keeper_semantic_execution.Official_client
       {client_kind=Codex;runtime_id="codex.owner";session_id="owned-session";turn_id="owned-turn";
-       tool_surface_sha256=Agent_core_sha256.hex "owned tools";frame} in
+       tool_surface_sha256=Agent_core_sha256.digest_string "owned tools";frame} in
   let failure = Keeper_internal_error.guidance_preparation_unavailable
       ~field:"keeper.test_guidance" "missing managed asset" in
   let check_original owner =
@@ -331,7 +331,7 @@ let test_owner_receipt_wait_holds_the_claim_until_the_receipt_arrives () =
       (Keeper_repetition_snapshot.Fresh scope) |> Result.get_ok in
   let checkpoint = Keeper_semantic_execution.Official_client
       {client_kind=Codex;runtime_id="codex.owner";session_id="receipt-session";turn_id="receipt-turn";
-       tool_surface_sha256=Agent_core_sha256.hex "receipt tools";frame} in
+       tool_surface_sha256=Agent_core_sha256.digest_string "receipt tools";frame} in
   let wait = Keeper_semantic_execution.receipt_obligation ~request_id
       ~state:Keeper_semantic_execution.Pending |> Result.get_ok in
   let execute ~sw:_ ~keeper_name:_ ~claim =

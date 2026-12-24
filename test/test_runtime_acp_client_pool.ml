@@ -20,7 +20,7 @@ let test_cancelled_turn_evicts_entry_and_recovers () =
   let key : Keeper_acp_pool.key =
     { keeper_name = "alice"
     ; runtime_id = "antigravity_acp.gemini_4_neon_high"
-    ; tool_surface_sha256 = "sha-v1"
+    ; tool_surface_sha256 = Agent_core_sha256.digest_string "sha-v1"
     ; process_config_sha256 = "cfg-v1"
     ; cwd = Keeper_acp_pool.Keeper_folder "/tmp/alice"
     ; dangerously_skip_permissions = false
@@ -161,7 +161,7 @@ let test_pool_key_switch_evicts_superseded_keeper_entry () =
   let alice_base : Keeper_acp_pool.key =
     { keeper_name = "alice"
     ; runtime_id = "antigravity_acp.gemini_4_neon_high"
-    ; tool_surface_sha256 = "sha-1"
+    ; tool_surface_sha256 = Agent_core_sha256.digest_string "sha-1"
     ; process_config_sha256 = "cfg-1"
     ; cwd = Keeper_acp_pool.Keeper_folder "/tmp/alice-a"
     ; dangerously_skip_permissions = false
@@ -170,7 +170,7 @@ let test_pool_key_switch_evicts_superseded_keeper_entry () =
   let bob_key : Keeper_acp_pool.key =
     { keeper_name = "bob"
     ; runtime_id = "kimi_acp.k3_1_pro"
-    ; tool_surface_sha256 = "sha-bob"
+    ; tool_surface_sha256 = Agent_core_sha256.digest_string "sha-bob"
     ; process_config_sha256 = "cfg-bob"
     ; cwd = Keeper_acp_pool.Keeper_folder "/tmp/bob"
     ; dangerously_skip_permissions = false
@@ -194,22 +194,23 @@ let test_pool_key_switch_evicts_superseded_keeper_entry () =
        ~close:close_fake_entry);
   check int "two keepers pooled" 2 (Pool.count pool);
   (* Switch runtime_id, tool_surface_sha256, cwd, and permission posture in turn. *)
+  let moved_tools = Agent_core_sha256.digest_string "sha-2" in
   let switches =
     [ "runtime_id", { alice_base with runtime_id = "kimi_acp.k3_1_pro" }, make_fake_entry 2
     ; ( "tool_surface_sha256"
-      , { alice_base with runtime_id = "kimi_acp.k3_1_pro"; tool_surface_sha256 = "sha-2" }
+      , { alice_base with runtime_id = "kimi_acp.k3_1_pro"; tool_surface_sha256 = moved_tools }
       , make_fake_entry 3 )
     ; ( "cwd"
       , { alice_base with
           runtime_id = "kimi_acp.k3_1_pro"
-        ; tool_surface_sha256 = "sha-2"
+        ; tool_surface_sha256 = moved_tools
         ; cwd = Keeper_acp_pool.Keeper_folder "/tmp/alice-b"
         }
       , make_fake_entry 4 )
     ; ( "dangerously_skip_permissions"
       , { alice_base with
           runtime_id = "kimi_acp.k3_1_pro"
-        ; tool_surface_sha256 = "sha-2"
+        ; tool_surface_sha256 = moved_tools
         ; cwd = Keeper_acp_pool.Keeper_folder "/tmp/alice-b"
         ; dangerously_skip_permissions = true
         }
@@ -217,7 +218,7 @@ let test_pool_key_switch_evicts_superseded_keeper_entry () =
     ; ( "process_config_sha256"
       , { alice_base with
           runtime_id = "kimi_acp.k3_1_pro"
-        ; tool_surface_sha256 = "sha-2"
+        ; tool_surface_sha256 = moved_tools
         ; process_config_sha256 = "cfg-2"
         ; cwd = Keeper_acp_pool.Keeper_folder "/tmp/alice-b"
         ; dangerously_skip_permissions = true
@@ -308,7 +309,8 @@ let test_pool_drain_finishes_after_client_close_failure () =
     let keepers = [ "alice"; "bob"; "carol" ] in
     List.iter (fun keeper_name ->
       let key : Pool.key =
-        { keeper_name; runtime_id = "acp"; tool_surface_sha256 = "tools"
+        { keeper_name; runtime_id = "acp"
+        ; tool_surface_sha256 = Agent_core_sha256.digest_string "tools"
         ; process_config_sha256 = "config"; cwd = Pool.Isolated_per_spawn
         ; dangerously_skip_permissions = false }
       in

@@ -597,7 +597,7 @@ tools-support = false
                ~user_message:"Finish the original research" admission ~transmitted:wrong.text with
              | Error _ -> () | Ok () -> fail "unrelated replay identity was admitted"));
          let before = Fs_compat.load_file capture in
-         let changed = {continuation with tool_surface_sha256=String.make 64 'f'} in
+         let changed = {continuation with tool_surface_sha256=Agent_core_sha256.digest_string "changed tools"} in
          let refused = run ~continuation:changed ~on_runtime_ready:check_runtime_selection ~goal:model.text ~on_transmitted:(fun _ -> fail "changed contract transmitted") () in
          let module Refusal = Keeper_official_client_session_refusal in
          let refusal = match refused.Masc.Keeper_codex_runtime.outcome.result with

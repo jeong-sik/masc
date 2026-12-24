@@ -1105,7 +1105,7 @@ let test_kimi_none_session_digest_carries_the_profile () =
   let prepared = prepare_tool_choice ~tools:[ tool ] ~turn_count:1 None in
   let digest driver native_posture =
     match Acp.reconcile_prepared_tools ~driver ~native_posture ~claim_plan prepared with
-    | Ok (_, digest) -> digest
+    | Ok (_, digest) -> Agent_core_sha256.to_hex digest
     | Error error -> fail (Agent_core.Error.to_string error)
   in
   let open Runtime_native_tools in

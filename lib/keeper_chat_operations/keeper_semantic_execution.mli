@@ -68,7 +68,7 @@ val official_client_kind_of_string : string -> official_client_kind option
 (** [None] for any spelling {!official_client_kind_to_string} does not emit. *)
 type official_client_checkpoint =
   { client_kind : official_client_kind; runtime_id : string; session_id : string;
-    turn_id : string; tool_surface_sha256 : string; frame : Keeper_repetition_snapshot.t }
+    turn_id : string; tool_surface_sha256 : Agent_core_sha256.t; frame : Keeper_repetition_snapshot.t }
 type gate_checkpoint = Agent_core of Keeper_checkpoint_ref.t | Official_client of official_client_checkpoint
 val equal_gate_checkpoint : gate_checkpoint -> gate_checkpoint -> bool
 type gate_wait = private

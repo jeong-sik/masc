@@ -186,6 +186,8 @@ let test_v4_record_writes_every_field () =
     ; "a record without the native call", without "native_call"
     ; "a record without the input response intent", without "input_response_intent"
     ; "a record without the input branch", without "input_branch"
+    ; "an input digest in capitals", replaced "input_sha256"
+        (`String (String.uppercase_ascii (Agent_core_sha256.to_hex owned.input_sha256)))
     ; "a duplicate request", with_receipt_obligations [pending_obligation "x"; pending_obligation "x"] owned
     ; "a blank request", with_receipt_obligations [pending_obligation " "] owned
     ; "an unknown resolution", with_receipt_obligations [arrived_obligation "x" "unknown"] owned
@@ -770,7 +772,7 @@ let test_preparation_wait_preserves_official_checkpoint ?(agent_core=false) ?ret
     let checkpoint = if agent_core then Execution.Agent_core (checkpoint ())
       else Execution.Official_client
         {client_kind;runtime_id="official.test";session_id="original-session";
-         turn_id="original-turn";tool_surface_sha256=hash "original tools";frame} in
+         turn_id="original-turn";tool_surface_sha256=Agent_core_sha256.digest_string "original tools";frame} in
     let operation, waiting = with_open path (fun store ->
       submit store ~now:1. "preparation-original" input;
       let original = claim store ~now:2. in
@@ -886,7 +888,7 @@ let test_uncertain_preparation_retry_reopens_by_original_identity () =
     let frame = Frame.admit Frame.empty (Frame.Fresh scope) |> frame_ok in
     let checkpoint = Execution.Official_client
       {client_kind=Codex;runtime_id="official.uncertain";session_id="original-session";
-       turn_id="original-turn";tool_surface_sha256=hash "original tools";frame} in
+       turn_id="original-turn";tool_surface_sha256=Agent_core_sha256.digest_string "original tools";frame} in
     let original, waiting = with_open path (fun store ->
       submit store ~now:1. "uncertain-preparation-retry" fixture_input;
       let original = claim store ~now:2. in

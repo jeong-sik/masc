@@ -275,7 +275,8 @@ let test_previous_acp_tool_surface () =
     let reconcile ?continuation () = Keeper_acp_runtime.For_testing.reconcile_prepared_tools
         ?continuation ~driver:Runtime_acp_driver.Muse_code ~native_posture ~claim_plan:plan prepared in
     let ordinary, digest = reconcile () |> Result.map_error Agent_core.Error.to_string |> require in
-    check bool "the old digest proves this effective catalog" resumable (String.equal old_digest digest);
+    check bool "the old digest proves this effective catalog" resumable
+      (Agent_core_sha256.equal old_digest digest);
     check bool "ordinary cold resume uses a proven catalog" resumable (Option.is_some ordinary.previous_settlement);
     check int "ordinary turn resets only for the ambiguous surface" (if resumable then 2 else 1) ordinary.turn_count;
     let checkpoint : Keeper_semantic_execution.official_client_checkpoint =

@@ -359,7 +359,9 @@ module For_testing : sig
     -> native_posture:Runtime_native_tools.posture
     -> claim_plan:Keeper_official_client_session_store.claim_plan
     -> Keeper_official_client_host.prepared_turn
-    -> (Keeper_official_client_session_store.claim_plan * string, Agent_core.Error.t) result
+    -> ( Keeper_official_client_session_store.claim_plan * Agent_core_sha256.t
+       , Agent_core.Error.t )
+       result
 
   val start_mcp_bridge_for_specs
     :  driver:Runtime_acp_driver.driver

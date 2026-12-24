@@ -1701,16 +1701,14 @@ let carried_addon_setup_cmd =
          ; `P
              "For each package this masc carries, it writes the package to \
               .masc/packages/<name>-<revision>-<digest> when that folder does not exist, \
-              where <digest> names its contents. For candle-appraiser \
-              it builds the Docker image the package names. An existing folder is never \
-              rewritten; one that holds other files is reported. An image that already \
-              has the label of these files is not built again."
+              where <digest> names its contents. An existing folder is never \
+              rewritten; one that holds other files is reported."
          ; `P
-             "dos-machine-host and msx-machine-host run on the host. They are written only \
-              with --host-packages, which an install passes when it put their workers \
-              beside this masc. webhook, camera, operator-quiz, signal-triggers and \
-              trpg-table also run on the host; their worker, masc-addon-worker, is \
-              installed with every masc, so they are written without --host-packages. \
+             "Every package runs on the host. dos-machine-host and msx-machine-host are \
+              written only with --host-packages, which an install passes when it put \
+              their workers beside this masc. candle-appraiser, webhook, camera, \
+              operator-quiz, signal-triggers and trpg-table are written without it: \
+              their worker, masc-addon-worker, is installed with every masc. \
               A declaration that names one finds its worker beside masc."
          ; `P
              "A declaration uses one of these packages with package = \"<name>\". This \

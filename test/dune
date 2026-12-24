@@ -5263,7 +5263,7 @@
 (test
  (name test_candle_appraiser_contract)
  (modules test_candle_appraiser_contract)
- (deps (source_tree ../addons/candle-appraiser) ../addons/protocol.py ../addons/lane_worker_wire.py ../addons/exact_worker.py
+ (deps (source_tree ../addons/candle-appraiser) masc-addon-worker
   (source_tree %{workspace_root}/config/prompts))
  (libraries goal_measure_fixture masc.goal_measure masc_test_deps masc.server masc_candle masc_candle_runtime masc_process mcp_protocol eio_main yojson unix))
 
@@ -5559,8 +5559,9 @@
 (test
  (name test_keeper_addon_deferred_runtime)
  (modules test_keeper_addon_deferred_runtime)
- (deps (source_tree ../addons/candle-appraiser) (source_tree fixtures/lane-addons/exact-companion) ../addons/protocol.py ../addons/lane_worker_wire.py ../addons/exact_worker.py)
- (libraries goal_measure_fixture masc.goal_measure masc_test_deps masc_candle masc_candle_runtime mcp_protocol masc.skill_config))
+ (deps (source_tree ../addons/candle-appraiser) (source_tree fixtures/lane-addons/companion) masc-addon-worker)
+ (libraries goal_measure_fixture masc.goal_measure masc_test_deps masc_candle masc_candle_runtime mcp_protocol masc.skill_config
+  masc.lane_worker_server mcp_protocol.eio))
 
 ; Completion review keeps the original lookup through actual provider refusal.
 (test

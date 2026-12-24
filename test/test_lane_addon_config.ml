@@ -696,7 +696,7 @@ let two_incomplete_workers_never_make_one_package () = with_directory (fun _ pac
 
 let unreadable_worker_defers_reconciliation () = with_directory (fun root packages directory ->
   let worker = place_carried packages Lane_addon_carried.Candle_appraiser in
-  let path = Filename.concat worker "server.py" in
+  let path = Filename.concat worker "lane.toml" in
   write (Filename.concat directory "installed.toml")
     "id=\"test\"\nrun_id=\"game\"\npackage=\"candle-appraiser\"\n[binding]\nsources=[]\n";
   let snapshot () = Config.load ~packages ~workspace:root ~directory in
@@ -714,9 +714,6 @@ let unreadable_worker_defers_reconciliation () = with_directory (fun root packag
   ignore (only_declaration (snapshot ())))
 
 let carried_packages_are_complete_manifests () = with_directory (fun _root packages _directory ->
-  check (list string) "the image carries the worker, wire contract and MCP transport"
-    ["exact_worker.py"; "lane_worker_wire.py"; "protocol.py"]
-    (List.map (fun (file : Lane_addon_carried.file) -> file.path) Lane_addon_carried.shared_files);
   List.iter (fun id ->
       let name = Lane_addon_carried.name id in
       check bool (name ^ " is found by its own name") true (Lane_addon_carried.of_name name = Some id);
@@ -732,46 +729,35 @@ let carried_packages_are_complete_manifests () = with_directory (fun _root packa
       | Error error -> fail (name ^ ": " ^ Lane_addon_manifest.error_to_string error)
       | Ok package ->
           check string (name ^ " declares the revision its folder names") revision package.revision;
-          match package.execution, unwrap (Lane_addon_carried.runs_on_host id) with
-          | Lane_addon_types.Container _, false ->
-              check string (name ^ " declares its own id") name package.id;
-              check bool (name ^ " declares exact outputs") true (package.exact_outputs <> []);
-              check bool (name ^ " carries its image inputs") true (Lane_addon_carried.image id <> None)
-          | Lane_addon_types.Host_process _, true ->
+          match package.execution with
+          | Lane_addon_types.Container _ -> failf "%s: expected a host package" name
+          | Lane_addon_types.Host_process _ ->
               (match id with
                | Lane_addon_carried.Dos_machine_host | Lane_addon_carried.Msx_machine_host ->
                    check string (name ^ " is the host variant of the package its manifest declares")
                      (package.id ^ "-host") name
-               | Lane_addon_carried.Webhook | Lane_addon_carried.Camera | Lane_addon_carried.Operator_quiz
-               | Lane_addon_carried.Signal_triggers | Lane_addon_carried.Trpg_table ->
-                   check string (name ^ " declares its own id") name package.id
-               | Lane_addon_carried.Candle_appraiser -> failf "%s: expected a container package" name);
+               | Lane_addon_carried.Candle_appraiser | Lane_addon_carried.Webhook | Lane_addon_carried.Camera
+               | Lane_addon_carried.Operator_quiz | Lane_addon_carried.Signal_triggers
+               | Lane_addon_carried.Trpg_table ->
+                   check string (name ^ " declares its own id") name package.id);
               (* Every install puts masc-addon-worker beside masc, so only the
                  packages it runs are written without --host-packages. *)
               check bool (name ^ " waits for --host-packages unless masc-addon-worker runs it")
                 (match package.command with "masc-addon-worker" :: _ -> false | _ -> true)
-                (Lane_addon_carried.needs_host_packages id);
-              check bool (name ^ " has no image") true (Lane_addon_carried.image id = None)
-          | Lane_addon_types.Container _, true | Lane_addon_types.Host_process _, false ->
-              failf "%s: runs_on_host disagrees with the manifest" name)
+                (Lane_addon_carried.needs_host_packages id))
     Lane_addon_carried.all)
 
 (* RFC server-carries-its-machine-addon-packages 3.2: a build whose package
    bytes differ names another folder even when its revision is the same. *)
 let carried_digest_format () =
   let module C = Lane_addon_carried in
-  let check_files label files expected =
+  List.iter (fun id ->
     let raw = Buffer.create 0 in
     List.iter (fun (f : C.file) ->
       Printf.bprintf raw "%s\000%d\000%s" f.path (String.length f.contents) f.contents)
-      files;
+      (C.package_files id);
     let actual = Agent_core_sha256.(to_hex (digest_string (Buffer.contents raw))) in
-    check string label actual expected in
-  List.iter (fun id ->
-    check_files (C.name id) (C.package_files id) (C.package_digest id);
-    Option.iter (fun (image : C.image) ->
-      check_files (C.name id ^ " image") image.inputs image.image_digest)
-      (C.image id)) C.all
+    check string (C.name id) actual (C.package_digest id)) C.all
 
 let a_changed_byte_names_another_folder () =
   List.iter (fun id ->
@@ -826,7 +812,8 @@ let a_declaration_names_a_carried_host_package () = with_directory (fun _root pa
 
 let a_declaration_names_a_carried_package () = with_directory (fun _root packages directory ->
   let path = Filename.concat directory "appraiser.toml" in
-  let declare keys = write path (Printf.sprintf "id = \"appraiser\"\nrun_id = \"memory\"\n%s[binding]\nsources = []\n" keys) in
+  let declare keys = write path (Printf.sprintf
+    "id = \"appraiser\"\nrun_id = \"memory\"\noperator_authority = true\n%s[binding]\nsources = []\n" keys) in
   let refused label words =
     match load_declaration ~path with
     | Ok _ -> failf "%s was accepted" label
@@ -848,28 +835,12 @@ let a_declaration_names_a_carried_package () = with_directory (fun _root package
   check bool "a manifest_path to the same folder records the path" true
     (by_path.package_source = Config.Manifest_path);
   check string "and reads the same manifest" declaration.manifest_path by_path.manifest_path;
-  let image_label (d : Config.declaration) = match d.package.execution with
-    | Lane_addon_types.Container container -> container.image_label
-    | Lane_addon_types.Host_process _ -> failf "%s does not run in a container" d.id in
-  let image_digest = match Lane_addon_carried.image carried with
-    | Some image -> image.Lane_addon_carried.image_digest
-    | None -> fail "candle-appraiser carries no image inputs" in
-  check bool "the carried declaration requires this server's image digest" true
-    (image_label declaration = Some { Lane_addon_types.label_key = Lane_addon_carried.image_label;
-                                      label_value = image_digest });
-  check bool "the manifest_path declaration requires no image label" true (image_label by_path = None);
-  let names_image_label (d : Config.declaration) =
-    match Lane_addon_types.execution_package_json d.package with
-    | `Assoc fields -> List.mem_assoc "image_label" fields
-    | _ -> failf "%s package JSON is not an object" d.id in
-  check bool "the carried requirement is a worker input of the revision" true (names_image_label declaration);
-  check bool "a package without it keeps the revision it had" false (names_image_label by_path);
   check bool "so the two declarations have different revisions" false
     (String.equal declaration.revision by_path.revision);
   declare "package = \"candle-appraiser\"\n";
-  let server = Filename.concat folder "server.py" in
-  write server "# another worker\n";
-  refused "a folder whose worker has other bytes" ["server.py has other bytes"; folder];
+  let schema = Filename.concat folder "schemas/relation.json" in
+  write schema "{}\n";
+  refused "a folder whose schema has other bytes" ["schemas/relation.json has other bytes"; folder];
   ignore (place_carried packages carried);
   write (Filename.concat folder "notes.txt") "operator notes";
   refused "a folder with a file the package does not carry" ["unexpected notes.txt"];
@@ -877,10 +848,10 @@ let a_declaration_names_a_carried_package () = with_directory (fun _root package
   Sys.remove (Filename.concat folder "schemas/grade.json");
   refused "a folder missing a carried file" ["missing schemas/grade.json"];
   ignore (place_carried packages carried);
-  Sys.remove server;
-  Unix.symlink (Filename.concat directory "appraiser.toml") server;
-  refused "a folder holding a symbolic link" ["server.py is not a regular file or directory"];
-  Sys.remove server;
+  Sys.remove schema;
+  Unix.symlink (Filename.concat directory "appraiser.toml") schema;
+  refused "a folder holding a symbolic link" ["schemas/relation.json is not a regular file or directory"];
+  Sys.remove schema;
   ignore (place_carried packages carried);
   check bool "the restored folder is accepted again" true (Result.is_ok (load_declaration ~path));
   List.iter (fun (label, keys, words) -> declare keys; refused label words)

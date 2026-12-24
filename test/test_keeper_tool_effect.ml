@@ -66,6 +66,35 @@ let test_command_result_follows_network_mode () =
     (fun profile -> List.iter (check_source profile) Sandbox.all_network_modes)
     Sandbox.all_sandbox_profiles
 
+(* The store keeps no writer of a result, so a command that reads one brings
+   in anyone's text, offline too. *)
+let test_a_piped_result_is_not_the_workspaces () =
+  let execute fields =
+    E.of_call ~sandbox:Sandbox.(Docker, Network_none) (descriptor "tool_execute")
+      (`Assoc (("argv", `List [ `String "wc" ]) :: fields))
+  in
+  check "runs_code [workspace]" (execute []);
+  check "runs_code [workspace,unknown]"
+    (execute [ "stdin_result", `String (String.make 64 'a') ])
+
+(* Who wrote what an Add-on relays is not known; which Add-on relayed it is. *)
+let test_an_exported_tool_names_its_addon () =
+  let export =
+    Lane_addon_tool_export.create
+      ~owner:(Lane_addon_tool_export.create_owner ~installation_id:"inbox" ~instance_id:"inbox-1")
+      ~tool:(Mcp_protocol.Mcp_types.make_tool ~name:"inbox_read" ())
+  in
+  let actual =
+    E.of_call ~sandbox:Sandbox.(Docker, Network_none)
+      (Keeper_lane_addon_descriptor.create export) (`Assoc [])
+  in
+  Alcotest.(check bool) "the installation and the tool beside an unknown writer" true
+    (actual
+     = E.Known
+         { effect_kind = E.Before_call L.Writes_outside
+         ; writers = E.Before_call [ L.Unknown_writer; L.Addon_output ("inbox", "inbox_read") ]
+         })
+
 let test_a_dispatch_reads_its_vocabulary () =
   let keeper name = descriptor (Keeper_tool_name.to_string name) in
   let call d = E.of_call ~sandbox:Sandbox.(Docker, Network_none) d (`Assoc []) in
@@ -296,6 +325,10 @@ let () =
     [ ( "effect"
       , [ Alcotest.test_case "command result follows network mode" `Quick
             test_command_result_follows_network_mode
+        ; Alcotest.test_case "a piped result is not the workspace's" `Quick
+            test_a_piped_result_is_not_the_workspaces
+        ; Alcotest.test_case "an exported tool names its Add-on" `Quick
+            test_an_exported_tool_names_its_addon
         ; Alcotest.test_case "a dispatch reads its vocabulary" `Quick
             test_a_dispatch_reads_its_vocabulary
         ; Alcotest.test_case "a post answers only its own conversation" `Quick

@@ -793,7 +793,12 @@ let readiness (e : entry) = match e.state, e.connection with
       Unready Lane_addon_unready.Stopping
   | (Lifecycle.Attached | Lifecycle.Observing), Some connection when e.started -> Ready connection
   | (Lifecycle.Attached | Lifecycle.Observing), (Some _ | None) -> Unready Lane_addon_unready.Starting
-let installation_name (e : entry) = match e.configuration with Some owner -> owner.id | None -> e.instance_id
+(* The id a worker is started with: its declaration's, or its instance's for
+   one attached by hand. *)
+let name_installation ~instance_id : configuration_owner option -> string = function
+  | Some owner -> owner.id
+  | None -> instance_id
+let installation_name (e : entry) = name_installation ~instance_id:e.instance_id e.configuration
 let unready_of (e : entry) reason = {
   Lane_addon_unready.installation = installation_name e;
   instance_id = e.instance_id; package_id = e.package.id; declared_tools = e.package.exported_tools;
@@ -873,6 +878,11 @@ let status_coverage e = {
     | Failed message -> Some message
     | Detaching -> Some "cleanup pending; environment owners continue"
     | Detached -> Some "detached; history retained") }
+(* Why a worker failed can be its own text, and both the phase and the status
+   tell it. *)
+let tells_a_failure e = match phase_of e with
+  | Failed _ -> true
+  | Attached | Observing | Detaching | Detached -> false
 let visibility_covers consumer producer = match consumer, producer with
   | Operator_only, _ | _, Shared -> true
   | Keeper_only a, Keeper_only b -> String.equal a b
@@ -2074,7 +2084,9 @@ let run ~sw ~read_browser_document backend m e =
     let work () = try
       Eio.Switch.run (fun worker_sw ->
         e.cancel_worker <- Some (fun () -> Eio.Switch.fail worker_sw Worker_detached);
-        let export_owner = Lane_addon_tool_export.create_owner ~instance_id:e.instance_id in
+        let installation_id = installation_name e in
+        let export_owner =
+          Lane_addon_tool_export.create_owner ~installation_id ~instance_id:e.instance_id in
         let on_authority authority =
           e.authority <- Some authority;
           persist m e in
@@ -2088,7 +2100,7 @@ let run ~sw ~read_browser_document backend m e =
         let started = let* state_owner = state_owner_for_entry m e
             |> Result.map_error (fun message -> Lifecycle.Worker_failed message) in
           backend.start ~state_owner ~sw:worker_sw ~instance_id:e.instance_id
-            ~installation_id:(match e.configuration with Some owner -> owner.id | None -> e.instance_id)
+            ~installation_id
             ~package:e.package ~binding:e.binding ~on_authority
             ~is_live_instance:(is_live_instance m) ~on_created:created in
         match started with
@@ -4056,6 +4068,7 @@ let configuration_json ?(detail = Whole) m ~access =
    shows only what runs asks for [Live_only] and none of them is built. The
    directory is read either way: one that cannot be listed fails both. *)
 type retained_instances = With_retained | Live_only
+(* The answer, and the installations it shows. *)
 let snapshot m ~access ~retained:wanted ?instance_id () =
   let* reading = historical m in
   let live = entries m |> List.filter (fun e ->
@@ -4089,9 +4102,13 @@ let snapshot m ~access ~retained:wanted ?instance_id () =
       :: (fields |> List.remove_assoc "runtime_presence"
           |> List.remove_assoc "phase" |> List.remove_assoc "lifecycle"
           |> List.remove_assoc "configuration")) in
-  let past = match wanted with
-    | With_retained -> List.map retained past
-    | Live_only -> [] in
+  let past = match wanted with With_retained -> past | Live_only -> [] in
+  let installations = List.map installation_name live
+    @ List.filter_map (fun (binding : retained_binding) ->
+        match binding.binding_owner, text binding.binding_fields "instance_id" with
+        | configuration, Ok instance_id -> Some (name_installation ~instance_id configuration)
+        | Some owner, Error _ -> Some owner.id
+        | None, Error _ -> None) past in
   let output = { rows = List.concat_map (fun (e : entry) -> e.output.rows) live;
     coverage = List.concat_map (fun e -> status_coverage e :: e.output.coverage) live } in
   (* [stopping] is not in the phase: a worker that failed and is being retired
@@ -4101,9 +4118,11 @@ let snapshot m ~access ~retained:wanted ?instance_id () =
       :: ("stopping", `Bool entry.stopping)
       :: restart_request_field entry :: entry_fields entry) in
   Ok (`Assoc (("configuration", configuration_json m ~access)
-    :: ("instances", `List (List.map live_json live @ past)) :: output_fields output))
+    :: ("instances", `List (List.map live_json live @ List.map retained past)) :: output_fields output),
+    installations)
 (* On 2026-12-22 one workspace kept 621 instances and 14 of them were attached:
-   the whole snapshot was 3 MB, and a reader saw the head of it. *)
+   the whole snapshot was 3 MB, and a reader saw the head of it. The answer, and
+   the installations whose text it holds: of a worker it tells only a failure. *)
 let live_listing m ~access =
   (* First: it yields while it reads the declarations, and the instances below
      have to be the ones it names. *)
@@ -4116,7 +4135,8 @@ let live_listing m ~access =
       "phase", phase_to_json (Lifecycle.project e.state); "stopping", `Bool e.stopping;
       "rows_count", `Int (List.length e.output.rows);
       "takes_actions", `Bool (Option.is_some e.package.action_tool)] in
-  `Assoc ["instances", `List (List.map instance readable); "configuration", configuration]
+  `Assoc ["instances", `List (List.map instance readable); "configuration", configuration],
+  List.map installation_name (List.filter tells_a_failure readable)
 (* An unreadable record has no recorded reader, so it cannot be shown to
    anyone but the operator. Every caller still learns that the reading is
    incomplete. *)
@@ -4132,6 +4152,7 @@ let unreadable_coverage ~access faults =
       [{ source_id = "unreadable-retained-bindings"; incarnation = "unreadable-retained-bindings";
          cursor = None; complete = false;
          detail = Some (Printf.sprintf "%d retained bindings cannot be read" (List.length faults)) }]
+(* The answer, and the installations it shows. *)
 let slice m ~access args =
   let optional_text key = match List.assoc_opt key args with
     | None -> Ok None | Some _ -> Result.map Option.some (text args key) in
@@ -4190,13 +4211,14 @@ let slice m ~access args =
                   Error (Request_rejected (match lane_instance with
                     | None -> "Lane instance is unavailable to this caller"
                     | Some _ -> "the part of lane_id before its first slash names no instance this caller can read; lane_id is \"<instance_id>/<lane>\", as a row carries it")))) in
-  let rec read acc statuses = function
-    | [] -> Ok (List.rev acc, List.rev statuses)
+  let rec read acc statuses installations = function
+    | [] -> Ok (List.rev acc, List.rev statuses, List.sort_uniq String.compare installations)
     | (binding : retained_binding) :: rest ->
         let fields = binding.binding_fields in
         let* id = text fields "instance_id" in let* run = text fields "run_id" in
         if not (can_read access binding.read_visibility)
-          || Option.fold ~none:false ~some:(fun selected -> selected <> run) run_id then read acc statuses rest
+          || Option.fold ~none:false ~some:(fun selected -> selected <> run) run_id
+        then read acc statuses installations rest
         else
           let* package = match List.assoc_opt "package" fields with Some json -> object_ json | None -> Error "missing retained package" in
           let* resources = match List.assoc_opt "resources" package with Some json -> object_ json | None -> Error "missing retained resources" in
@@ -4206,7 +4228,8 @@ let slice m ~access args =
             | Some (`Int value) when value >= 0 -> Ok value | _ -> Error "missing retained sequence" in
           let* output = offload (fun () -> Lane_addon_store.query_observations m.store
             ~instance_id:id ~expected_seq ~max_bytes ~since ~until ~lane_id) in
-          let status = match Hashtbl.find_opt m.entries id with
+          let live = Hashtbl.find_opt m.entries id in
+          let status = match live with
             | Some e -> status_coverage e
             | None ->
                 let detached = record_is_detached fields in
@@ -4214,15 +4237,25 @@ let slice m ~access args =
                   complete = detached && expected_seq > 0;
                   detail = Some (if detached then "detached; retained range only"
                     else "previous process; current observation and cleanup state are unknown") } in
-          read (output :: acc) (status :: statuses) rest in
-  let* outputs, statuses = runtime_result (read [] [] selected) in
+          (* The query closes the coverage with its own receipt, so one entry
+             and no row is a record that shows nothing of its installation,
+             unless the status tells its failure. *)
+          let shown = Option.fold ~none:false ~some:tells_a_failure live
+            || (match output.rows, output.coverage with
+                | [], ([] | [_]) -> false
+                | _ :: _, _ | [], _ :: _ :: _ -> true) in
+          let installations = if shown
+            then name_installation ~instance_id:id binding.binding_owner :: installations
+            else installations in
+          read (output :: acc) (status :: statuses) installations rest in
+  let* outputs, statuses, installations = runtime_result (read [] [] [] selected) in
   (* Each instance response is bounded by its own declared resource envelope.
      File parsing and filtering happened outside the owner domain. *)
   let rows = List.concat_map (fun output -> output.rows) outputs in
   let coverage = List.concat_map (fun output -> output.coverage) outputs @ statuses
     @ unreadable_coverage ~access faults in
   let complete = outputs <> [] && List.for_all (fun (c : coverage) -> c.complete) coverage in
-  Ok (`Assoc (("complete", `Bool complete) :: output_fields { rows; coverage }))
+  Ok (`Assoc (("complete", `Bool complete) :: output_fields { rows; coverage }), installations)
 
 type retained_image_error =
   | Image_instance_unavailable
@@ -6009,7 +6042,7 @@ let attach_visibility_multi_account m ~access ~keeper_caller binding =
     in
     Ok (merge current restriction)) (Ok Shared) sources
 
-let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_caller ?judged_keeper ~config ~operation json = Eio_context.run_on_owner_domain (fun () ->
+let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_caller ?judged_keeper ~config ~operation json = Eio_context.run_on_owner_domain (fun () ->
   let effective_keeper_caller = resolve_effective_keeper_caller ~access keeper_caller in
   let* args = request_result (object_ json) in
   let allowed = match operation with
@@ -6036,7 +6069,7 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
   let m = manager config in
   (* A durable delivery retry must authorize its saved caller before this
      lookup: its original source binding may already be gone. *)
-  let* () =
+  let* named =
     match
       match operation with
       | List_live | Inspect | Inspect_live | Slice | Attach | Evidence -> None
@@ -6044,17 +6077,23 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
       | Detach | Restart | Act -> Some Keeper_access_scope.Private_mutate
       | Retain -> Some Keeper_access_scope.Operator_admin
     with
-    | None -> Ok ()
+    | None -> Ok []
     | Some scope ->
         let* id = request_result (text args "instance_id") in
-        let* visibility = match Hashtbl.find_opt m.entries id with
-          | Some e -> Ok e.visibility
-          | None -> let* fields = persisted_binding m id in runtime_result (visibility_of_fields fields) in
-        require_visibility_for_caller
+        let* visibility, installation = match Hashtbl.find_opt m.entries id with
+          | Some e -> Ok (e.visibility, installation_name e)
+          | None ->
+              let* fields = persisted_binding m id in
+              let* visibility = runtime_result (visibility_of_fields fields) in
+              let* configuration = runtime_result (configuration_of_fields fields) in
+              Ok (visibility, name_installation ~instance_id:id configuration) in
+        let* () = require_visibility_for_caller
           ~access ~keeper_caller:effective_keeper_caller ~scope visibility in
+        Ok [installation] in
+  let unattributed answer = Result.map (fun data -> data, []) answer in
   match operation with
-  | Act -> enqueue_action ?caller m args
-  | Action_status -> action_status m args
+  | Act -> unattributed (enqueue_action ?caller m args)
+  | Action_status -> Result.map (fun receipt -> receipt, named) (action_status m args)
   | List_live -> Ok (live_listing m ~access)
   | Inspect ->
       let* instance_id = match List.assoc_opt "instance_id" args with
@@ -6062,7 +6101,8 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
       runtime_result (snapshot m ~access ~retained:With_retained ?instance_id ())
   | Inspect_live -> runtime_result (snapshot m ~access ~retained:Live_only ())
   | Slice -> slice m ~access args
-  | Evidence ->
+  (* The answer names retained records by digest and holds none of their text. *)
+  | Evidence -> unattributed (
       let* broadcast = match List.assoc_opt "broadcast" args with
         | None | Some (`Bool false) -> Ok false
         | Some (`Bool true) -> Ok true
@@ -6195,8 +6235,8 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
            let delivery = match broadcast_request_id, delivery with
              | Some request_id, `Assoc fields -> `Assoc (("request_id",`String request_id) :: fields)
              | _ -> delivery in
-           let* fields = runtime_result (object_ published) in Ok (`Assoc (("delivery", delivery) :: fields)))
-  | Attach ->
+           let* fields = runtime_result (object_ published) in Ok (`Assoc (("delivery", delivery) :: fields))))
+  | Attach -> unattributed (
       let attempt () =
       let* path = request_result (text args "manifest_path") in let* run_id = request_result (text args "run_id") in
       let* binding = match List.assoc_opt "binding" args with Some (`Assoc _ as value) -> Ok value
@@ -6263,16 +6303,16 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
        | Error error ->
            let given name = match List.assoc_opt name args with Some (`String text) -> Some text | Some _ | None -> None in
            log_manual_attach_refused ~manifest_path:(given "manifest_path") ~run_id:(given "run_id") error);
-      attached
-  | Observe ->
+      attached)
+  | Observe -> unattributed (
       let* e = request_result (find m args) in
       if e.stopping then Error (Request_rejected "instance is stopping or detached")
       else if not e.running then
         Error (Request_rejected (match e.configuration with
           | Some _ -> "worker stopped; a later configuration pass attaches its declaration again, or reports an issue when it cannot"
           | None -> "worker stopped; detach and attach again to restart"))
-      else (log_observe_requested e; wake e; Ok (entry_json e))
-  | Restart ->
+      else (log_observe_requested e; wake e; Ok (entry_json e)))
+  | Restart -> unattributed (
       let* e = request_result (find m args) in
       (match e.configuration with
        | None ->
@@ -6285,9 +6325,9 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
                 e.restart_request <- Some { requested_at = Time_compat.now (); held_by = None };
                 log_restart e Restart_requested);
            m.configuration_nudge ();
-           Ok (`Assoc (restart_request_field e :: entry_fields e)))
-  | Retain -> retain_unconfirmed m args
-  | Detach ->
+           Ok (`Assoc (restart_request_field e :: entry_fields e))))
+  | Retain -> unattributed (retain_unconfirmed m args)
+  | Detach -> unattributed (
       let* id = request_result (text args "instance_id") in
       let* sw = match Eio_context.get_root_switch_opt () with
         | Some sw -> Ok sw | None -> Error (Runtime_failed "server background owner unavailable") in
@@ -6345,7 +6385,9 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
             let* _ = runtime_result (detach_entry ~sw m e) in
             let* () = runtime_result (await_settled e) in
             let* outcome = match e.configuration with None -> Ok Not_declared | Some owner -> remove owner in
-            Ok (answer ~instance_id:e.instance_id (entry_fields e) outcome)))
+            Ok (answer ~instance_id:e.instance_id (entry_fields e) outcome))))
+let dispatch ?caller ?access ?keeper_caller ?judged_keeper ~config ~operation json =
+  Result.map fst (dispatch_attributed ?caller ?access ?keeper_caller ?judged_keeper ~config ~operation json)
 
 (* Why the privacy owner of a declaration's document was not settled.
    [Records_unsettled] and [Owner_write_failed] are faults of what the server

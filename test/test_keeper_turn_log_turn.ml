@@ -355,6 +355,7 @@ let test_every_kind_of_queue_entry () =
              { dc_operation_id = "operation-1"
              ; dc_keeper = "frank"
              ; dc_terminal = Delegate_no_reply
+             ; dc_writers = None
              })
       , {|{"kind":"delegate","operation":"operation-1","keeper":"frank"}|} )
     ; ( queued

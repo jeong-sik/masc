@@ -27,8 +27,15 @@ let classify ~command_writers (descriptor : D.t) input =
   let known kind writers = Fixed (known kind writers) in
   let name = descriptor.D.internal_name in
   match descriptor.D.runtime_handler with
-  | D.Tool_lane_addon (_ : Lane_addon_tool_export.t) -> known L.Writes_outside unknown
-  | D.Tool_execute -> known L.Runs_code (command_writers ())
+  | D.Tool_lane_addon (export : Lane_addon_tool_export.t) ->
+    known
+      L.Writes_outside
+      (Before_call
+         (L.addon_writers
+            [ Lane_addon_tool_export.installation_id export.owner, export.tool.name ]))
+  | D.Tool_execute ->
+    let stored_stdin = Keeper_tool_execute_typed_input.reads_stored_result input in
+    known L.Runs_code (command_writers ~stored_stdin)
   | D.Tool_search_files | D.Tool_read_file -> known L.Within workspace
   | D.Tool_edit_file | D.Tool_write_file | D.Tool_ide_annotate -> known L.Persists nothing
   | D.Tool_lane_status | D.Tool_context_status | D.Tool_skill_validate
@@ -96,8 +103,9 @@ let classify ~command_writers (descriptor : D.t) input =
 ;;
 
 let of_call ~sandbox:(profile, mode) descriptor input =
-  let command_writers () =
-    Before_call (L.command_writers (Keeper_types_profile_sandbox.command_is_offline profile mode))
+  let command_writers ~stored_stdin =
+    let offline = Keeper_types_profile_sandbox.command_is_offline profile mode in
+    Before_call (L.command_writers offline stored_stdin)
   in
   match classify ~command_writers descriptor input with
   | Fixed res -> res
@@ -106,7 +114,9 @@ let of_call ~sandbox:(profile, mode) descriptor input =
 
 let with_destination ~fixed ~resolve descriptor input =
   (* Reading just the kind needs no sandbox facts about command output. *)
-  match classify ~command_writers:(fun () -> At_handler) descriptor input with
+  match
+    classify ~command_writers:(fun ~stored_stdin:(_ : bool) -> At_handler) descriptor input
+  with
   | Addressed destination -> resolve destination
   | Fixed (Known { effect_kind = Before_call kind; _ }) -> fixed kind
   | Fixed (Known { effect_kind = At_handler; _ } | Unresolved) -> fixed (L.tool_effect L.Unresolved)

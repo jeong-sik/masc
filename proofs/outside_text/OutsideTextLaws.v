@@ -28,7 +28,7 @@ Inductive identity (P S : Type) : Type :=
 | Operator_console
 | Bot_app (app : S)
 | Web_domain (domain : S)
-| Addon_output (package output : S)
+| Addon_output (installation output : S)
 | Workspace
 | Unknown_writer.
 Arguments Slack_account {P S} team user.
@@ -37,9 +37,13 @@ Arguments Masc_person {P S} person.
 Arguments Operator_console {P S}.
 Arguments Bot_app {P S} app.
 Arguments Web_domain {P S} domain.
-Arguments Addon_output {P S} package output.
+Arguments Addon_output {P S} installation output.
 Arguments Workspace {P S}.
 Arguments Unknown_writer {P S}.
+
+(** Who put a Discord message up: the account the Keeper itself posts with,
+    another app, or an account Discord marks as neither. *)
+Inductive poster : Type := This_bot | App | Account.
 
 (** Whom the turn runs for: a verified masc person, the operator of an
     installation without accounts, or nobody. *)
@@ -1236,9 +1240,12 @@ Section Model.
     match t with Known _ ws => ws | Unresolved => [Unknown_writer] end.
 
   (** The sandbox decides whether its effective network is closed.
-      Every other command may have read another writer's text. *)
-  Definition command_writers (offline : bool) : list (identity P S) :=
-    if offline then [Workspace] else [Unknown_writer].
+      Every other command may have read another writer's text. A command can
+      read a stored result as its input, and the store keeps no record of who
+      wrote one. *)
+  Definition command_writers (offline stored_stdin : bool) : list (identity P S) :=
+    if offline then Workspace :: (if stored_stdin then [Unknown_writer] else [])
+    else [Unknown_writer].
 
   Definition entry_writers (en : entry P S) : list (identity P S) :=
     match en with
@@ -1281,12 +1288,322 @@ Section Model.
     tool_effect Unresolved = Writes_outside /\ tool_writers Unresolved = [Unknown_writer].
   Proof. split; reflexivity. Qed.
 
-  (** L15. Command output. *)
+  (** L15. Command output is the workspace's alone exactly when the command
+      ran offline and read no stored result. *)
   Theorem command_output_is_the_workspace_only_offline :
-    forall offline,
-      (command_writers offline = [Workspace] <-> offline = true) /\
-      (offline <> true -> command_writers offline = [Unknown_writer]).
-  Proof. intros []; simpl; intuition discriminate. Qed.
+    forall offline stored_stdin,
+      (command_writers offline stored_stdin = [Workspace]
+       <-> offline = true /\ stored_stdin = false) /\
+      (offline <> true -> command_writers offline stored_stdin = [Unknown_writer]).
+  Proof. intros [] []; simpl; intuition discriminate. Qed.
+
+  (** L15. A stored result read as a command's input leaves what any row
+      without a record leaves, wherever the command runs. *)
+  Theorem a_piped_result_enters_as_an_unstamped_row :
+    forall offline, incl (entry_writers (Carried_row None)) (command_writers offline true).
+  Proof. intros [] i Hi; simpl in *; intuition. Qed.
+
+  (** ** Writers the host can name *)
+
+  (** L20. A writer the record names when the text enters is asked about until
+      a new session starts. The laws below name that writer path by path. *)
+  Theorem a_named_writer_is_asked_about :
+    forall k rs r record ids later i w fact pr e,
+      In i ids -> standing_of fact pr i = Some w ->
+      In r rs -> rule_keeper r = k ->
+      In w (rule_writers r) -> In e (rule_ask r) -> askable e = true ->
+      ~ In New_session later ->
+      decide k (Rules_read rs)
+        (Recorded (session_run record (Entered ids :: later))) fact pr e = Ask.
+  Proof.
+    intros k rs r record ids later i w fact pr e Hi Hs Hr Hk Hw He Ho Hn.
+    apply (rule_is_enforced k rs _ fact pr e r w Hr Hk Hw); [|exact He|exact Ho].
+    apply standings_In. exists i. split; [|exact Hs].
+    cbn [session_run]. apply (record_only_grows later _ Hn).
+    apply entered_writers_are_recorded. exact Hi.
+  Qed.
+
+  (** L20. A command that read a stored result is asked about by a row that
+      names [Unknown], in an offline sandbox too. *)
+  Theorem a_piped_result_is_asked_about :
+    forall k rs r record later offline fact pr e,
+      In r rs -> rule_keeper r = k ->
+      In Unknown (rule_writers r) -> In e (rule_ask r) -> askable e = true ->
+      ~ In New_session later ->
+      decide k (Rules_read rs)
+        (Recorded (session_run record (Entered (command_writers offline true) :: later)))
+        fact pr e = Ask.
+  Proof.
+    intros k rs r record later offline fact pr e Hr Hk Hw He Ho Hn.
+    apply (a_named_writer_is_asked_about k rs r record _ later Unknown_writer Unknown);
+      try assumption; [|reflexivity].
+    apply a_piped_result_enters_as_an_unstamped_row. left. reflexivity.
+  Qed.
+
+  (** [own]: the author is the account this Keeper posts with. [marked]:
+      Discord marks the author as a bot. [webhook]: a webhook sent it. *)
+  Definition poster_of (own marked webhook : bool) : poster :=
+    if own then This_bot else if marked || webhook then App else Account.
+
+  (** The writer of a Discord message. [None]: Discord names no author. *)
+  Definition discord_writer (author : option (poster * S)) : identity P S :=
+    match author with
+    | Some (This_bot, a) => Bot_app a
+    | Some (App, a) => Bot_app a
+    | Some (Account, u) => Discord_account u
+    | None => Unknown_writer
+    end.
+
+  (** L20. A message is an account's exactly when Discord names that author
+      and marks it as no app's. *)
+  Theorem a_discord_account_is_a_named_author :
+    forall author u, discord_writer author = Discord_account u <-> author = Some (Account, u).
+  Proof.
+    intros [[[| |] a]|] u; simpl; split; intro H; try discriminate H;
+      injection H as ->; reflexivity.
+  Qed.
+
+  Theorem a_discord_account_carries_no_mark :
+    forall own marked webhook u,
+      discord_writer (Some (poster_of own marked webhook, u)) = Discord_account u <->
+      own = false /\ marked = false /\ webhook = false.
+  Proof. intros [] [] [] u; simpl; split; intro H; intuition congruence. Qed.
+
+  (** L20. A page read from Discord is asked about for every account on it.
+      [ids] also holds what Discord shows without naming who wrote it. *)
+  Theorem a_discord_page_is_asked_about :
+    forall k rs r record page ids later u fact pr e,
+      In (Some (Account, u)) page -> incl (map discord_writer page) ids ->
+      In r rs -> rule_keeper r = k ->
+      In Stranger (rule_writers r) -> In e (rule_ask r) -> askable e = true ->
+      ~ In New_session later ->
+      decide k (Rules_read rs)
+        (Recorded (session_run record (Entered ids :: later))) fact pr e = Ask.
+  Proof.
+    intros k rs r record page ids later u fact pr e Hu Hi Hr Hk Hw He Ho Hn.
+    apply (a_named_writer_is_asked_about k rs r record ids later (Discord_account u) Stranger);
+      try assumption; [|reflexivity].
+    apply Hi, in_map_iff. exists (Some (Account, u)). split; [reflexivity | exact Hu].
+  Qed.
+
+  (** L20. The rows that wake a turn enter together before it runs. A row
+      that names a writer is asked about, whatever other rows came with it. *)
+  Theorem a_waking_row_is_asked_about :
+    forall k rs r record rows row later i w fact pr e,
+      In row rows -> In i (entry_writers row) -> standing_of fact pr i = Some w ->
+      In r rs -> rule_keeper r = k ->
+      In w (rule_writers r) -> In e (rule_ask r) -> askable e = true ->
+      ~ In New_session later ->
+      decide k (Rules_read rs)
+        (Recorded (session_run record (Entered (flat_map entry_writers rows) :: later)))
+        fact pr e = Ask.
+  Proof.
+    intros k rs r record rows row later i w fact pr e Hrow Hi Hs Hr Hk Hw He Ho Hn.
+    apply (a_named_writer_is_asked_about k rs r record _ later i w); try assumption.
+    apply in_flat_map. exists row. split; assumption.
+  Qed.
+
+  Theorem a_waking_discord_message_is_asked_about :
+    forall k rs r record rows later u fact pr e,
+      In (Embedded [Discord_account u]) rows ->
+      In r rs -> rule_keeper r = k ->
+      In Stranger (rule_writers r) -> In e (rule_ask r) -> askable e = true ->
+      ~ In New_session later ->
+      decide k (Rules_read rs)
+        (Recorded (session_run record (Entered (flat_map entry_writers rows) :: later)))
+        fact pr e = Ask.
+  Proof.
+    intros k rs r record rows later u fact pr e Hrow Hr Hk Hw He Ho Hn.
+    apply (a_waking_row_is_asked_about k rs r record rows (Embedded [Discord_account u]) later
+             (Discord_account u) Stranger);
+      try assumption; [left; reflexivity | reflexivity].
+  Qed.
+
+  (** Whose words a session holds: the writers of the text that entered since
+      it last started, and a writer nobody can name when its record cannot be
+      read. *)
+  Definition holds_words_of (state : record_state P S) (i : identity P S) : Prop :=
+    match state with
+    | Recorded held =>
+        exists before ids later,
+          held = session_run before (Entered ids :: later) /\
+          In i ids /\ ~ In New_session later
+    | Unrecorded => i = Unknown_writer
+    end.
+
+  (** The name a writer goes by at the Keeper a reply is handed to. A Keeper
+      judges a Slack account by its own app and guests. The other Keeper can
+      have no app, or one the same person registered through another account.
+      So an account that is a person's by the facts of the Keeper it wrote to
+      goes as that person, and every other writer as recorded. *)
+  Definition handed_as (known : S -> S -> account_fact P) (i : identity P S) : identity P S :=
+    match i with
+    | Slack_account (Some t) u =>
+        match known t u with
+        | Linked q true => Masc_person q
+        | Linked _ false | Admitted_guest | No_grant | Not_read => i
+        end
+    | Slack_account None _ | Discord_account _ | Masc_person _ | Operator_console | Bot_app _
+    | Web_domain _ | Addon_output _ _ | Workspace | Unknown_writer => i
+    end.
+
+  (** The writers a reply brings from the session that wrote it. [known] is
+      what the answering Keeper's records say of an account. *)
+  Definition handed_record (known : S -> S -> account_fact P) (r : record_state P S)
+      : list (identity P S) :=
+    map (handed_as known) (carried r).
+
+  (** L20. No other writer is renamed: not an account the answering Keeper
+      takes for a guest's or a stranger's, and not one it could not read. *)
+  Theorem only_a_known_persons_account_is_renamed :
+    forall known i,
+      handed_as known i = i \/
+      exists t u q,
+        i = Slack_account (Some t) u /\ known t u = Linked q true /\
+        handed_as known i = Masc_person q.
+  Proof.
+    intros known i. destruct i as [[t|] u|u|p| |a|d|pk o| |]; try (left; reflexivity).
+    destruct (known t u) as [q usable| | |] eqn:E;
+      [destruct usable | | |]; try (left; cbn [handed_as]; rewrite E; reflexivity).
+    right. exists t, u, q. split; [reflexivity|]. split; [exact E|].
+    cbn [handed_as]. rewrite E. reflexivity.
+  Qed.
+
+  (** L20. The words of a person's account are judged the same at every
+      Keeper they are handed to, whatever its own app says of the account,
+      and never as an account that could not be read. *)
+  Theorem a_handed_person_is_judged_the_same_everywhere :
+    forall known here there pr t u q,
+      known t u = Linked q true ->
+      standing_of here pr (handed_as known (Slack_account (Some t) u)) =
+      standing_of there pr (handed_as known (Slack_account (Some t) u)) /\
+      unread_account here pr (handed_as known (Slack_account (Some t) u)) = false.
+  Proof.
+    intros known here there pr t u q H. cbn [handed_as]. rewrite H.
+    split; [reflexivity|]. unfold unread_account. apply andb_false_r.
+  Qed.
+
+  (** L20. Words that are nobody else's by the facts of the answering Keeper
+      are nobody else's at the Keeper they are handed to. *)
+  Theorem own_words_are_handed_on_as_own :
+    forall known here pr i,
+      standing_of known pr i = None -> standing_of here pr (handed_as known i) = None.
+  Proof.
+    intros known here pr i H.
+    destruct i as [[t|] u|u|p| |a|d|pk o| |]; try exact H.
+    cbv in H |- *. destruct (known t u) as [q [|]| | |]; try exact H;
+      destruct pr; discriminate H.
+  Qed.
+
+  Lemma own_words_are_read :
+    forall fact pr i, standing_of fact pr i = None -> unread_account fact pr i = false.
+  Proof.
+    intros fact pr i H.
+    destruct i as [[t|] u|u|p| |a|d|pk o| |];
+      try (unfold unread_account; apply andb_false_r); [|discriminate H].
+    cbv in H |- *. destruct (fact t u) as [q [|]| | |], pr as [p| |];
+      try discriminate H; try reflexivity; destruct (p_eqb p q); reflexivity.
+  Qed.
+
+  (** L20. A reply from a session that holds no other words asks nothing at
+      the Keeper that gets it, whatever that Keeper's app and rows are. *)
+  Theorem a_reply_with_own_words_only_asks_nothing :
+    forall j k rules known here pr answering e,
+      (forall i, In i (carried answering) -> standing_of known pr i = None) ->
+      answered_by j k rules (Recorded (handed_record known answering)) here pr e = No_question.
+  Proof.
+    intros j k rules known here pr answering e H.
+    assert (forall i, In i (handed_record known answering) -> standing_of here pr i = None) as Hs.
+    { intros i Hi. apply in_map_iff in Hi. destruct Hi as [x [<- Hx]].
+      apply own_words_are_handed_on_as_own, H, Hx. }
+    apply no_question_iff_run. split.
+    - apply own_text_runs.
+      destruct (standings here pr (handed_record known answering)) as [|s l] eqn:E; [reflexivity|].
+      exfalso.
+      assert (In s (standings here pr (handed_record known answering))) as Hin
+        by (rewrite E; left; reflexivity).
+      apply standings_In in Hin. destruct Hin as [i [Hi Hsi]].
+      rewrite (Hs i Hi) in Hsi. discriminate Hsi.
+    - unfold unread_account_asks. destruct rules as [rs|]; [|apply andb_false_r].
+      assert (existsb (unread_account here pr) (handed_record known answering) = false) as ->;
+        [|apply andb_false_r].
+      destruct (existsb (unread_account here pr) (handed_record known answering)) eqn:E;
+        [|reflexivity].
+      apply existsb_exists in E. destruct E as [i [Hi Hu]].
+      rewrite (own_words_are_read here pr i (Hs i Hi)) in Hu. discriminate Hu.
+  Qed.
+
+  (** L20. A Keeper's answer comes back to the Keeper that asked for it with
+      the record of the session that wrote it. The asking session then holds
+      every writer whose words the answering one held, whatever other rows
+      came with the answer. *)
+  Theorem a_handed_reply_keeps_its_writers :
+    forall known answering record rows later i,
+      holds_words_of answering i ->
+      In (Carried_row (Some (handed_record known answering))) rows ->
+      ~ In New_session later ->
+      In (handed_as known i) (session_run record (Entered (flat_map entry_writers rows) :: later)).
+  Proof.
+    intros known answering record rows later i Hi Hrow Hn.
+    assert (In i (carried answering)) as Hc.
+    { destruct answering as [held|]; cbn [holds_words_of carried] in *.
+      - destruct Hi as [before [ids [after [-> [Hin Hs]]]]].
+        cbn [session_run]. apply (record_only_grows after _ Hs).
+        apply entered_writers_are_recorded. exact Hin.
+      - left. symmetry. exact Hi. }
+    cbn [session_run]. apply (record_only_grows later _ Hn).
+    apply entered_writers_are_recorded.
+    apply in_flat_map. exists (Carried_row (Some (handed_record known answering))).
+    split; [exact Hrow | exact (in_map (handed_as known) _ i Hc)].
+  Qed.
+
+  Theorem a_handed_reply_is_asked_about :
+    forall k rs r known answering record rows later i w fact pr e,
+      holds_words_of answering i -> standing_of fact pr (handed_as known i) = Some w ->
+      In (Carried_row (Some (handed_record known answering))) rows ->
+      In r rs -> rule_keeper r = k ->
+      In w (rule_writers r) -> In e (rule_ask r) -> askable e = true ->
+      ~ In New_session later ->
+      decide k (Rules_read rs)
+        (Recorded (session_run record (Entered (flat_map entry_writers rows) :: later)))
+        fact pr e = Ask.
+  Proof.
+    intros k rs r known answering record rows later i w fact pr e Hi Hs Hrow Hr Hk Hw He Ho Hn.
+    apply (rule_is_enforced k rs _ fact pr e r w Hr Hk Hw); [|exact He|exact Ho].
+    apply standings_In. exists (handed_as known i). split; [|exact Hs].
+    apply (a_handed_reply_keeps_its_writers known answering); assumption.
+  Qed.
+
+  (** Text an Add-on handed over, with the (installation, output) pairs it
+      came from. A pair says which Add-on, not who wrote the text it relays,
+      so that writer stays unknown until the package declares one. *)
+  Definition addon_writers (outputs : list (S * S)) : list (identity P S) :=
+    Unknown_writer :: map (fun o => Addon_output (fst o) (snd o)) outputs.
+
+  (** L20. Such text is asked about by a row that names [Addon_outside] as
+      soon as one output is known, and by one that names [Unknown] always.
+      [ids] also holds what entered beside it. *)
+  Theorem an_addon_text_is_asked_about :
+    forall k rs r record ids outputs later w fact pr e,
+      incl (addon_writers outputs) ids ->
+      w = Unknown \/ (w = Addon_outside /\ outputs <> []) ->
+      In r rs -> rule_keeper r = k ->
+      In w (rule_writers r) -> In e (rule_ask r) -> askable e = true ->
+      ~ In New_session later ->
+      decide k (Rules_read rs)
+        (Recorded (session_run record (Entered ids :: later))) fact pr e = Ask.
+  Proof.
+    intros k rs r record ids outputs later w fact pr e Hi Hs Hr Hk Hw He Ho Hn.
+    destruct Hs as [-> | [-> Hne]].
+    - apply (a_named_writer_is_asked_about k rs r record ids later Unknown_writer Unknown);
+        try assumption; [|reflexivity].
+      apply Hi. left. reflexivity.
+    - destruct outputs as [|[a out] rest]; [contradiction Hne; reflexivity|].
+      apply (a_named_writer_is_asked_about k rs r record ids later (Addon_output a out)
+               Addon_outside);
+        try assumption; [|reflexivity].
+      apply Hi. right. left. reflexivity.
+  Qed.
 
   (** ** Principal *)
 
@@ -2107,9 +2424,91 @@ Definition workspace_guard : rule nat :=
   mk_rule 0 [Stranger; Web; Unknown] [Hands_off].
 Theorem bug_networked_command_as_workspace :
   nat_decide 0 (Rules_read [workspace_guard])
-    (Recorded (command_writers false)) no_grant me Hands_off = Ask /\
+    (Recorded (command_writers false false)) no_grant me Hands_off = Ask /\
   nat_decide 0 (Rules_read [workspace_guard]) (Recorded [Workspace]) no_grant me Hands_off = Run.
 Proof. split; reflexivity. Qed.
+
+(** A row that names people and apps and leaves [Unknown] out. *)
+Definition named_writers_guard : rule nat :=
+  mk_rule 0 [Linked_person; Guest; Stranger; Bot] [Posts_elsewhere; Hands_off].
+
+(** B16. A page read from Discord is recorded as unknown text, although
+    Discord names the author of every message on it. *)
+Theorem bug_discord_page_names_nobody :
+  nat_decide 0 (Rules_read [named_writers_guard])
+    (Recorded (session_step [] (Entered (map discord_writer [Some (Account, 5)]))))
+    no_grant me Posts_elsewhere = Ask /\
+  nat_decide 0 (Rules_read [named_writers_guard])
+    (Recorded (session_step [] (Entered [Unknown_writer]))) no_grant me Posts_elsewhere = Run.
+Proof. split; reflexivity. Qed.
+
+(** B17. The row of a waking Discord message drops the account it keeps. An
+    autonomous turn has no principal. *)
+Theorem bug_waking_message_drops_its_account :
+  nat_decide 0 (Rules_read [named_writers_guard])
+    (Recorded (session_run []
+      [Entered (flat_map entry_writers [Carried_row None; Embedded [Discord_account 5]])]))
+    no_grant Nobody Posts_elsewhere = Ask /\
+  nat_decide 0 (Rules_read [named_writers_guard])
+    (Recorded (session_run []
+      [Entered (flat_map entry_writers [Carried_row None; Carried_row None])]))
+    no_grant Nobody Posts_elsewhere = Run.
+Proof. split; reflexivity. Qed.
+
+(** B18. A stored result piped into an offline command counts as the
+    workspace's. Read from the store, the same bytes are nobody's we know. *)
+Theorem bug_piped_result_as_workspace :
+  nat_decide 0 (Rules_read [workspace_guard])
+    (Recorded (command_writers true true)) no_grant me Hands_off = Ask /\
+  nat_decide 0 (Rules_read [workspace_guard])
+    (Recorded (command_writers true false)) no_grant me Hands_off = Run.
+Proof. split; reflexivity. Qed.
+
+(** B19. Text an Add-on handed over is recorded as unknown text and nothing
+    else, so a row that names [Addon_outside] never matches. *)
+Definition addon_guard : rule nat := mk_rule 0 [Addon_outside] [Hands_off].
+Theorem bug_addon_text_names_no_addon :
+  nat_decide 0 (Rules_read [addon_guard])
+    (Recorded (session_step [] (Entered (addon_writers [(1, 2)])))) no_grant me Hands_off
+    = Ask /\
+  nat_decide 0 (Rules_read [addon_guard])
+    (Recorded (session_step [] (Entered [Unknown_writer]))) no_grant me Hands_off = Run.
+Proof. split; reflexivity. Qed.
+
+(** B20. A delegated answer comes back without the record of the Keeper that
+    wrote it. That Keeper read a stranger, and a summary did not change it. *)
+Theorem bug_answer_comes_back_without_its_record :
+  let answering := Recorded (session_run [] [Entered [Discord_account 5]; Compacted]) in
+  nat_decide 0 (Rules_read [named_writers_guard])
+    (Recorded (session_run []
+      [Entered (flat_map entry_writers
+        [Carried_row (Some (handed_record no_grant answering))])]))
+    no_grant Nobody Posts_elsewhere = Ask /\
+  nat_decide 0 (Rules_read [named_writers_guard])
+    (Recorded (session_run [] [Entered (flat_map entry_writers [Carried_row None])]))
+    no_grant Nobody Posts_elsewhere = Run.
+Proof. split; reflexivity. Qed.
+
+(** B21. The answer brings the account as recorded, and the Keeper that gets
+    it judges the principal's own account by its own app: without one the
+    account cannot be read, and with one registered through another account it
+    is a stranger's. *)
+Theorem bug_a_persons_account_is_handed_on_unnamed :
+  let answering := Recorded [Slack_account (Some 1) 2] in
+  let known : nat -> nat -> account_fact nat := fun _ _ => Linked 0 true in
+  let no_app : nat -> nat -> account_fact nat := fun _ _ => Not_read in
+  let other_account : nat -> nat -> account_fact nat := fun _ _ => Linked 0 false in
+  let left_to_a_person ids :=
+    unread_account_asks Nat.eqb Nat.eqb 0 (Rules_read [named_writers_guard]) (Recorded ids)
+      no_app me Posts_elsewhere in
+  let decided ids :=
+    nat_decide 0 (Rules_read [named_writers_guard]) (Recorded ids) other_account me
+      Posts_elsewhere in
+  left_to_a_person (handed_record known answering) = false /\
+  left_to_a_person (carried answering) = true /\
+  decided (handed_record known answering) = Run /\
+  decided (carried answering) = Ask.
+Proof. repeat split; reflexivity. Qed.
 
 (** Connector jacks carry a channel turn for the original writer. Only an
     independently admitted turn can use the ordinary route. A selected

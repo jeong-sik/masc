@@ -5,6 +5,16 @@ let negb = function
 | true -> false
 | false -> true
 
+(** val fst : ('a1 * 'a2) -> 'a1 **)
+
+let fst = function
+| (x, _) -> x
+
+(** val snd : ('a1 * 'a2) -> 'a2 **)
+
+let snd = function
+| (_, y) -> y
+
 (** val app : 'a1 list -> 'a1 list -> 'a1 list **)
 
 let app x =
@@ -13,6 +23,14 @@ let app x =
     | [] -> m
     | a :: l1 -> a :: (app0 l1 m)
   in app0 x
+
+(** val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list **)
+
+let map f =
+  let rec map0 = function
+  | [] -> []
+  | a :: l0 -> (f a) :: (map0 l0)
+  in map0
 
 (** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
 
@@ -48,6 +66,11 @@ type ('p, 's) identity =
 | Addon_output of 's * 's
 | Workspace
 | Unknown_writer
+
+type poster =
+| This_bot
+| App
+| Account
 
 type 'p principal =
 | Person of 'p
@@ -751,6 +774,12 @@ let answered_by p_eqb k_eqb mgr judge_on k rules record fact pr e =
           then Asks_person
           else if judge_on then Asks_judge else Asks_person)
 
+(** val carried : ('a1, 'a2) record_state -> ('a1, 'a2) identity list **)
+
+let carried = function
+| Recorded ids -> ids
+| Unrecorded -> Unknown_writer :: []
+
 (** val tool_effect : ('a1, 'a2) tool_ref -> effect_kind **)
 
 let tool_effect = function
@@ -763,11 +792,12 @@ let tool_writers = function
 | Known (_, ws) -> ws
 | Unresolved -> Unknown_writer :: []
 
-(** val command_writers : bool -> ('a1, 'a2) identity list **)
+(** val command_writers : bool -> bool -> ('a1, 'a2) identity list **)
 
-let command_writers = function
-| true -> Workspace :: []
-| false -> Unknown_writer :: []
+let command_writers offline stored_stdin =
+  if offline
+  then Workspace :: (if stored_stdin then Unknown_writer :: [] else [])
+  else Unknown_writer :: []
 
 (** val entry_writers : ('a1, 'a2) entry -> ('a1, 'a2) identity list **)
 
@@ -782,6 +812,57 @@ let entry_writers = function
    | None -> Unknown_writer :: [])
 | Tool_result t -> tool_writers t
 | Native_runtime_start -> Unknown_writer :: []
+
+(** val poster_of : bool -> bool -> bool -> poster **)
+
+let poster_of own marked webhook =
+  if own then This_bot else if (||) marked webhook then App else Account
+
+(** val discord_writer : (poster * 'a2) option -> ('a1, 'a2) identity **)
+
+let discord_writer = function
+| Some p ->
+  let (p0, u) = p in
+  (match p0 with
+   | This_bot -> Bot_app u
+   | App -> Bot_app u
+   | Account -> Discord_account u)
+| None -> Unknown_writer
+
+(** val handed_as :
+    ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2) identity -> ('a1, 'a2)
+    identity **)
+
+let handed_as known i = match i with
+| Slack_account (team, u) ->
+  (match team with
+   | Some t ->
+     (match known t u with
+      | Linked (q, usable) -> if usable then Masc_person q else i
+      | Admitted_guest -> i
+      | No_grant -> i
+      | Not_read -> i)
+   | None -> i)
+| Discord_account _ -> i
+| Masc_person _ -> i
+| Operator_console -> i
+| Bot_app _ -> i
+| Web_domain _ -> i
+| Addon_output (_, _) -> i
+| Workspace -> i
+| Unknown_writer -> i
+
+(** val handed_record :
+    ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2) record_state -> ('a1, 'a2)
+    identity list **)
+
+let handed_record known r =
+  map (handed_as known) (carried r)
+
+(** val addon_writers : ('a2 * 'a2) list -> ('a1, 'a2) identity list **)
+
+let addon_writers outputs =
+  Unknown_writer :: (map (fun o -> Addon_output ((fst o), (snd o))) outputs)
 
 (** val principal_of : 'a1 speaker -> 'a1 principal **)
 

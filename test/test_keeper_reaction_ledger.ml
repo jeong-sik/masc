@@ -57,6 +57,7 @@ let delegate_completed_stimulus : Keeper_event_queue.stimulus =
         { dc_operation_id = "operation-ledger-1"
         ; dc_keeper = "delegate"
         ; dc_terminal = Keeper_event_queue.Delegate_replied "use approach B"
+        ; dc_writers = None
         }
   }
 ;;

@@ -158,15 +158,17 @@ let board_event_note_fields = function
      [Delegate_failed] keep no note: their content is short by
      construction and the row already carries it whole. *)
   | Keeper_world_observation.Delegate_completed
-      (Keeper_event_queue.Delegate_replied reply) ->
+      { Keeper_event_queue.dc_terminal = Keeper_event_queue.Delegate_replied reply; _ } ->
     if
       String.length (String.trim reply)
       > Keeper_world_observation.delegate_reply_preview_max_len
     then [ "reply_full", reply ]
     else []
   | Keeper_world_observation.Delegate_completed
-      (Keeper_event_queue.Delegate_no_reply
-      | Keeper_event_queue.Delegate_failed _) ->
+      { Keeper_event_queue.dc_terminal =
+          (Keeper_event_queue.Delegate_no_reply | Keeper_event_queue.Delegate_failed _)
+      ; _
+      } ->
     (* No side fact: these payloads are short by construction and the
        row already carries them whole; see the note above. *)
     []

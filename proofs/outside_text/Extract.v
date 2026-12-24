@@ -15,4 +15,5 @@ Extraction "outside_text_laws.ml"
   mem_identity entry_writers tool_effect
   tool_writers command_writers speaker_of principal_of asking_writers grant_applies operator_identity
   answer_accepted save_check route_of outward askable
-  choose_connector target_matches plan_review may_take_waiter.
+  choose_connector target_matches plan_review may_take_waiter poster_of discord_writer
+  addon_writers handed_record.

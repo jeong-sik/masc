@@ -413,7 +413,7 @@ let run_keeper_cycle
          (* The snapshot is the one already overlaid onto [meta] above. Loading
             it a second time here is what let the two halves disagree: the
             reload fed the runtime builder while [meta] stayed un-overlaid. *)
-         (* The User message's writers go on the session record once the turn
+         (* The pending events' writers go on the session record once the turn
             has its runtime and before anything runs, as a chat turn's input
             writers do. A turn whose writers cannot go on it does not run. *)
          let profile_and_execution =
@@ -454,7 +454,7 @@ let run_keeper_cycle
              (* The lines still owed an answer ride the turn's context, and
                 each row names who wrote it. *)
              record_writers ~config ~meta ~made_in
-               (Keeper_unified_prompt.autonomous_user_message_writers observation
+               (Keeper_unified_prompt.pending_event_writers observation
                 @ Keeper_world_observation_message_scope.pending_writers
                     observation.pending_messages)
              |> Result.map (fun () -> entry_profile_defaults, execution)

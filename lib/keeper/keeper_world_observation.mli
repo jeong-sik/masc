@@ -38,6 +38,14 @@ type attention_mark =
       (** The relevance judgment failed, and the event came without one
           (RFC R4). *)
 
+type quoted_webhook =
+  { quoted_text : string
+  ; quoted_writers : Outside_text_writer.identity list
+  }
+(** What [masc_lane_evidence] answers for a webhook, and whose words it
+    holds: the output the webhook arrived at beside an unknown writer
+    ({!Outside_text_laws.addon_writers}). *)
+
 type pending_board_event_kind =
   | Board_post_created of attention_mark
   | Board_post_updated of attention_mark
@@ -48,13 +56,14 @@ type pending_board_event_kind =
           like {!Completion_authority_rejected}: the voter and direction are the
           fact the row states, and [post_id] is the post the vote belongs to
           (the parent post for a comment vote). *)
-  | Delegate_completed of Keeper_event_queue.delegate_terminal
-      (** The outcome the delegated turn ended with, kept typed. The row's
-          flat [title] and [preview] fields are a bounded rendering of the
+  | Delegate_completed of Keeper_event_queue.delegate_completion
+      (** The outcome the delegated turn ended with, and whose words its
+          answer can repeat, kept typed. The row's flat [title] and [preview]
+          fields are a bounded rendering of the
           reply, not its only copy: past [delegate_reply_preview_max_len] the
           tail is where exact export objects and code fences live, and the
           asker's turn consumes this row's one delivery. So the original
-          terminal rides in the event, and {!Keeper_unified_prompt}'s
+          payload rides in the event, and {!Keeper_unified_prompt}'s
           [board_event_note_fields] restates it in full exactly when the
           preview cut. Carrying the payload mirrors {!Task_outcome}'s
           payload-carrying shape and the {!Ask_answered_row} rule that the
@@ -106,7 +115,7 @@ type pending_board_event_kind =
   | Work_event of {
       sentence : string;
       outcome : string option;
-      received : string option;
+      received : quoted_webhook option;
       wake : Keeper_stimulus_wake_policy.stimulus_wake_policy;
     }
       (** A patchbay cable delivered an event to this Keeper
@@ -188,7 +197,7 @@ val is_board_context_event : pending_board_event -> bool
 
 val is_scheduled_automation_event : pending_board_event -> bool
 val webhook_received : pending_board_event -> string option
-(** The [received] of a {!Work_event}; [None] for every other row. *)
+(** The text of the [received] of a {!Work_event}; [None] for every other row. *)
 
 val is_completion_authority_rejection_event : pending_board_event -> bool
 

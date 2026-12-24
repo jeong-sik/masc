@@ -20,6 +20,18 @@ val slack_writer :
     account no link or grant can find. A message with neither is
     [Unknown_writer]. *)
 
+val discord_author :
+  bot_user_id:string option -> Yojson.Safe.t -> (Outside_text_laws.poster * string) option
+(** The author of one Discord message object, with the id Discord gives them.
+    [bot_user_id] is the account the Keeper posts with; without it that
+    account's messages are an app's. Discord marks an app in [author.bot] or
+    with a [webhook_id] on the message. [None] when the message names no
+    author. {!Outside_text_laws.discord_writer} gives its writer. *)
+
+val discord_member : Yojson.Safe.t -> (Outside_text_laws.poster * string) option
+(** The account of one server member object, as {!discord_author} reads an
+    author. *)
+
 type facts
 (** The account facts of one zone snapshot, for one Keeper in one place. *)
 
@@ -78,6 +90,15 @@ val linked_sender :
   facts -> sender_team_id:string option -> sender_user_id:string -> person option
 (** A link and a personal invitation can coexist for the same Slack account. *)
 
+val handed :
+  facts -> (person, string) Outside_text_laws.record_state -> identity list
+(** The writers a reply of this Keeper brings to the Keeper that asked for it
+    ({!Outside_text_laws.handed_record}): its session's record, where an
+    account that is [Linked (person, true)] here goes as that person. The
+    registration and the link say whose account it is, so unlike
+    {!account_fact} this does not need the Keeper's app to be open. Without a
+    snapshot every account goes as recorded. *)
+
 type slack_review_authority =
   | Slack_owner of string
   | Not_slack_owner
@@ -111,18 +132,7 @@ val writer_label : writer -> string
     The [writer] field of a read result carries it (§3.9). *)
 
 val identity_kind : identity -> string
-(** The [kind] of {!identity_to_json}: where the text came from, without whose
-    it is. *)
-
 val identity_to_json : identity -> Yojson.Safe.t
-(** The stored form of an identity: an object whose [kind] names the
-    constructor ([slack_account], [discord_account], [masc_person],
-    [operator_console], [bot_app], [web_domain], [addon_output], [workspace],
-    [unknown]) with the constructor's fields. A Slack account whose workspace
-    is not known has [team] [null]. *)
-
 val identity_of_json : Yojson.Safe.t -> (identity, string) result
-(** The inverse of {!identity_to_json}. An unknown [kind], a missing field or
-    a person id {!Authz_types.User_id.of_string} refuses is an error, never
-    [Unknown_writer]: a row that does not decode is not a row that says it
-    does not know. *)
+(** {!Outside_text_identity.kind}, {!Outside_text_identity.to_json} and its
+    inverse {!Outside_text_identity.of_json}. *)

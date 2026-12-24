@@ -1357,6 +1357,31 @@ let a_second_account_of_the_owner_is_a_guest_only_by_invitation () =
       [ "principal"; "stranger" ] (read ()))
 ;;
 
+(* What a reply of the Operator Keeper brings to another Keeper: the owner's
+   registered account and a linked colleague's go as those persons, and every
+   other writer as recorded. Whether the app is open changes nothing. *)
+let a_reply_names_the_persons_its_keeper_knows () =
+  with_installation (fun t ->
+    let second = "U0ALSOADMIN" and guest = "U0GUEST1" in
+    link t ~person:t.admin_user_id ~account:second;
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject guest);
+    let persons = [ slack "U0ADMIN1"; slack "U0MEMBER1" ] in
+    let others =
+      [ slack second; slack guest; slack "U0STRANGER"; L.Slack_account (None, "U0ADMIN1")
+      ; L.Bot_app "B0APP"; L.Unknown_writer ]
+    in
+    let handed environment =
+      W.handed (W.read_facts environment ~keeper:operator_keeper) (L.Recorded (persons @ others))
+    in
+    let accounts = Runtime_account_access.Multi_account_zone t.zone in
+    let named = L.Masc_person t.admin_user_id :: L.Masc_person t.worker_user_id :: others in
+    check bool "the app is open" true (handed accounts = named);
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    check bool "the app is closed" true (handed accounts = named);
+    check bool "the accounts were not read" true
+      (handed Runtime_account_access.No_keeper_access = persons @ others))
+;;
+
 let a_linked_colleague_admitted_by_code_is_a_guest () =
   with_installation (fun t ->
     grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0MEMBER1");
@@ -2131,6 +2156,8 @@ let () =
       , [ test_case "a mixed thread" `Quick a_mixed_thread_names_each_writer
         ; test_case "a second account of the owner" `Quick
             a_second_account_of_the_owner_is_a_guest_only_by_invitation
+        ; test_case "a reply names the persons its Keeper knows" `Quick
+            a_reply_names_the_persons_its_keeper_knows
         ; test_case "a linked colleague invited by code" `Quick
             a_linked_colleague_admitted_by_code_is_a_guest
         ; test_case "the principal decides" `Quick the_principal_decides_who_stands_where

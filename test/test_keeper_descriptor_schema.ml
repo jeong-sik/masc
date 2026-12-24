@@ -144,7 +144,7 @@ let test_weak_lifetime () =
     (Sys.opaque_identity held).description
 
 let test_addon_bypass () =
-  let owner = Lane_addon_tool_export.create_owner ~instance_id:"schema-reuse-owner" in
+  let owner = Lane_addon_tool_export.create_owner ~installation_id:"fixture" ~instance_id:"schema-reuse-owner" in
   let tool = match Mcp_protocol.Mcp_types.tool_of_yojson (`Assoc [
     "name", `String "schema_reuse_addon";
     "description", `String "Owned Add-on definition";

@@ -9,8 +9,16 @@ type installation = {
   binding : Yojson.Safe.t;
   check : Lane_addon_types.replacement_check;
 }
-type owner = { owner_instance_id : string; generation : unit ref; installation : installation option }
-let create_owner ~instance_id = { owner_instance_id = instance_id; generation = ref (); installation = None }
+type owner = {
+  owner_instance_id : string;
+  owner_installation_id : string;
+  generation : unit ref;
+  installation : installation option;
+}
+let create_owner ~installation_id ~instance_id =
+  { owner_instance_id = instance_id; owner_installation_id = installation_id; generation = ref ();
+    installation = None }
+let installation_id owner = owner.owner_installation_id
 let equal_owner left right = left.generation == right.generation
 let configured_owner ~owner ~observation_effect ~installation_id ~run_id ~source_path
       ~(package : Lane_addon_types.package) ~binding =

@@ -170,6 +170,11 @@ module Make (_ : GATE) : sig
     val discord_live_read_view :
       mode:string -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
 
+    val discord_live_read_writers :
+      mode:string ->
+      Yojson.Safe.t ->
+      (Outside_text_writer.identity list, string) result
+
     val slack_files_held :
       base_path:string -> keeper:string -> Keeper_surface_post.slack_files ->
       (unit, string) result

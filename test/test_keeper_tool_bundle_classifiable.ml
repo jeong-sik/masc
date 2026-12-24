@@ -518,7 +518,8 @@ let test_addon_exports_load_into_the_running_agent () =
           "required", `List [`String "value"]; "additionalProperties", `Bool false]]) with
     | Ok tool -> tool | Error detail -> fail detail in
   let export = Lane_addon_tool_export.create
-      ~owner:(Lane_addon_tool_export.create_owner ~instance_id:"deferred-fixture") ~tool in
+      ~owner:(Lane_addon_tool_export.create_owner ~installation_id:"fixture"
+        ~instance_id:"deferred-fixture") ~tool in
   let cell = ref None in
   with_bundle_tools ~agent_core:true ~addon_exports:[export] ~agent_cell:cell
     (fun _config _meta _snapshot _index _surface tools ->

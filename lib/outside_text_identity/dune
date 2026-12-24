@@ -1,0 +1,11 @@
+(include_subdirs no)
+
+;; Who wrote a text a Keeper reads, as a session record and a queue row keep
+;; it. The queue is a library below [masc], where Outside_text_writer judges
+;; these writers.
+
+(library
+ (name masc_outside_text_identity)
+ (public_name masc.outside_text_identity)
+ (wrapped false)
+ (libraries masc.auth masc.outside_text_laws yojson))

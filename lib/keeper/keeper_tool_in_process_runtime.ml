@@ -784,20 +784,30 @@ let handle_masc_misc_with_outcome ~(config : Workspace.config) ~(meta : keeper_m
     ; help_schemas = Keeper_tool_descriptor.model_visible_schemas ()
     }
   in
+  let lane_access = Lane_addon_sources.Keeper meta.name in
+  let read_lane read =
+    let result, writers =
+      Tool_misc.read_lane ~lane_access ~keeper_caller:turn_caller ?judged_keeper ctx read
+        ~name ~args
+    in
+    Keeper_tool_execution.of_tool_result result
+    |> Keeper_tool_execution.with_read_writers writers
+  in
   let misc_operation = Tool_schemas_misc.misc_operation_of_tool_name name in
   (match misc_operation, Option.bind misc_operation Keeper_candle_tools.operation_of_misc with
-   | _, Some operation -> candle operation
+   | _, Some operation -> candle operation |> dispatch_option_to_execution ~name
+   | Some Tool_schemas_misc.Misc_lane_updates, None -> read_lane Tool_misc.Lane_updates
+   | Some Tool_schemas_misc.Misc_lane_inspect, None -> read_lane Tool_misc.Lane_inspect
+   | Some Tool_schemas_misc.Misc_lane_slice, None -> read_lane Tool_misc.Lane_slice
+   | Some Tool_schemas_misc.Misc_lane_action_status, None ->
+     read_lane Tool_misc.Lane_action_status
+   | Some Tool_schemas_misc.Misc_lane_evidence, None -> read_lane Tool_misc.Lane_evidence
    | ((Some (Tool_schemas_misc.Misc_lane_declaration_read) | None), None)
    | (Some (Tool_schemas_misc.Misc_lane_declaration_save), None)
-   | (Some (Tool_schemas_misc.Misc_lane_updates), None)
    | (Some (Tool_schemas_misc.Misc_lane_attach), None)
-   | (Some (Tool_schemas_misc.Misc_lane_inspect), None)
    | (Some (Tool_schemas_misc.Misc_lane_observe), None)
-   | (Some (Tool_schemas_misc.Misc_lane_slice), None)
    | (Some (Tool_schemas_misc.Misc_lane_detach), None)
-   | (Some (Tool_schemas_misc.Misc_lane_evidence), None)
    | (Some (Tool_schemas_misc.Misc_lane_act), None)
-   | (Some (Tool_schemas_misc.Misc_lane_action_status), None)
    | (Some (Tool_schemas_misc.Misc_ask), None) | (Some (Tool_schemas_misc.Misc_ask_status), None)
    | (Some (Tool_schemas_misc.Misc_ask_withdraw), None)
    | (Some (Tool_schemas_misc.Misc_config), None) | (Some (Tool_schemas_misc.Misc_dashboard), None)
@@ -835,10 +845,10 @@ let handle_masc_misc_with_outcome ~(config : Workspace.config) ~(meta : keeper_m
        ?ask_discord_origin
        ~post_ask_to_slack:(post_ask_to_slack ~config ~meta ?turn_ref ?gate_context ?gate_grant)
        ~post_ask_to_discord:(post_ask_to_discord ~config ~meta ?turn_ref ?gate_context ?gate_grant)
-       ~lane_access:(Lane_addon_sources.Keeper meta.name)
+       ~lane_access
        ~browser_principal:(Lane_addon_call_context.Keeper meta.name)
-       ~keeper_caller:turn_caller ?judged_keeper ctx ~name ~args)
-  |> dispatch_option_to_execution ~name
+       ~keeper_caller:turn_caller ?judged_keeper ctx ~name ~args
+     |> dispatch_option_to_execution ~name)
 ;;
 
 let handle_masc_agent_timeline_with_outcome ~(config : Workspace.config) ~(meta : keeper_meta) ~name ~args =
@@ -1175,6 +1185,7 @@ let handle_masc_keeper_with_outcome
 module For_testing = struct
   let replay_connector_reaction_with_sender = Surface.For_testing.replay_connector_reaction_with_sender
   let discord_live_read_view = Surface.For_testing.discord_live_read_view
+  let discord_live_read_writers = Surface.For_testing.discord_live_read_writers
   let discord_files_held = Keeper_discord_post_files.held
   let discord_files_promoted = Keeper_discord_post_files.promoted
   let slack_files_held = Surface.For_testing.slack_files_held

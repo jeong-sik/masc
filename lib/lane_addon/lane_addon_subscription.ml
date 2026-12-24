@@ -535,10 +535,11 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
     let selected=Types.select_output ~instance_id:instance selection output in
     let receipt=`Assoc ["subscription",identity_json s;"instance_id",`String instance;"sequence",`Int sequence;
       "output_sha256",`String (Store.digest (Yojson.Safe.to_string (Types.output_to_json output)))] in
-    let acknowledged ()=Ok (`Assoc ["acknowledged",`Bool true;"receipt",receipt]) in
+    let acknowledged ()=Ok (`Assoc ["acknowledged",`Bool true;"receipt",receipt],None) in
     match request with
     | Reading -> Ok (`Assoc ["receipt",receipt;"output",Types.output_to_json selected;
-        "complete",`Bool (List.for_all (fun (c:Types.coverage)->c.complete) output.coverage)])
+        "complete",`Bool (List.for_all (fun (c:Types.coverage)->c.complete) output.coverage)],
+        Some (s.installation_id,s.output_id))
     | Acknowledging supplied ->
         if not (equal supplied receipt) then Error (Request_rejected "receipt no longer identifies the next unread observation")
         else if Option.is_some retry then acknowledged ()
@@ -566,11 +567,11 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
                    | Some error -> detail ^ "; publication verification: " ^ error in
                  Ok (`Assoc ["acknowledged",`Bool false;"published",`Bool true;
                    "durability",`String "unconfirmed";"receipt",receipt;
-                   "detail",`String detail])))
+                   "detail",`String detail],None)))
   in
   match operation with
   | Inspect -> let* ()=exact [] args |> request_error in
-      Ok (configuration_snapshot ~io ~keeper_caller:effective_caller ~access ~caller config subscriptions revision)
+      Ok (configuration_snapshot ~io ~keeper_caller:effective_caller ~access ~caller config subscriptions revision,None)
   | Save ->
       let* ()=exact ["expected_source_revision";"subscriptions"] args |> request_error in
       let* fields=object_ args |> request_error in
@@ -674,7 +675,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
           "wake = " ^ (if s.wake then "true" else "false");""]) rows) in
       let* ()=write (config_path config) bytes |> request_error in
       prune_unreferenced_cursors config rows;
-      Ok (configuration_snapshot ~io ~keeper_caller:effective_caller ~access ~caller config rows (Some (Store.digest bytes)))
+      Ok (configuration_snapshot ~io ~keeper_caller:effective_caller ~access ~caller config rows (Some (Store.digest bytes)),None)
   | Read ->
       reader ~scope:Keeper_access_scope.Private_read
         ~allowed:["run_id";"installation_id";"output_id"] ~request:(fun () -> Ok Reading)
@@ -690,6 +691,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
   result
 let dispatch ?access ?keeper_caller ~config ~caller ~operation args =
   dispatch_with ~io:real_cursor_io ?access ?keeper_caller ~config ~caller ~operation args
+  |> Result.map fst
 let add ~access ~keeper_caller ~config ~caller ~replaces subscription =
   let ask operation args = dispatch ~access ~keeper_caller ~config ~caller ~operation args in
   let* snapshot = ask Inspect (`Assoc []) in
@@ -716,11 +718,14 @@ let handle_with ~io ?access ?keeper_caller ~config ~caller args =
   then Error (Request_rejected "duplicate subscription request field")
   else dispatch_with ~io ?access ?keeper_caller ~config ~caller ~operation (`Assoc (List.remove_assoc "operation" fields))
 
-let handle ?access ?keeper_caller ~config ~caller args =
+let handle_attributed ?access ?keeper_caller ~config ~caller args =
   handle_with ~io:real_cursor_io ?access ?keeper_caller ~config ~caller args
+let handle ?access ?keeper_caller ~config ~caller args =
+  Result.map fst (handle_attributed ?access ?keeper_caller ~config ~caller args)
 module For_testing = struct
   let handle ?access ?keeper_caller ~replace_cursor_file ~sync_file ~sync_parent ~config ~caller args =
     handle_with ~io:{replace_cursor_file;sync_file;sync_parent} ?access ?keeper_caller ~config ~caller args
+    |> Result.map fst
   let observe ~sync_file ~sync_parent =
     observe_with ~io:{real_cursor_io with sync_file;sync_parent}
 end

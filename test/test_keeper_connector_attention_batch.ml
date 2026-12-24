@@ -1129,7 +1129,8 @@ let test_checkpoint_after_schedule_supersession_preserves_live_sources () =
       { post_id = "live-result"; urgency = Q.Immediate; arrived_at = 2.
       ; payload = Q.Delegate_completed
           { dc_operation_id = "live-result"; dc_keeper = "delegate"
-          ; dc_terminal = Q.Delegate_replied "uncompleted result" } } in
+          ; dc_terminal = Q.Delegate_replied "uncompleted result"
+          ; dc_writers = None } } in
     List.iter (enqueue_exn ~base_path keeper_name) [original; result];
     let captured = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
       ~ctx ~meta_after_triage:meta in
@@ -2580,7 +2581,8 @@ let test_checkpoint_preserves_results_and_services_successors () =
     let authority = Masc_domain.System_llm_agent {agent_run_id="original-verifier"} in
     let payloads =
       [ Q.Delegate_completed {dc_operation_id="original-delegate";dc_keeper="delegate";
-                              dc_terminal=Delegate_replied "complete original answer"}
+                              dc_terminal=Delegate_replied "complete original answer";
+                              dc_writers=None}
       ; Q.Composition_completed {cc_request_id="original-composition";cc_tool="keeper_compose_original";
                                  cc_terminal=Composition_succeeded}
       ; Q.Check_run_finished {cr_run_id="original-check";cr_sentence="original check sentence";
@@ -2607,7 +2609,8 @@ let test_checkpoint_preserves_results_and_services_successors () =
     let successor : Q.stimulus =
       {post_id="independent-successor";urgency=Immediate;arrived_at=2.;
        payload=Delegate_completed {dc_operation_id="independent-operation";dc_keeper="another-delegate";
-                                    dc_terminal=Delegate_replied "independent answer"}} in
+                                    dc_terminal=Delegate_replied "independent answer";
+                                    dc_writers=None}} in
     enqueue_exn ~base_path keeper_name successor;
     Keeper_heartbeat_loop.For_testing.retain_checkpoint_continuations
       ~base_path ~keeper_name admitted |> require "checkpoint retains and rotates original results";
@@ -2647,7 +2650,8 @@ let test_checkpoint_stale_source_does_not_discard_healthy_sibling () =
     let make post_id : Q.stimulus =
       {post_id;urgency=Immediate;arrived_at=1.;
        payload=Delegate_completed {dc_operation_id=post_id;dc_keeper="delegate";
-                                    dc_terminal=Delegate_replied "original result"}} in
+                                    dc_terminal=Delegate_replied "original result";
+                                    dc_writers=None}} in
     List.iter (enqueue_exn ~base_path keeper_name) [make "stale";make "healthy"];
     let pending () =
       Persistence.For_testing.reset_snapshot_cache_for_testing ();

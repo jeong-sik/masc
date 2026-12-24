@@ -283,7 +283,7 @@ let test_an_addon_tool_reaches_where_its_open_world_hint_says () =
     let tool = Mcp_protocol.Mcp_types.make_tool ~name:"addon_tool" ?annotations () in
     let export =
       Lane_addon_tool_export.create
-        ~owner:(Lane_addon_tool_export.create_owner ~instance_id:"addon-1")
+        ~owner:(Lane_addon_tool_export.create_owner ~installation_id:"addon" ~instance_id:"addon-1")
         ~tool
     in
     Keeper_tool_descriptor.reach_of_handler (Keeper_tool_descriptor.Tool_lane_addon export)

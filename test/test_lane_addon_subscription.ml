@@ -92,6 +92,10 @@ let shared_producer_requires_subscription_owner_for_read_and_ack () = with_works
   let first = call config "researcher" read |> ok in
   check int "authenticated owner reads one named shared row" 1
     (member "output" first |> member "rows" |> Yojson.Safe.Util.to_list |> List.length);
+  check (option (pair string string)) "a read names the output its rows came from"
+    (Some ("documents","changes"))
+    (S.handle_attributed ~access:(Lane_addon_sources.Keeper "researcher") ~config
+      ~caller:"researcher" read |> ok |> snd);
   check bool "valid operator can read by explicit configuration authority" true
     (Result.is_ok (S.handle ~access:Lane_addon_sources.Operator_configuration
       ~config ~caller:"researcher" read));

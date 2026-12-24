@@ -443,7 +443,7 @@ let test_lane_addon_surface_binds_incarnation_and_deny () =
       "inputSchema", `Assoc ["type", `String "object"; "properties", `Assoc []]]) with
     | Ok tool -> tool | Error detail -> fail detail in
   let export instance_id = Masc.Lane_addon_tool_export.create
-      ~owner:(Masc.Lane_addon_tool_export.create_owner ~instance_id) ~tool in
+      ~owner:(Masc.Lane_addon_tool_export.create_owner ~installation_id:instance_id ~instance_id) ~tool in
   let first = export "first" in
   let surface = capability_surface ~lane_addon_exports:[first] frozen in
   let descriptor = match Surface.find_descriptor_by_name surface "machine_screen" with

@@ -72,6 +72,9 @@ val install_save_observer : (config:Workspace.config -> unit) -> unit
     subscription mutex. *)
 val render : (Yojson.Safe.t, string) result -> string option
 val handle : ?access:Lane_addon_sources.access -> ?keeper_caller:Keeper_access.caller -> config:Workspace.config -> caller:string -> Yojson.Safe.t -> (Yojson.Safe.t, error) result
+val handle_attributed : ?access:Lane_addon_sources.access -> ?keeper_caller:Keeper_access.caller -> config:Workspace.config -> caller:string -> Yojson.Safe.t ->
+  (Yojson.Safe.t * (string * string) option, error) result
+(** {!handle}, with the installation and the output a [Read] handed over. *)
 
 module For_testing : sig
   val handle :

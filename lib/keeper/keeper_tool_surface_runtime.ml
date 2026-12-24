@@ -427,8 +427,22 @@ module Make (Gate : GATE) = struct
     | `Assoc _ | `Null | `Bool _ | `Float _ | `Int _ | `Intlit _ | `String _ -> None
   ;;
 
+  (* Who wrote what each mode shows. Discord names the author of a message and
+     the account of a member. A channel, a role and an emoji come without
+     whoever named them. *)
+  let discord_read_writers mode (data : Yojson.Safe.t) =
+    match mode with
+    | Messages -> Keeper_discord_read_writers.messages data
+    | Discord_members -> Keeper_discord_read_writers.members data
+    | Discord_member -> [ Keeper_discord_read_writers.member data ]
+    | Discord_channel | Emojis | Discord_roles | Discord_channels
+    | Local_lane | Slack_thread ->
+      [ Outside_text_laws.Unknown_writer ]
+  ;;
+
   let discord_success ~mode ~resource ~(channel_id : Discord_rest_client.snowflake)
       ?guild_id
+      ~writers
       (data : Yojson.Safe.t) =
     let fields : (string * Yojson.Safe.t) list =
       [ "mode", `String (surface_read_mode_label mode)
@@ -446,6 +460,7 @@ module Make (Gate : GATE) = struct
         | None -> []
     in
     Keeper_tool_execution.success (Yojson.Safe.to_string (Tool_args.ok_assoc fields))
+    |> Keeper_tool_execution.with_read_writers writers
   ;;
 
   let handle_discord_surface_read ~meta ~args ~mode =
@@ -498,6 +513,7 @@ module Make (Gate : GATE) = struct
                       | Some count -> string_of_int count
                       | None -> "-");
                    discord_success ~mode ~resource ~channel_id ?guild_id
+                     ~writers:(discord_read_writers mode data)
                      (discord_catalog_view mode data))
             in
             match mode with
@@ -3353,6 +3369,11 @@ module Make (Gate : GATE) = struct
         Result.map
           (fun () -> discord_catalog_view mode data)
           (discord_require_shape mode data)
+
+    let discord_live_read_writers ~mode data =
+      Result.map
+        (fun mode -> discord_read_writers mode data)
+        (surface_read_mode_of_args (`Assoc [ "mode", `String mode ]))
 
     let slack_files_held = slack_files_held
     let slack_files_promoted = slack_files_promoted

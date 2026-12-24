@@ -28,6 +28,21 @@ Print Assumptions a_guest_is_nobody_to_act_for.
 Print Assumptions an_owners_turn_acts_for_nobody_else.
 Print Assumptions without_an_owner_a_turn_acts_for_a_verified_person.
 Print Assumptions the_operator_speaks_only_without_accounts.
+Print Assumptions a_piped_result_enters_as_an_unstamped_row.
+Print Assumptions a_named_writer_is_asked_about.
+Print Assumptions a_piped_result_is_asked_about.
+Print Assumptions a_discord_account_is_a_named_author.
+Print Assumptions a_discord_account_carries_no_mark.
+Print Assumptions a_discord_page_is_asked_about.
+Print Assumptions a_waking_row_is_asked_about.
+Print Assumptions a_waking_discord_message_is_asked_about.
+Print Assumptions only_a_known_persons_account_is_renamed.
+Print Assumptions a_handed_person_is_judged_the_same_everywhere.
+Print Assumptions own_words_are_handed_on_as_own.
+Print Assumptions a_reply_with_own_words_only_asks_nothing.
+Print Assumptions a_handed_reply_keeps_its_writers.
+Print Assumptions a_handed_reply_is_asked_about.
+Print Assumptions an_addon_text_is_asked_about.
 Print Assumptions unverified_speakers_have_no_principal.
 Print Assumptions carried_principal_is_kept.
 Print Assumptions nobody_owns_no_text.
@@ -76,6 +91,12 @@ Print Assumptions bug_any_linked_account_answers.
 Print Assumptions bug_refusing_a_manager_who_wrote.
 Print Assumptions bug_ask_runs_without_chat.
 Print Assumptions bug_networked_command_as_workspace.
+Print Assumptions bug_discord_page_names_nobody.
+Print Assumptions bug_waking_message_drops_its_account.
+Print Assumptions bug_piped_result_as_workspace.
+Print Assumptions bug_addon_text_names_no_addon.
+Print Assumptions bug_answer_comes_back_without_its_record.
+Print Assumptions bug_a_persons_account_is_handed_on_unnamed.
 
 Print Assumptions Composition.workspace_command_exact.
 Print Assumptions Composition.default_command_exact.

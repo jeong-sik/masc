@@ -366,7 +366,9 @@ val handle_masc_workspace_with_outcome
     cluster handler for [masc_config] / [masc_dashboard] / [masc_tool_help] /
     [masc_web_search] / [masc_web_fetch].
     Constructs a [Tool_misc.context] from [config + meta.name] and calls
-    [Tool_misc.dispatch]. [source_context] is the frozen invocation snapshot;
+    [Tool_misc.dispatch], or [Tool_misc.read_lane] for a tool that reads Lanes,
+    whose result names the writers of the text it shows.
+    [source_context] is the frozen invocation snapshot;
     missing original execution remains unobserved rather than using [meta].
     [continuation_channel] is the channel of the running turn; a question
     asked with [masc_ask] in a Slack conversation records it as the place its
@@ -499,6 +501,10 @@ module For_testing : sig
     mode:string -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
   (** The data a live Discord read of [mode] returns for the response body
       [data]: its shape check, then the fields the mode keeps. *)
+
+  val discord_live_read_writers :
+    mode:string -> Yojson.Safe.t -> (Outside_text_writer.identity list, string) result
+  (** The writers that read hands over with its data. *)
 
   val discord_files_held :
     base_path:string -> keeper:string -> Keeper_surface_post.discord_files ->

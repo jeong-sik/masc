@@ -1991,7 +1991,7 @@ let test_prepared_prompt_keeps_turn_inputs_and_request_authority () =
     (* An Ask answer names a kind of speaker, not an account: the message that
        quotes it carries a writer nobody recorded (RFC §3.5). *)
     let writer_kinds observation =
-      Prompt.autonomous_user_message_writers observation
+      Prompt.pending_event_writers observation
       |> List.map (fun identity ->
         Yojson.Safe.Util.(
           Masc.Outside_text_writer.identity_to_json identity |> member "kind" |> to_string)) in

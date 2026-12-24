@@ -9,10 +9,25 @@
    because the stimulus is already committed and the Keeper reads it on its
    next admitted turn. Eio structural cancellation is re-raised. *)
 let deliver ?not_before ~base_path ~asked_by ~operation_id ~delegate ~terminal () =
+  let writers =
+    match terminal with
+    | Keeper_event_queue.Delegate_replied _ ->
+      (* The reply can repeat anything the delegate's session holds. *)
+      Outside_text_writer.handed
+        (Outside_text_writer.read_facts
+           (Runtime_account_access.keeper_access_environment ())
+           ~keeper:delegate)
+        (Keeper_session_record.record
+           (Keeper_session_record.place ~base_path ~keeper_name:delegate))
+    (* A turn without a reply hands back no text, and a failure is told in the
+       host's own words. *)
+    | Keeper_event_queue.Delegate_no_reply | Keeper_event_queue.Delegate_failed _ -> []
+  in
   let completion =
     { Keeper_event_queue.dc_operation_id = operation_id
     ; dc_keeper = delegate
     ; dc_terminal = terminal
+    ; dc_writers = Some writers
     }
   in
   let outcome_label =

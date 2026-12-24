@@ -2087,7 +2087,8 @@
   ; test_compression decodes its own gzip output with the library's reader
   decompress.de
   decompress.gz
-  ; test_keeper_goal_phase_projection names who wrote a waiting line
+  ; test_keeper_goal_phase_projection names who wrote a waiting line, and
+  ; test_keeper_delegate_completion_wake the writers an answer brings
   masc.outside_text_laws
   ; test_goal_store and test_goal_tools freeze the creation clock
   ptime

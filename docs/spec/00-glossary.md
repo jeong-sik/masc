@@ -2966,7 +2966,10 @@ status: reference
   않으므로, 이 자극이 없으면 답은 요청한 Keeper가 그 id를 다시 읽어야만 닿았다 —
   2026-08-17..24 실측에서 위임 4건 중 상태 조회 0건이었다. 자극은
   `Keeper_event_queue.Delegate_completed`이고 payload는 `delegate_completion`
-  (`dc_operation_id`·`dc_keeper`·`dc_terminal`)이다. `dc_terminal`은 닫힌 세 값이다 —
+  (`dc_operation_id`·`dc_keeper`·`dc_terminal`·`dc_writers`)이다. `dc_writers`는 답한 Keeper의
+  세션 기록에 있는 글쓴이다. 답이 그 글을 옮길 수 있어서, 맡긴 Keeper의 세션 기록에도 들어간다.
+  사람의 Slack 계정은 그 사람으로 바꿔 싣고, 답 없이 끝난 위임에는 글쓴이가 없다.
+  이 칸 없이 저장된 행은 글쓴이를 모르는 글로 읽는다. `dc_terminal`은 닫힌 세 값이다 —
   `Delegate_replied`(되돌릴 가시적 답을 나름)·`Delegate_no_reply`(되돌릴 텍스트 없이
   turn이 끝남; 도구로 다른 곳에 썼는지 아무 말도 안 했는지는 가르지 않는다)·`Delegate_failed`
   (실패 상세). 자극 id는 `keeper-delegate:<operation_id>`이고, 한 위임은 한 번만 답하므로

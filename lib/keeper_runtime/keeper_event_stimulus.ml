@@ -191,6 +191,10 @@ and delegate_completion = {
   dc_keeper : string;
   (* Which Keeper ran the turn. *)
   dc_terminal : delegate_terminal;
+  dc_writers : Outside_text_identity.t list option;
+  (* Who wrote the text that Keeper's session held when the row was made; its
+     reply can repeat any of it, so without a reply nobody is named. [None]:
+     the row was stored without them. *)
 }
 
 and delegate_terminal =

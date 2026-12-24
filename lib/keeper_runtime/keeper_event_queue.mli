@@ -216,10 +216,16 @@ and delegate_completion = {
   dc_operation_id : string;
   dc_keeper : string;
   dc_terminal : delegate_terminal;
+  dc_writers : Outside_text_identity.t list option;
 }
 (** Payload for [Delegate_completed]. [dc_operation_id] is the id
     [masc_keeper_delegate] returned, so the asker matches the answer to its
-    own request; [dc_keeper] is the Keeper that ran the turn. *)
+    own request; [dc_keeper] is the Keeper that ran the turn. [dc_writers] is
+    who wrote the text that Keeper's session held when the row was made: its
+    reply can repeat any of it. A delegation that ended without a reply names
+    nobody. [None] is a row stored without them, which the asker reads as an
+    unknown writer. They are no part of the row's identity: the session can
+    read more between two deliveries of one answer. *)
 
 and delegate_terminal =
   | Delegate_replied of string

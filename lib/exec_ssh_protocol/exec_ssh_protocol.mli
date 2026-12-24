@@ -86,10 +86,9 @@ val effect_box_capability : string
 val user_notif_capability : string
 (** The probe capability a shim advertises when this kernel accepts
     [SECCOMP_FILTER_FLAG_NEW_LISTENER] ({!Exec_shim.user_notif_supported}):
-    ["user_notif"]. Reports a fact about the host, not a promise the shim
-    acts on it -- nothing decodes notify-fd attempts yet (task-1568 phase
-    2, a separate PR: fd-passing and the supervisor's read/decode/respond
-    loop). *)
+    ["user_notif"]. On such a host an [Observe] run records the socket calls
+    its box refused in the trailer's [observed_syscalls]; on any other host
+    the box refuses them without a record. *)
 
 val request_acceptance_capability : string
 (** The probe capability a shim advertises when it answers a request that

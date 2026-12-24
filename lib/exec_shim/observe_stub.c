@@ -32,20 +32,21 @@
  *
  * ocaml_shim_user_notif_supported : unit -> bool
  *   Whether this kernel accepts SECCOMP_FILTER_FLAG_NEW_LISTENER (Linux
- *   >= 5.0): the flag [deny_sockets] would need to hand the supervisor a
- *   listener fd instead of answering socket(2) with EPERM straight out of
- *   the filter, so a refused observe can carry evidence of the attempt
- *   itself rather than only "the box applied" (task-1568, PR #36032
- *   review 5192723206). A capability probe only: it forks a throwaway
- *   child that tries to install an allow-all listener filter and reports
- *   whether the kernel accepted it, then exits without running a payload.
- *   The calling thread's own seccomp state is untouched either way — a
- *   filter, once installed on a thread, can only add restrictions, so this
- *   can never be probed in-process without side effects that outlive the
- *   probe. Nothing in this PR wires the fd this reports back to the
- *   parent yet: doing that needs SCM_RIGHTS across the existing boundary
- *   pipe (a plain pipe cannot carry a file descriptor), which is deferred
- *   to the PR that also adds the supervisor's read/decode/respond loop.
+ *   >= 5.0), the flag ocaml_shim_observe_install needs. A capability probe
+ *   only: it forks a throwaway child that tries to install an allow-all
+ *   listener filter and reports whether the kernel accepted it, then exits
+ *   without running a payload. The calling thread's own seccomp state is
+ *   untouched either way — a filter, once installed on a thread, can only
+ *   add restrictions, so this can never be probed in-process without side
+ *   effects that outlive the probe.
+ *
+ * ocaml_shim_observe_install : unit -> Unix.file_descr
+ *   The deny_net filter for a run whose attempts are recorded: a refused
+ *   call waits on the listener this returns until the supervisor answers it
+ *   with EPERM (ocaml_shim_user_notif_drain_one). The child calls it right
+ *   before execvpe and sends the listener to the shim through shim_fdpass.
+ *   The kernel makes the listener close-on-exec, so no payload inherits it.
+ *   Raises Unix.Unix_error naming the call that failed. Non-Linux: ENOSYS.
  *
  * --- Effect box: an allowlist (RFC effect-mode-stays-inside-the-keeper-root) ---
  *
@@ -109,11 +110,9 @@
 #include <unistd.h>
 #include <sys/ioctl.h>
 #include <sys/prctl.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
-#include <sys/uio.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 
@@ -279,42 +278,69 @@ static uint64_t handled_fs_for_abi(long abi)
   return handled;
 }
 
-static int add_path_rule(int ruleset_fd, const char *path, uint64_t allowed)
+/* One LANDLOCK_RULE_PATH_BENEATH rule. [failed] names the call that failed,
+   so the OCaml side reports it rather than guessing it back from errno. The
+   descriptor is closed with errno preserved: the rule keeps its own
+   reference.
+
+   [nofollow] is for a root the endpoint's config names or the request
+   names: a link standing at that path is refused, and the entry must be a
+   directory. A payload that can write the link's directory could otherwise
+   point a granted root at another Keeper's root, and the rule would follow
+   it there. The system roots follow links, as a merged-/usr host needs. */
+static int grant_path(int ruleset_fd, const char *path, uint64_t allowed,
+                      int nofollow, const char **failed)
 {
   struct ll_path_beneath_attr attr;
-  int parent_fd = open(path, O_PATH | O_CLOEXEC);
-  int rc;
-  if (parent_fd < 0) return -1;
+  struct stat status;
+  int parent_fd = open(path, O_PATH | O_CLOEXEC | (nofollow ? O_NOFOLLOW : 0));
+  int rc, saved;
+  if (parent_fd < 0) { *failed = "open"; return -1; }
+  if (nofollow) {
+    if (fstat(parent_fd, &status) != 0) { *failed = "fstat"; goto fail; }
+    if (!S_ISDIR(status.st_mode)) { errno = ENOTDIR; *failed = "kind"; goto fail; }
+  }
   attr.allowed_access = allowed;
   attr.parent_fd = parent_fd;
   rc = (int) syscall(SYS_landlock_add_rule, ruleset_fd, LL_RULE_PATH_BENEATH, &attr, 0);
+  saved = errno;
   close(parent_fd);
-  return rc;
+  errno = saved;
+  if (rc != 0) { *failed = "landlock_add_rule"; return -1; }
+  return 0;
+fail:
+  saved = errno;
+  close(parent_fd);
+  errno = saved;
+  return -1;
 }
 
-static int add_discard_device_rule(int ruleset_fd)
+/* The same rule bound to one character device, identified by major:minor:
+   what stands at [path] must be that device and not a symlink or a file put
+   there in its place. The rule is bound to the descriptor that was checked,
+   never to a second path lookup. */
+static int grant_char_device(int ruleset_fd, const char *path, uint64_t allowed,
+                             dev_t device, const char **failed)
 {
   struct stat status;
   struct ll_path_beneath_attr attr;
-  int device_fd = open("/dev/null", O_PATH | O_NOFOLLOW | O_CLOEXEC);
+  int device_fd = open(path, O_PATH | O_NOFOLLOW | O_CLOEXEC);
   int rc, saved;
-  if (device_fd < 0) return -1;
-  if (fstat(device_fd, &status) != 0) goto fail;
-  /* Linux's device registry defines /dev/null as character major 1, minor 3:
-   * Documentation/admin-guide/devices.txt. O_PATH|O_NOFOLLOW plus fstat
-   * rejects symlinks, regular-file replacements and other character devices.
-   * Bind the rule to this same fd, never a second path lookup. */
-  if (!S_ISCHR(status.st_mode) || status.st_rdev != makedev(1, 3)) {
+  if (device_fd < 0) { *failed = "open"; return -1; }
+  if (fstat(device_fd, &status) != 0) { *failed = "fstat"; goto fail; }
+  if (!S_ISCHR(status.st_mode) || status.st_rdev != device) {
     errno = ENODEV;
+    *failed = "device";
     goto fail;
   }
-  attr.allowed_access = LL_FS_READ_FILE | LL_FS_WRITE_FILE;
+  attr.allowed_access = allowed;
   attr.parent_fd = device_fd;
   rc = (int) syscall(SYS_landlock_add_rule, ruleset_fd, LL_RULE_PATH_BENEATH, &attr, 0);
   saved = errno;
   close(device_fd);
   errno = saved;
-  return rc;
+  if (rc != 0) { *failed = "landlock_add_rule"; return -1; }
+  return 0;
 fail:
   saved = errno;
   close(device_fd);
@@ -328,16 +354,21 @@ static int deny_filesystem_writes(const char *scratch)
   struct ll_ruleset_attr_v1 attr;
   int ruleset_fd;
   uint64_t handled;
+  /* restrict_self names the step that refused, not the call within it. */
+  const char *failed;
   if (abi < 1) { errno = EOPNOTSUPP; return -1; }
   handled = handled_fs_for_abi(abi);
   attr.handled_access_fs = handled;
   ruleset_fd = (int) syscall(SYS_landlock_create_ruleset, &attr, sizeof attr, 0);
   if (ruleset_fd < 0) return -1;
-  if (add_path_rule(ruleset_fd, "/", LL_FS_EXECUTE | LL_FS_READ_FILE | LL_FS_READ_DIR) != 0)
+  if (grant_path(ruleset_fd, "/", LL_FS_READ_ONLY, 0, &failed) != 0)
     goto fail;
-  if (scratch[0] != '\0' && add_path_rule(ruleset_fd, scratch, handled) != 0)
+  if (scratch[0] != '\0' && grant_path(ruleset_fd, scratch, handled, 0, &failed) != 0)
     goto fail;
-  if (add_discard_device_rule(ruleset_fd) != 0)
+  /* Linux's device registry defines /dev/null as character major 1, minor 3:
+   * Documentation/admin-guide/devices.txt. */
+  if (grant_char_device(ruleset_fd, "/dev/null", LL_FS_READ_FILE | LL_FS_WRITE_FILE,
+                        makedev(1, 3), &failed) != 0)
     goto fail;
   if (syscall(SYS_landlock_restrict_self, ruleset_fd, 0) != 0)
     goto fail;
@@ -348,10 +379,14 @@ fail:
   return -1;
 }
 
-/* io_uring creates sockets with IORING_OP_SOCKET, which never reaches the
-   socket(2) check below, so a box that refuses sockets refuses io_uring as
-   well. Each jump below lands on the refusal at the end. */
-static int deny_sockets(void)
+/* Puts the filter that refuses sockets on the calling thread. io_uring
+   creates sockets with IORING_OP_SOCKET, which never reaches the socket(2)
+   check below, so a box that refuses sockets refuses io_uring as well. Each
+   jump below lands on [refusal] at the end. With an errno there the kernel
+   answers a refused call itself, and this returns 0. With
+   SECCOMP_RET_USER_NOTIF the call waits for the supervisor on a listener,
+   and this returns the listener's descriptor. -1 on failure. */
+static int install_socket_filter(uint32_t refusal)
 {
   struct shim_sock_filter filter[] = {
     /* arch check first: a foreign ABI's syscall numbers mean nothing here */
@@ -369,10 +404,20 @@ static int deny_sockets(void)
     { BPF_JMP_JEQ_K, 2, 0, (uint32_t) SYS_io_uring_enter },
     { BPF_JMP_JEQ_K, 1, 0, (uint32_t) SYS_io_uring_register },
     { BPF_RET_K, 0, 0, SECCOMP_RET_ALLOW },
-    { BPF_RET_K, 0, 0, SECCOMP_RET_ERRNO | (EPERM & 0xffff) },
+    { BPF_RET_K, 0, 0, refusal },
   };
   struct shim_sock_fprog prog = { sizeof filter / sizeof filter[0], filter };
+  if (refusal == SECCOMP_RET_USER_NOTIF)
+    return (int) syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER,
+                         (unsigned long) SECCOMP_FILTER_FLAG_NEW_LISTENER, &prog);
+  /* prctl, not seccomp(2): this filter is for a host that gives no listener,
+     and one reason for that is a policy there that refuses seccomp(2). */
   return (int) prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog, 0, 0);
+}
+
+static int deny_sockets(void)
+{
+  return install_socket_filter(SECCOMP_RET_ERRNO | (EPERM & 0xffff));
 }
 
 /* Runs only in the throwaway child forked by user_notif_supported below.
@@ -416,36 +461,6 @@ static int user_notif_supported(void)
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
   }
 }
-
-/* SCM_RIGHTS send usable from the forked exec child, where no OCaml
-   runtime call is safe between fork and execvpe. Mirrors the OCaml-side
-   primitive in fdpass_stub.c (shim_fdpass), which stays the parent-side
-   receive path; the ten duplicated lines buy a child that only ever runs
-   raw syscalls (task-1571). */
-static int send_fd_raw(int sock, int fd)
-{
-  char payload = 'F';
-  struct iovec iov;
-  struct msghdr msg;
-  char control[CMSG_SPACE(sizeof(int))];
-  struct cmsghdr *cmsg;
-  ssize_t sent;
-  iov.iov_base = &payload;
-  iov.iov_len = 1;
-  memset(&msg, 0, sizeof(msg));
-  memset(control, 0, sizeof(control));
-  msg.msg_iov = &iov;
-  msg.msg_iovlen = 1;
-  msg.msg_control = control;
-  msg.msg_controllen = sizeof(control);
-  cmsg = CMSG_FIRSTHDR(&msg);
-  cmsg->cmsg_level = SOL_SOCKET;
-  cmsg->cmsg_type = SCM_RIGHTS;
-  cmsg->cmsg_len = CMSG_LEN(sizeof(int));
-  memcpy(CMSG_DATA(cmsg), &fd, sizeof(int));
-  do { sent = sendmsg(sock, &msg, 0); } while (sent < 0 && errno == EINTR);
-  return sent < 0 ? -1 : 0;
-}
 #endif /* __linux__ */
 
 CAMLprim value ocaml_shim_observe_support(value vunit)
@@ -475,63 +490,20 @@ CAMLprim value ocaml_shim_user_notif_supported(value vunit)
 
 /* --- task-1571: the observation filter and the supervisor drain --------- */
 
-/* The observe variant of deny_sockets: socket(2) and the three io_uring
-   calls are answered by the supervisor (SECCOMP_RET_USER_NOTIF) instead of
-   the filter itself, so the supervisor can record the attempt and then
-   answer EPERM.  The
-   child calls this through install_user_notif below, which hands the
-   listener fd back across [sock] before execvpe.  Linux only, like every
-   helper above: the filter constants and prctl/syscall are Linux headers,
-   and the macOS release build compiles this file. */
-#ifdef __linux__
-static int install_observe_sockets(int sock)
+CAMLprim value ocaml_shim_observe_install(value vunit)
 {
-  struct shim_sock_filter filter[] = {
-    { BPF_LD_W_ABS, 0, 0, 4 },
-    { BPF_JMP_JEQ_K, 1, 0, SHIM_AUDIT_ARCH },
-    { BPF_RET_K, 0, 0, SECCOMP_RET_KILL_PROCESS },
-    { BPF_LD_W_ABS, 0, 0, 0 },
-#if defined(__x86_64__)
-    /* Reject x32 ABI syscalls: they share AUDIT_ARCH_X86_64 with __X32_SYSCALL_BIT set. */
-    { BPF_JMP_JGE_K, 0, 1, SHIM_X32_SYSCALL_BIT },
-    { BPF_RET_K, 0, 0, SECCOMP_RET_KILL_PROCESS },
-#endif
-    { BPF_JMP_JEQ_K, 4, 0, (uint32_t) SYS_socket },
-    { BPF_JMP_JEQ_K, 3, 0, (uint32_t) SYS_io_uring_setup },
-    { BPF_JMP_JEQ_K, 2, 0, (uint32_t) SYS_io_uring_enter },
-    { BPF_JMP_JEQ_K, 1, 0, (uint32_t) SYS_io_uring_register },
-    { BPF_RET_K, 0, 0, SECCOMP_RET_ALLOW },
-    { BPF_RET_K, 0, 0, SECCOMP_RET_USER_NOTIF },
-  };
-  struct shim_sock_fprog prog = { sizeof filter / sizeof filter[0], filter };
-  long fd;
-  int rc;
-
-  if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return -1;
-  fd = syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER,
-               (unsigned long) SECCOMP_FILTER_FLAG_NEW_LISTENER, &prog);
-  if (fd < 0) return -1;
-  rc = send_fd_raw(sock, (int) fd);
+  CAMLparam1(vunit);
+#ifdef __linux__
   {
-    int saved = errno;
-    close((int) fd);
-    errno = saved;
+    int listener;
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) uerror("prctl", Nothing);
+    listener = install_socket_filter(SECCOMP_RET_USER_NOTIF);
+    if (listener < 0) uerror("seccomp", Nothing);
+    CAMLreturn(Val_int(listener));
   }
-  return rc;
-}
-#endif /* __linux__ */
-
-/* Child-side entry: install the observe filter and hand the listener fd to
-   the shim over [sock].  Returns true when the filter applied and the fd
-   was sent.  Runs in the forked exec child, so it touches no OCaml runtime
-   state beyond the argument. */
-CAMLprim value ocaml_shim_observe_install(value vsock)
-{
-  CAMLparam1(vsock);
-#ifdef __linux__
-  CAMLreturn(Val_bool(install_observe_sockets(Int_val(vsock)) == 0));
 #else
-  CAMLreturn(Val_bool(0));
+  unix_error(ENOSYS, "seccomp", Nothing);
+  CAMLreturn(Val_unit);
 #endif
 }
 
@@ -624,77 +596,6 @@ CAMLprim value ocaml_shim_user_notif_drain_one(value vlistener)
 }
 
 /* --- Effect box (RFC effect-mode-stays-inside-the-keeper-root) ------------ */
-
-#ifdef __linux__
-/* One LANDLOCK_RULE_PATH_BENEATH rule. [failed] names the call that failed,
-   so the OCaml side reports it rather than guessing it back from errno. The
-   descriptor is closed with errno preserved: the rule keeps its own
-   reference.
-
-   [nofollow] is for a root the endpoint's config names or the request
-   names: a link standing at that path is refused, and the entry must be a
-   directory. A payload that can write the link's directory could otherwise
-   point a granted root at another Keeper's root, and the rule would follow
-   it there. The system roots follow links, as a merged-/usr host needs. */
-static int grant_path(int ruleset_fd, const char *path, uint64_t allowed,
-                      int nofollow, const char **failed)
-{
-  struct ll_path_beneath_attr attr;
-  struct stat status;
-  int parent_fd = open(path, O_PATH | O_CLOEXEC | (nofollow ? O_NOFOLLOW : 0));
-  int rc, saved;
-  if (parent_fd < 0) { *failed = "open"; return -1; }
-  if (nofollow) {
-    if (fstat(parent_fd, &status) != 0) { *failed = "fstat"; goto fail; }
-    if (!S_ISDIR(status.st_mode)) { errno = ENOTDIR; *failed = "kind"; goto fail; }
-  }
-  attr.allowed_access = allowed;
-  attr.parent_fd = parent_fd;
-  rc = (int) syscall(SYS_landlock_add_rule, ruleset_fd, LL_RULE_PATH_BENEATH, &attr, 0);
-  saved = errno;
-  close(parent_fd);
-  errno = saved;
-  if (rc != 0) { *failed = "landlock_add_rule"; return -1; }
-  return 0;
-fail:
-  saved = errno;
-  close(parent_fd);
-  errno = saved;
-  return -1;
-}
-
-/* The same rule bound to one character device, identified by major:minor the
-   way /dev/null is above: what stands at [path] must be that device and not a
-   symlink or a file put there in its place. */
-static int grant_char_device(int ruleset_fd, const char *path, uint64_t allowed,
-                             dev_t device, const char **failed)
-{
-  struct stat status;
-  struct ll_path_beneath_attr attr;
-  int device_fd = open(path, O_PATH | O_NOFOLLOW | O_CLOEXEC);
-  int rc, saved;
-  if (device_fd < 0) { *failed = "open"; return -1; }
-  if (fstat(device_fd, &status) != 0) { *failed = "fstat"; goto fail; }
-  if (!S_ISCHR(status.st_mode) || status.st_rdev != device) {
-    errno = ENODEV;
-    *failed = "device";
-    goto fail;
-  }
-  attr.allowed_access = allowed;
-  attr.parent_fd = device_fd;
-  rc = (int) syscall(SYS_landlock_add_rule, ruleset_fd, LL_RULE_PATH_BENEATH, &attr, 0);
-  saved = errno;
-  close(device_fd);
-  errno = saved;
-  if (rc != 0) { *failed = "landlock_add_rule"; return -1; }
-  return 0;
-fail:
-  saved = errno;
-  close(device_fd);
-  errno = saved;
-  return -1;
-}
-#endif /* __linux__ */
 
 CAMLprim value ocaml_shim_effect_support(value vunit)
 {

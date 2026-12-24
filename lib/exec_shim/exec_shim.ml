@@ -73,13 +73,13 @@ let effect_box_supported () = effect_support_abi () >= effect_box_minimum_abi
 external user_notif_supported : unit -> bool = "ocaml_shim_user_notif_supported"
 
 (* task-1575 (phase 3, observe drain wiring). The fd passing primitive is
-   shim_fdpass; install_observe_sockets does the seccomp side from the
-   child and sends the listener fd over [sock].  [drain_one] is the parent
+   shim_fdpass; [observe_install] does the seccomp side from the child and
+   returns the listener fd the child sends.  [drain_one] is the parent
    side: receive one notification, answer EPERM, and return the recorded
    syscall number as the wired surface — distinct from the N/W ack
    because it answers "what did the payload try?" not "did the box
    apply?". *)
-external observe_install : Unix.file_descr -> bool = "ocaml_shim_observe_install"
+external observe_install : unit -> Unix.file_descr = "ocaml_shim_observe_install"
 external drain_one : Unix.file_descr -> int = "ocaml_shim_user_notif_drain_one"
 
 module Error = struct
@@ -1271,12 +1271,14 @@ let spawn ?(before_exec = fun () -> ()) ?observe_sock
         | Some (child_end, parent_end) ->
           (try Unix.close parent_end with
            | Unix.Unix_error _ -> ());
-          let installed = observe_install child_end in
-          Unix.close child_end;
-          if not installed then (
-            acknowledge "N";
-            Unix.close boundary_w;
-            exit 127)
+          (match
+             let listener = observe_install () in
+             Fun.protect
+               ~finally:(fun () -> Unix.close listener)
+               (fun () -> Shim_fdpass.send_fd child_end listener)
+           with
+           | () -> Unix.close child_end
+           | exception Unix.Unix_error _ -> raise Sandbox_refused_socket)
         | None -> ());
        (* This private pipe carries at most two bytes and never payload text.
           Only the child can acknowledge applied restrictions. The write end

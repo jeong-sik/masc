@@ -665,12 +665,10 @@ let test_observation_unavailable_always_defers () =
   | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> fail "the queue was unavailable"
 ;;
 
-(* Task-1568 (#36032 follow-up, review 5192723206): [Exec_shim] now carries
-   a capability probe for the observation path a shortcut would eventually
-   need ([Exec_shim.user_notif_supported]). Nothing wires that probe's
-   result into this gate yet — that link is deferred to the PR that also
-   adds the listener-fd plumbing and the supervisor loop. This test proves
-   the two additions are inert together: calling the probe, in the same
+(* Task-1568 (#36032 follow-up, review 5192723206): [Exec_shim] carries a
+   capability probe for the listener that records what a payload tried
+   ([Exec_shim.user_notif_supported]), and this gate does not read it. This
+   test proves the two are inert together: calling the probe, in the same
    process that then runs [decide_after_observation] on a refused observe,
    still cannot make the decision skip the judge. It fails loudly if a
    future edit ever makes [Keeper_gate] read [Exec_shim]'s capability

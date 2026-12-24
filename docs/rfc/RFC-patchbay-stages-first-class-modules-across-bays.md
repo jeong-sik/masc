@@ -27,7 +27,7 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "keeper-group-is-
    - **다이아몬드 팬아웃 + 단 내부 수직 스파인 + 팬인** (`가 -> {a, b, c, d} -> 나` 와 `a - b - c - d` 수직 연결)은 단순 최장 경로 계단화가 아니라 **병렬 코호트 축약(Parallel Cohort Contraction)** 으로 `Bay 0 = [가]`, `Bay 1 = [a, b, c, d]`(수직 슬롯 `0..3`), `Bay 2 = [나]` 로 배치된다.
 4. **닫힌 3분기 케이블 기하**: 모든 케이블은 `Forward_span | Intra_bay_vertical | Feedback_return` 세 변형 중 하나로 결정적 분류된다.
 5. **무턴 순환 차단 일관성**: `Mod_fusion` 은 `Mod_addon` 과 마찬가지로 LLM 턴 경계가 아니므로, `Mod_keeper` 나 `Mod_group` 을 거치지 않고 `Mod_utility` · `Mod_addon` · `Mod_fusion` 만으로 닫히는 단일/다중 패치 순환은 결정적 Tarjan SCC 가 정적으로 거절한다. 유틸리티만으로 닫히면 `Combinational_utility_cycle`, Add-on·Fusion 이 끼면 `Turnless_async_cycle` 이다. `fusion:*.in.deliberate` 역시 `addon:*.in.act:*` 와 동일하게 `[patch].operator_authority = true` 를 요구한다. Keeper 턴을 지나더라도 아무도 고르지 않는 사건만으로 닫히는 순환은 §5.2 의 고리 규칙이 저장 때 거절한다.
-6. **드래깅 · 마그네틱 스티키 도킹 · 스티키 시점 인테이크 질문 상태 머신 (`Patchbay_sticky_dock`)**: 모듈 레일/인라인 케이블 스플라이스 드래그와 케이블 플러그/카드 전체 드래그 모두 명시적 슈미트 트리거 히스테리시스(`acquire_radius <= release_radius`)와 사전 호환성·순환·권한 검증으로 자석 흡착하며, 식별자·포트·권한 승격·피드백 안전 옵션이 비어 있을 때만 흡착을 고정한 채(`Session_awaiting_intake`) 타입드 질문/추가 입력을 받는다(확정된 연결은 0-질문 즉시 커밋).
+6. **놓기와 질문 (`Patchbay_drop`)**: 모듈이나 케이블을 끌어 놓을 때 서버는 놓을 수 있는 자리인지(호환성·순환·권한) 검사한다. 식별자·포트·권한 승격·고리의 깨우는 방식이 비어 있으면 질문을 돌려주고, 확정된 연결은 묻지 않고 바로 커밋한다. 호출 한 번이 놓기 한 번이고, 서버는 끄는 중의 상태를 갖지 않는다.
 
 ## 1. 문제 정의: 고정 섀시와 묶음 카드의 두 가지 한계
 
@@ -174,14 +174,14 @@ type payload_ref_kind =
     - `Out_walk_answered` → `[Walk_result_ref]`
 - **입력 포트별 `required_refs_of_in_port`** (`type ref_requirement = Req_any | Req_all_of of payload_ref_kind list | Req_at_least_one_of of payload_ref_kind list`):
   - `In_group_route_owner` → `Req_all_of [Task_ref]` (`produced_ref_kinds` 에 `Task_ref` 필수; 예: `board:*.out.post_published` → `group:*.in.route_owner` 는 `Disjoint_payload_refs` 로 정적 거절, 반면 `out.task_submitted` · `out.verdict_*` · `out.turn_closed` 는 허용).
-  - `In_fusion_deliberate` → `Req_at_least_one_of all_payload_ref_kinds` (읽을 수 있는 참조를 최소 1종 생산하는 출력만 허용; `Out_group_all_idle` 연결은 저장/스냅 시점에 `Disjoint_payload_refs` 로 정적 거절).
+  - `In_fusion_deliberate` → `Req_at_least_one_of all_payload_ref_kinds` (읽을 수 있는 참조를 최소 1종 생산하는 출력만 허용; `Out_group_all_idle` 연결은 저장할 때와 놓을 때 `Disjoint_payload_refs` 로 정적 거절).
   - 그 외 모든 `in_port` → `Req_any`.
 
 ### 2.4 `fusion:<slug>.in.deliberate` 실행 · 영수증 · 복구 계약
 
 `addon:*.in.act:<action_id>` (`RFC-a-patch-cable-connects-named-jacks-across-modules.md` §2)와 대칭이 되도록, 패치 케이블이 `fusion:<slug>.in.deliberate` 를 직접 깨울 때의 입력·권한·중복 방지·복구 규칙을 다음 항으로 적는다(`lib/fusion_core/fusion_types.mli`, [RFC-the-server-names-no-keeper-for-its-own-work.md](RFC-the-server-names-no-keeper-for-its-own-work.md) 준수). 실행은 `lib/patchbay_fusion_host.ml` 이 한다.
 
-1. **권한 및 실행 주체 (`actor` / authority)**: `in.deliberate` 케이블을 하나 이상 선언한 패치는 `[patch].operator_authority = true` 가 필수다(TOML 파서, `authorize_write`, GraphQL `savePatch`, UI/스티키 도킹 일관 강제). 런타임은 가짜 Keeper 이름을 빌리지 않고 Keeper 없이 실행하며 `preset = <slug>` (`runtime.toml` `[fusion.presets.<slug>]`, 미존재 시 `Preset_unknown <slug>` fail-closed), 웹 도구는 `[fusion.presets.<slug>]` 의 각 seat 이 선언한 `web_tools` 설정만 따른다(비활성 seat 에 강제로 넣지 않는다).
+1. **권한 및 실행 주체 (`actor` / authority)**: `in.deliberate` 케이블을 하나 이상 선언한 패치는 `[patch].operator_authority = true` 가 필수다(TOML 파서, `authorize_write`, GraphQL `savePatch`, UI/놓기 일관 강제). 런타임은 가짜 Keeper 이름을 빌리지 않고 Keeper 없이 실행하며 `preset = <slug>` (`runtime.toml` `[fusion.presets.<slug>]`, 미존재 시 `Preset_unknown <slug>` fail-closed), 웹 도구는 `[fusion.presets.<slug>]` 의 각 seat 이 선언한 `web_tools` 설정만 따른다(비활성 seat 에 강제로 넣지 않는다).
 2. **받는 쪽과 증거 저장소 (`Fusion_evidence_store`)**: 패치 케이블이 부른 심의는 Keeper 의 Board 글도, chat lane 도, `Keeper_msg_async` 도 쓰지 않는다.
    끝난 심의는 `Fusion_evidence_store` (`<base-path>/.masc/fusion/evidence/<run_id>.json`, 임시 파일 작성 + `rename`)에 한 번 적힌다. 기록은 심판이 답을 낸 `deliberation_evidence` 이거나, 답 없이 끝난 까닭(`degrade_reason`)이다. 기록의 `target` 은 `Patchbay_signal_target { patch_id; cable_id }` 다. 그 뒤 `Fusion_run_ref { id = run_id; revision_digest = <증거 파일 digest> }` 포인터 하나만 `fusion:<slug>.out.settled` (심판이 답을 냄) 또는 `fusion:<slug>.out.degraded` (정책 거절, 패널 정족수 미달, 심판 실패, 포인터를 못 읽음, 재시작이나 예외로 끊김)로 낸다. 낸 주체(`actor`)는 없다.
 3. **`prompt` 구성 (포인터가 가리키는 기록을 읽는다)**: 케이블은 글을 싣지 않고 `refs : payload_ref list` 만 전한다. 포인터가 하나도 없는 사건은 심의를 시작하지 않는다. 통과 기록에 「포인터 없음」(`No_pointer`)으로 남고 영수증·증거·사건은 생기지 않는다. 포인터가 있으면 `Patchbay_fusion_brief` 가 기록을 읽는다. Task, Goal, Board 글과 그 댓글은 **지금 값**으로 읽는다. 앞선 심의의 증거, Add-on 사건의 기록, walk 의 답은 포인터의 리비전이 가리키는 것을 읽는다. 서명된 웹훅의 사건은 받은 본문을 읽는다. 그 밖의 종류(판정, 예약 회차)는 종류·id·리비전 이름만 적는다. 글로 읽을 포인터가 하나도 없거나 읽기에 실패하면 모델을 부르지 않고 `Ref_resolution_failed` 로 `out.degraded` 를 낸다. Task·Goal·Board 포인터의 리비전은 내용 digest 가 아니라 사건·줄 id 라서 대조할 값이 없다.
@@ -350,13 +350,13 @@ modules = ["keeper:na"]
 |---|---|---|
 | **L1 (본 RFC)** | 1급 모듈 주소·포트 규격, Un-Bucketing 법칙, N-Bay 4단계 레이아웃 대수, `[[bays]]` TOML 문법 | `docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md` |
 | **L2 (`masc.patchbay_stage`)** | 순수 OCaml 라이브러리 `Patchbay_first_class` + `Patchbay_bay_layout` + `test/patchbay_stage/test_patchbay_stage.ml` | `#57829` 와 파일 중복 0건 |
-| **L3 (`Patchbay_sticky_dock`)** | 드래깅 · 슈미트 트리거 마그네틱 스티키 스냅 · 스티키 시점 인테이크 질문 상태 머신 + `test/patchbay_stage/test_patchbay_sticky_dock.ml` | `#57829` 와 파일 중복 0건 |
+| **L3 (`Patchbay_drop`)** | 놓을 수 있는 자리 검사 · 놓기에 딸린 질문 · 그 답으로 만드는 변경 + `test/patchbay_stage/test_patchbay_drop.ml` | `#57829` 와 파일 중복 0건 |
 | **L4 (`masc.patchbay_fusion`, `#57900`)** | 독립 라이브러리 `lib/patchbay_fusion/` (`Fusion_evidence_store`, `Patchbay_fusion_receipt` — 3단계 `Terminal_pending_emit` 영수증·`recover_all`, 영수증 파일명 `<64-hex>.json`) + `test/patchbay_fusion/test_patchbay_fusion.ml` | 순수 `lib/fusion_core/` 에 `fs_compat`/Eio 의존을 끌어들이지 않기 위한 **영구 배치**. 후속 통합 때 이동·복제 없이 `lib/fusion/` 과 `lib/patchbay/` 가 직접 링크한다. `#57829` 와 파일 중복 0건. |
 | **후속 통합 (`#57829` 병합 뒤)** | `lib/patchbay/` · `lib/graphql_patchbay.ml` (`Query.patchbay.bays`, `savePatch` `mounted`/`[[bays]]` 왕복 보존) · `lib/fusion/` 및 `lib/patchbay/` 에 `masc.patchbay_fusion` (`Fusion_evidence_store` · 3단계 영수증 · `recover_all`) 직접 링크 · 대시보드 N-Bay 가로 레일 + `+ 모듈 꽂기` 서랍 + 스티키 인테이크 팝오버 연결 | `#57829` 넉 층은 2026-12-08 에 병합됐다. 엔진은 `Patchbay_first_class` 로 라우팅하고(`#57938`), `mounted`·`[[bays]]` 는 `savePatch` 와 GraphQL 에 있다(`#57951`). **단일 정본 교체 (`legacy_residue`)**: `#57829` 의 6-생성자 `Patchbay_signal.module_addr`(`Mod_domain`), 7-생성자 `payload_ref_kind`, `Turnless_addon_cycle`/`validate_patch_union`, 고정 3열/2선반 UI 배치를 `Patchbay_first_class` 의 `module_addr` · `payload_ref_kind` · `Turnless_async_cycle`/`validate_turnless_cycles` · N-Bay 배치로 **직접 대체·삭제**하며 이중 대수나 호환 어댑터를 남기지 않는다. |
 
-## 6. 드래깅 · 마그네틱 스티키 스냅 · 스티키 인테이크 질문 계약 (`Patchbay_sticky_dock`)
+## 6. 놓기와 질문 (`Patchbay_drop`)
 
-유로랙/모듈러 신스 감각을 대시보드에서 완성하려면 카드를 **드래그해 단(Bay)이나 케이블 위에 자석처럼 붙이고(sticky)**, 붙는 순간 추가로 결정이 필요한 항목이 있으면 **흡착된 상태 그대로 짧은 질문이나 입력을 받아** 즉시 유효한 패치로 커밋해야 한다.
+카드나 케이블을 끌어 단(Bay)·케이블·잭 위에 놓는다. 더 정할 것이 있으면 놓은 자리에서 짧은 질문을 받아 유효한 패치로 만든다.
 
 ### 6.1 두 가지 드래그 표면
 
@@ -365,13 +365,12 @@ modules = ["keeper:na"]
    - `Snap_bay_slot { bay_index; slot_index }` (`0 .. M_b`): 기존 단의 수직 슬롯에 도킹해 병렬 심의단(`가 -- {a|b|c|d} -- 나`)을 쌓거나 수직 순서를 재정렬한다.
    - `Snap_cable_splice { cable_id }`: 기존 케이블 `u.out.p -> w.in.q` 위에 양방향 모듈 `M` 을 얹어 `u -> M -> w` 로 인라인 분할한다(출력 전용 모듈은 `Refuse_output_only_target` 으로 거절).
 2. **케이블 플러그 · 카드 전체 드래그** (`Drag_cable_from_jack of out_jack` | `Drag_cable_from_card of module_addr`)
-   - `Snap_in_jack of in_jack`: 특정 수신 잭 소켓에 직접 흡착한다.
-   - `Snap_in_card of module_addr`: 모듈 카드 전체에 흡착한다(호환 `In` 포트가 1개뿐이면 즉시 연결, 2개 이상이면 스티키 인테이크에서 선택).
+   - `Snap_in_jack of in_jack`: 특정 수신 잭 소켓에 바로 꽂는다.
+   - `Snap_in_card of module_addr`: 카드 전체에 놓는다(호환 `In` 포트가 1개뿐이면 즉시 연결, 2개 이상이면 질문으로 고른다).
 
-### 6.2 슈미트 트리거 히스테리시스 스티키 스냅 (`resolve_pointer_snap`)
+### 6.2 놓을 수 있는 자리 (`evaluate_target_compatibility`)
 
-- 흡착·해제·전환 반경은 호출자가 `validate_thresholds` 로만 생성할 수 있는 private 레코드 `snap_thresholds = private { acquire_radius : float; release_radius : float; switch_margin : float }` (`0.0 < acquire_radius <= release_radius`, `0.0 < switch_margin <= release_radius`, 모두 유한 실수)로 검증한다. 미검증 값은 `resolve_pointer_snap`·`move_drag` 에 전달할 수 없다.
-- 모든 후보는 흡착 전 `evaluate_target_compatibility` 로 사전 검사한다:
+- 모든 자리는 놓기 전에 `evaluate_target_compatibility` 로 검사한다:
   - `operator_authority = true` 패치의 모든 변경(모듈 이동·스플라이스·배선) 및 `in.act:*`·`fusion:*.in.deliberate` 배선은 `is_admin = true`(`CanAdmin`)일 때만 허용하며, 비관리자는 이미 승격된 패치에서도 `Refuse_operator_authority_required` 로 fail-closed 거절한다(`RFC-a-patch-cable-connects-named-jacks-across-modules.md` §0.6).
   - 출력 전용 수신 거절(`Refuse_output_only_target`)
   - 호환 포트 부재(`Refuse_no_compatible_ports`)
@@ -380,36 +379,36 @@ modules = ["keeper:na"]
   - 기준 패치 레이아웃 오류(`Refuse_invalid_patch_layout of Patchbay_bay_layout.layout_error` — 중복 `bay.id`·`cable.id` 등)
   - 범위 밖 도킹(`Refuse_out_of_bounds_dock`)
   - 대상 케이블 미존재(`Refuse_cable_not_found`)
-  - 동일 `(from_jack, to_jack)` 중복 케이블(`Refuse_duplicate_cable` — 잭 드래그뿐 아니라 `Drag_cable_from_card`·`Snap_in_card`·`Snap_cable_splice` 에서도 모든 호환 포트 쌍이 이미 연결돼 있으면 흡착 전 거절)
+  - 동일 `(from_jack, to_jack)` 중복 케이블(`Refuse_duplicate_cable` — 잭 드래그뿐 아니라 `Drag_cable_from_card`·`Snap_in_card`·`Snap_cable_splice` 에서도 모든 호환 포트 쌍이 이미 연결돼 있으면 놓기 전에 거절)
   - 드래그 주체-타깃 불일치(`Refuse_invalid_subject_target_pair`)
-- **비호환 후보는 절대 자석 흡착하지 않으며**, `acquire_radius` 안에 들어온 가장 가까운 비호환 후보는 `Snap_near_refused` 로 사유만 보고한다.
-- 이미 흡착된 호환 타깃(`current_latch`)은 포인터가 `release_radius` 안에 있는 동안 유지되며, `acquire_radius` 안에 들어온 다른 호환 후보가 최소 거리 차 **`challenger.distance +. switch_margin <= kept.distance`** 를 만족할 때만 전환된다(빈 공간 해제뿐 아니라 인접 두 대상 중간점 왕복 손떨림 깜빡임까지 방지).
+- 화면은 드래그를 시작할 때 자리마다 이 검사의 답을 받아(§6.4 `patchbayDockTargets`) 놓을 수 있는 자리에만 자석을 건다.
+- 자석은 화면에만 있다. 포인터에서 40px 안에 있는 자리 가운데 가장 가까운 것이 끌어당긴다(`patchbay-stage-drag.ts` `snapPlace`).
 
-### 6.3 스티키 시점 인테이크 질문 상태 머신 (`Session_awaiting_intake`)
+### 6.3 놓은 뒤의 질문 (`Needs_answers`)
 
 `docs/constitution.xml:428-433`(`<gates>`)과 `217-220`(`failure_keeps_evidence`)을 동시에 지킨다.
 
-- **무질문 즉시 커밋 Fast Path**: 식별자·포트·권한이 이미 확정된 드롭(`keeper:e` 를 5단 끝에 도킹, `keeper:d` 를 `Bay 1` 에 수직 추가, 비순환 `keeper:a.out.turn_closed -> keeper:b.in.inbox` 배선 등)은 질문 없이 `Drop_committed of dock_commit` 을 즉시 반환한다.
-- **질문 · 추가 입력이 열리는 5가지 조건 (`Drop_awaiting_intake`)**:
+- **무질문 즉시 커밋 Fast Path**: 식별자·포트·권한이 이미 확정된 드롭(`keeper:e` 를 5단 끝에 도킹, `keeper:d` 를 `Bay 1` 에 수직 추가, 비순환 `keeper:a.out.turn_closed -> keeper:b.in.inbox` 배선 등)은 질문 없이 `Committed` 를 바로 돌려준다.
+- **질문이 열리는 다섯 가지 조건**:
   1. **미바인딩 템플릿 모듈 도킹** (`Tpl_keeper`, `Tpl_group`, `Tpl_goal`, `Tpl_fusion`, `Tpl_board`, `Tpl_schedule`, `Tpl_addon`, `Tpl_tool`, `Tpl_utility_gate`, `Tpl_utility_switch`).
   2. **다중 포트 카드 드롭** (`Group` 4종 폴리포닉 `In` 잭과 `quorum:<k>` 의 인원 `k >= 1`, `Addon` `refresh` vs `act:<action>`, `Drag_cable_from_card` 다중 `Out` 포트 선택).
-  3. **관리자 운영자 보호 승격 확인 (`Q_confirm_operator_authority`)**: `operator_authority = false` 패치에 관리자(`is_admin = true`)가 `in.act:*` 또는 `fusion:*.in.deliberate` 를 연결할 때 `operator_authority = true` 승격 동의(비관리자는 `operator_authority` 값과 무관하게 보호 포트 및 이미 승격된 패치 변경 모두 스냅·커밋 시 fail-closed 거절).
+  3. **관리자 운영자 보호 승격 확인 (`Q_confirm_operator_authority`)**: `operator_authority = false` 패치에 관리자(`is_admin = true`)가 `in.act:*` 또는 `fusion:*.in.deliberate` 를 연결할 때 `operator_authority = true` 승격 동의(비관리자는 `operator_authority` 값과 무관하게 보호 포트 및 이미 승격된 패치 변경 모두 놓을 때와 커밋할 때 fail-closed 거절).
   4. **피드백 루프 폐쇄 시 안전 질문 및 포트별 기본값**: 직접 배선과 인라인 케이블 스플라이스(`Snap_cable_splice` 의 분할 케이블 `c_in`, `c_out` 각각) 모두 추가 간선이 `dst ->* src` 순환(자기 루프 포함)을 만들면 `exclude_actor` (기본 `true`)와 `wake_mode` (`now | at_tick | carry`)를 확인한다(템플릿 스플라이스가 입력된 이름으로 순환을 닫는 경우에도 커밋 직전 피드백 질문을 덧붙여 확인). 비순환 케이블을 포함한 모든 케이블은 포트별 기본값(`dispatch_one` → `exclude_actor = true`, `broadcast` → `Wake_at_tick`, 그 외 `Wake_now`)을 동일하게 적용한다.
   5. **다중 분기 인라인 스플라이스**: 기존 바인딩 모듈(`Group`, 다중 출력 `Addon`)뿐 아니라 템플릿 스플라이스(`Tpl_group`, `Tpl_addon`)에서도 하류로 이어질 `out_port` 를 필수 질문(`required = true`)으로 선택한다.
-- **스티키 고정 및 실패 증거 보존**: `Session_awaiting_intake` 상태에서는 포인터 이동(`move_drag`)이 흡착된 `latch` 를 풀지 않는다. `submit_intake` 가 잘못된 답변을 받으면 `Error (preserved_session, intake_error)` 를 반환하며 `latch` 와 누적 `draft_answers` 를 그대로 보존한다. 유효한 답변이면 `[[bays]]` 고정 핀 갱신(자동 단 승격 포함) · `validate_turnless_cycles` · `Patchbay_bay_layout.compute` 를 통과한 `dock_commit` 을 돌려주고 `Session_idle` 로 복귀한다. `cancel_session` 은 부분 변경 없이 `Session_idle` 로 취소한다.
+- **틀린 답**: 답이 모자라거나 틀리면 `Needs_answers` 가 질문 목록과 까닭(`rejected`)을 함께 돌려준다. 서버는 답을 갖고 있지 않으므로 화면이 모든 답을 다시 보낸다. 맞는 답이면 `[[bays]]` 고정 핀을 고치고(자동 단 승격 포함) `validate_turnless_cycles` 와 `Patchbay_bay_layout.compute` 를 통과한 `dock_commit` 을 돌려준다.
 
 ### 6.4 GraphQL 로 여는 방법 (`Query.patchbayDock`, `Query.patchbayDockTargets`)
 
 대시보드 편집기는 초안을 고치다가 「저장」에서 한 번 쓴다. 도킹도 그 초안 위에서 일어난다. 그래서 서버는 드래그 세션을 들고 있지 않고, 두 필드 모두 아무것도 저장하지 않는다.
 
-- **`patchbayDock`**: 호출 한 번이 드롭 한 번이다. 화면은 저장 전 TOML, 놓는 것(`subject`), 놓는 곳(`target`), 지금까지의 답(`answers`)을 보낸다. 서버는 `Patchbay_sticky_dock` 을 그대로 돌려 넷 중 하나로 답한다.
+- **`patchbayDock`**: 호출 한 번이 드롭 한 번이다. 화면은 저장 전 TOML, 놓는 것(`subject`), 놓는 곳(`target`), 지금까지의 답(`answers`)을 보낸다. 서버는 `Patchbay_drop.drop` 을 한 번 불러 넷 중 하나로 답한다.
   - `PatchbayDocked`: 드롭 뒤의 문서와 그 레이아웃. 화면은 이것을 새 초안으로 삼는다.
   - `PatchbayDockNeedsAnswers`: 질문 목록과, 방금 보낸 답이 왜 모자랐는지(`rejected`).
   - `PatchbayDockRefused`: 그 자리에 못 놓는 이유(§6.2 의 거절 종류).
   - `PatchValidationFailure`: 초안이 패치가 아니거나, 드롭 결과를 파서가 거절한다.
 - **`patchbayDockTargets`**: 드래그를 시작할 때 후보 자리를 한 번에 보내 어디에 붙을 수 있는지 받는다. 화면은 붙을 수 있는 자리에만 자석을 건다.
 - **답 규칙**: 화면은 보여 준 질문 모두에 답을 넣어 같은 드롭을 다시 보낸다. 손대지 않은 질문은 기본값을 넣는다. 답이 고리를 닫으면(§6.3 의 4) 질문이 늘어서 돌아온다.
-- **화면에 남는 것**: 포인터 좌표와 히스테리시스(§6.2 의 반경 셋). 좌표는 화면만 안다.
+- **화면에 남는 것**: 포인터 좌표와 자석(§6.2). 좌표는 화면만 안다.
 - **입력 모양**: GraphQL 에는 입력 union 이 없다. `subject`·`target`·답은 종류마다 필드를 하나씩 두고 정확히 하나만 채운다. 둘 이상 채우거나 하나도 안 채우면 GraphQL 오류다.
 - **권한**: 두 필드는 `savePatch` 와 같은 권한(`CanBroadcast`)을 요구한다. `in.act:*`·`in.deliberate` 배선과 승격된 패치 변경은 §6.2 대로 `CanAdmin` 일 때만 붙는다.
 - **이름 목록**: 질문의 추천 값은 설치된 Add-on, 설정된 Keeper, 그룹, 도구, Goal, Fusion preset 에서 온다. 예약 템플릿을 끌면 `delivery = "patchbay"` 인 예약 가운데 읽을 수 있는 것도 온다. sub-board 추천은 아직 없어서 그 질문은 id 를 직접 받는다. connector 템플릿 질문은 §7.4 의 삭제와 같이 사라진다. `Tpl_connector` 는 P 스택의 잭 삭제 층에서 지운다.
@@ -563,7 +562,7 @@ cursor:
 - 포트: `keeper:*.out.artifact_published`, `group:*.out.artifact_published`.
 - `payload_ref_kind`: `Artifact_ref`, `Turn_receipt_ref`, `Connector_message_ref`, `Candle_event_ref`. 어느 생산자도 싣지 않는다.
 - 사실(`trigger_fact`): `Turn_opened`, `Artifact_published`. 포트도 생산자도 없다.
-- `Patchbay_sticky_dock` 템플릿: `Tpl_connector`.
+- `Patchbay_drop_board` 템플릿: `Tpl_connector`.
 - GraphQL enum 값도 빠진다. `PatchbayModuleKind` 에서 `CONNECTOR`·`ARTIFACTS`·`CANDLE` 이, `PatchbayModuleTemplate` 에서 `CONNECTOR` 가 빠진다(`schema.graphql`). 대시보드도 같은 층에서 바꾼다.
 - 지운 잭을 쓰는 저장된 패치는 부팅·스캔 때 `refusedPatches` 로 간다. 이유는 지금 모르는 잭을 만났을 때와 같은 파싱 오류다. 옛 패치를 고쳐 읽는 코드는 만들지 않는다.
 - 대시보드 프리셋과 따라해보기도 지울 잭을 쓴다. 잭을 지우면 이것들이 만드는 패치를 서버가 거절한다. 그래서 이 정리는 잭 삭제와 같은 층이나 그 앞에 둔다(§7.12).

@@ -1,11 +1,10 @@
 module FC = Patchbay_first_class
 module BL = Patchbay_bay_layout
-module SD = Patchbay_sticky_dock
 
 let ( let* ) = Result.bind
 
 type catalog =
-  { addons : SD.addon_catalog_entry list
+  { addons : Patchbay_drop_board.addon_catalog_entry list
   ; keepers : string list
   ; groups : FC.slug list
   ; goals : string list
@@ -15,34 +14,19 @@ type catalog =
   ; tools : string list
   }
 
-type rejection =
-  | Answer_missing of string
-  | Answer_invalid of
-      { field_id : string
-      ; detail : string
-      }
-  | Answers_refused of SD.refusal_reason
-
-let rejection_to_string = function
-  | Answer_missing field_id ->
-      SD.intake_error_to_string (SD.Missing_required_answer field_id)
-  | Answer_invalid { field_id; detail } ->
-      SD.intake_error_to_string (SD.Invalid_answer { field_id; detail })
-  | Answers_refused reason -> SD.refusal_reason_to_string reason
-
 type outcome =
   | Docked of
       { doc : Patchbay_toml.patch_doc
       ; focus : FC.module_addr option
       }
   | Needs_answers of
-      { questions : SD.intake_question list
-      ; rejected : rejection option
+      { questions : Patchbay_drop_intake.intake_question list
+      ; rejected : Patchbay_drop.rejection option
       }
-  | Refused of SD.refusal_reason
+  | Refused of Patchbay_drop_board.refusal_reason
 
 let utility_decl ((id, spec) : FC.slug * Patchbay_signal.utility_spec) :
-    SD.utility_decl =
+    Patchbay_drop_board.utility_decl =
   match spec with
   | `Fusion_seat _ -> { id; kind = FC.Util_fusion_seat; gate_expr = None }
   | `Gate condition ->
@@ -56,13 +40,13 @@ let utility_decl ((id, spec) : FC.slug * Patchbay_signal.utility_spec) :
 let cable_edge (cable : Patchbay_signal.cable) : BL.cable_edge =
   { id = cable.id; from_jack = cable.from_jack; to_jack = cable.to_jack }
 
-let walk_decl (walk : Patchbay_walks.walk) : SD.walk_decl =
+let walk_decl (walk : Patchbay_walks.walk) : Patchbay_drop_board.walk_decl =
   { walk_id = walk.id }
 
 (* An owned patch never becomes an operator's, so on one the operator gets
    no operator choices: the dock offers only what the save takes. *)
 let context ~is_admin ~catalog ~peers (doc : Patchbay_toml.patch_doc) :
-    SD.patch_context =
+    Patchbay_drop_board.patch_context =
   { patch_id = doc.id
   ; is_admin =
       (match doc.authority with
@@ -92,7 +76,7 @@ let context ~is_admin ~catalog ~peers (doc : Patchbay_toml.patch_doc) :
 let check_targets ~is_admin ~catalog ~peers ~subject ~targets doc =
   let ctx = context ~is_admin ~catalog ~peers doc in
   List.map
-    (fun target -> SD.evaluate_target_compatibility ~ctx ~subject target)
+    (fun target -> Patchbay_drop_target.evaluate_target_compatibility ~ctx ~subject target)
     targets
 
 let collect f items =
@@ -106,7 +90,7 @@ let collect f items =
 (* A utility the patch already declares keeps its spec: the dock engine sees
    only a switch's branch names and a gate's text. A switch the drop creates
    routes every branch on any signal until its filters are edited. *)
-let utility_after ~(doc : Patchbay_toml.patch_doc) (decl : SD.utility_decl) =
+let utility_after ~(doc : Patchbay_toml.patch_doc) (decl : Patchbay_drop_board.utility_decl) =
   match
     List.find_opt (fun (id, _) -> FC.equal_slug id decl.id) doc.utilities
   with
@@ -138,7 +122,7 @@ let same_out_jack (a : FC.out_jack) (b : FC.out_jack) =
 let same_in_jack (a : FC.in_jack) (b : FC.in_jack) =
   FC.equal_module_addr a.target b.target && FC.equal_in_port a.port b.port
 
-let cable_after ~(doc : Patchbay_toml.patch_doc) ~(commit : SD.dock_commit)
+let cable_after ~(doc : Patchbay_toml.patch_doc) ~(commit : Patchbay_drop_intake.dock_commit)
     (edge : BL.cable_edge) =
   let unchanged =
     List.find_opt
@@ -153,7 +137,7 @@ let cable_after ~(doc : Patchbay_toml.patch_doc) ~(commit : SD.dock_commit)
   | None -> (
       match
         List.find_opt
-          (fun (added : SD.committed_cable_meta) ->
+          (fun (added : Patchbay_drop_intake.committed_cable_meta) ->
             String.equal added.cable.id edge.id)
           commit.added_cables
       with
@@ -195,7 +179,7 @@ let authority_after (before : Patchbay_toml.authority) operator =
 
 (* Read back through the parser, so a document the parser would refuse is
    never handed out as docked. *)
-let apply (doc : Patchbay_toml.patch_doc) (commit : SD.dock_commit) =
+let apply (doc : Patchbay_toml.patch_doc) (commit : Patchbay_drop_intake.dock_commit) =
   let* utilities = collect (utility_after ~doc) commit.utilities in
   let* cables = collect (cable_after ~doc ~commit) commit.cables in
   let next =
@@ -210,57 +194,14 @@ let apply (doc : Patchbay_toml.patch_doc) (commit : SD.dock_commit) =
   Result.map_error Patchbay_toml.parse_error_to_string
     (Patchbay_toml.parse_toml ~id:doc.id (Patchbay_toml.to_toml_string next))
 
-let questions_of ~(asked : SD.intake_question list) = function
-  | SD.Session_awaiting_intake { questions; _ } -> questions
-  | SD.Session_idle | SD.Session_dragging _ -> asked
-
-(* When the answers close a loop the engine adds its feedback questions and
-   reports the first of them as missing; they come back with the rest. *)
-let submit ~ctx ~answers ~docked ~(asked : SD.intake_question list) session =
-  match SD.submit_intake ~ctx ~answers session with
-  | Ok (_, commit) -> docked commit
-  | Error (next, error) -> (
-      let waiting rejection =
-        Ok
-          (Needs_answers
-             { questions = questions_of ~asked next; rejected = Some rejection })
-      in
-      match error with
-      | SD.Missing_required_answer field_id -> waiting (Answer_missing field_id)
-      | SD.Invalid_answer { field_id; detail } ->
-          waiting (Answer_invalid { field_id; detail })
-      | SD.Commit_refused reason -> waiting (Answers_refused reason)
-      | SD.Layout_failed _ | SD.No_active_intake_session
-      | SD.No_latched_target ->
-          Error (SD.intake_error_to_string error))
-
 let dock ~is_admin ~catalog ~peers ~subject ~target ~answers
     (doc : Patchbay_toml.patch_doc) =
   let ctx = context ~is_admin ~catalog ~peers doc in
-  let docked (commit : SD.dock_commit) =
-    Result.map
-      (fun doc -> Docked { doc; focus = commit.focus_module })
-      (apply doc commit)
-  in
-  match SD.evaluate_target_compatibility ~ctx ~subject target with
-  | Error reason -> Ok (Refused reason)
-  | Ok () -> (
-      let latch : SD.sticky_latch =
-        { target; anchor = { x = 0.; y = 0. }; distance = 0. }
-      in
-      let dragging =
-        SD.Session_dragging { subject; latch = Some latch; last_refused = None }
-      in
-      match SD.drop_drag ~ctx dragging with
-      | Error (SD.Commit_refused reason) -> Ok (Refused reason)
-      | Error
-          (( SD.Missing_required_answer _ | SD.Invalid_answer _
-           | SD.Layout_failed _ | SD.No_active_intake_session
-           | SD.No_latched_target ) as error) ->
-          Error (SD.intake_error_to_string error)
-      | Ok (_, SD.Drop_no_target) -> Error "dock dropped with no target"
-      | Ok (_, SD.Drop_committed commit) -> docked commit
-      | Ok (session, SD.Drop_awaiting_intake { questions; latch = _ }) -> (
-          match answers with
-          | [] -> Ok (Needs_answers { questions; rejected = None })
-          | _ :: _ -> submit ~ctx ~answers ~docked ~asked:questions session))
+  let* outcome = Patchbay_drop.drop ~ctx ~subject ~target ~answers in
+  match outcome with
+  | Patchbay_drop.Refused reason -> Ok (Refused reason)
+  | Patchbay_drop.Needs_answers { questions; rejected } ->
+      Ok (Needs_answers { questions; rejected })
+  | Patchbay_drop.Committed commit ->
+      let* doc = apply doc commit in
+      Ok (Docked { doc; focus = commit.focus_module })

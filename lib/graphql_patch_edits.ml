@@ -173,7 +173,7 @@ let dock_catalog ~(config : Workspace_utils.config) ~access ~visible ~installed 
       List.map
         (fun (addon : Offered_jacks.addon_port_view) ->
           {
-            Patchbay_sticky_dock.run_id = addon.run_id;
+            Patchbay_drop_board.run_id = addon.run_id;
             installation_id = addon.installation_id;
             outputs = addon.outputs;
             actions = addon.input_actions;
@@ -343,7 +343,7 @@ let dock_patch ~(config : Workspace_utils.config)
   | Error reason -> Graphql_patchbay_dock.Invalid_draft reason
   | Ok ground -> (
       let catalog =
-        let open Patchbay_sticky_dock in
+        let open Patchbay_drop_board in
         match drop.subject with
         | Drag_module_template Tpl_schedule ->
             {

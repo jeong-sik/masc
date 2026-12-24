@@ -101,24 +101,7 @@ val out_port_argument : Patchbay_first_class.out_port -> string option
 (** The add-on output id, the completed action id or the switch branch;
     [None] for a port that carries nothing. *)
 
-type in_port_kind =
-  | In_keeper_inbox
-  | In_group_dispatch_one
-  | In_group_route_owner
-  | In_group_broadcast
-  | In_group_quorum
-  | In_fusion_deliberate
-  | In_addon_refresh
-  | In_addon_act
-  | In_utility_trigger
-  | In_walk_run
-  | In_connector_turn
-  | In_connector_reply
-  | In_tool_run
-[@@deriving enumerate]
-
-val in_port_kind_name : in_port_kind -> string
-val in_port_kind : Patchbay_first_class.in_port -> in_port_kind
+val in_port_kind_name : Patchbay_offered_in_jacks.in_port_kind -> string
 
 val in_port_argument : Patchbay_first_class.in_port -> string option
 (** The add-on action id; [None] otherwise. *)

@@ -19,8 +19,8 @@ val forallb : ('a1 -> bool) -> 'a1 list -> bool
 
 val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
 
-type 'i details = { de_artist : string; de_title : string; de_seconds : int;
-                    de_channel : string option; de_tags : string list;
+type 'i details = { de_artist : string; de_title : string; de_seconds : 
+                    int; de_channel : string option; de_tags : string list;
                     de_isrc : 'i option; de_album : string option;
                     de_year : int option; de_file : string option }
 

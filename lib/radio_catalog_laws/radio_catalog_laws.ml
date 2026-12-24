@@ -66,8 +66,8 @@ let filter f =
   | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
   in filter0
 
-type 'i details = { de_artist : string; de_title : string; de_seconds : int;
-                    de_channel : string option; de_tags : string list;
+type 'i details = { de_artist : string; de_title : string; de_seconds : 
+                    int; de_channel : string option; de_tags : string list;
                     de_isrc : 'i option; de_album : string option;
                     de_year : int option; de_file : string option }
 
@@ -106,31 +106,64 @@ type source =
 
 let same_source a b =
   match a with
-  | Apple_music -> (match b with
-                    | Apple_music -> true
-                    | _ -> false)
-  | Spotify -> (match b with
-                | Spotify -> true
-                | _ -> false)
-  | Youtube -> (match b with
-                | Youtube -> true
-                | _ -> false)
-  | Soundcloud -> (match b with
-                   | Soundcloud -> true
-                   | _ -> false)
-  | Vault -> (match b with
-              | Vault -> true
-              | _ -> false)
-  | Local -> (match b with
-              | Local -> true
-              | _ -> false)
+  | Apple_music ->
+    (match b with
+     | Apple_music -> true
+     | Spotify -> false
+     | Youtube -> false
+     | Soundcloud -> false
+     | Vault -> false
+     | Local -> false)
+  | Spotify ->
+    (match b with
+     | Apple_music -> false
+     | Spotify -> true
+     | Youtube -> false
+     | Soundcloud -> false
+     | Vault -> false
+     | Local -> false)
+  | Youtube ->
+    (match b with
+     | Apple_music -> false
+     | Spotify -> false
+     | Youtube -> true
+     | Soundcloud -> false
+     | Vault -> false
+     | Local -> false)
+  | Soundcloud ->
+    (match b with
+     | Apple_music -> false
+     | Spotify -> false
+     | Youtube -> false
+     | Soundcloud -> true
+     | Vault -> false
+     | Local -> false)
+  | Vault ->
+    (match b with
+     | Apple_music -> false
+     | Spotify -> false
+     | Youtube -> false
+     | Soundcloud -> false
+     | Vault -> true
+     | Local -> false)
+  | Local ->
+    (match b with
+     | Apple_music -> false
+     | Spotify -> false
+     | Youtube -> false
+     | Soundcloud -> false
+     | Vault -> false
+     | Local -> true)
 
 (** val is_file : source -> bool **)
 
 let is_file = function
+| Apple_music -> false
+| Spotify -> false
+| Youtube -> false
+| Soundcloud -> false
 | Vault -> true
 | Local -> true
-| _ -> false
 
 type take = { tk_id : string; tk_source : source; tk_seconds : int;
               tk_pin : string option }
@@ -178,10 +211,12 @@ let others gone song groups siblings =
 
 let playable gone ready m =
   match m.tk_source with
+  | Apple_music -> false
+  | Spotify -> false
   | Youtube -> negb (named gone m)
+  | Soundcloud -> false
   | Vault -> ready m
   | Local -> ready m
-  | _ -> false
 
 (** val with_source : source list -> take -> source list **)
 
@@ -293,12 +328,18 @@ let rank_of whole hits =
 
 let before a b =
   match a with
-  | Whole -> (match b with
-              | Whole -> false
-              | _ -> true)
-  | Every_word -> (match b with
-                   | Words _ -> true
-                   | _ -> false)
-  | Words m -> (match b with
-                | Words n -> (<) n m
-                | _ -> false)
+  | Whole ->
+    (match b with
+     | Whole -> false
+     | Every_word -> true
+     | Words _ -> true)
+  | Every_word ->
+    (match b with
+     | Whole -> false
+     | Every_word -> false
+     | Words _ -> true)
+  | Words m ->
+    (match b with
+     | Whole -> false
+     | Every_word -> false
+     | Words n -> (<) n m)

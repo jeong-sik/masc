@@ -1932,12 +1932,12 @@ let test_wiki_lint_embed_kinds_and_tally () =
   Alcotest.(check bool) "lint read is a GET of /graphql" true
     (String.starts_with ~prefix:"/graphql?query=" Wire_wiki.wiki_lint_path)
 
-(* 5. Wire_runtime: $0 Sub/$0 Exhausted/? Unreported, real paths, browser-lane, clients *)
+(* 5. Runtime reads: $0 Sub/$0 Exhausted/? Unreported, real paths, browser-lane, clients *)
 let test_wire_runtime () =
   Alcotest.(check bool) "efficiency read is a GET of /graphql" true
-    (String.starts_with ~prefix:"/graphql?query=" Wire_runtime.keeper_efficiency_path);
+    (String.starts_with ~prefix:"/graphql?query=" Wire_keeper_efficiency.keeper_efficiency_path);
   Alcotest.(check string) "browser lane path"
-    "/api/v1/dashboard/browser-lane/clients" Wire_runtime.browser_lane_path;
+    "/api/v1/dashboard/browser-lane/clients" Wire_browser_lane.browser_lane_path;
   let usage_json =
     parse_json
       {|{ "data": { "runtimeAccounts": [
@@ -1975,7 +1975,7 @@ let test_wire_runtime () =
           }
         ] } }|}
   in
-  let u = expect_ok "provider usage windows" (Wire_runtime.decode_provider_usage_windows usage_json) in
+  let u = expect_ok "provider usage windows" (Wire_account_usage.decode_provider_usage_windows usage_json) in
   (match u.accounts with
   | [ sub; exh; unrep ] ->
       Alcotest.(check string) "$0 Sub" "$0 Sub" (Format_val.format_cost sub.cost_state ~lang:Say.Lang_en);
@@ -1985,7 +1985,7 @@ let test_wire_runtime () =
   (* Real /api/v1/dashboard/browser-lane/clients & GraphQL Query.mcpClients *)
   let bl =
     expect_ok "browser lane"
-      (Wire_runtime.decode_browser_lane
+      (Wire_browser_lane.decode_browser_lane
          (parse_json
             {|{
               "ok": true,
@@ -2001,7 +2001,7 @@ let test_wire_runtime () =
   Alcotest.(check int) "browser client count" 1 bl.client_count;
   Alcotest.(check bool)
     "mcp_clients_path uses GET /graphql?query=" true
-    (String.starts_with ~prefix:"/graphql?query=" Wire_runtime.mcp_clients_path);
+    (String.starts_with ~prefix:"/graphql?query=" Wire_mcp_clients.mcp_clients_path);
   (* Normal mcpClients replies are typed [Mcp_clients_graphql_t.query_root]
      values encoded with [atdgen] inside the GraphQL [data] envelope. *)
   let mcp_clients_reply (root : Mcp_clients_graphql_t.query_root) =
@@ -2014,7 +2014,7 @@ let test_wire_runtime () =
   in
   let snap =
     expect_ok "graphql mcpClients"
-      (Wire_runtime.decode_mcp_clients
+      (Wire_mcp_clients.decode_mcp_clients
          (mcp_clients_reply
             Mcp_clients_graphql_t.
               {
@@ -2044,7 +2044,7 @@ let test_wire_runtime () =
   Alcotest.(check string) "client status" "active" first_client.status;
   let partial_snap =
     expect_ok "graphql mcpClients partial readFailures"
-      (Wire_runtime.decode_mcp_clients
+      (Wire_mcp_clients.decode_mcp_clients
          (mcp_clients_reply
             Mcp_clients_graphql_t.
               {
@@ -2061,14 +2061,14 @@ let test_wire_runtime () =
     [ "keeper_registry: timeout" ] partial_snap.read_failures;
   (* Hand JSON kept: an errors-only envelope has no [data], so there is no query_root to encode. *)
   (match
-     Wire_runtime.decode_mcp_clients
+     Wire_mcp_clients.decode_mcp_clients
        (parse_json {|{ "errors": [{ "message": "forbidden" }] }|})
    with
    | Error msg -> Alcotest.(check string) "graphql error message" "forbidden" msg
    | Ok _ -> Alcotest.fail "expected GraphQL errors envelope to fail closed");
   (* Hand JSON kept: lastSeen is deliberately not a timestamp, the malformed input under test. *)
   (match
-     Wire_runtime.decode_mcp_clients
+     Wire_mcp_clients.decode_mcp_clients
        (parse_json
           {|{
             "data": {
@@ -3936,7 +3936,7 @@ let test_v25_data_pipeline_decoders () =
   let t0 = Clock.Mono.of_ns 1_000_000_000L in
   (* 1. Cache hit formula fix: cache_read is a subset of inclusive input_tokens *)
   (match
-     Wire_runtime.compute_cache_hit_pct ~input_tokens:3_032_473_974
+     Wire_model_metrics.compute_cache_hit_pct ~input_tokens:3_032_473_974
        ~cache_read_tokens:2_970_818_611
    with
   | Some pct ->
@@ -3944,7 +3944,7 @@ let test_v25_data_pipeline_decoders () =
         (pct > 97.5 && pct < 98.5)
   | None -> Alcotest.fail "expected Some cache_hit_pct");
   (match
-     Wire_runtime.compute_cache_hit_pct ~input_tokens:100
+     Wire_model_metrics.compute_cache_hit_pct ~input_tokens:100
        ~cache_read_tokens:150
    with
   | Some pct ->
@@ -3953,10 +3953,10 @@ let test_v25_data_pipeline_decoders () =
   (* 2. The model metrics window and stream + hourly bucket aggregation + runtime/metrics *)
   Alcotest.(check bool) "models_metrics_path reads Query.modelsMetrics" true
     (String.starts_with ~prefix:"/graphql?query="
-       (Wire_runtime.models_metrics_path ~window_minutes:1440 ~bucket_minutes:60));
+       (Wire_model_metrics.models_metrics_path ~window_minutes:1440 ~bucket_minutes:60));
   Alcotest.(check string) "models metrics stream asks for the chart window"
     "/api/v1/models/metrics/stream?window=1440&bucket_min=60"
-    Wire_runtime.models_metrics_stream_path;
+    Wire_model_metrics.models_metrics_stream_path;
   let models_metrics_json =
     parse_json
       {|{
@@ -4003,7 +4003,7 @@ let test_v25_data_pipeline_decoders () =
   in
   let mm =
     expect_ok "decode_models_metrics"
-      (Wire_runtime.decode_models_metrics ~observed_at:t0 models_metrics_json)
+      (Wire_model_metrics.decode_models_metrics ~observed_at:t0 models_metrics_json)
   in
   Alcotest.(check int) "2 hourly buckets merged chronologically" 2
     (List.length mm.hourly_buckets);
@@ -4019,7 +4019,7 @@ let test_v25_data_pipeline_decoders () =
     (Observed.to_option mm.fleet_cache_hit_pct);
   let partial_cost =
     expect_ok "decode models metrics with an unpriced model"
-      (Wire_runtime.decode_models_metrics ~observed_at:t0
+      (Wire_model_metrics.decode_models_metrics ~observed_at:t0
          (parse_json
             {|{
               "window_minutes": 1440,
@@ -4061,7 +4061,7 @@ let test_v25_data_pipeline_decoders () =
     (Observed.to_option partial_cost.fleet_cost_usd = None);
   let error_only_cost =
     expect_ok "error-only unpriced model does not poison cost"
-      (Wire_runtime.decode_models_metrics ~observed_at:t0
+      (Wire_model_metrics.decode_models_metrics ~observed_at:t0
          (parse_json
             {|{
               "window_minutes": 1440,
@@ -4094,7 +4094,7 @@ let test_v25_data_pipeline_decoders () =
     (Some 0.5) (Observed.to_option error_only_cost.fleet_cost_usd);
   let error_only_priced =
     expect_ok "error-only priced model is spend"
-      (Wire_runtime.decode_models_metrics ~observed_at:t0
+      (Wire_model_metrics.decode_models_metrics ~observed_at:t0
          (parse_json
             {|{
               "window_minutes": 1440,
@@ -4127,20 +4127,20 @@ let test_v25_data_pipeline_decoders () =
     (Some 0.75) (Observed.to_option error_only_priced.fleet_cost_usd);
   let rm_unavail =
     expect_ok "decode_runtime_metrics unavailable"
-      (Wire_runtime.decode_runtime_metrics ~observed_at:t0
+      (Wire_runtime_metrics.decode_runtime_metrics ~observed_at:t0
          (parse_json
             {|{"data":{"runtimeMetrics":{"__typename":"RuntimeMetricsUnavailable","cause":"FILES_UNREADABLE","unreadableFiles":3,"malformedRows":null,"schemaViolationRows":null}}}|}))
   in
   Alcotest.(check bool) "runtime metrics unavailable state" true
     (match rm_unavail.state with
-    | Wire_runtime.Runtime_metrics_unavailable
-        (Wire_runtime.Runtime_metrics_files_unreadable 3) ->
+    | Wire_runtime_metrics.Runtime_metrics_unavailable
+        (Wire_runtime_metrics.Runtime_metrics_files_unreadable 3) ->
         true
-    | Wire_runtime.Runtime_metrics_unavailable _
-    | Wire_runtime.Runtime_metrics_ready ->
+    | Wire_runtime_metrics.Runtime_metrics_unavailable _
+    | Wire_runtime_metrics.Runtime_metrics_ready ->
         false);
   (match
-     Wire_runtime.decode_runtime_metrics ~observed_at:t0
+     Wire_runtime_metrics.decode_runtime_metrics ~observed_at:t0
        (parse_json
           {|{"data":{"runtimeMetrics":{"__typename":"RuntimeMetricsUnavailable","cause":"ROWS_INVALID","unreadableFiles":null,"malformedRows":2,"schemaViolationRows":null}}}|})
    with
@@ -4149,7 +4149,7 @@ let test_v25_data_pipeline_decoders () =
       Alcotest.fail "an unavailable answer without its own counts must not decode");
   let rm_ready =
     expect_ok "decode_runtime_metrics ready"
-      (Wire_runtime.decode_runtime_metrics ~observed_at:t0
+      (Wire_runtime_metrics.decode_runtime_metrics ~observed_at:t0
          (parse_json
             {|{
               "data": {
@@ -4186,16 +4186,16 @@ let test_v25_data_pipeline_decoders () =
     (Some 92.0) (Observed.to_option rm_ready.fleet_cache_hit_pct);
   (* 4. Two accounts that read the same are told apart by where their
      credential lives, and a key file shows only its file name. *)
-  let mk_acct scope_id pids : Wire_runtime.account_usage =
+  let mk_acct scope_id pids : Wire_account_usage.account_usage =
     {
       scope = "provider:" ^ scope_id;
       scope_id;
-      credential_source = Wire_runtime.Source_provider_row scope_id;
+      credential_source = Wire_account_usage.Source_provider_row scope_id;
       runtime_ids = [];
       credential_state = None;
       providers =
-        List.map (fun id -> { Wire_runtime.id; display_name = id }) pids;
-      state = Wire_runtime.Account_not_reported_since_start;
+        List.map (fun id -> { Wire_account_usage.id; display_name = id }) pids;
+      state = Wire_account_usage.Account_not_reported_since_start;
       cost_state = Format_val.Unreported;
       standing = None;
     }
@@ -4203,14 +4203,14 @@ let test_v25_data_pipeline_decoders () =
   let located source scope_id =
     { (mk_acct scope_id [ "openai" ]) with credential_source = source }
   in
-  let a_env = located (Wire_runtime.Source_env "OPENAI_KEY_TEAM_A") "team-a" in
-  let a_file = located (Wire_runtime.Source_file "/srv/masc/keys/team-b.key") "team-b" in
+  let a_env = located (Wire_account_usage.Source_env "OPENAI_KEY_TEAM_A") "team-a" in
+  let a_file = located (Wire_account_usage.Source_file "/srv/masc/keys/team-b.key") "team-b" in
   let lbl_located a =
-    Wire_runtime.human_provider_label ~lang:Say.Lang_en ~runtimes:[]
+    Runtime_names.human_provider_label ~lang:Say.Lang_en ~runtimes:[]
       ~all_accounts:[ a_env; a_file ] a
   in
   let alone =
-    Wire_runtime.human_provider_label ~lang:Say.Lang_en ~runtimes:[]
+    Runtime_names.human_provider_label ~lang:Say.Lang_en ~runtimes:[]
       ~all_accounts:[ a_env ] a_env
   in
   Alcotest.(check string) "colliding env account names its variable"
@@ -4462,7 +4462,7 @@ let test_v25_data_pipeline_decoders () =
   Alcotest.(check (list string)) "quote-aware quoted key segment"
     [ "providers"; "anthropic"; "headers"; "x-api.version" ]
     (Wire_config.split_dotted_segments {|providers.anthropic.headers."x-api.version"|});
-  let generic_rt : Wire_runtime.runtime_option list =
+  let generic_rt : Wire_runtime_resolved.runtime_option list =
     [
       {
         id = "alice.opus";
@@ -4479,10 +4479,10 @@ let test_v25_data_pipeline_decoders () =
   in
   Alcotest.(check string) "generic binding derived from runtime prefix (no hardcoded hashes)"
     "Claude Code (alice)"
-    (Wire_runtime.human_provider_id_label ~runtimes:generic_rt "claude_code_deadbeef");
+    (Runtime_names.human_provider_id_label ~runtimes:generic_rt "claude_code_deadbeef");
   Alcotest.(check string) "without runtimes falls back to #short4 (no personal handle)"
     "Claude Code #1c05"
-    (Wire_runtime.human_provider_id_label ~runtimes:[] "claude_code_1c0558f0")
+    (Runtime_names.human_provider_id_label ~runtimes:[] "claude_code_1c0558f0")
 
 let test_keeper_efficiency_wire () =
   let t0 = Clock.Mono.of_ns 5_000_000_000L in
@@ -4509,12 +4509,12 @@ let test_keeper_efficiency_wire () =
   (* A null cacheHitPct is an absent value, whatever the token counts say. *)
   let eff =
     expect_ok "decode a completed month"
-      (Wire_runtime.decode_efficiency_month ~observed_at:t0
+      (Wire_keeper_efficiency.decode_efficiency_month ~observed_at:t0
          (answer ~window_kind:"MONTH_COMPLETE" ~fleet_cache_hit:"null"
             ~rows:[ row ~keeper:"alpha" ~cache_read:"500" ~cache_hit:"null" ]))
   in
   Alcotest.(check bool) "MONTH_COMPLETE reads as Efficiency_month_complete" true
-    (eff.window_kind = Some Wire_runtime.Efficiency_month_complete);
+    (eff.window_kind = Some Wire_keeper_efficiency.Efficiency_month_complete);
   Alcotest.(check string) "month" "2026-10" eff.month;
   Alcotest.(check int) "days covered" 31 eff.days_covered;
   Alcotest.(check bool) "no velocity samples" true (eff.velocity = []);
@@ -4547,20 +4547,20 @@ let test_keeper_efficiency_wire () =
   (* A reported percent and the in-progress month. *)
   let mtd =
     expect_ok "decode an in-progress month"
-      (Wire_runtime.decode_efficiency_month ~observed_at:t0
+      (Wire_keeper_efficiency.decode_efficiency_month ~observed_at:t0
          (answer ~window_kind:"MONTH_MTD" ~fleet_cache_hit:"40.0"
             ~rows:
               [ row ~keeper:"alpha" ~cache_read:"null" ~cache_hit:"40.0"
               ; row ~keeper:"beta" ~cache_read:"0" ~cache_hit:"0.0" ]))
   in
   Alcotest.(check bool) "MONTH_MTD reads as Efficiency_month_mtd" true
-    (mtd.window_kind = Some Wire_runtime.Efficiency_month_mtd);
+    (mtd.window_kind = Some Wire_keeper_efficiency.Efficiency_month_mtd);
   Alcotest.(check (option (float 0.01))) "fleet cacheHitPct" (Some 40.0)
     (Observed.to_option mtd.fleet.fleet_cache_hit_pct);
   Alcotest.(check (list string)) "rows keep the server's order"
     [ "alpha"; "beta" ]
     (List.map
-       (fun (r : Wire_runtime.keeper_efficiency_row) -> r.keeper)
+       (fun (r : Wire_keeper_efficiency.keeper_efficiency_row) -> r.keeper)
        mtd.keepers);
   (match mtd.keepers with
   | a :: b :: _ ->
@@ -4575,19 +4575,19 @@ let test_keeper_efficiency_wire () =
   (* What the server does not say is refused. *)
   ignore
     (expect_err "an unknown window kind is refused"
-       (Wire_runtime.decode_efficiency_month ~observed_at:t0
+       (Wire_keeper_efficiency.decode_efficiency_month ~observed_at:t0
           (answer ~window_kind:"QUARTER_TO_DATE" ~fleet_cache_hit:"null"
              ~rows:[]))
       : string);
   ignore
     (expect_err "a blank keeper is refused"
-       (Wire_runtime.decode_efficiency_month ~observed_at:t0
+       (Wire_keeper_efficiency.decode_efficiency_month ~observed_at:t0
           (answer ~window_kind:"MONTH_MTD" ~fleet_cache_hit:"null"
              ~rows:[ row ~keeper:"  " ~cache_read:"1" ~cache_hit:"null" ]))
       : string);
   ignore
     (expect_err "a negative count is refused"
-       (Wire_runtime.decode_efficiency_month ~observed_at:t0
+       (Wire_keeper_efficiency.decode_efficiency_month ~observed_at:t0
           (parse_json
              {|{"data":{"keeperEfficiency":{"month":"2026-10","windowKind":"MONTH_MTD",
                 "generatedAt":1.0,"daysCovered":-1,
@@ -4598,7 +4598,7 @@ let test_keeper_efficiency_wire () =
       : string);
   ignore
     (expect_err "a GraphQL error is refused"
-       (Wire_runtime.decode_efficiency_month ~observed_at:t0
+       (Wire_keeper_efficiency.decode_efficiency_month ~observed_at:t0
           (parse_json {|{"data":null,"errors":[{"message":"forbidden"}]}|}))
       : string)
 
@@ -4749,10 +4749,10 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
     mi.librarian_molt.pending_molt_kind;
   Alcotest.(check (list string)) "pending molt categories" [ "fact"; "lesson" ]
     mi.librarian_molt.pending_molt_categories;
-  (* 3. Wire_runtime provider_id + declared_reasoning_effort *)
+  (* 3. Resolved runtime provider_id + declared_reasoning_effort *)
   let res =
     expect_ok "runtimeResolved"
-      (Wire_runtime.decode_runtime_resolved
+      (Wire_runtime_resolved.decode_runtime_resolved
          (runtime_resolved_answer
             ~lanes:
               [ resolved_lane_json ~id:"primary" [ "ollama_cloud.qwen3-high" ] ]
@@ -4771,7 +4771,7 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
     "a lane keeps its runtimes in order"
     [ ("primary", [ "ollama_cloud.qwen3-high" ]) ]
     (List.map
-       (fun (l : Wire_runtime.failover_lane) -> (l.id, l.runtime_ids))
+       (fun (l : Wire_runtime_resolved.failover_lane) -> (l.id, l.runtime_ids))
        res.lanes);
   (* 5. Runtime config text, setup inventory & keyring_host receipt *)
   let raw_json =
@@ -4783,7 +4783,7 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
       }}}|}
   in
   let raw = expect_ok "runtime_config_raw_source"
-      (Wire_runtime.decode_runtime_config_raw_source raw_json) in
+      (Wire_runtime_config.decode_runtime_config_raw_source raw_json) in
   Alcotest.(check string) "raw revision" "sha-rev-99" raw.revision;
   let inv_json =
     parse_json
@@ -4802,17 +4802,17 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
         ]
       }}}|}
   in
-  let inv = expect_ok "setup_inventory" (Wire_runtime.decode_setup_inventory inv_json) in
+  let inv = expect_ok "setup_inventory" (Wire_setup_inventory.decode_setup_inventory inv_json) in
   Alcotest.(check (list (pair string (list string)))) "which runtimes an integration configures"
     [ ("vibe_acp", [ "vibe_acp.devstral-2" ]) ]
     (List.map
-       (fun (row : Wire_runtime.setup_integration) -> (row.id, row.configured_runtime_ids))
+       (fun (row : Wire_setup_inventory.setup_integration) -> (row.id, row.configured_runtime_ids))
        inv.integrations);
   Alcotest.(check (list (pair string (option string)))) "only a login that was read has an email"
     [ ("codex_a", Some "a@example.com"); ("claude_b", None); ("claude_c", None);
       ("claude_d", None); ("claude_e", None); ("claude_f", None) ]
     (List.map
-       (fun (row : Wire_runtime.setup_account_email) -> (row.integration_id, row.email))
+       (fun (row : Wire_setup_inventory.setup_account_email) -> (row.integration_id, row.email))
        inv.account_emails);
   let receipt_json =
     parse_json
@@ -4825,7 +4825,7 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
       }|}
   in
   let recp = expect_ok "setup_login_receipt keyring_host SSE"
-      (Wire_runtime.decode_setup_login_receipt receipt_json) in
+      (Wire_setup_login.decode_setup_login_receipt receipt_json) in
   Alcotest.(check string) "inferred status complete" "complete" recp.status;
   Alcotest.(check (option string)) "account keyring_host" (Some "keyring_host") recp.account;
   Alcotest.(check (option string)) "account_ref None" None recp.account_ref
@@ -6401,10 +6401,10 @@ let test_connector_location_wire_decoding () =
 let test_account_cost_state_credit_and_quota () =
   let window utilization =
     {
-      Wire_runtime.limit_id = None;
+      Wire_account_usage.limit_id = None;
       source = None;
-      kind = Wire_runtime.Window_five_hour;
-      role = Wire_runtime.Role_gates_model_calls;
+      kind = Wire_account_usage.Window_five_hour;
+      role = Wire_account_usage.Role_gates_model_calls;
       utilization;
       resets_at_unix = None;
       observed_at_unix = 0.0;
@@ -6412,37 +6412,37 @@ let test_account_cost_state_credit_and_quota () =
   in
   let credit_zero =
     window
-      (Wire_runtime.Util_credit_balance
+      (Wire_account_usage.Util_credit_balance
          { currency = "USD"; total = Some 10.0; remaining = 0.0 })
   in
   let cost windows =
     Format_val.format_cost
-      (Wire_runtime.classify_account_cost_state
-         (Wire_runtime.Account_reported windows))
+      (Wire_account_usage.classify_account_cost_state
+         (Wire_account_usage.Account_reported windows))
       ~lang:Say.Lang_en
   in
   Alcotest.(check string) "7 percent used quota + $0 credit" "$0 Sub"
-    (cost [ window (Wire_runtime.Util_percent 7); credit_zero ]);
+    (cost [ window (Wire_account_usage.Util_percent 7); credit_zero ]);
   Alcotest.(check string) "fraction 0.07 quota + $0 credit" "$0 Sub"
-    (cost [ window (Wire_runtime.Util_fraction 0.07); credit_zero ]);
+    (cost [ window (Wire_account_usage.Util_fraction 0.07); credit_zero ]);
   Alcotest.(check string) "unlimited quota + $0 credit" "$0 Sub"
-    (cost [ window Wire_runtime.Util_credit_unlimited; credit_zero ]);
+    (cost [ window Wire_account_usage.Util_credit_unlimited; credit_zero ]);
   Alcotest.(check string) "$0 credit alone" "$0 Exhausted" (cost [ credit_zero ]);
   Alcotest.(check string) "100 percent used quota + $0 credit" "$0 Exhausted"
-    (cost [ window (Wire_runtime.Util_percent 100); credit_zero ]);
+    (cost [ window (Wire_account_usage.Util_percent 100); credit_zero ]);
   Alcotest.(check string) "fraction 1.0 quota + $0 credit" "$0 Exhausted"
-    (cost [ window (Wire_runtime.Util_fraction 1.0); credit_zero ]);
+    (cost [ window (Wire_account_usage.Util_fraction 1.0); credit_zero ]);
   Alcotest.(check string) "NaN fraction quota + $0 credit" "$0 Exhausted"
-    (cost [ window (Wire_runtime.Util_fraction Float.nan); credit_zero ]);
+    (cost [ window (Wire_account_usage.Util_fraction Float.nan); credit_zero ]);
   (* Multi-currency balance: positive CNY beats $0 USD; USD preferred when both positive *)
   let credit_cny =
     window
-      (Wire_runtime.Util_credit_balance
+      (Wire_account_usage.Util_credit_balance
          { currency = "CNY"; total = None; remaining = 50.0 })
   in
   let credit_usd =
     window
-      (Wire_runtime.Util_credit_balance
+      (Wire_account_usage.Util_credit_balance
          { currency = "USD"; total = None; remaining = 10.0 })
   in
   Alcotest.(check string) "DeepSeek $0 USD + CNY 50 -> CNY 50.00" "CNY 50.00"
@@ -6451,22 +6451,22 @@ let test_account_cost_state_credit_and_quota () =
     (cost [ credit_cny; credit_usd ]);
   (* Spent 5h plan window overridden by positive credit or active overage *)
   Alcotest.(check string) "100% 5h + positive USD credit -> credit balance"
-    "$10.00" (cost [ window (Wire_runtime.Util_percent 100); credit_usd ]);
+    "$10.00" (cost [ window (Wire_account_usage.Util_percent 100); credit_usd ]);
   Alcotest.(check string) "100% 5h + overage in_use -> Overage active"
     "Overage active"
     (cost
        [
-         window (Wire_runtime.Util_percent 100);
-         window (Wire_runtime.Util_credit_overage { in_use = true });
+         window (Wire_account_usage.Util_percent 100);
+         window (Wire_account_usage.Util_credit_overage { in_use = true });
        ]);
   (* OpenRouter $0 credit + counts_other_use free_model_daily_requests stays $0 Exhausted *)
   let other_use_free =
     {
-      Wire_runtime.limit_id = Some "free_model_daily_requests";
+      Wire_account_usage.limit_id = Some "free_model_daily_requests";
       source = None;
-      kind = Wire_runtime.Window_provider_label "free_model_daily_requests";
-      role = Wire_runtime.Role_counts_other_use;
-      utilization = Wire_runtime.Util_fraction 0.1;
+      kind = Wire_account_usage.Window_provider_label "free_model_daily_requests";
+      role = Wire_account_usage.Role_counts_other_use;
+      utilization = Wire_account_usage.Util_fraction 0.1;
       resets_at_unix = None;
       observed_at_unix = 0.0;
     }
@@ -6476,41 +6476,41 @@ let test_account_cost_state_credit_and_quota () =
   (* Kimi 5h 100% + display-only booster credit stays Subscription_zero (saturated), NOT Credit_amount *)
   let kimi_booster =
     {
-      Wire_runtime.limit_id = None;
+      Wire_account_usage.limit_id = None;
       source = None;
-      kind = Wire_runtime.Window_provider_label "booster credit balance";
-      role = Wire_runtime.Role_display_only_credit;
+      kind = Wire_account_usage.Window_provider_label "booster credit balance";
+      role = Wire_account_usage.Role_display_only_credit;
       utilization =
-        Wire_runtime.Util_credit_balance
+        Wire_account_usage.Util_credit_balance
           { currency = "CNY"; total = Some 100.0; remaining = 50.0 };
       resets_at_unix = None;
       observed_at_unix = 0.0;
     }
   in
   Alcotest.(check string) "Kimi 100% 5h + display-only booster -> $0 Sub (not CNY 50)"
-    "$0 Sub" (cost [ window (Wire_runtime.Util_percent 100); kimi_booster ]);
+    "$0 Sub" (cost [ window (Wire_account_usage.Util_percent 100); kimi_booster ]);
   Alcotest.(check string) "Role_display_only_credit classification is label-independent"
     "$0 Sub"
     (cost
        [
-         window (Wire_runtime.Util_percent 100);
-         { kimi_booster with kind = Wire_runtime.Window_provider_label "renamed promo wallet" };
+         window (Wire_account_usage.Util_percent 100);
+         { kimi_booster with kind = Wire_account_usage.Window_provider_label "renamed promo wallet" };
        ]);
   Alcotest.(check string) "Role_counts_other_use is not demoted by booster label text"
     "CNY 50.00"
     (cost
        [
-         window (Wire_runtime.Util_percent 100);
-         { kimi_booster with role = Wire_runtime.Role_counts_other_use };
+         window (Wire_account_usage.Util_percent 100);
+         { kimi_booster with role = Wire_account_usage.Role_counts_other_use };
        ]);
   (* Claude 5h 0%, 7d 100% + overage ready -> Overage ready *)
   let win_7d_spent =
     {
-      Wire_runtime.limit_id = Some "7d";
+      Wire_account_usage.limit_id = Some "7d";
       source = None;
-      kind = Wire_runtime.Window_seven_day;
-      role = Wire_runtime.Role_gates_model_calls;
-      utilization = Wire_runtime.Util_percent 100;
+      kind = Wire_account_usage.Window_seven_day;
+      role = Wire_account_usage.Role_gates_model_calls;
+      utilization = Wire_account_usage.Util_percent 100;
       resets_at_unix = None;
       observed_at_unix = 0.0;
     }
@@ -6519,19 +6519,19 @@ let test_account_cost_state_credit_and_quota () =
     "Overage ready"
     (cost
        [
-         window (Wire_runtime.Util_percent 0);
+         window (Wire_account_usage.Util_percent 0);
          win_7d_spent;
-         window (Wire_runtime.Util_credit_overage { in_use = false });
+         window (Wire_account_usage.Util_credit_overage { in_use = false });
        ]);
   (* Ollama Cloud credit plan: included $12 + purchased $5 -> $17.00 *)
   let ollama_inc =
     window
-      (Wire_runtime.Util_credit_balance
+      (Wire_account_usage.Util_credit_balance
          { currency = "USD"; total = Some 20.0; remaining = 12.0 })
   in
   let ollama_pur =
     window
-      (Wire_runtime.Util_credit_balance
+      (Wire_account_usage.Util_credit_balance
          { currency = "USD"; total = None; remaining = 5.0 })
   in
   Alcotest.(check string) "Ollama included $12 + purchased $5 -> $17.00" "$17.00"
@@ -6539,11 +6539,11 @@ let test_account_cost_state_credit_and_quota () =
   (* OpenRouter org $50 + tighter /key cap $2/$10 ($8 remaining) -> $8.00 *)
   let or_org =
     window
-      (Wire_runtime.Util_credit_balance
+      (Wire_account_usage.Util_credit_balance
          { currency = "USD"; total = Some 100.0; remaining = 50.0 })
   in
   let or_key_cap =
-    window (Wire_runtime.Util_usd { used = 2.0; limit = Some 10.0 })
+    window (Wire_account_usage.Util_usd { used = 2.0; limit = Some 10.0 })
   in
   Alcotest.(check string) "OpenRouter org $50 + key cap $8 rem -> $8.00" "$8.00"
     (cost [ or_org; or_key_cap ]);
@@ -6552,13 +6552,13 @@ let test_account_cost_state_credit_and_quota () =
   (* Elapsed reset windows stop claiming stale exhaustion once resets_at <= now_unix. *)
   let cost_at ~now_unix windows =
     Format_val.format_cost
-      (Wire_runtime.classify_account_cost_state ~now_unix
-         (Wire_runtime.Account_reported windows))
+      (Wire_account_usage.classify_account_cost_state ~now_unix
+         (Wire_account_usage.Account_reported windows))
       ~lang:Say.Lang_en
   in
   let expired_usd_cap =
     {
-      (window (Wire_runtime.Util_usd { used = 10.0; limit = Some 10.0 })) with
+      (window (Wire_account_usage.Util_usd { used = 10.0; limit = Some 10.0 })) with
       observed_at_unix = 1000.0;
       resets_at_unix = Some 2000.0;
     }
@@ -6570,7 +6570,7 @@ let test_account_cost_state_credit_and_quota () =
     (cost_at ~now_unix:2500.0 [ expired_usd_cap ]);
   let expired_spent_plan =
     {
-      (window (Wire_runtime.Util_percent 100)) with
+      (window (Wire_account_usage.Util_percent 100)) with
       observed_at_unix = 1000.0;
       resets_at_unix = Some 2000.0;
     }
@@ -6586,7 +6586,7 @@ let test_account_cost_state_credit_and_quota () =
   let included ~remaining =
     {
       (window
-         (Wire_runtime.Util_credit_balance
+         (Wire_account_usage.Util_credit_balance
             { currency = "USD"; total = Some 20.0; remaining }))
       with
       observed_at_unix = 1000.0;
@@ -6612,16 +6612,16 @@ let test_account_cost_state_credit_and_quota () =
     (cost_at ~now_unix:2500.0 [ included ~remaining:12.0; ollama_pur ]);
   let ag_spent_future =
     {
-      (window (Wire_runtime.Util_percent 100)) with
-      source = Some Wire_runtime.Antigravity_usage;
+      (window (Wire_account_usage.Util_percent 100)) with
+      source = Some Wire_account_usage.Antigravity_usage;
       observed_at_unix = 1000.0;
       resets_at_unix = Some 3000.0;
     }
   in
   let ag_open_elapsed =
     {
-      (window (Wire_runtime.Util_percent 20)) with
-      source = Some Wire_runtime.Antigravity_usage;
+      (window (Wire_account_usage.Util_percent 20)) with
+      source = Some Wire_account_usage.Antigravity_usage;
       observed_at_unix = 1000.0;
       resets_at_unix = Some 2000.0;
     }
@@ -6632,7 +6632,7 @@ let test_account_cost_state_credit_and_quota () =
   (* Credential_state wire decoding (real server schema + strict unknown rejection) *)
   let decoded =
     expect_ok "decode_provider_usage_windows credential_state & credit_overage"
-      (Wire_runtime.decode_provider_usage_windows
+      (Wire_account_usage.decode_provider_usage_windows
          (parse_json
             {|{ "data": { "runtimeAccounts": [
                 {
@@ -6690,22 +6690,22 @@ let test_account_cost_state_credit_and_quota () =
   let a1 = List.nth decoded.accounts 1 in
   let a2 = List.nth decoded.accounts 2 in
   Alcotest.(check bool) "openai credential_state = configured" true
-    (a0.credential_state = Some Wire_runtime.Credential_configured);
+    (a0.credential_state = Some Wire_account_usage.Credential_configured);
   Alcotest.(check bool) "xai credential_state = missing" true
-    (a1.credential_state = Some Wire_runtime.Credential_missing);
+    (a1.credential_state = Some Wire_account_usage.Credential_missing);
   Alcotest.(check bool) "claude_code credential_state = client_managed" true
-    (a2.credential_state = Some Wire_runtime.Credential_client_managed);
+    (a2.credential_state = Some Wire_account_usage.Credential_client_managed);
   Alcotest.(check string) "claude_code 100% + overage cost_state"
     "Overage active" (Format_val.format_cost a2.cost_state ~lang:Say.Lang_en);
   (* Each account names where its credential lives and which runtimes use
      it. *)
   Alcotest.(check bool) "openai names its environment variable" true
-    (a0.credential_source = Wire_runtime.Source_env "OPENAI_API_KEY");
+    (a0.credential_source = Wire_account_usage.Source_env "OPENAI_API_KEY");
   Alcotest.(check bool) "xai names its key file" true
-    (a1.credential_source = Wire_runtime.Source_file "/srv/masc/keys/xai.key");
+    (a1.credential_source = Wire_account_usage.Source_file "/srv/masc/keys/xai.key");
   Alcotest.(check bool) "claude_code names its client home" true
     (a2.credential_source
-     = Wire_runtime.Source_official_client_home
+     = Wire_account_usage.Source_official_client_home
          { client = "claude_code"; home = "/home/op/.claude" });
   Alcotest.(check (list string)) "claude_code lists the runtimes that use it"
     [ "claude_code.sonnet"; "claude_code.opus" ] a2.runtime_ids;
@@ -6723,7 +6723,7 @@ let test_account_cost_state_credit_and_quota () =
   in
   let configured = {|"credentialState": "CONFIGURED",|} in
   let read ~credential_source ~credential_state =
-    Wire_runtime.decode_provider_usage_windows
+    Wire_account_usage.decode_provider_usage_windows
       (parse_json (account ~credential_source ~credential_state))
   in
   Alcotest.(check bool) "an account that names a source and a state is read" true
@@ -6758,7 +6758,7 @@ let test_account_cost_state_credit_and_quota () =
   (* decode_runtime_resolved decodes runtime_option credential_state & is_local *)
   let resolved_dec =
     expect_ok "decode_runtime_resolved credential_state & is_local"
-      (Wire_runtime.decode_runtime_resolved
+      (Wire_runtime_resolved.decode_runtime_resolved
          (runtime_resolved_answer
             ~runtimes:
               [ resolved_runtime_json ~id:"ollama.qwen" ~provider_id:"ollama"
@@ -6774,13 +6774,13 @@ let test_account_cost_state_credit_and_quota () =
   let r1 = List.nth resolved_dec.runtimes 1 in
   Alcotest.(check bool) "ollama.qwen is_local = true" true r0.is_local;
   Alcotest.(check bool) "ollama.qwen credential_state = configured" true
-    (r0.credential_state = Some Wire_runtime.Credential_configured);
+    (r0.credential_state = Some Wire_account_usage.Credential_configured);
   Alcotest.(check bool) "custom.model is_local = false" false r1.is_local;
   Alcotest.(check bool) "custom.model credential_state = not_required" true
-    (r1.credential_state = Some Wire_runtime.Credential_not_required);
+    (r1.credential_state = Some Wire_account_usage.Credential_not_required);
   let refused label answer =
     Alcotest.(check bool) label true
-      (Result.is_error (Wire_runtime.decode_runtime_resolved answer))
+      (Result.is_error (Wire_runtime_resolved.decode_runtime_resolved answer))
   in
   refused "a credential state this client cannot read"
     (runtime_resolved_answer
@@ -6908,7 +6908,7 @@ let test_feature_wave1_wire_decoders () =
   (* 2. Rich Browser Lane clients + inventoryIssues + per-tab read *)
   let bl =
     expect_ok "rich browser lane clients"
-      (Wire_runtime.decode_browser_lane
+      (Wire_browser_lane.decode_browser_lane
          (parse_json
             {|{
               "ok": true,
@@ -6946,10 +6946,10 @@ let test_feature_wave1_wire_decoders () =
   Alcotest.(check string) "tabs request json"
     {|{"lane":"live","clientId":"ego-space-1"}|}
     (Yojson.Safe.to_string
-       (Wire_runtime.encode_browser_tabs_request ~client_id:"ego-space-1"));
+       (Wire_browser_lane.encode_browser_tabs_request ~client_id:"ego-space-1"));
   let tabs_resp =
     expect_ok "browser tabs read response"
-      (Wire_runtime.decode_browser_tabs_response
+      (Wire_browser_lane.decode_browser_tabs_response
          (parse_json
             {|{
               "ok": true,
@@ -6979,7 +6979,7 @@ let test_feature_wave1_wire_decoders () =
   (* 3. Lane Addons decoder (live object phase:{kind,...}) + Wire_observer routing *)
   let addons =
     expect_ok "lane addons snapshot with live object phase"
-      (Wire_runtime.decode_lane_addons
+      (Wire_lane_addons.decode_lane_addons
          (parse_json
             {|{
               "configuration": {
@@ -7041,9 +7041,9 @@ let test_feature_wave1_wire_decoders () =
   let inst0 = List.nth addons.instances 0 in
   let inst1 = List.nth addons.instances 1 in
   Alcotest.(check bool) "inst0 phase = Addon_observing" true
-    (inst0.phase = Wire_runtime.Addon_observing);
+    (inst0.phase = Wire_lane_addons.Addon_observing);
   Alcotest.(check bool) "inst1 phase = Addon_failed" true
-    (inst1.phase = Wire_runtime.Addon_failed);
+    (inst1.phase = Wire_lane_addons.Addon_failed);
   Alcotest.(check int) "2 action_schema actions" 2 (List.length inst0.action_names);
   (match
      Wire_observer.event_of_json
@@ -7174,7 +7174,7 @@ let test_connector_server_rows_decode () =
       {|{"__typename":"GateConnectorBindingsRead","targets":%s}|} targets
   in
   let decode_bindings json =
-    match Wire_runtime.decode_connectors json with
+    match Wire_connectors.decode_connectors json with
     | Ok [ row ] -> Ok row.configured_bindings
     | Ok _ -> Error "expected one connector"
     | Error message -> Error message
@@ -7193,30 +7193,30 @@ let test_connector_server_rows_decode () =
    with
    | Ok
        (Some
-         (Wire_runtime.Bindings_read
+         (Wire_connectors.Bindings_read
           [
             {
-              target = Wire_runtime.Channel_target "C1";
+              target = Wire_connectors.Channel_target "C1";
               keeper_name = "alpha";
               stance =
-                Some { trigger = None; unmentioned = Wire_runtime.Unmentioned_wake };
+                Some { trigger = None; unmentioned = Wire_connectors.Unmentioned_wake };
             };
             {
-              target = Wire_runtime.Server_target "S1";
+              target = Wire_connectors.Server_target "S1";
               keeper_name = "beta";
               stance =
                 Some
                   {
                     trigger = Some "all";
-                    unmentioned = Wire_runtime.Unmentioned_ignore;
+                    unmentioned = Wire_connectors.Unmentioned_ignore;
                   };
             };
             {
-              target = Wire_runtime.Channel_target "C2";
+              target = Wire_connectors.Channel_target "C2";
               keeper_name = "gamma";
               stance =
                 Some
-                  { trigger = None; unmentioned = Wire_runtime.Unmentioned_passive };
+                  { trigger = None; unmentioned = Wire_connectors.Unmentioned_passive };
             };
           ])) ->
        ()
@@ -7249,17 +7249,17 @@ let test_connector_server_rows_decode () =
             {|{"__typename":"GateConnectorBindingsUnreadable",
                "reason":"store broken"}|})
    with
-   | Ok (Some (Wire_runtime.Bindings_unreadable reason)) ->
+   | Ok (Some (Wire_connectors.Bindings_unreadable reason)) ->
        Alcotest.(check string) "an unreadable store keeps its reason"
          "store broken" reason
-   | Ok (Some (Wire_runtime.Bindings_read _) | None) ->
+   | Ok (Some (Wire_connectors.Bindings_read _) | None) ->
        Alcotest.fail "an unreadable store must not read as no bindings"
    | Error message -> Alcotest.fail message);
   (* A connector that keeps no binding rows (Slack) answers null, which is
      not an empty list of rows. *)
   (match decode_bindings (discord ~bindings:"null") with
    | Ok None -> ()
-   | Ok (Some (Wire_runtime.Bindings_read _ | Wire_runtime.Bindings_unreadable _)) ->
+   | Ok (Some (Wire_connectors.Bindings_read _ | Wire_connectors.Bindings_unreadable _)) ->
        Alcotest.fail "null bindings must read as a connector without rows"
    | Error message -> Alcotest.fail message);
   let slack_gateway ?(row_enabled = true) ?row_config_state config_state =
@@ -7281,7 +7281,7 @@ let test_connector_server_rows_decode () =
          row_enabled top_config_state config_state)
   in
   (match
-     Wire_runtime.decode_connectors
+     Wire_connectors.decode_connectors
        (slack_gateway ~row_enabled:false
           ~row_config_state:{|{"state":"DISABLED","reason":null}|}
           {|{"state":"DISABLED","reason":null}|})
@@ -7290,36 +7290,36 @@ let test_connector_server_rows_decode () =
       Alcotest.(check bool) "disabled row enabled=false" false row.enabled;
       Alcotest.(check (option string)) "disabled row error=None" None row.error;
       (match row.config_state with
-      | Wire_runtime.Config_disabled -> ()
-      | Wire_runtime.Config_enabled | Wire_runtime.Config_invalid _ ->
+      | Wire_connectors.Config_disabled -> ()
+      | Wire_connectors.Config_enabled | Wire_connectors.Config_invalid _ ->
           Alcotest.fail "expected row config_state Config_disabled")
   | Ok ([] | _ :: _ :: _) -> Alcotest.fail "expected one disabled connector row"
   | Error message -> Alcotest.fail message);
   let decode_config_state json =
-    match Wire_runtime.decode_connectors json with
-    | Ok [ { Wire_runtime.gateway = Some gw; _ } ] -> Ok gw.Wire_runtime.config_state
-    | Ok [ { Wire_runtime.gateway = None; _ } ]
+    match Wire_connectors.decode_connectors json with
+    | Ok [ { Wire_connectors.gateway = Some gw; _ } ] -> Ok gw.Wire_connectors.config_state
+    | Ok [ { Wire_connectors.gateway = None; _ } ]
     | Ok []
     | Ok (_ :: _ :: _) ->
         Error "expected one connector with gateway"
     | Error message -> Error message
   in
   (match decode_config_state (slack_gateway {|{"state":"ENABLED","reason":null}|}) with
-   | Ok Wire_runtime.Config_enabled -> ()
-   | Ok (Wire_runtime.Config_disabled | Wire_runtime.Config_invalid _) ->
+   | Ok Wire_connectors.Config_enabled -> ()
+   | Ok (Wire_connectors.Config_disabled | Wire_connectors.Config_invalid _) ->
        Alcotest.fail "expected Config_enabled"
    | Error message -> Alcotest.fail message);
   (match decode_config_state (slack_gateway {|{"state":"DISABLED","reason":null}|}) with
-   | Ok Wire_runtime.Config_disabled -> ()
-   | Ok (Wire_runtime.Config_enabled | Wire_runtime.Config_invalid _) ->
+   | Ok Wire_connectors.Config_disabled -> ()
+   | Ok (Wire_connectors.Config_enabled | Wire_connectors.Config_invalid _) ->
        Alcotest.fail "expected Config_disabled"
    | Error message -> Alcotest.fail message);
   (match
      decode_config_state
        (slack_gateway {|{"state":"INVALID","reason":"slack.enabled must be a boolean"}|})
    with
-   | Ok (Wire_runtime.Config_invalid "slack.enabled must be a boolean") -> ()
-   | Ok (Wire_runtime.Config_enabled | Wire_runtime.Config_disabled | Wire_runtime.Config_invalid _) ->
+   | Ok (Wire_connectors.Config_invalid "slack.enabled must be a boolean") -> ()
+   | Ok (Wire_connectors.Config_enabled | Wire_connectors.Config_disabled | Wire_connectors.Config_invalid _) ->
        Alcotest.fail "expected Config_invalid with reason"
    | Error message -> Alcotest.fail message);
   (* A gateway always carries its config state; an answer without one, or an
@@ -7328,7 +7328,7 @@ let test_connector_server_rows_decode () =
     (fun config_state ->
       match decode_config_state (slack_gateway config_state) with
       | Error (_ : string) -> ()
-      | Ok (Wire_runtime.Config_enabled | Wire_runtime.Config_disabled | Wire_runtime.Config_invalid _) ->
+      | Ok (Wire_connectors.Config_enabled | Wire_connectors.Config_disabled | Wire_connectors.Config_invalid _) ->
           Alcotest.failf "configState %s must be rejected" config_state)
     [ {|{"state":"INVALID","reason":null}|}; "null" ]
 
@@ -7885,27 +7885,27 @@ let test_wave3_live_wire_codecs () =
   Alcotest.(check (option string)) "github login" (Some "bot-alpha") ghi.effective.login;
   let acat =
     expect_ok "decode_addon_package_catalog (live lane.toml)"
-      (Wire_runtime.decode_addon_package_catalog
+      (Wire_lane_addon_packages.decode_addon_package_catalog
          (* Installed packages only: no folder rows, no parent, every package carries its id (#56655). *)
          (parse_json {|{ "root": "/ws/.masc/packages", "entries": [{ "kind": "package", "manifest_path": "/ws/.masc/packages/browser/lane.toml", "id": "browser", "title": "Browser Lane", "revision": "1.2.0", "description": "Web automation", "ui_category": "browser" }, { "kind": "issue", "path": "/ws/.masc/packages/broken/lane.toml", "message": "unknown key nope" }] }|}))
   in
   Alcotest.(check int) "2 catalog entries" 2 (List.length acat.entries);
   let aprev =
     expect_ok "decode_addon_package_preview (live observe/derive/act)"
-      (Wire_runtime.decode_addon_package_preview
+      (Wire_lane_addon_packages.decode_addon_package_preview
          (parse_json {|{ "manifest_path": "addons/browser/lane.toml", "package": { "id": "browser", "revision": "1.2.0", "title": "Browser Lane", "ui_category": "browser", "exported_tools": ["browser_open"], "contributions": ["observe", "derive", "act"] }, "execution": { "kind": "host_process" } }|}))
   in
   Alcotest.(check string) "addon preview id" "browser" aprev.id;
   let cnames =
     expect_ok "decode_connector_names_page"
-      (Wire_runtime.decode_connector_names_page ~scope:Wire_runtime.Channel_names
+      (Wire_connectors.decode_connector_names_page ~scope:Wire_connectors.Channel_names
          (parse_json {|{ "data": { "gateConnectorNames": { "connectorId": "slack-eng", "total": 2, "hasMore": false, "mappings": [{ "id": "C01ENG", "name": "engineering" }, { "id": "C02OPS", "name": "ops" }] } } }|}))
   in
   Alcotest.(check int) "2 connector channel names" 2 (List.length cnames.mappings);
   Alcotest.(check bool) "the page carries the scope the query asked for" true
-    (cnames.kind = Wire_runtime.Channel_names);
+    (cnames.kind = Wire_connectors.Channel_names);
   (match
-     Wire_runtime.decode_connector_names_page ~scope:Wire_runtime.Server_names
+     Wire_connectors.decode_connector_names_page ~scope:Wire_connectors.Server_names
        (parse_json {|{ "data": { "gateConnectorNames": { "connectorId": "slack-eng", "total": 1, "hasMore": false, "mappings": [{ "id": "C01ENG", "name": " " }] } } }|})
    with
    | Ok _ -> Alcotest.fail "a blank name must not decode"
@@ -8981,7 +8981,7 @@ let test_wave4_layer1_wire_codecs () =
 (* RFC board-attention-failure-reaches-the-keeper D6: one Keeper's
    Board-attention counts as [Query.keeperBoardAttention] answers them. *)
 let test_board_attention_status_wire () =
-  let path = Wire_runtime.keeper_board_attention_status_path ~keeper:" alpha 1 " in
+  let path = Wire_board_attention.keeper_board_attention_status_path ~keeper:" alpha 1 " in
   Alcotest.(check bool) "the read is a GET of /graphql" true
     (String.starts_with ~prefix:"/graphql?query=" path);
   Alcotest.(check bool) "the trimmed keeper name travels as a variable" true
@@ -8992,7 +8992,7 @@ let test_board_attention_status_wire () =
        path);
   let status =
     expect_ok "decode_board_attention_status"
-      (Wire_runtime.decode_board_attention_status
+      (Wire_board_attention.decode_board_attention_status
          (parse_json
             {|{"data":{"keeperBoardAttention":{"keepers":[{"keeperName":"alpha","waiting":{"count":2,"oldestCreatedAt":1.0},
                "failed":null,
@@ -9000,25 +9000,25 @@ let test_board_attention_status_wire () =
                "errors":[{"__typename":"KeeperBoardAttentionRowsUnreadable","keeperName":"beta","ledger":"CANDIDATE","rows":3},
                          {"__typename":"KeeperBoardAttentionLedgerUnavailable","keeperName":"gamma","ledger":"PARTITION"}]}}}|}))
   in
-  let expected : Wire_runtime.board_attention_status =
+  let expected : Wire_board_attention.board_attention_status =
     { keepers =
         [ { keeper_name = "alpha"
           ; waiting = Some { count = 2; oldest_created_at = 1.0 }
           ; failed = None
           ; held =
-              [ { reason = Wire_runtime.Board_attention_exact_completion_failed
+              [ { reason = Wire_board_attention.Board_attention_exact_completion_failed
                 ; count = 1
                 ; latest_blocked_at = 4.0
                 } ]
           } ]
     ; errors =
         [ { keeper_name = "beta"
-          ; ledger = Wire_runtime.Board_attention_candidate_ledger
-          ; problem = Wire_runtime.Board_attention_rows_unreadable 3
+          ; ledger = Wire_board_attention.Board_attention_candidate_ledger
+          ; problem = Wire_board_attention.Board_attention_rows_unreadable 3
           }
         ; { keeper_name = "gamma"
-          ; ledger = Wire_runtime.Board_attention_partition_ledger
-          ; problem = Wire_runtime.Board_attention_ledger_unavailable
+          ; ledger = Wire_board_attention.Board_attention_partition_ledger
+          ; problem = Wire_board_attention.Board_attention_ledger_unavailable
           } ]
     }
   in
@@ -9026,30 +9026,30 @@ let test_board_attention_status_wire () =
     (status = expected);
   Alcotest.(check string) "a held reason is shown as the ledger's kind name"
     "exact_completion_failed"
-    (Wire_runtime.board_attention_held_reason_to_string
-       Wire_runtime.Board_attention_exact_completion_failed);
+    (Wire_board_attention.board_attention_held_reason_to_string
+       Wire_board_attention.Board_attention_exact_completion_failed);
   (match
-     Wire_runtime.decode_board_attention_status
+     Wire_board_attention.decode_board_attention_status
        (parse_json {|{"data":{"keeperBoardAttention":{"keepers":[{"keeperName":"alpha","waiting":null,"held":[]}],"errors":[]}}}|})
    with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "a missing section must not read as none");
   (match
-     Wire_runtime.decode_board_attention_status
+     Wire_board_attention.decode_board_attention_status
        (parse_json
           {|{"data":{"keeperBoardAttention":{"keepers":[],"errors":[{"__typename":"KeeperBoardAttentionRowsUnreadable","keeperName":"beta","ledger":"CANDIDATE","rows":-1}]}}}|})
    with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "a negative row count must not decode");
   (match
-     Wire_runtime.decode_board_attention_status
+     Wire_board_attention.decode_board_attention_status
        (parse_json
           {|{"data":{"keeperBoardAttention":{"keepers":[],"errors":[{"__typename":"Gone","keeperName":"beta"}]}}}|})
    with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "an unknown read problem must fail to decode");
   match
-    Wire_runtime.decode_board_attention_status
+    Wire_board_attention.decode_board_attention_status
       (parse_json {|{"errors":[{"message":"caller is not authorized for this Keeper"}]}|})
   with
   | Error _ -> ()
@@ -9504,7 +9504,7 @@ let test_keeper_tool_stats_wire () =
   | Ok _ -> Alcotest.fail "an answer with errors and no data must fail to decode"
 
 let test_keeper_waiting_inventory_wire () =
-  let path = Wire_runtime.keeper_waiting_inventory_path ~keeper:" alpha 1 " in
+  let path = Wire_keeper_waiting.keeper_waiting_inventory_path ~keeper:" alpha 1 " in
   Alcotest.(check bool) "the read is a GET of /graphql" true
     (String.starts_with ~prefix:"/graphql?query=" path);
   Alcotest.(check bool) "the trimmed keeper name travels as a variable" true
@@ -9514,13 +9514,13 @@ let test_keeper_waiting_inventory_wire () =
        path);
   let inventory =
     expect_ok "decode_keeper_waiting_inventory"
-      (Wire_runtime.decode_keeper_waiting_inventory
+      (Wire_keeper_waiting.decode_keeper_waiting_inventory
          (parse_json
             {|{"data":{"keeperWaitingInventory":{"keeperCount":2,"waitingKeeperCount":1,"rowCount":1,"totalRowCount":2,"oldestAgeSeconds":15.0,
                "rows":[{"keeperName":"alpha","source":"hitl_pending","waitingOn":"appr-1","what":"Waiting for approval","wakeProducer":"hitl_resolution_hook","since":1795250000.0,"dueAt":null,"nextAction":"resolve"},
                        {"keeperName":null,"source":"schedule_waiting","waitingOn":"sched-1","what":"","wakeProducer":"schedule_runner","since":null,"dueAt":1795260000.5,"nextAction":""}]}}}|}))
   in
-  let expected : Wire_runtime.keeper_waiting_inventory =
+  let expected : Wire_keeper_waiting.keeper_waiting_inventory =
     { keeper_count = 2
     ; waiting_keeper_count = 1
     ; row_count = 1
@@ -9550,21 +9550,21 @@ let test_keeper_waiting_inventory_wire () =
   Alcotest.(check bool) "the inventory decodes as the server answers it" true
     (inventory = expected);
   (match
-     Wire_runtime.decode_keeper_waiting_inventory
+     Wire_keeper_waiting.decode_keeper_waiting_inventory
        (parse_json
           {|{"data":{"keeperWaitingInventory":{"keeperCount":0,"waitingKeeperCount":0,"rowCount":0,"totalRowCount":0,"oldestAgeSeconds":null,"rows":[]}}}|})
    with
    | Ok { oldest_age_seconds = None; rows = []; _ } -> ()
    | Ok _ | Error _ -> Alcotest.fail "an empty inventory decodes with no oldest age");
   (match
-     Wire_runtime.decode_keeper_waiting_inventory
+     Wire_keeper_waiting.decode_keeper_waiting_inventory
        (parse_json
           {|{"data":{"keeperWaitingInventory":{"keeperCount":1,"waitingKeeperCount":0,"rowCount":-1,"totalRowCount":0,"oldestAgeSeconds":null,"rows":[]}}}|})
    with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "a negative row count must not decode");
   (match
-     Wire_runtime.decode_keeper_waiting_inventory
+     Wire_keeper_waiting.decode_keeper_waiting_inventory
        (parse_json
           {|{"data":{"keeperWaitingInventory":{"keeperCount":1,"waitingKeeperCount":1,"rowCount":1,"totalRowCount":1,"oldestAgeSeconds":null,
              "rows":[{"keeperName":"alpha","source":" ","waitingOn":"appr-1","what":"w","wakeProducer":"p","since":null,"dueAt":null,"nextAction":"n"}]}}}|})
@@ -9572,14 +9572,14 @@ let test_keeper_waiting_inventory_wire () =
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "a blank source must not decode");
   (match
-     Wire_runtime.decode_keeper_waiting_inventory
+     Wire_keeper_waiting.decode_keeper_waiting_inventory
        (parse_json
           {|{"data":{"keeperWaitingInventory":{"keeperCount":1,"waitingKeeperCount":1,"rowCount":0,"totalRowCount":0}}}|})
    with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "a missing rows list must not read as an empty one");
   match
-    Wire_runtime.decode_keeper_waiting_inventory
+    Wire_keeper_waiting.decode_keeper_waiting_inventory
       (parse_json {|{"errors":[{"message":"caller is not authorized for this Keeper"}]}|})
   with
   | Error _ -> ()
@@ -9810,25 +9810,25 @@ let test_wave4_layer2_wire_codecs () =
   in
   let tq =
     expect_ok "decode_tool_quality"
-      (Wire_runtime.decode_tool_quality (parse_json (tq_json "WINDOW_HOURS")))
+      (Wire_tool_quality.decode_tool_quality (parse_json (tq_json "WINDOW_HOURS")))
   in
   Alcotest.(check int) "tool quality total" 100 tq.total;
   Alcotest.(check string) "window sampling reads as window_hours"
     "window_hours" tq.sampling_mode;
   Alcotest.(check int) "tool quality failure categories" 1
     (List.length tq.failure_categories);
-  (match Wire_runtime.decode_tool_quality (parse_json (tq_json "RECENT_N")) with
+  (match Wire_tool_quality.decode_tool_quality (parse_json (tq_json "RECENT_N")) with
    | Ok recent ->
        Alcotest.(check string) "recent sampling reads as recent_n" "recent_n"
          recent.sampling_mode
    | Error msg -> Alcotest.fail msg);
-  (match Wire_runtime.decode_tool_quality (parse_json (tq_json "BOGUS")) with
+  (match Wire_tool_quality.decode_tool_quality (parse_json (tq_json "BOGUS")) with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "an unknown sampling must fail to decode");
   Alcotest.(check bool) "tool quality path carries the window variable" true
     (String.ends_with ~suffix:"&variables=%7B%22windowHours%22%3A24.0%7D"
-       (Wire_runtime.tool_quality_path ~window_hours:24));
-  let hdrs = Wire_runtime.mcp_headers ~method_:"tools/call" ~tool_name:"masc_status" () in
+       (Wire_tool_quality.tool_quality_path ~window_hours:24));
+  let hdrs = Wire_mcp_tools.mcp_headers ~method_:"tools/call" ~tool_name:"masc_status" () in
   Alcotest.(check (option string)) "MCP-Protocol-Version" (Some "2026-07-28")
     (List.assoc_opt "MCP-Protocol-Version" hdrs);
   Alcotest.(check (option string)) "Mcp-Method" (Some "tools/call")
@@ -9837,7 +9837,7 @@ let test_wave4_layer2_wire_codecs () =
     (List.assoc_opt "Mcp-Name" hdrs);
   let mcp_tools =
     expect_ok "decode_mcp_tools_list"
-      (Wire_runtime.decode_mcp_tools_list
+      (Wire_mcp_tools.decode_mcp_tools_list
          (parse_json
             {|{
               "jsonrpc": "2.0",
@@ -9862,7 +9862,7 @@ let test_wave4_layer2_wire_codecs () =
     (List.hd mcp_tools).required_params;
   let mcp_res =
     expect_ok "decode_mcp_tools_call_result ok"
-      (Wire_runtime.decode_mcp_tools_call_result ~tool_name:"masc_status"
+      (Wire_mcp_tools.decode_mcp_tools_call_result ~tool_name:"masc_status"
          (parse_json
             {|{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"healthy"}],"isError":false}}|}))
   in
@@ -9870,7 +9870,7 @@ let test_wave4_layer2_wire_codecs () =
   Alcotest.(check (list string)) "mcp call text" [ "healthy" ] mcp_res.content_texts;
   let mcp_err =
     expect_ok "decode_mcp_tools_call_result jsonrpc error"
-      (Wire_runtime.decode_mcp_tools_call_result ~tool_name:"masc_status"
+      (Wire_mcp_tools.decode_mcp_tools_call_result ~tool_name:"masc_status"
          (parse_json
             {|{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"bad params"}}|}))
   in
@@ -9880,7 +9880,7 @@ let test_wave4_layer3_wire_codecs () =
   (* 1. Skills snapshot hands the editor the reference in the published shape *)
   let sk_snap =
     expect_ok "decode_skills_snapshot rebuilds reference_json"
-      (Wire_runtime.decode_skills_snapshot
+      (Wire_skills.decode_skills_snapshot
          (parse_json
             {|{"data":{"skills":{
               "__typename": "SkillCatalogReady",
@@ -9924,20 +9924,20 @@ let test_wave4_layer3_wire_codecs () =
   (* 2. Skill editor sources, tools, loaded, preview, outcome, refresh *)
   let sources =
     expect_ok "decode_skill_editor_sources"
-      (Wire_runtime.decode_skill_editor_sources
+      (Wire_skills.decode_skill_editor_sources
          (parse_json {|{"status":"ready","sources":[{"source_id":"workspace"},{"source_id":"local"}]}|}))
   in
   Alcotest.(check (list string)) "writable sources" [ "workspace"; "local" ] sources;
   let tools =
     expect_ok "decode_skill_editor_tools"
-      (Wire_runtime.decode_skill_editor_tools
+      (Wire_skills.decode_skill_editor_tools
          (parse_json
             {|{"schema":"masc.skill-authoring-tools/v1","tools":[{"name":"masc_status","description":"Status","execution":"concurrent"}]}|}))
   in
   Alcotest.(check int) "authoring tools count" 1 (List.length tools);
   let loaded =
     expect_ok "decode_skill_editor_loaded"
-      (Wire_runtime.decode_skill_editor_loaded
+      (Wire_skills.decode_skill_editor_loaded
          (parse_json
             {|{
               "status": "ready",
@@ -9948,29 +9948,29 @@ let test_wave4_layer3_wire_codecs () =
             }|}))
   in
   Alcotest.(check string) "loaded access" "read_write"
-    (Wire_runtime.skill_access_to_string loaded.access);
+    (Wire_skills.skill_access_to_string loaded.access);
   let prev =
     expect_ok "decode_skill_editor_preview"
-      (Wire_runtime.decode_skill_editor_preview
+      (Wire_skills.decode_skill_editor_preview
          (parse_json
             {|{"ok":true,"status":"valid","preview":{"profile":{"kind":"instruction","activation_tool":"skill_demo","execution":"inline","context":{"body_bytes":42}},"diagnostics":["warn1"]}}|}))
   in
   Alcotest.(check (list string)) "preview diagnostics" [ "warn1" ] prev.diagnostics;
   let outcome =
     expect_ok "decode_skill_editor_outcome"
-      (Wire_runtime.decode_skill_editor_outcome
+      (Wire_skills.decode_skill_editor_outcome
          (parse_json
             {|{"status":"deleted_and_published","snapshot_revision":"snap-2","recovery_id":"rec-1","audit_status":"audit_call_returned"}|}))
   in
   Alcotest.(check string) "outcome status" "deleted_and_published" outcome.status;
   let refresh =
     expect_ok "decode_skill_refresh_receipt"
-      (Wire_runtime.decode_skill_refresh_receipt
+      (Wire_skills.decode_skill_refresh_receipt
          (parse_json {|{"ok":true,"snapshot_revision":"snap-3","publication":"published"}|}))
   in
   Alcotest.(check string) "refresh publication" "published" refresh.publication;
   let del_body =
-    Wire_runtime.encode_skill_delete_body ~reference_json:loaded.reference_json
+    Wire_skills.encode_skill_delete_body ~reference_json:loaded.reference_json
       ~confirmed:true
   in
   Alcotest.(check bool) "delete body carries confirmed=true" true
@@ -9980,7 +9980,7 @@ let test_wave4_layer3_wire_codecs () =
   (* 3. Async requests *)
   let async_snap =
     expect_ok "decode_async_requests"
-      (Wire_runtime.decode_async_requests
+      (Wire_async_requests.decode_async_requests
          (parse_json
             {|{
               "data": {
@@ -10003,14 +10003,14 @@ let test_wave4_layer3_wire_codecs () =
             }|}))
   in
   (match async_snap.state with
-  | Wire_runtime.Async_ready c ->
+  | Wire_async_requests.Async_ready c ->
       Alcotest.(check int) "async active" 1 c.active
-  | Wire_runtime.Async_unavailable _ ->
+  | Wire_async_requests.Async_unavailable _ ->
       Alcotest.fail "expected Async_ready for status=ready");
   Alcotest.(check int) "async rows" 1 (List.length async_snap.requests);
   let async_unavail =
     expect_ok "decode_async_requests unavailable"
-      (Wire_runtime.decode_async_requests
+      (Wire_async_requests.decode_async_requests
          (parse_json
             {|{
               "data": {
@@ -10023,16 +10023,16 @@ let test_wave4_layer3_wire_codecs () =
             }|}))
   in
   (match async_unavail.state with
-  | Wire_runtime.Async_unavailable { status; error_detail } ->
+  | Wire_async_requests.Async_unavailable { status; error_detail } ->
       Alcotest.(check string) "unavailable status" "unavailable" status;
       Alcotest.(check (option string)) "unavailable detail"
         (Some "directory_read_failed: disk full") error_detail
-  | Wire_runtime.Async_ready _ ->
+  | Wire_async_requests.Async_ready _ ->
       Alcotest.fail "unavailable broker must not fabricate Async_ready zeros");
   (* 4. Prompts *)
   let prompts =
     expect_ok "decode_prompts_catalog"
-      (Wire_runtime.decode_prompts_catalog
+      (Wire_prompts.decode_prompts_catalog
          (parse_json
             {|{
               "data": {
@@ -10070,10 +10070,10 @@ let test_wave4_layer3_wire_codecs () =
   Alcotest.(check (list (pair string int))) "held back overrides"
     [ ("keeper.old", 12) ]
     (List.map
-       (fun (h : Wire_runtime.prompt_held_back) -> (h.key, h.bytes))
+       (fun (h : Wire_prompts.prompt_held_back) -> (h.key, h.bytes))
        prompts.held_back);
   let prompt_set_body =
-    Wire_runtime.encode_prompt_set ~key:"keeper.system" ~value:"New text"
+    Wire_prompts.encode_prompt_set ~key:"keeper.system" ~value:"New text"
   in
   Alcotest.(check bool) "prompt set action" true
     (match prompt_set_body with
@@ -10082,7 +10082,7 @@ let test_wave4_layer3_wire_codecs () =
   (* 5. Presets *)
   let presets =
     expect_ok "decode_presets_listing"
-      (Wire_runtime.decode_presets_listing
+      (Wire_presets.decode_presets_listing
          (parse_json
             {|{
               "data": {
@@ -10108,16 +10108,16 @@ let test_wave4_layer3_wire_codecs () =
   Alcotest.(check (list (pair string int))) "preset counts by name"
     [ ("baseline", 2) ]
     (List.map
-       (fun (p : Wire_runtime.preset_manifest) -> (p.name, p.override_count))
+       (fun (p : Wire_presets.preset_manifest) -> (p.name, p.override_count))
        presets.presets);
   Alcotest.(check (list (pair string string))) "unreadable presets"
     [ ("broken", "bad toml") ]
     (List.map
-       (fun (u : Wire_runtime.preset_unreadable) -> (u.name, u.reason))
+       (fun (u : Wire_presets.preset_unreadable) -> (u.name, u.reason))
        presets.unreadable);
   let pdet =
     expect_ok "decode_preset_detail"
-      (Wire_runtime.decode_preset_detail
+      (Wire_presets.decode_preset_detail
          (parse_json
             {|{
               "data": {
@@ -10150,12 +10150,12 @@ let test_wave4_layer3_wire_codecs () =
   Alcotest.(check bool) "a job a restore turns on again and one it stops" true
     (pdet.jobs_back_to_default
     = Some
-        [ { Wire_runtime.job = "librarian_exact"; on_now = false; lacks = None }
+        [ { Wire_presets.job = "librarian_exact"; on_now = false; lacks = None }
         ; { job = "verifier_exact"; on_now = true; lacks = Some Lacks_able_account }
         ]);
   let prep =
     expect_ok "decode_preset_restore_report"
-      (Wire_runtime.decode_preset_restore_report
+      (Wire_presets.decode_preset_restore_report
          (parse_json
             {|{
               "ok": true,
@@ -10182,7 +10182,7 @@ let test_wave4_layer3_wire_codecs () =
   in
   Alcotest.(check bool) "preset restore says what is not as it should be" true
     (prep.runtime_outcome
-    = Wire_runtime.Preset_runtime_committed
+    = Wire_presets.Preset_runtime_committed
         {
           comments_lost = true;
           warnings =
@@ -10198,7 +10198,7 @@ let test_wave4_layer3_wire_codecs () =
   (* 6. Runtime params *)
   let params =
     expect_ok "decode_runtime_params"
-      (Wire_runtime.decode_runtime_params
+      (Wire_runtime_params.decode_runtime_params
          (parse_json
             {|{
               "data": {
@@ -10226,7 +10226,7 @@ let test_wave4_layer4_wire_codecs () =
   let open Yojson.Safe.Util in
   let rd =
     expect_ok "decode_exact_lane_run_detail"
-      (Wire_runtime.decode_exact_lane_run_detail
+      (Wire_lane_runs.decode_exact_lane_run_detail
          (parse_json
             {|{
               "data": {
@@ -10263,35 +10263,35 @@ let test_wave4_layer4_wire_codecs () =
     let fields = Yojson.Safe.Util.to_assoc rd.raw_json in
     let run = `Assoc ((field, unavailable) :: List.remove_assoc field fields) in
     expect_ok "lane payload availability"
-      (Wire_runtime.decode_exact_lane_run_detail_read
+      (Wire_lane_runs.decode_exact_lane_run_detail_read
          (`Assoc ["data", `Assoc ["laneRun", run]]))
   in
   List.iter (fun field ->
     Alcotest.(check bool) "changed row requires a fresh read" true
       (with_error field "SNAPSHOT_CHANGED"
-       = Wire_runtime.Lane_run_detail_changed { run_id = rd.run_id }))
+       = Wire_lane_runs.Lane_run_detail_changed { run_id = rd.run_id }))
     ["inputAvailability"; "outputAvailability"];
   Alcotest.(check bool) "one missing payload keeps the usable side" true
     (with_error "outputAvailability" "MISSING_COMPLETION"
      |> function
-     | Wire_runtime.Lane_run_detail_found d -> d.input_json = rd.input_json && d.output_json = None
-     | Wire_runtime.Lane_run_detail_changed _ | Wire_runtime.Lane_run_detail_ambiguous _
-     | Wire_runtime.Lane_run_detail_not_found _ -> false);
+     | Wire_lane_runs.Lane_run_detail_found d -> d.input_json = rd.input_json && d.output_json = None
+     | Wire_lane_runs.Lane_run_detail_changed _ | Wire_lane_runs.Lane_run_detail_ambiguous _
+     | Wire_lane_runs.Lane_run_detail_not_found _ -> false);
   (* 3. Lane Add-ons operator codecs *)
   let decl_create =
-    Wire_runtime.encode_addon_declaration_save ~mode:`Create ~file_name:"demo.toml"
+    Wire_lane_addons.encode_addon_declaration_save ~mode:`Create ~file_name:"demo.toml"
       ~source_text:"id = \"demo\"" ~expected_source_revision:(Some valid_sha)
   in
   Alcotest.(check bool) "addon decl create omits expected_source_revision" true
     (decl_create |> member "expected_source_revision" = `Null);
   let decl_save =
-    Wire_runtime.encode_addon_declaration_save ~mode:`Save ~file_name:"demo.toml"
+    Wire_lane_addons.encode_addon_declaration_save ~mode:`Save ~file_name:"demo.toml"
       ~source_text:"id = \"demo\"" ~expected_source_revision:(Some valid_sha)
   in
   Alcotest.(check string) "addon decl save includes valid sha" valid_sha
     (decl_save |> member "expected_source_revision" |> to_string);
   let act_body =
-    Wire_runtime.encode_lane_addon_action ~instance_id:"inst-1"
+    Wire_lane_addons.encode_lane_addon_action ~instance_id:"inst-1"
       ~expected_incarnation:"inst-1" ~request_id:"tui-addon-1"
       ~action:(`Assoc [ ("op", `String "ping") ])
   in
@@ -10299,7 +10299,7 @@ let test_wave4_layer4_wire_codecs () =
     (act_body |> member "expected_incarnation" |> to_string);
   let asks =
     expect_ok "decode_lane_addon_asks"
-      (Wire_runtime.decode_lane_addon_asks
+      (Wire_lane_addons.decode_lane_addon_asks
          (parse_json
             {|{"asks":[{"declaration_id":"decl-1","title":"Demo","ask_id":"ask-1","asked_at":1700000002.0,
                "questions":[{"question_id":"q-1","header":"Approval","prompt":"Confirm?","mode":"single"}],"resolution":{"state":"open"}}]}|}))
@@ -10312,7 +10312,7 @@ let test_wave4_layer4_wire_codecs () =
           {"question_id":"q-2","response":{"kind":"wrote","text":"note"}},
           {"question_id":"q-3","response":{"kind":"skipped"}}]|} in
   let decoded = expect_ok "decode structured slash answers" (Wire_approvals.decode_ask_answers answers) in
-  let answer_request = Wire_runtime.encode_lane_addon_ask_answer
+  let answer_request = Wire_lane_addons.encode_lane_addon_ask_answer
       ~declaration_id:"decl-1" ~ask_id:"ask-1" ~answers:decoded () in
   Alcotest.(check string) "slash and modal use the same answer shape"
     (Yojson.Safe.to_string answers) (Yojson.Safe.to_string (member "answers" answer_request));
@@ -10321,7 +10321,7 @@ let test_wave4_layer4_wire_codecs () =
         (parse_json {|[{"question_id":"q-1","response":{"kind":"choose"}}]|})));
   (* 4. Browser operator codecs *)
   let sc_req =
-    Wire_runtime.encode_browser_scene_request ~client_id:"cl-1" ~tab_id:7
+    Wire_browser_lane.encode_browser_scene_request ~client_id:"cl-1" ~tab_id:7
       ~view:`Regions
   in
   Alcotest.(check string) "browser scene lane" "live"
@@ -10330,7 +10330,7 @@ let test_wave4_layer4_wire_codecs () =
     (sc_req |> member "tabId" |> to_int);
   let sc =
     expect_ok "decode_browser_scene_response"
-      (Wire_runtime.decode_browser_scene_response
+      (Wire_browser_lane.decode_browser_scene_response
          (parse_json
             {|{"documentId":"doc-1","tabId":7,"url":"https://example.com","title":"Ex",
                "viewport":{"width":1280,"height":720,"scrollX":0,"scrollY":0},
@@ -10341,20 +10341,20 @@ let test_wave4_layer4_wire_codecs () =
   Alcotest.(check (float 0.01)) "browser scene viewport width" 1280.0 sc.width;
   let sh =
     expect_ok "decode_browser_screenshot_response"
-      (Wire_runtime.decode_browser_screenshot_response
+      (Wire_browser_lane.decode_browser_screenshot_response
          (parse_json
             {|{"ok":true,"data":{"tabId":7,"url":"https://example.com","title":"Ex","mimeType":"image/png","data":"AAAA"}}|}))
   in
   Alcotest.(check int) "browser screenshot base64 len" 4 sh.base64_bytes;
   let op =
     expect_ok "decode_browser_op_receipt"
-      (Wire_runtime.decode_browser_op_receipt
+      (Wire_browser_lane.decode_browser_op_receipt
          (parse_json {|{"ok":true,"action":"click","status":"done"}|}))
   in
   Alcotest.(check bool) "browser op receipt ok" true op.ok;
   let op_inner_err =
     expect_ok "decode_browser_op_receipt inner isError"
-      (Wire_runtime.decode_browser_op_receipt
+      (Wire_browser_lane.decode_browser_op_receipt
          (parse_json
             {|{"ok":true,"data":{"isError":true,"content":[{"type":"text","text":"tab closed"}]}}|}))
   in
@@ -11401,13 +11401,13 @@ let test_r2_pr7_closed_sum_decoders () =
   Alcotest.(check bool) "board_sort rejects unknown string" true
     (Option.is_none (Wire_board.board_sort_of_string "bogus"));
 
-  (* 5. Wire_runtime closed classifiers *)
-  (match Wire_runtime.classify_window_provider_label "Weekly" with
-  | Wire_runtime.Window_label_weekly -> ()
-  | Wire_runtime.Window_label_session
-  | Wire_runtime.Window_label_daily
-  | Wire_runtime.Window_label_monthly
-  | Wire_runtime.Window_label_other _ ->
+  (* 5. Runtime closed classifiers *)
+  (match Wire_account_usage.classify_window_provider_label "Weekly" with
+  | Wire_account_usage.Window_label_weekly -> ()
+  | Wire_account_usage.Window_label_session
+  | Wire_account_usage.Window_label_daily
+  | Wire_account_usage.Window_label_monthly
+  | Wire_account_usage.Window_label_other _ ->
       Alcotest.fail "expected Window_label_weekly");
 
   (* 6. Wire_infra closed classifiers *)
@@ -11444,7 +11444,7 @@ let test_r2_pr7_closed_sum_decoders () =
    server string reads as is checked against the server in
    test_server_wire_roundtrip. *)
 let test_tools_dashboard_access_fields () =
-  let tools_path = Wire_runtime.dashboard_tools_path () in
+  let tools_path = Wire_tool_catalog.dashboard_tools_path () in
   Alcotest.(check bool) "dashboard_tools_path uses GraphQL GET" true
     (String.starts_with ~prefix:"/graphql?query=" tools_path
     && String.length tools_path <= 7500);
@@ -11485,23 +11485,23 @@ let test_tools_dashboard_access_fields () =
     `Assoc (("usage", usage) :: ("backendToolName", `String "owner")
       :: List.remove_assoc "usage" (List.remove_assoc "backendToolName" row))
   in
-  let read rows = Wire_runtime.decode_tools_dashboard ~observed_at:t0 (wrap_ready ~calls:3 rows) in
+  let read rows = Wire_tool_catalog.decode_tools_dashboard ~observed_at:t0 (wrap_ready ~calls:3 rows) in
   let zero = tool "alias" 1 (`Float 0.) and unknown = tool "owner" 0 `Null in
   let alias = List.hd (expect_ok "measured" (read [zero])).entries in
   Alcotest.(check (option (float 0.))) "a real zero p95" (Some 0.)
-    (Observed.to_option (Wire_runtime.tool_p95 alias));
+    (Observed.to_option (Wire_tool_catalog.tool_p95 alias));
   Alcotest.(check (option (float 0.))) "a deferred call leaves the denominator" (Some 50.)
-    (Observed.to_option (Wire_runtime.tool_failure_percent alias));
+    (Observed.to_option (Wire_tool_catalog.tool_failure_percent alias));
   let owner = List.hd (expect_ok "untimed" (read [unknown])).entries in
   Alcotest.(check bool) "calls remain known without a percentile" true
-    (Observed.to_option (Wire_runtime.tool_calls owner) = Some 3
-     && Wire_runtime.tool_p95 owner = Observed.absent);
+    (Observed.to_option (Wire_tool_catalog.tool_calls owner) = Some 3
+     && Wire_tool_catalog.tool_p95 owner = Observed.absent);
   List.iter (fun rows -> ignore (expect_err "contradictory usage" (read rows)))
     [[zero; zero]; [zero; unknown]; [tool "alias" 4 (`Float 1.)]; [tool "alias" 0 (`Float 1.)];
      [tool "alias" 1 `Null]; [tool "alias" 1 (`Float (-1.))]];
   let dash =
     expect_ok "decode_tools_dashboard with per-tool access fields"
-      (Wire_runtime.decode_tools_dashboard
+      (Wire_tool_catalog.decode_tools_dashboard
          ~observed_at:(Clock.Mono.of_ns 10_000_000_000L)
          (wrap_ready
             [ mk_tool ~name:"listed" ~visibility:(`String "default")
@@ -11518,16 +11518,16 @@ let test_tools_dashboard_access_fields () =
   let row name =
     match
       List.find_opt
-        (fun (e : Wire_runtime.tool_catalog_entry) -> String.equal e.name name)
+        (fun (e : Wire_tool_catalog.tool_catalog_entry) -> String.equal e.name name)
         dash.entries
     with
     | Some e -> e
     | None -> Alcotest.failf "row %s missing" name
   in
   let state = function
-    | Wire_runtime.Field_reported _ -> "reported"
-    | Wire_runtime.Field_not_reported -> "not reported"
-    | Wire_runtime.Field_unreadable _ -> "unreadable"
+    | Wire_tool_catalog.Field_reported _ -> "reported"
+    | Wire_tool_catalog.Field_not_reported -> "not reported"
+    | Wire_tool_catalog.Field_unreadable _ -> "unreadable"
   in
   let check_states name ~visibility ~permission =
     let e = row name in
@@ -11544,12 +11544,12 @@ let test_tools_dashboard_access_fields () =
   check_states "unknown" ~visibility:"unreadable" ~permission:"unreadable";
   Alcotest.(check bool) "default reads as Visibility_default" true
     ((row "listed").visibility
-    = Wire_runtime.Field_reported Wire_runtime.Visibility_default);
+    = Wire_tool_catalog.Field_reported Wire_tool_catalog.Visibility_default);
   Alcotest.(check bool) "hidden reads as Visibility_hidden" true
     ((row "hidden").visibility
-    = Wire_runtime.Field_reported Wire_runtime.Visibility_hidden);
+    = Wire_tool_catalog.Field_reported Wire_tool_catalog.Visibility_hidden);
   (match
-     Wire_runtime.decode_tools_dashboard
+     Wire_tool_catalog.decode_tools_dashboard
        ~observed_at:(Clock.Mono.of_ns 10_000_000_000L)
        (wrap_ready
           [ mk_tool ~name:"wrong_kind" ~visibility:(`Bool true)
@@ -11835,7 +11835,7 @@ let () =
           Alcotest.test_case "board, wiki and memory wires" `Quick test_wire_knowledge;
           Alcotest.test_case "wiki lint embed kinds and tally" `Quick
             test_wiki_lint_embed_kinds_and_tally;
-          Alcotest.test_case "wire_runtime" `Quick test_wire_runtime;
+          Alcotest.test_case "account usage, probe, browser lane and MCP client wires" `Quick test_wire_runtime;
           Alcotest.test_case "account cost state: credit and quota windows" `Quick
             test_account_cost_state_credit_and_quota;
           Alcotest.test_case "wire_infra" `Quick test_wire_infra;

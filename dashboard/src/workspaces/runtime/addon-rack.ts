@@ -3,7 +3,7 @@
  *
  * One module per installation, grouped by `run_id`, with the connections its
  * binding names. `run_id` is the group because the server joins outputs only
- * inside one run (`Lane_addon_runtime.depends_on`), so a group is exactly the
+ * inside one run (`Lane_addon_instance_inputs.depends_on`), so a group is exactly the
  * set of modules that can be patched to each other.
  *
  * A module's run and wiring come from its worker record when one matches: the
@@ -31,7 +31,7 @@ const SOURCE_KINDS = ['lane_output', 'snapshot_file', 'msx_capture', 'dos_captur
 export const RECORD_KINDS = ['board', 'repository', 'wiki', 'github_pulls'] as const
 const CONTRIBUTIONS = ['observe', 'derive', 'act'] as const
 const REFRESH_POLICIES = ['every_hint', 'source_changes'] as const
-/** Mirrors `Lane_addon_runtime.visibility_to_json`. */
+/** Mirrors `Lane_addon_visibility.visibility_to_json`. */
 const VISIBILITIES = ['shared', 'operator', 'keeper'] as const
 /** Mirrors `model_access` in `Lane_addon_types.package_to_json`, which every package record carries. */
 const MODEL_ACCESS = ['disabled', 'host_sampling'] as const
@@ -207,7 +207,7 @@ export type RackCable =
       /** The module the state was judged against; null when nothing lists the producer or several workers claim it. */
       readonly fromModuleId: string | null
       /**
-       * As `Lane_addon_runtime.resolve_lane_output` decides among running workers: only `connected` is served.
+       * As `Lane_addon_instance_inputs.resolve_lane_output` decides among running workers: only `connected` is served.
        * `producer_stopped` is a listed installation with no running worker, `producer_missing` one nothing lists,
        * `producer_ambiguous` several running workers under one installation id, and `visibility_refused` a producer
        * whose rows the consumer's read visibility does not cover.
@@ -454,7 +454,7 @@ function moduleOf(
 
 type Join = Pick<Extract<RackCable, { kind: 'lane_output' }>, 'state' | 'fromModuleId'>
 
-/** Mirrors `Lane_addon_runtime.visibility_covers`: whether a consumer may capture what a producer's readers read. */
+/** Mirrors `Lane_addon_visibility.visibility_covers`: whether a consumer may capture what a producer's readers read. */
 function visibilityCovers(consumer: RackVisibility, producer: RackVisibility): boolean {
   if (consumer.kind === 'operator' || producer.kind === 'shared') return true
   return consumer.kind === 'keeper' && producer.kind === 'keeper' && consumer.keeper === producer.keeper
@@ -655,7 +655,7 @@ export const isRunning = (module: RackModule): boolean => module.live && module.
 /** A worker whose record says it failed. The server still wakes it while its loop runs; a record does not say that. */
 const hasFailed = (module: RackModule): boolean => module.live && module.lamp === 'trouble'
 
-/** Mirrors `Lane_addon_runtime.depends_on`: whether a new observation of `producer` wakes a running `consumer`. */
+/** Mirrors `Lane_addon_instance_inputs.depends_on`: whether a new observation of `producer` wakes a running `consumer`. */
 function dependsOn(consumer: RackModule, reads: RackWiring, producer: RackModule, offers: RackWiring): boolean {
   const names = producer.installationId
   const laneChanged = names !== null && consumer.runId === producer.runId

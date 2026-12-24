@@ -13,6 +13,7 @@
        the host disk observer measures, on each read rather than from the
        probe cache. *)
 
+module Graphql_field_permissions = Masc.Graphql_field_permissions
 module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
@@ -142,8 +143,8 @@ let test_authz_and_field_permissions () =
        (fun (parent, field, gate) ->
          String.equal parent "Query"
          && String.equal field "dashboardShell"
-         && gate = Graphql_api.Holds Masc_domain.CanReadState)
-       Graphql_api.field_permissions);
+         && gate = Graphql_field_permissions.Holds Masc_domain.CanReadState)
+       Graphql_field_permissions.field_permissions);
   let worker =
     make_caller ~role:Masc_domain.Worker ~narrowing:Auth.Unnarrowed ()
   in
@@ -331,8 +332,8 @@ let test_host_disk_measures_on_each_read () =
        (fun (parent, field, gate) ->
          String.equal parent "Query"
          && String.equal field "hostDisk"
-         && gate = Graphql_api.Holds Masc_domain.CanReadState)
-       Graphql_api.field_permissions);
+         && gate = Graphql_field_permissions.Holds Masc_domain.CanReadState)
+       Graphql_field_permissions.field_permissions);
   let resp = exec_ok ~config host_disk_query in
   Alcotest.(check bool) "no errors" true (resp |> member "errors" = `Null);
   let disk = resp |> member "data" |> member "hostDisk" in

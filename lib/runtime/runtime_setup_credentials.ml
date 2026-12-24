@@ -59,8 +59,8 @@ exception Revision_changed
 exception Line_edit_refused
 let apply_to_provider ~runtime_config_path ~provider_id ~expected_source_revision pending =
   let edit contents =
-    let observed = Runtime.config_observation ~path:runtime_config_path contents in
-    if Runtime.config_source_revision_to_string observed.source_revision <> expected_source_revision
+    let observed = Runtime_config_projection.config_observation ~path:runtime_config_path contents in
+    if Runtime_config_projection.config_source_revision_to_string observed.source_revision <> expected_source_revision
     then raise Revision_changed;
     let config = match Runtime_toml.parse_string contents with
       | Ok config -> config | Error _ -> raise Provider_rejected in
@@ -75,7 +75,7 @@ let apply_to_provider ~runtime_config_path ~provider_id ~expected_source_revisio
       contents ["type", Some "file"; "path", Some pending.path; "key", None; "value", None]
   in
   try
-    match Runtime.edit_config_text ~runtime_config_path edit with
+    match Runtime_config_commit.edit_config_text ~runtime_config_path edit with
     | Ok receipt -> retain pending; Ok receipt
     | Error _ -> Error Configuration_rejected
   with

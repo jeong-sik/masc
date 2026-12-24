@@ -236,7 +236,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
                   {
                     instance_id;
                     expected_incarnation = instance_id;
-                    mode = Wire_runtime.Operator_describe;
+                    mode = Wire_lane_addons.Operator_describe;
                   };
             };
         ] )
@@ -256,7 +256,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
                       {
                         instance_id;
                         expected_incarnation = instance_id;
-                        mode = Wire_runtime.Operator_invoke args;
+                        mode = Wire_lane_addons.Operator_invoke args;
                       };
                 };
             ] )
@@ -282,7 +282,7 @@ let browser ~now (m : Model.t) (act : Slash.browser_action) =
       | Some c -> Some c
       | None ->
           Option.map
-            (fun (cl : Wire_runtime.browser_client_row) -> cl.client_id)
+            (fun (cl : Wire_browser_lane.browser_client_row) -> cl.client_id)
             (Runtime_browser_store.selected_browser_client m.runtime)
     in
     let tid, url_opt =
@@ -299,7 +299,7 @@ let browser ~now (m : Model.t) (act : Slash.browser_action) =
                 | Some resp -> (
                     match
                       List.find_opt
-                        (fun (tb : Wire_runtime.browser_tab_row) ->
+                        (fun (tb : Wire_browser_lane.browser_tab_row) ->
                           Int.equal tb.id t)
                         resp.tabs
                     with

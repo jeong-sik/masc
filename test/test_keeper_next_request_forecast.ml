@@ -179,10 +179,10 @@ let forecast_with_checkpoint_file ~name ~write =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let previous_fs = Fs_compat.get_fs_opt () in
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     match previous_fs with
     | Some fs -> Fs_compat.set_fs fs
     | None -> Fs_compat.clear_fs ());
@@ -308,10 +308,10 @@ let test_a_superseded_checkpoint_forecasts_no_saved_history () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let previous_fs = Fs_compat.get_fs_opt () in
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     match previous_fs with
     | Some fs -> Fs_compat.set_fs fs
     | None -> Fs_compat.clear_fs ());
@@ -418,10 +418,10 @@ let test_the_recorders_forecast_walks_its_marked_head_first () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let previous_fs = Fs_compat.get_fs_opt () in
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     match previous_fs with
     | Some fs -> Fs_compat.set_fs fs
     | None -> Fs_compat.clear_fs ());
@@ -943,13 +943,13 @@ let test_the_json_carries_the_walk_and_each_place () =
           { lane_id = "glm"; declared = [ "glm"; "claude_code" ] }
     ; candidates =
         [ candidate "claude_code"
-            { walks_at = 0; declared_at = Some 1; rest = Keeper_turn_driver.Path_serving }
+            { walks_at = 0; declared_at = Some 1; rest = Keeper_walk_rest.Path_serving }
         ; candidate "glm"
             { walks_at = 1
             ; declared_at = Some 0
             ; rest =
-                Keeper_turn_driver.Path_resting
-                  { release_at = 60_000.; release_basis = Keeper_turn_driver.Stated_by_provider }
+                Keeper_walk_rest.Path_resting
+                  { release_at = 60_000.; release_basis = Keeper_walk_rest.Stated_by_provider }
             }
         ]
     }
@@ -979,8 +979,8 @@ let test_the_json_carries_the_walk_and_each_place () =
               { walks_at = 0
               ; declared_at = Some 0
               ; rest =
-                  Keeper_turn_driver.Path_resting
-                    { release_at = 60_000.; release_basis = Keeper_turn_driver.Bounded_by_masc }
+                  Keeper_walk_rest.Path_resting
+                    { release_at = 60_000.; release_basis = Keeper_walk_rest.Bounded_by_masc }
               }
           ]
       }
@@ -990,7 +990,7 @@ let test_the_json_carries_the_walk_and_each_place () =
      |> member "release_basis" |> to_string);
   let refused =
     Keeper_next_request_forecast.to_json
-      { forecast with walk = Error Keeper_turn_driver.Assignment_missing; candidates = [] }
+      { forecast with walk = Error Keeper_walk_order.Assignment_missing; candidates = [] }
   in
   Alcotest.(check string) "a refused walk says why"
     "the assignment names neither an order nor a person's runtime"

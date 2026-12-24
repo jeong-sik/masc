@@ -167,13 +167,13 @@ let render_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                       ];
                   };
               List.iter
-                (fun (t : Wire_runtime.tool_catalog_entry) ->
+                (fun (t : Wire_tool_catalog.tool_catalog_entry) ->
                   let calls_s =
                     Format_val.format_observed Format_val.Count
-                      (Observed.map float_of_int (Wire_runtime.tool_calls t))
+                      (Observed.map float_of_int (Wire_tool_catalog.tool_calls t))
                       ~lang
                   in
-                  let rate = Wire_runtime.tool_failure_percent t in
+                  let rate = Wire_tool_catalog.tool_failure_percent t in
                   let fail_fg =
                     match Observed.to_option rate with
                     | Some f when f > 0.0 -> Some (Color.of_rgb theme.status_attention)
@@ -181,7 +181,7 @@ let render_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   in
                   let p95_s =
                     Format_val.format_observed Format_val.Milliseconds
-                      (Wire_runtime.tool_p95 t) ~lang
+                      (Wire_tool_catalog.tool_p95 t) ~lang
                   in
                   let direct_cell =
                     match t.direct_call_allowed with
@@ -196,30 +196,30 @@ let render_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   in
                   let perm_cell =
                     match t.required_permission with
-                    | Wire_runtime.Field_reported permission ->
+                    | Wire_tool_catalog.Field_reported permission ->
                         Table.text_cell ~fg:(Color.of_rgb theme.text_secondary)
                           (Masc_domain.permission_to_string permission)
-                    | Wire_runtime.Field_not_reported -> unreported_cell
-                    | Wire_runtime.Field_unreadable _ -> unreadable_cell
+                    | Wire_tool_catalog.Field_not_reported -> unreported_cell
+                    | Wire_tool_catalog.Field_unreadable _ -> unreadable_cell
                   in
                   (* Hidden tools stay in place; the badge takes the tone of
                      Direct's "no". *)
                   let vis_cell =
                     match t.visibility with
-                    | Wire_runtime.Field_reported
-                        (Wire_runtime.Visibility_hidden as visibility) ->
+                    | Wire_tool_catalog.Field_reported
+                        (Wire_tool_catalog.Visibility_hidden as visibility) ->
                         Table.Badge
                           {
                             glyph = None;
-                            text = Wire_runtime.tool_visibility_to_wire visibility;
+                            text = Wire_tool_catalog.tool_visibility_to_wire visibility;
                             tone = Theme.Status_historical;
                           }
-                    | Wire_runtime.Field_reported
-                        (Wire_runtime.Visibility_default as visibility) ->
+                    | Wire_tool_catalog.Field_reported
+                        (Wire_tool_catalog.Visibility_default as visibility) ->
                         Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
-                          (Wire_runtime.tool_visibility_to_wire visibility)
-                    | Wire_runtime.Field_not_reported -> unreported_cell
-                    | Wire_runtime.Field_unreadable _ -> unreadable_cell
+                          (Wire_tool_catalog.tool_visibility_to_wire visibility)
+                    | Wire_tool_catalog.Field_not_reported -> unreported_cell
+                    | Wire_tool_catalog.Field_unreadable _ -> unreadable_cell
                   in
                   let surf_s =
                     if t.surfaces = [] then "—"
@@ -294,7 +294,7 @@ let render_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         let surface = Tool_dashboard.surface ~keeper rt.tools_dashboard in
         (match Observed.to_option surface with
          | None -> H.draw_observed_placeholder ~grid ~rect:lc ~theme ~lang surface
-         | Some (Wire_runtime.Keeper_surface_unavailable { keeper_name; reason; detail }) ->
+         | Some (Wire_tool_catalog.Keeper_surface_unavailable { keeper_name; reason; detail }) ->
              Card.draw_left_rail ~tone:Theme.Status_attention grid ~x:lc.x ~y:!y
                ~h:(Int.min 2 (bot - !y)) ~theme;
              ignore
@@ -309,7 +309,7 @@ let render_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     ~max_w:(Int.max 0 (lc.w - 2))
                     ~style:(H.whisper_style ~theme ()) detail)
          | Some
-             (Wire_runtime.Keeper_surface_available
+             (Wire_tool_catalog.Keeper_surface_available
                 {
                   keeper_name;
                   runtime_id;
@@ -376,7 +376,7 @@ let render_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
              in
              let tx = if lc.w >= 28 then lc.x + 2 else lc.x in
              List.iter
-               (fun (et : Wire_runtime.effective_keeper_tool_entry) ->
+               (fun (et : Wire_tool_catalog.effective_keeper_tool_entry) ->
                  if !y < bot then begin
                    H.put_left_right ~grid ~clip:lc ~x:tx
                      ~right_x:(Rect.right lc) ~y:!y ~min_left:8
@@ -463,21 +463,21 @@ let render_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           Pane_focus.detail_pane_focused ~detail_index:1 model
         in
         List.iteri
-          (fun rel_i (sf : Wire_runtime.skill_surface_entry) ->
+          (fun rel_i (sf : Wire_skills.skill_surface_entry) ->
             let abs_i = skip + rel_i in
             if !y < bot then begin
               let is_sel = Int.equal abs_i sel_idx in
               let kind_tone =
                 match sf.kind with
-                | Wire_runtime.Skill_instruction -> Theme.Status_ok
-                | Wire_runtime.Skill_unavailable -> Theme.Status_attention
+                | Wire_skills.Skill_instruction -> Theme.Status_ok
+                | Wire_skills.Skill_unavailable -> Theme.Status_attention
               in
               let prefix =
                 if is_sel && pane1_focused then "▸ "
                 else if is_sel then "· "
                 else "  "
               in
-              let tag = Printf.sprintf "%s[%s] " prefix (Wire_runtime.skill_surface_kind_label sf.kind) in
+              let tag = Printf.sprintf "%s[%s] " prefix (Wire_skills.skill_surface_kind_label sf.kind) in
               let adv =
                 H.put_clipped ~grid ~clip:rc ~x:rc.x ~y:!y ~max_w:17
                   ~style:(H.status_style ~theme ~attrs:Attr.bold kind_tone) tag

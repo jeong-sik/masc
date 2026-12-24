@@ -9,7 +9,7 @@ val modal_field_value : key:string -> Model.inline_modal_state -> string
 
 val connector_form_allows_server : Model.inline_modal_state -> bool
 
-val connector_form_names_scope : Model.inline_modal_state -> Wire_runtime.connector_name_scope option
+val connector_form_names_scope : Model.inline_modal_state -> Wire_connectors.connector_name_scope option
 
 val modal_active_field_value : Model.inline_modal_state -> string
 

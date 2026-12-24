@@ -345,8 +345,8 @@ let test_no_goal_is_offered_as_work_to_pick_up () =
 
 let test_unreadable_goals_preserve_context_and_independent_turn () =
   with_workspace @@ fun config ->
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot) @@ fun () ->
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore runtime_snapshot) @@ fun () ->
   let runtime_path = Filename.concat config.base_path "runtime.toml" in
   Fs_compat.save_file runtime_path {|
 [runtime]

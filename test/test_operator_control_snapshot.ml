@@ -881,10 +881,10 @@ let test_unreadable_metrics_do_not_hide_the_keeper () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
   let dir = temp_dir () in
-  let previous_runtime = Runtime.For_testing.snapshot () in
+  let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore previous_runtime;
+      Runtime_config_commit.For_testing.restore previous_runtime;
       cleanup_dir dir)
     (fun () ->
       init_runtime_default_for_snapshot dir;
@@ -916,9 +916,9 @@ let test_snapshot_names_the_ledger_and_the_backlog_it_could_not_read () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
   let dir = temp_dir () in
-  let previous_runtime = Runtime.For_testing.snapshot () in
+  let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect ~finally:(fun () ->
-    Runtime.For_testing.restore previous_runtime;
+    Runtime_config_commit.For_testing.restore previous_runtime;
     cleanup_dir dir) (fun () ->
     init_runtime_default_for_snapshot dir;
     let config = Workspace.default_config dir in
@@ -982,14 +982,14 @@ let test_operator_snapshot_projects_effective_toml_declaration_fields () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
   let dir = temp_dir () in
-  let previous_runtime = Runtime.For_testing.snapshot () in
+  let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
   let config = Workspace.default_config dir in
   let keeper_name = "toml-overlay-keeper" in
   Keeper_registry.For_testing.clear ();
   Fun.protect
     ~finally:(fun () ->
       Keeper_registry.For_testing.clear ();
-      Runtime.For_testing.restore previous_runtime;
+      Runtime_config_commit.For_testing.restore previous_runtime;
       cleanup_dir dir)
     (fun () ->
       init_runtime_default_for_snapshot dir;

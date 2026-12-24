@@ -185,7 +185,7 @@ export interface SubscriptionLink extends SubscriptionEntry {
   readonly keeperMayRead: boolean | null
 }
 
-/** Mirrors `Lane_addon_runtime.can_read` for a Keeper: everyone reads a shared worker, and a Keeper-only one its Keeper. */
+/** Mirrors `Lane_addon_visibility.can_read` for a Keeper: everyone reads a shared worker, and a Keeper-only one its Keeper. */
 function keeperMayRead(visibility: RackVisibility, keeperName: string): boolean {
   switch (visibility.kind) {
     case 'shared':

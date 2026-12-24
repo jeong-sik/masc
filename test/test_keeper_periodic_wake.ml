@@ -112,13 +112,13 @@ let test_a_suffix_after_a_possible_effect_opens_no_turn () =
       ~next_runtime_id:"lane-b"
       ~later_runtime_ids:[]
       ~failure:
-        (Keeper_turn_driver.core_error_of_masc_internal_error
-           (Keeper_turn_driver.Provider_attempt_effect_fenced
+        (Keeper_internal_error.core_error_of_masc_internal_error
+           (Keeper_internal_error.Provider_attempt_effect_fenced
               { runtime_id = "lane-a"
               ; effect_disposition = Keeper_provider_attempt_effect.Effect_attempted
               ; cause =
-                  Keeper_turn_driver.Fenced_masc
-                    (Keeper_turn_driver.Internal_contract_rejected { reason = "test failure" })
+                  Keeper_internal_error.Fenced_masc
+                    (Keeper_internal_error.Internal_contract_rejected { reason = "test failure" })
               }))
   in
   let decide ~periodic_due triggers =

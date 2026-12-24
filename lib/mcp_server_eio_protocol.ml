@@ -199,7 +199,7 @@ let broadcast_tools_list_changed () =
   Mcp_subscriptions.notify_tools_list_changed notification
 ;;
 
-let () = Lane_addon_runtime.register_tool_change_handler broadcast_tools_list_changed
+let () = Lane_addon_instance.register_tool_change_handler broadcast_tools_list_changed
 
 let dedup_strings items = items |> List.sort_uniq String.compare
 let core_status_resource_ids = [ "status"; "status.json"; "events"; "events.json" ]
@@ -385,7 +385,7 @@ let addon_exports_for_request ~profile ~(bearer : Auth.request_principal) state 
       ?(pat_binding = Authz_types.Pat_binding.Not_pat)
       ?(narrowing = Auth.Unnarrowed)
       access =
-      let reading = Lane_addon_runtime.tool_export_snapshot ~config ~access ~reserved in
+      let reading = Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved in
       (* One role and permission-set narrowing, from the gate, answer every name below. *)
       (* Retained tool metadata owns known permissions even when execution is
          supplied by an Add-on. Unknown package tools use the generic Lane
@@ -402,7 +402,7 @@ let addon_exports_for_request ~profile ~(bearer : Auth.request_principal) state 
         && Result.is_ok
              (Auth.authorize_tool_for_principal
                 ~agent_name ~role ~pat_binding ~narrowing ~tool_name:permission_tool) in
-      let exports = List.filter (fun (export : Lane_addon_runtime.tool_export) ->
+      let exports = List.filter (fun (export : Lane_addon_exports.tool_export) ->
         permits export.tool.name) reading.exports in
       (* An installation that cannot serve keeps only the tools this caller
          could have called, so its reason never names a tool it may not see. *)
@@ -413,7 +413,7 @@ let addon_exports_for_request ~profile ~(bearer : Auth.request_principal) state 
       let conflicts = List.filter (fun (conflict : Lane_addon_tool_export.conflict) ->
         permits conflict.name) reading.conflicts in
       access, principal, reserved,
-      ({ exports; conflicts; unready } : Lane_addon_runtime.export_snapshot) in
+      ({ exports; conflicts; unready } : Lane_addon_exports.export_snapshot) in
   let credentialed (credential : Masc_domain.agent_credential) ~role ~pat_binding ~narrowing =
     let access = match credential.role with
       | Masc_domain.Admin -> Lane_addon_sources.Operator_configuration
@@ -430,7 +430,7 @@ let addon_exports_for_request ~profile ~(bearer : Auth.request_principal) state 
   match profile with
   | Managed_agent | Operator_remote ->
       (Lane_addon_sources.Unauthenticated, Lane_addon_call_context.Anonymous, reserved,
-        ({ exports = []; conflicts = []; unready = [] } : Lane_addon_runtime.export_snapshot))
+        ({ exports = []; conflicts = []; unready = [] } : Lane_addon_exports.export_snapshot))
   | Full | Seat ->
       let { Auth.credential; role; pat_binding; narrowing; _ } = bearer in
       credentialed credential ~role ~pat_binding ~narrowing
@@ -469,14 +469,14 @@ let handle_list_tools_eio
            (Mcp_server.workspace_config state))
     else None
   in
-  let (_, _, _, (reading : Lane_addon_runtime.export_snapshot)) =
+  let (_, _, _, (reading : Lane_addon_exports.export_snapshot)) =
     addon_exports_for_request ~profile ~bearer state
   in
   let tools =
     (TP.tool_schemas_for_profile ~include_hidden state profile
       |> List.map (fun (schema : Masc_domain.tool_schema) ->
           schema.name, TP.tool_json_for_profile ?usage_summary profile schema))
-    @ List.map (fun (export : Lane_addon_runtime.tool_export) ->
+    @ List.map (fun (export : Lane_addon_exports.tool_export) ->
         export.tool.name, addon_tool_json export.tool) reading.exports
     |> (match names with
       | None -> Fun.id
@@ -1026,10 +1026,10 @@ let handle_request
                       let addon =
                         if Config.is_raw_tool_name name then None, None
                         else
-                          let access, principal, reserved, (reading : Lane_addon_runtime.export_snapshot) =
+                          let access, principal, reserved, (reading : Lane_addon_exports.export_snapshot) =
                             addon_exports_for_request ~profile:call_profile ~bearer state in
                           Option.map (fun export -> access, principal, reserved, export)
-                            (List.find_opt (fun (export : Lane_addon_runtime.tool_export) ->
+                            (List.find_opt (fun (export : Lane_addon_exports.tool_export) ->
                               String.equal export.tool.name name) reading.exports),
                           (match List.find_opt (fun (conflict : Lane_addon_tool_export.conflict) ->
                              String.equal conflict.name name) reading.conflicts with
@@ -1075,17 +1075,17 @@ let handle_request
                                      Tool_result.make_err ~tool_name:name ~start_time ~class_ ~effect_disposition
                                        ?metadata:result._meta ~data (Agent_core.Mcp.text_of_tool_result result)
                                  | None | Some false -> Tool_result.make_ok ~tool_name:name ~start_time ~data ())
-                            | Error (Lane_addon_runtime.Host_refusal refusal) ->
+                            | Error (Lane_addon_exports.Host_refusal refusal) ->
                                 let class_, detail = match refusal with
                                   | Lane_addon_call_context.Rejected detail | Activity_disabled detail -> Tool_result.Workflow_rejection, detail
                                   | Unavailable detail | Activity_unobserved detail -> Tool_result.Runtime_failure, detail in
                                 Tool_result.make_err ~tool_name:name ~start_time ~class_
                                   ~effect_disposition:Tool_result.Proven_pre_effect detail
-                            | Error (Lane_addon_runtime.Unavailable detail) ->
+                            | Error (Lane_addon_exports.Unavailable detail) ->
                                 Tool_result.make_err ~tool_name:name ~start_time
                                   ~class_:Tool_result.Workflow_rejection
                                   ~effect_disposition:Tool_result.Proven_pre_effect detail
-                            | Error (Lane_addon_runtime.Outcome_unknown detail) ->
+                            | Error (Lane_addon_exports.Outcome_unknown detail) ->
                                 Tool_result.make_err ~tool_name:name ~start_time
                                   ~class_:Tool_result.Runtime_failure detail) () in
                           run_tool_call (fun ~sw ->

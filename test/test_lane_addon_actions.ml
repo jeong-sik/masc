@@ -9,7 +9,7 @@ module Runtime = struct
       | None -> Lane_addon_sources.Operator_configuration
       | Some keeper -> Lane_addon_sources.Keeper keeper) access in
     Lane_addon_runtime.dispatch ?caller ~access ~config ~operation args
-    |> Result.map_error Lane_addon_runtime.error_to_string
+    |> Result.map_error Lane_addon_operation.error_to_string
 end
 module Action = Lane_addon_action
 module Types = Lane_addon_types
@@ -105,7 +105,7 @@ let backend fixture : Runtime.For_testing.backend = {
   sweep = (fun ~runtime:_ ~is_live_instance:_ -> Ok [])}
 let dispatch fixture operation fields =
   Runtime.dispatch ~caller:"authenticated-tester" ~config:fixture.config ~operation (obj fields)
-let inspect fixture id = dispatch fixture Runtime.Inspect ["instance_id",str id] |> unwrap
+let inspect fixture id = dispatch fixture Lane_addon_operation.Inspect ["instance_id",str id] |> unwrap
   |> values "instances" |> List.hd
 let await clock predicate =
   let rec loop () = if predicate () then () else (Eio.Time.sleep clock 0.001;loop ()) in loop ()
@@ -127,7 +127,7 @@ max_reply_bytes = %d
 |} name (if acting then "[\"observe\",\"act\"]" else "[\"observe\"]")
     (if acting then Printf.sprintf "[world.actions]\ntool = %S" action_tool else "") reply_bytes in
   Out_channel.with_open_bin path (fun channel -> output_string channel manifest);
-  let instance = dispatch fixture Runtime.Attach ["manifest_path",str path;
+  let instance = dispatch fixture Lane_addon_operation.Attach ["manifest_path",str path;
     "run_id",str "action-world";"binding",obj ["sources",`List []]] |> unwrap in
   let id = text "instance_id" instance in
   await clock (fun () -> number "observation_seq" (inspect fixture id) > 0);
@@ -135,14 +135,14 @@ max_reply_bytes = %d
 let request ?incarnation id request_id steps = ["instance_id",str id;
   "expected_incarnation",str (Option.value ~default:id incarnation);
   "request_id",str request_id;"action",obj ["steps",steps]]
-let act fixture id request_id steps = dispatch fixture Runtime.Act (request id request_id steps)
-let status fixture id request_id = dispatch fixture Runtime.Action_status
+let act fixture id request_id steps = dispatch fixture Lane_addon_operation.Act (request id request_id steps)
+let status fixture id request_id = dispatch fixture Lane_addon_operation.Action_status
   ["instance_id",str id;"request_id",str request_id] |> unwrap
 let await_state clock fixture id request_id expected =
   await clock (fun () -> text "state" (status fixture id request_id) = expected);
   status fixture id request_id
 let detach clock fixture id =
-  ignore (dispatch fixture Runtime.Detach ["instance_id",str id] |> unwrap);
+  ignore (dispatch fixture Lane_addon_operation.Detach ["instance_id",str id] |> unwrap);
   await clock (fun () -> inspect fixture id |> member "phase" |> text "kind" = "detached")
 let rec remove_tree path = match Unix.lstat path with
   | {Unix.st_kind=Unix.S_DIR;_} ->
@@ -166,17 +166,17 @@ let with_fixture f =
 let rejects label = function Error _ -> () | Ok value -> failf "%s accepted: %s" label (Yojson.Safe.to_string value)
 (* The receipt the instance holds for the request. *)
 let held fixture id request_id =
-  match Runtime.retained_action ~config:fixture.config ~instance_id:id ~request_id |> unwrap with
-  | Runtime.Action_held receipt -> receipt
-  | Runtime.No_action_held | Runtime.No_instance_record -> fail "the instance holds no receipt for the request"
+  match Lane_addon_action_dispatch.retained_action ~config:fixture.config ~instance_id:id ~request_id |> unwrap with
+  | Lane_addon_action_dispatch.Action_held receipt -> receipt
+  | Lane_addon_action_dispatch.No_action_held | Lane_addon_action_dispatch.No_instance_record -> fail "the instance holds no receipt for the request"
 
 (* A binding that cannot be read is not a binding that is there. The reading
    fails; it does not say the instance never took the request. *)
 let test_an_unreadable_binding_fails_the_reading () = with_fixture (fun clock fixture ->
   let id = attach clock fixture ~acting:true in
   let ghost = "never-attached" in
-  let read () = Runtime.retained_action ~config:fixture.config ~instance_id:ghost ~request_id:"never-sent" in
-  check bool "an instance with no binding has no record" true (read () = Ok Runtime.No_instance_record);
+  let read () = Lane_addon_action_dispatch.retained_action ~config:fixture.config ~instance_id:ghost ~request_id:"never-sent" in
+  check bool "an instance with no binding has no record" true (read () = Ok Lane_addon_action_dispatch.No_instance_record);
   let path = Filename.concat (Store.root (Store.of_config fixture.config)) (Store.binding_path ghost) in
   Out_channel.with_open_bin path (fun channel -> output_string channel "{damaged");
   let damaged = read () in
@@ -203,7 +203,7 @@ let test_private_read_does_not_publish_an_observation () = with_fixture (fun clo
     let call fields =
       reply := obj fields;
       (* A client cannot suppress a wake by putting the marker in its request. *)
-      match Runtime.call_operator ~config:fixture.config
+      match Lane_addon_tool_call.call_operator ~config:fixture.config
           ~access:Lane_addon_sources.Operator_configuration ~instance_id:id
           ~expected_incarnation:id ~arguments:(obj [marker,str "reads_only"]) with
       | Ok value ->
@@ -222,7 +222,7 @@ let test_private_read_does_not_publish_an_observation () = with_fixture (fun clo
     on_admit := (fun () -> Eio.Promise.resolve entered (); Eio.Promise.await hold);
     Eio.Fiber.both (fun () -> call [marker,str "reads_only"]) (fun () ->
       Eio.Promise.await started;
-      ignore (dispatch fixture Runtime.Observe ["instance_id",str id] |> unwrap);
+      ignore (dispatch fixture Lane_addon_operation.Observe ["instance_id",str id] |> unwrap);
       Eio.Promise.resolve release ());
     on_admit := (fun () -> ());
     await clock (fun () -> sequence () > before);
@@ -251,7 +251,7 @@ let test_one_request_one_effect () = with_fixture (fun clock fixture ->
   check string "executor is actual worker container" (Store.digest id) (member "executor" confirmed |> text "id");
   ignore (act fixture id "same-request" (`Int 1) |> unwrap);
   check int "one worker invocation after duplicate requests" 1 !(fixture.calls);
-  let rows = dispatch fixture Runtime.Slice ["run_id",str "action-world"] |> unwrap |> values "rows" in
+  let rows = dispatch fixture Lane_addon_operation.Slice ["run_id",str "action-world"] |> unwrap |> values "rows" in
   check bool "this action's output is available through existing Slice" true
     (List.exists (fun row -> member "fields" row |> member "action_request" = str "same-request") rows);
   detach clock fixture id;
@@ -260,10 +260,10 @@ let test_one_request_one_effect () = with_fixture (fun clock fixture ->
 let test_validation_precedes_effect () = with_fixture (fun clock fixture ->
   let id = attach clock fixture ~acting:true in
   let observer = attach clock fixture ~acting:false in
-  rejects "old incarnation" (dispatch fixture Runtime.Act (request ~incarnation:"old-worker" id "old" (`Int 1)));
+  rejects "old incarnation" (dispatch fixture Lane_addon_operation.Act (request ~incarnation:"old-worker" id "old" (`Int 1)));
   rejects "out of advertised range" (act fixture id "out-of-range" (`Int 3));
   rejects "read-only package" (act fixture observer "observe-only" (`Int 1));
-  rejects "missing authenticated requester" (Runtime.dispatch ~config:fixture.config ~operation:Runtime.Act
+  rejects "missing authenticated requester" (Runtime.dispatch ~config:fixture.config ~operation:Lane_addon_operation.Act
     (obj (request id "anonymous" (`Int 1))));
   check int "rejected requests never invoke worker" 0 !(fixture.calls);
   ignore (act fixture id "valid" (`Int 1) |> unwrap);
@@ -274,7 +274,7 @@ let test_validation_precedes_effect () = with_fixture (fun clock fixture ->
    underscore-prefixed transport markers and refuse masc_transition's retired
    aliases; an action that shares a key or a tool name with them is not a
    host tool call. *)
-let act_with fixture id request_id action = dispatch fixture Runtime.Act ["instance_id",str id;
+let act_with fixture id request_id action = dispatch fixture Lane_addon_operation.Act ["instance_id",str id;
   "expected_incarnation",str id;"request_id",str request_id;"action",obj action]
 let test_declared_underscore_member_reaches_the_worker () = with_fixture (fun clock fixture ->
   fixture.action_schema := action_tool_schema ["_ask",string_schema];
@@ -311,9 +311,9 @@ let test_held_action_preserves_other_activity () = with_fixture (fun clock fixtu
   await clock (fun () -> !(fixture.calls) = 1);
   ignore (act fixture id "queued-behind" (`Int 1) |> unwrap);
   let before = number "observation_seq" (inspect fixture observer) in
-  ignore (dispatch fixture Runtime.Observe ["instance_id",str observer] |> unwrap);
+  ignore (dispatch fixture Lane_addon_operation.Observe ["instance_id",str observer] |> unwrap);
   await clock (fun () -> number "observation_seq" (inspect fixture observer) > before);
-  ignore (dispatch fixture Runtime.Slice ["run_id",str "action-world"] |> unwrap);
+  ignore (dispatch fixture Lane_addon_operation.Slice ["run_id",str "action-world"] |> unwrap);
   detach clock fixture id;
   ignore (await_state clock fixture id "held" "outcome_unknown");
   ignore (await_state clock fixture id "queued-behind" "failed_before_effect");
@@ -403,7 +403,7 @@ let test_observation_requested_beside_queued_actions_runs_once_after_them () = w
   await clock (fun () -> !(fixture.calls) = 1);
   ignore (act fixture id "queued-behind" (`Int 1) |> unwrap);
   let observed = !(fixture.observes) in
-  ignore (dispatch fixture Runtime.Observe ["instance_id",str id] |> unwrap);
+  ignore (dispatch fixture Lane_addon_operation.Observe ["instance_id",str id] |> unwrap);
   check int "the held action still owns the loop" 1 (number "observation_seq" (inspect fixture id));
   Eio.Promise.resolve release ();
   ignore (await_state clock fixture id "held" "confirmed");
@@ -421,16 +421,16 @@ let test_observation_requested_beside_queued_actions_runs_once_after_them () = w
 let test_a_settled_request_is_announced_once_its_receipt_is_terminal () = with_fixture (fun clock fixture ->
   let announced = ref [] in
   let observer ~base_path ~instance_id ~request_id ~requester =
-    let state = match Runtime.retained_action ~config:fixture.config ~instance_id ~request_id with
-      | Ok (Runtime.Action_held receipt) -> text "state" (Action.to_json receipt)
-      | Ok (Runtime.No_action_held | Runtime.No_instance_record) -> "absent"
+    let state = match Lane_addon_action_dispatch.retained_action ~config:fixture.config ~instance_id ~request_id with
+      | Ok (Lane_addon_action_dispatch.Action_held receipt) -> text "state" (Action.to_json receipt)
+      | Ok (Lane_addon_action_dispatch.No_action_held | Lane_addon_action_dispatch.No_instance_record) -> "absent"
       | Error detail -> "unreadable: " ^ detail in
     announced := (base_path, String.concat " " [request_id; requester; state]) :: !announced in
   Runtime.For_testing.with_action_settled_observer observer (fun () ->
     let id = attach clock fixture ~acting:true in
     check bool "an instance holds no receipt for a request it was never sent" true
-      (Runtime.retained_action ~config:fixture.config ~instance_id:id ~request_id:"never-sent"
-       = Ok Runtime.No_action_held);
+      (Lane_addon_action_dispatch.retained_action ~config:fixture.config ~instance_id:id ~request_id:"never-sent"
+       = Ok Lane_addon_action_dispatch.No_action_held);
     ignore (act fixture id "finished" (`Int 1) |> unwrap);
     await clock (fun () -> !announced <> []);
     let barrier, _release = Eio.Promise.create () in fixture.barrier := Some barrier;
@@ -551,7 +551,7 @@ let test_result_survives_failed_parent_sync () = with_fixture (fun clock fixture
     check bool "package interpretation and exact fsync error both remain explicit" true
       (List.mem (text "detail" retained)
         [failed_detail; failed_detail ^ "; worker lifetime ended before a durable action result; no automatic retry"]);
-    let rows = dispatch fixture Runtime.Slice ["run_id",str "action-world"] |> unwrap |> values "rows" in
+    let rows = dispatch fixture Lane_addon_operation.Slice ["run_id",str "action-world"] |> unwrap |> values "rows" in
     check bool "committed package evidence survives receipt sync failure" true
       (List.exists (fun row -> member "fields" row |> member "action_request" = str request_id) rows);
     ignore (act fixture id request_id (`Int 1) |> unwrap);
@@ -626,7 +626,7 @@ let test_observation_publication_keeps_sequence_and_action_uncertainty () =
       if not before then (
         let phase=member "phase" (inspect fixture id) in
         check string "published observation remains failed until recovery" "failed" (text "kind" phase);
-        let live=dispatch fixture Runtime.Inspect ["instance_id",str id] |> unwrap in
+        let live=dispatch fixture Lane_addon_operation.Inspect ["instance_id",str id] |> unwrap in
         check bool "visible output never claims complete producer durability" true
           (values "coverage" live |> List.exists (fun coverage -> member "complete" coverage=`Bool false)));
       (match !hidden with None -> () | Some (path,held) -> Unix.rename held path);
@@ -645,7 +645,7 @@ let test_observation_publication_keeps_sequence_and_action_uncertainty () =
            (List.exists (fun (row:Types.row) -> List.assoc_opt "action_request" row.fields=Some (str "uncertain-observation")) recovered.rows));
       ignore (act fixture id "uncertain-observation" (`Int 1) |> unwrap);
       check int "unknown outcome never replays the action" 1 !(fixture.calls);
-      ignore (dispatch fixture Runtime.Observe ["instance_id",str id] |> unwrap);
+      ignore (dispatch fixture Lane_addon_operation.Observe ["instance_id",str id] |> unwrap);
       await clock (fun () -> number "observation_seq" (inspect fixture id)>expected);
       check int "explicit retry commits the next available sequence" (expected+1)
         (number "observation_seq" (inspect fixture id));
@@ -689,7 +689,7 @@ let test_binding_publication_commits_the_held_observation () =
         |> Fs_compat.load_file |> Yojson.Safe.from_string |> number "observation_seq" in
       let phase () = text "kind" (member "phase" (inspect fixture id)) in
       armed:=true;
-      ignore (dispatch fixture Runtime.Observe ["instance_id",str id] |> unwrap);
+      ignore (dispatch fixture Lane_addon_operation.Observe ["instance_id",str id] |> unwrap);
       await clock (fun () -> phase ()="failed");
       check bool "the renamed observation exists" true (Sys.file_exists record);
       let bytes=Fs_compat.load_file record in
@@ -703,11 +703,11 @@ let test_binding_publication_commits_the_held_observation () =
         check int "a visible binding commits the observation" held
           (number "observation_seq" (inspect fixture id));
         check int "the binding names the committed observation" held (bound ());
-        let live=dispatch fixture Runtime.Inspect ["instance_id",str id] |> unwrap in
+        let live=dispatch fixture Lane_addon_operation.Inspect ["instance_id",str id] |> unwrap in
         check bool "unconfirmed binding durability never claims complete coverage" true
           (values "coverage" live |> List.exists (fun coverage -> member "complete" coverage=`Bool false)));
       armed:=false;
-      ignore (dispatch fixture Runtime.Observe ["instance_id",str id] |> unwrap);
+      ignore (dispatch fixture Lane_addon_operation.Observe ["instance_id",str id] |> unwrap);
       await clock (fun () -> number "observation_seq" (inspect fixture id)>held);
       check int "the held observation commits before the next sequence" (held+1)
         (number "observation_seq" (inspect fixture id));
@@ -742,7 +742,7 @@ let test_worker_ending_during_the_commit_stays_failed () = with_fixture (fun clo
     let phase () = text "kind" (member "phase" (inspect fixture id)) in
     Atomic.set target held;
     Atomic.set armed true;
-    ignore (dispatch fixture Runtime.Observe ["instance_id",str id] |> unwrap);
+    ignore (dispatch fixture Lane_addon_operation.Observe ["instance_id",str id] |> unwrap);
     await clock (fun () -> Atomic.get entered);
     Eio.Promise.resolve exit "fixture worker ended";
     await clock (fun () -> phase ()="failed");
@@ -764,7 +764,7 @@ let test_detach_during_a_refused_cleanup_write_runs_its_own_cleanup () =
   let gate = Mutex.create () and opened = Condition.create () and released = ref false in
   let refusing_once (c : Runtime.For_testing.connection) = {c with
     operator_schema = (fun () -> Some (obj ["type",str "object"]));
-    call_operator = (fun ~admit:_ ~arguments:_ -> Error Runtime.Operator_outcome_unknown);
+    call_operator = (fun ~admit:_ ~arguments:_ -> Error Lane_addon_instance.Operator_outcome_unknown);
     stop = (fun () ->
       incr stops;
       if !stops = 1 then (
@@ -796,17 +796,17 @@ let test_detach_during_a_refused_cleanup_write_runs_its_own_cleanup () =
   Runtime.For_testing.with_binding_writer writer (fun () ->
     let id = attach clock fixture ~acting:false in
     let phase () = text "kind" (member "phase" (inspect fixture id)) in
-    (match Runtime.call_operator ~config:fixture.config
+    (match Lane_addon_tool_call.call_operator ~config:fixture.config
        ~access:Lane_addon_sources.Operator_configuration ~instance_id:id
        ~expected_incarnation:id ~arguments:(obj []) with
-     | Error Runtime.Operator_outcome_unknown -> ()
-     | Error (Runtime.Operator_unavailable | Runtime.Operator_rejected) | Ok _ ->
+     | Error Lane_addon_instance.Operator_outcome_unknown -> ()
+     | Error (Lane_addon_instance.Operator_unavailable | Lane_addon_instance.Operator_rejected) | Ok _ ->
          fail "the operator call must end with an unknown outcome");
     await clock (fun () -> Atomic.get entered);
     let detached = ref None in
     Fun.protect ~finally:open_gate (fun () ->
       Eio.Fiber.both
-        (fun () -> detached := Some (dispatch fixture Runtime.Detach ["instance_id",str id]))
+        (fun () -> detached := Some (dispatch fixture Lane_addon_operation.Detach ["instance_id",str id]))
         (fun () -> await clock (fun () -> phase () = "detaching"); open_gate ()));
     (match !detached with
      | Some (Ok _) -> ()
@@ -851,7 +851,7 @@ let test_a_binding_is_written_only_while_the_instance_is_held () = with_fixture 
             pass turn;
             watch (turn + 1) in
           watch 1))
-      (fun () -> ignore (dispatch fixture Runtime.Detach ["instance_id",str id] |> unwrap));
+      (fun () -> ignore (dispatch fixture Lane_addon_operation.Detach ["instance_id",str id] |> unwrap));
     check bool "the Detach wrote the instance's record" true (!seen <> []);
     check (list string) "every write found the instance held"
       (List.map (fun _ -> "live") !seen) !seen))
@@ -870,7 +870,7 @@ let test_confirmed_receipt_requires_result () = with_fixture (fun clock fixture 
     | _ -> fail "expected confirmed receipt object" in
   Store.save_action store ~instance_id:id ~request_id corrupt |> unwrap;
   let corrupt_bytes = Fs_compat.load_file path in
-  rejects "confirmed receipt without its result" (dispatch fixture Runtime.Action_status
+  rejects "confirmed receipt without its result" (dispatch fixture Lane_addon_operation.Action_status
     ["instance_id",str id;"request_id",str request_id]);
   rejects "duplicate request with an unreadable confirmation" (act fixture id request_id (`Int 1));
   check int "receipt corruption does not replay the effect" 1 !(fixture.calls);
@@ -934,20 +934,20 @@ let test_failed_terminal_and_fallback_keep_hot_uncertainty ~detach_first () = wi
       (text "state" (Yojson.Safe.from_string visible));
     if detach_first then (
       detach clock fixture id;
-      await clock (fun () -> Runtime.live_instances ~config:fixture.config = []);
+      await clock (fun () -> Lane_addon_inventory.live_instances ~config:fixture.config = []);
       let replacement = attach clock fixture ~acting:true in
       let untouched instance_id request_id =
         check bool "repair belongs to one instance and request" true
-          (match Runtime.retained_action ~config:fixture.config ~instance_id ~request_id with
-           | Ok (Runtime.No_action_held | Runtime.No_instance_record) -> true
-           | Ok (Runtime.Action_held _) | Error _ -> false) in
+          (match Lane_addon_action_dispatch.retained_action ~config:fixture.config ~instance_id ~request_id with
+           | Ok (Lane_addon_action_dispatch.No_action_held | Lane_addon_action_dispatch.No_instance_record) -> true
+           | Ok (Lane_addon_action_dispatch.Action_held _) | Error _ -> false) in
       untouched replacement request_id;
       untouched id "unrelated";
       detach clock fixture replacement);
     List.iter (fun () ->
       let before = Atomic.get fallback_failures in
       rejects "hot status cannot expose an unconfirmed terminal receipt"
-        (dispatch fixture Runtime.Action_status ["instance_id",str id;"request_id",str request_id]);
+        (dispatch fixture Lane_addon_operation.Action_status ["instance_id",str id;"request_id",str request_id]);
       check bool "status retries uncertainty publication, not package execution" true
         (Atomic.get fallback_failures > before);
       check string "failed fallback preserves the visible bytes for repair" visible (Fs_compat.load_file path);
@@ -1194,9 +1194,9 @@ let test_every_commit_announces_its_own_instance () = with_fixture (fun clock fi
     heard := [];
     commits := 0;
     let before = number "observation_seq" (inspect fixture instance) in
-    ignore (dispatch fixture Runtime.Observe ["instance_id", str instance] |> unwrap);
+    ignore (dispatch fixture Lane_addon_operation.Observe ["instance_id", str instance] |> unwrap);
     await clock (fun () -> number "observation_seq" (inspect fixture instance) > before);
-    ignore (dispatch fixture Runtime.Observe ["instance_id", str instance] |> unwrap);
+    ignore (dispatch fixture Lane_addon_operation.Observe ["instance_id", str instance] |> unwrap);
     await clock (fun () -> number "observation_seq" (inspect fixture instance) > before + 1);
     check int "every commit of the window has announced" !commits (List.length !heard);
     check bool "each names the instance" true (all_name_it ());

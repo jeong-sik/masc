@@ -121,12 +121,12 @@ let with_fixture_root f =
 
 let with_runtime ?(provider_headers = []) f =
   with_fixture_root @@ fun root ->
-  let previous_runtime = Runtime.For_testing.snapshot () in
+  let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
   let previous_startup = Runtime_startup_state.get () in
   Fun.protect
     ~finally:(fun () ->
       Registry.unpublish () |> require_ok "unpublish fixture registry";
-      Runtime.For_testing.restore previous_runtime;
+      Runtime_config_commit.For_testing.restore previous_runtime;
       Runtime_startup_state.set previous_startup)
     (fun () ->
        let load ~protocol ~endpoint ~stance =
@@ -162,7 +162,7 @@ let with_runtime ?(provider_headers = []) f =
 (* The frozen exact target for this binding, read through the resolver's own
    types so the wire and the typed preflight verdict are both visible. The
    slot declaration is the one the server builds at boot and on every config
-   commit ([Runtime.exact_output_targets]): the binding,
+   commit ([Runtime_exact_output_publication.exact_output_targets]): the binding,
    carrying the thinking support its model row declares. *)
 let projected_target (declared : Resolver.declared_target) =
   let snapshot =
@@ -258,7 +258,7 @@ let test_native_binding_cannot_load_the_effort_its_wire_lacks () =
        ~protocol:"ollama-http"
        ~endpoint:"https://ollama.com"
        ~stance:declared_effort);
-  match Runtime.load_list ~config_path:path with
+  match Runtime_config_load.load_list ~config_path:path with
   | Error
       (Runtime_config_error.Orders_refused
         [ Runtime_config_error.Step_refused

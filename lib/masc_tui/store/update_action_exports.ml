@@ -389,21 +389,21 @@ let copy_selected ~now (m : Model.t) =
                       match
                         Runtime_addons_store.selected_addon_catalog_entry m.runtime
                       with
-                      | Some (Wire_runtime.Catalog_package { manifest_path; _ }) ->
+                      | Some (Wire_lane_addon_packages.Catalog_package { manifest_path; _ }) ->
                           Some manifest_path
-                      | Some (Wire_runtime.Catalog_issue { path; _ }) ->
+                      | Some (Wire_lane_addon_packages.Catalog_issue { path; _ }) ->
                           Some path
                       | None -> None
                     else if m.nav.pane_index = 0 then
                       Option.map
-                        (fun (inst : Wire_runtime.addon_instance) ->
+                        (fun (inst : Wire_lane_addons.addon_instance) ->
                           inst.instance_id)
                         (Runtime_addons_store.selected_addon_instance m.runtime)
                     else (
                       match m.runtime.browser_right_focus with
                       | `Clients ->
                           Option.map
-                            (fun (cl : Wire_runtime.browser_client_row) ->
+                            (fun (cl : Wire_browser_lane.browser_client_row) ->
                               cl.client_id)
                             (Runtime_browser_store.selected_browser_client m.runtime)
                       | `Tabs -> (
@@ -411,7 +411,7 @@ let copy_selected ~now (m : Model.t) =
                           | Some tb -> Some tb.url
                           | None ->
                               Option.map
-                                (fun (cl : Wire_runtime.browser_client_row) ->
+                                (fun (cl : Wire_browser_lane.browser_client_row) ->
                                   cl.client_id)
                                 (Runtime_browser_store.selected_browser_client
                                    m.runtime)))
@@ -419,7 +419,7 @@ let copy_selected ~now (m : Model.t) =
                     match m.runtime.tools_subview with
                     | Runtime_state.Tools_catalog_tree ->
                         Option.map
-                          (fun (e : Wire_runtime.tool_catalog_entry) -> e.name)
+                          (fun (e : Wire_tool_catalog.tool_catalog_entry) -> e.name)
                           (Runtime_tools_store.selected_tool_catalog_entry m.runtime)
                     | Runtime_state.Tools_usage_calls ->
                         let slot = Runtime_tools_store.selected_tool_usage m.runtime in
@@ -448,7 +448,7 @@ let copy_selected ~now (m : Model.t) =
                                 m.runtime.selected_index
                             in
                             Option.map
-                              (fun (r : Wire_runtime.tool_quality_tool_row) ->
+                              (fun (r : Wire_tool_quality.tool_quality_tool_row) ->
                                 r.name)
                               (List.nth_opt tq.by_tool idx)
                         | None -> None)
@@ -456,29 +456,29 @@ let copy_selected ~now (m : Model.t) =
                         match m.runtime.pp_section with
                         | Runtime_state.Sec_prompts ->
                             Option.map
-                              (fun (p : Wire_runtime.prompt_item) -> p.key)
+                              (fun (p : Wire_prompts.prompt_item) -> p.key)
                               (Runtime_prompts_store.selected_prompt_item m.runtime)
                         | Runtime_state.Sec_presets ->
                             Option.map
-                              (fun (p : Wire_runtime.preset_manifest) ->
+                              (fun (p : Wire_presets.preset_manifest) ->
                                 p.name)
                               (Runtime_prompts_store.selected_preset_manifest
                                  m.runtime)
                         | Runtime_state.Sec_params ->
                             Option.map
-                              (fun (p : Wire_runtime.runtime_param_item) ->
+                              (fun (p : Wire_runtime_params.runtime_param_item) ->
                                 p.key)
                               (Runtime_prompts_store.selected_runtime_param
                                  m.runtime)
                         | Runtime_state.Sec_async_requests ->
                             Option.map
-                              (fun (r : Wire_runtime.async_request_row) ->
+                              (fun (r : Wire_async_requests.async_request_row) ->
                                 r.request_id)
                               (Runtime_prompts_store.selected_async_request
                                  m.runtime)))
                 | Nav.Runtime_connectors ->
                     Option.map
-                      (fun (c : Wire_runtime.connector_row) -> c.connector_id)
+                      (fun (c : Wire_connectors.connector_row) -> c.connector_id)
                       (Runtime_connectors_store.selected_connector m.runtime)
                 | Nav.Runtime_models -> None
                 | Nav.Runtime_efficiency_spend ->
@@ -487,7 +487,7 @@ let copy_selected ~now (m : Model.t) =
                       (Runtime_spend_store.selected_keeper_spend_row m.runtime)
                 | Nav.Runtime_job_runs ->
                     Option.map
-                      (fun (run : Wire_runtime.exact_lane_run) -> run.run_id)
+                      (fun (run : Wire_lane_runs.exact_lane_run) -> run.run_id)
                       (Runtime_lane_runs_store.selected_job_run m.runtime)))))
   in
   match text_opt with
@@ -794,7 +794,7 @@ let open_external ~now (m : Model.t) =
                     let url_opt =
                       Option.bind
                         (Runtime_browser_store.selected_browser_tab m.runtime)
-                        (fun (tb : Wire_runtime.browser_tab_row) ->
+                        (fun (tb : Wire_browser_lane.browser_tab_row) ->
                           extract_first_http_url tb.url)
                     in
                     open_url_or_notice url_opt

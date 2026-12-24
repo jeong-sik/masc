@@ -5,11 +5,11 @@ open Masc_tui_protocol
 
 type t
 val empty : t
-val catalog : t -> Wire_runtime.tools_dashboard_snapshot Observed.t
+val catalog : t -> Wire_tool_catalog.tools_dashboard_snapshot Observed.t
 (** The common catalog never contains a Keeper-specific projection. *)
 
-val surface : keeper:string -> t -> Wire_runtime.effective_keeper_surface Observed.t
-val current_surface : t -> Wire_runtime.effective_keeper_surface Observed.t
+val surface : keeper:string -> t -> Wire_tool_catalog.effective_keeper_surface Observed.t
+val current_surface : t -> Wire_tool_catalog.effective_keeper_surface Observed.t
 (** The slot held for local selection movement, without a fleet model. *)
 
 val invalidate : now:Clock.Mono.t -> t -> t
@@ -17,13 +17,13 @@ val select : keeper:string option -> t -> t
 val reserve : keeper:string option -> read:Observed.read -> t -> t
 
 val apply_snapshot :
-  observed_at:Clock.Mono.t -> Wire_runtime.tools_dashboard_snapshot -> t -> t
+  observed_at:Clock.Mono.t -> Wire_tool_catalog.tools_dashboard_snapshot -> t -> t
 (** Install a complete local observation, including its named Keeper. *)
 
 val receive :
   keeper:string option -> selected:string option ->
   started_at:Clock.Mono.t -> observed_at:Clock.Mono.t ->
-  (Wire_runtime.tools_dashboard_snapshot, Observed.failure * [ `Denied | `Failure ]) result ->
+  (Wire_tool_catalog.tools_dashboard_snapshot, Observed.failure * [ `Denied | `Failure ]) result ->
   t -> t
 (** Compare executor start times with both the outstanding and settled
     reads. Equal URLs coalesce, different URLs can overtake one another.

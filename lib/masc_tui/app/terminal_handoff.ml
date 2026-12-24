@@ -193,7 +193,7 @@ let execute_runtime_editor t ~epoch ~ko =
      && Atomic.compare_and_set t.Executor_state.runtime_editor_busy false true
   then begin
     let endpoint = Executor_state.current_endpoint t in
-    let path = Wire_runtime.runtime_config_raw_path in
+    let path = Wire_runtime_config.runtime_config_raw_path in
     let is_current () =
       not (Atomic.get t.Executor_state.closed)
       && Epoch.equal (Atomic.get t.Executor_state.stream_epoch) epoch
@@ -204,14 +204,14 @@ let execute_runtime_editor t ~epoch ~ko =
       if is_current () then runtime_editor_notice t ~epoch ?ack_scope label result
     in
     let error message = Error (Msg.Transport (Health.Other_io message)) in
-    let save (source : Wire_runtime.runtime_edit_source) text =
+    let save (source : Wire_runtime_config.runtime_edit_source) text =
       Fun.protect ~finally:release (fun () ->
         Eio.Fiber.yield ();
         if is_current () then begin
-          let body = Wire_runtime.encode_runtime_edit source ~text |> Yojson.Safe.to_string in
+          let body = Wire_runtime_config.encode_runtime_edit source ~text |> Yojson.Safe.to_string in
           let receipt =
             match Http_client.post_raw ~io:t.Executor_state.io ~clock:t.Executor_state.clock ~content_type:"application/json" ~body endpoint ~path with
-            | Ok raw -> Executor_http.decode_raw_json t ~decode:(Wire_runtime.decode_runtime_edit_commit ~path:source.path) raw
+            | Ok raw -> Executor_http.decode_raw_json t ~decode:(Wire_runtime_config.decode_runtime_edit_commit ~path:source.path) raw
             | Error failure -> Error (Executor_http.msg_error_of_http failure)
           in
           (* A conflict response contains the server source. Only the recovery
@@ -221,11 +221,11 @@ let execute_runtime_editor t ~epoch ~ko =
               (error (if ko then "Ctrl+E로 초안을 복구하세요." else "Press Ctrl+E to recover your draft."))
           in
           match receipt with
-          | Ok Wire_runtime.Durable ->
+          | Ok Wire_runtime_config.Durable ->
               Atomic.set t.Executor_state.runtime_editor_draft None;
               notify ~ack_scope:Msg.Ack_refresh_view
                 (Say.make ~ko:"런타임 설정을 저장했습니다" ~en:"Runtime configuration saved") (Ok ())
-          | Ok Wire_runtime.Durability_unconfirmed ->
+          | Ok Wire_runtime_config.Durability_unconfirmed ->
               notify (Say.make ~ko:"디스크 저장 미확인 · Ctrl+E로 확인" ~en:"Runtime durability unconfirmed · Check with Ctrl+E")
                 (error (if ko then "Ctrl+E로 서버 원문과 초안을 다시 확인하세요." else "Press Ctrl+E to compare the server source and your draft."))
           | Error (Msg.Workspace_mismatch _ as failure) ->
@@ -243,7 +243,7 @@ let execute_runtime_editor t ~epoch ~ko =
               recover (Say.make ~ko:"런타임 저장 결과 미확인 · Ctrl+E로 확인" ~en:"Runtime save unconfirmed · Check with Ctrl+E")
         end)
     in
-    let open_source (source : Wire_runtime.runtime_edit_source) allowed =
+    let open_source (source : Wire_runtime_config.runtime_edit_source) allowed =
       let submitted = ref false in
       Fun.protect ~finally:(fun () -> if not !submitted then release ()) (fun () ->
         if allowed && is_current () then begin
@@ -279,8 +279,8 @@ let execute_runtime_editor t ~epoch ~ko =
         Eio.Fiber.yield ();
         if is_current () then
           match Executor_http.fetch_and_decode_get_with_endpoint ~timeout_sec:Cmd.heavy_timeout_sec t endpoint
-                  ~path:Wire_runtime.runtime_config_raw_read_path
-                  ~decode:Wire_runtime.decode_runtime_config_raw_source with
+                  ~path:Wire_runtime_config.runtime_config_raw_read_path
+                  ~decode:Wire_runtime_config.decode_runtime_config_raw_source with
           | Error failure ->
               notify (Say.make ~ko:"런타임 원문 조회 실패" ~en:"Could not load runtime configuration") (Error failure)
           | Ok source when is_current () ->

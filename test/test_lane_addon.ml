@@ -10,7 +10,7 @@ module Runtime = struct
       | None -> Lane_addon_sources.Operator_configuration
       | Some keeper -> Lane_addon_sources.Keeper keeper) access in
     Lane_addon_runtime.dispatch ?caller ~access ~config ~operation args
-    |> Result.map_error Lane_addon_runtime.error_to_string
+    |> Result.map_error Lane_addon_operation.error_to_string
 end
 module Types = Lane_addon_types
 module Store = Lane_addon_store
@@ -237,17 +237,17 @@ max_reply_bytes = 4096
   path
 
 let dispatch config operation fields = Runtime.dispatch ~config ~operation (`Assoc fields)
-let inspect config = unwrap (dispatch config Runtime.Inspect [])
+let inspect config = unwrap (dispatch config Lane_addon_operation.Inspect [])
 let instance config id =
   inspect config |> member "instances" |> Yojson.Safe.Util.to_list
   |> List.find (fun value -> text "instance_id" value = id)
 let phase value = text "kind" (member "phase" value)
 let attach config dir mode =
-  unwrap (dispatch config Runtime.Attach ["manifest_path", `String (manifest dir mode);
+  unwrap (dispatch config Lane_addon_operation.Attach ["manifest_path", `String (manifest dir mode);
     "run_id", `String "world"; "binding", `Assoc ["sources", `List []]])
   |> text "instance_id"
-let detach config id = ignore (unwrap (dispatch config Runtime.Detach ["instance_id", `String id]))
-let detach_refused config id = match dispatch config Runtime.Detach ["instance_id", `String id] with
+let detach config id = ignore (unwrap (dispatch config Lane_addon_operation.Detach ["instance_id", `String id]))
+let detach_refused config id = match dispatch config Lane_addon_operation.Detach ["instance_id", `String id] with
   | Error _ -> ()
   | Ok _ -> fail "a Detach whose cleanup is refused must report the failure"
 let await clock predicate =
@@ -285,13 +285,13 @@ let with_fixture ?acquire ?observe_step ?(msx_worker=false) f =
           Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env)
             ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
               Runtime.For_testing.reset ();
-              Runtime.register_fleet_backend {snapshot=(fun ~config:_ ~caller:_ ~access:_ -> Ok (Masc.Lane_addon_broadcast_delivery.External_sender,[]));
+              Lane_addon_fleet_broadcast.register_fleet_backend {snapshot=(fun ~config:_ ~caller:_ ~access:_ -> Ok (Masc.Lane_addon_broadcast_delivery.External_sender,[]));
                 project=(fun ~config:_ ~sender_authority:_ ~delivery:_ ~recipient:_ -> Error "empty fixture fleet has no recipient")};
               let state, backend = make_backend ?observe_step () in
               let backend = match acquire with None -> backend | Some acquire -> {backend with acquire} in
               Runtime.For_testing.with_backend backend (fun () ->
-                let saved_runtime = Host_runtime.For_testing.snapshot () in
-                Fun.protect ~finally:(fun () -> Host_runtime.For_testing.restore saved_runtime) (fun () ->
+                let saved_runtime = Runtime_config_commit.For_testing.snapshot () in
+                Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved_runtime) (fun () ->
                   let path = Filename.concat dir "runtime-fixture.toml" in
                   write path (machine_runtime_config ~enabled:true);
                   ignore (unwrap (Host_runtime.init_default ~config_path:path));
@@ -305,7 +305,7 @@ let with_fixture ?acquire ?observe_step ?(msx_worker=false) f =
 let test_attach_uses_the_previewed_package () = with_fixture (fun _ _ config dir _ ->
   let path = manifest dir "good" in
   let attach_expected expected =
-    dispatch config Runtime.Attach ["manifest_path", `String path; "run_id", `String "world";
+    dispatch config Lane_addon_operation.Attach ["manifest_path", `String path; "run_id", `String "world";
       "expected_execution_revision", expected; "binding", `Assoc ["sources", `List []]] in
   let package = Lane_addon_manifest.load ~path
     |> Result.map_error Lane_addon_manifest.error_to_string |> unwrap in
@@ -330,7 +330,7 @@ let test_attach_and_its_refusal_are_logged () = with_fixture (fun _ _ config dir
       && member "event" entry.details = `String "attach") in
   let before = List.length (attach_entries ()) in
   let id = attach config dir "good" in
-  (match dispatch config Runtime.Attach
+  (match dispatch config Lane_addon_operation.Attach
      ["manifest_path", `String (Filename.concat dir "missing.toml");
       "run_id", `String "refused-run"; "binding", `Assoc []] with
    | Error (_ : string) -> ()
@@ -347,7 +347,7 @@ let test_attach_and_its_refusal_are_logged () = with_fixture (fun _ _ config dir
       check string "the rejected line keeps the run it was asked for" "refused-run"
         (text "run_id" rejected.details);
       check bool "the rejected line is a warning" true (rejected.level = Log.Warn);
-      ignore (unwrap (dispatch config Runtime.Observe ["instance_id", `String id]));
+      ignore (unwrap (dispatch config Lane_addon_operation.Observe ["instance_id", `String id]));
       check (list string) "an accepted Observe leaves one line naming its instance" [id]
         (Log.Ring.recent ~limit:Log.Ring.capacity ~module_filter:"LaneAddon" ~order:`Oldest_first ()
          |> List.filter_map (fun (entry : Log.Ring.entry) ->
@@ -370,13 +370,13 @@ let test_hang_error_coalescing_and_primary_progress () = with_fixture (fun env s
     "primary action completed" (Eio.Promise.await_exn primary);
   check Alcotest.int "blocked observation has not been released" 0
     (Option.value ~default:0 (Hashtbl.find_opt state.stops blocked));
-  List.iter (fun () -> ignore (unwrap (dispatch config Runtime.Observe
+  List.iter (fun () -> ignore (unwrap (dispatch config Lane_addon_operation.Observe
     ["instance_id", `String blocked]))) [();();()];
   check bool "coalesced notifications are visible" true
     (int "coalesced_wakes" (instance config blocked) >= 2);
   detach config blocked;
   await_phase clock config blocked "detached";
-  ignore (unwrap (dispatch config Runtime.Observe ["instance_id", `String good]));
+  ignore (unwrap (dispatch config Lane_addon_operation.Observe ["instance_id", `String good]));
   await clock (fun () -> int "observation_seq" (instance config good) >= 2);
   detach config good; detach config failed;
   await_phase clock config good "detached";
@@ -398,7 +398,7 @@ let test_start_and_cleanup_failures_remain_optional () = with_fixture (fun env _
        && String.starts_with ~prefix entry.message));
   (* Its worker fiber may still be closing the independent switch. *)
   await clock (fun () -> Result.is_error
-    (dispatch config Runtime.Observe ["instance_id", `String startup_error]));
+    (dispatch config Lane_addon_operation.Observe ["instance_id", `String startup_error]));
   let retry = attach config dir "stop-retry" in
   await clock (fun () -> int "observation_seq" (instance config retry) = 1);
   detach_refused config retry;
@@ -411,18 +411,18 @@ let attach_exporting config dir mode names =
   let original = In_channel.with_open_bin path In_channel.input_all in
   write path (original ^ "\n[world.tools]\nexport = "
     ^ Yojson.Safe.to_string (`List (List.map (fun name -> `String name) names)) ^ "\n");
-  unwrap (dispatch config Runtime.Attach ["manifest_path",`String path;
+  unwrap (dispatch config Lane_addon_operation.Attach ["manifest_path",`String path;
     "run_id",`String "world";"binding",`Assoc ["sources",`List []]]) |> text "instance_id"
 
 (* Whether a Keeper that opens a turn now misses tools that are still coming. *)
 let still_starting config =
-  Runtime.still_starting ~config ~access:(Lane_addon_sources.Keeper "reader")
+  Lane_addon_configuration_pass.still_starting ~config ~access:(Lane_addon_sources.Keeper "reader")
 
 (* A failed installation exports nothing, and the same read names it with its
    failure instead of leaving the callers to report that none exists. *)
 let test_a_failed_installation_is_read_as_unready () = with_fixture (fun env _ config dir state ->
   let clock = Eio.Stdenv.clock env in
-  let observed name = Runtime.observation_for_export ~config ~access:Lane_addon_sources.Unauthenticated ~name in
+  let observed name = Lane_addon_exports.observation_for_export ~config ~access:Lane_addon_sources.Unauthenticated ~name in
   let toolless = attach config dir "start-hang" in
   await clock (fun () -> Hashtbl.mem state.modes toolless);
   check bool "a starting installation that exports nothing has no tools to come" false (still_starting config);
@@ -432,8 +432,8 @@ let test_a_failed_installation_is_read_as_unready () = with_fixture (fun env _ c
   await clock (fun () -> Hashtbl.mem state.modes starting);
   check bool "a starting installation's observation is refused as starting, not failed" true
     (match observed "masc_msx_screen" with
-     | Error (Runtime.Unready_installations ({reason=Starting;_}, [])) -> true
-     | Error (Runtime.Unready_installations _ | Not_yet_observed _ | Ambiguous_installations _) | Ok _ -> false);
+     | Error (Lane_addon_exports.Unready_installations ({reason=Starting;_}, [])) -> true
+     | Error (Lane_addon_exports.Unready_installations _ | Not_yet_observed _ | Ambiguous_installations _) | Ok _ -> false);
   check bool "a starting installation's tools are still coming" true (still_starting config);
   detach config starting;
   await_phase clock config starting "detached";
@@ -443,9 +443,9 @@ let test_a_failed_installation_is_read_as_unready () = with_fixture (fun env _ c
   check bool "a failed installation's tools are not" false (still_starting config);
   check bool "a failed installation's observation is refused with its failure" true
     (match observed "masc_msx_step" with
-     | Error (Runtime.Unready_installations ({reason=Failed _;_}, [])) -> true
-     | Error (Runtime.Unready_installations _ | Not_yet_observed _ | Ambiguous_installations _) | Ok _ -> false);
-  let reading = Runtime.tool_export_snapshot ~config
+     | Error (Lane_addon_exports.Unready_installations ({reason=Failed _;_}, [])) -> true
+     | Error (Lane_addon_exports.Unready_installations _ | Not_yet_observed _ | Ambiguous_installations _) | Ok _ -> false);
+  let reading = Lane_addon_exports.tool_export_snapshot ~config
     ~access:Lane_addon_sources.Unauthenticated ~reserved:[] in
   check Alcotest.int "a failed installation exports nothing" 0 (List.length reading.exports);
   (match reading.unready with
@@ -460,16 +460,16 @@ let test_a_failed_installation_is_read_as_unready () = with_fixture (fun env _ c
   detach config id;
   await_unlisted clock config id;
   check bool "a detached installation is no longer unready" true
-    ((Runtime.tool_export_snapshot ~config
+    ((Lane_addon_exports.tool_export_snapshot ~config
       ~access:Lane_addon_sources.Unauthenticated ~reserved:[]).unready = []))
 
 (* Until the first configuration pass after a server start ends, a declared
    installation may have no entry to read. *)
 let test_tools_are_coming_until_the_first_pass_ends () = with_fixture (fun env sw config _ _ ->
   let clock = Eio.Stdenv.clock env in
-  Fs_compat.mkdir_p (Runtime.configuration_directory config);
+  Fs_compat.mkdir_p (Lane_addon_declaration_files.configuration_directory config);
   check bool "without configuration maintenance nothing is coming" false (still_starting config);
-  Runtime.start_configuration_service ~config ~sw ~clock;
+  Lane_addon_configuration_pass.start_configuration_service ~config ~sw ~clock;
   check bool "the first pass has not ended" true (still_starting config);
   await clock (fun () -> not (still_starting config)))
 
@@ -483,45 +483,45 @@ let test_a_failure_is_named_but_not_explained () =
   and unconfirmed = unready (Lifecycle.Cleanup_unconfirmed "socket directory is not private") in
   check string "a caller's text is the same whatever the failure"
     (Lane_addon_unready.message exited) (Lane_addon_unready.message unconfirmed);
-  let refusal unready = Runtime.Unready_installations (unready, []) in
+  let refusal unready = Lane_addon_exports.Unready_installations (unready, []) in
   check string "a caller's refusal is the same whatever the failure"
-    (Runtime.export_refusal_message (refusal exited)) (Runtime.export_refusal_message (refusal unconfirmed))
+    (Lane_addon_exports.export_refusal_message (refusal exited)) (Lane_addon_exports.export_refusal_message (refusal unconfirmed))
 
 (* A browser document source reads the browser installation it names, and only
    when that browser's readers include every reader of the consumer's output,
    the rule lane_output follows, so an operator-only browser's page never lands
    in output a Keeper can read. *)
 let test_a_document_source_reads_only_its_named_browser_that_covers_its_output () =
-  let module T = Runtime.For_testing in
+  let module T = Lane_addon_browser_service in
   let module O = Lane_addon_tool_request_owner in
   let choose ?(named="browser") ?(shared_storage=false) visibility candidate =
     T.choose_document_service ~shared_storage ~visibility ~installation_id:named candidate in
   let browser ?(installation=O.Configuration "browser") visibility = Some ("browser", installation, visibility) in
   check bool "a shared browser serves a shared consumer" true
-    (choose T.Shared (browser T.Shared) = T.Document_service "browser");
+    (choose Lane_addon_visibility.Shared (browser Lane_addon_visibility.Shared) = T.Document_service "browser");
   check bool "an operator-only browser does not serve a shared consumer" true
-    (choose T.Shared (browser T.Operator_only) = T.Browser_narrower_than_consumer);
+    (choose Lane_addon_visibility.Shared (browser Lane_addon_visibility.Operator_only) = T.Browser_narrower_than_consumer);
   check bool "a Keeper's browser does not serve a shared consumer" true
-    (choose T.Shared (browser (T.Keeper_only "a")) = T.Browser_narrower_than_consumer);
+    (choose Lane_addon_visibility.Shared (browser (Lane_addon_visibility.Keeper_only "a")) = T.Browser_narrower_than_consumer);
   check bool "an operator-only browser serves an operator-only consumer" true
-    (choose T.Operator_only (browser T.Operator_only) = T.Document_service "browser");
+    (choose Lane_addon_visibility.Operator_only (browser Lane_addon_visibility.Operator_only) = T.Document_service "browser");
   check bool "a storage worker cannot take a Keeper browser as an input" true
-    (choose ~shared_storage:true T.Operator_only (browser (T.Keeper_only "a")) = T.Browser_narrower_than_consumer);
+    (choose ~shared_storage:true Lane_addon_visibility.Operator_only (browser (Lane_addon_visibility.Keeper_only "a")) = T.Browser_narrower_than_consumer);
   check bool "a storage worker can read an operator browser" true
-    (choose ~shared_storage:true T.Operator_only (browser T.Operator_only) = T.Document_service "browser");
+    (choose ~shared_storage:true Lane_addon_visibility.Operator_only (browser Lane_addon_visibility.Operator_only) = T.Document_service "browser");
   check bool "another Keeper's browser does not serve a Keeper's consumer" true
-    (choose (T.Keeper_only "a") (browser (T.Keeper_only "b")) = T.Browser_narrower_than_consumer);
+    (choose (Lane_addon_visibility.Keeper_only "a") (browser (Lane_addon_visibility.Keeper_only "b")) = T.Browser_narrower_than_consumer);
   check bool "a browser of another declaration is not read for the named one" true
-    (choose ~named:"browser-b" T.Shared (browser T.Shared) = T.Another_installation_serves);
+    (choose ~named:"browser-b" Lane_addon_visibility.Shared (browser Lane_addon_visibility.Shared) = T.Another_installation_serves);
   check bool "a manual attach is never the named declaration" true
-    (choose T.Shared (browser ~installation:(O.Manual "browser") T.Shared) = T.Another_installation_serves);
-  check bool "no browser is no browser" true (choose T.Shared None = T.No_browser_service)
+    (choose Lane_addon_visibility.Shared (browser ~installation:(O.Manual "browser") Lane_addon_visibility.Shared) = T.Another_installation_serves);
+  check bool "no browser is no browser" true (choose Lane_addon_visibility.Shared None = T.No_browser_service)
 
 (* A document read goes to the service of
    its route's source, and a client of a live source two services serve is not
    read, since a client does not say which of them it came from. *)
 let test_a_document_read_goes_to_the_service_of_its_source () =
-  let module T = Runtime.For_testing in
+  let module T = Lane_addon_browser_service in
   let module B = Browser_lane in
   let client n = match B.client_id_of_string (Printf.sprintf "0c000000-0000-4000-8000-%012d" n) with
     | Ok id -> id | Error detail -> fail detail in
@@ -543,8 +543,8 @@ let test_a_document_read_goes_to_the_service_of_its_source () =
     | "ego" -> Lane_addon_tool_request_owner.Configuration "browser-a"
     | _ -> Lane_addon_tool_request_owner.Configuration "browser-b" in
   let source ~named client = match read all (route client) with
-    | Ok service -> T.choose_document_service ~shared_storage:false ~visibility:T.Shared ~installation_id:named
-        (Option.map (fun name -> name, declared name, T.Shared) service)
+    | Ok service -> T.choose_document_service ~shared_storage:false ~visibility:Lane_addon_visibility.Shared ~installation_id:named
+        (Option.map (fun name -> name, declared name, Lane_addon_visibility.Shared) service)
     | Error detail -> fail detail in
   check bool "the named browser of two is read" true
     (source ~named:"browser-b" second = T.Document_service "second ego");
@@ -574,15 +574,15 @@ let test_a_failed_dos_installation_is_named_and_not_released () = with_fixture (
   let pass = Machine_controller_contract.(dos_tool_name Dos_pass) in
   let id = attach_exporting config dir "start-error" [pass] in
   await_phase clock config id "failed";
-  let unready = match (Runtime.tool_export_snapshot ~config
+  let unready = match (Lane_addon_exports.tool_export_snapshot ~config
       ~access:Lane_addon_sources.Unauthenticated ~reserved:[]).unready with
     | [unready] -> unready
     | [] | _ :: _ :: _ -> fail "exactly the failed installation must be unready" in
   (match Machine_addon_host.call_shared ~principal:(Lane_addon_call_context.Host_actor "operator")
       ~config ~name:pass ~arguments:(`Assoc []) with
-   | Error (Runtime.Unavailable detail) ->
+   | Error (Lane_addon_exports.Unavailable detail) ->
        check string "a shared call names the failed installation" (Lane_addon_unready.message unready) detail
-   | Ok _ | Error (Runtime.Outcome_unknown _ | Runtime.Host_refusal _) ->
+   | Ok _ | Error (Lane_addon_exports.Outcome_unknown _ | Lane_addon_exports.Host_refusal _) ->
        fail "a shared call to a failed installation must be unavailable");
   let events = Machine_addon_host.dos_event_batch ~author:"operator" in
   let released = Fun.protect ~finally:(fun () -> Machine_addon_events.ready events) (fun () ->
@@ -590,10 +590,10 @@ let test_a_failed_dos_installation_is_named_and_not_released () = with_fixture (
       ~reason:Machine_controller_contract.No_credential) in
   Machine_addon_events.drain ();
   (match released with
-   | Error (Runtime.Unavailable detail) ->
+   | Error (Lane_addon_exports.Unavailable detail) ->
        check string "the release names the failed installation" (Lane_addon_unready.message unready) detail
    | Ok None | Ok (Some _) -> fail "a failed DOS installation must not report a released controller"
-   | Error (Runtime.Outcome_unknown _ | Runtime.Host_refusal _) ->
+   | Error (Lane_addon_exports.Outcome_unknown _ | Lane_addon_exports.Host_refusal _) ->
        fail "a release refused before any call is unavailable");
   detach config id;
   await_unlisted clock config id;
@@ -616,7 +616,7 @@ let test_detach_waits_for_a_start_that_fails_under_it () =
     let id = attach config dir "start-gated" in
     await clock (fun () -> Hashtbl.mem state.modes id);
     let outcome = Eio.Fiber.fork_promise ~sw (fun () ->
-      dispatch config Runtime.Detach ["instance_id", `String id]) in
+      dispatch config Lane_addon_operation.Detach ["instance_id", `String id]) in
     Eio.Promise.resolve (snd state.start_gate) ();
     await_phase clock config id "failed";
     Eio.Time.sleep clock 0.05;
@@ -647,7 +647,7 @@ let test_a_cleanup_that_is_cut_short_can_run_again () =
       Eio.Switch.run (fun owner ->
         Eio_context.set_switch owner;
         Eio.Fiber.fork ~sw:owner (fun () ->
-          ignore (dispatch config Runtime.Detach ["instance_id", `String id]));
+          ignore (dispatch config Lane_addon_operation.Detach ["instance_id", `String id]));
         await clock (fun () -> Hashtbl.find_opt state.stops id = Some 1);
         Eio.Switch.fail owner Cleanup_cut_short);
       false
@@ -692,7 +692,7 @@ let test_evidence_is_optional_retained_and_delivery_is_only_acceptance () =
     let selected = inspect config |> member "rows" |> Yojson.Safe.Util.to_list |> List.hd
       |> text "id" in
     let args = ["instance_id", `String id; "row_ids", `List [`String selected]] in
-    let frozen = unwrap (dispatch config Runtime.Evidence args) in
+    let frozen = unwrap (dispatch config Lane_addon_operation.Evidence args) in
     check string "preservation receipt identifies its worker" id (text "instance_id" frozen);
     check bool "preservation receipt identifies its exact row selection" true
       (member "row_ids" frozen = `List [`String selected]);
@@ -705,9 +705,9 @@ let test_evidence_is_optional_retained_and_delivery_is_only_acceptance () =
     check bool "raw source bytes retained" true
       (bundle |> member "observations" |> Yojson.Safe.Util.to_list <> []);
     (* Merely selecting or ignoring evidence creates no confirmation gate. *)
-    ignore (unwrap (dispatch config Runtime.Observe ["instance_id", `String id]));
+    ignore (unwrap (dispatch config Lane_addon_operation.Observe ["instance_id", `String id]));
     await clock (fun () -> int "observation_seq" (instance config id) = 2);
-    let unavailable = unwrap (Runtime.dispatch ~caller:"operator" ~config ~operation:Runtime.Evidence
+    let unavailable = unwrap (Runtime.dispatch ~caller:"operator" ~config ~operation:Lane_addon_operation.Evidence
       (`Assoc (("keeper_name", `String "keeper") :: args))) in
     check string "unavailable delivery stays explicit" "failed"
       (unavailable |> member "delivery" |> text "status");
@@ -716,10 +716,10 @@ let test_evidence_is_optional_retained_and_delivery_is_only_acceptance () =
     check bool "failed delivery retains evidence" true
       (Sys.file_exists (unavailable |> member "evidence" |> text "path"));
     let delivered = ref [] in
-    Runtime.register_delivery_handler (fun ~config:_ ~caller ~keeper_caller:_ ~keeper_name ~prompt ->
+    Lane_addon_runtime.register_delivery_handler (fun ~config:_ ~caller ~keeper_caller:_ ~keeper_name ~prompt ->
       delivered := (caller, Keeper_id.Keeper_name.to_string keeper_name, prompt) :: !delivered;
       Ok (`Assoc ["request_id", `String "keeper-request"; "status", `String "deferred"]));
-    let accepted = unwrap (Runtime.dispatch ~caller:"operator" ~config ~operation:Runtime.Evidence
+    let accepted = unwrap (Runtime.dispatch ~caller:"operator" ~config ~operation:Lane_addon_operation.Evidence
       (`Assoc (("keeper_name", `String "keeper") :: args))) in
     check Alcotest.int "one explicitly requested delivery" 1 (List.length !delivered);
     check string "accepted delivery identifies its actual destination" "keeper"
@@ -744,14 +744,14 @@ let test_evidence_is_optional_retained_and_delivery_is_only_acceptance () =
     detach config id; await_phase clock config id "detached";
     await clock (fun () ->
       inspect config |> member "rows" |> Yojson.Safe.Util.to_list = []);
-    let historical_slice = unwrap (dispatch config Runtime.Slice []) in
+    let historical_slice = unwrap (dispatch config Lane_addon_operation.Slice []) in
     check bool "detached rows leave active memory but remain queryable" true
       (historical_slice |> member "rows" |> Yojson.Safe.Util.to_list
        |> List.exists (fun row -> text "id" row = selected));
     let captured = instance config id in
     Runtime.For_testing.reset ();
     check string "confirmed detach survives process restart" "detached" (phase (instance config id));
-    let retained = unwrap (dispatch config Runtime.Evidence args) in
+    let retained = unwrap (dispatch config Lane_addon_operation.Evidence args) in
     check bool "historical evidence can still be opened" true
       (Sys.file_exists (retained |> member "evidence" |> text "path"));
     (* Replay a persisted running binding to model a host restart. No live
@@ -807,40 +807,40 @@ let test_request_refusals_preserve_runtime_failure_distinction () =
     let dispatch operation fields = Lane_addon_runtime.dispatch
       ~access:Lane_addon_sources.Operator_configuration ~config ~operation (`Assoc fields) in
     let rejected label = function
-      | Error (Lane_addon_runtime.Request_rejected _) -> ()
-      | Error (Lane_addon_runtime.Policy_rejected detail) ->
+      | Error (Lane_addon_operation.Request_rejected _) -> ()
+      | Error (Lane_addon_operation.Policy_rejected detail) ->
           failf "%s became policy rejection: %s" label detail
       | Error (Runtime_failed detail) -> failf "%s became runtime failure: %s" label detail
       | Ok _ -> failf "%s was accepted" label in
-    rejected "missing active instance" (dispatch Runtime.Observe ["instance_id", `String "absent"]);
-    rejected "missing retained instance" (dispatch Runtime.Detach ["instance_id", `String "absent"]);
-    rejected "missing evidence instance" (dispatch Runtime.Evidence
+    rejected "missing active instance" (dispatch Lane_addon_operation.Observe ["instance_id", `String "absent"]);
+    rejected "missing retained instance" (dispatch Lane_addon_operation.Detach ["instance_id", `String "absent"]);
+    rejected "missing evidence instance" (dispatch Lane_addon_operation.Evidence
       ["instance_id", `String "absent"; "row_ids", `List []]);
-    rejected "missing action request" (dispatch Runtime.Action_status
+    rejected "missing action request" (dispatch Lane_addon_operation.Action_status
       ["instance_id", `String "absent"; "request_id", `String "absent"]);
-    rejected "missing manifest" (dispatch Runtime.Attach
+    rejected "missing manifest" (dispatch Lane_addon_operation.Attach
       ["manifest_path", `String (Filename.concat dir "missing.toml");
        "run_id", `String "fixture-run"; "binding", `Assoc []]);
-    rejected "missing action fields" (dispatch Runtime.Act []);
+    rejected "missing action fields" (dispatch Lane_addon_operation.Act []);
     let action_fields = ["instance_id", `String "absent";
       "expected_incarnation", `String "absent"; "request_id", `String "request";
       "action", `Assoc []] in
     rejected "missing action target" (Lane_addon_runtime.dispatch ~caller:"fixture-caller"
       ~access:(Lane_addon_sources.Keeper "fixture-caller")
-      ~config ~operation:Runtime.Act (`Assoc action_fields));
-    rejected "invalid slice timestamp" (dispatch Runtime.Slice ["since", `String "bad"]);
-    rejected "reversed slice range" (dispatch Runtime.Slice ["since", `Int 2; "until", `Int 1]);
+      ~config ~operation:Lane_addon_operation.Act (`Assoc action_fields));
+    rejected "invalid slice timestamp" (dispatch Lane_addon_operation.Slice ["since", `String "bad"]);
+    rejected "reversed slice range" (dispatch Lane_addon_operation.Slice ["since", `Int 2; "until", `Int 1]);
     let root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
     Fs_compat.mkdir_p root;
     write (Filename.concat root "bindings") "a file cannot be a binding directory";
     let runtime_failed = function
-      | Error (Lane_addon_runtime.Runtime_failed _) -> ()
-      | Error (Lane_addon_runtime.Policy_rejected detail) ->
+      | Error (Lane_addon_operation.Runtime_failed _) -> ()
+      | Error (Lane_addon_operation.Policy_rejected detail) ->
           failf "unreadable store became policy rejection: %s" detail
       | Error (Request_rejected detail) -> failf "unreadable store became input refusal: %s" detail
       | Ok _ -> fail "unreadable store was accepted" in
-    runtime_failed (dispatch Runtime.Detach ["instance_id", `String "absent"]);
-    runtime_failed (dispatch Runtime.Slice []))
+    runtime_failed (dispatch Lane_addon_operation.Detach ["instance_id", `String "absent"]);
+    runtime_failed (dispatch Lane_addon_operation.Slice []))
 
 let test_unreadable_retained_bindings_are_isolated () = with_fixture (fun env _ config dir _ ->
   let id = attach config dir "good" in
@@ -870,16 +870,16 @@ let test_unreadable_retained_bindings_are_isolated () = with_fixture (fun env _ 
     (inspect config |> member "instances" |> Yojson.Safe.Util.to_list |> List.length);
   List.iter (fun retained_id ->
     check bool "an unreadable record authorizes no read, even the operator's" true
-      (Result.is_error (Runtime.authorize_retained_read ~bindings:records
+      (Result.is_error (Lane_addon_retained_binding.authorize_retained_read ~bindings:records
         ~access:Lane_addon_sources.Operator_configuration (record retained_id)));
     check bool "an unreadable record cannot be requested directly" true
-      (Result.is_error (Runtime.dispatch ~config ~operation:Runtime.Inspect
+      (Result.is_error (Runtime.dispatch ~config ~operation:Lane_addon_operation.Inspect
         (`Assoc ["instance_id",`String retained_id])))) unreadable_ids;
   check bool "the live record keeps its own read authority" true
-    (Result.is_ok (Runtime.authorize_retained_read ~bindings:records
+    (Result.is_ok (Lane_addon_retained_binding.authorize_retained_read ~bindings:records
       ~access:Lane_addon_sources.Unauthenticated (record id)));
   let refusal access instance_id =
-    match Runtime.dispatch ~config ~access ~operation:Runtime.Inspect
+    match Runtime.dispatch ~config ~access ~operation:Lane_addon_operation.Inspect
       (`Assoc ["instance_id", `String instance_id]) with
     | Error message -> message
     | Ok _ -> fail "an unreadable or absent instance is refused" in
@@ -892,7 +892,7 @@ let test_unreadable_retained_bindings_are_isolated () = with_fixture (fun env _ 
       (refusal Lane_addon_sources.Operator_configuration retained_id
        <> refusal Lane_addon_sources.Operator_configuration "absent-instance")) unreadable_ids;
   let slice_refusal access instance_id =
-    match Runtime.dispatch ~config ~access ~operation:Runtime.Slice
+    match Runtime.dispatch ~config ~access ~operation:Lane_addon_operation.Slice
       (`Assoc ["instance_id", `String instance_id]) with
     | Error message -> message
     | Ok _ -> fail "an unreadable or absent instance has no slice" in
@@ -903,7 +903,7 @@ let test_unreadable_retained_bindings_are_isolated () = with_fixture (fun env _ 
     check bool "the operator's slice says the record is unreadable" true
       (slice_refusal Lane_addon_sources.Operator_configuration retained_id
        <> slice_refusal Lane_addon_sources.Operator_configuration "absent-instance")) unreadable_ids;
-  let slice access = unwrap (Runtime.dispatch ~config ~access ~operation:Runtime.Slice (`Assoc [])) in
+  let slice access = unwrap (Runtime.dispatch ~config ~access ~operation:Lane_addon_operation.Slice (`Assoc [])) in
   let coverage_sources access =
     slice access |> member "coverage" |> Yojson.Safe.Util.to_list |> List.map (text "source_id") in
   List.iter (fun retained_id ->
@@ -931,12 +931,12 @@ binding_schema = '''{"type":"object","properties":{"sources":{"type":"array","it
 |});
     let attach_binding binding = Lane_addon_runtime.dispatch
       ~access:Lane_addon_sources.Operator_configuration ~config
-      ~operation:Runtime.Attach (`Assoc ["manifest_path",`String path;
+      ~operation:Lane_addon_operation.Attach (`Assoc ["manifest_path",`String path;
         "run_id",`String "binding-run";"binding",`Assoc binding]) in
     List.iter (fun binding ->
       (match attach_binding binding with
-       | Error (Lane_addon_runtime.Request_rejected _) -> ()
-       | Error (Lane_addon_runtime.Policy_rejected detail) ->
+       | Error (Lane_addon_operation.Request_rejected _) -> ()
+       | Error (Lane_addon_operation.Policy_rejected detail) ->
            failf "invalid binding became policy rejection: %s" detail
        | Error (Runtime_failed detail) -> failf "invalid binding became runtime failure: %s" detail
        | Ok _ -> fail "direct attach bypassed the package binding schema");
@@ -946,7 +946,7 @@ binding_schema = '''{"type":"object","properties":{"sources":{"type":"array","it
       [["sources",`List []]; ["sources",`List [];"limit",`Int 0];
        ["sources",`List [];"limit",`String "2"]];
     let accepted = attach_binding ["sources",`List [];"limit",`Int 2]
-      |> Result.map_error Lane_addon_runtime.error_to_string |> unwrap in
+      |> Result.map_error Lane_addon_operation.error_to_string |> unwrap in
     let id = text "instance_id" accepted in
     let clock = Eio.Stdenv.clock env in
     await clock (fun () -> Hashtbl.mem state.modes id);
@@ -958,12 +958,12 @@ binding_schema = '''{"type":"object","properties":{"sources":{"type":"array","it
 let test_direct_attach_looks_for_the_image_first () =
   with_fixture (fun env _sw config dir state ->
     let attach_missing () = Lane_addon_runtime.dispatch
-      ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Runtime.Attach
+      ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Attach
       (`Assoc ["manifest_path", `String (manifest dir "image-missing");
                "run_id", `String "world"; "binding", `Assoc ["sources", `List []]]) in
     (match attach_missing () with
-     | Error (Lane_addon_runtime.Runtime_failed _) -> ()
-     | Error (Lane_addon_runtime.Policy_rejected detail) ->
+     | Error (Lane_addon_operation.Runtime_failed _) -> ()
+     | Error (Lane_addon_operation.Policy_rejected detail) ->
          failf "a missing image is not a policy rejection: %s" detail
      | Error (Request_rejected detail) -> failf "a missing image is not a rejected request: %s" detail
      | Ok _ -> fail "direct attach created an instance although the image is missing");
@@ -988,25 +988,25 @@ let test_file_activity_preserves_explicit_observation () =
       "cursor",`String cursor;"complete",`Bool true;"detail",`Null;"observations",`List []] in
     let replace cursor = write source_path (Yojson.Safe.to_string (snapshot cursor)) in
     replace "first";
-    let file_id = unwrap (dispatch config Runtime.Attach
+    let file_id = unwrap (dispatch config Lane_addon_operation.Attach
       ["manifest_path",`String (manifest ~refresh_policy:"source_changes" dir "file-observer");"run_id",`String "files";
        "binding",`Assoc ["sources",`List [`Assoc ["source_id",`String "file";
          "kind",`String "snapshot_file";"path",`String source_path]]]]) |> text "instance_id" in
     let owned_id = attach config dir "owned-observer" in
-    let stateful_id = unwrap (dispatch config Runtime.Attach
+    let stateful_id = unwrap (dispatch config Lane_addon_operation.Attach
       ["manifest_path",`String (manifest dir "stateful-file-observer");"run_id",`String "files";
        "binding",`Assoc ["sources",`List [`Assoc ["source_id",`String "file";
          "kind",`String "snapshot_file";"path",`String source_path]]]]) |> text "instance_id" in
     let sequence id = int "observation_seq" (instance config id) in
     await clock (fun () -> sequence file_id=1 && sequence owned_id=1 && sequence stateful_id=1);
-    let refresh () = Runtime.notify_activity ~config ~activity:Lane_addon_sources.Tool_completed in
+    let refresh () = Lane_addon_instance.notify_activity ~config ~activity:Lane_addon_sources.Tool_completed in
     refresh ();
     await clock (fun () -> int "unchanged_source_refreshes" (instance config file_id)=1 && sequence stateful_id=2);
     check Alcotest.int "unchanged capture adds no retained output" 1 (sequence file_id);
     check Alcotest.int "unrelated tool completion does not sample an owned environment" 1 (sequence owned_id);
     check Alcotest.int "default file observer still receives equal captures" 2 (sequence stateful_id);
     refresh ();
-    ignore (unwrap (dispatch config Runtime.Observe ["instance_id",`String file_id]));
+    ignore (unwrap (dispatch config Lane_addon_operation.Observe ["instance_id",`String file_id]));
     await clock (fun () -> sequence file_id=2);
     replace "second";
     refresh ();
@@ -1045,13 +1045,13 @@ let test_capture_cannot_rewrite_detach_failure () =
     let clock = Eio.Stdenv.clock env in
     let source_path = Filename.concat dir "source.json" in
     write source_path {|{"source_id":"file","incarnation":"export","cursor":"1","complete":true,"detail":null,"observations":[]}|};
-    let id = unwrap (dispatch config Runtime.Attach
+    let id = unwrap (dispatch config Lane_addon_operation.Attach
       ["manifest_path",`String (manifest ~refresh_policy:"source_changes" dir "stop-retry");
        "run_id",`String "files";"binding",`Assoc ["sources",`List [`Assoc
          ["source_id",`String "file";"kind",`String "snapshot_file";"path",`String source_path]]]])
       |> text "instance_id" in
     await clock (fun () -> int "observation_seq" (instance config id)=1);
-    Runtime.notify_activity ~config ~activity:Lane_addon_sources.Tool_completed;
+    Lane_addon_instance.notify_activity ~config ~activity:Lane_addon_sources.Tool_completed;
     Eio.Promise.await entered;
     detach_refused config id;
     await_phase clock config id "failed";
@@ -1065,7 +1065,7 @@ let test_capture_cannot_rewrite_detach_failure () =
 (* An observer bound to the workspace machine. The fake backend's capture
    answers without reading the machine; only the wake path is under test. *)
 let attach_machine_watcher config dir =
-  unwrap (dispatch config Runtime.Attach
+  unwrap (dispatch config Lane_addon_operation.Attach
     ["manifest_path",`String (manifest dir "machine-observer");"run_id",`String "machine";
      "binding",`Assoc ["sources",`List [`Assoc
        ["kind",`String "msx_capture";"source_id",`String "machine"]]]])
@@ -1102,7 +1102,7 @@ let check_no_extra_machine_wake config id =
 
 let await_machine_publication clock config =
   await clock (fun () ->
-    match Runtime.observation_for_export ~config
+    match Lane_addon_exports.observation_for_export ~config
         ~access:Lane_addon_sources.Operator_configuration ~name:"masc_msx_screen" with
     | Ok (Some reading) -> not reading.refreshing
     | Ok None | Error _ -> false)
@@ -1229,7 +1229,7 @@ let test_activity_from_another_domain_reaches_the_owner () =
     let caller_owned_root =
       Eio.Domain_manager.run (Eio.Stdenv.domain_mgr env) (fun () ->
         let owned = Eio_context.root_switch_on_current_domain () in
-        Runtime.notify_activity ~config ~activity:(Lane_addon_sources.Machine_changed Masc.Machine_lane.Msx);
+        Lane_addon_instance.notify_activity ~config ~activity:(Lane_addon_sources.Machine_changed Masc.Machine_lane.Msx);
         owned) in
     check bool "the notification came from off the owner domain" false caller_owned_root;
     await clock (fun () -> sequence () = 2);
@@ -1271,7 +1271,7 @@ identity={kind="keeper",keeper=%S}
 output_id="received"
 secret_name="signing"
 |} package keeper);
-  ignore (unwrap (Runtime.reconcile_configuration ~config ~directory));
+  ignore (unwrap (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory));
   `Assoc ["sources",`List [`Assoc ["source_id",`String "inbox";"kind",`String "lane_output";
     "installation_id",`String "inbox";"selection",`String "latest_completed"]]]
 
@@ -1284,13 +1284,13 @@ let test_mcp_attribution_does_not_authorize_private_lane () =
     let meta_path = Keeper_types_profile.keeper_meta_path config owner in
     Fs_compat.mkdir_p (Filename.dirname meta_path);
     Fs_compat.save_file meta_path (Yojson.Safe.to_string (Keeper_meta_json.meta_to_json meta));
-    let id = unwrap (Runtime.dispatch ~caller:owner ~config ~operation:Runtime.Attach
+    let id = unwrap (Runtime.dispatch ~caller:owner ~config ~operation:Lane_addon_operation.Attach
       (`Assoc ["manifest_path",`String (manifest dir "good");"run_id",`String "world";
         "binding",private_source config dir owner])) |> text "instance_id" in
     let clock = Eio.Stdenv.clock env in
     await clock (fun () -> int "observation_seq" (instance config id) = 1);
     let owner_view = unwrap (Runtime.dispatch ~caller:owner ~config
-      ~operation:Runtime.Inspect (`Assoc ["instance_id",`String id])) in
+      ~operation:Lane_addon_operation.Inspect (`Assoc ["instance_id",`String id])) in
     let row_id = member "rows" owner_view |> Yojson.Safe.Util.to_list
       |> List.hd |> text "id" in
     let state = Mcp_server_eio.For_testing.create_state ~base_path:config.base_path () in
@@ -1331,16 +1331,16 @@ let test_mcp_attribution_does_not_authorize_private_lane () =
 let test_private_reads_survive_retirement () = with_fixture (fun env _sw config dir _state ->
   let owner = "private-owner" and foreign = "private-reader" in
   let call caller operation fields = Runtime.dispatch ~caller ~config ~operation (`Assoc fields) in
-  let id = unwrap (call owner Runtime.Attach ["manifest_path",`String (manifest dir "good");
+  let id = unwrap (call owner Lane_addon_operation.Attach ["manifest_path",`String (manifest dir "good");
     "run_id",`String "world";"binding",private_source config dir owner])
     |> text "instance_id" in
   let clock = Eio.Stdenv.clock env in
   await clock (fun () -> int "observation_seq" (instance config id) = 1);
-  let view = unwrap (call owner Runtime.Inspect ["instance_id",`String id]) in
+  let view = unwrap (call owner Lane_addon_operation.Inspect ["instance_id",`String id]) in
   let row_id = member "rows" view |> Yojson.Safe.Util.to_list |> List.hd |> text "id" in
   let lane_id = member "rows" view |> Yojson.Safe.Util.to_list |> List.hd |> text "lane_id" in
   let package_lane = String.sub lane_id (String.length id + 1) (String.length lane_id - String.length id - 1) in
-  let slice_of caller lane = call caller Runtime.Slice ["lane_id",`String lane] in
+  let slice_of caller lane = call caller Lane_addon_operation.Slice ["lane_id",`String lane] in
   check (Alcotest.list string) "a lane named as its row carries it answers that row" [row_id]
     (unwrap (slice_of owner lane_id) |> member "rows" |> Yojson.Safe.Util.to_list |> List.map (text "id"));
   check bool "the package's own lane name is refused" true (Result.is_error (slice_of owner package_lane));
@@ -1349,15 +1349,15 @@ let test_private_reads_survive_retirement () = with_fixture (fun env _sw config 
     (match slice_of owner "outputs/producer/count" with
      | Error message -> String.ends_with ~suffix:"as a row carries it" message
      | Ok _ -> false);
-  let slice_instance caller instance = call caller Runtime.Slice ["instance_id",`String instance] in
+  let slice_instance caller instance = call caller Lane_addon_operation.Slice ["instance_id",`String instance] in
   check (Alcotest.list string) "an instance answers its rows" [row_id]
     (unwrap (slice_instance owner id) |> member "rows" |> Yojson.Safe.Util.to_list |> List.map (text "id"));
   check bool "another Keeper's instance is refused in the words of an absent one" true
     (match slice_instance foreign id, slice_instance owner "absent-instance" with
      | Error hidden, Error absent -> hidden = absent
      | (Ok _ | Error _), (Ok _ | Error _) -> false);
-  let unverified = Lane_addon_runtime.dispatch ~caller:owner ~config ~operation:Runtime.Inspect (`Assoc [])
-    |> Result.map_error Lane_addon_runtime.error_to_string |> unwrap in
+  let unverified = Lane_addon_runtime.dispatch ~caller:owner ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
+    |> Result.map_error Lane_addon_operation.error_to_string |> unwrap in
   check Alcotest.int "bare caller attribution never grants private access" 0
     (member "instances" unverified |> Yojson.Safe.Util.to_list |> List.length);
   let tool access name fields =
@@ -1377,28 +1377,28 @@ let test_private_reads_survive_retirement () = with_fixture (fun env _sw config 
     | Error detail -> check string "uniform exact-instance denial" "Lane instance is unavailable to this caller" detail
     | Ok _ -> fail "foreign Keeper accessed private instance" in
   List.iter (fun operation -> denied operation ["instance_id",`String id])
-    [Runtime.Inspect;Runtime.Observe;Runtime.Detach;Runtime.Act;Runtime.Action_status];
-  denied Runtime.Evidence ["instance_id",`String id;"row_ids",`List [`String row_id]];
-  let public = unwrap (call foreign Runtime.Inspect []) in
+    [Lane_addon_operation.Inspect;Lane_addon_operation.Observe;Lane_addon_operation.Detach;Lane_addon_operation.Act;Lane_addon_operation.Action_status];
+  denied Lane_addon_operation.Evidence ["instance_id",`String id;"row_ids",`List [`String row_id]];
+  let public = unwrap (call foreign Lane_addon_operation.Inspect []) in
   check Alcotest.int "unfiltered inspection exposes no private instances" 0
     (member "instances" public |> Yojson.Safe.Util.to_list |> List.length);
   check Alcotest.int "unfiltered inspection exposes no private rows" 0
     (member "rows" public |> Yojson.Safe.Util.to_list |> List.length);
   check Alcotest.int "foreign range query excludes private observations" 0
-    (unwrap (call foreign Runtime.Slice []) |> member "rows" |> Yojson.Safe.Util.to_list |> List.length);
+    (unwrap (call foreign Lane_addon_operation.Slice []) |> member "rows" |> Yojson.Safe.Util.to_list |> List.length);
   check bool "claimed owner with unauthenticated HTTP access is refused" true
     (Result.is_error (Lane_addon_runtime.dispatch ~caller:owner ~access:Lane_addon_sources.Unauthenticated
-      ~config ~operation:Runtime.Inspect (`Assoc ["instance_id",`String id])));
-  ignore (unwrap (call owner Runtime.Evidence ["instance_id",`String id;"row_ids",`List [`String row_id]]));
-  ignore (unwrap (call owner Runtime.Detach ["instance_id",`String id]));
+      ~config ~operation:Lane_addon_operation.Inspect (`Assoc ["instance_id",`String id])));
+  ignore (unwrap (call owner Lane_addon_operation.Evidence ["instance_id",`String id;"row_ids",`List [`String row_id]]));
+  ignore (unwrap (call owner Lane_addon_operation.Detach ["instance_id",`String id]));
   await_phase clock config id "detached";
   Runtime.For_testing.reset ();
   check Alcotest.int "owner can read durable rows after host manager restart" 1
-    (unwrap (call owner Runtime.Slice []) |> member "rows" |> Yojson.Safe.Util.to_list |> List.length);
-  denied Runtime.Inspect ["instance_id",`String id];
-  denied Runtime.Evidence ["instance_id",`String id;"row_ids",`List [`String row_id]];
+    (unwrap (call owner Lane_addon_operation.Slice []) |> member "rows" |> Yojson.Safe.Util.to_list |> List.length);
+  denied Lane_addon_operation.Inspect ["instance_id",`String id];
+  denied Lane_addon_operation.Evidence ["instance_id",`String id;"row_ids",`List [`String row_id]];
   check Alcotest.int "historical inspection excludes private bindings" 0
-    (unwrap (call foreign Runtime.Inspect []) |> member "instances" |> Yojson.Safe.Util.to_list |> List.length))
+    (unwrap (call foreign Lane_addon_operation.Inspect []) |> member "instances" |> Yojson.Safe.Util.to_list |> List.length))
 
 (* The Keeper's own handler, so what it shows and whose text that is come out
    of one read. *)
@@ -1466,10 +1466,10 @@ let test_mcp_attributed_name_is_not_private_lane_authority () =
       List.iter Client_registry_eio.unregister_mcp_session
         [anonymous_session; owner_session; foreign_session; operator_session]) (fun () ->
       let id = unwrap (Lane_addon_runtime.dispatch ~caller:owner
-        ~access:(Lane_addon_sources.Keeper owner) ~config ~operation:Runtime.Attach
+        ~access:(Lane_addon_sources.Keeper owner) ~config ~operation:Lane_addon_operation.Attach
         (`Assoc ["manifest_path", `String (manifest dir "good");
           "run_id", `String "world"; "binding", private_source config dir owner])
-        |> Result.map_error Lane_addon_runtime.error_to_string)
+        |> Result.map_error Lane_addon_operation.error_to_string)
         |> text "instance_id" in
       let clock = Eio.Stdenv.clock env in
       await clock (fun () -> int "observation_seq" (instance config id) = 1);
@@ -1545,20 +1545,20 @@ let test_mcp_attributed_name_is_not_private_lane_authority () =
 let test_private_broadcast_retry_uses_saved_visibility () = with_fixture (fun env _ config dir _ ->
   let owner = "private-broadcast-owner" in
   ignore (Workspace.init config ~agent_name:(Some owner));
-  let id = Runtime.dispatch ~caller:owner ~config ~operation:Runtime.Attach
+  let id = Runtime.dispatch ~caller:owner ~config ~operation:Lane_addon_operation.Attach
     (`Assoc ["manifest_path",`String (manifest dir "good");"run_id",`String "world";
       "binding",private_source config dir owner]) |> unwrap |> text "instance_id" in
   let clock = Eio.Stdenv.clock env in
   await clock (fun () -> int "observation_seq" (instance config id) = 1);
-  let selected = Runtime.dispatch ~caller:owner ~config ~operation:Runtime.Inspect
+  let selected = Runtime.dispatch ~caller:owner ~config ~operation:Lane_addon_operation.Inspect
     (`Assoc ["instance_id",`String id]) |> unwrap |> member "rows"
     |> Yojson.Safe.Util.to_list |> List.hd |> text "id" in
   let args = `Assoc ["instance_id",`String id;"row_ids",`List [`String selected];
     "broadcast",`Bool true;"request_id",`String "private-send"] in
   let send caller access = Lane_addon_runtime.dispatch ~caller ~access ~config
-    ~operation:Runtime.Evidence args in
+    ~operation:Lane_addon_operation.Evidence args in
   let original = send owner (Lane_addon_sources.Keeper owner)
-    |> Result.map_error Lane_addon_runtime.error_to_string |> unwrap in
+    |> Result.map_error Lane_addon_operation.error_to_string |> unwrap in
   check string "explicit private Broadcast commits" "committed"
     (member "delivery" original |> text "status");
   let alias_context : Tool_misc.context =
@@ -1654,13 +1654,13 @@ let test_private_broadcast_retry_uses_saved_visibility () = with_fixture (fun en
     |> (function Some value -> value | None -> fail "prepared Broadcast record missing") in
   check string "prepared operation retains authoritative exact owner" owner
     (prepared |> member "visibility" |> text "keeper");
-  ignore (Runtime.dispatch ~caller:owner ~config ~operation:Runtime.Detach
+  ignore (Runtime.dispatch ~caller:owner ~config ~operation:Lane_addon_operation.Detach
     (`Assoc ["instance_id",`String id]) |> unwrap);
   await_phase clock config id "detached";
   unwrap (Store.remove_binding store ~instance_id:id);
   remove_tree (Filename.concat store_root (Filename.concat "observations" (Store.digest id)));
   Runtime.For_testing.reset ();
-  Runtime.register_fleet_backend {
+  Lane_addon_fleet_broadcast.register_fleet_backend {
     snapshot=(fun ~config:_ ~caller:_ ~access:_ -> fail "cached private retry must retain its accepted audience");
     project=(fun ~config:_ ~sender_authority:_ ~delivery:_ ~recipient:_ -> Error "private retry does not inline projection")};
   check bool "unverified claimed owner cannot retrieve cached private evidence" true
@@ -1675,7 +1675,7 @@ let test_private_broadcast_retry_uses_saved_visibility () = with_fixture (fun en
     (Result.is_error (send owner (Lane_addon_sources.Keeper owner)));
   unwrap (Store.save_broadcast store ~instance_id:id ~request_id:broadcast_id prepared);
   let recovered = send owner (Lane_addon_sources.Keeper owner)
-    |> Result.map_error Lane_addon_runtime.error_to_string |> unwrap in
+    |> Result.map_error Lane_addon_operation.error_to_string |> unwrap in
   check bool "owner recovers exact committed receipt without original binding" true
     (member "delivery" recovered = member "delivery" original);
   check bool "owner recovers exact retained artifact" true
@@ -1731,7 +1731,7 @@ let test_broadcast_retry_reconciles_receipt_during_slow_fanout () =
     let sender_authority=ref Masc.Lane_addon_broadcast_delivery.Keeper_sender in
     let projected_authorities=ref [] in
     let calls = ref [] and immediate_calls = ref 0 in
-    let install () = Runtime.register_fleet_backend {
+    let install () = Lane_addon_fleet_broadcast.register_fleet_backend {
       snapshot=(fun ~config:_ ~caller:_ ~access:_ -> Ok (!sender_authority,!roster));
       project=(fun ~config:_ ~sender_authority ~delivery ~recipient ->
         projected_authorities:=sender_authority::!projected_authorities;
@@ -1752,7 +1752,7 @@ let test_broadcast_retry_reconciles_receipt_during_slow_fanout () =
         Workspace_broadcast.For_testing.replace_write_json_commit previous_write in
       if not (Eio.Promise.is_resolved allow_commit) then Eio.Promise.resolve mark_allow_commit ();
       if not (Eio.Promise.is_resolved release) then Eio.Promise.resolve mark_released ()) (fun () ->
-      let send () = Runtime.dispatch ~caller:"fixture-operator" ~config ~operation:Runtime.Evidence args |> unwrap in
+      let send () = Runtime.dispatch ~caller:"fixture-operator" ~config ~operation:Lane_addon_operation.Evidence args |> unwrap in
       let first = Eio.Fiber.fork_promise ~sw send in
       Eio.Promise.await before_commit;
       let cancelled_retry = Eio.Fiber.fork_promise ~sw (fun () ->
@@ -1781,12 +1781,12 @@ let test_broadcast_retry_reconciles_receipt_during_slow_fanout () =
         (member "delivery" original |> member "receipt" |> text "fanout_state");
       check Alcotest.int "publication does not run synchronous fleet handler" 0 !immediate_calls;
       check Alcotest.int "publication does not inline root recipient work" 0 (List.length !calls);
-      unwrap (Runtime.recover_fleet ~config ~sw);
+      unwrap (Lane_addon_fleet_broadcast.recover_fleet ~config ~sw);
       Eio.Promise.await entered;
       await clock (fun () -> match fleet_recipient config "slow-send" "keeper-b" with
         | Masc.Lane_addon_broadcast_delivery.Pending (Some _) -> true
         | Accepted | Pending None -> false);
-      ignore (unwrap (dispatch config Runtime.Observe ["instance_id",`String id]));
+      ignore (unwrap (dispatch config Lane_addon_operation.Observe ["instance_id",`String id]));
       await clock (fun () -> int "observation_seq" (instance config id) = 2);
       let replay=send () in
       check bool "first recipient remains blocked after scheduling returns" false (Eio.Promise.is_resolved release);
@@ -1821,7 +1821,7 @@ let test_broadcast_retry_reconciles_receipt_during_slow_fanout () =
         (member "delivery" recovered = member "delivery" original);
       check bool "restart retains original artifact" true
         (member "keeper_artifact" recovered = member "keeper_artifact" original);
-      unwrap (Runtime.recover_fleet ~config ~sw);
+      unwrap (Lane_addon_fleet_broadcast.recover_fleet ~config ~sw);
       await clock (fun () -> fleet_complete config "slow-send");
       let count recipient=List.length (List.filter (fun (name,_) -> name=recipient) !calls) in
       check Alcotest.int "accepted recipient is not projected again after restart" 1 (count "keeper-a");
@@ -1829,7 +1829,7 @@ let test_broadcast_retry_reconciles_receipt_during_slow_fanout () =
       check Alcotest.int "new roster member is outside accepted audience" 0 (count "new-keeper");
       check bool "all recipient attempts share one authoritative message identity" true
         (List.for_all (fun (_,id) -> id=request_id) !calls);
-      unwrap (Runtime.recover_fleet ~config ~sw);
+      unwrap (Lane_addon_fleet_broadcast.recover_fleet ~config ~sw);
       check Alcotest.int "completed drain launches no further recipient work" 3 (List.length !calls);
       check bool "sender authority survives restart and registry change" true
         (List.for_all ((=) Masc.Lane_addon_broadcast_delivery.Keeper_sender) !projected_authorities)))
@@ -1841,14 +1841,14 @@ let test_fleet_service_isolates_blocked_recipient_and_admissions () =
     let id=attach config dir "good" in
     await clock (fun () -> int "observation_seq" (instance config id) = 1);
     let selected=inspect config |> member "rows" |> Yojson.Safe.Util.to_list |> List.hd |> text "id" in
-    let send operation=Runtime.dispatch ~caller:"fixture-operator" ~config ~operation:Runtime.Evidence
+    let send operation=Runtime.dispatch ~caller:"fixture-operator" ~config ~operation:Lane_addon_operation.Evidence
       (`Assoc ["instance_id",`String id;"row_ids",`List [`String selected];
         "broadcast",`Bool true;"request_id",`String operation]) |> unwrap in
     let first_request=ref None and blocked=ref true in
     let entered,mark_entered=Eio.Promise.create () in
     let release,_=Eio.Promise.create () in
     let calls=ref [] in
-    Runtime.register_fleet_backend {
+    Lane_addon_fleet_broadcast.register_fleet_backend {
       snapshot=(fun ~config:_ ~caller:_ ~access:_ -> Ok (Masc.Lane_addon_broadcast_delivery.Keeper_sender,
         ["keeper-a";"keeper-b"]));
       project=(fun ~config:_ ~sender_authority:_ ~delivery ~recipient ->
@@ -1867,7 +1867,7 @@ let test_fleet_service_isolates_blocked_recipient_and_admissions () =
     let service=Eio.Fiber.fork_promise ~sw (fun () ->
       try Eio.Cancel.sub (fun cancellation ->
         Eio.Switch.run (fun service_sw ->
-          Runtime.start_fleet_service ~config ~sw:service_sw ~clock;
+          Lane_addon_fleet_broadcast.start_fleet_service ~config ~sw:service_sw ~clock;
           Eio.Promise.resolve mark_ready (service_sw,cancellation);
           Eio.Promise.await stay))
       with Eio.Cancel.Cancelled Stop_fixture_service -> ()) in
@@ -1882,8 +1882,8 @@ let test_fleet_service_isolates_blocked_recipient_and_admissions () =
     let count request recipient=List.length (List.filter (fun pair -> pair=(request,recipient)) !calls) in
     (* Overlapping authoritative scans must share a still-owned projection,
        including when their snapshots were read before another acceptance. *)
-    unwrap (Runtime.recover_fleet ~config ~sw:service_sw);
-    unwrap (Runtime.recover_fleet ~config ~sw:service_sw);
+    unwrap (Lane_addon_fleet_broadcast.recover_fleet ~config ~sw:service_sw);
+    unwrap (Lane_addon_fleet_broadcast.recover_fleet ~config ~sw:service_sw);
     let later=send "separately-admitted-operation" in
     let later_id=member "delivery" later |> member "receipt" |> text "request_id" in
     (* No manual drain after this send: its production admission nudge must
@@ -1902,7 +1902,7 @@ let test_fleet_service_isolates_blocked_recipient_and_admissions () =
     check bool "independent completed message stays completed" true
       (fleet_complete config "separately-admitted-operation");
     blocked:=false;
-    unwrap (Runtime.recover_fleet ~config ~sw);
+    unwrap (Lane_addon_fleet_broadcast.recover_fleet ~config ~sw);
     await clock (fun () -> fleet_complete config "blocked-operation");
     check Alcotest.int "cancellation releases ownership for one retry" 2 (count first_id "keeper-a");
     check Alcotest.int "retry does not repeat its accepted sibling" 1 (count first_id "keeper-b");
@@ -1918,11 +1918,11 @@ let test_fleet_recovery_isolates_locked_journal_and_concurrent_admission () =
     let id = attach config dir "good" in
     await clock (fun () -> int "observation_seq" (instance config id) = 1);
     let selected = inspect config |> member "rows" |> Yojson.Safe.Util.to_list |> List.hd |> text "id" in
-    let send operation = Runtime.dispatch ~caller:"fixture-operator" ~config ~operation:Runtime.Evidence
+    let send operation = Runtime.dispatch ~caller:"fixture-operator" ~config ~operation:Lane_addon_operation.Evidence
       (`Assoc ["instance_id", `String id; "row_ids", `List [`String selected];
         "broadcast", `Bool true; "request_id", `String operation]) |> unwrap in
     let calls = ref [] in
-    Runtime.register_fleet_backend {
+    Lane_addon_fleet_broadcast.register_fleet_backend {
       snapshot = (fun ~config:_ ~caller:_ ~access:_ ->
         Ok (Masc.Lane_addon_broadcast_delivery.Keeper_sender, ["keeper-a"; "keeper-b"]));
       project = (fun ~config:_ ~sender_authority:_ ~delivery ~recipient ->
@@ -1954,14 +1954,14 @@ let test_fleet_recovery_isolates_locked_journal_and_concurrent_admission () =
       end in
     Fun.protect ~finally:finish_hold (fun () ->
       await clock (fun () -> Atomic.get entered_lock);
-      unwrap (Runtime.recover_fleet ~config ~sw);
+      unwrap (Lane_addon_fleet_broadcast.recover_fleet ~config ~sw);
       let _ = send "op-b" in
-      unwrap (Runtime.recover_fleet ~config ~sw);
+      unwrap (Lane_addon_fleet_broadcast.recover_fleet ~config ~sw);
       await clock (fun () -> fleet_complete config "op-b");
       check bool "op-b completes while op-a journal lock is held" true (fleet_complete config "op-b");
       check bool "hold fiber is still holding op-a lock" false (Atomic.get release_lock);
       finish_hold ();
-      unwrap (Runtime.recover_fleet ~config ~sw);
+      unwrap (Lane_addon_fleet_broadcast.recover_fleet ~config ~sw);
       await clock (fun () -> fleet_complete config "op-a");
       check bool "op-a completes after journal lock is released" true (fleet_complete config "op-a");
       detach config id; await_phase clock config id "detached"))
@@ -1984,16 +1984,16 @@ let test_broadcast_pending_commit_recovers_same_identity () =
         Workspace_broadcast.For_testing.replace_write_json_commit previous in
       ()) (fun () ->
         check bool "two destinations are refused before publication" true
-          (Result.is_error (Runtime.dispatch ~caller:"fixture-operator" ~config ~operation:Runtime.Evidence
+          (Result.is_error (Runtime.dispatch ~caller:"fixture-operator" ~config ~operation:Lane_addon_operation.Evidence
             (`Assoc (args @ ["broadcast",`Bool true;"keeper_name",`String "someone"]))));
         check bool "nonboolean Broadcast is refused" true
-          (Result.is_error (Runtime.dispatch ~caller:"fixture-operator" ~config ~operation:Runtime.Evidence
+          (Result.is_error (Runtime.dispatch ~caller:"fixture-operator" ~config ~operation:Lane_addon_operation.Evidence
             (`Assoc (args @ ["broadcast",`String "true"]))));
-        let unauthenticated = dispatch config Runtime.Evidence (args @ send_id @ ["broadcast",`Bool true]) |> unwrap in
+        let unauthenticated = dispatch config Lane_addon_operation.Evidence (args @ send_id @ ["broadcast",`Bool true]) |> unwrap in
         check string "sharing requires an authenticated caller" "failed"
           (member "delivery" unauthenticated |> text "status");
         check Alcotest.int "invalid requests never reach Broadcast" 0 !attempts;
-        Runtime.dispatch ~caller:"fixture-operator" ~config ~operation:Runtime.Evidence
+        Runtime.dispatch ~caller:"fixture-operator" ~config ~operation:Lane_addon_operation.Evidence
           (`Assoc (args @ send_id @ ["broadcast",`Bool true])) |> unwrap) in
     check string "admitted intention remains queued while authoritative commit is rejected" "pending_commit"
       (member "delivery" result |> text "status");
@@ -2005,16 +2005,16 @@ let test_broadcast_pending_commit_recovers_same_identity () =
     check bool "failed Broadcast retains the exact selected evidence" true
       (Sys.file_exists (text "path" evidence));
     check Alcotest.int "one explicit request attempts one message write" 1 !attempts;
-    ignore (unwrap (dispatch config Runtime.Inspect []));
-    ignore (unwrap (dispatch config Runtime.Evidence args));
+    ignore (unwrap (dispatch config Lane_addon_operation.Inspect []));
+    ignore (unwrap (dispatch config Lane_addon_operation.Evidence args));
     check Alcotest.int "inspection and preservation never rebroadcast" 1 !attempts;
     let projections = ref [] in
-    Runtime.register_fleet_backend {
+    Lane_addon_fleet_broadcast.register_fleet_backend {
       snapshot=(fun ~config:_ ~caller:_ ~access:_ -> fail "recovery must retain the admitted empty audience");
       project=(fun ~config:_ ~sender_authority:_ ~delivery:_ ~recipient -> projections:=recipient::!projections; Ok ())};
-    unwrap (Runtime.recover_fleet ~config ~sw);
+    unwrap (Lane_addon_fleet_broadcast.recover_fleet ~config ~sw);
     await clock (fun () -> fleet_complete config "failed-send");
-    let recovered = Runtime.dispatch ~caller:"fixture-operator" ~config ~operation:Runtime.Evidence
+    let recovered = Runtime.dispatch ~caller:"fixture-operator" ~config ~operation:Lane_addon_operation.Evidence
       (`Assoc (args @ send_id @ ["broadcast",`Bool true])) |> unwrap in
     check string "queued intention becomes committed after storage recovers" "committed"
       (member "delivery" recovered |> text "status");
@@ -2025,12 +2025,12 @@ let test_broadcast_pending_commit_recovers_same_identity () =
       config ~from_agent:"fixture-operator" ~content:(text "message" recovered) in
     check bool "recovery finds the authoritative exact request without a new publication" true
       (match found with Ok (Some delivery) -> delivery.seq = int "seq" receipt | _ -> false);
-    unwrap (Runtime.recover_fleet ~config ~sw);
+    unwrap (Lane_addon_fleet_broadcast.recover_fleet ~config ~sw);
     check Alcotest.int "empty accepted audience stays empty despite the later backend" 0
       (List.length !projections);
-    Runtime.register_delivery_handler (fun ~config:_ ~caller:_ ~keeper_caller:_ ~keeper_name:_ ~prompt:_ ->
+    Lane_addon_runtime.register_delivery_handler (fun ~config:_ ~caller:_ ~keeper_caller:_ ~keeper_name:_ ~prompt:_ ->
       failwith "fixture recipient raised after accepting");
-    let uncertain = Runtime.dispatch ~caller:"fixture-operator" ~config ~operation:Runtime.Evidence
+    let uncertain = Runtime.dispatch ~caller:"fixture-operator" ~config ~operation:Lane_addon_operation.Evidence
       (`Assoc (args @ ["keeper_name",`String "fixture-recipient"])) |> unwrap in
     check string "a recipient exception is uncertain, not a proven rejection" "outcome_unknown"
       (member "delivery" uncertain |> text "status");
@@ -2067,11 +2067,11 @@ sources = []
   let exports () = (Keeper_lane_addon_runtime.snapshot ~config ~keeper_name).exports in
   let settle expected =
     await (Eio.Stdenv.clock env) (fun () ->
-      ignore (unwrap (Runtime.reconcile_configuration ~config ~directory));
+      ignore (unwrap (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory));
       List.length (exports ()) = expected) in
   enable true "show"; settle 2;
   let frozen = exports () in
-  let tool name = List.find (fun (e:Runtime.tool_export) -> e.tool.name=name) frozen in
+  let tool name = List.find (fun (e:Lane_addon_exports.tool_export) -> e.tool.name=name) frozen in
   let snapshot = Skill_catalog_snapshot.config_unreadable ~detail:"fixture has no Skill sources" in
   let surface tools =
     Keeper_capability_surface.create_with_descriptors
@@ -2130,7 +2130,7 @@ sources = []
 let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw config dir state ->
   let clock = Eio.Stdenv.clock env in
   let access = Lane_addon_sources.Operator_configuration in
-  let exports () = (Runtime.tool_export_snapshot ~config ~access ~reserved:[]).exports in
+  let exports () = (Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved:[]).exports in
   List.iter (fun name ->
     check bool (name ^ " is absent from the static MCP inventory") false (Config.is_raw_tool_name name);
     check bool (name ^ " has no static Keeper descriptor") true
@@ -2141,7 +2141,7 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
     let original = In_channel.with_open_bin path In_channel.input_all in
     write path (original ^ "\n[world.tools]\nexport = "
       ^ Yojson.Safe.to_string (`List (List.map (fun name -> `String name) names)) ^ "\n");
-    unwrap (dispatch config Runtime.Attach ["manifest_path",`String path;
+    unwrap (dispatch config Lane_addon_operation.Attach ["manifest_path",`String path;
       "run_id",`String "world";"binding",`Assoc ["sources",`List []]]) |> text "instance_id" in
   ignore (Workspace.init config ~agent_name:(Some "fixture-operator"));
   let server = Mcp_server_eio.For_testing.create_state ~base_path:config.base_path () in
@@ -2177,8 +2177,8 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
   let first = attach_export "good" in
   await clock (fun () -> match exports () with [_] -> true | _ -> false);
   await clock (fun () -> int "observation_seq" (instance config first) > 0);
-  let cached () = unwrap (Runtime.observation_for_export ~config ~access ~name:"masc_msx_step"
-    |> Result.map_error Runtime.export_refusal_message) in
+  let cached () = unwrap (Lane_addon_exports.observation_for_export ~config ~access ~name:"masc_msx_step"
+    |> Result.map_error Lane_addon_exports.export_refusal_message) in
   let calls_before = Hashtbl.find state.calls first in
   let snapshot = match cached () with Some snapshot -> snapshot | None -> fail "missing attached observation" in
   check bool "completed observation is stable while worker remains alive" false snapshot.refreshing;
@@ -2202,7 +2202,7 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
     (descriptor == Keeper_lane_addon_descriptor.create observed_again);
   check bool "cached descriptor remains Serial" true
     (descriptor.execution = Keeper_tool_descriptor.Ordinary Keeper_tool_descriptor.Serial);
-  let call handle = Runtime.call_exported_tool ~config ~access ~reserved:[] ~export:handle ~arguments:(`Assoc []) in
+  let call handle = Lane_addon_tool_call.call_exported_tool ~config ~access ~reserved:[] ~export:handle ~arguments:(`Assoc []) in
   let unrelated_owner = Lane_addon_tool_export.create_owner
       ~installation_id:(Lane_addon_tool_export.installation_id handle.owner)
       ~instance_id:handle.instance_id in
@@ -2221,10 +2221,10 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
   check bool "same generation cannot bypass current live schema validation" true (Result.is_error (call changed));
   check Alcotest.int "schema refusal happens before worker dispatch" before (List.length !(state.principals));
   check bool "live installation is callable" true (Result.is_ok (call handle));
-  ignore (unwrap (Runtime.call_exported_tool ~config ~access ~reserved:[] ~export:handle
+  ignore (unwrap (Lane_addon_tool_call.call_exported_tool ~config ~access ~reserved:[] ~export:handle
     ~arguments:(`Assoc ["caller", `Assoc ["kind", `String "keeper"; "name", `String "forged"]])
-    |> Result.map_error (function Runtime.Unavailable message | Runtime.Outcome_unknown message
-      | Runtime.Host_refusal (Lane_addon_call_context.Rejected message | Unavailable message | Activity_disabled message | Activity_unobserved message) -> message)));
+    |> Result.map_error (function Lane_addon_exports.Unavailable message | Lane_addon_exports.Outcome_unknown message
+      | Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected message | Unavailable message | Activity_disabled message | Activity_unobserved message) -> message)));
   check bool "model arguments cannot replace operator authority" true
     (List.hd !(state.principals) = Lane_addon_call_context.Operator);
   let keeper_call () = Keeper_lane_addon_runtime.call ~config ~keeper_name:"fixture-keeper"
@@ -2262,7 +2262,7 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
     check bool "player cannot invoke a worker-only export" true (member "error" denied <> `Null));
   detach config invited;
   await_phase clock config invited "detached";
-  let reserved_snapshot = Runtime.tool_export_snapshot ~config ~access ~reserved:["masc_msx_step"] in
+  let reserved_snapshot = Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved:["masc_msx_step"] in
   check bool "a host tool name is left out of the exports" true
     (reserved_snapshot.exports = []
      && List.exists (fun (conflict : Lane_addon_tool_export.conflict) ->
@@ -2338,9 +2338,9 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
   let uncertain_handle = List.hd (exports ()) in
   let previous_seq = int "observation_seq" (instance config uncertain) in
   check bool "lost worker response preserves unknown outcome" true
-    (match call uncertain_handle with Error (Runtime.Outcome_unknown _) -> true | _ -> false);
+    (match call uncertain_handle with Error (Lane_addon_exports.Outcome_unknown _) -> true | _ -> false);
   check bool "unknown effect cannot certify the previous screen stable" true
-    (match Runtime.observation_for_export ~config ~access ~name:"masc_msx_step" with
+    (match Lane_addon_exports.observation_for_export ~config ~access ~name:"masc_msx_step" with
      | Error _ -> true
      | Ok (Some snapshot) -> snapshot.refreshing || snapshot.observation_seq > previous_seq
      | Ok None -> false);
@@ -2372,7 +2372,7 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
   let held ~release_controller:_ ~snapshot:_ ~invoke =
     Eio.Promise.resolve entered (); Eio.Promise.await never; invoke None in
   Eio.Fiber.first
-    (fun () -> ignore (Runtime.call_exported_tool_with_authority ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ()) ~authorize:(Some held) ~principal:None
+    (fun () -> ignore (Lane_addon_tool_call.call_exported_tool_with_authority ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ()) ~authorize:(Some held) ~principal:None
       ~config ~access ~reserved:[] ~export:unsent_handle ~arguments:(`Assoc [])))
     (fun () -> Eio.Promise.await mediating);
   check bool "a call cancelled before it wrote reached nothing in the worker" false
@@ -2396,7 +2396,7 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
   let after_snapshot ~release_controller:_ ~snapshot ~invoke =
     ignore (snapshot ()); Eio.Promise.resolve mark_snapshotted (); Eio.Promise.await never; invoke None in
   Eio.Fiber.first
-    (fun () -> ignore (Runtime.call_exported_tool_with_authority ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ()) ~authorize:(Some after_snapshot) ~principal:None
+    (fun () -> ignore (Lane_addon_tool_call.call_exported_tool_with_authority ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ()) ~authorize:(Some after_snapshot) ~principal:None
       ~config ~access ~reserved:[] ~export:snapped_handle ~arguments:(`Assoc [])))
     (fun () -> Eio.Promise.await snapshotted);
   await_phase clock config snapped "detached";
@@ -2416,7 +2416,7 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
     Fun.protect ~finally:(fun () -> Eio.Cancel.protect (fun () ->
       Eio.Promise.resolve mark_cleanup_started ();
       Eio.Promise.await cleanup_allowed)) (fun () -> invoke None) in
-  let remote_call () = Runtime.call_exported_tool_with_authority ~on_complete:(fun () -> Atomic.set owner_complete true) ~on_result:(fun _ -> ())
+  let remote_call () = Lane_addon_tool_call.call_exported_tool_with_authority ~on_complete:(fun () -> Atomic.set owner_complete true) ~on_result:(fun _ -> ())
     ~authorize:(Some authorize) ~principal:None ~config ~access ~reserved:[]
     ~export:remote_handle ~arguments:(`Assoc []) in
   let _, () = Eio.Fiber.pair
@@ -2443,10 +2443,10 @@ let test_http_caller_marker_stays_out_of_export_arguments () = with_fixture (fun
   let path = manifest dir "closed-export" in
   let original = In_channel.with_open_bin path In_channel.input_all in
   write path (original ^ "\n[world.tools]\nexport = [\"masc_msx_step\"]\n");
-  let id = unwrap (dispatch config Runtime.Attach ["manifest_path",`String path;
+  let id = unwrap (dispatch config Lane_addon_operation.Attach ["manifest_path",`String path;
     "run_id",`String "world";"binding",`Assoc ["sources",`List []]]) |> text "instance_id" in
   await clock (fun () ->
-    match (Runtime.tool_export_snapshot ~config ~access ~reserved:[]).exports with [_] -> true | _ -> false);
+    match (Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved:[]).exports with [_] -> true | _ -> false);
   let server = Mcp_server_eio.For_testing.create_state ~base_path:config.base_path () in
   let metadata = `Assoc [
     "io.modelcontextprotocol/protocolVersion", `String "2026-07-28";
@@ -2475,7 +2475,7 @@ let test_machine_dependencies_reject_cycles () = with_fixture (fun env _sw confi
     let path = manifest dir id in
     let original = In_channel.with_open_bin path In_channel.input_all in
     write path (original ^ "\n[world.tools]\nexport = [" ^ Printf.sprintf "%S" export ^ "]\n");
-    dispatch config Runtime.Attach ["manifest_path",`String path;"run_id",`String id;
+    dispatch config Lane_addon_operation.Attach ["manifest_path",`String path;"run_id",`String id;
       "binding",`Assoc ["sources",`List [`Assoc ["source_id",`String "input";"kind",`String source]]]] in
   check bool "self-capture rejected before creating a worker" true
     (Result.is_error (attach_machine ~id:"self-msx" ~export:"masc_msx_screen" ~source:"msx_capture"));
@@ -2502,14 +2502,14 @@ let test_machine_activity_applies_to_worker_calls () = with_fixture (fun env _sw
   let path = manifest dir "machine-activity" in
   let original = In_channel.with_open_bin path In_channel.input_all in
   write path (original ^ "\n[world.tools]\nexport = [" ^ String.concat "," (List.map (Printf.sprintf "%S") names) ^ "]\n");
-  let attached = unwrap (dispatch config Runtime.Attach ["manifest_path",`String path;
+  let attached = unwrap (dispatch config Lane_addon_operation.Attach ["manifest_path",`String path;
     "run_id",`String "activity";"binding",`Assoc ["sources",`List []]]) in
   let id = text "instance_id" attached in
   let access = Lane_addon_sources.Unauthenticated in
-  let exports () = (Runtime.tool_export_snapshot ~config ~access ~reserved:[]).exports in
+  let exports () = (Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved:[]).exports in
   await (Eio.Stdenv.clock env) (fun () -> List.length (exports ()) = List.length names);
   let call name arguments =
-    let export = List.find (fun (export : Runtime.tool_export) -> export.tool.name=name) (exports ()) in
+    let export = List.find (fun (export : Lane_addon_exports.tool_export) -> export.tool.name=name) (exports ()) in
     Machine_addon_host.call ~principal:(Lane_addon_call_context.Host_actor "fixture")
       ~config ~access ~reserved:[] ~export ~arguments in
   List.iter (fun name -> check bool "enabled machine can execute" true (Result.is_ok (call name (`Assoc []))))
@@ -2521,7 +2521,7 @@ let test_machine_activity_applies_to_worker_calls () = with_fixture (fun env _sw
     let before = List.length !(state.admissions) in
     check bool "off is an explicit host refusal" true
       (match call name (`Assoc []) with
-       | Error (Runtime.Host_refusal (Lane_addon_call_context.Activity_disabled _)) -> true | _ -> false);
+       | Error (Lane_addon_exports.Host_refusal (Lane_addon_call_context.Activity_disabled _)) -> true | _ -> false);
     check Alcotest.int "off cannot reach worker mutation" before (List.length !(state.admissions)))
     ["masc_msx_step";"masc_dos_step"];
   let module Route = Server_routes_http_routes_msx in
@@ -2540,7 +2540,7 @@ let test_machine_activity_applies_to_worker_calls () = with_fixture (fun env _sw
     (List.for_all (fun name -> Result.is_ok (call name (`Assoc []))) ["masc_dos_load";"masc_dos_restore"]);
   check bool "off refuses the restore of a save" true
     (match call "masc_dos_restore" (`Assoc ["slot",`String "kept"]) with
-     | Error (Runtime.Host_refusal (Lane_addon_call_context.Activity_disabled _)) -> true | _ -> false);
+     | Error (Lane_addon_exports.Host_refusal (Lane_addon_call_context.Activity_disabled _)) -> true | _ -> false);
   write runtime_path (machine_runtime_config ~enabled:true);
   ignore (unwrap (Host_runtime.init_default ~config_path:runtime_path));
   check bool "reenabling resumes the same attached worker" true (Result.is_ok (call "masc_msx_step" (`Assoc [])));
@@ -2555,22 +2555,22 @@ let test_machine_export_host_admission () = with_fixture (fun env _sw config dir
     let original = In_channel.with_open_bin path In_channel.input_all in
     write path (original ^ "\n[world.tools]\nexport = [\"masc_dos_pass\", \"masc_dos_step\", \
       \"masc_dos_load\", \"masc_dos_restore\"]\n");
-    let id = unwrap (dispatch config Runtime.Attach ["manifest_path", `String path;
+    let id = unwrap (dispatch config Lane_addon_operation.Attach ["manifest_path", `String path;
       "run_id", `String "world"; "binding", `Assoc ["sources", `List []]]) |> text "instance_id" in
     let access = Lane_addon_sources.Operator_configuration in
-    let exports () = (Runtime.tool_export_snapshot ~config ~access ~reserved:[]).exports in
+    let exports () = (Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved:[]).exports in
     await clock (fun () -> List.length (exports ()) = 4);
     let call ~principal name arguments =
-      let export = List.find (fun (export : Runtime.tool_export) -> export.tool.name = name) (exports ()) in
+      let export = List.find (fun (export : Lane_addon_exports.tool_export) -> export.tool.name = name) (exports ()) in
       Machine_addon_host.call ~principal ~config ~access ~reserved:[] ~export ~arguments in
     let principal = Lane_addon_call_context.Authenticated_agent "fixture-operator" in
     let denied = call ~principal "masc_dos_pass" (`Assoc ["to", `String "not-invited"]) in
     check bool "unknown recipient is a typed pre-effect host refusal" true
-      (match denied with Error (Runtime.Host_refusal (Lane_addon_call_context.Rejected _)) -> true | _ -> false);
+      (match denied with Error (Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected _)) -> true | _ -> false);
     check Alcotest.int "denied handoff never invokes worker" 0 (List.length !(state.admissions));
     let unnamed = call ~principal:Lane_addon_call_context.Anonymous "masc_dos_step" (`Assoc []) in
     check bool "anonymous controller call is a typed host refusal" true
-      (match unnamed with Error (Runtime.Host_refusal (Lane_addon_call_context.Rejected _)) -> true | _ -> false);
+      (match unnamed with Error (Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected _)) -> true | _ -> false);
     check Alcotest.int "anonymous call never invokes worker" 0 (List.length !(state.admissions));
     state.controller := Some "revoked-player";
     check bool "admitted caller reaches worker" true
@@ -2594,7 +2594,7 @@ let test_machine_export_host_admission () = with_fixture (fun env _sw config dir
     check bool "a restore of a named save is still a move" true
       (match call ~principal:Lane_addon_call_context.Anonymous "masc_dos_restore"
                (`Assoc ["slot", `String "kept"]) with
-       | Error (Runtime.Host_refusal (Lane_addon_call_context.Rejected _)) -> true | _ -> false);
+       | Error (Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected _)) -> true | _ -> false);
     detach config id; await_phase clock config id "detached"))
 
 let test_machine_notices_keep_effect_order () =
@@ -2620,28 +2620,28 @@ let test_machine_notices_keep_effect_order () =
    as refreshing, and a call held inside the worker while [inside] looks. *)
 type export_bench = {
   call : string -> Yojson.Safe.t ->
-    (Mcp_protocol.Mcp_types.tool_result, Runtime.tool_call_error) result;
+    (Mcp_protocol.Mcp_types.tool_result, Lane_addon_exports.tool_call_error) result;
   refreshing : unit -> bool;
   settled : unit -> bool;
   while_held : string -> Yojson.Safe.t -> (unit -> unit) ->
-    (Mcp_protocol.Mcp_types.tool_result, Runtime.tool_call_error) result;
+    (Mcp_protocol.Mcp_types.tool_result, Lane_addon_exports.tool_call_error) result;
   await_exports : int -> unit;
 }
 
 let export_bench env sw config state ~id ~observed =
   let clock = Eio.Stdenv.clock env in
   let access = Lane_addon_sources.Operator_configuration in
-  let exports () = List.filter (fun (export : Runtime.tool_export) -> export.instance_id = id)
-    (Runtime.tool_export_snapshot ~config ~access ~reserved:[]).exports in
+  let exports () = List.filter (fun (export : Lane_addon_exports.tool_export) -> export.instance_id = id)
+    (Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved:[]).exports in
   let call name arguments =
-    let export = List.find (fun (export : Runtime.tool_export) -> export.tool.name = name) (exports ()) in
-    Runtime.call_exported_tool ~config ~access ~reserved:[] ~export ~arguments in
-  let refreshing () = match Runtime.observation_for_export ~config ~access ~name:observed with
+    let export = List.find (fun (export : Lane_addon_exports.tool_export) -> export.tool.name = name) (exports ()) in
+    Lane_addon_tool_call.call_exported_tool ~config ~access ~reserved:[] ~export ~arguments in
+  let refreshing () = match Lane_addon_exports.observation_for_export ~config ~access ~name:observed with
     | Ok (Some snapshot) -> snapshot.refreshing
     | Ok None -> fail "the attached export has no observation"
-    | Error refusal -> fail (Runtime.export_refusal_message refusal) in
+    | Error refusal -> fail (Lane_addon_exports.export_refusal_message refusal) in
   (* A failed or missing observation is not a settled one; poll this one. *)
-  let settled () = match Runtime.observation_for_export ~config ~access ~name:observed with
+  let settled () = match Lane_addon_exports.observation_for_export ~config ~access ~name:observed with
     | Ok (Some snapshot) -> not snapshot.refreshing
     | Ok None | Error _ -> false in
   let while_held name arguments inside =
@@ -2707,7 +2707,7 @@ let with_holdable_observation f =
         let gate, open_gate = Eio.Promise.create () in
         let held = Hashtbl.find state.calls id + 1 in
         held_observation := Some (held, gate);
-        ignore (unwrap (dispatch config Runtime.Observe ["instance_id", `String id]));
+        ignore (unwrap (dispatch config Lane_addon_operation.Observe ["instance_id", `String id]));
         await (Eio.Stdenv.clock env) (fun () -> Hashtbl.find state.calls id = held);
         held, (fun () -> held_observation := None; Eio.Promise.resolve open_gate ()) in
       f env sw config dir state ~hold_next)
@@ -2799,7 +2799,7 @@ let test_a_consumer_refused_during_a_call_captures_again () =
     ["masc_dos_screen"; declared_read; declared_write] in
   let bench = export_bench env sw config state ~id:producer ~observed:declared_read in
   bench.await_exports 3;
-  let consumer = unwrap (dispatch config Runtime.Attach
+  let consumer = unwrap (dispatch config Lane_addon_operation.Attach
     ["manifest_path",`String (manifest dir "machine-consumer");"run_id",`String "machine";
      "binding",`Assoc ["sources",`List [`Assoc ["kind",`String "dos_capture";"source_id",`String "machine"]]]])
     |> text "instance_id" in
@@ -2810,7 +2810,7 @@ let test_a_consumer_refused_during_a_call_captures_again () =
   await clock recovered;
   let capture_now () =
     let before = List.length !captures in
-    ignore (unwrap (dispatch config Runtime.Observe ["instance_id", `String consumer]));
+    ignore (unwrap (dispatch config Lane_addon_operation.Observe ["instance_id", `String consumer]));
     await clock (fun () -> List.length !captures > before);
     List.hd !captures in
   List.iter (fun command ->
@@ -2818,7 +2818,7 @@ let test_a_consumer_refused_during_a_call_captures_again () =
     let hold, release = Eio.Promise.create () in
     state.call_hold := Some hold;
     let running = Eio.Fiber.fork_promise ~sw (fun () ->
-      Runtime.call_operator ~config ~access:Lane_addon_sources.Operator_configuration
+      Lane_addon_tool_call.call_operator ~config ~access:Lane_addon_sources.Operator_configuration
         ~instance_id:producer ~expected_incarnation:producer ~arguments:(`Assoc [command,`Bool true])) in
     await clock bench.refreshing;
     check bool "capture waits for private reply" true (Result.is_error (capture_now ()));
@@ -2826,8 +2826,8 @@ let test_a_consumer_refused_during_a_call_captures_again () =
     Eio.Promise.resolve release ();
     check bool "private call ended as expected" true
       (match command, Eio.Promise.await_exn running with
-       | "read", Ok _ | "refuse", Error Runtime.Operator_rejected
-       | "unavailable", Error Runtime.Operator_unavailable -> true
+       | "read", Ok _ | "refuse", Error Lane_addon_instance.Operator_rejected
+       | "unavailable", Error Lane_addon_instance.Operator_unavailable -> true
        | _ -> false);
     await clock recovered;
     check Alcotest.int "retry captures without observing the producer" observed (producer_observes ()))
@@ -2836,21 +2836,21 @@ let test_a_consumer_refused_during_a_call_captures_again () =
   let lost_read = bench.while_held declared_read (`Assoc ["lose", `Bool true]) (fun () ->
     check bool "a capture during a declared read is admitted" true (capture_now () = Ok ())) in
   check bool "the declared read's lost reply is an unknown outcome" true
-    (match lost_read with Error (Runtime.Outcome_unknown _) -> true | _ -> false);
+    (match lost_read with Error (Lane_addon_exports.Outcome_unknown _) -> true | _ -> false);
   await clock (fun () -> producer_observes () > observed && recovered ());
   let observed = producer_observes () in
   let refused = bench.while_held declared_write (`Assoc ["refuse", `Bool true]) (fun () ->
     check bool "a capture during a counted write is refused" true (Result.is_error (capture_now ()))) in
   check bool "the write ends in a host refusal" true
-    (match refused with Error (Runtime.Host_refusal _) -> true | _ -> false);
+    (match refused with Error (Lane_addon_exports.Host_refusal _) -> true | _ -> false);
   await clock recovered;
   check Alcotest.int "the refusal took no observation of the producer" observed (producer_observes ());
   (* Cancel before the first worker RPC, after a consumer has already seen
      the counted call as refreshing. No subsequent write or poll rescues it. *)
   let observed = producer_observes () in
-  let exports = Runtime.tool_export_snapshot ~config
+  let exports = Lane_addon_exports.tool_export_snapshot ~config
     ~access:Lane_addon_sources.Operator_configuration ~reserved:[] in
-  let write = List.find (fun (export : Runtime.tool_export) ->
+  let write = List.find (fun (export : Lane_addon_exports.tool_export) ->
     export.instance_id = producer && export.tool.name = declared_write) exports.exports in
   let entered, signal_entered = Eio.Promise.create () in
   let never, _ = Eio.Promise.create () in
@@ -2861,7 +2861,7 @@ let test_a_consumer_refused_during_a_call_captures_again () =
     invoke None in
   Eio.Fiber.first
     (fun () ->
-      ignore (Runtime.call_exported_tool_with_authority ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ()) ~authorize:(Some held) ~principal:None
+      ignore (Lane_addon_tool_call.call_exported_tool_with_authority ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ()) ~authorize:(Some held) ~principal:None
         ~config ~access:Lane_addon_sources.Operator_configuration ~reserved:[] ~export:write ~arguments:(`Assoc []));
       fail "a blocked call unexpectedly returned")
     (fun () ->
@@ -2874,7 +2874,7 @@ let test_a_consumer_refused_during_a_call_captures_again () =
   let lost_write = bench.while_held declared_write (`Assoc ["lose", `Bool true]) (fun () ->
     check bool "a capture during the next counted write is refused" true (Result.is_error (capture_now ()))) in
   check bool "the write's lost reply is an unknown outcome" true
-    (match lost_write with Error (Runtime.Outcome_unknown _) -> true | _ -> false);
+    (match lost_write with Error (Lane_addon_exports.Outcome_unknown _) -> true | _ -> false);
   await clock (fun () -> producer_observes () > observed && recovered ());
   detach config consumer; detach config producer;
   await_phase clock config consumer "detached";

@@ -3,7 +3,7 @@ include Test_exact_output_catalog_precedence_fixture
 (* The resolver snapshot a boot builds from the loaded bindings. *)
 let load_binding_snapshot lanes =
   match
-    Runtime.exact_output_resolver_catalog
+    Runtime_exact_output_publication.exact_output_resolver_catalog
       ~turned_off_ids:[]
       ~exact_output_lane_decls:lanes
       (Runtime.get_runtimes ())
@@ -13,7 +13,7 @@ let load_binding_snapshot lanes =
       "the loaded bindings were refused: %s"
       (Runtime_account_access.refusal_to_string refusal)
   | Ok catalog ->
-    (match Runtime.load_exact_output_resolver_snapshot catalog.catalog_input with
+    (match Runtime_exact_output_publication.load_exact_output_resolver_snapshot catalog.catalog_input with
      | Ok snapshot -> snapshot
      | Error _ -> Alcotest.fail "the snapshot of the loaded bindings must load")
 ;;
@@ -214,7 +214,7 @@ let test_mandatory_lanes_and_publication_fences ~clock ~mono_clock ~net ~proc_mg
     let failed_path = Filename.concat root "published-runtime-target-directory" in
     Unix.mkdir failed_path 0o755;
     (match
-       Runtime.save_config_text
+       Runtime_config_commit.save_config_text
          ~runtime_config_path:failed_path
          failed_runtime_toml
      with
@@ -383,9 +383,9 @@ let test_registry_preserves_admitted_slots_without_resolving_credentials () =
 ;;
 
 let with_configured_verifier_cli f =
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   let path = Filename.temp_file "verifier-cli-runtime-" ".toml" in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved; Sys.remove path) (fun () ->
+  Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved; Sys.remove path) (fun () ->
     Out_channel.with_open_bin path (fun out -> output_string out {|[providers.official]
 protocol = "claude-code"
 command = "fixture-not-executed"
@@ -411,7 +411,7 @@ let test_lane_activity_publication_preserves_acquired_work () =
   let unwrap = function Ok value -> value
     | Error error -> Alcotest.fail (Registry.publication_error_to_string error) in
   let original = unwrap (Registry.publish ~lanes:[lane] snapshot) in
-  let accepted = match Runtime.verifier_exact_lane_slots () with
+  let accepted = match Runtime_verifier_lane.verifier_exact_lane_slots () with
     | Ok slots -> slots | Error error -> Alcotest.fail error in
   let off = {lane with enabled=false} in
   let replace value =
@@ -420,11 +420,11 @@ let test_lane_activity_publication_preserves_acquired_work () =
     ignore (unwrap (Registry.transact_replacement prepared
       ~apply_write:(fun () ->
         Alcotest.(check bool) "new acquisitions stay fenced during the write" true
-          (Result.is_error (Runtime.verifier_exact_lane_slots ()));
+          (Result.is_error (Runtime_verifier_lane.verifier_exact_lane_slots ()));
         List.iter (fun (runtime_id, candidate_kind) ->
           if candidate_kind = Types_core.Cli_slot then
             Alcotest.(check bool) "accepted CLI candidate survives the write fence" true
-              (Result.is_ok (Runtime.verifier_exact_slot_admission ~candidate_kind ~runtime_id))) accepted;
+              (Result.is_ok (Runtime_verifier_lane.verifier_exact_slot_admission ~candidate_kind ~runtime_id))) accepted;
         Registry.Committed ()))) in
   replace off;
   let current = unwrap (Registry.current ()) in
@@ -433,10 +433,10 @@ let test_lane_activity_publication_preserves_acquired_work () =
    | Error error -> Alcotest.fail (Registry.lane_resolution_error_to_string error)
    | Ok _ -> Alcotest.fail "disabled lane accepted new work");
   Alcotest.(check bool) "implicit verifier refuses a new review" true
-    (Result.is_error (Runtime.verifier_exact_lane_slots ()));
+    (Result.is_error (Runtime_verifier_lane.verifier_exact_lane_slots ()));
   Alcotest.(check bool) "accepted review had a CLI candidate" true (List.mem ("official.verifier-fixture", Types_core.Cli_slot) accepted);
   Alcotest.(check bool) "accepted CLI candidate retains its execution constraint" true
-    (Result.is_ok (Runtime.verifier_exact_slot_admission ~candidate_kind:Types_core.Cli_slot ~runtime_id:"official.verifier-fixture"));
+    (Result.is_ok (Runtime_verifier_lane.verifier_exact_slot_admission ~candidate_kind:Types_core.Cli_slot ~runtime_id:"official.verifier-fixture"));
   require_lane_slots "previous acquired snapshot remains usable" ~lane_id:(Runtime_schema.exact_lane_key lane.owner)
     ~expected:lane.slot_ids original;
   Alcotest.(check bool) "all configured candidates remain stored" true
@@ -445,7 +445,7 @@ let test_lane_activity_publication_preserves_acquired_work () =
   let runtime_id, candidate_kind = List.find (fun (id, _) -> id = "official.verifier-fixture") accepted in
   Alcotest.(check bool) "accepted CLI kind survives completed declaration replacement" true
     (candidate_kind = Types_core.Cli_slot &&
-     Result.is_ok (Runtime.verifier_exact_slot_admission ~candidate_kind ~runtime_id));
+     Result.is_ok (Runtime_verifier_lane.verifier_exact_slot_admission ~candidate_kind ~runtime_id));
   replace lane;
   require_lane_slots "enable restores candidates in order" ~lane_id:(Runtime_schema.exact_lane_key lane.owner)
     ~expected:lane.slot_ids (unwrap (Registry.current ()));
@@ -515,7 +515,7 @@ let test_cli_slots_survive_resolution_and_keep_a_lane_alive () =
       snapshot with
    | Error error -> Alcotest.fail (Registry.publication_error_to_string error)
    | Ok _ ->
-     (match Runtime.verifier_exact_lane_slots () with
+     (match Runtime_verifier_lane.verifier_exact_lane_slots () with
       | Ok slots -> Alcotest.(check (list string))
           "completion authority retains configured official clients" cli (List.map fst slots)
       | Error detail -> Alcotest.fail detail));
@@ -534,7 +534,7 @@ let test_cli_slots_survive_resolution_and_keep_a_lane_alive () =
        (List.map (fun (slot : Registry.rejected_slot) -> slot.slot_id)
           (Registry.rejected_slots registry));
      Alcotest.(check bool) "a lane with nothing to judge with is refused" true
-       (Result.is_error (Runtime.verifier_exact_lane_slots ())));
+       (Result.is_error (Runtime_verifier_lane.verifier_exact_lane_slots ())));
   (match Registry.publish
       ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Librarian; enabled = true; steps = Own []; slot_ids = []; max_output_tokens = None } ] snapshot with
    | Error (Registry.Empty_lane _) -> ()

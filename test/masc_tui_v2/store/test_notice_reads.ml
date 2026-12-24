@@ -174,18 +174,18 @@ let test_runtime_document_observation_leaves_the_accounts_alone () =
         (reads_runtime_accounts cmds))
     (account_views ~auth_session:Rbac.worker_session ())
 
-let one_account : Wire_runtime.provider_usage_windows =
+let one_account : Wire_account_usage.provider_usage_windows =
   {
     accounts =
       [
         {
           scope = "account:1";
           scope_id = "a1";
-          credential_source = Wire_runtime.Source_env "OPENAI_API_KEY";
+          credential_source = Wire_account_usage.Source_env "OPENAI_API_KEY";
           runtime_ids = [ "openai.gpt5" ];
           credential_state = None;
           providers = [ { id = "openai"; display_name = "OpenAI" } ];
-          state = Wire_runtime.Account_not_reported_since_start;
+          state = Wire_account_usage.Account_not_reported_since_start;
           cost_state = Format_val.Unreported;
           standing = None;
         };
@@ -227,10 +227,10 @@ let reads_efficiency cmds =
       | _ -> false)
     (Cmd.flatten cmds)
 
-let no_models_metrics : Wire_runtime.models_metrics_snapshot =
+let no_models_metrics : Wire_model_metrics.models_metrics_snapshot =
   {
-    window_minutes = Wire_runtime.models_chart_window_minutes;
-    bucket_minutes = Wire_runtime.models_chart_bucket_minutes;
+    window_minutes = Wire_model_metrics.models_chart_window_minutes;
+    bucket_minutes = Wire_model_metrics.models_chart_bucket_minutes;
     total_entries = 0;
     total_error_entries = 0;
     models = [];
@@ -989,7 +989,7 @@ let on_connectors_tab (m : Model.t) =
     runtime =
       {
         m.runtime with
-        mcp_clients = fresh { Wire_runtime.clients = []; read_failures = [] };
+        mcp_clients = fresh { Wire_mcp_clients.clients = []; read_failures = [] };
       };
   }
 
@@ -1001,7 +1001,7 @@ let test_clients_notice_rereads_the_open_tab () =
     (Observed.is_stale next.runtime.mcp_clients)
 
 let test_mcp_clients_filter_preserves_snapshot_and_read_failures () =
-  let sample_client : Wire_runtime.mcp_client_row =
+  let sample_client : Wire_mcp_clients.mcp_client_row =
     {
       name = "codex-mcp-client";
       agent_type = "mcp";
@@ -1018,7 +1018,7 @@ let test_mcp_clients_filter_preserves_snapshot_and_read_failures () =
     Runtime_state.empty
     |> Runtime_mcp_store.apply_mcp_clients ~observed_at:t0
          {
-           Wire_runtime.clients = [ sample_client ];
+           Wire_mcp_clients.clients = [ sample_client ];
            read_failures = [ "keeper_registry: timeout" ];
          }
     |> Runtime_store.set_filter "zzz"
@@ -1027,7 +1027,7 @@ let test_mcp_clients_filter_preserves_snapshot_and_read_failures () =
     (List.length (Runtime_mcp_store.filtered_mcp_clients rt));
   let retained_count =
     match Observed.to_option rt.mcp_clients with
-    | Some (snap : Wire_runtime.mcp_clients_snapshot) -> List.length snap.clients
+    | Some (snap : Wire_mcp_clients.mcp_clients_snapshot) -> List.length snap.clients
     | None -> Alcotest.fail "expected Observed.Value for mcp_clients"
   in
   Alcotest.(check int) "underlying snapshot retains connected client" 1
@@ -1044,7 +1044,7 @@ let test_clients_notice_on_another_tab_waits () =
       runtime =
         {
           m.runtime with
-          mcp_clients = fresh { Wire_runtime.clients = []; read_failures = [] };
+          mcp_clients = fresh { Wire_mcp_clients.clients = []; read_failures = [] };
         };
     }
   in
@@ -1057,7 +1057,7 @@ let test_clients_notice_on_another_tab_waits () =
   Alcotest.(check bool) "opening the Connectors tab reads the clients" true
     (get_count is_mcp_clients (View_fetches.fetches_for_current_view opened) > 0)
 
-let empty_setup_inventory : Wire_runtime.setup_inventory =
+let empty_setup_inventory : Wire_setup_inventory.setup_inventory =
   { integrations = []; account_emails = [] }
 
 let with_fresh_setup_inventory (m : Model.t) =
@@ -1207,7 +1207,7 @@ let test_repositories_notice_on_another_tab_waits () =
     (Observed.is_stale next.infra.repositories);
   Alcotest.(check bool) "the detail is stale" true (detail_is_stale next)
 
-let empty_keeper_costs : Wire_runtime.keeper_costs_window =
+let empty_keeper_costs : Wire_keeper_costs.keeper_costs_window =
   { generated_at_unix = 0.0; window_minutes = 1440; rows = [] }
 
 let with_fresh_keeper_costs (m : Model.t) =
@@ -1349,9 +1349,9 @@ let test_keeper_costs_notice_reads_under_the_context_drawer () =
   Alcotest.(check int) "a drawer with no target reads nothing" 0
     (get_count is_keeper_costs cmds)
 
-let ready_runtime_metrics : Wire_runtime.runtime_metrics_snapshot =
+let ready_runtime_metrics : Wire_runtime_metrics.runtime_metrics_snapshot =
   {
-    state = Wire_runtime.Runtime_metrics_ready;
+    state = Wire_runtime_metrics.Runtime_metrics_ready;
     observed_at_unix = None;
     window_minutes = 1440;
     attributed_entries = 0;
@@ -1507,11 +1507,11 @@ let test_rocq_unrequested_reply () =
 
 let test_catalog_keeper_race () =
   let t n = Clock.Mono.after_ms t0 n in
-  let data ?surface total_calls : Wire_runtime.tools_dashboard_snapshot =
+  let data ?surface total_calls : Wire_tool_catalog.tools_dashboard_snapshot =
     { total_calls; distinct_tools_called = 0; registered_count = 0
     ; entries = []
     ; effective_keeper_surface = Option.map (fun keeper_name ->
-        Wire_runtime.Keeper_surface_unavailable { keeper_name; reason = "paused"; detail = "" })
+        Wire_tool_catalog.Keeper_surface_unavailable { keeper_name; reason = "paused"; detail = "" })
         surface }
   in
   let start = on_workspace Nav.Runtime in
@@ -1535,7 +1535,7 @@ let test_catalog_keeper_race () =
   let common m = Tool_dashboard.catalog (dashboard m) in
   let check_catalog label m =
     Alcotest.(check (option int)) label (Some 4) (Option.map
-      (fun (c : Wire_runtime.tools_dashboard_snapshot) -> c.total_calls)
+      (fun (c : Wire_tool_catalog.tools_dashboard_snapshot) -> c.total_calls)
       (Observed.to_option (common m)));
     Alcotest.(check bool) "still current" false (Observed.is_stale (common m))
   in

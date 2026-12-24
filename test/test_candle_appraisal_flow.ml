@@ -808,7 +808,7 @@ let addon_appraiser ?(slot_endings=(fun _ -> fail "only a refused question needs
   let retain ~request_id ~request = Lane_addon_tool_request_owner.hold ~store
     ~scope:"candle-appraisals" ~request_id ~installation_id:"original-installation"
     ~package_id:"candle-appraiser" ~tool:"candle_appraise" ~summary:`Null ~request
-    |> Result.map_error (fun error -> Lane_addon_runtime.Unavailable (Lane_addon_tool_request_owner.error_to_string error)) in
+    |> Result.map_error (fun error -> Lane_addon_exports.Unavailable (Lane_addon_tool_request_owner.error_to_string error)) in
   Server_candle_appraiser.For_testing.run ~registry ~base_path:config.Workspace.base_path ~asked ~retain ~call ~slot_endings
 
 let test_retained_addon_results_resume_the_original_payout () =

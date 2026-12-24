@@ -38,8 +38,8 @@ let failure_route err =
 
 type turn_failure_rest =
   | Not_a_rest
-  | Quota_rest of Keeper_turn_driver.provider_rest
-  | Seat_contention_rest of Keeper_turn_driver.provider_rest
+  | Quota_rest of Keeper_walk_rest.provider_rest
+  | Seat_contention_rest of Keeper_walk_rest.provider_rest
 
 (* A provider's dated quota refusal, or a shared account seat still busy
    after admission, whose next dispatch waits is a rest: neither a turn
@@ -52,15 +52,15 @@ let rest_of_turn_failure ?stated_paths ?failure_release_at ~keeper_name ~now ~as
     (* The walk made no call. Even a release during finalization is a
        zero-duration rest, attributed to the path that just recovered. *)
     Quota_rest
-      (Keeper_turn_driver.stated_walk_rest ?stated_paths ~now ~waiting_on ~release_at deferred)
+      (Keeper_walk_rest.stated_walk_rest ?stated_paths ~now ~waiting_on ~release_at deferred)
   | Route.Retry_after_observed _ | Route.Rotate_now _ | Route.Exhausted_visible_alive _ ->
     (match
-       Keeper_turn_driver.provider_rest_of_failure ?failure_release_at
+       Keeper_walk_rest.provider_rest_of_failure ?failure_release_at
          ~spill:(Runtime.spill_of_keeper ~keeper_name) ~now ~route ~assignment_id deferred
      with
      | Some rest -> Quota_rest rest
      | None ->
-       (match Keeper_turn_driver.seat_contention_rest_of_failure ~now ~error:err
+       (match Keeper_walk_rest.seat_contention_rest_of_failure ~now ~error:err
                 ~assignment_id deferred with
         | Some rest -> Seat_contention_rest rest
         | None -> Not_a_rest))

@@ -64,7 +64,7 @@ val sent : int option -> t -> t
 (** The number the key goes out with, or [None] once it is answered. Nothing is
     written meanwhile. *)
 
-val not_taken : Wire_runtime.setup_login_input -> login -> login
+val not_taken : Wire_setup_login.setup_login_input -> login -> login
 (** What did not reach the client is in the field again, before what was written
     since. *)
 

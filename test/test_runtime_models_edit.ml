@@ -371,14 +371,14 @@ let one_of_each : (string * Edit.change list) list =
 ;;
 
 let with_file text use =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let dir = Filename.temp_dir "models" "" in
   let path = Filename.concat dir "runtime.toml" in
   let write text = Out_channel.with_open_bin path (fun out -> output_string out text) in
   let read () = In_channel.with_open_bin path In_channel.input_all in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore snapshot;
+      Runtime_config_commit.For_testing.restore snapshot;
       Array.iter (fun name -> Sys.remove (Filename.concat dir name)) (Sys.readdir dir);
       Sys.rmdir dir)
     (fun () ->
@@ -387,17 +387,17 @@ let with_file text use =
 ;;
 
 let revision text =
-  Runtime.(config_source_revision_to_string (config_source_revision_of_text text))
+  Runtime_config_projection.(config_source_revision_to_string (config_source_revision_of_text text))
 ;;
 
 let failure = function
-  | Runtime.Models_refused refusals -> refusals_text refusals
+  | Runtime_models_commit.Models_refused refusals -> refusals_text refusals
   | Models_edit_failed detail -> detail
   | Models_source_conflict _ -> "the revision was not the one on disk"
 ;;
 
 let save ~path ~on changes =
-  Runtime.edit_models ~runtime_config_path:path ~expected_source_revision:(revision on) changes
+  Runtime_models_commit.edit_models ~runtime_config_path:path ~expected_source_revision:(revision on) changes
 ;;
 
 let saved ~path ~read label changes =
@@ -417,7 +417,7 @@ let test_a_change_is_taken_back () =
       match made.undo with
       | None | Some [] -> failf "%s cannot be taken back" label
       | Some (_ :: _ as undo) ->
-        let (_ : Runtime.models_edit) = saved ~path ~read (label ^ ", taken back") undo in
+        let (_ : Runtime_models_commit.models_edit) = saved ~path ~read (label ^ ", taken back") undo in
         check bool (label ^ " is taken back") true (settings (read ()) = settings text))
   in
   List.iter (made_and_taken_back file) one_of_each;
@@ -451,7 +451,7 @@ let test_a_job_of_an_add_on_outlives_its_last_word () =
        with_file text (fun ~path ~write:_ ~read ->
          let made = saved ~path ~read label [ change ] in
          check bool (label ^ ", and the job follows the default order") true (follows (read ()));
-         let (_ : Runtime.models_edit) =
+         let (_ : Runtime_models_commit.models_edit) =
            saved ~path ~read (label ^ ", taken back") (Option.get made.undo)
          in
          check bool (label ^ " is taken back") true (settings (read ()) = settings text)))
@@ -465,7 +465,7 @@ let test_a_job_of_an_add_on_outlives_its_last_word () =
   with_file empty (fun ~path ~write:_ ~read ->
     let off = saved ~path ~read "it is turned off" [ set_job grade ~enabled:false ] in
     check bool "it is off" false (follows (read ()));
-    let (_ : Runtime.models_edit) = saved ~path ~read "and back on" (Option.get off.undo) in
+    let (_ : Runtime_models_commit.models_edit) = saved ~path ~read "and back on" (Option.get off.undo) in
     check bool "and follows the default order as before" true (follows (read ()));
     let gone =
       saved
@@ -475,7 +475,7 @@ let test_a_job_of_an_add_on_outlives_its_last_word () =
         [ Edit.Forget_job (Option.get (Schema.exact_lane_owner_of_key grade)) ]
     in
     check bool "it has no job" false (follows (read ()));
-    let (_ : Runtime.models_edit) = saved ~path ~read "and comes back" (Option.get gone.undo) in
+    let (_ : Runtime_models_commit.models_edit) = saved ~path ~read "and comes back" (Option.get gone.undo) in
     check bool "and follows the default order again" true (follows (read ())))
 ;;
 
@@ -515,7 +515,7 @@ let test_a_job_and_a_seat_go_back_to_the_same_text () =
        with_file file_with_jobs (fun ~path ~write:_ ~read ->
          let made = saved ~path ~read label [ change ] in
          check bool (label ^ " changes the file") false (String.equal (read ()) file_with_jobs);
-         let (_ : Runtime.models_edit) =
+         let (_ : Runtime_models_commit.models_edit) =
            saved ~path ~read (label ^ ", taken back") (Option.get made.undo)
          in
          check string (label ^ " is taken back") file_with_jobs (read ())))
@@ -1452,7 +1452,7 @@ let test_a_new_name_takes_the_faults_along () =
     let made =
       saved ~path ~read "a name for an order at fault, and a new order" [ night; main None ]
     in
-    let (_ : Runtime.models_edit) =
+    let (_ : Runtime_models_commit.models_edit) =
       saved ~path ~read "the two, taken back" (Option.get made.undo)
     in
     check bool "the order at fault is back" true (settings (read ()) = settings at_fault));
@@ -1483,7 +1483,7 @@ let test_a_step_the_catalog_refuses () =
     let renamed =
       saved ~path ~read "a name for its order" [ Rename_order { order = "main"; name = "daily" } ]
     in
-    let (_ : Runtime.models_edit) =
+    let (_ : Runtime_models_commit.models_edit) =
       saved ~path ~read "the name, taken back" (Option.get renamed.undo)
     in
     (match
@@ -1614,7 +1614,7 @@ let test_a_save_is_on_the_revision_it_was_made_on () =
           string
           "the receipt names the text on disk"
           (revision (read ()))
-          (Runtime.config_source_revision_to_string receipt.observation.source_revision);
+          (Runtime_config_projection.config_source_revision_to_string receipt.observation.source_revision);
         check (option int) "the cap is in the file" (Some 300000) (loaded (read ())).orders.context_cap;
         Option.get undo
       | Error error -> failf "the change was refused: %s" (failure error)
@@ -1751,13 +1751,13 @@ let test_a_job_needs_the_seats_of_its_clients () =
     let seats =
       Edit.Set_account { account = "first"; enabled = None; label = None; max_concurrent = Some (Some 2) }
     in
-    let (_ : Runtime.models_edit) = saved ~path ~read "the job by its models" [ reads () ] in
+    let (_ : Runtime_models_commit.models_edit) = saved ~path ~read "the job by its models" [ reads () ] in
     check
       (list string)
       "whoever names no account gets the one with seats"
       [ "second.claude-opus-5-6"; "second.claude-opus-5-6-high" ]
       (called ());
-    let (_ : Runtime.models_edit) = saved ~path ~read "seats for the other" [ seats ] in
+    let (_ : Runtime_models_commit.models_edit) = saved ~path ~read "seats for the other" [ seats ] in
     check
       (list string)
       "and both once both have them"
@@ -1832,7 +1832,7 @@ let test_a_model_is_given_its_levels () =
             [ Step_at_fault (Step_refused { fault = Effort_not_taken [ Low; High ]; _ }) ]) -> ()
      | Error error -> failf "another level was refused otherwise: %s" (failure error)
      | Ok _ -> fail "a level the model was not given was saved");
-    let (_ : Runtime.models_edit) = saved ~path ~read "taken back" (Option.get made.undo) in
+    let (_ : Runtime_models_commit.models_edit) = saved ~path ~read "taken back" (Option.get made.undo) in
     check bool "the table is as it was" true (settings (read ()) = settings before))
 ;;
 
@@ -1894,7 +1894,7 @@ let test_a_model_of_the_catalog_is_given_its_levels () =
        ()
      | Error error -> failf "the level was refused otherwise: %s" (failure error)
      | Ok _ -> fail "a level nobody lists was saved");
-    let (_ : Runtime.models_edit) =
+    let (_ : Runtime_models_commit.models_edit) =
       saved ~path ~read "every level" (every_level_and_a_step "own" "unranked")
     in
     check
@@ -1939,7 +1939,7 @@ endpoint = "https://api.anthropic.com"
   in
   with_file text (fun ~path ~write:_ ~read ->
     check levels "nobody says which levels it takes" None (levels_of text service ~model);
-    let (_ : Runtime.models_edit) =
+    let (_ : Runtime_models_commit.models_edit) =
       saved ~path ~read "every level" (every_level_and_a_step "claude" model)
     in
     takes_levels "a model without a table" ~read;
@@ -1960,7 +1960,7 @@ endpoint = "https://api.anthropic.com"
         ]
     in
     check levels "it takes none" (Some []) (levels_of (read ()) service ~model);
-    let (_ : Runtime.models_edit) =
+    let (_ : Runtime_models_commit.models_edit) =
       saved ~path ~read "the levels again" (Option.get silent.undo)
     in
     takes_levels "a model that was said not to think" ~read);
@@ -1992,7 +1992,7 @@ anthropic-thinking-control = "always_adaptive"
 |}
   in
   with_file told_how (fun ~path ~write:_ ~read ->
-    let (_ : Runtime.models_edit) =
+    let (_ : Runtime_models_commit.models_edit) =
       saved ~path ~read "every level" (every_level_and_a_step "claude" model)
     in
     takes_levels "a model that the table says how to tell" ~read;
@@ -2141,7 +2141,7 @@ let test_a_typed_model_takes_what_its_service_says () =
       let is_saved changes =
         write before;
         match save ~path ~on:before changes with
-        | Ok (_ : Runtime.models_edit) -> true
+        | Ok (_ : Runtime_models_commit.models_edit) -> true
         | Error (Models_refused (_ : Edit.refusal list)) -> false
         | Error ((Models_edit_failed _ | Models_source_conflict _) as error) ->
           failf "%s: %s" service (failure error)

@@ -72,7 +72,7 @@ let config ~base_path =
     Log.Server.emit Log.Warn ~details:(`Assoc ["path",`String path; "reason",`String kind])
       ("The workspace configuration could not be read: " ^ diagnostic);
     Error (Configuration_unavailable reason) in
-  match Runtime.load_config_observation ~runtime_config_path:path () with
+  match Runtime_config_file.load_config_observation ~runtime_config_path:path () with
   | Error detail -> unread (Unreadable detail)
   | Ok observation ->
     let source_text = observation.source_text in

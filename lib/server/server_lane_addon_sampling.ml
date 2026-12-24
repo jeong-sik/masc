@@ -30,11 +30,11 @@ let route_of_binding = function
   | _ -> Error "host sampling requires an object binding"
 
 let route_candidates route =
-  match Keeper_turn_driver.assignment_walk_order ~now:(Time_compat.now ())
-      ~walk:Keeper_turn_driver.Every_mark_demotes ~spill:Runtime.Own_assignment_only route with
+  match Keeper_walk_order.assignment_walk_order ~now:(Time_compat.now ())
+      ~walk:Keeper_walk_owner.Every_mark_demotes ~spill:Runtime.Own_assignment_only route with
   | Ok {order=[];_} -> Error "host model route has no configured candidates"
   | Ok {order;_} -> Ok order
-  | Error refusal -> Error (Keeper_turn_driver.assignment_refusal_to_string refusal)
+  | Error refusal -> Error (Keeper_walk_order.assignment_refusal_to_string refusal)
 
 (* Recorded through the observation writer the walks share: an answer clears
    the candidate's older evidence, an undated quota observation and a
@@ -239,7 +239,7 @@ let create_handler ~config ~net ~sw ~store ~instance_id ~package ~binding =
     ~invoke:(invoke ~sw ~net ~store) ()
 
 let register ~config ~net =
-  Lane_addon_runtime.register_sampling_factory
+  Lane_addon_worker_backend.register_sampling_factory
     (create_handler ~config ~net)
 
 module For_testing = struct

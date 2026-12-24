@@ -4,21 +4,21 @@ open Masc_tui_core
 open Masc_tui_protocol
 
 val apply_connectors :
-  observed_at:Clock.Mono.t -> Wire_runtime.connector_row list -> Runtime_state.t -> Runtime_state.t
+  observed_at:Clock.Mono.t -> Wire_connectors.connector_row list -> Runtime_state.t -> Runtime_state.t
 
-val filtered_connectors : Runtime_state.t -> Wire_runtime.connector_row list
+val filtered_connectors : Runtime_state.t -> Wire_connectors.connector_row list
 
-val keeps_binding_rows : Wire_runtime.connector_row -> bool
+val keeps_binding_rows : Wire_connectors.connector_row -> bool
 (** Whether the connector keeps binding rows. Slack reports none ([None]):
     each Keeper answers through its own app, so there is nothing to bind. *)
 
-val bindable_connectors : Runtime_state.t -> Wire_runtime.connector_row list
+val bindable_connectors : Runtime_state.t -> Wire_connectors.connector_row list
 (** {!filtered_connectors} that keep binding rows: the connectors a bind
     form may name. *)
 
-val selected_connector : Runtime_state.t -> Wire_runtime.connector_row option
+val selected_connector : Runtime_state.t -> Wire_connectors.connector_row option
 
-val selected_connector_binding : Runtime_state.t -> Wire_runtime.connector_binding option
+val selected_connector_binding : Runtime_state.t -> Wire_connectors.connector_binding option
 (** The selected row of the selected connector's binding list. *)
 
 val connector_channel_name :
@@ -26,19 +26,19 @@ val connector_channel_name :
 (** The channel name seen for [channel_id], from the fetched name page. *)
 
 val connector_name_page :
-  connector_id:string -> scope:Wire_runtime.connector_name_scope ->
-  Runtime_state.t -> Wire_runtime.connector_names_page Observed.t
+  connector_id:string -> scope:Wire_connectors.connector_name_scope ->
+  Runtime_state.t -> Wire_connectors.connector_names_page Observed.t
 
 val update_connector_name_page :
-  connector_id:string -> scope:Wire_runtime.connector_name_scope ->
-  (Wire_runtime.connector_names_page Observed.t -> Wire_runtime.connector_names_page Observed.t) ->
+  connector_id:string -> scope:Wire_connectors.connector_name_scope ->
+  (Wire_connectors.connector_names_page Observed.t -> Wire_connectors.connector_names_page Observed.t) ->
   Runtime_state.t -> Runtime_state.t
 
 val connector_target_names :
-  connector_id:string -> scope:Wire_runtime.connector_name_scope ->
-  Runtime_state.t -> Wire_runtime.connector_name_mapping list
+  connector_id:string -> scope:Wire_connectors.connector_name_scope ->
+  Runtime_state.t -> Wire_connectors.connector_name_mapping list
 
 val connector_channel_names :
-  connector_id:string -> Runtime_state.t -> Wire_runtime.connector_name_mapping list
+  connector_id:string -> Runtime_state.t -> Wire_connectors.connector_name_mapping list
 
-val connector_bindings : Masc_tui_protocol.Wire_runtime.connector_row -> Masc_tui_protocol.Wire_runtime.connector_binding list
+val connector_bindings : Masc_tui_protocol.Wire_connectors.connector_row -> Masc_tui_protocol.Wire_connectors.connector_binding list

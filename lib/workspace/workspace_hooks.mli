@@ -212,7 +212,7 @@ val telemetry_observe_failure_fn : (string -> unit) Atomic.t
 
 (** Admitted [\[runtime.exact_output_lanes.verifier_exact\]] slot ids and kinds in frozen
     declaration order for the completion-authority evaluator.
-    Wired to [Runtime.verifier_exact_lane_slots] at startup; the unconnected
+    Wired to [Runtime_verifier_lane.verifier_exact_lane_slots] at startup; the unconnected
     default is an explicit [Error], so test contexts that drive a review must
     install their own slot list rather than inherit a silent runtime default. *)
 val get_verifier_exact_lane_slots_fn : (unit -> ((string * Types_core.verifier_slot_kind) list, string) result) Atomic.t

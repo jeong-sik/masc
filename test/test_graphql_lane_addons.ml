@@ -745,7 +745,7 @@ let test_declaration_slice_action_and_authz () =
   let open Yojson.Safe.Util in
   let manifest_path = Filename.concat base_path "lane.toml" in
   write_file manifest_path host_manifest_toml;
-  let decl_dir = Lane_addon_runtime.configuration_directory config in
+  let decl_dir = Lane_addon_declaration_files.configuration_directory config in
   let decl_path = Filename.concat decl_dir "events.toml" in
   write_file decl_path
     (Printf.sprintf
@@ -764,7 +764,7 @@ secret_name = "first"
 identity = { kind = "installation" }
 |}
        manifest_path);
-  (match Lane_addon_runtime.reconcile_configuration ~config ~directory:decl_dir with
+  (match Lane_addon_configuration_pass.reconcile_configuration ~config ~directory:decl_dir with
    | Ok _ -> ()
    | Error detail -> Alcotest.fail detail);
   External_activity.observe ~base_path ~owner:Installation ~key:"receipt"

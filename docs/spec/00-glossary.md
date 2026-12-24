@@ -540,7 +540,7 @@ status: reference
 **Path Rest (경로 휴식)**
 : Keeper turn의 runtime walk가 한 경로를 지금 보내지 않고 기다리게 두는 상태와 그 해제
   규칙. 드라이버는 경로마다 `Path_resting { release_at; release_basis }`로
-  적고(`lib/keeper/keeper_turn_driver.ml`의 `type path_rest`, `keeper_turn_driver.mli`가
+  적고(`lib/keeper/keeper_walk_rest.ml`의 `type path_rest`, `keeper_walk_rest.mli`가
   `val path_rest`로 공개한다), 기다릴 때는 다음 발송 시각을
   `Wait_until { release_at; waiting_on; basis }`로 남긴다. walk는 head부터
   보내므로 head가 쉬면 head의 해제 시각까지 기다린다. 뒤 경로가 더 일찍 풀리면 그
@@ -553,7 +553,7 @@ status: reference
     (`Stated_by_provider`). 시각을 말하지 않은 rate limit은 기록 시각 + 바닥 시간(60초),
     시각 없는 quota 관측은 기록 시각 + cap(900초)에 풀린다. 이 시각은 MASC가 정한다
     (`Bounded_by_masc`). 증거가 여럿이면 가장 늦은 시각과 그 시각을 정한 쪽이
-    `release_basis`가 된다(`Keeper_turn_driver.runtime_path_rest`).
+    `release_basis`가 된다(`Keeper_walk_rest.runtime_path_rest`).
   - 실패한 시도는 휴식이 아니다. 그 경로를 후보가 답할 때까지 뒤로 미룰 뿐, 발송을
     기다리게 하지 않는다.
   - 완료 검증도 같은 저장소를 읽는다. 검증 루프는 한 후보의 실패를
@@ -563,7 +563,7 @@ status: reference
     한 번의 호출 안에서 재시도를 판단하는 `Agent_core.Error.is_retryable`은 이 질문에
     답하지 못하므로, 시각을 말한 `HardQuota`에서도 재검토를 멈추지 않는다(#44227).
   → [RFC-provider-path-rest](../rfc/RFC-provider-path-rest.md) ·
-  [Keeper_turn_driver](../../lib/keeper/keeper_turn_driver.ml) ·
+  [Keeper_walk_rest](../../lib/keeper/keeper_walk_rest.ml) ·
   [anti_rationalization](../../lib/task/anti_rationalization.ml)
 
 **Provider Admission (제공자 동시 요청 진입)**
@@ -667,12 +667,12 @@ status: reference
   (1) Eval Harness: 코딩 평가의 실행 기록과 pass@k 요약, 글 보고서
   (`lib/eval_harness.mli`). 호출자는 coding-eval report(`test/coding_eval_report.ml`)
   하나다. (2) Lab Safety Harness: GraphQL
-  `Query.harnessHealth` (`lib/graphql_api.ml`, 운영자 라벨은
+  `Query.harnessHealth` (`lib/graphql_harness_health.ml`, 운영자 라벨은
   `lib/dashboard/dashboard_harness_health.ml`) — 평가자 보정 통계와 최근 runtime 안전
   신호를 한 화면에 모은다. (3) Harness First: "측정 없이 AI 에이전트 코드를 진행하지
   않는다"는 프로젝트 원칙. RFC 들이 이 이름으로 인용한다.
   → [Eval_harness](../../lib/eval_harness.mli),
-  [Graphql_api](../../lib/graphql_api.mli),
+  [Graphql_harness_health](../../lib/graphql_harness_health.mli),
   [Dashboard_harness_health](../../lib/dashboard/dashboard_harness_health.ml)
 
 **Exit Reason (세션 종료 사유)**
@@ -1368,7 +1368,7 @@ status: reference
   `Runtime_exhausted`·`No_progress_empty`·`No_progress_thinking_only`·
   `No_progress_truncated`·`Refusal_body_not_received`·
   `Admission`·`Provider_reported_failure`·`Request_refused`·
-  `Provider_wire_defect`·`Context_window_exceeded`)은 `keeper_turn_driver.ml`의
+  `Provider_wire_defect`·`Context_window_exceeded`)은 `keeper_lane_walk.ml`의
   Rotate_now 매치에서 `()`로 실패가 이 후보의 고장을 증명하지 않는다. 남기면
   자매 후보가 답하는 동안 head가 영영 뒤로 밀리므로, 창
   초과(`Context_window_exceeded`)도 "작은 turn에 답 못 한 증거가 아니다"
@@ -2310,7 +2310,8 @@ status: reference
     이름 변경 전/후 실패를 구분하여 기록한다. 이미 출판된 영수증의 재시도는 프로듀서, incarnation,
     시퀀스, 출력 다이제스트를 재검증하되 다음 시퀀스를 소비하지 않고 확인을 갱신한다.
   → [Lane_addon_store](../../lib/lane_addon/lane_addon_store.mli) ·
-  [Lane_addon_runtime](../../lib/lane_addon/lane_addon_runtime.mli) ·
+  [Lane_addon_instance_record](../../lib/lane_addon/lane_addon_instance_record.mli) ·
+  [Lane_addon_action_dispatch](../../lib/lane_addon/lane_addon_action_dispatch.mli) ·
   [Lane_addon_subscription](../../lib/lane_addon/lane_addon_subscription.mli) ·
   [Lane World Actions Guide](../guides/lane-world-actions.md) ·
   [Lane Subscriptions Guide](../guides/lane-subscriptions.md)
@@ -2336,7 +2337,7 @@ status: reference
 : Keeper 턴 밖에서 MASC가 모델에게 맡기는 정해진 일. 일곱이고(`Librarian`·`Hitl_auto_judge`·
   `Board_attention`·`Verifier`·`Candle_appraiser`·`Librarian_memory`·
   `Workspace_memory_curator`), 닫힌 타입 `Standalone_lane.t` 하나다. `Standalone_lane.all`이
-  열거하고 `to_id`가 이름을 적는다. `Runtime.exact_lane`은 이 타입을 그대로 쓴다.
+  열거하고 `to_id`가 이름을 적는다. `Runtime_config_load.exact_lane`은 이 타입을 그대로 쓴다.
   Add-on이 가져오는 작업은 이 일곱과 별도로 `[runtime.addon_exact_lanes]`에 적는다.
   코드와 설정은 이 작업이 도는 경로를 exact lane이라고 부른다. 화면은 내부 작업(Internal
   jobs)이라고 쓴다. 설정은 작업마다 칸의 목록을
@@ -2454,12 +2455,12 @@ status: reference
 
 **Connector Connection (커넥터 연결)**
 : TUI Runtime 화면의 Tools & Connectors 탭이 커넥터 하나의 연결에 대해 그리는 닫힌 다섯 값
-  (`Wire_runtime.connector_connection`) — `Connector_connected`·
+  (`Wire_connectors.connector_connection`) — `Connector_connected`·
   `Connector_connected_unavailable`·`Connector_disconnected`·`Connector_offline`·
   `Connector_stale`. 서버가 보낸 `status`·`available`·`connected` 세 값의 조합으로 정한다.
   다섯 조합에 들지 않으면 decode가 오류를 돌려준다. 화면 글은 영어 설정에서 Connected·
   Unavailable·Disconnected·Offline·Stale이다(`connector_status_display`).
-  → [wire_runtime](../../lib/masc_tui/protocol/wire_runtime.mli)
+  → [wire_connectors](../../lib/masc_tui/protocol/wire_connectors.mli)
 
 ## Collaboration State
 

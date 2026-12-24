@@ -151,8 +151,8 @@ let test_redaction_and_identity () =
 let test_shared_runtime_vocabulary () =
   (* Compile-time equality at the real public boundary, not a copied fixture
      vocabulary. Decoding Tasks.t still cannot construct Claude's private owner. *)
-  let event : Runtime_claude_code.native_task_event = registered in
-  let boundary : Runtime_claude_code.native_task_boundary = Task_terminal_unobserved in
+  let event : Runtime_claude_native_work.native_task_event = registered in
+  let boundary : Runtime_claude_native_work.native_task_boundary = Task_terminal_unobserved in
   same "runtime shares task vocabulary" registered (make event boundary).event
 
 let () = Alcotest.run "native task transport"

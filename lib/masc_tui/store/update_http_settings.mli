@@ -38,50 +38,50 @@ val skill_editor_sources :
 
 val skill_editor_tools :
   now:Clock.Mono.t ->
-  (Wire_runtime.skill_authoring_tool list, Msg.http_error) result ->
+  (Wire_skills.skill_authoring_tool list, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val skills_refreshed :
   now:Clock.Mono.t ->
-  (Wire_runtime.skill_refresh_receipt, Msg.http_error) result ->
+  (Wire_skills.skill_refresh_receipt, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val async_requests :
   now:Clock.Mono.t ->
-  (Wire_runtime.async_requests_snapshot, Msg.http_error) result ->
+  (Wire_async_requests.async_requests_snapshot, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val prompts :
   now:Clock.Mono.t ->
-  (Wire_runtime.prompts_catalog, Msg.http_error) result ->
+  (Wire_prompts.prompts_catalog, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val presets :
   now:Clock.Mono.t ->
-  (Wire_runtime.presets_listing, Msg.http_error) result ->
+  (Wire_presets.presets_listing, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val preset_detail :
   now:Clock.Mono.t ->
   name:string ->
-  (Wire_runtime.preset_detail, Msg.http_error) result ->
+  (Wire_presets.preset_detail, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val preset_restore :
   now:Clock.Mono.t ->
   name:string ->
-  (Wire_runtime.preset_restore_report, Msg.http_error) result ->
+  (Wire_presets.preset_restore_report, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val runtime_params :
   now:Clock.Mono.t ->
-  (Wire_runtime.runtime_params_snapshot, Msg.http_error) result ->
+  (Wire_runtime_params.runtime_params_snapshot, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list

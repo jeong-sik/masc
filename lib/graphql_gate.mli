@@ -39,6 +39,6 @@ val make_bundle :
   'ctx bundle
 (** Build the [KeeperAsk] type and the root [Query] fields once when
     constructing the schema. [authorize] must enforce
-    [Graphql_api.field_permissions] before any store read runs. [keeperAsks]
+    [Graphql_field_permissions.field_permissions] before any store read runs. [keeperAsks]
     fails closed when [reads_keeper] is [None] and filters every single-keeper
     and fleet result through [reads_keeper] on the calling fiber. *)

@@ -9,7 +9,7 @@ module Runtime = struct
       | None -> Lane_addon_sources.Operator_configuration
       | Some keeper -> Lane_addon_sources.Keeper keeper) access in
     Lane_addon_runtime.dispatch ?caller ~access ~config ~operation args
-    |> Result.map_error Lane_addon_runtime.error_to_string
+    |> Result.map_error Lane_addon_operation.error_to_string
 end
 module Types = Lane_addon_types
 module Store = Lane_addon_store
@@ -40,7 +40,7 @@ let output : Types.output = {
   coverage=[{source_id="fixture";incarnation="history-a";cursor=Some "7";complete=true;detail=None}]
 }
 let dispatch config operation fields = Runtime.dispatch ~config ~operation (`Assoc fields) |> unwrap
-let inspect config = dispatch config Runtime.Inspect []
+let inspect config = dispatch config Lane_addon_operation.Inspect []
 let instance config id = inspect config |> list "instances" |> List.find (fun json -> text "instance_id" json = id)
 let active config name = inspect config |> list "instances" |> List.find (fun json ->
   text "kind" (member "phase" json) <> "detached" && text "id" (member "configuration" json) = name)
@@ -61,11 +61,11 @@ let with_fixture ?(acquire=Lane_addon_sources.acquire) ?produce_package ?(produc
           Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
             ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
             Runtime.For_testing.reset ();
-            Runtime.register_fleet_backend {snapshot=(fun ~config:_ ~caller:_ ~access:_ -> Ok (Masc.Lane_addon_broadcast_delivery.External_sender,[]));
+            Lane_addon_fleet_broadcast.register_fleet_backend {snapshot=(fun ~config:_ ~caller:_ ~access:_ -> Ok (Masc.Lane_addon_broadcast_delivery.External_sender,[]));
               project=(fun ~config:_ ~sender_authority:_ ~delivery:_ ~recipient:_ -> Error "empty fixture fleet has no recipient")};
             let config = Workspace.default_config root in
             check string "configuration resolves only to this owned fixture"
-              directory (Runtime.configuration_directory config);
+              directory (Lane_addon_declaration_files.configuration_directory config);
             let received = Hashtbl.create 4 and stopped = ref [] in
             let backend : Runtime.For_testing.backend = {
               start=(fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~package ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
@@ -113,7 +113,7 @@ let with_fixture ?(acquire=Lane_addon_sources.acquire) ?produce_package ?(produc
               allow_stop := true;
               Sys.readdir directory |> Array.iter (fun name ->
                 if Filename.check_suffix name ".toml" then Unix.unlink (Filename.concat directory name));
-              ignore (unwrap (Runtime.reconcile_configuration ~config ~directory));
+              ignore (unwrap (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory));
               await clock (fun () -> inspect config |> list "instances" |> List.for_all (fun json ->
                 text "kind" (member "phase" json) = "detached"));
               result)))))))
@@ -142,7 +142,7 @@ sources=%s
 |} id (if operator_authority then "operator_authority=true\n" else "") run manifest value sources); path
 let edge ?output_id id = Printf.sprintf {|[{source_id="upstream",kind="lane_output",installation_id=%S,selection="latest_completed"%s}]|}
   id (Option.fold ~none:"" ~some:(Printf.sprintf ",output_id=%S") output_id)
-let reconcile config directory = let _status = unwrap (Runtime.reconcile_configuration ~config ~directory) in ()
+let reconcile config directory = let _status = unwrap (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory) in ()
 let source received id = match Hashtbl.find_opt received id with
   | Some (`List [value]) -> Some value | _ -> None
 let require_some label = function Some value -> value | None -> fail label
@@ -175,16 +175,16 @@ let test_pending_notification_does_not_repeat_same_completed_input () =
     Eio.Promise.await entered;
     (* The second producer commit queues a refresh while the first acquisition
        is suspended. It then captures that very same completed generation. *)
-    ignore (dispatch config Runtime.Observe ["instance_id",`String producer]);
+    ignore (dispatch config Lane_addon_operation.Observe ["instance_id",`String producer]);
     await clock (fun () -> sequence producer=2);
     Eio.Promise.resolve release ();
     await clock (fun () -> member "unchanged_source_refreshes" (instance config judge)=`Int 1);
     check int "one model-facing package call for the captured generation" 1 !calls;
     check int "duplicate refresh adds no output generation" 1 (sequence judge);
-    ignore (dispatch config Runtime.Observe ["instance_id",`String judge]);
+    ignore (dispatch config Lane_addon_operation.Observe ["instance_id",`String judge]);
     await clock (fun () -> sequence judge=2);
     check int "explicit repeat remains an actual package call" 2 !calls;
-    ignore (dispatch config Runtime.Observe ["instance_id",`String producer]);
+    ignore (dispatch config Lane_addon_operation.Observe ["instance_id",`String producer]);
     await clock (fun () -> sequence judge=3);
     check int "a new producer generation still calls the consumer" 3 !calls)
 
@@ -216,7 +216,7 @@ let test_namespaced_output_fits_declared_capacity () =
         (List.map (fun related -> id ^ "/1/" ^ related) related_ids)
         (list "related_ids" row |> List.map Yojson.Safe.Util.to_string);
       supplied := {output with rows=[{local_row with fields=["body", `String (String.make (cap + 1) 'x')]}]};
-      ignore (dispatch config Runtime.Observe ["instance_id", `String id]);
+      ignore (dispatch config Lane_addon_operation.Observe ["instance_id", `String id]);
       await clock (fun () -> text "kind" (member "phase" (instance config id)) = "failed");
       check bool "oversized package data was not committed" true
         (member "observation_seq" (instance config id) = `Int 1))
@@ -262,7 +262,7 @@ let test_toml_output_connection_and_retained_provenance () = with_fixture (fun c
   check string "frozen output evidence matches returned hash" (Store.digest bytes) (text "sha256" reference);
   check string "frozen output has original row identity" (producer ^ "/1/row")
     (Yojson.Safe.from_string bytes |> member "output" |> list "rows" |> List.hd |> text "id");
-  let _queued = dispatch config Runtime.Observe ["instance_id",`String producer] in
+  let _queued = dispatch config Lane_addon_operation.Observe ["instance_id",`String producer] in
   await clock (fun () -> match completed received consumer with
     | Some observation -> member "observation_seq" (member "producer" observation) = `Int 2
     | None -> false);
@@ -271,7 +271,7 @@ let test_toml_output_connection_and_retained_provenance () = with_fixture (fun c
   Sys.remove consumer_path; reconcile config directory;
   await clock (fun () -> List.mem consumer !stopped);
   check bool "consumer removal preserves upstream owner" false (List.mem producer !stopped);
-  let _queued = dispatch config Runtime.Observe ["instance_id",`String producer] in
+  let _queued = dispatch config Lane_addon_operation.Observe ["instance_id",`String producer] in
   await clock (fun () -> member "observation_seq" (instance config producer) = `Int 3))
 
 let test_cycle_and_cross_run_are_local_to_connections () = with_fixture (fun clock config root directory received _ ->
@@ -320,7 +320,7 @@ let test_invalid_cycle_edit_preserves_applied_producer_and_consumer () =
     check (Alcotest.list string) "existing A rows survive the rejected edit" retained_ids (row_ids ());
     check bool "applied binding was not replaced by invalid desired inputs" true
       (member "binding" (instance config a) = member "binding" before);
-    let _queued = dispatch config Runtime.Observe ["instance_id", `String a] in
+    let _queued = dispatch config Lane_addon_operation.Observe ["instance_id", `String a] in
     await clock (fun () -> match completed received b with
       | Some observed -> member "observation_seq" (member "producer" observed) = `Int (seq + 1)
       | None -> false);
@@ -347,7 +347,7 @@ let test_partial_input_recovers_and_replacement_keeps_exact_coordinates () =
     await clock (fun () -> Option.is_some (completed received consumer));
     let old_revision = instance config producer |> member "configuration" |> text "revision" in
     partial := true;
-    let _queued = dispatch config Runtime.Observe ["instance_id", `String producer] in
+    let _queued = dispatch config Lane_addon_operation.Observe ["instance_id", `String producer] in
     await clock (fun () -> match completed received consumer, source received consumer with
       | Some observed, Some envelope ->
           member "observation_seq" (member "producer" observed) = `Int 2
@@ -361,7 +361,7 @@ let test_partial_input_recovers_and_replacement_keeps_exact_coordinates () =
     check string "partial output retains original producer identity" producer
       (partial_input |> member "producer" |> text "instance_id");
     partial := false;
-    let _queued = dispatch config Runtime.Observe ["instance_id", `String producer] in
+    let _queued = dispatch config Lane_addon_operation.Observe ["instance_id", `String producer] in
     await clock (fun () -> match completed received consumer, source received consumer with
       | Some observed, Some envelope ->
           member "observation_seq" (member "producer" observed) = `Int 3
@@ -420,7 +420,7 @@ let test_refused_cleanup_invalidates_downstream_input_without_stopping_it () =
     check bool "downstream owner was not stopped by upstream cleanup failure" false (List.mem consumer !stopped);
     check string "downstream instance remains available" consumer (active config "consumer" |> text "instance_id");
     let seq = instance config consumer |> member "observation_seq" |> Yojson.Safe.Util.to_int in
-    let _queued = dispatch config Runtime.Observe ["instance_id", `String consumer] in
+    let _queued = dispatch config Lane_addon_operation.Observe ["instance_id", `String consumer] in
     await clock (fun () -> (member "observation_seq" (instance config consumer) |> Yojson.Safe.Util.to_int) > seq);
     let unavailable = require_some "missing unavailable source envelope" (source received consumer) in
     check bool "re-reading unresolved ownership remains explicitly unavailable" true
@@ -510,7 +510,7 @@ let test_named_output_flows_to_statistics_and_mapping_revision () =
     let frozen = read_evidence () in
     let old_revision = before |> member "producer" |> text "configuration_revision" in
     partial := true;
-    let _queued = dispatch config Runtime.Observe ["instance_id",`String producer] in
+    let _queued = dispatch config Lane_addon_operation.Observe ["instance_id",`String producer] in
     await clock (fun () -> match stats () with Some row ->
       let fields = member "fields" row in
       (fields |> member "producer" |> member "observation_seq") = `Int 2
@@ -621,12 +621,12 @@ let test_native_msx_history_crosses_worker_freeze_and_detach () =
       let machine_manifest = manifest ~name:"msx-machine" ~max_reply_bytes:msx_max_reply_bytes root in
       write machine_manifest (In_channel.with_open_bin machine_manifest In_channel.input_all
         ^ "\n[world.tools]\nexport = [\"masc_msx_screen\"]\n");
-      let machine_id = dispatch config Runtime.Attach ["manifest_path", `String machine_manifest;
+      let machine_id = dispatch config Lane_addon_operation.Attach ["manifest_path", `String machine_manifest;
         "run_id", `String "native-machine"; "binding", `Assoc ["sources", `List []]]
         |> text "instance_id" in
       await clock (fun () -> let current = instance config machine_id in
         member "observation_seq" current = `Int 1 && text "kind" (member "phase" current) = "attached");
-      let id = dispatch config Runtime.Attach ["manifest_path", `String (manifest root);
+      let id = dispatch config Lane_addon_operation.Attach ["manifest_path", `String (manifest root);
         "run_id", `String "native-history"; "binding", `Assoc ["machine_id", `String "workspace-msx";
           "sources", `List [`Assoc ["kind", `String "msx_capture"; "source_id", `String "native"]]]]
         |> text "instance_id" in
@@ -640,17 +640,17 @@ let test_native_msx_history_crosses_worker_freeze_and_detach () =
       check string "native input records survive the worker" expected (unwrap (Store.read_jsonl store reference));
       let selected = text "id" row in
       let args = ["instance_id", `String id; "row_ids", `List [`String selected]] in
-      let frozen = dispatch config Runtime.Evidence args in
+      let frozen = dispatch config Lane_addon_operation.Evidence args in
       press "keeper-B" "up";
-      ignore (dispatch config Runtime.Observe ["instance_id", `String id]);
+      ignore (dispatch config Lane_addon_operation.Observe ["instance_id", `String id]);
       await clock (fun () -> member "observation_seq" (instance config id) = `Int 2);
-      ignore (dispatch config Runtime.Detach ["instance_id", `String id]);
+      ignore (dispatch config Lane_addon_operation.Detach ["instance_id", `String id]);
       await clock (fun () -> text "kind" (member "phase" (instance config id)) = "detached");
       (* The worker client closes with this scope; no later observation may use it. *)
-      ignore (dispatch config Runtime.Detach ["instance_id", `String machine_id]);
+      ignore (dispatch config Lane_addon_operation.Detach ["instance_id", `String machine_id]);
       await clock (fun () -> text "kind" (member "phase" (instance config machine_id)) = "detached");
       Runtime.For_testing.reset ();
-      ignore (dispatch config Runtime.Evidence args);
+      ignore (dispatch config Lane_addon_operation.Evidence args);
       let published = unwrap (Store.publish_for_keeper ~base_path:root store frozen) in
       let artifact = match Tool_output.normalized_artifact_ref_of_json (member "keeper_artifact" published) with
         | Tool_output.Decoded_normalized_artifact_ref artifact -> artifact
@@ -737,7 +737,7 @@ let test_snapshot_file_and_post_tool_use_agree () =
       "source_id",`String "vst-phrase";
       "kind",`String "snapshot_file";
       "path",`String snapshot]] in
-    let id = dispatch config Runtime.Attach [
+    let id = dispatch config Lane_addon_operation.Attach [
       "manifest_path",`String (manifest root);
       "run_id",`String "snapshot-comparison";
       "binding",`Assoc ["sources",sources]] |> text "instance_id" in
@@ -764,9 +764,9 @@ let test_snapshot_file_and_post_tool_use_agree () =
       (Some (text "cursor" source)) hook_cursor;
     check string "the Lane path keeps the same snapshot cursor"
       (text "cursor" source)
-      (dispatch config Runtime.Inspect ["instance_id",`String id] |> list "coverage"
+      (dispatch config Lane_addon_operation.Inspect ["instance_id",`String id] |> list "coverage"
         |> List.find (fun item -> text "source_id" item = "vst-phrase") |> text "cursor");
-    ignore (dispatch config Runtime.Detach ["instance_id",`String id]);
+    ignore (dispatch config Lane_addon_operation.Detach ["instance_id",`String id]);
     await clock (fun () ->
       text "kind" (member "phase" (instance config id)) = "detached"))
 
@@ -804,7 +804,7 @@ let test_private_visibility_crosses_declared_output_graph () = with_fixture (fun
   let first = active config "a-consumer" |> text "instance_id"
   and second = active config "b-consumer" |> text "instance_id" in
   await clock (fun () -> Option.is_some (completed received second));
-  let view caller = Runtime.dispatch ~caller ~config ~operation:Runtime.Inspect (`Assoc []) |> unwrap in
+  let view caller = Runtime.dispatch ~caller ~config ~operation:Lane_addon_operation.Inspect (`Assoc []) |> unwrap in
   check int "the source's Keeper sees all configured derivatives" 2 (view owner |> list "instances" |> List.length);
   check int "foreign reader sees no private derivatives" 0 (view "foreign" |> list "instances" |> List.length);
   check int "foreign inventory omits private declaration identity" 0
@@ -813,7 +813,7 @@ let test_private_visibility_crosses_declared_output_graph () = with_fixture (fun
     let stored = view owner |> list "instances" |> List.find (fun row -> text "instance_id" row = id) in
     check string "durable policy retains the source's Keeper through graph" owner
       (stored |> member "visibility" |> text "keeper")) [first;second];
-  let document access = Lane_addon_runtime.read_declaration ~access ~config
+  let document access = Lane_addon_declaration_files.read_declaration ~access ~config
     (`Assoc ["source_path",`String source_path]) in
   check bool "the Keeper reads its own declaration" true
     (Result.is_ok (document (Lane_addon_sources.Keeper owner)));
@@ -828,7 +828,7 @@ let test_document_owner_reads_only_the_bytes_on_record () =
     let store_root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
     unwrap (Lane_addon_document_owner.assign ~root:store_root ~source_path:path ~keeper:"owner"
       ~source_revision:(Store.digest bytes));
-    let read () = Lane_addon_runtime.read_declaration
+    let read () = Lane_addon_declaration_files.read_declaration
       ~access:(Lane_addon_sources.Keeper "owner") ~config (`Assoc ["source_path",`String path]) in
     check bool "the owner reads the bytes on record" true (Result.is_ok (read ()));
     write path (bytes ^ "\nforeign = true\n");
@@ -854,7 +854,7 @@ let test_shared_consumer_refuses_new_private_producer () = with_fixture (fun clo
   reconcile config directory;
   let replacement = active config "z-producer" |> text "instance_id" in
   await clock (fun () -> Option.is_some (source received replacement));
-  ignore (Runtime.dispatch ~config ~operation:Runtime.Observe (`Assoc ["instance_id",`String consumer]) |> unwrap);
+  ignore (Runtime.dispatch ~config ~operation:Lane_addon_operation.Observe (`Assoc ["instance_id",`String consumer]) |> unwrap);
   await clock (fun () -> match source received consumer with
     | Some source -> member "complete" source = `Bool false && list "observations" source = []
     | None -> false);
@@ -939,9 +939,9 @@ let test_an_unapplied_browser_declaration_says_why () =
     let has needle told = String_util.string_contains_substring ~needle told in
     let connect access = match Browser_addon_host.connect ~config ~access
         ~principal:(Lane_addon_call_context.Host_actor "fixture") ~reserved:[] with
-      | Error (Runtime.Unavailable detail) -> detail
-      | Error (Runtime.Outcome_unknown detail) -> fail ("an absent browser is not an unknown outcome: " ^ detail)
-      | Error (Runtime.Host_refusal _) -> fail "a host actor is not refused"
+      | Error (Lane_addon_exports.Unavailable detail) -> detail
+      | Error (Lane_addon_exports.Outcome_unknown detail) -> fail ("an absent browser is not an unknown outcome: " ^ detail)
+      | Error (Lane_addon_exports.Host_refusal _) -> fail "a host actor is not refused"
       | Ok _ -> fail "this fixture attaches no browser service" in
     let inventory access = match Browser_addon_host.connection_inventory ~config ~access with
       | Error (Browser_addon_host.Snapshot_unavailable detail) -> detail
@@ -1028,7 +1028,7 @@ let test_a_declaration_with_an_installation_is_not_named () =
       (List.exists (fun issue -> member "id" issue = `String "browser")
          (inspect config |> member "configuration" |> list "issues"));
     check int "a declaration an installation stands for is not named" 0
-      (List.length (Runtime.browser_unapplied_reading ~config
+      (List.length (Lane_addon_browser_service.browser_unapplied_reading ~config
          ~access:Lane_addon_sources.Operator_configuration)))
 
 let () = run "TOML cross-Lane composition" ["world inputs",[

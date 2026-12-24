@@ -1797,12 +1797,12 @@ tools-support = true
 
 let test_status_resolves_declared_lane_context_budget () =
   with_config_dir @@ fun ~base ~config_dir ~keepers_dir ->
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let runtime_path = Filename.concat config_dir "runtime.toml" in
   let name = "lane-status-budget" in
   write_file runtime_path (runtime_toml_with_lane ~keeper_name:name);
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore runtime_snapshot)
     (fun () ->
       (match Runtime.init_default ~config_path:runtime_path with
        | Ok () -> ()

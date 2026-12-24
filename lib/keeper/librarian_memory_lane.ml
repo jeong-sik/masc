@@ -27,7 +27,7 @@ let cli_binding (runtime : Runtime_instance.t) =
     | Claude_code config ->
       [ text config.cli_path
       ; text (Runtime_account_access.prompt_route_fingerprint config.account_home)
-      ; effort (Option.map Runtime_claude_code.cli_admitted_reasoning_effort model_effort)
+      ; effort (Option.map Runtime_claude_command.cli_admitted_reasoning_effort model_effort)
       ]
     | Codex_app_server config ->
       [ text config.cli_path

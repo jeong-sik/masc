@@ -4098,7 +4098,7 @@ let test_setup_login_interruption_closes_owned_input () =
     (not !model.runtime.setup_login_input_ready && !model.inline_modal = None
      && Option.equal Nav.equal_overlay !model.nav.overlay (Some Nav.Account));
   Alcotest.(check bool) "EOF preserves the last server receipt" true
-    (Option.fold ~none:false ~some:(fun (r : Masc_tui_protocol.Wire_runtime.setup_login_receipt) ->
+    (Option.fold ~none:false ~some:(fun (r : Masc_tui_protocol.Wire_setup_login.setup_login_receipt) ->
       r.login_id = "one" && r.status = "running")
       !model.runtime.setup_login)
 

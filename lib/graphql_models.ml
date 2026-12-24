@@ -417,7 +417,7 @@ let types ~standing ~failed_attempt ~request_value ~job_lack =
             keeper.last_answered)
         ]
   in
-  let revision = Runtime.config_source_revision_to_string in
+  let revision = Runtime_config_projection.config_source_revision_to_string in
   let settings =
     Schema.obj "ModelSettings"
       ~fields:

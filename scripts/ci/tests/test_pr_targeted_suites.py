@@ -30,7 +30,7 @@ let _ = "Keeper_invocation_contract"
 let _ = {tag|Keeper_invocation_contract|tag}
 ''',
                 "unregistered": "let _ = Keeper_invocation_contract.value",
-                "test_verifier_official_client": "let _ = Runtime.assignment",
+                "test_verifier_official_client": "let _ = Runtime_config_projection.assignment",
             }
             for name, source in sources.items():
                 (tests / f"{name}.ml").write_text(source, encoding="utf-8")

@@ -30,7 +30,7 @@ let decode_capabilities json =
     let* lanes = decode_list "lanes" decode rows in
     Ok { revision; base_path; masc_root; lanes }
 
-let studio_instance (row : Wire_runtime.addon_instance) =
+let studio_instance (row : Wire_lane_addons.addon_instance) =
   match row.runtime_presence, row.phase with
   | Addon_live, (Addon_attached | Addon_observing)
     when String.equal row.addon_id "music-studio"

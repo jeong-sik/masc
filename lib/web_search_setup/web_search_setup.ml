@@ -255,8 +255,8 @@ let checked contents changes =
        updated)
 ;;
 
-let revision_of (observation : Runtime.config_observation) =
-  Runtime.config_source_revision_to_string observation.source_revision
+let revision_of (observation : Runtime_config_projection.config_observation) =
+  Runtime_config_projection.config_source_revision_to_string observation.source_revision
 ;;
 
 let settings_of_doc doc =
@@ -268,7 +268,7 @@ let settings_of_doc doc =
   }
 ;;
 
-let observation_of (observation : Runtime.config_observation) =
+let observation_of (observation : Runtime_config_projection.config_observation) =
   match Keeper_toml_loader.parse_toml observation.source_text with
   | Error message -> Error (Configuration_unavailable message)
   | Ok doc ->
@@ -279,13 +279,13 @@ let observation_of (observation : Runtime.config_observation) =
 ;;
 
 let observe ~runtime_config_path =
-  match Runtime.load_config_observation ~runtime_config_path () with
+  match Runtime_config_file.load_config_observation ~runtime_config_path () with
   | Error detail -> Error (Configuration_unavailable detail)
   | Ok observation -> observation_of observation
 ;;
 
 let observe_text ~runtime_config_path text =
-  observation_of (Runtime.config_observation ~path:runtime_config_path text)
+  observation_of (Runtime_config_projection.config_observation ~path:runtime_config_path text)
 ;;
 
 let edit_text changes contents =
@@ -309,17 +309,17 @@ let apply ~runtime_config_path ~expected_revision changes =
     (* The revision is checked inside edit_config_text's lock, because
        [observe] read it outside one. *)
     let edit contents =
-      let observation = Runtime.config_observation ~path:runtime_config_path contents in
+      let observation = Runtime_config_projection.config_observation ~path:runtime_config_path contents in
       if not (String.equal (revision_of observation) expected_revision)
       then raise Revision_changed;
       match edit_text changes contents with
       | Ok updated -> updated
       | Error error -> raise (Edit_refused error)
     in
-    (match Runtime.edit_config_text ~runtime_config_path edit with
+    (match Runtime_config_commit.edit_config_text ~runtime_config_path edit with
      (* The revision this write produced, out of the commit itself. A second,
         unlocked read afterwards could answer another writer's revision. *)
-     | Ok receipt -> Ok (revision_of receipt.Runtime.observation)
+     | Ok receipt -> Ok (revision_of receipt.Runtime_config_projection.observation)
      | Error detail -> Error (Configuration_rejected detail)
      | exception Revision_changed -> Error Configuration_changed
      | exception Edit_refused error -> Error error)

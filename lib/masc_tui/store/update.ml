@@ -72,7 +72,7 @@ let connector_picker_selection (m : Model.t) =
         let connector = Modal_form.modal_field_value ~key:"connector" modal in
         let known =
           Observed.to_option m.runtime.connectors
-          |> Option.fold ~none:false ~some:(List.exists (fun (row : Wire_runtime.connector_row) ->
+          |> Option.fold ~none:false ~some:(List.exists (fun (row : Wire_connectors.connector_row) ->
                  String.equal row.connector_id connector
                  && Runtime_connectors_store.keeps_binding_rows row))
         in
@@ -89,7 +89,7 @@ let reconcile_connector_picker ~(before : Model.t) ~(after : Model.t) cmds =
       when selection <> connector_picker_selection before ->
         (match Runtime_connectors_store.connector_name_page ~connector_id:connector ~scope after.runtime with
         | Observed.Value { freshness = Observed.Fresh; _ }
-          when scope <> Wire_runtime.Server_names -> cmds
+          when scope <> Wire_connectors.Server_names -> cmds
         | Observed.Loading read
         | Observed.Value { reading = Observed.Reading read; _ }
           when Epoch.equal read.epoch after.epoch -> cmds

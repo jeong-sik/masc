@@ -89,9 +89,9 @@ let parse_schedule_repeat raw =
 
 let parse_bind_target ~id modal =
   match Modal_form.connector_form_names_scope modal with
-  | Some Wire_runtime.Channel_names -> Ok (Wire_runtime.Channel_target id)
-  | Some Wire_runtime.Server_names -> Ok (Wire_runtime.Server_target id)
-  | Some Wire_runtime.Person_names | None ->
+  | Some Wire_connectors.Channel_names -> Ok (Wire_connectors.Channel_target id)
+  | Some Wire_connectors.Server_names -> Ok (Wire_connectors.Server_target id)
+  | Some Wire_connectors.Person_names | None ->
       let raw = Modal_form.modal_field_value ~key:"kind" modal in
       if String.equal (String.lowercase_ascii raw) "server" then
         Error (Say.make ~ko:"서버 전체 연결은 Discord에서 지원합니다."
@@ -105,9 +105,9 @@ let parse_bind_target ~id modal =
 let parse_bind_unmentioned raw =
   match String.lowercase_ascii (String.trim raw) with
   | "" -> Ok None
-  | "wake" -> Ok (Some Wire_runtime.Unmentioned_wake)
-  | "passive" -> Ok (Some Wire_runtime.Unmentioned_passive)
-  | "ignore" -> Ok (Some Wire_runtime.Unmentioned_ignore)
+  | "wake" -> Ok (Some Wire_connectors.Unmentioned_wake)
+  | "passive" -> Ok (Some Wire_connectors.Unmentioned_passive)
+  | "ignore" -> Ok (Some Wire_connectors.Unmentioned_ignore)
   | _ ->
       Error
         (Say.make
@@ -363,7 +363,7 @@ let submit_inline_modal ~now (m : Model.t) =
                                 keeper_name;
                                 stance =
                                   {
-                                    Wire_runtime.requested_trigger;
+                                    Wire_connectors.requested_trigger;
                                     requested_unmentioned;
                                   };
                               };
@@ -1158,16 +1158,16 @@ let submit_inline_modal ~now (m : Model.t) =
               let input =
                 match String.lowercase_ascii trimmed with
                 | "" | "key:enter" ->
-                    Wire_runtime.Setup_login_key Wire_runtime.Login_key_enter
+                    Wire_setup_login.Setup_login_key Wire_setup_login.Login_key_enter
                 | "key:up" ->
-                    Wire_runtime.Setup_login_key Wire_runtime.Login_key_up
+                    Wire_setup_login.Setup_login_key Wire_setup_login.Login_key_up
                 | "key:down" ->
-                    Wire_runtime.Setup_login_key Wire_runtime.Login_key_down
+                    Wire_setup_login.Setup_login_key Wire_setup_login.Login_key_down
                 | "key:tab" ->
-                    Wire_runtime.Setup_login_key Wire_runtime.Login_key_tab
+                    Wire_setup_login.Setup_login_key Wire_setup_login.Login_key_tab
                 | "key:eof" ->
-                    Wire_runtime.Setup_login_key Wire_runtime.Login_key_eof
-                | _ -> Wire_runtime.Setup_login_text trimmed
+                    Wire_setup_login.Setup_login_key Wire_setup_login.Login_key_eof
+                | _ -> Wire_setup_login.Setup_login_text trimmed
               in
               let m1 =
                 {
@@ -1549,7 +1549,7 @@ let submit_inline_modal ~now (m : Model.t) =
                 | `Create -> true
                 | `Save -> (
                     match expected_source_revision with
-                    | Some rev -> Wire_runtime.is_lowercase_sha256_hex rev
+                    | Some rev -> Wire_common.is_lowercase_sha256_hex rev
                     | None -> false)
               in
               if String.equal file_name "" || not (Filename.check_suffix file_name ".toml")
@@ -1685,7 +1685,7 @@ let submit_inline_modal ~now (m : Model.t) =
                               attempt;
                               integration_id;
                               terminal_size =
-                                Wire_runtime.clamp_setup_login_terminal_size
+                                Wire_setup_login.clamp_setup_login_terminal_size
                                   ~rows:m.viewport.rows ~columns:m.viewport.cols;
                             };
                       };

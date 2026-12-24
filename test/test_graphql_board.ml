@@ -6,6 +6,7 @@
     sub-board reader-scoped counts, comment pagination/ancestry, filtering, and
     succession chain projection. *)
 
+module Graphql_field_permissions = Masc.Graphql_field_permissions
 module Graphql_api = Masc.Graphql_api
 module Graphql_node_ref = Masc.Graphql_node_ref
 module Workspace = Masc.Workspace
@@ -162,8 +163,8 @@ let test_field_permissions_and_uppercase_enums () =
            (fun (parent, field, gate) ->
              String.equal parent "Query"
              && String.equal field field_name
-             && gate = Graphql_api.Holds Masc_domain.CanReadState)
-           Graphql_api.field_permissions))
+             && gate = Graphql_field_permissions.Holds Masc_domain.CanReadState)
+           Graphql_field_permissions.field_permissions))
     [ "boardSubBoards"; "boardPost"; "boardPosts"; "boardPostMemories" ];
   let expected_enums =
     [ ("BoardSubBoardAccess", [ "OPEN"; "MEMBERS_ONLY"; "OWNER_ONLY" ])

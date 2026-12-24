@@ -222,7 +222,7 @@ type refusal =
 
 type failure =
   | Refused of refusal
-  | Not_saved of Runtime.models_edit_error
+  | Not_saved of Runtime_models_commit.models_edit_error
 
 let has_client (row : Services.t) =
   match Runtime_setup_login_client.official_client row.service with
@@ -496,7 +496,7 @@ let connect ~base_path ~actor { expected_revision; wanted } =
     (* A save cut short may have landed, so only an answer decides whether the
        keys go. *)
     (match
-       Runtime.connect_accounts
+       Runtime_models_commit.connect_accounts
          ~runtime_config_path:(Setup.config_path ~base_path)
          ~expected_source_revision:expected_revision
          connections

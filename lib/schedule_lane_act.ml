@@ -10,6 +10,6 @@ let may_have_begun config request =
   | None -> false
   | Some request_id ->
     Cancel_safe.protect ~on_exn:(fun (_ : exn) -> true) (fun () ->
-      Lane_addon_runtime.scheduled_act_may_have_started ~config ~request_id
+      Lane_addon_action_dispatch.scheduled_act_may_have_started ~config ~request_id
       |> Result.value ~default:true)
 ;;

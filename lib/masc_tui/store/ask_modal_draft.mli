@@ -22,7 +22,7 @@ val empty_ask_question_draft : Model.ask_question_draft
 val ask_modal_for :
   ?preselect_choice_1based:int -> Wire_approvals.ask_row -> Model.ask_modal
 
-val ask_modal_for_lane_addon : Wire_runtime.lane_addon_ask_row -> Model.ask_modal
+val ask_modal_for_lane_addon : Wire_lane_addons.lane_addon_ask_row -> Model.ask_modal
 
 val ask_modal_current_question : Model.ask_modal -> Wire_approvals.ask_question option
 

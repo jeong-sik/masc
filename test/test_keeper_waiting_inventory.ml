@@ -1185,13 +1185,13 @@ tools-support = true
 ;;
 
 let with_quota_runtime ?(toml = quota_runtime_toml) f =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let path = Filename.temp_file "keeper_waiting_inventory_runtime_" ".toml" in
   Runtime_quota_window.reset_for_testing ();
   Fun.protect
     ~finally:(fun () ->
       Runtime_quota_window.reset_for_testing ();
-      Runtime.For_testing.restore snapshot;
+      Runtime_config_commit.For_testing.restore snapshot;
       try Sys.remove path with Sys_error _ -> ())
     (fun () ->
        save_text path toml;

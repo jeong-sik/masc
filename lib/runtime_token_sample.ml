@@ -131,9 +131,9 @@ let canonical_path path =
   | real -> Ok real
   | exception Unix.Unix_error (code, _, _) -> Error (Unix.error_message code)
 
-let request ~(observation : Runtime.config_observation) ~scenario_source ~runtime_ids =
+let request ~(observation : Runtime_config_projection.config_observation) ~scenario_source ~runtime_ids =
   Result.bind (canonical_path observation.path) (fun source_path ->
-    make_request ~source_path ~source_revision:(Runtime.config_source_revision_to_string observation.source_revision)
+    make_request ~source_path ~source_revision:(Runtime_config_projection.config_source_revision_to_string observation.source_revision)
       ~scenario_source ~runtime_ids)
 
 type owner = Standalone | Workspace_server of Runtime_sample_receipt.id
@@ -150,8 +150,8 @@ let check_published_source ~request_id req =
     if not (String.equal actual_path req.source_path) then
       Error "The workspace server loaded a different runtime.toml path."
     else
-      let* observed = Runtime.load_config_observation ~runtime_config_path:path () in
-      if not (String.equal (Runtime.config_source_revision_to_string observed.source_revision) req.source_revision) then
+      let* observed = Runtime_config_file.load_config_observation ~runtime_config_path:path () in
+      if not (String.equal (Runtime_config_projection.config_source_revision_to_string observed.source_revision) req.source_revision) then
         Error "The selected runtime.toml changed before the workspace server accepted the sample."
       else
         (match Runtime_toml.parse_string observed.source_text with

@@ -78,7 +78,7 @@ let model_checks config_path =
     None, None,
     [check Runtime_configuration Needs_setup "Choose a model connection."
        [Configure_models]]
-  else match Runtime.load_list ~config_path with
+  else match Runtime_config_load.load_list ~config_path with
   | Error failure ->
     (* Setup repairs none of these: it changes nothing in a file it cannot
        read, or whose default names no order. *)

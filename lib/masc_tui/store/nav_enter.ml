@@ -479,7 +479,7 @@ let enter_plan (m : Model.t) : enter_plan =
               (* The catalog lists installed packages only; there is no folder
                  to walk into (#56655). *)
               match Runtime_addons_store.selected_addon_catalog_entry m.runtime with
-              | Some (Wire_runtime.Catalog_package { manifest_path; _ }) ->
+              | Some (Wire_lane_addon_packages.Catalog_package { manifest_path; _ }) ->
                   Enter_dispatch
                     [
                       Cmd.Http_get
@@ -488,7 +488,7 @@ let enter_plan (m : Model.t) : enter_plan =
                           req = Cmd.Get_addon_package_preview { manifest_path };
                         };
                     ]
-              | Some (Wire_runtime.Catalog_issue _) | None -> Enter_noop)
+              | Some (Wire_lane_addon_packages.Catalog_issue _) | None -> Enter_noop)
           | Nav.Runtime_addons_browser when Pane_focus.pane_focused m 0 ->
               (match Option.bind (Runtime_addons_store.selected_addon_instance m.runtime)
                        Wire_music.studio_instance with

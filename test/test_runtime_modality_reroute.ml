@@ -19,7 +19,7 @@ let stored_source ~media_type raw =
   | Error error -> failwith (Agent_core.Error.to_string (Agent_core.Error.Media error))
 
 let load_list_text ~config_path =
-  Runtime.load_list ~config_path
+  Runtime_config_load.load_list ~config_path
   |> Result.map_error (Runtime_config_error.to_diagnostic_text ~config_path)
 ;;
 

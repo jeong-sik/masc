@@ -482,7 +482,7 @@ let test_lane_addon_bindings () = with_lane_store (fun base root ->
     (List.map (fun (r : P.refusal) -> r.delete) refusals))
 
 let test_lane_addon_native_claims () = with_lane_store (fun base root ->
-  let claims = Filename.concat root Lane_addon_runtime.native_claims_directory in
+  let claims = Filename.concat root Lane_addon_native_claim.native_claims_directory in
   Fs_compat.mkdir_p claims;
   let slot name =
     let directory = Filename.concat claims name in

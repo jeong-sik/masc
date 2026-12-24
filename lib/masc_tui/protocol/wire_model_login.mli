@@ -40,7 +40,7 @@ val state_path : login:string -> string
 val decode_state : Yojson.Safe.t -> (state, string) result
 
 type request =
-  | Write of Wire_runtime.setup_login_input
+  | Write of Wire_setup_login.setup_login_input
   | Stop
 (** To a login that has begun. *)
 

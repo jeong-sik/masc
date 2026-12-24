@@ -45,7 +45,7 @@ let with_workspace f =
   Unix.unlink base_path;
   let base_path = (Unix.mkdir base_path 0o700; try Unix.realpath base_path with Unix.Unix_error _ -> base_path) in
   let config = Workspace.default_config base_path in
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let catalog_snapshot = Llm_provider.Catalog_snapshot.current () in
   let path = Filename.concat base_path "runtime.toml" in
   let toml = {|[providers.codex]
@@ -60,7 +60,7 @@ max-context = 400000
 |} in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore runtime_snapshot;
+      Runtime_config_commit.For_testing.restore runtime_snapshot;
       Llm_provider.Catalog_snapshot.publish catalog_snapshot;
       Keeper_registry.For_testing.unregister ~base_path keeper_name;
       ignore (Workspace.reset config))

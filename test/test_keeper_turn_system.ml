@@ -728,14 +728,14 @@ let with_world ~keeper_name f =
   Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
   let previous_fs = Fs_compat.get_fs_opt () in
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let catalog_snapshot = Llm_provider.Catalog_snapshot.current () in
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = Masc_test_deps.setup_test_workspace () in
   Eio.Switch.on_release sw (fun () ->
     Masc_test_deps.cleanup_test_workspace base_path;
     Llm_provider.Catalog_snapshot.publish catalog_snapshot;
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     match previous_fs with
     | Some fs -> Fs_compat.set_fs fs
     | None -> Fs_compat.clear_fs ());

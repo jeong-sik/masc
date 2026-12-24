@@ -85,7 +85,7 @@ val check_exact_output_registry : unit -> unit
     would publish without one of the declared lane slots. Publishes nothing.
     Raises [Env_config_core.Config_error]: for a refusal, with the same text
     boot raises; for a dropped slot, which boot publishes without, with the
-    words of {!Runtime.rejected_exact_slot_refusals}. The deployment preflight
+    words of {!Runtime_exact_output_publication.rejected_exact_slot_refusals}. The deployment preflight
     runs it after {!Runtime.init_default_degraded_observation}. *)
 
 (** Why one of [Standalone_lane.required_ids] is unusable in the resolved
@@ -102,8 +102,8 @@ val publish_exact_output_registry : unit -> unit
     Raises [Env_config_core.Config_error] when a mandatory lane is unusable
     or the registry refuses the declarations. *)
 
-val first_registry : Runtime.first_registry
-(** What boot installs with {!Runtime.install_first_registry}: the registry
+val first_registry : Runtime_config_commit.first_registry
+(** What boot installs with {!Runtime_config_commit.install_first_registry}: the registry
     {!publish_exact_output_registry} builds, and the refusals of
     {!check_exact_output_registry} for a text that is not loaded. *)
 

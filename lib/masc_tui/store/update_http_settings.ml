@@ -184,7 +184,7 @@ let skill_editor_sources ~now
             ~en:"Skill editor sources fetch" err m)
 
 let skill_editor_tools ~now
-    (result : (Wire_runtime.skill_authoring_tool list, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_skills.skill_authoring_tool list, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok tools ->
       let runtime =
@@ -227,7 +227,7 @@ let skill_editor_tools ~now
             ~en:"Skill authoring tools fetch" err m)
 
 let skills_refreshed ~now
-    (result : (Wire_runtime.skill_refresh_receipt, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_skills.skill_refresh_receipt, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok receipt ->
       let runtime =
@@ -251,7 +251,7 @@ let skills_refreshed ~now
       , cmds )
 
 let async_requests ~now
-    (result : (Wire_runtime.async_requests_snapshot, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_async_requests.async_requests_snapshot, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok snap ->
       let runtime =
@@ -291,7 +291,7 @@ let async_requests ~now
             ~en:"Async requests fetch" err m)
 
 let prompts ~now
-    (result : (Wire_runtime.prompts_catalog, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_prompts.prompts_catalog, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok cat ->
       let runtime =
@@ -324,7 +324,7 @@ let prompts ~now
             ~en:"Prompts catalog fetch" err m)
 
 let presets ~now
-    (result : (Wire_runtime.presets_listing, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_presets.presets_listing, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok listing ->
       let runtime =
@@ -396,7 +396,7 @@ let presets ~now
             ~en:"Presets listing fetch" err m)
 
 let preset_detail ~now ~name
-    (result : (Wire_runtime.preset_detail, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_presets.preset_detail, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok detail ->
       let matches_selected =
@@ -456,7 +456,7 @@ let preset_detail ~now ~name
               ~en:("Preset detail fetch: " ^ name) err m)
 
 let preset_restore ~now ~name
-    (result : (Wire_runtime.preset_restore_report, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_presets.preset_restore_report, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok rep ->
       let next, reads =
@@ -464,8 +464,8 @@ let preset_restore ~now ~name
       in
       let of_runtime =
         match rep.runtime_outcome with
-        | Wire_runtime.Preset_runtime_unchanged -> []
-        | Wire_runtime.Preset_runtime_committed { comments_lost; warnings } ->
+        | Wire_presets.Preset_runtime_unchanged -> []
+        | Wire_presets.Preset_runtime_committed { comments_lost; warnings } ->
             (match warnings with
             | [] -> []
             | _ :: _ -> [ Say.make ~ko:"결과 확인 필요" ~en:"see its result" ])
@@ -541,7 +541,7 @@ let preset_restore ~now ~name
           , cmds @ reads ))
 
 let runtime_params ~now
-    (result : (Wire_runtime.runtime_params_snapshot, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_runtime_params.runtime_params_snapshot, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok rp ->
       let runtime =

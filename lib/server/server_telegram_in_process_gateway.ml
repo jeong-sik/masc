@@ -101,7 +101,7 @@ let lifecycle_mu = Eio.Mutex.create ()
 let host_runtime_ref : host_runtime option ref = ref None
 let active_controller : fiber_controller option ref = ref None
 let next_controller_gen = Atomic.make 0
-let last_enabled_commit_order : Runtime.config_commit_order option ref = ref None
+let last_enabled_commit_order : Runtime_config_projection.config_commit_order option ref = ref None
 
 let with_lifecycle_lock f =
   if Eio_guard.is_eio_fiber () then Eio.Mutex.use_ro lifecycle_mu f else f ()
@@ -303,7 +303,7 @@ let set_enabled ?commit_order ~enabled () =
     with_lifecycle_lock (fun () ->
       let superseded =
         match commit_order, !last_enabled_commit_order with
-        | Some order, Some prev -> Runtime.compare_config_commit_order order prev < 0
+        | Some order, Some prev -> Runtime_config_projection.compare_config_commit_order order prev < 0
         | Some _, None | None, (Some _ | None) -> false
       in
       if superseded then Ok ()

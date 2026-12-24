@@ -156,21 +156,21 @@ let codex_error = function
   | Runtime_codex_error.Spawn_refused refusal -> spawn_refusal refusal
 
 let claude_error = function
-  | Runtime_claude_code.Invalid_config _
-  | Runtime_claude_code.Subscription_required _
-  | Runtime_claude_code.Unsupported_control_request _ -> Configuration_refused
-  | Runtime_claude_code.Context_window_exceeded _ -> Input_refused Context_overflow
-  | Runtime_claude_code.Protocol_error _
-  | Runtime_claude_code.Turn_transport_interrupted _
-  | Runtime_claude_code.Turn_failed _
-  | Runtime_claude_code.Turn_failed_with_observation _
-  | Runtime_claude_code.Startup_refused _
-  | Runtime_claude_code.Stopped_by_host _
-  | Runtime_claude_code.Quota_blocked _
-  | Runtime_claude_code.Process_exited _
-  | Runtime_claude_code.Unhandled_exception _
-  | Runtime_claude_code.Timeout _ -> Transient
-  | Runtime_claude_code.Spawn_refused refusal -> spawn_refusal refusal
+  | Runtime_claude_error.Invalid_config _
+  | Runtime_claude_error.Subscription_required _
+  | Runtime_claude_error.Unsupported_control_request _ -> Configuration_refused
+  | Runtime_claude_error.Context_window_exceeded _ -> Input_refused Context_overflow
+  | Runtime_claude_error.Protocol_error _
+  | Runtime_claude_error.Turn_transport_interrupted _
+  | Runtime_claude_error.Turn_failed _
+  | Runtime_claude_error.Turn_failed_with_observation _
+  | Runtime_claude_error.Startup_refused _
+  | Runtime_claude_error.Stopped_by_host _
+  | Runtime_claude_error.Quota_blocked _
+  | Runtime_claude_error.Process_exited _
+  | Runtime_claude_error.Unhandled_exception _
+  | Runtime_claude_error.Timeout _ -> Transient
+  | Runtime_claude_error.Spawn_refused refusal -> spawn_refusal refusal
 
 (* What an ACP host typed about its refusal. [None]: it typed nothing. A size
    and the credentials are named as Codex's are; a quota, a rate or the

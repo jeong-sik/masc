@@ -17,7 +17,7 @@ let execution_for_binding config binding =
 (* These tests assert on the operator-facing wording, so the typed failure is
    rendered once here instead of at every call below. *)
 let load_list_text ~config_path =
-  Runtime.load_list ~config_path
+  Runtime_config_load.load_list ~config_path
   |> Result.map_error (Runtime_config_error.to_diagnostic_text ~config_path)
 ;;
 
@@ -370,11 +370,11 @@ let test_deployment_agent_core_model_catalog_preserve_axes_resolve () =
 (* The bindings a config loads, read while they are the process's runtimes
    and put back after. *)
 let with_config_runtimes ?(environment = []) ~label path read =
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let startup_state = Runtime_startup_state.get () in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore runtime_snapshot;
+      Runtime_config_commit.For_testing.restore runtime_snapshot;
       Runtime_startup_state.set startup_state)
   @@ fun () ->
   (* A binding's key is read here, once, when the runtime loads it, and the
@@ -401,7 +401,7 @@ let with_config_runtimes ?(environment = []) ~label path read =
    gives. *)
 let declared_targets_of_config_path ?environment ~label path =
   with_config_runtimes ?environment ~label path (fun runtimes ->
-    match Runtime.exact_output_targets runtimes with
+    match Runtime_exact_output_publication.exact_output_targets runtimes with
     | Ok targets -> targets
     | Error refusal -> failf "%s: %s" label (Runtime_account_access.refusal_to_string refusal))
 ;;
@@ -1610,7 +1610,7 @@ let test_edit_config_text_reads_the_file_and_commits_the_edit () =
   let source =
     Fs_compat.load_file (Filename.concat (repo_root ()) "config/runtime.toml")
   in
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let path = Filename.temp_file "edit_config_text_" ".toml" in
   let oc = open_out path in
   output_string oc source;
@@ -1618,12 +1618,12 @@ let test_edit_config_text_reads_the_file_and_commits_the_edit () =
   let handed = ref None in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore snapshot;
+      Runtime_config_commit.For_testing.restore snapshot;
       try Sys.remove path with
       | Sys_error _ -> ())
     (fun () ->
        match
-         Runtime.edit_config_text ~runtime_config_path:path (fun content ->
+         Runtime_config_commit.edit_config_text ~runtime_config_path:path (fun content ->
            handed := Some content;
            content ^ "\n[tui]\ntheme = \"gruvbox-dark\"\n")
        with
@@ -1697,17 +1697,17 @@ let test_runtime_config_validation_admits_official_client_runtime () =
        max-context = 200000\n"
   in
   let attempt text =
-    let snapshot = Runtime.For_testing.snapshot () in
+    let snapshot = Runtime_config_commit.For_testing.snapshot () in
     let path = Filename.temp_file "official_seed_" ".toml" in
     let oc = open_out path in
     output_string oc text;
     close_out oc;
     Fun.protect
       ~finally:(fun () ->
-        Runtime.For_testing.restore snapshot;
+        Runtime_config_commit.For_testing.restore snapshot;
         try Sys.remove path with
         | Sys_error _ -> ())
-      (fun () -> Runtime.save_config_text ~runtime_config_path:path text)
+      (fun () -> Runtime_config_commit.save_config_text ~runtime_config_path:path text)
   in
   match attempt content with
   | Ok _receipt -> ()
@@ -1765,15 +1765,15 @@ let admitted_permits config =
    [f] gets the file and the config that request was admitted with. *)
 let with_admitted_account ~first f =
   with_config_save_model_catalog @@ fun () ->
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let path = Filename.temp_file "admitted_allowance_" ".toml" in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore snapshot;
+      Runtime_config_commit.For_testing.restore snapshot;
       try Sys.remove path with
       | Sys_error _ -> ())
     (fun () ->
-       (match Runtime.save_config_text ~runtime_config_path:path first with
+       (match Runtime_config_commit.save_config_text ~runtime_config_path:path first with
         | Ok _receipt -> ()
         | Error detail -> failf "the first save should apply: %s" detail);
        let admitted = published_provider_config "local.sample" in
@@ -1792,7 +1792,7 @@ let test_a_save_changes_an_admitted_allowance_live () =
   with_admitted_account ~first:(content ~max_concurrent:2 ())
   @@ fun ~path ~admitted ->
   (match
-     Runtime.save_config_text
+     Runtime_config_commit.save_config_text
        ~runtime_config_path:path
        (content ~provider:"admission-priority-run-limit = 3\n" ~max_concurrent:3 ())
    with
@@ -1821,14 +1821,14 @@ let test_a_hand_edit_changes_an_admitted_allowance_live () =
   let edited = content ~max_concurrent:4 () in
   Out_channel.with_open_bin path (fun oc -> output_string oc edited);
   let expected_source_revision =
-    Runtime.config_source_revision_to_string
-      (Runtime.config_observation ~path edited).source_revision
+    Runtime_config_projection.config_source_revision_to_string
+      (Runtime_config_projection.config_observation ~path edited).source_revision
   in
-  (match Runtime.edit_models ~runtime_config_path:path ~expected_source_revision [] with
-   | Ok (_ : Runtime.models_edit) -> ()
-   | Error (Runtime.Models_edit_failed detail) -> failf "the file should load: %s" detail
-   | Error (Runtime.Models_refused _) -> fail "a save with no change was refused"
-   | Error (Runtime.Models_source_conflict _) -> fail "the file changed under the save");
+  (match Runtime_models_commit.edit_models ~runtime_config_path:path ~expected_source_revision [] with
+   | Ok (_ : Runtime_models_commit.models_edit) -> ()
+   | Error (Runtime_models_commit.Models_edit_failed detail) -> failf "the file should load: %s" detail
+   | Error (Runtime_models_commit.Models_refused _) -> fail "a save with no change was refused"
+   | Error (Runtime_models_commit.Models_source_conflict _) -> fail "the file changed under the save");
   check int "the running scheduler takes the new permit count" 4 (admitted_permits admitted)
 ;;
 
@@ -1862,11 +1862,11 @@ let test_runtimes_on_one_account_that_disagree_are_refused () =
        [runtime.orders.main]\n\
        steps = [{ service = \"local\", model = \"sample\" }, { service = \"mirror\", model = \"sample\" }]\n"
   in
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let path = Filename.temp_file "disagreeing_allowance_" ".toml" in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore snapshot;
+      Runtime_config_commit.For_testing.restore snapshot;
       try Sys.remove path with
       | Sys_error _ -> ())
     (fun () ->
@@ -1877,7 +1877,7 @@ let test_runtimes_on_one_account_that_disagree_are_refused () =
                 (String_util.contains_substring detail needle))
            [ "local.sample: max-concurrent = 2"; "mirror.sample: max-concurrent = 3" ]
        in
-       (match Runtime.save_config_text ~runtime_config_path:path content with
+       (match Runtime_config_commit.save_config_text ~runtime_config_path:path content with
         | Ok _receipt -> fail "a save with two allowances on one account should be refused"
         | Error detail -> names_both "the save" detail);
        let oc = open_out path in
@@ -2087,7 +2087,7 @@ let with_temp_runtime_toml content f =
 let test_a_job_that_follows_no_order_leaves_the_refusal_to_the_default () =
   let refusal text =
     with_temp_runtime_toml text @@ fun path ->
-    match Runtime.load_list ~config_path:path with
+    match Runtime_config_load.load_list ~config_path:path with
     | Error refusal -> refusal
     | Ok _ -> failf "loaded:\n%s" text
   in
@@ -2206,9 +2206,9 @@ let test_runtime_locality_uses_provider_schema () =
      max-context = 1024\n\
      tools-support = false\n"
   in
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        with_temp_runtime_toml content @@ fun path ->
        match Runtime.init_default ~config_path:path with
@@ -2260,9 +2260,9 @@ let test_runtime_capability_gate_uses_provider_qualified_catalog () =
      [runtime.orders.main]\n\
      steps = [{ service = \"ollama_cloud\", model = \"shared-thinking\", thinking = true }]\n"
   in
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        with_model_catalog_content catalog @@ fun () ->
        with_temp_runtime_toml runtime_toml (fun path ->
@@ -2482,7 +2482,7 @@ let test_operator_own_anthropic_without_policy_still_refuses_explicit_thinking (
   with_temp_runtime_toml
     (anthropic_operator_own_policy_runtime_toml ~policy_line:"")
     (fun path ->
-      match Runtime.load_list ~config_path:path with
+      match Runtime_config_load.load_list ~config_path:path with
       | Error
           (Runtime_config_error.Orders_refused
              [ Runtime_config_error.Step_refused
@@ -2785,8 +2785,8 @@ let two_http_slot_lanes = http_slot_lane ^ "\n" ^ http_lane "hitl_auto_judge"
 (* Load the file the way boot does and hand back the degraded record it left,
    with the runtime state restored afterwards. *)
 let gaps_after_boot_load content =
-  let snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore snapshot) @@ fun () ->
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot) @@ fun () ->
   with_temp_runtime_toml content (fun path ->
     (match Runtime.init_default ~config_path:path with
      | Ok () -> ()
@@ -2862,10 +2862,10 @@ let test_saving_an_exact_slot_without_body_deadline_is_refused () =
       ~lane:""
   in
   let refused = exact_deadline_runtime_toml ~body_timeout:None ~lane:two_http_slot_lanes in
-  let snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore snapshot) @@ fun () ->
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot) @@ fun () ->
   with_temp_runtime_toml baseline (fun path ->
-    (match Runtime.save_config_text ~runtime_config_path:path refused with
+    (match Runtime_config_commit.save_config_text ~runtime_config_path:path refused with
      | Ok _receipt -> fail "a save that leaves an exact slot without a body deadline must fail"
      | Error detail ->
        List.iter
@@ -2886,10 +2886,10 @@ let test_saving_off_lane_without_body_deadline_preserves_candidates () =
     ~body_timeout:(Some exact_deadline_body_timeout_s) ~lane:"" in
   let dormant = exact_deadline_runtime_toml ~body_timeout:None
     ~lane:(http_slot_lane ^ "enabled = false\n") in
-  let snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore snapshot) @@ fun () ->
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot) @@ fun () ->
   with_temp_runtime_toml baseline (fun path ->
-    (match Runtime.save_config_text ~runtime_config_path:path dormant with
+    (match Runtime_config_commit.save_config_text ~runtime_config_path:path dormant with
      | Ok _ -> ()
      | Error error -> failf "off HTTP lane deadline blocked save: %s" error);
     check string "save retains the exact off declaration" dormant (Fs_compat.load_file path))
@@ -2899,10 +2899,10 @@ let test_saving_off_lane_without_body_deadline_preserves_candidates () =
    carries a gap on disk keeps saving for unrelated edits -- a keeper
    assignment here -- because boot already keeps that gap as degraded. *)
 let save_over_on_disk ~on_disk text =
-  let snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore snapshot) @@ fun () ->
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot) @@ fun () ->
   with_temp_runtime_toml on_disk (fun path ->
-    let result = Runtime.save_config_text ~runtime_config_path:path text in
+    let result = Runtime_config_commit.save_config_text ~runtime_config_path:path text in
     result, Fs_compat.load_file path)
 ;;
 
@@ -3267,13 +3267,13 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
   in
   let baseline = content ~default:"chat" [ chat_step ] in
   with_temp_runtime_toml baseline (fun path ->
-    (match Runtime.save_config_text ~runtime_config_path:path baseline with
+    (match Runtime_config_commit.save_config_text ~runtime_config_path:path baseline with
      | Error detail -> failf "baseline exact save failed: %s" detail
      | Ok _receipt -> ());
     let stable_registry = current_registry () in
     check_slots "the baseline" stable_registry ~librarian:[ chat ] ~judge:[ chat ];
     let intervening = content ~default:"libr" [ libr_step ] in
-    (match Runtime.save_config_text ~runtime_config_path:path intervening with
+    (match Runtime_config_commit.save_config_text ~runtime_config_path:path intervening with
      | Error detail -> failf "intervening exact save failed: %s" detail
      | Ok _receipt -> ());
     check string "intervening save commits file" intervening (Fs_compat.load_file path);
@@ -3285,20 +3285,20 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
     check_slots "the intervening save" after_intervening ~librarian:[ libr ] ~judge:[ libr ];
     let replacement = content ~default:"chat" [ libr_step; chat_step ] in
     let original_revision =
-      Runtime.config_source_revision_to_string
-        (Runtime.config_observation ~path baseline).source_revision
+      Runtime_config_projection.config_source_revision_to_string
+        (Runtime_config_projection.config_observation ~path baseline).source_revision
     in
-    let current_observation = Runtime.config_observation ~path intervening in
+    let current_observation = Runtime_config_projection.config_observation ~path intervening in
     let stale_state = Runtime.exact_output_registry_stale () in
-    (match Runtime.save_config_text_if_current ~runtime_config_path:path ~expected_source_path:path
+    (match Runtime_config_commit.save_config_text_if_current ~runtime_config_path:path ~expected_source_path:path
              ~expected_source_revision:original_revision replacement with
-     | Error (Runtime.Config_source_conflict current) ->
+     | Error (Runtime_config_projection.Config_source_conflict current) ->
        check string "conflict carries current path" path current.path;
        check string "conflict carries intervening source" intervening current.source_text;
        check string "conflict revision identifies intervening source"
-         (Runtime.config_source_revision_to_string current_observation.source_revision)
-         (Runtime.config_source_revision_to_string current.source_revision)
-     | Error (Runtime.Config_edit_failed detail) -> failf "expected source conflict: %s" detail
+         (Runtime_config_projection.config_source_revision_to_string current_observation.source_revision)
+         (Runtime_config_projection.config_source_revision_to_string current.source_revision)
+     | Error (Runtime_config_projection.Config_edit_failed detail) -> failf "expected source conflict: %s" detail
      | Ok _ -> fail "a stale editor must not overwrite the intervening commit");
     check string "source conflict preserves file" intervening (Fs_compat.load_file path);
     check string "source conflict preserves runtime cache" libr
@@ -3307,10 +3307,10 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
       (current_registry () == after_intervening);
     check bool "source conflict preserves registry staleness" true
       (Runtime.exact_output_registry_stale () = stale_state);
-    (match Runtime.save_config_text_if_current ~runtime_config_path:path ~expected_source_path:path
+    (match Runtime_config_commit.save_config_text_if_current ~runtime_config_path:path ~expected_source_path:path
              ~expected_source_revision:"invalid" replacement with
-     | Error (Runtime.Config_edit_failed _) -> ()
-     | Error (Runtime.Config_source_conflict _) | Ok _ ->
+     | Error (Runtime_config_projection.Config_edit_failed _) -> ()
+     | Error (Runtime_config_projection.Config_source_conflict _) | Ok _ ->
        fail "a malformed revision must fail admission");
     check string "malformed revision preserves file" intervening (Fs_compat.load_file path);
     check bool "malformed revision preserves registry" true
@@ -3320,7 +3320,7 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
     Fun.protect
       ~finally:(fun () -> Unix.rmdir failed_path)
       (fun () ->
-         (match Runtime.save_config_text ~runtime_config_path:failed_path replacement with
+         (match Runtime_config_commit.save_config_text ~runtime_config_path:failed_path replacement with
           | Ok _receipt -> fail "directory target must reject atomic runtime save"
           | Error detail ->
             check bool "write failure is surfaced" true
@@ -3329,12 +3329,12 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
            (Runtime.get_default_runtime_id ());
          check bool "write failure preserves the published registry" true
            (current_registry () == after_intervening));
-    (match Runtime.save_config_text_if_current ~runtime_config_path:path ~expected_source_path:path
+    (match Runtime_config_commit.save_config_text_if_current ~runtime_config_path:path ~expected_source_path:path
              ~expected_source_revision:
-               (Runtime.config_source_revision_to_string current_observation.source_revision)
+               (Runtime_config_projection.config_source_revision_to_string current_observation.source_revision)
              replacement with
-     | Error (Runtime.Config_edit_failed detail) -> failf "valid exact replacement failed: %s" detail
-     | Error (Runtime.Config_source_conflict _) -> fail "fresh revision must commit"
+     | Error (Runtime_config_projection.Config_edit_failed detail) -> failf "valid exact replacement failed: %s" detail
+     | Error (Runtime_config_projection.Config_source_conflict _) -> fail "fresh revision must commit"
      | Ok _receipt -> ());
     check string "valid save commits file" replacement (Fs_compat.load_file path);
     check string "valid save commits runtime cache" chat
@@ -3457,9 +3457,9 @@ let test_runtime_max_context_capability_only_uses_catalog_cap () =
      [runtime.orders.main]\n\
      steps = [{ service = \"ollama_cloud\", model = \"cap-only-model\" }]\n"
   in
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        with_model_catalog_content catalog @@ fun () ->
        with_temp_runtime_toml runtime_toml (fun path ->
@@ -3498,9 +3498,9 @@ let test_runtime_max_context_override_below_cap_wins_as_override () =
      max-context = 2048\n\
      tools-support = false\n"
   in
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        with_model_catalog_content catalog @@ fun () ->
        with_temp_runtime_toml runtime_toml (fun path ->
@@ -3539,9 +3539,9 @@ let test_runtime_max_context_override_above_cap_is_clamped () =
      max-context = 16384\n\
      tools-support = false\n"
   in
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        with_model_catalog_content catalog @@ fun () ->
        with_temp_runtime_toml runtime_toml (fun path ->
@@ -3632,9 +3632,9 @@ let test_lane_budget_is_bound_by_smallest_candidate_window () =
      max-context = 203000\n\
      tools-support = false\n"
   in
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        with_model_catalog_content catalog @@ fun () ->
        with_temp_runtime_toml runtime_toml (fun path ->
@@ -3754,9 +3754,9 @@ let test_deferred_budget_is_bound_by_a_later_candidate_window () =
      max-context = 203000\n\
      tools-support = false\n"
   in
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        with_model_catalog_content catalog @@ fun () ->
        with_temp_runtime_toml runtime_toml (fun path ->
@@ -3775,7 +3775,7 @@ let test_deferred_budget_is_bound_by_a_later_candidate_window () =
              | Error detail -> failf "deferred meta fixture failed: %s" detail
            in
            let hint =
-             Keeper_turn_driver.restore_deferred_runtime_lane
+             Keeper_walk_order.restore_deferred_runtime_lane
                ~assignment_id:"ollama_cloud.deferred-big"
                ~failed_runtime_id:"ollama_cloud.deferred-big"
                ~next_runtime_id:"ollama_cloud.deferred-mid-temperature-0.35"
@@ -3783,7 +3783,7 @@ let test_deferred_budget_is_bound_by_a_later_candidate_window () =
                ~failure:(Agent_core.Error.Internal "first candidate failed")
            in
            let hint_with_unknown_later =
-             Keeper_turn_driver.restore_deferred_runtime_lane
+             Keeper_walk_order.restore_deferred_runtime_lane
                ~assignment_id:"ollama_cloud.deferred-big"
                ~failed_runtime_id:"ollama_cloud.deferred-big"
                ~next_runtime_id:"ollama_cloud.deferred-mid-temperature-0.35"
@@ -3849,9 +3849,9 @@ let test_runtime_max_context_missing_both_sources_rejected_at_load () =
      [runtime.orders.main]\n\
      steps = [{ service = \"local\", model = \"nocap\" }]\n"
   in
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        with_temp_runtime_toml runtime_toml (fun path ->
          match load_list_text ~config_path:path with
@@ -3865,8 +3865,8 @@ let test_runtime_max_context_missing_both_sources_rejected_at_load () =
              (String_util.contains_substring msg "max-context")))
 
 let test_resolved_routing_snapshot_survives_lane_reload () =
-  let original = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore original) (fun () ->
+  let original = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore original) (fun () ->
     let config models = Printf.sprintf {|[providers.local]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
@@ -3887,7 +3887,7 @@ tools-support = false
     with_temp_runtime_toml (config ["a"; "b"]) (fun before_path ->
       (match Runtime.init_default ~config_path:before_path with
        | Ok () -> () | Error message -> fail message);
-      let saved = Runtime.For_testing.snapshot () in
+      let saved = Runtime_config_commit.For_testing.snapshot () in
       let before = Runtime.dashboard_runtime_resolved_snapshot () in
       let routing = Runtime.Routing.capture () in
       let assignment = Runtime.Routing.resolve_assignment routing "primary" in
@@ -3924,7 +3924,7 @@ tools-support = false
           (Option.get (lookup first) == initial_binding);
         check bool "the new publication really changed" true
           (Option.get (Runtime.get_runtime_by_id first) != initial_binding);
-        Runtime.For_testing.restore saved;
+        Runtime_config_commit.For_testing.restore saved;
         check_published before;
         let candidates snapshot = match snapshot.Runtime.rs_resolve_assignment "primary" with
           | `Lane lane -> Runtime_lane.ordered_candidates lane
@@ -3954,9 +3954,9 @@ let test_runtime_assignment_default_rider_resolves_to_default_runtime () =
      max-context = 1024\n\
      tools-support = false\n"
   in
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        with_temp_runtime_toml runtime_toml (fun path ->
          match Runtime.init_default ~config_path:path with
@@ -4645,10 +4645,10 @@ let test_context_scopes_preserve_genuine_catalog_cap () =
 let test_context_scope_survives_config_edit () =
   let text = scoped_context_config ~provider_context:"max-context = 200000"
       ~order_context:"max-context = 128000" () in
-  let snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore snapshot) (fun () ->
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot) (fun () ->
     with_temp_runtime_toml text (fun path ->
-      (match Runtime.edit_config_text ~runtime_config_path:path (fun current ->
+      (match Runtime_config_commit.edit_config_text ~runtime_config_path:path (fun current ->
          current ^ "\n[tui]\ntheme = \"gruvbox-dark\"\n") with
        | Ok _ -> () | Error detail -> failf "scoped config edit: %s" detail);
       let runtime = scoped_context_runtime (Fs_compat.load_file path) in
@@ -4660,18 +4660,18 @@ let test_context_scope_survives_config_edit () =
 let test_runtime_save_refuses_invalid_stream_timeouts () =
   let source = scoped_context_config ~provider_context:"max-context = 400000" () in
   with_temp_runtime_toml source (fun path ->
-    let revision = Runtime.config_observation ~path source in
-    let save = Runtime.save_config_text_if_current ~runtime_config_path:path
+    let revision = Runtime_config_projection.config_observation ~path source in
+    let save = Runtime_config_commit.save_config_text_if_current ~runtime_config_path:path
         ~expected_source_path:path
-        ~expected_source_revision:(Runtime.config_source_revision_to_string revision.source_revision)
+        ~expected_source_revision:(Runtime_config_projection.config_source_revision_to_string revision.source_revision)
     in
     List.iter (fun timeout ->
       let candidate = source ^ "\n[turn]\n" ^ timeout ^ "\n" in
       check bool "preview refuses" true
-        (Result.is_error (Runtime.validate_config_text ~runtime_config_path:path candidate));
+        (Result.is_error (Runtime_config_commit.validate_config_text ~runtime_config_path:path candidate));
       (match save candidate with
-       | Error (Runtime.Config_edit_failed _) -> ()
-       | Error (Runtime.Config_source_conflict _) | Ok _ -> fail "invalid timeouts reached the writer");
+       | Error (Runtime_config_projection.Config_edit_failed _) -> ()
+       | Error (Runtime_config_projection.Config_source_conflict _) | Ok _ -> fail "invalid timeouts reached the writer");
       check string "source survives refusal" source (Fs_compat.load_file path))
       [ "first_event_timeout_sec = 1801\nprovider_call_deadline_sec = 1800";
         {|first_event_timeout_sec = "1801"|};
@@ -4680,8 +4680,8 @@ let test_runtime_save_refuses_invalid_stream_timeouts () =
 
 let test_browser_config_publication_follows_visible_file () =
   with_config_save_model_catalog @@ fun () ->
-  let saved_state = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved_state) @@ fun () ->
+  let saved_state = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved_state) @@ fun () ->
   let content enabled = Printf.sprintf {|[providers.local]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
@@ -4715,40 +4715,40 @@ enabled = %b
     (match Runtime.init_default ~config_path:path with
      | Ok () -> () | Error detail -> failf "browser boot: %s" detail);
     check_published "boot publishes browser settings from the same parsed file" on;
-    let on_state = Runtime.For_testing.snapshot () in
-    let revision = Runtime.config_source_revision_to_string
-      (Runtime.config_observation ~path on).source_revision in
-    (match Runtime.save_config_text_if_current ~runtime_config_path:path ~expected_source_path:path
+    let on_state = Runtime_config_commit.For_testing.snapshot () in
+    let revision = Runtime_config_projection.config_source_revision_to_string
+      (Runtime_config_projection.config_observation ~path on).source_revision in
+    (match Runtime_config_commit.save_config_text_if_current ~runtime_config_path:path ~expected_source_path:path
         ~expected_source_revision:revision off with
      | Ok _ -> () | Error _ -> fail "fresh Browser save refused");
     check_published "visible save publishes off with retained paths" off;
     check string "same off bytes on disk" off (Fs_compat.load_file path);
-    (match Runtime.save_config_text_if_current ~runtime_config_path:path ~expected_source_path:path
+    (match Runtime_config_commit.save_config_text_if_current ~runtime_config_path:path ~expected_source_path:path
         ~expected_source_revision:revision on with
-     | Error (Runtime.Config_source_conflict _) -> ()
-     | Ok _ | Error (Runtime.Config_edit_failed _) -> fail "stale Browser save must conflict");
+     | Error (Runtime_config_projection.Config_source_conflict _) -> ()
+     | Ok _ | Error (Runtime_config_projection.Config_edit_failed _) -> fail "stale Browser save must conflict");
     check_published "conflict preserves published activity" off;
     let malformed = off ^ "\n[browser]\nunknown = '/fixture/other'\n" in
     check bool "an unsupported browser setting is rejected before saving" true
-      (Result.is_error (Runtime.save_config_text ~runtime_config_path:path malformed));
+      (Result.is_error (Runtime_config_commit.save_config_text ~runtime_config_path:path malformed));
     check string "invalid browser configuration leaves file intact" off (Fs_compat.load_file path);
     check_published "invalid save leaves published activity intact" off;
     let directory = path ^ ".directory" in
     Unix.mkdir directory 0o700;
     Fun.protect ~finally:(fun () -> Unix.rmdir directory) (fun () ->
       check bool "write failure is reported" true
-        (Result.is_error (Runtime.save_config_text ~runtime_config_path:directory on)));
+        (Result.is_error (Runtime_config_commit.save_config_text ~runtime_config_path:directory on)));
     check_published "pre-rename failure leaves activity intact" off;
-    (match Runtime.For_testing.save_config_text_with_sync_parent ~runtime_config_path:path
+    (match Runtime_config_commit.For_testing.save_config_text_with_sync_parent ~runtime_config_path:path
         ~sync_parent:(fun _ -> raise (Unix.Unix_error (Unix.EIO, "fsync", "browser fixture"))) on with
-     | Ok { durability = Runtime.Durability_unconfirmed _; _ } -> ()
+     | Ok { durability = Runtime_config_projection.Durability_unconfirmed _; _ } -> ()
      | Ok _ -> fail "injected directory sync failure must be unconfirmed"
      | Error detail -> failf "visible rename must publish despite sync failure: %s" detail);
     check_published "after-rename uncertainty follows visible new activity" on;
     check string "uncertain durability still has the new visible file" on (Fs_compat.load_file path);
-    (match Runtime.save_config_text ~runtime_config_path:path off with
+    (match Runtime_config_commit.save_config_text ~runtime_config_path:path off with
      | Ok _ -> () | Error detail -> failf "second Browser save: %s" detail);
-    Runtime.For_testing.restore on_state;
+    Runtime_config_commit.For_testing.restore on_state;
     check_published "snapshot restore includes Browser state" on;
     (match Runtime.init_default ~config_path:path with
      | Ok () -> () | Error detail -> failf "Browser reload: %s" detail);

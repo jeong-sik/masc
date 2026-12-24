@@ -1,0 +1,164 @@
+(** Browser lane wire codecs: its clients, tabs, scenes, screenshots, and commands. *)
+
+val browser_lane_path : string
+
+val browser_lane_read_path : string
+
+val browser_lane_scene_path : string
+
+val browser_lane_screenshot_path : string
+
+val browser_lane_command_path : string
+
+val browser_lane_interact_path : string
+
+type browser_space_ref = {
+  space_id : int;
+  space_name : string;
+}
+
+type browser_interaction_row = {
+  request_id : string;
+  actor : string option;
+  action : string;
+  tab_id : int option;
+  phase : string;
+}
+
+type browser_settled_activity = {
+  work : browser_interaction_row;
+  outcome : string;
+}
+
+type browser_client_row = {
+  client_id : string;
+  browser : string;
+  version : string;
+  engine_version : string;
+  transport : string;
+  space : browser_space_ref option;
+  ownership : string option;
+  presence_state : string option;
+  presence_reason : string option;
+  interactions : browser_interaction_row list;
+  last_activities : browser_settled_activity list;
+}
+
+type browser_inventory_issue = {
+  kind : string;
+  instance_id : string option;
+  client_id : string option;
+  space : string option;
+  space_id : int option;
+  message : string;
+}
+
+type browser_lane_status = {
+  ok : bool;
+  available : bool;
+  inventory_complete : bool;
+  client_count : int;
+  issue_count : int;
+  automatic_browse_ok : bool;
+  detail : string option;
+  clients : browser_client_row list;
+  issues : browser_inventory_issue list;
+}
+
+val decode_browser_lane : Yojson.Safe.t -> (browser_lane_status, string) result
+
+type browser_tab_origin =
+  | Tab_origin_agent
+  | Tab_origin_unknown
+
+type browser_tab_row = {
+  id : int;
+  title : string;
+  url : string;
+  active : bool;
+  window_id : int option;
+  opened_by : browser_tab_origin option;
+  label : string option;
+  dialog_present : bool;
+  dialog_kind : string option;
+}
+
+type browser_tabs_response = {
+  client_id : string option;
+  tabs : browser_tab_row list;
+  complete : bool;
+  unavailable_count : int;
+  error : string option;
+}
+
+val encode_browser_tabs_request : client_id:string -> Yojson.Safe.t
+
+val decode_browser_tabs_response :
+  Yojson.Safe.t -> (browser_tabs_response, string) result
+
+type browser_scene_node_summary = {
+  node_id : string;
+  kind : string;
+  tag : string;
+  text : string;
+  clickable : bool;
+  editable : bool;
+}
+
+type browser_scene_snapshot = {
+  document_id : string;
+  tab_id : int option;
+  url : string;
+  title : string;
+  width : float;
+  height : float;
+  scroll_x : float;
+  scroll_y : float;
+  view : string;
+  truncated : bool;
+  elapsed_ms : float option;
+  nodes : browser_scene_node_summary list;
+}
+
+val encode_browser_scene_request :
+  client_id:string -> tab_id:int -> view:[ `Content | `Regions ] -> Yojson.Safe.t
+
+val decode_browser_scene_response :
+  Yojson.Safe.t -> (browser_scene_snapshot, string) result
+
+type browser_screenshot_meta = {
+  tab_id : int;
+  url : string;
+  title : string;
+  mime_type : string;
+  base64_bytes : int;
+  elapsed_ms : float option;
+}
+
+val encode_browser_screenshot_request :
+  client_id:string -> tab_id:int -> Yojson.Safe.t
+
+val decode_browser_screenshot_response :
+  Yojson.Safe.t -> (browser_screenshot_meta, string) result
+
+val encode_browser_interact_request :
+  client_id:string ->
+  tab_id:int ->
+  ?expected_url:string ->
+  action:string ->
+  ?selector:string ->
+  ?text:string ->
+  ?x:int ->
+  ?y:int ->
+  unit ->
+  Yojson.Safe.t
+
+type browser_op_receipt = {
+  ok : bool;
+  summary : string;
+  data_json : Yojson.Safe.t option;
+  error : string option;
+}
+
+val decode_browser_op_receipt :
+  Yojson.Safe.t -> (browser_op_receipt, string) result

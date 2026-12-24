@@ -255,13 +255,13 @@ let slot_block_release ~accounts ~now runtime_id =
 
 let verifier_lane_alerts ~accounts ~now =
   let lane_id = Standalone_lane.to_id Standalone_lane.Verifier in
-  match Runtime.verifier_exact_lane_resolution () with
+  match Runtime_verifier_lane.verifier_exact_lane_resolution () with
   | Error (_ : string) -> []
   | Ok { admitted_slots = []; slot_rejections = [] } -> []
   | Ok { admitted_slots = []; slot_rejections = (_ :: _ as rejections) } ->
     let slot_ids =
       rejections
-      |> List.map (fun (r : Runtime.verifier_slot_rejection) -> r.slot_id)
+      |> List.map (fun (r : Runtime_verifier_lane.verifier_slot_rejection) -> r.slot_id)
       |> List.sort_uniq String.compare
     in
     [ Verifier_lane_blocked { lane_id; slot_ids; release_at = None; release_runtime_id = None } ]

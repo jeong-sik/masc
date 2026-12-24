@@ -808,8 +808,8 @@ let apply_observation_changed ~now (m : Model.t)
         get_cmd e
           (Cmd.Get_models_metrics
              {
-               window_minutes = Wire_runtime.models_chart_window_minutes;
-               bucket_minutes = Wire_runtime.models_chart_bucket_minutes;
+               window_minutes = Wire_model_metrics.models_chart_window_minutes;
+               bucket_minutes = Wire_model_metrics.models_chart_bucket_minutes;
              })
       in
       let cmds =

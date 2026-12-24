@@ -57,10 +57,10 @@ let test_each_publication_announces_every_row () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let clock = Eio.Stdenv.clock env in
   let base_path = Filename.temp_dir "runtime-assignment-announce-" "" in
-  let original = Runtime.For_testing.snapshot () in
+  let original = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore original;
+      Runtime_config_commit.For_testing.restore original;
       Fs_compat.remove_tree base_path)
     (fun () ->
       let heard = Eio.Stream.create max_int in

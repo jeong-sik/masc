@@ -368,7 +368,7 @@ let classify_official_failure (failure : Fusion_official_client.failure)
         ; tool_effect_attempted = false; response_emitted = false; _ }) ->
     Pre_dispatch_failover
   | Fusion_official_client.Claude_failure
-      (Runtime_claude_code.Subscription_required _
+      (Runtime_claude_error.Subscription_required _
       | Startup_refused { reason = Org_config_refused; _ }
       | Quota_blocked { tool_effect_attempted = false; response_emitted = false; _ }
       | Turn_failed_with_observation

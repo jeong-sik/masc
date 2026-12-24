@@ -70,14 +70,14 @@ let fixture_declarations base =
   [first; second], [changed]
 
 let with_fixture use =
-  let previous_runtime = Runtime.For_testing.snapshot () in
+  let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
   let previous_startup = Runtime_startup_state.get () in
   let previous_policy = Runtime_typesafeai_policy.current () in
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in
   let base = Filename.temp_dir "media-reader-publication-" "" in
   Fun.protect ~finally:(fun () ->
     Llm_provider.Catalog_snapshot.publish previous_catalog;
-    Runtime.For_testing.restore previous_runtime;
+    Runtime_config_commit.For_testing.restore previous_runtime;
     Runtime_startup_state.set previous_startup;
     Runtime_typesafeai_policy.publish previous_policy;
     remove_tree base) @@ fun () ->
@@ -103,18 +103,18 @@ let initialize path =
   | Error detail -> failf "runtime publication: %s" detail
 
 let save path text =
-  match Runtime.save_config_text ~runtime_config_path:path text with
+  match Runtime_config_commit.save_config_text ~runtime_config_path:path text with
   | Ok receipt -> receipt
   | Error detail -> failf "runtime save: %s" detail
 
 let revision path text =
-  Runtime.config_source_revision_to_string (Runtime.config_observation ~path text).source_revision
+  Runtime_config_projection.config_source_revision_to_string (Runtime_config_projection.config_observation ~path text).source_revision
 
 let test_load_and_snapshot () =
   with_fixture @@ fun path a b ->
   Runtime.enter_setup_required ~reason:Runtime_startup_state.Config_missing ();
   check_published "unpublished is distinct from empty" None;
-  let unpublished = Runtime.For_testing.snapshot () in
+  let unpublished = Runtime_config_commit.For_testing.snapshot () in
   write path runtime_config;
   initialize path;
   check_published "omitted declarations publish an empty list" (Some []);
@@ -122,16 +122,16 @@ let test_load_and_snapshot () =
   initialize path;
   check_published "all overlapping declarations retain their order" (Some a);
   let captured_a = Runtime.media_reader_declarations () in
-  let snapshot_a = Runtime.For_testing.snapshot () in
+  let snapshot_a = Runtime_config_commit.For_testing.snapshot () in
   write path (config b);
   initialize path;
   check_published "reload publishes changed command, args, revision, kind and MIME" (Some b);
   check (option readers) "captured A remains immutable after reload" (Some a) captured_a;
   let captured_b = Runtime.media_reader_declarations () in
-  Runtime.For_testing.restore snapshot_a;
+  Runtime_config_commit.For_testing.restore snapshot_a;
   check_published "restoring the whole snapshot also restores declarations" (Some a);
   check (option readers) "captured B survives restoration" (Some b) captured_b;
-  Runtime.For_testing.restore unpublished;
+  Runtime_config_commit.For_testing.restore unpublished;
   check_published "unpublished snapshot restores None" None;
   check string "snapshot restore does not rewrite configuration" (config b) (read path)
 
@@ -145,22 +145,22 @@ let test_save_and_source_conflict () =
   check string "save replaces the actual configuration" source_b (read path);
   check_published "save publishes B in the active snapshot" (Some b);
   let revision_b = revision path source_b in
-  (match Runtime.save_config_text_if_current ~runtime_config_path:path
+  (match Runtime_config_commit.save_config_text_if_current ~runtime_config_path:path
       ~expected_source_path:path ~expected_source_revision:revision_b source_a with
    | Ok _ -> ()
-   | Error (Runtime.Config_source_conflict _) -> fail "a fresh editor conflicted"
-   | Error (Runtime.Config_edit_failed detail) -> failf "fresh editor save: %s" detail);
+   | Error (Runtime_config_projection.Config_source_conflict _) -> fail "a fresh editor conflicted"
+   | Error (Runtime_config_projection.Config_edit_failed detail) -> failf "fresh editor save: %s" detail);
   check_published "fresh compare-and-save publishes A" (Some a);
-  (match Runtime.save_config_text_if_current ~runtime_config_path:path
+  (match Runtime_config_commit.save_config_text_if_current ~runtime_config_path:path
       ~expected_source_path:path ~expected_source_revision:revision_b source_b with
-   | Error (Runtime.Config_source_conflict current) ->
+   | Error (Runtime_config_projection.Config_source_conflict current) ->
      check string "conflict returns the current source" source_a current.source_text
-   | Error (Runtime.Config_edit_failed detail) -> failf "expected stale-source conflict: %s" detail
+   | Error (Runtime_config_projection.Config_edit_failed detail) -> failf "expected stale-source conflict: %s" detail
    | Ok _ -> fail "a stale editor overwrote A");
   check string "stale save preserves the exact file" source_a (read path);
   check_published "stale save preserves the active list" (Some a);
   let empty = "media_readers = []\n" ^ runtime_config in
-  ignore (save path empty : Runtime.config_commit_receipt);
+  ignore (save path empty : Runtime_config_projection.config_commit_receipt);
   check string "explicit empty declarations were committed" empty (read path);
   check_published "explicit empty declarations remain published" (Some [])
 
@@ -170,7 +170,7 @@ let test_invalid_save_and_reload () =
   let invalid = "[[media_readers]]\nid = 'missing-required-fields'\n" ^ runtime_config in
   write path valid;
   initialize path;
-  (match Runtime.save_config_text ~runtime_config_path:path invalid with
+  (match Runtime_config_commit.save_config_text ~runtime_config_path:path invalid with
    | Error _ -> ()
    | Ok _ -> fail "an invalid declaration was saved");
   check string "invalid save leaves file unchanged" valid (read path);
@@ -199,14 +199,14 @@ let test_failure_before_rename () =
   in
   (* The existing writer seam is inside the actual durable config lock and
      validation path. It reports the filesystem boundary, not a fake Runtime. *)
-  (match Runtime.with_config_lock_observed ~runtime_config_path:path (fun () ->
-      Runtime.commit_config_text_locked ~replace_file ~runtime_config_path:path source_b) with
+  (match Runtime_config_file.with_config_lock_observed ~runtime_config_path:path (fun () ->
+      Runtime_config_commit.commit_config_text_locked ~replace_file ~runtime_config_path:path source_b) with
    | Error detail -> failf "configuration lock: %s" detail
    | Ok receipt ->
      (match receipt.value with
-      | Error (Runtime.Config_commit_write_failed failure) ->
+      | Error (Runtime_config_projection.Config_commit_write_failed failure) ->
         check bool "the failed write did not rename" true (failure.stage = Fs_compat.Before_rename)
-      | Error (Runtime.Config_commit_refused detail) -> failf "fixture failed before write admission: %s" detail
+      | Error (Runtime_config_projection.Config_commit_refused detail) -> failf "fixture failed before write admission: %s" detail
       | Ok _ -> fail "injected pre-rename failure was committed"));
   check (option (pair string string)) "the actual writer received the exact candidate"
     (Some (path, source_b)) !attempted;

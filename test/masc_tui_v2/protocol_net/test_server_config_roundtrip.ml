@@ -1279,8 +1279,8 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
            (Some "source-chat") (Env_config_imessage.reply_mode_opt ());
          let save cursor =
            let text = initial ^ "\n[imessage]\ncursor_path = \"" ^ cursor ^ "\"\n" in
-           match Runtime.save_config_text ~runtime_config_path:runtime_toml_path text with
-           | Ok receipt -> receipt.Runtime.order
+           match Runtime_config_commit.save_config_text ~runtime_config_path:runtime_toml_path text with
+           | Ok receipt -> receipt.Runtime_config_projection.order
            | Error detail -> Alcotest.fail detail
          in
          let old = save "old-cursor" in

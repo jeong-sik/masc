@@ -192,7 +192,7 @@ let test_the_declaration_edit_answers_a_text () =
     let declaration =
       "id = \"consumer\"\nrun_id = \"world\"\nmanifest_path = \"package/lane.toml\"\n\n[binding]\n# inputs\nsources = []\n" in
     (* The same text stands as a declaration file, to see that the route leaves it and its directory alone. *)
-    let directory = Masc.Lane_addon_runtime.configuration_directory config in
+    let directory = Masc.Lane_addon_declaration_files.configuration_directory config in
     let rec make_directory path =
       if not (Sys.file_exists path) then (make_directory (Filename.dirname path); Unix.mkdir path 0o700) in
     make_directory directory;
@@ -301,7 +301,7 @@ memory_bytes = 67108864
 pids = 16
 max_reply_bytes = 4096
 |};
-    let directory = Masc.Lane_addon_runtime.configuration_directory config in
+    let directory = Masc.Lane_addon_declaration_files.configuration_directory config in
     make_directory directory;
     let snap_path = Filename.concat base "private-snap.json" in
     write_file (Filename.concat directory "shared.toml")
@@ -322,7 +322,7 @@ kind = "repository"
 repository_id = "private-repo"
 paths = ["lib/private/"]
 |} manifest_path snap_path);
-    ignore (require (Masc.Lane_addon_runtime.reconcile_configuration ~config ~directory));
+    ignore (require (Masc.Lane_addon_configuration_pass.reconcile_configuration ~config ~directory));
     let decl_of body =
       match member "configuration" body |> member "declarations" |> Yojson.Safe.Util.to_list with
       | [ d ] -> d

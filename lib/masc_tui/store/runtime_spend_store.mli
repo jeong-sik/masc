@@ -45,19 +45,19 @@ type company_spend_group = {
 }
 
 val apply_keeper_costs :
-  observed_at:Clock.Mono.t -> Wire_runtime.keeper_costs_window -> Runtime_state.t -> Runtime_state.t
+  observed_at:Clock.Mono.t -> Wire_keeper_costs.keeper_costs_window -> Runtime_state.t -> Runtime_state.t
 
 val apply_efficiency :
-  observed_at:Clock.Mono.t -> Wire_runtime.efficiency_month -> Runtime_state.t -> Runtime_state.t
+  observed_at:Clock.Mono.t -> Wire_keeper_efficiency.efficiency_month -> Runtime_state.t -> Runtime_state.t
 
 val apply_models_metrics :
-  observed_at:Clock.Mono.t -> Wire_runtime.models_metrics_snapshot -> Runtime_state.t -> Runtime_state.t
+  observed_at:Clock.Mono.t -> Wire_model_metrics.models_metrics_snapshot -> Runtime_state.t -> Runtime_state.t
 
 val apply_runtime_metrics :
-  observed_at:Clock.Mono.t -> Wire_runtime.runtime_metrics_snapshot -> Runtime_state.t -> Runtime_state.t
+  observed_at:Clock.Mono.t -> Wire_runtime_metrics.runtime_metrics_snapshot -> Runtime_state.t -> Runtime_state.t
 
 val apply_runtime_resolved :
-  observed_at:Clock.Mono.t -> Wire_runtime.runtime_resolved_snapshot -> Runtime_state.t -> Runtime_state.t
+  observed_at:Clock.Mono.t -> Wire_runtime_resolved.runtime_resolved_snapshot -> Runtime_state.t -> Runtime_state.t
 
 val map_models : (Models_store.t -> Models_store.t) -> Runtime_state.t -> Runtime_state.t
 
@@ -108,7 +108,7 @@ val velocity_series_24h : Runtime_state.t -> velocity_series_kind
 (** Chronological 24h dual-inverted throughput series for [Efficiency & Spend]:
     prefers real hourly input/output tokens when present, falling back cleanly
     to hourly calls & USD spend from [models_metrics], then hourly tool calls &
-    p95 latency from {!daily_tool_usage}. *)
+    p95 latency from {!Runtime_tools_store.daily_tool_usage}. *)
 
 val sync_keeper_companies : Wire_keepers_roster.keeper_summary list -> Runtime_state.t -> Runtime_state.t
 (** Sync keeper -> resolved company lookup table from the authoritative fleet

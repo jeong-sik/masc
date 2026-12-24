@@ -12,7 +12,7 @@ let window_fault (calls : calls) : Refusal.step_fault option =
   List.find_map (fun (_, call) -> Validation.window_below_client_floor call) calls
   |> Option.map (fun window ->
     Refusal.Window_below_client_floor
-      { window; floor = Runtime_claude_code.autocompact_window_floor_tokens })
+      { window; floor = Runtime_claude_command.autocompact_window_floor_tokens })
 ;;
 
 (* What the step says about thinking, first against the efforts the model is

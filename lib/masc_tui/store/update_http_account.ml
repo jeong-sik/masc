@@ -412,7 +412,7 @@ let setup_login_cancel ~now ~login_id
       , cmds )
 
 let setup_inventory ~now
-    (result : (Wire_runtime.setup_inventory, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_setup_inventory.setup_inventory, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok inv ->
       ( {
@@ -444,25 +444,25 @@ let setup_inventory ~now
             ~ko:"셋업 인벤토리 조회" ~en:"Setup inventory fetch" err m)
 
 let setup_login_receipt ~now ~(origin : Msg.setup_login_origin)
-    (result : (Wire_runtime.setup_login_receipt, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_setup_login.setup_login_receipt, Msg.http_error) result) (m : Model.t) =
   match result with
   | _ when not (setup_login_reply_is_current origin m.runtime) ->
       (m, [])
   | Ok receipt ->
       let runtime = Runtime_accounts_store.apply_setup_login_receipt receipt m.runtime in
       let login_status =
-        Wire_runtime.classify_setup_login_status receipt.status
+        Wire_setup_login.classify_setup_login_status receipt.status
       in
       let is_done, is_failed_or_cancelled =
         match login_status with
-        | Wire_runtime.Setup_login_complete -> (true, false)
-        | Wire_runtime.Setup_login_failed | Wire_runtime.Setup_login_cancelled ->
+        | Wire_setup_login.Setup_login_complete -> (true, false)
+        | Wire_setup_login.Setup_login_failed | Wire_setup_login.Setup_login_cancelled ->
             (false, true)
-        | Wire_runtime.Setup_login_pending | Wire_runtime.Setup_login_other _ ->
+        | Wire_setup_login.Setup_login_pending | Wire_setup_login.Setup_login_other _ ->
             (false, false)
       in
       let is_terminal =
-        Wire_runtime.is_terminal_setup_login_status login_status
+        Wire_setup_login.is_terminal_setup_login_status login_status
       in
       let level =
         if is_done then Model.Toast_success

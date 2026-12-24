@@ -4,7 +4,6 @@
     replaced. *)
 open Alcotest
 open Masc
-module Runtime = Lane_addon_runtime
 module Exact = Lane_addon_exact
 
 (* These fixtures exercise host publication, not real provider capture. Their
@@ -102,7 +101,7 @@ let pages_of size ~after requests =
     | Some cursor -> String.compare (id request) cursor > 0) rising in
   `Assoc [ "requests", `List (List.filteri (fun index _ -> index < size) waiting) ]
 
-let port ?deliver_reply ?(during_delivery=fun _ -> ()) ?(before_listing = fun _ -> ()) ?(page = one_answer) worker : Runtime.For_testing.host_port = {
+let port ?deliver_reply ?(during_delivery=fun _ -> ()) ?(before_listing = fun _ -> ()) ?(page = one_answer) worker : Lane_addon_runtime.For_testing.host_port = {
   list_requests = (fun ~after ->
     let requests= !(worker.listing) in
     before_listing requests;
@@ -125,9 +124,9 @@ let port ?deliver_reply ?(during_delivery=fun _ -> ()) ?(before_listing = fun _ 
     | Some reply -> reply arguments));
 }
 
-let backend ?action ?deliver_reply ?during_delivery ?before_listing ?page ?exported_tool ?reader_observed ?(before_stop = fun () -> ()) worker : Runtime.For_testing.backend = {
+let backend ?action ?deliver_reply ?during_delivery ?before_listing ?page ?exported_tool ?reader_observed ?(before_stop = fun () -> ()) worker : Lane_addon_runtime.For_testing.backend = {
   start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id ~package:_ ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
-    let connection : Runtime.For_testing.connection = {browser=None;
+    let connection : Lane_addon_runtime.For_testing.connection = {browser=None;
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
         resolved_image = (match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
           | Ok image -> Some image | Error detail -> Alcotest.fail detail);
@@ -178,8 +177,8 @@ let backend ?action ?deliver_reply ?during_delivery ?before_listing ?page ?expor
   sweep = (fun ~runtime:_ ~is_live_instance:_ -> Ok []) }
 
 let snapshot config =
-  Runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Runtime.Inspect (`Assoc [])
-  |> Result.map_error Runtime.error_to_string |> unwrap
+  Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
+  |> Result.map_error Lane_addon_operation.error_to_string |> unwrap
 
 let host_requests config =
   match snapshot config
@@ -213,7 +212,7 @@ let with_installation ?action ?deliver_reply ?during_delivery ?owner_setup ?befo
           Eio.Time.with_timeout_exn clock 15. (fun () -> Eio.Switch.run (fun sw ->
             Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
               ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
-                Runtime.For_testing.reset ();
+                Lane_addon_runtime.For_testing.reset ();
                 let worker = { listing = ref listing; delivered = ref []; consume = ref consume; observations = ref 0
                              ; observe_rows = ref (fun () -> []); on_deliver = ref ignore } in
                 Board.reset_global_for_test ();
@@ -222,16 +221,16 @@ let with_installation ?action ?deliver_reply ?during_delivery ?owner_setup ?befo
                   ~base_path:(Env_config_core.base_path ())
                   ~recipient_lookup:Recipient_lookup.none_declared ());
                 let state = { mode = ref mode; resolutions = ref 0 } in
-                Runtime.register_exact_runner ~authorize_request (make_runner state);
+                Lane_addon_host_cycle.register_exact_runner ~authorize_request (make_runner state);
                 let config = Workspace.default_config root in
-                Runtime.For_testing.with_backend (backend ?action ?deliver_reply ?during_delivery ?before_listing ?page ?before_stop ?exported_tool ?reader_observed worker) (fun () ->
+                Lane_addon_runtime.For_testing.with_backend (backend ?action ?deliver_reply ?during_delivery ?before_listing ?page ?before_stop ?exported_tool ?reader_observed worker) (fun () ->
                   let unsubscribe=match owner_setup with None -> (fun () -> ()) | Some setup -> setup clock config in
                   Fun.protect ~finally:unsubscribe (fun () ->
-                  ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+                  ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
                   f clock config worker state root;
                   let source = Filename.concat directory "quiz.toml" in
                   if Sys.file_exists source then Sys.remove source;
-                  ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+                  ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
                   await clock (fun () -> host_requests config = `Null)))))))))
 
 (* Event 4. The registry is process-wide, so each call names a new slot: a
@@ -252,14 +251,14 @@ let test_original_exact_semantic_dispatch_authority () =
     let snapshot=Lane_addon_config.load ~packages:(carried_packages config) ~workspace:config.Workspace.base_path ~directory in
     let original=match snapshot.declarations with [d] -> d | [] | _::_::_ -> fail "one original declaration" in
     let store=Lane_addon_store.create ~root:(Filename.concat root ".masc/lane-addons") in
-    let guard ()=Runtime.authorize_captured_exact_dispatch ~store ~declaration_id:original.id
+    let guard ()=Lane_addon_host_cycle.authorize_captured_exact_dispatch ~store ~declaration_id:original.id
       ~package_id:original.package.id ~configuration_revision:original.revision in
     await clock (fun () -> Result.is_ok (guard ()));
     let waits = function Error (Exact.Not_now _) -> true | Ok () | Error Exact.Declaration_replaced -> false in
     let replaced = function Error Exact.Declaration_replaced -> true | Ok () | Error (Exact.Not_now _) -> false in
     let live_instances () =
-      Runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Runtime.Inspect (`Assoc [])
-      |> Result.map_error Runtime.error_to_string |> unwrap
+      Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
+      |> Result.map_error Lane_addon_operation.error_to_string |> unwrap
       |> member "instances" |> Yojson.Safe.Util.to_list
       |> List.filter (fun item -> text "runtime_presence" item = "live") in
     let original_instance_id = match live_instances () with
@@ -276,10 +275,10 @@ let test_original_exact_semantic_dispatch_authority () =
     write source changed_source;
     check bool "a pending original cannot dispatch under a new semantic revision" true (Result.is_error (guard ()));
     check bool "an edited file with no worker attached for it is not yet a replacement" true (waits (guard ()));
-    ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+    ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
     let changed=match (Lane_addon_config.load ~packages:(carried_packages config) ~workspace:config.Workspace.base_path ~directory).declarations with
       | [d] -> d | [] | _::_::_ -> fail "one replacement declaration" in
-    let changed_guard ()=Runtime.authorize_captured_exact_dispatch ~store ~declaration_id:changed.id
+    let changed_guard ()=Lane_addon_host_cycle.authorize_captured_exact_dispatch ~store ~declaration_id:changed.id
       ~package_id:changed.package.id ~configuration_revision:changed.revision in
     (* The first reconciliation retires the old revision. This fixture has no
        configuration service to attach its replacement on the next beat. *)
@@ -287,7 +286,7 @@ let test_original_exact_semantic_dispatch_authority () =
       text "instance_id" instance = original_instance_id) (live_instances ())));
     check bool "a replacement declaration alone grants no provider authority" true (Result.is_error (changed_guard ()));
     check bool "between retirement and attachment the old original waits" true (waits (guard ()));
-    ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+    ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
     await clock (fun () -> Result.is_ok (changed_guard ()));
     check bool "the replacement worker cannot execute the old original" true (Result.is_error (guard ()));
     check bool "once the replacement worker is attached the old original's declaration is replaced" true
@@ -315,38 +314,38 @@ let test_submit_in_the_replacement_gap_is_not_sent_and_reaches_the_next_worker (
     (fun clock config _worker _state root ->
       let directory=Filename.concat root ".masc/config/lane-addons" in
       let source=Filename.concat directory "quiz.toml" in
-      let export ()=(Runtime.tool_export_snapshot ~config ~access:Lane_addon_sources.Operator_configuration ~reserved:[]).exports
-        |> List.find_opt (fun (export : Runtime.tool_export) -> export.tool.name="queue_question") in
-      let submit export=Runtime.call_exported_tool_with_principal ~principal:(Some Lane_addon_call_context.Operator)
+      let export ()=(Lane_addon_exports.tool_export_snapshot ~config ~access:Lane_addon_sources.Operator_configuration ~reserved:[]).exports
+        |> List.find_opt (fun (export : Lane_addon_exports.tool_export) -> export.tool.name="queue_question") in
+      let submit export=Lane_addon_tool_call.call_exported_tool_with_principal ~principal:(Some Lane_addon_call_context.Operator)
         ~config ~access:Lane_addon_sources.Operator_configuration ~reserved:[] ~export ~arguments:(`Assoc []) in
       await clock (fun () -> Option.is_some (export ()));
       let retired=match export () with Some export -> export | None -> fail "the original tool must be exported" in
       write source ("enabled=false\n" ^ declaration);
-      ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+      ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
       await clock (fun () -> Option.is_none (export ()));
       (match submit retired with
-       | Error (Runtime.Unavailable _ | Runtime.Host_refusal _) -> ()
-       | Error (Runtime.Outcome_unknown _) | Ok _ ->
+       | Error (Lane_addon_exports.Unavailable _ | Lane_addon_exports.Host_refusal _) -> ()
+       | Error (Lane_addon_exports.Outcome_unknown _) | Ok _ ->
          fail "a submit in the replacement gap must be refused before sending");
       check int "the retired worker received nothing" 0 !calls;
       (* An absent export only proves that retirement started. The entry can
          still be publishing cleanup; wait for actual removal before the one
          explicit replacement beat used by this service-free fixture. *)
       await clock (fun () ->
-        Runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config
-          ~operation:Runtime.Inspect (`Assoc [])
-        |> Result.map_error Runtime.error_to_string |> unwrap
+        Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config
+          ~operation:Lane_addon_operation.Inspect (`Assoc [])
+        |> Result.map_error Lane_addon_operation.error_to_string |> unwrap
         |> member "instances" |> Yojson.Safe.Util.to_list
         |> List.exists (fun instance -> text "runtime_presence" instance = "live"
           && text "instance_id" instance = retired.instance_id)
         |> not);
       write source declaration;
-      ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+      ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
       await clock (fun () -> Option.is_some (export ()));
       let attached=match export () with Some export -> export | None -> fail "the replacement must export the tool" in
       (match submit attached with
        | Ok _ -> ()
-       | Error (Runtime.Unavailable _ | Runtime.Host_refusal _ | Runtime.Outcome_unknown _) ->
+       | Error (Lane_addon_exports.Unavailable _ | Lane_addon_exports.Host_refusal _ | Lane_addon_exports.Outcome_unknown _) ->
          fail "the reattached worker must receive the next submit");
       check int "the next pass delivers exactly one submit" 1 !calls)
 
@@ -356,37 +355,37 @@ let test_scoped_owner_wakes_preserve_mcp_and_metadata_publication () =
   let tool=Mcp_protocol.Mcp_types.tool_of_yojson (`Assoc ["name",`String "queue_question";
     "inputSchema",`Assoc ["type",`String "object"]]) |> unwrap in
   let owner_setup clock config =
-    let unsubscribe=Runtime.subscribe_owner_events ~config ~package_id:"quiz-package" (fun event ->
+    let unsubscribe=Lane_addon_instance.subscribe_owner_events ~config ~package_id:"quiz-package" (fun event ->
       events:=event :: !events;
-      match event with Runtime.Export_inventory_changed -> ready:=true
+      match event with Lane_addon_instance.Export_inventory_changed -> ready:=true
       | Configuration_observed | Exact_result_delivered _ -> ()) in
     stop:=unsubscribe;
-    let peer=Runtime.subscribe_owner_events ~config ~package_id:"quiz-package" (fun _ -> incr peer) in
-    let other=Runtime.subscribe_owner_events ~config:{config with Workspace.base_path=Filename.concat config.base_path "another"}
+    let peer=Lane_addon_instance.subscribe_owner_events ~config ~package_id:"quiz-package" (fun _ -> incr peer) in
+    let other=Lane_addon_instance.subscribe_owner_events ~config:{config with Workspace.base_path=Filename.concat config.base_path "another"}
       ~package_id:"quiz-package" (fun _ -> incr other_scope) in
-    let package=Runtime.subscribe_owner_events ~config ~package_id:"another-package" (fun _ -> incr other_package) in
+    let package=Lane_addon_instance.subscribe_owner_events ~config ~package_id:"another-package" (fun _ -> incr other_package) in
     (* Hold actual metadata publication until the worker's export-ready event.
        This orders the real startup race without a timer or fake metadata. *)
-    Runtime.register_skill_export_handler (fun ~config:_ _ -> await clock (fun () -> !ready);Ok ());
+    Lane_addon_exports.register_skill_export_handler (fun ~config:_ _ -> await clock (fun () -> !ready);Ok ());
     fun () -> unsubscribe ();peer ();other ();package () in
-  Runtime.For_testing.with_tool_change_handler (fun () -> incr mcp) (fun () ->
+  Lane_addon_runtime.For_testing.with_tool_change_handler (fun () -> incr mcp) (fun () ->
     with_installation ~owner_setup ~manifest:(manifest ^ "[world.tools]\nexport=[\"queue_question\"]\n")
       ~exported_tool:(tool,(fun _ -> Ok (Mcp_protocol.Mcp_types.tool_result_of_text "unused")))
       (fun clock config _ _ _ ->
         await clock (fun () -> cycles config>=1);
         check bool "the original MCP bridge still receives export changes" true (!mcp>0);
         check bool "worker readiness is followed by actual metadata publication" true
-          (List.take 2 (List.rev !events) = [Runtime.Export_inventory_changed;Runtime.Configuration_observed]);
-        let metadata ()=List.filter (function Runtime.Configuration_observed -> true
+          (List.take 2 (List.rev !events) = [Lane_addon_instance.Export_inventory_changed;Lane_addon_instance.Configuration_observed]);
+        let metadata ()=List.filter (function Lane_addon_instance.Configuration_observed -> true
           | Export_inventory_changed | Exact_result_delivered _ -> false) !events |> List.length in
         let before=metadata () in
-        ignore (Runtime.reconcile_configuration ~config ~directory:(Runtime.configuration_directory config) |> unwrap);
+        ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory:(Lane_addon_declaration_files.configuration_directory config) |> unwrap);
         check int "an unchanged reconciliation does not signal metadata again" before (metadata ());
         let count=List.length !events and previous_peer= !peer in
         (!stop) ();(!stop) ();
-        let source=Filename.concat (Runtime.configuration_directory config) "quiz.toml" in
+        let source=Filename.concat (Lane_addon_declaration_files.configuration_directory config) "quiz.toml" in
         write source ("enabled=false\n" ^ declaration);
-        ignore (Runtime.reconcile_configuration ~config ~directory:(Runtime.configuration_directory config) |> unwrap);
+        ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory:(Lane_addon_declaration_files.configuration_directory config) |> unwrap);
         await clock (fun () -> !peer>previous_peer);
         check int "unsubscribe removes only its original registration" count (List.length !events);
         check int "another workspace receives no hint" 0 !other_scope;
@@ -395,16 +394,16 @@ let test_scoped_owner_wakes_preserve_mcp_and_metadata_publication () =
 let test_exact_result_wakes_after_rpc_and_isolates_observer_failure () =
   let received=ref [] and inside_rpc=ref false in
   let owner_setup _clock config =
-    let collect=Runtime.subscribe_owner_events ~config ~package_id:"quiz-package" (function
-      | Runtime.Exact_result_delivered receipt ->
+    let collect=Lane_addon_instance.subscribe_owner_events ~config ~package_id:"quiz-package" (function
+      | Lane_addon_instance.Exact_result_delivered receipt ->
         check bool "owner callback runs after the worker RPC returns" false !inside_rpc;
         received:=(receipt.installation_id,receipt.instance_id,receipt.request_id) :: !received
       | Export_inventory_changed | Configuration_observed -> ()) in
-    let failed=Runtime.subscribe_owner_events ~config ~package_id:"quiz-package" (function
-      | Runtime.Exact_result_delivered _ -> raise Exit
+    let failed=Lane_addon_instance.subscribe_owner_events ~config ~package_id:"quiz-package" (function
+      | Lane_addon_instance.Exact_result_delivered _ -> raise Exit
       | Export_inventory_changed | Configuration_observed -> ()) in
-    let cancelled=Runtime.subscribe_owner_events ~config ~package_id:"quiz-package" (function
-      | Runtime.Exact_result_delivered _ -> Eio.Cancel.sub (fun context ->
+    let cancelled=Lane_addon_instance.subscribe_owner_events ~config ~package_id:"quiz-package" (function
+      | Lane_addon_instance.Exact_result_delivered _ -> Eio.Cancel.sub (fun context ->
           Eio.Cancel.cancel context Exit;Eio.Fiber.check ())
       | Export_inventory_changed | Configuration_observed -> ()) in
     fun () -> collect ();failed ();cancelled () in
@@ -428,8 +427,8 @@ let test_exact_result_wakes_after_rpc_and_isolates_observer_failure () =
 type owner_delivery = Unaccepted | Malformed | Transport_failed | Non_exact
 let test_only_accepted_exact_results_wake_owner kind () =
   let received=ref 0 in
-  let owner_setup _clock config = Runtime.subscribe_owner_events ~config ~package_id:"quiz-package" (function
-    | Runtime.Exact_result_delivered _ -> incr received
+  let owner_setup _clock config = Lane_addon_instance.subscribe_owner_events ~config ~package_id:"quiz-package" (function
+    | Lane_addon_instance.Exact_result_delivered _ -> incr received
     | Export_inventory_changed | Configuration_observed -> ()) in
   let listing=match kind with
     | Non_exact -> [`Assoc ["kind",`String "read_records";"request_id",`String "original-read";"source_id",`String "missing"]]
@@ -467,9 +466,9 @@ let test_retirement_cancels_exact_before_worker_cleanup_finishes () =
         | Some sw -> sw | None -> fail "fixture switch is unavailable" in
       Eio.Switch.check sw;
       Eio.Fiber.fork ~sw (fun () ->
-        let source = Filename.concat (Runtime.configuration_directory config) "quiz.toml" in
+        let source = Filename.concat (Lane_addon_declaration_files.configuration_directory config) "quiz.toml" in
         Sys.remove source;
-        Eio.Promise.resolve detach (Runtime.reconcile_configuration ~config
+        Eio.Promise.resolve detach (Lane_addon_configuration_pass.reconcile_configuration ~config
           ~directory:(Filename.dirname source)));
       Eio.Promise.await cleaning;
       check int "no second request starts while worker cleanup is pending" 1 !(state.resolutions);
@@ -503,14 +502,14 @@ let test_retirement_cancels_every_exact_call_running_side_by_side () =
     (fun _clock config worker state _root ->
       Eio.Promise.await together;
       check int "the third request waits for a free place" 2 !(state.resolutions);
-      let source = Filename.concat (Runtime.configuration_directory config) "quiz.toml" in
+      let source = Filename.concat (Lane_addon_declaration_files.configuration_directory config) "quiz.toml" in
       Sys.remove source;
       let sw = match Eio_context.get_switch_opt () with
         | Some sw -> sw | None -> fail "fixture switch is unavailable" in
       let detached, detach = Eio.Promise.create () in
       Eio.Fiber.fork ~sw (fun () ->
         Eio.Promise.resolve detach
-          (Runtime.reconcile_configuration ~config ~directory:(Filename.dirname source)));
+          (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory:(Filename.dirname source)));
       Eio.Promise.await both_ended;
       ignore (Eio.Promise.await detached |> unwrap);
       (* A call the retirement did not cancel itself would be cancelled by the
@@ -534,8 +533,8 @@ let test_a_declared_count_reaches_the_running_worker () =
       check int "each request was asked once" 2 !(state.resolutions);
       let live_instance () =
         match
-          Runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Runtime.Inspect (`Assoc [])
-          |> Result.map_error Runtime.error_to_string |> unwrap
+          Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
+          |> Result.map_error Lane_addon_operation.error_to_string |> unwrap
           |> member "instances" |> Yojson.Safe.Util.to_list
           |> List.filter (fun item -> text "runtime_presence" item = "live")
         with
@@ -544,7 +543,7 @@ let test_a_declared_count_reaches_the_running_worker () =
       let worker_before = live_instance () in
       let directory = Filename.concat root ".masc/config/lane-addons" in
       write (Filename.concat directory "quiz.toml") side_by_side_declaration;
-      ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+      ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
       check string "the same worker goes on" worker_before (live_instance ());
       blocking := true;
       publish_lane_change ();
@@ -600,10 +599,10 @@ export=["queue_question"]
          this request. There is no registry event or reconcile. *)
       await clock (fun () -> cycles config >= 1 && !(worker.observations) >= 1);
       let before = cycles config in
-      let export = match (Runtime.tool_export_snapshot ~config
+      let export = match (Lane_addon_exports.tool_export_snapshot ~config
         ~access:Lane_addon_sources.Operator_configuration ~reserved:[]).exports with
         | [export] -> export | _ -> fail "the original tool must be exported" in
-      let reply = match Runtime.call_exported_tool ~config
+      let reply = match Lane_addon_tool_call.call_exported_tool ~config
         ~access:Lane_addon_sources.Operator_configuration ~reserved:[] ~export
         ~arguments:(`Assoc ["request_id", `String "submitted-after-startup"]) with
         | Ok reply -> reply | Error _ -> fail "the admitted worker call failed" in
@@ -624,11 +623,11 @@ let test_original_tool_destination_survives_replacement_and_reattachment () =
   let manifest = manifest ^ "[world.tools]\nexport=[\"queue_question\"]\n" in
   with_installation ~manifest ~exported_tool:(tool,invoke) (fun clock config _worker _state root ->
     let access = Lane_addon_sources.Operator_configuration in
-    let current () = match (Runtime.tool_export_snapshot ~config ~access ~reserved:[]).exports with
+    let current () = match (Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved:[]).exports with
       | [export] -> Some export | _ -> None in
     await clock (fun () -> Option.is_some (current ()));
     let original = Option.get (current ()) in
-    let bind export = Runtime.retain_tool_request_owner ~config ~access ~reserved:[] ~export
+    let bind export = Lane_addon_tool_call.retain_tool_request_owner ~config ~access ~reserved:[] ~export
       ~scope:"original-consumer" ~request_id:"original-request" ~summary:`Null
       ~request:(`Assoc ["input",`String "original"]) in
     let accepted = function
@@ -644,7 +643,7 @@ manifest_path="../../package.toml"
 [binding]
 sources=[]
 |};
-    ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+    ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
     await clock (fun () -> match current () with
       | Some export -> not (Lane_addon_tool_export.equal_owner original.owner export.owner)
       | None -> false);
@@ -652,17 +651,17 @@ sources=[]
     (match bind replacement with
      | Ok Lane_addon_tool_request_owner.Another_installation -> ()
      | Ok Lane_addon_tool_request_owner.This_installation
-     | Error (Runtime.Unavailable _ | Runtime.Outcome_unknown _ | Runtime.Host_refusal _) ->
+     | Error (Lane_addon_exports.Unavailable _ | Lane_addon_exports.Outcome_unknown _ | Lane_addon_exports.Host_refusal _) ->
        fail "a replacement installation claimed original request ownership");
     write source declaration;
-    ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+    ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
     await clock (fun () -> match current () with
       | Some export -> not (Lane_addon_tool_export.equal_owner replacement.owner export.owner)
       | None -> false);
     accepted (bind (Option.get (current ())));
     (match bind original with
-     | Error (Runtime.Unavailable _) -> ()
-     | Ok _ | Error (Runtime.Outcome_unknown _ | Runtime.Host_refusal _) -> fail "a stale worker handle retained authority");
+     | Error (Lane_addon_exports.Unavailable _) -> ()
+     | Ok _ | Error (Lane_addon_exports.Outcome_unknown _ | Lane_addon_exports.Host_refusal _) -> fail "a stale worker handle retained authority");
     check int "binding never invokes a worker tool" 0 !calls)
 
 let test_capture_factory_uses_actual_live_declaration_before_any_rpc () =
@@ -673,19 +672,19 @@ let test_capture_factory_uses_actual_live_declaration_before_any_rpc () =
   let manifest=manifest ^ "[world.tools]\nexport=[\"queue_question\"]\n" in
   with_installation ~manifest ~exported_tool:(tool,invoke) (fun clock config _worker _state _root ->
     let access=Lane_addon_sources.Operator_configuration in
-    let current ()=match (Runtime.tool_export_snapshot ~config ~access ~reserved:[]).exports with
+    let current ()=match (Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved:[]).exports with
       | [export] -> Some export | _ -> None in
     await clock (fun () -> Option.is_some (current ()));
     let export=Option.get (current ()) in
-    let source=Filename.concat (Runtime.configuration_directory config) "quiz.toml" in
+    let source=Filename.concat (Lane_addon_declaration_files.configuration_directory config) "quiz.toml" in
     let declaration=Lane_addon_config.load_file ~packages:(carried_packages config) ~workspace:config.Workspace.base_path ~path:source |> unwrap in
-    let capture (destination : Runtime.tool_request_destination) =
+    let capture (destination : Lane_addon_tool_call.tool_request_destination) =
       let json=`Assoc ["installation",`String destination.installation_id;
         "package",`String destination.package_id;"tool",`String destination.tool;
         "source_revision",`String destination.source_revision;
         "configuration_revision",`String destination.configuration_revision;
         "max_reply_bytes",`Int destination.max_reply_bytes] in Ok (json,json,`Assoc ["index",`String "fixture"]) in
-    let captured=match Runtime.capture_tool_request_owner ~config ~access ~reserved:[] ~export
+    let captured=match Lane_addon_tool_call.capture_tool_request_owner ~config ~access ~reserved:[] ~export
       ~scope:"trusted-capture" ~request_id:"original" ~capture with
       | Ok json -> json | Error _ -> fail "live configured capture was refused" in
     check string "source bytes come from the actual declaration" declaration.source_revision (text "source_revision" captured);
@@ -702,41 +701,41 @@ let test_capture_factory_uses_actual_live_declaration_before_any_rpc () =
        check bool "with the summary the factory returned" true
          (Yojson.Safe.equal record.summary (`Assoc ["index",`String "fixture"]))
      | Ok None | Error _ -> fail "capture returned before retaining its original request");
-    (match Runtime.with_tool_request_destination ~config ~access ~reserved:[] ~export
-      ~publish:(fun _ -> Error (Runtime.Outcome_unknown "controlled local publication uncertainty")) with
-     | Error (Runtime.Outcome_unknown _) -> ()
-     | Ok _ | Error (Runtime.Unavailable _ | Runtime.Host_refusal _) -> fail "publication uncertainty lost its typed meaning");
-    (match Runtime.with_tool_request_destination ~config ~access ~reserved:[] ~export
+    (match Lane_addon_tool_call.with_tool_request_destination ~config ~access ~reserved:[] ~export
+      ~publish:(fun _ -> Error (Lane_addon_exports.Outcome_unknown "controlled local publication uncertainty")) with
+     | Error (Lane_addon_exports.Outcome_unknown _) -> ()
+     | Ok _ | Error (Lane_addon_exports.Unavailable _ | Lane_addon_exports.Host_refusal _) -> fail "publication uncertainty lost its typed meaning");
+    (match Lane_addon_tool_call.with_tool_request_destination ~config ~access ~reserved:[] ~export
       ~publish:(fun _ -> Eio.Fiber.yield ();raise (Sys_error "controlled local publication interruption")) with
      | exception Sys_error _ -> ()
      | Ok _ | Error _ -> fail "publication interruption was silently converted");
-    (match Runtime.capture_tool_request_owner ~config ~access ~reserved:[] ~export
+    (match Lane_addon_tool_call.capture_tool_request_owner ~config ~access ~reserved:[] ~export
        ~scope:"trusted-capture" ~request_id:"original" ~capture with
      | Ok replay -> check bool "serializer survives journal callback failure and reuses original ID" true
          (Yojson.Safe.equal replay captured)
      | Error _ -> fail "local publication exception poisoned configured admission");
     let forbidden _=fail "stale or conflicting export called the capture factory" in
-    (match Runtime.capture_tool_request_owner ~config ~access ~reserved:["queue_question"] ~export
+    (match Lane_addon_tool_call.capture_tool_request_owner ~config ~access ~reserved:["queue_question"] ~export
        ~scope:"trusted-capture" ~request_id:"collision" ~capture:forbidden with
-     | Error (Runtime.Unavailable _) -> ()
-     | Ok _ | Error (Runtime.Outcome_unknown _ | Runtime.Host_refusal _) -> fail "reserved name admitted capture");
-    let document=Runtime.read_declaration ~access ~config (`Assoc ["source_path",`String source])
+     | Error (Lane_addon_exports.Unavailable _) -> ()
+     | Ok _ | Error (Lane_addon_exports.Outcome_unknown _ | Lane_addon_exports.Host_refusal _) -> fail "reserved name admitted capture");
+    let document=Lane_addon_declaration_files.read_declaration ~access ~config (`Assoc ["source_path",`String source])
       |> Result.map_error (fun error -> error.Lane_addon_declaration.message) |> unwrap in
-    Runtime.save_declaration ~access ~config (`Assoc ["mode",`String "save";"file_name",`String "quiz.toml";
+    Lane_addon_declaration_files.save_declaration ~access ~config (`Assoc ["mode",`String "save";"file_name",`String "quiz.toml";
       "expected_source_revision",member "source_revision" document;
       "source_text",`String ("enabled=false\n" ^ In_channel.with_open_bin source In_channel.input_all)])
       |> Result.map_error (fun error -> error.Lane_addon_declaration.message) |> unwrap |> ignore;
     check bool "saved Off has not yet been reconciled out of the cached export" true (Option.is_some (current ()));
-    (match Runtime.capture_tool_request_owner ~config ~access ~reserved:[] ~export
+    (match Lane_addon_tool_call.capture_tool_request_owner ~config ~access ~reserved:[] ~export
        ~scope:"trusted-capture" ~request_id:"off-before-reconcile" ~capture:forbidden with
-     | Error (Runtime.Unavailable _) -> ()
-     | Ok _ | Error (Runtime.Outcome_unknown _ | Runtime.Host_refusal _) -> fail "committed Off reused stale configured authority");
-    ignore (Runtime.reconcile_configuration ~config ~directory:(Runtime.configuration_directory config) |> unwrap);
+     | Error (Lane_addon_exports.Unavailable _) -> ()
+     | Ok _ | Error (Lane_addon_exports.Outcome_unknown _ | Lane_addon_exports.Host_refusal _) -> fail "committed Off reused stale configured authority");
+    ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory:(Lane_addon_declaration_files.configuration_directory config) |> unwrap);
     await clock (fun () -> current ()=None);
-    (match Runtime.capture_tool_request_owner ~config ~access ~reserved:[] ~export
+    (match Lane_addon_tool_call.capture_tool_request_owner ~config ~access ~reserved:[] ~export
        ~scope:"trusted-capture" ~request_id:"off" ~capture:forbidden with
-     | Error (Runtime.Unavailable _) -> ()
-     | Ok _ | Error (Runtime.Outcome_unknown _ | Runtime.Host_refusal _) -> fail "Off export admitted capture");
+     | Error (Lane_addon_exports.Unavailable _) -> ()
+     | Ok _ | Error (Lane_addon_exports.Outcome_unknown _ | Lane_addon_exports.Host_refusal _) -> fail "Off export admitted capture");
     check int "capture and refusal perform no worker RPC" 0 !calls)
 
 let test_category_edit_preserves_original_export_and_worker () =
@@ -749,21 +748,21 @@ let test_category_edit_preserves_original_export_and_worker () =
   with_installation ~manifest:(categorized "analysis") ~exported_tool:(tool,invoke)
     (fun clock config _worker _state root ->
       let access = Lane_addon_sources.Operator_configuration in
-      let current () = match (Runtime.tool_export_snapshot ~config ~access ~reserved:[]).exports with
+      let current () = match (Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved:[]).exports with
         | [export] -> Some export | _ -> None in
       await clock (fun () -> Option.is_some (current ()));
       let original = Option.get (current ()) in
-      let snapshot () = Runtime.dispatch ~access ~config ~operation:Runtime.Inspect (`Assoc [])
-        |> Result.map_error Runtime.error_to_string |> unwrap in
+      let snapshot () = Lane_addon_runtime.dispatch ~access ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
+        |> Result.map_error Lane_addon_operation.error_to_string |> unwrap in
       let worker () = snapshot () |> member "instances" |> Yojson.Safe.Util.to_list
         |> List.find (fun item -> text "instance_id" item=original.instance_id) in
-      let source = Filename.concat (Runtime.configuration_directory config) "quiz.toml" in
+      let source = Filename.concat (Lane_addon_declaration_files.configuration_directory config) "quiz.toml" in
       let before = Lane_addon_config.load_file ~packages:(carried_packages config) ~workspace:config.Workspace.base_path ~path:source |> unwrap in
-      let admit () = match Runtime.with_tool_request_destination ~config ~access ~reserved:[] ~export:original
+      let admit () = match Lane_addon_tool_call.with_tool_request_destination ~config ~access ~reserved:[] ~export:original
           ~publish:(fun destination -> Ok destination.configuration_revision) with
         | Ok revision -> check string "original destination keeps its worker inputs" before.revision revision
         | Error _ -> fail "category edit revoked the original configured destination" in
-      let call () = match Runtime.call_exported_tool ~config ~access ~reserved:[] ~export:original
+      let call () = match Lane_addon_tool_call.call_exported_tool ~config ~access ~reserved:[] ~export:original
           ~arguments:(`Assoc []) with
         | Ok reply -> check bool "the original handler still reaches its worker" false (reply.is_error=Some true)
         | Error _ -> fail "category edit revoked the original tool handler" in
@@ -771,8 +770,8 @@ let test_category_edit_preserves_original_export_and_worker () =
       write (Filename.concat root ".masc/package.toml") (categorized "memory_judgment");
       (* Fresh declaration admission happens before cached reconciliation too. *)
       admit ();
-      let observed = Runtime.reconcile_configuration ~config
-        ~directory:(Runtime.configuration_directory config) |> unwrap in
+      let observed = Lane_addon_configuration_pass.reconcile_configuration ~config
+        ~directory:(Lane_addon_declaration_files.configuration_directory config) |> unwrap in
       let declared = observed |> member "declarations" |> Yojson.Safe.Util.to_list in
       (match declared with
        | [declaration] -> check string "reconciliation publishes the current declared category"
@@ -781,7 +780,7 @@ let test_category_edit_preserves_original_export_and_worker () =
       let after = Lane_addon_config.load_file ~packages:(carried_packages config) ~workspace:config.Workspace.base_path ~path:source |> unwrap in
       check string "navigation edit preserves the configuration authority" before.revision after.revision;
       let store = Lane_addon_store.create ~root:(Filename.concat root ".masc/lane-addons") in
-      (match Runtime.authorize_captured_exact_dispatch ~store ~declaration_id:after.id
+      (match Lane_addon_host_cycle.authorize_captured_exact_dispatch ~store ~declaration_id:after.id
           ~package_id:after.package.id ~configuration_revision:after.revision with
        | Ok () -> ()
        | Error veto ->
@@ -794,22 +793,22 @@ let test_category_edit_preserves_original_export_and_worker () =
         (worker () |> member "package" |> text "ui_category");
       admit (); call ();
       check int "both original handler calls reached the original worker" 2 !calls;
-      (match Runtime.with_tool_request_destination ~config ~access ~reserved:["queue_question"]
+      (match Lane_addon_tool_call.with_tool_request_destination ~config ~access ~reserved:["queue_question"]
           ~export:original ~publish:(fun _ -> fail "category granted a reserved tool name") with
-       | Error (Runtime.Unavailable _) -> ()
-       | Ok _ | Error (Runtime.Outcome_unknown _ | Runtime.Host_refusal _) ->
+       | Error (Lane_addon_exports.Unavailable _) -> ()
+       | Ok _ | Error (Lane_addon_exports.Outcome_unknown _ | Lane_addon_exports.Host_refusal _) ->
            fail "category changed reserved-name authority");
       write (Filename.concat root ".masc/package.toml") (categorized "unsupported");
-      let invalid = Runtime.reconcile_configuration ~config
-        ~directory:(Runtime.configuration_directory config) |> unwrap in
+      let invalid = Lane_addon_configuration_pass.reconcile_configuration ~config
+        ~directory:(Lane_addon_declaration_files.configuration_directory config) |> unwrap in
       check bool "invalid category remains a configuration issue" true
         (Yojson.Safe.Util.to_list (member "issues" invalid)<>[]);
       check int "invalid current declaration does not borrow worker metadata" 0
         (List.length (Yojson.Safe.Util.to_list (member "declarations" invalid)));
-      (match Runtime.with_tool_request_destination ~config ~access ~reserved:[] ~export:original
+      (match Lane_addon_tool_call.with_tool_request_destination ~config ~access ~reserved:[] ~export:original
           ~publish:(fun _ -> fail "unreadable declaration reused old category as authority") with
-       | Error (Runtime.Unavailable _) -> ()
-       | Ok _ | Error (Runtime.Outcome_unknown _ | Runtime.Host_refusal _) ->
+       | Error (Lane_addon_exports.Unavailable _) -> ()
+       | Ok _ | Error (Lane_addon_exports.Outcome_unknown _ | Lane_addon_exports.Host_refusal _) ->
            fail "invalid category was silently admitted");
       check int "refusals send no extra worker calls" 2 !calls)
 
@@ -826,17 +825,17 @@ let test_schema_key_order_edit_preserves_original_export_and_worker () =
     ~exported_tool:(tool,invoke)
     (fun clock config _worker _state root ->
       let access = Lane_addon_sources.Operator_configuration in
-      let current () = match (Runtime.tool_export_snapshot ~config ~access ~reserved:[]).exports with
+      let current () = match (Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved:[]).exports with
         | [export] -> Some export | _ -> None in
       await clock (fun () -> Option.is_some (current ()));
       let original = Option.get (current ()) in
-      let source = Filename.concat (Runtime.configuration_directory config) "quiz.toml" in
+      let source = Filename.concat (Lane_addon_declaration_files.configuration_directory config) "quiz.toml" in
       let before = Lane_addon_config.load_file ~packages:(carried_packages config) ~workspace:config.Workspace.base_path ~path:source |> unwrap in
-      let admit () = match Runtime.with_tool_request_destination ~config ~access ~reserved:[] ~export:original
+      let admit () = match Lane_addon_tool_call.with_tool_request_destination ~config ~access ~reserved:[] ~export:original
           ~publish:(fun destination -> Ok destination.configuration_revision) with
         | Ok revision -> check string "original destination keeps its worker inputs" before.revision revision
         | Error _ -> fail "schema key order revoked the original configured destination" in
-      let call () = match Runtime.call_exported_tool ~config ~access ~reserved:[] ~export:original
+      let call () = match Lane_addon_tool_call.call_exported_tool ~config ~access ~reserved:[] ~export:original
           ~arguments:(`Assoc []) with
         | Ok reply -> check bool "the original handler still reaches its worker" false (reply.is_error=Some true)
         | Error _ -> fail "schema key order revoked the original tool handler" in
@@ -844,8 +843,8 @@ let test_schema_key_order_edit_preserves_original_export_and_worker () =
       write (Filename.concat root ".masc/schemas/author.json") reordered_author_schema;
       (* Fresh declaration admission happens before cached reconciliation too. *)
       admit ();
-      let (_ : Yojson.Safe.t) = Runtime.reconcile_configuration ~config
-        ~directory:(Runtime.configuration_directory config) |> unwrap in
+      let (_ : Yojson.Safe.t) = Lane_addon_configuration_pass.reconcile_configuration ~config
+        ~directory:(Lane_addon_declaration_files.configuration_directory config) |> unwrap in
       let after = Lane_addon_config.load_file ~packages:(carried_packages config) ~workspace:config.Workspace.base_path ~path:source |> unwrap in
       check string "key order keeps the configuration authority" before.revision after.revision;
       let schema_text (declaration : Lane_addon_config.declaration) =
@@ -855,7 +854,7 @@ let test_schema_key_order_edit_preserves_original_export_and_worker () =
       check bool "the reread package holds the schema in its new key order" false
         (String.equal (schema_text before) (schema_text after));
       let store = Lane_addon_store.create ~root:(Filename.concat root ".masc/lane-addons") in
-      (match Runtime.authorize_captured_exact_dispatch ~store ~declaration_id:after.id
+      (match Lane_addon_host_cycle.authorize_captured_exact_dispatch ~store ~declaration_id:after.id
           ~package_id:after.package.id ~configuration_revision:after.revision with
        | Ok () -> ()
        | Error veto ->
@@ -878,7 +877,7 @@ let test_export_reading_retains_typed_provider_wait_without_dispatch () =
     (fun clock config worker state _root ->
       await clock (fun () -> cycles config >= 1);
       let before= !(state.resolutions) in
-      let snapshot=Runtime.tool_execution_snapshot ~config ~reserved:[]
+      let snapshot=Lane_addon_exports.tool_execution_snapshot ~config ~reserved:[]
           ~access:Lane_addon_sources.Operator_configuration in
       (match snapshot.serving with
        | [entry] ->
@@ -886,7 +885,7 @@ let test_export_reading_retains_typed_provider_wait_without_dispatch () =
          check string "the package is observed" "quiz-package" entry.package_id;
          check bool "cycle has a measured boundary" true (Option.is_some entry.last_cycle_at);
          (match entry.exact_waiting with
-          | [{Runtime.request_id;output;reason=Exact.Provider_refused (Provider_unavailable {detail})}] ->
+          | [{Lane_addon_instance.request_id;output;reason=Exact.Provider_refused (Provider_unavailable {detail})}] ->
             check string "original request id" "original-pending" request_id;
             check string "original output" "author" output;
             check string "typed original cause" "fixture provider is resting" detail
@@ -1062,10 +1061,10 @@ let test_committed_result_precedes_a_blocked_peer () =
   let make_runner, ready, release_first, release_second = held_pair () in
   let announcements = ref [] in
   let owner_setup _clock _config =
-    Runtime.install_observation_committed_observer
+    Lane_addon_instance_record.install_observation_committed_observer
       (fun ~base_path:_ ~run_id:_ ~installation_id ~instance_id:_ ~seq ~output_ids ->
         if installation_id = "quiz" then announcements := (seq, output_ids) :: !announcements);
-    fun () -> Runtime.install_observation_committed_observer
+    fun () -> Lane_addon_instance_record.install_observation_committed_observer
       (fun ~base_path:_ ~run_id:_ ~installation_id:_ ~instance_id:_ ~seq:_ ~output_ids:_ -> ()) in
   let manifest = paged_manifest ^ {|
 [world.outputs]
@@ -1133,7 +1132,7 @@ let test_acceptance_during_a_read_remains_due () =
 
 let sampling_interface = "[interface]\nmodel_access=\"host_sampling\"\n"
 let sampling_owner _clock _config =
-  Runtime.register_sampling_factory (fun ~sw:_ ~store ~instance_id ~package ~binding:_ ->
+  Lane_addon_worker_backend.register_sampling_factory (fun ~sw:_ ~store ~instance_id ~package ~binding:_ ->
     Lane_addon_sampling.create ~store ~package ~instance_id ~route:"fixture"
       ~invoke:(fun ~route:_ ~request:_ _ -> Error "unexpected model call") ());
   fun () -> ()
@@ -1172,16 +1171,16 @@ let test_action_before_repeat_walk ~sampling () =
     (fun clock config worker state _root ->
       Eio.Promise.await ready;
       worker.observe_rows := (fun () -> delivered_rows worker);
-      let instance = List.hd (Runtime.live_instances ~config) in
+      let instance = List.hd (Lane_addon_inventory.live_instances ~config) in
       let request_id = "queued-during-walk" in
       let fields = ["instance_id", `String instance.instance_id; "request_id", `String request_id] in
       let call operation extra =
-        Runtime.dispatch ~caller:"operator" ~access:Lane_addon_sources.Operator_configuration
+        Lane_addon_runtime.dispatch ~caller:"operator" ~access:Lane_addon_sources.Operator_configuration
           ~config ~operation (`Assoc (fields @ extra))
-        |> Result.map_error Runtime.error_to_string |> unwrap
+        |> Result.map_error Lane_addon_operation.error_to_string |> unwrap
       in
       let act () =
-        call Runtime.Act ["expected_incarnation", `String instance.incarnation;
+        call Lane_addon_operation.Act ["expected_incarnation", `String instance.incarnation;
                           "action", `Assoc ["step", `Int 1]]
       in
       check string "an admitted action is still queued" "queued" (text "state" (act ()));
@@ -1207,7 +1206,7 @@ let test_action_before_repeat_walk ~sampling () =
       Eio.Promise.resolve release_second ();
       await clock (fun () -> cycles config >= 2);
       check string "receipt settled in the same worker" "confirmed"
-        (text "state" (call Runtime.Action_status []));
+        (text "state" (call Lane_addon_operation.Action_status []));
       check int "the repeat did not re-execute either request" 2 !(state.resolutions);
       check bool "one call between the two walks" true
         (List.rev !events =
@@ -1252,13 +1251,13 @@ let test_host_cycle_bounds_passes_and_services_queued_action () =
     (fun clock config worker _state _root ->
       await clock (fun () -> cycles config >= 1);
       let base_cycles = cycles config in
-      let instance = List.hd (Runtime.live_instances ~config) in
+      let instance = List.hd (Lane_addon_inventory.live_instances ~config) in
       let request_id = "action-during-long-chain" in
       let fields = ["instance_id", `String instance.instance_id; "request_id", `String request_id] in
       let call operation extra =
-        Runtime.dispatch ~caller:"operator" ~access:Lane_addon_sources.Operator_configuration
+        Lane_addon_runtime.dispatch ~caller:"operator" ~access:Lane_addon_sources.Operator_configuration
           ~config ~operation (`Assoc (fields @ extra))
-        |> Result.map_error Runtime.error_to_string |> unwrap in
+        |> Result.map_error Lane_addon_operation.error_to_string |> unwrap in
       let first_delivered, resolve_first = Eio.Promise.create () in
       let proceed, resolve_proceed = Eio.Promise.create () in
       worker.on_deliver := (fun _ ->
@@ -1273,7 +1272,7 @@ let test_host_cycle_bounds_passes_and_services_queued_action () =
       publish_lane_change ();
       Eio.Promise.await first_delivered;
       let queued =
-        call Runtime.Act ["expected_incarnation", `String instance.incarnation;
+        call Lane_addon_operation.Act ["expected_incarnation", `String instance.incarnation;
                           "action", `Assoc ["step", `Int 1]] in
       check string "action is queued while pass loop is running" "queued" (text "state" queued);
       Eio.Promise.resolve resolve_proceed ();
@@ -1281,7 +1280,7 @@ let test_host_cycle_bounds_passes_and_services_queued_action () =
       check (option int) "queued action ran at pass bound before remaining steps"
         (Some 64) !delivered_at_action;
       check string "queued action settled confirmed" "confirmed"
-        (text "state" (call Runtime.Action_status []));
+        (text "state" (call Lane_addon_operation.Action_status []));
       check int "all 70 chained requests completed across bounded cycles" 70
         (List.length !(worker.delivered)))
 
@@ -1350,7 +1349,7 @@ sources=%s
         file in
       let attach name interface source =
         let file = declare name interface source in
-        ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+        ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
         await clock (fun () -> settled (snapshot config) name);
         file in
       let bridge = attach "bridge" "" (Some "quiz") in
@@ -1454,7 +1453,7 @@ let test_a_manual_attach_with_grants_is_refused () =
                          ; "records", `List [ `Assoc [ "source_id", `String "board"; "kind", `String "board"
                                                      ; "visibilities", `List [ `String "public" ] ] ] ] in
     match
-      Runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Runtime.Attach
+      Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Attach
         (`Assoc [ "manifest_path", `String (Filename.concat root ".masc/package.toml")
                 ; "run_id", `String "manual"; "binding", binding ])
     with
@@ -1745,11 +1744,11 @@ let rest_of_a_retained_result_after_replacement ~manifest answer =
     let marker = result_of "giant-page" worker in
     check string "the page is larger than the frame" "result_exceeds_frame" (text "status" marker);
     let first = match live () with [id] -> id | [] | _ :: _ :: _ -> fail "one worker" in
-    ignore (Runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config
-      ~operation:Runtime.Restart (`Assoc ["instance_id", `String first])
-      |> Result.map_error Runtime.error_to_string |> unwrap);
+    ignore (Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config
+      ~operation:Lane_addon_operation.Restart (`Assoc ["instance_id", `String first])
+      |> Result.map_error Lane_addon_operation.error_to_string |> unwrap);
     await clock (fun () ->
-      ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+      ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
       match live () with [id] -> id <> first && cycles config >= 1 | [] | _ :: _ :: _ -> false);
     worker.listing := [Lane_addon_host_request.to_json
       (Read_result {request_id="rest"; original_request_id="giant-page"; source_id=Some "board";
@@ -2189,7 +2188,7 @@ let test_a_github_pulls_grant_names_its_repository () =
 let test_merged_pulls_come_in_commit_order_with_every_review_page () =
   with_installation ~declaration:github_granted (fun clock _config worker _ root ->
     let ((first, _, third) as commits) = repository root in
-    Runtime.register_github_reader (github_fixture ~merged:[ first; third ] commits);
+    Lane_addon_host_cycle.register_github_reader (github_fixture ~merged:[ first; third ] commits);
     let result = read_prs clock worker "gp1" in
     check (list int) "the merged pull requests, in the order of their commits" [ 11; 13 ] (numbers result);
     (match member "records" result |> Yojson.Safe.Util.to_list with
@@ -2210,10 +2209,10 @@ let test_merged_pulls_come_in_commit_order_with_every_review_page () =
 let test_a_commit_no_pull_request_merged_moves_the_cursor_without_a_record () =
   with_installation ~declaration:github_granted (fun clock _config worker _ root ->
     let ((first, _, third) as commits) = repository root in
-    Runtime.register_github_reader (github_fixture ~merged:[ first; third ] commits);
+    Lane_addon_host_cycle.register_github_reader (github_fixture ~merged:[ first; third ] commits);
     let after_first = read_prs clock worker ~after:first "gp2" in
     check (list int) "only what came after the cursor" [ 13 ] (numbers after_first);
-    Runtime.register_github_reader (github_fixture ~merged:[] commits);
+    Lane_addon_host_cycle.register_github_reader (github_fixture ~merged:[] commits);
     let all = read_prs clock worker "gp5" in
     check (list int) "a commit GitHub does not hold gives no record" [] (numbers all);
     let none = read_prs clock worker ~after:first "gp3" in
@@ -2228,7 +2227,7 @@ let test_a_commit_no_pull_request_merged_moves_the_cursor_without_a_record () =
 let test_a_since_read_of_pull_requests_compares_merge_commit_times () =
   with_installation ~declaration:github_granted (fun clock _config worker _ root ->
     let ((first, _, third) as commits) = repository root in
-    Runtime.register_github_reader (github_fixture ~merged:[ first; third ] commits);
+    Lane_addon_host_cycle.register_github_reader (github_fixture ~merged:[ first; third ] commits);
     let commit_time sha = float_of_string (git (Filename.concat root "repos/masc") [ "log"; "-1"; "--format=%ct"; sha ]) in
     let read_since id since =
       worker.listing := [ read ~since id "masc-prs" ];
@@ -2244,7 +2243,7 @@ let test_a_since_read_of_pull_requests_compares_merge_commit_times () =
 let test_github_that_cannot_be_read_waits () =
   with_installation ~declaration:github_granted (fun clock config worker _ root ->
     let commits = repository root in
-    Runtime.register_github_reader (fun ~repository_id:_ -> Error "the PR reader is not ready");
+    Lane_addon_host_cycle.register_github_reader (fun ~repository_id:_ -> Error "the PR reader is not ready");
     worker.listing := [ read "gw1" "masc-prs" ];
     let before = cycles config in
     publish_lane_change ();
@@ -2253,7 +2252,7 @@ let test_github_that_cannot_be_read_waits () =
     (match member "waiting" (host_requests config) with
      | `List [ waiting ] -> check string "it waits" "source_unavailable" (text "reason" (member "reason" waiting))
      | _ -> fail "a read without a reader must wait");
-    Runtime.register_github_reader (fun ~repository_id ->
+    Lane_addon_host_cycle.register_github_reader (fun ~repository_id ->
       match github_fixture ~merged:[] commits ~repository_id with
       | Ok session -> Ok { session with Lane_addon_records.post = (fun _ -> Error "rate limited") }
       | Error detail -> Error detail);
@@ -2288,7 +2287,7 @@ let withdraw id ask_id = `Assoc [ "kind", `String "withdraw_ask"; "request_id", 
 let operator = { Keeper_ask.surface = Surface_ref.Dashboard { session_id = None }; actor_id = None; display_name = None }
 
 let answer config ask_id =
-  Runtime.answer_installation_question ~config ~declaration_id:"quiz" ~ask_id
+  Lane_addon_host_cycle.answer_installation_question ~config ~declaration_id:"quiz" ~ask_id
     ~submissions:[ "pick", Keeper_ask.Chose { choice_ids = [ "facts" ] } ] ~responder:operator
 
 let test_a_question_waits_for_the_operator_and_the_answer_starts_a_cycle () =
@@ -2298,7 +2297,7 @@ let test_a_question_waits_for_the_operator_and_the_answer_starts_a_cycle () =
     (match member "waiting" (host_requests config) with
      | `List [ waiting ] -> check string "it waits for the operator" "awaiting_operator" (text "reason" (member "reason" waiting))
      | _ -> fail "an open question must wait");
-    (match Runtime.installation_questions ~config with
+    (match Lane_addon_host_cycle.installation_questions ~config with
      | Ok [ ("quiz", [ ("q1", (asked, Keeper_ask.Open)) ]) ] ->
        check string "asked by the installation" "Host request fixture" asked.Lane_addon_asks.title
      | Ok _ | Error _ -> fail "the question must be listed open under its declaration");
@@ -2360,11 +2359,11 @@ let test_an_answer_given_while_the_worker_is_down_reaches_the_next_worker () =
     let directory = Filename.concat root ".masc/config/lane-addons" in
     let path = Filename.concat directory "quiz.toml" in
     Sys.rename path (path ^ ".off");
-    ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+    ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
     await clock (fun () -> host_requests config = `Null);
     check bool "answered while no worker runs" true (Result.is_ok (answer config "q2"));
     Sys.rename (path ^ ".off") path;
-    ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+    ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
     await clock (fun () -> delivered "q2" worker);
     check string "the next worker receives it" "answered" (text "status" (result_of "q2" worker)))
 
@@ -2391,7 +2390,7 @@ let test_an_oversized_operator_answer_uses_source_free_continuations () =
     let complete, marker = capture_retained_result worker ~id:"large-answer" ~source_id:None in
     let answer = String.make 12000 'a' ^ "\nFull answer" in
     check bool "the large free-text answer was recorded" true
-      (Result.is_ok (Runtime.answer_installation_question ~config ~declaration_id:"quiz"
+      (Result.is_ok (Lane_addon_host_cycle.answer_installation_question ~config ~declaration_id:"quiz"
         ~ask_id:"large-answer" ~submissions:["detail", Keeper_ask.Wrote answer] ~responder:operator));
     await clock (fun () -> Option.is_some !complete);
     check bool "Ask results have no record-source authority" true
@@ -2414,7 +2413,7 @@ let test_a_package_without_world_asks_is_not_allowed_to_ask () =
   with_installation ~listing:[ ask "q4" ] (fun clock config worker _ _root ->
     await clock (fun () -> delivered "q4" worker);
     check string "not allowed" "not_allowed" (text "status" (result_of "q4" worker));
-    check bool "and nothing is recorded" true (Runtime.installation_questions ~config = Ok []))
+    check bool "and nothing is recorded" true (Lane_addon_host_cycle.installation_questions ~config = Ok []))
 
 let web_search id =
   Lane_addon_host_request.to_json (Web_search {
@@ -2430,7 +2429,7 @@ let test_storage_document () =
     (fun _ config _ _ root ->
       let directory = Filename.concat root ".masc/config/lane-addons" in
       let read access leaf =
-        Runtime.read_declaration ~access ~config (`Assoc ["source_path", `String (Filename.concat directory leaf)])
+        Lane_addon_declaration_files.read_declaration ~access ~config (`Assoc ["source_path", `String (Filename.concat directory leaf)])
       in
       check bool "operator can read private declaration" true
         (Result.is_ok (read Lane_addon_sources.Operator_configuration "quiz.toml"));
@@ -2440,7 +2439,7 @@ let test_storage_document () =
           (Result.is_error refused && refused = read access "missing.toml");
         let proposed = "id=\"other\"\nrun_id=\"other\"\nmanifest_path=\"../../package.toml\"\n[binding]\nsources=[]\n" in
         check bool "an unmarked storage installation cannot be created" true
-          (Result.is_error (Runtime.save_declaration ~access ~config
+          (Result.is_error (Lane_addon_declaration_files.save_declaration ~access ~config
              (`Assoc ["mode", `String "create"; "file_name", `String "other.toml";
                       "source_text", `String proposed]))))
         [Lane_addon_sources.Unauthenticated; Keeper "editor"])
@@ -2451,16 +2450,16 @@ let test_private_state_cannot_become_shared () =
     ~declaration:("operator_authority=true\n" ^ declaration) (fun clock config _ _ root ->
       await clock (fun () -> cycles config >= 1);
       let directory = Filename.concat root ".masc/config/lane-addons" in
-      let reconcile () = Runtime.reconcile_configuration ~config ~directory |> unwrap in
-      let original = List.hd (Runtime.live_instances ~config) in
+      let reconcile () = Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap in
+      let original = List.hd (Lane_addon_inventory.live_instances ~config) in
       write (Filename.concat root ".masc/package.toml") (persistent manifest);
       let check_refused () =
         check bool "private state cannot be mounted by a shared successor" true
           (member "issues" (reconcile ()) |> Yojson.Safe.Util.to_list <> []);
-        check bool "old storage authority stops" true (Runtime.storage_installations ~config = []);
-        let public = Runtime.dispatch ~access:Lane_addon_sources.Unauthenticated
-          ~operation:Runtime.Inspect ~config (`Assoc [])
-          |> Result.map_error Runtime.error_to_string |> unwrap in
+        check bool "old storage authority stops" true (Lane_addon_inventory.storage_installations ~config = []);
+        let public = Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Unauthenticated
+          ~operation:Lane_addon_operation.Inspect ~config (`Assoc [])
+          |> Result.map_error Lane_addon_operation.error_to_string |> unwrap in
         let rows = member "declarations" (member "configuration" public) |> Yojson.Safe.Util.to_list in
         check bool "no private instance in a public declaration" true
           (List.for_all (fun row -> member "instance_id" row = `Null && member "applied_revision" row = `Null) rows)
@@ -2469,8 +2468,8 @@ let test_private_state_cannot_become_shared () =
       await clock (fun () -> host_requests config = `Null);
       check_refused ();
       check bool "a detached worker protects the same state" true
-        (List.for_all (fun (e : Runtime.inventory_instance) -> e.instance_id = original.instance_id)
-          (Runtime.live_instances ~config)))
+        (List.for_all (fun (e : Lane_addon_inventory.inventory_instance) -> e.instance_id = original.instance_id)
+          (Lane_addon_inventory.live_instances ~config)))
 
 let test_storage_with_keeper_sources () =
   with_installation (fun _ config _ _ root ->
@@ -2482,10 +2481,10 @@ manifest_path="../../package.toml"
 [binding]
 sources=[]
 |} in
-    let save mode extra = Runtime.save_declaration ~access ~config
+    let save mode extra = Lane_addon_declaration_files.save_declaration ~access ~config
       (`Assoc (["mode",`String mode; "file_name",`String "private.toml"; "source_text",`String bytes] @ extra))
     in
-    let read () = Runtime.read_declaration ~access ~config
+    let read () = Lane_addon_declaration_files.read_declaration ~access ~config
       (`Assoc ["source_path", `String (Filename.concat directory "private.toml")]) in
     let edit result = result |> Result.map_error (fun e -> e.Lane_addon_declaration.message) |> unwrap in
     ignore (edit (save "create" []));
@@ -2535,11 +2534,11 @@ manifest_path="../../package.toml"
 [binding]
 sources=[{kind="lane_output",source_id="a",installation_id="editor",selection="latest_completed"},{kind="lane_output",source_id="b",installation_id="listener",selection="latest_completed"}]
 |};
-    let report = Runtime.reconcile_configuration ~config ~directory |> unwrap in
+    let report = Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap in
     check bool "combining Keeper inputs does not hide their owners" true
       (member "issues" report |> Yojson.Safe.Util.to_list |> List.exists (fun issue ->
         member "message" issue = `String "shared storage conflicts with a Keeper-owned binding"));
-    check bool "no eligible storage worker" true (Runtime.storage_installations ~config = []))
+    check bool "no eligible storage worker" true (Lane_addon_inventory.storage_installations ~config = []))
 
 let test_shared_storage_admission () =
   let listing = [storage_request "s" "storage_list" []] in
@@ -2547,12 +2546,12 @@ let test_shared_storage_admission () =
     await clock (fun () -> delivered "s" worker);
     check string "another host port does not grant storage" "not_allowed"
       (text "status" (result_of "s" worker));
-    check bool "not assignable" true (Runtime.storage_installations ~config = []));
+    check bool "not assignable" true (Lane_addon_inventory.storage_installations ~config = []));
   with_installation ~manifest:storage_manifest (fun _ config _ _ root ->
     check bool "operator marker required before starting" true
-      ((Runtime.live_instances ~config) = []);
-    match Runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config
-      ~operation:Runtime.Attach
+      ((Lane_addon_inventory.live_instances ~config) = []);
+    match Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config
+      ~operation:Lane_addon_operation.Attach
       (`Assoc ["manifest_path", `String (Filename.concat root ".masc/package.toml");
                "run_id", `String "manual"; "binding", `Assoc ["sources", `List []]]) with
     | Error _ -> ()
@@ -2562,7 +2561,7 @@ let test_storage_operator_turn () =
   with_installation ~manifest:storage_manifest ~declaration:("operator_authority=true\n" ^ declaration)
     (fun clock config _ _ base_path ->
       await clock (fun () -> cycles config >= 1);
-      let instance = List.hd (Runtime.live_instances ~config) in
+      let instance = List.hd (Lane_addon_inventory.live_instances ~config) in
       let target = ["instance_id", `String instance.instance_id] in
       let store = Lane_addon_store.create ~root:(Filename.concat base_path ".masc/lane-addons") in
       let bindings = unwrap (Lane_addon_store.bindings store) in
@@ -2572,17 +2571,17 @@ let test_storage_operator_turn () =
         check bool "operator-owned turn" true (keeper_caller = Keeper_access.Operator_keeper_turn);
         let access = Lane_addon_sources.Keeper keeper in
         let denied operation fields =
-          match Runtime.dispatch ~config ~caller:keeper ~keeper_caller ~access ~operation
+          match Lane_addon_runtime.dispatch ~config ~caller:keeper ~keeper_caller ~access ~operation
                   (`Assoc (target @ fields)) with
-          | Error (Runtime.Policy_rejected _) -> ()
-          | Error e -> fail ("expected an authority refusal: " ^ Runtime.error_to_string e)
+          | Error (Lane_addon_operation.Policy_rejected _) -> ()
+          | Error e -> fail ("expected an authority refusal: " ^ Lane_addon_operation.error_to_string e)
           | Ok _ -> fail "a Keeper exercised the installation's authority" in
-        denied Runtime.Observe [];
-        denied Runtime.Act ["expected_incarnation", `String instance.incarnation;
+        denied Lane_addon_operation.Observe [];
+        denied Lane_addon_operation.Act ["expected_incarnation", `String instance.incarnation;
           "request_id", `String "copy"; "action", `Assoc []];
-        denied Runtime.Action_status ["request_id", `String "copy"];
+        denied Lane_addon_operation.Action_status ["request_id", `String "copy"];
         let allows access keeper_caller = Result.is_ok
-          (Runtime.authorize_retained_read ~keeper_caller ~bindings ~access (`Assoc target)) in
+          (Lane_addon_retained_binding.authorize_retained_read ~keeper_caller ~bindings ~access (`Assoc target)) in
         check bool "no subscription read by the Keeper" false (allows access keeper_caller);
         let operator = Keeper_access.Caller (Masc_test_deps.operator_caller ()) in
         check bool "operator can still read the same binding" true
@@ -2593,16 +2592,16 @@ let test_shared_storage_host_cycle () =
   with_installation ~manifest:storage_manifest ~declaration:("operator_authority=true\n" ^ declaration)
     (fun clock config worker _ base_path ->
       await clock (fun () -> cycles config >= 1);
-      let lane = match Runtime.storage_installations ~config with
+      let lane = match Lane_addon_inventory.storage_installations ~config with
         | [lane] -> lane
         | _ -> fail "expected one applied storage worker"
       in
-      let instance_id = match (Runtime.live_instances ~config) with
+      let instance_id = match (Lane_addon_inventory.live_instances ~config) with
         | [instance] -> instance.instance_id
         | _ -> fail "expected one running instance"
       in
-      let private_read = Runtime.dispatch ~access:Lane_addon_sources.Unauthenticated ~config
-        ~operation:Runtime.Inspect (`Assoc []) in
+      let private_read = Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Unauthenticated ~config
+        ~operation:Lane_addon_operation.Inspect (`Assoc []) in
       check bool "storage observations are private from the first turn" true
         (match private_read with Error _ -> true | Ok json -> member "instances" json = `List []);
       let ok result = unwrap (Result.map_error Storage.error_message result) in
@@ -2667,7 +2666,7 @@ let search_result search : Lane_addon_search_result.result = {
 }
 
 let install_search_runner calls result _clock _config =
-  Runtime.register_web_search_runner (fun ~access:_ ~query ~limit ->
+  Lane_addon_host_cycle.register_web_search_runner (fun ~access:_ ~query ~limit ->
     calls := (query, limit) :: !calls;
     Ok result);
   fun () -> ()

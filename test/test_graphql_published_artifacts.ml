@@ -130,8 +130,8 @@ let test_field_permissions_narrowing_player_and_service_denial () =
         (List.exists
            (fun (parent, field, perm) ->
              parent = "Query" && field = field_name
-             && perm = Graphql_api.Holds Masc_domain.CanReadState)
-           Graphql_api.field_permissions))
+             && perm = Graphql_field_permissions.Holds Masc_domain.CanReadState)
+           Graphql_field_permissions.field_permissions))
     [ "publishedArtifacts"; "publishedArtifact" ];
   let ps_id =
     id_or_fail "ps_id"

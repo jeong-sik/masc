@@ -124,11 +124,11 @@ let call_with_participation ~webhook_check ~principal ~config ~participation ~ac
     Lane_webhook_ingress_store.recipient_delivery ~config ~principal
       ~input_schema:export.tool.input_schema ~arguments in
   let refused () = Call.Rejected "checked delivery requires the original webhook recipient" in
-  let host result = Result.map_error (fun why -> Lane_addon_runtime.Host_refusal why) result in
+  let host result = Result.map_error (fun why -> Lane_addon_exports.Host_refusal why) result in
   let mediate verified ~release_controller:_ ~snapshot:_ ~invoke = invoke (Some verified) in
   let* dispatch = match authorize, webhook_check with
     | Some authorize, None -> Ok (`Ordinary (Some authorize))
-    | Some _, Some _ -> Error (Lane_addon_runtime.Host_refusal (refused ()))
+    | Some _, Some _ -> Error (Lane_addon_exports.Host_refusal (refused ()))
     | None, None ->
         let* admission = host (Lane_webhook_ingress_store.recipient_admission ~config ~principal
           ~input_schema:export.tool.input_schema ~arguments) in
@@ -154,7 +154,7 @@ let call_with_participation ~webhook_check ~principal ~config ~participation ~ac
             let* () = verify () in
             (* Local inventory only. Never call another worker while
                holding its RPC mutex. *)
-            let inventory = Lane_addon_runtime.webhook_exports ~config ~access ~reserved ~route in
+            let inventory = Lane_addon_exports.webhook_exports ~config ~access ~reserved ~route in
             if List.exists (fun candidate -> candidate == export) inventory.exports
             then Ok () else Error (Call.Unavailable "webhook worker was replaced") in
         Ok (`Directed (route,mediate (Call.Checked_webhook_recipient {event_id;recheck}))) in
@@ -163,10 +163,10 @@ let call_with_participation ~webhook_check ~principal ~config ~participation ~ac
   let on_complete () = Option.iter Machine_addon_events.ready events in
   let result = match dispatch with
     | `Ordinary authorize ->
-        Lane_addon_runtime.call_exported_tool_with_authority ~on_complete ~on_result ~authorize
+        Lane_addon_tool_call.call_exported_tool_with_authority ~on_complete ~on_result ~authorize
           ~principal:(Some principal) ~config ~access ~reserved ~export ~arguments
     | `Directed (route,authorize) ->
-        Lane_addon_runtime.call_checked_webhook ~route ~on_complete ~on_result ~authorize
+        Lane_addon_tool_call.call_checked_webhook ~route ~on_complete ~on_result ~authorize
           ~principal ~config ~access ~reserved ~export ~arguments in
   Machine_addon_events.drain ();
   result
@@ -182,14 +182,14 @@ let host_tool_names () = List.map (fun (schema : Masc_domain.tool_schema) -> sch
 let call_shared_with_participation ~principal ~config ~participation ~name ~arguments =
   let access = Lane_addon_sources.Unauthenticated in
   let reserved = host_tool_names () in
-  let reading = Lane_addon_runtime.tool_export_snapshot ~config ~access ~reserved in
+  let reading = Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved in
   match List.find_opt (fun (conflict : Lane_addon_tool_export.conflict) ->
     String.equal conflict.name name) reading.conflicts with
-  | Some conflict -> Error (Lane_addon_runtime.Unavailable (Lane_addon_tool_export.conflict_to_string conflict))
+  | Some conflict -> Error (Lane_addon_exports.Unavailable (Lane_addon_tool_export.conflict_to_string conflict))
   | None ->
       match List.find_opt (fun (export : Lane_addon_tool_export.t) ->
         String.equal export.tool.name name) reading.exports with
-      | None -> Error (Lane_addon_runtime.Unavailable
+      | None -> Error (Lane_addon_exports.Unavailable
           (match Lane_addon_unready.summary (Lane_addon_unready.declaring ~name reading.unready) with
            | Some reason -> reason
            | None -> "No attached shared Add-on provides " ^ name))
@@ -205,20 +205,20 @@ let call_shared_for_account_seat ~config ~who ~name ~arguments =
     ~config ~participation:Pad.Checked_seat ~name ~arguments
 
 let shared_skill_owner ~config ~name =
-  let snapshot = Lane_addon_runtime.tool_execution_snapshot ~config
+  let snapshot = Lane_addon_exports.tool_execution_snapshot ~config
     ~access:Lane_addon_sources.Unauthenticated ~reserved:(host_tool_names ()) in
-  List.find_map (fun (serving : Lane_addon_runtime.tool_execution) ->
+  List.find_map (fun (serving : Lane_addon_exports.tool_execution) ->
     if String.equal serving.export.tool.name name
-    then Some (Lane_addon_runtime.tool_execution_skill_owner serving) else None) snapshot.serving
+    then Some (Lane_addon_exports.tool_execution_skill_owner serving) else None) snapshot.serving
 
 let release_shared_controller ~events ~config ~holder ~by ~reason =
   let access = Lane_addon_sources.Unauthenticated in
   let reserved = host_tool_names () in
   let name = Machine_controller_contract.(dos_tool_name Dos_pass) in
-  let reading = Lane_addon_runtime.tool_export_snapshot ~config ~access ~reserved in
+  let reading = Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved in
   match List.find_opt (fun (conflict : Lane_addon_tool_export.conflict) ->
     String.equal conflict.name name) reading.conflicts with
-  | Some conflict -> Error (Lane_addon_runtime.Unavailable (Lane_addon_tool_export.conflict_to_string conflict))
+  | Some conflict -> Error (Lane_addon_exports.Unavailable (Lane_addon_tool_export.conflict_to_string conflict))
   | None ->
       match List.find_opt (fun (export : Lane_addon_tool_export.t) ->
         String.equal export.tool.name name) reading.exports with
@@ -226,11 +226,11 @@ let release_shared_controller ~events ~config ~holder ~by ~reason =
           (* An installation that declares the controller but cannot serve may
              still hold it in its state, so nothing was released. *)
           (match Lane_addon_unready.summary (Lane_addon_unready.declaring ~name reading.unready) with
-           | Some reason -> Error (Lane_addon_runtime.Unavailable reason)
+           | Some reason -> Error (Lane_addon_exports.Unavailable reason)
            | None -> Ok None)
       | Some export ->
           let authorize ~release_controller ~snapshot:_ ~invoke:_ = release_controller ~holder ~reason in
-          Lane_addon_runtime.call_exported_tool_with_authority ~on_complete:(fun () -> ())
+          Lane_addon_tool_call.call_exported_tool_with_authority ~on_complete:(fun () -> ())
             ~on_result:(Machine_addon_events.record events)
             ~authorize:(Some authorize)
             ~principal:(Some (Lane_addon_call_context.Host_actor by))

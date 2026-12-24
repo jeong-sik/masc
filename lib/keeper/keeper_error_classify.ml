@@ -25,28 +25,28 @@ let is_transient_internal_transport_error = function
 ;;
 
 let is_transient_internal_runner_error (err : Agent_core.Error.t) : bool =
-  match Keeper_turn_driver.classify_masc_internal_error err with
+  match Keeper_internal_error.classify_masc_internal_error err with
   | Some
-      (Keeper_turn_driver.Internal_unhandled_exception
+      (Keeper_internal_error.Internal_unhandled_exception
          { site; transport_error_kind = Some transport_error_kind; _ })
-    when String.equal site Keeper_turn_driver.runtime_runner_execute_site ->
+    when String.equal site Keeper_internal_error.runtime_runner_execute_site ->
     is_transient_internal_transport_error transport_error_kind
   | Some
-      ( Keeper_turn_driver.Internal_unhandled_exception _
-      | Keeper_turn_driver.Runtime_exhausted _
-      | Keeper_turn_driver.Resumable_cli_session _
-      | Keeper_turn_driver.Accept_rejected _
-      | Keeper_turn_driver.Internal_bridge_exception _
-      | Keeper_turn_driver.Internal_contract_rejected _
-      | Keeper_turn_driver.Incomplete_tool_transcript _
-      | Keeper_turn_driver.Terminal_effect_failed _
-      | Keeper_turn_driver.Provider_attempt_effect_fenced _
-      | Keeper_turn_driver.Tool_correction_lost _
-      | Keeper_turn_driver.Host_stopped_turn _
-      | Keeper_turn_driver.Runtime_connection_closed _
-      | Keeper_turn_driver.Receipt_persistence_failed _
-      | Keeper_turn_driver.Gate_replay_repair_required _
-      | Keeper_turn_driver.Provider_paths_waiting _ )
+      ( Keeper_internal_error.Internal_unhandled_exception _
+      | Keeper_internal_error.Runtime_exhausted _
+      | Keeper_internal_error.Resumable_cli_session _
+      | Keeper_internal_error.Accept_rejected _
+      | Keeper_internal_error.Internal_bridge_exception _
+      | Keeper_internal_error.Internal_contract_rejected _
+      | Keeper_internal_error.Incomplete_tool_transcript _
+      | Keeper_internal_error.Terminal_effect_failed _
+      | Keeper_internal_error.Provider_attempt_effect_fenced _
+      | Keeper_internal_error.Tool_correction_lost _
+      | Keeper_internal_error.Host_stopped_turn _
+      | Keeper_internal_error.Runtime_connection_closed _
+      | Keeper_internal_error.Receipt_persistence_failed _
+      | Keeper_internal_error.Gate_replay_repair_required _
+      | Keeper_internal_error.Provider_paths_waiting _ )
   | None -> false
 
 (** {1 Typed retry classification} *)
@@ -238,8 +238,8 @@ let is_server_rejected_parse_error (err : Agent_core.Error.t) : bool =
     receipt could not be persisted. The producer carries a typed MASC error;
     free-form error prose is never used as a behavioral discriminator. *)
 let is_receipt_lost_error (err : Agent_core.Error.t) : bool =
-  match Keeper_turn_driver.classify_masc_internal_error err with
-  | Some (Keeper_turn_driver.Receipt_persistence_failed _) -> true
+  match Keeper_internal_error.classify_masc_internal_error err with
+  | Some (Keeper_internal_error.Receipt_persistence_failed _) -> true
   | None
   | Some (Keeper_internal_error.Runtime_exhausted _)
   | Some (Keeper_internal_error.Resumable_cli_session _)
@@ -260,65 +260,65 @@ let is_provider_timeout_error (err : Agent_core.Error.t) : bool =
   Keeper_provider_runtime_boundary.is_provider_timeout_error err
 
 let is_auto_recoverable_runtime_exhausted_error (err : Agent_core.Error.t) : bool =
-  match Keeper_turn_driver.classify_masc_internal_error err with
+  match Keeper_internal_error.classify_masc_internal_error err with
   | Some
-      (Keeper_turn_driver.Runtime_exhausted
-         { reason = Keeper_turn_driver.Candidates_filtered_after_cycles; _ }) ->
+      (Keeper_internal_error.Runtime_exhausted
+         { reason = Keeper_internal_error.Candidates_filtered_after_cycles; _ }) ->
       true
   | Some
-      (Keeper_turn_driver.Runtime_exhausted
+      (Keeper_internal_error.Runtime_exhausted
          { reason =
-             ( Keeper_turn_driver.Connection_refused | Keeper_turn_driver.Dns_failure
-             | Keeper_turn_driver.No_providers_available
-             | Keeper_turn_driver.All_providers_failed
-             | Keeper_turn_driver.Session_conflict
-             | Keeper_turn_driver.Other_detail _ )
+             ( Keeper_internal_error.Connection_refused | Keeper_internal_error.Dns_failure
+             | Keeper_internal_error.No_providers_available
+             | Keeper_internal_error.All_providers_failed
+             | Keeper_internal_error.Session_conflict
+             | Keeper_internal_error.Other_detail _ )
          ; _
          }) ->
       false
-  | Some (Keeper_turn_driver.Accept_rejected _)
-  | Some (Keeper_turn_driver.Resumable_cli_session _)
+  | Some (Keeper_internal_error.Accept_rejected _)
+  | Some (Keeper_internal_error.Resumable_cli_session _)
   (* Opaque internal failures. *)
-  | Some (Keeper_turn_driver.Internal_unhandled_exception _)
-  | Some (Keeper_turn_driver.Internal_bridge_exception _)
-  | Some (Keeper_turn_driver.Internal_contract_rejected _)
-  | Some (Keeper_turn_driver.Incomplete_tool_transcript _)
-  | Some (Keeper_turn_driver.Terminal_effect_failed _)
-  | Some (Keeper_turn_driver.Provider_attempt_effect_fenced _)
-  | Some (Keeper_turn_driver.Tool_correction_lost _)
-  | Some (Keeper_turn_driver.Host_stopped_turn _)
-  | Some (Keeper_turn_driver.Runtime_connection_closed _)
-  | Some (Keeper_turn_driver.Receipt_persistence_failed _)
-  | Some (Keeper_turn_driver.Gate_replay_repair_required _)
-  | Some (Keeper_turn_driver.Provider_paths_waiting _)
+  | Some (Keeper_internal_error.Internal_unhandled_exception _)
+  | Some (Keeper_internal_error.Internal_bridge_exception _)
+  | Some (Keeper_internal_error.Internal_contract_rejected _)
+  | Some (Keeper_internal_error.Incomplete_tool_transcript _)
+  | Some (Keeper_internal_error.Terminal_effect_failed _)
+  | Some (Keeper_internal_error.Provider_attempt_effect_fenced _)
+  | Some (Keeper_internal_error.Tool_correction_lost _)
+  | Some (Keeper_internal_error.Host_stopped_turn _)
+  | Some (Keeper_internal_error.Runtime_connection_closed _)
+  | Some (Keeper_internal_error.Receipt_persistence_failed _)
+  | Some (Keeper_internal_error.Gate_replay_repair_required _)
+  | Some (Keeper_internal_error.Provider_paths_waiting _)
   | None ->
       false
 
 let is_accept_no_usable_progress_error (err : Agent_core.Error.t) : bool =
-  match Keeper_turn_driver.classify_masc_internal_error err with
+  match Keeper_internal_error.classify_masc_internal_error err with
   | Some
-      (Keeper_turn_driver.Accept_rejected
-         { reason_kind = Some Keeper_turn_driver.Accept_no_usable_progress; _ }) ->
+      (Keeper_internal_error.Accept_rejected
+         { reason_kind = Some Keeper_internal_error.Accept_no_usable_progress; _ }) ->
     true
   | Some
-      (Keeper_turn_driver.Accept_rejected
-         { reason_kind = None | Some Keeper_turn_driver.Accept_predicate_rejected; _ }) ->
+      (Keeper_internal_error.Accept_rejected
+         { reason_kind = None | Some Keeper_internal_error.Accept_predicate_rejected; _ }) ->
     false
   | Some
-      ( Keeper_turn_driver.Runtime_exhausted _
-      | Keeper_turn_driver.Resumable_cli_session _
-      | Keeper_turn_driver.Internal_unhandled_exception _
-      | Keeper_turn_driver.Internal_bridge_exception _
-      | Keeper_turn_driver.Internal_contract_rejected _
-      | Keeper_turn_driver.Incomplete_tool_transcript _
-      | Keeper_turn_driver.Terminal_effect_failed _
-      | Keeper_turn_driver.Provider_attempt_effect_fenced _
-      | Keeper_turn_driver.Tool_correction_lost _
-      | Keeper_turn_driver.Host_stopped_turn _
-      | Keeper_turn_driver.Runtime_connection_closed _
-      | Keeper_turn_driver.Receipt_persistence_failed _
-      | Keeper_turn_driver.Gate_replay_repair_required _
-      | Keeper_turn_driver.Provider_paths_waiting _ )
+      ( Keeper_internal_error.Runtime_exhausted _
+      | Keeper_internal_error.Resumable_cli_session _
+      | Keeper_internal_error.Internal_unhandled_exception _
+      | Keeper_internal_error.Internal_bridge_exception _
+      | Keeper_internal_error.Internal_contract_rejected _
+      | Keeper_internal_error.Incomplete_tool_transcript _
+      | Keeper_internal_error.Terminal_effect_failed _
+      | Keeper_internal_error.Provider_attempt_effect_fenced _
+      | Keeper_internal_error.Tool_correction_lost _
+      | Keeper_internal_error.Host_stopped_turn _
+      | Keeper_internal_error.Runtime_connection_closed _
+      | Keeper_internal_error.Receipt_persistence_failed _
+      | Keeper_internal_error.Gate_replay_repair_required _
+      | Keeper_internal_error.Provider_paths_waiting _ )
   | None ->
     false
 
@@ -358,9 +358,9 @@ let degraded_retry_reason_to_string = function
   | Truncated_no_progress -> "truncated_no_progress"
 
 let accept_rejection_degraded_retry_reason err =
-  match Keeper_turn_driver.classify_masc_internal_error err with
+  match Keeper_internal_error.classify_masc_internal_error err with
   | Some internal_error ->
-    (match Keeper_turn_driver.accept_no_progress_retry_kind internal_error with
+    (match Keeper_internal_error.accept_no_progress_retry_kind internal_error with
      | Some `Empty_no_progress -> Some Empty_no_progress
      | Some `Thinking_only_no_progress -> Some Thinking_only_no_progress
      | Some `Truncated_no_progress -> Some Truncated_no_progress
@@ -376,21 +376,21 @@ let recoverable_runtime_failure_reason ?deferred_to (err : Agent_core.Error.t) =
   if Keeper_runtime_failure_route.core_error_is_hard_quota err then
     Some Hard_quota
   else
-    match Keeper_turn_driver.classify_masc_internal_error err with
-    | Some (Keeper_turn_driver.Resumable_cli_session _) ->
+    match Keeper_internal_error.classify_masc_internal_error err with
+    | Some (Keeper_internal_error.Resumable_cli_session _) ->
         Some Resumable_cli_session
     | Some
-        (Keeper_turn_driver.Runtime_exhausted
-           { reason = Keeper_turn_driver.Candidates_filtered_after_cycles; _ }) ->
+        (Keeper_internal_error.Runtime_exhausted
+           { reason = Keeper_internal_error.Candidates_filtered_after_cycles; _ }) ->
         Some Runtime_candidates_filtered
     | Some
-        (Keeper_turn_driver.Runtime_exhausted
+        (Keeper_internal_error.Runtime_exhausted
            { reason =
-             ( Keeper_turn_driver.Connection_refused | Keeper_turn_driver.Dns_failure
-             | Keeper_turn_driver.No_providers_available
-             | Keeper_turn_driver.All_providers_failed
-             | Keeper_turn_driver.Session_conflict
-             | Keeper_turn_driver.Other_detail _ )
+             ( Keeper_internal_error.Connection_refused | Keeper_internal_error.Dns_failure
+             | Keeper_internal_error.No_providers_available
+             | Keeper_internal_error.All_providers_failed
+             | Keeper_internal_error.Session_conflict
+             | Keeper_internal_error.Other_detail _ )
          ; _
          }) ->
         (* Generic runtime exhaustion: all candidates failed without a more
@@ -399,28 +399,28 @@ let recoverable_runtime_failure_reason ?deferred_to (err : Agent_core.Error.t) =
            2026-04-25 showed 31/39 silent turns did while this arm returned
            [None]. *)
         Some Runtime_exhausted
-    | Some (Keeper_turn_driver.Accept_rejected _) ->
+    | Some (Keeper_internal_error.Accept_rejected _) ->
         accept_rejection_degraded_retry_reason err
     (* A closed runtime connection answers [Server_error], as agent-core's
        [ProviderUnavailable] does in the arm below. The typed value does not
        move the deferred whole-runtime lane. *)
-    | Some (Keeper_turn_driver.Runtime_connection_closed _) -> Some Server_error
+    | Some (Keeper_internal_error.Runtime_connection_closed _) -> Some Server_error
     (* Typed [Internal_*] variants are not runtime-rotation reasons; they
        carry the raw exception payload. *)
-    | Some (Keeper_turn_driver.Internal_unhandled_exception _)
-    | Some (Keeper_turn_driver.Internal_bridge_exception _)
-    | Some (Keeper_turn_driver.Internal_contract_rejected _)
-    | Some (Keeper_turn_driver.Incomplete_tool_transcript _)
-    | Some (Keeper_turn_driver.Terminal_effect_failed _)
-    | Some (Keeper_turn_driver.Provider_attempt_effect_fenced _)
-    | Some (Keeper_turn_driver.Tool_correction_lost _)
+    | Some (Keeper_internal_error.Internal_unhandled_exception _)
+    | Some (Keeper_internal_error.Internal_bridge_exception _)
+    | Some (Keeper_internal_error.Internal_contract_rejected _)
+    | Some (Keeper_internal_error.Incomplete_tool_transcript _)
+    | Some (Keeper_internal_error.Terminal_effect_failed _)
+    | Some (Keeper_internal_error.Provider_attempt_effect_fenced _)
+    | Some (Keeper_internal_error.Tool_correction_lost _)
     (* The host stopped the turn; a second runtime would re-run what was
        stopped on purpose. Untyped, this was an [Internal] string and reached
        the same answer. *)
-    | Some (Keeper_turn_driver.Host_stopped_turn _)
-    | Some (Keeper_turn_driver.Receipt_persistence_failed _)
-    | Some (Keeper_turn_driver.Gate_replay_repair_required _) -> None
-    | Some (Keeper_turn_driver.Provider_paths_waiting { runtime_id; _ }) ->
+    | Some (Keeper_internal_error.Host_stopped_turn _)
+    | Some (Keeper_internal_error.Receipt_persistence_failed _)
+    | Some (Keeper_internal_error.Gate_replay_repair_required _) -> None
+    | Some (Keeper_internal_error.Provider_paths_waiting { runtime_id; _ }) ->
         if Option.equal String.equal deferred_to (Some runtime_id)
            && Option.is_some (Keeper_internal_error.carried_masc_internal_error err)
         then Some Provider_release_wait
@@ -519,9 +519,9 @@ let recoverable_runtime_failure_reason ?deferred_to (err : Agent_core.Error.t) =
     [initial_turn_state], and the receipt's inbound hint and outbound
     deferral -- so the fallback label had to be kept in step three times. *)
 let degraded_retry_of_deferred_lane
-      (lane : Keeper_turn_driver.deferred_runtime_lane)
+      (lane : Keeper_walk_order.deferred_runtime_lane)
   =
-  let next_runtime = Keeper_turn_driver.resumed_head lane in
+  let next_runtime = Keeper_walk_order.resumed_head lane in
   let fallback_reason =
     match recoverable_runtime_failure_reason ~deferred_to:next_runtime lane.failure with
     | Some reason -> reason
@@ -573,24 +573,24 @@ let should_warn_keeper_cycle_failed (err : Agent_core.Error.t) : bool =
   if Keeper_provider_runtime_boundary.is_provider_timeout_error err
   then true
   else
-    match Keeper_turn_driver.classify_masc_internal_error err with
-  | Some (Keeper_turn_driver.Runtime_exhausted _)
-  | Some (Keeper_turn_driver.Resumable_cli_session _)
-  | Some (Keeper_turn_driver.Accept_rejected _)
+    match Keeper_internal_error.classify_masc_internal_error err with
+  | Some (Keeper_internal_error.Runtime_exhausted _)
+  | Some (Keeper_internal_error.Resumable_cli_session _)
+  | Some (Keeper_internal_error.Accept_rejected _)
   (* Opaque internal failures do not trigger the keeper-cycle-failed WARN by
      themselves; the surrounding handler already logs the exception detail. *)
-  | Some (Keeper_turn_driver.Internal_unhandled_exception _)
-  | Some (Keeper_turn_driver.Internal_bridge_exception _)
-  | Some (Keeper_turn_driver.Internal_contract_rejected _)
-  | Some (Keeper_turn_driver.Incomplete_tool_transcript _)
-  | Some (Keeper_turn_driver.Terminal_effect_failed _)
-  | Some (Keeper_turn_driver.Provider_attempt_effect_fenced _)
-  | Some (Keeper_turn_driver.Tool_correction_lost _)
-  | Some (Keeper_turn_driver.Host_stopped_turn _)
-  | Some (Keeper_turn_driver.Runtime_connection_closed _)
-  | Some (Keeper_turn_driver.Receipt_persistence_failed _)
-  | Some (Keeper_turn_driver.Gate_replay_repair_required _)
-  | Some (Keeper_turn_driver.Provider_paths_waiting _)
+  | Some (Keeper_internal_error.Internal_unhandled_exception _)
+  | Some (Keeper_internal_error.Internal_bridge_exception _)
+  | Some (Keeper_internal_error.Internal_contract_rejected _)
+  | Some (Keeper_internal_error.Incomplete_tool_transcript _)
+  | Some (Keeper_internal_error.Terminal_effect_failed _)
+  | Some (Keeper_internal_error.Provider_attempt_effect_fenced _)
+  | Some (Keeper_internal_error.Tool_correction_lost _)
+  | Some (Keeper_internal_error.Host_stopped_turn _)
+  | Some (Keeper_internal_error.Runtime_connection_closed _)
+  | Some (Keeper_internal_error.Receipt_persistence_failed _)
+  | Some (Keeper_internal_error.Gate_replay_repair_required _)
+  | Some (Keeper_internal_error.Provider_paths_waiting _)
   | None ->
     false
 
@@ -618,21 +618,21 @@ let is_input_required_error err = Option.is_some (extract_input_required err)
     rejection is an accept-contract result; no-progress accept rejection is
     classified separately so it does not masquerade as all-runtimes-exhausted. *)
 let is_runtime_exhausted_error (err : Agent_core.Error.t) : bool =
-  match Keeper_turn_driver.classify_masc_internal_error err with
-  | Some (Keeper_turn_driver.Runtime_exhausted _)
-  | Some (Keeper_turn_driver.Resumable_cli_session _) -> true
-  | Some (Keeper_turn_driver.Accept_rejected _)
+  match Keeper_internal_error.classify_masc_internal_error err with
+  | Some (Keeper_internal_error.Runtime_exhausted _)
+  | Some (Keeper_internal_error.Resumable_cli_session _) -> true
+  | Some (Keeper_internal_error.Accept_rejected _)
   (* Opaque internal failures are not runtime exhaustion. *)
-  | Some (Keeper_turn_driver.Internal_unhandled_exception _)
-  | Some (Keeper_turn_driver.Internal_bridge_exception _)
-  | Some (Keeper_turn_driver.Internal_contract_rejected _)
-  | Some (Keeper_turn_driver.Incomplete_tool_transcript _)
-  | Some (Keeper_turn_driver.Terminal_effect_failed _)
-  | Some (Keeper_turn_driver.Provider_attempt_effect_fenced _)
-  | Some (Keeper_turn_driver.Tool_correction_lost _)
-  | Some (Keeper_turn_driver.Host_stopped_turn _)
-  | Some (Keeper_turn_driver.Runtime_connection_closed _)
-  | Some (Keeper_turn_driver.Receipt_persistence_failed _)
-  | Some (Keeper_turn_driver.Gate_replay_repair_required _)
-  | Some (Keeper_turn_driver.Provider_paths_waiting _) -> false
+  | Some (Keeper_internal_error.Internal_unhandled_exception _)
+  | Some (Keeper_internal_error.Internal_bridge_exception _)
+  | Some (Keeper_internal_error.Internal_contract_rejected _)
+  | Some (Keeper_internal_error.Incomplete_tool_transcript _)
+  | Some (Keeper_internal_error.Terminal_effect_failed _)
+  | Some (Keeper_internal_error.Provider_attempt_effect_fenced _)
+  | Some (Keeper_internal_error.Tool_correction_lost _)
+  | Some (Keeper_internal_error.Host_stopped_turn _)
+  | Some (Keeper_internal_error.Runtime_connection_closed _)
+  | Some (Keeper_internal_error.Receipt_persistence_failed _)
+  | Some (Keeper_internal_error.Gate_replay_repair_required _)
+  | Some (Keeper_internal_error.Provider_paths_waiting _) -> false
   | None -> false

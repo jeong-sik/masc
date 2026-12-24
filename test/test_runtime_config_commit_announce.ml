@@ -11,13 +11,13 @@ let test_every_commit_attempt_reports () =
   let path = Filename.concat dir "runtime.toml" in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.install_config_commit_observer (fun ~runtime_config_path:_ -> ());
+      Runtime_config_commit.install_config_commit_observer (fun ~runtime_config_path:_ -> ());
       Fs_compat.remove_tree dir)
     (fun () ->
       let reported = ref [] in
-      Runtime.install_config_commit_observer (fun ~runtime_config_path ->
+      Runtime_config_commit.install_config_commit_observer (fun ~runtime_config_path ->
         reported := runtime_config_path :: !reported);
-      (match Runtime.commit_config_text_locked ~runtime_config_path:path "not = [toml" with
+      (match Runtime_config_commit.commit_config_text_locked ~runtime_config_path:path "not = [toml" with
        | Ok _ -> fail "an unparsable runtime.toml was committed"
        | Error _ -> ());
       check (list string) "the refused attempt is reported with its path" [ path ] !reported)

@@ -58,7 +58,7 @@ val read_inbound_secret_for_remote_registration :
     HTTP clients. *)
 val resolve_outbound : config:Workspace.config -> installation_id:string -> binding_id:string -> (outbound, error) result
 val find_outbound : config:Workspace.config -> run_id:string -> installation_id:string -> action_id:string ->
-  (outbound Lane_addon_runtime.patchbay_executor, error) result
+  (outbound Lane_addon_action_dispatch.patchbay_executor, error) result
 (** Only a valid enabled installation can supply the package revision.
     Unreadable, ambiguous, disabled or foreign installations are errors. *)
 val provision : config:Workspace.config -> caller:Keeper_access.caller -> keeper:string ->

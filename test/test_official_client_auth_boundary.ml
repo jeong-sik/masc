@@ -244,13 +244,13 @@ let test_codex_default_posture () =
 
 let claude_argv ~cwd native =
   match
-    Runtime_claude_code.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_code.Mentions_and_commands
-      { (Runtime_claude_code.default_config ~cwd) with native }
-      ~dynamic_tools:[] ~reasoning_effort:None ~session_mode:Runtime_claude_code.Start
+    Runtime_claude_command.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_command.Mentions_and_commands
+      { (Runtime_claude_command.default_config ~cwd) with native }
+      ~dynamic_tools:[] ~reasoning_effort:None ~session_mode:Runtime_claude_turn.Start
       ~session_id:"11111111-1111-4111-8111-111111111111"
   with
   | Ok argv -> argv
-  | Error error -> fail (Runtime_claude_code.error_to_string error)
+  | Error error -> fail (Runtime_claude_error.error_to_string error)
 ;;
 
 (* The Keeper layer's cwd for a Claude Code Keeper with no sandbox profile
@@ -278,7 +278,7 @@ let test_claude_code_default_grants_no_read_tool () =
   @@ fun canary ->
   let keeper_cwd = claude_code_keeper_cwd canary in
   check_outside_the_base_path ~label:"the Claude Code cwd" canary keeper_cwd;
-  let default_native = (Runtime_claude_code.default_config ~cwd:keeper_cwd).native in
+  let default_native = (Runtime_claude_command.default_config ~cwd:keeper_cwd).native in
   check bool "the default config runs none" true
     (default_native = Runtime_native_tools.Native_none);
   let argv = claude_argv ~cwd:keeper_cwd default_native in

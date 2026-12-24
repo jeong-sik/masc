@@ -65,13 +65,13 @@ let test_the_declared_body_timeout_reaches_a_turn_that_named_none () =
   Eio.Switch.run
   @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let base_path = Filename.temp_dir "keeper-body-timeout-override-" "" in
   Config_boot_overrides.reset_for_tests ();
   Keeper_runtime_resolved.reset_for_tests ();
   let inherited_body_timeout = Sys.getenv_opt "MASC_KEEPER_BODY_TIMEOUT_SEC" in
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     Config_boot_overrides.reset_for_tests ();
     Keeper_runtime_resolved.reset_for_tests ();
     (match inherited_body_timeout with
@@ -111,7 +111,7 @@ tools-support = false
   let attempt_errors = ref [] in
   let started = Unix.gettimeofday () in
   let result =
-    Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "body-timeout-override-proof" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+    Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "body-timeout-override-proof" }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
       ~system_prompt:"Body timeout override proof."
       ~runtime_id:"silent.sample"
       ~keeper_name:"body-timeout-override-proof"

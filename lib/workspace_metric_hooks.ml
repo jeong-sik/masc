@@ -360,7 +360,7 @@ let install () =
     in
     match
       Masc_agent_core_bridge.run_safe ~caller:Masc_agent_core_bridge.Anti_rationalization (fun () ->
-        match Runtime.verifier_exact_slot_admission ~candidate_kind ~runtime_id:evaluator_runtime with
+        match Runtime_verifier_lane.verifier_exact_slot_admission ~candidate_kind ~runtime_id:evaluator_runtime with
         | Error detail ->
           Error
             (Keeper_review_admission_error.core_error
@@ -434,7 +434,7 @@ let install () =
             ~keeper_name
             (* The review runs once under a disposable name; no cycle retries a
                failure it would record. *)
-            ~walk_owner:Keeper_turn_driver.One_shot_walk
+            ~walk_owner:Keeper_walk_owner.One_shot_walk
             ~system_prompt
             ~cache_system_prompt:true
             ~masc_tools:(report_tool_schema :: lookup_schemas)

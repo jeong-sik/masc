@@ -10,7 +10,7 @@ module Runtime = struct
       | None -> Lane_addon_sources.Operator_configuration
       | Some keeper -> Lane_addon_sources.Keeper keeper) access in
     Lane_addon_runtime.dispatch ?caller ~access ~config ~operation args
-    |> Result.map_error Lane_addon_runtime.error_to_string
+    |> Result.map_error Lane_addon_operation.error_to_string
 end
 module Types = Lane_addon_types
 module Store = Lane_addon_store
@@ -125,17 +125,17 @@ max_reply_bytes = 4096
   path
 
 let dispatch config operation fields = Runtime.dispatch ~config ~operation (`Assoc fields)
-let inspect config = unwrap (dispatch config Runtime.Inspect [])
+let inspect config = unwrap (dispatch config Lane_addon_operation.Inspect [])
 let instance config id =
   inspect config |> member "instances" |> Yojson.Safe.Util.to_list
   |> List.find (fun value -> text "instance_id" value = id)
 let phase value = text "kind" (member "phase" value)
 let attach config dir mode =
-  unwrap (dispatch config Runtime.Attach ["manifest_path", `String (manifest dir mode);
+  unwrap (dispatch config Lane_addon_operation.Attach ["manifest_path", `String (manifest dir mode);
     "run_id", `String "world"; "binding", `Assoc ["sources", `List []]])
   |> text "instance_id"
-let detach config id = ignore (unwrap (dispatch config Runtime.Detach ["instance_id", `String id]))
-let detach_refused config id = match dispatch config Runtime.Detach ["instance_id", `String id] with
+let detach config id = ignore (unwrap (dispatch config Lane_addon_operation.Detach ["instance_id", `String id]))
+let detach_refused config id = match dispatch config Lane_addon_operation.Detach ["instance_id", `String id] with
   | Error _ -> ()
   | Ok _ -> fail "a Detach whose cleanup is refused must report the failure"
 let await clock predicate =
@@ -234,7 +234,7 @@ let test_detach_without_identity_publishes_unverified_cleanup () =
     (* The worker fiber may still be closing its switch; wait until the
        entry reports itself stopped before detaching. *)
     await clock (fun () ->
-      Result.is_error (dispatch config Runtime.Observe ["instance_id", `String id]));
+      Result.is_error (dispatch config Lane_addon_operation.Observe ["instance_id", `String id]));
     detach_refused config id;
     await_phase clock config id "failed";
     check string "unverified phase recorded" "failed" (phase (instance config id));

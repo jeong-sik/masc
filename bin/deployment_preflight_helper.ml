@@ -1138,7 +1138,7 @@ let validate_stores_cmd =
      table only when it changes it, and boot starts without Skills;
    - the Keeper setting schema, which the save checks and which boot refuses to
      start on ([Server_runtime_bootstrap.apply_runtime_toml]);
-   - [Runtime.validate_config_text], the rest of the save check. Its checks
+   - [Runtime_config_commit.validate_config_text], the rest of the save check. Its checks
      that compare the text with the file a save replaces find nothing here,
      because that file is this text;
    - the [\[fusion\]] table as every Fusion run loads it;
@@ -1187,7 +1187,7 @@ let judge_runtime_config ~base_path path =
         Runtime_model_catalog_boot.load_standalone_config_observation
           ~runtime_config_path:path
       in
-      let source_text = observation.Runtime.source_text in
+      let source_text = observation.Runtime_config_projection.source_text in
       let* _, skill_notices =
         Skill_source_config.parse_text_with_notices source_text
         |> Result.map_error
@@ -1215,10 +1215,10 @@ let judge_runtime_config ~base_path path =
       List.iter
         (Printf.printf "runtime.toml warning path=%s: %s\n%!" path)
         (Keeper_runtime_config.validation_warnings report);
-      let* () = Runtime.validate_config_text ~runtime_config_path:path source_text in
+      let* () = Runtime_config_commit.validate_config_text ~runtime_config_path:path source_text in
       let* (_ : Fusion_policy.t) = Masc.Fusion_config_loader.load ~base_path in
       (* Boot warns of such a seat, and a save finds it on disk already. *)
-      let* seats = Runtime.fusion_seats_on_no_order source_text in
+      let* seats = Runtime_config_check.fusion_seats_on_no_order source_text in
       let* () =
         match seats with
         | [] -> Ok ()
@@ -1266,7 +1266,7 @@ let judge_runtime_config ~base_path path =
 ;;
 
 (* The path is the one boot locks for this BasePath, read by
-   [Runtime.config_path]'s rules. A relative BasePath is made absolute first:
+   [Runtime_config_file.config_path]'s rules. A relative BasePath is made absolute first:
    the resolver anchors a relative one at itself. *)
 let validate_runtime_config base_path allow_empty_workspace =
   match Unix.realpath base_path with

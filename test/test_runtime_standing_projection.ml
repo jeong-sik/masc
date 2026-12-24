@@ -69,9 +69,9 @@ let with_temp_file ~suffix content f =
 (* Each case loads the catalogue again, so the runtime's observation cell is
    new; the window and the refusal table are cleared for its scope. *)
 let with_runtime f =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        with_temp_file ~suffix:".toml" runtime_toml (fun path ->
          match Runtime.init_default ~config_path:path with
@@ -250,7 +250,7 @@ let test_a_wait_under_a_second_ends_with_the_providers_time () =
 let test_a_later_floor_outlasts_the_provider_wait () =
   with_runtime @@ fun runtime _ ->
   let candidate = runtime.Runtime_instance.candidate_backpressure in
-  let floor = Keeper_turn_driver.rate_limit_rest_sec ~retry_after:None in
+  let floor = Keeper_walk_order.rate_limit_rest_sec ~retry_after:None in
   let now = Unix.gettimeofday () in
   let hard = now +. floor /. 2. and release = now +. floor in
   Backpressure.note_rate_limit_at ~candidate ~noted_at:now ~retry_after:(Some (floor /. 2.));
@@ -269,7 +269,7 @@ let test_a_wait_without_a_hint_defers_until_the_floor () =
   let candidate = runtime.Runtime_instance.candidate_backpressure in
   Backpressure.note_rate_limit ~candidate ~retry_after:None;
   let noted_at, _ = noted_rate_limit candidate in
-  let ends = noted_at +. Keeper_turn_driver.rate_limit_rest_sec ~retry_after:None in
+  let ends = noted_at +. Keeper_walk_order.rate_limit_rest_sec ~retry_after:None in
   check_standing "inside the floor" ~cause:"rate" ~until:ends ~until_by:"masc" "deferred"
     (row ~now:noted_at ()).standing;
   check (option (float 0.)) "the wake is the floor's end" (Some ends)

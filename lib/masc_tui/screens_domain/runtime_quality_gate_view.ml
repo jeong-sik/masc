@@ -58,7 +58,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
                     ~en:"Top Tools (calls · ok% · avg_ms · trunc)"));
           ]
           @ List.map
-              (fun (r : Wire_runtime.tool_quality_tool_row) ->
+              (fun (r : Wire_tool_quality.tool_quality_tool_row) ->
                 plain
                   (Printf.sprintf "  %s %5d  %5.1f%%  %6.0fms  trunc=%d"
                      (Grapheme.pad_right ~width:28 r.name)
@@ -73,7 +73,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
                        (Say.make ~ko:"실패 범주 (Failure Categories)"
                           ~en:"Failure Categories"))
                :: List.map
-                    (fun (fc : Wire_runtime.tool_quality_failure_cat) ->
+                    (fun (fc : Wire_tool_quality.tool_quality_failure_cat) ->
                       plain
                         (Printf.sprintf "  [%4d] %s" fc.count
                            (H.redact_secrets_in_text fc.category)))
@@ -85,7 +85,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
                     (Say.resolve lang
                        (Say.make ~ko:"키퍼별 성공률" ~en:"By Keeper"))
                :: List.map
-                    (fun (rk : Wire_runtime.tool_quality_rate_row) ->
+                    (fun (rk : Wire_tool_quality.tool_quality_rate_row) ->
                       plain
                         (Printf.sprintf "  @%s %5d  %5.1f%%"
                            (Grapheme.pad_right ~width:22 rk.name)
@@ -98,7 +98,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
                     (Say.resolve lang
                        (Say.make ~ko:"런타임별 성공률" ~en:"By Runtime"))
                :: List.map
-                    (fun (rr : Wire_runtime.tool_quality_rate_row) ->
+                    (fun (rr : Wire_tool_quality.tool_quality_rate_row) ->
                       plain
                         (Printf.sprintf "  %s %5d  %5.1f%%"
                            (Grapheme.pad_right ~width:23 rr.name)
@@ -258,7 +258,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
               else
                 hdr
                 :: List.map
-                     (fun (w : Wire_runtime.keeper_waiting_row) ->
+                     (fun (w : Wire_keeper_waiting.keeper_waiting_row) ->
                        plain
                          (Printf.sprintf "  [%s] %s — %s (%s)" w.source
                             w.waiting_on

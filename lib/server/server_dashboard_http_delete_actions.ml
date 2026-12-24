@@ -910,13 +910,13 @@ let log_keeper_endpoint_outcome ~keeper_name claim removal =
   | Keeper_sandbox_ssh.Endpoint_named_alone _ ->
     (match removal with
      (* The entry and what is left of its files now wait for a person. *)
-     | Runtime.Keeper_endpoint_not_released _ ->
+     | Runtime_config_projection.Keeper_endpoint_not_released _ ->
        Log.Keeper.warn "Keeper runtime configuration cleanup: keeper=%s %s" keeper_name
-         (Runtime.keeper_endpoint_removal_to_string removal)
-     | Runtime.Keeper_endpoint_not_named
-     | Runtime.Keeper_endpoint_undeclared _
-     | Runtime.Keeper_endpoint_removed _
-     | Runtime.Keeper_endpoint_kept _ -> say (Runtime.keeper_endpoint_removal_to_string removal))
+         (Runtime_keeper_assignment.keeper_endpoint_removal_to_string removal)
+     | Runtime_config_projection.Keeper_endpoint_not_named
+     | Runtime_config_projection.Keeper_endpoint_undeclared _
+     | Runtime_config_projection.Keeper_endpoint_removed _
+     | Runtime_config_projection.Keeper_endpoint_kept _ -> say (Runtime_keeper_assignment.keeper_endpoint_removal_to_string removal))
 ;;
 
 let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
@@ -972,23 +972,23 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
             | Keeper_sandbox_ssh.Endpoint_maybe_named_by _ -> None
           in
           ( claim
-          , Runtime.commit_keeper_removal
+          , Runtime_keeper_assignment.commit_keeper_removal
               ~own_endpoint
               ~release_endpoint:(release_endpoint_credentials config ~keeper_name)
               transaction )
         in
-        (match Runtime.with_keeper_assignment_transaction
+        (match Runtime_config_file.with_keeper_assignment_transaction
           ~runtime_config_path:(Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:config.Workspace.base_path)
           ~keeper_name:keeper_name remove_from_runtime_config with
          | Error _ as error -> error
          | Ok receipt ->
            List.iter (fun warning -> Log.Keeper.warn "Keeper runtime configuration cleanup: %s"
-             (Yojson.Safe.to_string (Runtime.config_lock_warning_to_yojson warning))) receipt.warnings;
+             (Yojson.Safe.to_string (Runtime_config_projection.config_lock_warning_to_yojson warning))) receipt.warnings;
            let claim, removal = receipt.value in
            (match removal with
             | Error _ as error -> error
             | Ok removal ->
-              log_keeper_endpoint_outcome ~keeper_name claim removal.Runtime.endpoint_removal;
+              log_keeper_endpoint_outcome ~keeper_name claim removal.Runtime_config_projection.endpoint_removal;
               remove rest))
       | Keeper_root_logs_artifact :: rest ->
         (match purge_keeper_root_logs config keeper_name with
@@ -1111,7 +1111,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
                 | Error _ as error -> error
                 | Ok () ->
                   (match
-                     Runtime.with_manifest_config_lock ~manifest_path:path
+                     Runtime_config_file.with_manifest_config_lock ~manifest_path:path
                        ~runtime_config_path:(Config_dir_resolver.runtime_toml_path_for_base_path
                          ~base_path:config.Workspace.base_path)
                        (fun () -> remove_path_strict path)

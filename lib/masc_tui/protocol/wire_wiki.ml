@@ -877,7 +877,7 @@ let decode_wiki_page_embed (row : Wiki_page_graphql_t.embed) =
     match row.kind with
     | Wiki_page_graphql_t.Embed_media ->
         let* sha256 = target_text () in
-        if not (Wire_runtime.is_lowercase_sha256_hex sha256) then
+        if not (Wire_common.is_lowercase_sha256_hex sha256) then
           Error "wiki media target must be a lowercase SHA-256 digest"
         else
           let* media = decode_wiki_media ~exists:row.exists ~path:row.path ~sha256 in

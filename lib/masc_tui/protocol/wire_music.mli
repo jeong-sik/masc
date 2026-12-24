@@ -9,6 +9,6 @@ type capabilities = {
 val capabilities_path : string
 val decode_capabilities : Yojson.Safe.t -> (capabilities, string) result
 
-val studio_instance : Wire_runtime.addon_instance -> string option
+val studio_instance : Wire_lane_addons.addon_instance -> string option
 (** The selected live Music Studio declaration and package. Fresh capabilities
     must still admit this exact incarnation before entering the editor. *)

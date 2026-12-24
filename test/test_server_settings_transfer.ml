@@ -1422,7 +1422,7 @@ let test_runtime_comes_before_its_key () =
           "a save on the settings screen still refuses an account without its key"
           true
           (Result.is_error
-             (Runtime.validate_config_text
+             (Runtime_config_commit.validate_config_text
                 ~runtime_config_path:(Filename.concat second.config_root "runtime.toml")
                 (with_key_file "/fixture/missing.key")));
         (match

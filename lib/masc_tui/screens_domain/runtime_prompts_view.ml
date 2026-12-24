@@ -200,7 +200,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
             let items = Runtime_prompts_store.filtered_prompts rt in
             let prompt_rows =
               List.map
-                (fun (p : Wire_runtime.prompt_item) ->
+                (fun (p : Wire_prompts.prompt_item) ->
                   let b, tone =
                     if String.equal p.source "missing" then
                       ("[MISS]", Some Theme.Status_critical)
@@ -215,7 +215,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
             in
             let held_rows =
               List.map
-                (fun (h : Wire_runtime.prompt_held_back) ->
+                (fun (h : Wire_prompts.prompt_held_back) ->
                   ( "[HELD]"
                   , Printf.sprintf "%s (%dB: %s)" h.key h.bytes
                       (H.redact_secrets_in_text h.reason)
@@ -234,7 +234,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
             let items = Runtime_prompts_store.filtered_presets rt in
             let preset_rows =
               List.map
-                (fun (p : Wire_runtime.preset_manifest) ->
+                (fun (p : Wire_presets.preset_manifest) ->
                   ( Printf.sprintf "[%d/%d]" p.override_count
                       (List.length p.keepers)
                   , p.name
@@ -245,7 +245,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
             in
             let unreadable_rows =
               List.map
-                (fun (u : Wire_runtime.preset_unreadable) ->
+                (fun (u : Wire_presets.preset_unreadable) ->
                   ( "[ERR]"
                   , Printf.sprintf "%s: %s" u.name
                       (H.redact_secrets_in_text u.reason)
@@ -264,7 +264,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
             let items = Runtime_prompts_store.filtered_runtime_params rt in
             draw_list_rows
               (List.map
-                 (fun (p : Wire_runtime.runtime_param_item) ->
+                 (fun (p : Wire_runtime_params.runtime_param_item) ->
                    let b = if p.has_override then "[SET]" else "[DEF]" in
                    let tone =
                      if p.has_override then Some Theme.Status_attention
@@ -284,7 +284,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
         match rt.async_requests with
         | Observed.Value { data = snap; _ } -> (
             match snap.state, snap.requests with
-            | Wire_runtime.Async_unavailable { status; error_detail }, [] ->
+            | Wire_async_requests.Async_unavailable { status; error_detail }, [] ->
                 let msg =
                   match error_detail with
                   | Some e ->
@@ -295,12 +295,12 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
                 in
                 draw_list_rows
                   [ ("[unavailable]", msg, Some Theme.Status_attention) ]
-            | Wire_runtime.Async_ready _, _
-            | Wire_runtime.Async_unavailable _, _ :: _ ->
+            | Wire_async_requests.Async_ready _, _
+            | Wire_async_requests.Async_unavailable _, _ :: _ ->
                 let items = Runtime_prompts_store.filtered_async_requests rt in
                 draw_list_rows
                   (List.map
-                     (fun (r : Wire_runtime.async_request_row) ->
+                     (fun (r : Wire_async_requests.async_request_row) ->
                        ( "[" ^ r.status ^ "]"
                        , Printf.sprintf "@%s · %s" r.keeper_name r.request_id
                        , Some Theme.Status_attention ))

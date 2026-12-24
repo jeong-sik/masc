@@ -36,13 +36,13 @@ let test_a_large_request_reaches_the_peer_and_a_refusal_moves_the_lane () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let catalog_snapshot = Llm_provider.Catalog_snapshot.current () in
   let base_path = Filename.temp_file "keeper-no-body-gate-" "" in
   Unix.unlink base_path;
   Unix.mkdir base_path 0o700;
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     (Llm_provider.Catalog_snapshot.publish catalog_snapshot);
     remove base_path);
   let response_without_usage =
@@ -108,7 +108,7 @@ streaming = false
   let response_observed_model_inputs = ref [] in
   let attempt_errors = ref [] in
   let run ?(runtime_id = own_runtime) goal =
-    Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "no-body-gate-proof" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+    Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "no-body-gate-proof" }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
       ~system_prompt:"No body gate fixture."
       ~runtime_id ~keeper_name:"no-body-gate-proof" ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ~agent_core_tools:[] ~goal ~sw ~net:env#net
@@ -163,7 +163,7 @@ max-context = 1048576
 tools-support = false
 streaming = false
 |} refused_url model_id model_id model_id in
-  (match Runtime.save_config_text ~runtime_config_path:config_path recovery_config with
+  (match Runtime_config_commit.save_config_text ~runtime_config_path:config_path recovery_config with
    | Ok _ -> () | Error detail -> fail detail);
   (match run ~runtime_id:"optional_recovery" "recover" with
    | Ok _ -> () | Error error -> fail (Agent_core.Error.to_string error));

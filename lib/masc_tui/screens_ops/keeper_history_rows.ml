@@ -154,7 +154,7 @@ type history_layout = {
   origin_mode : Fleet_state.chat_display_origin;
   tools_mode : Slash.tools_mode;
   thinking_mode : Fleet_state.thinking_display;
-  runtimes : Wire_runtime.runtime_option list;
+  runtimes : Wire_runtime_resolved.runtime_option list;
   cut_replies : string Fleet_state.String_map.t;
   retained_image_height : int;
   document_pages : int Fleet_state.String_map.t;
@@ -430,7 +430,7 @@ let build_history_rows ~(layout : history_layout)
               let provenance_meta =
                 match msg.model_used with
                 | Some m ->
-                    let human_m = Wire_runtime.human_runtime_slot_label ~runtimes m in
+                    let human_m = Runtime_names.human_runtime_slot_label ~runtimes m in
                     Printf.sprintf "%s · %s" human_m hhmm
                 | None ->
                     Printf.sprintf "%s · %s"

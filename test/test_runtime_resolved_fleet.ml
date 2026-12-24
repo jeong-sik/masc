@@ -61,11 +61,11 @@ let rec remove_tree path =
 (* Loads [runtime_toml] and writes a metadata file for each of
    [directory_keepers] into a fresh workspace's keeper directory. *)
 let with_fleet ~directory_keepers f =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let base = Filename.temp_dir "runtime-resolved-fleet" "" in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore snapshot;
+      Runtime_config_commit.For_testing.restore snapshot;
       remove_tree base)
     (fun () ->
        let config_path = Filename.concat base "runtime.toml" in

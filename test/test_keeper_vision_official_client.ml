@@ -115,11 +115,11 @@ let with_fixture mode test =
     match previous_pool with
     | Some pool -> Domain_pool_ref.set pool
     | None -> Domain_pool_ref.clear_for_tests ());
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   let root = Filename.temp_file "vision-official-" "" in
   Unix.unlink root; Unix.mkdir root 0o700;
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore saved;
+    Runtime_config_commit.For_testing.restore saved;
     Fs_compat.remove_tree root);
   Masc_test_deps.with_workspace root @@ fun () ->
   let command, capture = fixture root ~mode in

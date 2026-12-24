@@ -44,7 +44,7 @@ type failure =
   | Key_refused of string
       (** The provider refused the API key of the account: HTTP 401 on a
           Claude Code account that runs on a key of a file
-          ({!Runtime_claude_code.key_refused}; RFC
+          ({!Runtime_claude_account.key_refused}; RFC
           a-persons-api-key-is-their-own-provider-account 3.5). The status
           decides, and no sentence of the provider is read. A 403 on such
           an account, and a 401 on an account of a login, stay

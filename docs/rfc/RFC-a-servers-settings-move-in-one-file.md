@@ -45,7 +45,7 @@ Keeper 선언은 그룹 파일이 있어야 저장된다. `commit_declaration` �
 | `Skills` | `skills/<id>/` 의 모든 파일 | `Builtin_skill_package.publish_operators`. 폴더째 바꾸고, 있던 폴더는 백업 자리로 옮긴다 |
 | `Keepers` | `config/keepers/<name>.toml` | `commit_declaration` |
 | `Patches` | `config/patches/*.toml` | `Patchbay_patch_store.save` |
-| `Lane_addons` | `config/lane-addons/*.toml` | `Lane_addon_runtime.save_declaration` |
+| `Lane_addons` | `config/lane-addons/*.toml` | `Lane_addon_declaration_files.save_declaration` |
 | `Candle_policy` | `config/candle.toml` | 새로 만든다 |
 | `Live_parameters` | `runtime_params.json` | `Runtime_params.set_by_key` |
 | `Repositories` | `config/repositories.toml` | `Repo_store` |
@@ -131,13 +131,13 @@ Add-on 선언은 패키지가 여기 깔려 있어야 저장된다. 없으면 `R
 
 ### 4.3 `runtime.toml`
 
-원문 저장 화면이 하는 두 검사를 같은 순서로 한다. `Keeper_runtime_config.validate_source_text` 다음에 `Runtime.save_config_text_if_current` 다. 뒤의 것만 부르면, 저장은 되는데 다음 재시작에서 서버가 뜨지 않는 파일이 들어갈 수 있다. 앞의 검사는 미리 보기가 한다. 적용은 쓰기 직전에 그 미리 보기를 다시 돌린다. 저장한 뒤에는 원문 저장 화면처럼 Skill 목록을 새 파일에 맞춘다.
+원문 저장 화면이 하는 두 검사를 같은 순서로 한다. `Keeper_runtime_config.validate_source_text` 다음에 `Runtime_config_commit.save_config_text_if_current` 다. 뒤의 것만 부르면, 저장은 되는데 다음 재시작에서 서버가 뜨지 않는 파일이 들어갈 수 있다. 앞의 검사는 미리 보기가 한다. 적용은 쓰기 직전에 그 미리 보기를 다시 돌린다. 저장한 뒤에는 원문 저장 화면처럼 Skill 목록을 새 파일에 맞춘다.
 
 통째로 바꾸되 `[transport]` 와 `[one_password]` 는 받는 서버의 것을 남긴다. 앞의 것은 이 서버가 듣는 주소와 인증서이고, 뒤의 것은 이 장비에 있는 `op` 와 토큰 파일의 자리다. 옛 서버의 자리로 바꾸면 여기서 읽히던 참조까지 다음 시작부터 읽지 못한다. 커넥터와 보고하는 곳은 파일의 것이 들어온다.
 
 남긴 표는 들어온 파일에서 그 표가 있던 자리에 넣고, 들어온 파일에 없던 표는 끝에 붙인다. 모두 끝에 붙이면 똑같은 파일도 「바뀜」으로 나오고, 차이에 파일 전체가 보인다.
 
-키 파일의 경로는 옛 서버 디스크의 자리라서 그대로 쓰지 않는다. 그 계정이 여기서 이미 쓰던 키 파일이 있으면 그것을, 없으면 비밀값으로 들어올 키의 자리를 적는다. 키가 아직 없어도 저장한다(`Runtime.May_follow`). 서버는 저장한 뒤 키 파일이 사라졌을 때처럼 그 계정만 건너뛴다. 설정 화면의 저장은 지금처럼 키가 없는 계정을 거절한다. 받는 서버에만 있던 배정이나 계정이 사라지는 것은 차이에 지운 줄로 보인다. 칸별로 합치는 기능은 만들지 않는다.
+키 파일의 경로는 옛 서버 디스크의 자리라서 그대로 쓰지 않는다. 그 계정이 여기서 이미 쓰던 키 파일이 있으면 그것을, 없으면 비밀값으로 들어올 키의 자리를 적는다. 키가 아직 없어도 저장한다(`Runtime_config_check.May_follow`). 서버는 저장한 뒤 키 파일이 사라졌을 때처럼 그 계정만 건너뛴다. 설정 화면의 저장은 지금처럼 키가 없는 계정을 거절한다. 받는 서버에만 있던 배정이나 계정이 사라지는 것은 차이에 지운 줄로 보인다. 칸별로 합치는 기능은 만들지 않는다.
 
 받는 서버에 없는 Keeper 설정은 빼고 쓴다. `Keeper_runtime_config` 가 `Unknown_key` 나 `Retired_key` 로 판정한 것이고, 뺀 이름은 「바꿔서 쓰는 것」에 적는다. `Unknown_key` 가 하나라도 남으면 앞의 검사가 파일을 통째로 거절해서, 계정과 모델까지 못 들어온다. 설정은 자주 없어진다. 2026-12-08 부터 12-23 까지 main 에 있던 기본 `runtime.toml` 67개 중 66개가 main `5ecbd17fb38` 빌드에서 이 이유로 거절됐다. 이름이 바뀐 설정도 빠진다. 새 이름으로 옮겨 적지는 않는다. 모델 표는 빼지 않는다. `[models]`나 `[runtime.lanes]` 같은 옛 모델 표가 있으면 미리 보기가 파일을 통째로 거절한다. 그 표를 빼면 쓰던 모델이 없어진다. 설정 위의 주석은 줄 편집기의 규칙대로 남는다. 이 서버에 있는 설정의 값이 틀리면 지금처럼 거절한다.
 

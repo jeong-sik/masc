@@ -53,7 +53,7 @@ type turn_failure =
   ; runtime_id : string
   ; route : Keeper_runtime_failure_route.route
   ; source_disposition : source_disposition
-  ; deferred_runtime_lane : Keeper_turn_driver.deferred_runtime_lane option
+  ; deferred_runtime_lane : Keeper_walk_order.deferred_runtime_lane option
   }
 (** Exact execution identity and typed disposition route for a failed turn.
     The heartbeat queue transitions from this value; it must not reconstruct a
@@ -73,11 +73,11 @@ type turn_success =
   | Turn_skipped of Keeper_meta_contract.keeper_meta
   | Turn_rested of
       { meta : Keeper_meta_contract.keeper_meta
-      ; rest : Keeper_turn_driver.provider_rest
-      ; deferred_runtime_lane : Keeper_turn_driver.deferred_runtime_lane option
+      ; rest : Keeper_walk_rest.provider_rest
+      ; deferred_runtime_lane : Keeper_walk_order.deferred_runtime_lane option
       }
       (** The provider refused the request for its own quota and stated when
-          it resets ({!Keeper_turn_driver.provider_rest_of_failure}). The
+          it resets ({!Keeper_walk_rest.provider_rest_of_failure}). The
           Keeper rests until [rest.release_at]: the turn-failure streak, the
           registry failure reason and fleet health are left as they were.
           [deferred_runtime_lane] is the suffix the walk left, kept for the
@@ -130,7 +130,7 @@ val run_keeper_cycle
   :  before_dispatch_authority:(unit -> (unit, string) result)
   -> execution_path:Keeper_unified_metrics_decision.execution_path
   -> ?on_turn_started:(unit -> unit)
-  -> ?deferred_runtime_lane:Keeper_turn_driver.deferred_runtime_lane
+  -> ?deferred_runtime_lane:Keeper_walk_order.deferred_runtime_lane
   -> ?on_deferred_runtime_consumed:(unit -> unit)
   -> config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta

@@ -68,7 +68,7 @@ let runtime_tools_keeper_pane0_max_scroll (m : Model.t) =
     let data = Option.bind (Model.tools_surface_keeper m) (fun keeper ->
       Observed.to_option (Tool_dashboard.surface ~keeper m.runtime.tools_dashboard)) in
     match data with
-    | Some (Wire_runtime.Keeper_surface_available s) ->
+    | Some (Wire_tool_catalog.Keeper_surface_available s) ->
         let hdr_rows =
           3
           + (if s.skills_left_out <> [] then 1 else 0)
@@ -208,7 +208,7 @@ let runtime_detail_max_scroll (m : Model.t) =
       | Runtime_state.Tools_catalog_tree -> 0)
   | Nav.Runtime_addons_browser when m.runtime.addon_catalog_mode -> (
       match Runtime_addons_store.selected_addon_catalog_entry m.runtime with
-      | Some (Wire_runtime.Catalog_package { manifest_path; _ }) -> (
+      | Some (Wire_lane_addon_packages.Catalog_package { manifest_path; _ }) -> (
           match Runtime_addons_store.addon_preview_for ~manifest_path m.runtime with
           | None -> 0
           | Some preview ->
@@ -222,7 +222,7 @@ let runtime_detail_max_scroll (m : Model.t) =
                   List.length (Runtime_detail_lines.addon_catalog_preview_lines ~width:rc.w preview)
                 in
                 max 0 (total - max 1 rc.h))
-      | Some (Wire_runtime.Catalog_issue _)
+      | Some (Wire_lane_addon_packages.Catalog_issue _)
       | None ->
           0)
   | Nav.Runtime_efficiency_spend

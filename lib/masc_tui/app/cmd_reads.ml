@@ -25,8 +25,8 @@ let candle_ledger_read_result = function
            })
 let preset_detail_read_result = function
   | Error err -> Error err
-  | Ok (Wire_runtime.Preset_detail_found detail) -> Ok detail
-  | Ok (Wire_runtime.Preset_detail_not_found { name }) ->
+  | Ok (Wire_presets.Preset_detail_found detail) -> Ok detail
+  | Ok (Wire_presets.Preset_detail_not_found { name }) ->
       Error
         (Msg.Http_error
            {
@@ -34,7 +34,7 @@ let preset_detail_read_result = function
              body = Printf.sprintf "preset %S not found" name;
              api_error = None;
            })
-  | Ok (Wire_runtime.Preset_detail_unavailable { name; reason }) ->
+  | Ok (Wire_presets.Preset_detail_unavailable { name; reason }) ->
       Error
         (Msg.Http_error
            {
@@ -45,8 +45,8 @@ let preset_detail_read_result = function
 
 let lane_run_detail_read_result = function
   | Error err -> Error err
-  | Ok (Wire_runtime.Lane_run_detail_found detail) -> Ok detail
-  | Ok (Wire_runtime.Lane_run_detail_changed { run_id }) ->
+  | Ok (Wire_lane_runs.Lane_run_detail_found detail) -> Ok detail
+  | Ok (Wire_lane_runs.Lane_run_detail_changed { run_id }) ->
       Error
         (Msg.Http_error
            {
@@ -54,7 +54,7 @@ let lane_run_detail_read_result = function
              body = Printf.sprintf "lane run %S changed during payload read" run_id;
              api_error = None;
            })
-  | Ok (Wire_runtime.Lane_run_detail_not_found { run_id }) ->
+  | Ok (Wire_lane_runs.Lane_run_detail_not_found { run_id }) ->
       Error
         (Msg.Http_error
            {
@@ -62,7 +62,7 @@ let lane_run_detail_read_result = function
              body = Printf.sprintf "lane run %S not found" run_id;
              api_error = None;
            })
-  | Ok (Wire_runtime.Lane_run_detail_ambiguous { run_id; reason }) ->
+  | Ok (Wire_lane_runs.Lane_run_detail_ambiguous { run_id; reason }) ->
       Error
         (Msg.Http_error
            {
@@ -731,28 +731,28 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_keeper_costs
                 (fetch_and_decode_get t ~path
-                   ~decode:(Wire_runtime.decode_keeper_costs_window ~observed_at))
+                   ~decode:(Wire_keeper_costs.decode_keeper_costs_window ~observed_at))
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_efficiency ->
             let reply =
               Msg.Reply_efficiency
                 (fetch_and_decode_get t ~path
-                   ~decode:(Wire_runtime.decode_efficiency_month ~observed_at))
+                   ~decode:(Wire_keeper_efficiency.decode_efficiency_month ~observed_at))
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_models_metrics _ ->
             let reply =
               Msg.Reply_models_metrics
                 (fetch_and_decode_get t ~path
-                   ~decode:(Wire_runtime.decode_models_metrics_query ~observed_at))
+                   ~decode:(Wire_model_metrics.decode_models_metrics_query ~observed_at))
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_runtime_metrics ->
             let reply =
               Msg.Reply_runtime_metrics
                 (fetch_and_decode_get t ~path
-                   ~decode:(Wire_runtime.decode_runtime_metrics ~observed_at))
+                   ~decode:(Wire_runtime_metrics.decode_runtime_metrics ~observed_at))
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_model_settings ->
@@ -778,7 +778,7 @@ let rec execute_get t ~epoch req =
               Msg.Reply_runtime_accounts
                 (fetch_and_decode_get t ~path
                    ~decode:
-                     (Wire_runtime.decode_provider_usage_windows_at
+                     (Wire_account_usage.decode_provider_usage_windows_at
                         ~now_unix:(Eio.Time.now t.Executor_state.clock)))
             in
             Msg.Http_reply { epoch; reply }
@@ -786,14 +786,14 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_runtime_resolved
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_runtime_resolved)
+                   ~decode:Wire_runtime_resolved.decode_runtime_resolved)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_setup_inventory ->
             let reply =
               Msg.Reply_setup_inventory
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_setup_inventory)
+                   ~decode:Wire_setup_inventory.decode_setup_inventory)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_setup_login_status { login_id } ->
@@ -803,7 +803,7 @@ let rec execute_get t ~epoch req =
                   origin = Msg.Login_status { login_id };
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_runtime.decode_setup_login_receipt;
+                      ~decode:Wire_setup_login.decode_setup_login_receipt;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -811,7 +811,7 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_exact_lane_runs
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_exact_lane_runs)
+                   ~decode:Wire_lane_runs.decode_exact_lane_runs)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_tool_series query ->
@@ -826,7 +826,7 @@ let rec execute_get t ~epoch req =
                   started_at = requested_at;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:(Wire_runtime.decode_tools_dashboard ~observed_at);
+                      ~decode:(Wire_tool_catalog.decode_tools_dashboard ~observed_at);
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -834,35 +834,35 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_skills
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_skills_snapshot)
+                   ~decode:Wire_skills.decode_skills_snapshot)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_connectors ->
             let reply =
               Msg.Reply_connectors
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_connectors)
+                   ~decode:Wire_connectors.decode_connectors)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_browser_lane ->
             let reply =
               Msg.Reply_browser_lane
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_browser_lane)
+                   ~decode:Wire_browser_lane.decode_browser_lane)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_lane_addons ->
             let reply =
               Msg.Reply_lane_addons
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_lane_addons)
+                   ~decode:Wire_lane_addons.decode_lane_addons)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_mcp_clients ->
             let reply =
               Msg.Reply_mcp_clients
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_mcp_clients)
+                   ~decode:Wire_mcp_clients.decode_mcp_clients)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_sandboxes ->
@@ -1228,7 +1228,7 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_addon_package_catalog
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_addon_package_catalog)
+                   ~decode:Wire_lane_addon_packages.decode_addon_package_catalog)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_addon_package_preview { manifest_path } ->
@@ -1238,13 +1238,13 @@ let rec execute_get t ~epoch req =
                   manifest_path;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_runtime.decode_addon_package_preview;
+                      ~decode:Wire_lane_addon_packages.decode_addon_package_preview;
                 }
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_connector_names { connector; scope } ->
             let decode json =
-              Result.bind (Wire_runtime.decode_connector_names_page ~scope json)
+              Result.bind (Wire_connectors.decode_connector_names_page ~scope json)
                 (fun page ->
                   if String.equal page.connector_id connector then Ok page
                   else Error "connector name response does not match the requested connector")
@@ -1315,7 +1315,7 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_tool_quality
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_tool_quality)
+                   ~decode:Wire_tool_quality.decode_tool_quality)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_gate_tool_events _ ->
@@ -1332,7 +1332,7 @@ let rec execute_get t ~epoch req =
                   keeper;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_runtime.decode_keeper_waiting_inventory;
+                      ~decode:Wire_keeper_waiting.decode_keeper_waiting_inventory;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -1343,7 +1343,7 @@ let rec execute_get t ~epoch req =
                   keeper;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_runtime.decode_board_attention_status;
+                      ~decode:Wire_board_attention.decode_board_attention_status;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -1351,35 +1351,35 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_skill_editor_sources
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_skill_editor_sources)
+                   ~decode:Wire_skills.decode_skill_editor_sources)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_skill_editor_tools ->
             let reply =
               Msg.Reply_skill_editor_tools
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_skill_editor_tools)
+                   ~decode:Wire_skills.decode_skill_editor_tools)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_async_requests ->
             let reply =
               Msg.Reply_async_requests
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_async_requests)
+                   ~decode:Wire_async_requests.decode_async_requests)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_prompts ->
             let reply =
               Msg.Reply_prompts
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_prompts_catalog)
+                   ~decode:Wire_prompts.decode_prompts_catalog)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_presets ->
             let reply =
               Msg.Reply_presets
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_presets_listing)
+                   ~decode:Wire_presets.decode_presets_listing)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_preset_show { name } ->
@@ -1389,7 +1389,7 @@ let rec execute_get t ~epoch req =
                   name;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_runtime.decode_preset_detail_read
+                      ~decode:Wire_presets.decode_preset_detail_read
                     |> preset_detail_read_result;
                 }
             in
@@ -1398,7 +1398,7 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_runtime_params
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_runtime_params)
+                   ~decode:Wire_runtime_params.decode_runtime_params)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_exact_lane_run_detail { run_id } ->
@@ -1408,7 +1408,7 @@ let rec execute_get t ~epoch req =
                   run_id;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_runtime.decode_exact_lane_run_detail_read
+                      ~decode:Wire_lane_runs.decode_exact_lane_run_detail_read
                     |> lane_run_detail_read_result;
                 }
             in
@@ -1431,7 +1431,7 @@ let rec execute_get t ~epoch req =
                   source_path;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_runtime.decode_addon_declaration_document;
+                      ~decode:Wire_lane_addons.decode_addon_declaration_document;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -1439,21 +1439,21 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_lane_addon_action_status
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_addon_action_receipt)
+                   ~decode:Wire_lane_addons.decode_addon_action_receipt)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_lane_addon_slice _ ->
             let reply =
               Msg.Reply_lane_addon_slice
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_addon_slice)
+                   ~decode:Wire_lane_addons.decode_addon_slice)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_lane_addon_asks _ ->
             let reply =
               Msg.Reply_lane_addon_asks
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_lane_addon_asks)
+                   ~decode:Wire_lane_addons.decode_lane_addon_asks)
             in
             Msg.Http_reply { epoch; reply }
       in

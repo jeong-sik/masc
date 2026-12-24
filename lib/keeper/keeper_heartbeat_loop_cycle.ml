@@ -47,8 +47,8 @@ type cycle_outcome =
       }
   | Rested of
       { meta : keeper_meta
-      ; rest : Keeper_turn_driver.provider_rest
-      ; deferred_runtime_lane : Keeper_turn_driver.deferred_runtime_lane option
+      ; rest : Keeper_walk_rest.provider_rest
+      ; deferred_runtime_lane : Keeper_walk_order.deferred_runtime_lane option
       }
 
 let turn_disposition outcome =

@@ -77,9 +77,9 @@ let input_required_request () : Agent_core.Error.input_required =
 
 let accept_no_progress_retry_kind_string err =
   let kind =
-    match Masc.Keeper_turn_driver.classify_masc_internal_error err with
+    match Keeper_internal_error.classify_masc_internal_error err with
     | Some internal_error ->
-      Masc.Keeper_turn_driver.accept_no_progress_retry_kind internal_error
+      Keeper_internal_error.accept_no_progress_retry_kind internal_error
     | None -> None
   in
   Option.map
@@ -97,7 +97,7 @@ let write_file path content =
 
 let test_admitted_continuation_requires_checkpoint () =
   match
-    Masc.Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "admitted-continuation" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+    Masc.Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "admitted-continuation" }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
       ~runtime_id:"unused" ~base_path:"." ~media_store:(Tool_blob_media_store.of_base_path ~base_path:".") ~goal:"continue"
       ~system_prompt:"" ~agent_core_tools:[] ~continue_from_checkpoint:true ()
   with
@@ -107,7 +107,7 @@ let test_admitted_continuation_requires_checkpoint () =
   | Ok _ -> Alcotest.fail "missing admitted checkpoint must not dispatch a new input"
 
 let test_dispatch_accepts_runtime_without_serialized_request_cap () =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let path = Filename.temp_file "uncapped_keeper_runtime_" ".toml" in
   let uncapped =
     String.concat
@@ -130,7 +130,7 @@ let test_dispatch_accepts_runtime_without_serialized_request_cap () =
   write_file path uncapped;
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore snapshot;
+      Runtime_config_commit.For_testing.restore snapshot;
       try Sys.remove path with Sys_error _ -> ())
     (fun () ->
        match Runtime.init_default ~config_path:path with
@@ -1865,7 +1865,7 @@ let test_single_user_decoded_person_caller_is_refused () =
     Alcotest.(check bool)
       "Operator keeper refuses decoded person_caller via No_operator_keeper"
       true
-      (err = Keeper_turn_driver.account_refused (Runtime_account_access.No_operator_keeper "operator-keeper"))
+      (err = Keeper_walk_owner.account_refused (Runtime_account_access.No_operator_keeper "operator-keeper"))
 
 let test_55931_rbac_fixture_coexistence () =
   let open Masc in
@@ -1883,7 +1883,7 @@ let test_55931_rbac_fixture_coexistence () =
          ~wake_reason:None
          ~person_caller:None
      with
-     | Ok (Keeper_turn_driver.Fleet_keeper_turn { keeper_name }) ->
+     | Ok (Keeper_walk_owner.Fleet_keeper_turn { keeper_name }) ->
        Alcotest.(check string) "Operator Keeper resolves to Fleet_keeper_turn" "op-fleet" keeper_name
      | Ok _ | Error _ -> Alcotest.fail "expected Fleet_keeper_turn for registered Operator Keeper");
     (* Person Keeper resolves to Person_keeper_turn for its owner, refuses non-owner. *)
@@ -1900,7 +1900,7 @@ let test_55931_rbac_fixture_coexistence () =
          ~wake_reason:None
          ~person_caller:(Some worker_caller)
      with
-     | Ok (Keeper_turn_driver.Person_keeper_turn { owner; engine_name; _ }) ->
+     | Ok (Keeper_walk_owner.Person_keeper_turn { owner; engine_name; _ }) ->
        Alcotest.(check bool) "owner matches worker" true (Authz_types.User_id.equal owner fx.worker_user_id);
        Alcotest.(check string) "engine_name matches" "kp-worker" engine_name
      | Ok _ | Error _ -> Alcotest.fail "expected Person_keeper_turn for owner");

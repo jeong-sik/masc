@@ -4,21 +4,21 @@ open Masc_tui_core
 open Masc_tui_protocol
 
 val apply_lane_addons :
-  observed_at:Clock.Mono.t -> Wire_runtime.lane_addons_snapshot -> Runtime_state.t -> Runtime_state.t
+  observed_at:Clock.Mono.t -> Wire_lane_addons.lane_addons_snapshot -> Runtime_state.t -> Runtime_state.t
 
 val apply_lane_addon_asks :
-  observed_at:Clock.Mono.t -> Wire_runtime.lane_addon_ask_row list -> Runtime_state.t -> Runtime_state.t
+  observed_at:Clock.Mono.t -> Wire_lane_addons.lane_addon_ask_row list -> Runtime_state.t -> Runtime_state.t
 
-val lane_addon_asks_list : Runtime_state.t -> Wire_runtime.lane_addon_ask_row list
+val lane_addon_asks_list : Runtime_state.t -> Wire_lane_addons.lane_addon_ask_row list
 
-val open_lane_addon_asks : Runtime_state.t -> Wire_runtime.lane_addon_ask_row list
+val open_lane_addon_asks : Runtime_state.t -> Wire_lane_addons.lane_addon_ask_row list
 
-val filtered_addon_instances : Runtime_state.t -> Wire_runtime.addon_instance list
+val filtered_addon_instances : Runtime_state.t -> Wire_lane_addons.addon_instance list
 
 val declaration_for_addon :
-  Wire_runtime.addon_instance -> Runtime_state.t -> Wire_runtime.addon_declaration option
+  Wire_lane_addons.addon_instance -> Runtime_state.t -> Wire_lane_addons.addon_declaration option
 
-val selected_addon_instance : Runtime_state.t -> Wire_runtime.addon_instance option
+val selected_addon_instance : Runtime_state.t -> Wire_lane_addons.addon_instance option
 
 val selected_live_machine : Runtime_state.t -> (Wire_machine_stream.source * string) option
 
@@ -43,33 +43,33 @@ val apply_machine_screen :
 val toggle_addon_catalog_mode : Runtime_state.t -> Runtime_state.t
 
 val apply_addon_package_catalog :
-  observed_at:Clock.Mono.t -> Wire_runtime.addon_package_catalog -> Runtime_state.t -> Runtime_state.t
+  observed_at:Clock.Mono.t -> Wire_lane_addon_packages.addon_package_catalog -> Runtime_state.t -> Runtime_state.t
 
 val apply_addon_package_preview :
   observed_at:Clock.Mono.t ->
   manifest_path:string ->
-  Wire_runtime.addon_package_preview ->
+  Wire_lane_addon_packages.addon_package_preview ->
   Runtime_state.t ->
   Runtime_state.t
 
-val filtered_addon_catalog_entries : Runtime_state.t -> Wire_runtime.addon_catalog_entry list
+val filtered_addon_catalog_entries : Runtime_state.t -> Wire_lane_addon_packages.addon_catalog_entry list
 
-val selected_addon_catalog_entry : Runtime_state.t -> Wire_runtime.addon_catalog_entry option
+val selected_addon_catalog_entry : Runtime_state.t -> Wire_lane_addon_packages.addon_catalog_entry option
 
 val addon_preview_for :
-  manifest_path:string -> Runtime_state.t -> Wire_runtime.addon_package_preview option
+  manifest_path:string -> Runtime_state.t -> Wire_lane_addon_packages.addon_package_preview option
 
 val apply_addon_declaration_doc :
   observed_at:Clock.Mono.t ->
   source_path:string ->
-  Wire_runtime.addon_declaration_document ->
+  Wire_lane_addons.addon_declaration_document ->
   Runtime_state.t ->
   Runtime_state.t
 
 val apply_addon_action_receipt :
-  observed_at:Clock.Mono.t -> Wire_runtime.addon_action_receipt -> Runtime_state.t -> Runtime_state.t
+  observed_at:Clock.Mono.t -> Wire_lane_addons.addon_action_receipt -> Runtime_state.t -> Runtime_state.t
 
 val apply_addon_slice :
-  observed_at:Clock.Mono.t -> Wire_runtime.addon_slice_snapshot -> Runtime_state.t -> Runtime_state.t
+  observed_at:Clock.Mono.t -> Wire_lane_addons.addon_slice_snapshot -> Runtime_state.t -> Runtime_state.t
 
 val next_addon_request_id : Runtime_state.t -> Runtime_state.t * string

@@ -32,7 +32,7 @@ type outcome =
 (* The file's orders, as far as the resolver answers them for this Keeper: it
    answers none for a name no Keeper has. *)
 let choices ~keeper_name transaction =
-  Runtime.keeper_assignment_orders transaction
+  Runtime_config_file.keeper_assignment_orders transaction
   |> List.filter (fun order ->
     match Runtime.resolve_assignment_for_keeper ~keeper_name order with
     | `Lane (_ : Runtime_lane.t) -> true
@@ -41,22 +41,22 @@ let choices ~keeper_name transaction =
 ;;
 
 let previous_of = function
-  | Runtime.Runtime_config_missing -> None
-  | Runtime.Runtime_config_present { assignment = Runtime.Assignment_missing; _ } -> None
-  | Runtime.Runtime_config_present { assignment = Runtime.Assignment_present id; _ } ->
+  | Runtime_config_projection.Runtime_config_missing -> None
+  | Runtime_config_projection.Runtime_config_present { assignment = Runtime_config_projection.Assignment_missing; _ } -> None
+  | Runtime_config_projection.Runtime_config_present { assignment = Runtime_config_projection.Assignment_present id; _ } ->
     Some id
 ;;
 
 let durability_warnings = function
-  | Runtime.Assignment_unchanged (_ : Runtime.keeper_assignment_revision) -> []
-  | Runtime.Assignment_committed { receipt; _ } ->
-    (match receipt.Runtime.durability with
-     | Runtime.Durable -> []
-     | Runtime.Durability_unconfirmed { detail } -> [ Durability_unconfirmed detail ])
+  | Runtime_config_projection.Assignment_unchanged (_ : Runtime_config_projection.keeper_assignment_revision) -> []
+  | Runtime_config_projection.Assignment_committed { receipt; _ } ->
+    (match receipt.Runtime_config_projection.durability with
+     | Runtime_config_projection.Durable -> []
+     | Runtime_config_projection.Durability_unconfirmed { detail } -> [ Durability_unconfirmed detail ])
 ;;
 
 let lock_warning = function
-  | Runtime.Config_lock_release_unconfirmed detail -> Lock_release_unconfirmed detail
+  | Runtime_config_projection.Config_lock_release_unconfirmed detail -> Lock_release_unconfirmed detail
 ;;
 
 let with_lock_warnings warnings = function
@@ -69,29 +69,29 @@ let with_lock_warnings warnings = function
 (* The check runs inside the lock: every writer publishes while holding it, so
    what the resolver reads here is what the commit validates against. *)
 let decide ~keeper_name ~runtime_id transaction =
-  let previous = previous_of (Runtime.keeper_assignment_revision transaction) in
+  let previous = previous_of (Runtime_config_file.keeper_assignment_revision transaction) in
   let choices = choices ~keeper_name transaction in
   if not (List.mem runtime_id choices)
   then Unknown_runtime { previous; runtime_id; choices }
   else (
-    match Runtime.commit_keeper_assignment transaction ~runtime_id:(Some runtime_id) with
+    match Runtime_keeper_assignment.commit_keeper_assignment transaction ~runtime_id:(Some runtime_id) with
     | Error reason -> Write_failed { previous; runtime_id; reason }
-    | Ok (Runtime.Assignment_unchanged _ as write) ->
+    | Ok (Runtime_config_projection.Assignment_unchanged _ as write) ->
       Unchanged { runtime_id; warnings = durability_warnings write }
-    | Ok (Runtime.Assignment_committed _ as write) ->
+    | Ok (Runtime_config_projection.Assignment_committed _ as write) ->
       Committed { previous; runtime_id; warnings = durability_warnings write })
 ;;
 
 let assign ~runtime_config_path ~keeper_name ~runtime_id =
   match
-    Runtime.with_keeper_assignment_transaction
+    Runtime_config_file.with_keeper_assignment_transaction
       ~runtime_config_path
       ~keeper_name
       (decide ~keeper_name ~runtime_id)
   with
   | Error reason -> Not_read { runtime_id; reason }
   | Ok locked ->
-    with_lock_warnings (List.map lock_warning locked.Runtime.warnings) locked.value
+    with_lock_warnings (List.map lock_warning locked.Runtime_config_file.warnings) locked.value
 ;;
 
 let string_or_null = function
@@ -106,7 +106,7 @@ let warning_to_yojson = function
       ; "detail", `String detail
       ]
   | Lock_release_unconfirmed detail ->
-    Runtime.config_lock_warning_to_yojson (Runtime.Config_lock_release_unconfirmed detail)
+    Runtime_config_projection.config_lock_warning_to_yojson (Runtime_config_projection.Config_lock_release_unconfirmed detail)
 ;;
 
 let outcome_label = function

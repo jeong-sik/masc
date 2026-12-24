@@ -29,8 +29,8 @@ end
 (** The runtime reader that refused a record. *)
 type decoder =
   | Json  (** The file is not JSON. *)
-  | Retained_binding  (** {!Lane_addon_runtime.check_retained_binding} *)
-  | Inventory_record  (** {!Lane_addon_runtime.check_inventory_record} *)
+  | Retained_binding  (** {!Lane_addon_retained_binding.check_retained_binding} *)
+  | Inventory_record  (** {!Lane_addon_inventory.check_inventory_record} *)
   | Native_lease  (** {!Native_addon_lease.inspect} *)
   | Cleanup_descriptor  (** {!Browser_addon_socket.check_retained} *)
   | Action_receipt

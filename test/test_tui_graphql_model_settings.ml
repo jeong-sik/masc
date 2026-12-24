@@ -88,10 +88,10 @@ let with_server use =
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = Filename.temp_dir "tui-model-settings" "" in
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore saved;
+      Runtime_config_commit.For_testing.restore saved;
       Fs_compat.remove_tree base_path;
       Fs_compat.clear_fs ())
     (fun () ->

@@ -112,7 +112,7 @@ val max_context_of_runtime : t -> int
 (** Effective input context window for a materialized runtime.  Derived from
     {!resolve_max_context_of_runtime}.
     @raise Failure if that resolves to [None] — unreachable for any [t]
-    loaded by {!Runtime.load_list}, which rejects a runtime whose max
+    loaded by {!Runtime_config_load.load_list}, which rejects a runtime whose max
     context cannot be resolved at load time (no silent default). *)
 
 val id_of_binding : binding -> string
@@ -146,7 +146,7 @@ val resolve_max_context_of_runtime : t -> (int * max_context_source) option
     declared window, and never more than the catalog says the model takes.
     [None] when no order, account or model declaration and no AGENT_CORE
     capability catalog declares a positive context window for this binding;
-    {!Runtime.load_list} rejects such a runtime at load (fail-closed), so a
+    {!Runtime_config_load.load_list} rejects such a runtime at load (fail-closed), so a
     materialized [t] obtained from {!Runtime.get_runtimes}/{!Runtime.get_runtime_by_id} never
     observes [None] here in practice. *)
 

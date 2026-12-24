@@ -14,7 +14,7 @@ let noop_editor_handoff =
 
 type runtime_editor_draft = {
   endpoint : Http_client.endpoint;
-  source : Wire_runtime.runtime_edit_source;
+  source : Wire_runtime_config.runtime_edit_source;
   text : string;
 }
 

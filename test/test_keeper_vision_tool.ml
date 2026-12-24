@@ -1213,7 +1213,7 @@ let test_vision_inflight_rate_stays_on_frozen_candidate () =
           | path::_ -> path | [] -> Alcotest.fail "missing fixture config" in
         let updated = String.concat "https://rebound.example/v1"
           (Str.split_delim (Str.regexp_string "https://p1.example/v1") vision_failover_runtime_toml) in
-        (match Runtime.save_config_text ~runtime_config_path:path updated with
+        (match Runtime_config_commit.save_config_text ~runtime_config_path:path updated with
          | Ok _ -> () | Error detail -> Alcotest.fail detail);
         rebound := Some (vision_standing_runtime a.id);
         Error vision_rate_error)
@@ -3133,8 +3133,8 @@ let test_acp_failure_advances_timeout_standing_and_exception_handling () =
   let invalid_config_failures =
     [ F.Acp_failure (Acp.Invalid_config "image_input_unsupported")
     ; F.Codex_failure (Runtime_codex_error.Invalid_config "native posture refused")
-    ; F.Claude_admission_failure (Runtime_claude_code.Invalid_config "native posture refused")
-    ; F.Claude_failure (Runtime_claude_code.Invalid_config "native posture refused")
+    ; F.Claude_admission_failure (Runtime_claude_error.Invalid_config "native posture refused")
+    ; F.Claude_failure (Runtime_claude_error.Invalid_config "native posture refused")
     ]
   in
   List.iter

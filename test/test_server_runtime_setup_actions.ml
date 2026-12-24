@@ -105,12 +105,12 @@ max-context = 128000
     (fun () ->
       Unix.putenv "HOME" "/tmp/masc-setup-cache-home-a";
       let obs1 =
-        match Runtime.load_config_observation ~runtime_config_path:runtime () with
+        match Runtime_config_file.load_config_observation ~runtime_config_path:runtime () with
         | Ok obs -> obs
         | Error detail -> Alcotest.fail ("first observation failed: " ^ detail)
       in
       let obs2 =
-        match Runtime.load_config_observation ~runtime_config_path:runtime () with
+        match Runtime_config_file.load_config_observation ~runtime_config_path:runtime () with
         | Ok obs -> obs
         | Error detail -> Alcotest.fail ("second observation failed: " ^ detail)
       in

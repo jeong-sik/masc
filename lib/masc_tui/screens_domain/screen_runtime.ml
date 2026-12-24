@@ -217,7 +217,7 @@ let render_inspector
                 match Runtime_skills_store.find_skill_surface ~reference:ref_s rt with
                 | Some sf ->
                     Printf.sprintf "Skill %s [%s] — loading SKILL.md…"
-                      sf.reference (Wire_runtime.skill_surface_kind_label sf.kind)
+                      sf.reference (Wire_skills.skill_surface_kind_label sf.kind)
                 | None ->
                     Printf.sprintf "Skill %s — press [R] to refresh catalog"
                       ref_s

@@ -108,24 +108,24 @@ let write_runtime { config; _ } { here; text; name = _ } =
   | None -> Refused "this server has no runtime.toml to replace"
   | Some judged ->
     (match
-       Runtime.save_config_text_if_current
+       Runtime_config_commit.save_config_text_if_current
          ~runtime_config_path:path
-         ~key_files:Runtime.May_follow
+         ~key_files:Runtime_config_check.May_follow
          ~expected_source_path:path
          ~expected_source_revision:
-           Runtime.(config_source_revision_to_string (config_source_revision_of_text judged))
+           Runtime_config_projection.(config_source_revision_to_string (config_source_revision_of_text judged))
          text
      with
-     | Error (Runtime.Config_source_conflict (_ : Runtime.config_observation)) -> Conflict
-     | Error (Runtime.Config_edit_failed reason) -> Refused reason
+     | Error (Runtime_config_projection.Config_source_conflict (_ : Runtime_config_projection.config_observation)) -> Conflict
+     | Error (Runtime_config_projection.Config_edit_failed reason) -> Refused reason
      | Ok receipt ->
        (match Server_skill_snapshot_runtime.apply_commit ~base_path receipt with
         | Ok (_ : Server_skill_snapshot_runtime.commit_application) -> ()
         | Error (_ : Server_skill_snapshot_runtime.error) ->
           Log.Server.warn "settings import: the Skill list did not follow runtime.toml");
        (match receipt.durability with
-        | Runtime.Durable -> Written
-        | Runtime.Durability_unconfirmed { detail } -> Unconfirmed detail))
+        | Runtime_config_projection.Durable -> Written
+        | Runtime_config_projection.Durability_unconfirmed { detail } -> Unconfirmed detail))
 ;;
 
 let write_prompt_override { config; _ } { name; text; here } =
@@ -261,7 +261,7 @@ let write_lane_addon { config; _ } { name; here; text } =
       [ "mode", `String "save"; "expected_source_revision", `String (Plan.digest judged) ]
   in
   match
-    Lane_addon_runtime.save_declaration_receipt
+    Lane_addon_declaration_files.save_declaration_receipt
       ~access:Lane_addon_sources.Operator_configuration
       ~config
       (`Assoc (("file_name", `String name) :: ("source_text", `String text) :: expected))

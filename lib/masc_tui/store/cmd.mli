@@ -192,7 +192,7 @@ type get_request =
   | Get_github_identity of { keeper : string }
   | Get_addon_package_catalog
   | Get_addon_package_preview of { manifest_path : string }
-  | Get_connector_names of { connector : string; scope : Wire_runtime.connector_name_scope }
+  | Get_connector_names of { connector : string; scope : Wire_connectors.connector_name_scope }
   (* Wave 4 Layer 1: Per-Turn Flow, Checkpoints, Operator Note *)
   | Get_keeper_turn_flow of {
       cursor : string option;
@@ -308,7 +308,7 @@ type post_request =
     }
   | Post_setup_login_input of {
       login_id : string;
-      input : Wire_runtime.setup_login_input;
+      input : Wire_setup_login.setup_login_input;
     }
   | Post_setup_login_cancel of { login_id : string }
   | Post_auth_keeper_create of { keeper_id : string }
@@ -368,13 +368,13 @@ type post_request =
   | Post_schedule_create of Wire_schedules.schedule_create_request
   | Post_connector_bind of {
       connector : string;
-      target : Wire_runtime.binding_target;
+      target : Wire_connectors.binding_target;
       keeper_name : string;
-      stance : Wire_runtime.bind_stance;
+      stance : Wire_connectors.bind_stance;
     }
   | Post_connector_unbind of {
       connector : string;
-      target : Wire_runtime.binding_target;
+      target : Wire_connectors.binding_target;
       keeper_name : string;
     }
   | Post_repo_add of { url : string; branch : string option }
@@ -599,7 +599,7 @@ type post_request =
   | Post_lane_addon_operator of {
       instance_id : string;
       expected_incarnation : string;
-      mode : Wire_runtime.addon_operator_mode;
+      mode : Wire_lane_addons.addon_operator_mode;
     }
   | Post_browser_scene of {
       client_id : string;

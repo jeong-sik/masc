@@ -256,12 +256,12 @@ let serving_slot = "serving_slot.test_model"
 let rest_sec = 2024.751
 
 let with_rest_runtimes f =
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   let path = Filename.temp_file "verifier-provider-rest-" ".toml" in
   Fun.protect
     ~finally:(fun () ->
       Runtime_quota_window.reset_for_testing ();
-      Runtime.For_testing.restore saved;
+      Runtime_config_commit.For_testing.restore saved;
       Sys.remove path)
     (fun () ->
        Out_channel.with_open_bin path (fun out -> output_string out {|[runtime]
@@ -385,7 +385,8 @@ let test_a_provider_rest_retries_the_review_when_the_rest_ends () =
 ;;
 
 let test_a_rest_expiring_inside_one_slot_still_retries () =
-  let module Driver = Masc.Keeper_turn_driver in
+  let module Keeper_walk_owner = Masc.Keeper_walk_owner in
+  let module Keeper_turn_driver = Masc.Keeper_turn_driver in
   let module CA = Masc.Completion_authority_agent.For_testing in
   with_rest_runtimes (fun () ->
     List.iter
@@ -393,8 +394,8 @@ let test_a_rest_expiring_inside_one_slot_still_retries () =
          let reviewer ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime ~candidate_kind:_ ~prompt:_
              ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
              ~attempt_continuation:_ ~on_runtime_attempt_error () =
-           Driver.For_testing.attempt_runtime_candidates
-             ~walk_owner:Driver.One_shot_walk
+           Keeper_turn_driver.For_testing.attempt_runtime_candidates
+             ~walk_owner:Keeper_walk_owner.One_shot_walk
              ~runtime_id:evaluator_runtime ~runtime_id_of:Fun.id
              ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
              ~on_attempt_error:on_runtime_attempt_error
@@ -731,7 +732,7 @@ let load_verifier_snapshot () =
 (* Runs before any publication below: with no registry the judgement path
    defers loudly instead of inventing a runtime. *)
 let test_unpublished_registry_is_an_explicit_error () =
-  match Result.map (List.map fst) (Runtime.verifier_exact_lane_slots ()) with
+  match Result.map (List.map fst) (Runtime_verifier_lane.verifier_exact_lane_slots ()) with
   | Error detail ->
     Alcotest.(check bool)
       "error explains the registry is not published"
@@ -743,9 +744,9 @@ let test_unpublished_registry_is_an_explicit_error () =
 ;;
 
 let with_configured_verifier_cli f =
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   let path = Filename.temp_file "verifier-cli-runtime-" ".toml" in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved; Sys.remove path) (fun () ->
+  Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved; Sys.remove path) (fun () ->
     Out_channel.with_open_bin path (fun out -> output_string out {|[providers.official]
 protocol = "claude-code"
 command = "fixture-not-executed"
@@ -802,7 +803,7 @@ let test_lane_resolution_preserves_frozen_order_and_drops_rejected_slots () =
    with
    | Ok _ -> ()
    | Error detail -> Alcotest.failf "lane publication failed: %s" detail);
-  match Result.map (List.map fst) (Runtime.verifier_exact_lane_slots ()) with
+  match Result.map (List.map fst) (Runtime_verifier_lane.verifier_exact_lane_slots ()) with
   | Error detail -> Alcotest.failf "verifier_exact lane should resolve: %s" detail
   | Ok slots ->
     Alcotest.(check (list string))
@@ -854,11 +855,11 @@ let judging_client = "official.verifier"
 let absent_client = "official.absent"
 
 let with_mixed_verifier_clients f =
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   let path = Filename.temp_file "verifier-mixed-clients-" ".toml" in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore saved;
+      Runtime_config_commit.For_testing.restore saved;
       Sys.remove path)
     (fun () ->
        Out_channel.with_open_bin path (fun out -> output_string out mixed_client_config);
@@ -904,9 +905,9 @@ let test_rejected_cli_slot_leaves_the_lane_usable () =
     ~slot_ids:[ judging_catalog_slot ]
     ~official_clients:[ absent_client; judging_client ];
   Alcotest.(check bool) "retained CLI kind cannot admit an HTTP runtime" true
-    (Result.is_error (Runtime.verifier_exact_slot_admission
+    (Result.is_error (Runtime_verifier_lane.verifier_exact_slot_admission
       ~candidate_kind:Types_core.Cli_slot ~runtime_id:judging_catalog_slot));
-  (match Result.map (List.map fst) (Runtime.verifier_exact_lane_slots ()) with
+  (match Result.map (List.map fst) (Runtime_verifier_lane.verifier_exact_lane_slots ()) with
    | Error detail ->
      Alcotest.failf "one unusable cli slot must not fail the lane: %s" detail
    | Ok slots ->
@@ -922,10 +923,10 @@ let test_rejected_cli_slot_leaves_the_lane_usable () =
 
 (* The declared slots that cannot judge, of a lane where another one can. *)
 let rejections_beside_a_judge () =
-  match Runtime.verifier_exact_lane_resolution () with
+  match Runtime_verifier_lane.verifier_exact_lane_resolution () with
   | Error detail -> Alcotest.failf "the lane does not resolve: %s" detail
-  | Ok { Runtime.admitted_slots = []; _ } -> Alcotest.fail "the lane has no judge"
-  | Ok { Runtime.admitted_slots = _ :: _; slot_rejections } -> slot_rejections
+  | Ok { Runtime_verifier_lane.admitted_slots = []; _ } -> Alcotest.fail "the lane has no judge"
+  | Ok { Runtime_verifier_lane.admitted_slots = _ :: _; slot_rejections } -> slot_rejections
 ;;
 
 let test_the_cli_slot_that_cannot_judge_is_named () =
@@ -935,23 +936,23 @@ let test_the_cli_slot_that_cannot_judge_is_named () =
     ~slot_ids:[ judging_catalog_slot ]
     ~official_clients:[ absent_client; judging_client ];
   Alcotest.(check bool) "retained CLI kind cannot admit an HTTP runtime" true
-    (Result.is_error (Runtime.verifier_exact_slot_admission
+    (Result.is_error (Runtime_verifier_lane.verifier_exact_slot_admission
       ~candidate_kind:Types_core.Cli_slot ~runtime_id:judging_catalog_slot));
   match rejections_beside_a_judge () with
   | [ rejection ] ->
     Alcotest.(check string)
       "the slot is named"
       absent_client
-      rejection.Runtime.slot_id;
+      rejection.Runtime_verifier_lane.slot_id;
     Alcotest.(check int)
       "the position counts across the whole lane declaration"
       2
-      rejection.Runtime.position;
+      rejection.Runtime_verifier_lane.position;
     Alcotest.(check bool)
       "the reason says that no runtime has the name"
       true
       (String_util.contains_substring
-         rejection.Runtime.detail
+         rejection.Runtime_verifier_lane.detail
          "not configured")
   | rejections ->
     Alcotest.failf "expected one rejection, got %d" (List.length rejections)
@@ -961,7 +962,7 @@ let test_lane_with_no_judge_refuses_before_dispatch () =
   with_mixed_verifier_clients
   @@ fun () ->
   publish_verifier_lane ~slot_ids:[] ~official_clients:[ absent_client ];
-  (match Result.map (List.map fst) (Runtime.verifier_exact_lane_slots ()) with
+  (match Result.map (List.map fst) (Runtime_verifier_lane.verifier_exact_lane_slots ()) with
    | Ok slots ->
      Alcotest.failf
        "a lane with no judge must not hand out slots: %s"
@@ -992,11 +993,11 @@ let test_positions_count_catalog_slots_the_registry_rejected () =
      Alcotest.(check string)
        "the slot is named"
        absent_client
-       rejection.Runtime.slot_id;
+       rejection.Runtime_verifier_lane.slot_id;
      Alcotest.(check int)
        "the rejected catalog slot still holds its position"
        3
-       rejection.Runtime.position
+       rejection.Runtime_verifier_lane.position
    | rejections ->
      Alcotest.failf "expected one rejection, got %d" (List.length rejections));
   Alcotest.(check (option (list string)))
@@ -1016,7 +1017,7 @@ let test_catalog_slot_without_a_runtime_is_dropped () =
   publish_verifier_lane
     ~slot_ids:[ target_only_catalog_slot; judging_catalog_slot ]
     ~official_clients:[];
-  (match Result.map (List.map fst) (Runtime.verifier_exact_lane_slots ()) with
+  (match Result.map (List.map fst) (Runtime_verifier_lane.verifier_exact_lane_slots ()) with
    | Error detail -> Alcotest.failf "the lane still has a judge: %s" detail
    | Ok slots ->
      Alcotest.(check (list string))
@@ -1028,8 +1029,8 @@ let test_catalog_slot_without_a_runtime_is_dropped () =
     Alcotest.(check string)
       "the slot is named"
       target_only_catalog_slot
-      rejection.Runtime.slot_id;
-    Alcotest.(check int) "it holds its declared position" 1 rejection.Runtime.position
+      rejection.Runtime_verifier_lane.slot_id;
+    Alcotest.(check int) "it holds its declared position" 1 rejection.Runtime_verifier_lane.position
   | rejections ->
     Alcotest.failf "expected one rejection, got %d" (List.length rejections)
 ;;
@@ -1038,7 +1039,7 @@ let test_a_lane_of_only_a_slot_without_a_runtime_is_refused () =
   with_mixed_verifier_clients
   @@ fun () ->
   publish_verifier_lane ~slot_ids:[ target_only_catalog_slot ] ~official_clients:[];
-  (match Result.map (List.map fst) (Runtime.verifier_exact_lane_slots ()) with
+  (match Result.map (List.map fst) (Runtime_verifier_lane.verifier_exact_lane_slots ()) with
    | Ok slots ->
      Alcotest.failf
        "the lane walker handed out a slot that cannot judge: %s"

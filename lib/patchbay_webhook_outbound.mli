@@ -10,14 +10,14 @@ val error_to_string : error -> string
 
 val executor :
   config:Workspace.config -> ?terminal:terminal -> Patchbay_addon_driver.request ->
-  (Lane_addon_runtime.patchbay_host_action Lane_addon_runtime.patchbay_executor, error) result
+  (Lane_addon_instance.patchbay_host_action Lane_addon_action_dispatch.patchbay_executor, error) result
 (** What carries the request's action out, as the installation is declared
     now: the package at its declared revision, or the host's sender for the
     webhook port that declares the action. *)
 
 val preflight :
   config:Workspace.config -> terminal:terminal -> Patchbay_addon_driver.request ->
-  (Lane_addon_runtime.patchbay_host_action option, error) result
+  (Lane_addon_instance.patchbay_host_action option, error) result
 (** Resolves a genuine terminal and its bound destination before the action
     takes its receipt. A read failure leaves no receipt, so the same event
     sent again starts the action. *)

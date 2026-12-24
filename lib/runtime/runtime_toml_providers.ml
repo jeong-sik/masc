@@ -828,8 +828,8 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
             Option.fold
               ~none:(Ok ())
               ~some:(fun tokens ->
-                Runtime_claude_code.autocompact_window tokens
-                |> Result.map (fun (_ : Runtime_claude_code.autocompact_window) -> ()))
+                Runtime_claude_command.autocompact_window tokens
+                |> Result.map (fun (_ : Runtime_claude_command.autocompact_window) -> ()))
               max_context
             |> Result.map_error (error (path ^ "." ^ max_context_key))
           | Codex_app_server_runtime | Acp_runtime | Messages_api | Chat_completions_api

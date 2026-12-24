@@ -378,7 +378,7 @@ let apply_voice_setup ~clock server ~revision changes =
 let table_store ~clock server =
   let open Result.Syntax in
   let* first = fetch ~clock server in
-  let observation_of (source : source) = Runtime.config_observation ~path:source.path source.text in
+  let observation_of (source : source) = Runtime_config_projection.config_observation ~path:source.path source.text in
   Ok
     { Masc.Runtime_table_edit.path = first.path
     ; observe =

@@ -24,12 +24,12 @@ type candidates =
 let with_candidates ?(more = fun ~native_command:_ -> "") f =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
-  let previous = Runtime.For_testing.snapshot () in
+  let previous = Runtime_config_commit.For_testing.snapshot () in
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in
   let root = Filename.temp_file "keeper-required-tools" "" in
   Unix.unlink root; Unix.mkdir root 0o700;
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore previous;
+    Runtime_config_commit.For_testing.restore previous;
     (Llm_provider.Catalog_snapshot.publish previous_catalog);
     Fs_compat.remove_tree root);
   let server () = Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
@@ -96,7 +96,7 @@ let test_required_candidate_delivery () =
   @@ fun { env; sw; root; unsupported; supported; tool; native_marker = _ } ->
   let errors = ref [] in
   let run ?provider_config_transform ?output_contract ~tool_requirement ~tools runtime_id =
-    Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "required-tools-proof" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk ~runtime_id ~keeper_name:"required-tools-proof"
+    Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "required-tools-proof" }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk ~runtime_id ~keeper_name:"required-tools-proof"
       ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root) ~system_prompt:"Tool requirement dispatch fixture."
       ~goal:"Answer the request." ~tools ~agent_core_tools:tools ~tool_requirement
       ?provider_config_transform ?output_contract
@@ -166,7 +166,7 @@ let test_required_candidate_delivery () =
   let invalid_schema_result =
     Keeper_turn_driver_wrappers.run_named_with_masc_tools
       ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "invalid-schema-wrapper" })
-      ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+      ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
       ~runtime_id:binding ~keeper_name:"invalid-schema-wrapper"
       ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
       ~system_prompt:"Invalid schema fixture." ~goal:"Answer the request."
@@ -186,7 +186,7 @@ let test_required_candidate_delivery () =
   check int "invalid schema never dispatches" 0 !rejected_dispatches;
   let wrapper_attempts = ref [] in
   ignore
-    (Keeper_turn_driver_wrappers.run_named_with_masc_tools ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "required-tools-wrapper" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+    (Keeper_turn_driver_wrappers.run_named_with_masc_tools ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "required-tools-wrapper" }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
        ~runtime_id:binding ~keeper_name:"required-tools-wrapper"
        ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root) ~system_prompt:"Wrapper requirement fixture."
        ~goal:"Answer the request."
@@ -245,7 +245,7 @@ let test_a_persons_chat_waits_ahead_of_keeper_work () =
       match
         Keeper_turn_driver.run_named
           ~input_source:(Keeper_request_source.Keeper_history { trace_id = "chat-queue" })
-          ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk ~runtime_id:good
+          ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk ~runtime_id:good
           ~keeper_name:"chat-queue" ~base_path:root
           ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
           ~system_prompt:"Permit queue fixture." ~goal:"Answer the request." ~agent_core_tools:[]
@@ -267,11 +267,11 @@ let test_frozen_runtime_media_survives_registry_replacement () =
   List.iter (fun (label,initial,replacement,present) ->
     Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
     Masc_test_deps.init_eio_clock ~sw env;
-    let previous=Runtime.For_testing.snapshot () in
+    let previous=Runtime_config_commit.For_testing.snapshot () in
     let catalog=Llm_provider.Catalog_snapshot.current () in
     let root=Filename.temp_dir "keeper-frozen-media-" "" in
     Eio.Switch.on_release sw (fun () ->
-      Runtime.For_testing.restore previous;
+      Runtime_config_commit.For_testing.restore previous;
       Llm_provider.Catalog_snapshot.publish catalog;
       Fs_compat.remove_tree root);
     let expected=initial=Some true in
@@ -335,7 +335,7 @@ let test_frozen_runtime_media_survives_registry_replacement () =
       Ok provider in
     (match Keeper_turn_driver.run_named
        ~input_source:(Keeper_request_source.Keeper_history {trace_id="frozen-media-proof"})
-       ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
+       ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk
        ~runtime_id:image_runtime ~keeper_name:"frozen-media-proof" ~base_path:root ~media_store
        ~system_prompt:"Keep the selected runtime's input contract."
        ~goal:"Inspect the image." ~goal_blocks:[image] ~tools:[image_tool] ~agent_core_tools:[image_tool]
@@ -402,12 +402,12 @@ let test_unclosed_native_candidate_skipped_when_accounts_present () =
   Masc_test_deps.init_eio_clock ~sw env;
   Eio_context.set_env env;
   Eio_context.with_test_env ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock ~sw @@ fun () ->
-  let previous = Runtime.For_testing.snapshot () in
+  let previous = Runtime_config_commit.For_testing.snapshot () in
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in
   let root = Filename.temp_file "keeper-native-fallback" "" in
   Unix.unlink root; Unix.mkdir root 0o700;
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore previous;
+    Runtime_config_commit.For_testing.restore previous;
     Llm_provider.Catalog_snapshot.publish previous_catalog;
     Fs_compat.remove_tree root);
   let supported = Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
@@ -541,7 +541,7 @@ explicit-full-keeper = "native_fallback_fixture"
   let run_for ~errors keeper_name =
     Keeper_turn_driver.run_named
       ~input_source:(Keeper_request_source.Keeper_history { trace_id = keeper_name })
-      ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
+      ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk
       ~runtime_id:"native_fallback_fixture" ~keeper_name
       ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
       ~system_prompt:"Native posture failover fixture."
@@ -636,7 +636,7 @@ explicit-full-keeper = "native_fallback_fixture"
   (match
      Keeper_turn_driver.run_named
        ~input_source:(Keeper_request_source.Keeper_history { trace_id = "sole-codex-keeper" })
-       ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
+       ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk
        ~runtime_id:"sole_codex_fixture" ~keeper_name:"sole-codex-keeper"
        ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
        ~system_prompt:"Native posture failover fixture."
@@ -663,7 +663,7 @@ explicit-full-keeper = "native_fallback_fixture"
   (match
      Keeper_turn_driver.run_named
        ~input_source:(Keeper_request_source.Keeper_history { trace_id = "unset-native-all-unclosed" })
-       ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
+       ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk
        ~runtime_id:"all_unclosed_fixture" ~keeper_name:"unset-native-keeper"
        ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
        ~system_prompt:"Native posture failover fixture."
@@ -706,7 +706,7 @@ explicit-full-keeper = "native_fallback_fixture"
       ~next_runtime_id:"codex.codex-fixture"
       ~later_runtime_ids:[]
       ~failure:(Agent_core.Error.Internal "prior transient failure")
-    |> Keeper_turn_driver.resumed_runtime_lane
+    |> Keeper_walk_order.resumed_runtime_lane
          ~keeper_name:"unset-native-keeper"
          ~spill:Runtime.Own_assignment_only
          ~now:1000.0
@@ -715,9 +715,9 @@ explicit-full-keeper = "native_fallback_fixture"
   (match
      Keeper_turn_driver.run_named
        ~input_source:(Keeper_request_source.Keeper_history { trace_id = "unset-native-deferred" })
-       ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
+       ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk
        ~deferred_runtime_lane:resumed_hint
-       ~runtime_id:(Keeper_turn_driver.resumed_head resumed_hint)
+       ~runtime_id:(Keeper_walk_order.resumed_head resumed_hint)
        ~keeper_name:"unset-native-keeper"
        ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
        ~system_prompt:"Native posture failover fixture."

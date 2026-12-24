@@ -19,7 +19,7 @@ related: ["keeper-group-is-a-config-file-that-names-its-goals", "lane-patch-feed
 ## 0. 요약
 
 - **정의(2026-12-09 운영자 결정)**: 패치베이는 작업(Task), 목표(Goal), 추가 상태(Additional State) 각각에 훅(Hook)을 연결하는 기능이다. 상태가 바뀌면 연결한 훅이 실행된다. 아래의 모듈·잭·케이블은 이 기능을 파일과 화면으로 나타낸 방식이다. 신호를 만드는 곳(`Patchbay_producer.t`)이 있는 것은 다음과 같다. 작업(만듦·제출·찾아감·시작·완료·취소), 작업 판정(승인·반려), 승인 요청(요청·승인·반려), 도구 실행 성공·실패, 턴 종료, 예약 회차, Add-on 출력·완료, 그룹 유휴, 목표 기록, 보드, Fusion 종료다. 도구 호출(`out.called`)은 꽂을 수 있지만 울리지 않는다.
-- 지금 MASC 의 훅(hook)·구독·그룹은 **흩어진 정적 배선**이다. 네 층(부팅 시 고정되는 `Atomic.t` Workspace 콜백, 관찰 전용 Agent Core 훅, Add-on 도구 스키마 검사 훅, Keeper 내부 하드코딩 도구 훅)이 따로 놀고, Add-on 간 배선(`Lane_addon_runtime.depends_on`)은 단일 `run_id` 안에 갇혀 있으며, `lane-subscriptions.toml` 은 Add-on 출력과 단일 named `keeper_name` 을 `wake : bool` 로만 잇는다. 그룹은 아직 이름표일 뿐 입력·출력 잭이 없다.
+- 지금 MASC 의 훅(hook)·구독·그룹은 **흩어진 정적 배선**이다. 네 층(부팅 시 고정되는 `Atomic.t` Workspace 콜백, 관찰 전용 Agent Core 훅, Add-on 도구 스키마 검사 훅, Keeper 내부 하드코딩 도구 훅)이 따로 놀고, Add-on 간 배선(`Lane_addon_instance_inputs.depends_on`)은 단일 `run_id` 안에 갇혀 있으며, `lane-subscriptions.toml` 은 Add-on 출력과 단일 named `keeper_name` 을 `wake : bool` 로만 잇는다. 그룹은 아직 이름표일 뿐 입력·출력 잭이 없다.
 - 이 RFC 는 모듈러 신스(Eurorack)의 패치베이 모델을 MASC 의 도메인 계약과 헌법(`docs/constitution.xml`)에 맞춰 통합한다.
   1. **7종 통합 모듈 우주(7-Module Universe)**: `Keeper`, `Group`, `Addon`(Lane Plugin), `Tool`(MCP 도구), `Domain(Tasks/Goals/Verifier/Board)`, `Schedule`(예약), `Utility`(Gate/Switch/Fusion 좌석) 일곱 종류가 모두 이름 있는 잭을 가진 1급 모듈이다. `Utility`(`utility:<id>`)는 패치 안에서 사건을 조건이나 분기에 따라 넘긴다. `Tool`(`tool:<tool_name>`)은 권한 경계를 명시적으로 유지하기 위해 출력 전용 `Tap Out` 잭(`out.called`, `out.succeeded`, `out.failed`, `out.all`)만 노출하며, `Addon`(`addon:<run_id>/<installation_id>`)은 `Out`(`out.<output_id>`, `out.action_completed:<action_id>`, `out.all`)과 `In`(`in.refresh`, `in.act:<action_id>`)을 모두 갖는 양방향 비동기 모듈이다. Keeper 로 들어가는 자극은 별도 큐를 만들지 않고 기존 `Keeper_event_queue` 와 `Keeper_reaction_ledger` 위에 실린다.
   2. **2종 닫힌 신호 규격**: `Trigger`(펄스 사건), `Payload_ref`(원문 산문이 아닌 불변 ID + `revision_digest` 포인터). 모든 `Trigger Out` 은 모든 `Trigger In` 에 꽂을 수 있으며, 저장·부팅 시점에 필수 `payload_ref_kind` 호환성과 턴 없는 순환을 정적 검사한다. 케이블과 Gate 유틸리티는 조건(`gate_condition`)을 달 수 있다. 조건은 신호가 아니다. 사건이 닿을 때 엔진이 그 자리에서 읽는다(§3).
@@ -43,7 +43,7 @@ related: ["keeper-group-is-a-config-file-that-names-its-goals", "lane-patch-feed
 
 ### 1.2 Add-on 랙과 구독이 `run_id` 와 1:1 Keeper 단위에 갇혀 있다
 
-- Add-on 랙 모델(`dashboard/src/workspaces/runtime/addon-rack.ts:1-8,22,43`)은 `run_id` 하나 안에서만 `lane_output` 입력을 연결한다(`Lane_addon_runtime.depends_on`). Add-on 간 배선도 비순환 관측 갱신에 한정된다.
+- Add-on 랙 모델(`dashboard/src/workspaces/runtime/addon-rack.ts:1-8,22,43`)은 `run_id` 하나 안에서만 `lane_output` 입력을 연결한다(`Lane_addon_instance_inputs.depends_on`). Add-on 간 배선도 비순환 관측 갱신에 한정된다.
 - Keeper 구독(`lib/lane_addon/lane_addon_subscription.mli:13-19`, 저장 파일 `<config_root>/lane-subscriptions.toml` — `lib/lane_addon/lane_addon_subscription.ml:86`)은 `(keeper_name, run_id, installation_id, output_id, wake : bool)` 5-튜플이다.
   - `wake` 가 `bool` 뿐이라 `Now` / `At_tick` / `Carry` 깨우기 정책을 표현하지 못한다.
   - 대상이 항상 **특정 Keeper 1명**(`keeper_name`)이라 그룹에 나눠 줄 수 없다.
@@ -499,7 +499,7 @@ to = "group:master-qc.in.quorum:2"
 ### 7.4 GraphQL 계약과 Signal-Flow Eurorack 패치베이 UI (Zero-Bloat Task/Goal 원칙)
 
 - **GraphQL 전용 API**: `RFC-a-client-asks-by-name-and-the-shape-is-written-once.md` 에 따라 새 API 는 REST 가 아니라 GraphQL 로만 노출한다(`RFC-keeper-group` D6 의 `/api/v1/groups` REST 경로를 대체; 기존 `schema.graphql:279-286,306` 의 `Query.keeperGroups` 를 파일 기반 그룹 모델로 확장).
-  - `Query.patchbay`: `Patchbay_toml.scan_dir` 를 통해 등록된 `groups`, 활성 `patches`, 거부/미해소 오류(`refusedGroups`, `refusedPatches` — 오프라인 다중 패치 턴 없는 순환에 연루된 `enabled` 패치 격리 `reason = "invalid_graph"` 및 충돌 동료 `patch_id` 포함, `unresolvedKeepers`), 등록된 MCP 도구 포트(`availableTools`), 읽기 권한(`Lane_addon_runtime.filter_visible_declarations`)으로 걸러진 Lane Plugin 입출력·선언 액션 포트(`availableAddons`), Goal/Task 처리량 집계(`goalThroughput`)를 한 번에 반환한다.
+  - `Query.patchbay`: `Patchbay_toml.scan_dir` 를 통해 등록된 `groups`, 활성 `patches`, 거부/미해소 오류(`refusedGroups`, `refusedPatches` — 오프라인 다중 패치 턴 없는 순환에 연루된 `enabled` 패치 격리 `reason = "invalid_graph"` 및 충돌 동료 `patch_id` 포함, `unresolvedKeepers`), 등록된 MCP 도구 포트(`availableTools`), 읽기 권한(`Lane_addon_binding_visibility.filter_visible_declarations`)으로 걸러진 Lane Plugin 입출력·선언 액션 포트(`availableAddons`), Goal/Task 처리량 집계(`goalThroughput`)를 한 번에 반환한다.
   - `Mutation.savePatch(id, toml)` / `Mutation.deletePatch(id)`: 닫힌 결과 union(성공 / 유효성 오류 / 권한 거절 / 미존재)을 반환하며 2단계 권한 검사 + 단일 패치 `validate_graph` + (`enabled = true` 저장 및 `false -> true` 전환 시) 활성 동료 패치 전체와의 합 그래프 `Patchbay_first_class.validate_turnless_cycles` 통과 시 `<config_root>/patches/<id>.toml` 을 원자 저장한다. `enabled = false` 저장 및 `deletePatch` 는 간선만 줄이므로 합 그래프 순환 검사를 건너뛴다.
   - `Mutation.saveKeeperGroup(...)` / `Mutation.deleteKeeperGroup(id)`: `CanAdmin` 전용이며, 참조 중인 Keeper 가 남아 있으면 `GroupHasMembers` 로 삭제를 거절한다.
 - **Signal-Flow Eurorack 패치베이 UI (`dashboard/src/workspaces/lanes/workflows-tab.ts` 및 패치베이 랙 뷰)**:

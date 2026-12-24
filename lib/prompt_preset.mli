@@ -46,11 +46,11 @@ type part_result =
   }
 
 type runtime_commit =
-  { receipt : Runtime.config_commit_receipt
+  { receipt : Runtime_config_projection.config_commit_receipt
       (** The replacement is visible. Retains durability, lock warnings and
           exact-output registry application; it is not a request to retry. *)
   ; comments_lost : bool
-      (** As {!Runtime.models_edit}: restoring the autosave does not bring them
+      (** As {!Runtime_models_commit.models_edit}: restoring the autosave does not bring them
           back either. *)
   }
 
@@ -148,7 +148,7 @@ val load_detail : base_path:string -> string -> load_detail
 val list : base_path:string -> listing
 
 type restore_error =
-  | Settings_not_saved of Runtime.models_edit_error
+  | Settings_not_saved of Runtime_models_commit.models_edit_error
       (** runtime.toml does not take what the preset holds of it, or was saved by
           somebody else in between. Nothing was changed: not the file, not a
           prompt, not the instructions of a Keeper, and {!autosave_name} is the
@@ -198,15 +198,15 @@ module For_testing : sig
       holder/waiter observation to coordinate overlapping calls. *)
   val commit_runtime_restore :
     on_replaced:(unit -> unit) ->
-    observation:Runtime.config_observation -> Runtime_models_edit.change list ->
-    (runtime_commit, Runtime.models_edit_error) result
+    observation:Runtime_config_projection.config_observation -> Runtime_models_edit.change list ->
+    (runtime_commit, Runtime_models_commit.models_edit_error) result
   (** The production conditional writer used by preset restore. It calls
       [on_replaced] as soon as runtime.toml holds the new text. *)
 
   val restore_with_config_commit :
     commit:(on_replaced:(unit -> unit) ->
-      observation:Runtime.config_observation -> Runtime_models_edit.change list ->
-      (runtime_commit, Runtime.models_edit_error) result) ->
+      observation:Runtime_config_projection.config_observation -> Runtime_models_edit.change list ->
+      (runtime_commit, Runtime_models_commit.models_edit_error) result) ->
     base_path:string -> string -> (restore_report, restore_error) result
   (** The production restore path with an injected runtime writer. Tests use
       the real writer with an injected parent-directory sync failure. *)

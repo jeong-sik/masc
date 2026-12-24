@@ -27,24 +27,24 @@ type account_usability =
   | No_runtime  (** No runtime uses the account, so it has no standing. *)
 
 type usability_partition = {
-  usable_credits : Wire_runtime.account_usage list;
-  usable_subscriptions : Wire_runtime.account_usage list;
-  usable_api_ready : Wire_runtime.account_usage list;
-  unusable : (Wire_runtime.account_usage * Wire_runtime_standing.t option) list;
+  usable_credits : Wire_account_usage.account_usage list;
+  usable_subscriptions : Wire_account_usage.account_usage list;
+  usable_api_ready : Wire_account_usage.account_usage list;
+  unusable : (Wire_account_usage.account_usage * Wire_runtime_standing.t option) list;
       (** Each with its held-back standing, or [None] when no runtime uses
           it. *)
 }
 
 val apply_usage_windows :
-  observed_at:Clock.Mono.t -> Wire_runtime.provider_usage_windows -> Runtime_state.t -> Runtime_state.t
+  observed_at:Clock.Mono.t -> Wire_account_usage.provider_usage_windows -> Runtime_state.t -> Runtime_state.t
 
 val apply_setup_inventory :
-  observed_at:Clock.Mono.t -> Wire_runtime.setup_inventory -> Runtime_state.t -> Runtime_state.t
+  observed_at:Clock.Mono.t -> Wire_setup_inventory.setup_inventory -> Runtime_state.t -> Runtime_state.t
 
 val is_setup_login : login_id:string -> Runtime_state.t -> bool
 (** Whether the latest receipt is of the login [login_id]. *)
 
-val apply_setup_login_receipt : Wire_runtime.setup_login_receipt -> Runtime_state.t -> Runtime_state.t
+val apply_setup_login_receipt : Wire_setup_login.setup_login_receipt -> Runtime_state.t -> Runtime_state.t
 
 val apply_setup_login_output :
   text:string ->
@@ -65,7 +65,7 @@ val is_current_setup_login_attempt : attempt:int -> Runtime_state.t -> bool
 val active_setup_login_id : Runtime_state.t -> string option
 (** The [login_id] of the latest receipt while that login still runs. *)
 
-val account_usability : Runtime_state.t -> Wire_runtime.account_usage -> account_usability
+val account_usability : Runtime_state.t -> Wire_account_usage.account_usage -> account_usability
 (** Whether the server's standing holds the account back; for one it does
     not, the account's kind from its reported windows and how it signs in.
     A spent window does not make an account held back here: only the
@@ -81,7 +81,7 @@ val partition_accounts_by_usability : ?now_unix:float -> Runtime_state.t -> usab
        runtime; held-back ones whose rest ends sooner first). *)
 
 val account_credit_balances_summary :
-  ?now_unix:float -> Wire_runtime.account_usage -> string list
+  ?now_unix:float -> Wire_account_usage.account_usage -> string list
 (** Same-currency sums of positive usable credit balances for a single account
     (USD first, respecting tighter explicit USD key caps). *)
 
@@ -92,11 +92,11 @@ val summarize_credit_balances_of_partition :
     different currencies). *)
 
 val account_display_name :
-  ?lang:Say.lang -> Runtime_state.t -> Wire_runtime.account_usage -> string
+  ?lang:Say.lang -> Runtime_state.t -> Wire_account_usage.account_usage -> string
 (** Resolve clean human provider alias using loaded [runtime_resolved.runtimes]
     and full account list for collision-only disambiguation. *)
 
-val runtime_options : Runtime_state.t -> Wire_runtime.runtime_option list
+val runtime_options : Runtime_state.t -> Wire_runtime_resolved.runtime_option list
 
 val runtime_account_email : Runtime_state.t -> string -> string option
 (** The email of the login the runtime's provider runs on, from the setup

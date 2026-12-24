@@ -11,7 +11,9 @@ let slot_cap =
 (* Real SDK stdio worker under an attached Runtime installation. Only container
    creation is substituted; seat calls still cross discovery and lane_call. *)
 let with_worker ?other_backend ~machine ~create ~clock ~sw ~base_path f =
-  let module R = Masc.Lane_addon_runtime in
+  let module Lane_addon_operation = Masc.Lane_addon_operation in
+  let module Lane_addon_exports = Masc.Lane_addon_exports in
+  let module Lane_addon_runtime = Masc.Lane_addon_runtime in
   let module Transport = Mcp_protocol_eio.Stdio_transport in
   let module Client = Mcp_protocol_eio.Generic_client.Make (Transport) in
   let module S = Mcp_protocol.Mcp_types in
@@ -47,7 +49,7 @@ let with_worker ?other_backend ~machine ~create ~clock ~sw ~base_path f =
       let mutex = Eio.Mutex.create () in
       let rpc ~name ~arguments = Client.call_tool client ~name ~arguments () in
       let call name arguments = Eio.Mutex.use_ro mutex (fun () -> rpc ~name ~arguments) in
-      let backend : R.For_testing.backend = {
+      let backend : Lane_addon_runtime.For_testing.backend = {
         package_ready=(fun ~package:_ -> Ok ());
         recover_stop=(fun ~state_owner:_ ~instance_id:_ ~authority ~resource ->
       match authority,resource with
@@ -65,7 +67,7 @@ let with_worker ?other_backend ~machine ~create ~clock ~sw ~base_path f =
           let store = Masc.Lane_addon_store.create
             ~root:(Filename.concat (Masc.Workspace.masc_dir config) "lane-addons") in
           let history = Masc.Lane_addon_machine_history.create () in
-          let connection : R.For_testing.connection = {browser=None;
+          let connection : Lane_addon_runtime.For_testing.connection = {browser=None;
             await_exit = (fun () -> Eio.Fiber.await_cancel ());
             resolved_image = (match Masc.Lane_addon_engine.image_of_inspect Masc.Lane_addon_types.Docker
               ("sha256:" ^ String.make 64 'a') with
@@ -107,13 +109,13 @@ let with_worker ?other_backend ~machine ~create ~clock ~sw ~base_path f =
       } in
       let backend = match other_backend with
         | None -> backend
-        | Some (other : R.For_testing.backend) ->
+        | Some (other : Lane_addon_runtime.For_testing.backend) ->
             { other with start=(fun ~sw ~state_owner ~instance_id ~installation_id ~package ~binding ~on_authority ~is_live_instance ~on_created ->
                 let selected = if package.Masc.Lane_addon_types.id = machine ^ "-fixture"
                   then backend else other in
                 selected.start ~sw ~state_owner ~instance_id ~installation_id ~package ~binding ~on_authority ~is_live_instance ~on_created) }
       in
-      R.For_testing.with_backend backend (fun () ->
+      Lane_addon_runtime.For_testing.with_backend backend (fun () ->
         let manifest = Filename.concat base_path (machine ^ "-fixture.toml") in
         Out_channel.with_open_bin manifest (fun channel -> output_string channel (Printf.sprintf {|id = "%s-fixture"
 revision = "fixture-1"
@@ -130,13 +132,13 @@ memory_bytes = 536870912
 pids = 32
 max_reply_bytes = %d
 |} machine machine (String.concat "," (List.map (Printf.sprintf "%S") names)) max_reply_bytes));
-        let attached = R.dispatch ~access:Masc.Lane_addon_sources.Operator_configuration ~config
-          ~operation:R.Attach (`Assoc ["manifest_path",`String manifest;
+        let attached = Lane_addon_runtime.dispatch ~access:Masc.Lane_addon_sources.Operator_configuration ~config
+          ~operation:Lane_addon_operation.Attach (`Assoc ["manifest_path",`String manifest;
             "run_id",`String "seat";"binding",`Assoc ["sources",`List []]])
-          |> Result.map_error R.error_to_string |> unwrap in
+          |> Result.map_error Lane_addon_operation.error_to_string |> unwrap in
         let id = Yojson.Safe.Util.(attached |> member "instance_id" |> to_string) in
         let rec ready () =
-          let reading = R.tool_export_snapshot ~config ~access:Masc.Lane_addon_sources.Unauthenticated ~reserved:[] in
+          let reading = Lane_addon_exports.tool_export_snapshot ~config ~access:Masc.Lane_addon_sources.Unauthenticated ~reserved:[] in
           if List.length reading.exports = List.length names then () else (Eio.Time.sleep clock 0.001; ready ()) in
         ready ();
         (* Export listing precedes the first completed observation, and machine
@@ -146,16 +148,16 @@ max_reply_bytes = %d
          | [] -> ()
          | name :: _ ->
            let rec observed () =
-             match R.observation_for_export ~config ~access:Masc.Lane_addon_sources.Unauthenticated ~name with
+             match Lane_addon_exports.observation_for_export ~config ~access:Masc.Lane_addon_sources.Unauthenticated ~name with
              | Ok (Some _) -> ()
              | _ -> Eio.Time.sleep clock 0.001; observed () in
            observed ());
         let invoke ~principal ~controller ~name ~arguments =
           call Lane_addon_call_context.tool_name
             (Lane_addon_call_context.to_json_with_controller ~controller ~principal ~tool:name ~arguments) in
-        let detach () = ignore (R.dispatch ~access:Masc.Lane_addon_sources.Operator_configuration
-          ~config ~operation:R.Detach (`Assoc ["instance_id",`String id])
-          |> Result.map_error R.error_to_string |> unwrap) in
+        let detach () = ignore (Lane_addon_runtime.dispatch ~access:Masc.Lane_addon_sources.Operator_configuration
+          ~config ~operation:Lane_addon_operation.Detach (`Assoc ["instance_id",`String id])
+          |> Result.map_error Lane_addon_operation.error_to_string |> unwrap) in
         f ~invoke ~detach))
 
 

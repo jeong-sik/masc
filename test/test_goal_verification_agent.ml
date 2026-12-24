@@ -2225,12 +2225,12 @@ let test_a_goal_review_waits_out_a_stated_provider_rest ?unavailable_store () =
   with_workspace @@ fun config ->
   let slot = "quota_slot.test_model" in
   let rest_sec = 2024.751 in
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let runtime_toml = Filename.temp_file "goal-provider-rest-" ".toml" in
   Fun.protect
     ~finally:(fun () ->
       Runtime_quota_window.reset_for_testing ();
-      Runtime.For_testing.restore runtime_snapshot;
+      Runtime_config_commit.For_testing.restore runtime_snapshot;
       Sys.remove runtime_toml)
   @@ fun () ->
   Out_channel.with_open_bin runtime_toml (fun out -> output_string out {|[runtime]

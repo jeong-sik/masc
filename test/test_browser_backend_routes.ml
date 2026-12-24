@@ -181,8 +181,8 @@ let opened_or_fail=function
   | Error (Browser_addon_host.Space_refused detail|Space_unavailable detail|Space_failed detail) -> fail detail
 (* Every browser installation, serving or not. *)
 let installations ~config=
-  let reading=Lane_addon_runtime.browser_service_reading ~config ~access:Lane_addon_sources.Operator_configuration in
-  List.sort compare (List.map (fun (service:Lane_addon_runtime.browser_service) -> service.instance_id) reading.services
+  let reading=Lane_addon_browser_service.browser_service_reading ~config ~access:Lane_addon_sources.Operator_configuration in
+  List.sort compare (List.map (fun (service:Lane_addon_browser_service.browser_service) -> service.instance_id) reading.services
     @ List.map (fun (unready:Lane_addon_unready.t) -> unready.instance_id) reading.unready)
 (* The handle a case holds from before an installation attached no longer
    matches the services, so a connection is asked on one acquired now. *)
@@ -195,10 +195,10 @@ let answers ~config client=match issue_on ~config client with
   | Ok _ -> ()
   | Error result -> fail ("the first connection must still answer: " ^ Tool_result.message result)
 (* The installations that serve, and whether one failed. *)
-let serving ~config=List.map (fun (service:Lane_addon_runtime.browser_service) -> service.instance_id)
-  (Lane_addon_runtime.browser_services ~config ~access:Lane_addon_sources.Operator_configuration)
+let serving ~config=List.map (fun (service:Lane_addon_browser_service.browser_service) -> service.instance_id)
+  (Lane_addon_browser_service.browser_services ~config ~access:Lane_addon_sources.Operator_configuration)
 let has_failed ~config id=
-  let reading=Lane_addon_runtime.browser_service_reading ~config ~access:Lane_addon_sources.Operator_configuration in
+  let reading=Lane_addon_browser_service.browser_service_reading ~config ~access:Lane_addon_sources.Operator_configuration in
   List.exists (fun (unready:Lane_addon_unready.t) -> unready.instance_id=id && match unready.reason with
     | Lane_addon_unready.Failed _ -> true
     | Lane_addon_unready.Starting|Stopping|Detaching -> false) reading.unready
@@ -218,8 +218,8 @@ let run_opening ~opened workers check=
     let own=List.sort compare (List.map (fun (worker:F.attached) -> worker.instance_id) attached) in
     Fun.protect ~finally:(fun () -> List.iter (fun id -> if not (List.mem id own) then
         ignore (require (Lane_addon_runtime.dispatch ~caller:"backend-routes"
-          ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_runtime.Detach
-          (`Assoc ["instance_id",`String id]) |> Result.map_error Lane_addon_runtime.error_to_string)))
+          ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Detach
+          (`Assoc ["instance_id",`String id]) |> Result.map_error Lane_addon_operation.error_to_string)))
         (installations ~config))
       (fun () -> check ~config ~own ~attached))
 
@@ -393,7 +393,7 @@ let a_space_whose_observation_fails_is_detached () =
          operator does. The answer is not read: an observation that was
          already under way may have failed and ended the installation. *)
       ignore (Lane_addon_runtime.dispatch ~caller:"backend-routes"
-        ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_runtime.Observe
+        ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Observe
         (`Assoc ["instance_id",`String opened_id]));
       eventually "the installation whose observation failed is detached" (fun () -> installations ~config=own);
       answers ~config ego;
@@ -475,19 +475,19 @@ let a_detach_and_the_start_it_ends_do_not_clean_together () =
         saved) in
       let operate operation id=Lane_addon_runtime.dispatch ~caller:"backend-routes"
         ~access:Lane_addon_sources.Operator_configuration ~config ~operation (`Assoc ["instance_id",`String id])
-        |> Result.map_error Lane_addon_runtime.error_to_string in
+        |> Result.map_error Lane_addon_operation.error_to_string in
       let id=Lane_addon_runtime.For_testing.with_browser_cleanup cleanup_of_the_start (fun () ->
         source.F.declare_space ~name:"Slow space" ~profile:"Default") in
       eventually "the held worker has its process" (fun () ->
         let open Yojson.Safe.Util in
-        require (operate Lane_addon_runtime.Inspect id) |> member "instances" |> to_list
+        require (operate Lane_addon_operation.Inspect id) |> member "instances" |> to_list
         |> List.exists (fun instance -> member "resource" instance<>`Null));
       Eio.Fiber.both
         (fun () ->
           Lane_addon_runtime.For_testing.await_run_stopped ~config ~instance_id:id;
           Atomic.set start_ended true)
         (fun () -> match Lane_addon_runtime.For_testing.with_browser_cleanup cleanup_of_the_detach (fun () ->
-            operate Lane_addon_runtime.Detach id) with
+            operate Lane_addon_operation.Detach id) with
           | Ok (_:Yojson.Safe.t) -> ()
           | Error detail -> fail ("the Detach must confirm its cleanup: " ^ detail));
       check (list string) "nothing of it is left installed" own (installations ~config);

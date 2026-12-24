@@ -78,12 +78,12 @@ let with_registry runtime_text f =
   Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env "OPENROUTER_API_KEY" (Some "synthetic-no-network") @@ fun () ->
   let root = Filename.temp_dir "librarian-memory-lane-" "" in
-  let previous_runtime = Runtime.For_testing.snapshot () in
+  let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
   let previous_startup = Runtime_startup_state.get () in
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in
   Fun.protect ~finally:(fun () ->
     Registry.unpublish () |> require_ok "unpublish fixture registry";
-    Runtime.For_testing.restore previous_runtime;
+    Runtime_config_commit.For_testing.restore previous_runtime;
     Runtime_startup_state.set previous_startup;
     Llm_provider.Catalog_snapshot.publish previous_catalog;
     Fs_compat.remove_tree root) @@ fun () ->
@@ -255,14 +255,14 @@ let lane_decl ?(max_output_tokens = Some 8192) slot_ids
    observation beside any target. *)
 let republish lane =
   let catalog =
-    Runtime.exact_output_resolver_catalog
+    Runtime_exact_output_publication.exact_output_resolver_catalog
       ~turned_off_ids:[]
       ~exact_output_lane_decls:(Runtime.jobs ())
       (Runtime.get_runtimes ())
     |> require_ok "catalog"
   in
   let resolver =
-    Runtime.load_exact_output_resolver_snapshot catalog.Runtime.catalog_input
+    Runtime_exact_output_publication.load_exact_output_resolver_snapshot catalog.Runtime_exact_output_publication.catalog_input
     |> require_ok "resolver snapshot"
   in
   match Registry.publish ~cli_runtime_ids:[] ~lanes:[ lane ] resolver with

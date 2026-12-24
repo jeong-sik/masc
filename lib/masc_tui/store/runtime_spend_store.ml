@@ -45,17 +45,17 @@ let best_cache_hit_pct_of ~models_metrics ~runtime_metrics ~efficiency =
   in
   let rt_pct =
     match Observed.to_option runtime_metrics with
-    | Some (r : Wire_runtime.runtime_metrics_snapshot) -> r.fleet_cache_hit_pct
+    | Some (r : Wire_runtime_metrics.runtime_metrics_snapshot) -> r.fleet_cache_hit_pct
     | None -> Observed.unreported
   in
   let mdl_pct =
     match Observed.to_option models_metrics with
-    | Some (m : Wire_runtime.models_metrics_snapshot) -> m.fleet_cache_hit_pct
+    | Some (m : Wire_model_metrics.models_metrics_snapshot) -> m.fleet_cache_hit_pct
     | None -> Observed.unreported
   in
   let eff_pct =
     match Observed.to_option efficiency with
-    | Some (e : Wire_runtime.efficiency_month) -> e.fleet.fleet_cache_hit_pct
+    | Some (e : Wire_keeper_efficiency.efficiency_month) -> e.fleet.fleet_cache_hit_pct
     | None -> Observed.unreported
   in
   first_val [ rt_pct; mdl_pct; eff_pct ]
@@ -69,7 +69,7 @@ let sync_efficiency_cache_pct t =
   else
     let efficiency =
       Observed.map
-        (fun (eff : Wire_runtime.efficiency_month) ->
+        (fun (eff : Wire_keeper_efficiency.efficiency_month) ->
           if Observed.is_value eff.fleet.fleet_cache_hit_pct then eff
           else
             {
@@ -111,7 +111,7 @@ let apply_runtime_metrics ~observed_at runtime_metrics t =
   }
   |> sync_efficiency_cache_pct
 
-let apply_runtime_resolved ~observed_at (snap : Wire_runtime.runtime_resolved_snapshot) t =
+let apply_runtime_resolved ~observed_at (snap : Wire_runtime_resolved.runtime_resolved_snapshot) t =
   {
     t with
     Runtime_state.runtime_resolved =
@@ -155,7 +155,7 @@ let keeper_attributed_spend_24h_usd t =
   | Observed.Value { data; observed_at; _ } ->
       let sum, seen =
         List.fold_left
-          (fun (acc, any) (row : Wire_runtime.keeper_cost_row) ->
+          (fun (acc, any) (row : Wire_keeper_costs.keeper_cost_row) ->
             match Observed.to_option row.total_cost_usd with
             | Some c when Float.is_finite c -> (acc +. c, true)
             | Some _ | None -> (acc, any))
@@ -185,7 +185,7 @@ let spend_24h_breakdown t =
     match Observed.to_option t.Runtime_state.keeper_costs with
     | Some costs ->
         List.for_all
-          (fun (row : Wire_runtime.keeper_cost_row) -> not row.rows_unread)
+          (fun (row : Wire_keeper_costs.keeper_cost_row) -> not row.rows_unread)
           costs.rows
     | None -> false
   in
@@ -211,10 +211,10 @@ let keeper_spend_table_window t =
   match Observed.to_option t.Runtime_state.efficiency with
   | Some eff when eff.keepers <> [] -> (
       match eff.window_kind with
-      | Some Wire_runtime.Efficiency_month_complete ->
+      | Some Wire_keeper_efficiency.Efficiency_month_complete ->
           Spend_window_month_complete
             { month = eff.month; days_covered = eff.days_covered }
-      | Some Wire_runtime.Efficiency_month_mtd | None ->
+      | Some Wire_keeper_efficiency.Efficiency_month_mtd | None ->
           Spend_window_mtd
             { month = eff.month; days_covered = eff.days_covered })
   | Some _ | None -> (
@@ -229,9 +229,9 @@ let tool_series_totals t =
   | Some s -> Some (s.total_calls, s.total_failures, s.p95_ms)
 
 let cache_hit_series_24h t =
-  let from_buckets (buckets : Wire_runtime.aggregated_metrics_bucket list) =
+  let from_buckets (buckets : Wire_model_metrics.aggregated_metrics_bucket list) =
     List.map
-      (fun (b : Wire_runtime.aggregated_metrics_bucket) ->
+      (fun (b : Wire_model_metrics.aggregated_metrics_bucket) ->
         (b.ts_start, b.cache_hit_pct))
       buckets
   in
@@ -243,9 +243,9 @@ let cache_hit_series_24h t =
       | Some _ | None -> [])
 
 let velocity_series_24h t =
-  let token_pts_of_eff (eff : Wire_runtime.efficiency_month) =
+  let token_pts_of_eff (eff : Wire_keeper_efficiency.efficiency_month) =
     List.filter_map
-      (fun (s : Wire_runtime.token_velocity_sample) ->
+      (fun (s : Wire_keeper_efficiency.token_velocity_sample) ->
         match
           ( Observed.to_option s.input_tok_per_min
           , Observed.to_option s.output_tok_per_min )
@@ -273,7 +273,7 @@ let velocity_series_24h t =
     in
     let token_pts_of_buckets =
       List.filter_map
-        (fun (b : Wire_runtime.aggregated_metrics_bucket) ->
+        (fun (b : Wire_model_metrics.aggregated_metrics_bucket) ->
           match (b.input_tokens, b.output_tokens) with
           | Some inp, Some outp ->
               Some (b.ts_start, Float.of_int inp, Float.of_int outp)
@@ -284,7 +284,7 @@ let velocity_series_24h t =
     else if buckets <> [] then
       Velocity_calls_and_spend
         (List.map
-           (fun (b : Wire_runtime.aggregated_metrics_bucket) ->
+           (fun (b : Wire_model_metrics.aggregated_metrics_bucket) ->
              (b.ts_start, Float.of_int b.entry_count, b.total_cost_usd))
            buckets)
     else
@@ -329,7 +329,7 @@ let keeper_costs_24h_assoc t =
   | None -> []
   | Some kc ->
       List.filter_map
-        (fun (r : Wire_runtime.keeper_cost_row) ->
+        (fun (r : Wire_keeper_costs.keeper_cost_row) ->
           match Observed.to_option r.total_cost_usd with
           | Some c -> Some (r.keeper_name, c)
           | None -> None)
@@ -339,10 +339,10 @@ let keeper_costs_24h_assoc t =
    A keeper the response lists no row for reads as [Absent]. *)
 let keeper_cost_field ~keeper t field =
   let value =
-    Observed.bind t.Runtime_state.keeper_costs (fun (kc : Wire_runtime.keeper_costs_window) ->
+    Observed.bind t.Runtime_state.keeper_costs (fun (kc : Wire_keeper_costs.keeper_costs_window) ->
         match
           List.find_opt
-            (fun (r : Wire_runtime.keeper_cost_row) ->
+            (fun (r : Wire_keeper_costs.keeper_cost_row) ->
               String.equal r.keeper_name keeper)
             kc.rows
         with
@@ -352,11 +352,11 @@ let keeper_cost_field ~keeper t field =
   if Observed.is_stale t.Runtime_state.keeper_costs then Observed.invalidate value else value
 
 let keeper_cost_usd ~keeper t =
-  keeper_cost_field ~keeper t (fun (r : Wire_runtime.keeper_cost_row) ->
+  keeper_cost_field ~keeper t (fun (r : Wire_keeper_costs.keeper_cost_row) ->
       r.total_cost_usd)
 
 let keeper_tokens ~keeper t =
-  keeper_cost_field ~keeper t (fun (r : Wire_runtime.keeper_cost_row) ->
+  keeper_cost_field ~keeper t (fun (r : Wire_keeper_costs.keeper_cost_row) ->
       r.total_tokens)
 
 let keeper_costs_window_label t =
@@ -383,7 +383,7 @@ let keeper_spend_rows t : keeper_spend_row list =
     match Observed.to_option t.Runtime_state.efficiency with
     | Some eff when eff.keepers <> [] ->
         List.map
-          (fun (k : Wire_runtime.keeper_efficiency_row) : keeper_spend_row ->
+          (fun (k : Wire_keeper_efficiency.keeper_efficiency_row) : keeper_spend_row ->
             {
               keeper = k.keeper;
               company = company_of k.keeper;
@@ -407,7 +407,7 @@ let keeper_spend_rows t : keeper_spend_row list =
         | None -> []
         | Some kc ->
             List.map
-              (fun (r : Wire_runtime.keeper_cost_row) : keeper_spend_row ->
+              (fun (r : Wire_keeper_costs.keeper_cost_row) : keeper_spend_row ->
                 let cost_usd =
                   Option.value ~default:0.0 (Observed.to_option r.total_cost_usd)
                 in

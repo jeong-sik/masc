@@ -24,7 +24,7 @@ val login_known :
 (** What the server said when it was asked, or why it could not be. *)
 
 val login_took :
-  attempt:int -> Wire_runtime.setup_login_input -> (unit, Say.t) result -> step
+  attempt:int -> Wire_setup_login.setup_login_input -> (unit, Say.t) result -> step
 (** Whether what was written reached the client. *)
 
 val login_removed : attempt:int -> service:string -> (unit, Say.t) result -> step

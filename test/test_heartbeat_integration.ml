@@ -1347,10 +1347,11 @@ let first_cycle_poll_interval_sec = 0.05
    returned function ends the start as a failed one: a worker that failed
    brings no tools either, so the Keeper has nothing left to wait for. *)
 let attach_starting_addon (config : Masc.Workspace.config) =
-  let module Addon = Masc.Lane_addon_runtime in
+  let module Lane_addon_operation = Masc.Lane_addon_operation in
+  let module Lane_addon_runtime = Masc.Lane_addon_runtime in
   let module Lifecycle = Masc.Lane_addon_lifecycle in
   let ended, end_start = Eio.Promise.create () in
-  let backend : Addon.For_testing.backend =
+  let backend : Lane_addon_runtime.For_testing.backend =
     { start =
         (fun ~sw:_ ~state_owner:_ ~instance_id:_ ~installation_id:_ ~package:_ ~binding:_
           ~on_authority:_ ~is_live_instance:_ ~on_created:_ ->
@@ -1383,11 +1384,11 @@ max_reply_bytes = 4096
 export = ["starting_addon_tool"]
 |};
   (match
-     Addon.For_testing.with_backend backend (fun () ->
-       Addon.dispatch
+     Lane_addon_runtime.For_testing.with_backend backend (fun () ->
+       Lane_addon_runtime.dispatch
          ~access:Masc.Lane_addon_sources.Operator_configuration
          ~config
-         ~operation:Addon.Attach
+         ~operation:Lane_addon_operation.Attach
          (`Assoc
              [ "manifest_path", `String manifest_path
              ; "run_id", `String "world"
@@ -1395,7 +1396,7 @@ export = ["starting_addon_tool"]
              ]))
    with
    | Ok (_ : Yojson.Safe.t) -> ()
-   | Error error -> fail ("the fixture Add-on was not attached: " ^ Addon.error_to_string error));
+   | Error error -> fail ("the fixture Add-on was not attached: " ^ Lane_addon_operation.error_to_string error));
   fun () -> Eio.Promise.resolve end_start ()
 ;;
 

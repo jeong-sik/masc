@@ -297,7 +297,7 @@ let test_declared_domains () =
   let catalog = Tui_tools_fixture.snapshot ~observed_at:t0
       (List.mapi (fun i _ -> "masc_board_" ^ string_of_int i, "", 0, 0) groups) in
   let entries = List.rev (List.map2
-      (fun (e : Wire_runtime.tool_catalog_entry) domain -> {e with domain})
+      (fun (e : Wire_tool_catalog.tool_catalog_entry) domain -> {e with domain})
       catalog.entries groups) in
   let state = apply {catalog with entries} Runtime_state.empty in
   let listed = (Runtime_tools_store.tool_catalog state).groups in
@@ -334,13 +334,13 @@ let test_alias_totals () =
 let test_tool_selection () =
   let catalog = Tui_tools_fixture.snapshot ~observed_at:t0
       [ "one", "", 1, 0; "two", "", 3, 1; "three", "", 7, 1 ] in
-  let entries = List.map (fun (row : Wire_runtime.tool_catalog_entry) ->
+  let entries = List.map (fun (row : Wire_tool_catalog.tool_catalog_entry) ->
     if row.name = "three" then {row with domain = "files"}
     else {row with domain = "work"; family = Some "tasks"}) catalog.entries in
   let state = Runtime_tools_store.apply_tools_dashboard ~observed_at:t0 {catalog with entries}
       {Runtime_state.empty with active_tab = Nav.Runtime_tools_usage;
        tools_subview = Runtime_state.Tools_catalog_tree} in
-  let name s = Option.map (fun (row : Wire_runtime.tool_catalog_entry) -> row.name)
+  let name s = Option.map (fun (row : Wire_tool_catalog.tool_catalog_entry) -> row.name)
       (Runtime_tools_store.selected_tool_catalog_entry s) in
   let shrink = Tui_tools_fixture.snapshot ~observed_at:t1
       ["one", "", 1, 0; "two", "", 3, 0] in

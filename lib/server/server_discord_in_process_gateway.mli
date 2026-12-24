@@ -50,7 +50,7 @@ val resolved_trigger_policy :
     takes precedence when the gateway evaluates the rule. *)
 
 val apply_trigger_policy :
-  ?commit_order:Runtime.config_commit_order ->
+  ?commit_order:Runtime_config_projection.config_commit_order ->
   ?clear_override_for_base_path:string ->
   ?actor:string ->
   Discord_gateway_client.trigger_policy ->
@@ -147,7 +147,7 @@ val start :
     default and live overrides. *)
 
 val set_enabled :
-  ?commit_order:Runtime.config_commit_order ->
+  ?commit_order:Runtime_config_projection.config_commit_order ->
   enabled:bool ->
   unit ->
   (unit, string) result

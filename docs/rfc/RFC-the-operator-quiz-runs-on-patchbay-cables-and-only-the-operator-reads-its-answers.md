@@ -120,7 +120,7 @@ related: ["operator-quiz-lane", "a-patch-cable-connects-named-jacks-across-modul
 - 질문 목록도 그렇다. 길이 둘이다.
   - REST `/api/v1/lane-addons/asks` 는 `Read_auth` 다(`lib/server/server_routes_http_routes_lane_addons.ml:1125`). `Read_auth` 는 읽을 수 있는 모든 역할이 가진 `CanReadState` 다(`lib/auth_gate.ml:155~160`).
   - GraphQL `Query.laneAddonAsks` 도 `CanReadState` 다(`lib/graphql_api.ml:214`).
-  - 둘 다 `Lane_addon_runtime.installation_questions` 로 모든 선언의 질문을 읽는다(`server_routes_http_routes_lane_addons.ml:936~937`, `lib/graphql_lane_addons.ml:2079`). 읽는 사람을 가리지 않는다.
+  - 둘 다 `Lane_addon_host_cycle.installation_questions` 로 모든 선언의 질문을 읽는다(`server_routes_http_routes_lane_addons.ml:936~937`, `lib/graphql_lane_addons.ml:2079`). 읽는 사람을 가리지 않는다.
   - 답은 질문 행의 `resolution` 에 있다(`server_routes_http_routes_lane_addons.ml:926~934`, `graphql_lane_addons.ml:2102`).
 - Keeper 가 이미 읽은 것은 되돌릴 수 없다.
 
@@ -260,7 +260,7 @@ A2 가 revision 을 올려도 같다.
 
 #### V1. 질문 목록도 좁힌다
 
-- `Lane_addon_runtime.installation_questions` 가 `~access` 를 받는다. 호출자가 읽는 선언의 질문만 돌려준다. 판정은 `reads_declaration`(`lane_addon_runtime.ml:797~801`)이다.
+- `Lane_addon_host_cycle.installation_questions` 가 `~access` 를 받는다. 호출자가 읽는 선언의 질문만 돌려준다. 판정은 `reads_declaration`(`lane_addon_runtime.ml:797~801`)이다.
 - 거르는 일을 이 함수 안에 둔다. 그래서 길마다 결과가 다를 수 없다.
   - REST `asks_payload`(`server_routes_http_routes_lane_addons.ml:936~937`)는 `read_context`(`:93~96`)의 권한을 넘긴다.
   - GraphQL `laneAddonAsks`(`graphql_lane_addons.ml:2079`)는 `auth.access` 를 넘긴다. 같은 파일의 `run_inspect` 가 이미 쓰는 값이다(`:1858`).

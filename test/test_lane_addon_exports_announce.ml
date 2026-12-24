@@ -1,6 +1,6 @@
 (* RFC-0480 §3.4: a lane add-on export change reaches the workspace's
    observer sessions. Which lifecycle steps call it is
-   Lane_addon_runtime.notify_exports; this checks where it lands. *)
+   Lane_addon_instance.notify_exports; this checks where it lands. *)
 
 open Alcotest
 

@@ -125,7 +125,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
               | Some ms -> max 0 ms
               | None -> (
                   match Observed.to_option (Tool_dashboard.current_surface t.Runtime_state.tools_dashboard) with
-                  | Some (Wire_runtime.Keeper_surface_available s) ->
+                  | Some (Wire_tool_catalog.Keeper_surface_available s) ->
                       let vis = max 1 (Option.value viewport_rows ~default:10) in
                       max 0 (List.length s.tools + 8 - vis)
                   | Some (Keeper_surface_unavailable _) | None -> 0)
@@ -290,10 +290,10 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
                 else
                   List.filter
                     (function
-                      | Wire_runtime.Catalog_issue { path; message } ->
+                      | Wire_lane_addon_packages.Catalog_issue { path; message } ->
                           Text_util.contains_ci ~needle:q path
                           || Text_util.contains_ci ~needle:q message
-                      | Wire_runtime.Catalog_package
+                      | Wire_lane_addon_packages.Catalog_package
                           { manifest_path; title; description; ui_category; _ }
                         ->
                           Text_util.contains_ci ~needle:q manifest_path

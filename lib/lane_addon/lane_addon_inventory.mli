@@ -1,0 +1,62 @@
+(** The instances of a workspace, those that run and those only their saved records name, and what became of each declaration. *)
+
+(** Live operator-only declarations that opted in to shared folders. Use
+    only on administrator paths, never as a worker-supplied identity. *)
+val storage_installations : config:Workspace.config -> Keeper_storage.lane list
+
+type inventory_presence = Live | Retained
+
+type inventory_instance = {
+  instance_id : string; incarnation : string; run_id : string;
+  package_id : string; title : string; package_revision : string;
+  ui_category : Lane_addon_category.t option;
+  (** The original worker package's navigation category, not the current
+      declaration's category and never an execution decision. *)
+  configuration : Lane_addon_retained_binding.configuration_owner option;
+  presence : inventory_presence; phase : Lane_addon_types.phase;
+}
+
+val check_inventory_record : path:string -> Yojson.Safe.t -> (unit, string) result
+(** The record decoder the operator's Inspect applies to the retained binding file at
+    [path], including its filename identity, with the same exemption for a
+    detached record that names its declaration. Reads and writes nothing. *)
+
+val live_instances : config:Workspace.config -> inventory_instance list
+(** The instances this process holds, by instance id. Reads memory only: no
+    retained record is read and nothing is reconciled. *)
+
+type inventory_issue = {
+  issue_path : string;
+  issue_owner : Lane_addon_retained_binding.retained_owner;
+  issue_terminal : bool;
+  issue_reason : Lane_addon_retained_binding.retained_fault_reason;
+}
+
+type inventory = { instances : inventory_instance list; issues : inventory_issue list }
+
+val read_retained_bindings :
+  Lane_addon_instance.manager -> (Lane_addon_retained_binding.retained_reading, string) result
+
+val read_retained_binding :
+  Lane_addon_instance.manager -> instance_id:string ->
+  (Lane_addon_retained_binding.retained_reading, string) result
+
+val without_live :
+  Lane_addon_instance.manager -> Lane_addon_retained_binding.retained_reading ->
+  Lane_addon_retained_binding.retained_reading
+
+val historical :
+  Lane_addon_instance.manager -> (Lane_addon_retained_binding.retained_reading, string) result
+
+val inventory_at_root : root:string -> inventory
+
+val inventory_issue_message : inventory_issue -> string
+
+val configuration_application :
+  Lane_addon_instance.manager -> access:Lane_addon_sources.access ->
+  reading:Lane_addon_instance.configuration_reading -> inventory:inventory option ->
+  Lane_addon_config.declaration -> Lane_addon_application.t
+
+val persisted_binding :
+  Lane_addon_instance.manager -> string ->
+  ((string * Yojson.Safe.t) list, Lane_addon_operation.error) result

@@ -57,12 +57,12 @@ let test_a_turn_queued_behind_a_held_permit_ends_as_queue () =
     Eio.Switch.run
     @@ fun sw ->
     Masc_test_deps.init_eio_clock ~sw env;
-    let runtime_snapshot = Runtime.For_testing.snapshot () in
+    let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
     let base_path = Filename.temp_dir "keeper-queue-cap-" "" in
     Config_boot_overrides.reset_for_tests ();
     Keeper_runtime_resolved.reset_for_tests ();
     Eio.Switch.on_release sw (fun () ->
-      Runtime.For_testing.restore runtime_snapshot;
+      Runtime_config_commit.For_testing.restore runtime_snapshot;
       Config_boot_overrides.reset_for_tests ();
       Keeper_runtime_resolved.reset_for_tests ();
       remove base_path);
@@ -133,7 +133,7 @@ provider_call_deadline_sec = %g
         env#clock
         (declared_deadline_s +. Exact_output_fixture.fixture_wait_seconds)
         (fun () ->
-           Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "queue-cap-proof" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+           Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "queue-cap-proof" }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
              ~system_prompt:"Queue cap proof."
              ~runtime_id:"busy.busy-model"
              ~keeper_name:"queue-cap-proof"

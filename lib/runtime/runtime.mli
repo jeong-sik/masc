@@ -1,289 +1,7 @@
-(** Runtime = Provider + Model + Spec(binding).
-
-    runtime→Runtime 전환. runtime 의 routes/runtime_id/tier/profile
-    간접 레이어를 제거하고, binding(provider × model) 하나를 곧 하나의 Runtime
-    으로 본다. 소비자는 Runtime 목록 + default Runtime 을 직접 소비한다.
-    선언 스키마는 {!Runtime_schema}, materialized 값은 {!Runtime_instance} 소유. *)
+(** What the server runs with now: the loaded runtimes, lanes and assignments, and how a route or a Keeper resolves to a runtime. *)
 
 open Runtime_config_error
-open Runtime_schema
 open Runtime_instance
-
-type config_source_revision = private Config_source_revision of string
-type config_commit_order = private Config_commit_order of int64
-
-type config_observation = private
-  { path : string
-  ; source_text : string
-  ; source_revision : config_source_revision
-  }
-
-type config_edit_error =
-  | Config_source_conflict of config_observation
-  | Config_edit_failed of string
-
-type config_durability =
-  | Durable
-  | Durability_unconfirmed of { detail : string }
-
-type config_commit_error =
-  | Config_commit_refused of string
-  | Config_commit_write_failed of Fs_compat.atomic_replace_failure
-(** A refusal happens before replacement; a write failure here also precedes
-    rename. A visible replacement returns a receipt, including uncertain durability. *)
-
-(** What a config commit did to the exact-output registry. *)
-type exact_output_registry_application =
-  | Exact_output_registry_replaced
-      (** A registry built from the committed text was published with the
-          write. *)
-  | Exact_output_registry_unpublished of { reason : string option }
-      (** None is published. [reason] is why the server cannot build one from
-          the committed text, now or at its next boot. [None] leaves nothing to
-          say: the text has no internal job, or this process runs none. *)
-  | Exact_output_registry_kept of
-      { reason : Runtime_exact_output_registry.publication_error }
-      (** The committed text does not rebuild the registry and neither did
-          the file it replaced, so the fault predates the commit. The
-          published registry stays as it was and no longer describes the
-          file, and the file on disk publishes no registry at the next boot.
-          {!exact_output_registry_stale} records it for health until a
-          commit replaces the registry. *)
-
-(** The registry a config commit kept because neither the committed text nor
-    the file it replaced rebuilds one. It keeps serving, but the file on disk
-    publishes no registry at the next boot. *)
-type exact_output_registry_stale =
-  { stale_reason : Runtime_exact_output_registry.publication_error
-  ; stale_since_commit : config_commit_order
-        (** The first commit that kept it; later kept commits do not move it. *)
-  }
-
-type config_commit_receipt = private
-  { observation : config_observation
-  ; durability : config_durability
-  ; order : config_commit_order
-  ; lock_warnings : config_lock_warning list
-  ; exact_output_registry : exact_output_registry_application
-  }
-
-and config_lock_warning =
-  | Config_lock_release_unconfirmed of string
-
-type keeper_assignment_state =
-  | Assignment_missing
-  | Assignment_present of string
-
-type keeper_assignment_revision =
-  | Runtime_config_missing
-  | Runtime_config_present of
-      { source_revision : config_source_revision
-      ; assignment : keeper_assignment_state
-      }
-
-type keeper_assignment_write =
-  | Assignment_unchanged of keeper_assignment_revision
-  | Assignment_committed of
-      { receipt : config_commit_receipt
-      ; revision : keeper_assignment_revision
-      }
-
-(** What a Keeper's removal did with the SSH endpoint its declaration named. *)
-type keeper_endpoint_removal =
-  | Keeper_endpoint_not_named  (** The caller named no endpoint. *)
-  | Keeper_endpoint_undeclared of string
-      (** The registry has no such name, or there is no runtime.toml: a
-          repeated removal finds the endpoint already gone. *)
-  | Keeper_endpoint_removed of string
-      (** The endpoint's [\[exec.ssh.endpoints.<name>\]] table went in the
-          same source commit. *)
-  | Keeper_endpoint_kept of
-      { endpoint : string
-      ; reason : Runtime_config_text.own_endpoint_kept
-      }
-  | Keeper_endpoint_not_released of
-      { endpoint : string
-      ; detail : string
-      }
-      (** The entry could leave, and [release_endpoint] answered [Error]
-          with this text. The entry stays in the registry. *)
-
-type keeper_removal =
-  { assignment_write : keeper_assignment_write
-  ; endpoint_removal : keeper_endpoint_removal
-  }
-
-val keeper_endpoint_removal_to_string : keeper_endpoint_removal -> string
-
-type keeper_assignment_transaction
-
-type 'a config_lock_receipt = private
-  { value : 'a
-  ; warnings : config_lock_warning list
-  }
-
-val config_source_revision_of_text : string -> config_source_revision
-(** Pure identity of the source text, independent of its storage path. *)
-
-val config_observation : path:string -> string -> config_observation
-(** Pure source identity used inside callers' locked config edits. *)
-
-val config_source_revision_to_string : config_source_revision -> string
-val config_commit_order_to_string : config_commit_order -> string
-val compare_config_commit_order : config_commit_order -> config_commit_order -> int
-val config_lock_warning_code : config_lock_warning -> string
-(** The [code] the wire names the warning by. *)
-
-val config_lock_warning_to_yojson : config_lock_warning -> Yojson.Safe.t
-
-val config_lock_warning_of_yojson : Yojson.Safe.t -> (config_lock_warning, string) result
-(** Reads what {!config_lock_warning_to_yojson} writes; an unknown code or a
-    blank detail is an error. *)
-
-(** The [commit] object of the server's answer to a runtime.toml save: the
-    commit's identity, durability and lock warnings, without the
-    configuration text. *)
-module Config_commit_wire : sig
-  type t = private
-    { source_revision : config_source_revision
-    ; order : config_commit_order
-    ; durability : config_durability
-    ; lock_warnings : config_lock_warning list
-    }
-
-  val of_receipt : config_commit_receipt -> t
-
-  val attach_lock_warnings : config_lock_warning list -> t -> t
-  (** Appends the warnings the lock reported after the commit returned. *)
-
-  val to_yojson : t -> Yojson.Safe.t
-
-  val of_yojson : Yojson.Safe.t -> (t, string) result
-  (** Reads exactly what {!to_yojson} writes. A missing, repeated or unknown
-      field, a revision that is not lowercase SHA-256 hex, an order that is
-      not a positive decimal int64, a durable commit with a detail, an
-      unconfirmed one with a blank detail, or a warning {!config_lock_warning_of_yojson}
-      refuses is an error. *)
-end
-
-val config_commit_receipt_to_yojson : config_commit_receipt -> Yojson.Safe.t
-(** [Config_commit_wire.(to_yojson (of_receipt receipt))]. Unconfirmed
-    durability retains its original detail. *)
-val exact_output_registry_application_to_string : exact_output_registry_application -> string
-(** One English line for a log or a warning. *)
-
-val exact_output_registry_application_to_yojson :
-  exact_output_registry_application -> Yojson.Safe.t
-(** Registry application is independent of the file's commit/durability. *)
-val keeper_assignment_revision_to_yojson : keeper_assignment_revision -> Yojson.Safe.t
-val keeper_assignment_revision_of_yojson :
-  Yojson.Safe.t -> (keeper_assignment_revision, string) result
-
-val with_keeper_assignment_transaction :
-  ?runtime_config_path:string ->
-  keeper_name:string ->
-  (keeper_assignment_transaction -> 'a) ->
-  ('a config_lock_receipt, string) result
-(** Hold the process-wide and durable [runtime.toml] locks while observing and
-    acting on one Keeper assignment. Callers that also hold a Keeper manifest
-    lock must always acquire that manifest lock first. An unresolved journal
-    rejects the callback before it observes or mutates the assignment. *)
-
-val keeper_assignment_revision :
-  keeper_assignment_transaction -> keeper_assignment_revision
-
-val keeper_assignment_orders : keeper_assignment_transaction -> string list
-(** The orders the file declares, which is what an assignment can name. *)
-
-val keeper_assignment_transaction_path : keeper_assignment_transaction -> string option
-
-val commit_keeper_assignment :
-  ?egress_allow:string list ->
-  keeper_assignment_transaction ->
-  runtime_id:string option ->
-  (keeper_assignment_write, string) result
-(** Compose the assignment and optional egress allowlist into one source
-    commit. [runtime_id=Some name] puts the Keeper on the order the file calls
-    [name]; a change to a name no order has is refused. [runtime_id=None]
-    clears the assignment; omitted [egress_allow] preserves the allowlist. The
-    receipt describes the final source revision.
-    [Assignment_unchanged] means neither setting changed the source bytes. *)
-
-val restore_keeper_assignment_transaction :
-  keeper_assignment_transaction -> (keeper_assignment_write, string) result
-(** Restore the exact [runtime.toml] source bytes captured when the
-    transaction began. The caller must still be inside the transaction
-    callback, so no other admitted runtime writer can interleave. *)
-
-val commit_keeper_removal :
-  own_endpoint:string option ->
-  release_endpoint:
-    (Exec_ssh_endpoint.t -> remaining:Exec_ssh_endpoint.t list -> (unit, string) result) ->
-  keeper_assignment_transaction -> (keeper_removal, string) result
-(** Remove this exact Keeper's runtime assignment and egress override in one
-    source commit, preserving other Keepers' settings. [own_endpoint] is the
-    SSH endpoint the Keeper's declaration names and no other Keeper's does;
-    its registry table goes in the same commit when the registry declares it
-    [private_home = true] under the only name for its account, and stays
-    otherwise. [None] leaves the registry as it is. That no other Keeper
-    names the endpoint is the caller's claim and is not checked here: the
-    registry does not hold declarations.
-
-    [release_endpoint] is called with an entry that is about to leave and
-    the entries that stay, before the commit and inside the caller's lock.
-    It is where the caller lets go of what only that entry used. The text
-    without the entry is validated first, so a text the commit would refuse
-    costs nothing. On [Error] the entry stays and the rest of the removal
-    goes on: an entry never leaves the registry with its release undone, and
-    a release that cannot be done does not hold the Keeper's removal back.
-    It is not called when no entry leaves. *)
-
-val observe_keeper_assignment :
-  ?runtime_config_path:string ->
-  keeper_name:string ->
-  unit ->
-  (keeper_assignment_revision config_lock_receipt, string) result
-
-module Assignment_for_testing : sig
-  val commit_with_replace_file :
-    replace_file:
-      (string ->
-       string ->
-       (unit, Fs_compat.atomic_replace_failure) result) ->
-    keeper_assignment_transaction ->
-    runtime_id:string option ->
-    (keeper_assignment_write, string) result
-
-  val restore_with_replace_file :
-    replace_file:
-      (string ->
-       string ->
-       (unit, Fs_compat.atomic_replace_failure) result) ->
-    keeper_assignment_transaction ->
-    (keeper_assignment_write, string) result
-end
-
-val load_list :
-  config_path:string
-  -> ( t list
-       * t
-       * (string * string) list
-       * Runtime_schema.media_overrides
-       * Runtime_lane.t list
-     , load_failure )
-     result
-(** [load_list ~config_path] parses runtime.toml into [(runtimes, default,
-    keeper_assignments, media_overrides, lanes)].
-    Fails ([Error]) if
-    [\[runtime\].default] is missing, if it, [\[runtime\].spare] or any
-    [\[runtime.assignments\]] target names no order, or if the runtime a step
-    calls could not be built (no silent fallback for a typo'd name). *)
-
-(** The runtimes of a typed configuration, materialized and validated as
-    {!load_list} does those of a file. Nothing is published: the global
-    runtime list does not change. *)
-val runtimes_of_config : config -> (t list, load_failure) result
-
 
 (** {1 Lazy default runtime singleton}
 
@@ -296,7 +14,7 @@ val init_default : config_path:string -> (unit, string) result
     account, a step or a job that cannot run. A server comes up past those
     ({!init_default_degraded_observation}). *)
 
-val init_default_degraded_observation : config_observation -> (unit, string) result
+val init_default_degraded_observation : Runtime_config_projection.config_observation -> (unit, string) result
 (** Server bootstrap entry point. The server goes past the accounts, the steps
     and the jobs that cannot run, and {!startup_report_to_yojson} names them.
     What the rest of the file cannot do without is refused.
@@ -308,108 +26,11 @@ val init_default_degraded_report : config_path:string -> (unit, string) result
 (** {!init_default_degraded_observation} of a file it reads itself. Tests start
     with it. *)
 
-val exact_output_targets
-  :  t list
-  -> (Agent_core.Exact_output.declared_target list, Runtime_account_access.refusal) result
-(** The exact-output slots of [runtimes]: every HTTP binding, carried whole with
-    its resolved credential and its [exact-body-timeout-s]. The credential
-    leaves the seal of the runtime table here, so a process that
-    {!Runtime_account_access.authorize_api} refuses gets the refusal and no
-    slot (plan D4). A binding whose
-    runtime.toml states the five reads {!Runtime_exact_reads.parse} requires
-    also declares its model: those reads as stated, laid over the
-    capabilities its Keeper turns run on. The declaration answers where the
-    catalog has no row for the model.
-    Official-client runtimes do no exact output and are left out. *)
-
-type exact_output_catalog =
-  { catalog_input : Agent_core.Exact_output.resolver_catalog_input
-  ; catalog_cli_runtime_ids : string list
-        (** {!exact_output_cli_runtime_ids} of the runtimes that are on. *)
-  ; catalog_description : string  (** A phrase naming it for the publication log. *)
-  ; catalog_exact_slots : exact_slot_degradation
-        (** What rule 3 leaves out of this build: the gap slots, which are not
-            targets, and the lanes left empty, which the registry does not
-            require. A lane is left empty when every slot is a gap or names a
-            binding in [catalog_turned_off_ids]. The same function
-            [set_loaded] records for the startup report. *)
-  ; catalog_turned_off_ids : string list
-        (** {!turned_off_ids}, as this build was judged with them: a rejected
-            slot naming one is dropped, not refused. *)
-  }
-
-val exact_output_resolver_catalog :
-  turned_off_ids:string list ->
-  exact_output_lane_decls:Runtime_schema.exact_output_lane_decl list ->
-  t list ->
-  (exact_output_catalog, Runtime_account_access.refusal) result
-(** The catalog an exact-output resolver snapshot for [runtimes] is built from.
-    It is the embedded catalog with {!exact_output_targets} as its targets,
-    less every slot rule 3 leaves out for [exact_output_lane_decls] and every
-    runtime in [turned_off_ids]. The
-    refusal is the one {!exact_output_targets} returns. Boot, every config
-    commit, the save preview
-    and the on-disk rebuild check read this one derivation, and pass
-    [catalog_exact_slots.emptied_lane_ids] as the lanes excused from the
-    required set. *)
-
-val report_exact_output_registry
-  :  turned_off_ids:string list
-  -> gaps:exact_slot_body_deadline_gap list
-  -> Runtime_exact_output_registry.t
-  -> unit
-(** Log what [registry] left out: targets whose binding has no catalog row,
-    rejected lane slots (a slot rule 3 left out is counted, not named again),
-    [verifier_exact] slots that cannot judge, and the optional lanes with
-    nothing admitted. A rejected slot's rule-3 gap is read from [gaps] and
-    whether it is turned off from [turned_off_ids], both the ones [registry]
-    was built from.
-    Boot runs it after publishing and
-    every config commit that replaces the registry runs it when what it
-    reports changed (a kept registry's rejected slots are listed without a
-    reason, because it was built from an earlier text). The rule-3 slots
-    and lanes themselves are named by {!warn_exact_slot_degradation}. *)
-
-val rejected_exact_slot_refusals
-  :  turned_off_ids:string list
-  -> gaps:exact_slot_body_deadline_gap list
-  -> Runtime_exact_output_registry.rejected_slot list
-  -> string list
-(** One sentence per slot that a publication goes without: its lane, position
-    and id, and why it is left out. They are the words {!report_exact_output_registry} logs. A slot
-    in {!turned_off_ids} has no sentence: it is
-    dropped, not refused (RFC exact-lane-walks-one-slot-list §3.2 Q5). A slot
-    in [gaps] gets the sentence {!warn_exact_slot_degradation} logs for it.
-    [turned_off_ids] and [gaps] are the ones the registry was built from. The deployment preflight refuses a
-    runtime.toml with these, after it has refused any rule-3 gap with
-    {!exact_slot_degradation}'s own list, so there a rule-3 slot does not
-    reach this function. *)
-
-val warn_exact_slot_degradation : exact_slot_degradation -> unit
-(** One WARN per exact slot rule 3 leaves out and one per lane left empty.
-    Boot logs it before publishing, so it is said even when the registry
-    cannot be published. A config commit logs it after the write: a save
-    refuses only the gaps it adds, so the text it commits can keep gaps the
-    file already had. *)
-
-val load_exact_output_resolver_snapshot :
-  Agent_core.Exact_output.resolver_catalog_input ->
-  ( Agent_core.Exact_output.resolver_snapshot
-  , Agent_core.Exact_output.resolver_snapshot_error )
-  result
-(** Build a resolver snapshot from [catalog], excluding targets whose provider
-    or model has no catalog row. *)
-
 val exact_output_runtime_observations :
   t list ->
   (string * Runtime_exact_output_registry.runtime_observation) list
 (** Frozen observations for CLI slots and the HTTP targets built from
     these runtimes. *)
-
-val exact_output_cli_runtime_ids : t list -> string list
-(** The runtimes an exact lane calls as CLI slots
-    ({!Runtime_schema.exact_slot_kind_of_api_format}): the ids a registry
-    publication admits as written rather than as catalog targets. *)
 
 val publish_exact_output_registry :
   ?runtime_observations:(string * Runtime_exact_output_registry.runtime_observation) list ->
@@ -425,37 +46,13 @@ val publish_exact_output_registry :
     slots); that validation happens
     before the global publication changes. *)
 
-module For_testing : sig
-  type snapshot
-
-  val snapshot : unit -> snapshot
-  val restore : snapshot -> unit
-  (** Capture/restore the entire atomic loaded state, including media reader
-      declarations and their unpublished/published distinction, and the
-      credential refusal table ({!Runtime_credential_refusal}). That table is
-      keyed by credential, so every case on one fixture credential shares it. *)
-
-  val with_config_lock_with_journal_sync_parent :
-    sync_parent:(string -> unit) -> runtime_config_path:string ->
-    (unit -> unit) -> (unit, string) result
-  (** Production writer admission with an injected journal-parent sync. *)
-
-  val save_config_text_with_sync_parent :
-    ?runtime_config_path:string ->
-    sync_parent:(string -> unit) ->
-    string ->
-    (config_commit_receipt, string) result
-  (** Production-equivalent runtime config replacement with an injected
-      parent-directory sync operation. *)
-
-end
-
 val is_multi_account : unit -> bool
 (** Whether {!Runtime_account_access} published multi-account mode. In
     multi-account mode, Keeper/Runtime lookup reads the person side-table and
     authorization log rather than operator runtime tables or default routes. *)
 
 val get_default_runtime : unit -> t option
+
 val get_runtimes : unit -> t list
 
 val host_admission_capacity : Llm_provider.Provider_config.Admission_account.t -> int option
@@ -483,9 +80,10 @@ val get_default_route_and_runtimes : unit -> string option * t option * t list
 (** The configured default route, its entry runtime and the runtime list from
     one read of the loaded state. [None] means no default is initialized, or
     the process is in multi-account mode where default fallback is disabled. *)
+
 val get_runtime_ids : unit -> string list
 
-val exact_output_registry_stale : unit -> exact_output_registry_stale option
+val exact_output_registry_stale : unit -> Runtime_config_projection.exact_output_registry_stale option
 (** [Some] from a config commit that kept the exact-output registry until a
     commit replaces it, leaves none published, or boot publishes one. The
     startup report lists it as [exact_output_registry_stale] and names
@@ -493,11 +91,6 @@ val exact_output_registry_stale : unit -> exact_output_registry_stale option
 
 val exact_slot_degradation : unit -> exact_slot_degradation
 (** The gaps of the loaded file and the lanes they empty. *)
-
-val exact_slot_lacks_body_deadline : t -> bool
-(** Whether this runtime, named as an HTTP slot of an exact-output lane, is a
-    rule-3 gap: a configured HTTP runtime whose provider declares no
-    [exact-body-timeout-s]. *)
 
 val exact_slot_body_deadline_gaps : unit -> exact_slot_body_deadline_gap list
 (** The exact slots the loaded file declares on a provider without
@@ -571,7 +164,7 @@ type dashboard_runtime_resolved_snapshot =
   ; rs_assignments : (string * string) list
   ; rs_lanes : Runtime_lane.t list
   ; rs_config_path : string option
-  ; rs_source : (config_source_revision * Runtime_schema.config) option
+  ; rs_source : (Runtime_config_projection.config_source_revision * Runtime_schema.config) option
       (** The configuration as the file writes it, with the revision of the
           text it was read from. [None] before one is loaded. *)
   ; rs_order_refusals : Runtime_config_error.order_refusal list
@@ -589,101 +182,11 @@ type keeper_dispatch_snapshot
     from one loaded-state read. Unrelated config edits do not change it. *)
 
 val keeper_dispatch_snapshot : keeper_name:string -> keeper_dispatch_snapshot
+
 val same_keeper_dispatch :
   keeper_dispatch_snapshot -> keeper_dispatch_snapshot -> bool
 (** Unchanged bindings retain their candidate cells across catalog reloads.
     A reassignment, lane edit, removal or binding replacement differs. *)
-
-(** The exact-output lanes, one [\[runtime.exact_output_lanes.<id>\]] table
-    each. They are {!Standalone_lane.t}, whose [all], [to_id] and [of_id] list
-    and spell them; the equation keeps [Runtime.Librarian] and the other
-    constructor paths. [Verifier] is the single selector for completion
-    judgement calls. *)
-type exact_lane = Standalone_lane.t =
-  | Librarian
-  | Hitl_auto_judge
-  | Board_attention
-  | Verifier
-  | Candle_appraiser
-      (** Appraises the grade, Task relations and Keeper contribution weights of a confirmed Candle payout. *)
-  | Librarian_memory
-      (** The lane the Librarian asks through for Memory changes
-          ({!Librarian_memory_lane}). Not the working-context pass's
-          [librarian_exact]. *)
-  | Workspace_memory_curator
-      (** The lane the World Memory curator asks through. Declaring
-          [librarian_memory] does not start the curator. *)
-
-val verifier_runtime_admission : t -> (unit, string) result
-(** The one answer to "can this runtime judge a completion review?", used by
-    lane resolution, readiness, dispatch and the runtime-file writer.
-
-    A verifier candidate must take MASC's tools and run without its own,
-    which every execution owner can. So what can fail is the model: an
-    official client's must have [tools-support]. An Agent Core binding must take inline tools and a system
-    prompt, because the review is dispatched with required tools and the managed
-    verification.system prompt: without either, the dispatch is refused one
-    attempt later by [Keeper_required_tools] or by AGENT_CORE's
-    [Unsupported_system_prompt] (#37382). *)
-
-val verifier_cli_slot_admission : runtime_id:string -> (unit, string) result
-(** Admit the exact official-client binding with required tool support, without
-    expanding any same-named Keeper lane. Lane-only IDs, Agent Core runtimes,
-    and clients whose model takes no tools are refused. *)
-
-type verifier_slot_rejection =
-  { position : int
-  ; slot_id : string
-  ; detail : string
-  }
-(** One declared [verifier_exact] slot the lane cannot judge through.
-    [position] counts from 1 along the lane's [slots], so it names the same
-    line of runtime.toml as the registry's own rejected-slot report. *)
-
-type verifier_exact_lane_slots =
-  { admitted_slots : (string * Types_core.verifier_slot_kind) list
-        (** The slots that can judge, with their kind, in declared order. *)
-  ; slot_rejections : verifier_slot_rejection list
-  }
-
-val verifier_slot_rejection_to_string : verifier_slot_rejection -> string
-
-val verifier_catalog_slot_admission : runtime_id:string -> (unit, string) result
-(** {!verifier_runtime_admission} for an id written in [verifier_exact.slots].
-    Judgement dispatches that id alone, so it must name a configured runtime;
-    whether the same id is also an exact-output target is the registry's
-    question, not this one. *)
-
-val verifier_exact_lane_admission
-  :  declared:Runtime_schema.exact_output_lane_decl
-  -> registry_slots:Runtime_exact_output_registry.lane_slot list
-  -> verifier_exact_lane_slots
-(** Split one declared lane into the ids that can judge, in declared order,
-    and the ones that cannot, numbering positions from the declaration so a
-    rejected sibling does not shift them. A slot absent from [registry_slots]
-    is skipped rather than rejected again: publication already reports it,
-    with a cause this module cannot see. *)
-
-val verifier_exact_lane_resolution : unit -> (verifier_exact_lane_slots, string) result
-(** {!verifier_exact_lane_admission} applied to the published lane. The
-    registry carries the ids verbatim because only this module holds the
-    runtime table that answers admission. *)
-
-val verifier_exact_lane_slots : unit -> ((string * Types_core.verifier_slot_kind) list, string) result
-(** Acquire slot ids with their immutable admission kind, in the lane's one
-    declared order — the single provider-selection SSOT for
-    completion-authority judgement calls. [Error] names why the lane cannot
-    judge (registry not published, lane unconfigured, or every declared slot
-    rejected); there is no fallback to another route. New acquisitions remain
-    fenced during publication. The acquired kind survives later activity or
-    declaration changes; it does not freeze the runtime execution binding. *)
-
-val verifier_exact_slot_admission : candidate_kind:Types_core.verifier_slot_kind -> runtime_id:string -> (unit, string) result
-(** Validate one configured direct slot. A declared CLI slot retains its
-    execution-kind constraint, including when the lane is off. New implicit
-    reviews acquire the lane through [verifier_exact_lane_slots] first; this
-    candidate check does not revoke an already acquired review when activity
-    changes. Explicit single-runtime overrides remain independent of lane activity. *)
 
 val media_overrides : unit -> Runtime_schema.media_overrides
 (** Optional [\[runtime.media\]] overrides ([vision_reader], [image_generator]).
@@ -810,14 +313,15 @@ val reasoning_effort_of_runtime_id : string -> Llm_provider.Reasoning_effort.t o
     {!Runtime_inference.resolve_reasoning_effort}. *)
 
 val context_rollover_threshold_of_runtime_id : string -> float option
+
 val tail_window_messages_of_runtime_id : string -> int option
+
 val compaction_keep_ratio_of_runtime_id : string -> float option
 
 val agent_compaction_threshold_of_runtime_id : string -> float option
 (** Per-model [agent-compaction-threshold] from runtime.toml, or [None] when
     unset or the runtime id is unknown. The ACP Keeper passes it, times the
     lane's limit, to the host it starts. *)
-
 
 val quota_scope_of_runtime_id : string -> Runtime_quota_window.scope option
 (** Non-secret quota-scope identity of the runtime's provider
@@ -861,277 +365,95 @@ val get_default_runtime_id : unit -> string
     recoverable condition. Callers must invoke this at runtime, never as a
     module-level [let] binding (would crash config-less test binaries). *)
 
-val config_path : unit -> string option
-(** Path to the runtime config TOML, or [None] if unresolved. Delegates to
-    [Config_dir_resolver]. *)
-
-val runtime_config_path_missing_message : string
-(** The one spelling of "no runtime config path resolves", shared by both
-    error producers and the dashboard route that maps it to 404. Consumers
-    that need to BRANCH on the condition use {!config_path} (or the typed
-    results) rather than matching this sentence. *)
-
-val load_config_observation :
-  ?runtime_config_path:string -> unit -> (config_observation, string) result
-(** Load one immutable runtime.toml observation, including its exact source
-    revision. *)
-
-val save_config_text :
-  ?runtime_config_path:string -> string -> (config_commit_receipt, string) result
-(** Validate raw runtime.toml and prepare its exact-output replacement without
-    changing the active registry: a resolver snapshot built from the catalog
-    {!exact_output_resolver_catalog} names for the runtimes this text loads,
-    with every lane admitted against it, so a changed binding field such as
-    [exact-body-timeout-s] is what the replacement carries. A text the
-    registry cannot be rebuilt from is refused before the write when the file
-    it replaces rebuilds; when that file does not either, the write goes
-    through, the published registry is kept, and the receipt carries
-    [Exact_output_registry_kept]. The writer then reserves that exact base and
-    atomically replaces the file. A failure
-    before rename leaves the published registry and runtime cache unchanged.
-    Once rename is visible, the prepared immutable registry and runtime cache
-    are synchronously converged even when parent-directory fsync fails; that
-    durability-uncertain case returns an [Ok] receipt carrying
-    [Durability_unconfirmed], because the replacement is already visible. A
-    fully durable replacement returns an [Ok] receipt carrying [Durable]. While
-    no registry is published, the same write-stage rules apply to the runtime
-    cache, and a server then builds its first registry from the committed text
-    ({!install_first_registry}).
-
-    The first text that loads ends the wait of a server whose boot had none it
-    could use ({!enter_setup_required}).
-
-    Refused when the text leaves a Fusion preset seat, enabled or not, on a
-    name no order of the text has, unless that seat (same preset, kind and
-    trimmed name) was already so in the file on disk: every run of the preset
-    would fail there with [unknown_route]. So removing or renaming an order here
-    is refused while a seat names it. *)
-
-type key_files =
-  | Are_here  (** An account whose key file is missing refuses the save. *)
-  | May_follow
-      (** It does not: the account answers nothing until its file arrives, as
-          when the file goes away after a save. *)
-
-val save_config_text_if_current :
-  ?runtime_config_path:string ->
-  ?key_files:key_files ->
-  expected_source_path:string ->
-  expected_source_revision:string ->
-  string ->
-  (config_commit_receipt, config_edit_error) result
-(** Save an editor's complete source only if its observed path and lowercase
-    SHA-256 revision still identify the file. Read, comparison and commit share the config
-    write lock. A conflict returns the current immutable observation without
-    writing the file or changing runtime/registry state. A matching revision
-    uses {!save_config_text}'s validation, durability and application contract.
-    [key_files] is {!Are_here} when left out.
-    Invalid revisions and read/validation/write failures are [Config_edit_failed]. *)
-
-type models_edit =
-  { receipt : config_commit_receipt
-  ; undo : Runtime_models_edit.change list option
-    (** The changes that take this one back, and that a save right after it
-        accepts. [None] when there are none: the file lost a setting no change
-        can write, or a step this server refuses to write. *)
-  ; comments_lost : bool
-    (** A comment inside what was rewritten is gone, and [undo] does not bring
-        it back. *)
-  ; unapplied : string list
-    (** What the file says and the running exact-output registry does not
-        follow, in words. *)
-  ; before : Runtime_schema.config
-  ; after : Runtime_schema.config  (** The settings as the file now says them. *)
-  }
-
-type models_edit_error =
-  | Models_refused of Runtime_models_edit.refusal list
-      (** Nothing was written. Each refusal names the place at fault. *)
-  | Models_source_conflict of config_observation
-      (** The file is no longer the revision the changes were made on. *)
-  | Models_edit_failed of string
-
-val edit_models :
-  ?replace_file:(string -> string -> (unit, Fs_compat.atomic_replace_failure) result) ->
-  ?runtime_config_path:string ->
-  expected_source_revision:string ->
-  Runtime_models_edit.change list ->
-  (models_edit, models_edit_error) result
-(** Make every change or none, and commit the text as {!save_config_text}
-    does. Read, comparison and commit share the config write lock. No change
-    at all loads the file as it is now, so an edit made by hand takes effect.
-    [replace_file] is as in {!commit_config_text_locked}. A caller learns from
-    it whether the file was replaced, also when this raises. *)
-
-val connect_accounts :
-  ?runtime_config_path:string ->
-  expected_source_revision:string ->
-  (Runtime_schema.config ->
-  (Runtime_models_edit.connection, Runtime_models_edit.refusal list) result)
-  list ->
-  Runtime_models_edit.change list ->
-  (models_edit * Runtime_schema.provider list, models_edit_error) result
-(** {!edit_models} with accounts the file does not have, which it connects
-    before the changes and answers with. Each is made from the settings read
-    under the lock, so its name is free there. *)
-
-type asked_step =
-  { account : string  (** The account the step calls first. *)
-  ; runtime : t  (** Of that call alone, to ask it once. *)
-  ; in_use : t list
-    (** The loaded runtimes by which the orders, the jobs and the media seats
-        of the file call the account for the same step. An order with a window
-        of its own calls it by another id than the step alone has, and keeps
-        its own mark of what the account last did. *)
-  }
-
-type unasked_step =
-  | Cannot_be_asked of Runtime_models_edit.refusal list
-  | Account_unread of
-      { account : string
-      ; why : Runtime_account_fault.unread
-      }  (** Nothing can call the account. *)
-
-val runtime_of_step :
-  content:string ->
-  Runtime_schema.config ->
-  Runtime_schema.order_step ->
-  (asked_step, unasked_step) result
-(** What it takes to ask a step. The file, [content] and what the loader reads
-    of it, need not hold the step; nothing is written or published. *)
-
-(** How a server makes the exact-output registry while none is published, as
-    after a boot with a file it could build none from. Each says in [Error] why
-    there can be none. *)
-type first_registry =
-  { left_out :
-      runtimes:t list
-      -> turned_off_ids:string list
-      -> lanes:Runtime_schema.exact_output_lane_decl list
-      -> (string list, string) result
-    (** The slots a registry built from these would go without, in words. It
-        publishes nothing: {!preview_config_text} asks it. *)
-  ; publish : unit -> (unit, string) result
-    (** Build one from the loaded text and publish it. A commit runs it under
-        the config write lock, once its text is loaded. *)
-  }
-
-val install_first_registry : first_registry -> unit
-(** A process that installs none runs no internal job, and its commits leave the
-    registry unpublished. *)
-
-val install_config_commit_observer : (runtime_config_path:string -> unit) -> unit
-(** Install the process-wide observer every {!commit_config_text_locked}
-    call reports to after its attempt, however it ends (RFC-0480 §3.4). The
-    observer runs under the config write lock: it must not yield and must not
-    raise. Only a process that installs one reports; a CLI or a TUI that
-    commits in its own process reports nothing. *)
-
-val add_config_commit_observer : (runtime_config_path:string -> unit) -> unit
-(** Register an additional observer notified after every
-    {!commit_config_text_locked} attempt, alongside the observer installed by
-    {!install_config_commit_observer}. Must not yield; exceptions other than
-    cancellation are logged and do not prevent subsequent observers from
-    running. *)
-
-val commit_config_text_locked :
-  ?replace_file:(string -> string -> (unit, Fs_compat.atomic_replace_failure) result) ->
-  runtime_config_path:string ->
-  string ->
-  (config_commit_receipt, config_commit_error) result
-(** Validate and commit runtime.toml, then republish the live runtime
-    registry, for a caller that already holds the config write lock:
-    {!with_config_lock} took the durable lock and resolved the keeper
-    journal. Everything else is {!save_config_text}'s -- the same validation,
-    the same atomic replace, the same receipt. Callers outside the lock use
-    {!save_config_text}; replacing the file without this commit leaves the
-    published registry at its previous snapshot until the next restart. *)
-
-val edit_config_text :
-  ?runtime_config_path:string ->
-  (string -> string) ->
-  (config_commit_receipt, string) result
-(** Read runtime.toml, hand its text to [edit], and commit what comes back --
-    all three inside the config write lock, so a write that lands between the
-    read and the commit cannot be silently overwritten. Everything after the
-    edit is {!save_config_text}'s: the same validation, the same atomic
-    replace, the same receipt. Use this rather than loading the file and
-    calling {!save_config_text}, which leaves that gap open. An [Error]
-    leaves runtime.toml as it was: a replacement that became visible answers
-    [Ok], with [Durability_unconfirmed] when its durability is not confirmed.
-    The account additions answer such an [Error] as a refusal that wrote
-    nothing. *)
-
-type config_edit =
-  | Config_text_unchanged of
-      { observation : config_observation
-      ; lock_warnings : config_lock_warning list
-      }
-      (** The edit returned the text already stored. The lock warnings are
-          the ones a commit's receipt would have carried. *)
-  | Config_text_committed of config_commit_receipt
-
-val edit_config_text_if_changed :
-  ?runtime_config_path:string ->
-  (string -> (string, string) result) ->
-  (config_edit, string) result
-(** {!edit_config_text}, except that an edit returning the stored text
-    commits nothing: no write, no publication and no
-    [runtime_config_changed]. The comparison is made under the same write
-    lock as the read. An edit that answers [Error] commits nothing and its
-    message is the result. *)
-
-val validate_config_text :
-  ?runtime_config_path:string ->
-  ?called:string ->
-  ?key_files:key_files ->
-  string ->
-  (unit, string) result
-(** Run the raw runtime.toml save precondition — TOML parse, ordered Skill
-    source validation, config materialization, dispatch-cap validation, the
-    [\[fusion\]] section, the Fusion seats {!save_config_text} judges, and
-    the exact-output registry replacement it prepares —
-    without writing or mutating the active
-    registry. Preview endpoints call
-    this so [can_save] reflects the same rejection {!save_config_text}
-    enforces. Returns [Ok ()] when the text would be accepted for save;
-    [Error msg] with the reason otherwise. The reason names the file as
-    [called], its path when left out: an HTTP answer carries no path.
-    [key_files] is {!Are_here} when left out. *)
-
-val fusion_seats_on_no_order : string -> (string list, string) result
-(** What is wrong with each Fusion seat of a runtime.toml text that names no
-    order of it, one message a seat, whether or not [\[fusion\]] is on. Every
-    run of its preset fails there. A save judges only the seats it adds, so
-    {!validate_config_text} takes a text whose seats were broken on disk
-    already. *)
-
-val preview_config_text :
-  ?runtime_config_path:string -> string -> (string list, string) result
-(** Run the same save precondition as {!validate_config_text}. On success,
-    say in words which exact-output slots the save would leave out, or why the
-    internal jobs would not follow the text. The preview never writes or
-    publishes. *)
-
 val enter_setup_required : reason:Runtime_startup_state.reason -> unit -> unit
 (** Clear model dispatch state after startup configuration failure. Owner and
     workspace readiness are managed independently by server bootstrap. *)
 
-val with_config_lock : runtime_config_path:string -> (unit -> ('a, string) result) -> ('a, string) result
-(** Serialize an owner configuration activation with the existing file writers.
-    Reject an unresolved configuration journal before invoking the action.
-    The action must not recursively invoke a config writer. *)
+val skills_table : string
 
-val with_config_lock_observed : runtime_config_path:string -> (unit -> 'a) ->
-  ('a config_lock_receipt, string) result
-(** The same writer admission, retaining completed action values and lock-release
-    warnings separately. The action must not recursively invoke a config writer. *)
-val attach_lock_warnings : config_lock_warning list -> config_commit_receipt -> config_commit_receipt
-(** Attach the owning lock's observed release warnings to its completed commit. *)
+val exact_output_registry_stale_ref : Runtime_config_projection.exact_output_registry_stale option Atomic.t
+(** What {!exact_output_registry_stale} reads. {!Runtime_exact_output_publication}
+    sets it for each commit, under the config write lock, and
+    {!publish_exact_output_registry} clears it. *)
 
-val with_manifest_config_lock :
-  runtime_config_path:string -> manifest_path:string ->
-  (unit -> ('a, string) result) -> ('a, string) result
-(** Manifest-only mutations use the same manifest-then-runtime lock order as
-    composite Keeper configuration writes. The action must not reacquire either
-    lock. Both locks cover the authoritative read and mutation. *)
+module Admission_accounts : Map.S with type key = string
+
+module Person_bindings :
+  Map.S with type key = Authz_types.Provider_account_id.t * Authz_types.Runtime_id.t
+
+type person_runtime_entry =
+  { integration_id : Authz_types.Integration_id.t
+  ; version : int
+  ; runtime : t
+  }
+
+(** The loaded runtime cache is read from arbitrary call sites, including worker
+    domains spawned by the executor pool. Keep all derived runtime.toml values in
+    one immutable record behind one [Atomic.t] so readers never observe a torn
+    refresh or test restore. *)
+type loaded_state =
+  { default_runtime : t option
+  ; default_route : string option
+        (* [\[runtime\].default] as the file writes it: the name of an order.
+           It is the route a keeper with no assignment is resolved by, and
+           [default_runtime] is the runtime that order enters on. *)
+  ; spare_lane_id : string option
+        (* [\[runtime\].spare] as the file writes it, checked to name an order.
+           It is read through [lanes], so the spare walks the order as it is
+           loaded. *)
+  ; runtimes : t Runtime_declaration_index.t
+  ; host_admission_caps : int Admission_accounts.t
+  ; keeper_assignments : (string * string) Runtime_declaration_index.t
+  ; media : Runtime_schema.media_overrides
+  ; lanes : Runtime_lane.t Runtime_declaration_index.t
+  ; browser : Browser_configuration.t option
+  ; machines : Machine_configuration.t option
+  ; media_readers : Runtime_schema.media_reader_decl list option
+  ; lsp_servers : (string * (string * string list)) list
+  ; config_path : string option
+  ; source : (Runtime_config_projection.config_source_revision * Runtime_schema.config) option
+        (* The configuration as the file writes it, with the revision of the
+           text it was read from. *)
+  ; source_config_version : int
+  ; person_bindings : person_runtime_entry Person_bindings.t Atomic.t
+    (* At most one published binding per personal account and runtime.
+       Consecutive configurations share this index so even a first
+       materialization finishing across reload can share its observation.
+       Only an exact binding match can donate one. *)
+  ; materialized : person_runtime_entry Person_bindings.t Atomic.t
+    (* Only this generation writes this map. Late first lookups keep their
+       materialized result even after a newer binding owns [person_bindings]. *)
+  ; exact_slots : exact_slot_degradation
+        (* Exact slots this file declares on a provider without
+           [exact-body-timeout-s], and the lanes they empty. Boot keeps them
+           here instead of refusing the file; the exact-output registry
+           leaves them out and the startup report names them. *)
+  ; turned_off_ids : string list
+        (* [materialized_config.turned_off_ids] of the loaded text. *)
+  ; order_refusals : order_refusal list
+        (* [materialized_config.order_refusals] of the loaded text. *)
+  ; account_faults : Runtime_account_admission.at_fault list
+        (* [materialized_config.account_faults] of the loaded text. *)
+  ; unread : t list
+        (* [materialized_config.unread] of the loaded text. *)
+  ; jobs : Runtime_schema.exact_output_lane_decl list
+  }
+
+val publish_loaded_state : loaded_state -> unit
+(** Replaces the runtimes, orders and settings that this process serves, and
+    wakes those who wait for a change. {!set_loaded} and a test that restores
+    its snapshot call it. *)
+
+val note_config_text_visible : unit -> unit
+
+val set_loaded :
+  observation:Runtime_config_projection.config_observation ->
+  exact_output_lane_decls:Runtime_schema.exact_output_lane_decl list ->
+  Runtime_config_load.materialized_config -> unit
+(** Makes one loaded runtime.toml text the one this process serves. Boot calls
+    it, and {!Runtime_config_commit} once the replaced file is visible, under
+    the config write lock. *)
+
+val binding_observations : include_http:bool -> Runtime_instance.t list -> (string * Runtime_exact_output_registry.runtime_observation) list
+
+val runtime_state : unit -> loaded_state

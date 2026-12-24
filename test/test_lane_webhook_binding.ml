@@ -2,7 +2,6 @@ open Alcotest
 open Masc
 module B = Lane_webhook_binding
 module C = Lane_webhook_config
-module Runtime = Lane_addon_runtime
 let ok = function Ok value -> value | Error message -> fail message
 let bound = function Ok value -> value | Error error -> fail (B.error_to_string error)
 let rec remove path = match (Unix.lstat path).Unix.st_kind with
@@ -486,14 +485,14 @@ let test_personal_http_method_and_csrf () =
    reconcile and the runtime's entries are real. Only the worker is replaced,
    by one that observes nothing and offers no action. The owner is read from
    the run's entry, which reconcile adds before any worker starts. *)
-let idle_worker_backend : Runtime.For_testing.backend =
+let idle_worker_backend : Lane_addon_runtime.For_testing.backend =
   let engine = Lane_addon_lifecycle.Docker_engine "fixture-engine" in
   { start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~package:_ ~binding:_
               ~on_authority ~is_live_instance:_ ~on_created ->
       match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
       | Error detail -> Error (Lane_addon_lifecycle.Worker_failed detail)
       | Ok image ->
-      let connection : Runtime.For_testing.connection =
+      let connection : Lane_addon_runtime.For_testing.connection =
         { browser = None; host = None
         ; await_exit = (fun () -> Eio.Fiber.await_cancel ())
         ; resolved_image = Some image
@@ -528,20 +527,20 @@ let idle_worker_backend : Runtime.For_testing.backend =
 let await clock predicate =
   let rec loop () = if predicate () then () else (Eio.Time.sleep clock 0.001; loop ()) in loop ()
 let live_installations config =
-  Runtime.live_instances ~config |> List.filter_map (fun (instance : Runtime.inventory_instance) ->
-    Option.map (fun (owner : Runtime.configuration_owner) -> owner.id) instance.configuration)
+  Lane_addon_inventory.live_instances ~config |> List.filter_map (fun (instance : Lane_addon_inventory.inventory_instance) ->
+    Option.map (fun (owner : Lane_addon_retained_binding.configuration_owner) -> owner.id) instance.configuration)
 (* Attaches every declaration in [directory]. Reconcile adds a run's entry
    before it returns, so an installation without one was refused, and the
    reply says why. *)
 let attach ~config ~directory installation_id =
-  let reply = Runtime.reconcile_configuration ~config ~directory |> ok in
+  let reply = Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> ok in
   if not (List.mem installation_id (live_installations config)) then
     failf "%s has no attached run; reconcile issues: %s" installation_id
       (Yojson.Safe.to_string (Yojson.Safe.Util.member "issues" reply))
 (* Removes the declarations and waits until their runs are gone, so the test's switch can end. *)
 let detach_all ~clock ~config ~directory =
   Array.iter (fun name -> Sys.remove (Filename.concat directory name)) (Sys.readdir directory);
-  ignore (Runtime.reconcile_configuration ~config ~directory |> ok);
+  ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> ok);
   await clock (fun () -> live_installations config = [])
 let test_installation_http_provision_and_inventory () =
   with_declaration (fun ~base_path ~packages ~directory:_ ~path:_ ~load:_ _ ->
@@ -572,8 +571,8 @@ let test_installation_http_provision_and_inventory () =
                     (Some (Mcp_server.For_testing.create_state ~base_path));
                   Masc_test_deps.with_server_state_ready @@ fun () ->
                   let config = Workspace.default_config base_path in
-                  Runtime.For_testing.reset ();
-                  Runtime.For_testing.with_backend idle_worker_backend @@ fun () ->
+                  Lane_addon_runtime.For_testing.reset ();
+                  Lane_addon_runtime.For_testing.with_backend idle_worker_backend @@ fun () ->
                   attach ~config ~directory "installation";
                   let router = Server_routes_http_routes_lane_webhooks.add_routes (Http_server_eio.Router.create ()) in
                   let key = "synthetic-install-secret-never-echo" in

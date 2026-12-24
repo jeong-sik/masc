@@ -124,14 +124,14 @@ let test_a_reviewing_walk_outlives_the_deadline_turn_by_turn () =
   Eio.Switch.run
   @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let base_path = Filename.temp_dir "one-shot-walk-lease-deadline-" "" in
   let deadline_key = Env_config_keeper.KeeperKeepalive.provider_call_deadline_env_key in
   let inherited_deadline = Sys.getenv_opt deadline_key in
   Config_boot_overrides.reset_for_tests ();
   Keeper_runtime_resolved.reset_for_tests ();
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     Config_boot_overrides.reset_for_tests ();
     Keeper_runtime_resolved.reset_for_tests ();
     (match inherited_deadline with
@@ -176,7 +176,7 @@ tools-support = true
   let result =
     Keeper_turn_driver_wrappers.run_named_with_masc_tools ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review)
       ~raw_trace:None
-      ~walk_owner:Keeper_turn_driver.One_shot_walk
+      ~walk_owner:Keeper_walk_owner.One_shot_walk
       ~runtime_id:"fixture.fixture-model"
       ~keeper_name:"completion-review-lease-deadline"
       ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)

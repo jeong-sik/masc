@@ -1,0 +1,73 @@
+(** One pass over the declaration files: attaches, replaces, detaches and cleans up until the running instances match them, and the service that repeats it. *)
+
+(** Reconcile a complete TOML declaration inventory with owned observers.
+    Returned declaration metadata includes the exact [source_revision] and a
+    typed [application] observation, plus the optional current [ui_category].
+    Category-only manifest edits preserve worker identity and authority. Each
+    worker's package and retained history preserve its original category;
+    current-installation grouping reads the matching current declaration,
+    never an older worker when the declaration is unavailable.
+    Operator Inspect recomputes this observation
+    from live and retained owners without triggering reconciliation or cleanup.
+    Non-operator callers receive an Unknown application observation; new worker
+    identity/error details are operator-only.
+    Malformed declarations and incomplete reads preserve the last applied
+    configuration. Confirmed declaration removal detaches its owned observer.
+    The directory is explicit for isolated feature tests. *)
+val reconcile_configuration : config:Workspace.config -> directory:string ->
+  (Yojson.Safe.t, string) result
+
+(** Declaration reads and writes use the same explicit authority boundary as
+    [dispatch]; an omitted [access] grants no private authority. *)
+(** HTTP and Keeper editors share the configuration serializer with reconcile
+    and managed Detach. Saving bytes only nudges the existing maintenance owner;
+    its receipt never claims that a worker has already applied the change. *)
+(** Start independent server-owned configuration maintenance using the existing
+    maintenance cadence. Runs once at startup and after owned cleanup completes. *)
+
+val start_configuration_service : config:Workspace.config -> sw:Eio.Switch.t ->
+  clock:_ Eio.Time.clock -> unit
+
+val still_starting : config:Workspace.config -> access:Lane_addon_sources.access -> bool
+(** Whether tools that [access] reads are still coming after a server start:
+    configuration maintenance has not ended its first pass, an enabled
+    declaration waits for the cleanup of its previous worker, or a worker has
+    not finished starting. Only MCP tool packages that export a tool count. A
+    worker that failed, stops or detaches does not, nor does a declaration the
+    last pass left an issue for. A cleanup or a start that never ends keeps this
+    true, and so do records of earlier instances that cannot be read, so the
+    caller bounds its wait. A pass that met a declaration file while it was being
+    saved attaches nothing and answers false until the next pass. *)
+
+val nudge_configuration : config:Workspace.config -> unit
+(** Request an immediate configuration reconciliation pass on the workspace's
+    existing maintenance owner, e.g. after a Keeper owner provisions a webhook
+    credential. Safe no-op if configuration maintenance is not running. *)
+
+(** One native instance this server detached while stopping. [settlement] is
+    [Ok ()] once its cleanup settled Detached, or the reason it did not. *)
+module Shutdown_detach : sig
+  type t = {
+    instance_id : string;
+    package_id : string;
+    settlement : (unit, string) result;
+    elapsed_s : float;
+  }
+end
+
+(** Graceful stop. Stop
+    this workspace's configuration maintenance, Detach every live native
+    instance that is not Detached and wait for each cleanup to settle. The
+    configuration mutex is held for the whole wait. A settled instance leaves
+    a Detached record, so the next server's reconciliation attaches its
+    declaration instead of retiring the record. The new attach still reopens
+    the installation claim slot when one remains, and that slot's cleanup
+    descriptor is read then. Container instances are left to the next server's
+    label sweep. The caller bounds the wait; an instance it cuts short stays
+    Detaching or attached and the next server recovers it from its binding.
+    [Error] means the server background owner is unavailable and nothing was
+    detached. *)
+val detach_native_for_shutdown : config:Workspace.config ->
+  (Shutdown_detach.t list, string) result
+
+val configuration_services : (string, unit -> unit) Hashtbl.t

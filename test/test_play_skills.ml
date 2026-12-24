@@ -6,7 +6,10 @@
    [Server_skill_snapshot_runtime.publish_lane_skills]. *)
 
 open Alcotest
-module Lane = Masc.Lane_addon_runtime
+module Lane_addon_operation = Masc.Lane_addon_operation
+module Lane_addon_exports = Masc.Lane_addon_exports
+module Lane_addon_configuration_pass = Masc.Lane_addon_configuration_pass
+module Lane_addon_runtime = Masc.Lane_addon_runtime
 module Guide = Server_routes_http_routes_play_guide
 module Service = Skill_catalog_snapshot_service
 
@@ -166,11 +169,11 @@ let screen_definition =
   | Ok tool -> tool
   | Error message -> fail message
 
-let backend ~stops : Lane.For_testing.backend = {
+let backend ~stops : Lane_addon_runtime.For_testing.backend = {
   start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~(package : Masc.Lane_addon_types.package) ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
     let exported = List.filter (fun (tool : Mcp_protocol.Mcp_types.tool) ->
       List.mem tool.name package.exported_tools) [ screen_definition ] in
-    let connection : Lane.For_testing.connection = {browser=None;
+    let connection : Lane_addon_runtime.For_testing.connection = {browser=None;
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
         resolved_image = (match Masc.Lane_addon_engine.image_of_inspect Masc.Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
           | Ok image -> Some image | Error detail -> fail detail);
@@ -235,18 +238,18 @@ let refresh fx source_text =
   | Service.Published _ | Unchanged _ -> ()
   | Workspace_retired -> fail "the fixture workspace retired"
 
-let reconcile fx = ignore (unwrap (Lane.reconcile_configuration ~config:fx.config ~directory:fx.declarations))
+let reconcile fx = ignore (unwrap (Lane_addon_configuration_pass.reconcile_configuration ~config:fx.config ~directory:fx.declarations))
 
 let lane_dispatch fx operation fields =
-  Lane.dispatch ~access:Masc.Lane_addon_sources.Operator_configuration ~config:fx.config ~operation
+  Lane_addon_runtime.dispatch ~access:Masc.Lane_addon_sources.Operator_configuration ~config:fx.config ~operation
     (`Assoc fields)
-  |> Result.map_error Lane.error_to_string |> unwrap
+  |> Result.map_error Lane_addon_operation.error_to_string |> unwrap
 
 (* The installation serving the DOS screen, read the way the host reads it. *)
 let serving fx =
-  (Lane.tool_execution_snapshot ~config:fx.config ~access:Masc.Lane_addon_sources.Unauthenticated
+  (Lane_addon_exports.tool_execution_snapshot ~config:fx.config ~access:Masc.Lane_addon_sources.Unauthenticated
      ~reserved:[]).serving
-  |> List.find_opt (fun (serving : Lane.tool_execution) ->
+  |> List.find_opt (fun (serving : Lane_addon_exports.tool_execution) ->
     String.equal serving.export.tool.name screen_tool)
 
 let serving_instance fx =
@@ -255,7 +258,7 @@ let serving_instance fx =
   | None -> fail "no installation serves the DOS screen"
 
 let phase fx id =
-  lane_dispatch fx Lane.Inspect []
+  lane_dispatch fx Lane_addon_operation.Inspect []
   |> Yojson.Safe.Util.member "instances" |> Yojson.Safe.Util.to_list
   |> List.find_opt (fun row -> Yojson.Safe.Util.(row |> member "instance_id" |> to_string) = id)
   |> Option.map (fun row -> Yojson.Safe.Util.(row |> member "phase" |> member "kind" |> to_string))
@@ -263,7 +266,7 @@ let phase fx id =
 let detach fx =
   let id = serving_instance fx in
   let stopped = !(fx.stops) in
-  ignore (lane_dispatch fx Lane.Detach [ "instance_id", `String id ]);
+  ignore (lane_dispatch fx Lane_addon_operation.Detach [ "instance_id", `String id ]);
   await fx (fun () -> !(fx.stops) > stopped);
   await fx (fun () -> phase fx id = Some "detached");
   reconcile fx
@@ -293,16 +296,16 @@ let with_fixture f =
               Masc_test_rbac_fixture.issue_player_credential rbac ~player_name:"minsu"
               |> Authz_credential_token.Player_credential.to_string
             in
-            Lane.For_testing.reset ();
+            Lane_addon_runtime.For_testing.reset ();
             let workspace =
               match Service.workspace_of_base_path ~base_path:root with
               | Ok workspace -> workspace
               | Error _ -> fail "the fixture workspace path is not canonical"
             in
             Fun.protect ~finally:(fun () -> Service.retire ~workspace) (fun () ->
-              Lane.register_skill_export_handler Masc.Server_skill_snapshot_runtime.publish_lane_skills;
+              Lane_addon_exports.register_skill_export_handler Masc.Server_skill_snapshot_runtime.publish_lane_skills;
               let stops = ref 0 in
-              Lane.For_testing.with_backend (backend ~stops) (fun () ->
+              Lane_addon_runtime.For_testing.with_backend (backend ~stops) (fun () ->
                 f { root; state; config; workspace; declarations; package; player; stops;
                     sleep = Eio.Time.sleep clock }))))))))))
 
@@ -472,7 +475,7 @@ let test_attached_by_hand () =
   with_fixture (fun fx ->
     refresh fx runtime_toml;
     ignore
-      (lane_dispatch fx Lane.Attach
+      (lane_dispatch fx Lane_addon_operation.Attach
          [ "manifest_path", `String (Filename.concat fx.package "lane.toml")
          ; "run_id", `String "manual-dos"
          ; "binding", `Assoc [ "sources", `List [] ] ]);

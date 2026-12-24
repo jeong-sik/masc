@@ -1,6 +1,6 @@
 (* Census of runtime-candidate rotation eligibility, per agent-core error class.
 
-   [Keeper_turn_driver.attempt_runtime_candidates] owns the decision "does this
+   [Keeper_lane_walk.attempt_runtime_candidates] owns the decision "does this
    lane move to its next declared candidate". The decision is reached through a
    chain — [lane_should_retry] -> [core_error_to_http_error] ->
    [Runtime_attempt_fsm.should_try_next] — where two of the three links can
@@ -18,14 +18,15 @@
    2026-08-11, 284 [keeper cycle FAILED] lines). That count is context for
    which rows matter, not an assertion. *)
 
-module Driver = Masc.Keeper_turn_driver
+module Keeper_walk_owner = Masc.Keeper_walk_owner
+module Keeper_turn_driver = Masc.Keeper_turn_driver
 
 let first_candidate = "first.model"
 let second_candidate = "second.model"
 
 let emit_manifest_ignored ?status:_ ?decision:_ _event = ()
 
-let test_fleet_turn = { Driver.keeper_name = "census-test" }
+let test_fleet_turn = { Keeper_walk_owner.keeper_name = "census-test" }
 
 
 (* Attempted candidate ids, in order, for a lane whose first candidate fails
@@ -33,7 +34,7 @@ let test_fleet_turn = { Driver.keeper_name = "census-test" }
 let attempted_candidates ?(dispatch = Masc.Keeper_attempt_dispatch.Dispatched) error =
   let attempts = ref [] in
   let _result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"census"
       ~runtime_id_of:(fun candidate -> candidate)
       ~emit_runtime_manifest:emit_manifest_ignored
@@ -605,7 +606,7 @@ let test_request_refusal_preserves_retry_authority () =
    | _ -> Alcotest.fail "provider prose was reclassified as capacity");
   List.iter (fun (label, allow_retry, effect_disposition, expected) ->
     let attempts = ref [] in
-    let result = Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"request-refusal" ~runtime_id_of:Fun.id
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> allow_retry)
       ~emit_runtime_manifest:emit_manifest_ignored
@@ -622,7 +623,7 @@ let test_request_refusal_preserves_retry_authority () =
     ; "effect already attempted", true, Masc.Keeper_provider_attempt_effect.Effect_attempted, 1
     ; "effect unknown", true, Masc.Keeper_provider_attempt_effect.Observation_unavailable, 1 ];
   let attempts = ref 0 in
-  let result = Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+  let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
     ~runtime_id:"all-refused" ~runtime_id_of:Fun.id
     ~emit_runtime_manifest:emit_manifest_ignored
     ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ ->

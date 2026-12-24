@@ -13,17 +13,17 @@ type lookup =
 
 type commit_application =
   | Applied of
-      { input_source_revision : Runtime.config_source_revision
+      { input_source_revision : Runtime_config_projection.config_source_revision
       ; publication : Skill_catalog_snapshot_service.publication
       }
   | Superseded of
-      { commit_order : Runtime.config_commit_order
-      ; applied_order : Runtime.config_commit_order
+      { commit_order : Runtime_config_projection.config_commit_order
+      ; applied_order : Runtime_config_projection.config_commit_order
       }
 
 val refresh_from_observation :
   base_path:string ->
-  Runtime.config_observation ->
+  Runtime_config_projection.config_observation ->
   (Skill_catalog_snapshot_service.publication, error) result
 (** Publish the Skill snapshot for runtime.toml as [observation] read it, with
     [observation]'s path. Boot comes here with the reading the runtime started
@@ -39,12 +39,12 @@ val refresh :
 
 val apply_commit :
   base_path:string ->
-  Runtime.config_commit_receipt ->
+  Runtime_config_projection.config_commit_receipt ->
   (commit_application, error) result
 
 val lookup : base_path:string -> (lookup, error) result
 val publish_lane_skills :
-  config:Workspace.config -> Lane_addon_runtime.skill_export list -> (unit, string) result
+  config:Workspace.config -> Lane_addon_exports.skill_export list -> (unit, string) result
 (** Compose explicit package Skill sources with the normal workspace source
     catalog. Missing package sources and absent read policy are local export
     diagnostics; runtime.toml and Keeper prompts are not modified. *)

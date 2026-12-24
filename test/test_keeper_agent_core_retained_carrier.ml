@@ -78,7 +78,7 @@ let with_carrier_run ?(accept = fun (_ : Agent_core.Types.api_response) -> true)
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
   Fs_compat.set_fs env#fs;
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let catalog_snapshot = Llm_provider.Catalog_snapshot.current () in
   let base_path = Filename.temp_dir "agent-core-retained-overflow-" "" in
   (* The accepted-range ledger is one table per process, keyed by Keeper,
@@ -86,7 +86,7 @@ let with_carrier_run ?(accept = fun (_ : Agent_core.Types.api_response) -> true)
      earlier case's accepted range is a later case's front. *)
   Keeper_model_input_ledger.Table.For_testing.reset ();
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     Llm_provider.Catalog_snapshot.publish catalog_snapshot;
     Fs_compat.remove_tree base_path);
   let config = Workspace.default_config base_path in
@@ -173,7 +173,7 @@ streaming = false
     ~this_turn_opening:Keeper_turn_continuity.Opened_before_its_input
     ?initial_messages ~accept
     ~checkpoint_progress:progress ~checkpoint_sink:sink
-    ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk ~sw ~net:env#net ()));
+    ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk ~sw ~net:env#net ()));
   inspect
     { requests = !requests; inline; sha256; loaded_ids
     ; pending_ids = Outbox.receipt_ids (pending ())

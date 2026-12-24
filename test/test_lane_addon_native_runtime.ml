@@ -2,14 +2,13 @@
     browser profile, external service or fake Runtime backend is involved. *)
 open Alcotest
 open Masc
-module R = Lane_addon_runtime
 let launcher = ref ""
 let member = Yojson.Safe.Util.member
 let text key json = member key json |> Yojson.Safe.Util.to_string
 let require = function Ok value -> value | Error message -> fail message
 let dispatch config operation fields =
-  R.dispatch ~caller:"native-runtime-tester" ~access:Lane_addon_sources.Operator_configuration
-    ~config ~operation (`Assoc fields) |> Result.map_error R.error_to_string |> require
+  Lane_addon_runtime.dispatch ~caller:"native-runtime-tester" ~access:Lane_addon_sources.Operator_configuration
+    ~config ~operation (`Assoc fields) |> Result.map_error Lane_addon_operation.error_to_string |> require
 let write path value = Out_channel.with_open_bin path (fun out -> output_string out value)
 let rec remove path = match (Unix.lstat path).Unix.st_kind with
   | Unix.S_DIR -> Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path); Unix.rmdir path
@@ -63,7 +62,7 @@ let with_fixture run =
     Eio.Time.with_timeout_exn clock 15. (fun () -> Eio.Switch.run (fun sw ->
       Eio_context.with_test_env ~sw ~clock ~net:(Eio.Stdenv.net env)
         ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
-        R.For_testing.reset (); run clock root (Workspace.default_config root))))))
+        Lane_addon_runtime.For_testing.reset (); run clock root (Workspace.default_config root))))))
 let write_native_manifest root =
   let script = Filename.concat root "worker.py" in write script server;
   let manifest = Filename.concat root "native.toml" in
@@ -81,9 +80,9 @@ tool = "lane_act"
   manifest
 let native_installation_with_slot seed_slot () = with_fixture (fun clock root config ->
   let manifest = write_native_manifest root in
-  let attach () = dispatch config R.Attach ["manifest_path",`String manifest;
+  let attach () = dispatch config Lane_addon_operation.Attach ["manifest_path",`String manifest;
     "run_id",`String "native-world";"binding",`Assoc ["sources",`List []]] |> text "instance_id" in
-  let inspect id = dispatch config R.Inspect ["instance_id",`String id]
+  let inspect id = dispatch config Lane_addon_operation.Inspect ["instance_id",`String id]
     |> member "instances" |> Yojson.Safe.Util.to_list |> List.hd in
   let detached id = let item = inspect id in
     text "kind" (member "phase" item)="detached" && text "runtime_presence" item="retained" in
@@ -102,15 +101,15 @@ let native_installation_with_slot seed_slot () = with_fixture (fun clock root co
     (In_channel.with_open_bin (Filename.concat root "spawned") In_channel.input_all |> int_of_string);
   let action = ["instance_id",`String id;"expected_incarnation",`String id;
     "request_id",`String "once";"action",`Assoc []] in
-  ignore (dispatch config R.Act action);
-  let receipt () = dispatch config R.Action_status ["instance_id",`String id;"request_id",`String "once"] in
+  ignore (dispatch config Lane_addon_operation.Act action);
+  let receipt () = dispatch config Lane_addon_operation.Action_status ["instance_id",`String id;"request_id",`String "once"] in
   wait clock (fun () -> text "state" (receipt ())="confirmed");
   check int "action receipt identifies actual native executor" pid
     (receipt () |> member "executor" |> member "pid" |> Yojson.Safe.Util.to_int);
-  ignore (dispatch config R.Act action);
+  ignore (dispatch config Lane_addon_operation.Act action);
   check string "duplicate request has one actual effect" "once\n"
     (In_channel.with_open_bin (Filename.concat root "effects") In_channel.input_all);
-  ignore (dispatch config R.Detach ["instance_id",`String id]);
+  ignore (dispatch config Lane_addon_operation.Detach ["instance_id",`String id]);
   wait clock (fun () -> detached id);
   check bool "native foreground group is absent before release" false
     (Posix_spawn_detached.group_id_has_members pid);
@@ -118,16 +117,16 @@ let native_installation_with_slot seed_slot () = with_fixture (fun clock root co
     (inspect id |> member "lifecycle" |> member "release" |> text "kind");
   (* A captured pre-detach binding is replayed only after its actual worker has
      settled. Recovery uses its old admission, never a replacement process. *)
-  R.For_testing.reset ();
+  Lane_addon_runtime.For_testing.reset ();
   let store = Lane_addon_store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") in
   require (Lane_addon_store.save_binding store ~instance_id:id captured);
-  ignore (dispatch config R.Detach ["instance_id",`String id]);
+  ignore (dispatch config Lane_addon_operation.Detach ["instance_id",`String id]);
   wait clock (fun () -> detached id);
   check string "retained recovery confirms the exact old incarnation" id
     (inspect id |> member "lifecycle" |> member "release" |> text "instance_id");
   let replacement = attach () in wait clock (fun () -> ready replacement);
   check bool "reattach has a fresh incarnation" true (replacement<>id);
-  ignore (dispatch config R.Detach ["instance_id",`String replacement]);
+  ignore (dispatch config Lane_addon_operation.Detach ["instance_id",`String replacement]);
   wait clock (fun () -> detached replacement);
   let directory = Filename.concat root "declarations" in Unix.mkdir directory 0o700;
   let declaration = Filename.concat directory "configured.toml" in
@@ -139,8 +138,8 @@ manifest_path = %S
 [binding]
 sources = []
 |} enabled manifest) in
-  let reconcile () = ignore (require (R.reconcile_configuration ~config ~directory)) in
-  let configured () = dispatch config R.Inspect [] |> member "instances" |> Yojson.Safe.Util.to_list
+  let reconcile () = ignore (require (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory)) in
+  let configured () = dispatch config Lane_addon_operation.Inspect [] |> member "instances" |> Yojson.Safe.Util.to_list
     |> List.find_opt (fun item -> match member "configuration" item with
       | `Assoc fields -> List.assoc_opt "id" fields=Some (`String "configured-native")
           && text "kind" (member "phase" item)<>"detached"
@@ -206,8 +205,8 @@ manifest_path = %S
 [binding]
 sources = []
 |} enabled manifest) in
-  let reconcile () = ignore (require (R.reconcile_configuration ~config ~directory)) in
-  let inspect id = dispatch config R.Inspect ["instance_id",`String id]
+  let reconcile () = ignore (require (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory)) in
+  let inspect id = dispatch config Lane_addon_operation.Inspect ["instance_id",`String id]
     |> member "instances" |> Yojson.Safe.Util.to_list |> List.hd in
   let detached id = let item = inspect id in
     text "kind" (member "phase" item)="detached" && text "runtime_presence" item="retained" in
@@ -217,7 +216,7 @@ sources = []
     | Lane_addon_lifecycle.Failed failure -> fail (Lane_addon_lifecycle.failure_detail failure.cause)
     | Detaching _ | Detached _ -> fail "native fixture retired before observation"
     | Attached | Observing -> (current |> member "observation_seq" |> Yojson.Safe.Util.to_int)>0 in
-  let configured () = dispatch config R.Inspect [] |> member "instances" |> Yojson.Safe.Util.to_list
+  let configured () = dispatch config Lane_addon_operation.Inspect [] |> member "instances" |> Yojson.Safe.Util.to_list
     |> List.find_opt (fun item -> match member "configuration" item with
       | `Assoc fields -> List.assoc_opt "id" fields=Some (`String "persistent-native")
           && text "kind" (member "phase" item)<>"detached"
@@ -253,9 +252,9 @@ sources = []
    file moves to the store's kept files. *)
 let operator_retain () = with_fixture (fun clock root config ->
   let manifest = write_native_manifest root in
-  let id = dispatch config R.Attach ["manifest_path",`String manifest;
+  let id = dispatch config Lane_addon_operation.Attach ["manifest_path",`String manifest;
     "run_id",`String "native-world";"binding",`Assoc ["sources",`List []]] |> text "instance_id" in
-  let inspect id = dispatch config R.Inspect ["instance_id",`String id]
+  let inspect id = dispatch config Lane_addon_operation.Inspect ["instance_id",`String id]
     |> member "instances" |> Yojson.Safe.Util.to_list |> List.hd in
   let lifecycle id = require (Lane_addon_lifecycle.state_of_json (member "lifecycle" (inspect id))) in
   wait clock (fun () -> match lifecycle id with
@@ -263,10 +262,10 @@ let operator_retain () = with_fixture (fun clock root config ->
     | Failed failure -> fail (Lane_addon_lifecycle.failure_detail failure.cause)
     | Detaching _ | Detached _ -> fail "native fixture retired before observation");
   let captured = match inspect id with `Assoc fields -> fields | _ -> fail "captured binding is not an object" in
-  ignore (dispatch config R.Detach ["instance_id",`String id]);
+  ignore (dispatch config Lane_addon_operation.Detach ["instance_id",`String id]);
   wait clock (fun () -> match lifecycle id with
     | Lane_addon_lifecycle.Detached _ -> true | Attached | Observing | Failed _ | Detaching _ -> false);
-  R.For_testing.reset ();
+  Lane_addon_runtime.For_testing.reset ();
   let store = Lane_addon_store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") in
   (* The captured record, as instance [instance_id] admitted under its own
      installation slot, failed with [cause]. *)
@@ -281,7 +280,7 @@ let operator_retain () = with_fixture (fun clock root config ->
         @ List.filter (fun (name,_) -> not (List.mem name replaced)) captured))) in
   let unconfirmed = Lane_addon_lifecycle.Cleanup_unconfirmed "an unknown resource remains in the allocation" in
   let retain ?(access=Lane_addon_sources.Operator_configuration) id =
-    R.dispatch ~caller:"retain-tester" ~access ~config ~operation:R.Retain (`Assoc ["instance_id",`String id]) in
+    Lane_addon_runtime.dispatch ~caller:"retain-tester" ~access ~config ~operation:Lane_addon_operation.Retain (`Assoc ["instance_id",`String id]) in
   let still_failed id = match lifecycle id with
     | Lane_addon_lifecycle.Failed _ -> true | Attached | Observing | Detaching _ | Detached _ -> false in
   let release_kind id = inspect id |> member "lifecycle" |> member "release" |> text "kind" in
@@ -294,7 +293,7 @@ let operator_retain () = with_fixture (fun clock root config ->
     (Result.is_error (retain ~access:(Lane_addon_sources.Keeper "native-keeper") id) && still_failed id);
   check bool "an unauthenticated caller cannot retain" true
     (Result.is_error (retain ~access:Lane_addon_sources.Unauthenticated id) && still_failed id);
-  ignore (dispatch config R.Retain ["instance_id",`String id]);
+  ignore (dispatch config Lane_addon_operation.Retain ["instance_id",`String id]);
   check string "an instance with no allocation left is found released" "native_released" (release_kind id);
   check bool "a detached instance is not retained again" true (Result.is_error (retain id));
   (* A browser allocation admitted under the record's own installation slot,
@@ -321,12 +320,12 @@ let operator_retain () = with_fixture (fun clock root config ->
   (* A file no browser backend writes is unknown in an ego allocation. *)
   let unknown = "foreign.json" in
   let cleanup_refused id = Result.is_error
-    (R.dispatch ~caller:"retain-tester" ~access:Lane_addon_sources.Operator_configuration ~config
-      ~operation:R.Detach (`Assoc ["instance_id",`String id])) in
+    (Lane_addon_runtime.dispatch ~caller:"retain-tester" ~access:Lane_addon_sources.Operator_configuration ~config
+      ~operation:Lane_addon_operation.Detach (`Assoc ["instance_id",`String id])) in
   let first, _, _, allocation, left = browser_instance ~path:unknown in
   Fun.protect ~finally:(fun () -> remove allocation) (fun () ->
     check bool "recovery cannot release an allocation that holds an unknown resource" true (cleanup_refused first && still_failed first);
-    ignore (dispatch config R.Retain ["instance_id",`String first]);
+    ignore (dispatch config Lane_addon_operation.Retain ["instance_id",`String first]);
     check string "the operator's retention is recorded" "native_retained" (release_kind first);
     check bool "the unknown resource stays in place" true (Sys.file_exists left));
   (* The acquisition was retained but the binding still says Failed, as when
@@ -338,7 +337,7 @@ let operator_retain () = with_fixture (fun clock root config ->
       (match Browser_addon_socket.retain ~admission ~directory:slot with
        | Ok settlement -> settlement = Browser_addon_socket.Allocation_retained
        | Error (Browser_addon_socket.Retain_refused detail | Retained_record_unconfirmed detail) -> fail detail);
-    ignore (dispatch config R.Detach ["instance_id",`String second]);
+    ignore (dispatch config Lane_addon_operation.Detach ["instance_id",`String second]);
     check string "recovery of a retained allocation is not a release" "native_retained" (release_kind second);
     check bool "the unknown resource stays in place" true (Sys.file_exists left));
   (* A retain refused after the host began its checks leaves no cleanup marked
@@ -349,14 +348,14 @@ let operator_retain () = with_fixture (fun clock root config ->
   Fun.protect ~finally:(fun () -> remove allocation; remove moved) (fun () ->
     check bool "a replaced allocation directory refuses the retain" true
       (match retain third with
-       | Error (R.Request_rejected _) -> true
-       | Ok _ | Error (R.Runtime_failed _) | Error (R.Policy_rejected _) -> false);
+       | Error (Lane_addon_operation.Request_rejected _) -> true
+       | Ok _ | Error (Lane_addon_operation.Runtime_failed _) | Error (Lane_addon_operation.Policy_rejected _) -> false);
     check bool "the refused retain kept the failed record" true (still_failed third);
     check bool "the refused retain left no cleanup in progress" true
-      (match R.dispatch ~caller:"retain-tester" ~access:Lane_addon_sources.Operator_configuration ~config
-          ~operation:R.Detach (`Assoc ["instance_id",`String third]) with
-       | Error (R.Runtime_failed _) -> true
-       | Ok _ | Error (R.Request_rejected _) | Error (R.Policy_rejected _) -> false));
+      (match Lane_addon_runtime.dispatch ~caller:"retain-tester" ~access:Lane_addon_sources.Operator_configuration ~config
+          ~operation:Lane_addon_operation.Detach (`Assoc ["instance_id",`String third]) with
+       | Error (Lane_addon_operation.Runtime_failed _) -> true
+       | Ok _ | Error (Lane_addon_operation.Request_rejected _) | Error (Lane_addon_operation.Policy_rejected _) -> false));
   (* With only a download its browser left for the Keeper, recovery moves the
      file to the store's kept files and releases the allocation: no operator
      retain is needed. *)
@@ -365,7 +364,7 @@ let operator_retain () = with_fixture (fun clock root config ->
   Fun.protect ~finally:(fun () ->
       if Sys.file_exists allocation then remove allocation;
       if Sys.file_exists kept then remove kept) (fun () ->
-    ignore (dispatch config R.Detach ["instance_id",`String fourth]);
+    ignore (dispatch config Lane_addon_operation.Detach ["instance_id",`String fourth]);
     check string "recovery releases the allocation of a Keeper's file" "native_released" (release_kind fourth);
     check bool "the allocation is gone" false (Sys.file_exists allocation);
     check bool "the download is in the kept files" true
@@ -376,9 +375,9 @@ let operator_retain () = with_fixture (fun clock root config ->
    confirms the release of that exact incarnation. *)
 let native_worker_ended_outside_masc () = with_fixture (fun clock root config ->
   let manifest = write_native_manifest root in
-  let id = dispatch config R.Attach ["manifest_path",`String manifest;
+  let id = dispatch config Lane_addon_operation.Attach ["manifest_path",`String manifest;
     "run_id",`String "native-world";"binding",`Assoc ["sources",`List []]] |> text "instance_id" in
-  let inspect () = dispatch config R.Inspect ["instance_id",`String id]
+  let inspect () = dispatch config Lane_addon_operation.Inspect ["instance_id",`String id]
     |> member "instances" |> Yojson.Safe.Util.to_list |> List.hd in
   let phase () = text "kind" (member "phase" (inspect ())) in
   wait clock (fun () -> (inspect () |> member "observation_seq" |> Yojson.Safe.Util.to_int)>0);
@@ -387,7 +386,7 @@ let native_worker_ended_outside_masc () = with_fixture (fun clock root config ->
   wait clock (fun () -> phase ()="failed");
   check string "the end is a worker failure" "worker_failed"
     (inspect () |> member "lifecycle" |> member "failed" |> member "cause" |> text "kind");
-  ignore (dispatch config R.Detach ["instance_id",`String id]);
+  ignore (dispatch config Lane_addon_operation.Detach ["instance_id",`String id]);
   wait clock (fun () -> phase ()="detached" && text "runtime_presence" (inspect ())="retained");
   check string "Detach confirms the native release" "native_released"
     (inspect () |> member "lifecycle" |> member "release" |> text "kind"))
@@ -396,7 +395,7 @@ let native_worker_ended_outside_masc () = with_fixture (fun clock root config ->
    says, and the next server must still attach the declaration. *)
 let shutdown_detach_lets_the_next_server_attach () = with_fixture (fun clock root config ->
   let manifest = write_native_manifest root in
-  let inspect id = dispatch config R.Inspect ["instance_id",`String id]
+  let inspect id = dispatch config Lane_addon_operation.Inspect ["instance_id",`String id]
     |> member "instances" |> Yojson.Safe.Util.to_list |> List.hd in
   let ready id = match require (Lane_addon_lifecycle.state_of_json (member "lifecycle" (inspect id))) with
     | Lane_addon_lifecycle.Failed failure -> fail (Lane_addon_lifecycle.failure_detail failure.cause)
@@ -412,8 +411,8 @@ manifest_path = %S
 [binding]
 sources = []
 |} enabled manifest) in
-  let reconcile () = ignore (require (R.reconcile_configuration ~config ~directory)) in
-  let configured () = dispatch config R.Inspect [] |> member "instances" |> Yojson.Safe.Util.to_list
+  let reconcile () = ignore (require (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory)) in
+  let configured () = dispatch config Lane_addon_operation.Inspect [] |> member "instances" |> Yojson.Safe.Util.to_list
     |> List.find_opt (fun item -> match member "configuration" item with
       | `Assoc fields -> List.assoc_opt "id" fields=Some (`String "configured-native")
           && text "kind" (member "phase" item)<>"detached"
@@ -424,17 +423,17 @@ sources = []
   configure true; reconcile ();
   let first = attached () in
   let first_pid = inspect first |> member "resource" |> member "pid" |> Yojson.Safe.Util.to_int in
-  let stopped = require (R.detach_native_for_shutdown ~config) in
+  let stopped = require (Lane_addon_configuration_pass.detach_native_for_shutdown ~config) in
   check (list string) "the stopping server detaches its native instance" [first]
-    (List.map (fun (d : R.Shutdown_detach.t) -> d.instance_id) stopped);
-  List.iter (fun (d : R.Shutdown_detach.t) ->
+    (List.map (fun (d : Lane_addon_configuration_pass.Shutdown_detach.t) -> d.instance_id) stopped);
+  List.iter (fun (d : Lane_addon_configuration_pass.Shutdown_detach.t) ->
     check (result unit string) "its cleanup settles" (Ok ()) d.settlement) stopped;
   check bool "its binding is detached before the server leaves" true (detached first);
   check bool "its foreground group is gone" false (Posix_spawn_detached.group_id_has_members first_pid);
   let store = Lane_addon_store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") in
   remove (Filename.concat (Filename.concat (Lane_addon_store.root store) "native-claims")
     (Lane_addon_store.digest "configured-native"));
-  R.For_testing.reset ();
+  Lane_addon_runtime.For_testing.reset ();
   reconcile ();
   let second = attached () in
   check bool "the next server attaches a fresh incarnation" true (first<>second);
@@ -474,9 +473,9 @@ sources=[]
       [Keeper_secret_projection.secrets_dirname;"lane-webhooks";"webhook";"incoming";"signing"] in
     put secret key; Unix.chmod secret 0o600;
     configure true;
-    let reconcile () = ignore (R.reconcile_configuration ~config ~directory |> require) in
+    let reconcile () = ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> require) in
     reconcile ();
-    let current () = dispatch config R.Inspect [] |> member "instances" |> Yojson.Safe.Util.to_list
+    let current () = dispatch config Lane_addon_operation.Inspect [] |> member "instances" |> Yojson.Safe.Util.to_list
       |> List.find_opt (fun item -> match member "configuration" item with
         | `Assoc fields -> List.assoc_opt "id" fields=Some (`String "webhook")
             && text "kind" (member "phase" item)<>"detached"
@@ -528,7 +527,7 @@ sources=[]
     wait clock (fun () -> match current () with None -> true | Some _ -> false);
     check bool "reconcile releases the actual shipped worker" false (Posix_spawn_detached.group_id_has_members pid);
     check string "the installed incarnation is retained as detached" "detached"
-      (dispatch config R.Inspect ["instance_id",`String instance_id] |> member "instances"
+      (dispatch config Lane_addon_operation.Inspect ["instance_id",`String instance_id] |> member "instances"
        |> Yojson.Safe.Util.to_list |> List.hd |> member "phase" |> text "kind")))
 
 let storage_connection ~worker () = with_fixture (fun clock root config ->
@@ -565,7 +564,7 @@ tool = "lane_act"
 [resources]
 max_reply_bytes = 4194304
 |} (Yojson.Safe.to_string (`String worker)) storage_flag) in
-  let reconcile () = require (R.reconcile_configuration ~config ~directory) in
+  let reconcile () = require (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory) in
   let folder name =
     let path = Filename.concat root name in
     Unix.mkdir path 0o700;
@@ -579,8 +578,8 @@ max_reply_bytes = 4194304
   configure true;
   let report = reconcile () in
   if member "issues" report <> `List [] then fail (Yojson.Safe.to_string report);
-  wait clock (fun () -> R.storage_installations ~config <> []);
-  let instance = List.hd (R.live_instances ~config) in
+  wait clock (fun () -> Lane_addon_inventory.storage_installations ~config <> []);
+  let instance = List.hd (Lane_addon_inventory.live_instances ~config) in
   let graphql query variables =
     let caller = Masc_test_deps.operator_caller () in
     let response = Graphql_api.handle_request ~config ~caller ~reads_keeper:(Fun.const true)
@@ -610,9 +609,9 @@ max_reply_bytes = 4194304
     let target = ["instance_id", `String instance.instance_id; "request_id", `String request_id] in
     let action = `Assoc ["kind", `String "copy"; "source", `String "input"; "name", `String (Filename.basename src);
                         "destination", `String "output"; "new_name", `String (Filename.basename dst)] in
-    ignore (dispatch config R.Act (("expected_incarnation", `String instance.incarnation) :: ("action", action) :: target));
+    ignore (dispatch config Lane_addon_operation.Act (("expected_incarnation", `String instance.incarnation) :: ("action", action) :: target));
     wait clock (fun () ->
-      let rows = dispatch config R.Slice ["run_id", `String "file-exchange"] |> member "rows" |> Yojson.Safe.Util.to_list in
+      let rows = dispatch config Lane_addon_operation.Slice ["run_id", `String "file-exchange"] |> member "rows" |> Yojson.Safe.Util.to_list in
       List.exists (fun row -> member "subject_id" row = `String request_id
         && member "request_id" (member "fields" row) = `String request_id
         && member "status" (member "fields" row) = `String expected) rows)
@@ -629,13 +628,13 @@ max_reply_bytes = 4194304
   check string "preserve original" bytes (read dst);
   configure false;
   ignore (reconcile ());
-  wait clock (fun () -> (R.live_instances ~config) = []);
+  wait clock (fun () -> (Lane_addon_inventory.live_instances ~config) = []);
   native false;
   configure true;
   check bool "native persistent state stays private after detach" true
     (member "issues" (reconcile ()) |> Yojson.Safe.Util.to_list |> List.exists (fun issue ->
        member "message" issue = `String "Persistent state has a more restrictive owner; use a new installation id"));
-  check bool "no shared successor" true ((R.live_instances ~config) = []))
+  check bool "no shared successor" true ((Lane_addon_inventory.live_instances ~config) = []))
 
 let () =
   if Array.length Sys.argv<>3 then fail "expected the native launcher and the storage probe worker";

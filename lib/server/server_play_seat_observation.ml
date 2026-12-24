@@ -20,9 +20,9 @@ let nullable_string = function
    A call that may change the controller is followed by a new observation,
    so the seat trails the worker by that one observation. *)
 let read ~config =
-  match Lane_addon_runtime.observation_for_export ~config
+  match Lane_addon_exports.observation_for_export ~config
       ~access:Lane_addon_sources.Unauthenticated ~name:Machine_lane.(screen_tool_name Dos) with
-  | Error refusal -> Error (Lane_addon_runtime.export_refusal_message refusal)
+  | Error refusal -> Error (Lane_addon_exports.export_refusal_message refusal)
   | Ok None -> Error "No attached shared Add-on provides masc_dos_screen"
   | Ok (Some snapshot) ->
       let loaded = List.filter_map (fun (row : Lane_addon_types.row) ->

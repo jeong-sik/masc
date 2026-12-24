@@ -9,7 +9,7 @@ module Runs = Sse_event.Internal_agent_runs
 let t0 = Clock.Mono.of_ns 1_000_000_000L
 let t1 = Clock.Mono.of_ns 2_000_000_000L
 
-let detail : Wire_runtime.exact_lane_run_detail =
+let detail : Wire_lane_runs.exact_lane_run_detail =
   {
     run_id = "run-42";
     run_kind = "exact_output";

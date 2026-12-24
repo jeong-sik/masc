@@ -238,16 +238,16 @@ let test_field_permissions_and_denied_callers () =
     (List.exists
        (fun (parent, field, perm) ->
          parent = "Query" && field = "keepers"
-         && perm = Graphql_api.Holds Masc_domain.CanBroadcast)
-       Graphql_api.field_permissions);
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanBroadcast)
+       Graphql_field_permissions.field_permissions);
   Alcotest.(check bool)
     "field_permissions declares Query.keeperTurns with CanReadState"
     true
     (List.exists
        (fun (parent, field, perm) ->
          parent = "Query" && field = "keeperTurns"
-         && perm = Graphql_api.Holds Masc_domain.CanReadState)
-       Graphql_api.field_permissions);
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanReadState)
+       Graphql_field_permissions.field_permissions);
   let ps_read_only =
     id_or_fail "ps_read_only"
       (Authz_types.Permission_set_id.of_string "ps-keepers-read-only")
@@ -1335,7 +1335,7 @@ let test_holder_edges_answer_keepers () =
   let readers = ref 0 in
   let censuses = ref 0 in
   let json =
-    Graphql_api.For_testing.with_memo_load_observer
+    Graphql_response_cache.For_testing.with_memo_load_observer
       (fun label -> if String.equal label "keeper_reader" then incr readers)
       (fun () ->
         exec_ok ~config ~reads_keeper:(fun _ -> true)

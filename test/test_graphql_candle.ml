@@ -153,15 +153,15 @@ let test_authz_and_error_extensions () =
     (List.exists
        (fun (parent, field, perm) ->
          parent = "Query" && field = "candleLedger"
-         && perm = Graphql_api.Holds Masc_domain.CanReadState)
-       Graphql_api.field_permissions);
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanReadState)
+       Graphql_field_permissions.field_permissions);
   Alcotest.(check bool)
     "field_permissions declares Query.goalCandle as CanAdmin" true
     (List.exists
        (fun (parent, field, perm) ->
          parent = "Query" && field = "goalCandle"
-         && perm = Graphql_api.Holds Masc_domain.CanAdmin)
-       Graphql_api.field_permissions);
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanAdmin)
+       Graphql_field_permissions.field_permissions);
   let worker = make_worker_caller () in
   let player = make_player_caller () in
   let narrowed = make_narrowed_worker_no_read () in

@@ -89,7 +89,7 @@ let budget_error_to_string = function
 
 (* Both constructors say one thing: this candidate's declared ceiling cannot
    carry material this turn has to transmit. That is a per-candidate capacity
-   bound, not a defect in the request -- keeper_turn_driver.ml states the same
+   bound, not a defect in the request -- keeper_lane_walk.ml states the same
    rationale for the provider-raised case, "a later lane candidate with a
    larger context window can still serve the same turn" -- so it is named with
    the constructor the lane loop already rotates on rather than a new one.

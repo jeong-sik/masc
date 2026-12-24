@@ -112,7 +112,7 @@ module For_testing : sig
   val snapshot : unit -> snapshot
   val restore : snapshot -> unit
   (** Every scope's entry, and exactly those entries put back. Read only by
-      {!Runtime.For_testing}: test cases that share one fixture credential
+      {!Runtime_config_commit.For_testing}: test cases that share one fixture credential
       share its scope, so a refusal one case notes would change what the next
       case sends. *)
 end

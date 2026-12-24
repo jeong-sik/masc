@@ -5,7 +5,7 @@
     says how far the request got. This module is the table of those steps and
     what holds for every history the table permits.
 
-    The table is read from [lib/lane_addon/lane_addon_runtime.ml]:
+    The table is read from [lib/lane_addon/lane_addon_action_dispatch.ml]:
     [admit_action], [perform_action], [finalize_actions] and
     [retained_action_unlocked].
 

@@ -439,7 +439,7 @@ let execute_post t ~epoch req =
         | Cmd.Post_browser_tabs { client_id } ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_runtime.decode_browser_tabs_response
+                ~decode:Wire_browser_lane.decode_browser_tabs_response
             in
             Some (Msg.Reply_browser_tabs { client_id; result })
         | Cmd.Post_oauth_login { keeper; _ } ->
@@ -805,39 +805,39 @@ let execute_post t ~epoch req =
                 (fun () ->
                   let result =
                     post_mcp_and_decode t ~method_:"tools/list" ~tool_name:None ~path ~body
-                      ~decode:Wire_runtime.decode_mcp_tools_list
+                      ~decode:Wire_mcp_tools.decode_mcp_tools_list
                   in
                   Some (Msg.Reply_mcp_tools_list result))
             else None
         | Cmd.Post_mcp_tools_call { rpc_id; tool_name; _ } ->
             let result =
               post_mcp_and_decode t ~method_:"tools/call" ~tool_name:(Some tool_name) ~path ~body
-                ~decode:(Wire_runtime.decode_mcp_tools_call_result ~tool_name)
+                ~decode:(Wire_mcp_tools.decode_mcp_tools_call_result ~tool_name)
             in
             Some (Msg.Reply_mcp_tools_call { rpc_id; tool_name; result })
         | Cmd.Post_skill_editor_read { reference; reference_json } ->
             Skill_reads.run t.Executor_state.skill_reads ~epoch ~reference ~reference_json (fun () ->
               let result =
                 post_and_decode t ~path ~body
-                  ~decode:Wire_runtime.decode_skill_editor_loaded
+                  ~decode:Wire_skills.decode_skill_editor_loaded
               in
               Msg.Reply_skill_editor_loaded { reference; reference_json; result })
         | Cmd.Post_skill_editor_preview_new { preview_id; _ } ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_runtime.decode_skill_editor_preview
+                ~decode:Wire_skills.decode_skill_editor_preview
             in
             Some (Msg.Reply_skill_editor_preview_new { preview_id; result })
         | Cmd.Post_skill_editor_preview { reference; reference_json; _ } ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_runtime.decode_skill_editor_preview
+                ~decode:Wire_skills.decode_skill_editor_preview
             in
             Some (Msg.Reply_skill_editor_preview { reference; reference_json; result })
         | Cmd.Post_skill_editor_create { package_id; modal_submission_id; _ } ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_runtime.decode_skill_editor_outcome
+                ~decode:Wire_skills.decode_skill_editor_outcome
             in
             Some
               (Msg.Reply_skill_editor_outcome
@@ -845,7 +845,7 @@ let execute_post t ~epoch req =
         | Cmd.Post_skill_editor_save { reference; modal_submission_id; _ } ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_runtime.decode_skill_editor_outcome
+                ~decode:Wire_skills.decode_skill_editor_outcome
             in
             Some
               (Msg.Reply_skill_editor_outcome
@@ -853,7 +853,7 @@ let execute_post t ~epoch req =
         | Cmd.Post_skills_refresh ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_runtime.decode_skill_refresh_receipt
+                ~decode:Wire_skills.decode_skill_refresh_receipt
             in
             Some (Msg.Reply_skills_refreshed result)
         | Cmd.Post_prompt_override { key; value; modal_submission_id } ->
@@ -884,7 +884,7 @@ let execute_post t ~epoch req =
         | Cmd.Post_preset_restore { name } ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_runtime.decode_preset_restore_report
+                ~decode:Wire_presets.decode_preset_restore_report
             in
             Some (Msg.Reply_preset_restore { name; result })
         | Cmd.Post_preset_delete { name } ->
@@ -910,7 +910,7 @@ let execute_post t ~epoch req =
         | Cmd.Post_lane_addon_declaration_save { file_name; _ } ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_runtime.decode_addon_declaration_document
+                ~decode:Wire_lane_addons.decode_addon_declaration_document
             in
             Some
               (Msg.Reply_lane_addon_declaration_saved { file_name; result })
@@ -950,14 +950,14 @@ let execute_post t ~epoch req =
         | Cmd.Post_lane_addon_act _ ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_runtime.decode_addon_action_receipt
+                ~decode:Wire_lane_addons.decode_addon_action_receipt
             in
             Some (Msg.Reply_lane_addon_action_receipt result)
         | Cmd.Post_lane_addon_operator { instance_id; mode; _ } ->
             let mode_label =
               match mode with
-              | Wire_runtime.Operator_describe -> "describe"
-              | Wire_runtime.Operator_invoke _ -> "invoke"
+              | Wire_lane_addons.Operator_describe -> "describe"
+              | Wire_lane_addons.Operator_invoke _ -> "invoke"
             in
             let result =
               post_and_decode t ~path ~body ~decode:(fun j -> Ok j)
@@ -968,19 +968,19 @@ let execute_post t ~epoch req =
         | Cmd.Post_browser_scene { client_id; tab_id; _ } ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_runtime.decode_browser_scene_response
+                ~decode:Wire_browser_lane.decode_browser_scene_response
             in
             Some (Msg.Reply_browser_scene { client_id; tab_id; result })
         | Cmd.Post_browser_screenshot { client_id; tab_id } ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_runtime.decode_browser_screenshot_response
+                ~decode:Wire_browser_lane.decode_browser_screenshot_response
             in
             Some (Msg.Reply_browser_screenshot { client_id; tab_id; result })
         | Cmd.Post_browser_command _ ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_runtime.decode_browser_op_receipt
+                ~decode:Wire_browser_lane.decode_browser_op_receipt
             in
             Some
               (Msg.Reply_browser_op_receipt
@@ -992,7 +992,7 @@ let execute_post t ~epoch req =
         | Cmd.Post_browser_interact { action; tab_id; _ } ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_runtime.decode_browser_op_receipt
+                ~decode:Wire_browser_lane.decode_browser_op_receipt
             in
             Some
               (Msg.Reply_browser_op_receipt
@@ -1086,7 +1086,7 @@ let execute_delete t ~epoch req =
               | Error err -> Error (Executor_http.msg_error_of_http err)
               | Ok raw ->
                   Executor_http.decode_raw_json t
-                    ~decode:Wire_runtime.decode_skill_editor_outcome raw
+                    ~decode:Wire_skills.decode_skill_editor_outcome raw
             with
             | r -> r
             | exception (Eio.Cancel.Cancelled _ as ex) -> raise ex

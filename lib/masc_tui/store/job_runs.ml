@@ -1,6 +1,6 @@
 open Masc_tui_core
 open Masc_tui_protocol
-open Wire_runtime
+open Wire_lane_runs
 
 let name (run : exact_lane_run) =
   match run.status with

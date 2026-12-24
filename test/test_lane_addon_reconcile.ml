@@ -10,7 +10,7 @@ module Runtime = struct
       | None -> Lane_addon_sources.Operator_configuration
       | Some keeper -> Lane_addon_sources.Keeper keeper) access in
     Lane_addon_runtime.dispatch ?caller ~access ~config ~operation args
-    |> Result.map_error Lane_addon_runtime.error_to_string
+    |> Result.map_error Lane_addon_operation.error_to_string
 end
 module Types = Lane_addon_types
 module Store = Lane_addon_store
@@ -244,7 +244,7 @@ setting = %S
 
 let dispatch config operation fields =
   Runtime.dispatch ~config ~operation (`Assoc fields) |> unwrap
-let inspect config = dispatch config Runtime.Inspect []
+let inspect config = dispatch config Lane_addon_operation.Inspect []
 let instances config = inspect config |> values "instances"
 let instance config id =
   instances config |> List.find (fun value -> text "instance_id" value = id)
@@ -256,7 +256,7 @@ let declared_instance config id =
     | owner -> text "id" owner = id)
 let starts state = List.filter_map (function Started id -> Some id | _ -> None) !(state.events)
 let stops state = List.filter_map (function Stopped id -> Some id | _ -> None) !(state.events)
-let reconcile config directory = unwrap (Runtime.reconcile_configuration ~config ~directory)
+let reconcile config directory = unwrap (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory)
 let application config id =
   let declaration = inspect config |> member "configuration" |> values "declarations"
     |> List.find (fun item -> text "id" item = id) in
@@ -300,7 +300,7 @@ let await_detached clock config id =
     inspect config |> values "rows"
     |> List.for_all (fun row -> text "lane_id" row <> id ^ "/fixture/observations"))
 let detach clock config id =
-  ignore (dispatch config Runtime.Detach ["instance_id", `String id]);
+  ignore (dispatch config Lane_addon_operation.Detach ["instance_id", `String id]);
   await_detached clock config id
 (* Failed is published before the run fiber finishes persisting the failure.
    Wait for that original fiber, independently of Observe admission policy. *)
@@ -328,7 +328,7 @@ let with_fixture f =
               Runtime.For_testing.reset ();
               let config = Workspace.default_config root in
               check string "public Detach resolves the owned declaration directory"
-                directory (Runtime.configuration_directory config);
+                directory (Lane_addon_declaration_files.configuration_directory config);
               let state, backend = make_backend () in
               Runtime.For_testing.with_backend backend (fun () ->
                 f env sw config directory packages state))))))
@@ -375,12 +375,12 @@ let an_unchanged_observation_announces_no_output ~around () =
       (In_channel.with_open_bin manifest In_channel.input_all
        ^ "\n[world.outputs]\nframes={all_lanes=true}\n");
     let announced = ref [] in
-    Runtime.install_observation_committed_observer
+    Lane_addon_instance_record.install_observation_committed_observer
       (fun ~base_path:_ ~run_id:_ ~installation_id ~instance_id:_ ~seq ~output_ids ->
         announced := (installation_id, seq, output_ids) :: !announced);
     Fun.protect
       ~finally:(fun () ->
-        Runtime.install_observation_committed_observer
+        Lane_addon_instance_record.install_observation_committed_observer
           (fun ~base_path:_ ~run_id:_ ~installation_id:_ ~instance_id:_ ~seq:_ ~output_ids:_ -> ()))
       (fun () ->
         write (Filename.concat directory "observer.toml") (declaration ~id:"observer" ~manifest ());
@@ -390,7 +390,7 @@ let an_unchanged_observation_announces_no_output ~around () =
         (* Two more observations, so one told late for the second would be in
            by the third. *)
         List.iter (fun seq ->
-          ignore (dispatch config Runtime.Observe ["instance_id", `String id]);
+          ignore (dispatch config Lane_addon_operation.Observe ["instance_id", `String id]);
           await clock (fun () -> number "observation_seq" (instance config id) >= seq)) [2; 3];
         check (list (triple string int (list string)))
           "the output is announced once, by the observation that brought its rows"
@@ -405,7 +405,7 @@ let commit_pool_jobs () =
   [ "read"; "background" ]
   |> List.concat_map (fun lane -> lanes |> member lane |> values "by_name")
   |> List.filter (fun job ->
-    String.ends_with ~suffix:"Lane_addon_runtime.commit_output" (text "name" job))
+    String.ends_with ~suffix:"Lane_addon_instance_record.commit_output" (text "name" job))
   |> List.fold_left (fun total job -> total + number "count" job) 0
 
 (* The same three observations with a worker domain: each is measured, named
@@ -465,7 +465,7 @@ let test_detach_reply_names_the_declaration_it_removed () =
     ignore (reconcile config directory);
     let first = declared_instance config "observer" |> text "instance_id" in
     await_ready clock config first;
-    let reply = dispatch config Runtime.Detach ["instance_id", `String first] in
+    let reply = dispatch config Lane_addon_operation.Detach ["instance_id", `String first] in
     check string "the reply says the declaration was removed" "removed"
       (reply |> member "declaration" |> text "outcome");
     check string "the reply names the deleted file" path
@@ -476,7 +476,7 @@ let test_detach_reply_names_the_declaration_it_removed () =
     ignore (reconcile config directory);
     let second = declared_instance config "observer" |> text "instance_id" in
     await_ready clock config second;
-    let repeated = dispatch config Runtime.Detach ["instance_id", `String first] in
+    let repeated = dispatch config Lane_addon_operation.Detach ["instance_id", `String first] in
     check string "a repeated Detach of the ended instance keeps the declaration" "kept"
       (repeated |> member "declaration" |> text "outcome");
     check string "and says why" "instance_already_detached"
@@ -518,7 +518,7 @@ mode = "persistent"
       (List.assoc new_id !(state.observations) |> text "setting");
     check int "only one current owner" 1 (List.length (active config));
     check bool "old evidence survives replacement" true
-      (dispatch config Runtime.Slice [] |> values "rows"
+      (dispatch config Lane_addon_operation.Slice [] |> values "rows"
        |> List.exists (fun row -> text "id" row = old_row));
     detach clock config new_id)
 
@@ -605,7 +605,7 @@ let test_invalid_inventory_preserves_existing_activity () =
     check bool "duplicate identity is visible" true (values "issues" ambiguous <> []);
     check int "invalid inventory creates no additional workers" 1 (List.length (starts state));
     check int "invalid inventory does not retire the existing worker" 0 (List.length (stops state));
-    ignore (dispatch config Runtime.Observe ["instance_id", `String id]);
+    ignore (dispatch config Lane_addon_operation.Observe ["instance_id", `String id]);
     await clock (fun () -> number "observation_seq" (instance config id) >= 2);
     Sys.remove duplicate;
     ignore (reconcile config directory);
@@ -631,7 +631,7 @@ let test_deleted_declaration_retains_history () =
       ["observer"]
       (List.map (fun (entry : Log.Ring.entry) -> text "installation_id" entry.details)
          (detach_lines id));
-    let retained = dispatch config Runtime.Slice ["run_id", `String "declared-world"] in
+    let retained = dispatch config Lane_addon_operation.Slice ["run_id", `String "declared-world"] in
     check bool "deleting configuration preserves retained observations" true
       (values "rows" retained |> List.exists (fun value -> text "id" value = row));
     ignore (reconcile config directory);
@@ -680,7 +680,7 @@ let test_duplicate_toml_keys_preserve_applied_workers () =
       check int (label ^ ": invalid input stops no worker") 0 (List.length (stops state));
       List.iter (fun instance_id ->
         let seq = number "observation_seq" (instance config instance_id) in
-        ignore (dispatch config Runtime.Observe ["instance_id", `String instance_id]);
+        ignore (dispatch config Lane_addon_operation.Observe ["instance_id", `String instance_id]);
         await clock (fun () -> number "observation_seq" (instance config instance_id) > seq)) [id; independent])
       ["duplicate manifest port", (fun () -> write manifest (original_manifest ^ duplicate_port)), `String "observer";
        "duplicate declaration key", (fun () -> write path ("id=\"ambiguous\"\n" ^ original_declaration)), `Null];
@@ -769,7 +769,7 @@ let test_tools_are_coming_while_a_declaration_changes_workers () =
   List.iter (fun exports -> with_fixture (fun env _sw config directory packages state ->
     let clock = Eio.Stdenv.clock env in
     let coming () =
-      Runtime.still_starting ~config ~access:(Lane_addon_sources.Keeper "reader") in
+      Lane_addon_configuration_pass.still_starting ~config ~access:(Lane_addon_sources.Keeper "reader") in
     let manifest = package packages "ready" in
     if exports then
       write manifest (In_channel.with_open_bin manifest In_channel.input_all
@@ -829,14 +829,14 @@ let test_held_observer_does_not_block_other_declarations () =
       "primary action completed" (Eio.Promise.await_exn primary);
     check int "held observer remains unreleased" 0 (List.length (stops state));
     check int "held observation has no fabricated result" 0 (number "observation_seq" (instance config held_id));
-    ignore (dispatch config Runtime.Observe ["instance_id", `String ready_id]);
+    ignore (dispatch config Lane_addon_operation.Observe ["instance_id", `String ready_id]);
     await clock (fun () -> number "observation_seq" (instance config ready_id) >= 2);
     Sys.remove held_path;
     ignore (reconcile config directory);
     await_detached clock config held_id;
     check string "removal preserves another declaration's owner" ready_id
       (declared_instance config "ready" |> text "instance_id");
-    ignore (dispatch config Runtime.Observe ["instance_id", `String ready_id]);
+    ignore (dispatch config Lane_addon_operation.Observe ["instance_id", `String ready_id]);
     await clock (fun () -> number "observation_seq" (instance config ready_id) >= 3);
     detach clock config ready_id)
 
@@ -852,7 +852,7 @@ let test_detach_preserves_newer_or_malformed_declaration () =
     await_ready clock config id;
     let changed = declaration ~id:"observer" ~manifest ~setting:"new editor save" () in
     write path changed;
-    let attempt () = Runtime.dispatch ~config ~operation:Runtime.Detach
+    let attempt () = Runtime.dispatch ~config ~operation:Lane_addon_operation.Detach
       (`Assoc ["instance_id", `String id]) in
     check bool "stale applied revision cannot delete a newer declaration" true
       (Result.is_error (attempt ()));
@@ -884,7 +884,7 @@ let test_detach_preserves_newer_or_malformed_declaration () =
     check string "malformed declaration remains available for repair" malformed
       (In_channel.with_open_bin path In_channel.input_all);
     check int "uncertain removal does not stop the active worker" 0 (List.length (stops state));
-    ignore (dispatch config Runtime.Observe ["instance_id", `String id]);
+    ignore (dispatch config Lane_addon_operation.Observe ["instance_id", `String id]);
     await clock (fun () -> number "observation_seq" (instance config id) >= 2);
     write path original;
     detach clock config id;
@@ -924,7 +924,7 @@ let test_startup_dependency_recovers_without_editing_toml () =
     write path bytes;
     state.startup_available := false;
     let clock, manual, sleeps = service_clock () in
-    Runtime.start_configuration_service ~config ~sw ~clock;
+    Lane_addon_configuration_pass.start_configuration_service ~config ~sw ~clock;
     await_yield (fun () -> failures state <> []);
     let failed_id = List.hd (failures state) in
     await_yield (fun () -> phase (instance config failed_id) = "failed");
@@ -992,7 +992,7 @@ let test_historical_missing_container_identity_is_recovered () =
     check bool "confirmed missing-CID cleanup permits fresh execution" true (new_id <> old_id);
     await_ready clock config new_id;
     check bool "ownership recovery preserves retained observation history" true
-      (dispatch config Runtime.Slice [] |> values "rows"
+      (dispatch config Lane_addon_operation.Slice [] |> values "rows"
        |> List.exists (fun value -> text "id" value = row));
     detach clock config new_id)
 
@@ -1017,7 +1017,7 @@ let test_historical_never_started_leaves_no_binding () =
     check bool "failed startup owns no container" true
       (member "resource" never_started = `Null);
     check int "the backend never observed" 0 (List.length !(state.observations));
-    ignore (dispatch config Runtime.Detach ["instance_id", `String old_id]);
+    ignore (dispatch config Lane_addon_operation.Detach ["instance_id", `String old_id]);
     await clock (fun () ->
       not (List.exists (fun value -> text "instance_id" value = old_id) (instances config)));
     Runtime.For_testing.reset ();
@@ -1135,7 +1135,7 @@ let test_cleanup_failure_retries_on_maintenance_without_hotloop () =
     let path = Filename.concat directory "observer.toml" in
     write path (declaration ~id:"observer" ~manifest ());
     let clock, manual, sleeps = service_clock () in
-    Runtime.start_configuration_service ~config ~sw ~clock;
+    Lane_addon_configuration_pass.start_configuration_service ~config ~sw ~clock;
     await_yield (fun () -> starts state <> []);
     let old_id = List.hd (starts state) in
     await_ready real_clock config old_id;
@@ -1202,7 +1202,7 @@ let test_historical_recovery_failure_waits_for_maintenance () =
       | Recovery_requested (id, container_id) -> id = old_id && container_id = cid
       | _ -> false) !(state.events) |> List.length in
     let clock, manual, sleeps = service_clock () in
-    Runtime.start_configuration_service ~config ~sw ~clock;
+    Lane_addon_configuration_pass.start_configuration_service ~config ~sw ~clock;
     await_yield (fun () -> requests () >= 1);
     await_yield (fun () -> phase (instance config old_id) = "failed");
     let first_retry = Eio.Stream.take sleeps in
@@ -1261,7 +1261,7 @@ let test_missing_image_creates_nothing_until_it_is_built () =
     detach clock config id)
 
 let restart ?caller ?access config id =
-  Runtime.dispatch ?caller ?access ~config ~operation:Runtime.Restart
+  Runtime.dispatch ?caller ?access ~config ~operation:Lane_addon_operation.Restart
     (`Assoc ["instance_id", `String id])
 let restart_request value = member "restart_request" value
 let declared_id config = declared_instance config "observer" |> text "instance_id"
@@ -1285,7 +1285,7 @@ let test_restart_replaces_a_declared_worker_once () =
     let bytes = declaration ~id:"observer" ~manifest () in
     write path bytes;
     let clock, _, _ = service_clock () in
-    Runtime.start_configuration_service ~config ~sw ~clock;
+    Lane_addon_configuration_pass.start_configuration_service ~config ~sw ~clock;
     await_yield (fun () -> starts state <> []);
     let id = List.hd (starts state) in
     await_ready real_clock config id;
@@ -1341,10 +1341,10 @@ let test_restart_waits_until_the_image_is_back () =
       (List.for_all (fun report -> values "issues" report = []) reports);
     check_application config "observer" "applied";
     let seen = number "observation_seq" (instance config id) in
-    ignore (dispatch config Runtime.Observe ["instance_id", `String id]);
+    ignore (dispatch config Lane_addon_operation.Observe ["instance_id", `String id]);
     await clock (fun () -> number "observation_seq" (instance config id) > seen);
     let row = inspect config |> values "rows" |> List.hd |> text "id" in
-    ignore (dispatch config Runtime.Evidence
+    ignore (dispatch config Lane_addon_operation.Evidence
       ["instance_id", `String id; "row_ids", `List [`String row]]);
     check bool "the store holds this worker's records" true (stored config id);
     check bool "no record holds the request" false (stored config "restart_request");
@@ -1416,7 +1416,7 @@ let test_only_the_operator_restarts_a_declared_worker () =
     ignore (reconcile config directory);
     let id = declared_id config in
     await_ready clock config id;
-    let manual = dispatch config Runtime.Attach ["manifest_path", `String manifest;
+    let manual = dispatch config Lane_addon_operation.Attach ["manifest_path", `String manifest;
       "run_id", `String "manual-world"; "binding", `Assoc ["sources", `List []]] |> text "instance_id" in
     await_ready clock config manual;
     let refused name result = check bool name true (Result.is_error result) in
@@ -1437,15 +1437,15 @@ let test_only_the_operator_restarts_a_declared_worker () =
 let test_inventory_reads_live_manual_without_effects () =
   with_fixture (fun env _sw config _directory packages state ->
     let manifest = package packages "ready" in
-    let attached = dispatch config Runtime.Attach ["manifest_path",`String manifest;
+    let attached = dispatch config Lane_addon_operation.Attach ["manifest_path",`String manifest;
       "run_id",`String "manual-world";"binding",`Assoc ["sources",`List []]] in
     let id = text "instance_id" attached in
     await_ready (Eio.Stdenv.clock env) config id;
     let events = !(state.events) and observations = !(state.observations) in
-    let current = List.find (fun (i : Runtime.inventory_instance) -> i.instance_id=id)
-      (Runtime.live_instances ~config) in
+    let current = List.find (fun (i : Lane_addon_inventory.inventory_instance) -> i.instance_id=id)
+      (Lane_addon_inventory.live_instances ~config) in
     check bool "manual identity and live presence retained" true
-      (current.incarnation=id && current.configuration=None && current.presence=Runtime.Live);
+      (current.incarnation=id && current.configuration=None && current.presence=Lane_addon_inventory.Live);
     check bool "metadata never starts or stops a worker" true (events = !(state.events));
     check bool "metadata never requests an observation" true (observations = !(state.observations));
     detach (Eio.Stdenv.clock env) config id)
@@ -1470,7 +1470,7 @@ let test_disable_keeps_configuration_evidence_and_manual_workers () =
     ignore (reconcile config directory);
     check string "explicit true keeps the existing worker" id
       (declared_instance config "observer" |> text "instance_id");
-    let manual = dispatch config Runtime.Attach ["manifest_path",`String manifest;
+    let manual = dispatch config Lane_addon_operation.Attach ["manifest_path",`String manifest;
       "run_id",`String "manual-world";"binding",`Assoc ["sources",`List []]] |> text "instance_id" in
     await_ready clock config manual;
     state.image_available := false;
@@ -1488,7 +1488,7 @@ let test_disable_keeps_configuration_evidence_and_manual_workers () =
     let observed = inspect config |> member "configuration" |> values "declarations" |> List.hd in
     check string "observation names exact off bytes" disabled.source_revision (text "source_revision" observed);
     check bool "manual attachment is untouched" false (List.mem manual (stops state));
-    let retained = dispatch config Runtime.Slice ["run_id",`String "declared-world"] in
+    let retained = dispatch config Lane_addon_operation.Slice ["run_id",`String "declared-world"] in
     check bool "off preserves existing evidence" true
       (values "rows" retained |> List.exists (fun value -> text "id" value = row));
     state.image_available := true;
@@ -1507,7 +1507,7 @@ let test_disabled_cleanup_failure_remains_owned_until_retry () =
     let path = Filename.concat directory "observer.toml" in
     write path (declaration ~enabled:true ~id:"observer" ~manifest ());
     let clock, manual, sleeps = service_clock () in
-    Runtime.start_configuration_service ~config ~sw ~clock;
+    Lane_addon_configuration_pass.start_configuration_service ~config ~sw ~clock;
     await_yield (fun () -> starts state <> []);
     let id = List.hd (starts state) in
     await_ready real_clock config id;
@@ -1594,7 +1594,7 @@ let test_historical_publication_is_not_completion ~never_started ~cold_recovery 
     if never_started then await clock (fun () -> phase (instance config id) = "failed")
     else await_ready clock config id;
     let captured = instance config id in
-    ignore (dispatch config Runtime.Detach ["instance_id",`String id]);
+    ignore (dispatch config Lane_addon_operation.Detach ["instance_id",`String id]);
     if never_started then await clock (fun () -> not (List.exists (fun item -> text "instance_id" item=id) (instances config)))
     else await_detached clock config id;
     Runtime.For_testing.reset ();
@@ -1768,8 +1768,8 @@ let test_live_inspection_leaves_out_retained_instances () =
       dispatch config operation [] |> values "instances"
       |> List.map (text "instance_id") |> List.sort String.compare in
     check (list string) "the whole inspection lists the retained instances too"
-      (List.sort String.compare (id :: retained)) (ids Runtime.Inspect);
-    check (list string) "the live inspection lists only what runs" [id] (ids Runtime.Inspect_live);
+      (List.sort String.compare (id :: retained)) (ids Lane_addon_operation.Inspect);
+    check (list string) "the live inspection lists only what runs" [id] (ids Lane_addon_operation.Inspect_live);
     detach clock config id)
 
 let test_unreadable_records_hold_only_the_declaration_they_name () =
@@ -1794,9 +1794,9 @@ let test_unreadable_records_hold_only_the_declaration_they_name () =
     check int "no issue names the unrelated declaration" 0 (List.length (issues_of "observer" result));
     check_unchanged config records;
     check bool "a record that may hold a worker cannot be detached through its unreadable form" true
-      (Result.is_error (Runtime.dispatch ~config ~operation:Runtime.Detach
+      (Result.is_error (Runtime.dispatch ~config ~operation:Lane_addon_operation.Detach
         (`Assoc ["instance_id", `String (List.hd seeded)])));
-    let slice = dispatch config Runtime.Slice [] in
+    let slice = dispatch config Lane_addon_operation.Slice [] in
     check bool "a slice that skipped unreadable records is not complete" false
       (member "complete" slice = `Bool true);
     detach clock config observer)
@@ -2031,7 +2031,7 @@ let test_unparsable_file_holds_every_declaration_but_not_inspect () =
     check (list string) "a file that is not JSON could belong to any declaration, so none starts" []
       (starts state);
     check bool "Inspect still answers, per record" true
-      (Result.is_ok (Runtime.dispatch ~config ~operation:Runtime.Inspect (`Assoc [])));
+      (Result.is_ok (Runtime.dispatch ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])));
     Sys.remove (Filename.concat (bindings_directory config) "corrupt.json");
     ignore (reconcile config directory);
     let id = declared_instance config "observer" |> text "instance_id" in
@@ -2296,7 +2296,7 @@ let test_detach_keeps_the_declaration_when_cleanup_fails () =
     let id = declared_instance config "observer" |> text "instance_id" in
     await_ready clock config id;
     state.cleanup_available := false;
-    let refused = Runtime.dispatch ~config ~operation:Runtime.Detach (`Assoc ["instance_id", `String id]) in
+    let refused = Runtime.dispatch ~config ~operation:Lane_addon_operation.Detach (`Assoc ["instance_id", `String id]) in
     (match refused with
      | Error _ -> ()
      | Ok _ -> fail "a Detach whose cleanup failed must not report success");
@@ -2331,11 +2331,11 @@ let test_detach_of_a_retained_record_keeps_the_declaration_when_cleanup_fails ()
     write path (declaration ~id:"observer" ~manifest ());
     state.cleanup_available := false;
     check bool "a failed historical cleanup is reported" true
-      (Result.is_error (Runtime.dispatch ~config ~operation:Runtime.Detach (`Assoc ["instance_id", `String id])));
+      (Result.is_error (Runtime.dispatch ~config ~operation:Lane_addon_operation.Detach (`Assoc ["instance_id", `String id])));
     check bool "the declaration is still there" true (Sys.file_exists path);
     check bool "the container is still there" true (Fake.holds state.home (Store.digest id));
     state.cleanup_available := true;
-    ignore (dispatch config Runtime.Detach ["instance_id", `String id]);
+    ignore (dispatch config Lane_addon_operation.Detach ["instance_id", `String id]);
     check bool "after the confirmed release the declaration is removed" false (Sys.file_exists path);
     check bool "the container is released" false (Fake.holds state.home (Store.digest id)))
 
@@ -2585,7 +2585,7 @@ let test_unlistable_binding_store_stops_reconciliation () =
     List.iter (fun operation ->
       check bool "Inspect refuses a store that cannot be listed" true
         (Result.is_error (Runtime.dispatch ~config ~operation (`Assoc []))))
-      [Runtime.Inspect; Runtime.Inspect_live])
+      [Lane_addon_operation.Inspect; Lane_addon_operation.Inspect_live])
 
 let () = run "Lane Add-on TOML reconciliation" ["declarative optional extension", [
   test_case "Detach reply names the declaration file it removed" `Quick

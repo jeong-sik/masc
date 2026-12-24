@@ -585,10 +585,10 @@ let populated_model ~cols ~rows ~lang =
     |> Knowledge_documents_store.apply_wiki_index ~observed_at:Clock.Mono.zero wiki_index
     |> Knowledge_documents_store.apply_artifacts ~observed_at:Clock.Mono.zero artifacts
   in
-  let efficiency : Wire_runtime.efficiency_month =
+  let efficiency : Wire_keeper_efficiency.efficiency_month =
     {
       month = "2026-11";
-      window_kind = Some Wire_runtime.Efficiency_month_mtd;
+      window_kind = Some Wire_keeper_efficiency.Efficiency_month_mtd;
       generated_at_unix = now_unix;
       days_covered = 21;
       keepers =
@@ -645,7 +645,7 @@ let populated_model ~cols ~rows ~lang =
         ];
     }
   in
-  let runtime_resolved : Wire_runtime.runtime_resolved_snapshot =
+  let runtime_resolved : Wire_runtime_resolved.runtime_resolved_snapshot =
     {
       lanes =
         [

@@ -290,7 +290,7 @@ let finish config receipt ~cleanup =
     Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:config.Workspace.base_path in
   (* The manifest lock is already held. Do not hold the runtime lock across
      cleanup: its runtime-assignment removal acquires that lock itself. *)
-  let* () = Runtime.with_config_lock ~runtime_config_path (fun () -> Ok ())
+  let* () = Runtime_config_file.with_config_lock ~runtime_config_path (fun () -> Ok ())
     |> Result.map_error (fun detail -> Storage_error detail) in
   let* () = require_configuration_only config receipt.keeper_name in
   let* source = read_regular receipt.source_path in
@@ -310,7 +310,7 @@ let finish config receipt ~cleanup =
   match receipt.state with
   | Prepared | Cleanup_required _ | Removed -> Ok receipt
   | Artifacts_removed ->
-    (match Runtime.with_config_lock ~runtime_config_path (fun () ->
+    (match Runtime_config_file.with_config_lock ~runtime_config_path (fun () ->
        Keeper_fs.remove_file_durable
          ~ownership_root:(Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path)
          receipt.source_path

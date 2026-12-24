@@ -4,6 +4,9 @@
     run id here is unique, and every [started_at] outside the retention test is
     newer than the runs that test pushes out. *)
 
+module Graphql_planning = Masc.Graphql_planning
+module Graphql_harness_health = Masc.Graphql_harness_health
+module Graphql_response_cache = Masc.Graphql_response_cache
 module Graphql_api = Masc.Graphql_api
 module Graphql_node_ref = Masc.Graphql_node_ref
 module Workspace = Masc.Workspace
@@ -32,8 +35,8 @@ let with_workspace f =
   let base_path = temp_dir () in
   Fun.protect
     ~finally:(fun () ->
-      Graphql_api.invalidate_planning_cache ~base_path ();
-      Graphql_api.invalidate_harness_health_cache ~base_path ();
+      Graphql_planning.invalidate_planning_cache ~base_path ();
+      Graphql_harness_health.invalidate_harness_health_cache ~base_path ();
       cleanup_dir base_path)
     (fun () ->
       let config = Workspace_utils.default_config base_path in
@@ -338,7 +341,7 @@ let verdict_query (goal : Goal_store.goal) =
 let count_registry_reads f =
   let loads = ref 0 in
   let result =
-    Graphql_api.For_testing.with_memo_load_observer
+    Graphql_response_cache.For_testing.with_memo_load_observer
       (fun label ->
         if String.equal label "goal_verification_runs" then incr loads)
       f

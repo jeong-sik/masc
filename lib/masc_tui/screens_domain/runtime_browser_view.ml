@@ -7,9 +7,9 @@ open Masc_tui_store
 module H = Domain_helpers
 
 let draw ~(model : Model.t) ~cache
-    ~(clients : Wire_runtime.browser_client_row list)
-    ~(tabs : Wire_runtime.browser_tab_row list)
-    ~(browser_issues : Wire_runtime.browser_inventory_issue list) ~rect:(right_rect : Rect.t)
+    ~(clients : Wire_browser_lane.browser_client_row list)
+    ~(tabs : Wire_browser_lane.browser_tab_row list)
+    ~(browser_issues : Wire_browser_lane.browser_inventory_issue list) ~rect:(right_rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
   let rt = model.runtime in
@@ -20,7 +20,7 @@ let draw ~(model : Model.t) ~cache
       | `Tabs -> Say.resolve lang (Say.make ~ko:"탭 포커스" ~en:"Tabs focus")
     in
     let sel_tab_id =
-      Option.map (fun (tb : Wire_runtime.browser_tab_row) -> tb.id)
+      Option.map (fun (tb : Wire_browser_lane.browser_tab_row) -> tb.id)
         (Runtime_browser_store.selected_browser_tab rt)
     in
     let tab_matches tid =
@@ -145,7 +145,7 @@ let draw ~(model : Model.t) ~cache
          in
          let rows =
            List.map
-             (fun (cl : Wire_runtime.browser_client_row) ->
+             (fun (cl : Wire_browser_lane.browser_client_row) ->
                let name_s =
                  match cl.space with
                  | Some sp ->
@@ -226,7 +226,7 @@ let draw ~(model : Model.t) ~cache
       let pad_r = H.pad_content ~bp issues_rect in
       let iy = ref pad_r.y and ibot = Rect.bottom pad_r in
       List.iter
-        (fun (iss : Wire_runtime.browser_inventory_issue) ->
+        (fun (iss : Wire_browser_lane.browser_inventory_issue) ->
           if !iy < ibot then begin
             Card.draw_left_rail ~tone:Theme.Status_attention grid ~x:pad_r.x
               ~y:!iy ~h:1 ~theme;
@@ -332,7 +332,7 @@ let draw ~(model : Model.t) ~cache
                   in
                   let rows =
                     List.map
-                      (fun (tb : Wire_runtime.browser_tab_row) ->
+                      (fun (tb : Wire_browser_lane.browser_tab_row) ->
                         let act_cell =
                           if tb.active then
                             Table.text_cell ~fg:(Color.of_rgb theme.status_ok)
@@ -344,9 +344,9 @@ let draw ~(model : Model.t) ~cache
                         in
                         let orig_lbl, orig_tone =
                           match tb.opened_by with
-                          | Some Wire_runtime.Tab_origin_agent ->
+                          | Some Wire_browser_lane.Tab_origin_agent ->
                               ("agent", Theme.Status_ai)
-                          | Some Wire_runtime.Tab_origin_unknown ->
+                          | Some Wire_browser_lane.Tab_origin_unknown ->
                               ("user", Theme.Status_historical)
                           | None -> ("—", Theme.Status_historical)
                         in

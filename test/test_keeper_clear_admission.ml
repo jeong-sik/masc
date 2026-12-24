@@ -20,11 +20,11 @@ let with_keeper
   Eio_main.run @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = Filename.temp_dir "keeper-clear-admission-" "" in
-  let runtime_before = Runtime.For_testing.snapshot () in
+  let runtime_before = Runtime_config_commit.For_testing.snapshot () in
   let startup_before = Runtime_startup_state.get () in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore runtime_before;
+      Runtime_config_commit.For_testing.restore runtime_before;
       Runtime_startup_state.set startup_before;
       Keeper_registry.For_testing.clear ();
       Fs_compat.remove_tree base_path)

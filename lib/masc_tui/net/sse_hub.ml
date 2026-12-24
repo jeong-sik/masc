@@ -27,7 +27,7 @@ module Stream_spec = struct
   let path = function
     | Observer -> Wire_observer.observer_stream_path
     | Fleet -> Wire_fleet_stream.fleet_stream_path
-    | Model_metrics -> Wire_runtime.models_metrics_stream_path
+    | Model_metrics -> Wire_model_metrics.models_metrics_stream_path
     | Tool_metrics_series -> "/api/v1/tool-metrics/series/stream"
     | Logs { since_seq } -> Wire_infra.system_logs_stream_path ?since_seq ()
     | Machine subscription -> Wire_machine_stream.path subscription.source

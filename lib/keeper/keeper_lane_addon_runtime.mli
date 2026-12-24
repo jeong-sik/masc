@@ -1,8 +1,8 @@
 val snapshot : config:Workspace.config -> keeper_name:string ->
-  Lane_addon_runtime.export_snapshot
+  Lane_addon_exports.export_snapshot
 
 val still_starting : config:Workspace.config -> keeper_name:string -> bool
-(** {!Lane_addon_runtime.still_starting} for what this Keeper reads. A turn
+(** {!Lane_addon_configuration_pass.still_starting} for what this Keeper reads. A turn
     keeps the tools it opened with, so one that opens now lacks theirs. *)
 
 val data_of_worker_result : Mcp_protocol.Mcp_types.tool_result -> Yojson.Safe.t
@@ -33,7 +33,7 @@ val call_checked_webhook :
   recheck:Lane_addon_call_context.dispatch_check ->
   config:Workspace.config -> keeper_name:string -> surface:Keeper_capability_surface.t ->
   export:Lane_addon_tool_export.t -> arguments:Yojson.Safe.t ->
-  (Keeper_tool_execution.t, Lane_addon_runtime.tool_call_error) result
+  (Keeper_tool_execution.t, Lane_addon_exports.tool_call_error) result
 (** Checked calls stay on the exact worker selected by the frozen
     surface. No replacement may inherit a pending dispatch guard. *)
 

@@ -954,7 +954,7 @@ let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
             | Error msg -> Error msg
             | Ok () ->
               (match
-                 Runtime.validate_config_text ~runtime_config_path:target_path after_text
+                 Runtime_config_commit.validate_config_text ~runtime_config_path:target_path after_text
                with
                | Ok () -> Ok []
                | Error msg -> Error ("runtime validation failed: " ^ msg))))
@@ -1379,7 +1379,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                              ~order:assign_val
                          in
                          let* () =
-                           Runtime.validate_config_text
+                           Runtime_config_commit.validate_config_text
                              ~runtime_config_path:runtime_path
                              rt_after
                            |> Result.map_error (fun msg ->
@@ -1510,23 +1510,23 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                             let write_res =
                               match target with
                               | Target_runtime ->
-                                (* Already holding [Runtime.with_config_lock]: validate,
+                                (* Already holding [Runtime_config_file.with_config_lock]: validate,
                                    atomically replace, republish live Runtime registry, and
                                    bump [config_text_revision] for [Server_runtime_config_broadcast]. *)
                                 (match
-                                   Runtime.commit_config_text_locked
+                                   Runtime_config_commit.commit_config_text_locked
                                      ~runtime_config_path:target_path
                                      after_text
                                  with
                                  | Ok receipt ->
                                    committed_runtime_commit :=
-                                     Some (after_text, receipt.Runtime.order);
+                                     Some (after_text, receipt.Runtime_config_projection.order);
                                    Workspace_dataset_event.announce
                                      Workspace_dataset_event.Runtime_config;
                                    Ok ()
-                                 | Error (Runtime.Config_commit_refused detail) ->
+                                 | Error (Runtime_config_projection.Config_commit_refused detail) ->
                                    error_result Env.Validation_failed detail
-                                 | Error (Runtime.Config_commit_write_failed failure) ->
+                                 | Error (Runtime_config_projection.Config_commit_write_failed failure) ->
                                    error_result
                                      Env.Store_unavailable
                                      ("runtime config commit failed: "
@@ -1565,7 +1565,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                                  | None -> write_keeper ()
                                  | Some (runtime_path, keeper_name, assign_val, rt_before_sha, _, _, _) ->
                                    (match
-                                      Runtime.with_config_lock
+                                      Runtime_config_file.with_config_lock
                                         ~runtime_config_path:runtime_path
                                         (fun () ->
                                            let res =
@@ -1598,7 +1598,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                                                  | Error _ as err -> err
                                                  | Ok () ->
                                                    (match
-                                                      Runtime.commit_config_text_locked
+                                                      Runtime_config_commit.commit_config_text_locked
                                                         ~runtime_config_path:runtime_path
                                                         rt_after
                                                     with
@@ -1606,10 +1606,10 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                                                       Workspace_dataset_event.announce
                                                         Workspace_dataset_event.Runtime_config;
                                                       Ok ()
-                                                    | Error (Runtime.Config_commit_refused detail) ->
+                                                    | Error (Runtime_config_projection.Config_commit_refused detail) ->
                                                       rollback_keeper ();
                                                       error_result Env.Validation_failed detail
-                                                    | Error (Runtime.Config_commit_write_failed failure) ->
+                                                    | Error (Runtime_config_projection.Config_commit_write_failed failure) ->
                                                       rollback_keeper ();
                                                       error_result
                                                         Env.Store_unavailable
@@ -1684,11 +1684,11 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                 ("config directory error: " ^ Printexc.to_string exn)
             | () ->
               (match
-                 Runtime.with_config_lock ~runtime_config_path:target_path (fun () ->
+                 Runtime_config_file.with_config_lock ~runtime_config_path:target_path (fun () ->
                    Ok (run_patch ()))
                with
                | Ok (Ok response_json) ->
-                 (* Live connector hot-reload runs outside [Runtime.with_config_lock]
+                 (* Live connector hot-reload runs outside [Runtime_config_file.with_config_lock]
                     so owner-domain switch dispatch never nests inside the config file lock. *)
                  (match !committed_runtime_commit with
                   | None -> Ok response_json

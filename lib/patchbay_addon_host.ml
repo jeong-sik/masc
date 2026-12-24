@@ -8,7 +8,7 @@ module OS = Patchbay_owed_signals
 type emit =
   happened_at:float -> Patchbay_signal.trigger_envelope -> (unit, string) result
 
-let requester = Lane_addon_runtime.patchbay_action_requester
+let requester = Lane_addon_action_dispatch.patchbay_action_requester
 
 (* The ledger reads a receipt and writes it back in two steps. Only this
    module writes receipts, so one mutex keeps those steps from interleaving.
@@ -27,8 +27,8 @@ let lane ?request ?terminal ?prepared ~(config : Workspace.config) () : AD.lane 
   let inspect () =
     Lane_addon_runtime.dispatch ~caller:requester
       ~access:Lane_addon_sources.Operator_configuration ~config
-      ~operation:Lane_addon_runtime.Inspect (`Assoc [])
-    |> Result.map_error Lane_addon_runtime.error_to_string
+      ~operation:Lane_addon_operation.Inspect (`Assoc [])
+    |> Result.map_error Lane_addon_operation.error_to_string
   in
   { inspect
   ; act =
@@ -37,49 +37,49 @@ let lane ?request ?terminal ?prepared ~(config : Workspace.config) () : AD.lane 
           match request with
           | None ->
               Error
-                (Lane_addon_runtime.Request_rejected
+                (Lane_addon_operation.Request_rejected
                    "a receipt read again does not send its action")
           | Some (req : AD.request) ->
               (* For an action a webhook port declares the host posts it, and
                  the package's worker is not called. *)
               let* executor =
                 match prepared with
-                | Some action -> Ok (Lane_addon_runtime.Host_webhook action)
+                | Some action -> Ok (Lane_addon_action_dispatch.Host_webhook action)
                 | None ->
                     Patchbay_webhook_outbound.executor ~config ?terminal req
                     |> Result.map_error (fun error ->
-                           Lane_addon_runtime.Policy_rejected
+                           Lane_addon_operation.Policy_rejected
                              (Patchbay_webhook_outbound.error_to_string error))
               in
-              Lane_addon_runtime.dispatch_patchbay_act ~config
+              Lane_addon_action_dispatch.dispatch_patchbay_act ~config
                 ~run_id:req.run_id ~installation_id:req.installation_id
                 ~action_id:req.action_id ~executor body
         in
         match sent with
-        | Ok (Lane_addon_runtime.Admitted json) -> Ok json
-        | Ok Lane_addon_runtime.Worker_unavailable ->
+        | Ok (Lane_addon_action_dispatch.Admitted json) -> Ok json
+        | Ok Lane_addon_action_dispatch.Worker_unavailable ->
             Error AD.Worker_unavailable
-        | Error (Lane_addon_runtime.Request_rejected detail)
-        | Error (Lane_addon_runtime.Policy_rejected detail) ->
+        | Error (Lane_addon_operation.Request_rejected detail)
+        | Error (Lane_addon_operation.Policy_rejected detail) ->
             Error (AD.Act_refused detail)
-        | Error (Lane_addon_runtime.Runtime_failed detail) ->
+        | Error (Lane_addon_operation.Runtime_failed detail) ->
             Error (AD.Act_failed detail))
   ; action_status =
       (fun ~instance_id ~request_id ->
         let* retained =
-          Lane_addon_runtime.retained_action ~config ~instance_id ~request_id
+          Lane_addon_action_dispatch.retained_action ~config ~instance_id ~request_id
         in
         (* The ledger names only an instance [Inspect] showed live, and an
            instance is live only after its binding record is written. So a
            recorded instance without one had its records removed. *)
         match retained with
-        | Lane_addon_runtime.Action_held receipt
+        | Lane_addon_action_dispatch.Action_held receipt
           when String.equal receipt.requester requester ->
             Ok (AC.Holds (Lane_addon_action.to_json receipt))
-        | Lane_addon_runtime.Action_held _ ->
+        | Lane_addon_action_dispatch.Action_held _ ->
             Error "Lane action receipt belongs to a different requester"
-        | Lane_addon_runtime.No_action_held -> Ok AC.Holds_none
-        | Lane_addon_runtime.No_instance_record -> Ok AC.Records_gone)
+        | Lane_addon_action_dispatch.No_action_held -> Ok AC.Holds_none
+        | Lane_addon_action_dispatch.No_instance_record -> Ok AC.Records_gone)
   }
 
 (* The same request always publishes the same event id, so a signal sent again

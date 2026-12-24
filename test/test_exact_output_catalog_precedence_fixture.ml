@@ -437,9 +437,9 @@ let test_registry_availability_wakes () =
 ;;
 
 let test_offline_runtime_save_converges_by_write_stage () =
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore runtime_snapshot)
     (fun () ->
        with_temp_dir "exact-output-offline-runtime-save" @@ fun root ->
        with_openai_key @@ fun () ->
@@ -455,7 +455,7 @@ let test_offline_runtime_save_converges_by_write_stage () =
            ~lane_id:"candle_appraiser"
        in
        require_registry_unpublished "offline baseline";
-       (match Runtime.save_config_text ~runtime_config_path:path config_a with
+       (match Runtime_config_commit.save_config_text ~runtime_config_path:path config_a with
         | Ok _receipt -> ()
         | Error error -> Alcotest.failf "offline durable save failed: %s" error);
        Alcotest.(check string)
@@ -469,7 +469,7 @@ let test_offline_runtime_save_converges_by_write_stage () =
        require_registry_unpublished "offline durable save";
        let parent_sync_observed_unpublished = ref false in
        (match
-          Runtime.For_testing.save_config_text_with_sync_parent
+          Runtime_config_commit.For_testing.save_config_text_with_sync_parent
             ~runtime_config_path:path
             ~sync_parent:(fun _ ->
               parent_sync_observed_unpublished
@@ -479,8 +479,8 @@ let test_offline_runtime_save_converges_by_write_stage () =
               raise Injected_parent_sync_failure)
             config_b
         with
-        | Ok { durability = Runtime.Durability_unconfirmed _; _ } -> ()
-        | Ok { durability = Runtime.Durable; _ } ->
+        | Ok { durability = Runtime_config_projection.Durability_unconfirmed _; _ } -> ()
+        | Ok { durability = Runtime_config_projection.Durable; _ } ->
           Alcotest.fail "offline injected parent sync reported durable"
         | Error error ->
           Alcotest.failf
@@ -501,7 +501,7 @@ let test_offline_runtime_save_converges_by_write_stage () =
        require_registry_unpublished "offline after-rename save";
        let failed_path = Filename.concat root "before-rename-directory" in
        Unix.mkdir failed_path 0o755;
-       (match Runtime.save_config_text ~runtime_config_path:failed_path config_a with
+       (match Runtime_config_commit.save_config_text ~runtime_config_path:failed_path config_a with
         | Error _ -> ()
         | Ok _receipt -> Alcotest.fail "offline before-rename failure returned success");
        Alcotest.(check string)
@@ -512,9 +512,9 @@ let test_offline_runtime_save_converges_by_write_stage () =
 ;;
 
 let test_runtime_after_rename_converges_state () =
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore runtime_snapshot)
     (fun () ->
        with_temp_dir "exact-output-runtime-after-rename" @@ fun root ->
        with_openai_key @@ fun () ->
@@ -542,7 +542,7 @@ let test_runtime_after_rename_converges_state () =
           Alcotest.failf
             "runtime baseline publication failed: %s"
             (Registry.publication_error_to_string error));
-       (match Runtime.save_config_text ~runtime_config_path:path config_a with
+       (match Runtime_config_commit.save_config_text ~runtime_config_path:path config_a with
         | Ok _receipt -> ()
         | Error error -> Alcotest.failf "runtime baseline save failed: %s" error);
        let baseline = current_registry "runtime baseline registry unavailable" in
@@ -552,7 +552,7 @@ let test_runtime_after_rename_converges_state () =
          (Runtime.get_default_runtime_id ());
        let parent_sync_observed_registry_fence = ref false in
        (match
-          Runtime.For_testing.save_config_text_with_sync_parent
+          Runtime_config_commit.For_testing.save_config_text_with_sync_parent
             ~runtime_config_path:path
             ~sync_parent:(fun _ ->
               parent_sync_observed_registry_fence
@@ -562,8 +562,8 @@ let test_runtime_after_rename_converges_state () =
               raise Injected_parent_sync_failure)
             config_b
         with
-        | Ok { durability = Runtime.Durability_unconfirmed _; _ } -> ()
-        | Ok { durability = Runtime.Durable; _ } ->
+        | Ok { durability = Runtime_config_projection.Durability_unconfirmed _; _ } -> ()
+        | Ok { durability = Runtime_config_projection.Durable; _ } ->
           Alcotest.fail "injected parent sync failure reported durable"
         | Error error ->
           Alcotest.failf

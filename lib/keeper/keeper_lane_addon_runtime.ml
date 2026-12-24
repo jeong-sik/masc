@@ -1,5 +1,5 @@
 let snapshot ~config ~keeper_name =
-  let snapshot = Lane_addon_runtime.tool_export_snapshot ~config
+  let snapshot = Lane_addon_exports.tool_export_snapshot ~config
     ~access:(Lane_addon_sources.Keeper keeper_name)
     ~reserved:(Unified_tool_registry.reserved_tool_names ()) in
   List.iter (fun conflict -> Log.Keeper.warn
@@ -8,7 +8,7 @@ let snapshot ~config ~keeper_name =
   snapshot
 
 let still_starting ~config ~keeper_name =
-  Lane_addon_runtime.still_starting ~config ~access:(Lane_addon_sources.Keeper keeper_name)
+  Lane_addon_configuration_pass.still_starting ~config ~access:(Lane_addon_sources.Keeper keeper_name)
 
 let content_block (content : Mcp_protocol.Mcp_types.tool_content) =
   match content with
@@ -158,21 +158,21 @@ let invoke ~config ~keeper_name ~export ~arguments =
     ~reserved:(Unified_tool_registry.reserved_tool_names ()) ~export ~arguments
 
 let complete ~config ~keeper_name ~tool_name ~start_time
-    (result:(Mcp_protocol.Mcp_types.tool_result,Lane_addon_runtime.tool_call_error) result) =
+    (result:(Mcp_protocol.Mcp_types.tool_result,Lane_addon_exports.tool_call_error) result) =
   let finish result = Keeper_tool_execution.of_tool_result result in
   match result with
-    | Error (Lane_addon_runtime.Host_refusal refusal) ->
+    | Error (Lane_addon_exports.Host_refusal refusal) ->
         let class_, message = match refusal with
           | Lane_addon_call_context.Rejected message | Activity_disabled message -> Tool_result.Workflow_rejection, message
           | Unavailable message | Activity_unobserved message -> Tool_result.Runtime_failure, message in
         Tool_result.make_err ~tool_name ~start_time ~class_
           ~effect_disposition:Tool_result.Proven_pre_effect message
         |> finish
-    | Error (Lane_addon_runtime.Unavailable message) ->
+    | Error (Lane_addon_exports.Unavailable message) ->
         Tool_result.make_err ~tool_name ~start_time ~class_:Tool_result.Workflow_rejection
           ~effect_disposition:Tool_result.Proven_pre_effect message
         |> finish
-    | Error (Lane_addon_runtime.Outcome_unknown message) ->
+    | Error (Lane_addon_exports.Outcome_unknown message) ->
         Tool_result.make_err ~tool_name ~start_time ~class_:Tool_result.Runtime_failure message
         |> finish
     | Ok result ->
@@ -218,7 +218,7 @@ let call_admitted ~config ~keeper_name ~surface ~(export:Lane_addon_tool_export.
       "Lane Add-on export is outside the frozen capability surface"
   else
   match send ~export ~arguments with
-  | Error (Lane_addon_runtime.Unavailable _) as refused
+  | Error (Lane_addon_exports.Unavailable _) as refused
     when Option.is_some (Lane_addon_tool_export.replacement_check export.owner) ->
       let live = (snapshot ~config ~keeper_name).exports in
       (match Keeper_addon_replacement.plan ~original:export ~arguments ~admitted ~live with
@@ -246,7 +246,7 @@ let call_admitted ~config ~keeper_name ~surface ~(export:Lane_addon_tool_export.
                   ~effect_disposition:Tool_result.Proven_pre_effect
                   (Printf.sprintf "The Add-on worker changed. %s was not sent. Read %s again before deciding."
                      export.tool.name reader.tool.name)))
-  | (Ok _ | Error (Lane_addon_runtime.Unavailable _ | Host_refusal _ | Outcome_unknown _)) as result ->
+  | (Ok _ | Error (Lane_addon_exports.Unavailable _ | Host_refusal _ | Outcome_unknown _)) as result ->
       finish result
 
 let call_checked_webhook ~route ~recheck ~config ~keeper_name ~surface
@@ -256,7 +256,7 @@ let call_checked_webhook ~route ~recheck ~config ~keeper_name ~surface
     Option.bind (Keeper_capability_surface.find_descriptor_by_name surface export.tool.name)
       (fun d -> Keeper_tool_descriptor.lane_addon_export d.runtime_handler) in
   if not (Option.exists (fun held -> held == export) admitted) then
-    Error (Lane_addon_runtime.Host_refusal
+    Error (Lane_addon_exports.Host_refusal
       (Lane_addon_call_context.Rejected "webhook tool is outside the frozen capability surface"))
   else
     Machine_addon_host.call_checked_webhook ~route ~recheck

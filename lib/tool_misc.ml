@@ -224,16 +224,16 @@ let lane_caller_of (ctx : context) = function
   | Lane_addon_sources.Unauthenticated -> ctx.agent_name
 
 let lane_error_result ~tool_name ~start_time error : Tool_result.result =
-  let message = Lane_addon_runtime.error_to_string error in
+  let message = Lane_addon_operation.error_to_string error in
   match error with
-  | Lane_addon_runtime.Policy_rejected _ ->
+  | Lane_addon_operation.Policy_rejected _ ->
     Tool_result.make_err
       ~tool_name
       ~start_time
       ~class_:Tool_result.Policy_rejection
       ~effect_disposition:Tool_result.Proven_pre_effect
       message
-  | Lane_addon_runtime.Request_rejected _ ->
+  | Lane_addon_operation.Request_rejected _ ->
     Tool_result.make_err
       ~tool_name ~start_time ~class_:Tool_result.Workflow_rejection message
   | Runtime_failed _ ->
@@ -272,12 +272,12 @@ let read_lane ?(lane_access = Lane_addon_sources.Unauthenticated) ?keeper_caller
         | Error (Lane_addon_subscription.Request_rejected message) ->
             unanswered (Tool_result.make_err ~tool_name:name ~start_time:start
               ~class_:Tool_result.Workflow_rejection message))
-  | Lane_action_status -> runtime Lane_addon_runtime.Action_status
+  | Lane_action_status -> runtime Lane_addon_operation.Action_status
   | Lane_inspect ->
       runtime (match args with
-        | `Assoc [] | `Null -> Lane_addon_runtime.List_live
-        | `Assoc (_ :: _) | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Lane_addon_runtime.Inspect)
-  | Lane_slice -> runtime Lane_addon_runtime.Slice
+        | `Assoc [] | `Null -> Lane_addon_operation.List_live
+        | `Assoc (_ :: _) | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Lane_addon_operation.Inspect)
+  | Lane_slice -> runtime Lane_addon_operation.Slice
   | Lane_evidence ->
       let webhook_event_lookup =
         match args with
@@ -300,13 +300,13 @@ let read_lane ?(lane_access = Lane_addon_sources.Unauthenticated) ?keeper_caller
       in
       (match webhook_event_lookup with
        | Some (Error detail) ->
-           unanswered (lane_error (Lane_addon_runtime.Request_rejected detail))
+           unanswered (lane_error (Lane_addon_operation.Request_rejected detail))
        | Some (Ok event_id) ->
            (match Lane_webhook_ingress_store.evidence ~decode:Lane_webhook_wire.payload
              ~config:ctx.config ~access:lane_access ~event_id with
              | Ok (Some (row,data)) -> answered [row.origin.installation_id,row.origin.output_id] data
-             | Ok None -> unanswered (lane_error (Lane_addon_runtime.Request_rejected "webhook evidence unavailable"))
-             | Error _ -> unanswered (lane_error (Lane_addon_runtime.Runtime_failed "webhook evidence unavailable")))
+             | Ok None -> unanswered (lane_error (Lane_addon_operation.Request_rejected "webhook evidence unavailable"))
+             | Error _ -> unanswered (lane_error (Lane_addon_operation.Runtime_failed "webhook evidence unavailable")))
        | None ->
            let dispatch_args =
              match args with
@@ -322,7 +322,7 @@ let read_lane ?(lane_access = Lane_addon_sources.Unauthenticated) ?keeper_caller
              | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> args
            in
            (* Rows kept as evidence are named by digest, not shown. *)
-           (match Lane_addon_runtime.dispatch ~caller ~access:lane_access ?keeper_caller ?judged_keeper ~config:ctx.config ~operation:Lane_addon_runtime.Evidence dispatch_args with
+           (match Lane_addon_runtime.dispatch ~caller ~access:lane_access ?keeper_caller ?judged_keeper ~config:ctx.config ~operation:Lane_addon_operation.Evidence dispatch_args with
         | Ok data ->
             let result = Tool_result.make_ok ~tool_name:name ~start_time:start ~data () in
             (match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
@@ -360,7 +360,7 @@ let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?ask_discord_origin 
   | None -> None
   | Some (Tool_schemas_misc.Misc_lane_declaration_read | Tool_schemas_misc.Misc_lane_declaration_save as operation) ->
       let result = match operation with
-        | Tool_schemas_misc.Misc_lane_declaration_read -> Lane_addon_runtime.read_declaration ~access:lane_access ~config:ctx.config args
+        | Tool_schemas_misc.Misc_lane_declaration_read -> Lane_addon_declaration_files.read_declaration ~access:lane_access ~config:ctx.config args
         | Tool_schemas_misc.Misc_lane_declaration_save | Tool_schemas_misc.Misc_lane_updates
         | Tool_schemas_misc.Misc_lane_attach | Tool_schemas_misc.Misc_lane_inspect
         | Tool_schemas_misc.Misc_lane_observe | Tool_schemas_misc.Misc_lane_slice
@@ -385,7 +385,7 @@ let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?ask_discord_origin 
         | Tool_schemas_misc.Misc_dos_click | Tool_schemas_misc.Misc_dos_type
         | Tool_schemas_misc.Misc_dos_peek | Tool_schemas_misc.Misc_play_room
         | Tool_schemas_misc.Misc_dos_pass | Tool_schemas_misc.Misc_dos_save | Tool_schemas_misc.Misc_dos_delete
-        | Tool_schemas_misc.Misc_dos_restore | Tool_schemas_misc.Misc_pull_requests -> Lane_addon_runtime.save_declaration ~access:lane_access ~config:ctx.config args in
+        | Tool_schemas_misc.Misc_dos_restore | Tool_schemas_misc.Misc_pull_requests -> Lane_addon_declaration_files.save_declaration ~access:lane_access ~config:ctx.config args in
       Some (match result with
         | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
         | Error error ->
@@ -401,21 +401,21 @@ let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?ask_discord_origin 
       | Tool_schemas_misc.Misc_candle_gift) -> None
   | Some Tool_schemas_misc.Misc_lane_action_status -> lane Lane_action_status
   | Some Tool_schemas_misc.Misc_lane_act ->
-      Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ~config:ctx.config ~operation:Lane_addon_runtime.Act args with
+      Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ~config:ctx.config ~operation:Lane_addon_operation.Act args with
         | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
         | Error error -> lane_error error)
   | Some Tool_schemas_misc.Misc_lane_attach ->
-      Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ~config:ctx.config ~operation:Lane_addon_runtime.Attach args with
+      Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ~config:ctx.config ~operation:Lane_addon_operation.Attach args with
         | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
         | Error error -> lane_error error)
   | Some Tool_schemas_misc.Misc_lane_inspect -> lane Lane_inspect
   | Some Tool_schemas_misc.Misc_lane_observe ->
-      Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ~config:ctx.config ~operation:Lane_addon_runtime.Observe args with
+      Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ~config:ctx.config ~operation:Lane_addon_operation.Observe args with
         | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
         | Error error -> lane_error error)
   | Some Tool_schemas_misc.Misc_lane_slice -> lane Lane_slice
   | Some Tool_schemas_misc.Misc_lane_detach ->
-      Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ~config:ctx.config ~operation:Lane_addon_runtime.Detach args with
+      Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ~config:ctx.config ~operation:Lane_addon_operation.Detach args with
         | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
         | Error error -> lane_error error)
   | Some Tool_schemas_misc.Misc_lane_evidence -> lane Lane_evidence

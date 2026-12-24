@@ -168,7 +168,7 @@ let with_fixture ?(binding = "") ?cli reply f =
   Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env "OPENROUTER_API_KEY" (Some "synthetic-loopback") @@ fun () ->
   let root = Filename.temp_dir "librarian-ask-" "" in
-  let previous_runtime = Runtime.For_testing.snapshot () in
+  let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
   let previous_startup = Runtime_startup_state.get () in
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in
   Fun.protect
@@ -176,7 +176,7 @@ let with_fixture ?(binding = "") ?cli reply f =
       (match Registry.unpublish () with
        | Ok () -> ()
        | Error (_ : Registry.publication_error) -> fail "the fixture registry was not unpublished");
-      Runtime.For_testing.restore previous_runtime;
+      Runtime_config_commit.For_testing.restore previous_runtime;
       Runtime_startup_state.set previous_startup;
       Llm_provider.Catalog_snapshot.publish previous_catalog;
       Fs_compat.remove_tree root)

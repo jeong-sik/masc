@@ -3,7 +3,7 @@ open Masc_tui_protocol
 
 type tool_family_group = {
   family : string option;
-  tools : Wire_runtime.tool_catalog_entry list;
+  tools : Wire_tool_catalog.tool_catalog_entry list;
 }
 
 type catalog_calls = Unreported_calls | Observed_calls of int | Partial_calls of int
@@ -15,7 +15,7 @@ type tool_domain_group = {
 }
 
 type tool_selection = {
-  entry : Wire_runtime.tool_catalog_entry;
+  entry : Wire_tool_catalog.tool_catalog_entry;
   header_row : int;
   item_row : int;
 }
@@ -43,13 +43,13 @@ let selected_tool_usage t = Tool_usage.selected_summary t.Runtime_state.tool_usa
 let map_tool_usage f t = { t with Runtime_state.tool_usage = f t.Runtime_state.tool_usage }
 
 let apply_tools_dashboard ~observed_at
-    (snap : Wire_runtime.tools_dashboard_snapshot) t =
+    (snap : Wire_tool_catalog.tools_dashboard_snapshot) t =
   let tools_dashboard = Tool_dashboard.apply_snapshot ~observed_at snap t.Runtime_state.tools_dashboard in
   { t with Runtime_state.tools_dashboard }
 
 let tool_entry ~name t =
   Option.bind (Observed.to_option (Tool_dashboard.catalog t.Runtime_state.tools_dashboard)) (fun dashboard ->
-    List.find_opt (fun (entry : Wire_runtime.tool_catalog_entry) -> String.equal entry.name name)
+    List.find_opt (fun (entry : Wire_tool_catalog.tool_catalog_entry) -> String.equal entry.name name)
       dashboard.entries)
 
 let tool_backend ~name t =
@@ -69,7 +69,7 @@ let filtered_tool_catalog_entries t =
   if String.equal q "" then entries
   else
     List.filter
-      (fun (e : Wire_runtime.tool_catalog_entry) ->
+      (fun (e : Wire_tool_catalog.tool_catalog_entry) ->
         Text_util.contains_ci ~needle:q e.name
         || Text_util.contains_ci ~needle:q e.backend_name
         || Text_util.contains_ci ~needle:q e.domain
@@ -92,7 +92,7 @@ let compare_domains a b =
   | None, None -> String.compare a b
 
 let catalog_calls entries =
-  let add (seen, sum, reported) (entry : Wire_runtime.tool_catalog_entry) =
+  let add (seen, sum, reported) (entry : Wire_tool_catalog.tool_catalog_entry) =
     if Runtime_state.String_set.mem entry.backend_name seen then seen, sum, reported
     else
       let seen = Runtime_state.String_set.add entry.backend_name seen in
@@ -106,18 +106,18 @@ let catalog_calls entries =
   else Partial_calls sum
 
 let group_tools entries : tool_domain_group list =
-  let dom_tbl : (string, Wire_runtime.tool_catalog_entry list) Hashtbl.t =
+  let dom_tbl : (string, Wire_tool_catalog.tool_catalog_entry list) Hashtbl.t =
     Hashtbl.create (List.length Tool_domain.all)
   in
   List.iter
-    (fun (e : Wire_runtime.tool_catalog_entry) ->
+    (fun (e : Wire_tool_catalog.tool_catalog_entry) ->
       let prev =
         match Hashtbl.find_opt dom_tbl e.domain with Some xs -> xs | None -> []
       in
       Hashtbl.replace dom_tbl e.domain (e :: prev))
     entries;
-  let cmp_tool (a : Wire_runtime.tool_catalog_entry)
-      (b : Wire_runtime.tool_catalog_entry) =
+  let cmp_tool (a : Wire_tool_catalog.tool_catalog_entry)
+      (b : Wire_tool_catalog.tool_catalog_entry) =
     let c =
       match a.observation, b.observation with
       | Some left, Some right -> Int.compare right.calls left.calls
@@ -129,11 +129,11 @@ let group_tools entries : tool_domain_group list =
   in
   Hashtbl.fold
     (fun domain items acc ->
-      let fam_tbl : (string option, Wire_runtime.tool_catalog_entry list) Hashtbl.t =
+      let fam_tbl : (string option, Wire_tool_catalog.tool_catalog_entry list) Hashtbl.t =
         Hashtbl.create (List.length items)
       in
       List.iter
-        (fun (e : Wire_runtime.tool_catalog_entry) ->
+        (fun (e : Wire_tool_catalog.tool_catalog_entry) ->
           let prev =
             match Hashtbl.find_opt fam_tbl e.family with
             | Some xs -> xs

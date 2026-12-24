@@ -1,6 +1,7 @@
 (** Contract, authorization, pagination, and fail-closed tests for
     [Query.keeperAsks] and [Query.scheduledAutomation] ({!Masc.Graphql_gate}). *)
 
+module Graphql_field_permissions = Masc.Graphql_field_permissions
 module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
@@ -170,8 +171,8 @@ let test_keeper_asks_fail_closed_and_authz () =
     (List.exists
        (fun (parent, field, perm) ->
          parent = "Query" && field = "keeperAsks"
-         && perm = Graphql_api.Holds Masc_domain.CanReadState)
-       Graphql_api.field_permissions);
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanReadState)
+       Graphql_field_permissions.field_permissions);
   (* Fail closed when reads_keeper judge is absent. *)
   Alcotest.(check (list string))
     "fleet query fails closed without judge"
@@ -763,8 +764,8 @@ let test_scheduled_automation_empty_and_validation () =
     (List.exists
        (fun (parent, field, perm) ->
          parent = "Query" && field = "scheduledAutomation"
-         && perm = Graphql_api.Holds Masc_domain.CanReadState)
-       Graphql_api.field_permissions);
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanReadState)
+       Graphql_field_permissions.field_permissions);
   let narrowed = make_narrowed_worker () in
   Alcotest.(check bool) "narrowed worker refused" true
     (exec_ok ~config ~caller:narrowed

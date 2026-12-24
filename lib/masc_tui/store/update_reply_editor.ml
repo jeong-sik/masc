@@ -80,18 +80,18 @@ let parameter ~now ~modal_submission_id ~param_key ~cleared result (m : Model.t)
         |> Model.with_toast ~now ~level:Model.Toast_success toast
       , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_params } ] )
 
-let skill_feedback ~action ~reference (outcome : Wire_runtime.skill_editor_outcome) =
+let skill_feedback ~action ~reference (outcome : Wire_skills.skill_editor_outcome) =
   let is_warning =
-    match Wire_runtime.classify_skill_write_status outcome.status with
-    | Wire_runtime.Skill_saved_unpublished
-    | Wire_runtime.Skill_created_shadowed
-    | Wire_runtime.Skill_created_unpublished
-    | Wire_runtime.Skill_deleted_unpublished ->
+    match Wire_skills.classify_skill_write_status outcome.status with
+    | Wire_skills.Skill_saved_unpublished
+    | Wire_skills.Skill_created_shadowed
+    | Wire_skills.Skill_created_unpublished
+    | Wire_skills.Skill_deleted_unpublished ->
         true
-    | Wire_runtime.Skill_saved_published
-    | Wire_runtime.Skill_created_published
-    | Wire_runtime.Skill_deleted_published
-    | Wire_runtime.Skill_write_other _ ->
+    | Wire_skills.Skill_saved_published
+    | Wire_skills.Skill_created_published
+    | Wire_skills.Skill_deleted_published
+    | Wire_skills.Skill_write_other _ ->
         false
   in
   let reason_suffix =

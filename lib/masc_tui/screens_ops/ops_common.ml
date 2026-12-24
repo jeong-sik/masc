@@ -470,7 +470,7 @@ let human_runtime_label ~(model : Model.t) (k : Wire_keepers_roster.keeper_summa
     | Some m when not (String.equal (String.trim m) "") -> m
     | Some _ | None -> k.runtime_id
   in
-  let resolved = Wire_runtime.human_runtime_slot_label ~runtimes raw in
+  let resolved = Runtime_names.human_runtime_slot_label ~runtimes raw in
   let label = if String.equal (String.trim resolved) "" then raw else resolved in
   match Runtime_accounts_store.runtime_account_email model.runtime k.runtime_id with
   | Some email -> label ^ " · " ^ email

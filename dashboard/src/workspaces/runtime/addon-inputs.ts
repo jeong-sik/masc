@@ -163,7 +163,7 @@ export function inputCandidatesOf(installationId: string | null, runId: string, 
 
 /**
  * Pre-save warning when wiring `candidate` narrows the consumer's read visibility, mirroring
- * `Lane_addon_runtime.binding_visibility` `merge` (`lane_addon_runtime.ml:3613-3616`) and
+ * `Lane_addon_binding_visibility.binding_visibility` `merge` (`lane_addon_runtime.ml:3613-3616`) and
  * `declared_authority` (`L3848-3864`). Returns `null` when visibility is unknown or unchanged.
  */
 export function visibilityNarrowingNotice(

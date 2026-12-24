@@ -15,7 +15,6 @@ module Stop = Llm_provider.Types
 module Oneshot = Masc.Keeper_lane_cli_oneshot
 module Client = Masc.Fusion_official_client
 module Info = Runtime_codex_error.Codex_error_info
-module Claude = Runtime_claude_code
 module Acp = Runtime_acp_client
 module Retry = Llm_provider.Retry
 module Visit = Masc.Librarian_slot_visit
@@ -176,7 +175,7 @@ let client =
     Oneshot.Execution_failed { runtime_id = ""; cause })
 
 let codex_file = "runtime_codex_app_server.mli"
-let claude_file = "runtime_claude_code.mli"
+let claude_file = "runtime_claude_error.mli"
 let codex = below client "Codex_failure" ~file:codex_file ~type_:"error" (fun e -> Client.Codex_failure e)
 
 let codex_info =
@@ -217,10 +216,10 @@ let muse_over_window =
 let host_stop = Runtime_codex_turn.Terminal_tool_boundary { tool_name = ""; outcome = Terminal_completed }
 
 let claude_overflow ~tool_effect_attempted ~response_emitted =
-  Claude.Context_window_exceeded { message = ""; tool_effect_attempted; response_emitted }
+  Runtime_claude_error.Context_window_exceeded { message = ""; tool_effect_attempted; response_emitted }
 
 let claude_observation api_error_cause =
-  Claude.Turn_failed_with_observation
+  Runtime_claude_error.Turn_failed_with_observation
     { detail = ""
     ; api_error_status = None
     ; api_error_cause
@@ -229,7 +228,7 @@ let claude_observation api_error_cause =
     }
 
 let claude_startup_refused reason =
-  Claude.Startup_refused
+  Runtime_claude_error.Startup_refused
     { reason
     ; api_error_status = None
     ; detail = ""
@@ -403,20 +402,20 @@ let samples =
       (Info.Response_too_many_failed_attempts { http_status_code = None })
   ; at codex_info "Active_turn_not_steerable" (Info.Active_turn_not_steerable { turn_kind = Review })
   ; at codex_info "Unrecognized" (Info.Unrecognized `Null)
-  ; at claude "Invalid_config" (Claude.Invalid_config "")
-  ; at claude "Spawn_refused" (Claude.Spawn_refused Process_eio.Empty_argv)
-  ; at claude "Protocol_error" (Claude.Protocol_error { stage = ""; detail = "" })
-  ; at claude_admission "Subscription_required" (Claude.Subscription_required "")
-  ; at claude "Unsupported_control_request" (Claude.Unsupported_control_request "")
+  ; at claude "Invalid_config" (Runtime_claude_error.Invalid_config "")
+  ; at claude "Spawn_refused" (Runtime_claude_error.Spawn_refused Process_eio.Empty_argv)
+  ; at claude "Protocol_error" (Runtime_claude_error.Protocol_error { stage = ""; detail = "" })
+  ; at claude_admission "Subscription_required" (Runtime_claude_error.Subscription_required "")
+  ; at claude "Unsupported_control_request" (Runtime_claude_error.Unsupported_control_request "")
   ; at claude "Turn_transport_interrupted"
-      (Claude.Turn_transport_interrupted { stage = ""; tool_effect_attempted = false; detail = "" })
+      (Runtime_claude_error.Turn_transport_interrupted { stage = ""; tool_effect_attempted = false; detail = "" })
   ; at claude "Context_window_exceeded" ~case:"tool_effect_attempted = false and response_emitted = false"
       (claude_overflow ~tool_effect_attempted:false ~response_emitted:false)
   ; at claude "Context_window_exceeded" ~case:"tool_effect_attempted = true or response_emitted = true"
       (claude_overflow ~tool_effect_attempted:true ~response_emitted:false)
   ; at claude "Context_window_exceeded" ~case:"tool_effect_attempted = true or response_emitted = true"
       (claude_overflow ~tool_effect_attempted:false ~response_emitted:true)
-  ; at claude "Turn_failed" (Claude.Turn_failed "")
+  ; at claude "Turn_failed" (Runtime_claude_error.Turn_failed "")
   ; at claude "Turn_failed_with_observation" ~case:"api_error_cause = Some Authentication_failed, Billing_error, or Oauth_org_not_allowed"
       (claude_observation (Some Authentication_failed))
   ; at claude "Turn_failed_with_observation" ~case:"api_error_cause = Some Authentication_failed, Billing_error, or Oauth_org_not_allowed"
@@ -435,13 +434,13 @@ let samples =
       (claude_startup_refused Org_config_required_unavailable)
   ; at claude "Startup_refused" ~case:"reason = Org_config_required_unavailable or Other_startup_failure"
       (claude_startup_refused (Other_startup_failure "config_file_invalid"))
-  ; at claude "Stopped_by_host" (Claude.Stopped_by_host { stop = host_stop; latest_request_input = None })
+  ; at claude "Stopped_by_host" (Runtime_claude_error.Stopped_by_host { stop = host_stop; latest_request_input = None })
   ; at claude "Quota_blocked"
-      (Claude.Quota_blocked
+      (Runtime_claude_error.Quota_blocked
          { api_error_status = None; block = Rate_throttled; tool_effect_attempted = false; response_emitted = false })
-  ; at claude "Process_exited" (Claude.Process_exited { detail = ""; turn_admitted = false })
-  ; at claude "Unhandled_exception" (Claude.Unhandled_exception "")
-  ; at claude "Timeout" (Claude.Timeout (Runtime_timeout_payload.of_seconds 0.))
+  ; at claude "Process_exited" (Runtime_claude_error.Process_exited { detail = ""; turn_admitted = false })
+  ; at claude "Unhandled_exception" (Runtime_claude_error.Unhandled_exception "")
+  ; at claude "Timeout" (Runtime_claude_error.Timeout (Runtime_timeout_payload.of_seconds 0.))
   ; at acp "Invalid_config" (Acp.Invalid_config "")
   ; at acp "Login_missing" Acp.Login_missing
   ; at acp "Spawn_refused" (Acp.Spawn_refused Process_eio.Empty_argv)

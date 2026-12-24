@@ -9,21 +9,21 @@
 type t
 val connect : config:Workspace.config -> access:Lane_addon_sources.access ->
   principal:Lane_addon_call_context.principal -> reserved:string list ->
-  (t, Lane_addon_runtime.tool_call_error) result
+  (t, Lane_addon_exports.tool_call_error) result
 (** [reserved] is the caller's complete host tool namespace, as in ordinary
     Add-on discovery. Visibility and name-collision checks remain authoritative.
     Only no serving browser service at all is refused here; a service that
     advertises no browser tool still counts for its sources and refuses the
     calls that reach it. The refusal for no serving service names the
     browser installations that cannot serve now, then what
-    {!Lane_addon_runtime.browser_unapplied_reading} lists for [access]. *)
+    {!Lane_addon_browser_service.browser_unapplied_reading} lists for [access]. *)
 val call : t -> backend:Browser_lane.Backend.t -> arguments:Yojson.Safe.t ->
-  (Mcp_protocol.Mcp_types.tool_result, Lane_addon_runtime.tool_call_error) result
+  (Mcp_protocol.Mcp_types.tool_result, Lane_addon_exports.tool_call_error) result
 (** Calls the service of [backend] through the ordinary exported-tool path,
     including installation-selected middleware and host mediation. The
     original result and failure metadata are returned without rewriting or
     promoting a partial effect. *)
-val error_result : start_time:Tool_timing.started -> Lane_addon_runtime.tool_call_error -> Tool_result.result
+val error_result : start_time:Tool_timing.started -> Lane_addon_exports.tool_call_error -> Tool_result.result
 val snapshot : t -> backend:Browser_lane.Backend.t -> (Yojson.Safe.t, Browser_addon_client.error) result
 (** Read-only observation on the service of [backend]. This is not a tool
     invocation and does not select, start or replace a browser. *)
@@ -60,7 +60,7 @@ val open_space : config:Workspace.config -> access:Lane_addon_sources.access ->
   principal:Lane_addon_call_context.principal -> reserved:string list ->
   name:string -> profile:string option -> (opened_space, space_failure) result
 (** Opens the ego Space [name] in the browser Profile [profile] as one more
-    ego installation ({!Lane_addon_runtime.open_ego_space}) and answers the
+    ego installation ({!Lane_addon_ego_space.open_ego_space}) and answers the
     connection that installation lists. Without a [profile] the runtime
     takes the one the operator's ego Space is declared in; the answer's
     [profile] is the Profile the Space is declared in. [already_open] says

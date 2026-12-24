@@ -179,7 +179,7 @@ let codex (error : Runtime_codex_error.error) : 'rejection Outcome.unanswered =
   | Stopped_by_host _ | Turn_interrupted | Runtime_shutting_down | Process_exited _
   | Timeout _ -> Silent Lost
 
-let claude (error : Runtime_claude_code.error) : 'rejection Outcome.unanswered =
+let claude (error : Runtime_claude_error.error) : 'rejection Outcome.unanswered =
   match error with
   | Context_window_exceeded { tool_effect_attempted; response_emitted; _ } ->
     (match tool_effect_attempted, response_emitted with

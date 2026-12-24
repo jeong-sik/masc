@@ -188,7 +188,7 @@ let owner_turn_rejection_cycle_status
    suffix is not resting, and a pending input runs on it without a sleep. Each
    suffix a resumed turn leaves names fewer candidates than the one it resumed,
    so these cycles end when no candidate is left. After a possible effect the
-   suffix gives no such answer ([Keeper_turn_driver.deferred_lane_opens_a_turn]).
+   suffix gives no such answer ([Keeper_walk_order.deferred_lane_opens_a_turn]).
    [Wait_for_path_release]: the sleep lasts until [release_at]; [waiting_on]
    names the runtime or assignment whose release that is. A wakeup does not
    cut the wait short (#34653).
@@ -204,7 +204,7 @@ type after_failure =
   | Wait_for_path_release of
       { release_at : float
       ; waiting_on : string
-      ; basis : Keeper_turn_driver.wait_basis
+      ; basis : Keeper_walk_rest.wait_basis
       }
   | Turn_stalled of { runtime_id : string }
 
@@ -297,7 +297,7 @@ module Deferred_lane_slot = struct
      that dispatch runs. *)
   type state =
     | Idle
-    | Held of Keeper_turn_driver.deferred_runtime_lane
+    | Held of Keeper_walk_order.deferred_runtime_lane
     | Dispatched
 
   type t =
@@ -347,14 +347,14 @@ module Deferred_lane_slot = struct
   (* The frozen suffix survives only while every id in it is still a candidate
      of the assignment. Membership, not a positional suffix: the walk that
      froze it had already demoted quota-exhausted candidates. *)
-  let stale_reason ~lane_now (hint : Keeper_turn_driver.deferred_runtime_lane) =
+  let stale_reason ~lane_now (hint : Keeper_walk_order.deferred_runtime_lane) =
     match lane_now with
     | Lane_missing ->
       Some (Printf.sprintf "assignment %s is no longer configured" hint.assignment_id)
     | Lane_candidates candidates ->
       List.find_opt
         (fun id -> not (List.mem id candidates))
-        (Keeper_turn_driver.deferred_runtime_ids hint)
+        (Keeper_walk_order.deferred_runtime_ids hint)
       |> Option.map (fun id ->
         Printf.sprintf
           "%s is no longer a candidate of %s"
@@ -368,7 +368,7 @@ module Deferred_lane_slot = struct
     in
     (match Store.load ~keepers_dir ~keeper_name with
      | Ok None -> ()
-     | Ok (Some (restored : Keeper_turn_driver.deferred_runtime_lane)) ->
+     | Ok (Some (restored : Keeper_walk_order.deferred_runtime_lane)) ->
        (match stale_reason ~lane_now:(lane_now restored.assignment_id) restored with
         | Some reason ->
           Log.Keeper.info
@@ -417,7 +417,7 @@ module Deferred_lane_slot = struct
      must still start from B, not walk back to the runtime just rejected. *)
   let consume slot expected =
     match !(slot.state) with
-    | Held current when Keeper_turn_driver.equal_deferred_runtime_lane expected current ->
+    | Held current when Keeper_walk_order.equal_deferred_runtime_lane expected current ->
       slot.state := Dispatched
     | Held _ | Idle | Dispatched -> ()
   ;;
@@ -440,7 +440,7 @@ module Deferred_lane_slot = struct
      once the current assignment differs, as a lane restart does. *)
   let for_assignment slot ~assignment_id =
     match !(slot.state) with
-    | Held (hint : Keeper_turn_driver.deferred_runtime_lane)
+    | Held (hint : Keeper_walk_order.deferred_runtime_lane)
       when String.equal hint.assignment_id assignment_id -> Some hint
     | Held _ ->
       clear_durable slot;
@@ -456,7 +456,7 @@ module Deferred_lane_slot = struct
 end
 
 (* The next dispatch after a failed turn. The decision is
-   [Keeper_turn_driver.next_dispatch_after_failure], which the chat lane's
+   [Keeper_walk_rest.next_dispatch_after_failure], which the chat lane's
    deferred retry also reads; this maps it onto the heartbeat's sleep. The
    assignment is the one a turn without a deferred suffix walks. *)
 let after_failure_walking ?keeper_name ~spill ~now ~assignment_id
@@ -464,7 +464,7 @@ let after_failure_walking ?keeper_name ~spill ~now ~assignment_id
   : after_failure option
   =
   match
-    Keeper_turn_driver.next_dispatch_after_failure
+    Keeper_walk_rest.next_dispatch_after_failure
       ?keeper_name
       ?failure_release_at:(match failure.source_disposition with
         | Keeper_unified_turn.Follow_failure_route -> None
@@ -482,9 +482,9 @@ let after_failure_walking ?keeper_name ~spill ~now ~assignment_id
     if Keeper_runtime_failure_route.route_is_stall failure.route
     then Some (Turn_stalled { runtime_id = failure.runtime_id })
     else None
-  | Some (Keeper_turn_driver.Dispatch_now { runtime_id }) ->
+  | Some (Keeper_walk_rest.Dispatch_now { runtime_id }) ->
     Some (Continue_on_deferred_lane { next_runtime_id = runtime_id })
-  | Some (Keeper_turn_driver.Wait_until { release_at; waiting_on; basis }) ->
+  | Some (Keeper_walk_rest.Wait_until { release_at; waiting_on; basis }) ->
     Some (Wait_for_path_release { release_at; waiting_on; basis })
 ;;
 
@@ -512,7 +512,7 @@ let after_failure_of_cycle_outcome ~now
       failure
   | Some
       (Cycle.Rested
-         { rest = { Keeper_turn_driver.release_at; waiting_on; basis }
+         { rest = { Keeper_walk_rest.release_at; waiting_on; basis }
          ; meta = _
          ; deferred_runtime_lane = _
          }) ->
@@ -548,7 +548,7 @@ let settle_stall_retry ~now ~limits ~stalled_turns ~cycle_status after_failure =
           (Wait_for_path_release
              { release_at = now +. interval_sec
              ; waiting_on = runtime_id
-             ; basis = Keeper_turn_driver.Failure_response
+             ; basis = Keeper_walk_rest.Failure_response
              }) )
     else stalled_turns, after_failure
   | Some (Continue_on_deferred_lane _ | Wait_for_path_release _) | None ->
@@ -571,23 +571,23 @@ let provider_wait_interrupt
   let walk_rest ~now =
     let spill = Runtime.spill_of_keeper ~keeper_name in
     match deferred_runtime_lane with
-    | Some lane -> Keeper_turn_driver.deferred_lane_rest ~keeper_name ~spill ~now lane
-    | None -> Keeper_turn_driver.assignment_walk_rest ~keeper_name ~spill ~now assignment_id
+    | Some lane -> Keeper_walk_rest.deferred_lane_rest ~keeper_name ~spill ~now lane
+    | None -> Keeper_walk_rest.assignment_walk_rest ~keeper_name ~spill ~now assignment_id
   in
   let serving now =
     match walk_rest ~now with
-    | Keeper_turn_driver.Walk_head_serving _ -> true
-    | Keeper_turn_driver.Walk_waits_until _ -> false in
+    | Keeper_walk_rest.Walk_head_serving _ -> true
+    | Keeper_walk_rest.Walk_waits_until _ -> false in
   fun ~now ->
     not
       (Runtime.same_keeper_dispatch dispatch_snapshot
          (Runtime.keeper_dispatch_snapshot ~keeper_name))
     || (match basis with
-        | Keeper_turn_driver.Failure_response -> false
-        | Keeper_turn_driver.Stated_walk_wait paths ->
+        | Keeper_walk_rest.Failure_response -> false
+        | Keeper_walk_rest.Stated_walk_wait paths ->
           List.exists (Runtime_candidate_standing.path_ready ~now) paths
-        | Keeper_turn_driver.Observed_path_rest -> serving now
-        | Keeper_turn_driver.Retry_floor { candidate; noted_at; floor } ->
+        | Keeper_walk_rest.Observed_path_rest -> serving now
+        | Keeper_walk_rest.Retry_floor { candidate; noted_at; floor } ->
           Runtime_candidate_backpressure.retry_floor_released ~now ~candidate ~noted_at ~floor
           && serving now)
 ;;
@@ -1193,7 +1193,7 @@ let next_cycle_starts_now ~after_failure ~rollover ~stimuli_acked ~pending_stimu
 
 let cycle_wake ~periodic_due ~deferred_runtime_lane =
   match deferred_runtime_lane with
-  | Some hint when Keeper_turn_driver.deferred_lane_opens_a_turn hint ->
+  | Some hint when Keeper_walk_order.deferred_lane_opens_a_turn hint ->
     Keeper_world_observation.Deferred_runtime_lane { periodic_due }
   | Some _ | None ->
     if periodic_due
@@ -1281,10 +1281,10 @@ let run_keepalive_unified_turn
       ~(proactive_warmup_elapsed : bool)
       ~(shared_context : Agent_core.Context.t)
       ~(deferred_runtime_lane :
-          assignment_id:string -> Keeper_turn_driver.deferred_runtime_lane option)
-      ~(on_deferred_runtime_consumed : Keeper_turn_driver.deferred_runtime_lane -> unit)
+          assignment_id:string -> Keeper_walk_order.deferred_runtime_lane option)
+      ~(on_deferred_runtime_consumed : Keeper_walk_order.deferred_runtime_lane -> unit)
       ~(settle_deferred_runtime_lane :
-          Keeper_turn_driver.deferred_runtime_lane option -> unit)
+          Keeper_walk_order.deferred_runtime_lane option -> unit)
   : keepalive_turn_outcome
   =
   (* Gate continuations are reconciled here, at the head of a cycle that

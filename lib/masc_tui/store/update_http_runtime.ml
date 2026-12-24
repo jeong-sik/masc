@@ -10,7 +10,7 @@ let mcp_call_owns_modal ~rpc_id (m : Model.t) =
   | Some _, (Some _ | None) | None, _ -> false
 
 let runtime_accounts ~now
-    (result : (Wire_runtime.provider_usage_windows, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_account_usage.provider_usage_windows, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok uw ->
       ( {
@@ -29,7 +29,7 @@ let runtime_accounts ~now
         ~en:"Provider usage fetch" err m
 
 let keeper_costs ~now
-    (result : (Wire_runtime.keeper_costs_window, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_keeper_costs.keeper_costs_window, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok costs ->
       ( {
@@ -49,7 +49,7 @@ let keeper_costs ~now
         ~en:"Keeper costs fetch" err m
 
 let efficiency ~now
-    (result : (Wire_runtime.efficiency_month, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_keeper_efficiency.efficiency_month, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok eff ->
       ( {
@@ -67,7 +67,7 @@ let efficiency ~now
         ~en:"Efficiency fetch" err m
 
 let models_metrics ~now
-    (result : (Wire_runtime.models_metrics_snapshot, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_model_metrics.models_metrics_snapshot, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok mm ->
       ( {
@@ -87,7 +87,7 @@ let models_metrics ~now
         ~ko:"모델 메트릭 조회" ~en:"Model metrics fetch" err m
 
 let runtime_metrics ~now
-    (result : (Wire_runtime.runtime_metrics_snapshot, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_runtime_metrics.runtime_metrics_snapshot, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok rm ->
       ( {
@@ -120,7 +120,7 @@ let runtime_metrics ~now
             ~ko:"런타임 메트릭 조회" ~en:"Runtime metrics fetch" err m)
 
 let runtime_resolved ~now
-    (result : (Wire_runtime.runtime_resolved_snapshot, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_runtime_resolved.runtime_resolved_snapshot, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok resolved ->
       ( {
@@ -140,7 +140,7 @@ let runtime_resolved ~now
         ~en:"Runtime overview fetch" err m
 
 let exact_lane_runs ~now
-    (result : (Wire_runtime.exact_lane_run list, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_lane_runs.exact_lane_run list, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok runs ->
       ( {
@@ -173,7 +173,7 @@ let tool_series ~now ~(query : Tool_usage.request) ~(started_at : Clock.Mono.t)
          ~en:"Tool series fetch" error m)
 
 let tools_dashboard ~now ~keeper ~(started_at : Clock.Mono.t)
-    (result : (Wire_runtime.tools_dashboard_snapshot, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_tool_catalog.tools_dashboard_snapshot, Msg.http_error) result) (m : Model.t) =
   (
   let selected = Model.tools_surface_keeper m in
   let receive result =
@@ -214,7 +214,7 @@ let tools_dashboard ~now ~keeper ~(started_at : Clock.Mono.t)
     next, follow)
 
 let skills ~now
-    (result : (Wire_runtime.skills_snapshot, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_skills.skills_snapshot, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok snap ->
       let next =
@@ -251,7 +251,7 @@ let skills ~now
             ~en:"Skills snapshot fetch" err m)
 
 let mcp_clients ~now
-    (result : (Wire_runtime.mcp_clients_snapshot, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_mcp_clients.mcp_clients_snapshot, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok snap ->
       ( {
@@ -317,7 +317,7 @@ let gate_tool_events ~now
             ~en:"Gate tool events fetch" err m)
 
 let tool_quality ~now
-    (result : (Wire_runtime.tool_quality_snapshot, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_tool_quality.tool_quality_snapshot, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok tq ->
       let runtime =
@@ -347,7 +347,7 @@ let tool_quality ~now
             ~en:"Tool quality fetch" err m)
 
 let mcp_tools_list ~now
-    (result : (Wire_runtime.mcp_tool_schema_entry list, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_mcp_tools.mcp_tool_schema_entry list, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok tools ->
       let runtime =
@@ -384,7 +384,7 @@ let mcp_tools_list ~now
             ~en:"MCP tools/list fetch" err m)
 
 let mcp_tools_call ~now ~rpc_id ~tool_name
-    (result : (Wire_runtime.mcp_tool_call_result, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_mcp_tools.mcp_tool_call_result, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok res ->
       let owns_modal = mcp_call_owns_modal ~rpc_id m in
@@ -458,7 +458,7 @@ let mcp_tools_call ~now ~rpc_id ~tool_name
       , cmds )
 
 let exact_lane_run_detail ~now ~run_id
-    (result : (Wire_runtime.exact_lane_run_detail, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_lane_runs.exact_lane_run_detail, Msg.http_error) result) (m : Model.t) =
   match result with
   (* ── Wave 4 Layer 4 Replies ── *)
   | Ok detail ->

@@ -4,7 +4,7 @@
     [lib/masc_tui/protocol/runtime_accounts_graphql/runtime_accounts_graphql.atd]
     against the live [Masc.Graphql_api.handle_query] and decodes the server's
     answer through
-    [Masc_tui_protocol.Wire_runtime.decode_provider_usage_windows]. A field or
+    [Masc_tui_protocol.Wire_account_usage.decode_provider_usage_windows]. A field or
     union member the ATD selects that the schema does not have fails the
     first case. An enum value one side renames or adds fails the second: it
     reads every value of the usage enums out of the schema's own SDL and
@@ -12,7 +12,7 @@
 
 module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
-module Wire_runtime = Masc_tui_protocol.Wire_runtime
+module Wire_account_usage = Masc_tui_protocol.Wire_account_usage
 module Accounts_query = Masc_tui_protocol.Runtime_accounts_graphql_query
 module Format_val = Masc_tui_core.Format_val
 module Say = Masc_tui_core.Say
@@ -77,10 +77,10 @@ let runtime_toml =
 let test_query_fits_get_budget () =
   Alcotest.(check bool)
     "runtime_accounts_path uses GET /graphql?query=" true
-    (String.starts_with ~prefix:"/graphql?query=" Wire_runtime.runtime_accounts_path);
+    (String.starts_with ~prefix:"/graphql?query=" Wire_account_usage.runtime_accounts_path);
   Alcotest.(check bool)
     "runtime_accounts_path well under the 7500-char GET limit" true
-    (String.length Wire_runtime.runtime_accounts_path < 7500);
+    (String.length Wire_account_usage.runtime_accounts_path < 7500);
   Alcotest.(check string)
     "operation_name" "TuiRuntimeAccountsQuery" Accounts_query.operation_name
 
@@ -89,9 +89,9 @@ let test_query_fits_get_budget () =
    account that has not reported reads as silent and draws as unreported. *)
 let test_live_roundtrip_via_atdgen () =
   with_workspace @@ fun ~base_path ~config ->
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore saved)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved)
     (fun () ->
       let config_path = Filename.concat base_path "runtime.toml" in
       write_raw config_path runtime_toml;
@@ -139,7 +139,7 @@ let test_live_roundtrip_via_atdgen () =
            Alcotest.failf "expected HTTP 200 OK, got 400: %s" resp.body);
       let accounts =
         match
-          Wire_runtime.decode_provider_usage_windows
+          Wire_account_usage.decode_provider_usage_windows
             (Yojson.Safe.from_string resp.body)
         with
         | Ok u -> u.accounts
@@ -149,7 +149,7 @@ let test_live_roundtrip_via_atdgen () =
       let account id =
         match
           List.find_opt
-            (fun (a : Wire_runtime.account_usage) ->
+            (fun (a : Wire_account_usage.account_usage) ->
               List.mem id a.runtime_ids)
             accounts
         with
@@ -158,27 +158,27 @@ let test_live_roundtrip_via_atdgen () =
       in
       let claude = account "tr_claude.sonnet" in
       (match claude.state with
-       | Wire_runtime.Account_reported
+       | Wire_account_usage.Account_reported
            [ five_hour; ninety ] ->
            Alcotest.(check bool) "the first window is the five-hour window" true
-             (five_hour.kind = Wire_runtime.Window_five_hour);
+             (five_hour.kind = Wire_account_usage.Window_five_hour);
            Alcotest.(check bool) "its utilization is the recorded fraction" true
-             (five_hour.utilization = Wire_runtime.Util_fraction 1.0);
+             (five_hour.utilization = Wire_account_usage.Util_fraction 1.0);
            Alcotest.(check bool) "it gates model calls" true
-             (five_hour.role = Wire_runtime.Role_gates_model_calls);
+             (five_hour.role = Wire_account_usage.Role_gates_model_calls);
            Alcotest.(check bool) "its source is a Claude Code report, not Antigravity"
-             true (five_hour.source = Some Wire_runtime.Other_usage);
+             true (five_hour.source = Some Wire_account_usage.Other_usage);
            Alcotest.(check bool) "it carries the reset" true
              (five_hour.resets_at_unix = Some 1790187000.0);
            Alcotest.(check bool) "the second window is the 90-minute one" true
-             (ninety.kind = Wire_runtime.Window_duration_minutes 90);
+             (ninety.kind = Wire_account_usage.Window_duration_minutes 90);
            Alcotest.(check bool) "its limit id and unlimited credit survive" true
              (ninety.limit_id = Some "extra"
-              && ninety.utilization = Wire_runtime.Util_credit_unlimited)
+              && ninety.utilization = Wire_account_usage.Util_credit_unlimited)
        | _ -> Alcotest.fail "expected the Claude account to carry two windows");
       let codex = account "tr_codex.gpt-5.6-sol" in
       Alcotest.(check bool) "the Codex account has not reported" true
-        (codex.state = Wire_runtime.Account_not_reported_since_start);
+        (codex.state = Wire_account_usage.Account_not_reported_since_start);
       Alcotest.(check string) "an unreported account draws as unreported"
         "? Unreported"
         (Format_val.format_cost codex.cost_state ~lang:Say.Lang_en))
@@ -311,18 +311,18 @@ let test_every_schema_enum_value_decodes () =
   let answer =
     `Assoc [ ("data", `Assoc [ ("runtimeAccounts", `List accounts) ]) ]
   in
-  match Wire_runtime.decode_provider_usage_windows answer with
+  match Wire_account_usage.decode_provider_usage_windows answer with
   | Ok u ->
       Alcotest.(check int) "one account per enum value read"
         (List.length accounts) (List.length u.accounts);
       List.iter
-        (fun (a : Wire_runtime.account_usage) ->
+        (fun (a : Wire_account_usage.account_usage) ->
           match a.state with
-          | Wire_runtime.Account_reported ws ->
+          | Wire_account_usage.Account_reported ws ->
               Alcotest.(check int) "every window survives"
                 (List.length windows) (List.length ws)
-          | Wire_runtime.Account_not_reported_since_start
-          | Wire_runtime.Account_reported_no_windows _ ->
+          | Wire_account_usage.Account_not_reported_since_start
+          | Wire_account_usage.Account_reported_no_windows _ ->
               Alcotest.fail "expected a reported account")
         u.accounts
   | Error msg ->

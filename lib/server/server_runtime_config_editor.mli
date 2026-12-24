@@ -12,12 +12,12 @@ type runtime_config_write_operation =
   | Runtime_config_tui_preference of Tui_preference.change
 
 val runtime_config_raw_json :
-  ?commit:Runtime.config_commit_receipt ->
+  ?commit:Runtime_config_projection.config_commit_receipt ->
   ?skill_application:
     ( Server_skill_snapshot_runtime.commit_application
     , Server_skill_snapshot_runtime.error )
     result ->
-  source_revision:Runtime.config_source_revision ->
+  source_revision:Runtime_config_projection.config_source_revision ->
   path:string ->
   source_text:string ->
   operation:string ->
@@ -33,7 +33,7 @@ val audit_runtime_config_write :
   Mcp_server.server_state ->
   string ->
   ?path:string ->
-  ?receipt:Runtime.config_commit_receipt ->
+  ?receipt:Runtime_config_projection.config_commit_receipt ->
   ?skill_application:
     ( Server_skill_snapshot_runtime.commit_application
     , Server_skill_snapshot_runtime.error )
@@ -51,7 +51,7 @@ val respond_runtime_config_commit :
   Mcp_server.server_state ->
   string ->
   operation:runtime_config_write_operation ->
-  receipt:Runtime.config_commit_receipt ->
+  receipt:Runtime_config_projection.config_commit_receipt ->
   Httpun.Request.t ->
   Http_reqd.t ->
   unit

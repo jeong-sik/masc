@@ -7,28 +7,28 @@ open Masc_tui_store
 (* ---------- Compact Available Runtimes · Usage & Balance Strip (h=1, surface_1) ---------- *)
 
 let pulse_window_short_label = function
-  | Wire_runtime.Window_five_hour -> "5h"
-  | Wire_runtime.Window_seven_day -> "7d"
-  | Wire_runtime.Window_duration_minutes m ->
+  | Wire_account_usage.Window_five_hour -> "5h"
+  | Wire_account_usage.Window_seven_day -> "7d"
+  | Wire_account_usage.Window_duration_minutes m ->
       if m >= 1440 && m mod 1440 = 0 then Printf.sprintf "%dd" (m / 1440)
       else if m >= 60 && m mod 60 = 0 then Printf.sprintf "%dh" (m / 60)
       else Printf.sprintf "%dm" m
-  | Wire_runtime.Window_provider_label s -> (
-      match Wire_runtime.classify_window_provider_label s with
-      | Wire_runtime.Window_label_session -> "sess"
-      | Wire_runtime.Window_label_weekly -> "7d"
-      | Wire_runtime.Window_label_daily -> "24h"
-      | Wire_runtime.Window_label_monthly -> "30d"
-      | Wire_runtime.Window_label_other raw ->
+  | Wire_account_usage.Window_provider_label s -> (
+      match Wire_account_usage.classify_window_provider_label s with
+      | Wire_account_usage.Window_label_session -> "sess"
+      | Wire_account_usage.Window_label_weekly -> "7d"
+      | Wire_account_usage.Window_label_daily -> "24h"
+      | Wire_account_usage.Window_label_monthly -> "30d"
+      | Wire_account_usage.Window_label_other raw ->
           Grapheme.truncate_to_width ~max_width:6 (String.trim raw))
 
-let pulse_is_window_stale ~now_unix (w : Wire_runtime.usage_window) =
+let pulse_is_window_stale ~now_unix (w : Wire_account_usage.usage_window) =
   match now_unix with
-  | Some now -> Wire_runtime.is_window_reset_elapsed ~now_unix:now w
+  | Some now -> Wire_account_usage.is_window_reset_elapsed ~now_unix:now w
   | None -> false
 
 let pulse_runtime_metric ~lang ~now_unix ~(rt : Runtime_state.t)
-    (acct : Wire_runtime.account_usage) =
+    (acct : Wire_account_usage.account_usage) =
   match acct.cost_state with
   | Format_val.Credit_amount { remaining; total = _; currency } -> (
       match Runtime_accounts_store.account_credit_balances_summary ?now_unix acct with
@@ -41,24 +41,24 @@ let pulse_runtime_metric ~lang ~now_unix ~(rt : Runtime_state.t)
   | Format_val.Amount _ -> (
       let cap_rem =
         match acct.state with
-        | Wire_runtime.Account_reported ws ->
+        | Wire_account_usage.Account_reported ws ->
             List.find_map
-              (fun (w : Wire_runtime.usage_window) ->
+              (fun (w : Wire_account_usage.usage_window) ->
                 match w.utilization with
-                | Wire_runtime.Util_usd { used; limit = Some lim }
+                | Wire_account_usage.Util_usd { used; limit = Some lim }
                   when Float.is_finite lim && lim > 0.0 ->
                     Some (Float.max 0.0 (lim -. used))
-                | Wire_runtime.Util_usd _
-                | Wire_runtime.Util_credit_balance _
-                | Wire_runtime.Util_fraction _
-                | Wire_runtime.Util_percent _
-                | Wire_runtime.Util_credit_unlimited
-                | Wire_runtime.Util_credit_overage _
-                | Wire_runtime.Util_credit_retracted ->
+                | Wire_account_usage.Util_usd _
+                | Wire_account_usage.Util_credit_balance _
+                | Wire_account_usage.Util_fraction _
+                | Wire_account_usage.Util_percent _
+                | Wire_account_usage.Util_credit_unlimited
+                | Wire_account_usage.Util_credit_overage _
+                | Wire_account_usage.Util_credit_retracted ->
                     None)
               ws
-        | Wire_runtime.Account_not_reported_since_start
-        | Wire_runtime.Account_reported_no_windows _ ->
+        | Wire_account_usage.Account_not_reported_since_start
+        | Wire_account_usage.Account_reported_no_windows _ ->
             None
       in
       match cap_rem with
@@ -70,18 +70,18 @@ let pulse_runtime_metric ~lang ~now_unix ~(rt : Runtime_state.t)
           , Theme.Status_active ))
   | Format_val.Subscription_zero -> (
       match acct.state with
-      | Wire_runtime.Account_reported ws ->
+      | Wire_account_usage.Account_reported ws ->
           let has_unlimited =
             List.exists
-              (fun (w : Wire_runtime.usage_window) ->
+              (fun (w : Wire_account_usage.usage_window) ->
                 match w.utilization with
-                | Wire_runtime.Util_credit_unlimited -> true
-                | Wire_runtime.Util_fraction _
-                | Wire_runtime.Util_percent _
-                | Wire_runtime.Util_usd _
-                | Wire_runtime.Util_credit_balance _
-                | Wire_runtime.Util_credit_overage _
-                | Wire_runtime.Util_credit_retracted ->
+                | Wire_account_usage.Util_credit_unlimited -> true
+                | Wire_account_usage.Util_fraction _
+                | Wire_account_usage.Util_percent _
+                | Wire_account_usage.Util_usd _
+                | Wire_account_usage.Util_credit_balance _
+                | Wire_account_usage.Util_credit_overage _
+                | Wire_account_usage.Util_credit_retracted ->
                     false)
               ws
           in
@@ -90,36 +90,36 @@ let pulse_runtime_metric ~lang ~now_unix ~(rt : Runtime_state.t)
           else
             let best_win =
               List.fold_left
-                (fun best (w : Wire_runtime.usage_window) ->
+                (fun best (w : Wire_account_usage.usage_window) ->
                   if pulse_is_window_stale ~now_unix w then best
                   else
                     match (w.role, w.utilization) with
-                    | ( Wire_runtime.Role_counts_other_use
-                      | Wire_runtime.Role_display_only_credit
-                      | Wire_runtime.Role_unclassified_limit ), _ ->
+                    | ( Wire_account_usage.Role_counts_other_use
+                      | Wire_account_usage.Role_display_only_credit
+                      | Wire_account_usage.Role_unclassified_limit ), _ ->
                         best
-                    | Wire_runtime.Role_gates_model_calls,
-                      Wire_runtime.Util_fraction f
+                    | Wire_account_usage.Role_gates_model_calls,
+                      Wire_account_usage.Util_fraction f
                       when Float.is_finite f ->
                         let pct = Float.max 0.0 (Float.min 100.0 (f *. 100.0)) in
                         (match best with
                          | Some (_, bp) when Float.compare bp pct >= 0 -> best
                          | Some _ | None -> Some (w, pct))
-                    | Wire_runtime.Role_gates_model_calls,
-                      Wire_runtime.Util_percent p ->
+                    | Wire_account_usage.Role_gates_model_calls,
+                      Wire_account_usage.Util_percent p ->
                         let pct =
                           Float.max 0.0 (Float.min 100.0 (float_of_int p))
                         in
                         (match best with
                          | Some (_, bp) when Float.compare bp pct >= 0 -> best
                          | Some _ | None -> Some (w, pct))
-                    | Wire_runtime.Role_gates_model_calls,
-                      ( Wire_runtime.Util_fraction _
-                      | Wire_runtime.Util_usd _
-                      | Wire_runtime.Util_credit_balance _
-                      | Wire_runtime.Util_credit_unlimited
-                      | Wire_runtime.Util_credit_overage _
-                      | Wire_runtime.Util_credit_retracted ) ->
+                    | Wire_account_usage.Role_gates_model_calls,
+                      ( Wire_account_usage.Util_fraction _
+                      | Wire_account_usage.Util_usd _
+                      | Wire_account_usage.Util_credit_balance _
+                      | Wire_account_usage.Util_credit_unlimited
+                      | Wire_account_usage.Util_credit_overage _
+                      | Wire_account_usage.Util_credit_retracted ) ->
                         best)
                 None ws
             in
@@ -135,8 +135,8 @@ let pulse_runtime_metric ~lang ~now_unix ~(rt : Runtime_state.t)
              | None ->
                  ( Format_val.format_cost Format_val.Subscription_zero ~lang
                  , Theme.Status_active ))
-      | Wire_runtime.Account_not_reported_since_start
-      | Wire_runtime.Account_reported_no_windows _ ->
+      | Wire_account_usage.Account_not_reported_since_start
+      | Wire_account_usage.Account_reported_no_windows _ ->
           ( Format_val.format_cost Format_val.Subscription_zero ~lang
           , Theme.Status_active ))
   | Format_val.Unreported -> (

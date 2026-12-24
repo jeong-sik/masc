@@ -10,17 +10,17 @@ type lookup =
 
 type commit_application =
   | Applied of
-      { input_source_revision : Runtime.config_source_revision
+      { input_source_revision : Runtime_config_projection.config_source_revision
       ; publication : Skill_catalog_snapshot_service.publication
       }
   | Superseded of
-      { commit_order : Runtime.config_commit_order
-      ; applied_order : Runtime.config_commit_order
+      { commit_order : Runtime_config_projection.config_commit_order
+      ; applied_order : Runtime_config_projection.config_commit_order
       }
 
 type application_slot =
   { lock : Cross_context_mutex.t
-  ; mutable applied_order : Runtime.config_commit_order option
+  ; mutable applied_order : Runtime_config_projection.config_commit_order option
   }
 
 let application_slots_lock = Cross_context_mutex.create ()
@@ -44,7 +44,7 @@ let application_slot workspace =
       slot)
 ;;
 
-let observation_input (observation : Runtime.config_observation)
+let observation_input (observation : Runtime_config_projection.config_observation)
   : Skill_catalog_snapshot_service.config_observation
   =
   { path = observation.path; source_text = observation.source_text }
@@ -60,7 +60,7 @@ let refresh_from_observation ~base_path observation =
     (workspace base_path)
 ;;
 
-let apply_commit ~base_path (receipt : Runtime.config_commit_receipt) =
+let apply_commit ~base_path (receipt : Runtime_config_projection.config_commit_receipt) =
   Result.map
     (fun workspace ->
        let slot = application_slot workspace in
@@ -70,7 +70,7 @@ let apply_commit ~base_path (receipt : Runtime.config_commit_receipt) =
        Cross_context_mutex.with_lock slot.lock (fun () ->
          match slot.applied_order with
          | Some applied_order
-           when Runtime.compare_config_commit_order receipt.order applied_order <= 0 ->
+           when Runtime_config_projection.compare_config_commit_order receipt.order applied_order <= 0 ->
            Superseded { commit_order = receipt.order; applied_order }
          | None | Some _ ->
            let publication =
@@ -116,18 +116,18 @@ let refresh ~base_path =
     ~workspace
     ~user_home:Config_dir_resolver.initial_env_home
     ~read_config:(fun () ->
-      Runtime.load_config_observation () |> Result.map observation_input)
+      Runtime_config_file.load_config_observation () |> Result.map observation_input)
 ;;
 
 let publish_lane_skills ~config exports =
   let open Result.Syntax in
   let* workspace = workspace config.Workspace.base_path |> Result.map_error error_to_string in
   let sources, invalid = List.fold_left
-    (fun (sources, errors) (export : Lane_addon_runtime.skill_export) ->
+    (fun (sources, errors) (export : Lane_addon_exports.skill_export) ->
       match export.package.skills_directory with
       | None -> sources, errors
       | Some relative ->
-          let id = Lane_addon_runtime.skill_source_id export.owner in
+          let id = Lane_addon_exports.skill_source_id export.owner in
           let source =
             let* id = Skill_source_config.source_id_of_string id in
             let path = Skill_resource_path.append_to ~root:export.package.directory relative in

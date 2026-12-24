@@ -1,5 +1,4 @@
 module Http = Http_server_eio
-module Lane = Lane_addon_runtime
 module Carried = Lane_addon_carried
 
 let package_id = "music-studio"
@@ -14,9 +13,9 @@ let holds_these_songs ~masc_root ~package_source ~command =
      | _ -> false
 
 let select_active_lane ~ready instances =
-  let matching (instance : Lane.inventory_instance) =
+  let matching (instance : Lane_addon_inventory.inventory_instance) =
     instance.package_id = package_id && instance.run_id = package_id
-    && Option.exists (fun (owner : Lane.configuration_owner) -> owner.id = package_id)
+    && Option.exists (fun (owner : Lane_addon_retained_binding.configuration_owner) -> owner.id = package_id)
          instance.configuration
     && (match instance.presence, instance.phase with
         | Live, (Attached | Observing) -> true
@@ -26,10 +25,10 @@ let select_active_lane ~ready instances =
   | [] | _ :: _ -> None
 
 let active_lane ~(config : Workspace.config) ~masc_root =
-  let ready (instance : Lane.inventory_instance) =
+  let ready (instance : Lane_addon_inventory.inventory_instance) =
     (* The semantic revision covers the resolved manifest, argv and binding.
        An operator-marked declaration may point outside the workspace. *)
-    let bound = Option.exists (fun (owner : Lane.configuration_owner) ->
+    let bound = Option.exists (fun (owner : Lane_addon_retained_binding.configuration_owner) ->
       Systhread_host.run ~label:__FUNCTION__ (fun () ->
         match Lane_addon_config.load_file ~workspace:config.Workspace.base_path
             ~packages:(Config_dir_resolver.packages_dir ~base_path:config.base_path) ~path:owner.source_path with
@@ -39,11 +38,11 @@ let active_lane ~(config : Workspace.config) ~masc_root =
                  ~command:d.package.command)) instance.configuration in
     (* Reconfirm this exact live connection and current declaration after the
        file read. Reading the cached optional schema does no worker RPC. *)
-    bound && (match Lane.operator_schema ~config ~access:Operator_configuration
+    bound && (match Lane_addon_tool_call.operator_schema ~config ~access:Operator_configuration
       ~instance_id:instance.instance_id ~expected_incarnation:instance.incarnation with
       | Ok (Some _) -> true
       | Ok None | Error _ -> false) in
-  select_active_lane ~ready (Lane.live_instances ~config)
+  select_active_lane ~ready (Lane_addon_inventory.live_instances ~config)
 
 let workspace_paths (config : Workspace.config) = Systhread_host.run ~label:__FUNCTION__ (fun () ->
   Server_base_path_diagnostics.served_paths ~cwd:(Config_dir_resolver.current_working_dir ())
@@ -145,7 +144,7 @@ let capabilities state _actor request reqd =
     | Ok (_ : string) ->
         ["installed", `Bool true; "revision", `String Music_companion_expected.revision],
         active_lane ~config ~masc_root in
-  let lanes = Option.to_list lane |> List.map (fun (instance : Lane.inventory_instance) ->
+  let lanes = Option.to_list lane |> List.map (fun (instance : Lane_addon_inventory.inventory_instance) ->
     `Assoc ["instance_id", `String instance.instance_id; "incarnation", `String instance.incarnation]) in
   json request reqd (`Assoc (("protocol", `Int 1) :: ("lanes", `List lanes)
     :: ("workspace", `Assoc ["base_path", `String base_path; "masc_root", `String masc_root]) :: fields))

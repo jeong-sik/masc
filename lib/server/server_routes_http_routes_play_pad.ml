@@ -27,8 +27,8 @@ let current_layout ~config =
     Refused (status, json) in
   match Machine_addon_host.call_shared ~config ~principal:Lane_addon_call_context.Anonymous
       ~name:Machine_lane.(screen_tool_name Dos) ~arguments:(`Assoc ["include_pad", `Bool true; "include_frame", `Bool false]) with
-  | Error (Lane_addon_runtime.Unavailable message | Lane_addon_runtime.Outcome_unknown message
-      | Lane_addon_runtime.Host_refusal (Lane_addon_call_context.Rejected message | Unavailable message | Activity_disabled message | Activity_unobserved message)) ->
+  | Error (Lane_addon_exports.Unavailable message | Lane_addon_exports.Outcome_unknown message
+      | Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected message | Unavailable message | Activity_disabled message | Activity_unobserved message)) ->
       failure Server_refusal.Code.(Play Machine_unavailable) message
   | Ok result when result.Mcp_protocol.Mcp_types.is_error = Some true ->
       let message = Agent_core.Mcp.text_of_tool_result result in

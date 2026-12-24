@@ -3,7 +3,7 @@
     Runs the query generated from
     [lib/masc_tui/protocol/models_metrics_graphql/models_metrics_graphql.atd]
     against the live [Masc.Graphql_api.handle_query] and decodes the server's
-    answer through [Masc_tui_protocol.Wire_runtime.decode_models_metrics_query].
+    answer through [Masc_tui_protocol.Wire_model_metrics.decode_models_metrics_query].
     A field the ATD selects that the schema does not have fails the live case.
     The same aggregate also goes through the REST serializer and the REST
     decoder, which the model-metrics stream still uses; both must give the same
@@ -12,7 +12,7 @@
 module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module M = Model_inference_metrics
-module Wire_runtime = Masc_tui_protocol.Wire_runtime
+module Wire_model_metrics = Masc_tui_protocol.Wire_model_metrics
 module Metrics_query = Masc_tui_protocol.Models_metrics_graphql_query
 module Clock = Masc_tui_core.Clock
 module Observed = Masc_tui_core.Observed
@@ -173,7 +173,7 @@ let saw_t = Alcotest.(list (pair int int))
 
 let test_query_fits_get_budget () =
   let path =
-    Wire_runtime.models_metrics_path ~window_minutes:1440 ~bucket_minutes:60
+    Wire_model_metrics.models_metrics_path ~window_minutes:1440 ~bucket_minutes:60
   in
   Alcotest.(check bool) "models_metrics_path uses GET /graphql?query=" true
     (String.starts_with ~prefix:"/graphql?query=" path);
@@ -183,17 +183,17 @@ let test_query_fits_get_budget () =
   Alcotest.(check string) "operation_name" "TuiModelsMetricsQuery"
     Metrics_query.operation_name;
   Alcotest.(check string) "a window under one minute is read as one"
-    (Wire_runtime.models_metrics_path ~window_minutes:1 ~bucket_minutes:0)
-    (Wire_runtime.models_metrics_path ~window_minutes:0 ~bucket_minutes:0);
+    (Wire_model_metrics.models_metrics_path ~window_minutes:1 ~bucket_minutes:0)
+    (Wire_model_metrics.models_metrics_path ~window_minutes:0 ~bucket_minutes:0);
   Alcotest.(check string) "a negative bucket width is read as none"
-    (Wire_runtime.models_metrics_path ~window_minutes:60 ~bucket_minutes:0)
-    (Wire_runtime.models_metrics_path ~window_minutes:60 ~bucket_minutes:(-5));
+    (Wire_model_metrics.models_metrics_path ~window_minutes:60 ~bucket_minutes:0)
+    (Wire_model_metrics.models_metrics_path ~window_minutes:60 ~bucket_minutes:(-5));
   Alcotest.(check bool) "the width is part of the path" true
-    (Wire_runtime.models_metrics_path ~window_minutes:60 ~bucket_minutes:30
-     <> Wire_runtime.models_metrics_path ~window_minutes:60 ~bucket_minutes:0);
+    (Wire_model_metrics.models_metrics_path ~window_minutes:60 ~bucket_minutes:30
+     <> Wire_model_metrics.models_metrics_path ~window_minutes:60 ~bucket_minutes:0);
   Alcotest.(check string) "the stream keeps the REST route"
     "/api/v1/models/metrics/stream?window=1440&bucket_min=60"
-    Wire_runtime.models_metrics_stream_path
+    Wire_model_metrics.models_metrics_stream_path
 
 let test_live_roundtrip_via_atdgen () =
   let json, saw = ask ~window_minutes:60 ~bucket_minutes:30 in
@@ -201,7 +201,7 @@ let test_live_roundtrip_via_atdgen () =
     [ (60, 30) ] saw;
   let snap =
     ok_or_fail "decode_models_metrics_query"
-      (Wire_runtime.decode_models_metrics_query ~observed_at:t0 json)
+      (Wire_model_metrics.decode_models_metrics_query ~observed_at:t0 json)
   in
   Alcotest.(check (list int)) "the window, bucket and entry totals"
     [ 60; 30; 4; 1 ]
@@ -264,7 +264,7 @@ let test_live_roundtrip_via_atdgen () =
   (* The REST body of the same aggregate is what the stream's frames carry. *)
   let rest =
     ok_or_fail "decode_models_metrics"
-      (Wire_runtime.decode_models_metrics ~observed_at:t0 (M.to_json aggregate))
+      (Wire_model_metrics.decode_models_metrics ~observed_at:t0 (M.to_json aggregate))
   in
   Alcotest.(check bool) "the REST body reads to the same models" true
     (snap.models = rest.models);
@@ -306,12 +306,12 @@ let answer ?(window_minutes = "60") models =
 
 let test_unreadable_answers_are_errors () =
   let is_error label json =
-    match Wire_runtime.decode_models_metrics_query ~observed_at:t0 json with
+    match Wire_model_metrics.decode_models_metrics_query ~observed_at:t0 json with
     | Error _ -> ()
     | Ok _ -> Alcotest.failf "%s: expected an error" label
   in
   (match
-     Wire_runtime.decode_models_metrics_query ~observed_at:t0
+     Wire_model_metrics.decode_models_metrics_query ~observed_at:t0
        (answer (model ~buckets:(Printf.sprintf "[%s]" (bucket ())) ()))
    with
    | Ok _ -> ()

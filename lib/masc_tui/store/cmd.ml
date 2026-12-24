@@ -179,7 +179,7 @@ type get_request =
   | Get_github_identity of { keeper : string }
   | Get_addon_package_catalog
   | Get_addon_package_preview of { manifest_path : string }
-  | Get_connector_names of { connector : string; scope : Wire_runtime.connector_name_scope }
+  | Get_connector_names of { connector : string; scope : Wire_connectors.connector_name_scope }
   | Get_keeper_turn_flow of {
       cursor : string option;
       generation : int;
@@ -289,7 +289,7 @@ type post_request =
     }
   | Post_setup_login_input of {
       login_id : string;
-      input : Wire_runtime.setup_login_input;
+      input : Wire_setup_login.setup_login_input;
     }
   | Post_setup_login_cancel of { login_id : string }
   | Post_auth_keeper_create of { keeper_id : string }
@@ -349,13 +349,13 @@ type post_request =
   | Post_schedule_create of Wire_schedules.schedule_create_request
   | Post_connector_bind of {
       connector : string;
-      target : Wire_runtime.binding_target;
+      target : Wire_connectors.binding_target;
       keeper_name : string;
-      stance : Wire_runtime.bind_stance;
+      stance : Wire_connectors.bind_stance;
     }
   | Post_connector_unbind of {
       connector : string;
-      target : Wire_runtime.binding_target;
+      target : Wire_connectors.binding_target;
       keeper_name : string;
     }
   | Post_repo_add of { url : string; branch : string option }
@@ -576,7 +576,7 @@ type post_request =
   | Post_lane_addon_operator of {
       instance_id : string;
       expected_incarnation : string;
-      mode : Wire_runtime.addon_operator_mode;
+      mode : Wire_lane_addons.addon_operator_mode;
     }
   | Post_browser_scene of {
       client_id : string;
@@ -840,27 +840,27 @@ let get_request_path = function
       Wire_keeper_tool_calls.keeper_tool_result_path ~keeper ~execution_id ?offset
         ?max_bytes ?source_id ()
   | Get_keeper_costs { window_minutes } ->
-      Wire_runtime.keeper_costs_path ~window_minutes
-  | Get_efficiency -> Wire_runtime.keeper_efficiency_path
+      Wire_keeper_costs.keeper_costs_path ~window_minutes
+  | Get_efficiency -> Wire_keeper_efficiency.keeper_efficiency_path
   | Get_models_metrics { window_minutes; bucket_minutes } ->
-      Wire_runtime.models_metrics_path ~window_minutes ~bucket_minutes
-  | Get_runtime_metrics -> Wire_runtime.runtime_metrics_path
-  | Get_runtime_resolved -> Wire_runtime.runtime_resolved_path
+      Wire_model_metrics.models_metrics_path ~window_minutes ~bucket_minutes
+  | Get_runtime_metrics -> Wire_runtime_metrics.runtime_metrics_path
+  | Get_runtime_resolved -> Wire_runtime_resolved.runtime_resolved_path
   | Get_model_settings -> Wire_models_read.path
   | Get_model_connections -> Wire_model_connections.path
   | Get_model_login { login; attempt = _ } -> Wire_model_login.state_path ~login
-  | Get_runtime_accounts -> Wire_runtime.runtime_accounts_path
-  | Get_setup_inventory -> Wire_runtime.setup_inventory_read_path
+  | Get_runtime_accounts -> Wire_account_usage.runtime_accounts_path
+  | Get_setup_inventory -> Wire_setup_inventory.setup_inventory_read_path
   | Get_setup_login_status { login_id } ->
-      Wire_runtime.setup_login_status_path ~login_id
-  | Get_exact_lane_runs { limit } -> Wire_runtime.exact_lane_runs_path ~limit
+      Wire_setup_login.setup_login_status_path ~login_id
+  | Get_exact_lane_runs { limit } -> Wire_lane_runs.exact_lane_runs_path ~limit
   | Get_tool_series query -> Tool_usage.path query
-  | Get_tools_catalog { keeper } -> Wire_runtime.dashboard_tools_path ?keeper ()
-  | Get_skills -> Wire_runtime.skills_path
-  | Get_connectors -> Wire_runtime.connectors_path
-  | Get_browser_lane -> Wire_runtime.browser_lane_path
-  | Get_lane_addons -> Wire_runtime.lane_addons_path
-  | Get_mcp_clients -> Wire_runtime.mcp_clients_path
+  | Get_tools_catalog { keeper } -> Wire_tool_catalog.dashboard_tools_path ?keeper ()
+  | Get_skills -> Wire_skills.skills_path
+  | Get_connectors -> Wire_connectors.connectors_path
+  | Get_browser_lane -> Wire_browser_lane.browser_lane_path
+  | Get_lane_addons -> Wire_lane_addons.lane_addons_path
+  | Get_mcp_clients -> Wire_mcp_clients.mcp_clients_path
   | Get_sandboxes -> Wire_infra.infra_sandboxes_path
   | Get_keeper_sandbox { keeper } ->
       Wire_infra.infra_sandbox_keeper_path ~keeper
@@ -914,11 +914,11 @@ let get_request_path = function
       Wire_personal_memory.path ~keeper
   | Get_github_identity { keeper } ->
       Wire_keeper_oauth.github_identity_path ~keeper
-  | Get_addon_package_catalog -> Wire_runtime.lane_addon_package_catalog_path ()
+  | Get_addon_package_catalog -> Wire_lane_addon_packages.lane_addon_package_catalog_path ()
   | Get_addon_package_preview { manifest_path } ->
-      Wire_runtime.lane_addon_package_preview_path ~manifest_path
+      Wire_lane_addon_packages.lane_addon_package_preview_path ~manifest_path
   | Get_connector_names { connector; scope } ->
-      Wire_runtime.connector_names_path ~connector ~scope
+      Wire_connectors.connector_names_path ~connector ~scope
   | Get_keeper_turn_flow { keeper; trace_id; turn_id; cursor; _ } ->
       Wire_turn_records.keeper_turn_flow_path ~keeper ~trace_id ~turn_id ?cursor ()
   | Get_keeper_checkpoints { keeper } ->
@@ -928,32 +928,32 @@ let get_request_path = function
   | Get_tool_approval_modes -> Wire_gate.tool_approval_modes_path
   | Get_late_approval_attempts -> Wire_gate.hitl_late_approval_attempts_path
   | Get_tool_quality { window_hours } ->
-      Wire_runtime.tool_quality_path ~window_hours
+      Wire_tool_quality.tool_quality_path ~window_hours
   | Get_gate_tool_events { window_minutes } ->
       Wire_gate.gate_tool_events_path ?window_minutes ()
   | Get_keeper_waiting_inventory { keeper } ->
-      Wire_runtime.keeper_waiting_inventory_path ~keeper
+      Wire_keeper_waiting.keeper_waiting_inventory_path ~keeper
   | Get_keeper_board_attention_status { keeper } ->
-      Wire_runtime.keeper_board_attention_status_path ~keeper
-  | Get_skill_editor_sources -> Wire_runtime.skill_editor_sources_path
-  | Get_skill_editor_tools -> Wire_runtime.skill_editor_tools_path
-  | Get_async_requests -> Wire_runtime.async_requests_path
-  | Get_prompts -> Wire_runtime.prompts_catalog_path
-  | Get_presets -> Wire_runtime.presets_listing_path
-  | Get_preset_show { name } -> Wire_runtime.preset_show_path ~name
-  | Get_runtime_params -> Wire_runtime.runtime_params_path
+      Wire_board_attention.keeper_board_attention_status_path ~keeper
+  | Get_skill_editor_sources -> Wire_skills.skill_editor_sources_path
+  | Get_skill_editor_tools -> Wire_skills.skill_editor_tools_path
+  | Get_async_requests -> Wire_async_requests.async_requests_path
+  | Get_prompts -> Wire_prompts.prompts_catalog_path
+  | Get_presets -> Wire_presets.presets_listing_path
+  | Get_preset_show { name } -> Wire_presets.preset_show_path ~name
+  | Get_runtime_params -> Wire_runtime_params.runtime_params_path
   | Get_exact_lane_run_detail { run_id } ->
-      Wire_runtime.exact_lane_run_detail_path ~run_id
+      Wire_lane_runs.exact_lane_run_detail_path ~run_id
   | Get_goal_confirmation { goal_id } ->
       Wire_goals.goal_confirmation_get_path ~goal_id
   | Get_lane_addon_declaration { source_path } ->
-      Wire_runtime.lane_addon_declaration_read_path ~source_path
+      Wire_lane_addons.lane_addon_declaration_read_path ~source_path
   | Get_lane_addon_action_status { instance_id; request_id } ->
-      Wire_runtime.lane_addon_action_status_path ~instance_id ~request_id
+      Wire_lane_addons.lane_addon_action_status_path ~instance_id ~request_id
   | Get_lane_addon_slice { run_id; instance_id; lane_id } ->
-      Wire_runtime.lane_addon_slice_path ?run_id ?instance_id ?lane_id ()
+      Wire_lane_addons.lane_addon_slice_path ?run_id ?instance_id ?lane_id ()
   | Get_lane_addon_asks { include_resolved } ->
-      Wire_runtime.lane_addon_asks_path ~include_resolved ()
+      Wire_lane_addons.lane_addon_asks_path ~include_resolved ()
 
 let post_request_path = function
   | Post_ask_answer _ -> Wire_approvals.keeper_ask_answer_path
@@ -965,17 +965,17 @@ let post_request_path = function
   | Post_memory_act { keeper; _ } ->
       Wire_world_memory.keeper_memory_act_path ~keeper
   | Post_models { changes; _ } -> Wire_models_write.path changes
-  | Post_model_account_key _ -> Wire_runtime.setup_credential_path
+  | Post_model_account_key _ -> Wire_setup_inventory.setup_credential_path
   | Post_model_login { login; request; _ } -> Wire_model_login.path ~login request
   | Post_model_login_removal _ -> Wire_model_kept_login.path
   | Post_model_listing _ -> Wire_model_listing.path
   | Post_ma_setup_account_key _ -> Wire_account.setup_accounts_key_path
   | Post_setup_account_verify _ -> Wire_account.setup_accounts_verify_path
-  | Post_setup_login_start _ -> Wire_runtime.setup_login_start_path
+  | Post_setup_login_start _ -> Wire_setup_login.setup_login_start_path
   | Post_setup_login_input { login_id; _ } ->
-      Wire_runtime.setup_login_input_path ~login_id
+      Wire_setup_login.setup_login_input_path ~login_id
   | Post_setup_login_cancel { login_id } ->
-      Wire_runtime.setup_login_cancel_path ~login_id
+      Wire_setup_login.setup_login_cancel_path ~login_id
   | Post_auth_keeper_create _ -> Wire_personal_keepers.keepers_path
   | Post_auth_keeper_assign _ -> Wire_personal_keepers.assign_path
   | Post_auth_keeper_conversation_start _ ->
@@ -993,13 +993,13 @@ let post_request_path = function
   | Post_artifact_share _ -> Wire_artifacts.published_artifact_shares_path
   | Post_schedule_create _ -> "/api/v1/tools/masc_schedule_create"
   | Post_connector_bind { connector; _ } ->
-      Wire_runtime.connector_bind_path ~connector
+      Wire_connectors.connector_bind_path ~connector
   | Post_connector_unbind { connector; _ } ->
-      Wire_runtime.connector_unbind_path ~connector
+      Wire_connectors.connector_unbind_path ~connector
   | Post_repo_add _ -> Wire_infra.repositories_path
   | Post_task_cancel _ -> "/api/v1/dashboard/tasks/cancel"
   | Post_harness_overrule _ -> "/api/v1/dashboard/harness-label"
-  | Post_browser_tabs _ -> Wire_runtime.browser_lane_read_path
+  | Post_browser_tabs _ -> Wire_browser_lane.browser_lane_read_path
   | Post_oauth_login { keeper; _ } -> Wire_keeper_oauth.oauth_login_path ~keeper
   | Post_oauth_identity_refresh { keeper; _ } ->
       Wire_keeper_oauth.oauth_identity_refresh_path ~keeper
@@ -1014,7 +1014,7 @@ let post_request_path = function
   | Post_task_create _
   | Post_task_transition _
   | Post_goal_upsert _ ->
-      Wire_runtime.mcp_rpc_path
+      Wire_mcp_tools.mcp_rpc_path
   | Post_task_link_goal { task_id; _ } ->
       Wire_tasks.task_link_goal_path ~task_id
   | Post_board_pin _ -> Wire_board.board_pin_path
@@ -1022,10 +1022,10 @@ let post_request_path = function
   | Post_keeper_lifecycle { keeper; op; _ } ->
       Wire_keeper_lifecycle.keeper_lifecycle_path ~keeper op
   | Post_keeper_purge _ -> Wire_keeper_lifecycle.keeper_purge_path
-  | Post_lane_addon_attach _ -> Wire_runtime.lane_addon_attach_path
-  | Post_lane_addon_detach _ -> Wire_runtime.lane_addon_detach_path
-  | Post_lane_addon_action _ -> Wire_runtime.lane_addon_actions_path
-  | Post_lane_addon_ask_answer _ -> Wire_runtime.lane_addon_ask_answer_path
+  | Post_lane_addon_attach _ -> Wire_lane_addons.lane_addon_attach_path
+  | Post_lane_addon_detach _ -> Wire_lane_addons.lane_addon_detach_path
+  | Post_lane_addon_action _ -> Wire_lane_addons.lane_addon_actions_path
+  | Post_lane_addon_ask_answer _ -> Wire_lane_addons.lane_addon_ask_answer_path
   | Post_keeper_control_lifecycle { keeper; action; _ } -> (
       match action with
       | `Boot -> Wire_keeper_control.keeper_boot_path ~keeper
@@ -1052,31 +1052,31 @@ let post_request_path = function
   | Post_hitl_ack_uncertain { consume_id; _ } ->
       Wire_gate.hitl_approval_recover_path ~approval_id:consume_id
   | Post_hitl_late_approval_restore -> Wire_gate.hitl_late_approval_restore_path
-  | Post_mcp_tools_list _ | Post_mcp_tools_call _ -> Wire_runtime.mcp_rpc_path
-  | Post_skill_editor_read _ -> Wire_runtime.skill_editor_read_path
-  | Post_skill_editor_preview_new _ -> Wire_runtime.skill_editor_preview_new_path
-  | Post_skill_editor_create _ -> Wire_runtime.skill_editor_create_path
-  | Post_skill_editor_preview _ -> Wire_runtime.skill_editor_preview_path
-  | Post_skill_editor_save _ -> Wire_runtime.skill_editor_save_path
-  | Post_skills_refresh -> Wire_runtime.skills_refresh_path
-  | Post_prompt_override _ -> Wire_runtime.prompts_path
-  | Post_preset_save _ -> Wire_runtime.presets_path
-  | Post_preset_create _ -> Wire_runtime.preset_create_path
-  | Post_preset_restore _ -> Wire_runtime.preset_restore_path
-  | Post_preset_delete _ -> Wire_runtime.preset_delete_path
-  | Post_runtime_param_set _ -> Wire_runtime.runtime_param_set_path
-  | Post_runtime_param_clear _ -> Wire_runtime.runtime_param_clear_path
+  | Post_mcp_tools_list _ | Post_mcp_tools_call _ -> Wire_mcp_tools.mcp_rpc_path
+  | Post_skill_editor_read _ -> Wire_skills.skill_editor_read_path
+  | Post_skill_editor_preview_new _ -> Wire_skills.skill_editor_preview_new_path
+  | Post_skill_editor_create _ -> Wire_skills.skill_editor_create_path
+  | Post_skill_editor_preview _ -> Wire_skills.skill_editor_preview_path
+  | Post_skill_editor_save _ -> Wire_skills.skill_editor_save_path
+  | Post_skills_refresh -> Wire_skills.skills_refresh_path
+  | Post_prompt_override _ -> Wire_prompts.prompts_path
+  | Post_preset_save _ -> Wire_presets.presets_path
+  | Post_preset_create _ -> Wire_presets.preset_create_path
+  | Post_preset_restore _ -> Wire_presets.preset_restore_path
+  | Post_preset_delete _ -> Wire_presets.preset_delete_path
+  | Post_runtime_param_set _ -> Wire_runtime_params.runtime_param_set_path
+  | Post_runtime_param_clear _ -> Wire_runtime_params.runtime_param_clear_path
   | Post_lane_addon_declaration_save _ ->
-      Wire_runtime.lane_addon_declaration_save_path
-  | Post_lane_addon_observe _ -> Wire_runtime.lane_addon_observe_path
-  | Post_lane_addon_retain _ -> Wire_runtime.lane_addon_retain_path
-  | Post_lane_addon_evidence _ -> Wire_runtime.lane_addon_evidence_path
-  | Post_lane_addon_act _ -> Wire_runtime.lane_addon_actions_path
-  | Post_lane_addon_operator _ -> Wire_runtime.lane_addon_operator_path
-  | Post_browser_scene _ -> Wire_runtime.browser_lane_scene_path
-  | Post_browser_screenshot _ -> Wire_runtime.browser_lane_screenshot_path
-  | Post_browser_command _ -> Wire_runtime.browser_lane_command_path
-  | Post_browser_interact _ -> Wire_runtime.browser_lane_interact_path
+      Wire_lane_addons.lane_addon_declaration_save_path
+  | Post_lane_addon_observe _ -> Wire_lane_addons.lane_addon_observe_path
+  | Post_lane_addon_retain _ -> Wire_lane_addons.lane_addon_retain_path
+  | Post_lane_addon_evidence _ -> Wire_lane_addons.lane_addon_evidence_path
+  | Post_lane_addon_act _ -> Wire_lane_addons.lane_addon_actions_path
+  | Post_lane_addon_operator _ -> Wire_lane_addons.lane_addon_operator_path
+  | Post_browser_scene _ -> Wire_browser_lane.browser_lane_scene_path
+  | Post_browser_screenshot _ -> Wire_browser_lane.browser_lane_screenshot_path
+  | Post_browser_command _ -> Wire_browser_lane.browser_lane_command_path
+  | Post_browser_interact _ -> Wire_browser_lane.browser_lane_interact_path
 
 let mcp_tool_name_of_post_request = function
   | Post_task_create _ -> Some "masc_add_task"
@@ -1197,7 +1197,7 @@ let post_request_body = function
   | Post_models { expected_revision; changes } ->
       Wire_models_write.body ~expected_revision changes
   | Post_model_account_key { account; key; revision; attempt = _ } ->
-      Wire_runtime.encode_setup_credential ~provider_id:account ~secret:key
+      Wire_setup_inventory.encode_setup_credential ~provider_id:account ~secret:key
         ~source_revision:revision
   | Post_model_login { request; attempt = _; login = _ } -> Wire_model_login.body request
   | Post_model_login_removal { service; login; attempt = _ } ->
@@ -1209,9 +1209,9 @@ let post_request_body = function
       Wire_account.encode_account_verify ~provider_account_id:subject.provider_account_id ~model
         ~effort ~thinking
   | Post_setup_login_start { attempt = _; integration_id; terminal_size } ->
-      Wire_runtime.encode_setup_account_login_start ~integration_id ?terminal_size ()
+      Wire_setup_login.encode_setup_account_login_start ~integration_id ?terminal_size ()
   | Post_setup_login_input { login_id = _; input } ->
-      Wire_runtime.encode_setup_login_input input
+      Wire_setup_login.encode_setup_login_input input
   | Post_setup_login_cancel _ -> Wire_account.encode_login_cancel ()
   | Post_auth_keeper_create { keeper_id } ->
       Wire_personal_keepers.encode_make_keeper ~keeper_id
@@ -1266,9 +1266,9 @@ let post_request_body = function
         ~expected_artifact_sha256
   | Post_schedule_create req -> Wire_schedules.encode_schedule_create req
   | Post_connector_bind { connector = _; target; keeper_name; stance } ->
-      Wire_runtime.encode_connector_bind ~target ~keeper_name ~stance
+      Wire_connectors.encode_connector_bind ~target ~keeper_name ~stance
   | Post_connector_unbind { connector = _; target; keeper_name } ->
-      Wire_runtime.encode_connector_unbind ~target ~keeper_name
+      Wire_connectors.encode_connector_unbind ~target ~keeper_name
   | Post_repo_add { url; branch } ->
       let base = [ ("url", `String url) ] in
       let fields =
@@ -1291,7 +1291,7 @@ let post_request_body = function
           ("reason", `String reason);
         ]
   | Post_browser_tabs { client_id } ->
-      Wire_runtime.encode_browser_tabs_request ~client_id
+      Wire_browser_lane.encode_browser_tabs_request ~client_id
   | Post_oauth_login { provider; _ } ->
       Wire_keeper_oauth.encode_oauth_provider_body ~provider
         ~account:Wire_keeper_oauth.default_account
@@ -1312,14 +1312,14 @@ let post_request_body = function
         Wire_tasks.encode_task_create ~title ~priority ?description ?goal_id
           ?expected_workspace ()
       in
-      Wire_runtime.encode_mcp_tools_call_body ~id:(`String "tui-task-create")
+      Wire_mcp_tools.encode_mcp_tools_call_body ~id:(`String "tui-task-create")
         ~tool_name:"masc_add_task" ~arguments
   | Post_task_transition { task_id; action; notes; expected_workspace } ->
       let arguments =
         Wire_tasks.encode_task_transition ~task_id ~action ?notes
           ?expected_workspace ()
       in
-      Wire_runtime.encode_mcp_tools_call_body ~id:(`String "tui-task-transition")
+      Wire_mcp_tools.encode_mcp_tools_call_body ~id:(`String "tui-task-transition")
         ~tool_name:"masc_transition" ~arguments
   | Post_task_link_goal { task_id = _; goal_id; expected_workspace } ->
       Wire_tasks.encode_task_link_goal ~goal_id ~expected_workspace
@@ -1330,7 +1330,7 @@ let post_request_body = function
         Wire_goals.encode_goal_upsert ?id ~title ?measure ~procedure ?priority
           ?due_date ?expected_workspace ()
       in
-      Wire_runtime.encode_mcp_tools_call_body ~id:(`String "tui-goal-upsert")
+      Wire_mcp_tools.encode_mcp_tools_call_body ~id:(`String "tui-goal-upsert")
         ~tool_name:"masc_goal_upsert" ~arguments
   | Post_board_pin { post_id; pinned } ->
       Wire_board.encode_board_pin ~post_id ~pinned
@@ -1348,15 +1348,15 @@ let post_request_body = function
   | Post_keeper_purge { keeper; expected_workspace } ->
       Wire_keeper_lifecycle.encode_keeper_purge ~agent_name:keeper ~expected_workspace
   | Post_lane_addon_attach { manifest_path; run_id; binding; _ } ->
-      Wire_runtime.encode_lane_addon_attach ~manifest_path ~run_id ~binding
+      Wire_lane_addons.encode_lane_addon_attach ~manifest_path ~run_id ~binding
   | Post_lane_addon_detach { instance_id } ->
-      Wire_runtime.encode_lane_addon_detach ~instance_id
+      Wire_lane_addons.encode_lane_addon_detach ~instance_id
   | Post_lane_addon_action
       { instance_id; expected_incarnation; request_id; action } ->
-      Wire_runtime.encode_lane_addon_action ~instance_id ~expected_incarnation
+      Wire_lane_addons.encode_lane_addon_action ~instance_id ~expected_incarnation
         ~request_id ~action
   | Post_lane_addon_ask_answer { declaration_id; ask_id; answers } ->
-      Wire_runtime.encode_lane_addon_ask_answer ~declaration_id ~ask_id
+      Wire_lane_addons.encode_lane_addon_ask_answer ~declaration_id ~ask_id
         ~answers ()
   | Post_keeper_control_lifecycle { action = `Up; expected_workspace; _ } ->
       Wire_keeper_control.encode_keeper_up_body ?expected_workspace ()
@@ -1394,58 +1394,58 @@ let post_request_body = function
       Wire_gate.encode_hitl_ack_uncertain ~keeper_name:keeper ~consume_id
   | Post_hitl_late_approval_restore -> `Assoc []
   | Post_mcp_tools_list { rpc_id } ->
-      Wire_runtime.encode_mcp_tools_list_body ~id:rpc_id
+      Wire_mcp_tools.encode_mcp_tools_list_body ~id:rpc_id
   | Post_mcp_tools_call { rpc_id; tool_name; arguments } ->
-      Wire_runtime.encode_mcp_tools_call_body ~id:(`Int rpc_id) ~tool_name ~arguments
+      Wire_mcp_tools.encode_mcp_tools_call_body ~id:(`Int rpc_id) ~tool_name ~arguments
   | Post_skill_editor_read { reference_json; _ } ->
-      Wire_runtime.encode_skill_read_body ~reference_json
+      Wire_skills.encode_skill_read_body ~reference_json
   | Post_skill_editor_preview_new { source_id; package_id; kind; source_text; _ }
   | Post_skill_editor_create { source_id; package_id; kind; source_text; _ } ->
-      Wire_runtime.encode_skill_create_body ~source_id ~package_id ~kind
+      Wire_skills.encode_skill_create_body ~source_id ~package_id ~kind
         ~source_text
   | Post_skill_editor_preview { reference_json; source_text; _ }
   | Post_skill_editor_save { reference_json; source_text; _ } ->
-      Wire_runtime.encode_skill_preview_or_save_body ~reference_json ~source_text
+      Wire_skills.encode_skill_preview_or_save_body ~reference_json ~source_text
   | Post_skills_refresh -> `Assoc []
   | Post_prompt_override { key; value = Some value; _ } ->
-      Wire_runtime.encode_prompt_set ~key ~value
+      Wire_prompts.encode_prompt_set ~key ~value
   | Post_prompt_override { key; value = None; _ } ->
-      Wire_runtime.encode_prompt_clear ~key
+      Wire_prompts.encode_prompt_clear ~key
   | Post_preset_save { name; description }
   | Post_preset_create { name; description } ->
-      Wire_runtime.encode_preset_save ~name ~description
+      Wire_presets.encode_preset_save ~name ~description
   | Post_preset_restore { name } | Post_preset_delete { name } ->
-      Wire_runtime.encode_preset_name ~name
+      Wire_presets.encode_preset_name ~name
   | Post_runtime_param_set { param_key; value; _ } ->
-      Wire_runtime.encode_runtime_param_set ~param_key ~value
+      Wire_runtime_params.encode_runtime_param_set ~param_key ~value
   | Post_runtime_param_clear { param_key } ->
-      Wire_runtime.encode_runtime_param_clear ~param_key
+      Wire_runtime_params.encode_runtime_param_clear ~param_key
   | Post_lane_addon_declaration_save
       { mode; file_name; source_text; expected_source_revision } ->
-      Wire_runtime.encode_addon_declaration_save ~mode ~file_name ~source_text
+      Wire_lane_addons.encode_addon_declaration_save ~mode ~file_name ~source_text
         ~expected_source_revision
   | Post_lane_addon_observe { instance_id }
   | Post_lane_addon_retain { instance_id } ->
-      Wire_runtime.encode_lane_addon_detach ~instance_id
+      Wire_lane_addons.encode_lane_addon_detach ~instance_id
   | Post_lane_addon_evidence
       { instance_id; row_ids; keeper_name; broadcast; request_id } ->
-      Wire_runtime.encode_addon_evidence ~instance_id ~row_ids ?keeper_name
+      Wire_lane_addons.encode_addon_evidence ~instance_id ~row_ids ?keeper_name
         ~broadcast ?request_id ()
   | Post_lane_addon_act
       { instance_id; expected_incarnation; request_id; action } ->
-      Wire_runtime.encode_lane_addon_action ~instance_id ~expected_incarnation
+      Wire_lane_addons.encode_lane_addon_action ~instance_id ~expected_incarnation
         ~request_id ~action
   | Post_lane_addon_operator { instance_id; expected_incarnation; mode } ->
-      Wire_runtime.encode_addon_operator ~instance_id ~expected_incarnation
+      Wire_lane_addons.encode_addon_operator ~instance_id ~expected_incarnation
         ~mode
   | Post_browser_scene { client_id; tab_id; view } ->
-      Wire_runtime.encode_browser_scene_request ~client_id ~tab_id ~view
+      Wire_browser_lane.encode_browser_scene_request ~client_id ~tab_id ~view
   | Post_browser_screenshot { client_id; tab_id } ->
-      Wire_runtime.encode_browser_screenshot_request ~client_id ~tab_id
+      Wire_browser_lane.encode_browser_screenshot_request ~client_id ~tab_id
   | Post_browser_command { arguments } -> arguments
   | Post_browser_interact
       { client_id; tab_id; expected_url; action; selector; text; x; y } ->
-      Wire_runtime.encode_browser_interact_request ~client_id ~tab_id
+      Wire_browser_lane.encode_browser_interact_request ~client_id ~tab_id
         ?expected_url ~action ?selector ?text ?x ?y ()
 
 let put_request_path = function
@@ -1458,7 +1458,7 @@ let put_request_body = function
   | Put_ma_setup_account_key { key; _ } -> Wire_account.encode_key_replace ~key
 
 let delete_request_path = function
-  | Delete_skill_editor _ -> Wire_runtime.skill_editor_delete_path
+  | Delete_skill_editor _ -> Wire_skills.skill_editor_delete_path
   | Delete_ma_setup_account_key { provider_account_id } ->
       Wire_account.setup_accounts_key_entry_path ~provider_account_id
   | Delete_auth_keeper_conversation { conversation_id; _ } ->
@@ -1466,7 +1466,7 @@ let delete_request_path = function
 
 let delete_request_body = function
   | Delete_skill_editor { reference_json; confirmed; _ } ->
-      Wire_runtime.encode_skill_delete_body ~reference_json ~confirmed
+      Wire_skills.encode_skill_delete_body ~reference_json ~confirmed
   | Delete_ma_setup_account_key _ | Delete_auth_keeper_conversation _ -> `Null
 
 let rec flatten_one acc = function

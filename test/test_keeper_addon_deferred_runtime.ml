@@ -3,7 +3,6 @@
     binary or visible UI is exercised. *)
 open Alcotest
 open Masc
-module R = Lane_addon_runtime
 module P = Lane_addon_worker_protocol
 module Json = Yojson.Safe.Util
 let get = function Ok value -> value | Error detail -> fail detail
@@ -47,7 +46,7 @@ let () = match Sys.argv with
   | _ -> ()
 
 type call = { instance : string; arguments : Yojson.Safe.t; result : Mcp_protocol.Mcp_types.tool_result }
-let backend env base_path calls : R.For_testing.backend = {
+let backend env base_path calls : Lane_addon_runtime.For_testing.backend = {
   start = (fun ~sw ~state_owner ~instance_id ~installation_id ~package ~binding:_
       ~on_authority ~is_live_instance:_ ~on_created ->
     let owner = Option.to_result ~none:"actual package requires persistent state" state_owner |> get in
@@ -66,7 +65,7 @@ let backend env base_path calls : R.For_testing.backend = {
       ~max_response_bytes:contract.max_reply_bytes ()
       |> Result.map_error Agent_core.Error.to_string |> get in
     P.initialize protocol client |> Result.map_error protocol_error |> get;
-    let connection : R.For_testing.connection = {
+    let connection : Lane_addon_runtime.For_testing.connection = {
       browser=None;resource=Lane_addon_lifecycle.Native_resource {pid=Unix.getpid ();started=None};
       await_exit=(fun () -> Format.asprintf "%a" Eio.Process.pp_status (Agent_core.Mcp.await_exit client));
       resolved_image=None;
@@ -103,7 +102,7 @@ let backend env base_path calls : R.For_testing.backend = {
 let exports config = Keeper_lane_addon_runtime.snapshot ~config ~keeper_name:keeper
 let find_export config =
   let snapshot = exports config in
-  match List.filter (fun (export:R.tool_export) -> export.tool.name=tool_name) snapshot.exports with
+  match List.filter (fun (export:Lane_addon_exports.tool_export) -> export.tool.name=tool_name) snapshot.exports with
   | [] -> None | [export] -> Some export | _::_::_ -> fail "the actual tool export is ambiguous"
 let await clock predicate = Eio.Time.with_timeout_exn clock 15. (fun () ->
   let rec loop () = match predicate () with
@@ -171,7 +170,7 @@ let test_actual_deferred_worker_lifecycle () =
        [For_testing.reset] clears managers, not that module-global runner.
        The real host cycle therefore records [No_exact_runner] and leaves
        the original pending request intact; it cannot fabricate a terminal. *)
-    Config_dir_resolver.reset ();R.For_testing.reset ();
+    Config_dir_resolver.reset ();Lane_addon_runtime.For_testing.reset ();
     ignore (Masc_test_deps.init_unified_tool_registry ());
     let config = Workspace.default_config base_path in
     io (fun () -> Masc_test_deps.declare_fixture_keeper ~sandbox_image:"base" ~base_path
@@ -190,7 +189,7 @@ let test_actual_deferred_worker_lifecycle () =
     let carried = Lane_addon_carried.Candle_appraiser in
     ignore (io (fun () -> Lane_addon_carried.install ~packages carried)
       |> Result.map_error (Lane_addon_carried.install_error_to_string carried) |> get);
-    let directory = R.configuration_directory config in
+    let directory = Lane_addon_declaration_files.configuration_directory config in
     let source = Filename.concat directory "actual-deferred.toml" in
     let declaration enabled = Printf.sprintf {|id = "actual-deferred"
 operator_authority = true
@@ -200,7 +199,7 @@ package = %S
 [binding]
 sources = []
 |} enabled (Lane_addon_carried.name carried) in
-    let reconcile () = R.reconcile_configuration ~config ~directory |> get |> ignore in
+    let reconcile () = Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> get |> ignore in
     let enabled value = io (fun () -> write source (declaration value));reconcile () in
     (* A second, admitted addon export keeps the deferred listing non-empty,
        so the denied bundle below still carries the discovery loader. Its
@@ -220,7 +219,7 @@ sources = []
 |} enabled (Filename.concat second_package.directory "lane.toml") in
     io (fun () -> write second_source (second_declaration true));
     let calls = ref [] in
-    R.For_testing.with_backend (backend env base_path calls) (fun () ->
+    Lane_addon_runtime.For_testing.with_backend (backend env base_path calls) (fun () ->
       enabled true;
       let original = await (Eio.Stdenv.clock env) (fun () -> reconcile ();find_export config) in
       let grade = match Candle_grade.of_string "medium" with Some grade -> grade
@@ -246,7 +245,7 @@ sources = []
         check bool "actual worker refuses Keeper submission" true ((latest calls).result.is_error=Some true);
         let submitted = Machine_addon_host.call_shared ~principal:Lane_addon_call_context.Operator
           ~config ~name:tool_name ~arguments:submit |> Result.map_error (function
-            | R.Unavailable detail | Outcome_unknown detail -> detail
+            | Lane_addon_exports.Unavailable detail | Outcome_unknown detail -> detail
             | Host_refusal (Lane_addon_call_context.Rejected detail | Unavailable detail
                 | Activity_disabled detail | Activity_unobserved detail) -> detail) |> get in
         check bool "actual admitted host stores pending work" false (submitted.is_error=Some true);
@@ -269,8 +268,8 @@ sources = []
         check int "Off refusal sends no worker RPC" count (List.length !calls);
         ignore (await (Eio.Stdenv.clock env) (fun () ->
           reconcile ();
-          if List.exists (fun (item:R.inventory_instance) -> item.instance_id=original.instance_id)
-              (R.live_instances ~config)
+          if List.exists (fun (item:Lane_addon_inventory.inventory_instance) -> item.instance_id=original.instance_id)
+              (Lane_addon_inventory.live_instances ~config)
           then None else Some ()));
         enabled true;
         let replacement = await (Eio.Stdenv.clock env) (fun () -> reconcile ();find_export config) in
@@ -281,7 +280,7 @@ sources = []
          | Error _ -> () | Ok _ -> fail "old Agent handler followed replacement");
         check int "stale export refusal does not reach the new worker" count (List.length !calls);
         let companion_export = await (Eio.Stdenv.clock env) (fun () ->
-          List.find_opt (fun (export:R.tool_export) -> String.equal export.tool.name companion_tool)
+          List.find_opt (fun (export:Lane_addon_exports.tool_export) -> String.equal export.tool.name companion_tool)
             (exports config).exports) in
         with_bundle ~config ~meta ~net:(Eio.Stdenv.net env) ~export:replacement
           ~extra_exports:[companion_export] ~deny:["addon:" ^ tool_name]
@@ -317,7 +316,7 @@ sources = []
       io (fun () -> write second_source (second_declaration false));
       reconcile ();
       ignore (await (Eio.Stdenv.clock env) (fun () -> reconcile ();
-        if R.live_instances ~config = [] then Some () else None)))))))))
+        if Lane_addon_inventory.live_instances ~config = [] then Some () else None)))))))))
 
 let () = run "Keeper actual deferred Addon worker"
   ["deferred-runtime",[test_case "load, call, withdraw and reconnect the original worker" `Quick

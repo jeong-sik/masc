@@ -528,7 +528,7 @@ let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
          file behind. *)
       let write_group_field field_edit resolved_group_id =
         match
-          Runtime.with_manifest_config_lock ~manifest_path:keeper_path
+          Runtime_config_file.with_manifest_config_lock ~manifest_path:keeper_path
             ~runtime_config_path:
               (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
             (fun () ->

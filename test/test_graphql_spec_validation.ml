@@ -2,6 +2,9 @@
     validation, field_permissions introspection coverage, and POST request
     envelope contract tests. *)
 
+module Graphql_field_permissions = Masc.Graphql_field_permissions
+module Graphql_planning = Masc.Graphql_planning
+module Graphql_harness_health = Masc.Graphql_harness_health
 module Graphql_api = Masc.Graphql_api
 module Graphql_relay_connection = Masc.Graphql_relay_connection
 module Graphql_schema_meta = Masc.Graphql_schema_meta
@@ -32,8 +35,8 @@ let with_workspace f =
   let base_path = temp_dir () in
   Fun.protect
     ~finally:(fun () ->
-      Graphql_api.invalidate_planning_cache ~base_path ();
-      Graphql_api.invalidate_harness_health_cache ~base_path ();
+      Graphql_planning.invalidate_planning_cache ~base_path ();
+      Graphql_harness_health.invalidate_harness_health_cache ~base_path ();
       cleanup_dir base_path)
     (fun () ->
       let config = Workspace_utils.default_config base_path in
@@ -550,7 +553,7 @@ let test_field_permissions_introspection_coverage () =
   let has_perm parent name =
     List.exists
       (fun (p, f, _) -> String.equal p parent && String.equal f name)
-      Graphql_api.field_permissions
+      Graphql_field_permissions.field_permissions
   in
   List.iter
     (fun field_name ->
@@ -1290,7 +1293,7 @@ let test_relay_connections_nonempty_e2e () =
   record_test_verdict "task-hv-1" "agent-a";
   record_test_verdict "task-hv-2" "agent-b";
   record_test_verdict "task-hv-3" "agent-c";
-  Graphql_api.invalidate_harness_health_cache ~base_path ();
+  Graphql_harness_health.invalidate_harness_health_cache ~base_path ();
   let hv_query =
     {|query HvPage($first: Int, $after: String) {
         harnessHealth {

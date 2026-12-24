@@ -218,14 +218,14 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
         match Observed.to_option m.runtime.mcp_tools_list with
         | Some xs when xs <> [] ->
             List.map
-              (fun (e : Wire_runtime.mcp_tool_schema_entry) ->
+              (fun (e : Wire_mcp_tools.mcp_tool_schema_entry) ->
                 (e.name, Option.value e.description ~default:"MCP tool"))
               xs
         | Some _ | None -> (
             match Observed.to_option (Tool_dashboard.catalog m.runtime.tools_dashboard) with
             | Some d ->
                 List.map
-                  (fun (e : Wire_runtime.tool_catalog_entry) ->
+                  (fun (e : Wire_tool_catalog.tool_catalog_entry) ->
                     (e.name, Option.value e.description ~default:e.domain))
                   d.entries
             | None -> [])

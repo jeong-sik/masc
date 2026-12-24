@@ -1,7 +1,7 @@
 (** Typed refusal at the account-access / turn-authorization boundary.
 
     Replaces the flattened [Agent_core.Error.Config (InvalidConfig { field = "account"; ... })]
-    carrier produced by [Keeper_turn_driver.account_refused]. Every arm maps to
+    carrier produced by [Keeper_walk_owner.account_refused]. Every arm maps to
     a stable wire tag and a fixed person-safe message containing no server
     filesystem paths or credentials. *)
 

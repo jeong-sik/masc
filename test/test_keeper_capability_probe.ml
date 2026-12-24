@@ -8,7 +8,7 @@ open Alcotest
 
 module Probe = Masc.Keeper_capability_probe
 module Descriptor = Masc.Keeper_tool_descriptor
-module Turn_driver = Masc.Keeper_turn_driver
+module Keeper_turn_driver = Masc.Keeper_turn_driver
 
 let verdict = testable (Fmt.of_to_string Probe.verdict_to_string) ( = )
 
@@ -301,9 +301,9 @@ let test_lane_guard_refuses_an_official_client_runtime () =
   Unix.chmod oauth_source 0o600;
   let runtime_path = Filename.concat base "runtime.toml" in
   write_file runtime_path (official_client_runtime_toml ~cli_path ~oauth_source);
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
       (match Runtime.init_default ~config_path:runtime_path with
        | Ok () -> ()
@@ -411,7 +411,7 @@ let test_probe_and_turn_agree_on_the_seed () =
           in
           let probe = Runtime_thinking_seed.apply seed binding in
           let turn =
-            Turn_driver.For_testing.attempt_inference_policy
+            Keeper_turn_driver.For_testing.attempt_inference_policy
               ~runtime_id:seed_free_runtime_id
               ~fallback_enable_thinking:binding_enable
               ()
@@ -448,9 +448,9 @@ let test_official_client_probe_refuses_antigravity () =
   Unix.chmod oauth_source 0o600;
   let runtime_path = Filename.concat base "runtime.toml" in
   write_file runtime_path (official_client_runtime_toml ~cli_path ~oauth_source);
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
       (match Runtime.init_default ~config_path:runtime_path with
        | Ok () -> ()
@@ -509,9 +509,9 @@ let test_official_client_probe_refuses_an_agent_core_runtime () =
      [runtime.services.local.models.sample]\n\
      max-context = 1024\n\
      tools-support = false\n";
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
       (match Runtime.init_default ~config_path:runtime_path with
        | Ok () -> ()

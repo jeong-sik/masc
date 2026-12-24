@@ -251,7 +251,7 @@ let signed_in (entry : Models_entry.t) ~behind : act =
 
 (* What was written goes to the client, and an empty line is its Enter key. *)
 let answer (entry : Models_entry.t) ~behind ~attempt ~login ~text =
-  let input : Wire_runtime.setup_login_input =
+  let input : Wire_setup_login.setup_login_input =
     if String.equal text "" then Setup_login_key Login_key_enter else Setup_login_text text
   in
   fun t ->

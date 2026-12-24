@@ -163,13 +163,13 @@ let with_route use =
   with_variable "XDG_CONFIG_HOME" home
   @@ fun () ->
   let server = Server_auth.For_testing.snapshot_server_state () in
-  let runtime = Runtime.For_testing.snapshot () in
+  let runtime = Runtime_config_commit.For_testing.snapshot () in
   let context = Eio_context.snapshot_state () in
   Config_dir_resolver.reset ();
   Fun.protect
     ~finally:(fun () ->
       ignore (Runtime_exact_output_registry.unpublish () : (unit, _) result);
-      Runtime.For_testing.restore runtime;
+      Runtime_config_commit.For_testing.restore runtime;
       Eio_context.restore_state context;
       Server_auth.For_testing.restore_server_state server;
       Config_dir_resolver.reset ();
@@ -217,7 +217,7 @@ let with_route use =
 ;;
 
 let revision text =
-  Runtime.(config_source_revision_to_string (config_source_revision_of_text text))
+  Runtime_config_projection.(config_source_revision_to_string (config_source_revision_of_text text))
 ;;
 
 let request ~on changes =
@@ -734,7 +734,7 @@ tools-support = true
       match Runtime_toml.parse_string text with
       | Error _ -> fail "the settings do not load"
       | Ok config ->
-        (match Runtime.runtime_of_step ~content:text config step with
+        (match Runtime_models_commit.runtime_of_step ~content:text config step with
          | Ok { runtime; _ } -> Runtime_instance.quota_scope_of_runtime runtime
          | Error _ -> fail "the step comes to no runtime")
     in

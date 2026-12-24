@@ -579,7 +579,7 @@ let enqueue_due_wakes ~config =
 ;;
 
 let install () =
-  Lane_addon_runtime.install_change_observer (fun ~base_path ->
+  Lane_addon_instance.install_change_observer (fun ~base_path ->
     enqueue_due_wakes ~config:(Workspace.default_config base_path));
   Lane_addon_subscription.install_save_observer enqueue_due_wakes
 ;;

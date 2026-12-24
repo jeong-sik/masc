@@ -244,9 +244,9 @@ let test_person_side_table () =
         Unix.mkdir operator_home 0o700;
         let toml_path = Filename.concat root "runtime.toml" in
         write_runtime_toml toml_path ~operator_home ~operator_effort:"low" ~max_context:1000000;
-        let runtime_snapshot = Runtime.For_testing.snapshot () in
+        let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
         Fun.protect
-          ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
+          ~finally:(fun () -> Runtime_config_commit.For_testing.restore runtime_snapshot)
           (fun () ->
             (match Runtime.init_default ~config_path:toml_path with
              | Ok () -> ()

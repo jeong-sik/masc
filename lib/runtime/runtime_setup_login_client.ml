@@ -176,8 +176,8 @@ let client_environment = function
     Runtime_codex_process.login_environment ~account_home
     |> Result.map_error Runtime_codex_error.error_to_string
   | Native {client=Claude_home; account_home} ->
-    Runtime_claude_code.login_environment ~account_home
-    |> Result.map_error Runtime_claude_code.error_to_string
+    Runtime_claude_auth_status.login_environment ~account_home
+    |> Result.map_error Runtime_claude_error.error_to_string
   | Acp_keyring { driver; _ } ->
     Ok (Runtime_acp_client.official_client_environment ~driver ~extra_strip_env:[])
 
@@ -254,12 +254,12 @@ let codex_signed_in :
   | Error error -> Error (Runtime_codex_error.error_to_string error)
 
 let claude_signed_in :
-    (Runtime_claude_code.subscription, Runtime_claude_code.error) result ->
+    (Runtime_claude_account.subscription, Runtime_claude_error.error) result ->
     (observation, string) result = function
   | Ok { authentication = Claude_ai | Api_key | OAuth_token; _ } -> Ok Authenticated
   | Ok { authentication = Third_party; _ } ->
     Error "Claude did not report authentication for this selected login account."
-  | Error error -> Error (Runtime_claude_code.error_to_string error)
+  | Error error -> Error (Runtime_claude_error.error_to_string error)
 
 let observe ~mgr ~clock ~cwd ~cli_path ~account_request t = match t.login with
   | Native { client = Codex_home; account_home } ->
@@ -268,8 +268,8 @@ let observe ~mgr ~clock ~cwd ~cli_path ~account_request t = match t.login with
     codex_signed_in (Runtime_codex_account_probe.probe_subscription ~mgr ~clock ~cwd ~account config)
   | Native { client = Claude_home; account_home } ->
     let* account = authorize ~account_request ~client:Claude_code ~account_home in
-    let config = { (Runtime_claude_code.default_config ~cwd:account_home) with cli_path } in
-    claude_signed_in (Runtime_claude_code.probe_subscription ~mgr ~clock ~cwd ~account config)
+    let config = { (Runtime_claude_command.default_config ~cwd:account_home) with cli_path } in
+    claude_signed_in (Runtime_claude_auth_status.probe_subscription ~mgr ~clock ~cwd ~account config)
   | Acp_keyring { driver; host = _ } ->
     let install_client = Runtime_acp_client.install_client_of_driver driver in
     let* spawn_path =

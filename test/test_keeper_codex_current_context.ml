@@ -187,8 +187,8 @@ let with_fixture ?(worker_pool = false) ?(reject_context = false) ?(overflow_res
      client is spawned, so the fixture keeper is declared. *)
   Masc_test_deps.declare_fixture_keeper
     ~base_path:root ~sandbox_profile:None "context-fixture";
-  let saved = Runtime.For_testing.snapshot () in
-  Eio.Switch.on_release sw (fun () -> Runtime.For_testing.restore saved; Fs_compat.remove_tree root);
+  let saved = Runtime_config_commit.For_testing.snapshot () in
+  Eio.Switch.on_release sw (fun () -> Runtime_config_commit.For_testing.restore saved; Fs_compat.remove_tree root);
   let command, capture = fixture root ~reject_context ~overflow_resume ~overflow_over_injected_bytes ~hold_first_resume ~compact_resume ~compact_item ~checkpoint_tool ~accepted_efforts ~usage_frame in
   let config_path = Filename.concat root "runtime.toml" in
   write config_path (codex_toml ~command ~max_context:400000 reasoning_effort);
@@ -439,7 +439,7 @@ let test_routed_codex_uses_the_selected_model_after_attempt_callback () =
   let result = Eio.Switch.run (fun sw ->
     Keeper_turn_driver.run_named
       ~input_source:(Keeper_request_source.Keeper_history {trace_id="context-fixture"})
-      ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
+      ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk
       ~runtime_id:(Runtime.get_default_route ()) ~keeper_name:"context-fixture" ~base_path
       ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ~goal:"Return the fixture marker." ~system_prompt:"Keep the selected Codex intent."
@@ -1249,7 +1249,7 @@ let test_an_overflow_after_shown_text_is_not_sent_again () =
   let turn () = Eio.Switch.run (fun sw ->
     Keeper_turn_driver.run_named
       ~input_source:(Keeper_request_source.Keeper_history {trace_id="context-fixture"})
-      ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
+      ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk
       ~runtime_id:(Runtime.get_default_route ()) ~keeper_name:"context-fixture" ~base_path
       ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ~goal:"Return the fixture marker." ~system_prompt:"Keeper instructions"

@@ -561,7 +561,7 @@ let test_wire_knowledge_board_attachments () =
   check (list string) "encode_board_create sends attachment_ids"
     [ sample_att_id ] ids
 
-(* --- 5. Wire_runtime: derived caps --- *)
+(* --- 5. Runtime derived caps --- *)
 
 let test_runtime_caps () =
   let runtime ~id ~provider_id ~model ~image_input ~image_output =
@@ -584,7 +584,7 @@ let test_runtime_caps () =
          (runtime ~id:"gemini.img" ~provider_id:"gemini"
             ~model:"gemini-3-pro-image" ~image_input:true ~image_output:true))
   in
-  match Wire_runtime.decode_runtime_resolved resolved_json with
+  match Wire_runtime_resolved.decode_runtime_resolved resolved_json with
   | Error err -> fail ("decode_runtime_resolved failed: " ^ err)
   | Ok snap ->
       check int "2 runtimes decoded" 2 (List.length snap.runtimes);
@@ -3106,7 +3106,7 @@ let () =
             test_wire_chat_journal_media_events;
           test_case "Board post & comment attachments" `Quick
             test_wire_knowledge_board_attachments;
-          test_case "Wire_runtime derived caps" `Quick test_runtime_caps;
+          test_case "Runtime derived caps" `Quick test_runtime_caps;
           test_case "Png_decode multi-format headers & Halfblock 24-bit RGB" `Quick
             test_png_decode_and_halfblock;
           test_case "Document_graphics Kitty ?format=png, iTerm2, Halfblock" `Quick

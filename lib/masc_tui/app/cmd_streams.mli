@@ -37,7 +37,7 @@ val run_setup_login_stream :
   ?on_input_ready:(login_id:string option -> unit) ->
   on_interrupted:(login_id:string -> Msg.http_error -> unit) ->
   publish:
-    ((Masc_tui_protocol.Wire_runtime.setup_login_receipt, Msg.http_error) result ->
+    ((Masc_tui_protocol.Wire_setup_login.setup_login_receipt, Msg.http_error) result ->
     unit) ->
   stream:(on_chunk:(string -> unit) -> (unit, Msg.http_error) result) ->
   unit -> unit

@@ -10,7 +10,7 @@
 val is_transient_network_error : Agent_core.Error.t -> bool
 
 (** [true] when a typed internal runner exception preserves a transient
-    transport failure raised inside {!Keeper_turn_driver.runtime_runner_execute_site}.
+    transport failure raised inside {!Keeper_internal_error.runtime_runner_execute_site}.
     An envelope without [transport_error_kind] (the exception is not known
     to be a transport failure) is [false]; its [exn_repr] is diagnostic
     only and is not parsed. *)
@@ -142,7 +142,7 @@ val recoverable_runtime_failure_reason :
     [Keeper_agent_run] for both halves of the receipt's degraded-retry
     report. *)
 val degraded_retry_of_deferred_lane :
-  Keeper_turn_driver.deferred_runtime_lane -> degraded_retry
+  Keeper_walk_order.deferred_runtime_lane -> degraded_retry
 
 val is_provider_timeout_error : Agent_core.Error.t -> bool
 (** True when [err] is a typed provider-timeout class failure. Live caller:

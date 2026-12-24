@@ -12,16 +12,16 @@ val preset :
 val declaration :
   now:Clock.Mono.t ->
   file_name:string ->
-  (Wire_runtime.addon_declaration_document, Msg.http_error) result ->
+  (Wire_lane_addons.addon_declaration_document, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
 val addon_action :
   now:Clock.Mono.t ->
-  (Wire_runtime.addon_action_receipt, Msg.http_error) result ->
+  (Wire_lane_addons.addon_action_receipt, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
 val browser :
   now:Clock.Mono.t ->
   label:Say.t ->
-  (Wire_runtime.browser_op_receipt, Msg.http_error) result ->
+  (Wire_browser_lane.browser_op_receipt, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list

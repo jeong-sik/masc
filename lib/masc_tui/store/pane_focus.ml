@@ -155,7 +155,7 @@ let asks_to_restore_preset m =
   match m.Model.runtime.preset_restore with
   | Some (asked, Runtime_state.Restore_asked) ->
       Option.exists
-        (fun (preset : Wire_runtime.preset_manifest) ->
+        (fun (preset : Wire_presets.preset_manifest) ->
           String.equal preset.name asked)
         (preset_detail_takes_keys m)
   | Some

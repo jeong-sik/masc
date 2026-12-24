@@ -8,15 +8,15 @@ module Runtime = struct
     | None -> Lane_addon_sources.Operator_configuration
     | Some keeper -> Lane_addon_sources.Keeper keeper)
   let read_declaration ?caller ?access ~config args =
-    Lane_addon_runtime.read_declaration ~access:(fixture_access caller access) ~config args
+    Lane_addon_declaration_files.read_declaration ~access:(fixture_access caller access) ~config args
   let save_declaration ?caller ?access ~config args =
-    Lane_addon_runtime.save_declaration ~access:(fixture_access caller access) ~config args
+    Lane_addon_declaration_files.save_declaration ~access:(fixture_access caller access) ~config args
   let dispatch ?caller ?access ~config ~operation args =
     let access = Option.value ~default:(match caller with
       | None -> Lane_addon_sources.Operator_configuration
       | Some keeper -> Lane_addon_sources.Keeper keeper) access in
     Lane_addon_runtime.dispatch ?caller ~access ~config ~operation args
-    |> Result.map_error Lane_addon_runtime.error_to_string
+    |> Result.map_error Lane_addon_operation.error_to_string
 end
 module Editor = Lane_addon_declaration
 let packages (config : Workspace.config) = Config_dir_resolver.packages_dir ~base_path:config.base_path
@@ -82,8 +82,8 @@ let request ?revision ~mode ~file_name source_text =
 let read config directory name =
   Runtime.read_declaration ~access:Lane_addon_sources.Operator_configuration ~config (`Assoc ["source_path",`String (Filename.concat directory name)]) |> unwrap
 let save config args = Runtime.save_declaration ~access:Lane_addon_sources.Operator_configuration ~config args |> unwrap
-let inspect config = Runtime.dispatch ~config ~operation:Runtime.Inspect (`Assoc []) |> runtime_result
-let reconcile config directory = Runtime.reconcile_configuration ~config ~directory |> runtime_result
+let inspect config = Runtime.dispatch ~config ~operation:Lane_addon_operation.Inspect (`Assoc []) |> runtime_result
+let reconcile config directory = Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> runtime_result
 let live config = inspect config |> list "instances" |> List.filter (fun item -> text "kind" (member "phase" item) <> "detached")
 let one_live config = match live config with [entry] -> entry | _ -> fail "expected one active installation"
 let await clock predicate =
@@ -174,7 +174,7 @@ max_reply_bytes=4096
     (match response with Error {Editor.code=Editor.Invalid_declaration;_} -> true | Ok _|Error _ -> false);
   check bool "invalid declaration never appeared" false (Sys.file_exists (Filename.concat directory "invalid-ego.toml"));
   check bool "manual attach uses the same target validator before worker allocation" true
-    (Result.is_error (Runtime.dispatch ~config ~operation:Runtime.Attach (`Assoc ["manifest_path",`String manifest_path;
+    (Result.is_error (Runtime.dispatch ~config ~operation:Lane_addon_operation.Attach (`Assoc ["manifest_path",`String manifest_path;
       "run_id",`String "invalid-ego";"binding",`Assoc ["sources",`List [];"space",`Assoc ["agent_space_id",`Int (-1)]]])));
   check (Alcotest.list Alcotest.string) "neither path started a worker" [] !started)
 
@@ -601,7 +601,7 @@ let test_keeper_manifest_outside_workspace_is_refused_unopened () =
       (Lane_addon_manifest.resolve_in_workspace ~workspace:root
          (Filename.concat root ".masc/config/../package.toml"));
     let attach ?access path = Runtime.dispatch ~caller:"keeper-a" ?access ~config
-        ~operation:Runtime.Attach (`Assoc ["manifest_path",`String path;"run_id",`String "outside";
+        ~operation:Lane_addon_operation.Attach (`Assoc ["manifest_path",`String path;"run_id",`String "outside";
           "binding",`Assoc ["sources",`List []]]) in
     let refused = Error Lane_addon_manifest.outside_workspace in
     check (result reject string) "Keeper attach outside the workspace" refused (attach outside);
@@ -642,7 +642,7 @@ max_reply_bytes=4096
       {|{"source_id":"s","incarnation":"1","cursor":"1","complete":true,"detail":null,"observations":[]}|};
     Fun.protect ~finally:(fun () -> if Sys.file_exists outside_snapshot then Sys.remove outside_snapshot) (fun () ->
       let attach_host =
-        Runtime.dispatch ~caller:"keeper-a" ~config ~operation:Runtime.Attach
+        Runtime.dispatch ~caller:"keeper-a" ~config ~operation:Lane_addon_operation.Attach
           (`Assoc ["manifest_path", `String host_manifest; "run_id", `String "host-attempt";
             "binding", `Assoc ["sources", `List []]])
       in
@@ -655,7 +655,7 @@ max_reply_bytes=4096
       check bool "Keeper cannot save a host_process declaration" true
         (match save_host with Error {Editor.code = Editor.Invalid_request; _} -> true | Ok _ | Error _ -> false);
       let attach_outside_snap =
-        Runtime.dispatch ~caller:"keeper-a" ~config ~operation:Runtime.Attach
+        Runtime.dispatch ~caller:"keeper-a" ~config ~operation:Lane_addon_operation.Attach
           (`Assoc ["manifest_path", `String (Filename.concat root ".masc/package.toml");
             "run_id", `String "snap-attempt";
             "binding", `Assoc ["sources", `List [`Assoc [
@@ -760,7 +760,7 @@ let test_restart_replaces_a_host_process_worker () =
     write path bytes;
     ignore (reconcile config directory);
     let id = text "instance_id" (one_live config) in
-    let receipt = runtime_result (Runtime.dispatch ~config ~operation:Runtime.Restart
+    let receipt = runtime_result (Runtime.dispatch ~config ~operation:Lane_addon_operation.Restart
       (`Assoc ["instance_id", `String id])) in
     check string "the receipt names the worker that was asked for" id (text "instance_id" receipt);
     check bool "the receipt carries the request" true (member "restart_request" receipt <> `Null);
@@ -916,7 +916,7 @@ let test_only_the_operator_removes_a_marked_declaration () =
     write path ("operator_authority = true\n" ^ declaration ~id:"marked" ());
     ignore (reconcile config directory);
     let instance_id = text "instance_id" (one_live config) in
-    let detach ?caller ?access () = Runtime.dispatch ?caller ?access ~config ~operation:Runtime.Detach
+    let detach ?caller ?access () = Runtime.dispatch ?caller ?access ~config ~operation:Lane_addon_operation.Detach
       (`Assoc ["instance_id", `String instance_id]) in
     let refused = function
       | Error message -> String.equal message
@@ -1037,7 +1037,7 @@ selection = "latest_completed"
     ignore (reconcile config directory);
     check int "disabled declarations start no workers" 0 (List.length !started);
     let declarations_for ?caller ~access () =
-      Runtime.dispatch ?caller ~access ~config ~operation:Runtime.Inspect (`Assoc [])
+      Runtime.dispatch ?caller ~access ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
       |> runtime_result |> member "configuration" |> list "declarations" in
     let find_decl id decls =
       match List.find_opt (fun d -> text "id" d = id) decls with

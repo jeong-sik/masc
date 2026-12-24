@@ -455,7 +455,7 @@ let test_streams_and_d4_elevations () =
     (Rbac_policy.decide_get Rbac.admin_session logs);
   let names =
     Cmd.Get_connector_names
-      { connector = "slack"; scope = Wire_runtime.Channel_names }
+      { connector = "slack"; scope = Wire_connectors.Channel_names }
   in
   check_verdict "account Worker cannot read the learned name list"
     (Rbac.Denied Rbac.Requires_admin) (Rbac_policy.decide_get Rbac.worker_session names);
@@ -501,14 +501,14 @@ let test_streams_and_d4_elevations () =
       Cmd.Post_connector_bind
         {
           connector = "discord";
-          target = Wire_runtime.Channel_target "ch-1";
+          target = Wire_connectors.Channel_target "ch-1";
           keeper_name = "alpha";
-          stance = Wire_runtime.no_bind_stance;
+          stance = Wire_connectors.no_bind_stance;
         };
       Cmd.Post_connector_unbind
         {
           connector = "discord";
-          target = Wire_runtime.Channel_target "ch-1";
+          target = Wire_connectors.Channel_target "ch-1";
           keeper_name = "alpha";
         };
       Cmd.Post_lane_addon_attach
@@ -1322,7 +1322,7 @@ let test_provider_verification_lifetime () =
   ignored refused (success again)
 ;;
 
-let own_login ~login_id status : Wire_runtime.setup_login_receipt =
+let own_login ~login_id status : Wire_setup_login.setup_login_receipt =
   {
     login_id;
     integration_id = "claude";
@@ -1501,7 +1501,7 @@ let test_setup_login_reply_for_a_left_login_is_ignored () =
   in
   Alcotest.(check (option string)) "the current login's status reply applies" (Some "complete")
     (Option.map
-       (fun (r : Wire_runtime.setup_login_receipt) -> r.status)
+       (fun (r : Wire_setup_login.setup_login_receipt) -> r.status)
        own_poll.runtime.setup_login)
 
 let test_slash_addon_status_rbac () =

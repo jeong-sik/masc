@@ -27,8 +27,8 @@ type decoder =
 
 let decoder_name = function
   | Json -> "Yojson.Safe.from_string"
-  | Retained_binding -> "Lane_addon_runtime.check_retained_binding"
-  | Inventory_record -> "Lane_addon_runtime.check_inventory_record"
+  | Retained_binding -> "Lane_addon_retained_binding.check_retained_binding"
+  | Inventory_record -> "Lane_addon_inventory.check_inventory_record"
   | Native_lease -> "Native_addon_lease.inspect"
   | Cleanup_descriptor -> "Browser_addon_socket.check_retained"
   | Action_receipt -> "Lane_addon_action.of_json"
@@ -226,8 +226,8 @@ let scan_bindings ~after_read root =
   let* names = entries dir in
   read_entries ~after_read ~delete:record_alone empty ~dir ~entry:json_entry
     (fun ~name:_ ~path json ->
-       let* () = decoded Retained_binding (Lane_addon_runtime.check_retained_binding json) in
-       decoded Inventory_record (Lane_addon_runtime.check_inventory_record ~path json))
+       let* () = decoded Retained_binding (Lane_addon_retained_binding.check_retained_binding json) in
+       decoded Inventory_record (Lane_addon_inventory.check_inventory_record ~path json))
     names
 
 (* Records grouped one directory deep: [<store>/<digest>/<digest>.json]. *)
@@ -262,7 +262,7 @@ let check_action ~group ~name json =
   else Error "retained receipt belongs to a different request"
 
 (* A refused receipt is deleted with the binding of its instance.
-   [Lane_addon_runtime.retained_action] reads a receipt that is missing under
+   [Lane_addon_action_dispatch.retained_action] reads a receipt that is missing under
    a binding as a request the instance never took, and a Patchbay ledger
    that was still preparing that request's dispatch then records that the
    worker was not reached. A receipt deleted alone would say that of a
@@ -270,7 +270,7 @@ let check_action ~group ~name json =
    the instance's record is gone, and the ledger records an unknown outcome.
    [group] is the receipt folder's name, the
    {!Lane_addon_store.instance_key} its binding carries too.
-   The binding is named first, as [Lane_addon_runtime.remove_superseded]
+   The binding is named first, as [Lane_addon_superseded_removal.remove_superseded]
    removes it first: a deletion that stops halfway leaves the receipt, which
    the next preflight refuses again, and not a binding without it. The
    instance's other receipts are not named. They answer as they did until the
@@ -303,7 +303,7 @@ let instance_records root instance =
    here either: refusing it would stop every later deploy over a file nothing
    uses. *)
 let scan_native_claims root =
-  let dir = Filename.concat root Lane_addon_runtime.native_claims_directory in
+  let dir = Filename.concat root Lane_addon_native_claim.native_claims_directory in
   let* names = entries dir in
   Ok
     (List.fold_left
@@ -312,7 +312,7 @@ let scan_native_claims root =
           let delete instance =
             slot_dir :: Option.fold ~none:[] ~some:(instance_records root) instance
           in
-          match Lane_addon_runtime.is_installation_slot name with
+          match Lane_addon_native_claim.is_installation_slot name with
           | false -> report
           | true ->
             (match Native_addon_lease.inspect ~directory:slot_dir with

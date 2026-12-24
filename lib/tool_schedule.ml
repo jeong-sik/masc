@@ -114,7 +114,7 @@ let authorize_raw_keeper_name ~caller ~scope ~allow_unregistered_for_admin raw_k
 ;;
 
 let authorize_lane_installation_keeper ~config ~caller ~scope ~installation_id =
-  match Lane_addon_runtime.installation_keeper_owner ~config ~installation_id with
+  match Lane_addon_installation_keeper.installation_keeper_owner ~config ~installation_id with
   | Error detail ->
     Error
       (Policy_refusal

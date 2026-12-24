@@ -868,12 +868,12 @@ accepted-reasoning-efforts = ["none", "low", "medium", "high", "xhigh", "max"]
 ;;
 
 let official_probes_preserve_selected_effort ~colliding_model ~stages cases () =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let eio_state = Eio_context.snapshot_state () in
   let catalog = Llm_provider.Catalog_snapshot.current () in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore snapshot;
+      Runtime_config_commit.For_testing.restore snapshot;
       Eio_context.restore_state eio_state;
       Llm_provider.Catalog_snapshot.publish catalog)
     (fun () -> Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
@@ -1052,11 +1052,11 @@ for line in sys.stdin:
    declares a credential file that holds a made-up key, so its account runs
    on that key. *)
 let claude_refusal_verifications ?(on_key_file = false) steps_per_case =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let eio_state = Eio_context.snapshot_state () in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore snapshot;
+      Runtime_config_commit.For_testing.restore snapshot;
       Eio_context.restore_state eio_state)
     (fun () -> Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
       let directory = Filename.temp_dir "claude-refusal-" "" |> Unix.realpath in

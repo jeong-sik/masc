@@ -19,7 +19,8 @@ module Wire_chat_stream = Masc_tui_protocol.Wire_chat_stream
 module Wire_chat_submit = Masc_tui_protocol.Wire_chat_submit
 module Wire_keeper_turns = Masc_tui_protocol.Wire_keeper_turns
 module Wire_keepers_roster = Masc_tui_protocol.Wire_keepers_roster
-module Wire_runtime = Masc_tui_protocol.Wire_runtime
+module Wire_tool_catalog = Masc_tui_protocol.Wire_tool_catalog
+module Wire_lane_runs = Masc_tui_protocol.Wire_lane_runs
 module Wire_common = Masc_tui_protocol.Wire_common
 module Wire_schedules = Masc_tui_protocol.Wire_schedules
 module Wire_verification = Masc_tui_protocol.Wire_verification
@@ -742,15 +743,15 @@ let read_tools_via_graphql () =
       Alcotest.failf "expected HTTP 200 OK, got 400: %s" response.body);
   Yojson.Safe.from_string response.body
 
-let decode_tools label json : Wire_runtime.tools_dashboard_snapshot =
-  match Wire_runtime.decode_tools_dashboard ~observed_at json with
+let decode_tools label json : Wire_tool_catalog.tools_dashboard_snapshot =
+  match Wire_tool_catalog.decode_tools_dashboard ~observed_at json with
   | Ok snapshot -> snapshot
   | Error e -> Alcotest.failf "%s: tools dashboard decode failed: %s" label e
 
-let tool_entry (snapshot : Wire_runtime.tools_dashboard_snapshot) name =
+let tool_entry (snapshot : Wire_tool_catalog.tools_dashboard_snapshot) name =
   match
     List.find_opt
-      (fun (entry : Wire_runtime.tool_catalog_entry) -> String.equal entry.name name)
+      (fun (entry : Wire_tool_catalog.tool_catalog_entry) -> String.equal entry.name name)
       snapshot.entries
   with
   | Some entry -> entry
@@ -785,65 +786,65 @@ let test_tools_catalog_roundtrip () =
       Alcotest.(check bool) "one observation under both names" true
         (alias.backend_name = owner.name && alias.observation = owner.observation);
       Alcotest.(check (option (float 0.))) "its p95" (Some 30.)
-        (Observed.to_option (Wire_runtime.tool_p95 alias));
+        (Observed.to_option (Wire_tool_catalog.tool_p95 alias));
       Alcotest.(check (option int)) "its call count" (Some 2)
-        (Observed.to_option (Wire_runtime.tool_calls owner));
+        (Observed.to_option (Wire_tool_catalog.tool_calls owner));
       Alcotest.(check (option (float 0.001))) "its failure rate" (Some 50.0)
-        (Observed.to_option (Wire_runtime.tool_failure_percent owner));
+        (Observed.to_option (Wire_tool_catalog.tool_failure_percent owner));
       let calls visibility =
         List.filter_map
-          (fun (entry : Wire_runtime.tool_catalog_entry) ->
+          (fun (entry : Wire_tool_catalog.tool_catalog_entry) ->
             if
-              entry.visibility = Wire_runtime.Field_reported visibility
+              entry.visibility = Wire_tool_catalog.Field_reported visibility
               && not (String.equal entry.backend_name backend)
-            then Some (Observed.to_option (Wire_runtime.tool_calls entry))
+            then Some (Observed.to_option (Wire_tool_catalog.tool_calls entry))
             else None)
           snapshot.entries
         |> List.sort_uniq compare
       in
       Alcotest.(check (list (option int))) "a visible tool nobody called counts 0"
-        [ Some 0 ] (calls Wire_runtime.Visibility_default);
+        [ Some 0 ] (calls Wire_tool_catalog.Visibility_default);
       Alcotest.(check (list (option int))) "a hidden tool nobody called stays Unreported"
-        [ None ] (calls Wire_runtime.Visibility_hidden))
+        [ None ] (calls Wire_tool_catalog.Visibility_hidden))
 
 (* Read the actual inventory so projected Keeper aliases cannot accidentally
    acquire the catalog's fallback access values. *)
 let test_tools_access_fields_roundtrip () =
-  let tui_visibility : Tool_catalog.visibility -> Wire_runtime.tool_visibility =
+  let tui_visibility : Tool_catalog.visibility -> Wire_tool_catalog.tool_visibility =
     function
-    | Tool_catalog.Default -> Wire_runtime.Visibility_default
-    | Tool_catalog.Hidden -> Wire_runtime.Visibility_hidden
+    | Tool_catalog.Default -> Wire_tool_catalog.Visibility_default
+    | Tool_catalog.Hidden -> Wire_tool_catalog.Visibility_hidden
   in
   let served = read_tools_via_graphql () in
   let snapshot = decode_tools "served" served in
   let served_entries = snapshot.entries in
   let served_as visibility =
     List.exists
-      (fun (e : Wire_runtime.tool_catalog_entry) ->
-        e.visibility = Wire_runtime.Field_reported visibility)
+      (fun (e : Wire_tool_catalog.tool_catalog_entry) ->
+        e.visibility = Wire_tool_catalog.Field_reported visibility)
       served_entries
   in
   Alcotest.(check bool) "the read serves a default row" true
-    (served_as Wire_runtime.Visibility_default);
+    (served_as Wire_tool_catalog.Visibility_default);
   Alcotest.(check bool) "the read serves a hidden row" true
-    (served_as Wire_runtime.Visibility_hidden);
+    (served_as Wire_tool_catalog.Visibility_hidden);
   let write = tool_entry snapshot "Write" in
   Alcotest.(check bool)
     "Write has no catalog permission, visibility or direct-call answer" true
-    (write.required_permission = Wire_runtime.Field_not_reported
-    && write.visibility = Wire_runtime.Field_not_reported
+    (write.required_permission = Wire_tool_catalog.Field_not_reported
+    && write.visibility = Wire_tool_catalog.Field_not_reported
     && Option.is_none write.direct_call_allowed);
   List.iter
-    (fun (e : Wire_runtime.tool_catalog_entry) ->
+    (fun (e : Wire_tool_catalog.tool_catalog_entry) ->
       let permission, visibility, direct_call =
         match Tool_catalog.registered_metadata e.name with
         | None ->
-            ( Wire_runtime.Field_not_reported
-            , Wire_runtime.Field_not_reported
+            ( Wire_tool_catalog.Field_not_reported
+            , Wire_tool_catalog.Field_not_reported
             , None )
         | Some meta ->
-            ( Wire_runtime.Field_reported meta.required_permission
-            , Wire_runtime.Field_reported (tui_visibility meta.visibility)
+            ( Wire_tool_catalog.Field_reported meta.required_permission
+            , Wire_tool_catalog.Field_reported (tui_visibility meta.visibility)
             , Some (Tool_catalog.allow_direct_call e.name) )
       in
       Alcotest.(check bool) (e.name ^ " visibility") true
@@ -892,7 +893,7 @@ let test_tools_access_fields_roundtrip () =
       match (decode_tools spelled (with_only_row set)).entries with
       | [ e ] ->
           Alcotest.(check bool) (spelled ^ " reads back") true
-            (e.required_permission = Wire_runtime.Field_reported permission)
+            (e.required_permission = Wire_tool_catalog.Field_reported permission)
       | ([] | _ :: _ :: _) as other ->
           Alcotest.failf "%s: expected one row, got %d" spelled
             (List.length other))
@@ -1105,7 +1106,7 @@ let test_lane_run_statuses_roundtrip () =
             ] );
       ]
   in
-  let spelling : Wire_runtime.lane_run_status -> string = function
+  let spelling : Wire_lane_runs.lane_run_status -> string = function
     | Exact_output Exact_running -> "running"
     | Exact_output Exact_succeeded -> "succeeded"
     | Exact_output Exact_cancelled -> "cancelled"
@@ -1135,12 +1136,12 @@ let test_lane_run_statuses_roundtrip () =
     | Goal_verification Goal_review_raised -> "raised"
     | Goal_verification Goal_review_cancelled -> "review_cancelled"
   in
-  match Wire_runtime.decode_exact_lane_runs page with
+  match Wire_lane_runs.decode_exact_lane_runs page with
   | Error e -> Alcotest.fail ("exact-lane runs decode failed: " ^ e)
   | Ok runs ->
       let decoded =
         List.map
-          (fun (r : Wire_runtime.exact_lane_run) ->
+          (fun (r : Wire_lane_runs.exact_lane_run) ->
             (r.run_id, spelling r.status))
           runs
       in
@@ -1150,21 +1151,21 @@ let test_lane_run_statuses_roundtrip () =
         (sort decoded);
       (match
          List.find_opt
-           (fun (r : Wire_runtime.exact_lane_run) -> String.equal r.run_id "exact-3")
+           (fun (r : Wire_lane_runs.exact_lane_run) -> String.equal r.run_id "exact-3")
            runs
        with
       | Some
           {
             status =
-              Wire_runtime.Exact_output
-                (Wire_runtime.Exact_failed { code = "provider"; detail = "offline" });
+              Wire_lane_runs.Exact_output
+                (Wire_lane_runs.Exact_failed { code = "provider"; detail = "offline" });
             _;
           } ->
           ()
       | Some _ | None -> Alcotest.fail "failed exact run keeps its code and detail");
       match
         List.find_opt
-          (fun (r : Wire_runtime.exact_lane_run) ->
+          (fun (r : Wire_lane_runs.exact_lane_run) ->
             String.equal r.run_id "task-run-0")
           runs
       with

@@ -57,9 +57,9 @@ let with_temp_file ~suffix content f =
    that records into it, and its provider ids are its own, so the scopes it
    reads start empty. *)
 let with_runtimes ?(toml = runtime_toml) f =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        with_temp_file ~suffix:".toml" toml (fun path ->
          match Runtime.init_default ~config_path:path with
@@ -308,7 +308,7 @@ let test_malformed_window_is_a_typed_error () =
 ;;
 
 let test_official_client_home_owns_usage_across_provider_rows () =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let temp = Filename.get_temp_dir_name () in
   let home_a = Filename.concat temp "masc-usage-home-a" in
   let home_b = Filename.concat temp "masc-usage-home-b" in
@@ -345,7 +345,7 @@ max-context = 200000
       | Error msg -> failf "fixture runtime.toml should load: %s" msg)
   in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        load (config home_a home_a);
        let old_scope = scope_of "usage_shared_one.sonnet" in
@@ -433,9 +433,9 @@ account-home = %S
       service model service implicit_id explicit_id service model max_context
       implicit_id protocol explicit_id protocol home
   in
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        with_temp_file ~suffix:".toml" source (fun path ->
          match Runtime.init_default ~config_path:path with
@@ -1276,7 +1276,7 @@ let test_claude_first_retraction_orders_allowances () =
 ;;
 
 let test_resolved_credential_state () =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let missing_env = "MASC_TEST_CRED_STATE_MISSING_9F2A" in
   let present_env = "MASC_TEST_CRED_STATE_PRESENT_9F2A" in
   Masc_test_deps.with_process_env present_env (Some "test-secret-value") @@ fun () ->
@@ -1284,7 +1284,7 @@ let test_resolved_credential_state () =
   with_temp_file ~suffix:".key" "sk-file-secret" (fun key_file ->
     Unix.chmod key_file 0o600;
     Fun.protect
-      ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+      ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
       (fun () ->
          let config =
            Printf.sprintf
@@ -1783,12 +1783,12 @@ let muse_exec : Runtime_execution.acp_client =
    the Antigravity driver declares. A binding that declares none has no
    account to read. *)
 let test_an_antigravity_read_takes_the_acp_binding () =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   with_temp_file ~suffix:".json" (Masc_test_deps.antigravity_oauth_fixture "usage-fixture")
   @@ fun oauth_file ->
   Unix.chmod oauth_file 0o600;
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        let config =
          Printf.sprintf
@@ -2663,7 +2663,6 @@ let test_acp_model_admission () =
    hold this model, but is neither a sent message nor a second, independent
    refusal that should survive the next read. *)
 let test_model_group_preflight () =
-  let module Driver = Keeper_turn_driver in
   let fixture = Masc_test_deps.antigravity_oauth_fixture "usage-walk" in
   with_temp_file ~suffix:".json" fixture @@ fun oauth_file ->
   with_runtimes ~toml:(acp_catalog ~oauth_file ~other_file:oauth_file) @@ fun () ->
@@ -2684,11 +2683,11 @@ let test_model_group_preflight () =
   let walk ~on_check candidates =
     let sent = ref [] and waits = ref [] in
     let result =
-      Driver.For_testing.attempt_runtime_candidates
-        ~walk_owner:(Driver.Fleet_keeper_turn { keeper_name = "model-group-test" })
+      Keeper_turn_driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn { keeper_name = "model-group-test" })
         ~runtime_id:"usage_pool" ~runtime_id_of:Fun.id
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
-        ~composed_request_of:(fun ~attempt:_ -> Driver.Not_composed)
+        ~composed_request_of:(fun ~attempt:_ -> Keeper_lane_walk.Not_composed)
         ~on_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch error ->
           check bool "no request left the host" true
             (dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch);
@@ -2745,7 +2744,7 @@ let test_pool_changes_the_selected_path () =
   let stated now =
     Candidate.stated_until ~now ~quota_scope_of:scope_of ~candidate_backpressure_of:pressure_of
   in
-  let rest_sec = Keeper_turn_driver.rate_limit_rest_sec in
+  let rest_sec = Keeper_walk_order.rate_limit_rest_sec in
   let order now =
     let policy = Candidate.Keeper_walk { start = Every_mark_demotes; rest_sec } in
     Candidate.order ~now ~policy ~quota_scope_of:scope_of ~candidate_backpressure_of:pressure_of
@@ -2816,7 +2815,6 @@ let test_pool_changes_the_selected_path () =
 ;;
 
 let test_model_wait_recovery ?(account = false) ~preflight () =
-  let module Driver = Keeper_turn_driver in
   let module Direct = Keeper_direct_runtime_continuation.For_testing in
   let module Failure = Keeper_unified_turn_failure in
   let keeper_name = "pool-wait" and assignment_id = "pool_lane" in
@@ -2869,13 +2867,13 @@ pool-wait = "pool_lane"
   let dispatch_snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name in
   let deferred = ref None and terminal = ref None in
   let retry_deferral =
-    { Driver.continuation =
-        Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry }
+    { Keeper_lane_walk.continuation =
+        Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry }
     ; on_deferred = (fun lane -> deferred := Some lane) }
   in
   let err =
-    match Driver.For_testing.attempt_runtime_candidates
-        ~walk_owner:(Driver.Fleet_keeper_turn { keeper_name })
+    match Keeper_turn_driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn { keeper_name })
         ~runtime_id:assignment_id ~runtime_id_of:Fun.id ~retry_deferral
         ~on_lane_terminal_error:(fun t -> terminal := Some t)
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -2921,7 +2919,7 @@ pool-wait = "pool_lane"
   check bool "keep the narrowed retry" true
     (match retry ~now ~observed with Ok Keeper_owner.Keep_retry_wait -> true | _ -> false);
   let decision at =
-    Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only
+    Keeper_walk_rest.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only
       ~now:at ~assignment_id ~route:(Failure.failure_route err) (Some lane)
   in
   (* Changing the path which releases first need not change the time.
@@ -2929,23 +2927,23 @@ pool-wait = "pool_lane"
   record current (now +. 0.25) (Some (now +. 900.));
   record other (now +. 0.25) (Some first);
   (match decision (now +. 0.5) with
-   | Some (Driver.Wait_until { waiting_on; release_at; _ }) ->
+   | Some (Keeper_walk_rest.Wait_until { waiting_on; release_at; _ }) ->
      check (float 0.) "keep the original wake time" first release_at;
      check string "the other path owns the unchanged reset" other waiting_on
-   | Some (Driver.Dispatch_now _) | None -> fail "neither path is open");
+   | Some (Keeper_walk_rest.Dispatch_now _) | None -> fail "neither path is open");
   (match decision first with
-   | Some (Driver.Dispatch_now { runtime_id }) ->
+   | Some (Keeper_walk_rest.Dispatch_now { runtime_id }) ->
      check string "only the replacement path opened" other runtime_id
-   | Some (Driver.Wait_until _) | None -> fail "the replacement path can serve");
+   | Some (Keeper_walk_rest.Wait_until _) | None -> fail "the replacement path can serve");
   record current (now +. 0.75) (Some first);
   let earlier = now +. 60. in
   record other (now +. 1.) (Some earlier);
   let expect_owner id =
     match decision (now +. 2.) with
-    | Some (Driver.Wait_until { waiting_on; release_at; _ }) ->
+    | Some (Keeper_walk_rest.Wait_until { waiting_on; release_at; _ }) ->
       check (float 0.) "the new reset" earlier release_at;
       check string "name the candidate that owns the earlier reset" id waiting_on
-    | Some (Driver.Dispatch_now _) | None -> fail "the models still wait"
+    | Some (Keeper_walk_rest.Dispatch_now _) | None -> fail "the models still wait"
   in
   expect_owner other;
   if not account then (
@@ -2983,9 +2981,9 @@ pool-wait = "pool_lane"
        | Seat_contention_rest _ | Not_a_rest -> fail "a zero-call walk is never a crash")
     [None; Some lane];
   (match decision release with
-   | Some (Driver.Dispatch_now { runtime_id }) ->
+   | Some (Keeper_walk_rest.Dispatch_now { runtime_id }) ->
      check string "dispatch the released path" other runtime_id
-   | Some (Driver.Wait_until _) | None -> fail "the second model is serving");
+   | Some (Keeper_walk_rest.Wait_until _) | None -> fail "the second model is serving");
   match next ~now:release ~observed:observed_retry with
   | Ok (Keeper_owner.Update_retry_wait { replacement = ready; _ }) ->
     check (option (float 0.)) "release direct operation" None ready.not_before;

@@ -3,7 +3,7 @@
     Runs the query generated from
     [lib/masc_tui/protocol/keeper_costs_graphql/keeper_costs_graphql.atd]
     against the live [Masc.Graphql_api.handle_query] and decodes the server's
-    answer through [Masc_tui_protocol.Wire_runtime.decode_keeper_costs_window].
+    answer through [Masc_tui_protocol.Wire_keeper_costs.decode_keeper_costs_window].
     A field the ATD selects that the schema does not have fails the live case.
     A sum the server leaves null reads as [Observed.absent], not as 0, and the
     three sample counts fold into the row's reported and missing counts. *)
@@ -11,7 +11,7 @@
 module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Keeper_cost_view = Masc.Keeper_cost_view
-module Wire_runtime = Masc_tui_protocol.Wire_runtime
+module Wire_keeper_costs = Masc_tui_protocol.Wire_keeper_costs
 module Costs_query = Masc_tui_protocol.Keeper_costs_graphql_query
 module Observed = Masc_tui_core.Observed
 module Clock = Masc_tui_core.Clock
@@ -98,7 +98,7 @@ let fixture ~window_minutes : (Keeper_cost_view.t, string) result =
     }
 
 let test_query_fits_get_budget () =
-  let path = Wire_runtime.keeper_costs_path ~window_minutes:1440 in
+  let path = Wire_keeper_costs.keeper_costs_path ~window_minutes:1440 in
   Alcotest.(check bool) "keeper_costs_path uses GET /graphql?query=" true
     (String.starts_with ~prefix:"/graphql?query=" path);
   Alcotest.(check bool) "keeper_costs_path well under the 7500-char GET limit" true
@@ -106,8 +106,8 @@ let test_query_fits_get_budget () =
   Alcotest.(check string) "operation_name" "TuiKeeperCostsQuery"
     Costs_query.operation_name;
   Alcotest.(check bool) "a window below one minute is asked as one" true
-    (Wire_runtime.keeper_costs_path ~window_minutes:0
-     = Wire_runtime.keeper_costs_path ~window_minutes:1)
+    (Wire_keeper_costs.keeper_costs_path ~window_minutes:0
+     = Wire_keeper_costs.keeper_costs_path ~window_minutes:1)
 
 (* The server accepts the generated query and its answer decodes: a Keeper
    whose sums were reported carries them known, one whose samples all said
@@ -127,7 +127,7 @@ let test_live_roundtrip_via_atdgen () =
        Alcotest.failf "expected HTTP 200 OK, got 400: %s" resp.body);
   let window =
     match
-      Wire_runtime.decode_keeper_costs_window ~observed_at:t0
+      Wire_keeper_costs.decode_keeper_costs_window ~observed_at:t0
         (Yojson.Safe.from_string resp.body)
     with
     | Ok w -> w
@@ -138,10 +138,10 @@ let test_live_roundtrip_via_atdgen () =
     window.generated_at_unix;
   Alcotest.(check (list string)) "rows keep the reader's order"
     [ "alpha"; "beta"; "gamma"; "delta" ]
-    (List.map (fun (r : Wire_runtime.keeper_cost_row) -> r.keeper_name) window.rows);
+    (List.map (fun (r : Wire_keeper_costs.keeper_cost_row) -> r.keeper_name) window.rows);
   let find name =
     List.find
-      (fun (r : Wire_runtime.keeper_cost_row) -> r.keeper_name = name)
+      (fun (r : Wire_keeper_costs.keeper_cost_row) -> r.keeper_name = name)
       window.rows
   in
   let alpha = find "alpha" and beta = find "beta" in
@@ -178,7 +178,7 @@ let test_live_roundtrip_via_atdgen () =
     ]
 
 let decode body =
-  Wire_runtime.decode_keeper_costs_window ~observed_at:t0
+  Wire_keeper_costs.decode_keeper_costs_window ~observed_at:t0
     (Yojson.Safe.from_string body)
 
 (* An answer the TUI cannot read is an error, never an empty list of rows. *)

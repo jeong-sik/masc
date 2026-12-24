@@ -28,7 +28,7 @@ type turn_state =
     (** The verdict this turn's receipt recorded, carried up so the decision
         record reports what the receipt reported instead of deciding again
         (#37376). Absent on a turn that never reached [finalize]. *)
-  ; deferred_runtime_lane : Keeper_turn_driver.deferred_runtime_lane option
+  ; deferred_runtime_lane : Keeper_walk_order.deferred_runtime_lane option
   ; failure_reason : Keeper_turn_fsm.failure_reason option
   ; runtime_attempt_errors : runtime_attempt_error list
     (** Every candidate the runtime walk attempted and that ended in an
@@ -38,7 +38,7 @@ type turn_state =
         different candidate first when the head rests; this list is the only
         record of which candidates the walk actually reached. Empty until a
         candidate errors. *)
-  ; lane_terminal_error : Keeper_turn_driver.lane_terminal_error option
+  ; lane_terminal_error : Keeper_lane_walk.lane_terminal_error option
     (** The candidate error the runtime walk returned as the lane's error,
         with the candidate that produced it. [None] when the walk never
         returned a candidate's error (no candidate was walked, or the turn
@@ -117,11 +117,11 @@ type keeper_cycle_failed_runtime_attribution =
     [deferred_next_runtime_id]; [lane_terminal_error] only supplies
     [terminal_error_origin]. *)
 val keeper_cycle_failed_runtime_attribution :
-  entry_deferred_runtime_lane:Keeper_turn_driver.deferred_runtime_lane option ->
-  deferred_runtime_lane:Keeper_turn_driver.deferred_runtime_lane option ->
+  entry_deferred_runtime_lane:Keeper_walk_order.deferred_runtime_lane option ->
+  deferred_runtime_lane:Keeper_walk_order.deferred_runtime_lane option ->
   lane_runtime_id:string ->
   runtime_attempt_errors:runtime_attempt_error list ->
-  lane_terminal_error:Keeper_turn_driver.lane_terminal_error option ->
+  lane_terminal_error:Keeper_lane_walk.lane_terminal_error option ->
   keeper_cycle_failed_runtime_attribution
 
 (** Log rendering of [keeper_cycle_failed_runtime]: the candidate id, or

@@ -98,11 +98,11 @@ let test_every_service_connects () =
   in
   let config = loaded text in
   check int "every account is in the file" (List.length rows) (List.length config.providers);
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let path = Filename.temp_file "every_service" ".toml" in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore snapshot;
+      Runtime_config_commit.For_testing.restore snapshot;
       Sys.remove path)
     (fun () ->
        Out_channel.with_open_bin path (fun out -> output_string out text);

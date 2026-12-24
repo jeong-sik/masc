@@ -5,8 +5,8 @@ module For_testing : sig
   val holds_these_songs : masc_root:string -> package_source:Lane_addon_config.package_source ->
     command:string list -> bool
   val active_lane :
-    ready:(Lane_addon_runtime.inventory_instance -> bool) ->
-    Lane_addon_runtime.inventory_instance list -> Lane_addon_runtime.inventory_instance option
+    ready:(Lane_addon_inventory.inventory_instance -> bool) ->
+    Lane_addon_inventory.inventory_instance list -> Lane_addon_inventory.inventory_instance option
 
   val read_instrument :
     executable:string option -> holds_tag:(string -> bool) -> path:string ->

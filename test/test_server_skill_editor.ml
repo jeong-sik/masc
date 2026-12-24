@@ -1212,7 +1212,7 @@ let test_server_skill_snapshot_runtime_refresh () =
       "[skills]\nresource-read-max-bytes = 16384\n\n[[skills.sources]]\nid = \"workspace\"\nanchor = \"base-path\"\npath = \"skills\"\naccess = \"read-write\"\n"
   in
   write_file runtime_config_path config_text;
-  match Runtime.load_config_observation ~runtime_config_path () with
+  match Runtime_config_file.load_config_observation ~runtime_config_path () with
   | Error msg -> fail msg
   | Ok observation ->
     let rev1 =

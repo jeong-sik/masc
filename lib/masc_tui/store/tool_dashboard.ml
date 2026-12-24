@@ -4,10 +4,10 @@ open Masc_tui_protocol
 type last_read = Answered of Clock.Mono.t | Access_denied of Clock.Mono.t
 type 'a slot = { observed : 'a Observed.t; settled : last_read option }
 type t =
-  { catalog : Wire_runtime.tools_dashboard_snapshot slot
+  { catalog : Wire_tool_catalog.tools_dashboard_snapshot slot
   ; requested : string option
   ; notice : Clock.Mono.t option
-  ; surface : (string * Wire_runtime.effective_keeper_surface slot) option
+  ; surface : (string * Wire_tool_catalog.effective_keeper_surface slot) option
   }
 
 let missing = {observed = Observed.unreported; settled = None}
@@ -70,7 +70,7 @@ let accepts started_at slot =
      | Value {reading = Idle | Read_failed _; _} | Absent | Unreported | Failed _ -> true
 
 let surface_name = function
-  | Wire_runtime.Keeper_surface_available { keeper_name; _ }
+  | Wire_tool_catalog.Keeper_surface_available { keeper_name; _ }
   | Keeper_surface_unavailable { keeper_name; _ } -> keeper_name
 
 let receive ~keeper ~selected ~started_at ~observed_at result t =
@@ -111,7 +111,7 @@ let receive ~keeper ~selected ~started_at ~observed_at result t =
           {observed; settled = Some (Answered started_at)}
   in
   let catalog = settle t.catalog ~protected:(Option.is_none keeper)
-      (fun (snapshot : Wire_runtime.tools_dashboard_snapshot) ->
+      (fun (snapshot : Wire_tool_catalog.tools_dashboard_snapshot) ->
         Some {snapshot with effective_keeper_surface = None})
   in
   let surface =
@@ -136,7 +136,7 @@ let receive ~keeper ~selected ~started_at ~observed_at result t =
     let requested = if t.catalog == catalog then t.requested else keeper in
     {t with catalog; requested; surface}
 
-let apply_snapshot ~observed_at (snapshot : Wire_runtime.tools_dashboard_snapshot) t =
+let apply_snapshot ~observed_at (snapshot : Wire_tool_catalog.tools_dashboard_snapshot) t =
   let keeper = Option.map surface_name snapshot.effective_keeper_surface in
   let surface = Option.map (fun name -> name, surface_slot name t) keeper in
   receive ~keeper ~selected:keeper ~started_at:observed_at ~observed_at

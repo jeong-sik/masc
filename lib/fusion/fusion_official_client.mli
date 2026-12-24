@@ -42,7 +42,7 @@ module For_testing : sig
   (** The host account an ACP host of a run for [caller] starts on, or why
       the host keeps it. *)
 
-  val claude_usage : Runtime_claude_code.turn_usage -> Fusion_types.usage
+  val claude_usage : Runtime_claude_turn.turn_usage -> Fusion_types.usage
   val codex_usage : Runtime_codex_turn.turn_usage -> Fusion_types.usage
   (** Account for vendor cache conventions and refuse replaced thread estimates. *)
 
@@ -52,7 +52,7 @@ module For_testing : sig
       test driving the real globals could reach these arms in only one order. *)
 
   val claude_quota_standing
-    :  Runtime_claude_code.quota_block
+    :  Runtime_claude_turn.quota_block
     -> Runtime_candidate_standing.observation
   (** What a blocked Claude Code panel turn records about its candidate: a
       spent window is a hard quota until its stated reset, a throttle is a
@@ -191,8 +191,8 @@ type failure =
       (** A setup cause without runtime attribution. The renderer adds the
           runtime ID supplied by the caller exactly once. *)
   | Codex_failure of Runtime_codex_error.error
-  | Claude_failure of Runtime_claude_code.error
-  | Claude_admission_failure of Runtime_claude_code.error
+  | Claude_failure of Runtime_claude_error.error
+  | Claude_admission_failure of Runtime_claude_error.error
   | Acp_failure of Runtime_acp_client.error
 
 val failure_detail : runtime_id:string -> failure -> string

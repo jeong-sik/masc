@@ -336,7 +336,7 @@ type visible_declarations =
   | Visible of Lane_addon_config.declaration list
 
 let visible_declarations ~(access : Lane_addon_sources.access) declarations =
-  Visible (Lane_addon_runtime.filter_visible_declarations ~access declarations)
+  Visible (Lane_addon_binding_visibility.filter_visible_declarations ~access declarations)
 
 let visible_addon_tools (Visible declarations) =
   List.concat_map

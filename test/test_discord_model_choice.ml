@@ -124,13 +124,13 @@ tools-support = true
 max-context = 200000
 tools-support = true
 |} assignment in
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   let path = Filename.temp_file "model-choice" ".toml" in
   let load text =
     Out_channel.with_open_bin path (fun file -> output_string file text);
     Runtime.init_default ~config_path:path |> require
   in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved; Sys.remove path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved; Sys.remove path) @@ fun () ->
   load (config "writing");
   let before = Runtime.keeper_dispatch_snapshot ~keeper_name in
   let roster = Choice.available ~keeper_name in

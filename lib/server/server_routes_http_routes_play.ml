@@ -94,8 +94,8 @@ let current_controller ~config =
        | Some (Machine_controller_contract.Screen_capture_failed
               | Machine_controller_contract.Screen_encode_failed) | None ->
            Unobserved (Agent_core.Mcp.text_of_tool_result result))
-  | Error (Lane_addon_runtime.Unavailable message | Lane_addon_runtime.Outcome_unknown message
-      | Lane_addon_runtime.Host_refusal (Lane_addon_call_context.Rejected message | Unavailable message
+  | Error (Lane_addon_exports.Unavailable message | Lane_addon_exports.Outcome_unknown message
+      | Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected message | Unavailable message
         | Activity_disabled message | Activity_unobserved message)) -> Unobserved message
 
 let controller_json = function
@@ -112,8 +112,8 @@ type release =
 let release_controller ~config ~events ~holder ~by =
   match Machine_addon_host.release_shared_controller ~events ~config ~holder ~by
       ~reason:Machine_controller_contract.No_credential with
-  | Error (Lane_addon_runtime.Unavailable message | Lane_addon_runtime.Outcome_unknown message
-      | Lane_addon_runtime.Host_refusal (Lane_addon_call_context.Rejected message | Unavailable message | Activity_disabled message | Activity_unobserved message)) ->
+  | Error (Lane_addon_exports.Unavailable message | Lane_addon_exports.Outcome_unknown message
+      | Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected message | Unavailable message | Activity_disabled message | Activity_unobserved message)) ->
       Release_failed message
   | Ok None -> Not_held
   | Ok (Some result) ->

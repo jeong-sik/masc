@@ -31,7 +31,7 @@ let failure_status (result : Mcp_protocol.Mcp_types.tool_result) =
   | _, Some (`String "rejected") -> `Bad_request
   | _, _ -> `Internal_server_error
 
-let unanswered : Lane_addon_runtime.tool_call_error -> _ = function
+let unanswered : Lane_addon_exports.tool_call_error -> _ = function
   | Unavailable message | Host_refusal (Unavailable message) -> `Service_unavailable, message
   | Host_refusal (Rejected message) -> `Bad_request, message
   | Host_refusal (Activity_disabled message | Activity_unobserved message) ->

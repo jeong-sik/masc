@@ -28,7 +28,7 @@ let keys_left ~before ~after =
 
 (* What the save left behind the file. The write itself has landed. *)
 let left_behind
-      ({ receipt; unapplied; comments_lost; before = _; after = _; undo = _ } : Runtime.models_edit)
+      ({ receipt; unapplied; comments_lost; before = _; after = _; undo = _ } : Runtime_models_commit.models_edit)
   =
   let comments =
     if comments_lost
@@ -46,18 +46,18 @@ let left_behind
   let locks =
     List.map
       (function
-        | Runtime.Config_lock_release_unconfirmed detail ->
+        | Runtime_config_projection.Config_lock_release_unconfirmed detail ->
           "The lock on the file may still be held: " ^ detail)
       receipt.lock_warnings
   in
   comments @ disk @ locks @ unapplied
 ;;
 
-let saved ~warnings (edit : Runtime.models_edit) =
+let saved ~warnings (edit : Runtime_models_commit.models_edit) =
   [ "ok", `Bool true
   ; ( "revision"
     , `String
-        (Runtime.config_source_revision_to_string edit.receipt.observation.source_revision) )
+        (Runtime_config_projection.config_source_revision_to_string edit.receipt.observation.source_revision) )
   ; ( "undo"
     , Option.fold
         ~none:`Null
@@ -112,7 +112,7 @@ let listed_by_account models : Yojson.Safe.t =
   `List (List.map model models)
 ;;
 
-let connected (wanted : Connection.wanted) (edit : Runtime.models_edit) accounts =
+let connected (wanted : Connection.wanted) (edit : Runtime_models_commit.models_edit) accounts =
   let account ({ account; models = _ } : Connection.connected) =
     ("account", `String account.id) :: Wire.places_fields (places_calling account edit.after)
   in
@@ -138,7 +138,7 @@ let settings_refused refusals message =
     message
 ;;
 
-let not_saved : Runtime.models_edit_error -> Refusal.t = function
+let not_saved : Runtime_models_commit.models_edit_error -> Refusal.t = function
   | Models_refused refusals ->
     settings_refused
       (List.map Wire.refusal_to_yojson refusals)

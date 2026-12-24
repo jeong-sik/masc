@@ -11,7 +11,7 @@ type drop_reason =
       ; refusal : Runtime_adapter.catalog_provider_refusal
       }
       (** The binding's provider declares a [catalog-provider] the catalog
-          cannot answer for. Fatal at {!Runtime.load_list} like
+          cannot answer for. Fatal at {!Runtime_config_load.load_list} like
           [Provider_not_declared]. A provider no binding names is not
           checked. *)
   | Execution_unbuildable of string
@@ -20,7 +20,7 @@ type drop_reason =
       (** Why a binding did not become a runtime. Closed so consumers decide per
           case instead of matching the rendered text: [Provider_not_declared]
           is a dangling reference (an operator typo, fatal at
-          {!Runtime.load_list}), while a disabled provider is a choice the
+          {!Runtime_config_load.load_list}), while a disabled provider is a choice the
           operator wrote down and [Execution_unbuildable] is an adapter
           capability limit — both non-fatal. [Passed_over] is a step that a save
           refuses and a server that comes up goes past. [Account_unread] is a
@@ -209,7 +209,7 @@ type load_failure =
       (** The names a save would add ({!Runtime_name_case.added}). A load takes
           them. *)
   | Exact_lane_cli_slot_seats_undeclared of exact_lane_cli_slot_seats_undeclared
-      (** Why {!Runtime.load_list} refused a configuration. Closed, so a consumer
+      (** Why {!Runtime_config_load.load_list} refused a configuration. Closed, so a consumer
           decides per case instead of matching rendered text — the contract
           {!drop_reason} keeps one level down. [File_unread (Not_toml _)] is the
           one case whose text comes from the parser, which can quote any line of

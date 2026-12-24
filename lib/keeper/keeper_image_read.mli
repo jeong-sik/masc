@@ -6,7 +6,7 @@
     Keeper history by that SHA-256. That store has no per-Keeper read rule,
     like {!Keeper_artifact_read} over the same blob store. A picture kept only
     as evidence of a Lane observation is read by [instance_id], [seq] and
-    [evidence_uri] together ({!Lane_addon_runtime.read_retained_image}), judged
+    [evidence_uri] together ({!Lane_addon_snapshot.read_retained_image}), judged
     as this Keeper's turn. Every successful read keeps its bytes as a durable
     attachment, which any Keeper that knows the SHA-256 can read: the instance's
     read visibility governs this read, not the copy. The model-facing

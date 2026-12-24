@@ -460,7 +460,7 @@ let path_rest_of_reading = function
       ; pr_runtime_id = runtime_id
       ; pr_release_at = Option.map finite release_at
       ; pr_release_basis =
-          Some (Keeper_turn_driver.release_basis_to_wire release_basis)
+          Some (Keeper_walk_rest.release_basis_to_wire release_basis)
       }
 
 let recent_turns_of_pulse (pulse : Keeper_roster_row.turn_pulse) =

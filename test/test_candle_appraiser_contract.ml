@@ -99,7 +99,7 @@ let test_real_package_contract () =
 type worker =
   { rpc : Yojson.Safe.t -> Yojson.Safe.t
   ; port : arguments:Yojson.Safe.t ->
-      (Mcp_protocol.Mcp_types.tool_result, Lane_addon_runtime.tool_call_error) result
+      (Mcp_protocol.Mcp_types.tool_result, Lane_addon_exports.tool_call_error) result
   ; submitted : int ref }
 let real_worker (package : Lane_addon_types.package) ~base_path =
   let state = Filename.concat base_path "worker" in
@@ -143,7 +143,7 @@ let consumer (package : Lane_addon_types.package) worker ~base_path ~store ~inst
   let retain ~request_id ~request = Lane_addon_tool_request_owner.hold ~store
     ~scope:"candle-appraisals" ~request_id ~installation_id
     ~package_id:package.id ~tool:"candle_appraise" ~summary:`Null ~request
-    |> Result.map_error (fun error -> Lane_addon_runtime.Unavailable (Lane_addon_tool_request_owner.error_to_string error)) in
+    |> Result.map_error (fun error -> Lane_addon_exports.Unavailable (Lane_addon_tool_request_owner.error_to_string error)) in
   let asked ~request_id_at =
     Lane_addon_tool_request_owner.load_chain ~store ~scope:"candle-appraisals" ~request_id_at
     |> Result.map List.length |> Result.map_error Lane_addon_tool_request_owner.error_to_string in
@@ -257,7 +257,7 @@ let test_a_question_that_one_slot_took_is_asked_again () =
   (match ask "one-slot-took-it" Candle_payout_laws.Pulse with
    | Ok answer -> check string "the answer is used" F.cli_primary_runtime answer.trace.slot_id
    | Error error -> fail (Candle_appraisal.error_to_string error));
-  client := Error (Fusion_official_client.Claude_failure (Runtime_claude_code.Context_window_exceeded
+  client := Error (Fusion_official_client.Claude_failure (Runtime_claude_error.Context_window_exceeded
     {message="fixture overflow";tool_effect_attempted=false;response_emitted=false}));
   waits "another question is handed over" (ask "both-refused" Candle_payout_laws.Event);
   check string "both slots refuse it" "input_refused" (serve ());

@@ -1,6 +1,12 @@
 (** GraphQL API Stage 1 contract tests
     (RFC a-client-asks-by-name-and-the-shape-is-written-once §5). *)
 
+module Graphql_field_permissions = Masc.Graphql_field_permissions
+module Graphql_planning = Masc.Graphql_planning
+module Graphql_harness_health = Masc.Graphql_harness_health
+module Graphql_workspace_memory = Masc.Graphql_workspace_memory
+module Graphql_mounted_fields = Masc.Graphql_mounted_fields
+module Graphql_response_cache = Masc.Graphql_response_cache
 module Graphql_api = Masc.Graphql_api
 module Graphql_node_ref = Masc.Graphql_node_ref
 module Workspace = Masc.Workspace
@@ -31,9 +37,9 @@ let with_workspace f =
   let base_path = temp_dir () in
   Fun.protect
     ~finally:(fun () ->
-      Graphql_api.invalidate_planning_cache ~base_path ();
-      Graphql_api.invalidate_harness_health_cache ~base_path ();
-      Graphql_api.invalidate_workspace_memory_cache ~base_path ();
+      Graphql_planning.invalidate_planning_cache ~base_path ();
+      Graphql_harness_health.invalidate_harness_health_cache ~base_path ();
+      Graphql_workspace_memory.invalidate_workspace_memory_cache ~base_path ();
       cleanup_dir base_path)
     (fun () ->
       let config = Workspace_utils.default_config base_path in
@@ -132,7 +138,7 @@ let test_rocq_projection () =
     | "rocq_report" -> incr loads
     | _ -> ()
   in
-  Graphql_api.For_testing.with_memo_load_observer note @@ fun () ->
+  Graphql_response_cache.For_testing.with_memo_load_observer note @@ fun () ->
   ignore (exec_ok ~config "{ verificationRocq { generatedAt } }" : Yojson.Safe.t);
   Alcotest.(check int) "time alone avoids checkout I/O" 0 !loads;
   let read () =
@@ -546,7 +552,7 @@ let test_planning_snapshot_and_node_roundtrip () =
   ignore
     (Workspace.add_task config ~title:"GraphQL backlog task" ~priority:2
        ~description:"stage 1 check");
-  Graphql_api.invalidate_planning_cache ~base_path ();
+  Graphql_planning.invalidate_planning_cache ~base_path ();
   let query =
     {|{
         planning {
@@ -683,7 +689,7 @@ let test_goal_store_unavailable_union () =
   with_workspace @@ fun ~base_path ~config ->
   let goals_file = Goal_store.goals_path config in
   write_raw goals_file "{not valid json";
-  Graphql_api.invalidate_planning_cache ~base_path ();
+  Graphql_planning.invalidate_planning_cache ~base_path ();
   let json =
     exec_ok ~config
       {|{
@@ -910,8 +916,8 @@ let test_permission_set_narrowing_denies_reads () =
            (fun (parent, field, perm) ->
              parent = "Query"
              && field = field_name
-             && perm = Graphql_api.Holds Masc_domain.CanReadState)
-           Graphql_api.field_permissions))
+             && perm = Graphql_field_permissions.Holds Masc_domain.CanReadState)
+           Graphql_field_permissions.field_permissions))
     [ "planning"
     ; "goals"
     ; "keeperGroups"
@@ -981,8 +987,8 @@ let test_permission_set_narrowing_denies_reads () =
            (fun (parent, field, perm) ->
              parent = "Query"
              && field = field_name
-             && perm = Graphql_api.Holds Masc_domain.CanAdmin)
-           Graphql_api.field_permissions))
+             && perm = Graphql_field_permissions.Holds Masc_domain.CanAdmin)
+           Graphql_field_permissions.field_permissions))
     [ "dashboardLogs"
     ; "gateConnectorNames"
     ; "gateSlackAppChannels"
@@ -996,8 +1002,8 @@ let test_permission_set_narrowing_denies_reads () =
        (fun (parent, field, perm) ->
          parent = "Query"
          && field = "sandboxes"
-         && perm = Graphql_api.Holds Masc_domain.CanAdmin)
-       Graphql_api.field_permissions);
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanAdmin)
+       Graphql_field_permissions.field_permissions);
   Alcotest.(check bool)
     "field_permissions declares Query.laneAddonDeclaration with CanAdmin"
     true
@@ -1005,8 +1011,8 @@ let test_permission_set_narrowing_denies_reads () =
        (fun (parent, field, perm) ->
          parent = "Query"
          && field = "laneAddonDeclaration"
-         && perm = Graphql_api.Holds Masc_domain.CanAdmin)
-       Graphql_api.field_permissions);
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanAdmin)
+       Graphql_field_permissions.field_permissions);
   Alcotest.(check bool)
     "field_permissions declares Query.goalCandle with CanAdmin"
     true
@@ -1014,8 +1020,8 @@ let test_permission_set_narrowing_denies_reads () =
        (fun (parent, field, perm) ->
          parent = "Query"
          && field = "goalCandle"
-         && perm = Graphql_api.Holds Masc_domain.CanAdmin)
-       Graphql_api.field_permissions);
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanAdmin)
+       Graphql_field_permissions.field_permissions);
   Alcotest.(check bool)
     "field_permissions declares Query.providerUsageHistory with CanAdmin"
     true
@@ -1023,8 +1029,8 @@ let test_permission_set_narrowing_denies_reads () =
        (fun (parent, field, perm) ->
          parent = "Query"
          && field = "providerUsageHistory"
-         && perm = Graphql_api.Holds Masc_domain.CanAdmin)
-       Graphql_api.field_permissions);
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanAdmin)
+       Graphql_field_permissions.field_permissions);
   Alcotest.(check bool)
     "field_permissions declares Query.goalConfirmation with CanAdmin"
     true
@@ -1032,8 +1038,8 @@ let test_permission_set_narrowing_denies_reads () =
        (fun (parent, field, perm) ->
          parent = "Query"
          && field = "goalConfirmation"
-         && perm = Graphql_api.Holds Masc_domain.CanAdmin)
-       Graphql_api.field_permissions);
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanAdmin)
+       Graphql_field_permissions.field_permissions);
   Alcotest.(check bool)
     "field_permissions declares Query.configSchema with CanAdmin"
     true
@@ -1041,8 +1047,8 @@ let test_permission_set_narrowing_denies_reads () =
        (fun (parent, field, perm) ->
          parent = "Query"
          && field = "configSchema"
-         && perm = Graphql_api.Holds Masc_domain.CanAdmin)
-       Graphql_api.field_permissions);
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanAdmin)
+       Graphql_field_permissions.field_permissions);
   Alcotest.(check bool)
     "field_permissions declares Query.keepers with CanBroadcast"
     true
@@ -1050,8 +1056,8 @@ let test_permission_set_narrowing_denies_reads () =
        (fun (parent, field, perm) ->
          parent = "Query"
          && field = "keepers"
-         && perm = Graphql_api.Holds Masc_domain.CanBroadcast)
-       Graphql_api.field_permissions)
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanBroadcast)
+       Graphql_field_permissions.field_permissions)
 
 (* 6. Pre-execution validation catches unknown fields in empty lists, unvisited
       union branches, excessive query depth, and mutations when disallowed. *)
@@ -1143,7 +1149,7 @@ let test_relay_shaped_query () =
      with
      | Ok v -> v
      | Error err -> Alcotest.fail (Goal_store.write_error_to_string err));
-  Graphql_api.invalidate_planning_cache ~base_path ();
+  Graphql_planning.invalidate_planning_cache ~base_path ();
   let query =
     {|query RelayPlanningQuery($withReview: Boolean!, $skipProcedure: Boolean!) {
         planning {
@@ -2081,7 +2087,7 @@ let test_runtime_observables_query_and_coverage () =
         ("sample " ^ s.name ^ " is served")
         true
         (List.exists (String.equal s.name)
-           Graphql_api.runtime_observable_served_metric_names))
+           Graphql_mounted_fields.runtime_observable_served_metric_names))
     (Masc.Otel_runtime_observables.For_testing.samples ());
   with_workspace @@ fun ~base_path ~config ->
   let obs_root = Filename.concat base_path "obs-root" in
@@ -2565,8 +2571,8 @@ let test_personal_keepers_query () =
   Alcotest.(check bool) "the field is gated by Owns_keeper" true
     (List.exists
        (fun (p, f, g) ->
-         p = "Query" && f = "personalKeepers" && g = Graphql_api.Owns_keeper)
-       Graphql_api.field_permissions)
+         p = "Query" && f = "personalKeepers" && g = Graphql_field_permissions.Owns_keeper)
+       Graphql_field_permissions.field_permissions)
 
 (* Query.providerAccounts reads the accounts of the person the caller is, so
    it needs the authorization state of the request and a membership in it.
@@ -2617,8 +2623,8 @@ let test_provider_accounts_query () =
   Alcotest.(check bool) "the field is gated by Owns_provider" true
     (List.exists
        (fun (p, f, g) ->
-         p = "Query" && f = "providerAccounts" && g = Graphql_api.Owns_provider)
-       Graphql_api.field_permissions)
+         p = "Query" && f = "providerAccounts" && g = Graphql_field_permissions.Owns_provider)
+       Graphql_field_permissions.field_permissions)
 
 let credential_state_name : Runtime_credential_state.t -> string = function
   | Configured -> "CONFIGURED"
@@ -2668,8 +2674,8 @@ let runtime_resolved_toml =
 
 let test_runtime_resolved_review_model_catalog () =
   with_workspace @@ fun ~base_path ~config ->
-  let saved = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) @@ fun () ->
+  let saved = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved) @@ fun () ->
   let config_path = Filename.concat base_path "runtime.toml" in
   write_raw config_path
     {|[runtime]
@@ -2795,14 +2801,14 @@ max-context = 1048576
 
 let test_runtime_resolved_query () =
   with_workspace @@ fun ~base_path ~config ->
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () ->
       Runtime_quota_window.reset_for_testing ();
       Option.iter
         (fun scope -> Runtime_credential_refusal.note_answered ~scope)
         (Runtime.quota_scope_of_runtime_id "rr_claude.sonnet");
-      Runtime.For_testing.restore saved)
+      Runtime_config_commit.For_testing.restore saved)
     (fun () ->
       let config_path = Filename.concat base_path "runtime.toml" in
       write_raw config_path runtime_resolved_toml;
@@ -4318,9 +4324,9 @@ let runtime_accounts_toml =
 
 let test_runtime_accounts_query () =
   with_workspace @@ fun ~base_path ~config ->
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore saved)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved)
     (fun () ->
       let module U = Runtime_provider_usage_window in
       let config_path = Filename.concat base_path "runtime.toml" in
@@ -4501,8 +4507,8 @@ let test_runtime_accounts_query () =
         (List.exists
            (fun (p, f, g) ->
              p = "Query" && f = "runtimeAccounts"
-             && g = Graphql_api.Holds Masc_domain.CanAdmin)
-           Graphql_api.field_permissions))
+             && g = Graphql_field_permissions.Holds Masc_domain.CanAdmin)
+           Graphql_field_permissions.field_permissions))
 
 (* 17a. Query.skills answers with one of the two catalog members. Which one
        depends on whether this process has published a snapshot for the
@@ -4542,7 +4548,7 @@ let test_a_rejected_skill_says_why () =
     "---\nname: declared-name\ndescription: A Skill in the wrong folder.\n---\nbody";
   (match
      Masc.Server_skill_snapshot_runtime.refresh_from_observation ~base_path
-       (Runtime.config_observation
+       (Runtime_config_projection.config_observation
           ~path:(Filename.concat base_path "runtime.toml")
           "[skills]\n\
            resource-read-max-bytes = 16384\n\n\
@@ -4805,8 +4811,8 @@ let test_gate_tool_events_query () =
     (List.exists
        (fun (parent, field, perm) ->
          parent = "Query" && field = "gateToolEvents"
-         && perm = Graphql_api.Holds Masc_domain.CanReadState)
-       Graphql_api.field_permissions);
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanReadState)
+       Graphql_field_permissions.field_permissions);
   let window_minutes ?variables_json () =
     exec_ok ~config ?variables_json
       "query Window($w: Int) { gateToolEvents(windowMinutes: $w) { \
@@ -4960,7 +4966,7 @@ let test_harness_health_query () =
   Masc.Eval_calibration.record_human_label ~base_path ~notes_hash:hash1
     ~human_verdict:Masc.Eval_calibration.Reject_label ~labeler:"op-1"
     ~reason:"actually incomplete";
-  Graphql_api.invalidate_harness_health_cache ~base_path ();
+  Graphql_harness_health.invalidate_harness_health_cache ~base_path ();
   let snap =
     exec_ok ~config ~allow_mutations:false query
     |> member "data" |> member "harnessHealth"
@@ -5096,7 +5102,7 @@ let test_harness_health_model_identity_pairs () =
   record "producer-missing" ~evaluator_execution:same "other-alias";
   record "judge-missing" ~producer_execution:producer "other-alias";
   record "both-missing" "other-alias";
-  Graphql_api.invalidate_harness_health_cache ~base_path ();
+  Graphql_harness_health.invalidate_harness_health_cache ~base_path ();
   let observation =
     exec_ok ~config ~allow_mutations:false
       "{ harnessHealth { calibration { modelIdentityObservation { \
@@ -5131,8 +5137,8 @@ let test_verification_summary_query () =
        (fun (parent, field, perm) ->
          parent = "Query"
          && field = "verificationSummary"
-         && perm = Graphql_api.Holds Masc_domain.CanReadState)
-       Graphql_api.field_permissions);
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanReadState)
+       Graphql_field_permissions.field_permissions);
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
   let summary =
     exec_ok ~config ~caller:worker
@@ -5660,7 +5666,7 @@ let test_harness_health_validation_and_cache () =
             ; ("until", `String "2020-01-02")
             ])
        ());
-  Graphql_api.invalidate_harness_health_cache ~base_path ();
+  Graphql_harness_health.invalidate_harness_health_cache ~base_path ();
   Alcotest.(check (pair int int)) "explicit invalidation refreshes count" (3, 0)
     (read_counts ());
   Fun.protect
@@ -5668,7 +5674,7 @@ let test_harness_health_validation_and_cache () =
       Masc.Eval_calibration.install_written_observer (fun ~base_path:_ -> ()))
     (fun () ->
       Masc.Eval_calibration.install_written_observer (fun ~base_path:seen ->
-        Graphql_api.invalidate_harness_health_cache ~base_path:seen ());
+        Graphql_harness_health.invalidate_harness_health_cache ~base_path:seen ());
       ignore (record_sample "task-hh-c4" "notes-c4");
       Alcotest.(check (pair int int)) "written observer invalidates on record_verdict"
         (4, 0)
@@ -5686,7 +5692,7 @@ let test_harness_health_validation_and_cache () =
 
 let test_harness_health_cache_bounded_eviction () =
   with_workspace @@ fun ~base_path ~config ->
-  Graphql_api.invalidate_harness_health_cache ();
+  Graphql_harness_health.invalidate_harness_health_cache ();
   let open Yojson.Safe.Util in
   let query =
     {|query HarnessHealthCacheBound($since: String, $until: String) {
@@ -6671,7 +6677,7 @@ let test_cross_entity_edges_and_per_request_memoization () =
   in
   let load_counts : (string, int) Hashtbl.t = Hashtbl.create 8 in
   let resp =
-    Graphql_api.For_testing.with_memo_load_observer
+    Graphql_response_cache.For_testing.with_memo_load_observer
       (fun label ->
         let prev =
           match Hashtbl.find_opt load_counts label with
@@ -6773,7 +6779,7 @@ let test_cross_entity_edges_and_per_request_memoization () =
      root of the edge's type names, as node(id:) does. *)
   let failure label = Failure (label ^ " store down") in
   let raising_resp =
-    Graphql_api.For_testing.with_memo_load_observer
+    Graphql_response_cache.For_testing.with_memo_load_observer
       (fun label ->
         match label with
         | "verification_runs" | "keeper_groups" -> raise (failure label)
@@ -7243,7 +7249,7 @@ let test_node_fails_where_its_root_is_unavailable () =
       let failure = Failure (label ^ " store down") in
       let raise_on observed = if String.equal observed label then raise failure in
       let root, node =
-        Graphql_api.For_testing.with_memo_load_observer raise_on (fun () ->
+        Graphql_response_cache.For_testing.with_memo_load_observer raise_on (fun () ->
             let root =
               exec_ok ~config
                 (Printf.sprintf "{ %s { ... on %s { detail } } }" root_field
@@ -7284,11 +7290,11 @@ let test_only_node_lets_any_caller_in () =
     (List.filter_map
        (fun (parent, field, gate) ->
          match gate with
-         | Graphql_api.Any_caller -> Some (parent, field)
-         | Graphql_api.Holds _ | Graphql_api.Owns_provider
-         | Graphql_api.Owns_keeper ->
+         | Graphql_field_permissions.Any_caller -> Some (parent, field)
+         | Graphql_field_permissions.Holds _ | Graphql_field_permissions.Owns_provider
+         | Graphql_field_permissions.Owns_keeper ->
              None)
-       Graphql_api.field_permissions)
+       Graphql_field_permissions.field_permissions)
 
 let test_patchbay_same_count_replacement () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -8330,9 +8336,9 @@ let with_workspace_under component f =
   Unix.mkdir base_path 0o755;
   Fun.protect
     ~finally:(fun () ->
-      Graphql_api.invalidate_planning_cache ~base_path ();
-      Graphql_api.invalidate_harness_health_cache ~base_path ();
-      Graphql_api.invalidate_workspace_memory_cache ~base_path ();
+      Graphql_planning.invalidate_planning_cache ~base_path ();
+      Graphql_harness_health.invalidate_harness_health_cache ~base_path ();
+      Graphql_workspace_memory.invalidate_workspace_memory_cache ~base_path ();
       cleanup_dir root)
     (fun () ->
       let config = Workspace_utils.default_config base_path in
@@ -8820,7 +8826,7 @@ export = ["lookup"]
   let acting = acting_package ~name:"acting" ~world:"" in
   (* Who may read a declaration follows its package and binding: one whose
      package keeps shared storage reads as the operator's alone
-     ([Lane_addon_runtime.declaration_desired_visibility]), and the runtime
+     ([Lane_addon_binding_visibility.declaration_desired_visibility]), and the runtime
      admits it only with operator_authority. [operator_authority] by itself
      hides nothing. *)
   let operator_only =
@@ -10112,8 +10118,8 @@ let test_patchbay_rbac_and_get_mutation_rejection () =
   let has_perm parent field perm =
     List.exists
       (fun (p, f, pr) ->
-         p = parent && f = field && pr = Graphql_api.Holds perm)
-      Graphql_api.field_permissions
+         p = parent && f = field && pr = Graphql_field_permissions.Holds perm)
+      Graphql_field_permissions.field_permissions
   in
   Alcotest.(check bool)
     "field_permissions declares patchbay query and mutations" true
@@ -10236,8 +10242,8 @@ let test_patchbay_configured_keepers_and_set_keeper_group () =
     (List.exists
        (fun (p, f, pr) ->
          p = "Mutation" && f = "setKeeperGroup"
-         && pr = Graphql_api.Holds Masc_domain.CanAdmin)
-       Graphql_api.field_permissions);
+         && pr = Graphql_field_permissions.Holds Masc_domain.CanAdmin)
+       Graphql_field_permissions.field_permissions);
   let config_root =
     Config_dir_resolver.config_root_path_for_base_path ~base_path
   in
@@ -11177,8 +11183,8 @@ let test_patchbay_dock () =
          List.exists
            (fun (parent, field, perm) ->
              parent = "Query" && field = dock_field
-             && perm = Graphql_api.Holds Masc_domain.CanBroadcast)
-           Graphql_api.field_permissions)
+             && perm = Graphql_field_permissions.Holds Masc_domain.CanBroadcast)
+           Graphql_field_permissions.field_permissions)
        [ "patchbayDock"; "patchbayDockTargets" ])
 
 let test_patchbay_draft () =
@@ -11315,8 +11321,8 @@ let test_patchbay_draft () =
     (List.exists
        (fun (parent, field, perm) ->
          parent = "Query" && field = "patchbayDraft"
-         && perm = Graphql_api.Holds Masc_domain.CanReadState)
-       Graphql_api.field_permissions)
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanReadState)
+       Graphql_field_permissions.field_permissions)
 
 let test_patchbay_reseat () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -11461,8 +11467,8 @@ let test_patchbay_reseat () =
     (List.exists
        (fun (parent, field, perm) ->
          parent = "Query" && field = "patchbayReseat"
-         && perm = Graphql_api.Holds Masc_domain.CanReadState)
-       Graphql_api.field_permissions)
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanReadState)
+       Graphql_field_permissions.field_permissions)
 
 let test_patchbay_ai_cover_generation () =
   with_workspace @@ fun ~base_path ~config ->
@@ -11490,7 +11496,7 @@ let test_patchbay_ai_cover_generation () =
   let captured_prompt = ref "" in
   (* 1. With available stub generator: worker still sees false and is denied mutation;
         admin sees true, validates the title, sanitizes prompt, and succeeds. *)
-  Graphql_api.with_lane_cover_generator_for_test
+  Graphql_mounted_fields.with_lane_cover_generator_for_test
     ~is_available:(fun () -> true)
     ~generate:(fun ~base_path:_ ~prompt ->
       captured_prompt := prompt;
@@ -11563,7 +11569,7 @@ let test_patchbay_ai_cover_generation () =
          || String.contains !captured_prompt '"'
          || String.contains !captured_prompt '\''));
   (* 2. No configured image generator -> aiCoverAvailable=false and graceful unavailable. *)
-  Graphql_api.with_lane_cover_generator_for_test
+  Graphql_mounted_fields.with_lane_cover_generator_for_test
     ~is_available:(fun () -> false)
     ~generate:(fun ~base_path:_ ~prompt:_ ->
       Alcotest.fail "generate should not run when unavailable")
@@ -11583,7 +11589,7 @@ let test_patchbay_ai_cover_generation () =
         (gql_string (gql_member "__typename" unavail_res)));
   (* 3. Quota exhaustion error returns graceful LaneCoverGeneratorUnavailable (HTTP 200)
         and scrubs raw host base_path. *)
-  Graphql_api.with_lane_cover_generator_for_test
+  Graphql_mounted_fields.with_lane_cover_generator_for_test
     ~is_available:(fun () -> true)
     ~generate:(fun ~base_path:_ ~prompt:_ ->
       Error (Printf.sprintf "quota_exhausted at %s/cache" base_path))
@@ -11814,8 +11820,8 @@ let test_keeper_private_reads_declare_read_state_and_judge_the_keeper () =
            (fun (parent, field, perm) ->
              parent = "Query"
              && field = field_name
-             && perm = Graphql_api.Holds Masc_domain.CanReadState)
-           Graphql_api.field_permissions))
+             && perm = Graphql_field_permissions.Holds Masc_domain.CanReadState)
+           Graphql_field_permissions.field_permissions))
     (queries "alpha");
   let errors_of ?reads_keeper ~caller query =
     let response =
@@ -12060,8 +12066,8 @@ let test_keeper_late_approval_attempts_query () =
        (fun (parent, field, perm) ->
          parent = "Query"
          && field = "keeperLateApprovalAttempts"
-         && perm = Graphql_api.Holds Masc_domain.CanAdmin)
-       Graphql_api.field_permissions);
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanAdmin)
+       Graphql_field_permissions.field_permissions);
   let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
   let listed =
     exec_ok ~config ~caller:admin
@@ -12294,7 +12300,7 @@ let test_http_envelope_validated_doc_cache_and_workspace_memory_invalidation () 
         ~query:ctx_q ()
     in
     Alcotest.(check string) "workspaceMemoryContext cached hit" r1.body r2.body;
-    Graphql_api.invalidate_workspace_memory_cache ~base_path ();
+    Graphql_workspace_memory.invalidate_workspace_memory_cache ~base_path ();
     let r3 =
       Graphql_api.handle_query ~config ~caller ~allow_mutations:false
         ~query:ctx_q ()
@@ -12317,7 +12323,7 @@ let test_http_envelope_validated_doc_cache_and_workspace_memory_invalidation () 
 
 let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
   with_workspace (fun ~base_path ~config ->
-    Graphql_api.For_testing.clear_response_cache ();
+    Graphql_response_cache.For_testing.clear_response_cache ();
     let caller = Masc_test_deps.operator_caller () in
     let ps_id =
       id_or_fail "ps_id"
@@ -12367,21 +12373,21 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
       "{ workspaceMemoryContext { generatedAt discovery { __typename ... on \
        WorkspaceMemoryContextDiscovered { keepers { keeperId } } } } }"
     in
-    let hits0 = Graphql_api.For_testing.response_cache_hit_count () in
+    let hits0 = Graphql_response_cache.For_testing.response_cache_hit_count () in
     let ctx1 =
       Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:ctx_q ()
       |> expect_preencoded "workspaceMemoryContext fill"
     in
     Alcotest.(check int) "fill does not count as hit" hits0
-      (Graphql_api.For_testing.response_cache_hit_count ());
+      (Graphql_response_cache.For_testing.response_cache_hit_count ());
     let ctx2 =
       Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:ctx_q ()
       |> expect_preencoded "workspaceMemoryContext hit"
     in
     Alcotest.(check int) "second call hits response cache" (hits0 + 1)
-      (Graphql_api.For_testing.response_cache_hit_count ());
+      (Graphql_response_cache.For_testing.response_cache_hit_count ());
     Alcotest.(check string) "cached body identical" ctx1.body ctx2.body;
     Alcotest.(check string) "cached etag identical" ctx1.etag ctx2.etag;
     let denied_ctx =
@@ -12392,16 +12398,16 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
       denied_ctx.has_errors;
     ignore (expect_json_payload "denied workspaceMemoryContext" denied_ctx);
     Alcotest.(check int) "denied caller never hits response cache" (hits0 + 1)
-      (Graphql_api.For_testing.response_cache_hit_count ());
+      (Graphql_response_cache.For_testing.response_cache_hit_count ());
     write_raw (Filename.concat keepers_dir "beta.toml") "";
-    Graphql_api.invalidate_workspace_memory_cache ~base_path ();
+    Graphql_workspace_memory.invalidate_workspace_memory_cache ~base_path ();
     let ctx3 =
       Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:ctx_q ()
       |> expect_preencoded "workspaceMemoryContext post-invalidation"
     in
     Alcotest.(check int) "invalidation forces cache miss" (hits0 + 1)
-      (Graphql_api.For_testing.response_cache_hit_count ());
+      (Graphql_response_cache.For_testing.response_cache_hit_count ());
     let keeper_ids =
       Yojson.Safe.from_string ctx3.body
       |> gql_member "data" |> gql_member "workspaceMemoryContext"
@@ -12412,7 +12418,7 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
       keeper_ids;
     (* 2. workspaceMemoryLedger: fill -> hit -> denied caller refused. *)
     let ledger_q = "{ workspaceMemoryLedger { status ledgerSha256 } }" in
-    let hits_l0 = Graphql_api.For_testing.response_cache_hit_count () in
+    let hits_l0 = Graphql_response_cache.For_testing.response_cache_hit_count () in
     let l1 =
       Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:ledger_q ()
@@ -12424,7 +12430,7 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
       |> expect_preencoded "workspaceMemoryLedger hit"
     in
     Alcotest.(check int) "ledger second call hits" (hits_l0 + 1)
-      (Graphql_api.For_testing.response_cache_hit_count ());
+      (Graphql_response_cache.For_testing.response_cache_hit_count ());
     Alcotest.(check string) "ledger body identical" l1.body l2.body;
     let denied_ledger =
       Graphql_api.handle_query_http ~config ~caller:denied_caller
@@ -12433,7 +12439,7 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
     Alcotest.(check bool) "denied ledger caller gets errors" true
       denied_ledger.has_errors;
     Alcotest.(check int) "denied ledger never hits" (hits_l0 + 1)
-      (Graphql_api.For_testing.response_cache_hit_count ());
+      (Graphql_response_cache.For_testing.response_cache_hit_count ());
     (* 3. harnessHealth: variables isolation, invalid-date non-caching, invalidation. *)
     let hh_q =
       "query HarnessQ($since: String) { harnessHealth(since: $since) { \
@@ -12442,7 +12448,7 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
     let vars_jan = `Assoc [ ("since", `String "2026-01-01") ] in
     let vars_feb = `Assoc [ ("since", `String "2026-02-01") ] in
     let vars_bad = `Assoc [ ("since", `String "not-a-date") ] in
-    let hits_h0 = Graphql_api.For_testing.response_cache_hit_count () in
+    let hits_h0 = Graphql_response_cache.For_testing.response_cache_hit_count () in
     let h1 =
       Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
         ~variables_json:vars_jan ~query:hh_q ()
@@ -12454,20 +12460,20 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
       |> expect_preencoded "harnessHealth jan hit"
     in
     Alcotest.(check int) "harnessHealth jan hit increments" (hits_h0 + 1)
-      (Graphql_api.For_testing.response_cache_hit_count ());
+      (Graphql_response_cache.For_testing.response_cache_hit_count ());
     Alcotest.(check string) "harnessHealth jan body identical" h1.body h2.body;
     ignore
       (Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
          ~variables_json:vars_feb ~query:hh_q ()
        |> expect_preencoded "harnessHealth feb fill");
     Alcotest.(check int) "harnessHealth feb misses jan entry" (hits_h0 + 1)
-      (Graphql_api.For_testing.response_cache_hit_count ());
+      (Graphql_response_cache.For_testing.response_cache_hit_count ());
     ignore
       (Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
          ~variables_json:vars_feb ~query:hh_q ()
        |> expect_preencoded "harnessHealth feb hit");
     Alcotest.(check int) "harnessHealth feb second call hits" (hits_h0 + 2)
-      (Graphql_api.For_testing.response_cache_hit_count ());
+      (Graphql_response_cache.For_testing.response_cache_hit_count ());
     let h_err =
       Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
         ~variables_json:vars_bad ~query:hh_q ()
@@ -12483,14 +12489,14 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
       true h_err2.has_errors;
     ignore (expect_json_payload "repeated invalid harnessHealth date" h_err2);
     Alcotest.(check int) "invalid harnessHealth date never hits cache"
-      (hits_h0 + 2) (Graphql_api.For_testing.response_cache_hit_count ());
-    Graphql_api.invalidate_harness_health_cache ~base_path ();
+      (hits_h0 + 2) (Graphql_response_cache.For_testing.response_cache_hit_count ());
+    Graphql_harness_health.invalidate_harness_health_cache ~base_path ();
     ignore
       (Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
          ~variables_json:vars_jan ~query:hh_q ()
        |> expect_preencoded "harnessHealth jan post-invalidation");
     Alcotest.(check int) "harnessHealth invalidation forces miss" (hits_h0 + 2)
-      (Graphql_api.For_testing.response_cache_hit_count ());
+      (Graphql_response_cache.For_testing.response_cache_hit_count ());
     (* 4. planning: pure snapshot fields cache; impure Goal fields and
        GoalStoreUnavailable are strictly excluded. *)
     let pure_planning_q =
@@ -12498,7 +12504,7 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
        id goalId title phase { kind } pushedToOperator } } ... on \
        GoalStoreUnavailable { reason } } }"
     in
-    let hits_p0 = Graphql_api.For_testing.response_cache_hit_count () in
+    let hits_p0 = Graphql_response_cache.For_testing.response_cache_hit_count () in
     let p1 =
       Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:pure_planning_q ()
@@ -12510,7 +12516,7 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
       |> expect_preencoded "pure planning hit"
     in
     Alcotest.(check int) "pure planning second call hits" (hits_p0 + 1)
-      (Graphql_api.For_testing.response_cache_hit_count ());
+      (Graphql_response_cache.For_testing.response_cache_hit_count ());
     Alcotest.(check string) "pure planning body identical" p1.body p2.body;
     let denied_planning =
       Graphql_api.handle_query_http ~config ~caller:denied_caller
@@ -12519,7 +12525,7 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
     Alcotest.(check bool) "denied planning caller gets errors" true
       denied_planning.has_errors;
     Alcotest.(check int) "denied planning never hits" (hits_p0 + 1)
-      (Graphql_api.For_testing.response_cache_hit_count ());
+      (Graphql_response_cache.For_testing.response_cache_hit_count ());
     let impure_planning_q =
       "{ planning { __typename ... on PlanningSnapshot { goals { id \
        criterionReview { __typename } } } } }"
@@ -12535,10 +12541,10 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
     in
     ignore (expect_json_payload "impure planning second" imp2);
     Alcotest.(check int) "impure planning never hits response cache"
-      (hits_p0 + 1) (Graphql_api.For_testing.response_cache_hit_count ());
+      (hits_p0 + 1) (Graphql_response_cache.For_testing.response_cache_hit_count ());
     (* Corrupt goals.json -> GoalStoreUnavailable must never be cached. *)
     write_raw (Goal_store.goals_path config) "{not valid json";
-    Graphql_api.invalidate_planning_cache ~base_path ();
+    Graphql_planning.invalidate_planning_cache ~base_path ();
     let unavail1 =
       Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:pure_planning_q ()
@@ -12550,7 +12556,7 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
     in
     ignore (expect_json_payload "corrupt planning second" unavail2);
     Alcotest.(check int) "GoalStoreUnavailable never hits response cache"
-      (hits_p0 + 1) (Graphql_api.For_testing.response_cache_hit_count ()))
+      (hits_p0 + 1) (Graphql_response_cache.For_testing.response_cache_hit_count ()))
 
 let test_forbidden_extensions_code_and_non_permission_failures () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -13140,8 +13146,8 @@ let test_lane_runs_filters_page_and_detail () =
            (fun (parent, field, perm) ->
              parent = "Query"
              && field = field_name
-             && perm = Graphql_api.Holds Masc_domain.CanAdmin)
-           Graphql_api.field_permissions))
+             && perm = Graphql_field_permissions.Holds Masc_domain.CanAdmin)
+           Graphql_field_permissions.field_permissions))
     [ "laneRuns"; "laneRunsPage"; "laneRun" ];
   let reg = Masc.Exact_lane_run_registry.global () in
   let base_ts = Unix.gettimeofday () +. 10_000.0 in
@@ -13170,7 +13176,7 @@ let test_lane_runs_filters_page_and_detail () =
   let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
   let loads = ref [] in
   let together =
-    Graphql_api.For_testing.with_memo_load_observer
+    Graphql_response_cache.For_testing.with_memo_load_observer
       (fun label -> loads := label :: !loads)
       (fun () ->
         exec_ok ~config ~caller:admin
@@ -13321,7 +13327,7 @@ let test_lane_runs_filters_page_and_detail () =
       | Error _ -> Alcotest.fail "fixture could not complete the selected run")
   in
   let observed =
-    Graphql_api.For_testing.with_memo_load_observer complete_after_list (fun () ->
+    Graphql_response_cache.For_testing.with_memo_load_observer complete_after_list (fun () ->
       exec_ok ~config ~caller:admin
         {|{
             laneRunsPage(status: RUNNING, runKind: EXACT_OUTPUT, limit: 1) {

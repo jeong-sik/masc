@@ -65,7 +65,7 @@ let action_result ~(config : Workspace.config) ~event_id
             if
               not
                 (String.equal worker.requester
-                   Lane_addon_runtime.patchbay_action_requester)
+                   Lane_addon_action_dispatch.patchbay_action_requester)
             then
               Error
                 (Unreadable "the worker's record belongs to another requester")
@@ -193,7 +193,7 @@ let observation ~(config : Workspace.config) ~run_id ~installation_id
     | Some { binding; instance_id; seq; fields }, (_ : string list) ->
         let* () =
           unreadable
-            (Lane_addon_runtime.authorize_retained_read
+            (Lane_addon_retained_binding.authorize_retained_read
                ~bindings:(List.map snd inventory.records)
                ~access:Lane_addon_sources.Operator_configuration binding)
         in

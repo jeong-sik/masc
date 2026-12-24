@@ -120,9 +120,9 @@ let check_runtime context text =
     else
       Error (Option.value (first_setting_error report) ~default:"a Keeper runtime setting is invalid")
   in
-  Runtime.validate_config_text
+  Runtime_config_commit.validate_config_text
     ~runtime_config_path:context.runtime_config_path
-    ~key_files:Runtime.May_follow
+    ~key_files:Runtime_config_check.May_follow
     text
 ;;
 
@@ -327,7 +327,7 @@ let live_parameter ~name content =
 let lane_addon context ~name content =
   let* (_ : string) = stem name in
   let base_path = context.config.base_path in
-  let directory = Lane_addon_runtime.configuration_directory context.config in
+  let directory = Lane_addon_declaration_files.configuration_directory context.config in
   (* The loader tells a Keeper only that a path is not in its workspace. An
      import is an Admin's, who has to know which package to install. *)
   let* manifest = Lane_addon_config.source_manifest ~directory content in

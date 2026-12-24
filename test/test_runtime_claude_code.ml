@@ -257,7 +257,7 @@ let run_fixture ?(dynamic_tools = []) ?session_mode
     Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
     let clock = Eio.Stdenv.clock env in
     let config =
-      { (Runtime_claude_code.default_config ~cwd:"/tmp") with
+      { (Runtime_claude_command.default_config ~cwd:"/tmp") with
         cli_path = path
       ; native
       ; admission_timeout_s
@@ -310,11 +310,11 @@ let test_selected_account_home_reaches_claude_child () =
       Unix.chmod wrapper 0o700;
       match run_fixture ~account_home:"/tmp/claude-account-one" wrapper with
       | Ok _ -> ()
-      | Error error -> fail (Runtime_claude_code.error_to_string error)))
+      | Error error -> fail (Runtime_claude_error.error_to_string error)))
 ;;
 
 (* What the client reads of a prompt by itself follows the turn
-   ([Runtime_claude_code.prompt_notations]). A [Native_none] turn has
+   ([Runtime_claude_command.prompt_notations]). A [Native_none] turn has
    [@path] mentions off; an account a native read is refused to, here an
    operator's while a person left a file under .masc/accounts, has the
    commands of the client off too; a [Native_read] turn keeps both. The checks
@@ -349,7 +349,7 @@ let test_prompt_notations_follow_the_turn () =
           (fun () ->
              match run_fixture ~native wrapper with
              | Ok _ -> ()
-             | Error error -> fail (Runtime_claude_code.error_to_string error))))
+             | Error error -> fail (Runtime_claude_error.error_to_string error))))
   in
   Fun.protect
     ~finally:(fun () ->
@@ -385,7 +385,7 @@ let test_client_waits_for_masc_server_the_admission_window () =
       Unix.chmod wrapper 0o700;
       match run_fixture ~admission_timeout_s:2.5 wrapper with
       | Ok _ -> ()
-      | Error error -> fail (Runtime_claude_code.error_to_string error)))
+      | Error error -> fail (Runtime_claude_error.error_to_string error)))
 ;;
 
 let test_relative_inherited_home_keeps_auth_environment () =
@@ -415,7 +415,7 @@ let test_relative_inherited_home_keeps_auth_environment () =
           Unix.chmod wrapper 0o700;
           match run_fixture wrapper with
           | Ok _ -> ()
-          | Error error -> fail (Runtime_claude_code.error_to_string error)))))
+          | Error error -> fail (Runtime_claude_error.error_to_string error)))))
 ;;
 
 (* A Keeper's turn names the Keeper as author and committer of the commits its
@@ -448,16 +448,16 @@ let test_keeper_names_the_git_author_of_the_turn () =
               wrapper
           with
           | Ok _ -> ()
-          | Error error -> fail (Runtime_claude_code.error_to_string error)))))
+          | Error error -> fail (Runtime_claude_error.error_to_string error)))))
 ;;
 
 let test_validation_is_process_free () =
   let config =
-    { (Runtime_claude_code.default_config ~cwd:"/tmp") with cli_path = "" }
+    { (Runtime_claude_command.default_config ~cwd:"/tmp") with cli_path = "" }
   in
   match Runtime_claude_code.validate_turn config ~prompt:"fixture" ~images:[] with
-  | Error (Runtime_claude_code.Invalid_config "cli_path must not be empty") -> ()
-  | Error error -> fail (Runtime_claude_code.error_to_string error)
+  | Error (Runtime_claude_error.Invalid_config "cli_path must not be empty") -> ()
+  | Error error -> fail (Runtime_claude_error.error_to_string error)
   | Ok () -> fail "invalid Claude Code config passed admission"
 ;;
 
@@ -465,7 +465,7 @@ let test_subscription_turn_and_env_scrub () =
   Unix.putenv "MASC_CLAUDE_SECRET_CANARY" "must-not-reach-child";
   with_fixture [ Emit assistant; Emit result ] (fun path ->
     match run_fixture path with
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok turn ->
       check string "text" "MASC_CLAUDE_OK" turn.text;
       check string "turn" "turn-fixture-1" turn.turn_id;
@@ -489,7 +489,7 @@ let test_long_turn_with_many_progress_messages_completes () =
      @ [ Emit assistant; Emit result ])
     (fun path ->
        match run_fixture ~admission_timeout_s:window_outlasting_process_start_s path with
-       | Error error -> fail (Runtime_claude_code.error_to_string error)
+       | Error error -> fail (Runtime_claude_error.error_to_string error)
        | Ok turn -> check string "text" "MASC_CLAUDE_OK" turn.text)
 ;;
 
@@ -505,7 +505,7 @@ let test_silence_after_admission_does_not_end_the_turn () =
     (fun path ->
        match run_fixture ~admission_timeout_s:admission_shorter_than_the_silence_s path with
        | Ok turn -> check string "the turn outlasts the admission window" "MASC_CLAUDE_OK" turn.text
-       | Error error -> fail (Runtime_claude_code.error_to_string error))
+       | Error error -> fail (Runtime_claude_error.error_to_string error))
 ;;
 
 (* Before the control response the runtime used to stop consuming system and
@@ -525,7 +525,7 @@ let test_many_informational_frames_before_admission_complete () =
     [ Emit assistant; Emit result ]
     (fun path ->
        match run_fixture ~admission_timeout_s:window_outlasting_process_start_s path with
-       | Error error -> fail (Runtime_claude_code.error_to_string error)
+       | Error error -> fail (Runtime_claude_error.error_to_string error)
        | Ok turn -> check string "text" "MASC_CLAUDE_OK" turn.text)
 ;;
 
@@ -545,7 +545,7 @@ let test_result_returns_before_a_background_child_releases_the_pipes () =
     (fun path ->
        let started = Unix.gettimeofday () in
        match run_fixture path with
-       | Error error -> fail (Runtime_claude_code.error_to_string error)
+       | Error error -> fail (Runtime_claude_error.error_to_string error)
        | Ok turn ->
          let elapsed = Unix.gettimeofday () -. started in
          check string "text" "MASC_CLAUDE_OK" turn.text;
@@ -577,7 +577,7 @@ let test_routed_credentials_reach_probe_and_turn () =
         output_string out ("exec " ^ shell_quote fixture ^ " \"$@\"\n");
         close_out out; Unix.chmod wrapper 0o700;
         match run_fixture wrapper with
-        | Error error -> fail (Runtime_claude_code.error_to_string error)
+        | Error error -> fail (Runtime_claude_error.error_to_string error)
         | Ok turn -> check string "turn completed" "MASC_CLAUDE_OK" turn.text)))
 ;;
 
@@ -599,8 +599,8 @@ let test_prompt_transmission_boundary () =
          writes := o.phase :: !writes in
        (match run_fixture path ~prompt:"must-stay-local" ~authorize_input
                 ~on_spawned:(fun () -> spawned := true) ~on_input_observation ~on_prompt_sent:report with
-        | Error (Runtime_claude_code.Protocol_error {stage="client input admission"; _}) -> ()
-        | Error error -> fail (Runtime_claude_code.error_to_string error)
+        | Error (Runtime_claude_error.Protocol_error {stage="client input admission"; _}) -> ()
+        | Error error -> fail (Runtime_claude_error.error_to_string error)
         | Ok _ -> fail "a retired request reached the client");
        check (list bool) "check at spawn and at the user line" [false; true] (List.rev !checks);
        check bool "prepared without a write" true (!writes = [Runtime_claude_input_attribution.Prepared]);
@@ -621,9 +621,9 @@ let test_prompt_transmission_boundary () =
     (match run_fixture ~prompt:(String.make 1_100_000 'x') ~on_prompt_sent:report
         ~on_input_observation:(fun (o : Runtime_claude_input_attribution.observation) ->
           input_writes := o.phase :: !input_writes) path with
-     | Error (Runtime_claude_code.Turn_transport_interrupted
+     | Error (Runtime_claude_error.Turn_transport_interrupted
          { stage = "user message write"; _ }) -> ()
-     | Error error -> fail (Runtime_claude_code.error_to_string error)
+     | Error error -> fail (Runtime_claude_error.error_to_string error)
      | Ok _ -> fail "incomplete user message completed");
     check int "incomplete write emits no input" 0 !sent;
     check bool "incomplete write keeps unknown-delivery evidence" true
@@ -638,14 +638,14 @@ let test_prompt_transmission_boundary () =
   in
   with_fixture [ Emit rejection ] (fun path ->
     (match run_fixture ~on_prompt_sent:report path with
-     | Error (Runtime_claude_code.Turn_failed_with_observation _) -> ()
-     | Error error -> fail (Runtime_claude_code.error_to_string error)
+     | Error (Runtime_claude_error.Turn_failed_with_observation _) -> ()
+     | Error error -> fail (Runtime_claude_error.error_to_string error)
      | Ok _ -> fail "provider rejection became success");
     check int "provider rejection keeps transmitted evidence" 2 !sent);
   with_fixture [ Emit assistant; Emit result ] (fun path ->
     match run_fixture ~on_prompt_sent:(fun () -> failwith "fixture observer failure") path with
-    | Error (Runtime_claude_code.Protocol_error { stage = "prompt sent callback"; _ }) -> ()
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error (Runtime_claude_error.Protocol_error { stage = "prompt sent callback"; _ }) -> ()
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "observation failure silently continued")
 ;;
 
@@ -657,10 +657,10 @@ let test_unexpected_exception_is_unhandled () =
     match
       run_fixture ~on_spawned:(fun () -> failwith "fixture spawn observer") path
     with
-    | Error (Runtime_claude_code.Unhandled_exception detail) ->
+    | Error (Runtime_claude_error.Unhandled_exception detail) ->
       check bool "names the exception" true
         (String_util.contains_substring detail "fixture spawn observer")
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "an observer exception was admitted as a successful turn")
 ;;
 
@@ -685,9 +685,9 @@ let test_initialize_is_bounded_by_admission () =
     [ Emit assistant; Emit result ]
     (fun path ->
        match run_fixture ~admission_timeout_s:0.05 path with
-       | Error (Runtime_claude_code.Timeout { seconds; _ }) ->
+       | Error (Runtime_claude_error.Timeout { seconds; _ }) ->
          check (float 0.001) "admission timeout" 0.05 seconds
-       | Error error -> fail (Runtime_claude_code.error_to_string error)
+       | Error error -> fail (Runtime_claude_error.error_to_string error)
        | Ok _ -> fail "Claude initialization ran past its admission window")
 ;;
 
@@ -697,7 +697,7 @@ let test_initialize_is_bounded_by_admission () =
    reply the fixture would have emitted regardless. *)
 let test_image_reaches_the_cli_user_message () =
   let image =
-    { Runtime_claude_code.media_type = "image/png"
+    { Runtime_claude_turn.media_type = "image/png"
     ; base64_data = Base64.encode_string "\x89PNG\r\n\x1a\nfixture"
     }
   in
@@ -712,25 +712,25 @@ let test_image_reaches_the_cli_user_message () =
       | Ok _ -> ()
       | Error error ->
         failwith
-          ("image turn failed: " ^ Runtime_claude_code.error_to_string error))
+          ("image turn failed: " ^ Runtime_claude_error.error_to_string error))
 ;;
 
 (* A media type the block cannot carry is rejected before the CLI is spawned,
    so the caller learns which image is wrong instead of reading a provider 400
    attributed to the model several seconds later. *)
 let test_unsupported_image_media_type_is_rejected ?(media_type="image/tiff") ?(base64_data="AAAA") ?(expected="image/tiff") () =
-  let config = Runtime_claude_code.default_config ~cwd:"/tmp" in
+  let config = Runtime_claude_command.default_config ~cwd:"/tmp" in
   let image =
-    { Runtime_claude_code.media_type; base64_data }
+    { Runtime_claude_turn.media_type; base64_data }
   in
   match Runtime_claude_code.validate_turn config ~prompt:"x" ~images:[ image ] with
   | Ok () -> failwith "an unsupported media type must not validate"
-  | Error (Runtime_claude_code.Invalid_config detail) ->
+  | Error (Runtime_claude_error.Invalid_config detail) ->
     if not (String_util.contains_substring detail expected)
     then failwith ("error should name the rejected media type: " ^ detail)
   | Error other ->
     failwith
-      ("expected Invalid_config, got " ^ Runtime_claude_code.error_to_string other)
+      ("expected Invalid_config, got " ^ Runtime_claude_error.error_to_string other)
 ;;
 
 let test_turn_started_callback_is_bounded_by_admission () =
@@ -741,9 +741,9 @@ let test_turn_started_callback_is_bounded_by_admission () =
         ~on_turn_started_delay_s:0.2
         path
     with
-    | Error (Runtime_claude_code.Timeout { seconds; _ }) ->
+    | Error (Runtime_claude_error.Timeout { seconds; _ }) ->
       check (float 0.001) "host callback timeout" 0.05 seconds
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "the host state callback ran past its admission window")
 ;;
 
@@ -755,9 +755,9 @@ let test_state_callback_timeout_is_typed () =
         ~on_session_ready_delay_s:0.2
         path
     with
-    | Error (Runtime_claude_code.Timeout { seconds; _ }) ->
+    | Error (Runtime_claude_error.Timeout { seconds; _ }) ->
       check (float 0.001) "exact callback timeout" 0.05 seconds
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "blocking Claude callback ignored its timeout")
 ;;
 
@@ -769,7 +769,7 @@ let test_callback_timeout_origin_is_preserved () =
       (fun () ->
          Eio_main.run (fun env ->
            let config =
-             { (Runtime_claude_code.default_config ~cwd:"/tmp") with
+             { (Runtime_claude_command.default_config ~cwd:"/tmp") with
                cli_path = path
              }
            in
@@ -795,7 +795,7 @@ let test_operator_interrupt_callback_keeps_typed_cause () =
     let raised =
       try
         Eio_main.run (fun env ->
-          let config = { (Runtime_claude_code.default_config ~cwd:"/tmp") with
+          let config = { (Runtime_claude_command.default_config ~cwd:"/tmp") with
             cli_path = path } in
           Runtime_claude_code.run_turn
             ~mgr:(Eio.Stdenv.process_mgr env)
@@ -817,7 +817,7 @@ let test_operator_interrupt_callback_keeps_typed_cause () =
    refused as full. Each field the request carries has to be in the sum. *)
 let test_dynamic_tool_bytes_counts_every_field () =
   let tool =
-    { Runtime_claude_code.name = "ab"
+    { Runtime_claude_turn.name = "ab"
     ; description = "cde"
     ; input_schema = `Assoc [ "f", `String "g" ]
     ; loading = Runtime_official_client_tool.On_demand
@@ -826,24 +826,24 @@ let test_dynamic_tool_bytes_counts_every_field () =
     ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
         (fun ~call_id:_ _ ->
-          { Runtime_claude_code.success = true; content = ""; content_blocks = None; abort_turn = None; on_response_sent = None })
+          { Runtime_claude_turn.success = true; content = ""; content_blocks = None; abort_turn = None; on_response_sent = None })
     }
   in
-  let schema_bytes = String.length (Yojson.Safe.to_string tool.Runtime_claude_code.input_schema) in
+  let schema_bytes = String.length (Yojson.Safe.to_string tool.Runtime_claude_turn.input_schema) in
   check int "single tool sums name, description and schema"
     (2 + 3 + schema_bytes)
-    (Runtime_claude_code.dynamic_tool_bytes [ tool ]);
-  check int "empty list is zero" 0 (Runtime_claude_code.dynamic_tool_bytes []);
+    (Runtime_claude_tool_calls.dynamic_tool_bytes [ tool ]);
+  check int "empty list is zero" 0 (Runtime_claude_tool_calls.dynamic_tool_bytes []);
   check int "two tools sum"
     (2 * (2 + 3 + schema_bytes))
-    (Runtime_claude_code.dynamic_tool_bytes [ tool; tool ])
+    (Runtime_claude_tool_calls.dynamic_tool_bytes [ tool; tool ])
 ;;
 
 (* A tool whose declaration carries [_meta] sends those bytes too, so the
    surface size has to count them (#39471 review P3). *)
 let test_dynamic_tool_bytes_counts_meta () =
   let tool loading result_bound =
-    { Runtime_claude_code.name = "ab"
+    { Runtime_claude_turn.name = "ab"
     ; description = "cde"
     ; input_schema = `Assoc [ "f", `String "g" ]
     ; loading
@@ -852,7 +852,7 @@ let test_dynamic_tool_bytes_counts_meta () =
     ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
         (fun ~call_id:_ _ ->
-          { Runtime_claude_code.success = true; content = ""; content_blocks = None; abort_turn = None; on_response_sent = None })
+          { Runtime_claude_turn.success = true; content = ""; content_blocks = None; abort_turn = None; on_response_sent = None })
     }
   in
   let bare = tool Runtime_official_client_tool.On_demand Runtime_official_client_tool.Unbounded in
@@ -868,10 +868,10 @@ let test_dynamic_tool_bytes_counts_meta () =
             ]))
   in
   check int "_meta bytes are added to a declared tool"
-    (Runtime_claude_code.dynamic_tool_bytes [ bare ] + meta_bytes)
-    (Runtime_claude_code.dynamic_tool_bytes [ declared ]);
+    (Runtime_claude_tool_calls.dynamic_tool_bytes [ bare ] + meta_bytes)
+    (Runtime_claude_tool_calls.dynamic_tool_bytes [ declared ]);
   let spec_meta =
-    match Runtime_claude_code.dynamic_tool_spec declared with
+    match Runtime_claude_tool_calls.dynamic_tool_spec declared with
     | `Assoc fields -> List.assoc_opt "_meta" fields
     | _ -> None
   in
@@ -885,7 +885,7 @@ let test_dynamic_tool_bytes_counts_meta () =
    by the same function as the total, so the two parts add up to it. *)
 let test_upfront_tools_split_the_surface_bytes () =
   let tool name loading =
-    { Runtime_claude_code.name
+    { Runtime_claude_turn.name
     ; description = "cde"
     ; input_schema = `Assoc [ "f", `String "g" ]
     ; loading
@@ -894,7 +894,7 @@ let test_upfront_tools_split_the_surface_bytes () =
     ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
         (fun ~call_id:_ _ ->
-          { Runtime_claude_code.success = true; content = ""; content_blocks = None; abort_turn = None; on_response_sent = None })
+          { Runtime_claude_turn.success = true; content = ""; content_blocks = None; abort_turn = None; on_response_sent = None })
     }
   in
   let first = tool "a" Runtime_official_client_tool.Upfront in
@@ -903,11 +903,11 @@ let test_upfront_tools_split_the_surface_bytes () =
   let tools = [ first; deferred; last ] in
   let upfront = Runtime_official_client_tool.upfront_tools tools in
   check (list string) "only Upfront tools, in order" [ "a"; "ccc" ]
-    (List.map (fun (t : Runtime_claude_code.dynamic_tool) -> t.name) upfront);
+    (List.map (fun (t : Runtime_claude_turn.dynamic_tool) -> t.name) upfront);
   check int "upfront and on-demand bytes add up to the total"
-    (Runtime_claude_code.dynamic_tool_bytes tools)
-    (Runtime_claude_code.dynamic_tool_bytes upfront
-     + Runtime_claude_code.dynamic_tool_bytes [ deferred ]);
+    (Runtime_claude_tool_calls.dynamic_tool_bytes tools)
+    (Runtime_claude_tool_calls.dynamic_tool_bytes upfront
+     + Runtime_claude_tool_calls.dynamic_tool_bytes [ deferred ]);
   check int "no tools gives no upfront tools" 0
     (List.length (Runtime_official_client_tool.upfront_tools []))
 ;;
@@ -917,7 +917,7 @@ let test_upfront_tools_split_the_surface_bytes () =
 let test_result_usage_is_carried () =
   with_fixture [ Emit assistant; Emit result_with_usage ] (fun path ->
     match run_fixture path with
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok turn ->
       check bool "no request input without an assistant usage" true
         (Option.is_none turn.usage.latest_request_input);
@@ -948,7 +948,7 @@ let test_latest_request_input_and_result_total_both_travel () =
     ]
     (fun path ->
       match run_fixture path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok turn ->
         (match turn.usage.latest_request_input with
          | Some input ->
@@ -975,7 +975,7 @@ let test_child_tool_preserves_root_metadata () =
      Emit result_with_usage]
     (fun path ->
       match run_fixture ~on_stream_event:(fun event -> events := event :: !events) path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok turn ->
           check string "child model cannot replace the root model" "claude-fixture" turn.model;
           (match turn.usage.latest_request_input with
@@ -984,13 +984,13 @@ let test_child_tool_preserves_root_metadata () =
                check int "root cache split survives child metadata" 5 input.cache_read_input_tokens
            | None -> fail "root request input was dropped");
           check bool "child native start survives metadata isolation" true
-            (List.exists (function Runtime_claude_code.Native_tool_started
+            (List.exists (function Runtime_claude_stream_event.Native_tool_started
                 {identity=Some (Call_id "child-read"); _} -> true | _ -> false) !events);
           check bool "child native completion survives metadata isolation" true
-            (List.exists (function Runtime_claude_code.Native_tool_finished
+            (List.exists (function Runtime_claude_stream_event.Native_tool_finished
                 {observation={identity=Some (Call_id "child-read"); _}; _} -> true | _ -> false) !events);
           check bool "turn spend is still reported under the root model" true
-            (List.exists (function Runtime_claude_code.Usage_reported {model; usage; _} ->
+            (List.exists (function Runtime_claude_stream_event.Usage_reported {model; usage; _} ->
                 model="claude-fixture" && usage.output_tokens=789 | _ -> false) !events));
   let uncounted_root = match Yojson.Safe.from_string parent_tool_assistant with
     | `Assoc fields ->
@@ -1001,7 +1001,7 @@ let test_child_tool_preserves_root_metadata () =
     | _ -> fail "parent fixture is not an object" in
   with_fixture [Emit uncounted_root; Emit child_tool_assistant; Emit child_tool_result; Emit result]
     (fun path -> match run_fixture path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok turn ->
           check bool "child usage cannot manufacture an unreported root occupancy" true
             (Option.is_none turn.usage.latest_request_input))
@@ -1034,27 +1034,27 @@ let test_child_body_cannot_supply_root_reply () =
                (match turn.usage.latest_request_input with
                 | Some input -> check int "root input survives child body" 200 input.input_tokens
                 | None -> fail "child body erased root input")
-           | Error (Runtime_claude_code.Protocol_error {stage="result message"; detail; _})
+           | Error (Runtime_claude_error.Protocol_error {stage="result message"; detail; _})
              when not root_text && result_member <> ["result", `String ""] ->
                check string "child body cannot satisfy missing root result"
                  "successful turn has no text" detail
-           | Error error -> fail (Runtime_claude_code.error_to_string error));
+           | Error error -> fail (Runtime_claude_error.error_to_string error));
           let child_bodies = List.filter_map (function
-            | Runtime_claude_code.Child_content_observed
+            | Runtime_claude_stream_event.Child_content_observed
                 {invocation=_; observation_id=_; parent_tool_use_id; parent_occurrence; message_id; model; block; channel; text} ->
                 check bool "no parent witness outside Native_full" true (Option.is_none parent_occurrence);
                 check string "reported child model preserved" "child-model" model;
                 Some (parent_tool_use_id, message_id, block, channel, text)
             | _ -> None) (List.rev !events) in
           (match child_bodies with
-           | [(parent, message, Runtime_claude_code.Assistant_block {uuid; ordinal=1},
-               Runtime_claude_code.Text_content, text);
+           | [(parent, message, Runtime_claude_stream_event.Assistant_block {uuid; ordinal=1},
+               Runtime_claude_stream_event.Text_content, text);
               (thinking_parent, thinking_message,
-               Runtime_claude_code.Assistant_block {uuid=thinking_uuid; ordinal=2},
-               Runtime_claude_code.Thinking_content, thinking);
+               Runtime_claude_stream_event.Assistant_block {uuid=thinking_uuid; ordinal=2},
+               Runtime_claude_stream_event.Thinking_content, thinking);
               (empty_parent, empty_message,
-               Runtime_claude_code.Assistant_block {uuid=empty_uuid; ordinal=4},
-               Runtime_claude_code.Text_content, "")] ->
+               Runtime_claude_stream_event.Assistant_block {uuid=empty_uuid; ordinal=4},
+               Runtime_claude_stream_event.Text_content, "")] ->
                List.iter (fun parent -> check string "literal child owner" "parent-agent" parent)
                  [parent; thinking_parent; empty_parent];
                List.iter (fun message -> check (option string) "literal child message"
@@ -1066,18 +1066,18 @@ let test_child_body_cannot_supply_root_reply () =
            | _ -> fail "child body lost its supplied payload or exact occurrence");
           check bool "no child text leaks through root text event" true
             (List.for_all (function
-              | Runtime_claude_code.Text_delta
-                  {text; block=Runtime_claude_code.Assistant_block {uuid="assistant-fixture-1"; ordinal=1}; _} ->
+              | Runtime_claude_stream_event.Text_delta
+                  {text; block=Runtime_claude_stream_event.Assistant_block {uuid="assistant-fixture-1"; ordinal=1}; _} ->
                   text="MASC_CLAUDE_OK"
-              | Runtime_claude_code.Text_delta _ -> false
-              | Runtime_claude_code.Thinking_delta _ -> false
+              | Runtime_claude_stream_event.Text_delta _ -> false
+              | Runtime_claude_stream_event.Thinking_delta _ -> false
               | _ -> true) !events);
           check bool "child native start survives body isolation" true
-            (List.exists (function Runtime_claude_code.Native_tool_started
+            (List.exists (function Runtime_claude_stream_event.Native_tool_started
               {identity=Some (Runtime_native_tools.Call_id "child-read"); _} -> true
               | _ -> false) !events);
           check bool "child native completion survives body isolation" true
-            (List.exists (function Runtime_claude_code.Native_tool_finished
+            (List.exists (function Runtime_claude_stream_event.Native_tool_finished
               {observation={identity=Some (Runtime_native_tools.Call_id "child-read"); _}; _} -> true
               | _ -> false) !events)))
       [["result", `String ""]; ["result", `Null]; []]) [false; true]
@@ -1091,8 +1091,8 @@ let test_assistant_parent_provenance_is_required () =
     let frame = Yojson.Safe.to_string (`Assoc (parent_fields @ fields)) in
     with_fixture [Emit frame; Emit result] (fun path ->
       match run_fixture path with
-      | Error (Runtime_claude_code.Protocol_error _) -> ()
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error (Runtime_claude_error.Protocol_error _) -> ()
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ -> fail "unattributed or malformed assistant was accepted as root"))
     [[]; ["parent_tool_use_id", `String ""]; ["parent_tool_use_id", `String " "];
      ["parent_tool_use_id", `Bool false]; ["parent_tool_use_id", `Int 0];
@@ -1119,7 +1119,7 @@ let real_two_request_turn_frames () =
 let test_real_two_request_turn_separates_spend_from_occupancy () =
   with_fixture (real_two_request_turn_frames ()) (fun path ->
     match run_fixture ~admission_timeout_s:window_outlasting_process_start_s path with
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok turn ->
       check string "text" "Done." turn.text;
       (match turn.usage.turn_total with
@@ -1145,7 +1145,7 @@ let test_real_two_request_turn_separates_spend_from_occupancy () =
 let test_partial_result_usage_does_not_fail_the_turn () =
   with_fixture [ Emit assistant; Emit result_with_partial_usage ] (fun path ->
     match run_fixture path with
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok turn ->
       check string "text survives" "MASC_CLAUDE_OK" turn.text;
       check bool "partial usage yields none" true (Option.is_none turn.usage.turn_total))
@@ -1158,14 +1158,14 @@ let test_supported_authentication_modes () =
       ; "subscriptionType", `Null; "apiProvider", `String provider ]) in
     with_fixture ~auth_json [ Emit assistant; Emit result ] (fun path ->
       match run_fixture path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok turn ->
         check string "actual turn completed" "MASC_CLAUDE_OK" turn.text;
         check string "authentication" method_name
-          (Runtime_claude_code.authentication_to_string turn.subscription.authentication);
+          (Runtime_claude_account.authentication_to_string turn.subscription.authentication);
         check bool "provider" true (turn.subscription.api_provider = api_provider);
         check (option string) "optional plan" None turn.subscription.subscription_type))
-    [ "claude.ai", "firstParty", Runtime_claude_code.First_party
+    [ "claude.ai", "firstParty", Runtime_claude_account.First_party
     ; "api_key", "firstParty", First_party
     ; "oauth_token", "firstParty", First_party
     ; "third_party", "bedrock", Bedrock
@@ -1174,16 +1174,16 @@ let test_supported_authentication_modes () =
     ; "third_party", "mantle", Mantle ];
   with_fixture ~auth_json:{|{"loggedIn":true,"authMethod":"unknown","apiProvider":"firstParty"}|} []
     (fun path -> match run_fixture path with
-      | Error (Runtime_claude_code.Protocol_error _) -> ()
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error (Runtime_claude_error.Protocol_error _) -> ()
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ -> fail "unknown authentication admitted")
 ;;
 
 let test_logged_out_status_exit_one () =
   with_fixture ~auth_json:{|{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}|} []
     (fun path -> match run_fixture path with
-      | Error (Runtime_claude_code.Subscription_required _) -> ()
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error (Runtime_claude_error.Subscription_required _) -> ()
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ -> fail "logged-out CLI admitted")
 ;;
 
@@ -1191,11 +1191,11 @@ let test_missing_cli_is_not_reported_as_logout () =
   let outcome =
     Eio_main.run (fun env ->
       let config =
-        { (Runtime_claude_code.default_config ~cwd:"/tmp") with
+        { (Runtime_claude_command.default_config ~cwd:"/tmp") with
           cli_path = "/definitely/missing/masc-claude-fixture"
         }
       in
-      Runtime_claude_code.probe_subscription
+      Runtime_claude_auth_status.probe_subscription
         ~mgr:(Eio.Stdenv.process_mgr env)
         ~clock:(Eio.Stdenv.clock env)
         ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
@@ -1205,8 +1205,8 @@ let test_missing_cli_is_not_reported_as_logout () =
   (* #28072: a missing executable is the typed spawn refusal every runtime
      reports, not a configuration error and not a logout. *)
   match outcome with
-  | Error (Runtime_claude_code.Spawn_refused (Process_eio.Executable_not_found _)) -> ()
-  | Error error -> fail (Runtime_claude_code.error_to_string error)
+  | Error (Runtime_claude_error.Spawn_refused (Process_eio.Executable_not_found _)) -> ()
+  | Error error -> fail (Runtime_claude_error.error_to_string error)
   | Ok _ -> fail "missing Claude CLI was reported as a valid login"
 ;;
 
@@ -1227,9 +1227,9 @@ let test_auth_status_reaches_a_regular_file () =
     let outcome =
       Eio_main.run (fun env ->
         let config =
-          { (Runtime_claude_code.default_config ~cwd:"/tmp") with cli_path = path }
+          { (Runtime_claude_command.default_config ~cwd:"/tmp") with cli_path = path }
         in
-        Runtime_claude_code.probe_subscription
+        Runtime_claude_auth_status.probe_subscription
           ~mgr:(Eio.Stdenv.process_mgr env)
           ~clock:(Eio.Stdenv.clock env)
           ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
@@ -1239,8 +1239,8 @@ let test_auth_status_reaches_a_regular_file () =
     match outcome with
     | Ok subscription ->
       check string "the whole document was read" "claude.ai"
-        (Runtime_claude_code.authentication_to_string subscription.authentication)
-    | Error error -> fail (Runtime_claude_code.error_to_string error))
+        (Runtime_claude_account.authentication_to_string subscription.authentication)
+    | Error error -> fail (Runtime_claude_error.error_to_string error))
 ;;
 
 (* [purge_project] runs [--version] and then [purge]. A stand-in that warns
@@ -1270,8 +1270,8 @@ let test_failed_purge_reports_only_purge_stderr () =
           ~project:"/tmp/masc-purge-fixture-project")
     in
     match outcome with
-    | Runtime_claude_code.Project_purged -> fail "a purge that exited 1 was reported as done"
-    | Runtime_claude_code.Project_not_purged detail ->
+    | Runtime_claude_project_purge.Project_purged -> fail "a purge that exited 1 was reported as done"
+    | Runtime_claude_project_purge.Project_not_purged detail ->
       let has needle = String_util.contains_substring detail needle in
       check bool ("purge's stderr is in: " ^ detail) true (has "purge-refused");
       check bool ("--version's stderr is not: " ^ detail) false (has "version-warning"))
@@ -1304,8 +1304,8 @@ let purge_with_stand_in ~timeout_s ~script =
 
 let test_purge_timeout_detail_names_a_version_run_that_did_not_end () =
   match purge_with_stand_in ~timeout_s:2.0 ~script:"exec sleep 8\n" with
-  | Runtime_claude_code.Project_purged -> fail "a CLI that never ended was reported as purged"
-  | Runtime_claude_code.Project_not_purged detail ->
+  | Runtime_claude_project_purge.Project_purged -> fail "a CLI that never ended was reported as purged"
+  | Runtime_claude_project_purge.Project_not_purged detail ->
     check string
       "the run still going is named"
       "claude --version did not end within the 2 s budget"
@@ -1317,8 +1317,8 @@ let test_purge_timeout_detail_names_a_purge_run_that_did_not_end () =
     "case \"$1\" in --version) echo '2.1.322 (Claude Code)'; exit 0 ;; esac\nexec sleep 12\n"
   in
   match purge_with_stand_in ~timeout_s:4.0 ~script with
-  | Runtime_claude_code.Project_purged -> fail "a CLI that never ended was reported as purged"
-  | Runtime_claude_code.Project_not_purged detail ->
+  | Runtime_claude_project_purge.Project_purged -> fail "a CLI that never ended was reported as purged"
+  | Runtime_claude_project_purge.Project_not_purged detail ->
     (* How long [--version] took is a measurement, so only its frame is
        pinned. *)
     let prefix =
@@ -1384,8 +1384,8 @@ let test_turn_failure_reason_reaches_the_log () =
   in
   with_fixture [ Emit generic_400_result ] (fun path ->
     match run_fixture path with
-    | Error (Runtime_claude_code.Turn_failed_with_observation _) -> ()
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error (Runtime_claude_error.Turn_failed_with_observation _) -> ()
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "an unrelated 400 terminal was reported as completion");
   let failure_entries =
     Log.Ring.recent
@@ -1416,13 +1416,13 @@ let test_turn_failure_reason_reaches_the_log () =
 let test_statusless_generic_error_remains_turn_failed () =
   with_fixture [ Emit statusless_generic_error_result ] (fun path ->
     match run_fixture path with
-    | Error (Runtime_claude_code.Turn_failed_with_observation { detail; _ }) ->
+    | Error (Runtime_claude_error.Turn_failed_with_observation { detail; _ }) ->
       check
         bool
         "generic rejection reason survives"
         true
         (Astring.String.is_infix ~affix:"stream closed" detail)
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "a statusless generic error was reported as completion")
 ;;
 
@@ -1433,14 +1433,14 @@ let test_terminal_reason_prompt_too_long_is_typed () =
   with_fixture [ Emit prompt_too_long_typed_result ] (fun path ->
     match run_fixture path with
     | Error
-        (Runtime_claude_code.Context_window_exceeded
+        (Runtime_claude_error.Context_window_exceeded
           { message; tool_effect_attempted = false; response_emitted = false }) ->
       check
         bool
         "provider sentence survives into the typed failure"
         true
         (Astring.String.is_infix ~affix:"Input is too long" message)
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "a typed overflow terminal was reported as completion")
 ;;
 
@@ -1450,13 +1450,13 @@ let test_terminal_reason_prompt_too_long_is_typed () =
 let test_non_overflow_terminal_reason_is_a_turn_failure () =
   with_fixture [ Emit non_overflow_reason_result ] (fun path ->
     match run_fixture path with
-    | Error (Runtime_claude_code.Turn_failed_with_observation { detail; _ }) ->
+    | Error (Runtime_claude_error.Turn_failed_with_observation { detail; _ }) ->
       check
         bool
         "the stated reason stays on the failure line"
         true
         (Astring.String.is_infix ~affix:"reason=api_error" detail)
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "a failed terminal was reported as completion")
 ;;
 
@@ -1476,7 +1476,7 @@ let rate_limit_with_unreadable_window =
 let test_usage_windows_are_reported_without_changing_the_turn () =
   let reports = ref [] in
   let on_stream_event = function
-    | Runtime_claude_code.Usage_windows_reported report -> reports := report :: !reports
+    | Runtime_claude_stream_event.Usage_windows_reported report -> reports := report :: !reports
     | Turn_started _ | Text_delta _ | Thinking_delta _ | Child_content_observed _ | Content_block_stopped _ | Dynamic_tool_started _ | Dynamic_tool_finished _
     | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Native_task_observed _ | Provider_retry_observed _ | Conversation_compacted
     | Usage_reported _ | Turn_finished _ -> ()
@@ -1489,7 +1489,7 @@ let test_usage_windows_are_reported_without_changing_the_turn () =
     ]
     (fun path ->
        match run_fixture ~on_stream_event path with
-       | Error error -> fail (Runtime_claude_code.error_to_string error)
+       | Error error -> fail (Runtime_claude_error.error_to_string error)
        | Ok turn ->
          check string "turn completes" "MASC_CLAUDE_OK" turn.text;
          (match !reports with
@@ -1527,7 +1527,7 @@ let test_command_lifecycle_frames_do_not_fail_the_turn () =
     ]
     (fun path ->
        match run_fixture path with
-       | Error error -> fail (Runtime_claude_code.error_to_string error)
+       | Error error -> fail (Runtime_claude_error.error_to_string error)
        | Ok turn -> check string "turn completes" "MASC_CLAUDE_OK" turn.text)
 ;;
 
@@ -1538,10 +1538,10 @@ let test_command_lifecycle_frames_do_not_fail_the_turn () =
 let unknown_frame = {|{"type":"brand_new_frame","session_id":"__SESSION__"}|}
 
 let expect_protocol_error ~stage ~detail = function
-  | Error (Runtime_claude_code.Protocol_error { stage = actual_stage; detail = actual; _ }) ->
+  | Error (Runtime_claude_error.Protocol_error { stage = actual_stage; detail = actual; _ }) ->
     check string "protocol error stage" stage actual_stage;
     check string "protocol error detail" detail actual
-  | Error error -> fail (Runtime_claude_code.error_to_string error)
+  | Error error -> fail (Runtime_claude_error.error_to_string error)
   | Ok _ -> fail "the frame was accepted"
 ;;
 
@@ -1622,7 +1622,7 @@ let run_with_startup_frame ?session_mode frame =
 let test_a_startup_failure_result_keeps_its_typed_reason () =
   (match run_with_startup_frame startup_auth_failure_result with
    | Error
-       (Runtime_claude_code.Turn_failed_with_observation
+       (Runtime_claude_error.Turn_failed_with_observation
          { api_error_status = Some 401
          ; api_error_cause = None
          ; tool_effect_attempted = false
@@ -1631,11 +1631,11 @@ let test_a_startup_failure_result_keeps_its_typed_reason () =
          }) ->
      check bool "the login refusal survives" true
        (Astring.String.is_infix ~affix:"Invalid API key" detail)
-   | Error error -> fail (Runtime_claude_code.error_to_string error)
+   | Error error -> fail (Runtime_claude_error.error_to_string error)
    | Ok _ -> fail "a start-up failure was reported as completion");
   match run_with_startup_frame startup_unreachable_api_result with
   | Error
-      (Runtime_claude_code.Turn_failed_with_observation
+      (Runtime_claude_error.Turn_failed_with_observation
         { api_error_status = None
         ; api_error_cause = None
         ; tool_effect_attempted = false
@@ -1644,23 +1644,23 @@ let test_a_startup_failure_result_keeps_its_typed_reason () =
         }) ->
     check bool "the connection failure survives" true
       (Astring.String.is_infix ~affix:"ENOTFOUND" detail)
-  | Error error -> fail (Runtime_claude_code.error_to_string error)
+  | Error error -> fail (Runtime_claude_error.error_to_string error)
   | Ok _ -> fail "a start-up failure was reported as completion"
 ;;
 
 let test_resume_startup_failure_preserves_reason_and_errors () =
-  let resume = Runtime_claude_code.Resume { session_id = "resumed-session-1" } in
+  let resume = Runtime_claude_turn.Resume { session_id = "resumed-session-1" } in
   (match run_with_startup_frame ~session_mode:resume startup_org_config_unavailable_result with
    | Error
-       (Runtime_claude_code.Startup_refused
-          { reason = Runtime_claude_code.Org_config_required_unavailable
+       (Runtime_claude_error.Startup_refused
+          { reason = Runtime_claude_error.Org_config_required_unavailable
           ; api_error_status = None
           ; detail
           } as error) ->
      check bool "startup_refused prefix formatted" true
        (Astring.String.is_prefix
           ~affix:"Claude Code startup refused: "
-          (Runtime_claude_code.error_to_string error));
+          (Runtime_claude_error.error_to_string error));
      check bool "startup_failure field recorded" true
        (Astring.String.is_infix
           ~affix:"startup_failure=org_config_required_unavailable"
@@ -1669,12 +1669,12 @@ let test_resume_startup_failure_preserves_reason_and_errors () =
        (Astring.String.is_infix
           ~affix:"couldn't load your organization's settings"
           detail)
-   | Error error -> fail (Runtime_claude_code.error_to_string error)
+   | Error error -> fail (Runtime_claude_error.error_to_string error)
    | Ok _ -> fail "a resumed start-up failure was reported as completion");
   (match run_with_startup_frame ~session_mode:resume startup_org_config_refused_result with
    | Error
-       (Runtime_claude_code.Startup_refused
-          { reason = Runtime_claude_code.Org_config_refused
+       (Runtime_claude_error.Startup_refused
+          { reason = Runtime_claude_error.Org_config_refused
           ; api_error_status = None
           ; detail
           }) ->
@@ -1682,7 +1682,7 @@ let test_resume_startup_failure_preserves_reason_and_errors () =
        (Astring.String.is_infix ~affix:"startup_failure=org_config_refused" detail);
      check bool "refusal message preserved" true
        (Astring.String.is_infix ~affix:"refused organization settings" detail)
-   | Error error -> fail (Runtime_claude_code.error_to_string error)
+   | Error error -> fail (Runtime_claude_error.error_to_string error)
    | Ok _ -> fail "a resumed org_config_refused was reported as completion");
   (* Unknown startup_failure_reason values stay typed via [Other_startup_failure]. *)
   let startup_other_reason =
@@ -1690,8 +1690,8 @@ let test_resume_startup_failure_preserves_reason_and_errors () =
   in
   (match run_with_startup_frame ~session_mode:resume startup_other_reason with
    | Error
-       (Runtime_claude_code.Startup_refused
-          { reason = Runtime_claude_code.Other_startup_failure "config_file_invalid"
+       (Runtime_claude_error.Startup_refused
+          { reason = Runtime_claude_error.Other_startup_failure "config_file_invalid"
           ; api_error_status = None
           ; detail
           }) ->
@@ -1699,7 +1699,7 @@ let test_resume_startup_failure_preserves_reason_and_errors () =
        (Astring.String.is_infix ~affix:"startup_failure=config_file_invalid" detail);
      check bool "other startup_failure message preserved" true
        (Astring.String.is_infix ~affix:"Invalid settings.json" detail)
-   | Error error -> fail (Runtime_claude_code.error_to_string error)
+   | Error error -> fail (Runtime_claude_error.error_to_string error)
    | Ok _ -> fail "a resumed Other_startup_failure was reported as completion");
   (* Pre-initialize startup refusals stay [Startup_refused] even if a frame
      also carries [api_error_status = 429] or [terminal_reason = "prompt_too_long"],
@@ -1710,24 +1710,24 @@ let test_resume_startup_failure_preserves_reason_and_errors () =
   in
   (match run_with_startup_frame ~session_mode:resume startup_with_429 with
    | Error
-       (Runtime_claude_code.Startup_refused
-          { reason = Runtime_claude_code.Org_config_required_unavailable
+       (Runtime_claude_error.Startup_refused
+          { reason = Runtime_claude_error.Org_config_required_unavailable
           ; api_error_status = Some 429
           ; detail = _
           }) -> ()
-   | Error error -> fail ("expected Startup_refused, got: " ^ Runtime_claude_code.error_to_string error)
+   | Error error -> fail ("expected Startup_refused, got: " ^ Runtime_claude_error.error_to_string error)
    | Ok _ -> fail "pre-initialize startup refusal with 429 completed");
   let startup_with_overflow =
     {|{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"fresh-startup-uuid","uuid":"startup-ovf-1","terminal_reason":"prompt_too_long","errors":["Org settings unavailable"],"startup_failure_reason":"org_config_required_unavailable"}|}
   in
   (match run_with_startup_frame ~session_mode:resume startup_with_overflow with
    | Error
-       (Runtime_claude_code.Startup_refused
-          { reason = Runtime_claude_code.Org_config_required_unavailable
+       (Runtime_claude_error.Startup_refused
+          { reason = Runtime_claude_error.Org_config_required_unavailable
           ; api_error_status = None
           ; detail = _
           }) -> ()
-   | Error error -> fail ("expected Startup_refused, got: " ^ Runtime_claude_code.error_to_string error)
+   | Error error -> fail ("expected Startup_refused, got: " ^ Runtime_claude_error.error_to_string error)
    | Ok _ -> fail "pre-initialize startup refusal with prompt_too_long completed");
   (* A regular error_during_execution frame with [errors] and no [result] also
      keeps its error sentence instead of dropping it, and post-initialize
@@ -1737,29 +1737,29 @@ let test_resume_startup_failure_preserves_reason_and_errors () =
   in
   with_fixture [ Emit turn_errors_only ] (fun path ->
     match run_fixture path with
-    | Error (Runtime_claude_code.Turn_failed_with_observation { detail; _ }) ->
+    | Error (Runtime_claude_error.Turn_failed_with_observation { detail; _ }) ->
       check bool "errors array joined into detail" true
         (Astring.String.is_infix ~affix:"first error; second error" detail);
       check bool "post-initialize startup_failure_reason omitted from detail" false
         (Astring.String.is_infix ~affix:"startup_failure=" detail)
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "errors-only failure completed")
 ;;
 
 let test_a_startup_result_outside_the_protocol_fails_closed () =
-  let resume = Runtime_claude_code.Resume { session_id = "resumed-session-1" } in
+  let resume = Runtime_claude_turn.Resume { session_id = "resumed-session-1" } in
   expect_protocol_error
     ~stage:"initialize"
     ~detail:(Printf.sprintf "unexpected message type %S before control response" "result")
     (run_with_startup_frame result);
   (match run_with_startup_frame startup_result_of_another_session with
-   | Error (Runtime_claude_code.Protocol_error { stage; detail }) ->
+   | Error (Runtime_claude_error.Protocol_error { stage; detail }) ->
      check string "protocol error stage" "result message" stage;
      check bool "mismatch names received and expected" true
        (Astring.String.is_prefix
           ~affix:{|session_id does not match the active Claude session (received="another-session" expected="|}
           detail)
-   | Error error -> fail (Runtime_claude_code.error_to_string error)
+   | Error error -> fail (Runtime_claude_error.error_to_string error)
    | Ok _ -> fail "foreign start-up result was accepted");
   (* Without [startup_failure_reason], a foreign [session_id] still fails closed
      on [Resume] too, and names both session IDs. *)
@@ -1771,13 +1771,13 @@ let test_a_startup_result_outside_the_protocol_fails_closed () =
   (* Under [Start], [--session-id] is on argv, so a foreign [session_id] fails
      closed even when [startup_failure_reason] is present. *)
   (match run_with_startup_frame ~session_mode:Start startup_org_config_unavailable_result with
-   | Error (Runtime_claude_code.Protocol_error { stage; detail }) ->
+   | Error (Runtime_claude_error.Protocol_error { stage; detail }) ->
      check string "start mismatch stage" "result message" stage;
      check bool "start mismatch names received uuid" true
        (Astring.String.is_prefix
           ~affix:{|session_id does not match the active Claude session (received="fresh-startup-uuid" expected="|}
           detail)
-   | Error error -> fail (Runtime_claude_code.error_to_string error)
+   | Error error -> fail (Runtime_claude_error.error_to_string error)
    | Ok _ -> fail "Start launch accepted foreign startup_failure_reason session_id");
   (* A non-error frame on [Resume] never bypasses the session check, even if it
      stamps [startup_failure_reason]. *)
@@ -1849,17 +1849,17 @@ let test_quota_is_structurally_classified () =
   with_fixture [ Emit rate_limit_rejected; Emit quota_result ] (fun path ->
     match run_fixture path with
     | Error
-        (Runtime_claude_code.Quota_blocked
+        (Runtime_claude_error.Quota_blocked
           { api_error_status = Some 429
           ; block =
-              Runtime_claude_code.Quota_spent
+              Runtime_claude_turn.Quota_spent
                 { resets_at = Some 1786356000
-                ; windows = [ Runtime_claude_code.Named_window "seven_day" ]
+                ; windows = [ Runtime_claude_turn.Named_window "seven_day" ]
                 }
           ; tool_effect_attempted = false
           ; response_emitted = false
           }) -> ()
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "typed quota rejection was reported as completion")
 ;;
 
@@ -1873,10 +1873,10 @@ let test_quota_after_native_tool_records_effect () =
     (fun path ->
       match run_fixture path with
       | Error
-          (Runtime_claude_code.Quota_blocked
+          (Runtime_claude_error.Quota_blocked
             { tool_effect_attempted = true; response_emitted = false; _ }) ->
         ()
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ -> fail "post-native-tool quota rejection was reported as completion")
 ;;
 
@@ -1890,7 +1890,7 @@ let quota_result_with_usage =
 let test_quota_refusal_still_reports_the_turns_spend () =
   let reported = ref [] in
   let on_stream_event = function
-    | Runtime_claude_code.Usage_reported { turn_id; model; usage; _ } ->
+    | Runtime_claude_stream_event.Usage_reported { turn_id; model; usage; _ } ->
       reported :=
         (turn_id, model, usage.input_tokens, usage.output_tokens, usage.cache_read_input_tokens)
         :: !reported
@@ -1907,8 +1907,8 @@ let test_quota_refusal_still_reports_the_turns_spend () =
     ]
     (fun path ->
       (match run_fixture ~on_stream_event path with
-       | Error (Runtime_claude_code.Quota_blocked {tool_effect_attempted=true; _}) -> ()
-       | Error error -> fail (Runtime_claude_code.error_to_string error)
+       | Error (Runtime_claude_error.Quota_blocked {tool_effect_attempted=true; _}) -> ()
+       | Error error -> fail (Runtime_claude_error.error_to_string error)
        | Ok _ -> fail "quota refusal was reported as completion");
       match !reported with
       | [ ("turn-quota-usage-1", "claude-fixture", 5000, 30, 4000) ] -> ()
@@ -1938,7 +1938,7 @@ let test_quota_refusal_before_any_response_reports_no_spend () =
   in
   let reported = ref 0 in
   let on_stream_event = function
-    | Runtime_claude_code.Usage_reported _ -> incr reported
+    | Runtime_claude_stream_event.Usage_reported _ -> incr reported
     | Turn_started _ | Text_delta _ | Thinking_delta _ | Child_content_observed _ | Content_block_stopped _ | Dynamic_tool_started _ | Dynamic_tool_finished _
     | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Native_task_observed _ | Usage_windows_reported _
     | Provider_retry_observed _ | Conversation_compacted | Turn_finished _ -> ()
@@ -1946,8 +1946,8 @@ let test_quota_refusal_before_any_response_reports_no_spend () =
   let before_nonzero = latest_seq () in
   with_fixture [ Emit rate_limit_rejected; Emit quota_result_with_usage ] (fun path ->
     (match run_fixture ~on_stream_event path with
-     | Error (Runtime_claude_code.Quota_blocked _) -> ()
-     | Error error -> fail (Runtime_claude_code.error_to_string error)
+     | Error (Runtime_claude_error.Quota_blocked _) -> ()
+     | Error error -> fail (Runtime_claude_error.error_to_string error)
      | Ok _ -> fail "quota refusal was reported as completion");
     check int "no usage report without a model response" 0 !reported;
     check bool "non-zero usage without a model response still logs a warning" true
@@ -1955,8 +1955,8 @@ let test_quota_refusal_before_any_response_reports_no_spend () =
   let before_zero = latest_seq () in
   with_fixture [ Emit rate_limit_rejected; Emit quota_result_with_zero_usage ] (fun path ->
     (match run_fixture ~on_stream_event path with
-     | Error (Runtime_claude_code.Quota_blocked _) -> ()
-     | Error error -> fail (Runtime_claude_code.error_to_string error)
+     | Error (Runtime_claude_error.Quota_blocked _) -> ()
+     | Error error -> fail (Runtime_claude_error.error_to_string error)
      | Ok _ -> fail "zero-usage quota refusal was reported as completion");
     check int "no usage report for zero-usage refusal" 0 !reported;
     check bool "all-zero pre-model refusal does not log unattributed-usage warning" false
@@ -1968,7 +1968,7 @@ let test_quota_refusal_before_any_response_reports_no_spend () =
 let test_result_of_another_session_reports_no_spend () =
   let reported = ref 0 in
   let on_stream_event = function
-    | Runtime_claude_code.Usage_reported _ -> incr reported
+    | Runtime_claude_stream_event.Usage_reported _ -> incr reported
     | Turn_started _ | Text_delta _ | Thinking_delta _ | Child_content_observed _ | Content_block_stopped _ | Dynamic_tool_started _ | Dynamic_tool_finished _
     | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Native_task_observed _ | Usage_windows_reported _
     | Provider_retry_observed _ | Conversation_compacted | Turn_finished _ -> ()
@@ -1981,8 +1981,8 @@ let test_result_of_another_session_reports_no_spend () =
     ]
     (fun path ->
       (match run_fixture ~on_stream_event path with
-       | Error (Runtime_claude_code.Protocol_error _) -> ()
-       | Error error -> fail (Runtime_claude_code.error_to_string error)
+       | Error (Runtime_claude_error.Protocol_error _) -> ()
+       | Error error -> fail (Runtime_claude_error.error_to_string error)
        | Ok _ -> fail "a foreign result completed the turn");
       check int "no usage report for another session's frame" 0 !reported)
 ;;
@@ -1991,13 +1991,13 @@ let test_rejected_rate_limit_overrides_success_flag () =
   with_fixture [ Emit rate_limit_rejected; Emit quota_result_with_success_flag ] (fun path ->
     match run_fixture path with
     | Error
-        (Runtime_claude_code.Quota_blocked
+        (Runtime_claude_error.Quota_blocked
           { api_error_status = None
-          ; block = Runtime_claude_code.Quota_spent _
+          ; block = Runtime_claude_turn.Quota_spent _
           ; tool_effect_attempted = false
           ; response_emitted = false
           }) -> ()
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "typed quota rejection was overridden by is_error=false")
 ;;
 
@@ -2026,24 +2026,24 @@ let window_event ~uuid ~status ~window ?resets_at () =
   rate_limit_event ~uuid ~status ~window ?resets_at ()
 ;;
 
-let named = List.map (fun name -> Runtime_claude_code.Named_window name)
+let named = List.map (fun name -> Runtime_claude_turn.Named_window name)
 
 let quota_block =
   Alcotest.testable
     (fun ppf -> function
-       | Runtime_claude_code.Quota_spent { resets_at; windows } ->
+       | Runtime_claude_turn.Quota_spent { resets_at; windows } ->
          Format.fprintf ppf "spent %s until %s"
-           (Runtime_claude_code.quota_windows_label windows)
+           (Runtime_claude_turn.quota_windows_label windows)
            (Option.fold ~none:"unknown" ~some:string_of_int resets_at)
-       | Runtime_claude_code.Rate_throttled -> Format.pp_print_string ppf "throttled")
+       | Runtime_claude_turn.Rate_throttled -> Format.pp_print_string ppf "throttled")
     ( = )
 ;;
 
 let block_after events =
   with_fixture (List.map (fun event -> Emit event) events @ [ Emit quota_result ]) (fun path ->
     match run_fixture path with
-    | Error (Runtime_claude_code.Quota_blocked { block; _ }) -> block
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error (Runtime_claude_error.Quota_blocked { block; _ }) -> block
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "a 429 completed the turn")
 ;;
 
@@ -2063,19 +2063,19 @@ let test_a_window_is_spent_only_while_its_last_event_is_rejected () =
     window_event ~uuid:("allowed-" ^ window) ~status:"allowed" ~window
       ~resets_at:allowed_window_reset ()
   in
-  check quota_block "a 429 with no event is a throttle" Runtime_claude_code.Rate_throttled
+  check quota_block "a 429 with no event is a throttle" Runtime_claude_turn.Rate_throttled
     (block_after []);
   check quota_block "a window rejected and then allowed again is not spent"
-    Runtime_claude_code.Rate_throttled
+    Runtime_claude_turn.Rate_throttled
     (block_after [ rejected "five_hour" five_hour_reset; allowed "five_hour" ]);
   check quota_block "an allowed event of another window does not hide a rejected one"
-    (Runtime_claude_code.Quota_spent
+    (Runtime_claude_turn.Quota_spent
        { resets_at = Some seven_day_reset; windows = named [ "seven_day" ] })
     (block_after [ rejected "seven_day" seven_day_reset; allowed "five_hour" ]);
   List.iter
     (fun (label, events) ->
        check quota_block label
-         (Runtime_claude_code.Quota_spent
+         (Runtime_claude_turn.Quota_spent
             { resets_at = Some seven_day_reset; windows = named [ "five_hour"; "seven_day" ] })
          (block_after events))
     [ ( "two rejected windows reopen at the later reset"
@@ -2089,7 +2089,7 @@ let test_a_window_is_spent_only_while_its_last_event_is_rejected () =
   List.iter
     (fun (label, events) ->
        check quota_block label
-         (Runtime_claude_code.Quota_spent
+         (Runtime_claude_turn.Quota_spent
             { resets_at = None; windows = named [ "five_hour"; "seven_day" ] })
          (block_after events))
     [ ( "a rejected window with no reset leaves the time unknown"
@@ -2103,15 +2103,15 @@ let test_a_window_is_spent_only_while_its_last_event_is_rejected () =
     rate_limit_event ~uuid ~status ~resets_at:five_hour_reset ()
   in
   check quota_block "events without a type speak for one window"
-    Runtime_claude_code.Rate_throttled
+    Runtime_claude_turn.Rate_throttled
     (block_after
        [ unnamed ~uuid:"unnamed-rejected" ~status:"rejected"
        ; unnamed ~uuid:"unnamed-allowed" ~status:"allowed"
        ]);
   check quota_block "a rejected window with no type is listed after the named ones"
-    (Runtime_claude_code.Quota_spent
+    (Runtime_claude_turn.Quota_spent
        { resets_at = Some seven_day_reset
-       ; windows = named [ "seven_day" ] @ [ Runtime_claude_code.Unnamed_window ]
+       ; windows = named [ "seven_day" ] @ [ Runtime_claude_turn.Unnamed_window ]
        })
     (block_after
        [ unnamed ~uuid:"unnamed-rejected" ~status:"rejected"
@@ -2119,8 +2119,8 @@ let test_a_window_is_spent_only_while_its_last_event_is_rejected () =
        ]);
   check string "the label joins the windows the operator reads"
     "seven_day+unnamed"
-    (Runtime_claude_code.quota_windows_label
-       (named [ "seven_day" ] @ [ Runtime_claude_code.Unnamed_window ]))
+    (Runtime_claude_turn.quota_windows_label
+       (named [ "seven_day" ] @ [ Runtime_claude_turn.Unnamed_window ]))
 ;;
 
 (* A window still rejected from earlier in the turn does not decide a turn
@@ -2139,7 +2139,7 @@ let test_the_result_frame_decides_a_turn_its_last_event_allowed () =
   with_fixture (earlier_rejection @ [ Emit assistant; Emit result ]) (fun path ->
     match run_fixture path with
     | Ok turn -> check string "the answer is kept" "MASC_CLAUDE_OK" turn.text
-    | Error error -> fail (Runtime_claude_code.error_to_string error));
+    | Error error -> fail (Runtime_claude_error.error_to_string error));
   with_fixture
     [ Emit
         (window_event ~uuid:"rejected-seven_day" ~status:"rejected" ~window:"seven_day"
@@ -2153,11 +2153,11 @@ let test_the_result_frame_decides_a_turn_its_last_event_allowed () =
     (fun path ->
        match run_fixture path with
        | Ok turn -> check string "a warning last event keeps the answer" "MASC_CLAUDE_OK" turn.text
-       | Error error -> fail (Runtime_claude_code.error_to_string error));
+       | Error error -> fail (Runtime_claude_error.error_to_string error));
   with_fixture (earlier_rejection @ [ Emit prompt_too_long_typed_result ]) (fun path ->
     match run_fixture path with
-    | Error (Runtime_claude_code.Context_window_exceeded _) -> ()
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error (Runtime_claude_error.Context_window_exceeded _) -> ()
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "an overflow completed the turn");
   with_fixture
     [ Emit
@@ -2171,13 +2171,13 @@ let test_the_result_frame_decides_a_turn_its_last_event_allowed () =
     (fun path ->
        match run_fixture path with
        | Error
-           (Runtime_claude_code.Quota_blocked
-             { block = Runtime_claude_code.Quota_spent { resets_at; windows }; _ }) ->
+           (Runtime_claude_error.Quota_blocked
+             { block = Runtime_claude_turn.Quota_spent { resets_at; windows }; _ }) ->
          check string "the last event's window is spent" "seven_day"
-           (Runtime_claude_code.quota_windows_label windows);
+           (Runtime_claude_turn.quota_windows_label windows);
          check (option int) "it reopens at its own reset, not the allowed window's"
            (Some seven_day_reset) resets_at
-       | Error error -> fail (Runtime_claude_code.error_to_string error)
+       | Error error -> fail (Runtime_claude_error.error_to_string error)
        | Ok _ -> fail "a rejected last event completed the turn")
 ;;
 
@@ -2204,7 +2204,7 @@ let mcp_call =
   {|{"type":"control_request","request_id":"mcp-call-1","request":{"subtype":"mcp_message","server_name":"masc","message":{"jsonrpc":"2.0","id":"call-1","method":"tools/call","params":{"name":"masc_probe","arguments":{"marker":"from-claude"}}}}}|}
 ;;
 
-let probe_tool call_count : Runtime_claude_code.dynamic_tool =
+let probe_tool call_count : Runtime_claude_turn.dynamic_tool =
   { name = "masc_probe"
   ; description = "Return a fixture marker"
   ; input_schema = `Assoc [ "type", `String "object" ]
@@ -2244,7 +2244,7 @@ let test_a_withdrawn_control_request_does_not_fail_the_turn () =
     ]
     (fun path ->
        match run_fixture ~dynamic_tools:[ probe_tool call_count ] path with
-       | Error error -> fail (Runtime_claude_code.error_to_string error)
+       | Error error -> fail (Runtime_claude_error.error_to_string error)
        | Ok turn ->
          check string "turn completes" "MASC_CLAUDE_OK" turn.text;
          check int "withdrawn tool call ran once" 1 !call_count)
@@ -2266,14 +2266,14 @@ let mcp_call_as ~request_id ~call_id =
 let first_call = mcp_call_as ~request_id:"request-1" ~call_id:"call-1"
 let second_call = mcp_call_as ~request_id:"request-2" ~call_id:"call-2"
 
-let probe_with execution_mode call : Runtime_claude_code.dynamic_tool =
+let probe_with execution_mode call : Runtime_claude_turn.dynamic_tool =
   { (probe_tool (ref 0)) with
     execution_mode = (fun _ -> execution_mode)
   ; call = (fun ~call_id _ -> call call_id)
   }
 ;;
 
-let probe_result : Runtime_claude_code.dynamic_tool_result =
+let probe_result : Runtime_claude_turn.dynamic_tool_result =
   { success = true; content = "MASC_TOOL_RESULT"; content_blocks = None; abort_turn = None
   ; on_response_sent = None }
 ;;
@@ -2283,7 +2283,7 @@ let probe_result : Runtime_claude_code.dynamic_tool_result =
 let when_the_assistant_frame_is_read () =
   let read, tell = Eio.Promise.create () in
   let on_stream_event = function
-    | Runtime_claude_code.Turn_started _ -> Eio.Promise.resolve tell ()
+    | Runtime_claude_stream_event.Turn_started _ -> Eio.Promise.resolve tell ()
     | _ -> ()
   in
   read, on_stream_event
@@ -2316,7 +2316,7 @@ let test_calls_sent_together_run_together () =
     ; Expect_answer_to "request-1"; Emit assistant; Emit result ]
     (fun path ->
        match run_fixture ~dynamic_tools:[ tool ] path with
-       | Error error -> fail (Runtime_claude_code.error_to_string error)
+       | Error error -> fail (Runtime_claude_error.error_to_string error)
        | Ok turn -> check int "both calls are counted" 2 turn.dynamic_tool_calls)
 ;;
 
@@ -2336,7 +2336,7 @@ let test_a_withdrawn_running_call_is_not_marked_delivered () =
     [ Emit first_call; Emit (control_cancel_request "request-1"); Emit assistant; Emit result ]
     (fun path ->
        match run_fixture ~dynamic_tools:[ tool ] ~on_stream_event path with
-       | Error error -> fail (Runtime_claude_code.error_to_string error)
+       | Error error -> fail (Runtime_claude_error.error_to_string error)
        | Ok turn ->
          check int "the call finished" 1 !finished;
          check int "its result is not marked delivered" 0 !delivered;
@@ -2357,7 +2357,7 @@ let test_a_withdrawn_waiting_call_does_not_start () =
     ; Emit assistant; Expect_answer_to "request-1"; Emit result ]
     (fun path ->
        match run_fixture ~dynamic_tools:[ tool ] ~on_stream_event path with
-       | Error error -> fail (Runtime_claude_code.error_to_string error)
+       | Error error -> fail (Runtime_claude_error.error_to_string error)
        | Ok turn ->
          check (list string) "only the call the client still waits for ran" [ "call-1" ] !started;
          check int "and only it is counted" 1 turn.dynamic_tool_calls)
@@ -2365,7 +2365,7 @@ let test_a_withdrawn_waiting_call_does_not_start () =
 
 let test_no_call_starts_after_the_host_stops_the_turn () =
   let both_read, on_stream_event = when_the_assistant_frame_is_read () in
-  let stop : Runtime_claude_code.host_stop =
+  let stop : Runtime_claude_turn.host_stop =
     Terminal_tool_boundary { tool_name = "masc_probe"; outcome = Terminal_completed }
   in
   let started = ref [] and delivered = ref 0 in
@@ -2382,11 +2382,11 @@ let test_no_call_starts_after_the_host_stops_the_turn () =
     [ Emit first_call; Emit second_call; Emit assistant; Expect_answer_to "request-1" ]
     (fun path ->
        match run_fixture ~dynamic_tools:[ tool ] ~on_stream_event path with
-       | Error (Runtime_claude_code.Stopped_by_host actual) ->
+       | Error (Runtime_claude_error.Stopped_by_host actual) ->
          check bool "the stop the tool returned" true (actual.stop = stop);
          check (list string) "the waiting call never ran" [ "call-1" ] !started;
          check int "the stopping call was answered first" 1 !delivered
-       | Error error -> fail (Runtime_claude_code.error_to_string error)
+       | Error error -> fail (Runtime_claude_error.error_to_string error)
        | Ok _ -> fail "a terminal tool did not stop the turn")
 ;;
 
@@ -2403,9 +2403,9 @@ let test_a_client_exit_waits_for_a_running_call () =
   with_fixture ~before_initialize_response:mcp_handshake [ Emit first_call; Exit ]
     (fun path ->
        match run_fixture ~dynamic_tools:[ tool ] path with
-       | Error (Runtime_claude_code.Process_exited _ | Turn_transport_interrupted _) ->
+       | Error (Runtime_claude_error.Process_exited _ | Turn_transport_interrupted _) ->
          check bool "the call finished before the turn ended" true !finished
-       | Error error -> fail (Runtime_claude_code.error_to_string error)
+       | Error error -> fail (Runtime_claude_error.error_to_string error)
        | Ok _ -> fail "a client that left completed the turn")
 ;;
 
@@ -2431,7 +2431,7 @@ let test_an_interrupt_inside_a_call_keeps_its_cause () =
 let test_read_only_hint_follows_the_declaration () =
   let with_effect call_effect = { (probe_tool (ref 0)) with call_effect } in
   let annotations tool =
-    match Runtime_claude_code.dynamic_tool_spec tool with
+    match Runtime_claude_tool_calls.dynamic_tool_spec tool with
     | `Assoc fields -> List.assoc_opt "annotations" fields
     | _ -> None
   in
@@ -2445,8 +2445,8 @@ let test_read_only_hint_follows_the_declaration () =
      = None);
   check int "the hint is counted in the surface size"
     (String.length (Yojson.Safe.to_string hint))
-    (Runtime_claude_code.dynamic_tool_bytes [ read_only ]
-     - Runtime_claude_code.dynamic_tool_bytes [ changing ])
+    (Runtime_claude_tool_calls.dynamic_tool_bytes [ read_only ]
+     - Runtime_claude_tool_calls.dynamic_tool_bytes [ changing ])
 ;;
 
 let test_a_withdrawal_without_its_request_id_fails_closed () =
@@ -2475,7 +2475,7 @@ let api_error_with_mcp_tool =
 
 let check_quota_observation ~tool_effect_attempted ~response_emitted = function
   | Error
-      (Runtime_claude_code.Quota_blocked
+      (Runtime_claude_error.Quota_blocked
          { api_error_status = Some 429
          ; block =
              Quota_spent
@@ -2485,7 +2485,7 @@ let check_quota_observation ~tool_effect_attempted ~response_emitted = function
          }) ->
     check bool "tool effect" tool_effect_attempted actual_effect;
     check bool "response emitted" response_emitted actual_response
-  | Error error -> fail (Runtime_claude_code.error_to_string error)
+  | Error error -> fail (Runtime_claude_error.error_to_string error)
   | Ok _ -> fail "quota rejection completed the turn"
 ;;
 
@@ -2526,11 +2526,11 @@ let test_child_body_is_not_root_response_evidence () =
       |> check_quota_observation ~tool_effect_attempted:false ~response_emitted:false;
       check int "child bodies retain absent message id" 2
         (List.length (List.filter (function
-          | Runtime_claude_code.Child_content_observed {message_id=None; _} -> true
+          | Runtime_claude_stream_event.Child_content_observed {message_id=None; _} -> true
           | _ -> false) !events));
       check bool "child reasoning/text cannot become root evidence" true
         (List.for_all (function
-          | Runtime_claude_code.Text_delta _ | Thinking_delta _ -> false
+          | Runtime_claude_stream_event.Text_delta _ | Thinking_delta _ -> false
           | _ -> true) !events))
 ;;
 
@@ -2565,7 +2565,7 @@ let test_child_partial_frames_are_not_root_response_evidence () =
       |> check_quota_observation ~tool_effect_attempted:false ~response_emitted:false;
       check bool "child partial body publishes no root stream event" true
         (List.for_all (function
-          | Runtime_claude_code.Turn_started _ | Text_delta _ | Thinking_delta _
+          | Runtime_claude_stream_event.Turn_started _ | Text_delta _ | Thinking_delta _
           | Content_block_stopped _ -> false
           | _ -> true) !events))
 ;;
@@ -2585,16 +2585,16 @@ let test_child_partial_frames_leave_root_stream_intact () =
   with_fixture (List.map (fun frame -> Emit frame) frames) (fun path ->
     (match run_fixture ~on_stream_event:(fun event -> events := event :: !events) path with
      | Ok turn -> check string "root reply is the root text" "MASC_CLAUDE_OK" turn.text
-     | Error error -> fail (Runtime_claude_code.error_to_string error));
+     | Error error -> fail (Runtime_claude_error.error_to_string error));
     let events = List.rev !events in
     check (list string) "root stream carries only root text" ["MASC_CLAUDE_OK"]
       (List.filter_map (function
-        | Runtime_claude_code.Text_delta {text; _} | Thinking_delta {text; _} -> Some text
+        | Runtime_claude_stream_event.Text_delta {text; _} | Thinking_delta {text; _} -> Some text
         | _ -> None) events);
     check (list (pair string string)) "child body is published once, from its complete envelope"
       ["parent-agent", "CHILD_ONLY"]
       (List.filter_map (function
-        | Runtime_claude_code.Child_content_observed {parent_tool_use_id; text; _} ->
+        | Runtime_claude_stream_event.Child_content_observed {parent_tool_use_id; text; _} ->
             Some (parent_tool_use_id, text)
         | _ -> None) events))
 ;;
@@ -2603,8 +2603,8 @@ let test_partial_frame_parent_must_be_null_or_nonblank () =
   with_fixture
     [Emit (scoped_partial ~parent:(`String " ") (partial_start "blank-parent")); Emit result]
     (fun path -> match run_fixture path with
-      | Error (Runtime_claude_code.Protocol_error {stage="partial stream event"; _}) -> ()
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error (Runtime_claude_error.Protocol_error {stage="partial stream event"; _}) -> ()
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ -> fail "a blank partial parent was read as root")
 ;;
 
@@ -2621,17 +2621,17 @@ let test_child_diagnostic_body_is_excluded_but_tools_survive () =
     (fun path ->
       (match run_fixture ~on_stream_event:(fun event -> events := event :: !events) path with
        | Ok turn -> check string "diagnostic cannot supply root reply" "" turn.text
-       | Error error -> fail (Runtime_claude_code.error_to_string error));
+       | Error error -> fail (Runtime_claude_error.error_to_string error));
       check bool "diagnostic body cannot publish child or root content" true
         (List.for_all (function
-          | Runtime_claude_code.Child_content_observed _ | Text_delta _ | Thinking_delta _ -> false
+          | Runtime_claude_stream_event.Child_content_observed _ | Text_delta _ | Thinking_delta _ -> false
           | _ -> true) !events);
       check bool "child diagnostic native start still observed" true
-        (List.exists (function Runtime_claude_code.Native_tool_started
+        (List.exists (function Runtime_claude_stream_event.Native_tool_started
           {identity=Some (Runtime_native_tools.Call_id "child-read"); _} -> true
           | _ -> false) !events);
       check bool "child diagnostic native completion still observed" true
-        (List.exists (function Runtime_claude_code.Native_tool_finished
+        (List.exists (function Runtime_claude_stream_event.Native_tool_finished
           {observation={identity=Some (Runtime_native_tools.Call_id "child-read"); _}; _} -> true
           | _ -> false) !events))
 ;;
@@ -2669,7 +2669,7 @@ let test_api_diagnostic_preserves_native_effects () =
             let starts =
               List.filter
                 (function
-                  | Runtime_claude_code.Turn_started _ -> true
+                  | Runtime_claude_stream_event.Turn_started _ -> true
                   | _ -> false)
                 !events
             in
@@ -2681,7 +2681,7 @@ let test_api_diagnostic_preserves_native_effects () =
             let native_events =
               List.filter
                 (function
-                  | Runtime_claude_code.Native_tool_started _ | Native_tool_finished _ ->
+                  | Runtime_claude_stream_event.Native_tool_started _ | Native_tool_finished _ ->
                     true
                   | Turn_started _ | Usage_windows_reported _ | Provider_retry_observed _ | Conversation_compacted
                   | Native_tool_progress _ | Native_task_observed _ | Usage_reported _ -> false
@@ -2742,7 +2742,7 @@ let test_api_diagnostic_overflow_keeps_retry_safe () =
   with_fixture [ Emit api_error_assistant; Emit prompt_too_long_result ] (fun path ->
     match run_fixture ~on_stream_event:(fun event -> events := event :: !events) path with
     | Error
-        (Runtime_claude_code.Context_window_exceeded
+        (Runtime_claude_error.Context_window_exceeded
            { message; tool_effect_attempted = false; response_emitted = false }) ->
       check int "no diagnostic stream to close" 0 (List.length !events);
       check
@@ -2752,7 +2752,7 @@ let test_api_diagnostic_overflow_keeps_retry_safe () =
         (String.ends_with
            ~suffix:"Prompt is too long · the request is ~250000 tokens (limit 200000)"
            message)
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "diagnostic overflow completed")
 ;;
 
@@ -2760,7 +2760,7 @@ let test_api_diagnostic_preserves_terminal_error_detail () =
   with_fixture [ Emit api_error_assistant; Emit generic_400_result ] (fun path ->
     match run_fixture path with
     | Error
-        (Runtime_claude_code.Turn_failed_with_observation
+        (Runtime_claude_error.Turn_failed_with_observation
            { detail; api_error_status = Some 400; api_error_cause = None
            ; tool_effect_attempted = false; response_emitted = false }) ->
       check
@@ -2769,7 +2769,7 @@ let test_api_diagnostic_preserves_terminal_error_detail () =
         "terminal subtype=success api_status=400 reason=none: request rejected by \
          the provider"
         detail
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "diagnostic generic failure completed")
 ;;
 
@@ -2786,55 +2786,55 @@ let test_api_diagnostic_cause_reaches_the_terminal_error () =
   let cause_of frames =
     with_fixture frames (fun path ->
       match run_fixture path with
-      | Error (Runtime_claude_code.Turn_failed_with_observation { api_error_cause; _ }) ->
+      | Error (Runtime_claude_error.Turn_failed_with_observation { api_error_cause; _ }) ->
         api_error_cause
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ -> fail "a refused turn completed")
   in
   (match cause_of [ Emit (named_cause "authentication_failed"); Emit generic_400_result ] with
-   | Some Runtime_claude_code.Authentication_failed -> ()
+   | Some Runtime_claude_turn.Authentication_failed -> ()
    | Some
-       ( Runtime_claude_code.Billing_error
-       | Runtime_claude_code.Oauth_org_not_allowed
-       | Runtime_claude_code.Rate_limit
-       | Runtime_claude_code.Other_api_error_cause )
+       ( Runtime_claude_turn.Billing_error
+       | Runtime_claude_turn.Oauth_org_not_allowed
+       | Runtime_claude_turn.Rate_limit
+       | Runtime_claude_turn.Other_api_error_cause )
    | None ->
      fail "the authentication_failed cause did not reach the terminal error");
   (match cause_of [ Emit (named_cause "billing_error"); Emit generic_400_result ] with
-   | Some Runtime_claude_code.Billing_error -> ()
+   | Some Runtime_claude_turn.Billing_error -> ()
    | Some
-       ( Runtime_claude_code.Authentication_failed
-       | Runtime_claude_code.Oauth_org_not_allowed
-       | Runtime_claude_code.Rate_limit
-       | Runtime_claude_code.Other_api_error_cause )
+       ( Runtime_claude_turn.Authentication_failed
+       | Runtime_claude_turn.Oauth_org_not_allowed
+       | Runtime_claude_turn.Rate_limit
+       | Runtime_claude_turn.Other_api_error_cause )
    | None ->
      fail "the billing_error cause did not reach the terminal error");
   (match cause_of [ Emit (named_cause "rate_limit"); Emit generic_400_result ] with
-   | Some Runtime_claude_code.Rate_limit -> ()
+   | Some Runtime_claude_turn.Rate_limit -> ()
    | Some
-       ( Runtime_claude_code.Authentication_failed
-       | Runtime_claude_code.Billing_error
-       | Runtime_claude_code.Oauth_org_not_allowed
-       | Runtime_claude_code.Other_api_error_cause )
+       ( Runtime_claude_turn.Authentication_failed
+       | Runtime_claude_turn.Billing_error
+       | Runtime_claude_turn.Oauth_org_not_allowed
+       | Runtime_claude_turn.Other_api_error_cause )
    | None ->
      fail "the rate_limit cause did not reach the terminal error");
   (match cause_of [ Emit api_error_assistant; Emit generic_400_result ] with
    | None -> ()
    | Some
-       ( Runtime_claude_code.Authentication_failed
-       | Runtime_claude_code.Billing_error
-       | Runtime_claude_code.Oauth_org_not_allowed
-       | Runtime_claude_code.Rate_limit
-       | Runtime_claude_code.Other_api_error_cause )
+       ( Runtime_claude_turn.Authentication_failed
+       | Runtime_claude_turn.Billing_error
+       | Runtime_claude_turn.Oauth_org_not_allowed
+       | Runtime_claude_turn.Rate_limit
+       | Runtime_claude_turn.Other_api_error_cause )
      -> fail "a diagnostic that named no cause produced one");
   match cause_of [ Emit (named_cause "authentication_failed"); Emit assistant; Emit generic_400_result ] with
   | None -> ()
   | Some
-      ( Runtime_claude_code.Authentication_failed
-      | Runtime_claude_code.Billing_error
-      | Runtime_claude_code.Oauth_org_not_allowed
-      | Runtime_claude_code.Rate_limit
-      | Runtime_claude_code.Other_api_error_cause )
+      ( Runtime_claude_turn.Authentication_failed
+      | Runtime_claude_turn.Billing_error
+      | Runtime_claude_turn.Oauth_org_not_allowed
+      | Runtime_claude_turn.Rate_limit
+      | Runtime_claude_turn.Other_api_error_cause )
     -> fail "a cause outlived the model response that followed it"
 ;;
 
@@ -2865,10 +2865,10 @@ let test_oauth_org_not_allowed_and_api_error_code () =
     with_fixture frames (fun path ->
       match run_fixture path with
       | Error
-          (Runtime_claude_code.Turn_failed_with_observation
-             { api_error_status; api_error_cause = Some Runtime_claude_code.Oauth_org_not_allowed; _ }) ->
+          (Runtime_claude_error.Turn_failed_with_observation
+             { api_error_status; api_error_cause = Some Runtime_claude_turn.Oauth_org_not_allowed; _ }) ->
         check (option int) (label ^ " status") (Some expected_status) api_error_status
-      | Error error -> failf "%s: unexpected error: %s" label (Runtime_claude_code.error_to_string error)
+      | Error error -> failf "%s: unexpected error: %s" label (Runtime_claude_error.error_to_string error)
       | Ok _ -> failf "%s: refused turn completed" label)
   in
   assert_oauth_org ~label:"subscription 403 envelope" ~expected_status:403
@@ -2879,24 +2879,24 @@ let test_oauth_org_not_allowed_and_api_error_code () =
     [ Emit api_error_assistant; Emit subscription_403_result ];
   (with_fixture [ Emit invalid_code_assistant; Emit generic_400_result ] (fun path ->
      match run_fixture path with
-     | Error (Runtime_claude_code.Protocol_error _) -> ()
+     | Error (Runtime_claude_error.Protocol_error _) -> ()
      | Error error ->
        failf "non-string api_error_code must fail protocol_error, got: %s"
-         (Runtime_claude_code.error_to_string error)
+         (Runtime_claude_error.error_to_string error)
      | Ok _ -> fail "non-string api_error_code completed"));
   with_fixture [ Emit billing_error_assistant; Emit billing_429_result ] (fun path ->
     match run_fixture path with
     | Error
-        (Runtime_claude_code.Turn_failed_with_observation
+        (Runtime_claude_error.Turn_failed_with_observation
            { api_error_status = Some 429
-           ; api_error_cause = Some Runtime_claude_code.Billing_error
+           ; api_error_cause = Some Runtime_claude_turn.Billing_error
            ; tool_effect_attempted = false
            ; response_emitted = false
            ; _
            }) -> ()
     | Error error ->
       failf "pre-effect billing_error 429 must preserve Turn_failed_with_observation, got: %s"
-        (Runtime_claude_code.error_to_string error)
+        (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "pre-effect billing_error 429 completed")
 ;;
 
@@ -2943,7 +2943,7 @@ let test_malformed_api_error_flag_fails_closed () =
               run_fixture ~on_stream_event:(fun event -> events := event :: !events) path
             with
             | Error
-                (Runtime_claude_code.Protocol_error
+                (Runtime_claude_error.Protocol_error
                    { stage = "assistant message"; detail }) ->
               check
                 string
@@ -2951,7 +2951,7 @@ let test_malformed_api_error_flag_fails_closed () =
                 "field \"is_api_error_message\" must be a boolean"
                 detail;
               check int "malformed frame emits nothing" 0 (List.length !events)
-            | Error error -> fail (Runtime_claude_code.error_to_string error)
+            | Error error -> fail (Runtime_claude_error.error_to_string error)
             | Ok _ -> fail "malformed diagnostic flag admitted"))
     [ `Null; `String "true"; `Int 1; `Assoc []; `List [] ]
 ;;
@@ -2970,7 +2970,7 @@ let test_valid_response_after_api_diagnostic () =
          ; Turn_finished { text = "MASC_CLAUDE_OK" }
          ] -> ()
        | _ -> fail "diagnostic started or polluted response stream")
-    | Error error -> fail (Runtime_claude_code.error_to_string error))
+    | Error error -> fail (Runtime_claude_error.error_to_string error))
 ;;
 
 let test_api_diagnostic_does_not_replace_measured_model_or_text () =
@@ -2984,7 +2984,7 @@ let test_api_diagnostic_does_not_replace_measured_model_or_text () =
        | Ok turn ->
          check string "measured model survives diagnostic" "claude-fixture" turn.model;
          check string "fallback contains only real text" "MASC_CLAUDE_OK" turn.text
-       | Error error -> fail (Runtime_claude_code.error_to_string error))
+       | Error error -> fail (Runtime_claude_error.error_to_string error))
 ;;
 
 let test_tool_call_before_turn_admission_is_rejected () =
@@ -2998,9 +2998,9 @@ let test_tool_call_before_turn_admission_is_rejected () =
     []
     (fun path ->
       match run_fixture ~dynamic_tools:[ probe_tool call_count ] path with
-      | Error (Runtime_claude_code.Protocol_error { stage = "MCP tools/call"; _ }) ->
+      | Error (Runtime_claude_error.Protocol_error { stage = "MCP tools/call"; _ }) ->
         check int "tool effect count" 0 !call_count
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ -> fail "tool call ran before durable turn admission")
 ;;
 
@@ -3014,12 +3014,12 @@ let test_post_effect_response_failure_requires_recovery () =
     (fun path ->
       match run_fixture ~dynamic_tools:[ probe_tool call_count ] path with
       | Error
-          (Runtime_claude_code.Turn_transport_interrupted
+          (Runtime_claude_error.Turn_transport_interrupted
             { stage = "control success response"
             ; tool_effect_attempted = true
             ; _
             }) -> check int "tool effect count" 1 !call_count
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ -> fail "post-effect response failure completed the turn")
 ;;
 
@@ -3035,10 +3035,10 @@ let test_context_overflow_after_tool_records_effect () =
     (fun path ->
       match run_fixture ~dynamic_tools:[ probe_tool call_count ] path with
       | Error
-          (Runtime_claude_code.Context_window_exceeded
+          (Runtime_claude_error.Context_window_exceeded
             { tool_effect_attempted = true; response_emitted = false; _ }) ->
         check int "tool effect count" 1 !call_count
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ -> fail "post-effect context overflow completed the turn")
 ;;
 
@@ -3046,10 +3046,10 @@ let test_context_overflow_after_response_records_activity () =
   with_fixture [ Emit assistant; Emit prompt_too_long_result ] (fun path ->
     match run_fixture path with
     | Error
-        (Runtime_claude_code.Context_window_exceeded
+        (Runtime_claude_error.Context_window_exceeded
           { tool_effect_attempted = false; response_emitted = true; _ }) ->
       ()
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "post-response context overflow completed the turn")
 ;;
 
@@ -3062,7 +3062,7 @@ let test_context_overflow_after_empty_assistant_remains_retry_safe () =
         path
     with
     | Error
-        (Runtime_claude_code.Context_window_exceeded
+        (Runtime_claude_error.Context_window_exceeded
           { tool_effect_attempted = false; response_emitted = false; _ }) ->
       (match List.rev !events with
        | [ Turn_started
@@ -3071,7 +3071,7 @@ let test_context_overflow_after_empty_assistant_remains_retry_safe () =
          ] ->
          ()
        | _ -> fail "retry-safe overflow left the first stream unbalanced")
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "empty assistant frame made context overflow complete")
 ;;
 
@@ -3081,7 +3081,7 @@ let test_context_overflow_after_empty_assistant_remains_retry_safe () =
    [maxResultSizeChars]; a tool with neither is sent with no [_meta]. *)
 let test_dynamic_tool_meta_follows_declared_loading () =
   let declare ?(result_bound = Runtime_official_client_tool.Unbounded) loading name
-    : Runtime_claude_code.dynamic_tool
+    : Runtime_claude_turn.dynamic_tool
     =
     { name
     ; description = "Return a deterministic fixture marker"
@@ -3096,7 +3096,7 @@ let test_dynamic_tool_meta_follows_declared_loading () =
     }
   in
   let meta tool =
-    Runtime_claude_code.dynamic_tool_spec tool |> Yojson.Safe.Util.member "_meta"
+    Runtime_claude_tool_calls.dynamic_tool_spec tool |> Yojson.Safe.Util.member "_meta"
   in
   let upfront = meta (declare Runtime_official_client_tool.Upfront "masc_upfront") in
   let on_demand = meta (declare Runtime_official_client_tool.On_demand "masc_on_demand") in
@@ -3165,7 +3165,7 @@ let test_tool_result_inline_ceiling_is_lane_specific () =
 
 let test_dynamic_tool_abort_stops_the_provider_loop () =
   let response_writes = ref 0 in
-  let tool : Runtime_claude_code.dynamic_tool =
+  let tool : Runtime_claude_turn.dynamic_tool =
     { name = "masc_probe"
     ; description = "Abort the provider loop"
     ; input_schema = `Assoc [ "type", `String "object" ]
@@ -3195,11 +3195,11 @@ let test_dynamic_tool_abort_stops_the_provider_loop () =
     (fun path ->
       match run_fixture ~dynamic_tools:[ tool ] path with
       | Error
-          (Runtime_claude_code.Stopped_by_host
+          (Runtime_claude_error.Stopped_by_host
             { stop = Terminal_tool_boundary { tool_name; _ }; _ }) ->
         check int "host stop follows complete response write" 1 !response_writes;
         check string "tool" "masc_probe" tool_name
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ -> fail "dynamic tool abort did not stop the Claude turn")
 ;;
 
@@ -3209,7 +3209,7 @@ let test_dynamic_tool_abort_stops_the_provider_loop () =
    The newest counted frame is the id-less one; the sibling that repeats
    msg-usage-a is dropped, so it can never become "newest". *)
 let test_host_stop_carries_the_newest_request_input () =
-  let tool : Runtime_claude_code.dynamic_tool =
+  let tool : Runtime_claude_turn.dynamic_tool =
     { name = "masc_probe"
     ; description = "Abort the provider loop"
     ; input_schema = `Assoc [ "type", `String "object" ]
@@ -3245,15 +3245,15 @@ let test_host_stop_carries_the_newest_request_input () =
     (fun path ->
       match run_fixture ~dynamic_tools:[ tool ] path with
       | Error
-          (Runtime_claude_code.Stopped_by_host { latest_request_input = Some input; _ }) ->
+          (Runtime_claude_error.Stopped_by_host { latest_request_input = Some input; _ }) ->
         check int "the newest frame's input, not the turn's sum" 1
           input.input_tokens;
         check int "its cache read, not an earlier frame's" 0
           input.cache_read_input_tokens;
         check int "absent cache creation is 0" 0 input.cache_creation_input_tokens
-      | Error (Runtime_claude_code.Stopped_by_host { latest_request_input = None; _ }) ->
+      | Error (Runtime_claude_error.Stopped_by_host { latest_request_input = None; _ }) ->
         fail "host stop dropped the newest request input"
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ -> fail "dynamic tool abort did not stop the Claude turn")
 ;;
 
@@ -3262,7 +3262,7 @@ let test_dynamic_tool_callback ?worker_pool ?(content = "MASC_TOOL_RESULT")
   let response_writes = ref 0 in
   let observed_call_id = ref None in
   let observed_input = ref `Null in
-  let tool : Runtime_claude_code.dynamic_tool =
+  let tool : Runtime_claude_turn.dynamic_tool =
     { name = "masc_probe"
     ; description = "Return a fixture marker"
     ; input_schema =
@@ -3294,7 +3294,7 @@ let test_dynamic_tool_callback ?worker_pool ?(content = "MASC_TOOL_RESULT")
     ]
     (fun path ->
       match run_fixture ?worker_pool ~dynamic_tools:[ tool ] path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok turn ->
         check int "only the exact projectable response records its complete write" expected_writes !response_writes;
         check int "measured calls" 1 turn.dynamic_tool_calls;
@@ -3355,7 +3355,7 @@ let test_partial_text_streams_before_complete_block () =
      Emit (partial {|{"type":"message_stop"}|}); Emit {|{"type":"result","subtype":"success","is_error":false,"session_id":"__SESSION__","uuid":"turn-fixture-1","result":"MASC_CLAUDE_ OK","api_error_status":null}|}]
     (fun path ->
       match run_fixture ~on_stream_event:(fun event -> events := event :: !events) path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ ->
         match List.rev !events with
         | [Turn_started {turn_id="msg-partial"; model="claude-fixture"};
@@ -3382,10 +3382,10 @@ let test_partial_thinking_preserves_complete_suffix () =
      Emit assistant; Emit result]
     (fun path ->
       match run_fixture ~on_stream_event:(fun event -> events := event :: !events) path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ ->
           let thinking = List.rev !events |> List.filter_map (function
-            | Runtime_claude_code.Thinking_delta {message_id; text; _} -> Some (message_id, text)
+            | Runtime_claude_stream_event.Thinking_delta {message_id; text; _} -> Some (message_id, text)
             | _ -> None) in
           check (list (pair (option string) string)) "only missing thinking suffix follows the delta"
             [Some "msg-thinking", "Inspect "; Some "msg-thinking", "the state"] thinking)
@@ -3400,8 +3400,8 @@ let test_partial_thinking_rejects_text_block () =
      Emit (frame {|{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"wrong channel"}}|});
      Emit assistant; Emit result]
     (fun path -> match run_fixture path with
-      | Error (Runtime_claude_code.Protocol_error _) -> ()
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error (Runtime_claude_error.Protocol_error _) -> ()
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ -> fail "thinking was accepted into an assistant text block")
 ;;
 
@@ -3414,8 +3414,8 @@ let test_partial_delta_after_stop_is_rejected () =
     Emit (frame {|{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"late"}}|});
     Emit assistant; Emit result]
     (fun path -> match run_fixture path with
-      | Error (Runtime_claude_code.Protocol_error _) -> ()
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error (Runtime_claude_error.Protocol_error _) -> ()
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ -> fail "a closed partial block accepted a provider delta")
 ;;
 
@@ -3458,16 +3458,16 @@ let test_four_partial_messages_preserve_all_blocks () =
     with_fixture (List.map (fun json -> Emit json) (n @ n1 @ n2 @ n3 @ late @ [result]))
       (fun path ->
         match run_fixture ~on_stream_event:(fun event -> events := event :: !events) path with
-        | Error error -> fail (Runtime_claude_code.error_to_string error)
+        | Error error -> fail (Runtime_claude_error.error_to_string error)
         | Ok _ ->
             let n1_stops = List.rev !events |> List.filter_map (function
-              | Runtime_claude_code.Content_block_stopped
+              | Runtime_claude_stream_event.Content_block_stopped
                   {block=Partial_block {message_id="n+1"; index}; channel=Text_content} -> Some index
               | _ -> None) in
             check (list int) "empty envelope cannot consume the next nonempty partial block"
               [0; 1] n1_stops;
             let pieces = List.rev !events |> List.filter_map (function
-              | Runtime_claude_code.Text_delta {message_id; text; _} -> Some (message_id, text)
+              | Runtime_claude_stream_event.Text_delta {message_id; text; _} -> Some (message_id, text)
               | _ -> None) in
             check (list (pair (option string) string)) "four messages retain each partial block once"
               [Some "n", "A"; Some "n+1", "B"; Some "n+2", "C";
@@ -3476,7 +3476,7 @@ let test_four_partial_messages_preserve_all_blocks () =
 
 let test_stream_events_preserve_text_and_tool_identity () =
   let events = ref [] in
-  let tool : Runtime_claude_code.dynamic_tool =
+  let tool : Runtime_claude_turn.dynamic_tool =
     { name = "masc_probe"
     ; description = "Return a fixture marker"
     ; input_schema = `Assoc [ "type", `String "object" ]
@@ -3504,7 +3504,7 @@ let test_stream_events_preserve_text_and_tool_identity () =
           ~on_stream_event:(fun event -> events := event :: !events)
           path
       with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ ->
         match List.rev !events with
         | [ Turn_started { turn_id = "assistant-fixture-1"; model = "claude-fixture" }
@@ -3536,7 +3536,7 @@ let test_stream_events_preserve_native_tool_origin () =
           ~on_stream_event:(fun event -> events := event :: !events)
           path
       with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok turn ->
         check int "no MASC dynamic calls" 0 turn.dynamic_tool_calls;
         match List.rev !events with
@@ -3587,7 +3587,7 @@ let test_mcp_notification_is_acknowledged_on_the_control_channel () =
     ]
     (fun path ->
       match run_fixture path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok turn -> check string "text" "MASC_CLAUDE_OK" turn.text)
 ;;
 
@@ -3952,8 +3952,8 @@ let test_shared_mcp_protocol_is_negotiated () =
 let test_malformed_json_fails_closed () =
   with_fixture [ Emit "not-json" ] (fun path ->
     match run_fixture path with
-    | Error (Runtime_claude_code.Protocol_error _) -> ()
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error (Runtime_claude_error.Protocol_error _) -> ()
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "malformed stream JSON was admitted")
 ;;
 
@@ -3964,8 +3964,8 @@ let test_duplicate_keys_fail_closed () =
   List.iter (fun frame ->
     with_fixture [ Emit frame ] (fun path ->
       match run_fixture path with
-      | Error (Runtime_claude_code.Protocol_error _) -> ()
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error (Runtime_claude_error.Protocol_error _) -> ()
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ -> fail "duplicate stream JSON key was admitted"))
     [ duplicate
     ; {|{"type":"system","subtype":"task_started","subtype":"init","session_id":"__SESSION__","uuid":"mixed-root"}|}
@@ -3979,8 +3979,8 @@ let test_unsupported_control_request_fails_closed () =
   in
   with_fixture [ Emit request ] (fun path ->
     match run_fixture path with
-    | Error (Runtime_claude_code.Unsupported_control_request "can_use_tool") -> ()
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error (Runtime_claude_error.Unsupported_control_request "can_use_tool") -> ()
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "unsupported permission request was admitted")
 ;;
 
@@ -3990,8 +3990,8 @@ let test_unknown_stream_type_fails_closed () =
   in
   with_fixture [ Emit unknown ] (fun path ->
     match run_fixture ~admission_timeout_s:window_outlasting_process_start_s path with
-    | Error (Runtime_claude_code.Protocol_error _) -> ()
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error (Runtime_claude_error.Protocol_error _) -> ()
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "unknown stream type was silently ignored")
 ;;
 
@@ -4034,17 +4034,17 @@ let test_root_heartbeat_owns_only_current_call () =
        Emit native_tool_assistant; Emit (heartbeat_frame ~uuid:"replayed-start" ());
        Emit assistant; Emit result])
     (fun path -> match run_fixture ~on_stream_event:(fun event -> seen := event :: !seen) path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ ->
         let reports = List.rev !seen |> List.filter_map (function
-          | Runtime_claude_code.Native_tool_progress {identity=Call_id id;progress=Heartbeat_reported {elapsed_seconds}} -> Some (id,elapsed_seconds)
+          | Runtime_claude_stream_event.Native_tool_progress {identity=Call_id id;progress=Heartbeat_reported {elapsed_seconds}} -> Some (id,elapsed_seconds)
           | _ -> None) in
         check (list (pair string int)) "UUID replay and scope validation retain only exact root facts"
           ["native-call-1",30;"native-call-1",3] reports;
         check int "active and completed replays emit only one native start" 1
-          (List.length (List.filter (function Runtime_claude_code.Native_tool_started _ -> true | _ -> false) !seen));
+          (List.length (List.filter (function Runtime_claude_stream_event.Native_tool_started _ -> true | _ -> false) !seen));
         check int "active replay keeps the real completion observable exactly once" 1
-          (List.length (List.filter (function Runtime_claude_code.Native_tool_finished _ -> true | _ -> false) !seen)))
+          (List.length (List.filter (function Runtime_claude_stream_event.Native_tool_finished _ -> true | _ -> false) !seen)))
 ;;
 
 let test_distinct_native_calls_are_not_replay () =
@@ -4064,10 +4064,10 @@ let test_distinct_native_calls_are_not_replay () =
   with_fixture [Emit native_tool_assistant; Emit native_tool_assistant;
     Emit second; Emit second; Emit assistant; Emit result]
     (fun path -> match run_fixture ~on_stream_event:(fun event -> seen := event :: !seen) path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ ->
           let calls = List.rev !seen |> List.filter_map (function
-            | Runtime_claude_code.Native_tool_started observation -> Runtime_native_tools.call_id observation
+            | Runtime_claude_stream_event.Native_tool_started observation -> Runtime_native_tools.call_id observation
             | _ -> None) in
           check (list string) "equal tool/input with distinct occurrence emits both starts"
             ["native-call-1"; "native-call-2"] calls)
@@ -4077,8 +4077,8 @@ let test_heartbeat_exception_cannot_relax_auth_json () =
   with_fixture
     ~auth_json:{|{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","type":"tool_progress","heartbeat":true,"loggedIn":false}|}
     [] (fun path -> match run_fixture path with
-      | Error (Runtime_claude_code.Protocol_error _) -> ()
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error (Runtime_claude_error.Protocol_error _) -> ()
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ -> fail "stream heartbeat exception admitted ambiguous authentication")
 ;;
 
@@ -4101,8 +4101,8 @@ let test_agent_retry_observation_exception_is_narrow () =
     let malformed = Yojson.Safe.to_string (`Assoc (extra @ fields)) in
     with_fixture [Emit malformed;Emit assistant;Emit result] (fun path ->
       match run_fixture ~native:Runtime_native_tools.Native_full path with
-      | Error (Runtime_claude_code.Protocol_error _) -> ()
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error (Runtime_claude_error.Protocol_error _) -> ()
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ -> fail "retry exception admitted an unrelated ambiguous envelope"))
     [["type",`String "tool_progress"];
      ["heartbeat",`Bool false;"tool_name",`String "Agent"];
@@ -4110,8 +4110,8 @@ let test_agent_retry_observation_exception_is_narrow () =
   let auth_json = Yojson.Safe.to_string (`Assoc
     (("loggedIn",`Bool true)::("loggedIn",`Bool false)::fields)) in
   with_fixture ~auth_json [] (fun path -> match run_fixture path with
-    | Error (Runtime_claude_code.Protocol_error _) -> ()
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error (Runtime_claude_error.Protocol_error _) -> ()
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok _ -> fail "retry exception admitted ambiguous authentication")
 ;;
 
@@ -4154,10 +4154,10 @@ let test_agent_retry_identity_clear_and_uuid_interleaving () =
   with_fixture (List.map (fun frame -> Emit frame) frames) (fun path ->
     match run_fixture ~native:Runtime_native_tools.Native_full
         ~on_stream_event:(function
-          | Runtime_claude_code.Native_tool_progress {identity=Call_id "parent-agent";progress} ->
+          | Runtime_claude_stream_event.Native_tool_progress {identity=Call_id "parent-agent";progress} ->
               reports := progress :: !reports
           | _ -> ()) path with
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok turn ->
         check string "malformed retry observations leave the healthy turn intact" "MASC_CLAUDE_OK" turn.text;
         let labels = List.rev !reports |> List.map (function
@@ -4184,9 +4184,9 @@ let test_agent_retry_requires_root_native_full () =
       [Emit (agent_retry_frame ~parent ());Emit (agent_retry_frame ~parent ~uuid:"clear" ~clear:true ());
        Emit assistant;Emit result]) (fun path ->
         match run_fixture ~native ~on_stream_event:(function
-          | Runtime_claude_code.Native_tool_progress progress -> reports := progress.progress :: !reports
+          | Runtime_claude_stream_event.Native_tool_progress progress -> reports := progress.progress :: !reports
           | _ -> ()) path with
-        | Error error -> fail (Runtime_claude_code.error_to_string error)
+        | Error error -> fail (Runtime_claude_error.error_to_string error)
         | Ok _ -> check bool "unowned Agent retry cannot update observations" true (!reports=[])))
     [Runtime_native_tools.Native_read,[parent_tool_assistant],"parent-agent";
      Native_none,[parent_tool_assistant],"parent-agent";
@@ -4200,9 +4200,9 @@ let test_child_heartbeat_and_unknown_result_scope_are_unowned () =
     let reports = ref [] in
     with_fixture (frames @ [Emit assistant;Emit result]) (fun path ->
       match run_fixture ~on_stream_event:(function
-        | Runtime_claude_code.Native_tool_progress report -> reports := report.progress :: !reports
+        | Runtime_claude_stream_event.Native_tool_progress report -> reports := report.progress :: !reports
         | _ -> ()) path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ -> check int "unowned progress neither publishes nor fails the turn" 0 (List.length !reports)))
     [[Emit child_tool_assistant; Emit (heartbeat_frame ~parent:"child-read" ~tool_name:"Read" ())];
      [Emit native_tool_assistant;
@@ -4252,7 +4252,7 @@ let agent_launch_result call_id = replace_wire_field "message"
 ;;
 
 let task_observations events = List.filter_map (function
-  | Runtime_claude_code.Native_task_observed observation -> Some observation | _ -> None) events
+  | Runtime_claude_stream_event.Native_task_observed observation -> Some observation | _ -> None) events
 ;;
 
 let test_child_parent_witness_uses_original_native_occurrence () =
@@ -4275,7 +4275,7 @@ let test_child_parent_witness_uses_original_native_occurrence () =
   let on_stream_event event =
     events := event :: !events;
     match event with
-    | Runtime_claude_code.Child_content_observed
+    | Runtime_claude_stream_event.Child_content_observed
         {invocation=_;observation_id=_;parent_tool_use_id;parent_occurrence;message_id;model;block;channel;text} ->
         bodies := (parent_tool_use_id,message_id,model,block,channel,text,parent_occurrence,
           List.length (task_observations !events)) :: !bodies
@@ -4289,7 +4289,7 @@ let test_child_parent_witness_uses_original_native_occurrence () =
      Emit reused_parent; Emit (child "ambiguous-parent"); Emit terminal]
     (fun path ->
       match run_fixture ~native:Runtime_native_tools.Native_full ~on_stream_event path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok turn ->
           check string "child body still cannot supply root reply" "" turn.text;
           (* Assert outside the callback: runtime observers deliberately log
@@ -4299,7 +4299,7 @@ let test_child_parent_witness_uses_original_native_occurrence () =
             check (option string) "supplied message remains literal" (Some "child-witness-message") message;
             check string "reported child model" "child-model" model;
             match block with
-            | Runtime_claude_code.Assistant_block {uuid;ordinal} ->
+            | Runtime_claude_stream_event.Assistant_block {uuid;ordinal} ->
                 if uuid="before-task" then
                   check int "parent witness does not mint a task observation" 0 task_count;
                 (uuid,ordinal,channel,text,parent)
@@ -4310,7 +4310,7 @@ let test_child_parent_witness_uses_original_native_occurrence () =
             (List.map (fun (uuid,_,_,_,_) -> uuid) bodies);
           List.iter (fun (uuid,ordinal,channel,text,parent) ->
             (match channel with
-             | Runtime_claude_code.Text_content ->
+             | Runtime_claude_stream_event.Text_content ->
                  check int "original child wire ordinal" 1 ordinal;
                  check string "child text preserved" "CHILD_ONLY" text
              | Thinking_content ->
@@ -4320,7 +4320,7 @@ let test_child_parent_witness_uses_original_native_occurrence () =
               check bool "unknown or conflicted parent stays unknown" true (Option.is_none parent)
             else match parent with
               | None -> fail "known open/returned root Agent lost original occurrence"
-              | Some (parent : Runtime_claude_code.native_agent_parent_witness) ->
+              | Some (parent : Runtime_claude_native_work.native_agent_parent_witness) ->
                   check string "witness uses admitted session" turn.session_id parent.invocation.session_id;
                   check string "witness uses original literal call" "parent-agent" parent.call_id;
                   check string "old witness survives later ID conflict without mutation"
@@ -4352,10 +4352,10 @@ let test_child_parent_witness_refuses_unowned_native_parents () =
     with_fixture [Emit empty_assistant; Emit parent; Emit child_body_assistant; Emit result]
       (fun path ->
         match run_fixture ~native ~dynamic_tools ~on_stream_event:(function
-          | Runtime_claude_code.Child_content_observed {parent_occurrence;_} ->
+          | Runtime_claude_stream_event.Child_content_observed {parent_occurrence;_} ->
               bodies := parent_occurrence :: !bodies
           | _ -> ()) path with
-        | Error error -> fail (Runtime_claude_code.error_to_string error)
+        | Error error -> fail (Runtime_claude_error.error_to_string error)
         | Ok _ ->
             check int "unowned body provenance is retained" 3 (List.length !bodies);
             check bool "unowned parent cannot mint a private witness" true
@@ -4402,33 +4402,33 @@ let test_tasks_survive_native_return_without_changing_root_response () =
     Emit assistant;Emit result_with_usage]
     (fun path -> match run_fixture ~native:Runtime_native_tools.Native_full
         ~on_stream_event:(fun event -> events := event :: !events) path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok turn ->
           check string "task metadata cannot replace root body" "MASC_CLAUDE_OK" turn.text;
           check string "task counters cannot change measured root model" "claude-fixture" turn.model;
           check (option int) "task usage never replaces root result usage" (Some 123456)
-            (Option.map (fun (u:Runtime_claude_code.turn_usage) -> u.input_tokens) turn.usage.turn_total);
+            (Option.map (fun (u:Runtime_claude_turn.turn_usage) -> u.input_tokens) turn.usage.turn_total);
           let observations = task_observations (List.rev !events) in
           check (list bool) "terminal boundary belongs to each task, not its parent call"
             [false;false;false;false;false;true;true;true;true]
-            (List.map (fun (o:Runtime_claude_code.native_task_observation) ->
+            (List.map (fun (o:Runtime_claude_native_work.native_task_observation) ->
               o.boundary=Task_terminal_observed) observations);
           check (list string) "exact edge order despite native return and task interleaving"
             ["start-one";"start-two";"progress-one";"background-two";"progress-decrease";
              "state-one";"terminal-one";"terminal-metadata";"terminal-two"]
-            (List.map (fun (o:Runtime_claude_code.native_task_observation) -> o.uuid) observations);
-          List.iter (fun (o:Runtime_claude_code.native_task_observation) ->
+            (List.map (fun (o:Runtime_claude_native_work.native_task_observation) -> o.uuid) observations);
+          List.iter (fun (o:Runtime_claude_native_work.native_task_observation) ->
             check string "owner is original root envelope" "parent-assistant" o.owner.call_envelope_uuid;
             check int "parallel Agent calls retain their own ordinal"
               (if o.owner.call_id="parent-agent" then 1 else 2) o.owner.call_ordinal;
             check string "observed session is actual runtime session" turn.session_id o.owner.invocation.session_id) observations;
-          let counts = List.filter_map (fun (o:Runtime_claude_code.native_task_observation) ->
+          let counts = List.filter_map (fun (o:Runtime_claude_native_work.native_task_observation) ->
             match o.event with Task_progress_reported {usage;_} -> Some usage.total_tokens | _ -> None) observations in
           check (list int) "safe numeric floats and decreasing task counts remain observations" [30;3] counts;
           check int "only the two native results finish native calls" 2
-            (List.length (List.filter (function Runtime_claude_code.Native_tool_finished _ -> true | _ -> false) !events));
+            (List.length (List.filter (function Runtime_claude_stream_event.Native_tool_finished _ -> true | _ -> false) !events));
           check int "only the root result ends the turn" 1
-            (List.length (List.filter (function Runtime_claude_code.Turn_finished _ -> true | _ -> false) !events)))
+            (List.length (List.filter (function Runtime_claude_stream_event.Turn_finished _ -> true | _ -> false) !events)))
 ;;
 
 let test_task_run_order_replays_and_cross_kind_uuid () =
@@ -4454,14 +4454,14 @@ let test_task_run_order_replays_and_cross_kind_uuid () =
      assistant;result]) (fun path ->
       match run_fixture ~native:Runtime_native_tools.Native_full
         ~on_stream_event:(fun event -> events := event :: !events) path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ ->
           check (list (pair string string)) "only registered exact runs and fresh cross-kind UUIDs publish"
             ["start","alpha";"terminal-alpha","alpha";"new-run","omega";
              "live-progress","omega";"terminal-omega","omega";"terminal-again","omega"]
-            (task_observations (List.rev !events) |> List.map (fun (o:Runtime_claude_code.native_task_observation) -> o.uuid,o.owner.run_id));
+            (task_observations (List.rev !events) |> List.map (fun (o:Runtime_claude_native_work.native_task_observation) -> o.uuid,o.owner.run_id));
           check int "task UUID cannot be reused as retry or heartbeat" 2
-            (List.length (List.filter (function Runtime_claude_code.Native_tool_progress _ -> true | _ -> false) !events)))
+            (List.length (List.filter (function Runtime_claude_stream_event.Native_tool_progress _ -> true | _ -> false) !events)))
 ;;
 
 let test_task_registration_rejects_unowned_and_malformed_frames () =
@@ -4473,7 +4473,7 @@ let test_task_registration_rejects_unowned_and_malformed_frames () =
     let seen = ref [] in
     with_fixture (List.map (fun x -> Emit x) (frames @ [assistant;result])) (fun path ->
       match run_fixture ~native ~on_stream_event:(fun event -> seen := event :: !seen) path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ -> check int "unowned task never acquires a later root call" 0
           (List.length (task_observations !seen))))
     [Runtime_native_tools.Native_read,[parent_tool_assistant;start];
@@ -4499,12 +4499,12 @@ let test_task_registration_rejects_unowned_and_malformed_frames () =
      assistant;result]) (fun path ->
       match run_fixture ~native:Runtime_native_tools.Native_full
         ~on_stream_event:(fun event -> events := event :: !events) path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok turn ->
           check string "malformed task telemetry cannot terminate a healthy turn" "MASC_CLAUDE_OK" turn.text;
           check (list string) "malformed/foreign UUIDs do not poison the corrected task"
             ["valid";"good-number"] (task_observations (List.rev !events)
-              |> List.map (fun (o:Runtime_claude_code.native_task_observation) -> o.uuid)))
+              |> List.map (fun (o:Runtime_claude_native_work.native_task_observation) -> o.uuid)))
 ;;
 
 let test_task_telemetry_identity_and_counter_validation () =
@@ -4521,12 +4521,12 @@ let test_task_telemetry_identity_and_counter_validation () =
     with_fixture (List.map (fun frame -> Emit frame) (frames @ [assistant;result])) (fun path ->
       match run_fixture ~native:Runtime_native_tools.Native_full
         ~on_stream_event:(fun event -> events := event :: !events) path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok turn ->
           check string "malformed task does not fail root turn" "MASC_CLAUDE_OK" turn.text;
           check (list string) "only corrected telemetry publishes" expected
             (task_observations (List.rev !events) |> List.map
-              (fun (o:Runtime_claude_code.native_task_observation) -> o.uuid))) in
+              (fun (o:Runtime_claude_native_work.native_task_observation) -> o.uuid))) in
   List.iter (fun malformed ->
     check_frames [parent_tool_assistant;malformed] [];
     check_frames [parent_tool_assistant;malformed;start] ["valid-start"])
@@ -4572,14 +4572,14 @@ let test_task_clock_values_and_replay () =
        @ [assistant;result_with_usage])) (fun path ->
       match run_fixture ~native:Runtime_native_tools.Native_full
         ~on_stream_event:(fun event -> events := event :: !events) path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok turn ->
           check string "task clocks preserve root body" "MASC_CLAUDE_OK" turn.text;
           check string "task clocks preserve root model" "claude-fixture" turn.model;
           check (option int) "task clocks preserve root usage" (Some 123456)
-            (Option.map (fun (u:Runtime_claude_code.turn_usage) -> u.input_tokens) turn.usage.turn_total);
+            (Option.map (fun (u:Runtime_claude_turn.turn_usage) -> u.input_tokens) turn.usage.turn_total);
           let actual = task_observations (List.rev !events) |> List.map
-            (fun (o:Runtime_claude_code.native_task_observation) ->
+            (fun (o:Runtime_claude_native_work.native_task_observation) ->
               check string "clock keeps original native owner" "parent-agent" o.owner.call_id;
               check string "clock keeps original envelope" "parent-assistant" o.owner.call_envelope_uuid;
               let value = match o.event with
@@ -4595,9 +4595,9 @@ let test_task_clock_values_and_replay () =
           check (list (pair string (pair (option int) bool)))
             "exact signed clock facts, replay and task boundary" expected actual;
           check int "tasks do not reopen or finish the native call" 1
-            (List.length (List.filter (function Runtime_claude_code.Native_tool_finished _ -> true | _ -> false) !events));
+            (List.length (List.filter (function Runtime_claude_stream_event.Native_tool_finished _ -> true | _ -> false) !events));
           check int "only root result finishes the turn" 1
-            (List.length (List.filter (function Runtime_claude_code.Turn_finished _ -> true | _ -> false) !events))) in
+            (List.length (List.filter (function Runtime_claude_stream_event.Turn_finished _ -> true | _ -> false) !events))) in
   let cases = [`Int (-1),-1;`Float (-1.),-1;`Int 0,0;`Int 17,17;
     `Int (-9_007_199_254_740_991),-9_007_199_254_740_991;
     `Float (-9_007_199_254_740_991.),-9_007_199_254_740_991;
@@ -4631,12 +4631,12 @@ let test_task_clock_values_and_replay () =
 let test_tool_progress_keeps_stream_open () =
   with_fixture [ Emit tool_progress; Emit assistant; Emit result ] (fun path ->
     match run_fixture ~admission_timeout_s:window_outlasting_process_start_s path with
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok turn -> check string "text" "MASC_CLAUDE_OK" turn.text)
 ;;
 
 let test_dynamic_tool_tokenizer_chars_are_validated () =
-  let tool : Runtime_claude_code.dynamic_tool =
+  let tool : Runtime_claude_turn.dynamic_tool =
     { name = "bad,tool"
     ; description = "invalid fixture"
     ; input_schema = `Assoc []
@@ -4649,7 +4649,7 @@ let test_dynamic_tool_tokenizer_chars_are_validated () =
           { success = true; content = "unused"; content_blocks = None; abort_turn = None; on_response_sent = None })
     }
   in
-  let config = Runtime_claude_code.default_config ~cwd:"/tmp" in
+  let config = Runtime_claude_command.default_config ~cwd:"/tmp" in
   match
     Runtime_claude_code.validate_turn
       ~dynamic_tools:[ tool ]
@@ -4657,8 +4657,8 @@ let test_dynamic_tool_tokenizer_chars_are_validated () =
       ~prompt:"fixture"
       ~images:[]
   with
-  | Error (Runtime_claude_code.Invalid_config _) -> ()
-  | Error error -> fail (Runtime_claude_code.error_to_string error)
+  | Error (Runtime_claude_error.Invalid_config _) -> ()
+  | Error error -> fail (Runtime_claude_error.error_to_string error)
   | Ok () -> fail "allowedTools delimiter was admitted in a tool name"
 ;;
 
@@ -4693,7 +4693,7 @@ let run_input_success steps =
   let observations = ref [] in
   with_fixture (Bind_input_uuid :: steps) (fun path ->
     match run_fixture ~on_input_observation:(fun value -> observations := value :: !observations) path with
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok turn -> check string "single-shot authored body unchanged" "MASC_CLAUDE_OK" turn.text);
   let observations = List.rev !observations in
   (match observations with
@@ -4719,14 +4719,14 @@ let capture_native_invocation_proof ?(conflicting_parent=false) ~session_id ~tas
         (task_progress_payload (`Int 7))); Emit result])
     (fun path ->
       match run_fixture ~native:Runtime_native_tools.Native_full
-        ~session_mode:(Runtime_claude_code.Resume {session_id})
+        ~session_mode:(Runtime_claude_turn.Resume {session_id})
         ~on_input_observation:(fun observation -> inputs:=observation :: !inputs)
         ~on_stream_event:(function
-          | Runtime_claude_code.Child_content_observed {parent_occurrence=Some parent;_} ->
+          | Runtime_claude_stream_event.Child_content_observed {parent_occurrence=Some parent;_} ->
               parents:=parent :: !parents
           | Native_task_observed observation -> tasks:=observation :: !tasks
           | _ -> ()) path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok turn -> check string "root body remains authored root result" "MASC_CLAUDE_OK" turn.text);
   let inputs=List.rev !inputs in
   let prepared=List.find (fun (o:Input_evidence.observation) ->
@@ -4734,9 +4734,9 @@ let capture_native_invocation_proof ?(conflicting_parent=false) ~session_id ~tas
   let parents=List.rev !parents and tasks=List.rev !tasks in
   check int "actual child callbacks supply every body witness" 3 (List.length parents);
   check int "actual task callbacks supply registration and progress" 2 (List.length tasks);
-  List.iter (fun (parent:Runtime_claude_code.native_agent_parent_witness) ->
+  List.iter (fun (parent:Runtime_claude_native_work.native_agent_parent_witness) ->
     check bool "parent refers to actual Prepared ticket object" true (parent.invocation==prepared.ticket)) parents;
-  List.iter (fun (task:Runtime_claude_code.native_task_observation) ->
+  List.iter (fun (task:Runtime_claude_native_work.native_task_observation) ->
     check bool "task refers to same actual invocation ticket object" true
       (task.owner.invocation==prepared.ticket)) tasks;
   prepared,inputs,List.hd parents,List.hd tasks,List.nth tasks 1
@@ -4929,30 +4929,30 @@ let test_complete_child_binding_preserves_actual_invocation_provenance () =
       (if unknown_before_parent then [Emit child] else []) @ parent @
       [Emit child;Emit assistant;Emit result]) (fun path ->
         match run_fixture ~native:Runtime_native_tools.Native_full
-          ~session_mode:(Runtime_claude_code.Resume
+          ~session_mode:(Runtime_claude_turn.Resume
             {session_id})
           ~on_input_observation:(fun value -> inputs:=value :: !inputs)
           ~on_stream_event:(function
-            | Runtime_claude_code.Child_content_observed content -> contents:=content :: !contents
+            | Runtime_claude_stream_event.Child_content_observed content -> contents:=content :: !contents
             | _ -> ()) path with
-        | Error error -> fail (Runtime_claude_code.error_to_string error)
+        | Error error -> fail (Runtime_claude_error.error_to_string error)
         | Ok turn -> check string "actual child capture leaves root reply intact" "MASC_CLAUDE_OK" turn.text);
     let inputs=List.rev !inputs and contents=List.rev !contents in
     let prepared=List.find (fun (o:Input_evidence.observation) ->
       o.frame=None && o.phase=Input_evidence.Prepared) inputs in
     check int "complete text/thinking/empty body observations"
       (if unknown_before_parent then 6 else 3) (List.length contents);
-    List.iter (fun (content:Runtime_claude_code.complete_child_content) ->
+    List.iter (fun (content:Runtime_claude_stream_event.complete_child_content) ->
       check bool "all bodies retain actual Prepared ticket" true (content.invocation==prepared.ticket)) contents;
     let first_id=(List.hd contents).observation_id in
     check bool "accepted complete frame has actual observation identity" true (String.length first_id>0);
-    List.iter (fun (content:Runtime_claude_code.complete_child_content) ->
+    List.iter (fun (content:Runtime_claude_stream_event.complete_child_content) ->
       check string "all original frame blocks share one observation ID" first_id content.observation_id)
       (List.take 3 contents);
     if unknown_before_parent then begin
       let later_id=(List.nth contents 3).observation_id in
       check bool "same provider replay before/after parent remains distinct observations" false (first_id=later_id);
-      List.iter (fun (content:Runtime_claude_code.complete_child_content) ->
+      List.iter (fun (content:Runtime_claude_stream_event.complete_child_content) ->
         check string "later complete frame blocks share its new observation ID" later_id content.observation_id)
         (List.drop 3 contents)
     end;
@@ -5031,7 +5031,7 @@ let test_complete_child_binding_preserves_actual_invocation_provenance () =
     | Ok decoded -> check (option string) "empty and absent message IDs stay distinct through actual public roundtrip"
         message_id decoded.message_id
     | Error error -> fail (Child.error_to_string error)) [Some "";None];
-  List.iter (fun (captured:Runtime_claude_code.complete_child_content) ->
+  List.iter (fun (captured:Runtime_claude_stream_event.complete_child_content) ->
     let actual=prepare ~redact_text:Fun.id (Binding.observe_child binding captured) in
     check bool "actual captured Text/Thinking channel is preserved" true (actual.channel=captured.channel);
     check string "actual complete empty/nonempty snapshot is preserved with identity redactor" captured.text actual.text;
@@ -5094,9 +5094,9 @@ let test_input_uuid_is_serialized_and_fresh_on_resume () =
     let observations = ref [] in
     with_fixture [Bind_input_uuid;Emit (with_input_fields assistant input_own_stamp);
         Emit (with_input_fields result input_own_stamp)] (fun path ->
-      match run_fixture ~session_mode:(Runtime_claude_code.Resume {session_id="11111111-1111-4111-8111-111111111111"})
+      match run_fixture ~session_mode:(Runtime_claude_turn.Resume {session_id="11111111-1111-4111-8111-111111111111"})
           ~on_input_observation:(fun o -> observations := o :: !observations) path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok turn -> check string "same prompt body" "MASC_CLAUDE_OK" turn.text);
     match !observations with
     | last :: _ ->
@@ -5162,8 +5162,8 @@ let test_input_error_and_batch_membership () =
     let failure=with_input_fields failure (if attributed then input_own_stamp else []) in
     with_fixture [Bind_input_uuid;Emit failure] (fun path ->
       match run_fixture ~on_input_observation:(fun o -> observations := o :: !observations) path with
-      | Error (Runtime_claude_code.Turn_failed_with_observation _) -> ()
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error (Runtime_claude_error.Turn_failed_with_observation _) -> ()
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ -> fail "provider failure lost");
     let last=input_observed "input-error" !observations in
     check bool "error ownership requires explicit membership" true
@@ -5192,7 +5192,7 @@ let test_input_typed_command_owns_unstamped_agent_tool_round () =
       Emit assistant;
       Emit (with_input_fields result input_own_stamp)] (fun path ->
       let on_stream_event = function
-        | Runtime_claude_code.Native_tool_started {identity=Some (Runtime_native_tools.Call_id "second-root-agent");_} ->
+        | Runtime_claude_stream_event.Native_tool_started {identity=Some (Runtime_native_tools.Call_id "second-root-agent");_} ->
             (* Assertions run after the callback: runtime observers deliberately
                isolate ordinary callback exceptions. *)
             native_inputs := List.find_opt (fun (o : Input_evidence.observation) ->
@@ -5200,7 +5200,7 @@ let test_input_typed_command_owns_unstamped_agent_tool_round () =
         | _ -> () in
       match run_fixture ~native:Runtime_native_tools.Native_full ~on_stream_event
           ~on_input_observation:(fun o -> observations := o :: !observations) path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok turn -> check string "canonical single-shot result preserved" "MASC_CLAUDE_OK" turn.text);
     let own_link label (o : Input_evidence.observation) =
       check bool label owned_command
@@ -5289,13 +5289,13 @@ let test_input_command_owns_native_agent_with_reused_model_id () =
       Emit (input_partial ~uuid:(Some "reuse-second-stop") {|{"type":"message_stop"}|} []);
       Emit assistant;Emit (with_input_fields result input_own_stamp)] (fun path ->
       let on_stream_event = function
-        | Runtime_claude_code.Native_tool_started {identity=Some (Runtime_native_tools.Call_id "reuse-second-agent");_} ->
+        | Runtime_claude_stream_event.Native_tool_started {identity=Some (Runtime_native_tools.Call_id "reuse-second-agent");_} ->
             at_native_start := List.find_opt (fun (o : Input_evidence.observation) ->
               Option.bind o.frame input_frame_uuid=Some "reuse-second-native") !observations :: !at_native_start
         | _ -> () in
       match run_fixture ~native:Runtime_native_tools.Native_full ~on_stream_event
           ~on_input_observation:(fun o -> observations := o :: !observations) path with
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok turn -> check string "native-only model ID reuse preserves result" "MASC_CLAUDE_OK" turn.text);
     let check_owner (observation : Input_evidence.observation) =
       if has_command then
@@ -5390,8 +5390,8 @@ let test_input_metadata_duplicate_and_foreign_session_stay_protocol_errors () =
   List.iter (fun line ->
     with_fixture [Bind_input_uuid;Emit line;Emit result] (fun path ->
       match run_fixture ~on_input_observation:(fun _ -> ()) path with
-      | Error (Runtime_claude_code.Protocol_error _) -> ()
-      | Error error -> fail (Runtime_claude_code.error_to_string error)
+      | Error (Runtime_claude_error.Protocol_error _) -> ()
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok _ -> fail "global JSON/session admission weakened")) [duplicate;foreign]
 
 let test_resume_preserves_session_identity () =
@@ -5399,10 +5399,10 @@ let test_resume_preserves_session_identity () =
     match
       run_fixture
         ~session_mode:
-          (Runtime_claude_code.Resume { session_id = "fixture-session-resume" })
+          (Runtime_claude_turn.Resume { session_id = "fixture-session-resume" })
         path
     with
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok turn ->
       check string "session" "fixture-session-resume" turn.session_id;
       check bool "resumed" true turn.resumed)
@@ -5415,7 +5415,7 @@ let test_live_subscription () =
     let outcome =
       Eio_main.run (fun env ->
         let config =
-          Runtime_claude_code.default_config ~cwd:"/tmp"
+          Runtime_claude_command.default_config ~cwd:"/tmp"
         in
         Runtime_claude_code.run_turn
           ~mgr:(Eio.Stdenv.process_mgr env)
@@ -5428,7 +5428,7 @@ let test_live_subscription () =
     in
     match outcome with
     | Ok turn -> check string "live response" "MASC_CLAUDE_LIVE_OK" turn.text
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
 ;;
 
 
@@ -5445,22 +5445,22 @@ let flag_value argv flag =
 
 let native_argv ~native ~dynamic_tools =
   let config =
-    { (Runtime_claude_code.default_config ~cwd:"/tmp") with native }
+    { (Runtime_claude_command.default_config ~cwd:"/tmp") with native }
   in
   match
-    Runtime_claude_code.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_code.Mentions_and_commands
+    Runtime_claude_command.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_command.Mentions_and_commands
       config
       ~dynamic_tools
       ~reasoning_effort:None
-      ~session_mode:Runtime_claude_code.Start
+      ~session_mode:Runtime_claude_turn.Start
       ~session_id:"11111111-1111-4111-8111-111111111111"
   with
   | Ok argv -> argv
-  | Error error -> fail (Runtime_claude_code.error_to_string error)
+  | Error error -> fail (Runtime_claude_error.error_to_string error)
 ;;
 
 let stub_dynamic_tool =
-  { Runtime_claude_code.name = "masc_status"
+  { Runtime_claude_turn.name = "masc_status"
   ; description = "fixture"
   ; input_schema = `Assoc []
   ; loading = Runtime_official_client_tool.On_demand
@@ -5469,7 +5469,7 @@ let stub_dynamic_tool =
   ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
       (fun ~call_id:_ _ ->
-        { Runtime_claude_code.success = true
+        { Runtime_claude_turn.success = true
         ; content = "{}"
         ; content_blocks = None; abort_turn = None; on_response_sent = None
         })
@@ -5480,17 +5480,17 @@ let stub_dynamic_tool =
    [--setting-sources=] token. *)
 let test_command_loads_no_settings_layer () =
   match
-    Runtime_claude_code.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_code.Mentions_and_commands
-      (Runtime_claude_code.default_config ~cwd:"/tmp")
+    Runtime_claude_command.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_command.Mentions_and_commands
+      (Runtime_claude_command.default_config ~cwd:"/tmp")
       ~dynamic_tools:[]
       ~reasoning_effort:None
-      ~session_mode:Runtime_claude_code.Start
+      ~session_mode:Runtime_claude_turn.Start
       ~session_id:"11111111-1111-4111-8111-111111111111"
   with
   | Ok argv ->
     check bool "argv carries the bare no-layer token" true
       (List.mem "--setting-sources=" argv)
-  | Error error -> fail (Runtime_claude_code.error_to_string error)
+  | Error error -> fail (Runtime_claude_error.error_to_string error)
 ;;
 
 (* The MCP server set masc names is the launch's whole set. Without
@@ -5527,17 +5527,17 @@ let test_unsaved_start_passes_no_session_persistence () =
   let session_id = "11111111-1111-4111-8111-111111111111" in
   let argv session_mode =
     match
-      Runtime_claude_code.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_code.Mentions_and_commands
-        (Runtime_claude_code.default_config ~cwd:"/tmp")
+      Runtime_claude_command.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_command.Mentions_and_commands
+        (Runtime_claude_command.default_config ~cwd:"/tmp")
         ~dynamic_tools:[]
         ~reasoning_effort:None
         ~session_mode
         ~session_id
     with
     | Ok argv -> argv
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
   in
-  let unsaved = argv Runtime_claude_code.Start_unsaved in
+  let unsaved = argv Runtime_claude_turn.Start_unsaved in
   check bool "an unsaved start saves no session" true
     (List.mem "--no-session-persistence" unsaved);
   check bool "an unsaved start names its session" true
@@ -5545,10 +5545,10 @@ let test_unsaved_start_passes_no_session_persistence () =
   check bool "an unsaved start resumes nothing" false
     (List.exists (String.starts_with ~prefix:"--resume") unsaved);
   check bool "a saved start keeps its session" false
-    (List.mem "--no-session-persistence" (argv Runtime_claude_code.Start));
+    (List.mem "--no-session-persistence" (argv Runtime_claude_turn.Start));
   check bool "a resume keeps its session" false
     (List.mem "--no-session-persistence"
-       (argv (Runtime_claude_code.Resume { session_id })))
+       (argv (Runtime_claude_turn.Resume { session_id })))
 ;;
 
 (* A Resume leaves out carried context the session already holds, which
@@ -5557,15 +5557,15 @@ let test_unsaved_start_passes_no_session_persistence () =
 let test_system_prompt_snapshot_is_pinned_on () =
   let argv session_mode =
     match
-      Runtime_claude_code.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_code.Mentions_and_commands
-        (Runtime_claude_code.default_config ~cwd:"/tmp")
+      Runtime_claude_command.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_command.Mentions_and_commands
+        (Runtime_claude_command.default_config ~cwd:"/tmp")
         ~dynamic_tools:[]
         ~reasoning_effort:None
         ~session_mode
         ~session_id:"11111111-1111-4111-8111-111111111111"
     with
     | Ok argv -> argv
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
   in
   let rec pinned = function
     | "--system-prompt-snapshot" :: value :: _ -> Some value
@@ -5576,9 +5576,9 @@ let test_system_prompt_snapshot_is_pinned_on () =
     (fun (label, session_mode) ->
        check (option string) (label ^ " pins the snapshot on") (Some "on")
          (pinned (argv session_mode)))
-    [ "a start", Runtime_claude_code.Start
+    [ "a start", Runtime_claude_turn.Start
     ; ( "a resume"
-      , Runtime_claude_code.Resume
+      , Runtime_claude_turn.Resume
           { session_id = "11111111-1111-4111-8111-111111111111" } )
     ]
 ;;
@@ -5589,21 +5589,21 @@ let test_system_prompt_snapshot_is_pinned_on () =
    rather than passed for the client to raise. *)
 let test_declared_window_sets_autocompact_on_every_launch () =
   let window =
-    match Runtime_claude_code.autocompact_window 400_000 with
+    match Runtime_claude_command.autocompact_window 400_000 with
     | Ok window -> window
     | Error detail -> fail detail
   in
   let argv autocompact_window session_mode =
     let config =
-      { (Runtime_claude_code.default_config ~cwd:"/tmp") with autocompact_window }
+      { (Runtime_claude_command.default_config ~cwd:"/tmp") with autocompact_window }
     in
     match
-      Runtime_claude_code.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_code.Mentions_and_commands config
+      Runtime_claude_command.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_command.Mentions_and_commands config
         ~dynamic_tools:[] ~reasoning_effort:None ~session_mode
         ~session_id:"11111111-1111-4111-8111-111111111111"
     with
     | Ok argv -> argv
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
   in
   let rec flag = function
     | "--autocompact" :: value :: _ -> Some value
@@ -5616,19 +5616,19 @@ let test_declared_window_sets_autocompact_on_every_launch () =
          (Some "400000") (flag (argv (Some window) session_mode));
        check (option string) (label ^ " without a declaration leaves the flag out")
          None (flag (argv None session_mode)))
-    [ "a start", Runtime_claude_code.Start
+    [ "a start", Runtime_claude_turn.Start
     ; ( "a resume"
-      , Runtime_claude_code.Resume
+      , Runtime_claude_turn.Resume
           { session_id = "11111111-1111-4111-8111-111111111111" } )
     ];
   check bool "the floor itself is taken" true
     (Result.is_ok
-       (Runtime_claude_code.autocompact_window
-          Runtime_claude_code.autocompact_window_floor_tokens));
+       (Runtime_claude_command.autocompact_window
+          Runtime_claude_command.autocompact_window_floor_tokens));
   check bool "a window below the floor is refused" true
     (Result.is_error
-       (Runtime_claude_code.autocompact_window
-          (Runtime_claude_code.autocompact_window_floor_tokens - 1)))
+       (Runtime_claude_command.autocompact_window
+          (Runtime_claude_command.autocompact_window_floor_tokens - 1)))
 ;;
 
 (* A window the client cannot take is refused when the config is read,
@@ -5661,7 +5661,7 @@ max-context = 1000000
       (fun () ->
          Out_channel.with_open_bin path (fun channel ->
            Out_channel.output_string channel (config_text 400_000));
-         Runtime.validate_config_text ~runtime_config_path:path
+         Runtime_config_commit.validate_config_text ~runtime_config_path:path
            (config_text order_window))
   in
   (match validate 400_000 with
@@ -5679,18 +5679,18 @@ max-context = 1000000
     in
     check bool "names the order" true (names "runtime.orders.main.");
     check bool "names the client floor" true
-      (names (string_of_int Runtime_claude_code.autocompact_window_floor_tokens))
+      (names (string_of_int Runtime_claude_command.autocompact_window_floor_tokens))
 ;;
 
 let test_system_prompt_flag_is_omitted_when_unset () =
   let argv system_prompt =
-    let config = {(Runtime_claude_code.default_config ~cwd:"/tmp") with system_prompt} in
-    match Runtime_claude_code.command
-      ~system_prompt_file:(Option.map (fun _ -> "/tmp/private-system.txt") system_prompt) ~prompt_notations:Runtime_claude_code.Mentions_and_commands
-      config ~dynamic_tools:[] ~reasoning_effort:None ~session_mode:Runtime_claude_code.Start
+    let config = {(Runtime_claude_command.default_config ~cwd:"/tmp") with system_prompt} in
+    match Runtime_claude_command.command
+      ~system_prompt_file:(Option.map (fun _ -> "/tmp/private-system.txt") system_prompt) ~prompt_notations:Runtime_claude_command.Mentions_and_commands
+      config ~dynamic_tools:[] ~reasoning_effort:None ~session_mode:Runtime_claude_turn.Start
       ~session_id:"11111111-1111-4111-8111-111111111111" with
     | Ok argv -> argv
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
   in
   check (option string) "unset prompt has no replacement file" None
     (flag_value (argv None) "--system-prompt-file");
@@ -5701,17 +5701,17 @@ let test_system_prompt_flag_is_omitted_when_unset () =
 
 let test_system_file_keeps_large_context_off_argv () =
   let prompt = String.make (256 * 1024) 'x' in
-  let config = {(Runtime_claude_code.default_config ~cwd:"/tmp") with system_prompt=Some prompt} in
-  (match Runtime_claude_code.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_code.Mentions_and_commands config
+  let config = {(Runtime_claude_command.default_config ~cwd:"/tmp") with system_prompt=Some prompt} in
+  (match Runtime_claude_command.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_command.Mentions_and_commands config
       ~dynamic_tools:[] ~reasoning_effort:None ~session_mode:Start
       ~session_id:"11111111-1111-4111-8111-111111111111" with
    | Error (Invalid_config _) -> ()
-   | Error error -> fail (Runtime_claude_code.error_to_string error)
+   | Error error -> fail (Runtime_claude_error.error_to_string error)
    | Ok _ -> fail "configured context silently fell back to inline argv");
-  match Runtime_claude_code.command ~system_prompt_file:(Some "/tmp/private-system.txt") ~prompt_notations:Runtime_claude_code.Mentions_and_commands
+  match Runtime_claude_command.command ~system_prompt_file:(Some "/tmp/private-system.txt") ~prompt_notations:Runtime_claude_command.Mentions_and_commands
       config ~dynamic_tools:[] ~reasoning_effort:None ~session_mode:Start
       ~session_id:"11111111-1111-4111-8111-111111111111" with
-  | Error error -> fail (Runtime_claude_code.error_to_string error)
+  | Error error -> fail (Runtime_claude_error.error_to_string error)
   | Ok argv ->
     check (option string) "replacement file flag" (Some "/tmp/private-system.txt")
       (flag_value argv "--system-prompt-file");
@@ -5770,7 +5770,7 @@ let test_no_built_in_is_preapproved_and_reads_stay_in_the_cwd () =
 let test_provider_retry_observes_exact_session_without_changing_reply () =
   let reports = ref [] in
   let on_stream_event = function
-    | Runtime_claude_code.Provider_retry_observed retry -> reports := retry :: !reports
+    | Runtime_claude_stream_event.Provider_retry_observed retry -> reports := retry :: !reports
     | _ -> () in
   let retry session attempt uuid =
     Yojson.Safe.to_string (`Assoc [
@@ -5785,7 +5785,7 @@ let test_provider_retry_observes_exact_session_without_changing_reply () =
     Emit (retry "__SESSION__" (-1) "malformed-retry");
     Emit assistant;Emit result] (fun path ->
     match run_fixture ~on_stream_event path with
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok turn ->
       check string "retry notice does not replace model reply" "MASC_CLAUDE_OK" turn.text;
       match !reports with
@@ -5804,7 +5804,7 @@ let test_provider_retry_observes_exact_session_without_changing_reply () =
 let test_provider_retry_with_duplicate_field_is_ignored_without_failing_turn () =
   let reports = ref [] in
   let on_stream_event = function
-    | Runtime_claude_code.Provider_retry_observed retry -> reports := retry :: !reports
+    | Runtime_claude_stream_event.Provider_retry_observed retry -> reports := retry :: !reports
     | _ -> () in
   let malformed =
     Yojson.Safe.to_string (`Assoc [
@@ -5816,7 +5816,7 @@ let test_provider_retry_with_duplicate_field_is_ignored_without_failing_turn () 
   in
   with_fixture [Emit malformed; Emit assistant; Emit result] (fun path ->
     match run_fixture ~on_stream_event path with
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
     | Ok turn ->
       check string "malformed retry notice does not replace model reply" "MASC_CLAUDE_OK" turn.text;
       check int "malformed retry notice is dropped" 0 (List.length !reports))

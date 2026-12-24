@@ -1,14 +1,14 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
-let prompt_urgency_rank (p : Wire_runtime.prompt_item) =
+let prompt_urgency_rank (p : Wire_prompts.prompt_item) =
   if String.equal p.source "missing" then 0
   else if p.has_override && p.override_default_moved then 1
   else if p.has_override then 2
   else 3
 
 let focus_prompts ~pp_customized_only ~filter_query
-    (cat : Wire_runtime.prompts_catalog) =
+    (cat : Wire_prompts.prompts_catalog) =
   let sorted =
     List.stable_sort
       (fun a b -> Int.compare (prompt_urgency_rank a) (prompt_urgency_rank b))
@@ -18,7 +18,7 @@ let focus_prompts ~pp_customized_only ~filter_query
   if not (String.equal q "") then
     let matches =
       List.filter
-        (fun (p : Wire_runtime.prompt_item) ->
+        (fun (p : Wire_prompts.prompt_item) ->
           Text_util.contains_ci ~needle:q p.key
           || Text_util.contains_ci ~needle:q p.category
           || Text_util.contains_ci ~needle:q p.description)
@@ -52,7 +52,7 @@ let filtered_presets t =
       if String.equal q "" then listing.presets
       else
         List.filter
-          (fun (p : Wire_runtime.preset_manifest) ->
+          (fun (p : Wire_presets.preset_manifest) ->
             Text_util.contains_ci ~needle:q p.name || Text_util.contains_ci ~needle:q p.description)
           listing.presets
 
@@ -63,7 +63,7 @@ let selected_preset_manifest t =
 let find_preset_index ~name xs =
   let rec loop i = function
     | [] -> None
-    | (p : Wire_runtime.preset_manifest) :: rest ->
+    | (p : Wire_presets.preset_manifest) :: rest ->
         if String.equal p.name name then Some i else loop (i + 1) rest
   in
   loop 0 xs
@@ -102,11 +102,11 @@ let select_preset_by_name name t =
         preset_detail = Observed.absent;
       }
 
-let runtime_param_urgency_rank (p : Wire_runtime.runtime_param_item) =
+let runtime_param_urgency_rank (p : Wire_runtime_params.runtime_param_item) =
   if p.has_override then 0 else 1
 
 let focus_runtime_params ~pp_customized_only ~filter_query
-    (rp : Wire_runtime.runtime_params_snapshot) =
+    (rp : Wire_runtime_params.runtime_params_snapshot) =
   let sorted =
     List.stable_sort
       (fun a b ->
@@ -119,7 +119,7 @@ let focus_runtime_params ~pp_customized_only ~filter_query
   if not (String.equal q "") then
     let matches =
       List.filter
-        (fun (p : Wire_runtime.runtime_param_item) ->
+        (fun (p : Wire_runtime_params.runtime_param_item) ->
           Text_util.contains_ci ~needle:q p.key
           || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q)
                p.description)
@@ -130,7 +130,7 @@ let focus_runtime_params ~pp_customized_only ~filter_query
   else
     let overridden =
       List.filter
-        (fun (p : Wire_runtime.runtime_param_item) -> p.has_override)
+        (fun (p : Wire_runtime_params.runtime_param_item) -> p.has_override)
         sorted
     in
     match overridden with
@@ -157,7 +157,7 @@ let filtered_async_requests t =
       if String.equal q "" then snap.requests
       else
         List.filter
-          (fun (r : Wire_runtime.async_request_row) ->
+          (fun (r : Wire_async_requests.async_request_row) ->
             Text_util.contains_ci ~needle:q r.request_id
             || Text_util.contains_ci ~needle:q r.keeper_name
             || Text_util.contains_ci ~needle:q r.status)
@@ -221,10 +221,10 @@ let toggle_pp_customized_only t =
   let selected_key =
     match t.Runtime_state.pp_section with
     | Runtime_state.Sec_prompts ->
-        Option.map (fun (p : Wire_runtime.prompt_item) -> p.key)
+        Option.map (fun (p : Wire_prompts.prompt_item) -> p.key)
           (selected_prompt_item t)
     | Runtime_state.Sec_params ->
-        Option.map (fun (p : Wire_runtime.runtime_param_item) -> p.key)
+        Option.map (fun (p : Wire_runtime_params.runtime_param_item) -> p.key)
           (selected_runtime_param t)
     | Runtime_state.Sec_presets | Runtime_state.Sec_async_requests -> None
   in
@@ -232,13 +232,13 @@ let toggle_pp_customized_only t =
   match next.Runtime_state.pp_section with
   | Runtime_state.Sec_prompts ->
       let keys =
-        List.map (fun (p : Wire_runtime.prompt_item) -> p.key)
+        List.map (fun (p : Wire_prompts.prompt_item) -> p.key)
           (filtered_prompts next)
       in
       preserve_pp_selection_in ~keys ~selected_key next
   | Runtime_state.Sec_params ->
       let keys =
-        List.map (fun (p : Wire_runtime.runtime_param_item) -> p.key)
+        List.map (fun (p : Wire_runtime_params.runtime_param_item) -> p.key)
           (filtered_runtime_params next)
       in
       preserve_pp_selection_in ~keys ~selected_key next
@@ -288,7 +288,7 @@ let apply_presets_listing ~observed_at listing t =
       | Runtime_state.Sec_presets ->
           (* The first restore puts [_autosave] in the list, ahead of the preset
              whose detail says how the restore went. *)
-          let name (p : Wire_runtime.preset_manifest) = p.name in
+          let name (p : Wire_presets.preset_manifest) = p.name in
           preserve_pp_selection_in
             ~keys:(List.map name (filtered_presets base))
             ~selected_key:(Option.map name (selected_preset_manifest t))

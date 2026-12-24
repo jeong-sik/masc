@@ -2870,7 +2870,7 @@ let test_round2_store_regressions () =
   Alcotest.(check bool)
     "Keeper_work_sandbox move alpha->beta reads beta's Board-attention status" true
     (has_get (is_board_attention_status_for "beta") cmds_ksb_beta);
-  let beta_status : Wire_runtime.board_attention_status =
+  let beta_status : Wire_board_attention.board_attention_status =
     {
       keepers =
         [
@@ -2923,7 +2923,7 @@ let test_round2_store_regressions () =
        Alcotest.fail "a failed Board-attention read did not stay a failure in the store");
   (* Switching after alpha succeeded: beta's failed read records Failed for beta
      rather than turning alpha's cached Value stale and leaving beta "reading". *)
-  let alpha_status : Wire_runtime.board_attention_status =
+  let alpha_status : Wire_board_attention.board_attention_status =
     {
       keepers =
         [
@@ -3169,10 +3169,10 @@ let test_v25_data_pipeline_and_settings_2pane () =
   in
   Alcotest.(check bool) "Pulse fetches models/metrics(1440, 60)" true
     (has_path
-       (Wire_runtime.models_metrics_path ~window_minutes:1440
+       (Wire_model_metrics.models_metrics_path ~window_minutes:1440
           ~bucket_minutes:60));
   Alcotest.(check bool) "Pulse fetches runtime/metrics" true
-    (has_path Wire_runtime.runtime_metrics_path);
+    (has_path Wire_runtime_metrics.runtime_metrics_path);
   Alcotest.(check bool) "Pulse fetches the tool series (GraphQL)" true
     (has_path (Tool_usage.path Tool_usage.daily));
   Alcotest.(check bool) "Pulse fetches the Candle ledger (GraphQL)" true
@@ -3384,7 +3384,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
     (profile series_seen = Some Wire_keepers_roster.Profile_remote_ssh);
   Alcotest.(check bool) "the Candle ledger stays failed after 404" true
     (Observed.is_failed m6.work.candle_ledger);
-  let mm : Wire_runtime.models_metrics_snapshot =
+  let mm : Wire_model_metrics.models_metrics_snapshot =
     {
       window_minutes = 1440;
       bucket_minutes = 60;
@@ -3570,7 +3570,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
     List.exists
       (function
         | Cmd.Http_get { req; _ } ->
-            String.equal (Cmd.get_request_path req) Wire_runtime.runtime_metrics_path
+            String.equal (Cmd.get_request_path req) Wire_runtime_metrics.runtime_metrics_path
         | Cmd.Batch _ | Cmd.Http_post _ | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _ | Cmd.Sync_streams _
         | Cmd.Open_keeper_gift_windows _
@@ -3612,7 +3612,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
       groups = [];
     }
   in
-  let kc_initial : Wire_runtime.keeper_costs_window =
+  let kc_initial : Wire_keeper_costs.keeper_costs_window =
     {
       generated_at_unix = 1795250000.0;
       window_minutes = 1440;
@@ -5467,7 +5467,7 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
       grouped_keeper ~group:"co-tie" "tie-1";
     ]
   in
-  let mk_eff keeper cost_usd calls : Wire_runtime.keeper_efficiency_row =
+  let mk_eff keeper cost_usd calls : Wire_keeper_efficiency.keeper_efficiency_row =
     {
       keeper;
       turns = 10;
@@ -5491,10 +5491,10 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
        co-high ($12): high-1, high-2
        co-mid  ($9):  mid-1, mid-2
        co-tie  ($5):  tie-1 *)
-  let eff : Wire_runtime.efficiency_month =
+  let eff : Wire_keeper_efficiency.efficiency_month =
     {
       month = "2026-11";
-      window_kind = Some Wire_runtime.Efficiency_month_mtd;
+      window_kind = Some Wire_keeper_efficiency.Efficiency_month_mtd;
       generated_at_unix = 1_795_200_000.0;
       days_covered = 22;
       keepers =
@@ -6089,20 +6089,20 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
   (* Runtime_connectors: 6 connectors on pane 0, their bindings on pane 1, 2
      MCP clients on pane 2 *)
   let conns6 =
-    List.init 6 (fun i : Wire_runtime.connector_row ->
+    List.init 6 (fun i : Wire_connectors.connector_row ->
         {
           connector_id = Printf.sprintf "conn-%d" i;
           display_name = Printf.sprintf "Conn %d" i;
-          connection = Wire_runtime.Connector_connected;
+          connection = Wire_connectors.Connector_connected;
           enabled = true;
-          config_state = Wire_runtime.Config_enabled;
+          config_state = Wire_connectors.Config_enabled;
           error = None;
-          configured_bindings = Some (Wire_runtime.Bindings_read []);
+          configured_bindings = Some (Wire_connectors.Bindings_read []);
           gateway = None;
         })
   in
   let mcps2 =
-    List.init 2 (fun i : Wire_runtime.mcp_client_row ->
+    List.init 2 (fun i : Wire_mcp_clients.mcp_client_row ->
         {
           name = Printf.sprintf "mcp-%d" i;
           agent_type = "mcp";
@@ -6124,21 +6124,21 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
         |> Runtime_state.set_tab Nav.Runtime_connectors
         |> Runtime_connectors_store.apply_connectors ~observed_at:t0 conns6
         |> Runtime_mcp_store.apply_mcp_clients ~observed_at:t0
-             { Wire_runtime.clients = mcps2; read_failures = [] };
+             { Wire_mcp_clients.clients = mcps2; read_failures = [] };
     }
   in
   (* A refresh that shrinks the selected connector's bindings keeps the stored
      index on a binding that exists. *)
   let with_bindings count =
     let bindings =
-      List.init count (fun i : Wire_runtime.connector_binding ->
+      List.init count (fun i : Wire_connectors.connector_binding ->
           {
-            target = Wire_runtime.Channel_target (string_of_int i);
+            target = Wire_connectors.Channel_target (string_of_int i);
             keeper_name = "haneul";
             stance = None;
           })
     in
-    [ { (List.hd conns6) with configured_bindings = Some (Wire_runtime.Bindings_read bindings) } ]
+    [ { (List.hd conns6) with configured_bindings = Some (Wire_connectors.Bindings_read bindings) } ]
   in
   let shrunk =
     { (Runtime_connectors_store.apply_connectors ~observed_at:t0 (with_bindings 3) Runtime_state.empty) with
@@ -7265,7 +7265,7 @@ let test_p2_grouped_top_header_row0_restoration () =
     f_home.scroll_offset;
 
   (* 2. Runtime_store Runtime_efficiency_spend *)
-  let mk_eff i : Wire_runtime.keeper_efficiency_row =
+  let mk_eff i : Wire_keeper_efficiency.keeper_efficiency_row =
     {
       keeper = Printf.sprintf "k-%02d" i;
       turns = 10;
@@ -7284,10 +7284,10 @@ let test_p2_grouped_top_header_row0_restoration () =
       tool_ms = 50.0;
     }
   in
-  let eff : Wire_runtime.efficiency_month =
+  let eff : Wire_keeper_efficiency.efficiency_month =
     {
       month = "2026-11";
-      window_kind = Some Wire_runtime.Efficiency_month_mtd;
+      window_kind = Some Wire_keeper_efficiency.Efficiency_month_mtd;
       generated_at_unix = 1_795_200_000.0;
       days_covered = 22;
       keepers = List.init 12 mk_eff;
@@ -7770,7 +7770,7 @@ let test_tui_memory_os_internals_fetch_and_setup_cmds () =
        (Cmd.flatten login_cmds_max));
   Alcotest.(check bool)
     "Encoder omits terminal_size for non-positive dimensions" true
-    (Wire_runtime.encode_setup_account_login_start ~integration_id:"vibe_acp"
+    (Wire_setup_login.encode_setup_account_login_start ~integration_id:"vibe_acp"
        ~terminal_size:(0, 120) ()
      = `Assoc [ ("integration_id", `String "vibe_acp") ])
 
@@ -12051,7 +12051,7 @@ let test_feature_wave1_store_and_polish_nits () =
        cmds_h);
 
   (* === Feature 2: Runtime_addons_browser, stale tab guard, Space/t/y/o, SSE invalidation === *)
-  let client_1 : Wire_runtime.browser_client_row =
+  let client_1 : Wire_browser_lane.browser_client_row =
     {
       client_id = "ego-1";
       browser = "Ego Browser";
@@ -12066,14 +12066,14 @@ let test_feature_wave1_store_and_polish_nits () =
       last_activities = [];
     }
   in
-  let tab_1 : Wire_runtime.browser_tab_row =
+  let tab_1 : Wire_browser_lane.browser_tab_row =
     {
       id = 7;
       title = "Docs";
       url = "https://example.com/docs";
       active = true;
       window_id = Some 1;
-      opened_by = Some Wire_runtime.Tab_origin_agent;
+      opened_by = Some Wire_browser_lane.Tab_origin_agent;
       label = None;
       dialog_present = false;
       dialog_kind = None;
@@ -12477,7 +12477,7 @@ let test_feature_wave1_store_and_polish_nits () =
   | _ -> Alcotest.fail "Item 9: Keepers Keeper_chat must report Live_sse 2/2 (not inherited 3/3)");
 
   (* Item 13: Runtime_addons_browser pane 1 [y] respects browser_right_focus *)
-  let bl_snap : Wire_runtime.browser_lane_status =
+  let bl_snap : Wire_browser_lane.browser_lane_status =
     {
       ok = true;
       available = true;
@@ -12505,7 +12505,7 @@ let test_feature_wave1_store_and_polish_nits () =
       issues = [];
     }
   in
-  let tabs_snap : Wire_runtime.browser_tabs_response =
+  let tabs_snap : Wire_browser_lane.browser_tabs_response =
     {
       client_id = Some "ego-client-focus-1";
       tabs =
@@ -12516,7 +12516,7 @@ let test_feature_wave1_store_and_polish_nits () =
             url = "https://example.com/focus-tab";
             active = true;
             window_id = Some 1;
-            opened_by = Some Wire_runtime.Tab_origin_agent;
+            opened_by = Some Wire_browser_lane.Tab_origin_agent;
             label = None;
             dialog_present = false;
             dialog_kind = None;
@@ -12599,7 +12599,7 @@ let test_pr54465_p2_fixes () =
   let has_cmd pred cmds = List.exists pred (Cmd.flatten cmds) in
 
   (* P2-1: Browser tabs keyed per client_id — client A failure never leaks to client B *)
-  let mk_client cid : Wire_runtime.browser_client_row =
+  let mk_client cid : Wire_browser_lane.browser_client_row =
     {
       client_id = cid;
       browser = "Ego Browser";
@@ -12614,7 +12614,7 @@ let test_pr54465_p2_fixes () =
       last_activities = [];
     }
   in
-  let bl : Wire_runtime.browser_lane_status =
+  let bl : Wire_browser_lane.browser_lane_status =
     {
       ok = true;
       available = true;
@@ -12857,7 +12857,7 @@ let test_pr54538_reply_artifacts_dive_target_and_p3_guards () =
     "P3-1: Reply_artifacts skips refire on non-retryable detail failure" 0
     (List.length (Cmd.flatten cmds_non_retry));
   (* P3-2: Moving browser client cursor to client with fresh/non-retryable tabs emits 0 cmds *)
-  let mk_client cid : Wire_runtime.browser_client_row =
+  let mk_client cid : Wire_browser_lane.browser_client_row =
     {
       client_id = cid;
       browser = "Ego";
@@ -12872,7 +12872,7 @@ let test_pr54538_reply_artifacts_dive_target_and_p3_guards () =
       last_activities = [];
     }
   in
-  let bl : Wire_runtime.browser_lane_status =
+  let bl : Wire_browser_lane.browser_lane_status =
     {
       ok = true;
       available = true;
@@ -17203,7 +17203,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
           (List.exists
              (function Cmd.Open_external_url _ -> true | _ -> false)
              (Cmd.flatten addons_o_cmds)));
-  let tab_row id url : Wire_runtime.browser_tab_row =
+  let tab_row id url : Wire_browser_lane.browser_tab_row =
     {
       id;
       title = "Tab " ^ Int.to_string id;
@@ -17216,7 +17216,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
       dialog_kind = None;
     }
   in
-  let br_client : Wire_runtime.browser_client_row =
+  let br_client : Wire_browser_lane.browser_client_row =
     {
       client_id = "cli-1";
       browser = "chrome";
@@ -17231,7 +17231,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
       last_activities = [];
     }
   in
-  let br_lane : Wire_runtime.browser_lane_status =
+  let br_lane : Wire_browser_lane.browser_lane_status =
     {
       ok = true;
       available = true;
@@ -22070,14 +22070,14 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
          | Cmd.Http_get { req = Cmd.Get_lane_addon_asks _; _ } -> true
          | _ -> false)
        addon_fetches);
-  let sample_inst : Wire_runtime.addon_instance =
+  let sample_inst : Wire_lane_addons.addon_instance =
     {
-      runtime_presence = Wire_runtime.Addon_live;
+      runtime_presence = Wire_lane_addons.Addon_live;
       instance_id = "inst-browser-1";
       addon_id = "browser-ego";
       title = "Browser Addon";
       revision = "rev-1";
-      phase = Wire_runtime.Addon_observing;
+      phase = Wire_lane_addons.Addon_observing;
       execution_kind = Some "worker";
       resolved_image = None;
       observation_seq = 1;
@@ -22092,7 +22092,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
       config_declaration_id = Some "decl-browser";
     }
   in
-  let addon_snap : Wire_runtime.lane_addons_snapshot =
+  let addon_snap : Wire_lane_addons.lane_addons_snapshot =
     {
       configuration_complete = true;
       declarations = [];
@@ -22100,7 +22100,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
       issues = [];
     }
   in
-  let addon_ask : Wire_runtime.lane_addon_ask_row =
+  let addon_ask : Wire_lane_addons.lane_addon_ask_row =
     {
       declaration_id = "decl-browser";
       title = "Browser Setup";
@@ -22417,20 +22417,20 @@ let test_oauth_auto_open_input_and_event_reads () =
   (* 1. Wire contracts: ANSI-safe URL/code extraction & exact 2-field login input *)
   Alcotest.(check (option string)) "extract_https_url strips ANSI and trailing punct"
     (Some "https://auth.openai.com/oauth/authorize?code_challenge=xyz")
-    (Wire_runtime.extract_https_url
+    (Wire_setup_login.extract_https_url
        "\027[1;34mOpen https://auth.openai.com/oauth/authorize?code_challenge=xyz).\027[0m");
   Alcotest.(check (option string)) "extract_device_code extracts hyphenated code"
     (Some "ABCD-1234")
-    (Wire_runtime.extract_device_code "Enter one-time code: ABCD-1234 now");
+    (Wire_setup_login.extract_device_code "Enter one-time code: ABCD-1234 now");
   Alcotest.(check (option string)) "extract_device_code rejects pure digits date"
     None
-    (Wire_runtime.extract_device_code "Enter code on 2026-1124");
+    (Wire_setup_login.extract_device_code "Enter code on 2026-1124");
   Alcotest.(check (option string)) "extract_device_code rejects unguarded HTTP-4000"
     None
-    (Wire_runtime.extract_device_code "Status: HTTP-4000 OK");
+    (Wire_setup_login.extract_device_code "Status: HTTP-4000 OK");
   Alcotest.(check (option string)) "extract_device_code rejects colon label"
     None
-    (Wire_runtime.extract_device_code "Enter AUTH-CODE: pending");
+    (Wire_setup_login.extract_device_code "Enter AUTH-CODE: pending");
   Alcotest.(check string) "setup login start path uses unconditional hint stream"
     "/api/v1/setup/accounts/login"
     (Cmd.post_request_path
@@ -22444,7 +22444,7 @@ let test_oauth_auto_open_input_and_event_reads () =
     Cmd.Post_setup_login_input
       {
         login_id = "login-9";
-        input = Wire_runtime.Setup_login_text "123456";
+        input = Wire_setup_login.Setup_login_text "123456";
       }
   in
   Alcotest.(check string) "setup login input path"
@@ -22457,7 +22457,7 @@ let test_oauth_auto_open_input_and_event_reads () =
     Cmd.Post_setup_login_input
       {
         login_id = "login-9";
-        input = Wire_runtime.Setup_login_key Wire_runtime.Login_key_enter;
+        input = Wire_setup_login.Setup_login_key Wire_setup_login.Login_key_enter;
       }
   in
   Alcotest.(check string) "setup login key JSON (exact 2 fields)"
@@ -22570,7 +22570,7 @@ let test_oauth_auto_open_input_and_event_reads () =
                  Cmd.Post_setup_login_input
                    {
                      login_id = "login-9";
-                     input = Wire_runtime.Setup_login_text "987654";
+                     input = Wire_setup_login.Setup_login_text "987654";
                    };
                _;
              } ->
@@ -22590,7 +22590,7 @@ let test_oauth_auto_open_input_and_event_reads () =
                    {
                      login_id = "login-9";
                      input =
-                       Wire_runtime.Setup_login_key Wire_runtime.Login_key_enter;
+                       Wire_setup_login.Setup_login_key Wire_setup_login.Login_key_enter;
                    };
                _;
              } ->
@@ -22925,19 +22925,19 @@ let test_skill_mutation_reference () =
     `Assoc [ "identity", `Assoc [ "source_id", `String source; "package_id", `String name; "name", `String name ];
              "content_revision", `String revision ]
   in
-  let surface reference source : Wire_runtime.skill_surface_entry =
+  let surface reference source : Wire_skills.skill_surface_entry =
     { reference; reference_json = Some (reference_json reference source "rev");
-      kind = Wire_runtime.Skill_instruction; summary = None; error = None }
+      kind = Wire_skills.Skill_instruction; summary = None; error = None }
   in
   let alpha = surface "compile-alpha" "workshop" and beta = surface "compile-beta" "team" in
   let catalog surfaces =
-    let snap : Wire_runtime.skills_snapshot =
+    let snap : Wire_skills.skills_snapshot =
       { state = "ready"; snapshot_revision = Some "rev"; surfaces; shadows = []; rejections = [] } in
     { initial with runtime = Runtime_skills_store.apply_skills ~observed_at:now snap initial.runtime }
   in
   let available = catalog [alpha; beta] in
   let beta_json = reference_json beta.reference "team" "rev" in
-  let loaded reference_json access : Wire_runtime.skill_editor_loaded =
+  let loaded reference_json access : Wire_skills.skill_editor_loaded =
     { reference = beta.reference; reference_json;
       snapshot_revision = "rev"; source_text = "before"; access }
   in
@@ -22971,15 +22971,15 @@ let test_skill_mutation_reference () =
   List.iter (fun m ->
     List.iter (expect_none m) [ "compile"; ""; "  "; "COMPILE-BETA"; " compile-beta " ];
     Alcotest.(check bool) "exact operations keep the selected structured reference" true
-      (mutations m beta.reference = exact)) [available; cached Wire_runtime.Skill_read_write];
-  let alias = cached Wire_runtime.Skill_read_write in
+      (mutations m beta.reference = exact)) [available; cached Wire_skills.Skill_read_write];
+  let alias = cached Wire_skills.Skill_read_write in
   let edit, _ = Update_actions.execute_slash ~now alias (Slash.Skill (Slash.Skill_edit "compile")) in
   Alcotest.(check bool) "previous read alias cannot open another skill's edit form" true
     (Option.is_none edit.inline_modal);
   expect_none (catalog [beta; surface beta.reference "other-source"]) beta.reference;
   expect_none (cached ~reference_json:(reference_json beta.reference "team" "earlier-revision")
-                 Wire_runtime.Skill_read_write) beta.reference;
-  expect_none (cached Wire_runtime.Skill_read_only) beta.reference
+                 Wire_skills.Skill_read_write) beta.reference;
+  expect_none (cached Wire_skills.Skill_read_only) beta.reference
 
 let test_preset_denial_refresh () =
   let now = Clock.Mono.zero in
@@ -24066,7 +24066,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
 
   (* #18d: Tools_keeper_skills pane 0 preserves scroll_offset when pane 1 skills is empty *)
   let tools_owner = sample_keeper "alpha" in
-  let tools_snap : Wire_runtime.tools_dashboard_snapshot =
+  let tools_snap : Wire_tool_catalog.tools_dashboard_snapshot =
     {
       entries = [];
       total_calls = 0;
@@ -24074,7 +24074,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
       registered_count = 35;
       effective_keeper_surface =
         Some
-          (Wire_runtime.Keeper_surface_available
+          (Wire_tool_catalog.Keeper_surface_available
              {
                keeper_name = tools_owner.name;
                runtime_id = "rt-1";
@@ -24087,7 +24087,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
                tools =
                  List.init 35 (fun i ->
                      {
-                       Wire_runtime.name = Printf.sprintf "tool_%02d" i;
+                       Wire_tool_catalog.name = Printf.sprintf "tool_%02d" i;
                        origin = "builtin";
                      });
                skills_left_out = [];
@@ -28145,10 +28145,10 @@ let rec sent_get_paths (cmd : Cmd.t) =
 (* #41964: a provider id hashes the connection, so the runtime label names
    the account by the email the setup inventory read for that provider. *)
 let test_keeper_runtime_account_email () =
-  let integration id configured_runtime_ids : Wire_runtime.setup_integration =
+  let integration id configured_runtime_ids : Wire_setup_inventory.setup_integration =
     { id; configured_runtime_ids }
   in
-  let inventory : Wire_runtime.setup_inventory =
+  let inventory : Wire_setup_inventory.setup_inventory =
     {
       integrations =
         [
@@ -28280,22 +28280,22 @@ let test_runtime_usability_partition_and_currency_summary () =
   let t0 = Clock.Mono.of_ns 1_000_000_000L in
   let now_unix = 1795250000.0 in
   let mk_acc ?(runtime_ids = []) ?(standing = verified_standing) ~id ~cred
-      ~state () : Wire_runtime.account_usage =
+      ~state () : Wire_account_usage.account_usage =
     {
       scope = "provider:" ^ id;
       scope_id = id;
-      credential_source = Wire_runtime.Source_provider_row id;
+      credential_source = Wire_account_usage.Source_provider_row id;
       runtime_ids;
       credential_state = cred;
       providers = [ { id; display_name = id } ];
       state;
-      cost_state = Wire_runtime.classify_account_cost_state state;
+      cost_state = Wire_account_usage.classify_account_cost_state state;
       standing;
     }
   in
-  let win ?(role = Wire_runtime.Role_gates_model_calls)
-      ?(kind = Wire_runtime.Window_five_hour) ?(resets_at_unix = None)
-      utilization : Wire_runtime.usage_window =
+  let win ?(role = Wire_account_usage.Role_gates_model_calls)
+      ?(kind = Wire_account_usage.Window_five_hour) ?(resets_at_unix = None)
+      utilization : Wire_account_usage.usage_window =
     {
       limit_id = None;
       source = None;
@@ -28307,74 +28307,74 @@ let test_runtime_usability_partition_and_currency_summary () =
     }
   in
   let acc_openrouter =
-    mk_acc ~id:"openrouter" ~cred:(Some Wire_runtime.Credential_configured)
+    mk_acc ~id:"openrouter" ~cred:(Some Wire_account_usage.Credential_configured)
       ~state:
-        (Wire_runtime.Account_reported
+        (Wire_account_usage.Account_reported
            [
-             win ~kind:(Wire_runtime.Window_provider_label "credits")
-               (Wire_runtime.Util_credit_balance
+             win ~kind:(Wire_account_usage.Window_provider_label "credits")
+               (Wire_account_usage.Util_credit_balance
                   { currency = "USD"; total = Some 100.0; remaining = 42.5 });
            ]) ()
   in
   let acc_deepseek =
-    mk_acc ~id:"deepseek" ~cred:(Some Wire_runtime.Credential_configured)
+    mk_acc ~id:"deepseek" ~cred:(Some Wire_account_usage.Credential_configured)
       ~state:
-        (Wire_runtime.Account_reported
+        (Wire_account_usage.Account_reported
            [
-             win ~kind:(Wire_runtime.Window_provider_label "balance")
-               (Wire_runtime.Util_credit_balance
+             win ~kind:(Wire_account_usage.Window_provider_label "balance")
+               (Wire_account_usage.Util_credit_balance
                   { currency = "USD"; total = None; remaining = 0.0 });
-             win ~kind:(Wire_runtime.Window_provider_label "balance")
-               (Wire_runtime.Util_credit_balance
+             win ~kind:(Wire_account_usage.Window_provider_label "balance")
+               (Wire_account_usage.Util_credit_balance
                   { currency = "RMB"; total = None; remaining = 50.0 });
            ]) ()
   in
   let acc_claude_overage =
-    mk_acc ~id:"claude_code" ~cred:(Some Wire_runtime.Credential_client_managed)
+    mk_acc ~id:"claude_code" ~cred:(Some Wire_account_usage.Credential_client_managed)
       ~state:
-        (Wire_runtime.Account_reported
+        (Wire_account_usage.Account_reported
            [
-             win (Wire_runtime.Util_percent 100);
-             win ~role:Wire_runtime.Role_counts_other_use
-               (Wire_runtime.Util_credit_overage { in_use = true });
+             win (Wire_account_usage.Util_percent 100);
+             win ~role:Wire_account_usage.Role_counts_other_use
+               (Wire_account_usage.Util_credit_overage { in_use = true });
            ]) ()
   in
   let acc_zai =
-    mk_acc ~id:"zai" ~cred:(Some Wire_runtime.Credential_configured)
+    mk_acc ~id:"zai" ~cred:(Some Wire_account_usage.Credential_configured)
       ~state:
-        (Wire_runtime.Account_reported
+        (Wire_account_usage.Account_reported
            [
-             win (Wire_runtime.Util_percent 12);
-             win ~role:Wire_runtime.Role_counts_other_use
-               (Wire_runtime.Util_percent 100);
-             win ~role:Wire_runtime.Role_unclassified_limit
-               (Wire_runtime.Util_percent 100);
+             win (Wire_account_usage.Util_percent 12);
+             win ~role:Wire_account_usage.Role_counts_other_use
+               (Wire_account_usage.Util_percent 100);
+             win ~role:Wire_account_usage.Role_unclassified_limit
+               (Wire_account_usage.Util_percent 100);
            ]) ()
   in
   let acc_openai_key =
-    mk_acc ~runtime_ids:[ "openai.gpt5" ] ~id:"openai" ~cred:(Some Wire_runtime.Credential_configured)
-      ~state:Wire_runtime.Account_not_reported_since_start ()
+    mk_acc ~runtime_ids:[ "openai.gpt5" ] ~id:"openai" ~cred:(Some Wire_account_usage.Credential_configured)
+      ~state:Wire_account_usage.Account_not_reported_since_start ()
   in
   let acc_ollama_local =
-    mk_acc ~runtime_ids:[ "ollama.qwen" ] ~id:"ollama" ~cred:(Some Wire_runtime.Credential_configured)
-      ~state:Wire_runtime.Account_not_reported_since_start ()
+    mk_acc ~runtime_ids:[ "ollama.qwen" ] ~id:"ollama" ~cred:(Some Wire_account_usage.Credential_configured)
+      ~state:Wire_account_usage.Account_not_reported_since_start ()
   in
   let acc_remote_open =
-    mk_acc ~runtime_ids:[ "custom_open.m1" ] ~id:"custom_open" ~cred:(Some Wire_runtime.Credential_not_required)
-      ~state:Wire_runtime.Account_not_reported_since_start ()
+    mk_acc ~runtime_ids:[ "custom_open.m1" ] ~id:"custom_open" ~cred:(Some Wire_account_usage.Credential_not_required)
+      ~state:Wire_account_usage.Account_not_reported_since_start ()
   in
   let acc_ollama_post_reset =
-    mk_acc ~id:"ollama_cloud_reset" ~cred:(Some Wire_runtime.Credential_configured)
+    mk_acc ~id:"ollama_cloud_reset" ~cred:(Some Wire_account_usage.Credential_configured)
       ~state:
-        (Wire_runtime.Account_reported
+        (Wire_account_usage.Account_reported
            [
              {
                limit_id = Some "included";
                source = None;
-               kind = Wire_runtime.Window_provider_label "included credit";
-               role = Wire_runtime.Role_gates_model_calls;
+               kind = Wire_account_usage.Window_provider_label "included credit";
+               role = Wire_account_usage.Role_gates_model_calls;
                utilization =
-                 Wire_runtime.Util_credit_balance
+                 Wire_account_usage.Util_credit_balance
                    { currency = "USD"; total = Some 20.0; remaining = 0.0 };
                resets_at_unix = Some (now_unix -. 60.0);
                observed_at_unix = now_unix -. 600.0;
@@ -28386,24 +28386,24 @@ let test_runtime_usability_partition_and_currency_summary () =
       Wire_runtime_standing.Blocked_account
   in
   let acc_xai_missing =
-    mk_acc ~id:"xai" ~cred:(Some Wire_runtime.Credential_missing)
+    mk_acc ~id:"xai" ~cred:(Some Wire_account_usage.Credential_missing)
       ~standing:(Some key_missing)
-      ~state:Wire_runtime.Account_not_reported_since_start ()
+      ~state:Wire_account_usage.Account_not_reported_since_start ()
   in
   let window_spent =
     standing ~cause:Wire_runtime_standing.Cause_window
       ~until:(now_unix +. 3600.0) Wire_runtime_standing.Deferred
   in
   let acc_exhausted_sub =
-    mk_acc ~id:"kimi" ~cred:(Some Wire_runtime.Credential_configured)
+    mk_acc ~id:"kimi" ~cred:(Some Wire_account_usage.Credential_configured)
       ~standing:(Some window_spent)
       ~state:
-        (Wire_runtime.Account_reported
+        (Wire_account_usage.Account_reported
            [
-             win (Wire_runtime.Util_percent 100);
-             win ~role:Wire_runtime.Role_display_only_credit
-               ~kind:(Wire_runtime.Window_provider_label "booster credit balance")
-               (Wire_runtime.Util_credit_balance
+             win (Wire_account_usage.Util_percent 100);
+             win ~role:Wire_account_usage.Role_display_only_credit
+               ~kind:(Wire_account_usage.Window_provider_label "booster credit balance")
+               (Wire_account_usage.Util_credit_balance
                   { currency = "CNY"; total = Some 100.0; remaining = 50.0 });
            ]) ()
   in
@@ -28412,11 +28412,11 @@ let test_runtime_usability_partition_and_currency_summary () =
       Wire_runtime_standing.Blocked
   in
   let acc_refused =
-    mk_acc ~runtime_ids:[ "anthropic_bad.sonnet" ] ~id:"anthropic_bad" ~cred:(Some Wire_runtime.Credential_configured)
+    mk_acc ~runtime_ids:[ "anthropic_bad.sonnet" ] ~id:"anthropic_bad" ~cred:(Some Wire_account_usage.Credential_configured)
       ~standing:(Some credential_refused)
-      ~state:Wire_runtime.Account_not_reported_since_start ()
+      ~state:Wire_account_usage.Account_not_reported_since_start ()
   in
-  let resolved : Wire_runtime.runtime_resolved_snapshot =
+  let resolved : Wire_runtime_resolved.runtime_resolved_snapshot =
     {
       lanes = [];
       runtimes =
@@ -28428,7 +28428,7 @@ let test_runtime_usability_partition_and_currency_summary () =
             model = Some "gpt-5";
             declared_reasoning_effort = None;
             is_local = false;
-            credential_state = Some Wire_runtime.Credential_configured;
+            credential_state = Some Wire_account_usage.Credential_configured;
             supports_image_input = None;
             supports_image_output = None;
           };
@@ -28439,7 +28439,7 @@ let test_runtime_usability_partition_and_currency_summary () =
             model = Some "qwen3";
             declared_reasoning_effort = None;
             is_local = true;
-            credential_state = Some Wire_runtime.Credential_configured;
+            credential_state = Some Wire_account_usage.Credential_configured;
             supports_image_input = None;
             supports_image_output = None;
           };
@@ -28450,7 +28450,7 @@ let test_runtime_usability_partition_and_currency_summary () =
             model = Some "m1";
             declared_reasoning_effort = None;
             is_local = false;
-            credential_state = Some Wire_runtime.Credential_not_required;
+            credential_state = Some Wire_account_usage.Credential_not_required;
             supports_image_input = None;
             supports_image_output = None;
           };
@@ -28461,7 +28461,7 @@ let test_runtime_usability_partition_and_currency_summary () =
             model = Some "claude-sonnet";
             declared_reasoning_effort = None;
             is_local = false;
-            credential_state = Some Wire_runtime.Credential_configured;
+            credential_state = Some Wire_account_usage.Credential_configured;
             supports_image_input = None;
             supports_image_output = None;
           };
@@ -28498,7 +28498,7 @@ let test_runtime_usability_partition_and_currency_summary () =
     { acc_refused with scope = "account:2"; scope_id = "ready"; runtime_ids = [ "sibling" ];
       standing = verified_standing } in
   let shared = List.find
-      (fun (r : Wire_runtime.runtime_option) -> String.equal r.id "anthropic_bad.sonnet")
+      (fun (r : Wire_runtime_resolved.runtime_option) -> String.equal r.id "anthropic_bad.sonnet")
       resolved.runtimes in
   let scoped = { resolved with runtimes = [ shared; { shared with id = "sibling" } ] } in
   let scoped_store =
@@ -28524,7 +28524,7 @@ let test_runtime_usability_partition_and_currency_summary () =
     3 (List.length up.unusable);
   Alcotest.(check (list string)) "the held-back rest that ends sooner comes first"
     [ "kimi"; "anthropic_bad"; "xai" ]
-    (List.map (fun ((a : Wire_runtime.account_usage), _) -> a.scope_id) up.unusable);
+    (List.map (fun ((a : Wire_account_usage.account_usage), _) -> a.scope_id) up.unusable);
   Alcotest.(check bool) "openai_key is Api_configured_unreported" true
     (Runtime_accounts_store.account_usability rt acc_openai_key
      = Runtime_accounts_store.Usable_api_unreported
@@ -28563,7 +28563,7 @@ let test_runtime_usability_partition_and_currency_summary () =
   let included_of_last_period =
     {
       (win
-         (Wire_runtime.Util_credit_balance
+         (Wire_account_usage.Util_credit_balance
             { currency = "USD"; total = Some 20.0; remaining = 12.0 }))
       with
       resets_at_unix = Some (now_unix -. 60.0);
@@ -28571,17 +28571,17 @@ let test_runtime_usability_partition_and_currency_summary () =
     }
   in
   let purchased =
-    win ~role:Wire_runtime.Role_counts_other_use
-      (Wire_runtime.Util_credit_balance
+    win ~role:Wire_account_usage.Role_counts_other_use
+      (Wire_account_usage.Util_credit_balance
          { currency = "USD"; total = None; remaining = 5.0 })
   in
   Alcotest.(check (list string)) "credit totals leave out a window past its reset"
     [ "$5.00" ]
     (Runtime_accounts_store.account_credit_balances_summary ~now_unix
        (mk_acc ~id:"ollama_cloud_refilled"
-          ~cred:(Some Wire_runtime.Credential_configured)
+          ~cred:(Some Wire_account_usage.Credential_configured)
           ~state:
-            (Wire_runtime.Account_reported [ included_of_last_period; purchased ])
+            (Wire_account_usage.Account_reported [ included_of_last_period; purchased ])
           ()))
 
 let test_antigravity_subscription_gates () =
@@ -28634,7 +28634,7 @@ let test_antigravity_subscription_gates () =
     let json =
       `Assoc [ ("data", `Assoc [ ("runtimeAccounts", `List [ account_json ]) ]) ]
     in
-    match Wire_runtime.decode_provider_usage_windows json with
+    match Wire_account_usage.decode_provider_usage_windows json with
     | Ok { accounts = [ account ] } -> account
     | Ok _ -> Alcotest.fail "expected one quota account"
     | Error err -> Alcotest.fail err
@@ -28648,18 +28648,18 @@ let test_antigravity_subscription_gates () =
   in
   (* The windows say whether a limit is spent; whether calls are held back is
      the server's standing alone (D4). *)
-  let spent_at ~now_unix (acct : Wire_runtime.account_usage) =
-    let is_spent (w : Wire_runtime.usage_window) =
+  let spent_at ~now_unix (acct : Wire_account_usage.account_usage) =
+    let is_spent (w : Wire_account_usage.usage_window) =
       match w.utilization with
-      | Wire_runtime.Util_fraction f ->
-          f >= 1.0 && not (Wire_runtime.is_window_reset_elapsed ~now_unix w)
+      | Wire_account_usage.Util_fraction f ->
+          f >= 1.0 && not (Wire_account_usage.is_window_reset_elapsed ~now_unix w)
       | _ -> false
     in
     match acct.state with
-    | Wire_runtime.Account_reported windows ->
-        Wire_runtime.spent_gating_windows ~is_spent windows <> []
-    | Wire_runtime.Account_not_reported_since_start
-    | Wire_runtime.Account_reported_no_windows _ -> false
+    | Wire_account_usage.Account_reported windows ->
+        Wire_account_usage.spent_gating_windows ~is_spent windows <> []
+    | Wire_account_usage.Account_not_reported_since_start
+    | Wire_account_usage.Account_reported_no_windows _ -> false
   in
   let usability = Runtime_accounts_store.account_usability Runtime_state.empty in
   let left = bucket ~group:0 ~at:(reset +. 60.) "left" 1.0 in
@@ -28694,15 +28694,15 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
   let t0 = Clock.Mono.of_ns 2_000_000_000L in
   let now_unix = 1795250000.0 in
   let mk_acc ?(standing = verified_standing) ~scope ~scope_id ~provider_id
-      ~runtime_ids () : Wire_runtime.account_usage =
+      ~runtime_ids () : Wire_account_usage.account_usage =
     {
       scope;
       scope_id;
-      credential_source = Wire_runtime.Source_env ("OPENAI_KEY_" ^ scope_id);
+      credential_source = Wire_account_usage.Source_env ("OPENAI_KEY_" ^ scope_id);
       runtime_ids;
       credential_state = None;
       providers = [ { id = provider_id; display_name = provider_id } ];
-      state = Wire_runtime.Account_not_reported_since_start;
+      state = Wire_account_usage.Account_not_reported_since_start;
       cost_state = Format_val.Unreported;
       standing;
     }
@@ -28724,7 +28724,7 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
     mk_acc ~scope:"account:3" ~scope_id:"legacy" ~provider_id:"legacy"
       ~runtime_ids:[ "legacy.m1" ] ()
   in
-  let mk_rt ~id ~provider_id : Wire_runtime.runtime_option =
+  let mk_rt ~id ~provider_id : Wire_runtime_resolved.runtime_option =
     {
       id;
       provider_id;
@@ -28732,15 +28732,15 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
       model = Some "m1";
       declared_reasoning_effort = None;
       is_local = false;
-      credential_state = Some Wire_runtime.Credential_configured;
+      credential_state = Some Wire_account_usage.Credential_configured;
       supports_image_input = None;
       supports_image_output = None;
     }
   in
-  let usage : Wire_runtime.provider_usage_windows =
+  let usage : Wire_account_usage.provider_usage_windows =
     { accounts = [ acc_team_a; acc_team_b; acc_legacy ] }
   in
-  let resolved : Wire_runtime.runtime_resolved_snapshot =
+  let resolved : Wire_runtime_resolved.runtime_resolved_snapshot =
     {
       lanes = [];
       runtimes =
@@ -28753,7 +28753,7 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
     }
   in
   let mk_row ~model_id ~entry_count ~error_count ~cost :
-      Wire_runtime.model_metrics_row =
+      Wire_model_metrics.model_metrics_row =
     {
       model_id;
       entry_count;
@@ -28772,9 +28772,9 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
       buckets = [];
     }
   in
-  let metrics : Wire_runtime.runtime_metrics_snapshot =
+  let metrics : Wire_runtime_metrics.runtime_metrics_snapshot =
     {
-      state = Wire_runtime.Runtime_metrics_ready;
+      state = Wire_runtime_metrics.Runtime_metrics_ready;
       observed_at_unix = Some now_unix;
       window_minutes = 1440;
       attributed_entries = 38;
@@ -28829,7 +28829,7 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
       resolved with
       runtimes =
         List.map
-          (fun (r : Wire_runtime.runtime_option) ->
+          (fun (r : Wire_runtime_resolved.runtime_option) ->
             if String.equal r.id "openai.team_a"
             then { r with model = Some "m2" }
             else r)
@@ -28847,15 +28847,15 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
    waits on a fix, then an account no runtime uses, whatever their names. *)
 let test_held_back_accounts_order () =
   let now_unix = 1795250000.0 in
-  let account scope_id standing : Wire_runtime.account_usage =
+  let account scope_id standing : Wire_account_usage.account_usage =
     {
       scope = "account:" ^ scope_id;
       scope_id;
-      credential_source = Wire_runtime.Source_env "K";
+      credential_source = Wire_account_usage.Source_env "K";
       runtime_ids = [];
       credential_state = None;
       providers = [ { id = scope_id; display_name = scope_id } ];
-      state = Wire_runtime.Account_not_reported_since_start;
+      state = Wire_account_usage.Account_not_reported_since_start;
       cost_state = Format_val.Unreported;
       standing;
     }
@@ -28881,7 +28881,7 @@ let test_held_back_accounts_order () =
   Alcotest.(check (list string)) "dated hold, undated hold, unused account"
     [ "c-deferred"; "b-blocked"; "a-unused" ]
     (List.map
-       (fun ((a : Wire_runtime.account_usage), _) -> a.scope_id)
+       (fun ((a : Wire_account_usage.account_usage), _) -> a.scope_id)
        (Runtime_accounts_store.partition_accounts_by_usability ~now_unix rt).unusable)
 
 (* The account read carries the standing the server decided (RFC quotas D4):
@@ -28906,9 +28906,9 @@ let test_account_standing_wire () =
         @ fields)
     in
     Result.map
-      (fun (u : Wire_runtime.provider_usage_windows) ->
-        List.map (fun (a : Wire_runtime.account_usage) -> a.standing) u.accounts)
-      (Wire_runtime.decode_provider_usage_windows
+      (fun (u : Wire_account_usage.provider_usage_windows) ->
+        List.map (fun (a : Wire_account_usage.account_usage) -> a.standing) u.accounts)
+      (Wire_account_usage.decode_provider_usage_windows
          (`Assoc [ ("data", `Assoc [ ("runtimeAccounts", `List [ account ]) ]) ]))
   in
   let standing_json ?(cause = `Null) ?(until = `Null) state =
@@ -30489,7 +30489,7 @@ let () =
                  | Some { submitting = true; error = None; _ } -> true
                  | Some _ | None -> false);
               let tool_reply =
-                Wire_runtime.decode_mcp_tools_call_result ~tool_name:"masc_who"
+                Wire_mcp_tools.decode_mcp_tools_call_result ~tool_name:"masc_who"
                   (`Assoc [ ("result", `Assoc [ ("isError", `Bool false) ]) ])
                 |> Result.map_error (fun s -> Msg.Decode_error s)
               in
@@ -30698,7 +30698,7 @@ let () =
                     ("content_revision", `String "rev-1");
                   ]
               in
-              let snap : Wire_runtime.skills_snapshot =
+              let snap : Wire_skills.skills_snapshot =
                 {
                   state = "ready";
                   snapshot_revision = Some "snap-1";
@@ -30707,7 +30707,7 @@ let () =
                       {
                         reference = "ocaml-coding";
                         reference_json = Some ref_json;
-                        kind = Wire_runtime.Skill_instruction;
+                        kind = Wire_skills.Skill_instruction;
                         summary = Some "OCaml pre-flight";
                         error = None;
                       };
@@ -30998,13 +30998,13 @@ let () =
                      | _ -> false)
                    cmds_ref_k);
               (* P2-4: Read-only skill blocks [e] and [x] with warning toast *)
-              let ro_loaded : Wire_runtime.skill_editor_loaded =
+              let ro_loaded : Wire_skills.skill_editor_loaded =
                 {
                   reference = "my-skill";
                   reference_json = ref_json;
                   snapshot_revision = "rev-1";
                   source_text = "# Read Only";
-                  access = Wire_runtime.Skill_read_only;
+                  access = Wire_skills.Skill_read_only;
                 }
               in
               let m_ro_dive =
@@ -31032,7 +31032,7 @@ let () =
                 | Some { kind = Nav.Skill_create_form; _ } -> true
                 | _ -> false);
               (* P1-1, P1-2, P1-5, P1-6: Sec_presets [n], [a], /preset show idx>0, 403 latch *)
-              let presets_snap : Wire_runtime.presets_listing =
+              let presets_snap : Wire_presets.presets_listing =
                 {
                   presets =
                     [
@@ -31121,7 +31121,7 @@ let () =
                        result =
                          Ok
                            {
-                             Wire_runtime.name = "beta";
+                             Wire_presets.name = "beta";
                              description = "second";
                              created_at = "2026-11-24T01:00:00Z";
                              directory = "/w/.masc/presets/beta";
@@ -31244,7 +31244,7 @@ let () =
                          {
                            phase = Health.Timeout_response;
                            after_sec = Some 12.0;
-                           path = Some Wire_runtime.preset_restore_path;
+                           path = Some Wire_presets.preset_restore_path;
                          })
                   , "복원됐는지 알 수 없습니다" );
                   ( "an answer nobody can read"
@@ -31259,10 +31259,10 @@ let () =
                        result =
                          Ok
                            {
-                             Wire_runtime.restored = "beta";
+                             Wire_presets.restored = "beta";
                              autosave = "_autosave";
                              runtime_outcome =
-                               Wire_runtime.Preset_runtime_committed
+                               Wire_presets.Preset_runtime_committed
                                  {
                                    comments_lost = false;
                                    warnings = [ Preset_jobs_kept "busy" ];
@@ -31345,8 +31345,8 @@ let () =
                              run_id = "run-42";
                              lane = "verifier";
                              status =
-                               Wire_runtime.Exact_output
-                                 Wire_runtime.Exact_succeeded;
+                               Wire_lane_runs.Exact_output
+                                 Wire_lane_runs.Exact_succeeded;
                              started_at_unix = 1700000000.0;
                              subject_id = Some "task-1";
                            };
@@ -31432,14 +31432,14 @@ let () =
                 (Option.is_none
                    (Runtime_lane_runs_store.exact_run_detail_for ~run_id:"run-other" m_stale.runtime));
               (* Addons & Browser Operator mode *)
-              let inst : Wire_runtime.addon_instance =
+              let inst : Wire_lane_addons.addon_instance =
                 {
                   instance_id = "inst-1";
                   addon_id = "demo-addon";
                   title = "Demo";
                   revision = "rev-1";
-                  runtime_presence = Wire_runtime.Addon_live;
-                  phase = Wire_runtime.Addon_observing;
+                  runtime_presence = Wire_lane_addons.Addon_live;
+                  phase = Wire_lane_addons.Addon_observing;
                   execution_kind = Some "host_process";
                   observation_seq = 2;
                   rows_count = 3;
@@ -31454,7 +31454,7 @@ let () =
                   action_names = [ "ping" ];
                 }
               in
-              let browser_cl : Wire_runtime.browser_client_row =
+              let browser_cl : Wire_browser_lane.browser_client_row =
                 {
                   client_id = "cl-1";
                   browser = "chromium";
@@ -31469,12 +31469,12 @@ let () =
                   last_activities = [];
                 }
               in
-              let tab_row : Wire_runtime.browser_tab_row =
+              let tab_row : Wire_browser_lane.browser_tab_row =
                 {
                   id = 7;
                   window_id = None;
                   active = true;
-                  opened_by = Some Wire_runtime.Tab_origin_agent;
+                  opened_by = Some Wire_browser_lane.Tab_origin_agent;
                   title = "Demo";
                   label = None;
                   url = "https://example.com";
@@ -34767,7 +34767,7 @@ let () =
                       (Some Nav.Ask_answer)
                  && Option.is_some m_a_back.ask_modal);
               (* 3. Skill delete HTTP success closes Skill_inspector via close_inspector and restores return pane *)
-              let outcome : Wire_runtime.skill_editor_outcome =
+              let outcome : Wire_skills.skill_editor_outcome =
                 {
                   status = "deleted";
                   snapshot_revision = None;
@@ -35492,8 +35492,8 @@ let () =
                       async_requests =
                         Observed.known ~observed_at:t0
                           {
-                            Wire_runtime.state =
-                              Wire_runtime.Async_ready
+                            Wire_async_requests.state =
+                              Wire_async_requests.Async_ready
                                 {
                                   active = 0;
                                   runtime_owned = 0;
@@ -37856,7 +37856,7 @@ let () =
             "Runtime Prompts & Params focus sort, fallback, search, and Alt+M toggle"
             `Quick (fun () ->
               let mk_prompt ?(source = "default") ?(has_override = false)
-                  ?(override_default_moved = false) key : Wire_runtime.prompt_item
+                  ?(override_default_moved = false) key : Wire_prompts.prompt_item
                   =
                 {
                   key;
@@ -37876,7 +37876,7 @@ let () =
                 }
               in
               let mk_param ?(has_override = false) key :
-                  Wire_runtime.runtime_param_item =
+                  Wire_runtime_params.runtime_param_item =
                 {
                   key;
                   current = (if has_override then `Int 42 else `Int 10);
@@ -37889,15 +37889,15 @@ let () =
               in
               let prompt_keys rt =
                 List.map
-                  (fun (p : Wire_runtime.prompt_item) -> p.key)
+                  (fun (p : Wire_prompts.prompt_item) -> p.key)
                   (Runtime_prompts_store.filtered_prompts rt)
               in
               let param_keys rt =
                 List.map
-                  (fun (p : Wire_runtime.runtime_param_item) -> p.key)
+                  (fun (p : Wire_runtime_params.runtime_param_item) -> p.key)
                   (Runtime_prompts_store.filtered_runtime_params rt)
               in
-              let prompts_cat : Wire_runtime.prompts_catalog =
+              let prompts_cat : Wire_prompts.prompts_catalog =
                 {
                   prompts =
                     [
@@ -37998,7 +37998,7 @@ let () =
               Alcotest.(check int)
                 "hiding selected default resets detail_scroll_offset" 0
                 rt_p_clamped.detail_scroll_offset;
-              let params_snap : Wire_runtime.runtime_params_snapshot =
+              let params_snap : Wire_runtime_params.runtime_params_snapshot =
                 {
                   parameters =
                     [
@@ -38094,7 +38094,7 @@ let () =
                 "Alt+M preserves selected prompt key when showing all"
                 (Some "ovr.a")
                 (Option.map
-                   (fun (p : Wire_runtime.prompt_item) -> p.key)
+                   (fun (p : Wire_prompts.prompt_item) -> p.key)
                    (Runtime_prompts_store.selected_prompt_item m_p1.runtime));
               let m_p2, _ = Update.step ~now:t0 m_p1 (Msg.Key_event alt_m) in
               Alcotest.(check bool)
@@ -38104,7 +38104,7 @@ let () =
                 "2nd Alt+M preserves selected prompt key"
                 (Some "ovr.a")
                 (Option.map
-                   (fun (p : Wire_runtime.prompt_item) -> p.key)
+                   (fun (p : Wire_prompts.prompt_item) -> p.key)
                    (Runtime_prompts_store.selected_prompt_item m_p2.runtime));
               let m_params =
                 {
@@ -38122,7 +38122,7 @@ let () =
                 "Alt+M preserves selected param key when showing all"
                 (Some "p.set.2")
                 (Option.map
-                   (fun (p : Wire_runtime.runtime_param_item) -> p.key)
+                   (fun (p : Wire_runtime_params.runtime_param_item) -> p.key)
                    (Runtime_prompts_store.selected_runtime_param m_par1.runtime));
               let m_par2, _ =
                 Update.step ~now:t0 m_par1 (Msg.Key_event alt_m)
@@ -38134,7 +38134,7 @@ let () =
                 "2nd Alt+M preserves selected param key"
                 (Some "p.set.2")
                 (Option.map
-                   (fun (p : Wire_runtime.runtime_param_item) -> p.key)
+                   (fun (p : Wire_runtime_params.runtime_param_item) -> p.key)
                    (Runtime_prompts_store.selected_runtime_param m_par2.runtime));
               let m_presets =
                 {

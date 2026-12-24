@@ -5,7 +5,6 @@
     barrier. *)
 open Alcotest
 open Masc
-module Runtime = Lane_addon_runtime
 module Consumers = Server_schedule_consumers
 
 let () = Mirage_crypto_rng_unix.use_default ()
@@ -56,10 +55,10 @@ type worker = { calls : string list ref; observed : string option ref;
 
 let output : Lane_addon_types.output = { rows = []; coverage = [] }
 
-let backend worker : Runtime.For_testing.backend = {
+let backend worker : Lane_addon_runtime.For_testing.backend = {
   start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~package:_ ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
     Option.iter Eio.Promise.await !(worker.attach);
-    let connection : Runtime.For_testing.connection = {browser=None;
+    let connection : Lane_addon_runtime.For_testing.connection = {browser=None;
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
         resolved_image = (match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
           | Ok image -> Some image | Error detail -> Alcotest.fail detail);
@@ -103,10 +102,10 @@ let await clock predicate =
   let rec loop () = if predicate () then () else (Eio.Time.sleep clock 0.001; loop ()) in loop ()
 
 let live_instance config =
-  List.find_map (fun (instance : Runtime.inventory_instance) ->
+  List.find_map (fun (instance : Lane_addon_inventory.inventory_instance) ->
     match instance.configuration with
     | Some owner when String.equal owner.id "quiz" -> Some instance.instance_id
-    | Some _ | None -> None) (Runtime.live_instances ~config)
+    | Some _ | None -> None) (Lane_addon_inventory.live_instances ~config)
 
 (* A worker observes first once its start is complete, and takes actions from
    then on. *)
@@ -179,9 +178,9 @@ let failure_of (dispatch : Schedule_runner.dispatch_result) =
   | _, _ -> failf "expected a failed dispatch, got %s" (Schedule_runner.dispatch_status_to_string dispatch.status)
 
 let receipt config ~instance_id ~request_id =
-  Runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Runtime.Action_status
+  Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Action_status
     (obj [ "instance_id", str instance_id; "request_id", str request_id ])
-  |> Result.map_error Runtime.error_to_string |> unwrap
+  |> Result.map_error Lane_addon_operation.error_to_string |> unwrap
 
 let state config ~instance_id ~request_id = text "state" (receipt config ~instance_id ~request_id)
 
@@ -224,8 +223,8 @@ let with_installation ?(unread = fun (_ : Workspace.config) -> ()) f =
         Eio.Time.with_timeout_exn clock 20. (fun () -> Eio.Switch.run (fun sw ->
           Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
             ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
-              Runtime.For_testing.reset ();
-              Runtime.register_owed_scheduled_acts Consumers.owed_lane_acts;
+              Lane_addon_runtime.For_testing.reset ();
+              Lane_addon_instance.register_owed_scheduled_acts Consumers.owed_lane_acts;
               let config = Workspace.default_config root in
               ignore (Workspace.init config ~agent_name:(Some "test"));
               let worker = { calls = ref []; observed = ref None; attach = ref None; barrier = ref None } in
@@ -233,9 +232,9 @@ let with_installation ?(unread = fun (_ : Workspace.config) -> ()) f =
               let writer ~store ~instance_id ~request_id json =
                 if !refuse_write json then Error "the fixture refused this write"
                 else Lane_addon_store.save_action store ~instance_id ~request_id json in
-              let reconcile () = ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap) in
-              Runtime.For_testing.with_action_writer writer (fun () ->
-              Runtime.For_testing.with_backend (backend worker) (fun () ->
+              let reconcile () = ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap) in
+              Lane_addon_runtime.For_testing.with_action_writer writer (fun () ->
+              Lane_addon_runtime.For_testing.with_backend (backend worker) (fun () ->
                 unread config;
                 reconcile ();
                 await clock (fun () -> serving ~config worker);
@@ -325,9 +324,9 @@ let test_a_started_act_is_not_started_by_the_next_worker () =
     check (list string) "started once" [ request_id ] !(worker.calls);
     (* No schedule owes the act now, so its receipt goes as well. *)
     declare "quiz.toml";
-    match Runtime.retained_action ~config ~instance_id:old_instance ~request_id with
-    | Ok Runtime.No_instance_record -> ()
-    | Ok (Runtime.Action_held _ | Runtime.No_action_held) -> fail "the receipt outlived its occurrence"
+    match Lane_addon_action_dispatch.retained_action ~config ~instance_id:old_instance ~request_id with
+    | Ok Lane_addon_action_dispatch.No_instance_record -> ()
+    | Ok (Lane_addon_action_dispatch.Action_held _ | Lane_addon_action_dispatch.No_action_held) -> fail "the receipt outlived its occurrence"
     | Error detail -> fail detail)
 
 let test_an_act_taken_back_while_it_waits_is_not_started () =
@@ -421,7 +420,7 @@ let test_a_hand_over_whose_save_failed_is_made_again () =
     let unsynced ~store ~instance_id ~request_id json =
       Result.bind (Lane_addon_store.save_action store ~instance_id ~request_id json)
         (fun () -> Error "the fixture could not sync the folder") in
-    ignore (Runtime.For_testing.with_action_writer unsynced (fun () -> tick config ~now:201.));
+    ignore (Lane_addon_runtime.For_testing.with_action_writer unsynced (fun () -> tick config ~now:201.));
     check string "it stays due" "due" (status config "quiz-unsynced");
     ignore (start_and_accept ~clock ~config ~worker ~now:216. "quiz-unsynced");
     check string "the schedule is done" "succeeded" (status config "quiz-unsynced"))

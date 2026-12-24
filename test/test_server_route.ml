@@ -642,8 +642,8 @@ let test_memprof_drain_loop_reopens_an_unread_stack () =
    registered routes rather than at the permission constant they share. *)
 let test_provider_dispatch_service_authority () =
   with_authentication @@ fun ~base_path ~fx ~clock:_ ->
-  let saved = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) @@ fun () ->
+  let saved = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved) @@ fun () ->
   let config_path = Filename.concat base_path "dispatch-runtime.toml" in
   Out_channel.with_open_bin config_path (fun oc -> output_string oc {|
 [runtime]
@@ -1079,7 +1079,6 @@ let test_music_instrument_route () =
 ;;
 
 let test_music_lane_selection () =
-  let module Lane = Lane_addon_runtime in
   let name = "music-studio" in
   let carried = Lane_addon_config.Carried Lane_addon_carried.Music_studio in
   let worker = ["masc-addon-worker"; name] in
@@ -1091,13 +1090,13 @@ let test_music_lane_selection () =
   check bool "no songs named" false (bound carried worker);
   check bool "a copy that the operator placed" false
     (bound Lane_addon_config.Manifest_path (worker @ songs_of "/B"));
-  let owner = Lane.{id=name;source_path="/workspace/music.toml";revision="applied"} in
-  let live : Lane.inventory_instance = {
+  let owner = Lane_addon_retained_binding.{id=name;source_path="/workspace/music.toml";revision="applied"} in
+  let live : Lane_addon_inventory.inventory_instance = {
     instance_id="worker";incarnation="worker";run_id=name;package_id=name;title="Music Studio";
     package_revision="0.2.0";ui_category=None;configuration=Some owner;presence=Live;phase=Attached } in
   let select ?(ready=true) instances =
     Server_routes_http_routes_music.For_testing.active_lane ~ready:(fun _ -> ready) instances
-    |> Option.map (fun (i : Lane.inventory_instance) -> i.instance_id) in
+    |> Option.map (fun (i : Lane_addon_inventory.inventory_instance) -> i.instance_id) in
   check (option string) "matching current worker" (Some "worker") (select [live]);
   check (option string) "during observation" (Some "worker") (select [{live with phase=Observing}]);
   check (option string) "disabled, replaced or starting at live confirmation" None (select ~ready:false [live]);

@@ -182,7 +182,7 @@ let test_only_a_refusal_of_the_input_is_one () =
   let client what cause expected = what, S.cli_input_answer (S.cli_observation
     (Keeper_lane_cli_oneshot.Execution_failed {runtime_id="client"; cause})), expected in
   let claude_overflow ~response_emitted = Fusion_official_client.Claude_failure
-    (Runtime_claude_code.Context_window_exceeded {message=""; tool_effect_attempted=false; response_emitted}) in
+    (Runtime_claude_error.Context_window_exceeded {message=""; tool_effect_attempted=false; response_emitted}) in
   let local what disposition expected =
     what, S.local_input_answer (S.local_rejection disposition), expected in
   List.iter (fun (what, answer, expected) -> Alcotest.(check bool) what true (answer = expected))

@@ -387,9 +387,9 @@ let with_dos_worker ~env ~sw ~base_path f =
          observation and machine stayed false. Drive the exported tools through
          the host boundary, controller included, like every production caller. *)
       let export name =
-        let reading = Masc.Lane_addon_runtime.tool_export_snapshot ~config
+        let reading = Masc.Lane_addon_exports.tool_export_snapshot ~config
           ~access:Masc.Lane_addon_sources.Unauthenticated ~reserved:[] in
-        match List.find_opt (fun (candidate : Masc.Lane_addon_runtime.tool_export) ->
+        match List.find_opt (fun (candidate : Masc.Lane_addon_exports.tool_export) ->
           candidate.tool.name = name) reading.exports with
         | Some export -> export
         | None -> fail (name ^ " is not an exported tool") in
@@ -400,7 +400,7 @@ let with_dos_worker ~env ~sw ~base_path f =
         let authority : Lane_addon_call_context.mediation =
           fun ~release_controller:_ ~snapshot:_ ~invoke ->
             invoke (Option.map (fun c -> Lane_addon_call_context.Controller c) controller) in
-        match Masc.Lane_addon_runtime.call_exported_tool_with_authority
+        match Masc.Lane_addon_tool_call.call_exported_tool_with_authority
           ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ()) ~authorize:(Some authority)
           ~principal:(Some (Lane_addon_call_context.Host_actor
             (Option.value holder ~default:"operator")))

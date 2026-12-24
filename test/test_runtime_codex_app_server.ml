@@ -4875,13 +4875,13 @@ let run_production_keeper_turn_as ?on_produced_checkpoint ?(with_turn = fun run 
     ~user_message ~cli_path ~model ~turn_instructions () =
   Masc_test_deps.declare_fixture_keeper
     ~base_path ~sandbox_profile:None "codex-production-fixture";
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   (* The Keeper's Codex folder is made in the user config directory. *)
   Masc_test_deps.with_user_config_dir @@ fun _ ->
   Fun.protect
     ~finally:(fun () ->
       Keeper_tool_call_log.reset_for_testing ();
-      Runtime.For_testing.restore runtime_snapshot)
+      Runtime_config_commit.For_testing.restore runtime_snapshot)
     (fun () ->
        with_runtime_config ~model cli_path (fun runtime_path ->
          Eio_main.run (fun env ->
@@ -5459,12 +5459,12 @@ let run_keeper_turn ?(tools = []) ?hooks ?context_injector ?model_input_projecti
     Option.value base_path ~default:(temp_workspace "masc-codex-session-")
   in
   Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:None keeper_name;
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   (* The Keeper's Codex folder is made in the user config directory. *)
   Masc_test_deps.with_user_config_dir @@ fun _ ->
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore runtime_snapshot;
+      Runtime_config_commit.For_testing.restore runtime_snapshot;
       if owns_base_path then cleanup_tree base_path)
     (fun () ->
        with_runtime_config ~model cli_path (fun runtime_path ->
@@ -5500,7 +5500,7 @@ let run_keeper_turn ?(tools = []) ?hooks ?context_injector ?model_input_projecti
                       | [] -> None
                       | _ :: _ -> Some (Agent_core.Context.create ())
                     in
-                    Keeper_turn_driver.run_named ~input_source ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+                    Keeper_turn_driver.run_named ~input_source ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
                       ~runtime_id:"main"
                       ~keeper_name
                       ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)

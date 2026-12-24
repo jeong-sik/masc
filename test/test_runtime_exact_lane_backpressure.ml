@@ -39,12 +39,12 @@ let with_lane_config ?(runtime_text = runtime_toml) f =
   Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env "OPENROUTER_API_KEY" (Some "synthetic-no-network") @@ fun () ->
   let root = Filename.temp_dir "exact-lane-backpressure-" "" in
-  let previous_runtime = Runtime.For_testing.snapshot () in
+  let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
   let previous_startup = Runtime_startup_state.get () in
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in
   Fun.protect ~finally:(fun () ->
     Registry.unpublish () |> require_ok "unpublish fixture registry";
-    Runtime.For_testing.restore previous_runtime;
+    Runtime_config_commit.For_testing.restore previous_runtime;
     Runtime_startup_state.set previous_startup;
     (Llm_provider.Catalog_snapshot.publish previous_catalog);
     Fs_compat.remove_tree root) @@ fun () ->
@@ -222,7 +222,7 @@ let test_stated_account_reset_holds_every_slot_on_it () =
 let test_unchanged_save_shares_pressure_cell () =
   with_lane_config @@ fun ~path _resolved ->
   let original = candidate primary in
-  Runtime.save_config_text ~runtime_config_path:path runtime_toml
+  Runtime_config_commit.save_config_text ~runtime_config_path:path runtime_toml
     |> require_ok "save unchanged binding" |> ignore;
   let current = candidate primary in
   let registry = Registry.current () |> require_ok "replacement registry" in
@@ -261,10 +261,10 @@ let test_a_saved_step_is_what_the_lane_calls () =
   in
   let edit =
     match
-      Runtime.edit_models ~runtime_config_path:path
+      Runtime_models_commit.edit_models ~runtime_config_path:path
         ~expected_source_revision:
-          (Runtime.config_source_revision_to_string
-             (Runtime.config_observation ~path runtime_text).source_revision)
+          (Runtime_config_projection.config_source_revision_to_string
+             (Runtime_config_projection.config_observation ~path runtime_text).source_revision)
         [ Runtime_models_edit.Set_job
             { job = Runtime_schema.Builtin Standalone_lane.Board_attention
             ; steps =
@@ -319,7 +319,7 @@ let test_rebound_account_observation env ~rate_limited () =
     |> require_ok "freeze old flow" in
   let attempt = Exact.start_flow ~admission_class:Llm_provider.Admission_class.Standard snapshot |> require_ok "start old flow" in
   Masc_test_deps.with_process_env "OPENROUTER_API_KEY" (Some "synthetic-rebound-account")
-    (fun () -> Runtime.save_config_text ~runtime_config_path:path runtime_text
+    (fun () -> Runtime_config_commit.save_config_text ~runtime_config_path:path runtime_text
       |> require_ok "rebind same runtime ID" |> ignore);
   let new_candidate = candidate primary in
   check bool "changed account owns a different pressure cell" false

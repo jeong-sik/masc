@@ -8,43 +8,43 @@ open Masc_tui_protocol
 
 val runtime_accounts :
   now:Clock.Mono.t ->
-  (Wire_runtime.provider_usage_windows, Msg.http_error) result ->
+  (Wire_account_usage.provider_usage_windows, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val keeper_costs :
   now:Clock.Mono.t ->
-  (Wire_runtime.keeper_costs_window, Msg.http_error) result ->
+  (Wire_keeper_costs.keeper_costs_window, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val efficiency :
   now:Clock.Mono.t ->
-  (Wire_runtime.efficiency_month, Msg.http_error) result ->
+  (Wire_keeper_efficiency.efficiency_month, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val models_metrics :
   now:Clock.Mono.t ->
-  (Wire_runtime.models_metrics_snapshot, Msg.http_error) result ->
+  (Wire_model_metrics.models_metrics_snapshot, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val runtime_metrics :
   now:Clock.Mono.t ->
-  (Wire_runtime.runtime_metrics_snapshot, Msg.http_error) result ->
+  (Wire_runtime_metrics.runtime_metrics_snapshot, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val runtime_resolved :
   now:Clock.Mono.t ->
-  (Wire_runtime.runtime_resolved_snapshot, Msg.http_error) result ->
+  (Wire_runtime_resolved.runtime_resolved_snapshot, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val exact_lane_runs :
   now:Clock.Mono.t ->
-  (Wire_runtime.exact_lane_run list, Msg.http_error) result ->
+  (Wire_lane_runs.exact_lane_run list, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
@@ -60,19 +60,19 @@ val tools_dashboard :
   now:Clock.Mono.t ->
   keeper:string option ->
   started_at:Clock.Mono.t ->
-  (Wire_runtime.tools_dashboard_snapshot, Msg.http_error) result ->
+  (Wire_tool_catalog.tools_dashboard_snapshot, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val skills :
   now:Clock.Mono.t ->
-  (Wire_runtime.skills_snapshot, Msg.http_error) result ->
+  (Wire_skills.skills_snapshot, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val mcp_clients :
   now:Clock.Mono.t ->
-  (Wire_runtime.mcp_clients_snapshot, Msg.http_error) result ->
+  (Wire_mcp_clients.mcp_clients_snapshot, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
@@ -91,13 +91,13 @@ val gate_tool_events :
 
 val tool_quality :
   now:Clock.Mono.t ->
-  (Wire_runtime.tool_quality_snapshot, Msg.http_error) result ->
+  (Wire_tool_quality.tool_quality_snapshot, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val mcp_tools_list :
   now:Clock.Mono.t ->
-  (Wire_runtime.mcp_tool_schema_entry list, Msg.http_error) result ->
+  (Wire_mcp_tools.mcp_tool_schema_entry list, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
@@ -105,13 +105,13 @@ val mcp_tools_call :
   now:Clock.Mono.t ->
   rpc_id:int ->
   tool_name:string ->
-  (Wire_runtime.mcp_tool_call_result, Msg.http_error) result ->
+  (Wire_mcp_tools.mcp_tool_call_result, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val exact_lane_run_detail :
   now:Clock.Mono.t ->
   run_id:string ->
-  (Wire_runtime.exact_lane_run_detail, Msg.http_error) result ->
+  (Wire_lane_runs.exact_lane_run_detail, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list

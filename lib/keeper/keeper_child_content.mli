@@ -29,7 +29,7 @@ type view = private
   ; observation_id : string
   ; envelope_uuid : string
   ; ordinal : int
-  ; channel : Runtime_claude_code.content_channel
+  ; channel : Runtime_claude_stream_event.content_channel
   ; parent_tool_use_id : string
   ; parent_occurrence : parent_occurrence option
   ; message_id : string option

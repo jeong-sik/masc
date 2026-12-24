@@ -5,14 +5,14 @@ let get = function Ok value -> value | Error detail -> fail detail
 let keeper_name = "result-owner"
 
 (* Taken before any case loads a file: a server that runs no settings. *)
-let no_settings = Runtime.For_testing.snapshot ()
+let no_settings = Runtime_config_commit.For_testing.snapshot ()
 
 let with_workspace f =
   let base_path = Filename.temp_file "masc_tool_result_wake_" "" in
   Unix.unlink base_path;
   Unix.mkdir base_path 0o700;
   let config = Workspace.default_config base_path in
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let catalog_snapshot = Llm_provider.Catalog_snapshot.current () in
   let path = Filename.concat base_path "runtime.toml" in
   let toml = {|[providers.codex]
@@ -27,7 +27,7 @@ max-context = 400000
 |} in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore runtime_snapshot;
+      Runtime_config_commit.For_testing.restore runtime_snapshot;
       (Llm_provider.Catalog_snapshot.publish catalog_snapshot);
       Keeper_registry.For_testing.unregister ~base_path keeper_name;
       ignore (Workspace.reset config))
@@ -578,8 +578,8 @@ let test_no_route_preserves_unrelated_work_and_receipt ?(corrupt=false) () =
     let receipt_path = Filename.concat (Filename.concat (Filename.dirname session_path)
       "undelivered-tools") (receipt_id ^ ".json") in
     if corrupt then Fs_compat.save_file receipt_path "{unreadable";
-    let loaded = Runtime.For_testing.snapshot () in
-    Runtime.For_testing.restore no_settings;
+    let loaded = Runtime_config_commit.For_testing.snapshot () in
+    Runtime_config_commit.For_testing.restore no_settings;
     check bool "nobody can consume the receipt" false
       (Keeper_client_tool_outbox_wake.route_can_consume meta);
     let unrelated : Keeper_event_queue.stimulus =
@@ -614,7 +614,7 @@ let test_no_route_preserves_unrelated_work_and_receipt ?(corrupt=false) () =
         (List.length (Keeper_client_tool_outbox.receipt_ids (snapshot config)));
     get (Keeper_registry_event_queue.ack_pending_result
       ~base_path:config.base_path keeper_name ~selection:next);
-    Runtime.For_testing.restore loaded;
+    Runtime_config_commit.For_testing.restore loaded;
     if corrupt then retain config result;
     pulse config;
     let resumed = only_selection config in

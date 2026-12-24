@@ -1,0 +1,345 @@
+open Json_decode_fields
+open Wire_common
+open Result.Syntax
+
+let presets_path = "/api/v1/presets"
+let presets_listing_path = Presets_graphql_query.get_path
+
+let preset_show_path ~name =
+  Preset_detail_graphql_query.get_path ~name:(String.trim name)
+
+let preset_create_path = "/api/v1/presets/create"
+let preset_restore_path = "/api/v1/presets/restore"
+let preset_delete_path = "/api/v1/presets/delete"
+
+type preset_manifest = {
+  name : string;
+  description : string;
+  created_at : string;
+  override_count : int;
+  override_keys : string list;
+  keepers : string list;
+  assignment_count : int;
+  lane_count : int;
+}
+
+type preset_unreadable = {
+  name : string;
+  reason : string;
+}
+
+type presets_listing = {
+  presets : preset_manifest list;
+  unreadable : preset_unreadable list;
+}
+
+type preset_job_lack = Preset_detail_graphql_t.preset_job_lack =
+  | Lacks_output_limit
+  | Lacks_model
+  | Lacks_able_account
+
+type preset_job_back_to_default =
+      Preset_detail_graphql_t.preset_job_back_to_default = {
+  job : string;
+  on_now : bool;
+  lacks : preset_job_lack option;
+}
+
+type preset_detail = {
+  name : string;
+  description : string;
+  created_at : string;
+  directory : string;
+  saved_settings_status : string;
+  saved_settings_reason : string option;
+  default_prompts_status : string;
+  default_prompts_changes_count : int;
+  override_keys : string list;
+  keeper_files : string list;
+  assignments : (string * string) list;
+  lane_ids : string list;
+  jobs_back_to_default : preset_job_back_to_default list option;
+}
+
+type preset_runtime_warning =
+  | Preset_disk_unconfirmed of string
+  | Preset_commit_warning of { code : string; detail : string }
+  | Preset_jobs_kept of string
+  | Preset_jobs_idle of string
+
+type preset_runtime_outcome =
+  | Preset_runtime_unchanged
+  | Preset_runtime_committed of {
+      comments_lost : bool;
+      warnings : preset_runtime_warning list;
+    }
+
+type preset_restore_report = {
+  restored : string;
+  autosave : string;
+  runtime_outcome : preset_runtime_outcome;
+  overrides_applied_count : int;
+  instructions_applied_count : int;
+  skipped : (string * string) list;
+}
+
+let encode_preset_save ~name ~description =
+  let base = [ ("name", `String (String.trim name)) ] in
+  let fields =
+    if String.equal (String.trim description) "" then base
+    else base @ [ ("description", `String description) ]
+  in
+  `Assoc fields
+
+let encode_preset_name ~name = `Assoc [ ("name", `String (String.trim name)) ]
+
+let decode_preset_manifest_graphql (row : Presets_graphql_t.preset_manifest) :
+    (preset_manifest, string) result =
+  let name = String.trim row.name in
+  if String.equal name "" then
+    Error "presets.presets[].name must not be blank"
+  else
+    Ok
+      ({
+         name;
+         description = row.description;
+         created_at = row.created_at;
+         override_count = row.override_count;
+         override_keys = row.override_keys;
+         keepers = row.keepers;
+         assignment_count = row.assignment_count;
+         lane_count = row.lane_count;
+       }
+        : preset_manifest)
+
+let decode_presets_listing json =
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Presets_graphql_t.query_root) =
+    try
+      Ok
+        (Presets_graphql_j.read_query_root
+           (Yojson.Safe.init_lexer ())
+           (Lexing.from_string (Yojson.Safe.to_string normalized)))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("presets GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg -> Error ("presets GraphQL JSON error: " ^ msg)
+  in
+  let listing = root.Presets_graphql_t.presets in
+  let* presets =
+    List.fold_left
+      (fun acc row ->
+        let* xs = acc in
+        let* decoded = decode_preset_manifest_graphql row in
+        Ok (decoded :: xs))
+      (Ok []) listing.presets
+    |> Result.map List.rev
+  in
+  let unreadable =
+    List.map
+      (fun (u : Presets_graphql_t.preset_unreadable) ->
+        ({ name = u.name; reason = u.reason } : preset_unreadable))
+      listing.unreadable
+  in
+  Ok { presets; unreadable }
+
+type preset_detail_read =
+  | Preset_detail_found of preset_detail
+  | Preset_detail_not_found of { name : string }
+  | Preset_detail_unavailable of { name : string; reason : string }
+
+let decode_preset_detail_read json =
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Preset_detail_graphql_t.query_root) =
+    try
+      Ok
+        (Preset_detail_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string normalized))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("preset GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("preset GraphQL JSON error: " ^ msg)
+  in
+  let nonblank_opt raw =
+    let t = String.trim raw in
+    if String.equal t "" then None else Some t
+  in
+  match root.preset with
+  | Preset_detail_graphql_t.PresetDetailNotFound { not_found_name } ->
+      Ok (Preset_detail_not_found { name = not_found_name })
+  | Preset_detail_graphql_t.PresetDetailUnavailable
+      { unavailable_name; unavailable_reason } ->
+      Ok
+        (Preset_detail_unavailable
+           { name = unavailable_name; reason = unavailable_reason })
+  | Preset_detail_graphql_t.PresetDetailFound found ->
+      let snap = found.preset in
+      let* name =
+        match nonblank_opt snap.snapshot_name with
+        | Some s -> Ok s
+        | None -> Error "preset.name must not be blank"
+      in
+      let saved_settings_status =
+        match found.saved_settings.saved_status with
+        | Preset_detail_graphql_t.Saved_matches -> "matches"
+        | Preset_detail_graphql_t.Saved_differs -> "differs"
+        | Preset_detail_graphql_t.Saved_unavailable -> "unavailable"
+      in
+      let saved_settings_reason =
+        Option.bind found.saved_settings.saved_reason nonblank_opt
+      in
+      let default_prompts_status =
+        match found.default_prompts.prompts_status with
+        | Preset_detail_graphql_t.Prompts_unknown -> "unknown"
+        | Preset_detail_graphql_t.Prompts_matches -> "matches"
+        | Preset_detail_graphql_t.Prompts_differs -> "differs"
+      in
+      let default_prompts_changes_count =
+        List.length found.default_prompts.changes
+      in
+      let override_keys =
+        List.filter_map
+          (fun (ov : Preset_detail_graphql_t.preset_prompt_override) ->
+            nonblank_opt ov.override_key)
+          snap.prompt_overrides
+      in
+      let keeper_files =
+        List.filter_map
+          (fun (inst : Preset_detail_graphql_t.preset_instruction) ->
+            nonblank_opt inst.keeper_file)
+          snap.instructions
+      in
+      let assignments =
+        List.filter_map
+          (fun (a : Preset_detail_graphql_t.preset_assignment) ->
+            match (nonblank_opt a.keeper, nonblank_opt a.runtime) with
+            | Some k, Some r -> Some (k, r)
+            | None, _ | _, None -> None)
+          snap.assignments
+      in
+      let lane_ids =
+        List.filter_map
+          (fun (l : Preset_detail_graphql_t.preset_lane) ->
+            nonblank_opt l.lane_id)
+          snap.lanes
+      in
+      Ok
+        (Preset_detail_found
+           {
+             name;
+             description = snap.description;
+             created_at = snap.created_at;
+             directory = found.directory;
+             saved_settings_status;
+             saved_settings_reason;
+             default_prompts_status;
+             default_prompts_changes_count;
+             override_keys;
+             keeper_files;
+             assignments;
+             lane_ids;
+             jobs_back_to_default = found.jobs_back_to_default;
+           })
+
+let decode_preset_detail json =
+  let* read = decode_preset_detail_read json in
+  match read with
+  | Preset_detail_found detail -> Ok detail
+  | Preset_detail_not_found { name } ->
+      Error (Printf.sprintf "preset %S not found" name)
+  | Preset_detail_unavailable { name; reason } ->
+      Error (Printf.sprintf "preset %S unavailable: %s" name reason)
+
+let preset_commit_warnings runtime =
+  let* commit = required_object_field runtime "commit" in
+  let* durability = required_nonblank_string commit "durability" in
+  let* unconfirmed =
+    match durability with
+    | "durable" -> Ok []
+    | "unconfirmed" ->
+        let* detail = required_nonblank_string commit "durability_detail" in
+        Ok [ Preset_disk_unconfirmed detail ]
+    | other -> Error (Printf.sprintf "commit.durability: unknown value %S" other)
+  in
+  let* rows = required_list_field commit "warnings" in
+  let* warned =
+    decode_list "commit.warnings"
+      (fun row ->
+        let* code = required_nonblank_string row "code" in
+        let* detail = required_nonblank_string row "detail" in
+        Ok (Preset_commit_warning { code; detail }))
+      rows
+  in
+  Ok (unconfirmed @ warned)
+
+let preset_jobs_warnings runtime =
+  let* registry = required_object_field runtime "exact_output_registry" in
+  let* status = required_nonblank_string registry "status" in
+  match status with
+  | "applied" -> Ok []
+  | "kept" ->
+      let* reason = required_nonblank_string registry "reason" in
+      Ok [ Preset_jobs_kept reason ]
+  | "unpublished" ->
+      (* A file without internal jobs has nothing to say. *)
+      let* reason = optional_string_field registry "reason" in
+      Ok (List.map (fun reason -> Preset_jobs_idle reason) (Option.to_list reason))
+  | other ->
+      Error (Printf.sprintf "exact_output_registry.status: unknown value %S" other)
+
+let preset_runtime_outcome rep =
+  let* runtime = required_object_field rep "runtime" in
+  let* status = required_nonblank_string runtime "status" in
+  match status with
+  | "unchanged" -> Ok Preset_runtime_unchanged
+  | "committed" ->
+      let* comments_lost = required_bool_field runtime "comments_lost" in
+      let* of_commit = preset_commit_warnings runtime in
+      let* of_jobs = preset_jobs_warnings runtime in
+      Ok (Preset_runtime_committed { comments_lost; warnings = of_commit @ of_jobs })
+  | other ->
+      Error (Printf.sprintf "runtime.status: a restore does not end in %S" other)
+
+let preset_restore_skip json =
+  let* key = required_nonblank_string json "key" in
+  let* reason = required_nonblank_string json "reason" in
+  Ok (key, reason)
+
+let decode_preset_restore_report json =
+  let* _, body = unwrap_v2_or_raw json in
+  let* rep =
+    match optional_object_field body "report" with
+    | Ok (Some r) -> Ok r
+    | Ok None -> Ok body
+    | Error _ as err -> err
+  in
+  let* restored = required_nonblank_string rep "restored" in
+  let autosave =
+    match optional_string_field rep "autosave" with
+    | Ok (Some s) -> s
+    | Ok None | Error _ -> "_autosave"
+  in
+  let* runtime_outcome = preset_runtime_outcome rep in
+  let part name =
+    let* part = required_object_field rep name in
+    let* applied = required_list_field part "applied" in
+    let* skipped = required_list_field part "skipped" in
+    let* skipped =
+      decode_list (name ^ ".skipped") preset_restore_skip skipped
+    in
+    Ok (List.length applied, skipped)
+  in
+  let* overrides_applied_count, overrides_skipped = part "prompt_overrides" in
+  let* instructions_applied_count, instructions_skipped =
+    part "instructions"
+  in
+  Ok
+    {
+      restored;
+      autosave;
+      runtime_outcome;
+      overrides_applied_count;
+      instructions_applied_count;
+      skipped = overrides_skipped @ instructions_skipped;
+    }

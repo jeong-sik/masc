@@ -1934,21 +1934,21 @@ let apply_move (m : Model.t) dir =
                     let rt = Model.sync_runtime_companies_if_needed m in
                     let prev_browser_cid =
                       Option.map
-                        (fun (c : Wire_runtime.browser_client_row) -> c.client_id)
+                        (fun (c : Wire_browser_lane.browser_client_row) -> c.client_id)
                         (Runtime_browser_store.selected_browser_client rt)
                     in
                     let prev_catalog_manifest =
                       match Runtime_addons_store.selected_addon_catalog_entry rt with
-                      | Some (Wire_runtime.Catalog_package { manifest_path; _ })
+                      | Some (Wire_lane_addon_packages.Catalog_package { manifest_path; _ })
                         ->
                           Some manifest_path
-                      | Some (Wire_runtime.Catalog_issue _)
+                      | Some (Wire_lane_addon_packages.Catalog_issue _)
                       | None ->
                           None
                     in
                     let prev_connector_id =
                       Option.map
-                        (fun (c : Wire_runtime.connector_row) -> c.connector_id)
+                        (fun (c : Wire_connectors.connector_row) -> c.connector_id)
                         (Runtime_connectors_store.selected_connector rt)
                     in
                     let is_detail_scroll =
@@ -2322,7 +2322,7 @@ let apply_move (m : Model.t) dir =
                           Runtime_addons_store.selected_addon_catalog_entry next_rt
                         with
                         | Some
-                            (Wire_runtime.Catalog_package { manifest_path; _ })
+                            (Wire_lane_addon_packages.Catalog_package { manifest_path; _ })
                           when not
                                  (Option.equal String.equal
                                     prev_catalog_manifest (Some manifest_path))
@@ -2337,8 +2337,8 @@ let apply_move (m : Model.t) dir =
                                 };
                             ]
                         | Some
-                            ( Wire_runtime.Catalog_package _
-                            | Wire_runtime.Catalog_issue _ )
+                            ( Wire_lane_addon_packages.Catalog_package _
+                            | Wire_lane_addon_packages.Catalog_issue _ )
                         | None ->
                             []
                       else if
@@ -2350,7 +2350,7 @@ let apply_move (m : Model.t) dir =
                         | Some conn
                           when not (Option.equal String.equal prev_connector_id
                                       (Some conn.connector_id)) ->
-                            let scope = Wire_runtime.Channel_names in
+                            let scope = Wire_connectors.Channel_names in
                             (match Runtime_connectors_store.connector_name_page
                                      ~connector_id:conn.connector_id ~scope next_rt with
                             | Observed.Unreported | Observed.Absent | Observed.Failed _ ->

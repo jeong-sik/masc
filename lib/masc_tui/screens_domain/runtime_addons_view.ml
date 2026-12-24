@@ -7,18 +7,18 @@ open Masc_tui_store
 module H = Domain_helpers
 
 let addon_phase_badge = function
-  | Wire_runtime.Addon_observing -> ("OBS", Theme.Status_ok)
-  | Wire_runtime.Addon_attached -> ("ATT", Theme.Status_active)
-  | Wire_runtime.Addon_detaching -> ("DETG", Theme.Status_attention)
-  | Wire_runtime.Addon_detached -> ("DET", Theme.Status_historical)
-  | Wire_runtime.Addon_failed -> ("FAIL", Theme.Status_critical)
-  | Wire_runtime.Addon_phase_other s ->
+  | Wire_lane_addons.Addon_observing -> ("OBS", Theme.Status_ok)
+  | Wire_lane_addons.Addon_attached -> ("ATT", Theme.Status_active)
+  | Wire_lane_addons.Addon_detaching -> ("DETG", Theme.Status_attention)
+  | Wire_lane_addons.Addon_detached -> ("DET", Theme.Status_historical)
+  | Wire_lane_addons.Addon_failed -> ("FAIL", Theme.Status_critical)
+  | Wire_lane_addons.Addon_phase_other s ->
       (String.uppercase_ascii (Grapheme.truncate_to_width ~max_width:6 s),
        Theme.Status_historical)
 
 (* The add-on instances, and the selected one below them. *)
 let draw_instances ~(model : Model.t) ~cache
-    ~(addons : Wire_runtime.addon_instance list) ~rect:(left_rect : Rect.t)
+    ~(addons : Wire_lane_addons.addon_instance list) ~rect:(left_rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
   let rt = model.runtime in
@@ -116,11 +116,11 @@ let draw_instances ~(model : Model.t) ~cache
          in
          let rows =
            List.map
-             (fun (inst : Wire_runtime.addon_instance) ->
+             (fun (inst : Wire_lane_addons.addon_instance) ->
                let pres_lbl, pres_tone =
                  match inst.runtime_presence with
-                 | Wire_runtime.Addon_live -> ("LIVE", Theme.Status_ok)
-                 | Wire_runtime.Addon_retained -> ("RETAIN", Theme.Status_historical)
+                 | Wire_lane_addons.Addon_live -> ("LIVE", Theme.Status_ok)
+                 | Wire_lane_addons.Addon_retained -> ("RETAIN", Theme.Status_historical)
                in
                let ph_lbl, ph_tone = addon_phase_badge inst.phase in
                let exec_txt =
@@ -344,7 +344,7 @@ let draw_catalog ~(model : Model.t) ~cache ~(left_rect : Rect.t)
           List.mapi
             (fun idx entry ->
               match entry with
-              | Wire_runtime.Catalog_package
+              | Wire_lane_addon_packages.Catalog_package
                   { manifest_path; id; title; revision; description; ui_category } ->
                   let cat_s = Option.value ~default:"addon" ui_category in
                   let desc_s =
@@ -372,7 +372,7 @@ let draw_catalog ~(model : Model.t) ~cache ~(left_rect : Rect.t)
                                (Printf.sprintf "%s · %s" title desc_s)) );
                       ];
                   }
-              | Wire_runtime.Catalog_issue { path; message } ->
+              | Wire_lane_addon_packages.Catalog_issue { path; message } ->
                   {
                     Table.id = Printf.sprintf "iss:%d:%s" idx path;
                     cells =
@@ -429,7 +429,7 @@ let draw_catalog ~(model : Model.t) ~cache ~(left_rect : Rect.t)
   let rc = H.pad_content ~bp prev_inner in
   if not (Rect.is_empty rc) then begin
     match Runtime_addons_store.selected_addon_catalog_entry rt with
-    | Some (Wire_runtime.Catalog_package { manifest_path; title; _ }) -> (
+    | Some (Wire_lane_addon_packages.Catalog_package { manifest_path; title; _ }) -> (
         match Runtime_addons_store.addon_preview_for ~manifest_path rt with
         | Some preview ->
             let lines =
@@ -470,7 +470,7 @@ let draw_catalog ~(model : Model.t) ~cache ~(left_rect : Rect.t)
                      (Say.resolve lang
                         (Say.make ~ko:"[Enter] 패키지 미리보기 조회"
                            ~en:"Press [Enter] to load package preview")))))
-    | Some (Wire_runtime.Catalog_issue { path; message }) ->
+    | Some (Wire_lane_addon_packages.Catalog_issue { path; message }) ->
         H.draw_empty_notice ~grid ~rect:rc ~theme
           (Printf.sprintf "%s · %s" path message)
     | None ->
@@ -487,10 +487,10 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
   let tabs = Runtime_browser_store.filtered_browser_tabs rt in
   let live_addons =
     List.fold_left
-      (fun acc (inst : Wire_runtime.addon_instance) ->
+      (fun acc (inst : Wire_lane_addons.addon_instance) ->
         match inst.runtime_presence with
-        | Wire_runtime.Addon_live -> acc + 1
-        | Wire_runtime.Addon_retained -> acc)
+        | Wire_lane_addons.Addon_live -> acc + 1
+        | Wire_lane_addons.Addon_retained -> acc)
       0 addons
   in
   let decl_count =

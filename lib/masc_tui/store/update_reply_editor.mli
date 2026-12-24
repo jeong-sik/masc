@@ -26,5 +26,5 @@ val skill :
   modal_submission_id:int ->
   action:[ `Create | `Save | `Delete ] ->
   reference:string ->
-  (Wire_runtime.skill_editor_outcome, Msg.http_error) result ->
+  (Wire_skills.skill_editor_outcome, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list

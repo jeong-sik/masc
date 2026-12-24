@@ -97,12 +97,12 @@ let with_fixture f =
   let workspace = Filename.temp_dir "account-catalog-row-" "" in
   let root = Config_dir_resolver.base_path_config_root ~cwd:workspace workspace in
   Masc_test_deps.with_workspace workspace @@ fun () ->
-  let previous_runtime = Runtime.For_testing.snapshot () in
+  let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
   let previous_startup = Runtime_startup_state.get () in
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in
   Fun.protect ~finally:(fun () ->
     Runtime_exact_output_registry.unpublish () |> require_ok "unpublish fixture registry";
-    Runtime.For_testing.restore previous_runtime;
+    Runtime_config_commit.For_testing.restore previous_runtime;
     Runtime_startup_state.set previous_startup;
     Llm_provider.Catalog_snapshot.publish previous_catalog;
     Fs_compat.remove_tree workspace) @@ fun () ->
@@ -122,7 +122,7 @@ let boot ~path text =
 
 let load ~path text =
   Fs_compat.save_file path text;
-  Runtime.load_list ~config_path:path
+  Runtime_config_load.load_list ~config_path:path
 ;;
 
 let selected_slots registry lane =
@@ -196,7 +196,7 @@ let start ~path label text =
     failf "%s kept the server down: %s" label error
 ;;
 
-let save ~path text = Runtime.validate_config_text ~runtime_config_path:path text
+let save ~path text = Runtime_config_commit.validate_config_text ~runtime_config_path:path text
 let no_such_key ~path = Filename.concat (Filename.dirname path) "no-such-key"
 
 (* A key file somebody moved, or an address an older build took, is no change of
@@ -510,7 +510,7 @@ let test_install_check_passes_a_turned_off_official_client () =
   in
   init ~path text;
   check (list string) "a turned-off official client is no CLI slot" []
-    (Runtime.exact_output_cli_runtime_ids (Runtime.get_runtimes ()));
+    (Runtime_exact_output_publication.exact_output_cli_runtime_ids (Runtime.get_runtimes ()));
   Server_runtime_bootstrap.check_exact_output_registry ();
   boot ~path text;
   let registry = Registry.current () |> require_ok "boot publishes without the turned-off client" in

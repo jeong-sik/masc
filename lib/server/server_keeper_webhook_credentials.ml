@@ -124,7 +124,7 @@ let handle_post state ~caller ~keeper request reqd body =
       let config = Mcp_server.workspace_config state in
       match Lane_webhook_binding.provision ~config ~caller ~keeper ~installation_id ~binding_id ~expected_source_revision ~key with
       | Ok () ->
-          Lane_addon_runtime.nudge_configuration ~config;
+          Lane_addon_configuration_pass.nudge_configuration ~config;
           respond `OK (`Assoc ["state",`String "provisioned";"installation_id",`String installation_id;"binding_id",`String binding_id])
       | Error error ->
           let status = match error with

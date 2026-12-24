@@ -70,7 +70,7 @@ type refusal =
 
 type failure =
   | Refused of refusal
-  | Not_saved of Runtime.models_edit_error
+  | Not_saved of Runtime_models_commit.models_edit_error
 
 type connected =
   { account : Runtime_schema.provider
@@ -82,7 +82,7 @@ val connect :
   base_path:string ->
   actor:string option ->
   request ->
-  (Runtime.models_edit * connected list, failure) result
+  (Runtime_models_commit.models_edit * connected list, failure) result
 (** Everything the request wants in one save, or nothing: a pasted key is kept
     in a private file of the operator only once an account names it. A request
     cut off while it saves may have landed, so its key files stay. [actor] is

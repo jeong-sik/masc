@@ -1063,7 +1063,7 @@ let commit_connector_enabled_config ~namespace ~runtime_path ~enabled =
           ("config directory preparation failed: " ^ Printexc.to_string exn) )
   | () ->
     (match
-       Runtime.with_config_lock ~runtime_config_path:runtime_path (fun () ->
+       Runtime_config_file.with_config_lock ~runtime_config_path:runtime_path (fun () ->
          let inner =
            match read_optional_runtime_toml ~runtime_path with
            | Error detail ->
@@ -1095,18 +1095,18 @@ let commit_connector_enabled_config ~namespace ~runtime_path ~enabled =
                   else Ok ()
                 in
                 (match
-                   Runtime.commit_config_text_locked
+                   Runtime_config_commit.commit_config_text_locked
                      ~runtime_config_path:runtime_path updated_text
                  with
                  | Ok receipt ->
                    Workspace_dataset_event.announce
                      Workspace_dataset_event.Runtime_config;
-                   Ok receipt.Runtime.order
-                 | Error (Runtime.Config_commit_refused detail) ->
+                   Ok receipt.Runtime_config_projection.order
+                 | Error (Runtime_config_projection.Config_commit_refused detail) ->
                    Error
                      ( `Bad_request
                      , Channel_gate.error_json ("runtime.toml rejected: " ^ detail) )
-                 | Error (Runtime.Config_commit_write_failed failure) ->
+                 | Error (Runtime_config_projection.Config_commit_write_failed failure) ->
                    Error
                      ( `Service_unavailable
                      , Channel_gate.error_json
@@ -1142,7 +1142,7 @@ let handle_gate_connector_enabled ~label ~namespace ~with_lock ~set_enabled stat
              match commit_connector_enabled_config ~namespace ~runtime_path ~enabled with
              | Error err -> err
              | Ok commit_order ->
-               (* Runs outside [Runtime.with_config_lock] to preserve lock
+               (* Runs outside [Runtime_config_file.with_config_lock] to preserve lock
                   ordering while still serialized under [with_lock] and fenced
                   by [commit_order]. *)
                (match set_enabled ~commit_order ~enabled () with
@@ -1342,7 +1342,7 @@ let commit_imessage_config ~runtime_path ~edits =
           ("config directory preparation failed: " ^ Printexc.to_string exn) )
   | () ->
     (match
-       Runtime.with_config_lock ~runtime_config_path:runtime_path (fun () ->
+       Runtime_config_file.with_config_lock ~runtime_config_path:runtime_path (fun () ->
          let inner =
            match read_optional_runtime_toml ~runtime_path with
            | Error detail ->
@@ -1379,18 +1379,18 @@ let commit_imessage_config ~runtime_path ~edits =
                       Error (`Bad_request, Channel_gate.error_json detail)
                     | Ok runtime_cfg ->
                       (match
-                         Runtime.commit_config_text_locked
+                         Runtime_config_commit.commit_config_text_locked
                            ~runtime_config_path:runtime_path updated_text
                        with
                        | Ok receipt ->
                          Workspace_dataset_event.announce
                            Workspace_dataset_event.Runtime_config;
-                         Ok (receipt.Runtime.order, runtime_cfg)
-                       | Error (Runtime.Config_commit_refused detail) ->
+                         Ok (receipt.Runtime_config_projection.order, runtime_cfg)
+                       | Error (Runtime_config_projection.Config_commit_refused detail) ->
                          Error
                            ( `Bad_request
                            , Channel_gate.error_json ("runtime.toml rejected: " ^ detail) )
-                       | Error (Runtime.Config_commit_write_failed failure) ->
+                       | Error (Runtime_config_projection.Config_commit_write_failed failure) ->
                          Error
                            ( `Service_unavailable
                            , Channel_gate.error_json

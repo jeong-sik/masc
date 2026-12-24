@@ -725,11 +725,11 @@ let test_goal_reads_follow_task_commits () =
       body |> member "data" |> member "planning" |> member "taskBacklog" |> member name |> to_int in
     Masc.Workspace_dataset_event.install_store_observers
       ~before_backlog_announce:(fun ~base_path:_ ~committed_tasks_dir:_ ->
-        Masc.Graphql_api.invalidate_planning_cache ()) ();
+        Masc.Graphql_planning.invalidate_planning_cache ()) ();
     Fun.protect ~finally:(fun () ->
-      Masc.Graphql_api.invalidate_planning_cache ~base_path:config.base_path ();
+      Masc.Graphql_planning.invalidate_planning_cache ~base_path:config.base_path ();
       Workspace_backlog.install_committed_observer (fun ~base_path:_ -> ())) @@ fun () ->
-    Masc.Graphql_api.invalidate_planning_cache ~base_path:config.base_path ();
+    Masc.Graphql_planning.invalidate_planning_cache ~base_path:config.base_path ();
     let goals_tag, goals_body = get goals_path in
     check string "linked Task starts as TaskTodo" "TaskTodo"
       (linked_task_lifecycle_typename goals_body);

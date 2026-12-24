@@ -5,7 +5,7 @@ open Masc_tui_protocol
 
 type tool_family_group = {
   family : string option;
-  tools : Wire_runtime.tool_catalog_entry list;
+  tools : Wire_tool_catalog.tool_catalog_entry list;
 }
 
 type catalog_calls = Unreported_calls | Observed_calls of int | Partial_calls of int
@@ -17,7 +17,7 @@ type tool_domain_group = {
 }
 
 type tool_selection = {
-  entry : Wire_runtime.tool_catalog_entry;
+  entry : Wire_tool_catalog.tool_catalog_entry;
   header_row : int;
   item_row : int;
 }
@@ -37,9 +37,9 @@ val selected_tool_usage : Runtime_state.t -> Tool_usage.slot
 val map_tool_usage : (Tool_usage.t -> Tool_usage.t) -> Runtime_state.t -> Runtime_state.t
 
 val apply_tools_dashboard :
-  observed_at:Clock.Mono.t -> Wire_runtime.tools_dashboard_snapshot -> Runtime_state.t -> Runtime_state.t
+  observed_at:Clock.Mono.t -> Wire_tool_catalog.tools_dashboard_snapshot -> Runtime_state.t -> Runtime_state.t
 
-val tool_entry : name:string -> Runtime_state.t -> Wire_runtime.tool_catalog_entry option
+val tool_entry : name:string -> Runtime_state.t -> Wire_tool_catalog.tool_catalog_entry option
 (** Look up the published name independently of the current text filter. *)
 
 val tool_backend : name:string -> Runtime_state.t -> string
@@ -49,17 +49,17 @@ val tool_backend : name:string -> Runtime_state.t -> string
 val tool_detail : name:string -> Runtime_state.t -> Tool_usage.slot
 (** Read the selected metrics window under the backend name. *)
 
-val filtered_tool_catalog_entries : Runtime_state.t -> Wire_runtime.tool_catalog_entry list
+val filtered_tool_catalog_entries : Runtime_state.t -> Wire_tool_catalog.tool_catalog_entry list
 
 val tool_catalog : Runtime_state.t -> tool_catalog
 (** Group and order the current selection once. Each backend contributes
     at most once per domain. Partial calls are a lower bound over reported
     backends. The selected tool and its scroll anchors refer to these groups. *)
 
-val selected_tool_catalog_entry : Runtime_state.t -> Wire_runtime.tool_catalog_entry option
+val selected_tool_catalog_entry : Runtime_state.t -> Wire_tool_catalog.tool_catalog_entry option
 
 val apply_tool_quality :
-  observed_at:Clock.Mono.t -> Wire_runtime.tool_quality_snapshot -> Runtime_state.t -> Runtime_state.t
+  observed_at:Clock.Mono.t -> Wire_tool_quality.tool_quality_snapshot -> Runtime_state.t -> Runtime_state.t
 
 val apply_gate_tool_events :
   observed_at:Clock.Mono.t -> Wire_gate.gate_tool_events_snapshot -> Runtime_state.t -> Runtime_state.t
@@ -67,7 +67,7 @@ val apply_gate_tool_events :
 val apply_keeper_waiting_inventory :
   observed_at:Clock.Mono.t ->
   keeper:string ->
-  Wire_runtime.keeper_waiting_inventory ->
+  Wire_keeper_waiting.keeper_waiting_inventory ->
   Runtime_state.t ->
   Runtime_state.t
 
@@ -78,24 +78,24 @@ val mark_keeper_waiting_inventory_absent : keeper:string -> Runtime_state.t -> R
 val clear_keeper_waiting_inventory_absent : keeper:string -> Runtime_state.t -> Runtime_state.t
 
 val keeper_waiting_inventory_for :
-  keeper:string -> Runtime_state.t -> Wire_runtime.keeper_waiting_inventory option
+  keeper:string -> Runtime_state.t -> Wire_keeper_waiting.keeper_waiting_inventory option
 
 val keeper_board_attention_status_for :
-  keeper:string -> Runtime_state.t -> Wire_runtime.board_attention_status Observed.t
+  keeper:string -> Runtime_state.t -> Wire_board_attention.board_attention_status Observed.t
 (** Returns the Board-attention status slot for [keeper], or [Observed.absent]
     when no read has landed for that Keeper yet. *)
 
 val apply_keeper_board_attention_status :
   observed_at:Clock.Mono.t ->
   keeper:string ->
-  Wire_runtime.board_attention_status ->
+  Wire_board_attention.board_attention_status ->
   Runtime_state.t ->
   Runtime_state.t
 
 val update_keeper_board_attention_status :
   keeper:string ->
-  (Wire_runtime.board_attention_status Observed.t ->
-   Wire_runtime.board_attention_status Observed.t) ->
+  (Wire_board_attention.board_attention_status Observed.t ->
+   Wire_board_attention.board_attention_status Observed.t) ->
   Runtime_state.t ->
   Runtime_state.t
 (** Updates the Board-attention status slot for [keeper], passing

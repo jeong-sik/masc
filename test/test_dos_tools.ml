@@ -1253,10 +1253,10 @@ let with_holder ~base_path state name f =
 let with_attached_workspace f =
   with_workspace (fun base_path ->
     Eio_main.run (fun env ->
-      let previous_runtime = Runtime.For_testing.snapshot () in
+      let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       Fun.protect ~finally:(fun () ->
-        Runtime.For_testing.restore previous_runtime;
+        Runtime_config_commit.For_testing.restore previous_runtime;
         Fs_compat.clear_fs ()) (fun () ->
         Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 30. (fun () ->
           Eio.Switch.run (fun sw ->

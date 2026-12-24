@@ -65,13 +65,13 @@ let skill_application_json = function
     `Assoc
       [ "state", `String "superseded"
       ; ( "commit_order"
-        , `String (Runtime.config_commit_order_to_string commit_order) )
+        , `String (Runtime_config_projection.config_commit_order_to_string commit_order) )
       ; ( "applied_order"
-        , `String (Runtime.config_commit_order_to_string applied_order) )
+        , `String (Runtime_config_projection.config_commit_order_to_string applied_order) )
       ]
   | Ok (Server_skill_snapshot_runtime.Applied { input_source_revision; publication }) ->
     let input_revision =
-      `String (Runtime.config_source_revision_to_string input_source_revision)
+      `String (Runtime_config_projection.config_source_revision_to_string input_source_revision)
     in
     let ready state snapshot =
       `Assoc
@@ -127,7 +127,7 @@ let runtime_config_application_json
      @ match exact_output_registry with
        | None -> []
        | Some outcome ->
-         [ "exact_output_registry", Runtime.exact_output_registry_application_to_yojson outcome ])
+         [ "exact_output_registry", Runtime_config_projection.exact_output_registry_application_to_yojson outcome ])
 ;;
 
 let runtime_config_raw_json
@@ -151,7 +151,7 @@ let runtime_config_raw_json
       `Assoc
         ([ ("ok", `Bool true)
         ; ( "source_revision"
-          , `String (Runtime.config_source_revision_to_string source_revision) )
+          , `String (Runtime_config_projection.config_source_revision_to_string source_revision) )
         ; ("path", `String path)
         ; ("file_name", `String Config_dir_resolver.runtime_toml_filename)
         ; ("source_text", `String source_text)
@@ -160,7 +160,7 @@ let runtime_config_raw_json
               ?skill_application
               ?exact_output_registry:
                 (Option.map
-                   (fun (receipt : Runtime.config_commit_receipt) ->
+                   (fun (receipt : Runtime_config_projection.config_commit_receipt) ->
                       receipt.exact_output_registry)
                    commit)
               ~operation
@@ -176,7 +176,7 @@ let runtime_config_raw_json
            | None -> []
            | Some receipt ->
              [ "state", `String "committed"
-             ; "commit", Runtime.config_commit_receipt_to_yojson receipt
+             ; "commit", Runtime_config_projection.config_commit_receipt_to_yojson receipt
              ])))
 
 let runtime_config_line_count = Server_skill_write_audit.line_count
@@ -232,10 +232,10 @@ let audit_runtime_config_write
               ]
             @ (match receipt with
                | None -> []
-               | Some (commit : Runtime.config_commit_receipt) ->
-                 [ "commit", Runtime.config_commit_receipt_to_yojson commit
+               | Some (commit : Runtime_config_projection.config_commit_receipt) ->
+                 [ "commit", Runtime_config_projection.config_commit_receipt_to_yojson commit
                  ; ( "exact_output_registry"
-                   , Runtime.exact_output_registry_application_to_yojson commit.exact_output_registry )
+                   , Runtime_config_projection.exact_output_registry_application_to_yojson commit.exact_output_registry )
                  ])
             @ (match skill_application with
                | None -> []
@@ -258,7 +258,7 @@ let respond_runtime_config_commit
       request
       reqd
   =
-  let observation = receipt.Runtime.observation in
+  let observation = receipt.Runtime_config_projection.observation in
   let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
   let response_json =
     Eio.Cancel.protect (fun () ->

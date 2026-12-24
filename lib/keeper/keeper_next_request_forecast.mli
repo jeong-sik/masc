@@ -101,7 +101,7 @@ type slot =
 
 (** Where a candidate stands in the walk the next fresh cycle takes: the
     lane as declared, then quota and backpressure demotion
-    ({!Keeper_turn_driver.assignment_walk_order}). Two things the walk does
+    ({!Keeper_walk_order.assignment_walk_order}). Two things the walk does
     are not forecast: a head replaced for an input modality it cannot take,
     and a turn that failed and deferred its input, whose next
     cycle walks the remaining candidates instead; that hint lives in the
@@ -111,7 +111,7 @@ type place =
   ; declared_at : int option
         (** The candidate's index in [walk.declared]; [None] when the walk
             carries an id [declared] does not hold. *)
-  ; rest : Keeper_turn_driver.path_rest
+  ; rest : Keeper_walk_rest.path_rest
         (** Whether the path rests now (RFC-provider-path-rest §3.3). *)
   }
 
@@ -122,7 +122,7 @@ type walk =
             the spare candidates its walk may call. *)
   }
 
-type walk_refusal = Keeper_turn_driver.assignment_refusal
+type walk_refusal = Keeper_walk_order.assignment_refusal
 (** The driver would not dispatch the assignment at all: no lane or runtime
     of that id, or no capability catalog entry for it. *)
 

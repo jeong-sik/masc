@@ -182,11 +182,11 @@ let run_losing_the_first_request ~first =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
-  let runtimes = Runtime.For_testing.snapshot () in
+  let runtimes = Runtime_config_commit.For_testing.snapshot () in
   let catalog = Llm_provider.Catalog_snapshot.current () in
   let base_path = Filename.temp_dir "keeper-connection-recovery-" "" in
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtimes;
+    Runtime_config_commit.For_testing.restore runtimes;
     Llm_provider.Catalog_snapshot.publish catalog;
     Eio.Path.rmtree Eio.Path.(env#fs / base_path));
   let requests = ref [] in
@@ -257,7 +257,7 @@ streaming = true
       Masc.Keeper_turn_driver.run_named
         ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "connection-recovery" })
         ~raw_trace:None
-        ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+        ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
         ~system_prompt:"Answer once."
         ~runtime_id:"loopback.sample-model"
         ~keeper_name:"connection-recovery"

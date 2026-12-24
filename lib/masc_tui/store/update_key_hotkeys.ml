@@ -157,7 +157,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                     | Rbac.Allowed ->
                     let instance_id =
                       Option.map
-                        (fun (inst : Wire_runtime.addon_instance) ->
+                        (fun (inst : Wire_lane_addons.addon_instance) ->
                           inst.instance_id)
                         (Runtime_addons_store.selected_addon_instance m.runtime)
                     in

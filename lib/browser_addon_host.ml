@@ -1,8 +1,7 @@
-module R = Lane_addon_runtime
 (* One browser service and its own browser command, if it advertises one.
    A service without it still serves its sources, so it is still counted
    when the host asks which service serves a source. *)
-type served = { service : R.browser_service; export : R.tool_export option }
+type served = { service : Lane_addon_browser_service.browser_service; export : Lane_addon_exports.tool_export option }
 type t = {
   config : Workspace.config;
   access : Lane_addon_sources.access;
@@ -21,31 +20,31 @@ let quoted text=Yojson.Safe.to_string (`String text)
    configuration pass recorded under each browser declaration that holds no
    installation. That list is read only here. The pass runs on the server's
    own schedule, so the answer says no restart is part of it. *)
-let absent ~config ~access (reading:R.browser_reading) =
+let absent ~config ~access (reading:Lane_addon_browser_service.browser_reading) =
   let attached=match Lane_addon_unready.summary reading.unready with
     | Some reason -> reason
     | None -> nothing_attached in
-  match R.browser_unapplied_reading ~config ~access with
+  match Lane_addon_browser_service.browser_unapplied_reading ~config ~access with
   | [] -> attached
   | _::_ as unapplied -> Printf.sprintf
       "%s. %s. The server reads declarations again on its own schedule; no restart is involved"
-      attached (String.concat ". " (List.map (fun (declaration:R.browser_unapplied) ->
+      attached (String.concat ". " (List.map (fun (declaration:Lane_addon_browser_service.browser_unapplied) ->
         Printf.sprintf "Add-on declaration %s is not applied: %s" (quoted declaration.unapplied_id)
           (String.concat ", " (List.map quoted declaration.unapplied_issues))) unapplied))
 (* Every browser service that serves now, each with its own export matched
    by instance and owner. No service at all is the only refusal here. *)
 let connect ~config ~access ~principal ~reserved =
   let* ()=match principal with
-    | Lane_addon_call_context.Anonymous -> Error (R.Host_refusal
+    | Lane_addon_call_context.Anonymous -> Error (Lane_addon_exports.Host_refusal
         (Lane_addon_call_context.Rejected "browser calls require verified host authority"))
     | Keeper _|Authenticated_agent _|Host_actor _|Operator -> Ok () in
-  let browser=R.browser_service_reading ~config ~access in
-  let exports=R.browser_export_reading ~config ~access in
-  let own (service:R.browser_service)=List.filter (fun (export:R.tool_export) ->
+  let browser=Lane_addon_browser_service.browser_service_reading ~config ~access in
+  let exports=Lane_addon_browser_service.browser_export_reading ~config ~access in
+  let own (service:Lane_addon_browser_service.browser_service)=List.filter (fun (export:Lane_addon_exports.tool_export) ->
     export.instance_id=service.instance_id && export.tool.name=Browser_addon_tool.definition.name
     && Lane_addon_tool_export.equal_owner export.owner service.owner) exports in
   match browser.services with
-  | [] -> Error (R.Unavailable (absent ~config ~access browser))
+  | [] -> Error (Lane_addon_exports.Unavailable (absent ~config ~access browser))
   | _::_ ->
     let services=List.map (fun service -> {service;export=match own service with
       | [export] -> Some export
@@ -67,13 +66,13 @@ let for_backend t backend=match List.filter (fun served -> serves served backend
 let call_served t (served:served) ~arguments = match served.export with
   | Some export -> Machine_addon_host.call ~principal:t.principal
       ~config:t.config ~access:t.access ~reserved:t.reserved ~export ~arguments
-  | None -> Error (R.Unavailable "the browser Add-on serving this browser advertises no browser command")
+  | None -> Error (Lane_addon_exports.Unavailable "the browser Add-on serving this browser advertises no browser command")
 let call t ~backend ~arguments = match for_backend t backend with
   | Ok served -> call_served t served ~arguments
-  | Error failure -> Error (R.Unavailable (backend_failure_message failure))
+  | Error failure -> Error (Lane_addon_exports.Unavailable (backend_failure_message failure))
 let error_result ~start_time error =
   let class_,effect_disposition,detail=match error with
-    | R.Unavailable detail -> Tool_result.Dependency_unavailable,Tool_result.Proven_pre_effect,detail
+    | Lane_addon_exports.Unavailable detail -> Tool_result.Dependency_unavailable,Tool_result.Proven_pre_effect,detail
     | Outcome_unknown detail -> Tool_result.Runtime_failure,Tool_result.Effect_outcome_unknown,detail
     | Host_refusal refusal ->
         let class_,detail=match refusal with
@@ -82,7 +81,7 @@ let error_result ~start_time error =
         class_,Tool_result.Proven_pre_effect,detail in
   Tool_result.make_err ~tool_name:Browser_addon_tool.definition.name ~start_time ~class_ ~effect_disposition detail
 let snapshot_service ~config ~access ~service =
-  let* reply=R.call_browser_service ~config ~access ~service ~command:Browser_addon_wire.Snapshot in
+  let* reply=Lane_addon_browser_service.call_browser_service ~config ~access ~service ~command:Browser_addon_wire.Snapshot in
   match reply with
   | Browser_addon_wire.Snapshot_result value -> Ok value
   | Service_refusal {message;disposition=Not_started} -> Error (Browser_addon_client.Unavailable message)
@@ -97,14 +96,14 @@ type snapshot_failure = Snapshot_unavailable of string | Snapshot_unreadable of 
    issuing a command. A worker that does not answer, answers unreadably or is
    not ready stays in the inventory as an issue instead of being left out. *)
 let connection_inventory ~config ~access =
-  let reading=R.browser_service_reading ~config ~access in
+  let reading=Lane_addon_browser_service.browser_service_reading ~config ~access in
   match reading.services,reading.unready with
   | [],[] -> Error (Snapshot_unavailable (absent ~config ~access reading))
   | (_::_),_|[],(_::_) ->
     let module I=Browser_connection_inventory in
     let issues=List.map (fun (unready:Lane_addon_unready.t) ->
       I.Source_unready {instance_id=unready.instance_id;message=Lane_addon_unready.message unready}) reading.unready in
-    let observations,issues=List.fold_left (fun (observations,issues) (service:R.browser_service) ->
+    let observations,issues=List.fold_left (fun (observations,issues) (service:Lane_addon_browser_service.browser_service) ->
       match snapshot_service ~config ~access ~service with
       | Error (Browser_addon_client.Unavailable detail|Outcome_unknown detail) ->
           Log.Misc.warn "Browser inventory could not read worker %s: %s" service.instance_id detail;
@@ -144,13 +143,13 @@ type gathered = {
    a slow worker of another source does not hold the request up. Whether a
    live client is usable is judged among every service. *)
 let gather t ~reach =
-  let check_topology services=if List.exists (fun (service:R.browser_service) ->
+  let check_topology services=if List.exists (fun (service:Lane_addon_browser_service.browser_service) ->
     Browser_addon_observation.serves_live service.backend && not (List.exists (fun (served:served) ->
       served.service.instance_id=service.instance_id
       && Lane_addon_tool_export.equal_owner served.service.owner service.owner) t.services)) services
     then Error (Snapshot_unavailable "live browser services changed; reacquire the browser handle before selecting a Page")
     else Ok () in
-  let current=R.browser_service_reading ~config:t.config ~access:t.access in
+  let current=Lane_addon_browser_service.browser_service_reading ~config:t.config ~access:t.access in
   let* ()=check_topology current.services in
   match List.filter reach t.services with
   | [] -> Error (Snapshot_unavailable "no attached browser Add-on serves the requested browser")
@@ -159,7 +158,7 @@ let gather t ~reach =
   (* Snapshot I/O yields to lifecycle reconciliation. Re-read once before
      selection so a newly ready or unready publisher cannot be omitted from
      the controller knowledge used below. This is not a lifecycle lease. *)
-  let current=R.browser_service_reading ~config:t.config ~access:t.access in
+  let current=Lane_addon_browser_service.browser_service_reading ~config:t.config ~access:t.access in
   let* ()=check_topology current.services in
   match List.filter_map (fun (_,answer) -> Result.to_option answer) answers,answers with
   | [],(_,Error failure)::_ -> Error failure
@@ -222,24 +221,24 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
   | Lane_addon_call_context.Anonymous -> Error (Space_refused "browser calls require verified host authority")
   | Keeper _|Authenticated_agent _|Host_actor _|Operator ->
   let installations ()=
-    let reading=R.browser_service_reading ~config ~access in
-    List.sort String.compare (List.map (fun (service:R.browser_service) -> service.instance_id) reading.services),
+    let reading=Lane_addon_browser_service.browser_service_reading ~config ~access in
+    List.sort String.compare (List.map (fun (service:Lane_addon_browser_service.browser_service) -> service.instance_id) reading.services),
     List.sort String.compare (List.map (fun (unready:Lane_addon_unready.t) -> unready.instance_id) reading.unready) in
   let rec attempt ~replacing =
-  let* opened=R.open_ego_space ~replacing ~config ~access ~name ~profile |> Result.map_error (function
-    | R.Ego_space_not_started (R.Request_rejected detail | R.Policy_rejected detail) -> Space_refused detail
-    | R.Ego_space_not_started (R.Runtime_failed detail) -> Space_unavailable detail
-    | R.Ego_space_start_failed detail -> Space_failed detail) in
+  let* opened=Lane_addon_ego_space.open_ego_space ~replacing ~config ~access ~name ~profile |> Result.map_error (function
+    | Lane_addon_ego_space.Ego_space_not_started (Lane_addon_operation.Request_rejected detail | Lane_addon_operation.Policy_rejected detail) -> Space_refused detail
+    | Lane_addon_ego_space.Ego_space_not_started (Lane_addon_operation.Runtime_failed detail) -> Space_unavailable detail
+    | Lane_addon_ego_space.Ego_space_start_failed detail -> Space_failed detail) in
   (* What this call attached is removed when it cannot be answered. An
      installation that was already there is removed only as a second
      controller of its Space, and only when a caller opened it: the runtime
      leaves one the operator attached alone. *)
   let dropped ~second_controller detail=
     let removal=if not (opened.attached || second_controller) then "" else
-      match R.abandon_ego_space ~config opened with
+      match Lane_addon_ego_space.abandon_ego_space ~config opened with
       | Ok true -> ". The installation a caller opened for it was removed"
       | Ok false -> ""
-      | Error (R.Request_rejected reason|R.Policy_rejected reason|R.Runtime_failed reason) ->
+      | Error (Lane_addon_operation.Request_rejected reason|Lane_addon_operation.Policy_rejected reason|Lane_addon_operation.Runtime_failed reason) ->
           ". The installation a caller opened for it was not removed: " ^ reason in
     Error (Space_failed (Printf.sprintf "ego Space %s is not usable: %s%s" (quoted name) detail removal)) in
   (* A worker lists what it remembers. Asked for its Space's status it reads
@@ -252,16 +251,16 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
     let command=Browser_addon_wire.Issue {route=Browser_lane.Live_route (Some client.client_id);
       verb=Browser_lane.Page_act (Browser_lane.Action.Control Browser_lane.Action.Space_status);
       actor=None;timeout_sec=Browser_lane.default_timeout_sec;only_if_idle=true} in
-    ignore (R.call_browser_service ~config ~access ~service:opened.ego_service ~command
+    ignore (Lane_addon_browser_service.call_browser_service ~config ~access ~service:opened.ego_service ~command
       : (Browser_addon_wire.reply,Browser_addon_client.error) result) in
   let rec confirm so_far =
-    R.await_ego_installations_settled ~config;
+    Lane_addon_ego_space.await_ego_installations_settled ~config;
     let before=installations () in
     (* A reading that could not be answered while the installations changed
        under it says nothing about this Space. *)
     let again failure=if installations ()<>before then confirm so_far else failure () in
     match connect ~config ~access ~principal ~reserved with
-    | Error (R.Unavailable _|Outcome_unknown _|Host_refusal _) ->
+    | Error (Lane_addon_exports.Unavailable _|Outcome_unknown _|Host_refusal _) ->
         again (fun () -> dropped ~second_controller:false "the browser services could not be read after it opened")
     | Ok host ->
       match gather host ~reach:(fun served -> Browser_addon_observation.serves_live served.service.backend) with
@@ -298,7 +297,7 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
                     to others only, so it is not among the conflicts above. *)
                  match client.space with
                  | Some {Browser_lane.id;_}
-                   when R.ego_space_declared_by_number ~config ~except:opened.ego_service.instance_id id ->
+                   when Lane_addon_ego_space.ego_space_declared_by_number ~config ~except:opened.ego_service.instance_id id ->
                      dropped ~second_controller:true (Printf.sprintf
                        "ego Space %d is declared by its number by another installation, and a Space has one controller; open a Space of another name" id)
                  | Some _|None -> Ok {client;already_open=not opened.attached;profile=opened.ego_profile})
@@ -329,7 +328,7 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
   | answer -> answer
   | exception exn ->
       let backtrace=Printexc.get_raw_backtrace () in
-      (if opened.attached then R.discard_ego_space ~config opened);
+      (if opened.attached then Lane_addon_ego_space.discard_ego_space ~config opened);
       Printexc.raise_with_backtrace exn backtrace in
   (* Neither a worker's start nor another installation's has a time limit of
      its own. The call is answered within the window a take_over is, the
@@ -637,13 +636,13 @@ let issue ?goal_space ?upload_paths ?(required_actions=[]) t ~preference verb =
      from, the service the command then goes to. *)
   let* binding,served=resolve ?goal_space ~required_actions t ~preference verb ~start_time in
   let discard ()=Option.iter (fun (id,_) -> Eio.Cancel.protect (fun () ->
-    ignore (R.call_browser_service ~config:t.config ~access:t.access ~service:served.service
+    ignore (Lane_addon_browser_service.call_browser_service ~config:t.config ~access:t.access ~service:served.service
       ~command:(Browser_addon_wire.Upload_discard id)))) upload_id in
   Fun.protect ~finally:discard (fun () ->
   let* ()=match upload_id with
     | None -> Ok ()
     | Some (id,route) ->
-      match R.call_browser_service ~config:t.config ~access:t.access ~service:served.service
+      match Lane_addon_browser_service.call_browser_service ~config:t.config ~access:t.access ~service:served.service
         ~command:(Browser_addon_wire.Upload_stage {id;actor=Lane_addon_call_context.actor_label t.principal;
           route;verb}) with
       | Ok Browser_addon_wire.Receipt -> Ok ()

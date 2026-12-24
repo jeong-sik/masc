@@ -28,10 +28,10 @@ let test_a_process_without_a_clock_refuses_the_attempt () =
   @@ fun env ->
   Eio.Switch.run
   @@ fun sw ->
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let config_path = Filename.temp_file "keeper-attempt-without-clock-" ".toml" in
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     try Sys.remove config_path with
     | Sys_error _ -> ());
   (* A live listener, so "nothing was sent" is a count and not an inference
@@ -64,7 +64,7 @@ tools-support = false
    | Error detail -> fail detail);
   let attempt_errors = ref [] in
   let result =
-    Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "attempt-without-clock" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+    Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "attempt-without-clock" }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
       ~system_prompt:"Attempt without a clock."
       ~runtime_id:"listener.listener-model"
       ~keeper_name:"attempt-without-clock"

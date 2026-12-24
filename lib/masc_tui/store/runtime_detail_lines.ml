@@ -1,7 +1,7 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
-let addon_catalog_preview_lines ~width (p : Wire_runtime.addon_package_preview)
+let addon_catalog_preview_lines ~width (p : Wire_lane_addon_packages.addon_package_preview)
     : Detail_text.styled_line list =
   let w = max 20 width in
   let lines = ref [] in
@@ -33,7 +33,7 @@ let addon_catalog_preview_lines ~width (p : Wire_runtime.addon_package_preview)
     List.iter (fun c -> push ("  · " ^ c)) p.contributions);
   List.rev !lines
 
-let preset_runtime_warning_say : Wire_runtime.preset_runtime_warning -> Say.t =
+let preset_runtime_warning_say : Wire_presets.preset_runtime_warning -> Say.t =
   let of_server = Chat_secrets.scrub_secrets_in_text in
   function
   | Preset_disk_unconfirmed detail ->
@@ -54,12 +54,12 @@ let preset_runtime_warning_say : Wire_runtime.preset_runtime_warning -> Say.t =
         ~ko:("내부 작업은 아직 돌지 않습니다: " ^ reason)
         ~en:("No internal job runs yet: " ^ reason)
 
-let preset_restored_lines (rep : Wire_runtime.preset_restore_report) =
+let preset_restored_lines (rep : Wire_presets.preset_restore_report) =
   let runtime, warnings =
     match rep.runtime_outcome with
-    | Wire_runtime.Preset_runtime_unchanged ->
+    | Wire_presets.Preset_runtime_unchanged ->
         (Say.make ~ko:"그대로" ~en:"unchanged", [])
-    | Wire_runtime.Preset_runtime_committed { comments_lost; warnings } ->
+    | Wire_presets.Preset_runtime_committed { comments_lost; warnings } ->
         ( Say.make ~ko:"바뀜" ~en:"changed"
         , (if comments_lost then
             [
@@ -325,7 +325,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                              ~en:"  a restore takes out the settings of the jobs the preset does not hold:")));
                   List.iter
                     (fun ({ job; on_now; lacks } :
-                           Wire_runtime.preset_job_back_to_default) ->
+                           Wire_presets.preset_job_back_to_default) ->
                       let tone, words =
                         match (lacks, on_now) with
                         | None, true ->
@@ -337,19 +337,19 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                             , Say.make
                                 ~ko:"지금 꺼져 있고, 복원하면 다시 켜집니다"
                                 ~en:"is off now and runs again" )
-                        | Some Wire_runtime.Lacks_output_limit, (true | false) ->
+                        | Some Wire_presets.Lacks_output_limit, (true | false) ->
                             ( Detail_text.Line_warn
                             , Say.make
                                 ~ko:"답 길이 한도가 없어 돌지 않습니다"
                                 ~en:"has no output limit then, so it does not run" )
-                        | Some Wire_runtime.Lacks_model, (true | false) ->
+                        | Some Wire_presets.Lacks_model, (true | false) ->
                             ( Detail_text.Line_warn
                             , Say.make
                                 ~ko:"따를 기본 순서가 없어 돌지 않습니다"
                                 ~en:
                                   "has no default order to follow, so it does \
                                    not run" )
-                        | Some Wire_runtime.Lacks_able_account, (true | false) ->
+                        | Some Wire_presets.Lacks_able_account, (true | false) ->
                             ( Detail_text.Line_warn
                             , Say.make
                                 ~ko:
@@ -401,7 +401,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                (Option.value p.description ~default:"—")))
   | Runtime_state.Sec_async_requests -> (
       (match Observed.to_option rt.async_requests with
-      | Some { state = Wire_runtime.Async_ready c; _ } ->
+      | Some { state = Wire_async_requests.Async_ready c; _ } ->
           push_all
             (Detail_text.wrap_lines ~width:w
                (Printf.sprintf
@@ -410,7 +410,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                   c.record_errors_count))
       | Some
           {
-            state = Wire_runtime.Async_unavailable { status; error_detail };
+            state = Wire_async_requests.Async_unavailable { status; error_detail };
             _;
           } ->
           push_all
@@ -425,7 +425,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
       match Runtime_prompts_store.selected_async_request rt with
       | None -> (
           match Observed.to_option rt.async_requests with
-          | Some { state = Wire_runtime.Async_unavailable _; _ } ->
+          | Some { state = Wire_async_requests.Async_unavailable _; _ } ->
               push_all
                 (Detail_text.wrap_lines ~width:w
                    (Say.resolve lang
@@ -433,7 +433,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                          ~ko:"비동기 브로커 미가용 — 활성 요청 수 미보고"
                          ~en:
                            "Async broker unavailable — request counts not reported")))
-          | Some { state = Wire_runtime.Async_ready _; _ } | None ->
+          | Some { state = Wire_async_requests.Async_ready _; _ } | None ->
               push
                 (Say.resolve lang
                    (Say.make ~ko:"활성 비동기 요청 없음"

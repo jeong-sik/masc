@@ -48,7 +48,7 @@ type observe_error =
     writer of the file while it runs (RFC-0482 §3.2). *)
 type store =
   { path : string  (** The file the store reads and writes, for messages. *)
-  ; observe : unit -> (Runtime.config_observation, observe_error) result
+  ; observe : unit -> (Runtime_config_projection.config_observation, observe_error) result
   ; commit :
       'e. revision:string -> edit:(string -> (string, 'e) result) -> (unit, 'e commit_error) result
         (** Commits [edit] of the text as it is at that moment. The revision
@@ -58,6 +58,6 @@ type store =
 
 val file_store : runtime_config_path:string -> store
 (** The file itself: [commit] edits it under the configuration write lock,
-    through {!Runtime.edit_config_text}. *)
+    through {!Runtime_config_commit.edit_config_text}. *)
 
-val revision_of_observation : Runtime.config_observation -> string
+val revision_of_observation : Runtime_config_projection.config_observation -> string

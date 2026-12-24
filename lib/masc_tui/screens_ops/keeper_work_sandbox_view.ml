@@ -201,7 +201,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
          let attention = Theme.status_color theme Theme.Status_attention in
          let age at = Ops_common.format_age ~now_unix at ~lang:model.lang in
          List.iter
-           (fun (keeper : Wire_runtime.board_attention_keeper) ->
+           (fun (keeper : Wire_board_attention.board_attention_keeper) ->
              (match keeper.waiting, keeper.failed, keeper.held, status.errors with
               | None, None, [], [] ->
                   push_line ~fg:theme.text_muted ~attrs:Attr.italic
@@ -209,7 +209,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                        ~en:"Nothing waiting, failed or held")
               | (Some _ | None), (Some _ | None), ([] | _ :: _), ([] | _ :: _) -> ());
              Option.iter
-               (fun (waiting : Wire_runtime.board_attention_waiting) ->
+               (fun (waiting : Wire_board_attention.board_attention_waiting) ->
                  push_line ~fg:theme.text_primary ~attrs:Attr.none
                    (Printf.sprintf "%s %d · %s %s"
                       (say ~ko:"lane 기다림" ~en:"Waiting for the lane")
@@ -218,7 +218,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                       (age waiting.oldest_created_at)))
                keeper.waiting;
              Option.iter
-               (fun (failed : Wire_runtime.board_attention_failed) ->
+               (fun (failed : Wire_board_attention.board_attention_failed) ->
                  push_line ~fg:attention ~attrs:Attr.none
                    (Printf.sprintf "%s %d · %s %s"
                       (say ~ko:"판단 실패" ~en:"Judgment failed")
@@ -227,31 +227,31 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                       (age failed.latest_failed_at)))
                keeper.failed;
              List.iter
-               (fun (held : Wire_runtime.board_attention_held) ->
+               (fun (held : Wire_board_attention.board_attention_held) ->
                  push_line ~fg:attention ~attrs:Attr.none
                    (Printf.sprintf "%s %d · %s · %s %s"
                       (say ~ko:"기록 고장" ~en:"Held on a record failure")
                       held.count
-                      (Wire_runtime.board_attention_held_reason_to_string
+                      (Wire_board_attention.board_attention_held_reason_to_string
                          held.reason)
                       (say ~ko:"최근" ~en:"latest")
                       (age held.latest_blocked_at)))
                keeper.held)
            status.keepers;
          List.iter
-           (fun (error : Wire_runtime.board_attention_read_error) ->
+           (fun (error : Wire_board_attention.board_attention_read_error) ->
              let ledger =
                match error.ledger with
-               | Wire_runtime.Board_attention_candidate_ledger ->
+               | Wire_board_attention.Board_attention_candidate_ledger ->
                    say ~ko:"후보 원장" ~en:"candidate ledger"
-               | Wire_runtime.Board_attention_partition_ledger ->
+               | Wire_board_attention.Board_attention_partition_ledger ->
                    say ~ko:"파티션 원장" ~en:"partition ledger"
              in
              let problem =
                match error.problem with
-               | Wire_runtime.Board_attention_ledger_unavailable ->
+               | Wire_board_attention.Board_attention_ledger_unavailable ->
                    say ~ko:"읽지 못함" ~en:"unreadable"
-               | Wire_runtime.Board_attention_rows_unreadable rows ->
+               | Wire_board_attention.Board_attention_rows_unreadable rows ->
                    Printf.sprintf "%s %d" (say ~ko:"풀지 못한 줄" ~en:"rows not decoded") rows
              in
              push_line

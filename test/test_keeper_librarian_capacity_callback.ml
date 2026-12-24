@@ -127,7 +127,7 @@ let test_native_context_receipt_flags () =
     (Runtime_codex_error.Context_window_exceeded
       {message="original Codex context refusal";tool_effect_attempted;response_emitted=false}) in
   let claude tool_effect_attempted response_emitted = Fusion_official_client.Claude_failure
-    (Runtime_claude_code.Context_window_exceeded
+    (Runtime_claude_error.Context_window_exceeded
       {message="original Claude context refusal";tool_effect_attempted;response_emitted}) in
   List.iter (fun (cause,expected) ->
     let failure=Keeper_lane_cli_oneshot.Execution_failed {runtime_id;cause} in

@@ -70,7 +70,8 @@ val env_entries_named :
   ((string * string) list, string) result
 (** {!env_entries_for_keeper} kept to [names]. A reference outside [names] is
     neither looked up nor refused, so a process that read no references (a
-    CLI) still gets the file-held values it asks for. *)
+    CLI) still gets the file-held values it asks for. An Eio fiber waits while
+    a pool worker reads the files. *)
 
 type ref_scope_error =
   { scope_root : string

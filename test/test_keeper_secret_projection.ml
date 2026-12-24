@@ -983,6 +983,87 @@ let test_base_keeper_scope_mutation_rejected () =
    | Error msg -> Alcotest.failf "shared-scope set_env_entry on base should be allowed: %s" msg)
 ;;
 
+(* Jobs a pool worker took to read named env values. A read run in place is
+   not counted. *)
+let named_reads_on_the_pool () =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    String.ends_with ~suffix:"env_entries_named" (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+;;
+
+(* The worker answers what a read in place answers: the named values of both
+   scopes, and the refusal of a folder that holds something else. *)
+let test_named_values_are_read_on_the_pool () =
+  let base = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  let keeper_name = "pool-keeper" in
+  let named () =
+    Keeper_secret_projection.env_entries_named ~base_path:base ~keeper_name
+      ~names:[ "SHARED"; "OWN" ]
+  in
+  let set scope name value =
+    match
+      Keeper_secret_projection.set_env_entry ~base_path:base ~keeper_name ~scope ~name ~value
+    with
+    | Ok () -> ()
+    | Error detail -> Alcotest.fail detail
+  in
+  set Keeper_secret_projection.Shared_secret "SHARED" "from-base";
+  set Keeper_secret_projection.Keeper_secret "OWN" "from-keeper";
+  set Keeper_secret_projection.Keeper_secret "UNASKED" "stays";
+  let in_place = named () in
+  Alcotest.(check (result (list (pair string string)) string))
+    "the named values" (Ok [ "OWN", "from-keeper"; "SHARED", "from-base" ])
+    (Result.map (List.sort compare) in_place);
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  let jobs_before = named_reads_on_the_pool () in
+  Alcotest.(check (result (list (pair string string)) string))
+    "the same values from the pool" in_place (named ());
+  Alcotest.(check int) "one job for one read" 1 (named_reads_on_the_pool () - jobs_before);
+  let env_dir =
+    Filename.concat
+      (Keeper_secret_projection.secret_root ~base_path:base ~keeper_name)
+      "env"
+  in
+  (* Another domain puts an entry in the folder and takes it out again while
+     the worker lists and reads it. No name comes back. *)
+  let outside = Filename.concat base "parked" in
+  write_file outside "value";
+  let stop = Atomic.make false in
+  let mover =
+    Domain.spawn (fun () ->
+      let rec pass turn =
+        if not (Atomic.get stop)
+        then (
+          let inside = Filename.concat env_dir (Printf.sprintf "PASSING_%d" turn) in
+          Unix.rename outside inside;
+          Unix.rename inside outside;
+          pass (turn + 1))
+      in
+      pass 0)
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      Atomic.set stop true;
+      Domain.join mover)
+    (fun () ->
+       for _ = 1 to 500 do
+         Alcotest.(check (result (list (pair string string)) string))
+           "a file removed after the listing is no entry" in_place (named ())
+       done);
+  write_file (Filename.concat env_dir "not a name") "value";
+  Alcotest.(check bool) "a file that is no env name is refused there too" true
+    (Result.is_error (named ()))
+;;
+
 let () =
   Alcotest.run
     "keeper secret projection"
@@ -1028,6 +1109,8 @@ let () =
             test_set_file_entry_rejects_invalid_inputs
         ; Alcotest.test_case "env value leading hash rejects" `Quick
             test_env_value_leading_hash_rejects
+        ; Alcotest.test_case "named values are read on the pool" `Quick
+            test_named_values_are_read_on_the_pool
         ; Alcotest.test_case "base keeper scope mutation is rejected" `Quick
             test_base_keeper_scope_mutation_rejected
         ] )

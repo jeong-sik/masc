@@ -1,9 +1,10 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { html } from '../../lib/html'
-import { makeAccount, makeOrder, makeService, makeSettings, makeView } from '../../test-support/model-settings'
+import { makeAccount, makeOrder, makeService, makeSettings, makeStep, makeView } from '../../test-support/model-settings'
+import { Accounts } from './accounts'
 import { closeConnect, connectOpening } from './connect/opening'
-import type { ModelOrder, ModelService, ModelUsage } from './model-types'
+import type { ModelOrder, ModelService, ModelStep, ModelUsage } from './model-types'
 import { ModelsContext } from './models-view'
 import { ServiceCard } from './service-card'
 import { heardWords, windowName } from './usage-lines'
@@ -40,6 +41,46 @@ describe('the card of a service', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Claude Code가 이 컴퓨터에 없습니다' }))
     expect(connectOpening.value).toEqual({ service: 'claude-code', account: 'home' })
     expect(wayInWords(claude, account)).not.toContain('로그인')
+  })
+})
+
+describe('the services', () => {
+  const called = makeService('codex', [makeAccount('a', 0, { standing: { state: 'VERIFIED', cause: null, until: null } })])
+  const idle = makeService('mistral', [makeAccount('b', 0, { standing: null })])
+  const off = makeService('xai', [makeAccount('c', 0, { enabled: false, standing: null })])
+  const page = (services: readonly ModelService[], steps: readonly ModelStep[] = []) => {
+    const view = makeView(makeSettings({ services, orders: [makeOrder('main', steps)] }))
+    return html`<${ModelsContext.Provider} value=${view}><${Accounts} /><//>`
+  }
+  const names = () => screen.getAllByTestId('models-service').map((card) => card.querySelector('h3')?.textContent)
+
+  it('folds those nothing uses, but not while that is all of them', () => {
+    const { unmount } = render(page([idle, called, off]))
+    expect(names()).toEqual([called.label])
+    fireEvent.click(screen.getByRole('button', { name: '쓰지 않는 서비스 2개 보기' }))
+    expect(names()).toEqual([called.label, idle.label, off.label])
+    unmount()
+    const { rerender } = render(page([idle, off]))
+    expect(names()).toEqual([idle.label, off.label])
+    // The first order is made: what was there to see is not put away for it.
+    rerender(page([called, idle, off]))
+    expect(names()).toEqual([called.label, idle.label, off.label])
+  })
+
+  it('leaves in sight one that a person has to do something about', () => {
+    const undecided = makeService('glm', [makeAccount('d', null, { standing: null }), makeAccount('e', null, { standing: null })], { undecided: true })
+    render(page([called, undecided, off], [makeStep('xai', 'grok')]))
+    expect(names()).toEqual([called.label, undecided.label, off.label])
+  })
+
+  it('keeps in sight what was connected or let go while the page was open', () => {
+    const { rerender } = render(page([called, idle]))
+    const another = makeService('mistral', [...idle.accounts, makeAccount('new', 1, { standing: null })])
+    const letGo = makeService('codex', [makeAccount('a', 0, { standing: null })])
+    rerender(page([called, another]))
+    expect(names()).toEqual([called.label, another.label])
+    rerender(page([letGo, idle]))
+    expect(names()).toEqual([letGo.label])
   })
 })
 

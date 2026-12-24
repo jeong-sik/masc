@@ -10,6 +10,7 @@ import { InlineField, useOpener } from './inline-field'
 import { followersOf, keepersOf, orderNamed, type ModelOrder, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
 import { removeOrder, renameOrder } from './order-edits'
+import { OrderToggles } from './order-toggles'
 import type { Reading } from './readings'
 import { releasedWords, useAsDefault, useAsSpare, useForEverybody } from './who-uses-edits'
 import { fusionUses, say, usersWords } from './words'
@@ -95,14 +96,13 @@ export function OrderRename({ name, onClose, onRenamed }: {
 
 /** Asks where the users of an order go. The press that answers it also removes the order. */
 export function OrderRemoval({ order, onClose }: { readonly order: ModelOrder; readonly onClose: () => void }) {
-  const { stored, shown, canChange, change } = useModels()
+  const { stored, shown, change } = useModels()
   const giveBack = useOpener()
   const users = usersWords(keepersOf(shown, order.name).length, followersOf(shown, order.name).length)
-  const others = shown.orders.filter((other) => other.name !== order.name)
   const isFixed = order.fusionSeats.length > 0
   const question = isFixed
     ? `${resolveCopy(fusionUses(order.fusionSeats))} ${say('Fusion 설정에서 먼저 바꾸세요.', 'Change that in the Fusion settings first.')}`
-    : others.length === 0
+    : shown.orders.every(({ name }) => name === order.name)
       ? say('하나뿐인 순서라 지울 수 없습니다. 새 순서를 먼저 만드세요.', 'This is the only order. Make another one first.')
       : users !== null
         ? say(`${users.ko} 이 순서를 씁니다. 어느 순서로 옮길까요?`, `This order serves ${users.en}. Which order should they use?`)
@@ -112,14 +112,7 @@ export function OrderRemoval({ order, onClose }: { readonly order: ModelOrder; r
       <div className="mdl-note-text">
         <p>${question}</p>
         ${!isFixed && html`
-          <div className="mdl-toggles">
-            ${others.map((other) => html`
-              <button
-                key=${other.name} type="button" className="mdl-toggle" aria-disabled=${!canChange}
-                onClick=${() => { if (change(removeOrder(stored, order.name, other.name))) onClose() }}
-              >${other.name}</button>
-            `)}
-          </div>
+          <${OrderToggles} without=${order.name} onPick=${(to: string) => { if (change(removeOrder(stored, order.name, to))) onClose() }} />
         `}
       </div>
       <div className="mdl-note-acts">

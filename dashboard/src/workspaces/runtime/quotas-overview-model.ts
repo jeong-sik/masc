@@ -15,6 +15,7 @@ import {
   type EnrichedQuotaScope,
 } from './quota-scope-view'
 import { NO_RUNTIME_LABEL, standingShortLabel } from './standing-view'
+import { windowLabelWords } from './window-label-words'
 import {
   formatCreditBalance,
   formatUsd,
@@ -294,19 +295,9 @@ export function windowLengthLabel(kind: ProviderUsageWindowKind): string {
   }
 }
 
-const RAW_WINDOW_LABELS: Readonly<Record<string, string>> = {
-  seven_day_overage_included: '7일 추가 한도',
-  five_hour_overage_included: '5시간 추가 한도',
-  monthly: '월간',
-  weekly: '주간',
-  daily: '일간',
-  'free model requests, daily': '무료 모델 일간 요청',
-  '1 x unit 5': '단위 한도 (1×5)',
-}
-
 function windowDisplayBaseLabel(kind: ProviderUsageWindowKind): string {
   if (kind.kind === 'provider_label') {
-    return RAW_WINDOW_LABELS[kind.label] ?? kind.label
+    return windowLabelWords(kind.label)?.ko ?? kind.label
   }
   return windowLengthLabel(kind)
 }

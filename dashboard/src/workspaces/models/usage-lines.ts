@@ -2,6 +2,7 @@
 
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
+import { windowLabelWords } from '../runtime/window-label-words'
 import type { ModelUsage } from './model-types'
 import { useModels } from './models-view'
 import { clockWords, daysAhead, say } from './words'
@@ -34,7 +35,8 @@ function lengthWords({ window, minutes }: ModelUsage): string | null {
 
 /** The server labels a window where an account has several limits: two of them can be of the same length. */
 export function windowName(usage: ModelUsage): string {
-  return [lengthWords(usage), usage.label].flatMap((part) => part ?? []).join(' · ') || say('사용량', 'Usage')
+  const words = usage.label ? windowLabelWords(usage.label) : null
+  return [lengthWords(usage), words ? resolveCopy(words) : usage.label].flatMap((part) => part ?? []).join(' · ') || say('사용량', 'Usage')
 }
 
 /** When the lines were heard, where that was on an earlier day. Some accounts tell of their allowance only while they answer. */

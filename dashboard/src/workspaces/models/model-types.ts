@@ -171,6 +171,12 @@ export function isInUse(settings: ModelSettings, { name, fusionSeats }: ModelOrd
   return settings.defaultOrder === name || settings.spareOrder === name || fusionSeats.length > 0 || keepersOf(settings, name).length > 0
 }
 
+/** The default order is what most people come for, and the spare one is called last. The rest stay as the file has them. */
+export function inShownOrder(settings: ModelSettings): readonly ModelOrder[] {
+  const rank = (order: ModelOrder) => (order.name === settings.defaultOrder ? 0 : order.name === settings.spareOrder ? 2 : 1)
+  return [...settings.orders].sort((a, b) => rank(a) - rank(b))
+}
+
 /** The internal jobs that go by the default order for want of a model of their own, or will as soon as there is one. */
 export function followingJobs(settings: ModelSettings): readonly ModelJob[] {
   return settings.jobs.filter((job) => job.enabled && (job.followsDefault || job.lacks === 'MODEL'))

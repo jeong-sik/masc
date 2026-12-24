@@ -23,10 +23,12 @@ function AccountDots({ step }: { readonly step: ModelStep }) {
   `
 }
 
-/** Who a ready step is called through: the service, and the accounts when the step names its own. */
-function serviceLine(service: ModelService | undefined, step: ModelStep): string {
+/** Who a ready step is called through: the service, and the accounts the step names. Several are counted where the step opens and lists them. */
+function serviceLine(service: ModelService | undefined, step: ModelStep, opens: boolean): string {
   const label = service?.label ?? step.service
   if (!step.ownAccounts) return label
+  const count = step.ownAccounts.length
+  if (opens && count > 1) return `${label} · ${say(`계정 ${count}개`, `${count} accounts`)}`
   const names = step.ownAccounts.map((name) => service?.accounts.find((account) => account.name === name)?.label ?? name)
   return `${label} · ${names.join(', ')}`
 }
@@ -97,13 +99,13 @@ export function StepChip({ step, place, answering, isOpen, onOpen, register }: S
   const line = (): string => {
     switch (outlook) {
       case 'answers':
-        return `${serviceLine(serviceNamed(shown, step.service), step)} · ${say('지금 답합니다', 'Answering now')}`
+        return `${serviceLine(serviceNamed(shown, step.service), step, mayChange)} · ${say('지금 답합니다', 'Answering now')}`
       case 'retried':
         return say('지난번에 답하지 못했지만 다시 불러 봅니다', 'No answer last time, tried again')
       case 'unknown':
         return resolveCopy(UNKNOWN)
       case null:
-        return state.words ? resolveCopy(state.words) : serviceLine(serviceNamed(shown, step.service), step)
+        return state.words ? resolveCopy(state.words) : serviceLine(serviceNamed(shown, step.service), step, mayChange)
     }
   }
   const manner = modelManner(step)

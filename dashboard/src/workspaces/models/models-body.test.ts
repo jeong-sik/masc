@@ -4,6 +4,7 @@ import { html } from '../../lib/html'
 import { makeAccount, makeExample, makeJob, makeKeeper, makeOffer, makeOrder, makeService, makeStep } from '../../test-support/model-settings'
 import { setAccount } from './account-edits'
 import { addSteps, withoutWrong } from './chain-edits'
+import { goToOrder } from './connect/to-orders'
 import type { Edit } from './edit'
 import { setJob, setSeat } from './job-edits'
 import type { ModelSettings, ModelStep } from './model-types'
@@ -386,6 +387,45 @@ it('keeps the focus by the order that was removed', async () => {
   server.saves(at('r2', { orders: [makeOrder('main', [sol, terra]), makeOrder('review', [terra])] }))
   await press(screen.getByRole('menuitem', { name: '지우기' }))
   expect(document.activeElement).toBe(screen.getByRole('button', { name: '새 순서' }))
+})
+
+it('moves the Keepers of an order that is removed to one nobody uses, which is folded away until it is asked for', async () => {
+  open()
+  await press(within(card('review')).getByRole('button', { name: '「review」 순서 고치기' }))
+  await press(screen.getByRole('menuitem', { name: /^지우기/ }))
+  const question = within(screen.getByRole('group', { name: '「review」 순서 지우기' }))
+  expect(question.getAllByRole('button').map((button) => button.textContent?.trim())).toEqual(['main', '쓰는 Keeper가 없는 순서 1개 보기', '그만두기'])
+  await press(question.getByRole('button', { name: /^쓰는 Keeper가 없는 순서/ }))
+  await press(question.getByRole('button', { name: 'old' }))
+  expect(server.sent.map(({ changes }) => changes)).toEqual([[
+    { change: 'assign', keepers: ['reviewer'], order: 'old' }, { change: 'remove_order', order: 'review' },
+  ]])
+})
+
+it('shows the orders to choose from when nobody uses any of them', async () => {
+  server.begin(at('r1', { orders: [makeOrder('main', [sol]), makeOrder('old', [sol])], keepers: [makeKeeper('planner', 'main', { followsDefault: true })] }))
+  open()
+  await press(within(card('main')).getByRole('button', { name: /^planner/ }))
+  expect(within(screen.getByTestId('models-keeper-reason')).getByRole('button', { name: 'old' })).toBeTruthy()
+})
+
+it('leads to an order that is folded away by the button of the list, not by one a Keeper is moved with', async () => {
+  open()
+  await press(within(card('main')).getByRole('button', { name: /^planner/ }))
+  goToOrder('old')
+  expect(document.activeElement).toBe(screen.getAllByRole('button', { name: /^쓰는 Keeper가 없는 순서/ }).at(-1))
+})
+
+it('counts the accounts of a step that opens, and names them where it does not', () => {
+  const ready = { enabled: true, standing: { state: 'VERIFIED', cause: null, until: null } } as const
+  const both = { ...sol, ownAccounts: ['a', 'b'], calls: [{ account: 'a', ...ready }, { account: 'b', ...ready }] }
+  server.begin(at('r1', { orders: [makeOrder('main', [both, terra], { answersNow: null })], services: [makeService('codex', [makeAccount('a', 0), makeAccount('b', 1)])] }))
+  const line = () => within(card('main')).getAllByTestId('models-step')[0]?.querySelector('.mdl-step-line')?.textContent
+  open()
+  const counted = line()
+  cleanup()
+  render(html`<${Scene} mayChange=${false} />`)
+  expect([counted, line()]).toMatchObject([expect.stringContaining('계정 2개'), expect.stringContaining('a, b')])
 })
 
 it('says how many Keepers lose a choice of their own to an order for everybody, before it is pressed and once it is saved', async () => {

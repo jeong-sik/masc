@@ -3,8 +3,9 @@
 import { useId, useRef, useState } from 'react'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
-import { isInUse, type ModelOrder, type ModelSettings } from '../models/model-types'
-import { counted, modelWords, say } from '../models/words'
+import type { ModelOrder, ModelSettings } from '../models/model-types'
+import { foldedOrders, UnusedOrders } from '../models/unused-orders'
+import { modelWords, say } from '../models/words'
 import '../models/models.css'
 import './model-parts.css'
 
@@ -48,8 +49,7 @@ function OtherOrders({ id, settings, orders, isDisabled, onPick }: {
   readonly onPick: (choice: OrderChoice) => void
 }) {
   const [all, setAll] = useState(false)
-  const used = orders.filter((order) => isInUse(settings, order))
-  const folded = orders.filter((order) => !isInUse(settings, order))
+  const { inSight, folded } = foldedOrders(settings, orders)
   const button = (order: ModelOrder) => html`
     <button
       key=${order.name} type="button" className="kp-order" aria-disabled=${isDisabled}
@@ -58,13 +58,9 @@ function OtherOrders({ id, settings, orders, isDisabled, onPick }: {
   `
   return html`
     <div id=${id} className="kp-orders" role="group" aria-label=${say('다른 순서', 'Other orders')}>
-      ${used.map(button)}
+      ${inSight.map(button)}
       ${folded.length > 0 && html`
-        <button type="button" className="mdl-fold" aria-expanded=${all ? 'true' : 'false'} onClick=${() => setAll(!all)}>
-          ${all
-            ? say('쓰는 Keeper가 없는 순서 접기', 'Hide the orders nobody uses')
-            : say(`쓰는 Keeper가 없는 순서 ${folded.length}개 보기`, `Show ${counted(folded.length, 'order')} nobody uses`)}
-        </button>
+        <${UnusedOrders} count=${folded.length} isOpen=${all} onToggle=${() => setAll(!all)} />
       `}
       ${all && folded.map(button)}
     </div>

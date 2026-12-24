@@ -801,6 +801,56 @@ let test_what_the_file_says_of_accounts_and_models () =
     (assigned |> member "next" |> member "runtimeId" |> to_string)
 ;;
 
+(* Two limits can run over the same length of time. *)
+let test_a_limit_is_named_only_beside_another_one () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  let now = Unix.gettimeofday () in
+  let ended = int_of_float now - 60
+  and open_still = int_of_float now + 3600 in
+  let window limit_id (role : Runtime_provider_usage_window.window_role) resets_at
+    : Runtime_provider_usage_window.window
+    =
+    { limit_id = Some limit_id
+    ; model_group = None
+    ; kind = Five_hour
+    ; role
+    ; utilization = Percent 40
+    ; resets_at = Some resets_at
+    }
+  in
+  let names observed_at windows =
+    Runtime_provider_usage_window.record
+      ~scope:(scope first)
+      ~observed_at
+      { source = Zai_quota_limit_read; windows };
+    settings config
+    |> member "services"
+    |> named "claude-code"
+    |> member "accounts"
+    |> named "first"
+    |> member "usage"
+    |> to_list
+    |> List.map (fun line -> line |> member "label" |> to_string_option)
+    |> List.sort (Option.compare String.compare)
+  in
+  check
+    (list (option string))
+    "one that counts something else is not shown, and gives no reason for a name"
+    [ None ]
+    (names (now -. 3.) [ window "calls" Gates_model_calls open_still; window "tools" Counts_other_use open_still ]);
+  check
+    (list (option string))
+    "two of them are told apart"
+    [ Some "calls"; Some "one-model" ]
+    (names (now -. 2.) [ window "calls" Gates_model_calls open_still; window "one-model" Gates_model_calls open_still ]);
+  check
+    (list (option string))
+    "the one that is left once the other has ended is still not the limit on every call"
+    [ Some "one-model" ]
+    (names (now -. 1.) [ window "calls" Gates_model_calls ended; window "one-model" Gates_model_calls open_still ])
+;;
+
 let test_an_account_says_how_to_sign_in_again () =
   let set = Masc_test_deps.with_process_env in
   set "HOME" (Some (temp_dir ()))
@@ -1640,6 +1690,10 @@ let () =
             "what the file says of accounts and models"
             `Quick
             test_what_the_file_says_of_accounts_and_models
+        ; test_case
+            "a limit is named only beside another one"
+            `Quick
+            test_a_limit_is_named_only_beside_another_one
         ; test_case
             "an account says how to sign in again"
             `Quick

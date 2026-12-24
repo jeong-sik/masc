@@ -175,14 +175,20 @@ function standingWords(service: string, renewal: Renewal, standing: ModelStandin
 export const standingIn = (settings: ModelSettings, serviceName: string, accountName: string, standing: ModelStanding, now: number): BilingualCopy =>
   standingWords(labelIn(settings, serviceName), renewalIn(settings, serviceName, accountName), standing, now)
 
-/** What an account says of itself, beside its name. The server judges no account that nothing calls, and calls no step it refuses. */
+/**
+ * Whether nothing calls an account that is on. The server judges those that something calls, while it runs the settings,
+ * and calls no step it refuses.
+ */
+export function isUncalled(settings: ModelSettings, { name, enabled, standing }: ModelAccount): boolean {
+  return enabled && !standing && haltOf(settings) === null
+    && !everyStep(settings).some((step) => !step.refusal && step.calls.some((call) => call.account === name))
+}
+
+/** What an account says of itself, beside its name. */
 export function accountWords(settings: ModelSettings, service: ModelService, account: ModelAccount, now: number): BilingualCopy {
   if (!account.enabled) return { ko: '꺼 두었습니다', en: 'Turned off' }
   if (account.standing) return standingWords(service.label, renewalOf(service.kind, account.billing), account.standing, now)
-  // A lane or one runtime calls accounts too. The server judges those only while it runs the settings.
-  return haltOf(settings) !== null || everyStep(settings).some((step) => !step.refusal && step.calls.some((call) => call.account === account.name))
-    ? UNKNOWN
-    : { ko: '부르는 곳이 없습니다', en: 'Nothing calls it' }
+  return isUncalled(settings, account) ? { ko: '부르는 곳이 없습니다', en: 'Nothing calls it' } : UNKNOWN
 }
 
 export interface StepState {

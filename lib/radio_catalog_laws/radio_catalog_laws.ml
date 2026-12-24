@@ -88,8 +88,8 @@ let updated in_use known said =
          (newer said.de_channel known.de_channel); de_tags =
          (match said.de_tags with
           | [] -> known.de_tags
-          | _ :: _ -> said.de_tags); de_isrc =
-         (newer said.de_isrc known.de_isrc); de_album =
+          | _ :: _ -> said.de_tags);
+         de_isrc = (newer said.de_isrc known.de_isrc); de_album =
          (newer said.de_album known.de_album); de_year =
          (newer said.de_year known.de_year); de_file =
          (newer said.de_file known.de_file) }
@@ -225,8 +225,7 @@ let with_source found m =
   then found
   else app found (m.tk_source :: [])
 
-(** val gather :
-    (take -> bool) -> source list -> take list -> source list **)
+(** val gather : (take -> bool) -> source list -> take list -> source list **)
 
 let rec gather can found = function
 | [] -> found
@@ -244,10 +243,10 @@ let settled asked groups =
 (** val own_ready : bool -> (take -> bool) -> take -> bool **)
 
 let own_ready ordering ready m =
-  (||)
-    ((&&) ordering (match m.tk_pin with
-                    | Some _ -> false
-                    | None -> true)) (ready m)
+  (||) ((&&) ordering (match m.tk_pin with
+                       | Some _ -> false
+                       | None -> true))
+    (ready m)
 
 (** val automatic :
     bool -> string list -> (take -> bool) -> take -> take list list -> take

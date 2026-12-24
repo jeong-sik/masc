@@ -4,5 +4,5 @@
 
 module Delivery = Signal_bridge_delivery
 
-val mqtt : Delivery.t -> Signal_bridge_address.t -> Signal_triggers.Mqtt.subscription -> unit
+val mqtt : Delivery.t -> Signal_bridge_source.broker -> Signal_triggers.Mqtt.subscription -> unit
 val sse : Delivery.t -> Signal_bridge_web.url -> token:string option -> unit

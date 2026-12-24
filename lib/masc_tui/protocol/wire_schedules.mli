@@ -70,6 +70,16 @@ type schedule_reaction = {
 
 type schedule_payload_text = Schedule_prompt of string | Schedule_action of string
 
+(* Why the runner left a due run unsent: the server's Schedule_runner.hold_reason.
+   The last three say what a Lane action that has not started waits for. *)
+type schedule_hold_reason =
+  | Hold_waiting_until
+  | Hold_previous_occurrence_unconsumed
+  | Hold_target_intake_fenced
+  | Hold_target_unread
+  | Hold_no_worker
+  | Hold_in_queue
+
 type schedule_run = {
   planned_at : float option;
   dispatch_started_at : float option;
@@ -86,7 +96,7 @@ type schedule_observation = {
   payload_text : schedule_payload_text option;
   last_run : schedule_run option;
   queue : schedule_queue_status option;
-  hold_reason : string option;
+  hold_reason : schedule_hold_reason option;
 }
 
 type schedule_row = {

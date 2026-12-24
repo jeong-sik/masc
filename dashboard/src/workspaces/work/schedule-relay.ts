@@ -35,6 +35,7 @@ import type {
   ScheduleActorKind,
   ScheduleDefinition,
   ScheduleDetail,
+  ScheduleHoldKind,
   ScheduleProjection,
   ScheduleRepeat,
   ScheduleRow,
@@ -808,7 +809,7 @@ function mapRelayDefinition(
 
 function mapRelayHoldKind(
   reason: NonNullable<RelayScheduleRequest['runnerHold']>['reason'] | null | undefined,
-): string | null {
+): ScheduleHoldKind | null {
   if (!reason) return null
   switch (reason.__typename) {
     case 'ScheduleHoldPreviousOccurrenceUnconsumed':

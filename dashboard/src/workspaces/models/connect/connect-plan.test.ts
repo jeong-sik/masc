@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest'
-import { makeAccount, makeJob, makeOrder, makeService, makeSettings, makeStep } from '../../../test-support/model-settings'
+import { makeAccount, makeJob, makeKeeper, makeOrder, makeService, makeSettings, makeStep } from '../../../test-support/model-settings'
 import type { ModelStep } from '../model-types'
 import { placesOnlyOf } from '../only-steps'
-import { planFor, turnOf, type Put } from './connect-plan'
+import { planFor, toSend, turnOf, type Put } from './connect-plan'
 import { stepNumber } from './place-words'
 import { canTakeOut, losesMore, staysBehind, takingOut } from './take-out'
 
@@ -17,6 +17,18 @@ const inOrders = (...orders: ReturnType<typeof makeOrder>[]) => {
   const accountsOf = (service: string) => [...new Set(steps.flatMap((step) => (step.service === service ? step.calls.map(({ account }) => account) : [])))]
   return makeSettings({ orders, services: [...new Set(steps.map(({ service }) => service))].map((service) => makeService(service, accountsOf(service).map((name, place) => makeAccount(name, place)))) })
 }
+
+it('sends the default with the first account of a file that names an order it does not have', () => {
+  const settings = makeSettings({
+    running: false, refusal: 'no order is called "main"', orders: [], defaultOrder: null, services: [],
+    keepers: [makeKeeper('planner', null, { followsDefault: true }), makeKeeper('reviewer', null, { followsDefault: false })],
+  })
+  expect(toSend(settings, { service: 'glm', with: { key: 'k' } }, planFor(settings, GLM)).changes).toMatchObject([
+    { change: 'set_order', order: 'main', steps: [{ service: 'glm', ...GLM.suggested }] },
+    { change: 'set_default', order: 'main' },
+    { change: 'assign', keepers: ['reviewer'], order: null },
+  ])
+})
 
 it('goes by the settings of the moment for the model and the place a person picked', () => {
   const plan = (orders: ReturnType<typeof makeOrder>[], order: string | null, defaultOrder = orders[0]?.name ?? null) =>

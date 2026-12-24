@@ -172,13 +172,20 @@ it('asks for each number a job needs as it is refused for it, and sends all of t
   expect(server.sent[3]?.changes).toMatchObject([{ steps: [{ model: 'nova' }] }, { max_output_tokens: 9000 }])
 })
 
-it('serves everybody with the first order', async () => {
-  server.begin(at('r1', { orders: [], defaultOrder: null, keepers: [makeKeeper('planner', null, { followsDefault: true })] }))
+it('repairs a file that names an order it does not have with one save, which serves everybody with the first order', async () => {
+  const keepers = [makeKeeper('planner', null, { followsDefault: true }), makeKeeper('reviewer', null, { followsDefault: false })]
+  server.begin(at('r1', { running: false, refusal: 'no order is called "main"', orders: [], defaultOrder: null, keepers }))
   open()
   await pickModel('sol')
+  expect(within(editor()).queryByRole('checkbox', { name: /^모든 Keeper/ })).toBeNull()
+  expect(editor().textContent).toContain('따로 정한 Keeper 1명의 배정이 풀립니다.')
   server.saves(at('r2'))
   await press(within(editor()).getByRole('button', { name: /^만들기/ }))
-  expect(server.sent.map(({ changes }) => changes)).toMatchObject([[{ change: 'set_order' }, { change: 'set_default' }]])
+  expect(server.sent.map(({ changes }) => changes)).toMatchObject([[
+    { change: 'set_order', order: 'main', steps: [{ service: 'codex', model: 'sol' }] },
+    { change: 'set_default', order: 'main' },
+    { change: 'assign', keepers: ['reviewer'], order: null },
+  ]])
 })
 
 it('takes out the step that is open, wherever and however somebody left it meanwhile, and saves nothing once it is gone', async () => {

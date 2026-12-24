@@ -1,5 +1,5 @@
 (* A settings file that the server refuses and that has no order in it: the
-   screen says why, above the offer of a first model. *)
+   screen says why, above the offer of a first model, and that one repairs it. *)
 
 open Masc_tui_core
 open Masc_tui_term
@@ -9,16 +9,19 @@ open Masc_tui_screens_domain
 
 let why = "[runtime].default: no order is called \"main\""
 
+(* Of two Keepers, one was given an order the file does not have. *)
 let answer ~services =
   Printf.sprintf
     {|{"data": {"modelSettings": {
       "revision": "r1", "running": false, "changedRevision": null, "refusal": %s,
       "contextCap": null, "defaultOrder": null, "spareOrder": null, "orders": [],
       "services": %s,
-      "keepers": [{
-        "name": "planner", "order": null, "followsDefault": true,
-        "next": null, "nextAfter": [], "resumesAt": null, "skipped": [], "lastAnswered": null
-      }],
+      "keepers": [
+        { "name": "planner", "order": null, "followsDefault": true, "next": null,
+          "nextAfter": [], "resumesAt": null, "skipped": [], "lastAnswered": null },
+        { "name": "reviewer", "order": null, "followsDefault": false, "next": null,
+          "nextAfter": [], "resumesAt": null, "skipped": [], "lastAnswered": null }
+      ],
       "jobs": [], "media": []
     }}}|}
     (Yojson.Safe.to_string (`String why))
@@ -44,14 +47,15 @@ let row_text grid y =
   in
   String.concat "" (List.init (Cell_grid.cols grid) glyph)
 
+let read ~services =
+  match Wire_models_read.decode (Yojson.Safe.from_string (answer ~services)) with
+  | Ok settings -> settings
+  | Error message -> Alcotest.fail message
+
 let shown ~services =
-  let settings =
-    match Wire_models_read.decode (Yojson.Safe.from_string (answer ~services)) with
-    | Ok settings -> settings
-    | Error message -> Alcotest.fail message
-  in
   let store, _ =
-    Models_store.arrived ~now:0. ~observed_at:Clock.Mono.zero settings Models_store.empty
+    Models_store.arrived ~now:0. ~observed_at:Clock.Mono.zero (read ~services)
+      Models_store.empty
   in
   let grid = Cell_grid.create ~cols:160 ~rows:40 in
   Screen_models.draw grid
@@ -75,9 +79,34 @@ let test_the_refusal_comes_first () =
       | None, _ | _, None -> Alcotest.failf "the reason or %S is missing in:\n%s" offer text)
     [ ("[]", "No model account is connected yet"); (an_account, "make the first one") ]
 
+let test_the_first_order_repairs_the_file () =
+  let sent changes =
+    Yojson.Safe.to_string (Wire_models_write.body ~expected_revision:"r1" (Edit changes))
+  in
+  let spec = Models_edit.plain ~service:"codex" { model = "sol"; effort = None } in
+  let repair : Wire_models_write.change list =
+    [
+      Set_order { order = "main"; steps = [ spec ]; max_context = None };
+      Setting (Set_default { order = "main" });
+      Assign { keepers = [ "reviewer" ]; order = None };
+    ]
+  in
+  Alcotest.(check string) "with the first account" (sent repair)
+    (sent (Models_edit.begun_with (read ~services:"[]") spec));
+  match
+    Models_edit.changes (read ~services:an_account)
+      (New_order { name = Models_edit.first_order; call = { spec; describe = None } })
+  with
+  | Ok changes -> Alcotest.(check string) "and with n" (sent repair) (sent changes)
+  | Error _ -> Alcotest.fail "the first order cannot be made"
+
 let () =
   Alcotest.run "Models of a refused file"
     [
       ( "the screen",
-        [ Alcotest.test_case "the refusal comes first" `Quick test_the_refusal_comes_first ] );
+        [
+          Alcotest.test_case "the refusal comes first" `Quick test_the_refusal_comes_first;
+          Alcotest.test_case "the first order repairs the file" `Quick
+            test_the_first_order_repairs_the_file;
+        ] );
     ]

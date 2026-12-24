@@ -2213,6 +2213,8 @@
         }
         // The same MusicKit instance may already be playing a newer song.
         if (mkOwner === null || mkOwner === mySeq) stopAppleMusic();
+        // Muting stops this song and does not start another one.
+        if (mkStarting === mySeq) appleSettled();
         return true;
       };
       try {

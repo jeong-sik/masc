@@ -2733,6 +2733,34 @@ test("an Apple Music song that fails stops showing that it is loading", async ()
   r.radio.stop();
 });
 
+test("muting an Apple Music song that is loading stops showing that it is loading", async () => {
+  const classes = new Set();
+  const queued = [];
+  const r = receiver({
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: true, authorize() {}, stop() {}, setQueue: () => new Promise(resolve => { queued.push(resolve); }), async play() {},
+    }) },
+  }, { display: { "np-title": {}, "np-kind": {}, "np-text": {}, "embed-stage": mount(), "listening-status": { classList: {
+    toggle(name, on) { classes[on ? "add" : "delete"](name); },
+  } } } });
+  r.radio.setCapabilities({ apple_music: true });
+  await r.radio.connectAppleMusic();
+  r.radio.sync(apple("111"));
+  await flush();
+  assert.ok(classes.has("is-loading"));
+  r.radio.toggleMute();
+  queued[0]();
+  await flush();
+  await flush();
+  assert.ok(!classes.has("is-loading"));
+  r.radio.toggleMute();
+  await flush();
+  assert.equal(queued.length, 2, "the song is asked for again");
+  assert.ok(classes.has("is-loading"));
+  r.radio.stop();
+});
+
 test("another player continues a witnessed song instead of replaying its opening", async t => {
   const handlers = {};
   const Widget = () => ({

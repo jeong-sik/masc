@@ -94,6 +94,15 @@ let list_dir_sorted path =
   | Sys_error msg -> Error msg
 ;;
 
+(* The names of a folder of secrets. A save writes the value beside the entry
+   and then gives it its name, and a pool worker can list the folder in
+   between: what a save writes under is no name yet. *)
+let list_saved_names dir =
+  Result.map
+    (List.filter (fun name -> not (Fs_compat.is_unpublished_write_name name)))
+    (list_dir_sorted dir)
+;;
+
 let lstat path =
   try Ok (Unix.lstat path) with
   | Unix.Unix_error (err, fn, arg) ->
@@ -198,7 +207,7 @@ let load_env_entries env_root =
     match reject_symlink ~kind:Env_source env_root with
     | Error _ as err -> err
     | Ok _ ->
-    (match list_dir_sorted env_root with
+    (match list_saved_names env_root with
      | Error err -> Error err
      | Ok names ->
       let rec loop acc = function
@@ -333,12 +342,15 @@ let local_base_host_env ?host_env () =
   Env_keeper_scrub.filter_environment base
 ;;
 
+(* A name a save writes under is refused for an entry: [list_saved_names] would
+   not list it. *)
 let valid_rel_component component =
   not
     (String.equal component ""
      || String.equal component "."
      || String.equal component ".."
-     || contains_char component '/')
+     || contains_char component '/'
+     || Fs_compat.is_unpublished_write_name component)
 ;;
 
 let container_path_of_rel rel =
@@ -352,7 +364,7 @@ let collect_file_entries files_root =
     | Ok st ->
       (match st.Unix.st_kind with
        | Unix.S_DIR ->
-         (match list_dir_sorted host_dir with
+         (match list_saved_names host_dir with
           | Error err -> Error err
           | Ok names ->
             let rec loop acc = function

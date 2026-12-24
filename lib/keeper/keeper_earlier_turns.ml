@@ -64,18 +64,29 @@ let tick_post_id (wake : Schedule_domain.wake_record) =
 module Post_ids = Set.Make (String)
 module By_post_id = Map.Make (String)
 
+(* A cable's row is the only kind that can be a schedule's tick. *)
+let carried_post_id (event : Observation.pending_board_event) =
+  match event.event_kind with
+  | Observation.Work_event _ -> Some event.post_id
+  | Observation.Board_post_created _ | Observation.Board_post_updated _
+  | Observation.Board_comment_added _ | Observation.Board_reaction_changed _
+  | Observation.Board_vote_cast _ | Observation.Delegate_completed _
+  | Observation.Ask_answered_row _ | Observation.Composition_completed
+  | Observation.Fork_completed _ | Observation.Schedule_due _
+  | Observation.External_attention _ | Observation.Completion_authority_rejected _
+  | Observation.Task_outcome _ | Observation.Task_cancelled _ -> None
+;;
+
 (* The wakes whose ticks are among these rows, by the row's name. A row does
    not name its schedule, so the wakes are named instead, a hash each, and the
-   ledger keeps thousands. One walk serves all the rows, as one job on the
-   domain pool when one is installed, and stops once each row has its wake.
+   ledger keeps thousands. One walk serves all the rows a cable carried, as one
+   job on the domain pool when one is installed, and stops once each of them
+   has its wake.
    Attempts at one occurrence share the name and the schedule instance, so any
    of them answers for the row. *)
 let wakes_of_ticks (events : Observation.pending_board_event list) (ledger : Schedule_store.state) =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-    let rows =
-      Post_ids.of_list
-        (List.map (fun (event : Observation.pending_board_event) -> event.post_id) events)
-    in
+    let rows = Post_ids.of_list (List.filter_map carried_post_id events) in
     let rec walk found waiting = function
       | (wake : Schedule_domain.wake_record) :: rest when not (Post_ids.is_empty waiting) ->
         let post_id = tick_post_id wake in

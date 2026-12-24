@@ -1229,7 +1229,7 @@ let test_cache_rechecks_workspace_selection () =
         ~capacity:2 ~max_idle_per_path:1 ~configure:ignore
     in
     let read ?(valid = Fun.const true) ?(after_load = Fun.id) () =
-      let load db =
+      let load ~file:_ db =
         let value = ref None in
         let cb row = value := Some row.(0) in
         let rc = Sqlite3.exec_not_null_no_headers db ~cb "SELECT record_id FROM tool_metric_events" in
@@ -1449,6 +1449,47 @@ let test_series_observes_independent_commits () =
     Alcotest.(check bool) "updated buckets can be reused" true (updated.buckets == (read ()).buckets))
 ;;
 
+let exec_exn ~masc_root sql =
+  let db = Sqlite3.db_open (Tool_metrics_store.database_path ~masc_root) in
+  let rc = Sqlite3.exec db sql in
+  if not (Sqlite3.db_close db && Sqlite3.Rc.is_success rc)
+  then Alcotest.failf "%s: %s" sql (Sqlite3.Rc.to_string rc)
+;;
+
+(* A read takes only the rows added since the last one. It must still answer
+   what the table holds after a window that starts earlier, a deletion by age,
+   and a deleted last row whose rowid SQLite gives to the next one. *)
+let test_series_follows_the_table_between_reads () =
+  with_masc_root (fun ~masc_root ->
+    let at hours = utc_midnight +. (hours *. hour) in
+    let insert record_id ts =
+      insert_exn ~masc_root ~record_id ~ts ~tool_name:record_id ~disposition:"completed" 1.
+    in
+    let tools since =
+      let window = window_exn ~since:(at since) ~until:(at 9.) ~width:S.Hour ~offset:0 in
+      (read_series_exn ~masc_root ~window ()).top_by_time
+      |> List.map (fun (tool : S.tool_usage) -> tool.name)
+      |> List.sort String.compare
+    in
+    let check label expected since = Alcotest.(check (list string)) label expected (tools since) in
+    insert "a" (at 1.);
+    insert "b" (at 5.);
+    check "a short window" [ "b" ] 4.;
+    check "an earlier start reads the older rows" [ "a"; "b" ] 0.;
+    insert "c" (at 6.);
+    insert "late" (at 2.);
+    check "added rows, one of them old" [ "a"; "b"; "c"; "late" ] 0.;
+    exec_exn ~masc_root (Printf.sprintf "DELETE FROM tool_metric_events WHERE ts < %f" (at 1.5));
+    check "a row deleted by age" [ "b"; "c"; "late" ] 0.;
+    exec_exn ~masc_root "DELETE FROM tool_metric_events WHERE record_id = 'late'";
+    insert "d" (at 7.);
+    check "a new row under the last row's id" [ "b"; "c"; "d" ] 0.;
+    exec_exn ~masc_root "DELETE FROM tool_metric_events";
+    check "an emptied table" [] 0.;
+    insert "e" (at 7.);
+    check "the first row after it" [ "e" ] 0.)
+;;
+
 let () =
   if Array.length Sys.argv = 3 && String.equal Sys.argv.(1) writer_arg
   then try_writer Sys.argv.(2);
@@ -1568,6 +1609,8 @@ let () =
             test_series_preserves_writer_exclusion
         ; Alcotest.test_case "series reads observe independent commits" `Quick
             test_series_observes_independent_commits
+        ; Alcotest.test_case "read_series follows the table between reads" `Quick
+            test_series_follows_the_table_between_reads
         ; Alcotest.test_case "read_series caches within deadline and invalidates on insert" `Quick
             test_read_series_caches_within_deadline_and_invalidates_on_insert
         ] )

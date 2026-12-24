@@ -31,21 +31,9 @@ let current_store : store option ref = ref None
 let database_filename = "tool-metrics.sqlite3"
 
 open Result.Syntax
+open Tool_metrics_sql
 
 let database_path ~masc_root = Filename.concat masc_root database_filename
-
-let sqlite_error db operation rc =
-  Printf.sprintf
-    "%s: rc=%s detail=%s"
-    operation
-    (Sqlite3.Rc.to_string rc)
-    (Sqlite3.errmsg db)
-
-let exec db ~operation sql =
-  let rc = Sqlite3.exec db sql in
-  if Sqlite3.Rc.is_success rc
-  then Ok ()
-  else Error (sqlite_error db operation rc)
 
 let close_db db =
   let closed = Sqlite3.db_close db in
@@ -53,78 +41,6 @@ let close_db db =
      reachable until the C call has returned. *)
   ignore (Sys.opaque_identity db);
   closed
-
-let prepare db ~operation sql =
-  try Ok (Sqlite3.prepare db sql) with
-  | Sqlite3.Error detail -> Error (operation ^ ": " ^ detail)
-
-let finalize db statement result =
-  let cleanup =
-    try
-      let rc = Sqlite3.finalize statement in
-      ignore (Sys.opaque_identity statement);
-      if Sqlite3.Rc.is_success rc
-      then Ok ()
-      else Error (sqlite_error db "finalize statement" rc)
-    with
-    | Sqlite3.Error detail -> Error ("finalize statement: " ^ detail)
-  in
-  match result, cleanup with
-  | Ok value, Ok () -> Ok value
-  | Error _ as error, Ok () -> error
-  | Ok _, (Error _ as error) -> error
-  | Error first, Error second -> Error (first ^ "; " ^ second)
-
-let finalize_quietly stmt =
-  try
-    ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t);
-    ignore (Sys.opaque_identity stmt)
-  with Sqlite3.Error _ | Sqlite3.SqliteError _ -> ()
-
-let with_statement db ~operation sql f =
-  let* statement = prepare db ~operation sql in
-  let result =
-    try f statement with
-    | Sqlite3.Error detail | Sqlite3.SqliteError detail -> Error (operation ^ ": " ^ detail)
-    | exn ->
-      let backtrace = Printexc.get_raw_backtrace () in
-      finalize_quietly statement;
-      Printexc.raise_with_backtrace exn backtrace
-  in
-  finalize db statement result
-
-let bind db statement ~operation index data =
-  let rc = Sqlite3.bind statement index data in
-  if Sqlite3.Rc.is_success rc
-  then Ok ()
-  else Error (sqlite_error db operation rc)
-
-let bind_all db statement ~operation values =
-  let rec loop index = function
-    | [] -> Ok ()
-    | value :: rest ->
-      let* () = bind db statement ~operation index value in
-      loop (index + 1) rest
-  in
-  loop 1 values
-
-let expect_done db statement ~operation =
-  let rc = Sqlite3.step statement in
-  if rc = Sqlite3.Rc.DONE
-  then Ok ()
-  else Error (sqlite_error db operation rc)
-
-let single_int db ~operation sql =
-  with_statement db ~operation sql (fun statement ->
-    let rc = Sqlite3.step statement in
-    if rc <> Sqlite3.Rc.ROW
-    then Error (sqlite_error db operation rc)
-    else
-      let value = Sqlite3.column_int statement 0 in
-      let rc = Sqlite3.step statement in
-      if rc = Sqlite3.Rc.DONE
-      then Ok value
-      else Error (sqlite_error db (operation ^ " completion") rc))
 
 let schema_sql =
   {|
@@ -238,20 +154,6 @@ let in_transaction db ~operation f =
   | exception exn ->
     rollback ();
     raise exn
-
-(* Calls [f] for every row [statement] yields and returns how many rows it
-   yielded. *)
-let fold_statement db statement ~operation ~f =
-  let rec loop count =
-    match Sqlite3.step statement with
-    | Sqlite3.Rc.ROW ->
-      let* () = f statement in
-      loop (count + 1)
-    | Sqlite3.Rc.DONE -> Ok count
-    | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error db operation rc)
-  in
-  loop 0
-;;
 
 let callers_table_has_ts db =
   let has_ts = ref false in
@@ -534,8 +436,10 @@ type cached_series =
   ; series : Tool_metrics_series.t
   }
 
-(* A month-long scan never holds [store_lock]. The cache uses the same
-   journal policy as the writer, with an independent connection per scan. *)
+(* A read of a month's calls never holds [store_lock]. The cache uses the same
+   journal policy as the writer, with an independent connection per read. An
+   answer lasts until the next commit, about a second on a busy store. The calls
+   it was counted from last longer, in [Tool_metrics_calls]. *)
 let series_cache : (series_cache_key, cached_series) Sqlite_read_cache.t =
   Sqlite_read_cache.create ~storage:(Sqlite_file.Owned sqlite_journal)
     ~capacity:32 ~max_idle_per_path:4 ~configure:apply_tuning_pragmas
@@ -583,6 +487,7 @@ let with_store ?if_missing ~masc_root f =
 
 let reset_for_testing () =
   Sqlite_read_cache.clear series_cache;
+  Tool_metrics_calls.forget ();
   Cross_context_mutex.with_lock store_lock close_current_store_locked
 
 let run_cached_insert db statement ~operation ~bind_operation values =
@@ -744,17 +649,6 @@ let iter_all ~masc_root ~f =
         in
         loop ()))
 
-let caller_of_statement statement index =
-  match Sqlite3.column statement index with
-  | Sqlite3.Data.NULL -> Ok None
-  | Sqlite3.Data.TEXT text ->
-    Ok (if String.trim text = "" then None else Some text)
-  | ( Sqlite3.Data.NONE
-    | Sqlite3.Data.INT _
-    | Sqlite3.Data.FLOAT _
-    | Sqlite3.Data.BLOB _ ) as other ->
-    Error ("tool metric caller is not text: " ^ Sqlite3.Data.to_string_debug other)
-
 let read_recent_with_caller ~masc_root ?caller ?since_ts ?until_ts ~n () =
   if n <= 0
   then Ok []
@@ -809,7 +703,7 @@ let read_recent_with_caller ~masc_root ?caller ?since_ts ?until_ts ~n () =
               match Sqlite3.step statement with
               | Sqlite3.Rc.ROW ->
                 let row = row_of_statement statement in
-                let* row_caller = caller_of_statement statement 5 in
+                let* row_caller = Tool_metrics_calls.caller_of_statement statement 5 in
                 loop ((row, row_caller) :: rows)
               | Sqlite3.Rc.DONE -> Ok (List.rev rows)
               | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error store.db "read recent tool metrics" rc)
@@ -820,94 +714,10 @@ let read_recent ~masc_root ?since_ts ?until_ts ~n () =
   read_recent_with_caller ~masc_root ?since_ts ?until_ts ~n ()
   |> Result.map (List.map fst)
 
-let series_select =
-  "SELECT e.ts, e.tool_name, e.disposition, e.duration_ms, s.result_bytes, \
-   c.failure_class, k.caller \
-   FROM tool_metric_events e \
-   LEFT JOIN tool_metric_result_sizes s ON s.record_id = e.record_id \
-   LEFT JOIN tool_metric_failure_classes c ON c.record_id = e.record_id \
-   LEFT JOIN tool_metric_callers k ON k.record_id = e.record_id \
-   WHERE e.ts >= ?1 AND e.ts < ?2"
-;;
-
-let series_sql = function
-  | None -> series_select
-  | Some _ -> series_select ^ " AND e.tool_name = ?3"
-;;
-
-let sample_of_statement statement =
-  let* disposition =
-    Tool_metrics_series.disposition_of_string (Sqlite3.column_text statement 2)
-  in
-  (* NULL is a call whose size was not recorded, not a call of size zero. *)
-  let* result_bytes =
-    match Sqlite3.column statement 4 with
-    | Sqlite3.Data.NULL -> Ok None
-    | Sqlite3.Data.INT bytes -> Ok (Some (Int64.to_int bytes))
-    | (Sqlite3.Data.NONE | Sqlite3.Data.FLOAT _ | Sqlite3.Data.TEXT _ | Sqlite3.Data.BLOB _) as other ->
-      Error
-        ("tool metric result size is not an integer: " ^ Sqlite3.Data.to_string_debug other)
-  in
-  (* NULL is a failure whose class was not recorded, or a call that did not fail. *)
-  let* failure_class =
-    match Sqlite3.column statement 5 with
-    | Sqlite3.Data.NULL -> Ok None
-    | Sqlite3.Data.TEXT text ->
-      (match Tool_result.tool_failure_class_of_string text with
-       | Some failure_class -> Ok (Some failure_class)
-       | None -> Error ("unknown persisted tool metric failure class: " ^ text))
-    | (Sqlite3.Data.NONE | Sqlite3.Data.INT _ | Sqlite3.Data.FLOAT _ | Sqlite3.Data.BLOB _) as other ->
-      Error
-        ("tool metric failure class is not text: " ^ Sqlite3.Data.to_string_debug other)
-  in
-  let* caller = caller_of_statement statement 6 in
-  Ok
-    { Tool_metrics_series.ts = Sqlite3.column_double statement 0
-    ; tool_name = Sqlite3.column_text statement 1
-    ; disposition
-    ; duration_ms = Sqlite3.column_double statement 3
-    ; result_bytes
-    ; failure_class
-    ; caller
-    }
-;;
-
-let read_series_rows db ~window ?tool_name add =
-  let since, until = Tool_metrics_series.window_bounds window in
-  let bounds = [ Sqlite3.Data.FLOAT since; Sqlite3.Data.FLOAT until ] in
-  let values = match tool_name with
-    | None -> bounds
-    | Some name -> bounds @ [ Sqlite3.Data.TEXT name ] in
-  let operation = "read tool metric series" in
-  with_statement db ~operation (series_sql tool_name) (fun statement ->
-    let* () = bind_all db statement ~operation:"bind tool metric series filters" values in
-    fold_statement db statement ~operation ~f:(fun row ->
-      let* sample = sample_of_statement row in
-      add sample))
-;;
-
 type series_observation = {
   series : Tool_metrics_series.t;
   next_change_at : float;
 }
-
-let first_future_sample db ~until ?tool_name () =
-  let sql = "SELECT MIN(ts) FROM tool_metric_events WHERE ts >= ?1" in
-  let sql, values = match tool_name with
-    | None -> sql, [Sqlite3.Data.FLOAT until]
-    | Some name -> sql ^ " AND tool_name = ?2", [Sqlite3.Data.FLOAT until; Sqlite3.Data.TEXT name] in
-  let operation = "read next tool metric admission" in
-  with_statement db ~operation sql (fun statement ->
-    let* () = bind_all db statement ~operation values in
-    let found = ref None in
-    let* _ = fold_statement db statement ~operation ~f:(fun row ->
-      if Sqlite3.column row 0 = Sqlite3.Data.NULL then Ok ()
-      else
-        let ts = Sqlite3.column_double row 0 in
-        if Float.is_finite ts then (found := Some ts; Ok ())
-        else Error "next tool metric timestamp is not finite") in
-    Ok !found)
-;;
 
 let observe_series_with_callers ~masc_root ~window ?tool_name ~max_callers () =
   let since, until, width, utc_offset_s, first_index, bucket_count =
@@ -924,26 +734,31 @@ let observe_series_with_callers ~masc_root ~window ?tool_name ~max_callers () =
     { since; until; first_index; oldest_sample; next_sample
     ; series = Tool_metrics_series.finish ~max_callers builder }
   in
-  let load db =
+  let selected =
+    match tool_name with
+    | None -> Fun.const true
+    | Some name -> String.equal name
+  in
+  let load ~file db =
+    let* calls = Tool_metrics_calls.read ~file db ~since in
     let builder = Tool_metrics_series.builder window in
-    let oldest = ref None in
-    let* () = exec db ~operation:"begin series observation" "BEGIN" in
-    let rows =
-      let* _ =
-        read_series_rows db ~window ?tool_name (fun sample ->
-          let* () = Tool_metrics_series.add builder sample in
-          oldest := Some (match !oldest with None -> sample.ts | Some ts -> min ts sample.ts);
-          Ok ())
-      in
-      first_future_sample db ~until ?tool_name ()
+    let oldest = ref None and next = ref None in
+    let note earliest (ts : float) =
+      match !earliest with
+      | Some held when held <= ts -> ()
+      | Some _ | None -> earliest := Some ts
     in
-    match rows with
-    | Ok next ->
-      let* () = exec db ~operation:"finish series observation" "COMMIT" in
-      Ok (finish builder !oldest next)
-    | Error _ as error ->
-      ignore (exec db ~operation:"rollback series observation" "ROLLBACK");
-      error
+    let* () =
+      Tool_metrics_calls.iter calls ~since ~f:(fun (call : Tool_metrics_series.sample) ->
+        if not (selected call.tool_name)
+        then Ok ()
+        else if call.ts >= until
+        then Ok (note next call.ts)
+        else
+          let* () = Tool_metrics_series.add builder call in
+          Ok (note oldest call.ts))
+    in
+    Ok (finish builder !oldest !next)
   in
   let path = database_path ~masc_root in
   let key = width, utc_offset_s, bucket_count, tool_name, max_callers in

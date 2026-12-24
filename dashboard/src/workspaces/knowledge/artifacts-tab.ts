@@ -87,7 +87,7 @@ import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/
 import { refreshIcon } from '../../components/common/list-head-buttons'
 import { ArtifactShareControl } from './artifact-share'
 import { DocumentTabs, UnsavedRowMark, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
-import { forgetArtifactEdits, forgetSavedArtifactBlocks, keepArtifactEdits, unsavedArtifactEdits } from './artifact-unsaved-edits'
+import { forgetArtifactEdits, keepArtifactEdits, unsavedArtifactEdits } from './artifact-unsaved-edits'
 import { ArtifactDraftEditor, type DraftDirtyBlockMap } from './unified-doc-editor'
 import {
   asNonEmptyString,
@@ -1083,7 +1083,6 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
             onInitialDraftConsumed=${handleInitialDraftConsumed}
             initialDirtyBlocks=${unsavedEdits.get(activeArtifact.id)}
             onDirtyBlocksChange=${handleEditorDirtyBlocksChange}
-            onSavedAfterLeaving=${forgetSavedArtifactBlocks}
             onPublished=${handleEditorPublished}
             onClose=${handleEditorClose}
             onNavigate=${props.onNavigate}

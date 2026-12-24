@@ -5,9 +5,9 @@
  * instructions and what runtime.toml says of the keeper assignments and the
  * internal jobs, kept under `<base>/.masc/presets/<name>/`.
  *
- * - `GET /api/v1/presets` counts what each preset holds, and names the
+ * - `Query.presets` counts what each preset holds, and names the
  *   directories it could not read.
- * - `GET /api/v1/presets/show?name=` names everything that preset would
+ * - `Query.preset(name:)` names everything that preset would
  *   change, whether the saved settings still match the live files, and
  *   whether the default prompt bodies moved since it was saved.
  * - `POST /api/v1/presets/create` snapshots the live state under a new name;

@@ -1,6 +1,6 @@
 (** What a reader of the Skill catalog is shown, read from the workspace's
-    published snapshot. [GET /api/v1/skills] and [Query.skills] answer from
-    {!read}; neither scans the filesystem or builds a competing catalog. *)
+    published snapshot. [Query.skills] answers from {!read}, which does not scan
+    the filesystem or build a competing catalog. *)
 
 type surface =
   | Instruction of
@@ -31,6 +31,3 @@ type t =
   | Ready of ready
 
 val read : base_path:string -> t
-
-(** The body of [GET /api/v1/skills], schema [masc.skill-snapshot/v1]. *)
-val to_yojson : t -> Yojson.Safe.t

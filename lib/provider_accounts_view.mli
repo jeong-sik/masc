@@ -1,7 +1,7 @@
 (** The provider accounts of a person and the Runtimes on them, as typed
-    values: what [GET /api/v1/auth/provider-accounts] answers without its
-    JSON. The REST answer ({!Auth_preview.provider_accounts}) is written from
-    {!load}, so the states it names are these constructors and nothing else. *)
+    values. [Query.providerAccounts] and the [masc_my_runtimes] tool
+    ({!Auth_preview.provider_accounts}) answer from {!load}, so the states they
+    name are these constructors and nothing else. *)
 
 (** What a use of a key account finds at its key file. *)
 type key_state =
@@ -78,7 +78,7 @@ type error = No_membership
 (** What a caller is told of an {!error}. *)
 val error_message : error -> string
 
-(** {!load} for the person [user_id] the way the REST list reads it: the
+(** {!load} for the person [user_id]: the
     namespace of their admission names the runtime root under [base_path],
     and the runtime.toml of the workspace is read from [base_path] ([None]
     when it could not be read, so every Runtime is unread). *)

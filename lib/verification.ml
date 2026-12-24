@@ -343,12 +343,6 @@ let check_shown (req : verification_request) =
          call
          (Unix.error_message error))
 
-let unreadable_to_yojson { unreadable_path; unreadable_detail } =
-  `Assoc
-    [ ("path", `String unreadable_path);
-      ("detail", `String unreadable_detail);
-    ]
-
 (* Every reader of the request store reports a file it could not read the same
    way: a persistence read drop on the [verification] surface, counted. *)
 let report_drop ~reason ~path ~detail =

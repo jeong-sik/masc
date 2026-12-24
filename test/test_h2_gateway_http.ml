@@ -842,8 +842,6 @@ let test_a_credential_free_request_opens_a_path_by_its_kind () =
     ; "/play/agent.md", true
     ; "/play/x", false
     ; "/api/v1/voice/config", false
-    ; "/api/v1/published-artifacts", false
-    ; "/api/v1/published-artifact-checks", false
     ; "/api/v1/artifacts/" ^ sha256, false
     ; "/api/v1/artifacts-evil/" ^ sha256, false
     ; "/api/v1/artifact-bytes/" ^ sha256, false

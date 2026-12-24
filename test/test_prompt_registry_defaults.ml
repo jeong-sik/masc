@@ -103,20 +103,6 @@ let fixture key =
   | Some value -> value
   | None -> failwith ("missing fixture: " ^ key)
 
-let get_string_field field = function
-  | `Assoc fields -> (
-      match List.assoc_opt field fields with
-      | Some (`String value) -> Some value
-      | _ -> None)
-  | _ -> None
-
-let get_bool_field field = function
-  | `Assoc fields -> (
-      match List.assoc_opt field fields with
-      | Some (`Bool value) -> Some value
-      | _ -> None)
-  | _ -> None
-
 let prompt_overrides_path dir =
   Filename.concat (Filename.concat dir ".masc") "prompt_overrides.json"
 
@@ -148,21 +134,25 @@ let override_restore_failure_count () =
     ~labels:[ ("prompt", "override_restore") ]
     ()
 
-(* What the catalog says about [key]: the flag the TUI and dashboard read,
-   so a test pins the wire and not only the table behind it. *)
+module Types = Prompt_registry_types
+
+let placement =
+  Alcotest.testable
+    (fun formatter -> function
+      | Types.Primary -> Format.pp_print_string formatter "primary"
+      | Types.Fragment -> Format.pp_print_string formatter "fragment")
+    ( = )
+
+(* The catalog's entry for [key]; [None] when no file registered it. *)
+let listed key =
+  List.find_opt
+    (fun (item : Prompt_registry.listed_prompt) -> String.equal item.key key)
+    (Prompt_registry.list_prompt_items ())
+
 let override_default_moved_in_catalog key =
-  match Prompt_registry.prompts_json () with
-  | `Assoc fields -> (
-      match List.assoc_opt "prompts" fields with
-      | Some (`List items) ->
-          List.find_map
-            (fun item ->
-              match get_string_field "key" item, get_bool_field "override_default_moved" item with
-              | Some item_key, Some moved when String.equal item_key key -> Some moved
-              | _ -> None)
-            items
-      | _ -> None)
-  | _ -> None
+  Option.map
+    (fun (item : Prompt_registry.listed_prompt) -> item.override_default_moved)
+    (listed key)
 
 let held_back_reason key =
   Prompt_registry.held_back_overrides ()
@@ -197,77 +187,21 @@ let with_prompts_dir files f = with_prompts_dir_at files (fun _prompts_dir -> f 
 
 (* (key, operator_surface) for every registered prompt. *)
 let registered_surfaces () =
-  (* By field, not by shape. Matching the envelope exactly made every one of
-     these helpers answer "unregistered" the day the catalog grew a second
-     key, which reads as a registration bug rather than a test that pinned
-     the envelope's arity by accident. *)
-  match
-    match Prompt_registry.prompts_json () with
-    | `Assoc fields -> List.assoc_opt "prompts" fields
-    | _ -> None
-  with
-  | Some (`List prompts) ->
-    List.filter_map
-      (function
-        | `Assoc fields -> (
-          match
-            (List.assoc_opt "key" fields, List.assoc_opt "operator_surface" fields)
-          with
-          | Some (`String key), Some (`String surface) -> Some (key, surface)
-          | _ -> None)
-        | _ -> None)
-      prompts
-  | _ -> []
+  List.map
+    (fun (item : Prompt_registry.listed_prompt) -> item.key, item.meta.operator_surface)
+    (Prompt_registry.list_prompt_items ())
 ;;
 
-(* The registered description of one key; [None] when unregistered. *)
 let registered_description key =
-  (* By field, not by shape. Matching the envelope exactly made every one of
-     these helpers answer "unregistered" the day the catalog grew a second
-     key, which reads as a registration bug rather than a test that pinned
-     the envelope's arity by accident. *)
-  match
-    match Prompt_registry.prompts_json () with
-    | `Assoc fields -> List.assoc_opt "prompts" fields
-    | _ -> None
-  with
-  | Some (`List prompts) ->
-    List.find_map
-      (function
-        | `Assoc fields -> (
-          match (List.assoc_opt "key" fields, List.assoc_opt "description" fields) with
-          | Some (`String k), Some (`String d) when String.equal k key -> Some d
-          | _ -> None)
-        | _ -> None)
-      prompts
-  | _ -> None
+  Option.map
+    (fun (item : Prompt_registry.listed_prompt) -> item.meta.description)
+    (listed key)
 ;;
 
-(* The registered template_variables of one key; [None] when unregistered. *)
 let registered_variables key =
-  (* By field, not by shape. Matching the envelope exactly made every one of
-     these helpers answer "unregistered" the day the catalog grew a second
-     key, which reads as a registration bug rather than a test that pinned
-     the envelope's arity by accident. *)
-  match
-    match Prompt_registry.prompts_json () with
-    | `Assoc fields -> List.assoc_opt "prompts" fields
-    | _ -> None
-  with
-  | Some (`List prompts) ->
-    List.find_map
-      (function
-        | `Assoc fields -> (
-          match (List.assoc_opt "key" fields, List.assoc_opt "template_variables" fields) with
-          | Some (`String k), Some (`List vars) when String.equal k key ->
-            Some
-              (List.filter_map
-                 (function `String v -> Some v | _ -> None)
-                 vars)
-          | _ -> None)
-        | _ -> None)
-      prompts
-  | _ -> None
+  Option.map
+    (fun (item : Prompt_registry.listed_prompt) -> item.meta.template_variables)
+    (listed key)
 ;;
 
 let group_fixture =
@@ -338,12 +272,12 @@ let test_group_body_registers_under_group_key () =
       check string "the slot is still its own paragraph" "Your role is {{role}}."
         (Prompt_registry.get_prompt "test.body.identity");
       let surfaces = registered_surfaces () in
-      check (option string) "the group body keeps the frontmatter surface"
-        (Some "primary") (List.assoc_opt "test.body" surfaces);
+      check (option placement) "the group body keeps the frontmatter surface"
+        (Some Types.Primary) (List.assoc_opt "test.body" surfaces);
       (* A slot is a fragment of what its group assembles unless its marker
          says otherwise; [test_a_slot_declares_its_own_surface] covers the
          marked case. *)
-      check (option string) "an unmarked slot is a fragment" (Some "fragment")
+      check (option placement) "an unmarked slot is a fragment" (Some Types.Fragment)
         (List.assoc_opt "test.body.identity" surfaces))
 ;;
 
@@ -370,11 +304,11 @@ let test_a_slot_declares_its_own_surface () =
   let open Alcotest in
   with_prompts_dir [ ("test.surface.md", slot_surface_fixture) ] (fun () ->
       let surfaces = registered_surfaces () in
-      check (option string) "the group body keeps the file surface" (Some "primary")
+      check (option placement) "the group body keeps the file surface" (Some Types.Primary)
         (List.assoc_opt "test.surface" surfaces);
-      check (option string) "a marked slot is operator-facing" (Some "primary")
+      check (option placement) "a marked slot is operator-facing" (Some Types.Primary)
         (List.assoc_opt "test.surface.identity" surfaces);
-      check (option string) "an unmarked slot is a fragment" (Some "fragment")
+      check (option placement) "an unmarked slot is a fragment" (Some Types.Fragment)
         (List.assoc_opt "test.surface.row" surfaces);
       check string "the marker suffix is not part of the value" "You are {{name}}."
         (Prompt_registry.get_prompt "test.surface.identity");
@@ -406,40 +340,33 @@ let test_operator_surface_authoring_issues () =
     ; "surface.group.md", markdown ~surface:"fragmnt" "### row\nUsable slot."
     ]
     (fun prompts_dir ->
-      let row key =
-        let open Yojson.Safe.Util in
-        Prompt_registry.prompts_json () |> member "prompts" |> to_list
-        |> List.find (fun item -> member "key" item = `String key)
+      let meta key =
+        match listed key with
+        | Some item -> item.meta
+        | None -> failf "%s is not registered" key
       in
       let check_issue key value source_file =
-        let open Yojson.Safe.Util in
-        match row key |> member "authoring_issues" |> to_list with
-        | [ issue ] ->
-          check string "diagnosis names the invalid field" "operator_surface"
-            (issue |> member "field" |> to_string);
-          check string "diagnosis has a stable code" "invalid_operator_surface"
-            (issue |> member "code" |> to_string);
-          check string "diagnosis retains the authored value" value
-            (issue |> member "value" |> to_string);
+        match (meta key).authoring_issues with
+        | [ Types.Invalid_operator_surface issue ] ->
+          check string "diagnosis retains the authored value" value issue.value;
           check string "diagnosis retains the path read by the loader"
-            (Filename.concat prompts_dir source_file)
-            (issue |> member "source_file" |> to_string)
-        | _ -> fail "invalid metadata must retain one authoring issue"
+            (Filename.concat prompts_dir source_file) issue.source_file
+        | issues ->
+          failf "expected one authoring issue for %s, got %d" key (List.length issues)
       in
       List.iter (fun (key, surface) ->
-        let open Yojson.Safe.Util in
-        check string "recognized and absent metadata retain their placement" surface
-          (row key |> member "operator_surface" |> to_string);
+        check placement "recognized and absent metadata retain their placement" surface
+          (meta key).operator_surface;
         check int "recognized and absent metadata have no authoring issue" 0
-          (row key |> member "authoring_issues" |> to_list |> List.length))
-        [ "surface.absent", "primary"
-        ; "surface.primary", "primary"
-        ; "surface.fragment", "fragment"
+          (List.length (meta key).authoring_issues))
+        [ "surface.absent", Types.Primary
+        ; "surface.primary", Types.Primary
+        ; "surface.fragment", Types.Fragment
         ];
       check_issue "surface.invalid" "primray" "surface.invalid.md";
       check_issue "surface.group.row" "fragmnt" "surface.group.md";
-      check string "a slot retains its own placement" "fragment"
-        Yojson.Safe.Util.(row "surface.group.row" |> member "operator_surface" |> to_string);
+      check placement "a slot retains its own placement" Types.Fragment
+        (meta "surface.group.row").operator_surface;
       check string "metadata does not suppress the prompt body" "Usable body."
         (String.trim (Prompt_registry.get_prompt "surface.invalid"));
       check string "a group without a body retains its usable slot" "Usable slot."
@@ -454,9 +381,9 @@ let test_operator_surface_authoring_issues () =
         (markdown ~surface:"fragment" "Corrected body.");
       Prompt_registry.set_markdown_dir prompts_dir;
       check int "reloading corrected metadata clears the issue" 0
-        Yojson.Safe.Util.(row "surface.invalid" |> member "authoring_issues" |> to_list |> List.length);
-      check string "corrected metadata replaces fallback placement" "fragment"
-        Yojson.Safe.Util.(row "surface.invalid" |> member "operator_surface" |> to_string))
+        (List.length (meta "surface.invalid").authoring_issues);
+      check placement "corrected metadata replaces fallback placement" Types.Fragment
+        (meta "surface.invalid").operator_surface)
 ;;
 
 let test_heading_only_body_is_prose () =
@@ -647,7 +574,7 @@ let () =
                 (List.length (List.sort_uniq String.compare keys)));
           test_case "all markdown-backed prompts are registered" `Quick (fun () ->
               with_registry @@ fun ~dir:_ ~prompts_dir:_ ->
-              let prompts = Prompt_registry.list_prompts () in
+              let prompts = Prompt_registry.list_prompt_items () in
               check int
                 "registered prompt count"
                 (List.length fixtures)
@@ -1411,60 +1338,37 @@ let () =
               check int "warning remains once per process after recovery" 1
                 (List.length (warnings ())));
         ] );
-      ( "prompts_json",
+      ( "listing",
         [
           test_case "invalid surface metadata retains authoring provenance" `Quick
             test_operator_surface_authoring_issues;
-          test_case "prompts_json exposes effective file and override fields" `Quick
+          test_case "an entry carries its file, its override and what is in force" `Quick
             (fun () ->
               with_registry @@ fun ~dir:_ ~prompts_dir:_ ->
-              (match
-                 Prompt_registry.set_override "keeper"
-                   "runtime override"
-               with
+              (match Prompt_registry.set_override "keeper" "runtime override" with
               | Ok () -> ()
               | Error msg -> fail msg);
-              let json = Prompt_registry.prompts_json () in
-              let open Yojson.Safe.Util in
-              let prompts = json |> member "prompts" |> to_list in
-              let keeper_system =
-                prompts
-                |> List.find (fun item ->
-                       get_string_field "key" item = Some "keeper")
+              let entry key =
+                match listed key with
+                | Some item -> item
+                | None -> failf "%s is not registered" key
               in
-              check (option string) "effective value"
-                (Some "runtime override")
-                (get_string_field "effective" keeper_system);
-              check (option string) "file value"
-                (Some (fixture "keeper"))
-                (get_string_field "file_value" keeper_system);
-              check (option string) "override value"
-                (Some "runtime override")
-                (get_string_field "override_value" keeper_system);
-              check (option string) "source"
-                (Some "override")
-                (get_string_field "source" keeper_system);
-              check (option string) "legacy metadata stays operator-visible"
-                (Some "primary")
-                (get_string_field "operator_surface" keeper_system);
-              let fragment =
-                prompts
-                |> List.find (fun item ->
-                       get_string_field "key" item = Some "test.plain")
-              in
-              check (option string) "frontmatter exposes assembly fragments"
-                (Some "fragment")
-                (get_string_field "operator_surface" fragment);
-              check (option bool) "required_file"
-                (Some true)
-                (get_bool_field "required_file" keeper_system);
-              match keeper_system with
-              | `Assoc fields ->
-                  check int "template_variables field exists" 0
-                    (match List.assoc_opt "template_variables" fields with
-                     | Some (`List items) -> List.length items
-                     | _ -> -1)
-              | _ -> fail "unexpected prompt JSON");
+              let keeper = entry "keeper" in
+              check string "effective value" "runtime override"
+                keeper.resolution.effective;
+              check (option string) "file value" (Some (fixture "keeper"))
+                keeper.resolution.file_value;
+              check (option string) "override value" (Some "runtime override")
+                keeper.resolution.override_value;
+              check bool "source" true
+                (keeper.resolution.source = Prompt_registry.Override);
+              check placement "metadata without a placement stays operator-visible"
+                Types.Primary keeper.meta.operator_surface;
+              check placement "frontmatter exposes assembly fragments" Types.Fragment
+                (entry "test.plain").meta.operator_surface;
+              check bool "required_file" true keeper.meta.required_file;
+              check (list string) "no template variables" []
+                keeper.meta.template_variables);
         ] );
       ( "resolution_json",
         [

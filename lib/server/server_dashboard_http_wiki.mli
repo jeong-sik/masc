@@ -1,64 +1,4 @@
-(** Contract 1 — Wiki HTTP API ([/api/v1/wiki*]).
-
-    Thin server projection over {!Tool_wiki}, {!Wiki_page}, {!Wiki_page_name},
-    {!Wiki_graph}, {!Wiki_link}, {!Wiki_lint}, {!Wiki_log}, {!Wiki_rank},
-    {!Wiki_sources}, and {!Wiki_journal}. Zero duplicate domain logic and zero
-    hardcoded paths. *)
-
-type sort_order = Wiki_index_page.sort_order =
-  | Sort_title
-  | Sort_updated
-  | Sort_rank
-
-val sort_order_of_string : string -> sort_order option
-
-val list_json :
-  ?now:float ->
-  ?tag:string ->
-  ?source:Wiki_page.wiki_source ->
-  ?sort:sort_order ->
-  base_path:string ->
-  unit ->
-  (Yojson.Safe.t, Httpun.Status.t * Yojson.Safe.t) result
-(** Projection for [GET /api/v1/wiki]. *)
-
-val log_json :
-  ?now:float ->
-  ?limit:int ->
-  ?before_idx:int ->
-  ?page:string ->
-  base_path:string ->
-  unit ->
-  (Yojson.Safe.t, Httpun.Status.t * Yojson.Safe.t) result
-(** Projection for [GET /api/v1/wiki/log]. *)
-
-val search_without_words : Httpun.Status.t * Yojson.Safe.t
-(** The answer of a wiki search with no words: 400 [invalid_param] on [q]. *)
-
-val search_json :
-  ?now:float ->
-  ?limit:int ->
-  base_path:string ->
-  query:string ->
-  unit ->
-  (Yojson.Safe.t, Httpun.Status.t * Yojson.Safe.t) result
-(** Projection for [GET /api/v1/wiki/search?q=...]. *)
-
-val lint_json :
-  ?now:float ->
-  ?page:string ->
-  base_path:string ->
-  unit ->
-  (Yojson.Safe.t, Httpun.Status.t * Yojson.Safe.t) result
-(** Projection for [GET /api/v1/wiki/lint]. *)
-
-val get_page_json :
-  ?now:float ->
-  base_path:string ->
-  slug:string ->
-  unit ->
-  (Yojson.Safe.t, Httpun.Status.t * Yojson.Safe.t) result
-(** Projection for [GET /api/v1/wiki/:slug]. *)
+(** Writing a wiki page. Pages are read through GraphQL. *)
 
 val put_page_json :
   ?now:float ->
@@ -74,4 +14,4 @@ val put_page_json :
     invalidation. *)
 
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t
-(** Register all [/api/v1/wiki*] routes. *)
+(** Register [PUT /api/v1/wiki/:slug]. *)

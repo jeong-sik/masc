@@ -395,7 +395,7 @@ signed in: its Invites, Allowlist and Members tabs
 - Edit the file to change what people connect. The server reads it at each
   request, so an edit needs no restart, and the
   [runtime.toml reference](../RUNTIME-TOML-REFERENCE.md) lists its rows.
-- Without the file, `GET /api/v1/auth/integrations` answers 503 and every
+- Without the file, GraphQL `Query.personIntegrations` answers an error and every
   connection is refused with 400. A workspace that an earlier build
   activated has the file only if someone wrote it: `config/runtime.toml` of
   the repository at this release holds the same bytes.
@@ -414,7 +414,7 @@ signed in: its Invites, Allowlist and Members tabs
   account of whoever sits there. A server whose `PATH` holds no `true` in
   an absolute directory answers the sign-in of a person with 503 and makes
   no directory for it.
-- `GET /api/v1/auth/integrations` tells a signed-in person which
+- GraphQL `Query.personIntegrations` tells a signed-in person which
   subscriptions they may connect and which models to offer for each. A
   multi-account process calls the models of Claude Code. It refuses those of
   Codex for its native tools.

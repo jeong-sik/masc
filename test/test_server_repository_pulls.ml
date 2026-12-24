@@ -1009,13 +1009,6 @@ let test_join_is_exact () =
   Alcotest.(check (option string)) "a person" None (join (Some "jeong-sik"));
   Alcotest.(check (option string)) "no author" None (join None)
 
-let pulls_json snapshot =
-  let json = Facts.snapshot_to_yojson snapshot in
-  let open Yojson.Safe.Util in
-  ( member "keepers" json
-  , json |> member "repositories" |> to_list |> List.concat_map (fun entry ->
-      entry |> member "pulls" |> member "pulls" |> to_list) )
-
 let snapshot_with ~keepers pulls =
   { Facts.initial with
     keepers
@@ -1027,39 +1020,6 @@ let snapshot_with ~keepers pulls =
         }
       ]
   }
-
-let test_json_shape () =
-  let snapshot =
-    snapshot_with
-      ~keepers:(Facts.Keepers_listed [ "edgar" ])
-      [ pull ~number:1 ~author:(Some "edgar")
-      ; { (pull ~number:2 ~author:(Some "Edgar")) with mergeable = Facts.Conflicting }
-      ; { (pull ~number:3 ~author:None) with mergeable = Facts.Mergeable_unknown }
-      ]
-  in
-  let keepers, rows = pulls_json snapshot in
-  Alcotest.(check string) "keeper list state" {|{"state":"listed"}|} (Yojson.Safe.to_string keepers);
-  let open Yojson.Safe.Util in
-  let fields row = row |> member "author", row |> member "keeper", row |> member "mergeable" in
-  let expected =
-    [ `String "edgar", `String "edgar", `String "mergeable"
-    ; `String "Edgar", `Null, `String "conflicting"
-    ; `Null, `Null, `String "unknown"
-    ]
-  in
-  List.iter2
-    (fun row (author, keeper, mergeable) ->
-      let a, k, m = fields row in
-      Alcotest.(check string) "author" (Yojson.Safe.to_string author) (Yojson.Safe.to_string a);
-      Alcotest.(check string) "keeper" (Yojson.Safe.to_string keeper) (Yojson.Safe.to_string k);
-      Alcotest.(check string) "mergeable" (Yojson.Safe.to_string mergeable) (Yojson.Safe.to_string m))
-    rows
-    expected;
-  Alcotest.(check (list string))
-    "row keys"
-    [ "repo_slug"; "number"; "draft"; "checks"; "review"; "mergeable"
-    ; "author"; "keeper"; "title"; "head_oid"; "head_review"; "reviews" ]
-    (keys (List.hd rows))
 
 (* A Keeper directory that cannot be listed: the snapshot says so instead of
    reading as an empty Keeper list. *)
@@ -1077,13 +1037,10 @@ let test_unreadable_keeper_list_is_visible () =
       (fun () -> Pulls.refresh ~now ~http_post:never_called ~config ~previous:Facts.initial)
   in
   (match snapshot.keepers with
-   | Facts.Keepers_list_failed _ -> ()
+   | Facts.Keepers_list_failed reason ->
+     Alcotest.(check bool) "the reason is carried" false (String.equal reason "")
    | Facts.Keepers_listed _ -> failf "an unreadable Keeper directory must not read as an empty Keeper list"
-   | Facts.Keepers_not_listed -> failf "a refresh must list the Keepers");
-  let open Yojson.Safe.Util in
-  let keepers = Facts.snapshot_to_yojson snapshot |> member "keepers" in
-  Alcotest.(check string) "state" "list_failed" (keepers |> member "state" |> to_string);
-  Alcotest.(check bool) "the reason is carried" true (keepers |> member "reason" |> to_string <> "")
+   | Facts.Keepers_not_listed -> failf "a refresh must list the Keepers")
 
 (* [.masc] is read-only and holds no [keepers] directory, so listing the
    Keepers fails to create that directory and raises. The refresh still
@@ -1149,20 +1106,6 @@ let test_unread_repositories_still_list_keepers () =
   | Facts.Keepers_list_failed reason -> failf "the Keeper list must be read: %s" reason
   | Facts.Keepers_not_listed -> failf "the previous Keeper state must not stand"
 
-(* While the list is unread, a pull whose author is a Keeper's name is not
-   called that Keeper's; the snapshot state is what says the join is off. *)
-let test_unlisted_keepers_join_nothing () =
-  let _, rows =
-    pulls_json
-      (snapshot_with
-         ~keepers:(Facts.Keepers_list_failed "keeper directory unreadable")
-         [ pull ~number:1 ~author:(Some "edgar") ])
-  in
-  match rows with
-  | [ row ] ->
-    Alcotest.(check bool) "no keeper while unlisted" true (Yojson.Safe.Util.member "keeper" row = `Null)
-  | _ -> failf "expected one pull request"
-
 (* A Keeper whose name GitHub reports as a pull request's author. *)
 let authoring_keeper = "edgar"
 
@@ -1192,15 +1135,20 @@ let test_persisted_keeper_is_joined () =
   in
   let http_post, _, _ = counting_stub (ok_response body) in
   let snapshot = Pulls.refresh ~now ~http_post ~config ~previous:Facts.initial in
-  (match snapshot.keepers with
-   | Facts.Keepers_listed names ->
-     Alcotest.(check (list string)) "the persisted Keeper" [ authoring_keeper ] names
-   | _ -> failf "a persisted Keeper must be listed");
-  let _, rows = pulls_json snapshot in
-  Alcotest.(check (list string))
-    "only the exact author name is a Keeper"
-    [ Yojson.Safe.to_string (`String authoring_keeper); "null" ]
-    (List.map (fun row -> Yojson.Safe.to_string (Yojson.Safe.Util.member "keeper" row)) rows)
+  let keepers =
+    match snapshot.keepers with
+    | Facts.Keepers_listed names -> names
+    | Facts.Keepers_not_listed | Facts.Keepers_list_failed _ ->
+      failf "a persisted Keeper must be listed"
+  in
+  Alcotest.(check (list string)) "the persisted Keeper" [ authoring_keeper ] keepers;
+  match List.assoc_opt "masc" (pulls_by_id snapshot) with
+  | Some (Facts.Pulls_read { pulls; _ }) ->
+    Alcotest.(check (list (option string)))
+      "only the exact author name is a Keeper"
+      [ Some authoring_keeper; None ]
+      (List.map (Facts.keeper_of_author ~keepers) pulls)
+  | _ -> failf "the repository must be read"
 
 let test_github_slug () =
   let github = Pulls.default_github_host in
@@ -1427,52 +1375,6 @@ let test_head_review_is_decided_by_the_commit_alone () =
   case "the head was not read" ~head_oid:None ~reviews:(read ~truncated:false [ review (Some "h") ])
     "unknown"
 
-let test_json_carries_the_head_and_the_reviews () =
-  let reviewed =
-    { (pull ~number:1 ~author:None) with
-      title = Some "fix: a thing"
-    ; head_oid = Some "h"
-    ; reviews =
-        Facts.Reviews_read
-          { reviews =
-              [ { reviewer = Facts.Actor_user "edgar"
-                ; verdict = Facts.Verdict_approved
-                ; commit_oid = Some "h"
-                }
-              ; { reviewer = Facts.Actor_other { typename = None; login = None }
-                ; verdict = Facts.Verdict_unrecognized "SOMETHING_NEW"
-                ; commit_oid = Some "old"
-                }
-              ]
-          ; truncated = false
-          }
-    }
-  in
-  let unread = pull ~number:2 ~author:None in
-  let _, rows = pulls_json (snapshot_with ~keepers:Facts.Keepers_not_listed [ reviewed; unread ]) in
-  let open Yojson.Safe.Util in
-  match rows with
-  | [ first; second ] ->
-    Alcotest.(check string) "title" "fix: a thing" (first |> member "title" |> to_string);
-    Alcotest.(check string) "head object id" "h" (first |> member "head_oid" |> to_string);
-    Alcotest.(check string) "head review" "reviewed_on_head" (first |> member "head_review" |> to_string);
-    let latest = first |> member "reviews" |> member "latest" |> to_list in
-    Alcotest.(check (list string)) "verdicts" [ "approved"; "unrecognized" ]
-      (List.map (fun review -> review |> member "verdict" |> to_string) latest);
-    Alcotest.(check (list string)) "the unknown state is shown as sent, the known ones carry none"
-      [ "null"; {|"SOMETHING_NEW"|} ]
-      (List.map (fun review -> Yojson.Safe.to_string (review |> member "verdict_raw")) latest);
-    Alcotest.(check (list string)) "on head" [ "true"; "false" ]
-      (List.map (fun review -> Yojson.Safe.to_string (review |> member "on_head")) latest);
-    Alcotest.(check string) "an actor of no known type" {|{"kind":"other","typename":null,"login":null}|}
-      (Yojson.Safe.to_string (List.nth latest 1 |> member "reviewer"));
-    Alcotest.(check string) "an unread row says so, not an empty list" "not_read"
-      (second |> member "reviews" |> member "state" |> to_string);
-    Alcotest.(check string) "an unread head review is unknown" "unknown"
-      (second |> member "head_review" |> to_string);
-    Alcotest.(check string) "an absent title is null" "null" (Yojson.Safe.to_string (second |> member "title"))
-  | _ -> failf "expected two rows"
-
 let () =
   Alcotest.run
     "server_repository_pulls"
@@ -1567,11 +1469,8 @@ let () =
         ] )
     ; ( "keeper join"
       , [ Alcotest.test_case "join is exact" `Quick test_join_is_exact
-        ; Alcotest.test_case "json shape" `Quick test_json_shape
         ; Alcotest.test_case "head review is decided by the commit alone" `Quick
             test_head_review_is_decided_by_the_commit_alone
-        ; Alcotest.test_case "json carries the head and the reviews" `Quick
-            test_json_carries_the_head_and_the_reviews
         ; Alcotest.test_case
             "unreadable keeper list is visible"
             `Quick
@@ -1584,10 +1483,6 @@ let () =
             "unread repositories still list keepers"
             `Quick
             test_unread_repositories_still_list_keepers
-        ; Alcotest.test_case
-            "unlisted keepers join nothing"
-            `Quick
-            test_unlisted_keepers_join_nothing
         ; Alcotest.test_case "persisted keeper is joined" `Quick test_persisted_keeper_is_joined
         ] )
     ; ( "REST"

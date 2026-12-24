@@ -298,7 +298,7 @@ export function ReposTab({ title, onInspect }: ReposTabProps) {
       <div className="ap-tab-body" data-testid="settings-repositories">
         <header className="set-page-head">${title}</header>
         <div className="rp-empty" data-testid="infra-repos-mode-notice" role="status">
-          저장소 목록(<span className="mono">/api/v1/repositories</span>)을 조회하려면 워크스페이스 멤버(Worker 또는 Admin) 권한이 필요합니다.
+          저장소 목록을 조회하려면 워크스페이스 멤버(Worker 또는 Admin) 권한이 필요합니다.
         </div>
       </div>
     `

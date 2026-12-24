@@ -1,8 +1,6 @@
 (** One page of the wiki's [log.md], as the dashboard and the TUI read it.
 
-    The route [GET /api/v1/wiki/log] and the GraphQL field [Query.wikiLog]
-    build their answer here, so the two cannot say different things about the
-    same file. {!Wiki_log} parses the lines; this module adds the author and
+    The GraphQL field [Query.wikiLog] builds its answer here. {!Wiki_log} parses the lines; this module adds the author and
     the note that the parser leaves in the raw text, and cuts the page. *)
 
 val read_raw : base_path:string -> (string * Wiki_log.t, string) result
@@ -42,6 +40,3 @@ val read
     {!default_limit}, at most {!max_limit}). [before_idx] keeps only lines
     that come earlier in the file than that position; [page] keeps only the
     lines written for that page. *)
-
-val to_json : t -> Yojson.Safe.t
-(** The [data] body of the route's answer. *)

@@ -136,10 +136,3 @@ val settings_of_reading : (string option, string) result -> settings
 
 val read_settings : path:string -> settings
 (** {!settings_of_reading} over the file at [path]. *)
-
-val settings_to_yojson : settings -> Yojson.Safe.t
-(** The settings only; nothing else in runtime.toml is carried. *)
-
-val settings_of_yojson : Yojson.Safe.t -> (settings, string) result
-(** The reverse of {!settings_to_yojson}: exactly its fields, its schema and
-    value shapes; anything else is [Error]. *)

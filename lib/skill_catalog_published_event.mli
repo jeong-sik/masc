@@ -1,5 +1,5 @@
 (** A workspace skill catalog snapshot was published. It carries no snapshot: a
-    reader that shows skills ([GET /api/v1/skills], the Keeper surface in
+    reader that shows skills ([Query.skills], the Keeper surface in
     [Query.dashboardTools]) reads it again. *)
 
 val event_type : string

@@ -21,7 +21,7 @@ type artifact_body = {
   mime : string;
 }
 
-(** One [GET /api/v1/published-artifacts] row: the latest revision of a
+(** One [Query.publishedArtifacts] row: the latest revision of a
     published artifact. [id] is the stable [artifact-<32hex>] key; [body]
     changes with every revision. *)
 type artifact_entry = {

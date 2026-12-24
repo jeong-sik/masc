@@ -245,24 +245,7 @@ let test_capture_save_load_round_trip () =
     check (list string) "the listing names the overridden prompts"
       [ "test.preset" ]
       (List.hd listing.Preset.presets).Preset.override_keys;
-    (* And the whole of a preset is readable without applying it, because
-       applying it is the decision being made. *)
-    Alcotest.(check bool) "save/load settings match" true (Preset.same_settings snapshot loaded);
-    let shown = Preset.snapshot_to_json loaded in
-    let field name =
-      match shown with
-      | `Assoc fields -> List.assoc_opt name fields
-      | _ -> None
-    in
-    check bool "the snapshot carries the override text" true
-      (match field "prompt_overrides" with
-       | Some (`List [ `Assoc entry ]) ->
-         List.assoc_opt "value" entry = Some (`String "Overridden body.")
-       | _ -> false);
-    check bool "and the keeper instructions" true
-      (match field "instructions" with
-       | Some (`List (_ :: _)) -> true
-       | _ -> false))
+    check bool "save/load settings match" true (Preset.same_settings snapshot loaded))
 ;;
 
 let test_saved_settings_ignore_snapshot_metadata () =

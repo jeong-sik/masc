@@ -91,17 +91,3 @@ val start_notes : integration list -> start_note list
     working directory that is gone, which the lookup of a relative provider
     command reads, is a line and not an exception, so a start goes on. *)
 val start_lines : base_path:string -> string list
-
-(** [/api/v1/auth/integrations]. *)
-val path : string
-
-(** The answer of [GET path] for a signed-in person:
-    [{"integrations":[{"integration_id":...,"display_name":...,"connect":[...],"models":[{"model":...,"efforts":[...],"thinking_switch":...}],"calls":"allowed"}]}],
-    where ["efforts"] is [null] when nobody says which efforts the model takes,
-    ["connect"] holds how a person connects it: ["login"] for official
-    clients, and ["key"] for one that takes an API key (RFC
-    a-persons-api-key-is-their-own-provider-account 3.8 and 3.9),
-    and ["calls":"refused","refusal":<code>] for a refused one, where the code
-    names the {!Runtime_account_access.native_refusal}. A runtime.toml that
-    cannot be read is a 503. *)
-val answer : base_path:string -> Login_routes.answer

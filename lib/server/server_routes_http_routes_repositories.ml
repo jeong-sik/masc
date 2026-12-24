@@ -284,21 +284,6 @@ let parse_repository_json body_str =
   | exception Yojson.Json_error msg ->
       Error ("invalid JSON body: " ^ msg)
 
-let handle_list_repositories state req reqd =
-  let base_path = base_path_of_state state in
-  match Repo_store.load_all ~base_path with
-  | Error msg ->
-      json_response ~status:`Internal_server_error req reqd (json_error msg)
-  | Ok repos ->
-      let json =
-        `Assoc
-          [
-            ("repositories", `List (List.map (repository_json ~base_path) repos));
-            ("total", `Int (List.length repos));
-          ]
-      in
-      Http.Response.json_value ~request:req json reqd
-
 let handle_get_repository state id req reqd =
   let base_path = base_path_of_state state in
   match Repo_store.find ~base_path id with
@@ -635,13 +620,6 @@ let handle_discover_repositories state _agent_name req reqd =
 
 let add_routes router =
   router
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/repositories" handle_list_repositories
-  (* Exact, so it is found before the [/:id] prefix route below. *)
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/repositories/pulls" (fun _state req reqd ->
-           Http.Response.json_value ~request:req
-             (Repository_pulls.snapshot_to_yojson
-                (Repository_pulls.current ()))
-             reqd)
   |> Server_route.prefix_get Server_route.Ready_read_signed_in repositories_prefix handle_get_repository_path
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/repositories" handle_add_repository
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/repositories/discover" handle_discover_repositories

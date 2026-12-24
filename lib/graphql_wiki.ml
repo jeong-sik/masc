@@ -88,8 +88,7 @@ let make_bundle (type ctx)
   (* ------------------------------------------------------------------------- *)
   (* Wiki log                                                                   *)
   (*                                                                           *)
-  (* The newest lines of the wiki's log.md. The route [GET /api/v1/wiki/log]    *)
-  (* reads the same Wiki_log_page, so the two answers cannot drift apart.      *)
+  (* The newest lines of the wiki's log.md.                                    *)
   (* ------------------------------------------------------------------------- *)
 
   let wiki_log_entry_typ =
@@ -155,9 +154,7 @@ let make_bundle (type ctx)
   (* ------------------------------------------------------------------------- *)
   (* Wiki search                                                                *)
   (*                                                                           *)
-  (* The pages that match a query, best first. The route                       *)
-  (* [GET /api/v1/wiki/search] answers from the same Wiki_search, so the two   *)
-  (* cannot rank or cut one query differently.                                 *)
+  (* The pages that match a query, best first.                                 *)
   (* ------------------------------------------------------------------------- *)
 
   type wiki_source = Wiki_page.wiki_source =
@@ -205,8 +202,8 @@ let make_bundle (type ctx)
             ~resolve:(fun _ (s : Wiki_search.snippet) -> s.text)
         ]
 
-  (* The wiki lint: what [GET /api/v1/wiki/lint] answers, read from the same
-     [Wiki_lint_page.read]. [counts] has one row per kind, zero included;
+  (* The wiki lint, read from [Wiki_lint_page.read]. [counts] has one row per
+     kind, zero included;
      the duplicate-title count is the length of [duplicateTitleCandidates]. *)
   let wiki_lint_kind_name = function
     | Wiki_lint.Broken_link_kind -> "BROKEN_LINK"
@@ -393,8 +390,7 @@ let make_bundle (type ctx)
         ]
 
   (* ------------------------------------------------------------------------- *)
-  (* One wiki page: what [GET /api/v1/wiki/:slug] answers, read from the same  *)
-  (* Wiki_detail_page. The link and embed kinds are enums; the value a kind    *)
+  (* One wiki page, read from Wiki_detail_page. The link and embed kinds are enums; the value a kind    *)
   (* carries sits in a nullable field beside it.                               *)
   (* ------------------------------------------------------------------------- *)
 
@@ -1317,10 +1313,6 @@ let make_bundle (type ctx)
                       (match Wiki_search.search_loaded ?limit ~query analysis.loaded with
                        | Error Wiki_search.Blank_query ->
                            Error (Gql_field_error.Failed "query must not be blank")
-                       | Error (Wiki_search.Pages_unavailable detail) ->
-                           Error
-                             (Gql_field_error.Failed
-                                ("wiki pages unavailable: " ^ detail))
                        | Ok found ->
                          attach_wiki_search_hits ~base_path
                            (Wiki_index_page.of_analysis ~base_path analysis)

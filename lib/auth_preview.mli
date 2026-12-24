@@ -110,9 +110,6 @@ val connect_path : string
 
 val connect_prefix : string
 
-(** [/api/v1/auth/provider-accounts]: {!provider_accounts}. *)
-val provider_accounts_path : string
-
 (** [/api/v1/setup/accounts/verify]: one call of the person's own account
     (plan D1-6a). The console posts the account and the model to it. *)
 val verify_path : string

@@ -1,8 +1,8 @@
-(* The data types, the JSON projection and the published value moved to
+(* The data types and the published value moved to
    Repository_pulls in [masc] (RFC keeper-world-state-shows-open-work S1).
    This module keeps the reader: the transport, the GraphQL query and its
-   decoding, the reader credential, the refresh loop, the Lane Add-on GitHub
-   read and the REST read. *)
+   decoding, the reader credential, the refresh loop and the Lane Add-on
+   GitHub read. *)
 open Repository_pulls
 
 type response =

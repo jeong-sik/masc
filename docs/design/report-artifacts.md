@@ -77,7 +77,7 @@ encoded response and an in-flight chunk. If capacity is unavailable, the
 response gets an empty 503. A write may already have been applied before a 503
 or lost connection, so clients must read back its outcome before retrying.
 
-- `GET /api/v1/published-artifacts`: metadata list plus per-entry diagnostics.
+- GraphQL `Query.publishedArtifacts`: metadata list plus per-entry diagnostics.
 - `GET /api/v1/published-artifacts/<id>?revision=<n>`: selected revision, exact
   body and available revision metadata. Omitted revision means latest.
 - `POST /api/v1/published-artifacts`: same publication request as the tool;
@@ -163,13 +163,14 @@ actor names differ. Opening a body, previewing an image and
 refreshing today's inventory never write a check. A new revision starts without
 a check even when its body is byte-identical to an older revision.
 
-`GET /api/v1/published-artifact-checks` returns checks and storage diagnostics.
+GraphQL `Query.publishedArtifactChecks` returns checks and storage diagnostics.
 Only a successful complete listing can establish that a revision has no check;
-unavailable or corrupt storage must remain unknown. `POST` accepts `id`,
+unavailable or corrupt storage must remain unknown.
+`POST /api/v1/published-artifact-checks` accepts `id`,
 `revision`, `body_sha256`, `checked` and `expected_change_id` (null for an
-authoritatively absent record). Reading requires `CanReadState`; changing the
-workspace-wide confirmation requires `CanAdmin`. Both return private, no-store
-HTTP responses. The actor comes from authentication, not JSON.
+authoritatively absent record). Reading the checks and changing the
+workspace-wide confirmation both require `CanAdmin`.
+The `POST` response is not cached. The actor comes from authentication, not JSON.
 A request may carry `expected_workspace` with canonical base/runtime
 roots. The server validates and removes this envelope before strict operation
 decoding, refusing mismatched roots before store dispatch. Dashboard requests

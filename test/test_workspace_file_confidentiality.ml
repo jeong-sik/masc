@@ -290,7 +290,7 @@ let test_denylist_matches_tree_hidden () =
     mkdir_p (Filename.concat base ".ssh");
     touch (Filename.concat base ".ssh/id_rsa");
     touch (Filename.concat base "lib/main.ml");
-    let ps = paths (W.scan_dir ~base ~depth:0 ~max_depth:3 ~max_nodes:500 [] base) in
+    let ps = paths (W.host_level ~base ~depth:0 ~max_nodes:500 base) in
     let top_components =
       [ ".masc"; ".masc-owner"; ".git"; ".env"; "credentials.toml"; ".ssh" ]
     in
@@ -301,11 +301,10 @@ let test_denylist_matches_tree_hidden () =
         (* ... and the tree hides it. *)
         check bool (name ^ " hidden from tree") false (List.mem name ps))
       top_components;
-    check bool "legit lib file present in tree" true
-      (List.exists (fun p -> p = "lib" || p = "lib/main.ml") ps))
+    check bool "a legit directory is listed" true (List.mem "lib" ps))
 ;;
 
-let test_tree_does_not_follow_symlinked_dir_escape () =
+let test_a_symlinked_directory_cannot_be_expanded () =
   with_temp_dir (fun base ->
     let outside_dir = Filename.temp_file "ide-file-conf-tree-dir" "" in
     Sys.remove outside_dir;
@@ -315,39 +314,13 @@ let test_tree_does_not_follow_symlinked_dir_escape () =
       (fun () ->
         touch (Filename.concat outside_dir "outside_secret_name");
         Unix.symlink outside_dir (Filename.concat base "link");
-        let ps =
-          paths (W.scan_dir ~base ~depth:0 ~max_depth:3 ~max_nodes:500 [] base)
-        in
-        check bool "symlink entry itself can be listed" true (List.mem "link" ps);
-        check bool "tree does not recurse into escaped symlink dir" false
-          (List.mem "link/outside_secret_name" ps)))
-;;
-
-(* The node budget bounds the response; it must not decide which directories
-   are reachable. A depth-first walk spent the whole budget inside whatever
-   sorted first, so on a real repository [lib/] was absent from the tree and
-   the client had nothing to expand — the seed has to cover breadth, and the
-   client loads a directory's real contents on expand. *)
-let test_tree_seed_reaches_every_top_level_directory () =
-  with_temp_dir (fun base ->
-    (* An early directory deep and wide enough to exhaust the budget on its
-       own, and a later one holding the file we must still be able to reach. *)
-    for i = 0 to 19 do
-      let branch = Printf.sprintf "aaa_early/branch_%02d" i in
-      mkdir_p (Filename.concat base branch);
-      for j = 0 to 19 do
-        touch (Filename.concat base (Printf.sprintf "%s/leaf_%02d.ml" branch j))
-      done
-    done;
-    mkdir_p (Filename.concat base "zzz_late");
-    touch (Filename.concat base "zzz_late/wanted.ml");
-    let ps = paths (W.scan_dir ~base ~depth:0 ~max_depth:8 ~max_nodes:100 [] base) in
-    check bool "early directory is present" true (List.mem "aaa_early" ps);
-    check
-      bool
-      "late directory survives the budget"
-      true
-      (List.mem "zzz_late" ps))
+        match W.host_level ~base ~depth:0 ~max_nodes:500 base with
+        | [ `Assoc link ] ->
+          check bool "the symlink itself is listed" true
+            (List.assoc_opt "path" link = Some (`String "link"));
+          check bool "and offers nothing to open" true
+            (List.assoc_opt "hasChildren" link = Some (`Bool false))
+        | nodes -> Alcotest.failf "expected the link alone, got %d nodes" (List.length nodes)))
 ;;
 
 let test_noise_dirs_not_confidential () =
@@ -1632,14 +1605,10 @@ let () =
     ; ( "SSOT consistency"
       , [ test_case "denylist matches tree hidden" `Quick test_denylist_matches_tree_hidden
         ; test_case
-            "tree does not follow escaped symlink dirs"
+            "a symlinked directory cannot be expanded"
             `Quick
-            test_tree_does_not_follow_symlinked_dir_escape
+            test_a_symlinked_directory_cannot_be_expanded
         ; test_case "noise dirs are not confidential" `Quick test_noise_dirs_not_confidential
-        ; test_case
-            "tree seed reaches every top-level directory"
-            `Quick
-            test_tree_seed_reaches_every_top_level_directory
         ] )
     ; ( "revision-bound file writes"
       , [ test_case "exact bytes, executable mode, stale revision and empty save" `Quick test_file_save_revision_and_exact_bytes

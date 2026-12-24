@@ -582,8 +582,6 @@ type api_error_code =
   | Invalid_param
   | Unauthorized
   | Not_found
-  | Sandbox_telemetry_missing
-  | Sandbox_probe_pending
   | Conflict_cas
   | Workspace_mismatch
   | Workspace_precondition_failed
@@ -613,8 +611,6 @@ let api_error_code_of_string = function
   | "invalid_param" | "invalid_request" -> Invalid_param
   | "unauthorized" | "forbidden" -> Unauthorized
   | "not_found" -> Not_found
-  | "sandbox_probe_pending" -> Sandbox_probe_pending
-  | "sandbox_telemetry_missing" -> Sandbox_telemetry_missing
   | "conflict_cas" -> Conflict_cas
   | "workspace_mismatch" -> Workspace_mismatch
   | "workspace_precondition_failed" -> Workspace_precondition_failed
@@ -635,8 +631,6 @@ let api_error_code_to_string = function
   | Invalid_param -> "invalid_param"
   | Unauthorized -> "unauthorized"
   | Not_found -> "not_found"
-  | Sandbox_probe_pending -> "sandbox_probe_pending"
-  | Sandbox_telemetry_missing -> "sandbox_telemetry_missing"
   | Conflict_cas -> "conflict_cas"
   | Workspace_mismatch -> "workspace_mismatch"
   | Workspace_precondition_failed -> "workspace_precondition_failed"
@@ -657,23 +651,21 @@ let api_error_code_tag = function
   | Invalid_param -> 0
   | Unauthorized -> 1
   | Not_found -> 2
-  | Sandbox_telemetry_missing -> 3
-  | Sandbox_probe_pending -> 4
-  | Conflict_cas -> 5
-  | Workspace_mismatch -> 6
-  | Workspace_precondition_failed -> 7
-  | Server_booting -> 8
-  | Authorization_zone_uncertain -> 9
-  | Validation_failed -> 10
-  | Store_unavailable -> 11
-  | Turn_refused -> 12
-  | Native_tools_refused -> 13
-  | Conversation_changed -> 14
-  | Answer_unrecorded -> 15
-  | Conversation_not_deleted -> 16
-  | Deletion_refused -> 17
-  | Runtime_account_changed -> 18
-  | Other_code _ -> 19
+  | Conflict_cas -> 3
+  | Workspace_mismatch -> 4
+  | Workspace_precondition_failed -> 5
+  | Server_booting -> 6
+  | Authorization_zone_uncertain -> 7
+  | Validation_failed -> 8
+  | Store_unavailable -> 9
+  | Turn_refused -> 10
+  | Native_tools_refused -> 11
+  | Conversation_changed -> 12
+  | Answer_unrecorded -> 13
+  | Conversation_not_deleted -> 14
+  | Deletion_refused -> 15
+  | Runtime_account_changed -> 16
+  | Other_code _ -> 17
 
 let equal_api_error_code a b =
   Int.equal (api_error_code_tag a) (api_error_code_tag b)

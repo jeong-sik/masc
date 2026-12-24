@@ -1,6 +1,4 @@
-(* The wiki index, read for the dashboard route [GET /api/v1/wiki] and the
-   GraphQL field [Query.wikiIndex]. Both answer from {!read}, so the two cannot
-   count, filter or order the same wiki differently. *)
+(* The wiki index, read for the GraphQL field [Query.wikiIndex]. *)
 
 open Wiki_pages
 
@@ -8,14 +6,6 @@ type sort_order =
   | Sort_title
   | Sort_updated
   | Sort_rank
-
-let sort_order_of_string raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "title" -> Some Sort_title
-  | "updated" -> Some Sort_updated
-  | "rank" -> Some Sort_rank
-  | _ -> None
-;;
 
 type page_row =
   { slug : string
@@ -190,64 +180,4 @@ let read ?tag ?source ?(sort = Sort_title) ~base_path () =
   match Wiki_lint_page.analyse ~base_path with
   | Error msg -> Error (Unavailable msg)
   | Ok analysis -> Ok (of_analysis ~base_path ?tag ?source ~sort analysis)
-;;
-
-let page_row_to_json (r : page_row) =
-  `Assoc
-    [ "slug", `String r.slug
-    ; "file", `String r.file
-    ; "title", `String r.title
-    ; "summary", `String r.summary
-    ; "source", `String (Wiki_page.source_to_string r.source)
-    ; "author", `String r.author
-    ; "created", `String r.created
-    ; "updated", `String r.updated
-    ; "revision", `Int r.revision
-    ; "tags", `List (List.map (fun t -> `String t) r.tags)
-    ; "backlink_count", `Int r.backlink_count
-    ; "outgoing_link_count", `Int r.outgoing_link_count
-    ; "sources_count", `Int r.sources_count
-    ; "hearsay_count", `Int r.hearsay_count
-    ; "sha256", `String r.sha256
-    ]
-;;
-
-let to_json t =
-  `Assoc
-    [ "pages_total", `Int t.pages_total
-    ; "pages_readable", `Int t.pages_readable
-    ; "pages_unreadable", `Int t.pages_unreadable
-    ; "pages", `List (List.map page_row_to_json t.pages)
-    ; ( "unreadable_pages"
-      , `List
-          (List.map
-             (fun (u : unreadable_page) ->
-                `Assoc [ "file", `String u.file; "reason", `String u.reason ])
-             t.unreadable_pages) )
-    ; "tags", `List (List.map (fun (k, v) -> `Assoc [ "tag", `String k; "count", `Int v ]) t.tags)
-    ; "sources", `Assoc (List.map (fun (k, v) -> k, `Int v) t.sources)
-    ; ( "lint"
-      , `Assoc
-          [ "total_findings", `Int (List.length t.lint.findings)
-          ; ( "counts"
-            , `Assoc
-                (( "duplicate_title_candidates"
-                 , `Int (List.length t.lint.duplicate_title_candidates) )
-                 :: List.map
-                      (fun (k, v) -> Wiki_lint.kind_to_string k, `Int v)
-                      t.lint.counts) )
-          ; "log_hole_suppressed", `Bool t.lint.log_hole_suppressed
-          ; ( "orphans"
-            , `List
-                (List.map
-                   (fun p -> `String p)
-                   (Wiki_lint_page.orphans_of_findings t.lint.findings)) )
-          ; ( "duplicate_title_candidates"
-            , `List
-                (List.map
-                   Wiki_lint_page.duplicate_candidate_to_json
-                   t.lint.duplicate_title_candidates) )
-          ; "findings", `List (List.map Wiki_lint_page.finding_to_json t.lint.findings)
-          ] )
-    ]
 ;;

@@ -2,8 +2,6 @@
     CRUD and sync operations.
 
     Routes:
-    - GET    /api/v1/repositories        — list all repositories
-    - GET    /api/v1/repositories/pulls  — open pull requests
     - POST   /api/v1/repositories        — add a new repository
     - GET    /api/v1/repositories/:id    — get a single repository
     - DELETE /api/v1/repositories/:id    — remove a repository
@@ -14,7 +12,8 @@
 
 val repository_json :
   base_path:string -> Repo_manager_types.repository -> Yojson.Safe.t
-(** One row of [GET /api/v1/repositories]. [resolved_local_path] is
+(** One repository, as [GET /api/v1/repositories/:id] answers it.
+    [resolved_local_path] is
     [local_path] resolved against [base_path]. *)
 
 val validate_http_local_path : base_path:string -> string -> (string, string) result

@@ -376,7 +376,7 @@ Four 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    summary under the title), `Enter` opens it, and `Esc` returns to the page
    and link it was followed from.
 3. **Artifacts**: dedicated 1st-class tab for live published artifacts
-   (`GET /api/v1/published-artifacts` + on-demand detail). Structured HTML DOM
+   (`Query.publishedArtifacts` + on-demand detail). Structured HTML DOM
    rendering (`Html_doc`: strips `<script>`/`<style>`/`hidden`/`aria-hidden`,
    renders headings, CJK-wrapped paragraphs, aligned tables, links, image
    badges), rich Markdown (`Markdown`), and pretty-printed JSON. Press `v` to

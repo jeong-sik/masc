@@ -33,8 +33,7 @@
     and commits under both; the dune fallback commits under the registry
     mutex only, because override validation reaches it while the mutation
     mutex is held.  Other file reads
-    ({!resolve_prompt}, {!list_prompts},
-    {!validate_prompt_templates}) snapshot under the lock,
+    ({!resolve_prompt}, {!validate_prompt_templates}) snapshot under the lock,
     release it, then read disk so concurrent readers do
     not serialize on I/O.
 
@@ -339,24 +338,9 @@ val list_prompt_items : unit -> listed_prompt list
     mutex, releases it, then reads the markdown files, so concurrent callers
     do not serialize on disk I/O. *)
 
-val list_prompts : unit -> Yojson.Safe.t list
-(** {!list_prompt_items} as JSON, one entry per registered prompt.
-    Every entry includes [authoring_issues] as a JSON array. An empty array
-    reports no authoring issues; the field is never omitted.
-    {!prompts_json} carries these entries unchanged in its prompt list.
-    Snapshots key / meta / override / default under the
-    mutex, releases the lock, then reads the markdown
-    files and builds the [resolved] record outside the
-    lock so concurrent callers no longer serialize on
-    disk I/O.  Sorted by [(category, key)]. *)
-
 val default_revisions : unit -> (string * string) list
 (** SHA-256 revisions of registered default prompt bodies, excluding overrides.
     Prompts without a readable default body contribute no entry. *)
-
-val prompts_json : unit -> Yojson.Safe.t
-(** [`Assoc [("prompts", `List (list_prompts ()))]] —
-    canonical envelope for the dashboard prompt route. *)
 
 (** {1 Validation} *)
 

@@ -127,7 +127,7 @@ export const ZERO_TOOL_METRICS = {
 const NO_CLEANUP: KeeperCleanup = { pass: null, results: [] }
 
 /**
- * Converts a legacy REST `/api/v1/infra/sandboxes` `data` object (including
+ * Converts a fleet fixture written as one flat object (including
  * `{ observation: 'pending' }`) into the GraphQL wire envelope of
  * `SandboxesRelayFleetQuery`.
  */

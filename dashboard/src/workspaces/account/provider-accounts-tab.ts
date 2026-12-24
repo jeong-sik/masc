@@ -2,8 +2,8 @@
  * 계정 → 내 모델 계정: the subscriptions and API keys a signed-in
  * member connects for their own Keeper turns.
  *
- * - Reads GET /api/v1/auth/provider-accounts (the person's accounts) and
- *   GET /api/v1/auth/integrations (what each provider takes: a login, a key).
+ * - Reads Query.providerAccounts (the person's accounts) and
+ *   Query.personIntegrations (what each provider takes: a login, a key).
  * - A key goes to POST /api/v1/setup/accounts/key { integration_id, key }; a
  *   login streams /api/v1/setup/accounts/login*. A completed login is checked
  *   against a model at once when the provider names one.

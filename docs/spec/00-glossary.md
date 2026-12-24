@@ -3413,14 +3413,14 @@ status: reference
   한 줄)를 거치고, 읽을 때마다 새로 읽어 복사해 두지 않는다. 선언이 없거나
   runtime.toml 을 못 읽거나 파일이 검사에 걸리면 서버는 그 이유(`Reader_not_declared`·
   `Reader_declaration_invalid`·`Reader_token_unreadable`)를 말하고, 다른 자격으로
-  대신 읽지 않는다. 결과는 메모리에만 두고 `GET /api/v1/repositories/pulls` 로
+  대신 읽지 않는다. 결과는 메모리에만 두고 GraphQL `Query.repositoryPulls` 로
   보인다.
   → [Server_repository_pulls](../../lib/server/server_repository_pulls.mli),
     [Repository_pulls](../../lib/repository_pulls.mli)
 
 **PR Attribution (PR 귀속)**
 : 열린 GitHub Pull Request를 작업한 Keeper와 잇는 표시 규칙.
-  `GET /api/v1/repositories/pulls`가 PR의 `author`(머지 커밋을 건너뛴 최신 단일
+  GraphQL `Query.repositoryPulls`가 PR의 `author`(머지 커밋을 건너뛴 최신 단일
   부모 커밋의 작성자 이름, #38277)와 저장된 Keeper 이름 목록(`Keepers_listed`)을 대조해
   일치하는 Keeper에게 귀속한다(`keeper`). 샌드박스 런타임은 실행 환경의
   `GIT_AUTHOR_NAME`과 `GIT_COMMITTER_NAME`에 그 Keeper 이름을 넣어 커밋에

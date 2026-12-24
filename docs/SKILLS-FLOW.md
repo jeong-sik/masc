@@ -11,7 +11,7 @@ status: reference
 
 스킬은 `runtime.toml`의 `[[skills.sources]]` 아래 `<name>/SKILL.md` 파일 하나로 선언한다.
 Keeper는 `keeper_skill` 도구로 본문을 읽는다. 같은 카탈로그를 세 곳이 읽는다:
-턴 시작(도구 표면 조립), 프롬프트(지명된 스킬 안내), 대시보드(`/api/v1/skills`).
+턴 시작(도구 표면 조립), 프롬프트(지명된 스킬 안내), 대시보드(GraphQL `Query.skills`).
 
 ```mermaid
 flowchart TD
@@ -22,7 +22,7 @@ flowchart TD
 
   CAT --> T1["턴 시작: 도구 표면<br/>keeper_run_tools_setup"]
   CAT --> T2["프롬프트: 지명 스킬 안내<br/>keeper_unified_prompt"]
-  CAT --> T3["대시보드: GET /api/v1/skills"]
+  CAT --> T3["대시보드: GraphQL Query.skills"]
 
   T1 --> TOOL["keeper_skill 도구"]
   TOOL --> EXE["모델이 도구 호출 →<br/>tool_calls 로그 기록"]
@@ -55,7 +55,7 @@ SKILL.md가 없는 디렉터리는 스킬이 아니므로 source scanner가 조�
 
 카탈로그의 권위는 `Skill_catalog_snapshot_service`가 발행한 snapshot 하나다. turn
 orchestrator가 turn 경계에서 snapshot을 고정하고 `prepare_agent_setup ~skill_snapshot`에
-전달한다. setup, prompt, effective surface, `/api/v1/skills`는 이 snapshot 또는 그 exact
+전달한다. setup, prompt, effective surface, `Query.skills`는 이 snapshot 또는 그 exact
 reference를 소비한다. 각 소비자가 파일을 다시 scan/refresh하지 않는다:
 
 ```mermaid
@@ -120,9 +120,9 @@ snapshot이 준비 결과와 맞으면 그대로 쓰고, 아니면 새로 준비
   - 실행이 반환·예외·취소로 끝나면 `with_turn`이 해당 writer의 준비 단계 기록을 runtime manifest(`Preparation_observed`)에 한 번 append하고, 직접 실행이 응답 생성 전에 실패한 경우에도 생성된 `Turn_ref`를 canonical failure의 `outcome_ref`에 남긴다.
   - 종료된 실행의 준비 이력은 `GET /api/v1/keepers/<name>/runtime-trace`의 저장 보고서에서 읽는다. Owner가 다음 작업으로 이동한 뒤에도 남는다.
 
-### 2b. 대시보드 — GET /api/v1/skills
+### 2b. 대시보드 — GraphQL `Query.skills`
 
-`lib/server/server_routes_http_routes_activity.ml`. 발행된 워크스페이스 스냅샷
+`lib/skill_catalog_view.ml`. 발행된 워크스페이스 스냅샷
 (`masc.skill-snapshot/v1`, `lib/skill_snapshot`)과 snapshot의 모든 entry를 대상으로 한
 exact surface를 함께 투영한다. shadow entry도 빠지지 않는다. join key는
 source/package/name/content revision 전체이며,

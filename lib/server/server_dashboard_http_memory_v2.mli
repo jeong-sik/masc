@@ -1,16 +1,8 @@
-(** Contract 3 — World Memory & Temporal Memory Diff HTTP API
-    ([GET /api/v1/memory/world] and [GET /api/v1/memory/diff]).
+(** Contract 3 — Temporal Memory Diff HTTP API ([GET /api/v1/memory/diff]).
 
     Projects {!World_memory_store}, {!Keeper_memory_os_current},
     {!Keeper_memory_os_events}, and {!Keeper_memory_writer_health} without
     duplicating store formats or inference logic. *)
-
-val world_json :
-  ?now:float ->
-  config:Workspace.config ->
-  unit ->
-  (Yojson.Safe.t, Httpun.Status.t * Yojson.Safe.t) result
-(** Projection for [GET /api/v1/memory/world]. *)
 
 val diff_json :
   ?now:float ->
@@ -29,4 +21,4 @@ val diff_json :
     snapshot, including changes since that window. *)
 
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t
-(** Register [/api/v1/memory/world] and [/api/v1/memory/diff]. *)
+(** Register [/api/v1/memory/diff]. *)

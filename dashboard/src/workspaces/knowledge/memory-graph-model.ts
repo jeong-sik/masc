@@ -4,7 +4,7 @@
  *
  * Consumes strict wire payloads from:
  * - Keeper Memory OS (`Query.keeperMemoryFacts`, `Query.keeperMemoryJournal` with activity)
- * - World Memory MVCC (`/api/v1/memory/world`, `/api/v1/memory/diff?scope=world`)
+ * - World Memory MVCC (`Query.worldMemory`, `/api/v1/memory/diff?scope=world`)
  *
  * Edges come strictly from persisted provenance (`basis.derivations`,
  * `revised_from`, `merged_from`, `support_invalidations`, activity
@@ -465,7 +465,7 @@ export function makeEdgePath(from: GraphNodeBox, to: GraphNodeBox, horizontal = 
 }
 
 /**
- * Decode additive `edges[]` emitted by `GET /api/v1/memory/world` (MVCC DB).
+ * Decode additive `edges[]` emitted by `Query.worldMemory` (MVCC DB).
  * Returns an empty array on legacy ledgers or when no valid edges exist.
  */
 export function decodeWorldMemoryEdges(rawPayload: unknown): readonly WorldMemoryEdge[] {

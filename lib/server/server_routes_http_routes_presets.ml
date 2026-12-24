@@ -1,14 +1,13 @@
 (* HTTP routes for prompt presets (#32777).
 
-   GET  /api/v1/presets          — manifests under <base>/.masc/presets
-   GET  /api/v1/presets/show     — ?name=<n>: everything that preset would change
    POST /api/v1/presets          — {name, description?}: snapshot the live state
    POST /api/v1/presets/create   — {name, description?}: create without replacing
    POST /api/v1/presets/restore  — {name}: apply the preset, and keep the state
                                    from before as the autosave
    POST /api/v1/presets/delete   — {name}: remove the preset, readable or not
 
-   Writes need CanAdmin, like the runtime assignment route. *)
+   They need CanAdmin, like the runtime assignment route. GraphQL
+   [Query.presets] and [Query.preset] read the presets. *)
 
 open Server_auth
 module Http = Http_server_eio
@@ -60,28 +59,6 @@ let decode_name_request body =
 let ok_json fields : Yojson.Safe.t = `Assoc (("ok", `Bool true) :: fields)
 let error_json message : Yojson.Safe.t = `Assoc [ "ok", `Bool false; "error", `String message ]
 
-let listing_json (listing : Prompt_preset.listing) =
-  ok_json
-    [ "presets", `List (List.map Prompt_preset.manifest_to_json listing.Prompt_preset.presets)
-    ; ( "unreadable"
-      , `List
-          (List.map
-             (fun (name, reason) -> `Assoc [ "name", `String name; "reason", `String reason ])
-             listing.Prompt_preset.unreadable) )
-    ]
-;;
-
-let back_to_default_json ({ job; on_now; lacks } : Prompt_preset.back_to_default)
-  : Yojson.Safe.t
-  =
-  let lack_json lack = `String (Graphql_models.job_lack_name lack) in
-  `Assoc
-    [ "job", `String (Standalone_lane.to_id job)
-    ; "on_now", `Bool on_now
-    ; "lacks", Option.fold ~none:`Null ~some:lack_json lacks
-    ]
-;;
-
 (* A client takes a 5xx for an outcome it has to look up, and a 4xx for a restore
    that left the settings as they were. *)
 let not_restored (error : Prompt_preset.restore_error) =
@@ -124,65 +101,6 @@ let write_snapshot ~save state request reqd =
 
 let add_routes router =
   router
-  |> Server_route.get Server_route.Read_auth "/api/v1/presets" (fun state request reqd ->
-           respond_json_value_with_cors
-             request
-             reqd
-             (listing_json (Prompt_preset.list ~base_path:(base_path_of state))))
-  (* A manifest counts what a preset holds; this names it. Deciding whether
-     to apply one otherwise means applying it and reading the result, which
-     is the decision itself. *)
-  |> Server_route.get Server_route.Read_auth "/api/v1/presets/show" (fun state request reqd ->
-           match
-             Server_mcp_transport_http_session.query_param request "name"
-           with
-           | None ->
-             respond_json_value_with_cors
-               ~status:`Bad_request
-               request
-               reqd
-               (error_json "name is required")
-           | Some raw ->
-             let name = String.trim raw in
-             if not (Prompt_preset.is_valid_name name)
-             then
-               respond_json_value_with_cors
-                 ~status:`Bad_request
-                 request
-                 reqd
-                 (error_json ("invalid preset name: " ^ raw))
-             else (
-               match Prompt_preset.load ~base_path:(base_path_of state) name with
-               | Ok snapshot ->
-                 respond_json_value_with_cors
-                   request
-                   reqd
-                   (let base_path = base_path_of state in
-                    let matching = match Prompt_preset.matches_saved_settings ~base_path snapshot with
-                      | Ok true -> `Assoc ["status", `String "matches"]
-                      | Ok false -> `Assoc ["status", `String "differs"]
-                      | Error message -> `Assoc ["status", `String "unavailable"; "reason", `String message] in
-                    let back_to_default = match Prompt_preset.jobs_back_to_default ~base_path snapshot with
-                      | Ok jobs -> `List (List.map back_to_default_json jobs)
-                      | Error (_ : string) -> `Null in
-                    let files = List.map (fun (entry : Prompt_override_persistence.entry) ->
-                        let resolved = Prompt_registry.resolve_prompt entry.key in
-                        `Assoc ["key", `String entry.key;
-                                "path", (match resolved.file_path with Some path -> `String path | None -> `Null);
-                                "source", `String (Prompt_registry.prompt_source_to_string resolved.source)])
-                      snapshot.prompt_overrides in
-                    ok_json [ "preset", Prompt_preset.snapshot_to_json snapshot;
-                              "directory", `String (Prompt_preset.source_directory ~base_path snapshot);
-                              "saved_settings", matching; "jobs_back_to_default", back_to_default;
-                              "prompt_files", `List files;
-                              "default_prompts", Prompt_preset.default_comparison_to_json
-                                (Prompt_preset.compare_defaults snapshot) ])
-               | Error message ->
-                 respond_json_value_with_cors
-                   ~status:`Not_found
-                   request
-                   reqd
-                   (error_json message)))
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/presets"
        (fun state _actor request reqd ->
           write_snapshot

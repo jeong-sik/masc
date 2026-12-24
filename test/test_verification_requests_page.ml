@@ -1,7 +1,7 @@
-(** Tests for {!Dashboard_verification} — Mission detail projection of
-    verification requests.
+(** Tests for {!Verification_requests_page}, the page of verification requests
+    that [Query.verificationRequests] answers from.
 
-    The projection reads the request files through
+    The page reads the request files through
     [Verification.list_projected] from the explicitly supplied base path. Tests use a throwaway temp dir so
     they stay independent from whatever is sitting in the user's real
     [.masc/verifications/] directory. *)
@@ -11,8 +11,64 @@ let () = Mirage_crypto_rng_unix.use_default ()
 
 module V = Masc.Verification
 module S = Masc.Verification_summary
-module D = Dashboard_verification
 module P = Masc.Verification_requests_page
+
+(* The page as plain JSON, so an assertion names a field by its key and a
+   failure prints the row it looked at. *)
+let page_json ~base_path ?task_id ?limit ?offset ?view () : Yojson.Safe.t =
+  let text value = `String value in
+  let texts values = `List (List.map text values) in
+  let maybe value = Json_util.string_opt_to_json value in
+  let row ({ request; review } : P.observed) =
+    `Assoc
+      [ "review_observation"
+      , `Assoc
+          [ "state", text (P.review_state_to_string review.state)
+          ; "detail", text review.detail
+          ]
+      ; "request_id", text request.request_id
+      ; "task_id", text request.task_id
+      ; "task_title", text request.task_title
+      ; "submitted_by", text request.submitted_by
+      ; "completion_contract", texts request.completion_contract
+      ; "required_artifacts", texts request.required_artifacts
+      ; "submitted_evidence", texts request.submitted_evidence
+      ; "required_artifacts_error", maybe request.required_artifacts_error
+      ; "submitted_evidence_error", maybe request.submitted_evidence_error
+      ; "evidence_projection_error", maybe request.evidence_projection_error
+      ]
+  in
+  match P.read_page ~base_path ?task_id ?limit ?offset ?view () with
+  | Error detail -> Alcotest.fail detail
+  | Ok page ->
+    let awaiting =
+      match page.awaiting with
+      | None -> []
+      | Some report ->
+        [ "backlog_error", maybe report.backlog_error
+        ; "backlog_recovery", maybe report.backlog_recovery
+        ; "awaiting_unresolved_total", `Int (List.length report.unresolved)
+        ; "awaiting_unresolved", texts report.unresolved
+        ]
+    in
+    `Assoc
+      ([ "total", `Int page.total
+       ; "returned", `Int (List.length page.requests)
+       ; "truncated", `Bool page.truncated
+       ; "requests", `List (List.map row page.requests)
+       ; "unreadable_total", `Int (List.length page.unreadable)
+       ; ( "unreadable"
+         , `List
+             (List.map
+                (fun (file : V.unreadable_request) ->
+                  `Assoc
+                    [ "path", text file.unreadable_path
+                    ; "detail", text file.unreadable_detail
+                    ])
+                page.unreadable) )
+       ]
+       @ awaiting)
+;;
 module FD = Keeper_fd_pressure
 
 (* ── Fixture helpers ────────────────────────────────── *)
@@ -117,7 +173,7 @@ let test_temp_base_path_overrides_and_restores_the_adopted_workspace () =
             ~worker:"keeper-alpha" ~criteria:[ "env isolated" ]
             ~evidence:["ref-env"]
         in
-        let j = D.requests_json ~base_path () in
+        let j = page_json ~base_path () in
         match member "total" j with
         | `Int 1 -> ()
         | `Int n ->
@@ -129,7 +185,7 @@ let test_temp_base_path_overrides_and_restores_the_adopted_workspace () =
 
 (* ── Tests ──────────────────────────────────────────── *)
 
-let test_requests_json_shape () =
+let test_page_shape () =
   with_temp_base_path (fun base_path ->
     let _req = create_pending_request_with_artifacts ~base_path
         ~task_id:"task-shape"
@@ -143,11 +199,7 @@ let test_requests_json_shape () =
           "artifact://required-test-log";
         ]
         ~evidence:["trace://submitted-runtime-proof"] in
-    let j = D.requests_json ~base_path () in
-    (* Envelope: updated_at, total, requests *)
-    (match member "updated_at" j with
-     | `String _ -> ()
-     | _ -> Alcotest.fail "updated_at should be string");
+    let j = page_json ~base_path () in
     (match member "total" j with
      | `Int n ->
          Alcotest.(check int) "total = 1" 1 n
@@ -160,7 +212,7 @@ let test_requests_json_shape () =
     let r = List.hd reqs in
     (* Required per-request fields *)
     let required_string_fields = [
-      "request_id"; "task_id"; "task_title"; "created_at"; "submitted_by";
+      "request_id"; "task_id"; "task_title"; "submitted_by";
     ] in
     List.iter (fun key ->
       match member key r with
@@ -211,7 +263,7 @@ let test_requests_json_shape () =
          Alcotest.fail (Printf.sprintf "task_title mismatch: got %S" s)
      | _ -> Alcotest.fail "task_title should be string"))
 
-let test_requests_json_uses_explicit_base_path_not_the_adopted_workspace () =
+let test_page_uses_explicit_base_path_not_the_adopted_workspace () =
   let workspace_base = Filename.temp_dir "masc_dashboard_verify_workspace" "" in
   let env_base = Filename.temp_dir "masc_dashboard_verify_env" "" in
   Fun.protect
@@ -234,7 +286,7 @@ let test_requests_json_uses_explicit_base_path_not_the_adopted_workspace () =
           ~criteria:[ "env criterion" ]
           ~evidence:["ref-env"]
       in
-      let j = D.requests_json ~base_path:workspace_base () in
+      let j = page_json ~base_path:workspace_base () in
       Alcotest.(check int) "explicit base path total"
         1
         (match member "total" j with
@@ -262,7 +314,7 @@ let test_task_id_filter () =
         ~criteria:[ "B criterion" ] ~evidence:["ref-B"] in
 
     (* Unfiltered: all 3 requests *)
-    let j_all = D.requests_json ~base_path () in
+    let j_all = page_json ~base_path () in
     (match member "total" j_all with
      | `Int 3 -> ()
      | `Int n ->
@@ -270,7 +322,7 @@ let test_task_id_filter () =
      | _ -> Alcotest.fail "total not int");
 
     (* Filter task_id="task-A": exactly 2 requests, all with task_id = task-A *)
-    let j_a = D.requests_json ~base_path ~task_id:"task-A" () in
+    let j_a = page_json ~base_path ~task_id:"task-A" () in
     (match member "total" j_a with
      | `Int 2 -> ()
      | `Int n ->
@@ -289,7 +341,7 @@ let test_task_id_filter () =
      | _ -> Alcotest.fail "requests not list");
 
     (* Filter task_id="nonexistent": 0 entries *)
-    let j_none = D.requests_json ~base_path ~task_id:"task-missing" () in
+    let j_none = page_json ~base_path ~task_id:"task-missing" () in
     (match member "total" j_none with
      | `Int 0 -> ()
      | `Int n ->
@@ -300,16 +352,7 @@ let test_task_id_filter () =
      | `List _ -> Alcotest.fail "expected empty list"
      | _ -> Alcotest.fail "requests not list"))
 
-(* [request_kind], [request_summary] and [next_action] were projected here
-   until this row was written. Nothing produced them: [submit_request_spec] is
-   the only caller of [Verification.create_request] outside tests, and it set
-   the three to the literals "normal", "" and "". The only place
-   "conflict_triage" appeared in the repository was the reader that matched on
-   it, and the only place the other two were non-empty was the test that hand
-   built an [output] to feed the reader its own vocabulary back.
-
-   What survives is the field the queue actually reads. *)
-let test_requests_json_carries_the_task_title () =
+let test_page_carries_the_task_title () =
   with_temp_base_path (fun base_path ->
     let output =
       `Assoc [
@@ -324,7 +367,7 @@ let test_requests_json_carries_the_task_title () =
       | Ok req -> req
       | Error e -> Alcotest.fail (Printf.sprintf "create_request failed: %s" e)
     in
-    let j = D.requests_json ~base_path ~task_id:"task-conflict" () in
+    let j = page_json ~base_path ~task_id:"task-conflict" () in
     let row =
       match member "requests" j with
       | `List [row] -> row
@@ -335,20 +378,13 @@ let test_requests_json_carries_the_task_title () =
      | _ -> Alcotest.fail "request_id mismatch");
     (match member "task_title" row with
      | `String "conflict task" -> ()
-     | _ -> Alcotest.fail "task_title mismatch");
-    List.iter
-      (fun field ->
-        match member field row with
-        | `Null -> ()
-        | _ ->
-          Alcotest.failf "%s is projected again and nothing produces it" field)
-      [ "request_kind"; "request_summary"; "next_action" ])
+     | _ -> Alcotest.fail "task_title mismatch"))
 
 (* Edges the live store does not currently hold but the writer can produce: an
    empty snapshot, an invalid-reference item that carries no reference at all,
    and a kind this module never writes. The first two must project; the third
    must fail the whole array rather than silently drop one item. *)
-let test_requests_json_snapshot_projection_edges () =
+let test_page_snapshot_projection_edges () =
   let row_for ?(required_artifacts = `List []) ~task_id items =
     with_temp_base_path (fun base_path ->
       let output =
@@ -361,7 +397,7 @@ let test_requests_json_snapshot_projection_edges () =
                ~worker:"keeper-alpha" () with
        | Ok _ -> ()
        | Error e -> Alcotest.fail (Printf.sprintf "create_request failed: %s" e));
-      match member "requests" (D.requests_json ~base_path ()) with
+      match member "requests" (page_json ~base_path ()) with
       | `List [row] -> row
       | _ -> Alcotest.fail "expected one request")
   in
@@ -426,7 +462,7 @@ let test_requests_json_snapshot_projection_edges () =
           && member "submitted_evidence_error" artifact_without_payload
              = member "evidence_projection_error" artifact_without_payload)
 
-let test_requests_json_surfaces_evidence_projection_error () =
+let test_page_surfaces_evidence_projection_error () =
   with_temp_base_path (fun base_path ->
     let output =
       `Assoc [
@@ -443,7 +479,7 @@ let test_requests_json_surfaces_evidence_projection_error () =
       | Error e -> Alcotest.fail (Printf.sprintf "create_request failed: %s" e)
     in
     let row =
-      match member "requests" (D.requests_json ~base_path ()) with
+      match member "requests" (page_json ~base_path ()) with
       | `List [row] -> row
       | _ -> Alcotest.fail "expected one malformed evidence request"
     in
@@ -507,7 +543,7 @@ let test_persisted_snapshot_errors_agree_across_consumers () =
        | Store.Evidence_available _ ->
          Alcotest.fail "authority exposed a partial malformed snapshot");
       let row =
-        match member "requests" (D.requests_json ~base_path ()) with
+        match member "requests" (page_json ~base_path ()) with
         | `List [row] -> row
         | _ -> Alcotest.fail "expected one saved request in the dashboard"
       in
@@ -531,7 +567,7 @@ let test_persisted_snapshot_errors_agree_across_consumers () =
 (* The live store holds 47 artifact, 231 note and 6 unreadable items written by
    the current serializer. Each kind must reach the operator as an identity
    line; an unreadable item must name its failure instead of vanishing. *)
-let test_requests_json_projects_every_snapshot_item_kind () =
+let test_page_projects_every_snapshot_item_kind () =
   with_temp_base_path (fun base_path ->
     let output =
       `Assoc [
@@ -582,7 +618,7 @@ let test_requests_json_projects_every_snapshot_item_kind () =
       | Error e -> Alcotest.fail (Printf.sprintf "create_request failed: %s" e)
     in
     let row =
-      match member "requests" (D.requests_json ~base_path ()) with
+      match member "requests" (page_json ~base_path ()) with
       | `List [row] -> row
       | _ -> Alcotest.fail "expected one snapshot request"
     in
@@ -642,7 +678,7 @@ let test_projection_survives_an_unreadable_record () =
       (Filename.concat dir "vrf-superseded.json")
       superseded_criteria_record;
 
-    let requests = D.requests_json ~base_path () in
+    let requests = page_json ~base_path () in
     Alcotest.(check int)
       "the readable request is still projected"
       1
@@ -689,20 +725,8 @@ let test_requests_and_summary_remain_available_after_fd_observation () =
     Fun.protect
       ~finally:FD.reset_for_tests
       (fun () ->
-        let requests = D.requests_json ~base_path () in
+        let requests = page_json ~base_path () in
         Alcotest.(check int) "request remains visible" 1 (int_field "total" requests);
-        Alcotest.(check string)
-          "requests expose observation-only mode"
-          "observation_only"
-          (string_field "mode" requests);
-        Alcotest.(check int)
-          "requests expose exact process FD observation"
-          1
-          (int_field "process_fd_exhaustion_observations_total" requests);
-        Alcotest.(check bool)
-          "requests do not synthesize degraded state"
-          true
-          (member "degraded" requests = `Null);
         (match member "requests" requests with
          | `List [ _ ] -> ()
          | _ -> Alcotest.fail "request should remain visible during fd pressure");
@@ -810,19 +834,15 @@ let test_awaiting_view_joins_on_the_request_the_task_waits_on () =
     let view =
       P.Awaiting_operator (P.Backlog_read { live = [ waits_on live.V.id ] })
     in
-    let queue = D.requests_json ~base_path ~view () in
+    let queue = page_json ~base_path ~view () in
     Alcotest.(check int) "queue holds one row" 1 (int_field "total" queue);
     Alcotest.(check (list string))
       "the row is the record the task waits on"
       [ live.V.id ]
       (request_ids queue);
-    Alcotest.(check string) "view is reported back" "awaiting"
-      (match member "view" queue with
-       | `String s -> s
-       | _ -> Alcotest.fail "view is not a string");
     Alcotest.(check int) "nothing is unaccounted for" 0
       (int_field "awaiting_unresolved_total" queue);
-    let history = D.requests_json ~base_path () in
+    let history = page_json ~base_path () in
     Alcotest.(check int) "the history still holds all three" 3
       (int_field "total" history);
     Alcotest.(check bool) "the superseded record is still in the history" true
@@ -841,7 +861,7 @@ let test_awaiting_view_reports_an_id_with_no_record () =
         (P.Backlog_read
            { live = [ waits_on live.V.id; waits_on "vrf-no-such-record" ] })
     in
-    let queue = D.requests_json ~base_path ~view () in
+    let queue = page_json ~base_path ~view () in
     Alcotest.(check int) "only the resolvable id becomes a row" 1
       (int_field "total" queue);
     Alcotest.(check int) "the unresolvable id is counted" 1
@@ -868,12 +888,12 @@ let test_the_awaiting_view_opens_only_the_files_it_names () =
     let view =
       P.Awaiting_operator (P.Backlog_read { live = [ waits_on live.V.id ] })
     in
-    let queue = D.requests_json ~base_path ~view () in
+    let queue = page_json ~base_path ~view () in
     Alcotest.(check (list string)) "the queue is the named request"
       [ live.V.id ] (request_ids queue);
     Alcotest.(check int) "no file outside the queue was opened" 0
       (int_field "unreadable_total" queue);
-    let history = D.requests_json ~base_path () in
+    let history = page_json ~base_path () in
     Alcotest.(check int) "the history walks the store and finds them"
       (List.length others) (int_field "unreadable_total" history))
 
@@ -888,7 +908,7 @@ let test_an_awaited_file_that_cannot_be_read_is_unreadable_not_unresolved () =
     let view =
       P.Awaiting_operator (P.Backlog_read { live = [ waits_on "vrf-broken" ] })
     in
-    let queue = D.requests_json ~base_path ~view () in
+    let queue = page_json ~base_path ~view () in
     Alcotest.(check int) "no row" 0 (int_field "total" queue);
     Alcotest.(check int) "the file is unreadable" 1
       (int_field "unreadable_total" queue);
@@ -914,7 +934,7 @@ let test_an_awaited_id_that_is_a_path_is_not_opened () =
       P.Awaiting_operator
         (P.Backlog_read { live = [ waits_on "../outside" ] })
     in
-    let queue = D.requests_json ~base_path ~view () in
+    let queue = page_json ~base_path ~view () in
     Alcotest.(check int) "no row" 0 (int_field "total" queue);
     Alcotest.(check int) "the id is reported" 1
       (int_field "unreadable_total" queue);
@@ -1021,7 +1041,7 @@ let test_awaiting_view_without_a_readable_backlog_carries_the_reason () =
         ~worker:"keeper-alpha" ~criteria:[] ~evidence:[]
     in
     let view = P.Awaiting_operator (P.Backlog_unreadable "backlog.json: bad json") in
-    let queue = D.requests_json ~base_path ~view () in
+    let queue = page_json ~base_path ~view () in
     Alcotest.(check int) "no queue without a join" 0 (int_field "total" queue);
     Alcotest.(check (list string)) "and no rows" [] (request_ids queue);
     Alcotest.(check string) "the reason travels with the empty queue"
@@ -1055,7 +1075,7 @@ let test_an_unchanged_request_file_is_not_read_again () =
       | Error e -> Alcotest.fail (Printf.sprintf "create_request failed: %s" e)
     in
     let listing () =
-      let j = D.requests_json ~base_path () in
+      let j = page_json ~base_path () in
       let titles =
         match member "requests" j with
         | `List rows -> List.map (string_field "task_title") rows
@@ -1092,7 +1112,7 @@ let test_a_request_whose_row_cannot_be_built_is_reported_unreadable () =
     Yojson.Safe.to_file
       (Workspace_verification_store.request_path base_path far.V.id)
       (V.request_to_yojson far);
-    let listing = D.requests_json ~base_path () in
+    let listing = page_json ~base_path () in
     Alcotest.(check (list string)) "the request beside it still lists"
       [ shown.V.id ] (request_ids listing);
     Alcotest.(check int) "the one without a row is unreadable" 1
@@ -1123,7 +1143,7 @@ let create_titled ~base_path ~request_id title =
   | Error e -> Alcotest.fail (Printf.sprintf "create_request failed: %s" e)
 
 let listed_titles ~base_path =
-  match member "requests" (D.requests_json ~base_path ()) with
+  match member "requests" (page_json ~base_path ()) with
   | `List rows -> List.map (string_field "task_title") rows
   | _ -> Alcotest.fail "requests is not a list"
 
@@ -1232,7 +1252,7 @@ let test_requests_list_newest_first () =
     created "vrf-b" 1_700_000_003.0;
     created "vrf-c" 1_700_000_002.0;
     Alcotest.(check (list string)) "newest first" [ "vrf-b"; "vrf-c"; "vrf-a" ]
-      (request_ids (D.requests_json ~base_path ())))
+      (request_ids (page_json ~base_path ())))
 
 let test_offset_pages_the_history_without_overlap () =
   with_temp_base_path (fun base_path ->
@@ -1242,13 +1262,12 @@ let test_offset_pages_the_history_without_overlap () =
           ~task_id:(Printf.sprintf "task-%d" i)
           ~worker:"keeper-alpha" ~criteria:[] ~evidence:[])
     in
-    let page offset = D.requests_json ~base_path ~limit:2 ~offset () in
+    let page offset = page_json ~base_path ~limit:2 ~offset () in
     let first = page 0 and second = page 2 and third = page 4 in
     Alcotest.(check int) "total counts the store, not the page" 5
       (int_field "total" first);
     Alcotest.(check int) "the page reports its own size" 2
       (int_field "returned" first);
-    Alcotest.(check int) "and its offset" 2 (int_field "offset" second);
     Alcotest.(check bool) "a further page exists" true
       (member "truncated" first = `Bool true);
     Alcotest.(check bool) "the last page says so" false
@@ -1272,17 +1291,6 @@ let test_offset_pages_the_history_without_overlap () =
     Alcotest.(check int) "while still reporting the total" 5
       (int_field "total" beyond))
 
-let test_requested_view_of_string_refuses_an_unknown_name () =
-  Alcotest.(check bool) "awaiting" true
-    (P.requested_view_of_string "awaiting" = Ok P.Ask_awaiting);
-  Alcotest.(check bool) "all" true
-    (P.requested_view_of_string "all" = Ok P.Ask_all);
-  match P.requested_view_of_string "pending" with
-  | Ok _ -> Alcotest.fail "an unknown view must not resolve to a default"
-  | Error detail ->
-      Alcotest.(check bool) "the refusal names the input" true
-        (Astring.String.is_infix ~affix:"pending" detail)
-
 (* The difference is "an id the backlog waits on that names no record
    anywhere". Taken against a task-filtered list it reported every other
    task's live id as missing -- the opposite of what the field says. *)
@@ -1300,7 +1308,7 @@ let test_a_task_filter_does_not_invent_unresolved_ids () =
       P.Awaiting_operator
         (P.Backlog_read { live = [ waits_on mine.V.id; waits_on other.V.id ] })
     in
-    let queue = D.requests_json ~base_path ~task_id:"task-mine" ~view () in
+    let queue = page_json ~base_path ~task_id:"task-mine" ~view () in
     Alcotest.(check int) "one row for the task asked about" 1
       (int_field "total" queue);
     Alcotest.(check int) "the other task's live id is not missing" 0
@@ -1324,7 +1332,7 @@ let test_a_recovered_backlog_answers_with_its_provenance () =
            ; detail = "read from backlog.json.last-good: primary is bad json"
            })
     in
-    let queue = D.requests_json ~base_path ~view () in
+    let queue = page_json ~base_path ~view () in
     Alcotest.(check int) "the rows are still rows" 1 (int_field "total" queue);
     Alcotest.(check bool) "nothing failed to read" true
       (member "backlog_error" queue = `Null);
@@ -1334,60 +1342,6 @@ let test_a_recovered_backlog_answers_with_its_provenance () =
        | `String detail -> detail
        | _ -> Alcotest.fail "backlog_recovery is not a string"))
 
-(* Every arm of the queue view emits the same keys. A reader of
-   [awaiting_unresolved_total] used to get a number on success and nothing at
-   all in the one case the field exists to describe. *)
-let test_every_queue_answer_carries_the_same_keys () =
-  with_temp_base_path (fun base_path ->
-    let queue_keys json =
-      match json with
-      | `Assoc fields ->
-          List.sort String.compare
-            (List.filter
-               (fun key ->
-                 List.mem key
-                   [ "backlog_error"
-                   ; "backlog_recovery"
-                   ; "awaiting_unresolved_total"
-                   ; "awaiting_unresolved"
-                   ])
-               (List.map fst fields))
-      | _ -> Alcotest.fail "the projection is not an object"
-    in
-    let of_join join =
-      queue_keys (D.requests_json ~base_path ~view:(P.Awaiting_operator join) ())
-    in
-    let expected =
-      (* Pinned, not merely compared between the arms: three arms that all
-         emitted nothing would agree with each other and answer nobody. *)
-      [ "awaiting_unresolved"
-      ; "awaiting_unresolved_total"
-      ; "backlog_error"
-      ; "backlog_recovery"
-      ]
-    in
-    let read = of_join (P.Backlog_read { live = [] }) in
-    Alcotest.(check (list string)) "the queue names all four" expected read;
-    Alcotest.(check (list string)) "an unreadable backlog agrees" expected
-      (of_join (P.Backlog_unreadable "backlog.json: bad json"));
-    Alcotest.(check (list string)) "a recovered one agrees" expected
-      (of_join
-         (P.Backlog_recovered { live = []; detail = "stale" })))
-
-(* The count is exact and the list is one page of it. Unbounded, the list rode
-   every page of every response. *)
-let test_the_unresolved_list_is_bounded_by_the_page () =
-  with_temp_base_path (fun base_path ->
-    let missing = List.init 5 (Printf.sprintf "vrf-missing-%d") in
-    let view =
-      P.Awaiting_operator (P.Backlog_read { live = List.map waits_on missing })
-    in
-    let queue = D.requests_json ~base_path ~limit:2 ~view () in
-    Alcotest.(check int) "the count is all of them" 5
-      (int_field "awaiting_unresolved_total" queue);
-    Alcotest.(check int) "the list is one page" 2
-      (List.length (string_list_field "awaiting_unresolved" queue)))
-
 (* ── Registration ───────────────────────────────────── *)
 
 let test_review_observation_refreshes_without_changing_the_submission () =
@@ -1395,7 +1349,7 @@ let test_review_observation_refreshes_without_changing_the_submission () =
     let request=create_pending_request ~base_path ~task_id:"task-observed" ~worker:"w" ~criteria:[] ~evidence:[] in
     let registry=Masc.Verification_run_registry.global () in
     let observation () =
-      let json=D.requests_json ~base_path () in
+      let json=page_json ~base_path () in
       match member "requests" json with
       | `List [row] -> member "review_observation" row
       | _ -> Alcotest.fail "request missing" in
@@ -1708,26 +1662,26 @@ let test_task_id_index_and_empty_id_lookup () =
     Alcotest.(check int) "empty lookup absent" 0 (List.length empty_lookup.V.absent))
 
 let () =
-  Alcotest.run "dashboard_verification" [
-    "requests_json", [
+  Alcotest.run "verification_requests_page" [
+    "page", [
       Alcotest.test_case "restores boot override config inputs" `Quick
         test_config_input_override_restores_boot_override;
       Alcotest.test_case "overrides and restores env inputs" `Quick
         test_temp_base_path_overrides_and_restores_the_adopted_workspace;
-      Alcotest.test_case "shape" `Quick test_requests_json_shape;
+      Alcotest.test_case "shape" `Quick test_page_shape;
       Alcotest.test_case "uses explicit base_path, not env" `Quick
-        test_requests_json_uses_explicit_base_path_not_the_adopted_workspace;
+        test_page_uses_explicit_base_path_not_the_adopted_workspace;
       Alcotest.test_case "task_id filter" `Quick test_task_id_filter;
-      Alcotest.test_case "the task title, and nothing that is not produced" `Quick
-        test_requests_json_carries_the_task_title;
+      Alcotest.test_case "the task title of the submission" `Quick
+        test_page_carries_the_task_title;
       Alcotest.test_case "evidence projection errors" `Quick
-        test_requests_json_surfaces_evidence_projection_error;
+        test_page_surfaces_evidence_projection_error;
       Alcotest.test_case "persisted first error agrees across consumers" `Quick
         test_persisted_snapshot_errors_agree_across_consumers;
       Alcotest.test_case "projects every snapshot item kind" `Quick
-        test_requests_json_projects_every_snapshot_item_kind;
+        test_page_projects_every_snapshot_item_kind;
       Alcotest.test_case "snapshot projection edges" `Quick
-        test_requests_json_snapshot_projection_edges;
+        test_page_snapshot_projection_edges;
       Alcotest.test_case "fd pressure remains observation-only" `Quick
         test_requests_and_summary_remain_available_after_fd_observation;
       Alcotest.test_case "survives an unreadable record" `Quick
@@ -1774,15 +1728,9 @@ let () =
         test_a_file_holding_another_id_is_unreadable;
       Alcotest.test_case "a lookup under a store that is a file is unreadable" `Quick
         test_a_lookup_under_a_store_that_is_a_file_is_unreadable;
-      Alcotest.test_case "an unknown view name is refused" `Quick
-        test_requested_view_of_string_refuses_an_unknown_name;
       Alcotest.test_case "a task filter does not invent unresolved ids" `Quick
         test_a_task_filter_does_not_invent_unresolved_ids;
       Alcotest.test_case "a recovered backlog says so" `Quick
         test_a_recovered_backlog_answers_with_its_provenance;
-      Alcotest.test_case "every answer carries the same keys" `Quick
-        test_every_queue_answer_carries_the_same_keys;
-      Alcotest.test_case "the unresolved list is bounded by the page" `Quick
-        test_the_unresolved_list_is_bounded_by_the_page;
     ];
   ]

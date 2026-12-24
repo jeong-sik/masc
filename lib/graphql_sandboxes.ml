@@ -83,7 +83,7 @@ let probe_error = function
 
 let read_fleet_internal ~base_path : fleet_result =
   (* Call the live server reader directly on the request fiber (main domain):
-     [Server_dashboard_http_infra_sandboxes.fleet_observation ~sw ~clock] is
+     [Server_dashboard_http_infra_sandboxes.fleet_observation ~sw] is
      already non-blocking (reads the 15s cache and forks [trigger_probe ~sw] on
      the HTTP server's main-domain switch, which offloads the actual probe to
      [Domain_pool_ref]). Invoking it from a [Domain_pool_ref] worker domain

@@ -681,18 +681,16 @@ let build_resolved_from_snapshot ~key ~override_value ~file_value =
     has_override = Option.is_some override_value;
   }
 
-(* Aggregate snapshot for batch listing APIs.  [list_prompts] and
-   [validate_prompt_templates] gather these under [with_mutex] and
-   then resolve (with disk reads) outside the lock. *)
+(* What [validate_prompt_templates] gathers for each prompt under
+   [with_mutex]; it resolves them (with disk reads) outside the lock. *)
 type prompt_snapshot = {
   snap_key : string;
   snap_meta : prompt_meta;
   snap_override : Prompt_override_persistence.entry option;
 }
 
-(* Resolve a single prompt by doing the filesystem read OUTSIDE the
-   mutex.  Intended for batch [list_prompts]/[validate_prompt_templates]
-   call sites that previously held [with_mutex] across [read_file_if_exists]. *)
+(* Resolves a gathered prompt. It reads the prompt's file, so it runs outside
+   the mutex. *)
 let resolved_of_snapshot (s : prompt_snapshot) =
   let file_value = file_value_of_key s.snap_key in
   build_resolved_from_snapshot
@@ -732,15 +730,6 @@ let unexpected_template_variables meta template =
   extract_variables template
   |> List.filter (fun variable -> not (List.mem variable expected))
 
-let authoring_issue_json = function
-  | Types.Invalid_operator_surface { value; source_file } ->
-      `Assoc
-        [ "code", `String "invalid_operator_surface"
-        ; "field", `String "operator_surface"
-        ; "value", `String value
-        ; "source_file", `String source_file
-        ]
-
 (* One registered prompt as a listing shows it: the registration, the text it
    resolves to, and whether an override in force has been left behind by a
    moved default. The JSON a listing sends is this record and nothing else. *)
@@ -750,36 +739,6 @@ type listed_prompt = {
   meta : prompt_meta;
   resolution : prompt_resolution;
 }
-
-let listed_prompt_json (p : listed_prompt) =
-  let meta = p.meta and resolved = p.resolution in
-  `Assoc
-    [
-      ("key", `String p.key);
-      (* True only with an override in force whose default has changed since
-         it was written. The override still applies; this says the text it
-         replaced is not the text it replaced then. *)
-      ("override_default_moved", `Bool p.override_default_moved);
-      ("category", `String meta.category);
-      ( "operator_surface",
-        `String (Types.operator_surface_to_string meta.operator_surface) );
-      ( "authoring_issues",
-        `List (List.map authoring_issue_json meta.authoring_issues) );
-      ("description", `String meta.description);
-      ("current", `String resolved.effective);
-      ("effective", `String resolved.effective);
-      ( "file_value", Json_util.string_opt_to_json resolved.file_value );
-      ( "override_value", Json_util.string_opt_to_json resolved.override_value );
-      ( "file_path", Json_util.string_opt_to_json resolved.file_path );
-      ("file_exists", `Bool resolved.file_exists);
-      ( "source",
-        `String (Prompt_registry_types.prompt_source_to_string resolved.source) );
-      ("has_override", `Bool resolved.has_override);
-      ("char_count", `Int (String.length resolved.effective));
-      ("required_file", `Bool meta.required_file);
-      ( "template_variables",
-        `List (List.map (fun value -> `String value) meta.template_variables) );
-    ]
 
 (* Template metadata is a live registry observation. Diagnose it while resolving
    the snapshot, so later rendering/replay never needs an Eio mutex. *)
@@ -946,11 +905,8 @@ let clear_prompt_override key =
 (** Get source of current value *)
 let prompt_source key = (resolve_prompt key).source
 
-(* [validate_prompt_templates] was doing [read_file_if_exists] inside
-   the [with_mutex] fold via [resolve_prompt_unlocked], holding the
-   registry mutex across every markdown file read.  Two-phase:
-   snapshot under the mutex, then read files + build resolved records
-   outside.  Same refactor pattern as [list_prompts] below. *)
+(* Two steps, so that no Markdown file is read while the registry mutex is
+   held: gather under the mutex, then read the files and resolve. *)
 let validate_prompt_templates () =
   (* Resolving the dir first is what pins and loads the dune fallback in
      an unpinned process, so the listing covers that directory too. *)
@@ -1032,8 +988,6 @@ let list_prompt_items () =
     })
   |> List.sort (fun a b -> String.compare a.key b.key)
 
-let list_prompts () = List.map listed_prompt_json (list_prompt_items ())
-
 let default_revisions () =
   let (_ : string option) = effective_markdown_dir () in
   let keys =
@@ -1054,23 +1008,6 @@ let default_revisions () =
   |> List.sort (fun (k1, r1) (k2, r2) ->
        let c = String.compare k1 k2 in
        if c <> 0 then c else String.compare r1 r2)
-
-(** JSON export of all prompts for API *)
-let prompts_json () =
-  `Assoc [
-    ("prompts", `List (list_prompts ()));
-    (* Saved, on disk, and not in force, each with the reason. Empty in the
-       ordinary case. *)
-    ( "held_back",
-      `List
-        (List.map
-           (fun ((entry : Prompt_override_persistence.entry), reason) ->
-             `Assoc
-               [ ("key", `String entry.key);
-                 ("bytes", `Int (String.length entry.value));
-                 ("reason", `String reason) ])
-           (held_back_overrides ())) );
-  ]
 
 let overrides_path base_path =
   Filename.concat

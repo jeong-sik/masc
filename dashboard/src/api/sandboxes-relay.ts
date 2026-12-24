@@ -1,8 +1,7 @@
 /**
  * Shared Relay GraphQL readers for `Query.sandboxes` and `Query.keeperSandbox`.
  *
- * Replaces `GET /api/v1/infra/sandboxes` and `GET /api/v1/infra/sandboxes/:k`
- * (`POST /api/v1/infra/sandboxes/probe` remains on REST). Uses
+ * The probe is `POST /api/v1/infra/sandboxes/probe`. Uses
  * `fetchRelaySnapshot` so fresh reads after probe mutations never rejoin a
  * stale in-flight Relay query, and preserves `CanAdmin` / `Sandbox_or_stop`
  * `FORBIDDEN` classification via `core/relay-environment.ts`.

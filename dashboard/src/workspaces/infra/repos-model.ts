@@ -8,7 +8,7 @@
 import { expectRecordElements, expectRequiredStringField } from '../../lib/wire-decode'
 import type { InfraRepository } from './types'
 
-// ── Repository status (GET /api/v1/repositories) ────────────────────────
+// ── Repository status (Query.repositories) ──────────────────────────────
 
 export type RepoStatus =
   | { readonly kind: 'active' }

@@ -1,6 +1,4 @@
-(* The wiki lint, read for the dashboard route [GET /api/v1/wiki/lint] and the
-   GraphQL field [Query.wikiLint]. Both answer from {!read}, so the two cannot
-   count or order the same wiki differently. *)
+(* The wiki lint, read for the GraphQL field [Query.wikiLint]. *)
 
 open Wiki_pages
 
@@ -80,16 +78,6 @@ let detect_duplicate_titles pairs =
   walk [] sorted
 ;;
 
-let duplicate_candidate_to_json c =
-  `Assoc
-    [ "page_a", `String c.page_a
-    ; "title_a", `String c.title_a
-    ; "page_b", `String c.page_b
-    ; "title_b", `String c.title_b
-    ; "reason", `String c.reason
-    ]
-;;
-
 let graph_of_loaded pages =
   pages
   |> List.map (function
@@ -108,60 +96,6 @@ let graph_of_loaded pages =
 let artifact_exists_in ~base_path id =
   Published_artifact_store.exists ~base_path ~id
   |> Result.map_error Published_artifact_store.error_message
-;;
-
-let finding_to_json finding =
-  let base =
-    [ "kind", `String (Wiki_lint.kind_to_string (Wiki_lint.kind_of_finding finding))
-    ; "subject", `String (Wiki_lint.subject finding)
-    ]
-  in
-  let extra =
-    match finding with
-    | Wiki_lint.Broken_link { page; line; target }
-    | Wiki_lint.Broken_media_embed { page; line; target }
-    | Wiki_lint.Broken_wiki_embed { page; line; target }
-    | Wiki_lint.Broken_artifact_embed { page; line; target } ->
-      [ "page", `String page; "line", `Int line; "target", `String target ]
-    | Wiki_lint.Unsupported_link { page; line; form; target } ->
-      [ "page", `String page
-      ; "line", `Int line
-      ; "form", `String form
-      ; "target", `String target
-      ]
-    | Wiki_lint.Invalid_embed { page; line; embed_kind; target } ->
-      let kind_name = Wiki_link.embed_kind_to_string embed_kind in
-      [ "page", `String page
-      ; "line", `Int line
-      ; "form", `String kind_name
-      ; "embed_kind", `String kind_name
-      ; "target", `String target
-      ]
-    | Wiki_lint.Unsupported_embed { page; line; scheme; target } ->
-      let form_field =
-        if String.equal (String.trim scheme) "" then [] else [ "form", `String scheme ]
-      in
-      [ "page", `String page
-      ; "line", `Int line
-      ; "scheme", `String scheme
-      ; "target", `String target
-      ]
-      @ form_field
-    | Wiki_lint.Orphan { page } -> [ "page", `String page ]
-    | Wiki_lint.Orphan_unconfirmed { page } -> [ "page", `String page ]
-    | Wiki_lint.Missing_sources { page } -> [ "page", `String page ]
-    | Wiki_lint.Hearsay_only { page } -> [ "page", `String page ]
-    | Wiki_lint.Unreadable_page { file; reason } ->
-      [ "file", `String file; "reason", `String reason ]
-    | Wiki_lint.Revision_log_gap { page; log_revision; page_revision } ->
-      [ "page", `String page
-      ; "log_revision", `Int log_revision
-      ; "page_revision", `Int page_revision
-      ]
-    | Wiki_lint.Revision_log_hole { page; missing } ->
-      [ "page", `String page; "missing_revision", `Int missing ]
-  in
-  `Assoc (base @ extra)
 ;;
 
 type finding_view =
@@ -481,22 +415,4 @@ let read ?page ~base_path () =
          ; duplicate_title_candidates = duplicates
          ; findings
          })
-;;
-
-let to_json t =
-  let counts =
-    ("duplicate_title_candidates", `Int (List.length t.duplicate_title_candidates))
-    :: List.map (fun (k, v) -> Wiki_lint.kind_to_string k, `Int v) t.counts
-  in
-  `Assoc
-    [ "pages_total", `Int t.pages_total
-    ; "pages_unreadable", `Int t.pages_unreadable
-    ; "log_hole_suppressed", `Bool t.log_hole_suppressed
-    ; "log_unknown_action", `Int t.log_unknown_action
-    ; "log_unreadable_line", `Int t.log_unreadable_line
-    ; "counts", `Assoc counts
-    ; ( "duplicate_title_candidates"
-      , `List (List.map duplicate_candidate_to_json t.duplicate_title_candidates) )
-    ; "findings", `List (List.map finding_to_json t.findings)
-    ]
 ;;

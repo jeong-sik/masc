@@ -495,8 +495,8 @@ let test_registration_is_heard_by_the_list =
         (List.rev !heard)))
 ;;
 
-(* Query.providerAccounts lists the key account the route above made, as the
-   route answers it: a key account whose file reads is [KEY_READABLE]. This is
+(* Query.providerAccounts lists the key account the route above made: a key
+   account whose file reads is [KEY_READABLE]. This is
    the success path of the field. A [Key] account carries its key state in a
    block that [load] builds, and graphql compares enum values with [==], so an
    enum written from that block answered null here. *)

@@ -322,13 +322,14 @@ type validation_error =
       filter_tool : string;
     }
   | Incompatible_writer_filter of { cable_id : string }
+      (** A cable from [out.connector_message] or [out.connector_answer], or into
+          [in.connector_turn] or [in.connector_reply], with a filter other than
+          [any] or a set of channel writers, or a writer filter on another jack. *)
   | Owner_mention_channels_missing of { cable_id : string }
       (** A cable from [out.owner_mention] without a channel filter, or with a
           wake other than [now]. *)
   | Channels_on_another_jack of { cable_id : string }
-      (** A cable from [out.connector_message] or [out.connector_answer], or into
-          [in.connector_turn] or [in.connector_reply], with a filter other than
-          [any] or a set of channel writers, or a writer filter on another jack. *)
+      (** A channel filter on a cable from any jack but [out.owner_mention]. *)
   | Turnless_cycle of Patchbay_first_class.cycle_error
 
 val validation_error_to_string : validation_error -> string

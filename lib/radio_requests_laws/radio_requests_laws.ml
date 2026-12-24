@@ -16,8 +16,9 @@ type state =
 | Dismissed
 
 type request = { rq_channel : string; rq_song : string option;
-                 rq_state : state; rq_reply : string option; rq_coming : bool;
-                 rq_prepared : bool; rq_created : int; rq_place : int }
+                 rq_state : state; rq_reply : string option;
+                 rq_coming : bool; rq_prepared : bool; rq_created : int;
+                 rq_place : int }
 
 (** val undecided : state -> bool **)
 

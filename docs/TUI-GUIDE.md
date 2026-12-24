@@ -989,15 +989,15 @@ within your permissions. Observer SSE requires a session cookie.
 - **Auto-start**: when `/health` fails with connection refused on initial boot
   (and `--no-auto-start` was not passed), the TUI attempts to start a local
   server once per session (`masc start --base-path <base> --host <host>
-  --port <port>`) and connects once that server is ready or reports how it
-  ended. `s` pressed meanwhile waits for the same server. That TUI-owned
-  server is stopped via `SIGTERM` on `Ctrl+Q` / `/quit` (preserved across
-  `/restart`). The TUI gives the terminal back and exits once that server has
-  ended, which takes at most its `[shutdown] force_timeout_sec`; `Ctrl+C`
-  leaves it to end by itself. A server started separately with `masc start` or
-  `masc setup` stays running after the TUI exits. While offline, the
-  `Server_offline` gate offers `s` (start local server), `r` (retry health),
-  and `Ctrl+Q` (quit).
+  --port <port>`) and connects once that server is ready. If the server ends
+  first or refuses the health check, the TUI says why. `s` pressed while it
+  starts waits for the same server. That TUI-owned server is stopped via
+  `SIGTERM` on `Ctrl+Q` / `/quit` (preserved across `/restart`). The TUI gives
+  the terminal back and exits once that server has ended, at most 5 seconds
+  past its `[shutdown] force_timeout_sec`; `Ctrl+C` leaves it to end by itself.
+  A server started separately with `masc start` or `masc setup` stays running
+  after the TUI exits. While offline, the `Server_offline` gate offers `s`
+  (start local server), `r` (retry health), and `Ctrl+Q` (quit).
 - **Workspace identity guard**: after `/health` returns the server's
   `instance_id` and `workspace_sha256`, every subsequent HTTP and SSE request
   enforces workspace parity. A `409 workspace_mismatch` halts streams and

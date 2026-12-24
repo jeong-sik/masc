@@ -1732,7 +1732,6 @@ type own_limit =
   | Included_credit
   | Purchased_credit
   | Balance
-[@@deriving enumerate]
 
 let own_limit label =
   List.assoc_opt

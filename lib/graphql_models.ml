@@ -51,36 +51,60 @@ let billing_name : Accounts.billing -> string = function
   | Local -> "LOCAL"
 ;;
 
+(* The library finds the name of an enum value by its address, so none of these
+   may carry one: a value built anew for an answer reads as null. *)
 type usage_window =
   | Five_hour
   | Seven_day
   | Minutes
-  | Own of Usage.own_limit
+  | Five_hour_extra
+  | Seven_day_extra
+  | Month
+  | Whole_plan
+  | Current
+  | Key_credit
+  | Session
+  | Included_credit
+  | Purchased_credit
+  | Balance
   | Other
 [@@deriving enumerate]
+
+let own_limit : Usage.own_limit -> usage_window = function
+  | Five_hour_extra -> Five_hour_extra
+  | Seven_day_extra -> Seven_day_extra
+  | Month -> Month
+  | Whole_plan -> Whole_plan
+  | Current -> Current
+  | Key_credit -> Key_credit
+  | Session -> Session
+  | Included_credit -> Included_credit
+  | Purchased_credit -> Purchased_credit
+  | Balance -> Balance
+;;
 
 let usage_window : Accounts.window -> usage_window * int option = function
   | Five_hours -> Five_hour, None
   | Seven_days -> Seven_day, None
   | Minutes minutes -> Minutes, Some minutes
-  | Own own -> Own own, None
+  | Own own -> own_limit own, None
   | Unknown -> Other, None
 ;;
 
-let usage_window_name = function
+let usage_window_name : usage_window -> string = function
   | Five_hour -> "FIVE_HOUR"
   | Seven_day -> "SEVEN_DAY"
   | Minutes -> "MINUTES"
-  | Own Five_hour_extra -> "FIVE_HOUR_EXTRA"
-  | Own Seven_day_extra -> "SEVEN_DAY_EXTRA"
-  | Own Month -> "MONTH"
-  | Own Whole_plan -> "WHOLE_PLAN"
-  | Own Current -> "CURRENT"
-  | Own Key_credit -> "KEY_CREDIT"
-  | Own Session -> "SESSION"
-  | Own Included_credit -> "INCLUDED_CREDIT"
-  | Own Purchased_credit -> "PURCHASED_CREDIT"
-  | Own Balance -> "BALANCE"
+  | Five_hour_extra -> "FIVE_HOUR_EXTRA"
+  | Seven_day_extra -> "SEVEN_DAY_EXTRA"
+  | Month -> "MONTH"
+  | Whole_plan -> "WHOLE_PLAN"
+  | Current -> "CURRENT"
+  | Key_credit -> "KEY_CREDIT"
+  | Session -> "SESSION"
+  | Included_credit -> "INCLUDED_CREDIT"
+  | Purchased_credit -> "PURCHASED_CREDIT"
+  | Balance -> "BALANCE"
   | Other -> "OTHER"
 ;;
 

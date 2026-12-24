@@ -494,7 +494,6 @@ type own_limit =
   | Included_credit  (** Ollama: what a credit plan includes each period. *)
   | Purchased_credit  (** Ollama. *)
   | Balance  (** The money an account has left. *)
-[@@deriving enumerate]
 
 val own_limit : string -> own_limit option
 (** Which limit a {!Provider_label} is. [None] for a word of the provider that

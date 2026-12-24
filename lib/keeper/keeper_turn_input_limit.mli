@@ -40,6 +40,9 @@ type opening =
       ; answer : opening_answer
       }
 
+(** What one attempt has seen for the rollover (R2, R3, R7): the provider's
+    count of the request the next tool boundary follows, and how this turn's
+    opening request was composed and answered. *)
 type rollover_watch =
   { mutable last_answer : answer
   ; mutable opening : opening

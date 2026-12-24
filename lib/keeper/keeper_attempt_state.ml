@@ -7,6 +7,15 @@ type in_run_answer =
   | In_run_front_held of { before : Keeper_carried_front.seed option }
   | In_run_rounds_dropped
 
+(* What one candidate carries between its requests and the retry policy
+   around it: its working ledger, the range the last request composed, what
+   the compositions do with the tool results the range carries, and how to
+   ask whether demoting them would shorten the last request. One state serves
+   every request to the candidate, the max-tokens continuation among them
+   ([run_try_provider_with_truncation_recovery]). A continuation with a state
+   of its own would send verbatim the results a size refusal had demoted, and
+   the retained results inline after a refusal had switched them to the
+   address form. *)
 type attempt_state =
   { last_request : Keeper_carried_range.sent_request option ref
   ; request_start : Keeper_request_start.t option ref

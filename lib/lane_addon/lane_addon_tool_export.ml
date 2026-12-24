@@ -12,13 +12,15 @@ type installation = {
 type owner = {
   owner_instance_id : string;
   owner_installation_id : string;
+  owner_package_id : string;
   generation : unit ref;
   installation : installation option;
 }
-let create_owner ~installation_id ~instance_id =
-  { owner_instance_id = instance_id; owner_installation_id = installation_id; generation = ref ();
-    installation = None }
+let create_owner ~installation_id ~package_id ~instance_id =
+  { owner_instance_id = instance_id; owner_installation_id = installation_id; owner_package_id = package_id;
+    generation = ref (); installation = None }
 let installation_id owner = owner.owner_installation_id
+let package_id owner = owner.owner_package_id
 let equal_owner left right = left.generation == right.generation
 let configured_owner ~owner ~observation_effect ~installation_id ~run_id ~source_path
       ~(package : Lane_addon_types.package) ~binding =

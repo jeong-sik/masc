@@ -574,7 +574,8 @@ let test_fresh_projection_reports_one_retained_surface () =
 ;;
 
 let[@inline never] unowned_addon_generation tool =
-  let owner = Lane_addon_tool_export.create_owner ~installation_id:"fixture" ~instance_id:"same-fixture-id" in
+  let owner = Lane_addon_tool_export.create_owner ~installation_id:"fixture" ~package_id:"fixture"
+      ~instance_id:"same-fixture-id" in
   let export = Lane_addon_tool_export.create ~owner ~tool in
   let descriptor = Keeper_lane_addon_descriptor.create export in
   let owner_weak = Weak.create 1 and export_weak = Weak.create 1 and descriptor_weak = Weak.create 1 in
@@ -588,7 +589,8 @@ let test_addon_factory_ownership_survives_concurrency_and_releases_retired_input
   let tool = match Mcp_protocol.Mcp_types.tool_of_yojson
       (`Assoc ["name",`String "fixture_owned_machine";"inputSchema",`Assoc ["type",`String "object"]]) with
     | Ok tool -> tool | Error detail -> fail detail in
-  let owner = Lane_addon_tool_export.create_owner ~installation_id:"fixture" ~instance_id:"same-fixture-id" in
+  let owner = Lane_addon_tool_export.create_owner ~installation_id:"fixture" ~package_id:"fixture"
+      ~instance_id:"same-fixture-id" in
   let ready = Semaphore.Counting.make 0 and start = Semaphore.Counting.make 0 in
   let build () =
     Semaphore.Counting.release ready;

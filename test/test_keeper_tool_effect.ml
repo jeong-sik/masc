@@ -81,7 +81,8 @@ let test_a_piped_result_is_not_the_workspaces () =
 let test_an_exported_tool_names_its_addon () =
   let export =
     Lane_addon_tool_export.create
-      ~owner:(Lane_addon_tool_export.create_owner ~installation_id:"inbox" ~instance_id:"inbox-1")
+      ~owner:(Lane_addon_tool_export.create_owner ~installation_id:"inbox" ~package_id:"inbox"
+        ~instance_id:"inbox-1")
       ~tool:(Mcp_protocol.Mcp_types.make_tool ~name:"inbox_read" ())
   in
   let actual =

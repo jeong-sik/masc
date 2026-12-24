@@ -15,9 +15,9 @@ Import ListNotations.
 
 (** ---- The request id of an attempt ---- *)
 
-(** What the id is made of. [captured]: the payout, the stage and all that the
-    model is shown. The first attempt is named by that alone, a further one by
-    its number too. *)
+(** What the id is made of. [captured]: the appraiser that is asked, the payout,
+    the stage and all that the model is shown. The first attempt is named by that
+    alone, a further one by its number too. *)
 Definition named_by {field : Type} (numbered : nat -> field) (captured : list field) (attempt : nat) : list field :=
   match attempt with
   | 0 => captured
@@ -50,7 +50,7 @@ Qed.
 
 (** How an attempt stands. [Refused]: no model slot can take this input, so it
     cannot be taken another time either. [Lost]: it ended without a judgment
-    that can be used, or nobody who answers now can tell how it ended.
+    that can be used, or nobody can tell how it ended.
     [Unanswered]: no ending can be read yet. *)
 Inductive kept (answer refusal loss delay : Type) :=
   | Answered (its : answer)
@@ -476,6 +476,373 @@ Example attempts_that_can_be_told_apart :
   map (named_by (fun n => 100 + n) [1; 2]) [0; 1; 2] = [[1; 2]; [101; 1; 2]; [102; 1; 2]]
   /\ (forall n, ~ In (100 + n) [1; 2]).
 Proof. split; [reflexivity | intros n [E | [E | []]]; lia]. Qed.
+
+(** ---- All the questions of a payout ---- *)
+
+(** The id of an attempt names the appraiser that is asked too, and no other
+    captured field does. So an appraiser finds only the attempts that it was
+    given itself. *)
+Theorem an_attempt_belongs_to_one_appraiser :
+  forall (field id appraiser : Type) (request_id : list field -> id) (numbered : nat -> field)
+      (asked_of : appraiser -> field),
+    (forall left right, request_id left = request_id right -> Permutation left right) ->
+    (forall m n, numbered m = numbered n -> m = n) ->
+    (forall one other, asked_of one = asked_of other -> one = other) ->
+    forall one other here there,
+      (forall n, ~ In (numbered n) (asked_of one :: here)) -> (forall n, ~ In (numbered n) (asked_of other :: there)) ->
+      ~ In (asked_of one) there ->
+      forall m n,
+        request_id (named_by numbered (asked_of one :: here) m) = request_id (named_by numbered (asked_of other :: there) n) ->
+        one = other.
+Proof.
+  intros field id appraiser request_id numbered asked_of Digest Number Named one other here there Here There Apart m n Same.
+  destruct (a_request_id_names_one_attempt_of_one_question _ _ request_id numbered Digest Number _ _ Here There m n Same)
+    as [_ Both].
+  destruct (Permutation_in _ Both (or_introl eq_refl)) as [E | I]; [symmetry; apply Named; exact E|].
+  exfalso. exact (Apart I).
+Qed.
+
+(** A payout asks its questions in order, and they share one wake. What follows
+    is the history of one appraiser: the others have attempts of their own. *)
+Section One_payout.
+Context {answer refusal loss delay : Type}.
+Variable pending : delay.
+Local Abbreviation standing := (kept answer refusal loss delay).
+
+(** [asked]: the attempts of each question. *)
+Inductive questioning :=
+  | Asking (asked : list (list standing)) (next : next_call)
+  | All_answered (asked : list (list standing))
+  | One_refused (asked : list (list standing)) (why : refusal).
+
+Definition questions (now : questioning) : list (list standing) :=
+  match now with Asking asked _ | All_answered asked | One_refused asked _ => asked end.
+
+Definition over (now : questioning) : Prop :=
+  match now with Asking _ _ => False | All_answered _ | One_refused _ _ => True end.
+
+Definition behind_an_answer (there : list standing) (later : questioning) : questioning :=
+  match later with
+  | Asking asked next => Asking (there :: asked) next
+  | All_answered asked => All_answered (there :: asked)
+  | One_refused asked why => One_refused (there :: asked) why
+  end.
+
+(** One call. It begins with the first question each time, and goes on to the
+    next one only behind an answer. *)
+Fixpoint go_through (why : wake) (asked : list (list standing)) : questioning :=
+  match asked with
+  | [] => All_answered []
+  | there :: rest =>
+    let '(there, again, stands) := call pending why there in
+    match stands with
+    | Answered _ => behind_an_answer there (go_through why rest)
+    | Refused reason => One_refused (there :: rest) reason
+    | Lost _ => Asking (there :: rest) (after_call why Rejected false)
+    | Unanswered _ => Asking (there :: rest) (after_call why (if again then Asked_again else Nothing_new) false)
+    end
+  end.
+
+(** At most one question has an attempt without an ending ([in_order]), so an
+    ending may be told to all of them. *)
+Definition go_on (now : questioning) (what : happening) : questioning :=
+  match now with
+  | All_answered _ | One_refused _ _ => now
+  | Asking asked next =>
+    match what with
+    | Something_happens => Asking asked (woken Event next)
+    | The_last_attempt_ends how => Asking (map (ended how) asked) next
+    | The_worker_passes =>
+      match next with
+      | Wait_for_an_event => now
+      | Call why => go_through why asked
+      end
+    end
+  end.
+Definition questioned (what : list happening) (now : questioning) : questioning := fold_left go_on what now.
+
+Definition answered_last (there : list standing) : Prop := exists before its, there = before ++ [Answered its].
+
+(** Each question before the one at hand has its answer, and nobody was asked
+    the ones after it. *)
+Inductive in_order : list (list standing) -> Prop :=
+  | Nothing_left : in_order []
+  | At_hand : forall there n, in_order (there :: repeat [] n)
+  | Behind_an_answer : forall there rest, answered_last there -> in_order rest -> in_order (there :: rest).
+
+Lemma from_the_start : forall n, in_order (repeat [] n).
+Proof. intros [|n]; [apply Nothing_left | apply (At_hand [])]. Qed.
+
+Lemma a_call_reads_an_answer :
+  forall why there, answered_last there -> exists its, call pending why there = (there, false, Answered its).
+Proof. intros why there [before [its ->]]. exists its. rewrite a_later_call. reflexivity. Qed.
+
+Lemma an_answer_stays : forall (how : standing) there, answered_last there -> ended how there = there.
+Proof. intros how there [before [its ->]]. rewrite ended_last. reflexivity. Qed.
+
+Lemma nobody_asked_nothing_ends : forall (how : standing) n, map (ended how) (repeat [] n) = repeat [] n.
+Proof. intros how n. induction n as [|n IH]; [reflexivity | cbn [repeat map ended]; rewrite IH; reflexivity]. Qed.
+
+Lemma questions_behind_an_answer :
+  forall there later, questions (behind_an_answer there later) = there :: questions later.
+Proof. intros there [asked next | asked | asked why]; reflexivity. Qed.
+
+Lemma going_through_keeps_the_order :
+  forall why asked, in_order asked -> in_order (questions (go_through why asked)).
+Proof.
+  intros why asked Order. induction Order as [|there n|there rest Done Order IH].
+  - apply Nothing_left.
+  - cbn [go_through]. destruct there as [|x xs _] using rev_ind.
+    + rewrite the_first_call. cbn [questions]. apply At_hand.
+    + rewrite a_later_call. destruct x as [its | its | its | its]; [|cbn [questions]; apply At_hand| |cbn [questions]; apply At_hand].
+      * rewrite questions_behind_an_answer. apply Behind_an_answer; [exists xs, its; reflexivity|].
+        destruct n as [|n]; cbn [repeat go_through]; [apply Nothing_left|].
+        rewrite the_first_call. cbn [questions]. apply At_hand.
+      * destruct why; cbn [questions]; apply At_hand.
+  - cbn [go_through]. destruct (a_call_reads_an_answer why there Done) as [its ->].
+    rewrite questions_behind_an_answer. apply Behind_an_answer; [exact Done | exact IH].
+Qed.
+
+Lemma an_ending_keeps_the_order : forall (how : standing) asked, in_order asked -> in_order (map (ended how) asked).
+Proof.
+  intros how asked Order. induction Order as [|there n|there rest Done Order IH]; cbn [map].
+  - apply Nothing_left.
+  - rewrite nobody_asked_nothing_ends. apply At_hand.
+  - rewrite (an_answer_stays how there Done). apply Behind_an_answer; [exact Done | exact IH].
+Qed.
+
+Lemma every_history_keeps_the_order :
+  forall what now, in_order (questions now) -> in_order (questions (questioned what now)).
+Proof.
+  intros what. unfold questioned. induction what as [|w ws IH]; intros now Order; [exact Order|].
+  cbn [fold_left]. apply IH. destruct now as [asked next | asked | asked why]; [|exact Order|exact Order].
+  cbn [questions] in Order. destruct w as [| |how]; cbn [go_on].
+  - exact Order.
+  - destruct next as [why|]; [apply going_through_keeps_the_order; exact Order | exact Order].
+  - cbn [questions]. apply an_ending_keeps_the_order. exact Order.
+Qed.
+
+(** [going k why asked]: [k] more answers are enough, and no question has to
+    wait for another event. *)
+Inductive going (k : nat) (why : wake) : list (list standing) -> Prop :=
+  | Nothing_to_ask : going k why []
+  | One_to_answer : forall there n, S n <= k ->
+      (why = Event \/ (forall before how, there <> before ++ [Lost how])) -> going k why (there :: repeat [] n)
+  | One_answered : forall there rest, answered_last there -> going k why rest -> going k why (there :: rest).
+
+Definition ready (k : nat) (now : questioning) : Prop :=
+  match now with
+  | Asking asked (Call why) => going k why asked
+  | Asking _ Wait_for_an_event => False
+  | All_answered _ | One_refused _ _ => True
+  end.
+
+Lemma the_ones_after_it : forall k why n, n <= k -> going k why (repeat [] n).
+Proof.
+  intros k why [|n] Enough; [apply Nothing_to_ask|]. apply (One_to_answer k why []); [exact Enough|].
+  right. intros [|x before] how E; discriminate E.
+Qed.
+
+Lemma ready_behind_an_answer :
+  forall k there later, answered_last there -> ready k later -> ready k (behind_an_answer there later).
+Proof.
+  intros k there [asked [why|] | asked | asked why] Done Ready; try exact I; [|exact Ready].
+  cbn [behind_an_answer ready] in *. apply One_answered; [exact Done | exact Ready].
+Qed.
+
+Lemma an_ending_behind_an_answer :
+  forall how there later, answered_last there ->
+    go_on (behind_an_answer there later) (The_last_attempt_ends how)
+    = behind_an_answer there (go_on later (The_last_attempt_ends how)).
+Proof.
+  intros how there [asked next | asked | asked why] Done; try reflexivity.
+  cbn [behind_an_answer go_on map]. rewrite (an_answer_stays how there Done). reflexivity.
+Qed.
+
+Lemma one_call_and_one_answer :
+  forall k why asked its, going (S k) why asked ->
+    ready k (go_on (go_through why asked) (The_last_attempt_ends (Answered its))).
+Proof.
+  intros k why asked its Going. induction Going as [|there n Enough Free|there rest Done Going IH].
+  - exact I.
+  - cbn [go_through]. destruct there as [|x xs _] using rev_ind.
+    + rewrite the_first_call. cbn [after_call go_on map ended ready]. rewrite nobody_asked_nothing_ends.
+      apply One_answered; [exists [], its; reflexivity | apply the_ones_after_it; lia].
+    + rewrite a_later_call. destruct x as [old | old | old | old].
+      * rewrite an_ending_behind_an_answer by (exists xs, old; reflexivity).
+        apply ready_behind_an_answer; [exists xs, old; reflexivity|].
+        destruct n as [|n]; cbn [repeat go_through]; [exact I|].
+        rewrite the_first_call. cbn [after_call go_on map ended ready]. rewrite nobody_asked_nothing_ends.
+        apply One_answered; [exists [], its; reflexivity | apply the_ones_after_it; lia].
+      * exact I.
+      * destruct Free as [-> | Free]; [|exfalso; exact (Free xs old eq_refl)].
+        cbn [after_call go_on map ready]. rewrite nobody_asked_nothing_ends.
+        replace (xs ++ [Lost old; Unanswered pending]) with ((xs ++ [Lost old]) ++ [Unanswered pending])
+          by (rewrite <- app_assoc; reflexivity).
+        rewrite ended_last. apply One_answered; [exists (xs ++ [Lost old]), its; reflexivity | apply the_ones_after_it; lia].
+      * cbn [after_call go_on map ready]. rewrite nobody_asked_nothing_ends, ended_last.
+        apply One_answered; [exists xs, its; reflexivity | apply the_ones_after_it; lia].
+  - cbn [go_through]. destruct (a_call_reads_an_answer why there Done) as [old ->].
+    rewrite (an_ending_behind_an_answer _ _ _ Done). apply ready_behind_an_answer; [exact Done | exact IH].
+Qed.
+
+Lemma the_last_call : forall why asked, going 0 why asked -> over (go_through why asked).
+Proof.
+  intros why asked Going. induction Going as [|there n Enough Free|there rest Done Going IH]; [exact I | lia|].
+  cbn [go_through]. destruct (a_call_reads_an_answer why there Done) as [old ->].
+  destruct (go_through why rest); exact IH.
+Qed.
+
+Lemma more_answers_do_no_harm : forall k m why asked, k <= m -> going k why asked -> going m why asked.
+Proof.
+  intros k m why asked More Going. induction Going as [|there n Enough Free|there rest Done Going IH].
+  - apply Nothing_to_ask.
+  - apply One_to_answer; [lia | exact Free].
+  - apply One_answered; [exact Done | exact IH].
+Qed.
+
+Lemma an_event_lets_every_question_go_on : forall asked, in_order asked -> going (length asked) Event asked.
+Proof.
+  intros asked Order. induction Order as [|there n|there rest Done Order IH]; cbn [length].
+  - apply Nothing_to_ask.
+  - apply One_to_answer; [rewrite repeat_length; lia | left; reflexivity].
+  - apply One_answered; [exact Done|]. apply (more_answers_do_no_harm (length rest)); [lia | exact IH].
+Qed.
+
+Lemma an_answer_for_each_ends_it :
+  forall (answers : list answer) now, ready (length answers) now ->
+    over (questioned (flat_map (fun its => [The_worker_passes; The_last_attempt_ends (Answered its)]) answers
+      ++ [The_worker_passes]) now).
+Proof.
+  unfold questioned. intros answers. induction answers as [|its answers IH]; intros now Ready.
+  - cbn [flat_map app fold_left]. destruct now as [asked [why|] | asked | asked why]; [|destruct Ready|exact I|exact I].
+    apply the_last_call. exact Ready.
+  - cbn [flat_map app fold_left]. apply IH.
+    destruct now as [asked [why|] | asked | asked why]; [|destruct Ready|exact I|exact I].
+    apply one_call_and_one_answer. exact Ready.
+Qed.
+
+Lemma what_is_over_stays : forall what now, over now -> questioned what now = now.
+Proof.
+  intros what now Over. unfold questioned. induction what as [|w ws IH]; [reflexivity|]. cbn [fold_left].
+  destruct now as [asked next | asked | asked why]; [destruct Over | exact IH | exact IH].
+Qed.
+
+Lemma no_question_is_dropped :
+  forall what now, length (questions (questioned what now)) = length (questions now).
+Proof.
+  unfold questioned. intros what. induction what as [|w ws IH]; intros now; [reflexivity|]. cbn [fold_left]. rewrite IH.
+  destruct now as [asked next | asked | asked why]; [|reflexivity|reflexivity].
+  destruct w as [| |how]; cbn [go_on questions]; [reflexivity | | apply length_map].
+  destruct next as [why|]; [|reflexivity]. induction asked as [|there rest Rest]; [reflexivity|].
+  cbn [go_through]. destruct (call pending why there) as [[there' again] stands].
+  destruct stands; try reflexivity. rewrite questions_behind_an_answer. cbn [length]. rewrite Rest. reflexivity.
+Qed.
+
+(** Whatever happened to these questions before: after one event the payout needs
+    an answer for each of them, and no other event. An appraiser that takes over
+    was not asked anything yet, and its start is an event. *)
+Theorem one_event_and_an_answer_for_each_question_end_a_payout :
+  forall what next (answers : list answer),
+    over (questioned
+      (Something_happens :: flat_map (fun its => [The_worker_passes; The_last_attempt_ends (Answered its)]) answers
+        ++ [The_worker_passes])
+      (questioned what (Asking (repeat [] (length answers)) next))).
+Proof.
+  intros what next answers.
+  pose proof (every_history_keeps_the_order what (Asking (repeat [] (length answers)) next)
+    (from_the_start (length answers))) as Order.
+  pose proof (no_question_is_dropped what (Asking (repeat [] (length answers)) next)) as Size.
+  cbn [questions] in Size. rewrite repeat_length in Size.
+  destruct (questioned what (Asking (repeat [] (length answers)) next)) as [asked after | asked | asked why].
+  - change (over (questioned (flat_map (fun its => [The_worker_passes; The_last_attempt_ends (Answered its)]) answers
+      ++ [The_worker_passes]) (Asking asked (Call Event)))).
+    apply an_answer_for_each_ends_it. cbn [ready questions] in *. rewrite <- Size.
+    apply an_event_lets_every_question_go_on. exact Order.
+  - rewrite what_is_over_stays; exact I.
+  - rewrite what_is_over_stays; exact I.
+Qed.
+
+(** ---- A payout whose lane is down ---- *)
+
+(** How often its questions were asked. One that nobody was asked yet counts as
+    asked once: its first asking is free. *)
+Definition askings (asked : list (list standing)) : nat :=
+  list_sum (map (fun there => Nat.max 1 (length there)) asked).
+Definition kept_event (next : next_call) : nat :=
+  match next with Call Event => 1 | Call Pulse | Wait_for_an_event => 0 end.
+Definition event_of (now : questioning) : nat :=
+  match now with Asking _ next => kept_event next | All_answered _ | One_refused _ _ => 0 end.
+
+Lemma one_more_question : forall there rest, askings (there :: rest) = Nat.max 1 (length there) + askings rest.
+Proof. reflexivity. Qed.
+
+Lemma nobody_asked_counts_once : forall n, askings (repeat [] n) = n.
+Proof.
+  intros n. induction n as [|n IH]; [reflexivity|]. cbn [repeat]. rewrite one_more_question, IH. reflexivity.
+Qed.
+
+Lemma one_call_asks_again_at_most_once :
+  forall why asked,
+    askings (questions (go_through why asked)) + event_of (go_through why asked)
+    <= askings asked + kept_event (Call why).
+Proof.
+  intros why asked. induction asked as [|there rest IH]; [cbn; lia|].
+  cbn [go_through]. destruct there as [|x xs _] using rev_ind.
+  - rewrite the_first_call. cbn [after_call questions event_of]. rewrite !one_more_question. cbn [length]. lia.
+  - rewrite a_later_call. destruct x as [its | its | its | its].
+    + rewrite questions_behind_an_answer.
+      replace (event_of (behind_an_answer (xs ++ [Answered its]) (go_through why rest)))
+        with (event_of (go_through why rest)) by (destruct (go_through why rest); reflexivity).
+      rewrite !one_more_question. lia.
+    + cbn [questions event_of]. lia.
+    + destruct why; cbn [after_call questions event_of kept_event]; rewrite !one_more_question, ?length_app;
+        cbn [length]; lia.
+    + cbn [after_call questions event_of]. lia.
+Qed.
+
+Lemma an_ending_asks_nothing : forall (how : standing) asked, askings (map (ended how) asked) = askings asked.
+Proof.
+  intros how asked. unfold askings. rewrite map_map. f_equal. apply map_ext. intros there.
+  destruct there as [|x xs _] using rev_ind; [reflexivity|]. rewrite ended_last, !length_app. reflexivity.
+Qed.
+
+(** A lane that loses every judgment is asked each question at most once, and one
+    of them again for each thing that happens. It does not matter how often the
+    worker passes. *)
+Theorem a_payout_asks_again_once_for_each_event :
+  forall what next n,
+    askings (questions (questioned what (Asking (repeat [] n) next))) <= n + kept_event next + events what.
+Proof.
+  intros what next n.
+  enough (H : forall now, askings (questions (questioned what now)) + event_of (questioned what now)
+      <= askings (questions now) + event_of now + events what).
+  { specialize (H (Asking (repeat [] n) next)). cbn [questions event_of] in H.
+    rewrite nobody_asked_counts_once in H. lia. }
+  unfold questioned. induction what as [|w ws IH]; intros now; cbn [fold_left]; [cbn [events]; lia|].
+  specialize (IH (go_on now w)).
+  enough (Step : askings (questions (go_on now w)) + event_of (go_on now w)
+      <= askings (questions now) + event_of now + events [w]).
+  { assert (E : events (w :: ws) = events [w] + events ws) by (destruct w; cbn [events]; lia). lia. }
+  destruct now as [asked after | asked | asked why]; [|cbn [go_on questions event_of]; lia|cbn [go_on questions event_of]; lia].
+  destruct w as [| |how]; cbn [go_on].
+  - destruct after as [[|]|]; cbn [woken questions event_of kept_event events]; lia.
+  - destruct after as [why|]; [|cbn [questions event_of events]; lia].
+    pose proof (one_call_asks_again_at_most_once why asked). cbn [questions event_of events] in *. lia.
+  - cbn [questions event_of events]. rewrite an_ending_asks_nothing. lia.
+Qed.
+
+End One_payout.
+
+(** An id that does not name the appraiser. The new one finds the attempts of the
+    old one, and nobody can tell it how they ended. One event asks one question
+    again, and the payout waits for another event at the next one. *)
+Example attempts_of_another_appraiser_cost_an_event_each :
+  questioned (answer := nat) (refusal := nat) (loss := nat) (delay := unit) tt
+    [Something_happens; The_worker_passes; The_last_attempt_ends (Answered 3); The_worker_passes; The_worker_passes]
+    (Asking [[Lost 7]; [Lost 7]] Wait_for_an_event)
+  = Asking [[Lost 7; Answered 3]; [Lost 7]] Wait_for_an_event.
+Proof. reflexivity. Qed.
 
 (** ---- What the ledger says about one Goal ---- *)
 

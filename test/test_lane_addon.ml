@@ -2205,6 +2205,7 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
   let call handle = Lane_addon_tool_call.call_exported_tool ~config ~access ~reserved:[] ~export:handle ~arguments:(`Assoc []) in
   let unrelated_owner = Lane_addon_tool_export.create_owner
       ~installation_id:(Lane_addon_tool_export.installation_id handle.owner)
+      ~package_id:(Lane_addon_tool_export.package_id handle.owner)
       ~instance_id:handle.instance_id in
   let unrelated = Lane_addon_tool_export.create ~owner:unrelated_owner ~tool:handle.tool in
   check bool "equal ids and Tool objects cannot substitute a worker start" false

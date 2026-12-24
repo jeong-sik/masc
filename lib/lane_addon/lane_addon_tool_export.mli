@@ -1,12 +1,14 @@
 (** Frozen worker generation and schema. Values own no worker resources;
     invocation still revalidates the live connection, schema and caller access. *)
 type owner
-val create_owner : installation_id:string -> instance_id:string -> owner
+val create_owner : installation_id:string -> package_id:string -> instance_id:string -> owner
 (** Fresh identity for one host worker start, shared by its created/ready
     connection wrappers. Equal instance strings do not make equal owners.
     [installation_id] is the id the worker is started with: its
-    declaration's, or its instance's for one attached by hand. *)
+    declaration's, or its instance's for one attached by hand. [package_id]
+    is the package it runs. *)
 val installation_id : owner -> string
+val package_id : owner -> string
 val equal_owner : owner -> owner -> bool
 val configured_owner :
   owner:owner -> observation_effect:(string -> Lane_addon_call_context.observation_effect) ->

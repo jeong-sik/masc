@@ -151,7 +151,7 @@ let addon_tool () =
   | Ok tool -> tool | Error detail -> fail detail
 
 let addon_owner () =
-  Lane_addon_tool_export.create_owner ~installation_id:"fixture"
+  Lane_addon_tool_export.create_owner ~installation_id:"fixture" ~package_id:"fixture"
     ~instance_id:"schema-reuse-owner"
 
 let test_addon_schema_lives_with_its_worker () =

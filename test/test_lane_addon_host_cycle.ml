@@ -575,10 +575,7 @@ let test_original_tool_destination_survives_replacement_and_reattachment () =
     let bind export = Lane_addon_tool_call.retain_tool_request_owner ~config ~access ~reserved:[] ~export
       ~scope:"original-consumer" ~request_id:"original-request" ~summary:`Null
       ~request:(`Assoc ["input",`String "original"]) in
-    let accepted = function
-      | Ok Lane_addon_tool_request_owner.This_installation -> ()
-      | Ok Lane_addon_tool_request_owner.Another_installation | Error _ ->
-        fail "the original installation lost its binding" in
+    let accepted = function Ok () -> () | Error _ -> fail "the original installation lost its binding" in
     accepted (bind original);
     let directory = Filename.concat root ".masc/config/lane-addons" in
     let source = Filename.concat directory "quiz.toml" in
@@ -594,9 +591,8 @@ sources=[]
       | None -> false);
     let replacement = Option.get (current ()) in
     (match bind replacement with
-     | Ok Lane_addon_tool_request_owner.Another_installation -> ()
-     | Ok Lane_addon_tool_request_owner.This_installation
-     | Error (Lane_addon_exports.Unavailable _ | Lane_addon_exports.Outcome_unknown _ | Lane_addon_exports.Host_refusal _) ->
+     | Error (Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected _)) -> ()
+     | Ok () | Error (Lane_addon_exports.Unavailable _ | Lane_addon_exports.Outcome_unknown _ | Lane_addon_exports.Host_refusal _) ->
        fail "a replacement installation claimed original request ownership");
     write source declaration;
     ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
@@ -606,8 +602,69 @@ sources=[]
     accepted (bind (Option.get (current ())));
     (match bind original with
      | Error (Lane_addon_exports.Unavailable _) -> ()
-     | Ok _ | Error (Lane_addon_exports.Outcome_unknown _ | Lane_addon_exports.Host_refusal _) -> fail "a stale worker handle retained authority");
+     | Ok () | Error (Lane_addon_exports.Outcome_unknown _ | Lane_addon_exports.Host_refusal _) -> fail "a stale worker handle retained authority");
     check int "binding never invokes a worker tool" 0 !calls)
+
+(* A payout asks all its questions through one runner. When another
+   installation takes over between two of them, the first one's runner asks
+   nobody else, and the next runner asks the new one under request IDs of its
+   own. *)
+let test_a_candle_runner_asks_only_the_appraiser_of_its_first_question () =
+  let module A = Candle_appraisal in
+  let module Intent = Candle_appraisal_intent in
+  Prompt_defaults.init ();
+  Prompt_registry.set_markdown_dir "../config/prompts";
+  let tool = Mcp_protocol.Mcp_types.tool_of_yojson (`Assoc [
+    "name", `String "candle_appraise"; "inputSchema", `Assoc ["type",`String "object"]]) |> unwrap in
+  let submitted = ref [] in
+  let reply id state = Ok { (Mcp_protocol.Mcp_types.tool_result_of_text state) with
+    structured_content = Some (`Assoc ["request_id", `String id; "state", `String state]) } in
+  let invoke arguments = match text "kind" arguments with
+    | "submit" ->
+      let request = member "request" arguments in
+      submitted := !submitted @ [request];
+      reply (text "request_id" request) "pending"
+    | _ ->
+      let id = text "request_id" arguments in
+      let held = List.exists (fun request -> String.equal id (text "request_id" request)) !submitted in
+      reply id (if held then "pending" else "absent") in
+  let identity : A.identity = {goal_id="goal";request_id="payout";verification_run_id="proof"} in
+  let question task_id = A.Relation {task_id;task_title="Connect the feature";
+    goal={title="Ship the connected feature";measure=Goal_measure_fixture.measure;procedure="tests"}} in
+  let ask (runner : A.runner) task_id = match runner ~identity (question task_id) with
+    | Error (A.Transport_unavailable _) -> ()
+    | Ok _ | Error (A.Asked_again _ | A.Invalid_response _ | A.Execution_rejected _ | A.Judgment_refused _) ->
+      fail "a question without an answer waits" in
+  let id_at installation task_id ~prompt =
+    let appraiser = {Intent.installation;package="quiz-package"} in
+    Intent.request_id (Intent.attempt (Intent.question ~appraiser ~identity ~prompt (question task_id) |> unwrap) 0) in
+  with_installation ~manifest:(manifest ^ "[world.tools]\nexport=[\"candle_appraise\"]\n") ~exported_tool:(tool,invoke)
+    (fun clock config _worker _state root ->
+      let directory = Filename.concat root ".masc/config/lane-addons" in
+      let attached installation = await clock (fun () ->
+        match (Lane_addon_exports.tool_export_snapshot ~config
+          ~access:Lane_addon_sources.Operator_configuration ~reserved:[]).exports with
+        | [export] -> String.equal installation (Lane_addon_tool_export.installation_id export.owner)
+        | _ -> false) in
+      let runner () = Server_candle_appraiser.run ~config Candle_payout_laws.Event in
+      attached "quiz";
+      let first = runner () in
+      ask first "first-task";
+      write (Filename.concat directory "quiz.toml") {|id="replacement"
+run_id="quiz-world"
+manifest_path="../../package.toml"
+[binding]
+sources=[]
+|};
+      ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
+      attached "replacement";
+      ask first "second-task";
+      check int "the first runner asks no other appraiser" 1 (List.length !submitted);
+      ask (runner ()) "first-task";
+      check (list string) "each appraiser is asked under its own request ID"
+        (List.map2 (fun installation request -> id_at installation "first-task" ~prompt:(text "prompt" request))
+          ["quiz";"replacement"] !submitted)
+        (List.map (text "request_id") !submitted))
 
 let test_category_edit_preserves_original_export_and_worker () =
   let tool = Mcp_protocol.Mcp_types.tool_of_yojson (`Assoc ["name",`String "queue_question";
@@ -633,9 +690,8 @@ let test_category_edit_preserves_original_export_and_worker () =
         ~scope:"original-consumer" ~request_id:"original-request" ~summary:`Null
         ~request:(`Assoc ["input",`String "original"]) in
       let admit () = match bind ~reserved:[] with
-        | Ok Lane_addon_tool_request_owner.This_installation -> ()
-        | Ok Lane_addon_tool_request_owner.Another_installation | Error _ ->
-          fail "category edit revoked the original configured destination" in
+        | Ok () -> ()
+        | Error _ -> fail "category edit revoked the original configured destination" in
       let call () = match Lane_addon_tool_call.call_exported_tool ~config ~access ~reserved:[] ~export:original
           ~arguments:(`Assoc []) with
         | Ok reply -> check bool "the original handler still reaches its worker" false (reply.is_error=Some true)
@@ -692,9 +748,8 @@ let test_schema_key_order_edit_preserves_original_export_and_worker () =
       let admit () = match Lane_addon_tool_call.retain_tool_request_owner ~config ~access ~reserved:[] ~export:original
           ~scope:"original-consumer" ~request_id:"original-request" ~summary:`Null
           ~request:(`Assoc ["input",`String "original"]) with
-        | Ok Lane_addon_tool_request_owner.This_installation -> ()
-        | Ok Lane_addon_tool_request_owner.Another_installation | Error _ ->
-          fail "schema key order revoked the original configured destination" in
+        | Ok () -> ()
+        | Error _ -> fail "schema key order revoked the original configured destination" in
       let call () = match Lane_addon_tool_call.call_exported_tool ~config ~access ~reserved:[] ~export:original
           ~arguments:(`Assoc []) with
         | Ok reply -> check bool "the original handler still reaches its worker" false (reply.is_error=Some true)
@@ -2637,6 +2692,8 @@ let () =
         ; test_case "a declared count reaches the running worker" `Quick test_a_declared_count_reaches_the_running_worker
         ; test_case "original tool destination survives replacement and reattachment" `Quick
             test_original_tool_destination_survives_replacement_and_reattachment
+        ; test_case "a Candle runner asks only the appraiser of its first question" `Quick
+            test_a_candle_runner_asks_only_the_appraiser_of_its_first_question
         ; test_case "UI category edits preserve original workers and tool authority" `Quick
             test_category_edit_preserves_original_export_and_worker
         ; test_case "schema key order edits preserve original workers and tool authority" `Quick

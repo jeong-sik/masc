@@ -19,6 +19,7 @@ let intent =
   let grade = match Candle_grade.of_string "medium" with
     | Some grade -> grade | None -> fail "the fixture grade is invalid" in
   let question = Candle_appraisal_intent.question
+    ~appraiser:{Candle_appraisal_intent.installation="candle-appraiser";package="candle-appraiser"}
     ~identity:{Candle_appraisal.goal_id="goal-original";
       request_id="payout-original";verification_run_id="proof-original"}
     ~prompt:"Judge only the captured goal."
@@ -140,15 +141,16 @@ let deliver worker ~request_id final =
 (* The production consumer over that worker. *)
 let consumer (package : Lane_addon_types.package) worker ~base_path ~store ~installation_id ~slot_endings
     registry why ~identity request =
-  let retain ~request_id ~request = Lane_addon_tool_request_owner.hold ~store
+  let retain ~request_id ~request = Lane_addon_tool_request_owner.retain ~store
     ~scope:"candle-appraisals" ~request_id ~installation_id
     ~package_id:package.id ~tool:"candle_appraise" ~summary:`Null ~request
     |> Result.map_error (fun error -> Lane_addon_exports.Unavailable (Lane_addon_tool_request_owner.error_to_string error)) in
   let asked ~request_id_at =
     Lane_addon_tool_request_owner.load_chain ~store ~scope:"candle-appraisals" ~request_id_at
     |> Result.map List.length |> Result.map_error Lane_addon_tool_request_owner.error_to_string in
-  Server_candle_appraiser.For_testing.run ~registry ~base_path ~asked ~retain ~call:worker.port ~slot_endings
-    why ~identity request
+  Server_candle_appraiser.For_testing.run ~registry ~base_path
+    ~appraiser:{Candle_appraisal_intent.installation=installation_id;package=package.id} ~asked ~retain
+    ~call:worker.port ~slot_endings why ~identity request
 
 (* The production server consumer must recover the same disk-backed intent; only
    provider judgment is scripted. *)

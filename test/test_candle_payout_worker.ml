@@ -438,6 +438,38 @@ let test_policy_edit_releases_a_rejected_owner () =
     check int "rejected retry does not become a pulse loop" 2 !calls)
 ;;
 
+(* The appraiser goes away after the pass looked at it and before the call does.
+   What woke the worker still waits for the appraiser to be back. *)
+let test_an_event_outlives_an_appraiser_that_went_away () =
+  with_workspace @@ fun config ->
+  enable_candle config;
+  write_backlog config [make_task ~id:"task-away" (done_by "keeper-a" "2026-09-25T00:00:00Z")];
+  write_keeper config "keeper-a";
+  seed_payout config ~goal_id:"goal-away" ~linked_task_ids:["task-away"];
+  let calls = ref [] and available = ref true and goes_away = ref false in
+  let reject why ~identity:_ _ =
+    calls := why :: !calls;
+    Error (Candle_appraisal.Invalid_response "fixture rejects appraisal") in
+  Candle_status.install_appraiser_check (fun () ->
+    if !available then Ok () else Error "fixture appraiser went away");
+  Fun.protect ~finally:(fun () -> Candle_status.install_appraiser_check (fun () -> Ok ())) (fun () ->
+    Eio.Switch.run (fun sw ->
+      Candle_payout_worker.start ~appraise:reject ~sw ~config
+        ~appraiser_declaration_changed:(fun () -> if !goes_away then available := false; false) ();
+      idle ();
+      check int "the start is answered" 1 (List.length !calls);
+      goes_away := true;
+      Candle_payout_worker.wake ();
+      idle ();
+      check int "nobody is there to be asked" 1 (List.length !calls);
+      goes_away := false;
+      available := true;
+      Candle_payout_worker.pulse ();
+      idle ();
+      check bool "the next call is made for the event" true
+        (!calls = [Candle_payout_laws.Event;Candle_payout_laws.Event])))
+;;
+
 let test_retry_event_survives_temporarily_unpreparable_candidates () =
   with_workspace @@ fun config ->
   enable_candle config;
@@ -838,6 +870,8 @@ let () =
         ; test_case "inflight Task commit precedes candidate observation" `Quick
             test_inflight_task_commit_precedes_candidate_observation
         ; test_case "policy edit releases rejected payout owner" `Quick test_policy_edit_releases_a_rejected_owner
+        ; test_case "an event outlives an appraiser that went away" `Quick
+            test_an_event_outlives_an_appraiser_that_went_away
         ; test_case "retry event survives temporarily unpreparable candidates" `Quick
             test_retry_event_survives_temporarily_unpreparable_candidates
         ; test_case "a start while a worker runs is refused" `Quick test_a_start_while_a_worker_runs_is_refused

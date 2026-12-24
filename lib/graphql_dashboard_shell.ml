@@ -1,5 +1,6 @@
 module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
+module String_map = Set_util.StringMap
 
 type backlog =
   { tasks : Masc_domain.task list
@@ -71,6 +72,7 @@ let read_paths shell =
 
 type task_counts =
   { done_24h : int
+  ; done_24h_by_assignee : int String_map.t
   ; done_total : int
   ; in_progress : int
   ; claimed : int
@@ -81,6 +83,7 @@ type task_counts =
 
 let no_tasks =
   { done_24h = 0
+  ; done_24h_by_assignee = String_map.empty
   ; done_total = 0
   ; in_progress = 0
   ; claimed = 0
@@ -104,11 +107,17 @@ let count_tasks shell tasks =
       | AwaitingVerification _ ->
           { counts with awaiting_verification = counts.awaiting_verification + 1 }
       | Cancelled _ -> { counts with cancelled = counts.cancelled + 1 }
-      | Done { completed_at; _ } ->
-          { counts with
-            done_total = counts.done_total + 1
-          ; done_24h = (counts.done_24h + if completed_today completed_at then 1 else 0)
-          })
+      | Done { assignee; completed_at; _ } ->
+          let counts = { counts with done_total = counts.done_total + 1 } in
+          if completed_today completed_at then
+            { counts with
+              done_24h = counts.done_24h + 1
+            ; done_24h_by_assignee =
+                String_map.update assignee
+                  (fun count -> Some (1 + Option.value ~default:0 count))
+                  counts.done_24h_by_assignee
+            }
+          else counts)
     no_tasks tasks
 
 let oldest_rejection_at rejections =
@@ -271,6 +280,13 @@ let counts_typ () =
       ; required "configuredKeepers" (fun counts -> counts.configured_keepers)
       ]
 
+let assignee_tasks_typ () =
+  Schema.obj "DashboardShellAssigneeTasks"
+    ~fields:
+      [ required "assigneeName" Schema.string (fun (assignee, _) -> assignee)
+      ; required "done24h" Schema.int (fun (_, count) -> count)
+      ]
+
 let scorecard_typ () =
   let field name typ (read : scorecard -> _) = field name typ read in
   let tasks name (read : task_counts -> int) =
@@ -282,6 +298,12 @@ let scorecard_typ () =
   Schema.obj "DashboardShellScorecard"
     ~fields:
       [ tasks "tasksDone24h" (fun tasks -> tasks.done_24h)
+      ; field "tasksDone24hByAssignee"
+          (Schema.list (Schema.non_null (assignee_tasks_typ ())))
+          (fun card ->
+            Option.map
+              (fun tasks -> String_map.bindings tasks.done_24h_by_assignee)
+              card.tasks)
       ; tasks "tasksDoneTotal" (fun tasks -> tasks.done_total)
       ; tasks "tasksInProgress" (fun tasks -> tasks.in_progress)
       ; tasks "tasksClaimed" (fun tasks -> tasks.claimed)

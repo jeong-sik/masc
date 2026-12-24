@@ -575,6 +575,7 @@ let test_v25_data_pipeline_decoders () =
                   "status": { "project": "masc-mcp", "version": null },
                   "scorecard24h": {
                     "tasksDone24h": null,
+                    "tasksDone24hByAssignee": null,
                     "tasksDoneTotal": null,
                     "tasksInProgress": null,
                     "tasksClaimed": null,

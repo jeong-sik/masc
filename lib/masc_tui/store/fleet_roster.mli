@@ -61,6 +61,12 @@ val total_turns_24h : now_unix:float -> Fleet_state.t -> int option
     across keepers in the fleet with turn pulse data, or [None] when no keeper
     has pulse data yet. *)
 
+val tasks_done_24h_by : Fleet_state.t -> (string -> int) option
+(** How many Tasks a name finished in the last 24 hours, from the count behind
+    [scorecard_24h.tasks_done_24h]; 0 for a name that finished none. [None]
+    while the server has given no count. Each call builds the table, so a
+    screen keeps the answer for one draw. *)
+
 val selected_keeper_summary : Fleet_state.t -> Wire_keepers_roster.keeper_summary option
 val selected_company_keeper : Fleet_state.t -> Wire_keepers_roster.keeper_summary option
 (** Resolve the selected keeper across {!company_groups} regardless of

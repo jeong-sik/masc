@@ -329,7 +329,7 @@ let record_runtime_mcp_keeper_trajectory
   let masc_root = runtime_mcp_masc_root ~base_path in
   let safe_input, safe_output =
     Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ (fun () ->
-      ( Observability_redact.redact_json_value arguments
+      ( Observability_redact.redact_input_json arguments
       , Observability_redact.redact_preview ~max_len:4000 message ))
   in
   let turn = Option.value ~default:0 ctx.turn in

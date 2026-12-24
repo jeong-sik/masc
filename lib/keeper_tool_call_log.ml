@@ -1312,7 +1312,7 @@ let log_call
          can quote the payload's stderr); route evidence reads the masked
          object, which keeps its shape. *)
       let redacted_execution_evidence =
-        Option.map Observability_redact.redact_json_value execution_evidence
+        Option.map Observability_redact.redact_input_json execution_evidence
       in
       let execution_evidence_field =
         match redacted_execution_evidence with
@@ -1374,7 +1374,7 @@ let log_call
         | None -> []
       in
       let input_fields =
-        input |> Observability_redact.redact_json_value |> preview_input_strings
+        input |> Observability_redact.redact_input_json |> preview_input_strings
       in
       let safe_input = bound_input_json input_fields in
       let display = Keeper_mcp_view.observed_text ~recorded:output_text mcp_view in

@@ -45,6 +45,13 @@ let equals_form_secret_flags_redact () =
     logged
 ;;
 
+let a_script_word_is_read_as_a_command () =
+  Alcotest.(check string) "the script of a shell"
+    "bash -c tool --password [REDACTED] && run1"
+    (Exec_policy_log_sanitize.sanitize_parts
+       [ "bash"; "-c"; "tool --password abc123 && run1" ])
+;;
+
 let innocent_words_pass_through () =
   let logged =
     Exec_policy_log_sanitize.sanitize_parts [ "ls"; "-la"; "/tmp/scratch" ]
@@ -167,6 +174,8 @@ let () =
             equals_form_secret_flags_redact
         ; Alcotest.test_case "AWS assignments redact through typed commands" `Quick
             aws_assignments_redact_through_typed_commands
+        ; Alcotest.test_case "a script word is read as a command" `Quick
+            a_script_word_is_read_as_a_command
         ; Alcotest.test_case "innocent words pass through" `Quick
             innocent_words_pass_through
         ; Alcotest.test_case "URL userinfo is redacted whole" `Quick

@@ -280,7 +280,7 @@ let defer ?continuation_channel ~made_in ~config ~meta ~args run =
          arguments with credential patterns masked, as the tool-call ledger
          does; [run] has the arguments as the model sent them. *)
       let request =
-        { keeper_id; arguments = Observability_redact.redact_json_value args; origin; made_in }
+        { keeper_id; arguments = Observability_redact.redact_input_json args; origin; made_in }
       in
       (match
          Keeper_msg_async.submit

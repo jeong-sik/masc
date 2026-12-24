@@ -1751,6 +1751,68 @@ let test_plain_tool_commits_before_hook_returns ~success () =
         (List.length rows))
 ;;
 
+(* A failed call leaves its arguments in three records of the server: the tool
+   call log, the trajectory and the server log. *)
+let test_records_of_a_call_mask_the_secrets_of_its_command () =
+  with_temp_base_path @@ fun base_path ->
+  let module Calls = Masc.Keeper_tool_call_log in
+  Fun.protect
+    ~finally:(fun () ->
+      Masc.Keeper_execution_join.For_testing.clear ();
+      Calls.reset_for_testing ())
+    (fun () ->
+      Eio_main.run @@ fun env ->
+      Fs_compat.set_fs (Eio.Stdenv.fs env);
+      Time_compat.set_clock (Eio.Stdenv.clock env);
+      Calls.reset_for_testing ();
+      Calls.init ~base_path ();
+      let config = Masc.Workspace.default_config base_path in
+      let masc_root = Masc.Workspace.masc_dir config in
+      let keeper_name = "masked-records" and trace_id = "masked-trace" in
+      let trajectory_acc = Trajectory.create_accumulator ~masc_root ~keeper_name ~trace_id () in
+      let hooks = Masc.Keeper_hooks_agent_core.make_hooks
+          ~config
+          ~meta_ref:(ref (make_meta keeper_name))
+          ~turn_ctx_cell:(Calls.create_turn_ctx_cell ())
+          ~trace_id ~keeper_turn_id:1 ~trajectory_acc () in
+      let invocation = Agent_core.Tool_contract.Invocation.create
+          ~tool_use_id:"masked-call" ~turn:1
+          ~completion:Agent_core.Tool_contract.Continue_after_success
+          ~schedule:{ planned_index=0; batch_index=0; batch_size=1;
+                      execution_mode=Agent_core.Tool_contract.Serial } in
+      let input command = `Assoc [ "command", `String command; "timeout_sec", `Int 5 ] in
+      let since_seq = match Log.Ring.recent ~limit:1 () with
+        | entry :: _ -> entry.Log.Ring.seq | [] -> -1 in
+      ignore ((Option.get hooks.Agent_core.Hooks.post_tool_use)
+        (Agent_core.Hooks.PostToolUse {
+          invocation; tool_name="tool_execute"; input=input "tool --password fakepw1 && run1";
+          output=Error Agent_core.Types.{ message="exit 1"; recoverable=false; error_class=None };
+          result_bytes=6; duration_ms=1. }));
+      let masked = input "tool --password [REDACTED] && run1" in
+      let json = testable Yojson.Safe.pp Yojson.Safe.equal in
+      (match Calls.read_recent ~keeper_name () with
+       | Ok [ row ] -> check json "tool call log" masked (Yojson.Safe.Util.member "input" row)
+       | Ok rows -> failf "expected one row, got %d" (List.length rows)
+       | Error (Calls.Index_unavailable detail) -> fail detail);
+      (* The trajectory keeps its rows in memory until a flush. *)
+      (match Trajectory.finalize trajectory_acc Trajectory.Completed with
+       | Trajectory.Finalized _ -> ()
+       | Trajectory.Finalization_pending _ -> fail "the trajectory was not written");
+      (match Trajectory.read_entries ~masc_root ~keeper_name ~trace_id with
+       | [ entry ] ->
+         check json "trajectory" masked (Yojson.Safe.from_string entry.Trajectory.args_json)
+       | entries -> failf "expected one entry, got %d" (List.length entries));
+      let lines =
+        Log.Ring.recent ~limit:50 ~since_seq ()
+        |> List.map (fun (entry : Log.Ring.entry) -> entry.message)
+        |> List.filter (fun line -> String_util.contains_substring line "failed_params") in
+      check int "one line of the server log" 1 (List.length lines);
+      check bool "it names what ran" true
+        (List.exists (fun line -> String_util.contains_substring line "run1") lines);
+      check bool "it holds no password" false
+        (List.exists (fun line -> String_util.contains_substring line "fakepw1") lines))
+;;
+
 let test_projection_failure_keeps_execution_and_wire_outcomes_separate () =
   with_temp_base_path @@ fun base_path ->
   let module Log = Masc.Keeper_tool_call_log in
@@ -2762,6 +2824,8 @@ let () =
             test_codex_receipts_reach_live_and_cancelled_history
         ; test_case "official receipts hold and key by call id" `Quick
             test_official_receipts_hold_and_key_by_call_id
+        ; test_case "records of a call mask the secrets of its command" `Quick
+            test_records_of_a_call_mask_the_secrets_of_its_command
         ; test_case "interrupted hooks report only committed rows" `Quick
             test_codex_cancelled_hooks_only_report_committed_rows ] )
     ; ( "Skills block"

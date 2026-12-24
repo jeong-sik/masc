@@ -1129,7 +1129,7 @@ let test_record_runtime_mcp_keeper_tool_trace_logs_and_broadcasts () =
         ~arguments:
           (`Assoc
             [
-              ("cmd", `String "false");
+              ("cmd", `String "false --password fakepw1; run1");
               ("session_id", `String "session-explicit");
             ])
         ~message:"command exited 1"
@@ -1218,6 +1218,17 @@ let test_record_runtime_mcp_keeper_tool_trace_logs_and_broadcasts () =
                |> U.member "runtime_profile" with
          | `String _ | `Null -> true
          | _ -> false);
+      let masked = "false --password [REDACTED]; run1" in
+      check string "the log row masks what the command is given" masked
+        (row |> U.member "input" |> U.member "cmd" |> U.to_string);
+      check string "so does the trajectory" masked
+        (trajectory_entry.Trajectory.args_json |> Yojson.Safe.from_string
+         |> U.member "cmd" |> U.to_string);
+      List.iter
+        (fun (what, json) ->
+           check bool (what ^ " holds no password") false
+             (String_util.contains_substring (Yojson.Safe.to_string json) "fakepw1"))
+        [ "the log row", row; "the trajectory row", trajectory_json ];
       check string "trajectory action tool" "tool_execute"
         (trajectory_json |> U.member "action_radius" |> U.member "tool_name"
          |> U.to_string);
@@ -1240,11 +1251,12 @@ let test_record_runtime_mcp_keeper_tool_trace_logs_and_broadcasts () =
         (sse_payload |> U.member "success" = `Null);
       check string "sse error text" "command exited 1"
         (sse_payload |> U.member "error_text" |> U.to_string);
-      check string "sse args structured input" "false"
+      check string "sse args structured input" masked
         (sse_payload |> U.member "tool_args" |> U.member "cmd" |> U.to_string);
       check string "sse result structured text" "command exited 1"
         (sse_payload |> U.member "tool_result" |> U.to_string);
-      check string "sse args preview includes input" {|{"cmd":"false","session_id":"session-explicit"}|}
+      check string "sse args preview includes input"
+        (Printf.sprintf {|{"cmd":"%s","session_id":"session-explicit"}|} masked)
         (sse_payload |> U.member "tool_args_preview" |> U.to_string);
       check string "sse output preview includes result" "command exited 1"
         (sse_payload |> U.member "tool_output_preview" |> U.to_string);

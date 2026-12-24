@@ -615,6 +615,10 @@ let handle_tool_execute_typed
            of closing over the turn's. *)
         let continue ~turn_sandbox_factory =
         let cmd = typed_input_command_text input in
+        (* For an answer that comes before the command is parsed. *)
+        let unparsed_cmd_for_log =
+          Observability_redact.redact_text cmd |> Command_secret_mask.redact_command
+        in
         let timeout_budget = typed_input_timeout_budget input in
         let timeout_sec = typed_input_timeout_sec input in
         let input = input_with_cwd cwd input in
@@ -773,7 +777,7 @@ let handle_tool_execute_typed
              ~effect_disposition:Tool_result.Proven_pre_effect
              (error_json
                 ~fields:
-                  ([ "typed", `Bool true; "cmd", `String cmd ]
+                  ([ "typed", `Bool true; "cmd", `String unparsed_cmd_for_log ]
                    (* No route was resolved, so the meta's declaration is all
                       there is to name. *)
                    @ execution_condition_fields ~sandbox_profile
@@ -847,7 +851,7 @@ let handle_tool_execute_typed
         match shell_ir_error with
         | Error (text, code) ->
           let fields =
-            [ "typed", `Bool true; "cmd", `String cmd; "code", `String code ]
+            [ "typed", `Bool true; "cmd", `String unparsed_cmd_for_log; "code", `String code ]
             @ dispatched_model_location_fields ()
           in
           Keeper_tool_execution.failure

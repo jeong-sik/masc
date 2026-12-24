@@ -11,6 +11,8 @@ let sanitize_parts parts =
           |> Url_userinfo.redact_text
           |> Secret_patterns.redact_inline_secret_assignment
           |> Secret_patterns.redact_text
+          (* A word can be a whole command: the script of [sh -c]. *)
+          |> Command_secret_mask.redact_command
       in
       let next_sensitive =
         List.mem (String.lowercase_ascii part) Secret_patterns.sensitive_cli_flags

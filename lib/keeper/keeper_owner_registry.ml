@@ -1277,6 +1277,11 @@ let batch_operations ~base_path ~keeper_name operation_id =
     Keeper_owner.batch_operations owner operation_id)
 ;;
 
+let last_answered_before ~base_path ~keeper_name operation_id =
+  with_owner_command ~base_path ~keeper_name (fun owner ->
+    Keeper_owner.last_answered_before owner operation_id)
+;;
+
 let exact_operation ~base_path ~keeper_name operation_id =
   with_owner_command ~base_path ~keeper_name (fun owner ->
     Keeper_owner.exact_operation owner operation_id)

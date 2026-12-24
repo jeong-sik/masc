@@ -162,6 +162,42 @@ let tag ~index ~total entry =
     Log.Keeper.warn "keeper context prompt %s did not render: %s" key detail;
     key ^ ": " ^ detail
 
+(* The other failures end a turn without an answer, so the history holds no
+   reply that could be taken as sent. *)
+let undelivered_reply (operation : Keeper_chat_operation.t) =
+  match operation.state with
+  | Queued | Running _ | Succeeded _ | Cancelled _
+  | Failed
+      { failure =
+          { kind =
+              ( Interrupted_by_restart | Turn_cancelled | Turn_exception | Store_unavailable
+              | No_queued_operation | Invalid_input | Turn_invariant )
+          ; _
+          }
+      ; _
+      } -> None
+  | Failed { failure = { kind = Delivery_failed; detail; _ }; _ } ->
+    let reply_to =
+      match Keeper_chat_operation_payload.source_of_json operation.source with
+      | Ok source -> source.continuation_channel
+      | Error reason -> Channel.Unrouted { reason }
+    in
+    let key = Prompt_names.keeper_context_undelivered_reply in
+    let line =
+      match
+        Prompt_registry.render_prompt_template key
+          [ "received_at", Masc_domain.iso8601_of_unix_seconds operation.created_at
+          ; "reply_to", reply_value reply_to
+          ; "reason", detail
+          ]
+      with
+      | Ok text -> String.trim text
+      | Error problem ->
+        Log.Keeper.warn "keeper context prompt %s did not render: %s" key problem;
+        key ^ ": " ^ problem
+    in
+    Some (Host_note line)
+
 (* The tag and quoted lines open the input, each a host line that opens
    with the turn's marker. A quoted line carries a writer's words after its
    host prefix and stays one line. A text block that opens the input

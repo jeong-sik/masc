@@ -1184,6 +1184,7 @@ let test_a_channel_name_cannot_open_a_host_line () =
          in
          match
            Server_routes_http_keeper_stream.For_testing.connector_turn_input
+             ~undelivered_reply:None
              ~base_path
              ~clock:(Eio.Stdenv.clock env)
              ~keeper_name
@@ -1327,6 +1328,7 @@ let test_the_operation_prompt_carries_the_quote () =
     in
     match
       Server_routes_http_keeper_stream.For_testing.connector_turn_input
+        ~undelivered_reply:None
         ~base_path
         ~clock:(Eio.Stdenv.clock env)
         ~keeper_name
@@ -1378,6 +1380,91 @@ let test_the_operation_prompt_carries_the_quote () =
       check (option string) "the operation carries the same quote for its user row"
         (Some row)
         (Option.map (fun (quote : Store.passive_quote) -> quote.through_row_id) quote))
+;;
+
+(* The answer of an earlier operation that a review held, as the store reads
+   it back, and what the next input says about it. *)
+let answered_operation ~state =
+  { Keeper_chat_operation.operation_id =
+      ok (Keeper_chat_operation.Operation_id.of_string "kmsg-earlier-answer")
+  ; batch_membership = None
+  ; admission_digest = ""
+  ; execution_digest = ""
+  ; sequence = 1L
+  ; source = discord_source_json ~trigger_message_id:"150" ()
+  ; input = None
+  ; state
+  ; created_at = 1_765_999_000.
+  }
+;;
+
+let failed_answer kind =
+  answered_operation
+    ~state:
+      (Keeper_chat_operation.Failed
+         { completed_at = 1_765_999_030.
+         ; failure =
+             { kind; detail = "its review blocked it"; issue = None; outcome_ref = Some "turn" }
+         })
+;;
+
+let test_the_next_input_says_the_last_reply_was_not_delivered () =
+  let note operation =
+    Option.map Entry.quoted_text (Entry.undelivered_reply operation)
+  in
+  List.iter
+    (fun kind ->
+       check bool (Keeper_chat_operation.failure_kind_to_string kind)
+         (kind = Keeper_chat_operation.Delivery_failed)
+         (Option.is_some (note (failed_answer kind))))
+    Keeper_chat_operation.all_failure_kinds;
+  check (option string) "a delivered reply adds no line" None
+    (note
+       (answered_operation
+          ~state:
+            (Keeper_chat_operation.Succeeded { completed_at = 1_765_999_030.; outcome_ref = "turn" })));
+  with_transcript "discord-undelivered-reply" (fun base_path ->
+    with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+    Adopted_workspace.with_adopted (Some base_path) @@ fun () ->
+    Eio_main.run @@ fun env ->
+    match
+      Server_routes_http_keeper_stream.For_testing.connector_turn_input
+        ~undelivered_reply:
+          (Entry.undelivered_reply (failed_answer Keeper_chat_operation.Delivery_failed))
+        ~base_path
+        ~clock:(Eio.Stdenv.clock env)
+        ~keeper_name
+        ~operation_id:(ok (Keeper_chat_operation.Operation_id.of_string "kmsg-after-held-reply"))
+        ~received_at:1_766_000_000.
+        ~source:(discord_source_json ~trigger_message_id:"200" ())
+        ~input:
+          (Masc.Keeper_chat_operation_payload.input_to_json
+             ~message:"did you answer me"
+             ~user_blocks:[]
+             ~turn_instructions:None
+             ~surface_context:None
+             ~attachments:[])
+    with
+    | Error detail -> fail detail
+    | Ok (prompt, _quote, _writers, marker) ->
+      let host = Masc.Keeper_input_marker.to_string marker ^ " " in
+      (match
+         List.filter
+           (Astring.String.is_infix ~affix:"[Earlier reply not delivered]")
+           (Masc.Keeper_line_break.lines prompt)
+       with
+       | [ line ] ->
+         check bool "the host wrote the line" true (String.starts_with ~prefix:host line);
+         List.iter
+           (fun (what, affix) ->
+              check bool what true (Astring.String.is_infix ~affix line))
+           [ "it names when the input came", "2025-12-17T19:16:40"
+           ; "it names where the reply went", "300000000000000001"
+           ; "it gives the recorded reason", "its review blocked it"
+           ]
+       | lines -> failf "expected one line about the earlier reply, got %d" (List.length lines));
+      check bool "the message closes its input" true
+        (String.ends_with ~suffix:"\ndid you answer me" prompt))
 ;;
 
 (* The reaction already present in the transcript uses the delivery identity
@@ -1474,6 +1561,8 @@ let () =
             test_unfinished_write_marks_new_context_unread
         ; test_case "the operation prompt carries the quote" `Quick
             test_the_operation_prompt_carries_the_quote
+        ; test_case "the next input says the last reply was not delivered" `Quick
+            test_the_next_input_says_the_last_reply_was_not_delivered
         ; test_case "a channel name cannot open a host line" `Quick
             test_a_channel_name_cannot_open_a_host_line
         ; test_case "no passive rows" `Quick

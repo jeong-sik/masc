@@ -69,6 +69,13 @@ val speaker_writer :
       names that account.
     - An agent session is [Unknown_writer]. A Keeper is [Keeper_row]. *)
 
+val undelivered_reply : Keeper_chat_operation.t -> quoted option
+(** The line that tells the Keeper that the answer of this operation is
+    recorded as not delivered, with the recorded reason. [None] unless the
+    operation failed with [Delivery_failed]: the turn's history then holds an
+    answer as if it had been sent. The line names the operation as the input's
+    own tag did, by when it was received and where its reply went. *)
+
 val writers : t list -> Outside_text_writer.identity list
 (** Everyone whose words the inputs carry: each input's writer, then the
     writers of its quoted lines, through {!Outside_text_laws.entry_writers}

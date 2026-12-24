@@ -421,6 +421,48 @@ let test_classified_failure_reopens_with_its_batch () =
       (List.map stored (store_ok (Store.list_failed reopened))))
 ;;
 
+(* The next turn asks which reply was written last. A turn that ended without
+   one is passed over, and so is an operation admitted later, even when it
+   ran first. *)
+let test_the_last_answered_operation_is_the_one_before () =
+  with_store "last-answered" @@ fun _path store ->
+  let submit name ~now =
+    ignore (store_ok (Store.submit store ~now ~operation_id:(id name)
+      ~source:(source "same") ~input:(input name)))
+  in
+  let claim ~now = ignore (store_ok (Store.claim_next store ~now)) in
+  let fail_turn name ~now ~kind ~detail ~outcome_ref =
+    ignore (store_ok (Store.fail_running store ~now ~operation_id:(id name) ~kind ~detail ~outcome_ref))
+  in
+  let before name =
+    Option.map
+      (fun (operation : Operation.t) -> Id.to_string operation.operation_id, state operation)
+      (store_ok (Store.last_answered_before store ~operation_id:(id name)))
+  in
+  let found = option (pair string string) in
+  submit "answered" ~now:1.;
+  check found "nothing was answered before the first" None (before "answered");
+  claim ~now:2.;
+  submit "held" ~now:3.;
+  ignore (store_ok (Store.succeed_running store ~now:4. ~operation_id:(id "answered")
+    ~outcome_ref:"turn-1"));
+  check found "a delivered answer counts" (Some ("answered", "succeeded")) (before "held");
+  claim ~now:5.;
+  submit "crashed" ~now:6.;
+  submit "asking" ~now:7.;
+  submit "later" ~now:8.;
+  fail_turn "held" ~now:9. ~kind:Operation.Delivery_failed ~detail:"held by its review"
+    ~outcome_ref:(Some "turn-2");
+  claim ~now:10.;
+  fail_turn "crashed" ~now:11. ~kind:Operation.Turn_exception ~detail:"no answer" ~outcome_ref:None;
+  check found "the turn without an answer is passed over" (Some ("held", "failed")) (before "asking");
+  ignore (store_ok (Store.move_queued_to_end store ~now:12. ~operation_id:(id "asking")));
+  claim ~now:13.;
+  ignore (store_ok (Store.succeed_running store ~now:14. ~operation_id:(id "later")
+    ~outcome_ref:"turn-3"));
+  check found "an operation admitted later does not count" (Some ("held", "failed")) (before "asking")
+;;
+
 let test_unknown_failure_issue_is_refused () =
   with_store "unknown-issue" @@ fun path store ->
   let operation_id = id "unknown-issue" in
@@ -1301,6 +1343,8 @@ let () =
             test_commit_failure_and_uncertain_readback
         ; test_case "classified failure survives batch settlement and restart" `Quick
             test_classified_failure_reopens_with_its_batch
+        ; test_case "the last answered operation is the one before" `Quick
+            test_the_last_answered_operation_is_the_one_before
         ; test_case "unknown failure issues are refused" `Quick
             test_unknown_failure_issue_is_refused
         ; test_case "terminal SQL immutability" `Quick test_terminal_row_is_sql_immutable

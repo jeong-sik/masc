@@ -743,6 +743,11 @@ val await_operation_stop : pending_stop -> (operation_stop, error) result
     cancellation before starting another child, even if the caller leaves. *)
 
 val batch_operations : t -> Chat_operation.Operation_id.t -> (Chat_operation.t list, error) result
+
+val last_answered_before :
+  t -> Chat_operation.Operation_id.t -> (Chat_operation.t option, error) result
+(** {!Keeper_chat_operation_store.last_answered_before}. *)
+
 val claim_next_operation : t -> (Chat_operation.t option, error) result
 (** Manual claim on a free Owner. When a child holds the slot only that
     chat executor's [claim] callback can take the next operation. *)

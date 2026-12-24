@@ -351,10 +351,26 @@ jobs:
             --allow-skip MultiChannelWebReceiverTests.test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm
           "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_receiver_version.py
 
+  # `targeted-ocaml` is not required and can take over an hour, and a restack
+  # starts two runs for one head (see the note above `jobs`). The second of the
+  # two leaves the suites to the first (task-5834): this job then selects
+  # nothing and names the first run in its summary. It does so only when the
+  # first run checks out the same merge commit and has not ended or ended in
+  # success (scripts/ci/pr_first_run.py). The required jobs run in every run.
+  #
+  # The decision is made once, when this job runs. If the first run fails or is
+  # cancelled after that, the second does not start the tests: the failed or
+  # cancelled check stays on the head. Re-run the first run's failed jobs, or
+  # all jobs of the second run: a re-run selects its suites without looking for
+  # another run.
   select-ocaml-suites:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      # Lists this workflow's runs of the same head.
+      actions: read
     outputs:
       suites: ${{ steps.select.outputs.suites }}
     steps:
@@ -364,6 +380,9 @@ jobs:
           persist-credentials: false
       - name: Select OCaml suites affected by the pull request
         id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         shell: bash
         run: |
           set -euo pipefail
@@ -371,6 +390,22 @@ jobs:
           # a stack member. Select against the same tree the test job runs.
           suites="$(git diff --name-only --no-renames -z HEAD^1 HEAD \
             | python3 scripts/ci/pr_targeted_suites.py)"
+          # Leave the suites to the first run of this merge commit, if it stands
+          # (see the note above this job). A list that cannot be read is no
+          # reason to skip a test, so this run then tests too.
+          if [ -n "$suites" ] && [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
+            runs="$RUNNER_TEMP/runs-of-this-head.json"
+            if gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pr-type-check.yml/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" > "$runs" \
+              && first="$(python3 scripts/ci/pr_first_run.py --merge "$GITHUB_SHA" --run-number "$GITHUB_RUN_NUMBER" < "$runs")"; then
+              if [ -n "$first" ]; then
+                echo "::notice title=OCaml suites run in another run::$first tests the same merge commit $GITHUB_SHA"
+                printf 'The OCaml suites of merge commit `%s` run in %s, not here.\n' "$GITHUB_SHA" "$first" >> "$GITHUB_STEP_SUMMARY"
+                suites=""
+              fi
+            else
+              echo "::warning::could not tell whether another run tests this merge commit; testing it here"
+            fi
+          fi
           printf 'suites=%s\n' "$suites" >> "$GITHUB_OUTPUT"
 
   targeted-ocaml:

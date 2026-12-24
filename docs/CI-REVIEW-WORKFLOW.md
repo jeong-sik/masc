@@ -106,6 +106,9 @@ when that coverage is needed; it does not grant merge permission.
 
 `test.yml` runs on explicit dispatch and as the optional `targeted-ocaml` job of
 `pr-type-check.yml`, which passes the suites a pull request's changes select.
+When a restack starts two runs for one merge commit, the first runs those
+suites. The second shows `targeted-ocaml` skipped, and the summary of its
+`select-ocaml-suites` job links the first run.
 An empty `suite` runs the full root `@runtest`; named suites run on the targeted
 path. Both paths install the native media tools, the presentation verification
 inputs and pnpm. Only targeted runs install the Codex CLI: in run 50627606397 a

@@ -570,6 +570,36 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
     (delta |> member "effectiveMetaError" |> member "terminalReason" |> to_string);
   Alcotest.(check string) "delta persistedMeta.name" "delta"
     (delta |> member "persistedMeta" |> member "name" |> to_string);
+  (* One Keeper read by its name or its id gives the row the roster gives,
+     whether it has started ([alpha]) or is only declared ([gamma]). *)
+  List.iter
+    (fun name ->
+      let named =
+        exec_ok ~config ~authz_state ~observer_instance_id:"inst-test.42"
+          ~variables_json:(`Assoc [ ("name", `String name) ])
+          query
+      in
+      Alcotest.(check (list string)) (name ^ " read by name")
+        [ Yojson.Safe.to_string (find_row name) ]
+        (named |> member "data" |> member "keepers" |> observations
+         |> List.map Yojson.Safe.to_string);
+      let id =
+        match Keeper_id.Keeper_name.of_string name with
+        | Ok keeper -> Graphql_node_ref.encode (Graphql_node_ref.Keeper keeper)
+        | Error reason -> Alcotest.fail reason
+      in
+      let node =
+        exec_ok ~config ~authz_state
+          ~variables_json:(`Assoc [ ("id", `String id) ])
+          {|query Q($id: ID!) {
+              node(id: $id) { ... on Keeper { observation { __typename } } }
+            }|}
+      in
+      Alcotest.(check string) (name ^ " read by id")
+        (find_row name |> member "__typename" |> to_string)
+        (node |> member "data" |> member "node" |> member "observation"
+         |> member "__typename" |> to_string))
+    [ "alpha"; "gamma" ];
   (* Worker session AND Admin PAT receive roster + ownership, NEVER Candle data. *)
   let worker =
     { (Masc_test_deps.operator_caller ()) with

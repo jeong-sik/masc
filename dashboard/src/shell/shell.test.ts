@@ -2256,8 +2256,9 @@ describe('Proposal A+ Shell components', () => {
     expect(seenUrls.filter((u) => u === '/api/v1/operator/digest')).toHaveLength(1)
     // A digest that left something out is not a green answer.
     digest = { health: 'ok', read_errors: ['Keeper roster', 'approval queue'] }
+    const shownBefore = shellToasts.value.map((t) => t.id)
     await adminDigestCmd.run()
-    expect(shellToasts.value.some((t) => t.tone === 'warning' && t.message.includes('읽지 못한 항목 2건'))).toBe(true)
+    expect(shellToasts.value.filter((t) => !shownBefore.includes(t.id)).map((t) => t.tone)).toEqual(['warning'])
 
     // Player cannot access operator/digest, PATs, or refreshPendingHitl
     seenUrls.length = 0

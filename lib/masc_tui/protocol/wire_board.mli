@@ -4,8 +4,15 @@ open Masc_tui_core
 
 (** {1 Endpoint Builders} *)
 
+type board_sort = Board_posts_graphql_t.board_sort_order =
+  | Sort_hot
+  | Sort_trending
+  | Sort_recent
+  | Sort_updated
+  | Sort_discussed
+
 val board_list_path :
-  ?sort_by:string ->
+  ?sort_by:board_sort ->
   ?hearth:string ->
   ?signal_only:bool ->
   ?limit:int ->
@@ -168,13 +175,6 @@ type memory_board_ref = {
   post_id : string;
   comment_id : string option;
 }
-
-type board_sort =
-  | Sort_recent
-  | Sort_hot
-  | Sort_trending
-  | Sort_updated
-  | Sort_discussed
 
 val all_board_sorts : board_sort list
 val board_sort_of_string : string -> board_sort option

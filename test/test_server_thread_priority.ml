@@ -2,11 +2,14 @@ open Alcotest
 module Priority = Server_thread_priority
 
 external own_priority : unit -> (int * int) option = "masc_test_own_priority"
+external own_nice : unit -> int = "masc_test_own_nice"
 
 let print_own_flag = "--print-own-priority"
 let raise_flag = "--raise-and-print-own-priority"
 
-(* The priority the server gives its threads, xnu's BASEPRI_USER_INITIATED. *)
+(* The priority macOS gives an ordinary thread, xnu's BASEPRI_DEFAULT, and the
+   one the server gives its own, BASEPRI_USER_INITIATED. *)
+let ordinary_priority = 31
 let server_priority = 37
 
 let print_own () =
@@ -74,12 +77,33 @@ let of_a_thread () =
 
 let place = option (pair int int)
 
+let outcome_name = function
+  | Priority.Not_mac -> "Not_mac"
+  | Priority.Raised -> "Raised"
+  | Priority.Kept -> "Kept"
+  | Priority.Refused error -> "Refused: " ^ Unix.error_message error
+;;
+
+let place_name = function
+  | Some (priority, policy) -> Printf.sprintf "%d (policy %d)" priority policy
+  | None -> "not read"
+;;
+
 let test_every_later_thread_is_raised () =
+  let nice = own_nice () in
   let ordinary = own_priority () in
-  match Priority.raise_all () with
+  let outcome = Priority.raise_all () in
+  (* On a Mac two answers can pass, so the log says which one it was. *)
+  Printf.printf "nice %d, priority %s; raise_all: %s; priority %s\n%!" nice
+    (place_name ordinary) (outcome_name outcome)
+    (place_name (own_priority ()));
+  match outcome with
   | Priority.Refused error -> fail (Unix.error_message error)
   | Priority.Not_mac -> check place "nothing is read either" None ordinary
-  | Priority.Kept -> check place "the priority is the one it had" ordinary (own_priority ())
+  | Priority.Kept ->
+    check place "the priority is the one it had" ordinary (own_priority ());
+    check bool "only a process started with a priority of its own keeps it" true
+      (nice <> 0 || Option.map fst ordinary <> Some ordinary_priority)
   | Priority.Raised ->
     let raised = own_priority () in
     (match ordinary, raised with
@@ -108,7 +132,7 @@ let () =
   else if Array.exists (String.equal raise_flag) Sys.argv
   then raise_and_print_own ()
   else
-    run "server thread priority"
+    run ~verbose:true "server thread priority"
       [ ( "macOS"
         , [ test_case "every thread started later is raised" `Quick
               test_every_later_thread_is_raised

@@ -1,6 +1,7 @@
 #include <caml/alloc.h>
 #include <caml/memory.h>
 #include <caml/mlvalues.h>
+#include <sys/resource.h>
 #ifdef __APPLE__
 #include <mach/mach.h>
 #endif
@@ -26,4 +27,11 @@ CAMLprim value masc_test_own_priority(value unit)
 #else
   CAMLreturn(Val_none);
 #endif
+}
+
+/* Read without nice(2), which would set the value again. */
+CAMLprim value masc_test_own_nice(value unit)
+{
+  (void)unit;
+  return Val_int(getpriority(PRIO_PROCESS, 0));
 }

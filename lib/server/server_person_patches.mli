@@ -11,7 +11,7 @@
 (** The stored patches that parse, each with whose it is, whether the caller
     may save it back unchanged, the cables that would deliver nothing to
     their Keeper with the patch enabled and why
-    ({!Patchbay_runtime.undelivered_cables}, over the records in [trusted]),
+    ({!Patchbay_keeper_delivery.undelivered_cables}, over the records in [trusted]),
     its revision ({!Patchbay_patch_store.revision}) and its document; then
     the stored files that were refused, by id or file name and reason.
     [trusted] is the snapshot that judged the caller. *)

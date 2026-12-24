@@ -1985,7 +1985,7 @@ let run_heartbeat_loop
       (* The cycle is before its turn from here until the turn starts or the
          cycle ends without one. Set ahead of the yield: the wake that started
          this cycle is already consumed, and the Keeper's group reads this in
-         its place ([Patchbay_runtime.keeper_status]). *)
+         its place ([Patchbay_group_rosters.keeper_status]). *)
       Keeper_wake_flag.set registry_entry.cycle_before_turn true;
       (* Yield before each heartbeat cycle to prevent N keeper fibers
                from monopolizing the Eio scheduler during CPU-bound phases

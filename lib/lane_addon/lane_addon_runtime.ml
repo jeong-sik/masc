@@ -6408,7 +6408,7 @@ let configuration_event_packages m previous (current : configuration_reading) =
   List.filter (fun package_id -> match previous with
     | None -> true | Some before -> identity package_id before <> identity package_id current) candidates
 (* The patchbay rack also names the files the load refused
-   ([Graphql_patchbay.refused_addons] reads [snapshot.issues]), and a file
+   ([Graphql_patchbay_snapshot.refused_addons] reads [snapshot.issues]), and a file
    that does not parse names no package, so [configuration_event_packages]
    cannot see it. Reconciliation notices live in [reading.issues], not in the
    load's, and the rack does not show them. *)

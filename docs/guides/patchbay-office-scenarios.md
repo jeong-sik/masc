@@ -16,8 +16,8 @@
 | `group:G.out.check_passed` `check_failed` `check_stopped` `check_invalid` | G 의 검사 하나가 끝났다. 통과, 고치면 나아질 실패, 더 고쳐도 소용없는 멈춤, 판정이 아닌 끝(마지막 줄이 판정이 아니거나 한도를 넘김)이다. 검사를 시작한 Keeper 의 `keeper:K.out.check_*` 도 같이 울린다. 끊은 실행과 검사 상자가 실패한 실행은 울리지 않는다. | `keeper_check_run_record.ml` `ending`, `patchbay_producer.ml` `Check_finished` |
 | `…in.dispatch_one` | 구성원 한 명에게 바로 전한다. 쉬는 구성원이 먼저고, 없으면 바쁜 구성원, 그것도 없으면 멈춘 구성원이다. 같은 무리 안에서는 사건 id 로 한 명을 정한다. 그 사건을 이미 받은 구성원이 있으면 그 구성원에게 간다. 그룹은 사건을 쌓아 두지 않는다. | `patchbay_engine.ml` `recipients` |
 | `…in.route_owner` | 그 건의 담당자가 그룹에 있으면 담당자를 깨운다. 없으면 `dispatch_one` 처럼 한다. | `patchbay_engine.ml` |
-| `wake = "now"` `"at_tick"` `"carry"` | 세 값 모두 그 Keeper 의 큐에 한 줄을 넣는다. 즉시 깨운다. 다음 틱 경계에 깨운다. 깨우지 않고 다음 자율 턴이 읽게 둔다. | `patchbay_runtime.ml` `deliver_to_keeper` |
-| `wake = "steer"` | Add-on 의 이름 붙은 출력을 Keeper 한 명에게 바로 이을 때만 쓴다. `now` 처럼 넣고 깨우며, 돌고 있는 그 Keeper 의 턴은 다음 도구 경계에서 그 줄을 본다. | `patchbay_runtime.ml` `keeper_event_stimulus`, `keeper_arrived_stimuli.ml` |
+| `wake = "now"` `"at_tick"` `"carry"` | 세 값 모두 그 Keeper 의 큐에 한 줄을 넣는다. 즉시 깨운다. 다음 틱 경계에 깨운다. 깨우지 않고 다음 자율 턴이 읽게 둔다. | `patchbay_keeper_delivery.ml` `deliver_to_keeper` |
+| `wake = "steer"` | Add-on 의 이름 붙은 출력을 Keeper 한 명에게 바로 이을 때만 쓴다. `now` 처럼 넣고 깨우며, 돌고 있는 그 Keeper 의 턴은 다음 도구 경계에서 그 줄을 본다. | `patchbay_keeper_delivery.ml` `keeper_event_stimulus`, `keeper_arrived_stimuli.ml` |
 | 케이블 `gate`, Gate 유틸리티 | 사건이 올 때 조건을 한 번 읽는다. 맞으면 전하거나 넘긴다. 맞지 않으면 전하지 않고 통과 기록에 「조건이 닫혀 있음」 줄을 남긴다. 나중에 조건이 맞아도 다시 보내지 않는다. | `patchbay_engine.ml` `pass_cable`, `deliver_cable` |
 
 판정 권한은 시스템 LLM 에이전트나 사람 운영자(`SYSTEM_LLM_AGENT`, `HUMAN_OPERATOR`)다. 패치 안의 그룹이 아니다.
@@ -199,7 +199,7 @@ flowchart LR
 엔진 시험이 보지 못하는 것이다. 코드에서 읽은 것이고, 시험으로 확인하기 전까지 확인된 사실로 쓰지 않는다.
 
 - 반려가 작업을 낸 Keeper 의 큐에 이유와 함께 들어가 그 Keeper 를 깨우는 것은 판정을 처리하는 쪽(`completion_authority_wakeup.ml`)이다. 1절의 설명은 그 코드에서 읽었다.
-- 서버는 레지스트리에 없거나 돌지 않는 Keeper 를 멈춘 구성원으로 읽는다(`patchbay_runtime.ml` `keeper_status`). `dispatch_one` 은 쉬는 구성원도 바쁜 구성원도 없을 때만 멈춘 구성원을 고른다. 그 줄은 Keeper 를 다시 띄울 때까지 큐에서 기다린다.
+- 서버는 레지스트리에 없거나 돌지 않는 Keeper 를 멈춘 구성원으로 읽는다(`patchbay_group_rosters.ml` `keeper_status`). `dispatch_one` 은 쉬는 구성원도 바쁜 구성원도 없을 때만 멈춘 구성원을 고른다. 그 줄은 Keeper 를 다시 띄울 때까지 큐에서 기다린다.
 - 엔진은 `at_tick` 케이블마다 깨움 하나를 낸다. 시험으로 확인한 것은 여기까지다. 한 틱에 한 번으로 합쳐 깨우는지는 확인하지 못했다. 틱 길이는 `runtime.toml` 의 `heartbeat.turn_tick_sec` 가 정한다.
 - `carry` 줄이 받는 Keeper 의 큐에 들어가는 것은 `test/test_patchbay_runtime.ml` 이 본다. 다음 자율 턴이 그 줄을 읽는 것은 코드에서 읽었다(`keeper_world_observation.ml`, `keeper_unified_prompt.ml`). 실제 턴으로 보지는 않았다.
 - 깨어난 Keeper 가 실제로 일을 제출하는지는 Keeper 가 정한다. 패치는 깨울 뿐이다.

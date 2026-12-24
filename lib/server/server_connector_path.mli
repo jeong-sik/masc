@@ -5,7 +5,7 @@
 type refusal =
   | Writer_refused of Slack_turn_admission_laws.reason
   | No_connector_path of string
-      (** The Keeper's guest path is shut ({!Patchbay_runtime.connector_path_shut}).
+      (** The Keeper's guest path is shut ({!Patchbay_connector_gate.connector_path_shut}).
           The text is for the operator's log: what to turn on, or the patch and
           why. *)
   | Continuation_unread of string

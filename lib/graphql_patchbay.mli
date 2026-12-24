@@ -23,47 +23,6 @@
 
     Blocking filesystem work runs inside {!Domain_pool_ref.submit_io_or_inline}. *)
 
-type lane_cover_generator = {
-  is_available : unit -> bool;
-  generate :
-    base_path:string -> prompt:string -> (string * string, string) result;
-}
-
-val with_lane_cover_generator_for_test :
-  lane_cover_generator -> (unit -> 'a) -> 'a
-(** Temporarily override the process-level lane cover image generator while
-    executing a callback, restoring the previous override via [Fun.protect]. *)
-
-type group_goal_check =
-  | Group_goals_exist
-  | Group_goals_missing of string list
-  | Group_goals_unverifiable of Goal_store.unavailable
-
-val pending_patchbay_rows :
-  base_path:string ->
-  string ->
-  (Patchbay_passage.queued_row list, string) result
-(** The rows of the Keeper's queue a cable can have added, each with the
-    running turn that took it. [Error] when the queue was not read. The
-    patchbay's waiting counts and the server's cable line watch both read a
-    queue with it. *)
-
-val check_group_goals : config:Workspace_utils.config -> string list -> group_goal_check
-(** RFC keeper-group-is-a-config-file-that-names-its-goals D4, for every write
-    that stores a group's [goals]. [Group_goals_missing] lists the ids the Goal
-    store does not hold. [Group_goals_unverifiable] says the store could not be
-    read, so nothing can show the ids exist. A list that names no goal reads
-    nothing. *)
-
-val unknown_group_identities : string list -> string list
-(** RFC a-production-template-brings-qualified-desks-and-typed-checks D2, for
-    every write that stores a group's [[requires].identity]: the trimmed,
-    non-blank ids no [config/identity/<id>.toml] declares, sorted and each once.
-    [[]] means every id is declared. *)
-
-val unknown_group_identities_message : string list -> string
-(** The refusal a write gives for {!unknown_group_identities}. *)
-
 val make_fields :
   authorize_read:
     ('ctx ->

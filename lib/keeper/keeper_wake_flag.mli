@@ -1,6 +1,6 @@
 (** A heartbeat flag of a Keeper's registry entry that its patchbay lamp
     reads: [fiber_wakeup] and [cycle_before_turn]
-    ({!Patchbay_runtime.keeper_status}). Every write goes through this module.
+    ({!Patchbay_group_rosters.keeper_status}). Every write goes through this module.
     A write that changes the value tells each subscriber whose flag it was,
     so a lamp that moves with no other input is read again (RFC
     a-notice-names-the-read-that-changed §4.6, decision (가)). *)

@@ -102,7 +102,7 @@ the product.
 | [`patchbay_heard_at`](patchbay_heard_at/) | `lib/patchbay/patchbay_signal.ml` and `lib/patchbay/patchbay_engine.ml` |
 | [`turn_delivery`](turn_delivery/) | `lib/librarian/librarian_question_units.ml`, `librarian_unread.ml` and `librarian_store.ml` |
 | [`librarian_bottom`](librarian_bottom/) | `lib/librarian/librarian_bottom.ml` and `librarian_machine.ml` |
-| [`patchbay_loop`](patchbay_loop/) | `lib/patchbay/patchbay_loop.ml`; `lib/patchbay_runtime.ml` asks when a group's idle signal goes out and who queues the row of a due schedule; `lib/keeper/keeper_person_wake.ml` asks which rows open a turn on a person's Runtime; `lib/keeper/keeper_schedule_row.ml` asks which rows a schedule left |
+| [`patchbay_loop`](patchbay_loop/) | `lib/patchbay/patchbay_loop.ml`; `lib/patchbay_runtime.ml` asks when a group's idle signal goes out, and `lib/patchbay_kept_sources.ml` who queues the row of a due schedule; `lib/keeper/keeper_person_wake.ml` asks which rows open a turn on a person's Runtime; `lib/keeper/keeper_schedule_row.ml` asks which rows a schedule left |
 | [`board_attention`](board_attention/) | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` |
 | [`event_queue_transition`](event_queue_transition/) | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_state_wire.ml`, `lib/keeper_runtime/keeper_schedule_generation.ml`, `lib/keeper_runtime/keeper_verdict_receipt.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_verdict_history.ml`, `lib/keeper/keeper_schedule_input.ml`, `lib/keeper/keeper_reaction_ledger.ml`, `lib/keeper/keeper_event_queue_recovery.ml`, `lib/keeper/keeper_paused_work_transfer_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml`, `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml`, `lib/server/server_schedule_consumers.ml`, `lib/keeper/keeper_producer_route.ml` and `lib/keeper_runtime/keeper_verdict_input.ml` |
 | [`writer_observation`](writer_observation/) | `keeper_memory_observation.ml`, `librarian_archive.ml`, `keeper_memory_id_history.ml`, `memory_id_clset.ml`, `server_dashboard_http_keeper_memory_reads.ml`, `workspace_memory_inventory.ml`, `keeper_covered_point.ml`, `keeper_request_start.ml`, `keeper_turn_driver_try_provider.ml` |
@@ -1305,7 +1305,7 @@ and `Patchbay_heard_at_laws.heard_decide` says where the event is heard.
   goes by the patch that the host compared. Each cable that the result starts
   then has a pending id and leads where it led when the receipt settled. The
   code meets this condition with one reading. `walk_exits` in
-  [the runtime](../lib/patchbay_runtime.ml) reads the patches once and gives
+  [the routing pass](../lib/patchbay_routing.ml) reads the patches once and gives
   the host the patch and a `send` that routes by that reading.
   `publish_settled` in [the host](../lib/patchbay_walk_host.ml) compares the
   hash of that patch and calls that `send`.

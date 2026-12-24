@@ -1520,7 +1520,7 @@ streaming = true
                   }
                 in
                 let (_ : Patchbay_engine.dispatched_effect list) =
-                  Masc.Patchbay_runtime.emit_trigger ~config:cfg ~now:!now_sec_ref envelope
+                  Masc.Patchbay_routing.emit_trigger ~config:cfg ~now:!now_sec_ref envelope
                 in
                 ()
               in

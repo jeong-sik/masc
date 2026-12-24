@@ -1,7 +1,7 @@
 (** Tells patchbay readers when a group member's lamp or a cable's light
     changes (RFC a-notice-names-the-read-that-changed §3.8, server 1).
 
-    A lamp is what {!Patchbay_runtime.keeper_status} answers for a member:
+    A lamp is what {!Patchbay_group_rosters.keeper_status} answers for a member:
     idle, busy or stopped. It moves with the Keeper's registry entry (phase,
     lifecycle, turn), its shutdown fence and its event queue, and routing
     announces none of these. One worker per workspace reads every group's
@@ -9,7 +9,7 @@
     dataset when they differ from the lamps it last announced.
 
     A cable is lit while a turn that took a row the cable added runs
-    ({!Patchbay_runtime.cable_turns}). The Keeper at the end of a cable need
+    ({!Patchbay_keeper_delivery.cable_turns}). The Keeper at the end of a cable need
     not be in a group, and then no lamp says that its turn began. The turns
     of every Keeper are compared along with the lamps. A turn a schedule woke
     counts whether or not a cable wakes on that schedule's tick, so such a
@@ -19,7 +19,7 @@
     a lamp, and no input reports them. The worker hears their writes in the
     process instead ({!Keeper_wake_flag.subscribe}, RFC
     a-notice-names-the-read-that-changed §4.6, decision (가)). The members are the ones routing reads
-    ({!Patchbay_runtime.load_rosters}). Routing leaves out a Keeper whose
+    ({!Patchbay_group_rosters.load_rosters}). Routing leaves out a Keeper whose
     owner may not run it ({!Runtime_account_access.engine_keeper_admission});
     the patchbay read still shows that Keeper, and its lamp is not watched.
 
@@ -42,7 +42,7 @@ val follow_wake_flags :
 type lamps = {
   rosters : Patchbay_engine.group_roster list;
       (** Each group's members with their lamps. *)
-  cable_turns : (string * Patchbay_runtime.cable_turn) list;
+  cable_turns : (string * Patchbay_keeper_delivery.cable_turn) list;
       (** The running turns that took a row a cable can have added. *)
 }
 

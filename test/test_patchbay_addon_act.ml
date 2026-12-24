@@ -11,7 +11,7 @@ let () = Mirage_crypto_rng_unix.use_default ()
 
 let unwrap = function Ok value -> value | Error message -> fail message
 
-let emit ~config envelope = Patchbay_runtime.emit_trigger ~config envelope
+let emit ~config envelope = Patchbay_routing.emit_trigger ~config envelope
 let member = Yojson.Safe.Util.member
 let text key json = member key json |> Yojson.Safe.Util.to_string
 let write path bytes =
@@ -433,7 +433,7 @@ let test_a_completion_owed_while_no_patch_is_read_stays_owed () =
     check delivery "nothing is published while no patch is read" [] (told_reader config);
     Sys.remove patches;
     Sys.rename aside patches;
-    Patchbay_runtime.recover_sources ~config;
+    Patchbay_kept_sources.recover_sources ~config;
     await clock (fun () -> ledger config request_id = Confirmed);
     check delivery "the next maintenance tick publishes the completion"
       (completion ~task:"task-7") (told_reader config);

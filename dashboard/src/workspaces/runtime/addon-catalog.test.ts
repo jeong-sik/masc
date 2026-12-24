@@ -248,6 +248,53 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     resetAuthStateForTests()
   })
 
+  it('names the carried package instead of the folder that holds it', async () => {
+    const folder = '/ws/.masc/packages/camera-0.2.0-0123456789ab/lane.toml'
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons/package-catalog')) {
+        return jsonRes({
+          root: '/ws/.masc/packages',
+          entries: [
+            { kind: 'package', manifest_path: folder, id: 'camera', title: 'Camera', revision: '0.2.0', description: null, carried: 'camera' },
+          ],
+        })
+      }
+      if (isLaneAddonsRelayUrl(url)) {
+        return jsonRes(laneAddonsRelayData({
+          configuration: { directory: '/ws/.masc/lane-addons', complete: true, issues: [], declarations: [] },
+          instances: [],
+          rows: [],
+          coverage: [],
+        }))
+      }
+      if (url.startsWith('/api/v1/lane-addons/asks')) return jsonRes({ asks: [] })
+      if (url.startsWith('/api/v1/lane-addons/subscriptions')) return jsonRes({ revision: 'e'.repeat(64), subscriptions: [] })
+      if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) return jsonRes({ ok: false, error: 'not attached' }, 503)
+      return jsonRes({})
+    }) as typeof fetch
+
+    const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const browse = await vi.waitFor(() => {
+      const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === '패키지 탐색')
+      expect(button).toBeDefined()
+      return button!
+    })
+    await act(async () => { fireEvent.click(browse) })
+    const create = await vi.waitFor(() => {
+      const button = container.querySelector<HTMLButtonElement>('[data-testid="addon-catalog-create-declaration"]')
+      expect(button).not.toBeNull()
+      return button!
+    })
+    fireEvent.click(create)
+
+    const toml = container.querySelector<HTMLTextAreaElement>('[data-testid="addon-create-declaration-toml"]')!.value
+    expect(toml).toContain('package = "camera"')
+    expect(toml).toContain('operator_authority = true')
+    expect(toml).not.toContain('manifest_path')
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="내장 패키지"]')!.value).toBe('camera')
+  })
+
   it('prefills from catalog, preserves draft on 409/422 refusal, posts mode=create, toasts, closes, and selects new module', async () => {
     const manifestPath = '/ws/.masc/packages/alpha/lane.toml'
     const alphaPath = '/ws/.masc/lane-addons/alpha.toml'

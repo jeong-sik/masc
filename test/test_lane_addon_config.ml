@@ -526,6 +526,21 @@ let machine_host_manifests_differ_only_in_execution_and_state_argument () =
       (render { host with execution = container.execution; command = container.command }))
     ["dos-machine"; "msx-machine"]
 
+(* A manifest read by its path stands for the carried package with its id. The
+   container packages of the two machines share those ids, and no server
+   carries them. *)
+let a_manifest_stands_for_its_carried_package () =
+  let stands_for path = match Lane_addon_manifest.load ~path:(repo_file path) with
+    | Ok package -> Option.map Lane_addon_carried.name (Lane_addon_carried.same_package package)
+    | Error error -> fail (path ^ ": " ^ Lane_addon_manifest.error_to_string error) in
+  List.iter (fun (path, expected) -> check (option string) path expected (stands_for path))
+    [ "addons/camera/lane.toml", Some "camera"
+    ; "addons/dos-machine/lane.host.toml", Some "dos-machine-host"
+    ; "addons/dos-machine/lane.toml", None
+    ; "addons/msx-machine/lane.host.toml", Some "msx-machine-host"
+    ; "addons/msx-machine/lane.toml", None
+    ; "addons/dos-world/lane.toml", None ]
+
 let tool_hooks_are_selected_and_revisioned () = with_directory (fun _root packages directory ->
   let manifest = install_package packages in
   let path = Filename.concat directory "hooks.toml" in
@@ -1562,12 +1577,14 @@ let shipped_webhook_package_and_catalog () = with_directory (fun root packages d
     | Lane_addon_types.Host_process { command_lookup; _ } -> command_lookup = Lane_addon_types.Beside_masc
     | Lane_addon_types.Container _ -> false);
   let catalog = Lane_addon_catalog.discover ~base_path:root ~root:packages ~load_package:(fun ~path ->
-    Lane_addon_manifest.load ~path |> Result.map (fun (package:Lane_addon_types.package) ->
-      {Lane_addon_catalog.id=package.id;title=package.title;revision=package.revision;
-       description=None;ui_category=package.ui_category}) |> Result.map_error Lane_addon_manifest.error_to_string) |> unwrap in
+    Lane_addon_manifest.load ~path |> Result.map Lane_addon_catalog.metadata_of_package
+    |> Result.map_error Lane_addon_manifest.error_to_string) |> unwrap in
   match catalog.entries with
   | [Lane_addon_catalog.Package {metadata;image;_}] ->
       check string "installed folder is discoverable" "webhook" metadata.id;
+      check bool "its row names the carried package" true (metadata.carried = Some Lane_addon_carried.Webhook);
+      check bool "and keeps the name on the wire" true
+        (Lane_addon_catalog.(of_json (to_json catalog)) = Ok catalog);
       check bool "host process needs no image receipt" true (image=None)
   | _ -> fail "installed webhook manifest must be the one catalog package")
 
@@ -1827,9 +1844,8 @@ let shipped_signal_triggers_package_and_catalog () = with_directory (fun root pa
   check bool "the carried folder is signal-triggers-0.2.0-<digest>" true
     (String.starts_with ~prefix:"signal-triggers-0.2.0-" (Filename.basename folder));
   let catalog = Lane_addon_catalog.discover ~base_path:root ~root:packages ~load_package:(fun ~path ->
-    Lane_addon_manifest.load ~path |> Result.map (fun (package:Lane_addon_types.package) ->
-      {Lane_addon_catalog.id=package.id;title=package.title;revision=package.revision;
-       description=None;ui_category=package.ui_category}) |> Result.map_error Lane_addon_manifest.error_to_string) |> unwrap in
+    Lane_addon_manifest.load ~path |> Result.map Lane_addon_catalog.metadata_of_package
+    |> Result.map_error Lane_addon_manifest.error_to_string) |> unwrap in
   match catalog.entries with
   | [Lane_addon_catalog.Package {metadata;image;_}] ->
       check string "installed signal-triggers folder is discoverable" "signal-triggers" metadata.id;
@@ -2386,6 +2402,7 @@ let () = run "Lane Add-on declarative composition"
      test_case "replacement checks require compatible declared tools" `Quick replacement_check_requires_declared_tools;
      test_case "webhook declaration requires the plugin's actual named Patchbay jack" `Quick webhook_connections_name_real_jacks;
      test_case "webhook package installs through normal declaration and catalog" `Quick shipped_webhook_package_and_catalog;
+     test_case "a manifest stands for its carried package" `Quick a_manifest_stands_for_its_carried_package;
      test_case "camera example names the carried package" `Quick shipped_camera_package;
      test_case "a declaration gives arguments" `Quick declared_arguments;
      test_case "operator quiz example names the carried package" `Quick shipped_operator_quiz_package;

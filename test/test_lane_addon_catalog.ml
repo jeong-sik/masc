@@ -5,8 +5,7 @@ module Catalog = Masc.Lane_addon_catalog
 let ok = function Ok value -> value | Error message -> fail message
 let load_package ~path = Masc.Lane_addon_manifest.load ~path
   |> Result.map_error Masc.Lane_addon_manifest.error_to_string
-  |> Result.map (fun (package : Masc.Lane_addon_types.package) -> Catalog.{id=package.id;title=package.title;
-      revision=package.revision;description=package.presentation.description;ui_category=package.ui_category})
+  |> Result.map Catalog.metadata_of_package
 let manifest = {|id = "independent-package"
 revision = "revision-2"
 title = "A manifest-defined title"

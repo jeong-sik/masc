@@ -85,7 +85,6 @@ import {
   scopeAsksForModule,
   suggestedInstallationId,
   visibleMachineStreamSources,
-  type CarriedPackageName,
   type DeclarationPackageRef,
 } from './addon-catalog'
 import { inputCandidatesOf } from './addon-inputs'
@@ -188,6 +187,9 @@ interface PackageCatalogPayload {
         readonly revision: string
         readonly description: string | null
         readonly image?: { readonly state: 'available' | 'unverified'; readonly detail?: string } | null
+        /** The package of this server that the folder stands for. A declaration names it instead of the folder,
+         * which stays at the build that wrote it. */
+        readonly carried?: string
       }
   )[]
 }
@@ -209,7 +211,7 @@ interface CreateDeclarationDraft {
   readonly source: DeclarationPackageRef
   readonly lastManifestPath: string
   readonly lastManifestBaseId: string | null
-  readonly lastPackageName: CarriedPackageName
+  readonly lastPackageName: string
   readonly sourceText: string
   readonly idEditedByHand: boolean
   readonly fileNameEditedByHand: boolean
@@ -1090,7 +1092,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const openCreateDeclaration = (
     options:
-      | { readonly kind: 'carried'; readonly packageName?: CarriedPackageName }
+      | { readonly kind: 'carried'; readonly packageName?: string; readonly runId?: string }
       | { readonly kind: 'manifest_path'; readonly baseId: string; readonly manifestPath: string; readonly runId?: string },
   ) => {
     if (!hasAdminAddonAccess() || createBusy || createInFlightRef.current) return
@@ -1098,16 +1100,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
       showPackagePanel(formHeading.current)
       return
     }
-    const runId = (options.kind === 'manifest_path' ? options.runId : undefined)?.trim() || selectedModule?.runId || 'default'
+    const runId = options.runId?.trim() || selectedModule?.runId || 'default'
     const carriedPackage = options.kind === 'carried' ? (options.packageName ?? CARRIED_PACKAGES[0]) : CARRIED_PACKAGES[0]
     const source: DeclarationPackageRef = options.kind === 'manifest_path'
       ? { kind: 'manifest_path', manifestPath: options.manifestPath }
       : { kind: 'package', packageName: carriedPackage }
     const baseId = options.kind === 'manifest_path' ? options.baseId : carriedPackage
     const id = suggestedInstallationId(baseId, takenDeclarationIds)
-    const lastPackageName: CarriedPackageName = options.kind === 'carried'
-      ? (options.packageName ?? CARRIED_PACKAGES[0])
-      : (CARRIED_PACKAGES.find((pkg) => pkg === options.baseId) ?? CARRIED_PACKAGES[0])
     setCreateError(null)
     setCreateDraft({
       edited: false,
@@ -1117,13 +1116,19 @@ export function AddonsTab(props: WorkspaceViewProps) {
       source,
       lastManifestPath: options.kind === 'manifest_path' ? options.manifestPath : '',
       lastManifestBaseId: options.kind === 'manifest_path' ? options.baseId : null,
-      lastPackageName,
+      lastPackageName: carriedPackage,
       sourceText: buildInitialDeclarationToml({ id, runId, source }),
       idEditedByHand: false,
       fileNameEditedByHand: false,
       tomlEditedByHand: false,
     })
   }
+
+  const openCreateFromPackage = (
+    entry: Pick<CatalogPackage, 'id' | 'manifest_path' | 'carried'>, runId = '',
+  ) => openCreateDeclaration(entry.carried === undefined
+    ? { kind: 'manifest_path', baseId: entry.id, manifestPath: entry.manifest_path, runId }
+    : { kind: 'carried', packageName: entry.carried, runId })
 
   const updateCreateDraft = (updater: (prev: CreateDeclarationDraft) => CreateDeclarationDraft) => {
     setCreateError(null)
@@ -1275,7 +1280,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             data-testid="addon-catalog-create-declaration"
             disabled=${createBusy}
             style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', whiteSpace: 'nowrap' }}
-            onClick=${() => openCreateDeclaration({ kind: 'manifest_path', baseId: entry.id, manifestPath: entry.manifest_path })}
+            onClick=${() => openCreateFromPackage(entry)}
           >
             등록 설정
           </button>
@@ -1642,21 +1647,19 @@ export function AddonsTab(props: WorkspaceViewProps) {
                       disabled=${createBusy}
                       onChange=${(e: SyntheticEvent) => {
                         const selected = (e.currentTarget as HTMLSelectElement).value
-                        const packageName = CARRIED_PACKAGES.find((pkg) => pkg === selected)
-                        if (packageName === undefined) return
                         updateCreateDraft((prev) => {
-                          const nextId = prev.idEditedByHand ? prev.id : suggestedInstallationId(packageName, takenDeclarationIds)
+                          const nextId = prev.idEditedByHand ? prev.id : suggestedInstallationId(selected, takenDeclarationIds)
                           return {
                             ...prev,
                             id: nextId,
                             fileName: prev.fileNameEditedByHand ? prev.fileName : declarationFileNameOf(nextId),
-                            lastPackageName: packageName,
-                            source: { kind: 'package', packageName },
+                            lastPackageName: selected,
+                            source: { kind: 'package', packageName: selected },
                           }
                         })
                       }}
                     >
-                      ${CARRIED_PACKAGES.map((pkg) => html`<option key=${pkg} value=${pkg}>${pkg}</option>`)}
+                      ${[...new Set([...CARRIED_PACKAGES, createDraft.source.packageName])].map((pkg) => html`<option key=${pkg} value=${pkg}>${pkg}</option>`)}
                     </select>
                   </label>
                 `
@@ -1683,7 +1686,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                       style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                     />
                     <datalist id=${createManifestListId}>
-                      ${readyPackages.map((entry) => html`<option key=${entry.manifest_path} value=${entry.manifest_path}></option>`)}
+                      ${readyPackages.filter((entry) => entry.carried === undefined).map((entry) => html`<option key=${entry.manifest_path} value=${entry.manifest_path}></option>`)}
                     </datalist>
                   </label>
                 `}
@@ -1907,12 +1910,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
                         data-testid="addon-preview-create-declaration"
                         disabled=${preview.execution.imageIssue !== null || createBusy}
                         title=${preview.execution.imageIssue === null ? undefined : '이미지를 확인할 수 없어 선언을 만들 수 없습니다'}
-                        onClick=${() => verifiedPreview.current === preview && openCreateDeclaration({
-                          kind: 'manifest_path',
-                          baseId: previewCatalogEntry?.id ?? 'addon',
-                          manifestPath: preview.manifest_path,
-                          runId: attachRunId,
-                        })}
+                        onClick=${() => verifiedPreview.current === preview && openCreateFromPackage(
+                          previewCatalogEntry ?? { id: 'addon', manifest_path: preview.manifest_path }, attachRunId)}
                       >
                         등록 설정
                       </button>

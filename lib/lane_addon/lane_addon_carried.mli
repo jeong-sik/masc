@@ -60,6 +60,13 @@ val needs_host_packages : id -> bool
     [masc-addon-worker], which every install puts beside masc from the same
     build, so they need no request. *)
 
+val same_package : Lane_addon_types.package -> id option
+(** The carried package that a manifest read by its path stands for: the one
+    that declares the same id. A folder that holds such a manifest is an older
+    copy, or the folder this server installed. The DOS and MSX machines also
+    exist as container packages, which declare the ids of the carried host
+    packages and which no server carries, so those are [None]. *)
+
 val package_of_folder : string -> id option
 (** Recognize a single folder name written by {!folder}, including older
     revisions. This alone establishes neither ownership nor removability. *)

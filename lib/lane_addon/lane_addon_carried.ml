@@ -59,16 +59,20 @@ let read_manifest ~name ~manifest_name files =
          | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlInlineTable _
          | Otoml.TomlTableArray _ ) -> Error (manifest_name ^ " requires a TOML table")
 
-let read_revision parsed =
+let read_text parsed key =
   let* fields = parsed in
-  match List.assoc_opt "revision" fields with
-  | Some (Otoml.TomlString revision) when one_segment revision -> Ok revision
-  | Some (Otoml.TomlString revision) -> Error (Printf.sprintf "revision %S is not one path segment" revision)
+  match List.assoc_opt key fields with
+  | Some (Otoml.TomlString value) -> Ok value
   | None | Some ( Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
                 | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
                 | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlArray _
                 | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _ ) ->
-    Error "revision requires a string"
+    Error (key ^ " requires a string")
+
+let read_revision parsed =
+  let* revision = read_text parsed "revision" in
+  if one_segment revision then Ok revision
+  else Error (Printf.sprintf "revision %S is not one path segment" revision)
 
 type descriptor = {
   name : string;
@@ -76,6 +80,7 @@ type descriptor = {
   files : file list;
   digest : string;
   manifest : string;
+  manifest_id : (string, string) result;
   revision : (string, string) result;
   folder_name : (string, string) result;
 }
@@ -86,12 +91,12 @@ let describe id =
   let name, delivery, files = embedded id in
   let manifest = match delivery with Standard -> "lane.toml" | Host_package -> "lane.host.toml" in
   let parsed = read_manifest ~name ~manifest_name:manifest files in
-  let revision = read_revision parsed in
+  let manifest_id = read_text parsed "id" and revision = read_revision parsed in
   let digest = digest files in
   let folder_name =
     let+ revision = revision in
     String.concat "-" [name; revision; String.sub digest 0 folder_digest_length] in
-  {name; delivery; files; digest; manifest; revision; folder_name}
+  {name; delivery; files; digest; manifest; manifest_id; revision; folder_name}
 
 let catalog = List.map (fun id -> id, describe id) all
 let descriptor id = List.assoc id catalog
@@ -102,6 +107,16 @@ let package_digest id = (descriptor id).digest
 let manifest_name id = (descriptor id).manifest
 let revision id = (descriptor id).revision
 let needs_host_packages id = (descriptor id).delivery = Host_package
+
+let same_package (package : Lane_addon_types.package) =
+  let same id =
+    let carried = descriptor id in
+    (match carried.manifest_id with Ok own -> String.equal own package.id | Error _ -> false)
+    && match carried.delivery, package.execution with
+       | Standard, (Lane_addon_types.Host_process _ | Lane_addon_types.Container _)
+       | Host_package, Lane_addon_types.Host_process _ -> true
+       | Host_package, Lane_addon_types.Container _ -> false in
+  List.find_opt same all
 
 let package_of_folder entry =
   if not (one_segment entry) then None

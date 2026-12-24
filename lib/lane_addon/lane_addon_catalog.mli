@@ -7,9 +7,15 @@ type metadata = {
   revision : string;
   description : string option;
   ui_category : Lane_addon_category.t option;
+  carried : Lane_addon_carried.id option;
+      (** The package of this server that the folder stands for
+          ({!Lane_addon_carried.same_package}). A declaration names that
+          package, not the folder: the folder stays at its build. *)
 }
 (** Current manifest metadata, including its optional primary navigation
     category. Unknown declared categories remain package issues. *)
+
+val metadata_of_package : Lane_addon_types.package -> metadata
 
 type image_state =
   | Image_available

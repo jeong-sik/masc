@@ -596,29 +596,28 @@ let keeper_turn_flow ~now ~generation ~keeper ~turn_ref
               ~turn_ref flow m.keeper_context;
         }
       , [] )
-  | Error err -> (
-      match err with
-      | Msg.Http_error { status = 404; _ } ->
-          ( {
-              m with
-              keeper_context =
-                Keeper_context_store.mark_turn_flow_absent ~keeper ~turn_ref
-                  m.keeper_context;
-            }
-          , [] )
-      | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
-      | Msg.Decode_error _ ->
-          Update_reply_failure.err_reply ~now
-            ~fail:(fun m ->
-              {
-                m with
-                keeper_context =
-                  Keeper_context_store.mark_turn_flow_failed ~at:now ~keeper
-                    ~turn_ref ~reason:(Msg.http_error_detail err)
-                    ~retryable:(Msg.http_error_retryable err) m.keeper_context;
-              })
-            ~source:(Health.Source_keeper keeper) ~ko:"턴 흐름 트레이스 조회"
-            ~en:"Turn flow trace fetch" err m)
+  | Error (Msg.Http_error { status = 404; _ }) ->
+      ( {
+          m with
+          keeper_context =
+            Keeper_context_store.mark_turn_flow_absent ~keeper ~turn_ref
+              m.keeper_context;
+        }
+      , [] )
+  | Error
+      ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _)
+       as err) ->
+      Update_reply_failure.err_reply ~now
+        ~fail:(fun m ->
+          {
+            m with
+            keeper_context =
+              Keeper_context_store.mark_turn_flow_failed ~at:now ~keeper
+                ~turn_ref ~reason:(Msg.http_error_detail err)
+                ~retryable:(Msg.http_error_retryable err) m.keeper_context;
+          })
+        ~source:(Health.Source_keeper keeper) ~ko:"턴 흐름 트레이스 조회"
+        ~en:"Turn flow trace fetch" err m
 
 let keeper_checkpoints ~now ~keeper
     (result : (Wire_keeper_checkpoints.keeper_checkpoints_inventory,

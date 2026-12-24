@@ -64,7 +64,7 @@ let auth_keepers ~now
                  ~en:"Personal keeper access denied (HTTP 403) — PAT needs read_state and manage_own_keeper scopes"
              ))
         err m
-  | Error err ->
+  | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _) as err) ->
       Update_reply_failure.read_err_reply ~now
         ~fail:(fun { settle_failed_read } m' ->
           {
@@ -109,7 +109,7 @@ let auth_keeper_create ~now ~keeper_id
              ~en:("Create personal keeper: " ^ keeper_id))
         ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
         err m
-  | Error err ->
+  | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _) as err) ->
       let next, cmds =
         Update_incident.record_http_incident ~now
           ~source:(Health.Source_runtime "personal_keepers")
@@ -176,7 +176,7 @@ let auth_keeper_assign ~now ~keeper_id
              ~en:("Connect model: " ^ keeper_id))
         ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
         err m
-  | Error err ->
+  | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _) as err) ->
       let next, cmds =
         Update_incident.record_http_incident ~now
           ~source:(Health.Source_runtime "personal_keepers")
@@ -280,7 +280,7 @@ let auth_keeper_conversation ~now ~keeper_id ~conversation_id
                ~ko:("개인 키퍼 대화 조회: " ^ keeper_id)
                ~en:("Personal conversation fetch: " ^ keeper_id))
           ~toast:None err m
-  | Error err ->
+  | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _) as err) ->
       let matches_selection =
         Option.equal String.equal
           (Personal_keepers_store.selected_keeper_id m.personal_keepers)
@@ -343,7 +343,7 @@ let auth_keeper_conversation_start ~now ~keeper_id
              ~en:("Start new conversation: " ^ keeper_id))
         ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
         err m
-  | Error err ->
+  | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _) as err) ->
       let next0 =
         match err with
         | Msg.Decode_error _ ->
@@ -457,7 +457,7 @@ let auth_keeper_turn ~now ~keeper_id ~message
                ~en:("Personal keeper turn: " ^ keeper_id))
           ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
           err m1
-  | Error err ->
+  | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _) as err) ->
       let conversation_changed =
         match err with
         | Msg.Http_error { status = 409; _ } ->
@@ -652,7 +652,7 @@ let auth_keeper_conversation_delete ~now ~keeper_id ~conversation_id
                ~en:("Delete conversation: " ^ conversation_id))
           ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
           err m1
-  | Error err ->
+  | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _) as err) ->
       let should_reload_conv =
         Option.equal String.equal
           (Personal_keepers_store.selected_keeper_id m.personal_keepers)

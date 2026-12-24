@@ -115,7 +115,7 @@ let auth_provider_accounts ~now
                  ~en:"Your accounts cannot be read (HTTP 403) — PAT lacks read_state scope"
              ))
         err m
-  | _, Error err ->
+  | _, Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _) as err) ->
       Update_reply_failure.read_err_reply ~now
         ~fail:(fun { settle_failed_read } m' ->
           {
@@ -146,7 +146,7 @@ let auth_integrations ~now
         ~source:(Health.Source_runtime "integrations")
         ~context:(Say.make ~ko:"연동 목록 조회" ~en:"Integrations fetch")
         ~toast:None err m
-  | _, Error err ->
+  | _, Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _) as err) ->
       Update_reply_failure.read_err_reply ~now
         ~fail:(fun { settle_failed_read } m' ->
           {
@@ -246,7 +246,7 @@ let ma_setup_account_key_register ~now ~integration_id
              ~en:("Register API key: " ^ integration_id))
         ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
         err m
-  | Error err ->
+  | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _) as err) ->
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "provider_key")
           ~context:
@@ -297,7 +297,7 @@ let ma_setup_account_key_replace ~now ~provider_account_id
              ~en:("Rotate API key: " ^ provider_account_id))
         ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
         err m
-  | Error err ->
+  | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _) as err) ->
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "provider_key")
           ~context:
@@ -342,7 +342,7 @@ let ma_setup_account_key_remove ~now ~provider_account_id
              ~en:("Remove API key: " ^ provider_account_id))
         ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
         err m
-  | Error err ->
+  | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _) as err) ->
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "provider_key")
           ~context:

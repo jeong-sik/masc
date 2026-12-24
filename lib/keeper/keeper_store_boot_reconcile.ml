@@ -253,13 +253,19 @@ let examine_reported (store : D.Reported.t) config =
 (* Each store in the one list goes to the examiner its policy names. A
    [Refuse_boot] store records file rejections or inventory failures; a
    [Degrade_typed] store has no row there to land in; boot does not read a
-   [Preflight_only] store. *)
+   [Preflight_only] store.
+
+   A [Refuse_boot] store is one blocking job. From a fiber each of its files,
+   more than a thousand in all, would be its own trip to a system thread and
+   back, waiting at every return for whatever else the domain runs. *)
 let examine_stores ~base_path ~report =
   let examination =
     List.fold_left
       (fun examination id ->
          match D.reader id with
-         | D.Refuse_boot (store, _) -> examine_refusing store ~base_path examination
+         | D.Refuse_boot (store, _) ->
+           Fs_compat.Systhread_host.run ~label:"keeper-store-examination" (fun () ->
+             examine_refusing store ~base_path examination)
          | D.Degrade_typed store ->
            report store;
            examination

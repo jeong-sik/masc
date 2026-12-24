@@ -103,6 +103,7 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 | `Query.runtimeDefaults` | `Query.modelSettings` |
 | `Query.cacheStats`, 이름이 `DashboardCache`로 시작하는 타입 | 없습니다. 이 칸이 보여 주던 응답 캐시가 없어졌습니다 |
 | `SetupInventory.defaultRuntimeId`, 그리고 `SetupIntegration`에서 `id`와 `configuredRuntimeIds`를 뺀 모든 칸 | `Query.modelSettings` |
+| `KeeperMemoryHealthRow.changesSinceStart`, 타입 `KeeperMemoryChangesSinceStart`, `KeeperMemoryPassChanges` | 없습니다. 0.89.0에서도 늘 0이었습니다 |
 
 `PresetLane.maxOutputTokens`는 남지만 이제 숫자이거나 `null`입니다. `state`와 `value`를 묻는
 쿼리는 거절됩니다.
@@ -194,7 +195,7 @@ grep -rnE \
   -e '(SYSTEM_LOG|preservedLaneSettings|skippedLanes|MASC_PORT|--print-port|disconnect_account)' \
   -e '(tasks/result|tasks/list)' \
   -e '(dashboardGate|DashboardGatePendingApproval)([^a-zA-Z/_-]|$)' \
-  -e '(cacheStats|DashboardCache|projection_diagnostics)' \
+  -e '(cacheStats|DashboardCache|projection_diagnostics|changesSinceStart|changes_since_start)' \
   "$WATCHERS"
 ```
 
@@ -215,6 +216,8 @@ grep -rnE \
   같고, 인자 `target_id`와 `include_workers`를 받지 않습니다 (#62490).
   `/api/v1/dashboard/transport-health`의 응답에서는 `source_notification_failures`가
   빠집니다 (#62222).
+- `/api/v1/dashboard/keeper-memory-health`의 응답에서는 `changes_since_start`가 빠집니다. 늘
+  0이던 칸입니다.
 - `dashboardShell`, `dashboardTools`, `setupInventory`는 이름은 남고 안의 칸이 줄었습니다. 위
   표의 칸을 묻는지 봅니다.
 - `dashboardGate`가 나오거나 `/api/v1/dashboard/gate`를 읽었으면, 승인 요청의 입력을 원문으로

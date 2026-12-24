@@ -574,6 +574,70 @@ let takes_the_next_word word =
        [ "if"; "elif"; "while"; "and"; "or"; "not"; "in"; "is"; "lambda" ]
 ;;
 
+(* [-n], [-e], [-E], or more of these in one word. *)
+let is_echo_option word =
+  String.length word > 1
+  && Char.equal word.[0] '-'
+  && String.for_all
+       (function 'n' | 'e' | 'E' -> true | _ -> false)
+       (String.sub word 1 (String.length word - 1))
+;;
+
+(* What a command can stand behind, when it is the first word of one itself. *)
+let opens_a_command word = List.exists (String.equal word) [ "then"; "do"; "else"; "{" ]
+
+(* The end of the word in front of the spaces that end at [i], and whether there
+   are any. *)
+let before_unquoted_spaces reading i =
+  let text = reading.text in
+  let rec loop i ~spaced =
+    if starts_at text (i - 2) "\\\n" then loop (i - 2) ~spaced
+    else if i > 0
+            && is_space text.[i - 1]
+            && not (is_quoted reading (i - 1) || is_escaped text (i - 1))
+    then loop (i - 1) ~spaced:true
+    else i, spaced
+  in
+  loop i ~spaced:false
+;;
+
+let ends_a_redirect text past =
+  past > 0
+  &&
+  match text.[past - 1] with
+  | '<' | '>' -> true
+  | '-' -> starts_at text (past - 3) "<<-"
+  | '|' | '&' -> starts_at text (past - 2) ">" || starts_at text (past - 2) "<"
+  | _ -> false
+;;
+
+(* Whether the word that ends at [past] is an option of [echo], and that [echo] is
+   what runs. It takes no value for these, and prints all that is behind them. Where
+   the quotes are not known, the word may be a part of another. *)
+let rec is_option_of_echo reading past =
+  let start = (word_at reading past).word_from in
+  is_echo_option (String.sub reading.text start (past - start))
+  && past <= reading.read_to
+  &&
+  let past = fst (before_unquoted_spaces reading start) in
+  let start = (word_at reading past).word_from in
+  (String.equal (String.sub reading.text start (past - start)) "echo"
+   && starts_a_command reading start)
+  || is_option_of_echo reading past
+
+and starts_a_command reading i =
+  let text = reading.text in
+  let past = fst (before_unquoted_spaces reading i) in
+  past = 0
+  ||
+  match text.[past - 1] with
+  | '\n' -> true
+  | ';' | '|' | '&' | '(' -> not (is_escaped text (past - 1) || ends_a_redirect text past)
+  | _ ->
+    let start = (word_at reading past).word_from in
+    opens_a_command (String.sub text start (past - start)) && starts_a_command reading start
+;;
+
 (* Whether the word behind the one at [i], which is not quoted, is a value there
    and no program. In [sudo -p password: run], [> password: run] and
    [A=password: run] it is what runs, and in [if token: run] it is code. *)
@@ -587,43 +651,27 @@ let rec follows_a_text reading i =
 
 and read_what_is_before reading i =
   let text = reading.text in
-  let rec before_spaces i ~spaced =
-    if starts_at text (i - 2) "\\\n" then before_spaces (i - 2) ~spaced
-    else if i > 0
-            && is_space text.[i - 1]
-            && not (is_quoted reading (i - 1) || is_escaped text (i - 1))
-    then before_spaces (i - 1) ~spaced:true
-    else i, spaced
-  in
-  let is_redirect past =
-    past > 0
-    &&
-    match text.[past - 1] with
-    | '<' | '>' -> true
-    | '-' -> starts_at text (past - 3) "<<-"
-    | '|' | '&' -> starts_at text (past - 2) ">" || starts_at text (past - 2) "<"
-    | _ -> false
-  in
   (* A file that a redirect names says nothing: the word in front of it is read. *)
   let rec leaves_a_text past =
     let start = (word_at reading past).word_from in
     start = past
     ||
     let bare = min past (skip_quote_signs text start) in
-    (not (takes_the_next_word (String.sub text bare (past - bare))))
+    ((not (takes_the_next_word (String.sub text bare (past - bare))))
+     || is_option_of_echo reading past)
     &&
-    let before = fst (before_spaces start ~spaced:false) in
-    (not (is_redirect before))
+    let before = fst (before_unquoted_spaces reading start) in
+    (not (ends_a_redirect text before))
     ||
     let operator =
       back_while text (function '<' | '>' | '&' | '|' | '-' | '0' .. '9' -> true | _ -> false) before
     in
-    leaves_a_text (fst (before_spaces operator ~spaced:false))
+    leaves_a_text (fst (before_unquoted_spaces reading operator))
   in
-  let past, spaced = before_spaces i ~spaced:false in
+  let past, spaced = before_unquoted_spaces reading i in
   past = 0
   || (is_line_end text.[past - 1] && not (is_quoted reading (past - 1)))
-  || ((not (is_redirect past))
+  || ((not (ends_a_redirect text past))
       &&
       if spaced then leaves_a_text past
       else (

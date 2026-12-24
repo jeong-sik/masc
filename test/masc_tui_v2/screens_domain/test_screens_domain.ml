@@ -3364,12 +3364,12 @@ let test_sandbox_d5_progressive_disclosure () =
   Alcotest.(check (list string))
     "empty entries keep core columns only"
     [ "keeper"; "backend"; "status" ]
-    (col_ids (Screen_infra.sandbox_table_columns_for ~entries:[]));
+    (col_ids (Infra_sandboxes_view.sandbox_table_columns_for ~entries:[]));
   Alcotest.(check (list string))
     "declared entries keep core columns only"
     [ "keeper"; "backend"; "status" ]
     (col_ids
-       (Screen_infra.sandbox_table_columns_for
+       (Infra_sandboxes_view.sandbox_table_columns_for
           ~entries:
             [
               Infra_store.Declared
@@ -3379,7 +3379,7 @@ let test_sandbox_d5_progressive_disclosure () =
     "microvm with zero metrics drops rtt and fail24"
     [ "keeper"; "backend"; "status"; "host_pool"; "network"; "shim_acct" ]
     (col_ids
-       (Screen_infra.sandbox_table_columns_for
+       (Infra_sandboxes_view.sandbox_table_columns_for
           ~entries:[ Infra_store.Reported (Wire_infra.Sandbox_microvm guest) ]));
   let ssh_pool : Wire_infra.ssh_pool =
     {
@@ -3410,7 +3410,7 @@ let test_sandbox_d5_progressive_disclosure () =
     "reachable ssh with metrics keeps rtt and fail24, drops network"
     [ "keeper"; "backend"; "status"; "rtt"; "host_pool"; "shim_acct"; "fail24" ]
     (col_ids
-       (Screen_infra.sandbox_table_columns_for
+       (Infra_sandboxes_view.sandbox_table_columns_for
           ~entries:
             [
               Infra_store.Reported

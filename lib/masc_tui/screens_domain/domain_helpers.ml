@@ -483,3 +483,9 @@ let json_kv_summary = function
 
 let redact_secrets_in_text s =
   Chat_secrets.scrub_secrets_in_text_with ~replacement:"[REDACTED]" s
+
+let log_level_badge = function
+  | Wire_infra.Log_error -> ("ERR", Theme.Status_critical)
+  | Wire_infra.Log_warn -> ("WRN", Theme.Status_attention)
+  | Wire_infra.Log_info -> ("INF", Theme.Status_ok)
+  | Wire_infra.Log_debug -> ("DBG", Theme.Status_historical)

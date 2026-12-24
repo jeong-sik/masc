@@ -57,8 +57,8 @@
   color: var(--fg-2);
   line-height: 1.5;
   min-width: 0;
+  margin-block-start: var(--sp-3);
 }
-.conn-health:has(+ .conn-detail-stack) { margin-block-end: var(--sp-3); }
 
 .conn-activity-heading,
 .conn-activity-heading a,

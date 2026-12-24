@@ -231,7 +231,9 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
   const [removingTarget, setRemovingTarget] = useState<{ name: string; revision: string } | null>(null)
   const [connectingId, setConnectingId] = useState<string | null>(null)
   const [testingS3Name, setTestingS3Name] = useState<string | null>(null)
-  const [receipt, setReceipt] = useState<Receipt | null>(null)
+  // A result shows beside what was pressed: the folder list, or the ways to connect a folder below it.
+  const [receipt, setReceipt] = useState<(Receipt & { readonly at: 'folders' | 'connect' }) | null>(null)
+  const showReceipt = (at: 'folders' | 'connect', result: Receipt | null) => setReceipt(result && { ...result, at })
   const [saving, setSaving] = useState(false)
   const pending = useRef(false)
   useEffect(() => {
@@ -263,7 +265,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
     try {
       const updated = await saveGrant(edit)
       if (!isEpochCurrent(startEpoch)) return
-      setReceipt(updated)
+      showReceipt('folders', updated)
       setSelection(null)
       setRemovingTarget(null)
     } finally {
@@ -284,7 +286,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
     try {
       const updated = await registerPresetFolder(input)
       if (!isEpochCurrent(startEpoch)) return false
-      setReceipt(updated)
+      showReceipt('connect', updated)
       return updated?.saved === true
     } finally {
       if (isEpochCurrent(startEpoch)) {
@@ -304,7 +306,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
     try {
       const updated = await registerS3Bucket(input)
       if (!isEpochCurrent(startEpoch)) return false
-      setReceipt(updated)
+      showReceipt('connect', updated)
       return updated?.saved === true
     } finally {
       if (isEpochCurrent(startEpoch)) {
@@ -322,7 +324,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
     try {
       const updated = await testS3Bucket(storage)
       if (!isEpochCurrent(startEpoch)) return
-      setReceipt(updated)
+      showReceipt('folders', updated)
     } finally {
       if (isEpochCurrent(startEpoch)) {
         pending.current = false
@@ -342,7 +344,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
         expectedRevision: folder.revision,
       })
       if (!isEpochCurrent(startEpoch)) return
-      setReceipt(updated)
+      showReceipt('folders', updated)
       setRemovingTarget(null)
     } finally {
       if (isEpochCurrent(startEpoch)) {
@@ -376,6 +378,11 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
     testingS3: testingS3Name === folder.name,
     save,
   })
+  const receiptAt = (at: 'folders' | 'connect') => receipt?.at === at && html`
+    <p role=${receipt.saved ? 'status' : 'alert'} className=${receipt.saved ? 'storage-verified' : 'storage-warning'}>
+      ${receipt.text}
+    </p>
+  `
   return html`
     <section className="set-card-b set-inspector storage-panel" aria-label="공유 폴더와 권한">
       <div className="storage-row">
@@ -413,37 +420,37 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
           ${inventory.kind === 'failed' && html`<span> ${inventory.error.message}</span>`}
         </p>
       `}
-      ${receipt && html`
-        <p role=${receipt.saved ? 'status' : 'alert'} className=${receipt.saved ? 'storage-verified' : 'storage-warning'}>
-          ${receipt.text}
-        </p>
-      `}
-      ${!addon && !keeper && allowed && presets.length > 0 && html`
-        <${StorageQuickConnect}
-          presets=${presets}
-          verifiedNames=${verifiedNames}
-          busy=${saving}
-          blocked=${blocked}
-          connectingId=${connectingId}
-          onConnect=${connectPreset}
-        />
-      `}
-      ${!addon && !keeper && allowed && html`
-        <${StorageS3Connect}
-          busy=${saving}
-          blocked=${blocked}
-          onConnect=${connectS3}
-        />
-      `}
+      ${receiptAt('folders')}
       ${folders?.length === 0 && html`
         <p className="storage-empty">${keeper ? '이 이름으로 등록된 공유 폴더가 없습니다.' : '아직 등록된 공유 폴더가 없습니다.'}</p>
       `}
       ${folders?.map(folder => html`
         <${FolderCard} key=${folder.name} folder=${folder} controls=${controlsFor(folder)} />
       `)}
-      <p className="storage-note">경로 상태는 서버의 로컬 폴더를 기준으로 합니다. 용량은 그 폴더가 놓인 파일 시스템이 서버에 알려 준 값입니다. 클라우드 동기화 상태와 요금제 용량은 각 앱에서 확인하세요.</p>
-      ${!addon && !keeper && allowed && html`<${StorageCloudOAuth} googleDriveFolder=${googleDriveFolder} />`}
+      ${(folders?.length ?? 0) > 0 && html`
+        <p className="storage-note">경로 상태는 서버의 로컬 폴더를 기준으로 합니다. 용량은 그 폴더가 놓인 파일 시스템이 서버에 알려 준 값입니다. 클라우드 동기화 상태와 요금제 용량은 각 앱에서 확인하세요.</p>
+      `}
+      ${!addon && !keeper && allowed && html`
+        <h2>폴더 연결하기</h2>
+        ${receiptAt('connect')}
+        ${presets.length > 0 && html`
+          <${StorageQuickConnect}
+            presets=${presets}
+            verifiedNames=${verifiedNames}
+            busy=${saving}
+            blocked=${blocked}
+            connectingId=${connectingId}
+            onConnect=${connectPreset}
+          />
+        `}
+        <${StorageS3Connect}
+          busy=${saving}
+          blocked=${blocked}
+          onConnect=${connectS3}
+        />
+      `}
       ${!addon && html`<${RegistrationGuide} expanded=${observed?.length === 0 && presets.length === 0} />`}
+      ${!addon && !keeper && allowed && html`<${StorageCloudOAuth} googleDriveFolder=${googleDriveFolder} />`}
     </section>
   `
 }

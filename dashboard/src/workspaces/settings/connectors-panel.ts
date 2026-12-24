@@ -26,7 +26,7 @@ import { resourceCache } from '../../core/resource-cache'
 import { CONNECTOR_TOPICS } from '../keepers/keeper-channel-bindings'
 import { html } from '../../lib/html'
 import { focusNavigationControl } from '../../lib/keyboard'
-import { connectorSetupPath, connectorTimelinePath, keeperToolsPath, patchbayTriggersPath, ROUTE, settingsConnectorsPath, sharedStoragePath } from '../../routes/paths'
+import { connectorSetupPath, settingsConnectorsPath } from '../../routes/paths'
 import { useStreamRefresh } from '../provider-credentials/stream-refresh'
 import { channels, isChannel } from '../keepers/external-activity'
 import { summarizeConnectorTile, type ConnectorTileMeta } from './connector-status'
@@ -97,7 +97,6 @@ function ScopedConnectorPanel({
   const canReadMember = canAccessMemberWorkspace(session)
   const canAdmin = canAccessAdmin(session)
   const tabIdPrefix = useId()
-  const oauthSummaryRef = useRef<HTMLDivElement | null>(null)
 
   const normalizedQueryConnector = (connector ?? '').trim().toLowerCase()
   const preselectedKeeper = (keeper ?? '').trim() || undefined
@@ -284,40 +283,6 @@ function ScopedConnectorPanel({
         </div>
       `}
 
-      <nav className="conn-shortcuts" aria-label="연결 바로가기">
-        ${canAdmin && preselectedKeeper && html`
-          <a href=${'#' + connectorTimelinePath({ kind: 'service', service: activeTile.id, keeper: preselectedKeeper })}>
-            ${activeTile.displayName} 활동
-          </a>
-        `}
-        ${canAdmin && html`
-          <a href=${'#' + connectorTimelinePath({ kind: 'records' })}>전체 타임라인</a>
-        `}
-        ${canManageWorkspaceContent(session) && html`
-          <a href=${'#' + sharedStoragePath()}>공유 스토리지</a>
-          <a href=${'#' + patchbayTriggersPath()}>Webhook·기기 연결</a>
-        `}
-        ${privateNames.length > 0 && html`
-          <button
-            type="button"
-            className="conn-shortcut"
-            onClick=${() => {
-              const target = oauthSummaryRef.current
-              if (!target) return
-              const reducedMotion = typeof window !== 'undefined'
-                && typeof window.matchMedia === 'function'
-                && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-              target.scrollIntoView?.({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' })
-              target.focus?.({ preventScroll: true })
-            }}
-          >
-            MCP 서비스 ↓
-          </button>
-        `}
-        <a href=${'#' + (preselectedKeeper && privateNames.includes(preselectedKeeper)
-          ? keeperToolsPath(preselectedKeeper) : ROUTE.keepers)}>Keeper 외부 도구</a>
-      </nav>
-
       <div
         className="conn-strip"
         role="tablist"
@@ -352,9 +317,6 @@ function ScopedConnectorPanel({
         })}
       </div>
 
-      ${canReadMember && html`<${WebhookActivity} activity=${activity} personal=${!canAdmin}
-        canManage=${canManageWorkspaceContent(session)} />`}
-
       ${loadState.kind === 'error' && html`
         <${ErrorState} message=${`커넥터 상태를 불러오지 못했습니다: ${loadState.error}`} />
       `}
@@ -366,15 +328,6 @@ function ScopedConnectorPanel({
         data-testid="connector-active-panel"
         data-connector-id=${activeTile.id}
       >
-        ${canReadMember && isChannel(activeTile.id) && html`
-          <div className="conn-health">
-            <${ConnectorActivity} id=${activeTile.id} activity=${activity} personal=${!canAdmin} />
-            ${canManageWorkspaceContent(session) && activeTile.row && html`
-              <${ConnectorCheck} id=${activeTile.id} row=${activeTile.row} keeper=${preselectedKeeper}
-                key=${JSON.stringify([activeTile.id, preselectedKeeper])} ready=${loadState.kind === 'ready'} revision=${refreshNonce} />
-            `}
-          </div>
-        `}
         ${loadingWithoutRows
           ? html`<${LoadingState}>커넥터 상태를 불러오는 중…<//>`
           : loadFailedWithoutRows
@@ -413,17 +366,27 @@ function ScopedConnectorPanel({
                   </p>
                 </div>
               `}
+        ${canReadMember && isChannel(activeTile.id) && html`
+          <div className="conn-health">
+            <${ConnectorActivity} id=${activeTile.id} activity=${activity} personal=${!canAdmin} />
+            ${canManageWorkspaceContent(session) && activeTile.row && html`
+              <${ConnectorCheck} id=${activeTile.id} row=${activeTile.row} keeper=${preselectedKeeper}
+                key=${JSON.stringify([activeTile.id, preselectedKeeper])} ready=${loadState.kind === 'ready'} revision=${refreshNonce} />
+            `}
+          </div>
+        `}
       </div>
 
-      <div ref=${oauthSummaryRef} tabIndex=${-1}>
-        <${ConnectorOAuthSummary} key=${JSON.stringify([epoch, preselectedKeeper])}
-          keeperNames=${privateNames}
-          canAdmin=${canAdmin}
-          canManage=${canManageWorkspaceContent(session)}
-          preferred=${preselectedKeeper}
-          refreshNonce=${activityRevision}
-        />
-      </div>
+      ${canReadMember && html`<${WebhookActivity} activity=${activity} personal=${!canAdmin}
+        canManage=${canManageWorkspaceContent(session)} />`}
+
+      <${ConnectorOAuthSummary} key=${JSON.stringify([epoch, preselectedKeeper])}
+        keeperNames=${privateNames}
+        canAdmin=${canAdmin}
+        canManage=${canManageWorkspaceContent(session)}
+        preferred=${preselectedKeeper}
+        refreshNonce=${activityRevision}
+      />
     </section>
   `
 }

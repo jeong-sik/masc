@@ -8,7 +8,7 @@ import {
   makeKeepersRosterGqlEnvelope,
 } from '../../test-support/keepers-graphql'
 import { html } from '../../lib/html'
-import { ROUTE, settingsConnectorsPath } from '../../routes/paths'
+import { patchbayTriggersPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import {
   currentRoute,
   evaluateRouteAccess,
@@ -530,9 +530,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(nav.queryByText('Storage · 공유 폴더')).toBeNull()
     expect(nav.queryAllByRole('button')).toHaveLength(0)
 
-    const links = within(view.getByRole('navigation', { name: '연결 바로가기' }))
-    expect(links.getByRole('link', { name: 'Keeper 외부 도구' }).getAttribute('href')).toBe(`#${ROUTE.keepers}`)
-    expect(links.queryByRole('link', { name: /활동|Webhook/ })).toBeNull()
+    // A member changes no connection, so nothing here leads to the wizard.
+    expect(view.queryByRole('link', { name: /연결 추가|Webhook 추가/ })).toBeNull()
   })
 
   it('renders admin view with connectorsTab above storageTab, switches all 4 messenger tabs, and syncs URL query', async () => {
@@ -602,21 +601,21 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(telegramTab.textContent).toContain('봇 토큰 미설정')
     expect(imessageTab.textContent).toContain('macOS 전용 · 오프라인')
 
-    const links = within(view.getByRole('navigation', { name: '연결 바로가기' }))
-    expect(links.getByRole('link', { name: 'Slack 활동' }).getAttribute('href'))
-      .toBe('#/keepers?view=connectors&service=slack&keeper=sangsu')
-    expect(links.getByRole('link', { name: 'Webhook·기기 연결' }).getAttribute('href'))
-      .toBe('#/lanes?view=patchbay&triggers=wizard')
-    expect(links.getByRole('link', { name: 'Keeper 외부 도구' }).getAttribute('href'))
-      .toBe('#/keepers/sangsu/config?section=oauth')
+    // The steps that set the connection up come first, and what it carried after them.
+    const setup = view.getByTestId('connector-detail-slack')
+    const records = view.getByRole('region', { name: 'Slack 수발신' })
+    const webhook = view.container.querySelector('.conn-webhook')!
+    expect(setup.compareDocumentPosition(records) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(records.compareDocumentPosition(webhook) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(webhook as HTMLElement).getByRole('link', { name: 'Webhook 추가', hidden: true }).getAttribute('href'))
+      .toBe('#' + patchbayTriggersPath())
 
     // Switch to Discord -> updates active panel & preserves keeper query
     fireEvent.click(discordTab)
     expect(discordTab.getAttribute('aria-selected')).toBe('true')
     expect(view.getByTestId('connector-detail-discord')).toBeTruthy()
     expect(onNavigate).toHaveBeenCalledWith('/settings/connectors?connector=discord&keeper=sangsu')
-    expect(links.getByRole('link', { name: 'Discord 활동' }).getAttribute('href'))
-      .toBe('#/keepers?view=connectors&service=discord&keeper=sangsu')
+    expect(view.getByRole('region', { name: 'Discord 수발신' })).toBeTruthy()
 
     // Switch to Telegram & iMessage
     fireEvent.click(telegramTab)

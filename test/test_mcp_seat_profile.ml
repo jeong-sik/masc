@@ -104,7 +104,7 @@ tools-support = false
               in
               with_sender (fun sender ->
               let handle ?(profile = Mcp_eio.Seat) body =
-                Mcp_eio.handle_request ~clock ~sw ~profile ~sender state body in
+                Mcp_eio.handle_request ~clock ~sw ~profile ~sender state (Mcp_request_body.parse body) in
               let check_unattached label =
                 check (list string) label room_tools
                   (tool_names (handle (request "tools/list")));
@@ -492,7 +492,7 @@ let test_the_seat_door_admits_an_invite_and_the_full_door_does_not () =
                 (seat [ "authorization", "Bearer nope" ]))))))
 
 let test_the_seat_opens_no_stream () =
-  let listen = request "subscriptions/listen" in
+  let listen = Mcp_request_body.parse (request "subscriptions/listen") in
   check bool "a listen body on the seat goes to the dispatcher" false
     (Server_mcp_transport_http.serves_subscriptions_listen
        ~profile:Server_mcp_transport_http.Seat listen);

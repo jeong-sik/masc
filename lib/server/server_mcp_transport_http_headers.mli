@@ -13,11 +13,10 @@ type deps = Server_mcp_transport_http_types.deps
 
 (** {1 JSON-RPC body classification} *)
 
-val body_jsonrpc_method : string -> (string * bool) option
-(** [body_jsonrpc_method body_str] parses [body_str] as JSON and
-    returns [Some (method_, has_id)] when it is an [`Assoc] with a
-    [method] string field, [None] otherwise (parse failure or
-    non-object body).  [has_id] reports whether the [id] field is
+val body_jsonrpc_method : Mcp_request_body.t -> (string * bool) option
+(** [body_jsonrpc_method body] returns [Some (method_, has_id)] when
+    [body] is an [`Assoc] with a [method] string field, [None]
+    otherwise (malformed or non-object body).  [has_id] reports whether the [id] field is
     present (used to distinguish notifications from requests). *)
 
 (** Case-insensitive lookup of [MCP-Protocol-Version]. *)
@@ -26,7 +25,7 @@ val body_jsonrpc_method : string -> (string * bool) option
 
 (** Case-insensitive lookup of [Mcp-Name]. *)
 
-val request_uses_stateless_protocol : Httpun.Request.t -> string -> bool
+val request_uses_stateless_protocol : Httpun.Request.t -> Mcp_request_body.t -> bool
 (** [true] if the HTTP header declares a known stateless revision or the body
     supplies a per-request protocol version, including an unknown one. An
     unknown version in the header also selects the per-request path. *)
@@ -55,17 +54,17 @@ type header_rejection =
   | Invalid_request_meta of string
       (** Required modern metadata is ambiguous or malformed. *)
 
-val header_rejection_body : string -> header_rejection -> string
+val header_rejection_body : Mcp_request_body.t -> header_rejection -> string
 (** Construct the rejection and correlate it to the request body. A valid
     notification has no [id]; an unreadable or invalid request has a null ID. *)
 
 val modern_response_http_error_status :
-  request:Httpun.Request.t -> body_str:string -> Yojson.Safe.t ->
+  request:Httpun.Request.t -> request_body:Mcp_request_body.t -> Yojson.Safe.t ->
   Httpun.Status.t option
 (** HTTP status required for stateless MCP errors. *)
 
 val validate_2026_request_headers :
-  Httpun.Request.t -> string -> (unit, header_rejection) result
+  Httpun.Request.t -> Mcp_request_body.t -> (unit, header_rejection) result
 (** Enforces the 2026-07-28 mirrored-header contract when a request
     opts into a stateless MCP revision. Session-based requests return [Ok ()].
     Modern requests require [MCP-Protocol-Version], matching body
@@ -93,10 +92,10 @@ val classify_mcp_accept :
 
 val should_use_sse_for_body :
   Httpun.Request.t ->
-  string ->
+  Mcp_request_body.t ->
   Mcp_transport_protocol.Http_negotiation.accept_mode ->
   bool
-(** [should_use_sse_for_body request body_str accept_mode] returns
+(** [should_use_sse_for_body request body accept_mode] returns
     [true] iff the response should stream over SSE.  Two
     short-circuits to plain JSON: the body is the [initialize]
     handshake (always JSON) OR [accept_mode <> Streamable] OR the

@@ -785,8 +785,7 @@ let validate_mcp_session_delete_profile ~profile session_id =
   | Server_mcp_transport_http_types.Managed_agent ->
       validate_mcp_session_profile ~profile session_id
 
-let protocol_version_from_body body_str =
-  Mcp_transport_protocol.protocol_version_from_body body_str
+let protocol_version_from_body = Mcp_transport_protocol.protocol_version_from_body
 
 let get_session_id_query target =
   Uri.get_query_param (Uri.of_string target) "session_id"
@@ -882,21 +881,21 @@ let protocol_version_rejection_body rejection =
         (protocol_version_rejection_code rejection)
         ~message:(protocol_version_rejection_message rejection)
 
-let correlate_error_body_to_request ~request_body error_body =
+let correlate_error_body_to_request ~(request_body : Mcp_request_body.t) error_body =
   let values name fields =
     List.filter_map (fun (key, value) ->
       if String.equal key name then Some value else None) fields
   in
   let id =
-    match Yojson.Safe.from_string request_body with
-    | `Assoc fields ->
+    match request_body with
+    | Json (`Assoc fields) ->
       (match values "jsonrpc" fields, values "method" fields, values "id" fields with
        | [ `String "2.0" ], [ `String _ ], [] -> None
        | [ `String "2.0" ], [ `String _ ], [ id ]
          when Mcp_transport_protocol.is_valid_request_id id -> Some id
        | _, _, _ -> Some `Null)
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _
-    | exception Yojson.Json_error _ -> Some `Null
+    | Json (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _)
+    | Malformed _ -> Some `Null
   in
   match Yojson.Safe.from_string error_body with
   | `Assoc fields ->

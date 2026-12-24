@@ -34,22 +34,16 @@ type deps = Server_mcp_transport_http_types.deps = {
   keeper_caller : Keeper_access.caller option;
 }
 
-let method_from_body body_str =
-  try
-    let json = Yojson.Safe.from_string body_str in
-    match json with
-    | `Assoc fields -> (
-        match List.assoc_opt "method" fields with
-        | Some (`String m) -> Some m
-        | _ -> None)
-    | _ -> None
-  with Yojson.Json_error _ -> None
+let method_from_body body =
+  match Mcp_request_body.field "method" body with
+  | Some (`String m) -> Some m
+  | _ -> None
 
-let validate_session_requirement ~session_was_provided body_str =
+let validate_session_requirement ~session_was_provided body =
   if session_was_provided then Ok ()
-  else if Mcp_transport_protocol.body_uses_stateless_protocol body_str then Ok ()
+  else if Mcp_transport_protocol.body_uses_stateless_protocol body then Ok ()
   else
-    match method_from_body body_str with
+    match method_from_body body with
     | Some "initialize" | Some "notifications/initialized" | Some "ping"
     | Some "server/discover" ->
         Ok ()
@@ -68,12 +62,12 @@ let validate_session_requirement ~session_was_provided body_str =
     handshake set) receive [Error] when the client supplied an unknown id.
     The transport responds with [404 Not Found] and a freshly minted
     [Mcp-Session-Id] header so the client can re-handshake. *)
-let validate_session_known ~session_was_provided ~is_known body_str =
+let validate_session_known ~session_was_provided ~is_known body =
   if not session_was_provided then Ok ()
   else if is_known then Ok ()
-  else if Mcp_transport_protocol.body_uses_stateless_protocol body_str then Ok ()
+  else if Mcp_transport_protocol.body_uses_stateless_protocol body then Ok ()
   else
-    match method_from_body body_str with
+    match method_from_body body with
     | Some "initialize" | Some "notifications/initialized" | Some "ping"
     | Some "server/discover" ->
         Ok ()

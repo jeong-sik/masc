@@ -16,7 +16,7 @@ let make ~session_id_opt ~generated_session_id ~auth_token ~protocol_version
   { session_id; session_was_provided; auth_token; protocol_version; origin; base_path }
 
 type post_body_decision = {
-  body_str : string;
+  body : Mcp_request_body.t;
   accept_mode : Mcp_transport_protocol.Http_negotiation.accept_mode;
 }
 
@@ -29,16 +29,16 @@ type post_body_rejection =
 let invalid_accept_message =
   "Invalid Accept header: must include application/json and text/event-stream."
 
-let decide_post_body ~request ~context ~session_is_known body_str =
+let decide_post_body ~request ~context ~session_is_known body =
   let stateless_request =
     Server_mcp_transport_http_protocol.request_uses_stateless_protocol request
-      body_str
+      body
   in
   let session_gate =
     if stateless_request then Ok ()
     else
       Server_mcp_transport_http_protocol.validate_session_requirement
-        ~session_was_provided:context.session_was_provided body_str
+        ~session_was_provided:context.session_was_provided body
   in
   match session_gate with
   | Error msg -> Error (Session_required msg)
@@ -48,14 +48,14 @@ let decide_post_body ~request ~context ~session_is_known body_str =
         if stateless_request then Ok ()
         else
           Server_mcp_transport_http_protocol.validate_session_known
-            ~session_was_provided:context.session_was_provided ~is_known body_str
+            ~session_was_provided:context.session_was_provided ~is_known body
       in
       match known_gate with
       | Error msg -> Error (Unknown_session msg)
       | Ok () -> (
           match
             Server_mcp_transport_http_protocol.validate_2026_request_headers
-              request body_str
+              request body
           with
           | Error rejection -> Error (Header_mismatch rejection)
           | Ok () -> (
@@ -65,4 +65,4 @@ let decide_post_body ~request ~context ~session_is_known body_str =
               | Mcp_transport_protocol.Http_negotiation.Rejected ->
                   Error (Invalid_accept invalid_accept_message)
               | Mcp_transport_protocol.Http_negotiation.Streamable as accept_mode ->
-                  Ok { body_str; accept_mode })))
+                  Ok { body; accept_mode })))

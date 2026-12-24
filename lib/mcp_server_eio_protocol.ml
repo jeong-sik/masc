@@ -798,7 +798,7 @@ let handle_request
       ?keeper_caller
       ?auth_token
       state
-      request_str
+      request_body
   =
   (* Every method below asks the gate with this request's [sender]. *)
   let with_required_auth = with_required_auth ~sender in
@@ -808,7 +808,7 @@ let handle_request
       Mcp_request_admission.admit
         ~method_allowed:(method_allowed_in_profile profile)
         ~endpoint:(Mcp_server_eio_types.tool_profile_to_string profile)
-        request_str
+        request_body
     with
     | Mcp_request_admission.Answer answer -> answer
     | Mcp_request_admission.Notification _ -> `Null
@@ -1630,7 +1630,7 @@ let run_stdio ~handle_request ~sw ~env state =
         List.iter await_listen !retired_listens);
       raise cancelled
   in
-  let start_request ~request_sw ~mode ~mcp_session_id ~id request_str =
+  let start_request ~request_sw ~mode ~mcp_session_id ~id request_body =
     let key = Yojson.Safe.to_string id in
     let control = { cancelled = false; response_committed = false; cancel = None } in
     Hashtbl.add active_requests key control;
@@ -1659,7 +1659,7 @@ let run_stdio ~handle_request ~sw ~env state =
                 let response =
                   Eio.Switch.run (fun call_sw ->
                     handle_request ~clock ~sw:call_sw ~task_sw:request_sw ~mcp_session_id
-                      state request_str)
+                      state request_body)
                 in
                 respond_if_live response)
           with
@@ -1703,13 +1703,9 @@ let run_stdio ~handle_request ~sw ~env state =
           Log.Mcp.info "EOF received, shutting down"
         | Some "" -> loop request_sw (Some mode)
         | Some request_str -> (
-          let parsed =
-            match Yojson.Safe.from_string request_str with
-            | json -> Some json
-            | exception Yojson.Json_error _ -> None
-          in
+          let request_body = Mcp_request_body.parse request_str in
           let request =
-            match parsed with
+            match Mcp_request_body.json request_body with
             | Some json when is_jsonrpc_v2 json && has_unique_jsonrpc_fields json
                              && not (is_jsonrpc_response json) ->
               Result.to_option (jsonrpc_request_of_yojson json)
@@ -1781,7 +1777,7 @@ let run_stdio ~handle_request ~sw ~env state =
                  when not (Mcp_transport_protocol.is_notification req)
                       && is_valid_request_id (get_id req)
                       && Method.is_async_request (Method.of_string req.method_) ->
-                 start_request ~request_sw ~mode ~mcp_session_id ~id:(get_id req) request_str
+                 start_request ~request_sw ~mode ~mcp_session_id ~id:(get_id req) request_body
                | Some _ | None ->
               let response =
                 handle_request
@@ -1790,7 +1786,7 @@ let run_stdio ~handle_request ~sw ~env state =
                   ~task_sw:request_sw
                   ~mcp_session_id
                   state
-                  request_str
+                  request_body
               in
               (match request, response with
                | Some req, `Assoc fields

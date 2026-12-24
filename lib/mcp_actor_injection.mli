@@ -19,4 +19,4 @@ val name_arguments : agent_name:string -> Yojson.Safe.t -> Yojson.Safe.t
     name. A tool's own [agent_name] argument names a target, not the caller,
     and is kept. A body that is not a [tools/call] object, or not JSON, is
     returned as it was. HTTP (every credential) and stdio both call it. *)
-val inject_agent_name_into_body : agent_name:string -> string -> string
+val inject_agent_name_into_body : agent_name:string -> Mcp_request_body.t -> Mcp_request_body.t

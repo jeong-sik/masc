@@ -65,7 +65,8 @@ let with_worker f =
               (fun channel -> output_string channel hello_com);
             let state = Mcp_eio.For_testing.create_state ~base_path () in
             let screen () = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state
-              {|{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"masc_dos_screen","arguments":{}}}|} in
+              (Mcp_request_body.parse
+                 {|{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"masc_dos_screen","arguments":{}}}|}) in
             let unavailable label =
               let response = screen () in
               let rejected = match member "error" response with

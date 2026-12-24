@@ -153,4 +153,4 @@ type reply =
           A listen request whose [notifications] object the specification
           refuses is an [Answer] with the error. *)
 
-val answer : installation -> caller -> Httpun.Request.t -> body:string -> reply
+val answer : installation -> caller -> Httpun.Request.t -> body:Mcp_request_body.t -> reply

@@ -67,7 +67,7 @@ let run_request state request_str =
   Eio.Switch.run @@ fun sw ->
   Mcp_eio.handle_request
     ~sender:(Masc_test_deps.gate_principal "test-agent")
-    ~clock ~sw state request_str
+    ~clock ~sw state (Mcp_request_body.parse request_str)
 ;;
 
 let tools_list_request id = request ~id ~method_:"tools/list" ~params:(`Assoc []) ()

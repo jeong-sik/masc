@@ -179,7 +179,7 @@ let test_invalid_call_params_do_not_reach_dispatch_handler () =
       `Assoc []
     in
     let request params =
-      Yojson.Safe.to_string
+      Mcp_request_body.Json
         (`Assoc
           [ "jsonrpc", `String "2.0"
           ; "id", `Int 1
@@ -272,7 +272,7 @@ let with_parked_call f =
         ~handle_call_tool_eio
         ~handle_read_resource_eio:(fun ?caller:_ ?keeper_caller:_ _state _id _params -> `Assoc [])
         ~clock ~sw ~profile state
-        (Yojson.Safe.to_string
+        (Mcp_request_body.Json
            (`Assoc
              [ "jsonrpc", `String "2.0"; "id", `Int 1; "method", `String method_
              ; "params", `Assoc (("_meta", meta) :: fields) ]))
@@ -696,7 +696,7 @@ let test_admitted_protocol_selects_structured_content () =
         ~clock:(Eio.Stdenv.clock env)
         ~sw
         state
-        (Yojson.Safe.to_string
+        (Mcp_request_body.Json
            (`Assoc
              [ "jsonrpc", `String "2.0"
              ; "id", `Int id

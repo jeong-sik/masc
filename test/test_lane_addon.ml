@@ -2086,7 +2086,7 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
         "name", `String "lane-addon-fixture"; "version", `String "1"]] in
     Mcp_server_eio.handle_request ~profile ~clock ~sw
       ~sender server
-      (Yojson.Safe.to_string (`Assoc ["jsonrpc",`String "2.0"; "id",`Int 1;
+      (Mcp_request_body.Json (`Assoc ["jsonrpc",`String "2.0"; "id",`Int 1;
         "method",`String method_; "params",`Assoc (("_meta",metadata)::fields)])) in
   let listed () =
     let result = request "tools/list" (`Assoc ["names",`List [`String "masc_msx_step"]])
@@ -2385,11 +2385,11 @@ let test_http_caller_marker_stays_out_of_export_arguments () = with_fixture (fun
   (* The body the HTTP transport forwards: it writes the caller into the
      arguments of every tools/call, also when the client sent none. *)
   let body = Mcp_actor_injection.inject_agent_name_into_body ~agent_name:"fixture-operator"
-    (Yojson.Safe.to_string (`Assoc ["jsonrpc",`String "2.0"; "id",`Int 1;
+    (Mcp_request_body.Json (`Assoc ["jsonrpc",`String "2.0"; "id",`Int 1;
       "method",`String "tools/call"; "params",`Assoc ["_meta",metadata;
         "name",`String "masc_msx_step"; "arguments",`Assoc []]])) in
   check bool "the forwarded arguments carry the caller marker" true
-    (Yojson.Safe.from_string body |> member "params" |> member "arguments"
+    (Option.get (Mcp_request_body.json body) |> member "params" |> member "arguments"
      = `Assoc ["_agent_name", `String "fixture-operator"]);
   let result = Mcp_server_eio.handle_request ~sender:Masc_test_deps.operator_principal ~profile:Mcp_server_eio.Full ~clock ~sw server body
     |> member "result" in

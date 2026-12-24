@@ -7,18 +7,14 @@ let classify_mcp_accept (request : Httpun.Request.t) =
   Http_negotiation.classify_mcp_accept
     (Httpun.Headers.get request.headers "accept")
 
-let body_jsonrpc_method body_str =
-  try
-    match Yojson.Safe.from_string body_str with
-    | `Assoc fields -> (
-        match List.assoc_opt "method" fields with
-        | Some (`String method_) -> Some (method_, List.mem_assoc "id" fields)
-        | _ -> None)
-    | _ -> None
-  with Yojson.Json_error _ -> None
+let body_jsonrpc_method body =
+  match Mcp_request_body.field "method" body with
+  | Some (`String method_) ->
+      Some (method_, Option.is_some (Mcp_request_body.field "id" body))
+  | _ -> None
 
-let body_jsonrpc_method_only body_str =
-  match body_jsonrpc_method body_str with
+let body_jsonrpc_method_only body =
+  match body_jsonrpc_method body with
   | Some (method_, _) -> Some method_
   | None -> None
 
@@ -42,12 +38,12 @@ let header_selects_per_request_protocol (request : Httpun.Request.t) =
        Mcp_transport_protocol.is_stateless_protocol_version version
        || not (Mcp_transport_protocol.is_supported_protocol_version version))
 
-let request_uses_stateless_protocol request body_str =
+let request_uses_stateless_protocol request body =
   header_selects_per_request_protocol request
   || Option.is_some
-       (Mcp_transport_protocol.protocol_version_from_request_meta_body body_str)
+       (Mcp_transport_protocol.protocol_version_from_request_meta_body body)
 
-let body_required_name_for_method body_str method_ =
+let body_required_name_for_method body method_ =
   let field_name =
     match method_ with
     | "tools/call" | "prompts/get" -> Some "name"
@@ -58,17 +54,12 @@ let body_required_name_for_method body_str method_ =
   match field_name with
   | None -> None
   | Some key -> (
-      try
-        match Yojson.Safe.from_string body_str with
-        | `Assoc fields -> (
-            match List.assoc_opt "params" fields with
-            | Some (`Assoc params) -> (
-                match List.assoc_opt key params with
-                | Some (`String value) -> Some value
-                | _ -> None)
-            | _ -> None)
-        | _ -> None
-      with Yojson.Json_error _ -> None)
+      match Mcp_request_body.field "params" body with
+      | Some (`Assoc params) -> (
+          match List.assoc_opt key params with
+          | Some (`String value) -> Some value
+          | _ -> None)
+      | _ -> None)
 
 (* Three rejections that shared one string, and therefore one wire code. They
    answer different questions and MCP 2026-07-28 gives two of them their own
@@ -92,14 +83,14 @@ type header_rejection =
 
 let header_mismatch msg = Error (Mirrored_header_mismatch msg)
 
-let classify_body body_str =
-  match Yojson.Safe.from_string body_str with
-  | `Assoc _ -> `Object
-  | _ -> `Non_object
-  | exception Yojson.Json_error _ -> `Malformed
+let classify_body (body : Mcp_request_body.t) =
+  match body with
+  | Json (`Assoc _) -> `Object
+  | Json _ -> `Non_object
+  | Malformed _ -> `Malformed
 
-let validate_2026_header_mirrors request body_str =
-  if not (request_uses_stateless_protocol request body_str) then Ok ()
+let validate_2026_header_mirrors request body =
+  if not (request_uses_stateless_protocol request body) then Ok ()
   else if
     List.exists
       (fun name ->
@@ -111,13 +102,13 @@ let validate_2026_header_mirrors request body_str =
   else
     match
       ( request_protocol_version_header request,
-        Mcp_transport_protocol.protocol_version_from_request_meta_body body_str )
+        Mcp_transport_protocol.protocol_version_from_request_meta_body body )
     with
     | None, _ ->
         header_mismatch "missing MCP-Protocol-Version header"
-    | Some _, None when classify_body body_str = `Malformed ->
+    | Some _, None when classify_body body = `Malformed ->
         Error (Malformed_json "Invalid JSON")
-    | Some _, None when classify_body body_str = `Non_object ->
+    | Some _, None when classify_body body = `Non_object ->
         Error
           (Unreadable_body
              "MCP-Protocol-Version names a stateless revision but the body is \
@@ -141,13 +132,13 @@ let validate_2026_header_mirrors request body_str =
         Error (Unsupported_version { requested = version })
     | Some _version, Some _
       when not
-             (Mcp_transport_protocol.request_meta_has_object body_str
+             (Mcp_transport_protocol.request_meta_has_object body
                 Mcp_transport_protocol.client_capabilities_meta_key) ->
         Error
           (Missing_required_meta
              { key = Mcp_transport_protocol.client_capabilities_meta_key })
     | Some _version, Some _ -> (
-        match body_jsonrpc_method_only body_str with
+        match body_jsonrpc_method_only body with
         | None -> Ok ()
         | Some method_ -> (
             match request_method_header request with
@@ -158,7 +149,7 @@ let validate_2026_header_mirrors request body_str =
                      "Mcp-Method header value %S does not match body method %S"
                      header_method method_)
             | Some _ -> (
-                match body_required_name_for_method body_str method_ with
+                match body_required_name_for_method body method_ with
                 | None when
                     String.equal method_ "tools/call"
                     || String.equal method_ "resources/read"
@@ -180,10 +171,10 @@ let validate_2026_header_mirrors request body_str =
                              header_name body_name)
                     | Some (Ok _) -> Ok ()))))
 
-let validate_2026_request_envelope body_str =
+let validate_2026_request_envelope (body : Mcp_request_body.t) =
   let invalid () = Error (Invalid_request_envelope "Invalid JSON-RPC request") in
-  match Yojson.Safe.from_string body_str with
-  | json when Mcp_transport_protocol.is_jsonrpc_v2 json
+  match body with
+  | Json json when Mcp_transport_protocol.is_jsonrpc_v2 json
               && Mcp_transport_protocol.has_unique_jsonrpc_fields json ->
     (match Mcp_transport_protocol.jsonrpc_request_of_yojson json with
      | Error _ -> invalid ()
@@ -198,13 +189,13 @@ let validate_2026_request_envelope body_str =
           Error (Invalid_request_meta message)
         | Error (Mcp_transport_protocol.Unsupported_request_version requested) ->
           Error (Unsupported_version { requested })))
-  | _ | exception Yojson.Json_error _ -> invalid ()
+  | Json _ | Malformed _ -> invalid ()
 
-let validate_2026_request_headers request body_str =
-  match validate_2026_header_mirrors request body_str with
+let validate_2026_request_headers request body =
+  match validate_2026_header_mirrors request body with
   | Error rejection -> Error rejection
-  | Ok () when request_uses_stateless_protocol request body_str ->
-    validate_2026_request_envelope body_str
+  | Ok () when request_uses_stateless_protocol request body ->
+    validate_2026_request_envelope body
   | Ok () -> Ok ()
 
 (* One rejection type, one place that turns it into a body. Both transports
@@ -212,7 +203,7 @@ let validate_2026_request_headers request body_str =
    [Auth_error] here, so a client could not tell "your headers disagree" from
    "you are not authorized" from "this server does not speak that revision".
    MCP 2026-07-28 gives two of the three their own codes. *)
-let header_rejection_body body_str rejection =
+let header_rejection_body request_body rejection =
   let body =
     match rejection with
     | Mirrored_header_mismatch msg ->
@@ -233,10 +224,10 @@ let header_rejection_body body_str rejection =
       Mcp_error_code.jsonrpc_error_body Mcp_error_code.Invalid_params ~message
   in
   Server_mcp_transport_http_session.correlate_error_body_to_request
-    ~request_body:body_str body
+    ~request_body body
 
-let modern_response_http_error_status ~request ~body_str response =
-  if not (request_uses_stateless_protocol request body_str) then None
+let modern_response_http_error_status ~request ~request_body response =
+  if not (request_uses_stateless_protocol request request_body) then None
   else
     match response with
     | `Assoc fields ->
@@ -250,8 +241,8 @@ let modern_response_http_error_status ~request ~body_str response =
        | Some _ | None -> None)
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 
-let should_use_sse_for_body (request : Httpun.Request.t) body_str accept_mode =
-  match body_jsonrpc_method body_str with
+let should_use_sse_for_body (request : Httpun.Request.t) body accept_mode =
+  match body_jsonrpc_method body with
   | Some (method_, _) when is_initialize_method method_ -> false
   | _ ->
       accept_mode = Http_negotiation.Streamable

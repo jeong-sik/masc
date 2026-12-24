@@ -533,7 +533,7 @@ let bad_request body = { status = `Bad_request; headers = json_headers; body }
 
 let json_answer ?(headers = []) request ~body json =
   let status =
-    match H.modern_response_http_error_status ~request ~body_str:body json with
+    match H.modern_response_http_error_status ~request ~request_body:body json with
     | Some status -> status
     | None -> if Mcp_error_code.is_http_error_response json then `Bad_request else `OK
   in

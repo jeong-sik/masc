@@ -353,7 +353,7 @@ let test_failed_write_can_retry_after_resource_release () = with_temp_base @@ fu
   check_original sid
 
 let initialize_body version =
-  Yojson.Basic.to_string (`Assoc
+  Mcp_request_body.Json (`Assoc
     ["jsonrpc",`String "2.0";"id",`Int 1;"method",`String "initialize";
      "params",`Assoc ["protocolVersion",`String version]])
 

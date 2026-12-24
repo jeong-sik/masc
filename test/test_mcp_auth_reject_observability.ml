@@ -104,7 +104,8 @@ let test_only_tool_calls_carry_the_admitted_actor () =
   let open Alcotest in
   let principal = Masc_test_deps.gate_principal "http-caller" in
   List.iter
-    (fun body ->
+    (fun text ->
+      let body = Mcp_request_body.parse text in
       let result =
         Server_mcp_transport_http.body_with_canonical_http_actor ~principal body
       in
@@ -117,11 +118,12 @@ let test_only_tool_calls_carry_the_admitted_actor () =
       "invalid json" ];
   (* Positive control: a tools/call notification carries the admitted actor
      too; lack of an id must not skip injection. *)
-  let caller_of body =
-    Yojson.Safe.Util.(
-      Yojson.Safe.from_string
-        (Server_mcp_transport_http.body_with_canonical_http_actor ~principal body)
-      |> member "params" |> member "arguments")
+  let caller_of text =
+    Mcp_request_body.parse text
+    |> Server_mcp_transport_http.body_with_canonical_http_actor ~principal
+    |> Mcp_request_body.json |> Option.get
+    |> Yojson.Safe.Util.member "params"
+    |> Yojson.Safe.Util.member "arguments"
   in
   check (option string) "tool call carries the admitted actor" (Some "http-caller")
     Yojson.Safe.Util.(

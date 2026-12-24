@@ -274,7 +274,7 @@ val client_capabilities_meta_key : string
     2026-07-28 marks required on every client request. A request missing a
     required field is malformed and answered with [-32602]. *)
 
-val request_meta_has_object : string -> string -> bool
+val request_meta_has_object : Mcp_request_body.t -> string -> bool
 (** Whether the named per-request metadata field is a JSON object. *)
 
 val protocol_version_meta_key : string
@@ -369,16 +369,14 @@ val protocol_version_from_request_meta_json : Yojson.Safe.t -> string option
     [params._meta.io.modelcontextprotocol/protocolVersion]. Returns
     [None] for legacy initialize-only messages or malformed shapes. *)
 
-val protocol_version_from_request_meta_body : string -> string option
-(** Parses a JSON-RPC body and delegates to
-    {!protocol_version_from_request_meta_json}. Returns [None] on
-    malformed JSON. *)
+val protocol_version_from_request_meta_body : Mcp_request_body.t -> string option
+(** {!protocol_version_from_request_meta_json} of a request body. Returns
+    [None] on malformed JSON. *)
 
-val body_uses_stateless_protocol : string -> bool
+val body_uses_stateless_protocol : Mcp_request_body.t -> bool
 (** [true] iff the JSON-RPC body declares a stateless protocol version
     in per-request [_meta]. *)
 
-val protocol_version_from_body : string -> string option
-(** Convenience: parses [body_str] as JSON then delegates to
-    {!protocol_version_from_initialize_request_json}. Returns [None] on
-    malformed JSON. *)
+val protocol_version_from_body : Mcp_request_body.t -> string option
+(** The protocol version an [initialize] body negotiates. Returns [None] for
+    another method and on malformed JSON. *)

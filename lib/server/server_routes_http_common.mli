@@ -133,8 +133,8 @@ val mcp_transport_http_deps :
   ?keeper_caller:Keeper_access.caller ->
   ?handle_request_override:
     (profile:Server_mcp_transport_http.tool_profile ->
-     default:(string -> Yojson.Safe.t) ->
-     string ->
+     default:(Mcp_request_body.t -> Yojson.Safe.t) ->
+     Mcp_request_body.t ->
      Yojson.Safe.t) ->
   unit ->
   Server_mcp_transport_http.deps

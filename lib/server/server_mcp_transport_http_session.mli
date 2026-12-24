@@ -43,7 +43,7 @@ val remember_protocol_version_if_initialize_succeeded :
   ?otel_transport_context:Otel_dispatch_hook.transport_context ->
   ?owner:string ->
   string ->
-  request_body:string ->
+  request_body:Mcp_request_body.t ->
   response_json:Yojson.Safe.t ->
   unit
 (** [remember_protocol_version_if_initialize_succeeded ?owner session_id
@@ -239,7 +239,7 @@ val validate_mcp_session_delete_profile :
 
 (** {1 Body / header / query parsing} *)
 
-val protocol_version_from_body : string -> string option
+val protocol_version_from_body : Mcp_request_body.t -> string option
 (** Alias over {!Mcp_transport_protocol.protocol_version_from_body}.
     Extracts the [params.protocolVersion] from a JSON-RPC
     initialise request body. *)
@@ -306,13 +306,14 @@ val protocol_version_rejection_body : protocol_version_rejection -> string
     answering a rejection MUST use this rather than assembling its own body,
     or a client reading the 4xx will classify this server as legacy. *)
 
-val correlate_error_body_to_request : request_body:string -> string -> string
+val correlate_error_body_to_request :
+  request_body:Mcp_request_body.t -> string -> string
 (** Attach the ID of a valid JSON-RPC request to an already-constructed error.
     Omit [id] for a valid notification; use null for an unreadable or invalid
     request ID. This is for POSTs whose body has actually been read. *)
 
 val protocol_version_rejection_body_for_request :
-  request_body:string -> protocol_version_rejection -> string
+  request_body:Mcp_request_body.t -> protocol_version_rejection -> string
 (** As {!protocol_version_rejection_body}, correlated to the POST body. *)
 
 val validate_protocol_version_continuity :

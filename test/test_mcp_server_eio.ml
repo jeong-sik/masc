@@ -117,8 +117,8 @@ let tools_list_response ~clock ~sw ?profile ?cursor state =
         ])
   in
   match profile with
-  | Some profile -> Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~profile state request
-  | None -> Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request
+  | Some profile -> Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~profile state (Mcp_request_body.parse request)
+  | None -> Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request)
 
 let tools_from_response response =
   match response with
@@ -223,7 +223,7 @@ let resources_list_response ~clock ~sw ?cursor state =
           ("params", params);
         ])
   in
-  Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request
+  Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request)
 
 let resources_from_response response =
   match response with
@@ -525,7 +525,7 @@ let test_handle_request_initialize () =
     ]);
   ]) in
 
-  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
 
   (match response with
    | `Assoc fields ->
@@ -576,7 +576,7 @@ let test_handle_request_initialize_counteroffers_legacy_version () =
        | Some (`String version) -> Some version
        | Some _ | None -> None)
   in
-  expect_legacy (Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request);
+  expect_legacy (Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request));
   let modern_request =
     Yojson.Safe.from_string request
     |> (function
@@ -590,7 +590,7 @@ let test_handle_request_initialize_counteroffers_legacy_version () =
         | json -> json)
     |> Yojson.Safe.to_string
   in
-  expect_legacy (Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state modern_request);
+  expect_legacy (Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse modern_request));
 
   cleanup_dir base_path
 
@@ -625,7 +625,7 @@ let test_handle_request_server_discover_2026 () =
               ] );
         ])
   in
-  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
   let result = result_fields_exn response in
   Alcotest.(check (option string)) "complete result"
     (Some "complete")
@@ -781,15 +781,14 @@ let test_stdio_admission_and_subscription_cancellation () =
    reads its answer before the next, so it cannot show a ping answered while a
    call is in flight. [with_concurrent_stdio] writes without waiting. *)
 let parked_tool_call ~release ~on_enter ~on_cancel ~clock ~sw ~task_sw ~mcp_session_id state request =
-  let json = Yojson.Safe.from_string request in
-  match Yojson.Safe.Util.member "method" json with
-  | `String "tools/call" ->
+  match Mcp_request_body.field "method" request with
+  | Some (`String "tools/call") ->
     on_enter ();
     (try Eio.Promise.await release
      with Eio.Cancel.Cancelled _ as exn -> on_cancel (); raise exn);
     `Assoc
       [ "jsonrpc", `String "2.0"
-      ; "id", Yojson.Safe.Util.member "id" json
+      ; "id", Option.value (Mcp_request_body.field "id" request) ~default:`Null
       ; "result", `Assoc [] ]
   | _ -> Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~task_sw ?mcp_session_id state request
 
@@ -1059,7 +1058,7 @@ let test_stdio_eof_drains_committed_response () =
         let response = `Assoc
           [ "jsonrpc", `String "2.0"; "id", `Int 1; "result", `Assoc [] ] in
         let handle_request ~clock:_ ~sw:_ ~task_sw:_ ~mcp_session_id:_ _state request =
-          let id = Yojson.Safe.Util.member "id" (Yojson.Safe.from_string request) in
+          let id = Option.value (Mcp_request_body.field "id" request) ~default:`Null in
           match id with
           | `Int 1 -> response
           | `Int 3 ->
@@ -1156,7 +1155,7 @@ let test_stdio_write_failure_never_appends_another_frame () =
           method stdout = stdout
         end in
         let handle_request ~clock:_ ~sw:_ ~task_sw:_ ~mcp_session_id:_ _state request =
-          let id = Yojson.Safe.Util.member "id" (Yojson.Safe.from_string request) in
+          let id = Option.value (Mcp_request_body.field "id" request) ~default:`Null in
           if id = `Int 2 then Eio.Promise.resolve signal_second ();
           `Assoc [ "jsonrpc", `String "2.0"; "id", id; "result", `Assoc [] ] in
         Eio.Fiber.fork ~sw (fun () ->
@@ -1627,7 +1626,7 @@ let test_stdio_modern_calls_do_not_reuse_legacy_identity () =
     let before = Client_registry_eio.total_count () in
     let observed = ref [] in
     let on_handled session request _response =
-      let method_ = Yojson.Safe.from_string request |> Yojson.Safe.Util.member "method" in
+      let method_ = Option.value (Mcp_request_body.field "method" request) ~default:`Null in
       let subscribed = match session with
         | None -> false
         | Some session_id ->
@@ -1926,7 +1925,7 @@ let test_handle_request_initialize_operator_profile () =
     ]);
   ]) in
   let response =
-    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~profile:Mcp_eio.Operator_remote state request
+    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~profile:Mcp_eio.Operator_remote state (Mcp_request_body.parse request)
   in
   (match response with
    | `Assoc fields ->
@@ -1961,7 +1960,7 @@ let test_handle_request_tools_list_operator_profile () =
     ("params", `Assoc []);
   ]) in
   let response =
-    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~profile:Mcp_eio.Operator_remote state request
+    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~profile:Mcp_eio.Operator_remote state (Mcp_request_body.parse request)
   in
   (match response with
    | `Assoc fields ->
@@ -2063,7 +2062,7 @@ let test_handle_request_initialize_managed_profile () =
     ]);
   ]) in
   let response =
-    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~profile:Mcp_eio.Managed_agent state request
+    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~profile:Mcp_eio.Managed_agent state (Mcp_request_body.parse request)
   in
   (match response with
    | `Assoc fields ->
@@ -2096,7 +2095,7 @@ let test_handle_request_tools_list_managed_profile () =
     ("params", `Assoc []);
   ]) in
   let response =
-    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~profile:Mcp_eio.Managed_agent state request
+    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~profile:Mcp_eio.Managed_agent state (Mcp_request_body.parse request)
   in
   (match response with
    | `Assoc fields ->
@@ -2197,7 +2196,7 @@ let test_handle_request_tools_call_managed_profile_rejects_hidden_claim_alias ()
       ~mcp_session_id:sid
       ~otel_mcp_protocol_version:"2025-06-18"
       ~otel_transport_context:(Otel_dispatch_hook.http_transport_context ~protocol_version:"2")
-      state request
+      state (Mcp_request_body.parse request)
   in
   let response_text = Yojson.Safe.to_string response in
   Alcotest.(check bool) "removed alias rejected" true
@@ -2250,7 +2249,7 @@ let test_handle_request_tools_call_missing_params_records_duration () =
       ~otel_mcp_protocol_version:"2025-06-18"
       ~otel_transport_context:(Otel_dispatch_hook.http_transport_context ~protocol_version:"2")
       state
-      request
+      (Mcp_request_body.parse request)
   in
   let response_text = Yojson.Safe.to_string response in
   Alcotest.(check bool) "missing params rejected" true
@@ -2308,7 +2307,7 @@ let test_handle_request_tools_call_managed_invalid_arguments_records_duration ()
       ~otel_mcp_protocol_version:"2025-06-18"
       ~otel_transport_context:(Otel_dispatch_hook.http_transport_context ~protocol_version:"2")
       state
-      request
+      (Mcp_request_body.parse request)
   in
   let response_text = Yojson.Safe.to_string response in
   Alcotest.(check bool) "invalid arguments are rejected at admission" true
@@ -2368,7 +2367,7 @@ let test_handle_request_tools_call_transition_claim_guidance () =
         ])
   in
   let response =
-    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~mcp_session_id:sid state request
+    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~mcp_session_id:sid state (Mcp_request_body.parse request)
   in
   let steps = workflow_next_step_names response in
   Alcotest.(check (option string)) "claim binds current_task" (Some "task-001")
@@ -2415,7 +2414,7 @@ let test_handle_request_tools_call_transition_claim_requires_action () =
         ])
   in
   let response =
-    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~mcp_session_id:sid state request
+    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~mcp_session_id:sid state (Mcp_request_body.parse request)
   in
   let response_text = Yojson.Safe.to_string response in
   Alcotest.(check bool) "missing action rejected" true
@@ -2440,7 +2439,7 @@ let test_handle_request_tools_call_operator_profile_rejects_non_operator () =
     ]);
   ]) in
   let response =
-    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~profile:Mcp_eio.Operator_remote state request
+    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~profile:Mcp_eio.Operator_remote state (Mcp_request_body.parse request)
   in
   (match response with
    | `Assoc fields ->
@@ -2471,7 +2470,7 @@ let test_handle_request_tools_list_rejects_nonstandard_names_filter () =
     ]);
   ]) in
   let response =
-    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request
+    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request)
   in
   let tools = tools_from_response response in
   let names =
@@ -2558,7 +2557,7 @@ let test_handle_request_tools_list_include_usage_metadata () =
     ("method", `String "tools/list");
     ("params", `Assoc [ ("include_usage", `Bool true) ]);
   ]) in
-  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
   let result_fields = result_fields_exn response in
   let result_usage =
     `Assoc result_fields
@@ -2995,7 +2994,7 @@ let test_managed_projection_runs_under_the_doors_name () =
     let call ~caller ~id params =
       let body =
         Masc.Mcp_actor_injection.inject_agent_name_into_body ~agent_name:caller
-          (Yojson.Safe.to_string
+          (Mcp_request_body.Json
              (`Assoc
                  [ "jsonrpc", `String "2.0"
                  ; "id", `Int id
@@ -3074,7 +3073,7 @@ let test_handle_request_invalid_json () =
   let base_path = temp_dir () in
   let state = Mcp_eio.For_testing.create_state ~base_path () in
 
-  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state "not valid json {{{" in
+  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse "not valid json {{{") in
 
   (match response with
    | `Assoc fields ->
@@ -3111,7 +3110,7 @@ let test_handle_request_tools_call_board_post_structured_content () =
       ]);
     ]);
   ]) in
-  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
   let structured = structured_content_exn response in
   Alcotest.(check bool) "the answer leaves out the text it was sent" true
     Yojson.Safe.Util.(structured |> member "body" = `Null);
@@ -3166,7 +3165,7 @@ let test_handle_request_tools_call_logs_structured_mcp_details () =
       in
       let response =
         Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~mcp_session_id:"session-log" state
-          request
+          (Mcp_request_body.parse request)
       in
       ignore (result_fields_exn response);
       let entries =
@@ -3238,7 +3237,7 @@ let test_handle_request_tools_call_records_keeper_usage_for_public_mcp () =
                   ] );
             ])
       in
-      let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+      let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
       ignore (result_fields_exn response);
       match List.assoc_opt "masc_status" (Keeper_registry.tool_usage_of ~base_path keeper_name) with
       | Some entry ->
@@ -3339,7 +3338,7 @@ let test_handle_request_tools_call_blocks_keeper_internal_tool () =
       ("arguments", `Assoc []);
     ]);
   ]) in
-  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
   let result = result_fields_exn response in
   Alcotest.(check bool) "unknown keeper internal tool isError" true
     (match List.assoc_opt "isError" result with
@@ -3453,7 +3452,7 @@ let test_handle_request_tools_list_hides_keeper_internal_tools () =
       ]) in
       let response =
         Mcp_eio.handle_request ~clock ~sw
-          ~sender:Masc_test_deps.operator_principal state request
+          ~sender:Masc_test_deps.operator_principal state (Mcp_request_body.parse request)
       in
       let names = tool_names_from_list_response response in
       Alcotest.(check bool) "tool_execute is not externally discovered" false
@@ -3492,7 +3491,7 @@ let test_handle_request_tools_call_rejects_keeper_internal_execute () =
       ]) in
       let response =
         Mcp_eio.handle_request ~clock ~sw
-          ~sender:Masc_test_deps.operator_principal state request
+          ~sender:Masc_test_deps.operator_principal state (Mcp_request_body.parse request)
       in
       let result = result_fields_exn response in
       Alcotest.(check bool) "tool_execute is an MCP tool-result error" true
@@ -3537,7 +3536,7 @@ let test_handle_request_batch_rejected () =
             ];
         ])
   in
-  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
   Alcotest.(check int) "batch rejected" (-32600) (error_code_exn response);
   Alcotest.(check bool) "mentions batch unsupported" true
     (String_util.contains_substring (error_message_exn response) "batch requests are not supported");
@@ -3559,7 +3558,7 @@ let test_handle_request_jsonrpc_response_returns_null () =
           ("result", `String "already a response");
         ])
   in
-  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
   Alcotest.(check bool) "response ignored" true (response = `Null);
   cleanup_dir base_path
 
@@ -3579,7 +3578,7 @@ let test_handle_request_method_not_found () =
     ("params", `Assoc []);
   ]) in
 
-  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
 
   (match response with
    | `Assoc fields ->
@@ -3610,7 +3609,7 @@ let test_handle_request_tools_list_rejects_empty_cursor () =
           ("params", `Assoc [ ("cursor", `String "   ") ]);
         ])
   in
-  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
   Alcotest.(check int) "invalid params code" (-32602) (error_code_exn response);
   Alcotest.(check string) "empty cursor error"
     "Invalid params: cursor must not be empty"
@@ -3634,7 +3633,7 @@ let test_handle_request_tools_list_rejects_tier_field () =
           ("params", `Assoc [ ("tier", `String "impossible") ]);
         ])
   in
-  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
   Alcotest.(check int) "invalid params code" (-32602) (error_code_exn response);
   Alcotest.(check bool) "unsupported tier error" true
     (String_util.contains_substring (error_message_exn response) "unsupported field(s): tier");
@@ -3657,7 +3656,7 @@ let test_handle_request_resources_list_rejects_unknown_field () =
           ("params", `Assoc [ ("page", `Int 2) ]);
         ])
   in
-  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
   Alcotest.(check int) "invalid params code" (-32602) (error_code_exn response);
   Alcotest.(check bool) "unknown field rejected" true
     (String_util.contains_substring (error_message_exn response) "unsupported field");
@@ -3680,7 +3679,7 @@ let test_handle_request_resources_templates_rejects_invalid_cursor () =
           ("params", `Assoc [ ("cursor", `String "not-base64") ]);
         ])
   in
-  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
   Alcotest.(check int) "invalid params code" (-32602) (error_code_exn response);
   let msg = error_message_exn response in
   Alcotest.(check bool)
@@ -3708,7 +3707,7 @@ let test_handle_request_prompts_list_rejects_invalid_cursor () =
           ("params", `Assoc [ ("cursor", `String "bad-cursor") ]);
         ])
   in
-  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
   Alcotest.(check int) "invalid params code" (-32602) (error_code_exn response);
   let msg = error_message_exn response in
   Alcotest.(check bool)
@@ -3736,7 +3735,7 @@ let test_handle_request_prompts_list_non_empty () =
           ("params", `Assoc []);
         ])
   in
-  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
   let prompts =
     match response with
     | `Assoc fields -> (
@@ -3770,7 +3769,7 @@ let test_handle_request_prompts_list_cursor () =
           ("params", `Assoc [ ("cursor", `String cursor) ]);
         ])
   in
-  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
   let prompts =
     match response with
     | `Assoc fields -> (
@@ -3807,7 +3806,7 @@ let test_handle_request_prompts_get_tool_help () =
               ] );
         ])
   in
-  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
   let description, messages =
     match response with
     | `Assoc fields -> (
@@ -3842,7 +3841,7 @@ let test_handle_request_routes_task_methods_to_the_store () =
   let state = Mcp_eio.For_testing.create_state ~base_path () in
   let rpc meth params =
     Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state
-      (Yojson.Safe.to_string
+      (Mcp_request_body.Json
          (`Assoc
            [ ("jsonrpc", `String "2.0"); ("id", `Int 41); ("method", `String meth);
              ("params", params) ]))
@@ -3895,7 +3894,7 @@ let test_handle_request_routes_skill_methods_to_the_catalog () =
   let state = Mcp_eio.For_testing.create_state ~base_path () in
   let rpc meth params =
     Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state
-      (Yojson.Safe.to_string
+      (Mcp_request_body.Json
          (`Assoc
            [ ("jsonrpc", `String "2.0"); ("id", `Int 51); ("method", `String meth);
              ("params", params) ]))
@@ -3924,7 +3923,7 @@ let test_tools_call_ignores_params_task () =
   let state = Mcp_eio.For_testing.create_state ~base_path () in
   let call params =
     Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state
-      (Yojson.Safe.to_string
+      (Mcp_request_body.Json
          (`Assoc
            [ ("jsonrpc", `String "2.0"); ("id", `Int 42); ("method", `String "tools/call");
              ("params", `Assoc params) ]))
@@ -4040,7 +4039,7 @@ let test_handle_request_resources_list_paginates () =
           ("params", `Assoc []);
         ])
   in
-  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
   let resources =
     match response with
     | `Assoc fields -> (
@@ -4136,7 +4135,7 @@ let test_handle_request_tools_list_paginates () =
           ("params", `Assoc [ ("cursor", `String cursor) ]);
         ])
   in
-  let second_page = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+  let second_page = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
   let second_tools = tools_from_response second_page in
   let first_name =
     match List.hd first_tools with
@@ -4178,7 +4177,7 @@ let test_handle_request_tool_help_resource_read () =
           ("params", `Assoc [ ("uri", `String "masc://tool-help/masc_status") ]);
         ])
   in
-  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
   let text =
     match response with
     | `Assoc fields -> (
@@ -4268,7 +4267,7 @@ Alpha body
               ("params", `Assoc [ ("uri", `String uri) ]);
             ])
       in
-      let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+      let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
       Alcotest.(check string) (uri ^ " mime type") expected_mime
         (resource_mime_type_exn response);
       let text = resource_text_exn response in
@@ -4447,7 +4446,7 @@ let test_handle_request_keeper_memory_access_and_readership () =
               ; ("params", `Assoc [ ("uri", `String uri) ])
               ])
         in
-        Mcp_eio.handle_request ~sender ~clock ~sw state req
+        Mcp_eio.handle_request ~sender ~clock ~sw state (Mcp_request_body.parse req)
       in
       (* 2. Under D7 (RFC keeper-events-reach-their-readers), an Admin session
             reads an Operator Keeper's memory and still reads board deliveries
@@ -4663,7 +4662,7 @@ let test_handle_request_resources_subscribe_requires_session () =
           ("params", `Assoc [ ("uri", `String "masc://status") ]);
         ])
   in
-  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+  let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
   (match response with
    | `Assoc fields ->
        Alcotest.(check bool) "subscribe requires session" true
@@ -4672,7 +4671,7 @@ let test_handle_request_resources_subscribe_requires_session () =
   cleanup_dir base_path
 
 let resource_subscription_json ~meth ~id ~uri =
-  Yojson.Safe.to_string
+  Mcp_request_body.Json
     (`Assoc
       [ "jsonrpc", `String "2.0"
       ; "id", `Int id
@@ -4820,7 +4819,7 @@ let test_handle_request_resources_subscribe_roundtrip () =
   let base_path = temp_dir () in
   let state = Mcp_eio.For_testing.create_state ~base_path () in
   let subscribe_request =
-    Yojson.Safe.to_string
+    Mcp_request_body.Json
       (`Assoc
         [
           ("jsonrpc", `String "2.0");
@@ -4839,7 +4838,7 @@ let test_handle_request_resources_subscribe_roundtrip () =
          (List.mem_assoc "result" fields)
    | _ -> Alcotest.fail "subscribe response not an object");
   let unsubscribe_request =
-    Yojson.Safe.to_string
+    Mcp_request_body.Json
       (`Assoc
         [
           ("jsonrpc", `String "2.0");

@@ -108,25 +108,18 @@ let admit_request ~method_allowed ~endpoint ~message (request : P.jsonrpc_reques
       Request { id; message; request; protocol })
 ;;
 
-let admit ~method_allowed ~endpoint text =
-  match Yojson.Safe.from_string text with
-  | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
-  | exception exn ->
-    (* Whatever the parser raises on text it cannot read is a parse error of
-       the message, a stack exhausted by its nesting included. *)
+let admit ~method_allowed ~endpoint (body : Mcp_request_body.t) =
+  match body with
+  | Malformed detail ->
     Answer
-      (error
-         ~id:`Null
-         ~data:(`String (Printexc.to_string exn))
-         Mcp_error_code.Parse_error
-         "Parse error")
-  | `List (_ : Yojson.Safe.t list) ->
+      (error ~id:`Null ~data:(`String detail) Mcp_error_code.Parse_error "Parse error")
+  | Json (`List (_ : Yojson.Safe.t list)) ->
     Answer
       (error
          ~id:`Null
          Mcp_error_code.Invalid_request
          "JSON-RPC batch requests are not supported on this MCP endpoint")
-  | json ->
+  | Json json ->
     if P.is_jsonrpc_response json
     then Answer `Null
     else if not (P.is_jsonrpc_v2 json)

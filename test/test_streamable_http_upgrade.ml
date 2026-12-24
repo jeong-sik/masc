@@ -41,34 +41,37 @@ let test_registry_excludes_other_tools () =
     (Streaming.is_streaming_capable "tool_that_does_not_exist")
 
 let test_body_tools_call_name_extraction () =
+  let tools_call_name text =
+    Http_transport.body_tools_call_name (Mcp_request_body.parse text)
+  in
   (* The gate parses [params.name] from a JSON-RPC tools/call body.
      Malformed bodies must return [None] — never trigger streaming. *)
   check (option string) "well-formed tools/call body"
     (Some "masc_status")
-    (Http_transport.body_tools_call_name
+    (tools_call_name
        (tools_call_body ~tool_name:"masc_status"));
   check (option string) "missing params"
     None
-    (Http_transport.body_tools_call_name
+    (tools_call_name
        {|{"jsonrpc":"2.0","id":1,"method":"tools/call"}|});
   check (option string) "missing name"
     None
-    (Http_transport.body_tools_call_name
+    (tools_call_name
        {|{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{}}|});
   check (option string) "name not a string"
     None
-    (Http_transport.body_tools_call_name
+    (tools_call_name
        {|{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":42}}|});
   check (option string) "malformed JSON"
     None
-    (Http_transport.body_tools_call_name "not json at all");
+    (tools_call_name "not json at all");
   check (option string) "non-tools/call method"
     (Some "init")
     (* Body parser is method-agnostic; the gate caller
        must verify method first via [body_jsonrpc_method]. We pin the
        agnostic behaviour so a future caller does not assume a
        built-in method check that does not exist. *)
-    (Http_transport.body_tools_call_name
+    (tools_call_name
        {|{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"name":"init"}}|})
 
 let () =

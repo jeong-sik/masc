@@ -79,7 +79,7 @@ val create_state_eio :
 
 (** {1 Request Handling - Eio Native} *)
 
-(** Handle incoming JSON-RPC request string (Eio direct-style)
+(** Handle one incoming JSON-RPC request (Eio direct-style)
 
     This is the main entry point for Eio-native request handling.
     Uses execute_tool_eio for tool calls.
@@ -91,7 +91,7 @@ val create_state_eio :
     @param mcp_session_id Optional HTTP MCP session ID for identity continuity
     @param sender The caller [Auth_gate] admitted
     @param state Server state
-    @param request_str Raw JSON-RPC request string
+    @param request_body The decoded JSON-RPC request
     @return JSON response *)
 val handle_request :
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
@@ -105,7 +105,7 @@ val handle_request :
   ?keeper_caller:Keeper_access.caller ->
   ?auth_token:string ->
   server_state ->
-  string ->
+  Mcp_request_body.t ->
   Yojson.Safe.t
 
 (** Execute a single tool by name (for REST API).

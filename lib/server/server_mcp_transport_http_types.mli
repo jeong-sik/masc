@@ -26,7 +26,7 @@ type runtime = {
     principal:Auth.request_principal ->
     ?keeper_caller:Keeper_access.caller ->
     ?auth_token:string ->
-    string ->
+    Mcp_request_body.t ->
     Yojson.Safe.t;
   clear_resource_subscriptions_for_session : string -> unit;
 }

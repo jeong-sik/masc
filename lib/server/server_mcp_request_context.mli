@@ -17,7 +17,7 @@ val make :
   t
 
 type post_body_decision = {
-  body_str : string;
+  body : Mcp_request_body.t;
   accept_mode : Mcp_transport_protocol.Http_negotiation.accept_mode;
 }
 
@@ -33,5 +33,5 @@ val decide_post_body :
   request:Httpun.Request.t ->
   context:t ->
   session_is_known:bool ->
-  string ->
+  Mcp_request_body.t ->
   (post_body_decision, post_body_rejection) result

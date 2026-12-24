@@ -217,7 +217,7 @@ let test_initialize_never_uses_sse () =
     {|{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"0.1"}}}|}
   in
   check bool "initialize disables sse" false
-    (Transport.should_use_sse_for_body request body
+    (Transport.should_use_sse_for_body request (Mcp_request_body.parse body)
        Mcp_transport_protocol.Http_negotiation.Streamable)
 
 let stateless_body ?(method_ = "tools/list") ?name () =
@@ -248,11 +248,28 @@ let stateless_body ?(method_ = "tools/list") ?name () =
     ]
   |> Yojson.Safe.to_string
 
+let test_request_body_reads_as_its_json () =
+  let open Mcp_request_body in
+  let method_of text = field "method" (parse text) in
+  check bool "a field of an object" true
+    (method_of {|{"method":"ping"}|} = Some (`String "ping"));
+  check bool "the first of a repeated key" true
+    (method_of {|{"method":"ping","method":"tools/call"}|} = Some (`String "ping"));
+  check bool "an object without the key" true (method_of "{}" = None);
+  check bool "a value that is not an object" true
+    (method_of "[]" = None && json (parse "[]") = Some (`List []));
+  (match parse "{" with
+   | Malformed detail -> check bool "the parser's own message" true (detail <> "")
+   | Json _ -> fail "a cut object was read as JSON");
+  let long = `Assoc [ "text", `String (String.make Safe_ops.json_parse_offload_min_bytes 'x') ] in
+  check bool "a long body reads the same" true
+    (json (parse (Yojson.Safe.to_string long)) = Some long)
+
 let test_version_rejections_preserve_request_identity () =
   let module Session = Server_mcp_transport_http_session in
   let rejection = Session.Unsupported_version { requested = "2099-01-01" } in
   let response body =
-    Session.protocol_version_rejection_body_for_request ~request_body:body rejection
+    Session.protocol_version_rejection_body_for_request ~request_body:(Mcp_request_body.parse body) rejection
     |> Yojson.Safe.from_string
   in
   let request = {|{"jsonrpc":"2.0","id":"client-7","method":"server/discover"}|} in
@@ -282,15 +299,15 @@ let test_unknown_version_still_validates_mirrored_headers () =
   let request = Httpun.Request.create ~headers:(Httpun.Headers.of_list
     [ "mcp-protocol-version", "2099-01-01"; "mcp-method", "server/discover" ])
       `POST "/mcp" in
-  (match Transport_headers.validate_2026_request_headers request (body "2099-01-01") with
+  (match Transport_headers.validate_2026_request_headers request (Mcp_request_body.parse (body "2099-01-01")) with
    | Error (Transport_headers.Unsupported_version _ as rejection) ->
-     let result = Transport_headers.header_rejection_body (body "2099-01-01") rejection
+     let result = Transport_headers.header_rejection_body (Mcp_request_body.parse (body "2099-01-01")) rejection
                   |> Yojson.Safe.from_string in
      check int "unsupported version keeps request ID" 33 Yojson.Safe.Util.(result |> member "id" |> to_int)
    | Ok () | Error (Mirrored_header_mismatch _ | Unreadable_body _ | Malformed_json _ | Missing_required_meta _
                     | Invalid_request_envelope _ | Invalid_request_meta _) ->
      fail "unknown modern version must be rejected as unsupported");
-  (match Transport_headers.validate_2026_request_headers request (body "2026-07-28") with
+  (match Transport_headers.validate_2026_request_headers request (Mcp_request_body.parse (body "2026-07-28")) with
    | Error (Transport_headers.Mirrored_header_mismatch _) -> ()
    | Ok () | Error (Unsupported_version _ | Unreadable_body _ | Malformed_json _ | Missing_required_meta _
                     | Invalid_request_envelope _ | Invalid_request_meta _) ->
@@ -303,17 +320,17 @@ let test_modern_http_error_status () =
       `POST "/mcp" in
   let response code = Mcp_transport_protocol.make_error ~id:(`Int 1) code "error" in
   check bool "unknown modern method requires HTTP 404" true
-    (Transport_headers.modern_response_http_error_status ~request ~body_str:body (response (-32601))
+    (Transport_headers.modern_response_http_error_status ~request ~request_body:(Mcp_request_body.parse body) (response (-32601))
      = Some `Not_found);
   check bool "invalid modern params require HTTP 400" true
-    (Transport_headers.modern_response_http_error_status ~request ~body_str:body (response (-32602))
+    (Transport_headers.modern_response_http_error_status ~request ~request_body:(Mcp_request_body.parse body) (response (-32602))
      = Some `Bad_request);
   check bool "a missing client capability requires HTTP 400" true
-    (Transport_headers.modern_response_http_error_status ~request ~body_str:body (response (-32021))
+    (Transport_headers.modern_response_http_error_status ~request ~request_body:(Mcp_request_body.parse body) (response (-32021))
      = Some `Bad_request);
   let legacy = Httpun.Request.create `POST "/mcp" in
   check bool "legacy status is unchanged" true
-    (Transport_headers.modern_response_http_error_status ~request:legacy ~body_str:"{}" (response (-32601))
+    (Transport_headers.modern_response_http_error_status ~request:legacy ~request_body:(Mcp_request_body.parse "{}") (response (-32601))
      = None)
 
 let test_modern_envelope_rejected_before_streaming () =
@@ -326,7 +343,7 @@ let test_modern_envelope_rejected_before_streaming () =
     | other -> other
   in
   let assert_invalid_envelope label body =
-    match Transport_headers.validate_2026_request_headers request (Yojson.Safe.to_string body) with
+    match Transport_headers.validate_2026_request_headers request (Mcp_request_body.parse (Yojson.Safe.to_string body)) with
     | Error (Transport_headers.Invalid_request_envelope _) -> ()
     | Ok () | Error (Mirrored_header_mismatch _ | Unreadable_body _ | Malformed_json _ | Unsupported_version _
                      | Missing_required_meta _ | Invalid_request_meta _) ->
@@ -345,7 +362,7 @@ let test_modern_envelope_rejected_before_streaming () =
         | field -> field) fields)
     | other -> other
   in
-  match Transport_headers.validate_2026_request_headers request (Yojson.Safe.to_string duplicate_meta) with
+  match Transport_headers.validate_2026_request_headers request (Mcp_request_body.parse (Yojson.Safe.to_string duplicate_meta)) with
   | Error (Transport_headers.Invalid_request_meta _) -> ()
   | Ok () | Error (Mirrored_header_mismatch _ | Unreadable_body _ | Malformed_json _ | Unsupported_version _
                    | Missing_required_meta _ | Invalid_request_envelope _) ->
@@ -369,10 +386,10 @@ let test_stateless_parse_errors_and_session_selection () =
   check bool "a duplicate modern header does not consult a legacy session" true
     (Transport_headers.header_selects_per_request_protocol mixed);
   List.iter (fun (body, expected) ->
-    match Transport_headers.validate_2026_request_headers modern body with
+    match Transport_headers.validate_2026_request_headers modern (Mcp_request_body.parse body) with
     | Ok () -> fail "invalid body was accepted"
     | Error rejection ->
-      let wire = Transport_headers.header_rejection_body body rejection
+      let wire = Transport_headers.header_rejection_body (Mcp_request_body.parse body) rejection
                  |> Yojson.Safe.from_string in
       check int "JSON-RPC error code" expected
         Yojson.Safe.Util.(wire |> member "error" |> member "code" |> to_int);
@@ -422,11 +439,11 @@ let test_a_required_meta_field_is_rejected_as_invalid_params () =
   List.iter
     (fun key ->
       let body = stateless_body_without key in
-      match Transport_headers.validate_2026_request_headers request body with
+      match Transport_headers.validate_2026_request_headers request (Mcp_request_body.parse body) with
       | Ok () -> failf "a request without %s must be rejected" key
       | Error (Transport_headers.Missing_required_meta { key = reported }) ->
         check string "names the field that was missing" key reported;
-        let wire = Transport_headers.header_rejection_body body
+        let wire = Transport_headers.header_rejection_body (Mcp_request_body.parse body)
                      (Transport_headers.Missing_required_meta { key }) in
         check int "answered with Invalid params" (-32602)
           Yojson.Safe.Util.(
@@ -461,7 +478,7 @@ let test_client_capabilities_must_be_an_object () =
       ~headers:(Httpun.Headers.of_list
         [ "mcp-protocol-version", "2026-07-28"; "mcp-method", "tools/list" ])
       `POST "/mcp" in
-  match Transport_headers.validate_2026_request_headers request (Yojson.Safe.to_string (replace body)) with
+  match Transport_headers.validate_2026_request_headers request (Mcp_request_body.parse (Yojson.Safe.to_string (replace body))) with
   | Error (Transport_headers.Missing_required_meta { key = reported }) ->
     check string "invalid capabilities named" key reported
   | Ok () | Error _ -> fail "non-object client capabilities were accepted"
@@ -479,7 +496,7 @@ let test_validate_2026_request_headers () =
            ])
       `POST "/mcp"
   in
-  (match Transport.validate_2026_request_headers ok_request (stateless_body ()) with
+  (match Transport.validate_2026_request_headers ok_request (Mcp_request_body.parse (stateless_body ())) with
   | Ok () -> ()
   | Error _ -> fail "these headers mirror the body and must be accepted");
   let tool_call_request =
@@ -496,7 +513,7 @@ let test_validate_2026_request_headers () =
   in
   (match
      Transport.validate_2026_request_headers tool_call_request
-       (stateless_body ~method_:"tools/call" ~name:"masc_status" ())
+       (Mcp_request_body.parse (stateless_body ~method_:"tools/call" ~name:"masc_status" ()))
    with
   | Ok () -> ()
   | Error _ -> fail "Mcp-Name mirrors params.name and must be accepted");
@@ -511,7 +528,7 @@ let test_validate_2026_request_headers () =
            ])
       `POST "/mcp"
   in
-  match Transport.validate_2026_request_headers mismatch_request (stateless_body ()) with
+  match Transport.validate_2026_request_headers mismatch_request (Mcp_request_body.parse (stateless_body ())) with
   | Ok () -> fail "expected mismatched Mcp-Method to reject"
   (* The constructor, not a substring of the message. The kind is what decides
      the wire code, and a message reworded for a human used to be able to
@@ -535,7 +552,7 @@ let test_mcp_name_header_encoding () =
   in
   let accepted name header =
     let body = stateless_body ~method_:"tools/call" ~name () in
-    match Transport_headers.validate_2026_request_headers (request header) body with
+    match Transport_headers.validate_2026_request_headers (request header) (Mcp_request_body.parse body) with
     | Ok () -> ()
     | Error _ -> failf "valid encoded name %S was rejected" name
   in
@@ -544,9 +561,9 @@ let test_mcp_name_header_encoding () =
   let body = stateless_body ~method_:"tools/call" ~name:"tool" () in
   List.iter
     (fun header ->
-      match Transport_headers.validate_2026_request_headers (request header) body with
+      match Transport_headers.validate_2026_request_headers (request header) (Mcp_request_body.parse body) with
       | Error (Transport_headers.Mirrored_header_mismatch _ as rejection) ->
-          let wire = Transport_headers.header_rejection_body body rejection in
+          let wire = Transport_headers.header_rejection_body (Mcp_request_body.parse body) rejection in
           let open Yojson.Safe.Util in
           let json = Yojson.Safe.from_string wire in
           check int "header mismatch code" (-32020)
@@ -565,7 +582,7 @@ let test_task_methods_mirror_the_task_id () =
         | Some (`Assoc base) -> `Assoc (params @ base)
         | _ -> fail "fixture body has no params object"
       in
-      Yojson.Safe.to_string (`Assoc (("params", params) :: List.remove_assoc "params" fields))
+      Mcp_request_body.Json (`Assoc (("params", params) :: List.remove_assoc "params" fields))
     | _ -> fail "fixture body is not an object"
   in
   let validate method_ name params =
@@ -621,7 +638,7 @@ let test_duplicate_mcp_routing_headers_are_rejected () =
         (fun headers ->
           let request = Httpun.Request.create ~headers:(Httpun.Headers.of_list headers)
               `POST "/mcp" in
-          match Transport_headers.validate_2026_request_headers request body with
+          match Transport_headers.validate_2026_request_headers request (Mcp_request_body.parse body) with
           | Error (Transport_headers.Mirrored_header_mismatch _) -> ()
           | Ok () | Error _ -> failf "duplicate %s was not rejected" name)
         [ (name, value) :: standard; standard @ [ (name, value) ] ])
@@ -815,6 +832,8 @@ let () =
         test_case "mismatch still rejects" `Quick test_protocol_continuity_rejects_mismatch;
         test_case "unsupported version answers -32022" `Quick
           test_unsupported_protocol_version_rejection;
+        test_case "a request body reads as its JSON" `Quick
+          test_request_body_reads_as_its_json;
         test_case "POST version errors preserve request identity" `Quick
           test_version_rejections_preserve_request_identity;
       ]);

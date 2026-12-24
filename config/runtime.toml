@@ -612,10 +612,9 @@ access_change_ring_entries = 500
 # 1: the window's rows, and again the rows before it that hold the previous
 # turn. A window that holds more counts its newest rows and says it was cut.
 activity_summary_rows = 2000
-# Seconds without activity after which a label calls an agent quiet, from 30
-# to 86400, and stuck, from 60 to 604800. The dashboard's settings can change
-# both while the server runs.
-agent_quiet_threshold_sec = 300.0
+# Seconds without activity after which the dashboard calls an agent stuck,
+# from 60 to 604800. The dashboard's settings can change it while the server
+# runs.
 agent_stuck_threshold_sec = 900.0
 
 [web_search]

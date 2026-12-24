@@ -492,7 +492,6 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "board.flush_interval_sec", "30.1234567"
         ; "process_memory_log.interval_sec", "60.1234567"
         ; "dashboard.keeper_action_stale_sec", "3600.1234567"
-        ; "dashboard.agent_quiet_threshold_sec", "300.2234567"
         ; "dashboard.agent_stuck_threshold_sec", "900.2234567"
         ; "official_clients.admission_timeout_sec", "300.3234567"
         ; "official_clients.session_idle_sec", "1800.1234567"
@@ -598,8 +597,6 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         (Env_config_runtime.Process_memory_log.interval_sec ());
       exact "keeper progress age" 3600.1234567
         (Env_config_runtime.Dashboard.keeper_action_stale_sec ());
-      exact "quiet label age" 300.2234567
-        (Env_config_runtime.Dashboard.agent_quiet_threshold_sec ());
       exact "stuck label age" 900.2234567
         (Env_config_runtime.Dashboard.agent_stuck_threshold_sec ());
       exact "official client admission timeout" 300.3234567

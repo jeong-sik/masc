@@ -28,14 +28,8 @@ val format_elapsed : float -> string -> string -> string
 
 (** {1 Agent status}
 
-    Thresholds come from {!Runtime_params} /
-    {!Runtime_settings.dashboard_agent_quiet_threshold_sec} and
+    The stuck threshold comes from {!Runtime_params} /
     {!Runtime_settings.dashboard_agent_stuck_threshold_sec}. *)
-
-(** Translate agent status + [last_seen_iso] into operator-readable text
-    like ["working"], ["quiet (Nm)"], ["STUCK (Nm, needs check)"], etc. *)
-val translate_agent_status :
-  now:float -> Masc_domain.agent_status -> string -> string
 
 (** Agent grouping for capacity / operator views.
 

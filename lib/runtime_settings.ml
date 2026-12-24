@@ -155,19 +155,6 @@ let dashboard_min_border_length =
             min_value = Some (`Int 20); max_value = Some (`Int 200); choices = [] }
     ()
 
-(** Threshold for surfacing a quiet-agent warning in dashboard labels. *)
-let dashboard_agent_quiet_threshold_sec =
-  register_float
-    ~key:"dashboard.agent_quiet_threshold_sec"
-    ~default:(fun () -> Env_config_runtime.Dashboard.agent_quiet_threshold_sec ())
-    ~min:30.0 ~max:Masc_time_constants.day
-    ~meta:{
-      description = "대시보드 quiet 상태 임계값(초)";
-      value_type = "float";
-      min_value = Some (`Float 30.0);
-      max_value = Some (`Float Masc_time_constants.day); choices = [] }
-    ()
-
 (** Threshold for surfacing a stuck-agent warning in dashboard labels. *)
 let dashboard_agent_stuck_threshold_sec =
   register_float
@@ -615,7 +602,6 @@ let surfaces =
         "dashboard.max_pending_tasks";
         "dashboard.max_recent_messages";
         "dashboard.min_border_length";
-        "dashboard.agent_quiet_threshold_sec";
         "dashboard.agent_stuck_threshold_sec";
       ];
     };
@@ -631,7 +617,6 @@ let ensure_init () =
   let (_ : _) = Runtime_params.get dashboard_max_pending_tasks in
   let (_ : _) = Runtime_params.get dashboard_max_recent_messages in
   let (_ : _) = Runtime_params.get dashboard_min_border_length in
-  let (_ : _) = Runtime_params.get dashboard_agent_quiet_threshold_sec in
   let (_ : _) = Runtime_params.get dashboard_agent_stuck_threshold_sec in
   let (_ : _) = Runtime_params.get Connector_trigger_params.discord in
   let (_ : _) = Runtime_params.get Connector_trigger_params.slack in

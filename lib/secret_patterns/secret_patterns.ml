@@ -606,19 +606,20 @@ let mask_tokens ?replacement pieces =
    scan finds nothing, every pass of [mask_tokens] would leave the text as it
    is, and [redact_text] skips them: one scan for the text that carries no
    secret. When the scan finds a match the passes run in their order. *)
-let any_secret_re =
-  Re.compile
-    (Re.alt
-       [ bearer_token
-       ; url_credential
-       ; sk
-       ; stripe_key
-       ; awsakia
-       ; awsasia
-       ; github_token
-       ; slack_token
-       ; masc_credential_token
-       ])
+let any_secret =
+  Re.alt
+    [ bearer_token
+    ; url_credential
+    ; sk
+    ; stripe_key
+    ; awsakia
+    ; awsasia
+    ; github_token
+    ; slack_token
+    ; masc_credential_token
+    ]
+
+let any_secret_re = Re.compile any_secret
 
 let has_any_secret text = Re.execp any_secret_re (with_ascii_words text)
 
@@ -626,22 +627,30 @@ let has_any_secret text = Re.execp any_secret_re (with_ascii_words text)
    name and colon stay; the value is replaced. *)
 let horizontal_space = Re.rep (Re.set " \t")
 
-let sensitive_header_re =
-  Re.compile
-    (Re.seq
-       [ Re.group
-           (Re.seq
-              [ Re.bow
-              ; Re.no_case (Re.alt (List.map Re.str sensitive_header_names))
-              ; horizontal_space
-              ; Re.char ':'
-              ; horizontal_space
-              ])
-       ; Re.rep1 (Re.compl [ Re.set "\r\n" ])
-       ])
-;;
+let sensitive_header =
+  Re.seq
+    [ Re.group
+        (Re.seq
+           [ Re.bow
+           ; Re.no_case (Re.alt (List.map Re.str sensitive_header_names))
+           ; horizontal_space
+           ; Re.char ':'
+           ; horizontal_space
+           ])
+    ; Re.rep1 (Re.compl [ Re.set "\r\n" ])
+    ]
 
-let redact_pieces pieces =
+let sensitive_header_re = Re.compile sensitive_header
+
+(* What any pass of [redact_pieces] masks: an unterminated PEM block is masked
+   too, so its header alone decides. A text this scan does not match leaves
+   every pass with its input, and most text is that: one scan for it instead
+   of one for each kind. *)
+let any_masked_re =
+  Re.compile
+    (Re.no_group (Re.alt [ pem_header_or_footer "BEGIN "; sensitive_header; any_secret ]))
+
+let mask_each_kind pieces =
   let pieces = mask_matches pem_private_key_re pieces in
   let text = with_ascii_words (render_pieces pieces) in
   let headers = Re.all sensitive_header_re text in
@@ -652,6 +661,11 @@ let redact_pieces pieces =
     | _ :: _ -> with_ascii_words (render_pieces pieces)
   in
   if Re.execp any_secret_re text then mask_tokens pieces else pieces
+
+let redact_pieces pieces =
+  if Re.execp any_masked_re (with_ascii_words (render_pieces pieces))
+  then mask_each_kind pieces
+  else pieces
 
 (* Synthetic word-character lookbehind used by incremental stream redaction.
    ['_'] is classified as a word char by [Re.Category.from_char], and no

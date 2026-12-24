@@ -49,6 +49,23 @@ let test_authorization_header_value_is_masked () =
     ; "authorization: Basic opaque-value", "authorization: [REDACTED]"
     ]
 
+(* One scan decides whether any pass runs, so a text that holds a single kind
+   of secret must be enough for it. *)
+let test_a_lone_secret_of_each_kind_is_masked () =
+  List.iter
+    (fun (kind, input, expected) ->
+      Alcotest.(check string) kind expected (Observability_redact.redact_text input))
+    [ "a PEM block cut before its footer",
+      "log\n-----BEGIN " ^ "EC PRIVATE KEY-----\nMIIEbody", "log\n[REDACTED]"
+    ; "a header", "curl -H 'X-Auth-Token: tok-val'", "curl -H 'X-Auth-Token: [REDACTED]"
+    ; "a header after Hangul", "헤더Cookie: a=b\nnext", "헤더Cookie: [REDACTED]\nnext"
+    ; "a token after Hangul", "키" ^ "ghp_" ^ "abcdef0123는 만료", "키[REDACTED]는 만료"
+    ; "a bearer token", "run with Bearer " ^ "abcdef123 now", "run with Bearer [REDACTED] now"
+    ; "a URL credential", "https://user:" ^ "pw@example.com/a", "https[REDACTED]example.com/a"
+    ; "none", "-----BEGIN CERTIFICATE-----\nCookie\nhttps://example.com/a@b",
+      "-----BEGIN CERTIFICATE-----\nCookie\nhttps://example.com/a@b"
+    ]
+
 let test_max_length_enforced () =
   let long_input = String.make 500 'x' in
   let preview = Observability_redact.redact_preview long_input in
@@ -940,6 +957,8 @@ let () =
         [
           Alcotest.test_case "API key redacted" `Quick test_api_key_redacted;
           Alcotest.test_case "URL credential redacted" `Quick test_url_credential_redacted;
+          Alcotest.test_case "a lone secret of each kind is masked" `Quick
+            test_a_lone_secret_of_each_kind_is_masked;
           Alcotest.test_case "max length enforced" `Quick test_max_length_enforced;
           Alcotest.test_case "truncate keeps utf8 valid" `Quick
             test_truncate_keeps_utf8_valid;

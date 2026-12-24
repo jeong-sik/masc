@@ -156,7 +156,8 @@ export interface AttachmentRef {
   readonly url: string
   readonly mime_type: string
   readonly kind: AttachmentKind
-  readonly bytes: number
+  /** `null` when the size is not known. The store keeps no empty file, so a 0 on the wire says the same. */
+  readonly bytes: number | null
   readonly width?: number | null
   readonly height?: number | null
   readonly filename?: string | null
@@ -214,7 +215,7 @@ export function decodeAttachmentRef(raw: unknown): AttachmentRef | null {
   const rawMime = asNonEmptyString(raw.mime_type) ?? asNonEmptyString(raw.media_type)
   const mimeType = rawMime ?? (raw.t === 'image' ? 'image/png' : 'application/octet-stream')
   const kind = inferAttachmentKind(mimeType, raw.kind ?? (raw.t === 'image' ? 'image' : undefined))
-  const bytes = Math.max(0, Math.trunc(asFiniteNumber(raw.bytes) ?? asFiniteNumber(raw.size) ?? 0))
+  const bytes = asPositiveInt(raw.bytes) ?? asPositiveInt(raw.size)
   const width = asPositiveInt(raw.width)
   const height = asPositiveInt(raw.height)
   const filename = asNonEmptyString(raw.filename) ?? asNonEmptyString(raw.name)
@@ -259,7 +260,7 @@ function mergeAttachmentMetadata(a: AttachmentRef, b: AttachmentRef): Attachment
     url: isWorkspaceAttachmentPath(a.url) ? a.url : b.url,
     mime_type: a.mime_type !== 'application/octet-stream' ? a.mime_type : b.mime_type,
     kind: a.kind === 'document' && b.kind !== 'document' ? b.kind : a.kind,
-    bytes: a.bytes > 0 ? a.bytes : b.bytes,
+    bytes: a.bytes ?? b.bytes,
     width: a.width ?? b.width,
     height: a.height ?? b.height,
     filename: a.filename ?? b.filename,
@@ -300,7 +301,7 @@ export function toAttachmentWirePayload(ref: AttachmentRef): Record<string, unkn
     url: ref.url,
     mime_type: ref.mime_type,
     kind: ref.kind,
-    bytes: ref.bytes,
+    ...(ref.bytes !== null ? { bytes: ref.bytes } : {}),
     ...(ref.width != null ? { width: ref.width } : {}),
     ...(ref.height != null ? { height: ref.height } : {}),
     ...(ref.filename != null ? { filename: ref.filename } : {}),

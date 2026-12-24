@@ -1030,6 +1030,7 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
     const original: { id: string; range: string | null; bytes: number }[] = []
     const session = currentSessionEpoch()
+    const stored = 4096
     const sound = makeAttachmentRef({ kind: 'audio', mime_type: 'audio/wav', filename: 'speech.wav' })
     const video = makeAttachmentRef({ id: ATT_ID_B, attachment_id: ATT_ID_B, sha256: ATT_SHA_B, url: ATT_URL_B,
       kind: 'video', mime_type: 'video/mp4', filename: 'meeting.mp4' })
@@ -1038,11 +1039,11 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
       if (url.searchParams.has('max_px')) return new Response(null, { status: 404 })
       const item = url.pathname === sound.url ? sound : video
       const range = new Headers(init?.headers).get('range')
-      const bytes = range ? 1 : item.bytes
+      const bytes = range ? 1 : stored
       original.push({ id: item.id, range, bytes })
       return new Response(new Uint8Array(bytes), {
         status: range ? 206 : 200, headers: {
-          'Content-Type': item.mime_type, ...(range ? { 'Content-Range': `bytes 0-0/${item.bytes}` } : {}),
+          'Content-Type': item.mime_type, ...(range ? { 'Content-Range': `bytes 0-0/${stored}` } : {}),
         },
       })
     }))
@@ -1056,7 +1057,7 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
       expect(original).toHaveLength(2)
       expect(original).toEqual(expect.arrayContaining([sound, video].map(item => ({ id: item.id, range: 'bytes=0-0', bytes: 1 }))))
       fireEvent.click(waveform)
-      await waitFor(() => expect(original.at(-1)).toEqual({ id: sound.id, range: null, bytes: sound.bytes }))
+      await waitFor(() => expect(original.at(-1)).toEqual({ id: sound.id, range: null, bytes: stored }))
       fireEvent.click(zoom)
       const modal = (await lightboxDialog()).querySelector('video')!
       expect(modal.src).toBe(inline.src)

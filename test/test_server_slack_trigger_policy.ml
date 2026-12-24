@@ -555,7 +555,9 @@ let test_start_without_token_preserves_policy_error () =
       Env_config_slack.configure_connector Env_config_slack.Enabled;
       Connector_policy_in_force.set_slack Gw.All;
       let expected_error = match G.resolved_trigger_policy () with
-        | Error error -> G.trigger_policy_load_error_to_string error
+        | Error error ->
+          Connector_trigger_policy.gateway_left_off
+            (G.trigger_policy_load_error_to_string error)
         | Ok _ -> fail "fixture must reject its invalid configured policy" in
       Eio_main.run @@ fun env ->
       Eio.Switch.run @@ fun sw ->

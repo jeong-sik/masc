@@ -1,0 +1,10 @@
+; Large_array — arrays from long lists without a stop-the-world collection.
+;
+; The library sits below every agent_core and masc library and depends on
+; nothing, so both can build their arrays through it.
+
+(include_subdirs no)
+
+(library
+ (name large_array)
+ (public_name masc.agent_core.large_array))

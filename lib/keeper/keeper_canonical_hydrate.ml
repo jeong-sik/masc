@@ -70,7 +70,7 @@ let questions_of messages =
 ;;
 
 let history_of messages =
-  let messages = Array.of_list messages in
+  let messages = Large_array.of_list messages in
   let last_named = Hashtbl.create 256 in
   Array.iteri
     (fun position message ->

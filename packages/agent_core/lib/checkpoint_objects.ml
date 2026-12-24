@@ -525,7 +525,7 @@ let entries_and_chains memo (messages : Types.message array) =
   in
   let rec encode rev_entries index =
     if index = length
-    then Ok (Array.append entries (Array.of_list (List.rev rev_entries)))
+    then Ok (Array.append entries (Large_array.of_list (List.rev rev_entries)))
     else
       let* entry = encoded_entry messages.(index) in
       chains.(index + 1) <- chain_step chains.(index) entry.digest;
@@ -672,7 +672,7 @@ let plan_save memo ?previous ?(absent = []) boundary (cp : Checkpoint_types.t) =
   let* header_json, system_prompt_json, tools_json =
     split_header ~before_messages ~after_messages
   in
-  let messages = Array.of_list cp.messages in
+  let messages = Large_array.of_list cp.messages in
   let* entries, chains = entries_and_chains memo messages in
   let absent = Digest_set.of_list absent in
   let present digest = not (Digest_set.mem digest absent) in
@@ -750,7 +750,7 @@ let content_digest memo (cp : Checkpoint_types.t) =
   let* header_json, system_prompt_json, tools_json =
     split_header ~before_messages ~after_messages
   in
-  let messages = Array.of_list cp.messages in
+  let messages = Large_array.of_list cp.messages in
   let length = Array.length messages in
   let shared = shared_prefix memo.last messages in
   let start_chain =
@@ -1290,13 +1290,11 @@ let load memo ~read_object head =
       { bytes; digest; decoded = Some decoded; original = None }, decoded)
     ~entry_digest:(fun ((entry : entry), (_ : Types.message)) -> entry.digest)
     ~finish_loaded:(fun rev_loaded ->
-      let loaded = Array.of_list (List.rev rev_loaded) in
-      let entries = Array.map (fun ((entry, _), _) -> entry) loaded in
-      let chains = Array.make (Array.length loaded + 1) chain_start in
-      Array.iteri (fun index (_, chain) -> chains.(index + 1) <- chain) loaded;
-      let messages = Array.map (fun ((_, message), _) -> message) loaded in
+      let loaded = List.rev rev_loaded in
+      let entries = Large_array.of_list (List.map (fun ((entry, _), _) -> entry) loaded) in
+      let chains = Large_array.of_list (chain_start :: List.map snd loaded) in
       memo.last <- Some { last_entries = entries; last_chains = chains };
-      Array.to_list messages)
+      List.map (fun ((_, message), _) -> message) loaded)
 ;;
 
 let load_read_only ~read_object head =
@@ -1311,7 +1309,7 @@ let load_proven ~read_object head =
   let+ checkpoint = load_read_only ~read_object head in
   checkpoint,
   proof_of ~content:(head_content_digest head) ~chain:(history_chain head.history) ~history:head.history
-    ~encoding:Stored_bytes ~decoded_encoding:Same_as_held ~base:whole (Array.of_list checkpoint.messages)
+    ~encoding:Stored_bytes ~decoded_encoding:Same_as_held ~base:whole (Large_array.of_list checkpoint.messages)
 ;;
 
 (* ── Reading the tail ─────────────────────────────────────── *)
@@ -1525,7 +1523,7 @@ let load_tail ~read_object ~from head =
   let messages = List.rev_append rev_messages open_messages in
   ( { header with messages }
   , proof_of ~content:(head_content_digest head) ~chain:(history_chain head.history) ~history:head.history
-      ~encoding:Stored_bytes ~decoded_encoding:Same_as_held ~base (Array.of_list messages) )
+      ~encoding:Stored_bytes ~decoded_encoding:Same_as_held ~base (Large_array.of_list messages) )
 ;;
 
 (* ── Chains at a position ─────────────────────────────── *)
@@ -1867,7 +1865,7 @@ let plan_onto ~read_object ~onto ?(absent = []) proof boundary (cp : Checkpoint_
   else if not (List.is_empty absent)
   then refused Onto_objects_absent
   else (
-    let messages = Array.of_list cp.messages in
+    let messages = Large_array.of_list cp.messages in
     let length = Array.length messages in
     (* [proven] counts the checkpoint's messages, which start at the proof's
        base; the head's positions count from its first message. *)
@@ -2073,12 +2071,14 @@ let plan_after_base ~read_object ~onto ?(absent = []) ~(base : tail_base) bounda
       in
       (* Positions count from the base: [chains.(i)] is the chain through the
          head's messages before the base and the first [i] of [cp]'s. *)
-      let messages = Array.of_list cp.messages in
+      let messages = Large_array.of_list cp.messages in
       let length = Array.length messages in
-      let chains = Array.make (length + 1) base.base_chain in
+      (* Filled with [chain_start], which is never a new value: see [Large_array]. *)
+      let chains = Array.make (length + 1) chain_start in
+      chains.(0) <- base.base_chain;
       let rec encode rev_entries index =
         if index = length
-        then Ok (Array.of_list (List.rev rev_entries))
+        then Ok (Large_array.of_list (List.rev rev_entries))
         else
           let* entry = unencodable (encoded_entry messages.(index)) in
           chains.(index + 1) <- chain_step chains.(index) entry.digest;

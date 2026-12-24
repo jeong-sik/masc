@@ -204,7 +204,7 @@ let atoms_of_messages messages =
      of the atom before it; before any turn it is a leading atom. *)
   let rec name_from index current leading acc =
     if index >= atom_count
-    then Array.of_list (List.rev acc)
+    then Large_array.of_list (List.rev acc)
     else (
       let messages = List.rev members_rev.(index) in
       let opened =

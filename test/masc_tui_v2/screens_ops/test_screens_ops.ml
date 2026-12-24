@@ -1395,6 +1395,14 @@ let test_inbox_approval_shows_what_runs () =
   check_input named
     ~shown:[ "tool --password [REDACTED]; ./run.sh"; "./helper.sh" ]
     ~hidden:[ "Hunter2"; "fake one"; "fake two" ];
+  (* A secret given by its name. *)
+  check_input
+    {|{"command":"curl -d '{\"password\":\"Hunter2\"}' h; ./run.sh"}|}
+    ~shown:[ "[REDACTED]"; "./run.sh" ] ~hidden:[ "Hunter2" ];
+  check_input {|{"command":"echo 'password: Hunter2' | ./run.sh"}|}
+    ~shown:[ "echo 'password: [REDACTED]' | ./run.sh" ] ~hidden:[ "Hunter2" ];
+  check_input {|{"command":"sudo -p password: ./run.sh"}|}
+    ~shown:[ "sudo -p password: ./run.sh" ] ~hidden:[ "[REDACTED]" ];
   (* The server cuts a long preview, which leaves no JSON. *)
   check_input {|{"password_command":"pass show db; ./run.sh","note":"cu|}
     ~shown:[ "./run.sh" ] ~hidden:[];

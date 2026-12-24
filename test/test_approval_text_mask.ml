@@ -240,15 +240,17 @@ let test_a_key_name_says_its_value_is_a_secret () =
   check string "the secret a command in that text is given"
     {|{"password_command":"tool --password [REDACTED]; ./run.sh"}|}
     (Secret_key_name.mask_json_text {|{"password_command":"tool --password Hunter2; ./run.sh"}|});
-  (* A shell runs [run1] in each. *)
+  (* A shell runs [run1] in each. What JSON has no place for is not dropped, and a
+     value that is the program is not masked. *)
   List.iter
-    (fun command ->
-       let input = Yojson.Safe.to_string (`Assoc [ "command", `String command ]) in
-       check string "a command that reads as JSON" input (masked input);
-       check string "also in the text of the arguments" input (Secret_key_name.mask_json_text input))
-    [ {|{"db_password":1} // ; run1|}
-    ; {|{"db_password":1} /* ; run1 ; */|}
-    ; "{\"db_password\":\n\"run1\"\n}"
+    (fun (command, shown) ->
+       let print command = Yojson.Safe.to_string (`Assoc [ "command", `String command ]) in
+       check string "a command that reads as JSON" (print command) (masked (print command));
+       check string "also in the text of the arguments" (print shown)
+         (Secret_key_name.mask_json_text (print command)))
+    [ {|{"db_password":1} // ; run1|}, {|{"db_password":[REDACTED]} // ; run1|}
+    ; {|{"db_password":1} /* ; run1 ; */|}, {|{"db_password":[REDACTED]} /* ; run1 ; */|}
+    ; "{\"db_password\":\n\"run1\"\n}", "{\"db_password\":\n\"run1\"\n}"
     ]
 
 (* The arguments as a reader of the chat gets them. *)
@@ -291,6 +293,134 @@ let test_printed_arguments_hide_more_and_never_less () =
   let once = shown front in
   check string "a second pass changes nothing" once (shown once)
 
+(* Values are made up. What runs behind a value stays. *)
+let test_a_named_value_is_masked () =
+  let m = "[REDACTED]" in
+  List.iter
+    (fun (command, expected) ->
+       let once = Command_secret_mask.redact_command command in
+       check string command expected once;
+       check string "a second pass changes nothing" once (Command_secret_mask.redact_command once))
+    [ {|curl -d '{"password":"fakepw1"}' h; run1|}, {|curl -d '{"password":"|} ^ m ^ {|"}' h; run1|}
+    ; ( {|curl -d '{"user": "bob", "db_password": "fakepw1", "n": 1}' h && run1|}
+      , {|curl -d '{"user": "bob", "db_password": "|} ^ m ^ {|", "n": 1}' h && run1|} )
+    ; {|curl -d "{\"token\":\"fakepw1\"}" h; run1|}, {|curl -d "{\"token\":\"|} ^ m ^ {|\"}" h; run1|}
+    ; {|curl -d '{"password":12345,"n":1}'; run1|}, {|curl -d '{"password":|} ^ m ^ {|,"n":1}'; run1|}
+    ; {|curl -d '{"password" : "fakepw1" }' h|}, {|curl -d '{"password" : "|} ^ m ^ {|" }' h|}
+    ; {|curl -d {"password": "fakepw1"} h|}, {|curl -d {"password": "|} ^ m ^ {|"} h|}
+    ; {|f '{"apiKey":"fakepw1","signing_key":"fakepw2"}'|}, {|f '{"apiKey":"|} ^ m ^ {|","signing_key":"|} ^ m ^ {|"}'|}
+    ; {|f '{"authorization":"Basic fakepw1"}'|}, {|f '{"authorization":"Basic |} ^ m ^ {|"}'|}
+    ; "echo 'password: fakepw1'; run1", "echo 'password: " ^ m ^ "'; run1"
+    ; "echo \"password: fakepw1\" && run1", "echo \"password: " ^ m ^ "\" && run1"
+    ; "echo password: fakepw1; run1", "echo password: " ^ m ^ "; run1"
+    ; "echo password: fakepw1 | run1", "echo password: " ^ m ^ " | run1"
+    ; "echo password: 'fakepw1' && run1", "echo password: '" ^ m ^ "' && run1"
+    ; "echo 'user: bob, password: fakepw1'", "echo 'user: bob, password: " ^ m ^ "'"
+    ; "echo '{user: bob,password: fakepw1}'", "echo '{user: bob,password: " ^ m ^ "}'"
+    ; "echo 'token: Bearer fakepw1'; run1", "echo 'token: Bearer " ^ m ^ "'; run1"
+    ; {|printf 'user: a\npassword: fakepw1\n' > f; run1|}, {|printf 'user: a\npassword: |} ^ m ^ {|\n' > f; run1|}
+    ; "cat > f <<E\nit's:\n  db.password: fakepw1\n- token: fakepw2\nE\nrun1"
+      , "cat > f <<E\nit's:\n  db.password: " ^ m ^ "\n- token: " ^ m ^ "\nE\nrun1"
+    ; "cat > f <<E\n{\n  \"password\": \"fakepw1\"\n}\nE\nrun1", "cat > f <<E\n{\n  \"password\": \"" ^ m ^ "\"\n}\nE\nrun1"
+    ; "patch <<E\n+password: fakepw1\n-password: fakepw2\nE", "patch <<E\n+password: " ^ m ^ "\n-password: " ^ m ^ "\nE"
+    ; "# don't\necho 'password: fakepw1'; run1", "# don't\necho 'password: " ^ m ^ "'; run1"
+    ]
+;;
+
+let test_what_no_secret_name_gives_is_shown () =
+  List.iter
+    (fun command -> check string command command (Command_secret_mask.redact_command command))
+    [ "curl -H 'Content-Type: application/json' h"
+    ; {|curl -d '{"user":"bob","token_count":3,"max_tokens":5}' h|}
+    ; (* what runs *)
+      "sudo -p password: run1"
+    ; "sudo -p \\\n password: run1"
+    ; {|sudo "-p" password: run1|}
+    ; "sudo -p 'Password: ' run1"
+    ; "sudo -p \"Password:\" run1"
+    ; "sudo -ppassword: run1"
+    ; "sudo -password: run1"
+    ; "sudo --prompt=password: run1"
+    ; "bash -c 'sudo -p password: run1'"
+    ; "A=password: run1"
+    ; {|A="password": run1|}
+    ; {|A="b "password: run1|}
+    ; {|A=''password: run1|}
+    ; {|A={password: run1|}
+    ; {|A="b password": run1|}
+    ; {|A="$(echo ")" "password: run1|}
+    ; "x=$'\\''; A='b 'password: run1"
+    ; {|A="b ""password": run1|}
+    ; {|A="b ",password: run1|}
+    ; {|A=\ # A='b ''password': run1|}
+    ; {|A='b\'password: run1|}
+    ; "A=$(b)password: run1"
+    ; "A=`b`password: run1"
+    ; {|bash -c 'A="b "password: run1'|}
+    ; {|bash -c "A=\"b \"\"password\": run1"|}
+    ; {|bash -c "sudo "-p" password: run1"|}
+    ; "sudo -p{password: run1"
+    ; "sudo -p &> f password: run1"
+    ; ">\\\n+password: run1"
+    ; "> password: run1"
+    ; "> \\\npassword: run1"
+    ; ">| password: run1"
+    ; ">&password: run1"
+    ; "&> password: run1"
+    ; "echo password:\nrun1"
+    ; "echo 'password:' run1"
+    ; "echo password: '' run1"
+    ; {|curl -d '{"password":""}' run1|}
+    ; {|curl -d '{"password":"","user":"bob"}'|}
+    ; "echo 'password: 'run1"
+    ; "python -c 'if token: run1'"
+    ; "python -c 'password: get()'"
+    ; {|f '{"password":{"command":"run1"}}'|}
+    ; {|f '{"password": ["run1"]}'|}
+    ; {|ssh h '{"password":"a; run1"}'|}
+    ; {|ssh h '{"password":"a $(run1)"}'|}
+    ; (* names of a value or of a file, and rules *)
+      "docker run token:v1"
+    ; "docker run -v secret:/run/secret x"
+    ; "echo 'password: /tmp/run.sh'"
+    ; {|echo "password: $PASS"|}
+    ; {|curl -d '{"password":"'"$PASS"'"}'|}
+    ; "grep 'password: .*' f"
+    ; {|grep '"password": "[^"]*"' f|}
+    ; {|sed 's/"token":"a"/"token":"b"/' f|}
+    ; "jq '{token: .auth}'"
+    ; "echo \"$password: run1\""
+    ]
+;;
+
+(* The two readings an approval gets, in the order it gets them. *)
+let test_an_approval_masks_a_named_value () =
+  let shown command =
+    `Assoc [ "command", `String command ]
+    |> Mask.redact_json ~redact_text
+    |> Command_secret_mask.redact_json
+    |> Yojson.Safe.to_string
+  in
+  List.iter
+    (fun (command, runs) ->
+       let shown = shown command in
+       check bool ("no value: " ^ command) false (contains shown "fakepw");
+       check bool ("what runs: " ^ command) true (contains shown runs))
+    [ {|curl -d '{"password":"fakepw1"}' https://h.invalid && run1 --all|}, "run1 --all"
+    ; "echo 'password: fakepw1' | run1 --all", "run1 --all"
+    ; "echo password: fakepw1; run1 --all", "run1 --all"
+    ; {|curl -d '{"x-api-key":"fakepw1"}' h; run1 --all|}, "run1 --all"
+    ; "echo 'password: fakepw1' --password fakepw2 && DB_PASSWORD=fakepw3 run1 --all", "run1 --all"
+    ];
+  check string "a list of arguments"
+    {|{"argv":["curl","-d","{\"password\":\"[REDACTED]\"}","h"]}|}
+    (`Assoc
+       [ "argv", `List [ `String "curl"; `String "-d"; `String {|{"password":"fakepw1"}|}; `String "h" ] ]
+     |> Command_secret_mask.redact_json |> Yojson.Safe.to_string);
+  let log = "job 3: password: is asked for" in
+  check string "a log is read as before" log (redact_text log)
+;;
+
 let () =
   run "approval_text_mask"
     [ ( "commands"
@@ -305,5 +435,9 @@ let () =
             test_a_key_name_says_its_value_is_a_secret
         ; test_case "printed arguments hide more and never less" `Quick
             test_printed_arguments_hide_more_and_never_less
+        ; test_case "a named value is masked" `Quick test_a_named_value_is_masked
+        ; test_case "what no secret name gives is shown" `Quick
+            test_what_no_secret_name_gives_is_shown
+        ; test_case "an approval masks a named value" `Quick test_an_approval_masks_a_named_value
         ] )
     ]

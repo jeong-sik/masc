@@ -127,7 +127,7 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 |---|---|---|---|
 | `PresetLane.maxOutputTokens` | `PresetIntSetting!` | `Int` | 이제 한도인 숫자이고, 파일에 한도가 없으면 `null`입니다. `state`와 `value`를 묻는 쿼리는 거절됩니다 (#62204) |
 | `DashboardShellCounts.tasks`, `DashboardShellScorecard`의 `tasksDone24h`, `tasksDoneTotal`, `tasksInProgress`, `tasksClaimed`, `tasksAwaitingVerification`, `tasksTodo`, `tasksCancelled`, `unansweredRejections` | `Int!` | `Int` | `null`은 Task를 읽지 못했다는 뜻이고 0이 아닙니다. 전에는 마지막으로 읽은 수를 보여 줬습니다 (#62224) |
-| `GateConnectorImessageConfig.pollIntervalSec` | `Float!` | `Float` | `null`은 서버가 설정한 확인 주기를 거절했다는 뜻입니다. 전에는 2초라고 답했습니다. `GET /api/v1/gate/connector/status?name=imessage`의 `imessage_config.poll_interval_sec`도 같습니다 (#62553) |
+| `GateConnectorImessageConfig.pollIntervalSec` | `Float!` | `Float` | `null`은 환경 변수로 준 확인 주기를 서버가 거절했다는 뜻입니다. 전에는 2초라고 답했습니다. `GET /api/v1/gate/connector/status?name=imessage`의 `imessage_config.poll_interval_sec`도 같습니다 (#62553) |
 | `DashboardShell.scorecard24h` | `DashboardShellScorecard` | `DashboardShellScorecard!` | 늘 있습니다 (#62224) |
 | `DashboardToolInventoryEntry.domain` | `String` | `String!` | 늘 있습니다 (#62225) |
 | `AsyncRequest.elapsedSec` | `Float` | `Float!` | 늘 있습니다 (#62579) |
@@ -172,7 +172,11 @@ Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **
 | 응답 헤더 | `x-masc-execution-publication-epoch` |
 | 지표 | `masc_dashboard_execution_render_phase_seconds`, `masc_dashboard_snapshot_latency_seconds`, `masc_dashboard_metric_all_zeros`, `masc_keeper_lifecycle_malformed_total`, `masc_telemetry_unified_source_read_failures_total`, `masc_tool_assignment_telemetry_failures_total`, `masc_operator_snapshot_stale_served_total`, `masc_telemetry_summary_cache_rescans_total`, `masc_cache_hits_total`, `masc_cache_misses_total`, `masc_cache_stuck_evictions_total`, `masc_cache_stuck_elapsed_seconds`. 이 지표로 만든 알림은 더는 울리지 않습니다 |
 
-없어진 읽기 주소는 `404`로 답합니다. 읽는 주소는 대부분 GraphQL에 같은 내용이 있습니다. 아래 이름은 0.89.0에도 있으므로 지금 바꿔도
+없어진 읽기 주소는 `404`로 답합니다. 다만 같은 주소에 쓰는 요청이 남은 `presets`, `prompts`,
+`published-artifact-checks`, `published-artifacts`, `repositories`, `tui/preferences`,
+`board/reactions`는 `405`로 답합니다.
+
+읽는 주소는 대부분 GraphQL에 같은 내용이 있습니다. 아래 이름은 0.89.0에도 있으므로 지금 바꿔도
 됩니다. 여기에 없는 주소는 대신 읽을 곳이 없습니다.
 
 이름이 비슷하지만 남는 주소도 있습니다: `/api/v1/dashboard/scheduled-automation/failures` (#62489),

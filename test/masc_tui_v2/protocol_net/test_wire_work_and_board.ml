@@ -441,7 +441,7 @@ let test_wire_work () =
   ignore
     (expect_err "settled and remembered"
        (approval_answer ~settled:true ~remembered:true));
-  (* Real Candle Ledger (GraphQL Query.candleLedger): MISSING, nullable halfLifeSec, all 15 event kinds *)
+  (* Real Candle Ledger (GraphQL Query.candleLedger): MISSING, no decay, all 15 event kinds *)
   let candle_path = Wire_candle.candle_ledger_path ~limit:50 () in
   Alcotest.(check bool) "candle_ledger_path uses GET /graphql" true
     (String.starts_with ~prefix:"/graphql?query=" candle_path);
@@ -492,7 +492,7 @@ let test_wire_work () =
           ~slot:{|"head"|} ~choice:{|"hat"|} ()
       ; mk_candle_ev ~seq:7 ~at_unix:7.0 ~kind:"HALF_LIFE_SET"
           ~half_life:
-            {|{"mode":"DECAY","halfLifeHours":168,"halfLifeSec":604800.0}|} ()
+            {|{"mode":"DECAY","halfLifeHours":168}|} ()
       ; mk_candle_ev ~seq:8 ~at_unix:8.0 ~kind:"SNAPSHOT" ~goal_id:{|"g1"|}
           ~title:{|"Goal 1"|} ~linked_task_count:"2" ()
       ; mk_candle_ev ~seq:9 ~at_unix:9.0 ~kind:"PAYOUT_OWED" ~goal_id:{|"g1"|}
@@ -530,7 +530,7 @@ let test_wire_work () =
                  "configuration": "ENABLED",
                  "disabledReason": null,
                  "pricingMode": "FIXED",
-                 "halfLife": { "mode": "OFF", "halfLifeHours": null, "halfLifeSec": null }
+                 "halfLife": { "mode": "OFF", "halfLifeHours": null }
                },
                "supply": {
                  "issuedMilli": "1000",
@@ -559,7 +559,14 @@ let test_wire_work () =
       (Wire_candle.decode_candle_ledger (candle_json candle_events_json))
   in
   Alcotest.(check bool) "ledger_state missing" true (cl.ledger_state = Wire_candle.Ledger_missing);
-  Alcotest.(check (option (float 0.001))) "nullable half_life_sec" None cl.half_life_sec;
+  Alcotest.(check bool) "candles on, balances not decaying" true
+    (cl.policy_configuration = Wire_candle.Configuration_enabled
+     && cl.half_life = Wire_candle.Half_life_off);
+  Alcotest.(check bool) "a recorded half-life keeps its hours" true
+    (List.exists
+       (fun (ev : Wire_candle.candle_event) ->
+         ev.kind = Wire_candle.Candle_half_life_set (Wire_candle.Half_life_hours 168))
+       cl.recent_events);
   Alcotest.(check int) "all 15 candle event kinds decoded" 15 (List.length cl.recent_events);
   let refused =
     expect_ok "candle payout with a refused judgment"

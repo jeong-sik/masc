@@ -11,6 +11,15 @@ type candle_ledger_state =
   | Ledger_missing
   | Ledger_unavailable of string
 
+type candle_configuration =
+  | Configuration_off
+  | Configuration_disabled of { reason : string }
+  | Configuration_enabled
+
+type candle_half_life =
+  | Half_life_off
+  | Half_life_hours of int
+
 type candle_allocation = {
   keeper : string;
   amount_milli : int;
@@ -40,12 +49,12 @@ type candle_event_kind =
       to_keeper : string;
       item : string;
     }
-  | Candle_equipped of { keeper : string; slot : string; choice : string }
-  | Candle_half_life_set of {
-      mode : string;
-      half_life_hours : int option;
-      half_life_sec : float option;
+  | Candle_equipped of {
+      keeper : string;
+      slot : Keeper_portrait_item.slot;
+      choice : string;
     }
+  | Candle_half_life_set of candle_half_life
   | Candle_snapshot of {
       goal_id : string;
       title : string;
@@ -99,10 +108,9 @@ type candle_ledger = {
   ledger_state : candle_ledger_state;
   total_events : int;
   balance_error : string option;
-  policy_configuration : string;
+  policy_configuration : candle_configuration;
   pricing_mode : string;
-  disabled_reason : string option;
-  half_life_sec : float option;
+  half_life : candle_half_life;
   issued_milli : string;
   burned_milli : string;
   circulating_milli : string;
@@ -177,10 +185,16 @@ let candle_require_opt_finite_float ~field = function
   | None -> Ok None
   | Some f -> Result.map Option.some (candle_require_finite_float ~field f)
 
-let candle_configuration_to_string = function
-  | Candle_ledger_graphql_t.Cfg_off -> "off"
-  | Candle_ledger_graphql_t.Cfg_disabled -> "disabled"
-  | Candle_ledger_graphql_t.Cfg_enabled -> "enabled"
+let decode_candle_configuration (policy : Candle_ledger_graphql_t.candle_policy) =
+  match policy.pol_configuration with
+  | Candle_ledger_graphql_t.Cfg_off -> Ok Configuration_off
+  | Candle_ledger_graphql_t.Cfg_enabled -> Ok Configuration_enabled
+  | Candle_ledger_graphql_t.Cfg_disabled ->
+      let* reason =
+        candle_require_opt_nonblank ~field:"policy.disabledReason"
+          policy.pol_disabled_reason
+      in
+      Ok (Configuration_disabled { reason })
 
 let candle_pricing_mode_to_string = function
   | Candle_ledger_graphql_t.Pricing_off -> "off"
@@ -188,9 +202,16 @@ let candle_pricing_mode_to_string = function
   | Candle_ledger_graphql_t.Pricing_fixed -> "fixed"
   | Candle_ledger_graphql_t.Pricing_supply_scaled -> "supply_scaled"
 
-let candle_half_life_mode_to_string = function
-  | Candle_ledger_graphql_t.Half_life_off -> "off"
-  | Candle_ledger_graphql_t.Half_life_decay -> "decay"
+let decode_candle_half_life ~field
+    (half_life : Candle_ledger_graphql_t.candle_half_life) =
+  match half_life.hl_mode, half_life.hl_hours with
+  | Candle_ledger_graphql_t.Half_life_off, (Some _ | None) -> Ok Half_life_off
+  | Candle_ledger_graphql_t.Half_life_decay, Some hours when hours > 0 ->
+      Ok (Half_life_hours hours)
+  | Candle_ledger_graphql_t.Half_life_decay, (Some _ | None) ->
+      Error
+        (Printf.sprintf
+           "candleLedger.%s.halfLifeHours must be a positive integer" field)
 
 let candle_unattributed_reason_to_string = function
   | Candle_ledger_graphql_t.Reason_no_candidates -> "no_candidates"
@@ -315,6 +336,13 @@ let decode_candle_event_graphql (ev : Candle_ledger_graphql_t.candle_event) =
         let* slot =
           candle_require_opt_nonblank ~field:"recentEvents[].slot" ev.ev_slot
         in
+        let* slot =
+          Option.to_result
+            ~none:
+              (Printf.sprintf "candleLedger.recentEvents[].slot is unknown: %S"
+                 slot)
+            (Keeper_portrait_item.slot_of_id slot)
+        in
         let* choice =
           candle_require_opt_nonblank ~field:"recentEvents[].choice" ev.ev_choice
         in
@@ -322,15 +350,11 @@ let decode_candle_event_graphql (ev : Candle_ledger_graphql_t.candle_event) =
     | Candle_ledger_graphql_t.Ev_half_life_set -> (
         match ev.ev_half_life with
         | None -> Error "candleLedger.recentEvents[].halfLife is required"
-        | Some hl ->
-            let mode = candle_half_life_mode_to_string hl.hl_mode in
-            let* half_life_sec =
-              candle_require_opt_finite_float
-                ~field:"recentEvents[].halfLife.halfLifeSec" hl.hl_sec
+        | Some half_life ->
+            let* half_life =
+              decode_candle_half_life ~field:"recentEvents[].halfLife" half_life
             in
-            Ok
-              (Candle_half_life_set
-                 { mode; half_life_hours = hl.hl_hours; half_life_sec }))
+            Ok (Candle_half_life_set half_life))
     | Candle_ledger_graphql_t.Ev_snapshot ->
         let* goal_id =
           candle_require_opt_nonblank ~field:"recentEvents[].goalId" ev.ev_goal_id
@@ -508,16 +532,13 @@ let decode_candle_ledger_read json =
         candle_require_nonneg_int ~field:"totalEvents" ready.total_events
       in
       let balance_error = candle_nonblank_opt ready.balance_error in
-      let policy_configuration =
-        candle_configuration_to_string ready.policy.pol_configuration
-      in
+      let* policy_configuration = decode_candle_configuration ready.policy in
       let pricing_mode =
         candle_pricing_mode_to_string ready.policy.pol_pricing_mode
       in
-      let disabled_reason = candle_nonblank_opt ready.policy.pol_disabled_reason in
-      let* half_life_sec =
-        candle_require_opt_finite_float ~field:"policy.halfLife.halfLifeSec"
-          ready.policy.pol_half_life.hl_sec
+      let* half_life =
+        decode_candle_half_life ~field:"policy.halfLife"
+          ready.policy.pol_half_life
       in
       let* active_keepers =
         candle_require_nonneg_int ~field:"supply.activeKeepers"
@@ -538,8 +559,7 @@ let decode_candle_ledger_read json =
              balance_error;
              policy_configuration;
              pricing_mode;
-             disabled_reason;
-             half_life_sec;
+             half_life;
              issued_milli = ready.supply.issued_milli;
              burned_milli = ready.supply.burned_milli;
              circulating_milli = ready.supply.circulating_milli;

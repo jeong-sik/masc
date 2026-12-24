@@ -5,6 +5,7 @@
  (modules test_screens_ops)
  (libraries
   tui_sandbox_fixture
+  masc.keeper_portrait
   masc.sse_wire
   masc_tui_core
   masc_tui_term

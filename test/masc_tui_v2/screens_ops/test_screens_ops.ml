@@ -411,10 +411,9 @@ let sample_candle_ledger : Wire_candle.candle_ledger =
     ledger_state = Wire_candle.Ledger_present;
     total_events = 3;
     balance_error = None;
-    policy_configuration = "decay_enabled";
+    policy_configuration = Wire_candle.Configuration_enabled;
     pricing_mode = "fixed";
-    disabled_reason = None;
-    half_life_sec = Some 604800.0;
+    half_life = Wire_candle.Half_life_hours 168;
     issued_milli = "15000";
     burned_milli = "2600";
     circulating_milli = "12400";
@@ -463,7 +462,11 @@ let sample_candle_ledger : Wire_candle.candle_ledger =
           at_unix = now_unix -. 5400.0;
           kind =
             Wire_candle.Candle_equipped
-              { keeper = "e-masc-the-leader"; slot = "head"; choice = "golden-crown" };
+              {
+                keeper = "e-masc-the-leader";
+                slot = Keeper_portrait_item.Head;
+                choice = "golden-crown";
+              };
         };
         {
           seq = 3;
@@ -1679,7 +1682,7 @@ let test_p2_zero_candle_filter_isolation () =
   let zero_ledger : Wire_candle.candle_ledger =
     {
       sample_candle_ledger with
-      half_life_sec = Some 43200.0;
+      half_life = Wire_candle.Half_life_hours 12;
       circulating_milli = "0";
       balances =
         [

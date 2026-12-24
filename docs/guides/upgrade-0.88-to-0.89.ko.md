@@ -1224,12 +1224,17 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
      while IFS= read -r p || [ -n "$p" ]; do aside "$p"; done < "$LINKED"
      if grep -q '^/' "$LINKED"; then
        UNPACK="${BACKUP%.tar}-linked-unpack"
-       rm -rf "$UNPACK"
+       drop_unpack() {
+         [ -d "$UNPACK" ] || return 0
+         find "$UNPACK" -type d -exec chmod u+rwx {} \;
+         rm -rf "$UNPACK"
+       }
+       drop_unpack
        (umask 077 && mkdir "$UNPACK")
        tar -C "$UNPACK" -xpf "${BACKUP%.tar}-linked.tar"
        grep '^/' "$LINKED" |
          while IFS= read -r p; do mkdir -p "$(dirname "$p")"; mv "$UNPACK$p" "$p"; done
-       rm -rf "$UNPACK"
+       drop_unpack
      fi
      aside "$BASE/masc-0.88.0-aside"
      rm "$DOING"
@@ -1288,7 +1293,10 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
    `BACKUP`을 바꿨다면 두 경로도 바꿉니다.
 
    마운트 지점은 이름을 바꿀 수 없어 `mv`에서 멈춥니다. 그때는 그 안의 내용을 다른
-   폴더로 옮기고 같은 `tar` 명령으로 풉니다. 손으로 다 풀었으면
+   폴더로 옮기고 손으로 풉니다. `.masc`는 `tar -C "$M" -xpf "$BACKUP"`으로 풉니다. 링크가
+   가리키던 곳은 빈 새 폴더에 `tar -C <새 폴더> -xpf "${BACKUP%.tar}-linked.tar"`로 푼 뒤,
+   목록에 있는 경로만 제자리로 옮깁니다. `-C /`로 풀면 목록에서 지운 경로까지 덮어씁니다.
+   손으로 다 풀었으면
    `$BASE/masc-0.88.0-backup-restoring.txt`를 지웁니다.
 2. [백업-4]에서 복사한 계정 저장소도 되돌립니다. 백업한 뒤에 권한이나 자격 증명을 바꿨다면
    `.masc`만 되돌려서는 서버가 시작하지 않습니다. [백업-4]에서 「계정 기록이 없습니다」가

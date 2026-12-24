@@ -433,6 +433,41 @@ let decode_field_value ~kind ~secret ~allow_display_string raw =
       bad ->
         field_type_error "field value" "matching field type" bad
 
+let value_fits_kind ~kind value =
+  match (kind, value) with
+  | Field_secret, _
+  | _, (Val_null | Val_secret _)
+  | Field_bool, Val_bool _
+  | Field_int _, Val_int _
+  | Field_float _, (Val_float _ | Val_int _)
+  | (Field_string | Field_text), Val_string _
+  | Field_string_list, Val_string_list _
+  | Field_structured, Val_structured _ ->
+      true
+  | Field_enum options, Val_string s -> List.mem s options
+  | Field_bool, (Val_int _ | Val_float _ | Val_string _ | Val_string_list _ | Val_structured _)
+  | Field_int _, (Val_bool _ | Val_float _ | Val_string _ | Val_string_list _ | Val_structured _)
+  | Field_float _, (Val_bool _ | Val_string _ | Val_string_list _ | Val_structured _)
+  | (Field_string | Field_text),
+    (Val_bool _ | Val_int _ | Val_float _ | Val_string_list _ | Val_structured _)
+  | Field_enum _, (Val_bool _ | Val_int _ | Val_float _ | Val_string_list _ | Val_structured _)
+  | Field_string_list, (Val_bool _ | Val_int _ | Val_float _ | Val_string _ | Val_structured _)
+  | Field_structured, (Val_bool _ | Val_int _ | Val_float _ | Val_string _ | Val_string_list _) ->
+      false
+
+(* A value some file holds. One the row's kind cannot read stays in its row as
+   it was written, because a person opens this screen to correct it and one bad
+   row must not keep the others from opening. [value_fits_kind] tells it from a
+   value that was read. A secret row still refuses anything but its state. *)
+let decode_written_value ~kind ~secret raw =
+  match decode_field_value ~kind ~secret ~allow_display_string:false raw with
+  | Ok _ as read -> read
+  | Error _ as refused when secret || is_secret_kind kind -> refused
+  | Error _ -> (
+      match raw with
+      | `String s -> Ok (Val_string s)
+      | other -> Ok (Val_structured other))
+
 let is_safe_secret_default_display s =
   match String.lowercase_ascii (String.trim s) with
   | "" | "(unset)" | "unset" | "(none)" | "none" | "(empty)" | "empty"
@@ -495,9 +530,7 @@ let decode_schema_field_with_meta json =
   let* writable = required_bool_field json "writable" in
   let* raw_val = required_member json "current_value" in
   let is_secret = secret || is_secret_kind kind in
-  let* value =
-    decode_field_value ~kind ~secret ~allow_display_string:false raw_val
-  in
+  let* value = decode_written_value ~kind ~secret raw_val in
   let* default_value =
     if not (has_field json "default_value") then Ok None
     else
@@ -526,10 +559,7 @@ let decode_schema_field_with_meta json =
       match member "shipped_value" json with
       | `Null -> Ok None
       | raw_shipped ->
-          let* sv =
-            decode_field_value ~kind ~secret ~allow_display_string:false
-              raw_shipped
-          in
+          let* sv = decode_written_value ~kind ~secret raw_shipped in
           Ok (Some sv)
   in
   let* reload_scope =

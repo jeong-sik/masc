@@ -135,6 +135,12 @@ type schema_field = {
   writable : bool;
 }
 
+val value_fits_kind : kind:field_kind -> field_value -> bool
+(** Whether [kind] can hold the value. A schema row whose file holds one it
+    cannot hold keeps that value as written, and this answers [false] for it.
+    [Val_null], a key nobody wrote, fits every kind. A secret row always
+    answers [true]: decoding refuses anything there but its state. *)
+
 type schema_section = {
   id : string;
   category : config_category;
@@ -177,7 +183,9 @@ val decode_config_schema : Yojson.Safe.t -> (config_schema, string) result
 
     Strictly enforces secret redaction: any field marked [secret = true] or
     [type = "secret"] MUST carry a structured [{ kind = "secret_state"; ... }]
-    object rather than a raw string value, or decoding fails with [Error]. *)
+    object rather than a raw string value, or decoding fails with [Error].
+    Any other row whose written or shipped value does not fit its kind keeps
+    that value (see {!value_fits_kind}) and the rest of the schema decodes. *)
 
 val decode_config_schema_with_meta :
   Yojson.Safe.t ->

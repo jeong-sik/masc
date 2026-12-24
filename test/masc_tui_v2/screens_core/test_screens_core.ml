@@ -1782,6 +1782,70 @@ let test_settings_scroll_keeps_the_focused_field () =
   assert_contains ~label:"v25_settings_err_scroll_focused_visible"
     ~needle:"FOCUSED_TARGET_OK" (grid_all_text g_err)
 
+(* The screen is where a person corrects a value the file got wrong, so it opens
+   and shows that value until a new one is chosen. *)
+let test_settings_show_an_unreadable_value () =
+  let schema =
+    match
+      Wire_config.decode_config_schema
+        (Yojson.Safe.from_string
+           {|{
+             "target": "runtime", "file_exists": true, "file_sha256": "sha256-unread",
+             "categories": [{
+               "id": "keepers_autonomy", "title": "Keepers", "field_count": 2,
+               "fields": [{
+                 "table": "turn", "key": "timeout_sec",
+                 "type": "integer", "secret": false, "writable": true,
+                 "current_value": "soon", "default_value": null,
+                 "provenance": "project", "value_state": "written_unshipped",
+                 "reload_scope": "hot_reload"
+               }, {
+                 "table": "turn", "key": "locale",
+                 "type": "string", "secret": false, "writable": true,
+                 "current_value": "beside.example", "default_value": null,
+                 "provenance": "project", "value_state": "written_unshipped",
+                 "reload_scope": "hot_reload"
+               }]
+             }]
+           }|})
+    with
+    | Ok schema -> schema
+    | Error detail -> Alcotest.failf "the schema must decode: %s" detail
+  in
+  let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_ko in
+  let text_of config =
+    let model =
+      {
+        base with
+        nav =
+          {
+            base.nav with
+            overlay = Some (Nav.Settings Nav.Settings_keepers_companies);
+          };
+        config;
+      }
+    in
+    let grid, _ = render_full ~model ~cols:140 ~rows:40 in
+    assert_clean_grid ~label:"settings_unreadable_value" grid;
+    grid_all_text grid
+  in
+  let config =
+    Config_store.empty
+    |> Config_store.set_tab Nav.Settings_keepers_companies
+    |> Config_store.apply_schema ~observed_at:Clock.Mono.zero schema
+    |> fun c -> { c with settings_pane = Config_store.Pane_inspector }
+  in
+  let text = text_of config in
+  assert_contains ~label:"the value as written" ~needle:"읽지 못한 값: soon" text;
+  assert_contains ~label:"the row beside it" ~needle:"beside.example" text;
+  let corrected =
+    Config_store.stage_patch ~full_key:"turn.timeout_sec"
+      (Wire_config.Set_int { table = "turn"; key = "timeout_sec"; value = 60 })
+      config
+  in
+  assert_not_contains ~label:"a new value was chosen" ~needle:"읽지 못한 값"
+    (text_of corrected)
+
 (* A goal confirmation with a long title and a held tool approval each get the
    approval strip, at both supported sizes in both languages. *)
 let test_attention_reserves_an_approval_strip () =
@@ -2414,6 +2478,8 @@ let () =
             `Quick test_incident_prefixed_and_truncated_redaction;
           Alcotest.test_case "Settings keeps the focused field in view under 2-row errors"
             `Quick test_settings_scroll_keeps_the_focused_field;
+          Alcotest.test_case "Settings show a value the row cannot read" `Quick
+            test_settings_show_an_unreadable_value;
           Alcotest.test_case "An attention goal or held tool approval gets an approval strip"
             `Quick test_attention_reserves_an_approval_strip;
           Alcotest.test_case "Setup API key inline modal masks secret field on screen"

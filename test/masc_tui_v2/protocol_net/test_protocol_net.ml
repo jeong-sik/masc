@@ -3738,10 +3738,9 @@ let test_round3_wire_config_unset_sentinels () =
   Alcotest.(check bool) "turn.stream_idle_timeout_sec display default preserved" true
     ((find_f "turn.stream_idle_timeout_sec").default_value
      = Some (Wire_config.Val_string "(failsafe 30)"));
-  (* Non-secret current_value and shipped_value strictly reject unset-display
-     sentinels and malformed strings rather than silently producing Val_null or
-     Val_string. *)
-  let make_typed_field_schema ~field_type ?options ~cur_json ~shipped_json () =
+  (* A written or shipped value its kind cannot read stays in its row as it was
+     written, and the row beside it still opens. *)
+  let sample_and_beside ~label ~field_type ?options ~cur_json ~shipped_json () =
     let options_field =
       match options with
       | Some opts ->
@@ -3749,52 +3748,89 @@ let test_round3_wire_config_unset_sentinels () =
             (String.concat "," (List.map (Printf.sprintf "%S") opts))
       | None -> ""
     in
-    parse_json
-      (Printf.sprintf
-         {|{
-           "target": "runtime", "file_exists": true, "file_sha256": "abc",
-           "categories": [{
-             "id": "keepers_autonomy", "title": "Keepers", "field_count": 1,
-             "fields": [{
-               "table": "turn", "key": "sample", "full_key": "turn.sample",
-               "type": %S, %s "secret": false, "writable": true,
-               "current_value": %s, "default_value": null,
-               "shipped_value": %s,
-               "provenance": "default", "value_state": "optional_unset",
-               "reload_scope": "restart_required", "description": "sample"
-             }]
-           }]
-         }|}
-         field_type options_field cur_json shipped_json)
+    let schema =
+      expect_ok label
+        (Wire_config.decode_config_schema
+           (parse_json
+              (Printf.sprintf
+                 {|{
+                   "target": "runtime", "file_exists": true, "file_sha256": "abc",
+                   "categories": [{
+                     "id": "keepers_autonomy", "title": "Keepers", "field_count": 2,
+                     "fields": [{
+                       "table": "turn", "key": "sample", "full_key": "turn.sample",
+                       "type": %S, %s "secret": false, "writable": true,
+                       "current_value": %s, "default_value": null,
+                       "shipped_value": %s,
+                       "provenance": "default", "value_state": "optional_unset",
+                       "reload_scope": "restart_required", "description": "sample"
+                     }, {
+                       "table": "turn", "key": "beside", "full_key": "turn.beside",
+                       "type": "string", "secret": false, "writable": true,
+                       "current_value": "ok", "default_value": null,
+                       "provenance": "project", "value_state": "written_unshipped",
+                       "reload_scope": "restart_required", "description": "beside"
+                     }]
+                   }]
+                 }|}
+                 field_type options_field cur_json shipped_json)))
+    in
+    match
+      List.concat_map
+        (fun (section : Wire_config.schema_section) -> section.fields)
+        schema.sections
+    with
+    | [ sample; beside ] ->
+        Alcotest.(check bool) (label ^ ": the row beside it opens") true
+          (beside.Wire_config.value = Wire_config.Val_string "ok");
+        sample
+    | rows -> Alcotest.failf "%s: expected two rows, got %d" label (List.length rows)
   in
-  ignore
-    (expect_ok "valid enum current_value and shipped_value decode"
-       (Wire_config.decode_config_schema
-          (make_typed_field_schema ~field_type:"enum" ~options:[ "low"; "high" ]
-             ~cur_json:{|"low"|} ~shipped_json:{|"high"|} ()))
-      : Wire_config.config_schema);
+  let fits (f : Wire_config.schema_field) =
+    Wire_config.value_fits_kind ~kind:f.kind f.value
+  in
+  let listed =
+    sample_and_beside ~label:"listed enum values" ~field_type:"enum"
+      ~options:[ "low"; "high" ] ~cur_json:{|"low"|} ~shipped_json:{|"high"|} ()
+  in
+  Alcotest.(check bool) "a listed enum value is read" true (fits listed);
   List.iter
-    (fun (label, field_type, options, bad_val) ->
-      ignore
-        (expect_err ("current_value rejects " ^ label)
-           (Wire_config.decode_config_schema
-              (make_typed_field_schema ~field_type ?options ~cur_json:bad_val
-                 ~shipped_json:"null" ()))
-          : string);
-      ignore
-        (expect_err ("shipped_value rejects " ^ label)
-           (Wire_config.decode_config_schema
-              (make_typed_field_schema ~field_type ?options ~cur_json:"null"
-                 ~shipped_json:bad_val ()))
-          : string))
+    (fun (label, field_type, options, written, kept) ->
+      let current =
+        sample_and_beside ~label:("current_value " ^ label) ~field_type ?options
+          ~cur_json:written ~shipped_json:"null" ()
+      in
+      Alcotest.(check bool) ("current_value keeps " ^ label) true
+        (current.value = kept);
+      Alcotest.(check bool) ("current_value is not read: " ^ label) false
+        (fits current);
+      let shipped =
+        sample_and_beside ~label:("shipped_value " ^ label) ~field_type ?options
+          ~cur_json:"null" ~shipped_json:written ()
+      in
+      Alcotest.(check bool) ("shipped_value keeps " ^ label) true
+        (shipped.shipped_value = Some kept);
+      Alcotest.(check bool) ("an unwritten value fits: " ^ label) true (fits shipped))
     [
-      ("boolean unset prefix", "boolean", None, {|"unset (provider default)"|});
-      ("integer (unset) sentinel", "integer", None, {|"(unset)"|});
-      ("float (none) sentinel", "float", None, {|"(none)"|});
-      ("float descriptive string", "float", None, {|"(failsafe 30)"|});
-      ("enum unlisted string", "enum", Some [ "low"; "high" ], {|"bogus"|});
-      ("enum unset sentinel", "enum", Some [ "low"; "high" ], {|"(none)"|});
-      ("string_list string", "string_list", None, {|"(empty)"|});
+      ( "boolean text",
+        "boolean",
+        None,
+        {|"unset (provider default)"|},
+        Wire_config.Val_string "unset (provider default)" );
+      ("integer text", "integer", None, {|"(unset)"|}, Wire_config.Val_string "(unset)");
+      ( "float text",
+        "float",
+        None,
+        {|"(failsafe 30)"|},
+        Wire_config.Val_string "(failsafe 30)" );
+      ( "unlisted enum value",
+        "enum",
+        Some [ "low"; "high" ],
+        {|"bogus"|},
+        Wire_config.Val_string "bogus" );
+      ("list text", "string_list", None, {|"(empty)"|}, Wire_config.Val_string "(empty)");
+      ("boolean number", "boolean", None, "3", Wire_config.Val_structured (`Int 3));
+      ("string number", "string", None, "3", Wire_config.Val_structured (`Int 3));
     ];
   (* Secret field MUST still reject sentinel-looking raw strings on current_value *)
   List.iter

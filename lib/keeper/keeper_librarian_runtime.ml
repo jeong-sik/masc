@@ -173,9 +173,21 @@ let record_failure_io ~keepers_dir ~keeper_id ~trace_id ~kind ~detail =
       trace_id
       (if snapshot_absent then "absent" else "present")
   in
-  if snapshot_absent
-  then Log.Keeper.error ~keeper_name:keeper_id "%s" message
-  else Log.Keeper.warn ~keeper_name:keeper_id "%s" message
+  match kind with
+  | Lane_cancelled ->
+    (* A cancelled pass is a stop, not a failure: its sources stay pending and
+       the next pass reads them. *)
+    Log.Keeper.info ~keeper_name:keeper_id "%s" message
+  | Prompt_render_failure
+  | Execution_clock_unavailable
+  | Exact_setup_failure
+  | Exact_execution_failure
+  | Domain_output_invalid
+  | Runtime_context_unavailable
+  | Unhandled_exception ->
+    if snapshot_absent
+    then Log.Keeper.error ~keeper_name:keeper_id "%s" message
+    else Log.Keeper.warn ~keeper_name:keeper_id "%s" message
 ;;
 
 let record_failure ~keepers_dir ~keeper_id ~trace_id ~kind ~detail =

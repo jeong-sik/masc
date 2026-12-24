@@ -23,17 +23,6 @@ type keeper_efficiency_row = {
   tool_ms : float;
 }
 
-type fleet_efficiency = {
-  turns_total : int;
-  calls_per_turn : float;
-  tool_s_per_turn : float;
-  output_tokens_per_turn : float;
-  input_tokens_per_turn : float;
-  cost_usd_per_turn : float;
-  cost_complete : bool;
-  fleet_cache_hit_pct : float Observed.t;
-}
-
 type token_velocity_sample = {
   at_unix : float;
   input_tok_per_min : float Observed.t;
@@ -51,7 +40,6 @@ type efficiency_month = {
   generated_at_unix : float;
   days_covered : int;
   keepers : keeper_efficiency_row list;
-  fleet : fleet_efficiency;
   velocity : token_velocity_sample list;
 }
 
@@ -123,44 +111,6 @@ let decode_keeper_efficiency_row ~observed_at
      }
       : keeper_efficiency_row)
 
-let decode_fleet_efficiency ~observed_at (f : Keeper_efficiency_graphql_t.fleet)
-    =
-  let* turns_total =
-    nonnegative ~what:"keeperEfficiency fleet turnsTotal" f.turns_total
-  in
-  let* calls_per_turn =
-    nonnegative_float ~what:"keeperEfficiency fleet callsPerTurn"
-      f.calls_per_turn
-  in
-  let* tool_s_per_turn =
-    nonnegative_float ~what:"keeperEfficiency fleet toolSPerTurn"
-      f.tool_s_per_turn
-  in
-  let* output_tokens_per_turn =
-    nonnegative_float ~what:"keeperEfficiency fleet outputTokensPerTurn"
-      f.output_tokens_per_turn
-  in
-  let* input_tokens_per_turn =
-    nonnegative_float ~what:"keeperEfficiency fleet inputTokensPerTurn"
-      f.input_tokens_per_turn
-  in
-  let* cost_usd_per_turn =
-    nonnegative_float ~what:"keeperEfficiency fleet costUsdPerTurn"
-      f.cost_usd_per_turn
-  in
-  Ok
-    ({
-       turns_total;
-       calls_per_turn;
-       tool_s_per_turn;
-       output_tokens_per_turn;
-       input_tokens_per_turn;
-       cost_usd_per_turn;
-       cost_complete = f.cost_complete;
-       fleet_cache_hit_pct = observed_of_nullable ~observed_at f.cache_hit_pct;
-     }
-      : fleet_efficiency)
-
 let decode_efficiency_month ~observed_at json =
   let* normalized = Planning_graphql_normalize.extract_normalized_data json in
   let* (root : Keeper_efficiency_graphql_t.query_root) =
@@ -186,7 +136,6 @@ let decode_efficiency_month ~observed_at json =
   let* keepers =
     decode_list "keepers" (decode_keeper_efficiency_row ~observed_at) m.keepers
   in
-  let* fleet = decode_fleet_efficiency ~observed_at m.fleet in
   (* The server answers no velocity samples: the field was never part of the
      REST month either. *)
   Ok
@@ -196,7 +145,6 @@ let decode_efficiency_month ~observed_at json =
        generated_at_unix;
        days_covered;
        keepers;
-       fleet;
        velocity = [];
      }
       : efficiency_month)

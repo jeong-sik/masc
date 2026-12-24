@@ -614,17 +614,6 @@ let populated_model ~cols ~rows ~lang =
             tool_ms = 4200.0;
           };
         ];
-      fleet =
-        {
-          turns_total = 1420;
-          calls_per_turn = 4.2;
-          tool_s_per_turn = 1.8;
-          output_tokens_per_turn = 620.0;
-          input_tokens_per_turn = 14_000.0;
-          cost_usd_per_turn = 0.08;
-          cost_complete = true;
-          fleet_cache_hit_pct = obs 95.7;
-        };
       velocity =
         [
           {

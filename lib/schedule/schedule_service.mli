@@ -21,6 +21,7 @@ val create :
   Workspace_utils.config ->
   now:float ->
   runner_tick_sec:float ->
+  ?passes_per_run:int ->
   ?schedule_id:string ->
   ?requested_at:float ->
   ?expires_at:float ->
@@ -37,16 +38,20 @@ val create :
     creating it, not [requested_at], which a caller may set. [due_at] is
     compared with [now] cut to the whole second, because an RFC 3339 due time
     arrives truncated to whole seconds: a due time in the current second is
-    accepted, and an earlier one is [Due_already_past]. [written_in] is the
-    Keeper turn whose model wrote [payload], when one did. *)
+    accepted, and an earlier one is [Due_already_past]. [passes_per_run] is
+    {!Schedule_domain.interval_fires_as_declared}'s, here and in {!update}.
+    [written_in] is the Keeper turn whose model wrote [payload], when one
+    did. *)
 
 val update :
   Workspace_utils.config ->
   authority:Schedule_store.mutation_authority ->
   now:float ->
   runner_tick_sec:float ->
+  ?passes_per_run:int ->
   ?timing_update:Schedule_store.timing_update ->
   ?expected_instance_id:string ->
+  ?may_have_begun:(Schedule_domain.schedule_request -> bool) ->
   schedule_id:string ->
   ?requested_at:float ->
   ?expires_at:float ->
@@ -73,7 +78,9 @@ val update :
     [expected_instance_id] is {!Schedule_store.update_request}'s: the update
     is refused with {!Schedule_store.Stale_instance} when the stored row is
     not that instance. [written_in] is as in {!create}; without it the row
-    keeps the one it had. *)
+    keeps the one it had. [may_have_begun] is
+    {!Schedule_store.update_request}'s too: a caller that can meet a Lane act
+    has to pass it. *)
 
 val cancel :
   ?expected_instance_id:string ->

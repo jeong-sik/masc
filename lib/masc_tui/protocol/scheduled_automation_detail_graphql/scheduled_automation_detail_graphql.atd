@@ -79,6 +79,12 @@ type schedule_queue_status = [
   | Q_unrecognized_receipt <json name="UNRECOGNIZED_RECEIPT">
 ] <ocaml repr="classic">
 
+type schedule_hold_start_wait = [
+  | Wait_target_unread <json name="TARGET_UNREAD">
+  | Wait_no_worker <json name="NO_WORKER">
+  | Wait_in_queue <json name="IN_QUEUE">
+] <ocaml repr="classic">
+
 type schedule_actor = {
   actor_id <json name="actorId"> : string;
 }
@@ -134,6 +140,10 @@ type schedule_hold_target_intake_fenced = {
   target : string;
 }
 
+type schedule_hold_target_not_started = {
+  wait : schedule_hold_start_wait;
+}
+
 type schedule_hold_waiting_until = {
   until : float;
 }
@@ -141,6 +151,7 @@ type schedule_hold_waiting_until = {
 type schedule_hold_reason = [
   | ScheduleHoldPreviousOccurrenceUnconsumed <json name="ScheduleHoldPreviousOccurrenceUnconsumed"> of schedule_hold_previous_occurrence_unconsumed
   | ScheduleHoldTargetIntakeFenced <json name="ScheduleHoldTargetIntakeFenced"> of schedule_hold_target_intake_fenced
+  | ScheduleHoldTargetNotStarted <json name="ScheduleHoldTargetNotStarted"> of schedule_hold_target_not_started
   | ScheduleHoldWaitingUntil <json name="ScheduleHoldWaitingUntil"> of schedule_hold_waiting_until
 ] <ocaml repr="classic">
 

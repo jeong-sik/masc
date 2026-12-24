@@ -149,7 +149,9 @@ preserves the package result; it does not establish success beyond its claim.
 
 After a worker exits, orphaned running receipts become `outcome_unknown` and
 undispatched queued receipts become `failed_before_effect`. They are never
-automatically replayed against a replacement. Detachment retains receipts and
+automatically replayed against a replacement. An action that a schedule still
+owes is given to the next worker under a new receipt, and only when no worker
+was called with it ([Scheduled actions](#scheduled-actions)). Detachment retains receipts and
 committed observations. A slow action may occupy its own worker; other workers,
 Slice queries and Keeper work do not acquire that action's completion dependency.
 
@@ -170,8 +172,7 @@ neither field. The recurrence and due-time fields are the same in both pairs.
 
 `installation_id` is the declaration id. Creation checks only that it is not
 blank and that `action` is an object. Whether the action fits the package's
-schema is checked when the occurrence is dispatched, against the worker that
-will run it.
+schema is checked when the action is handed to a worker, against that worker.
 
 Each due occurrence is queued through the same path as a direct action
 request:
@@ -181,23 +182,42 @@ request:
   access a direct action request of the scheduler would have: an operator's
   schedule as the operator, a Keeper's as that Keeper. Removing a Keeper
   cancels the Lane action schedules it created.
-- The occurrence succeeds once the receipt is durable. Its schedule history
-  names the receipt (`installation_id`, `instance_id`, `request_id`). Whether
-  the worker ran the action is the receipt's to say.
-- There is no hold. Every due occurrence gets its own receipt, and the worker
-  runs them one at a time.
-- A redelivered occurrence returns the receipt it already has, even when that
-  receipt belongs to a worker that has since gone away. That read ends a
-  receipt no live worker owns, as a status read does. The action is never
-  queued twice.
+- The occurrence stays due until its action has started. Then it succeeds, and
+  its schedule history names the receipt (`installation_id`, `instance_id`,
+  `request_id`). What came of the action is the receipt's to say.
+- Until then the schedule shows the hold `target_not_started`, with the
+  installation and what the occurrence waits for:
+  - `target_unread`: the declarations were not read yet, or not all of them. A
+    complete reading ends the wait.
+  - `no_worker`: the installation is declared and on, and no worker of it takes
+    actions now. Its worker is being replaced, for example, or could not attach.
+    The next worker that attaches ends the wait.
+  - `in_queue`: a worker has the action, and its turn had not come when the
+    schedule runner last asked. The runner asks on every tick. The wait ends
+    when the turn comes or when that worker ends.
+- When a worker ends before it was called with the action, the occurrence stays
+  due and the next worker gets the action. When the worker may have been called,
+  no other worker gets it: the occurrence succeeds, and the receipt says
+  `outcome_unknown`. The receipts of an action stay until its occurrence is
+  closed, also when their worker was superseded.
+- Right before the call the runtime reads the schedule again. An action whose
+  schedule was cancelled or changed, or has expired, while it waited is not
+  started, and its receipt says `failed_before_effect`. An action that has
+  started runs to its end, and its occurrence does not expire. Until the runner
+  has recorded the start, on its next tick, a change of the schedule is refused
+  with `transition_refused`: the changed schedule would start an action for the
+  same due time again.
+- One occurrence of a schedule is open at a time. When a recurring one waited
+  past later due times, the schedule goes on at the first due time still ahead.
+  The runner hands an action over on one tick and records its start on a later
+  one, so a schedule starts an action on every second tick at most. An interval
+  shorter than two ticks is refused.
 
-An occurrence fails, and a later recurrence tries again, when the declaration
-is missing (`declaration_missing`), disabled (`declaration_disabled`), has no
-running worker (`no_live_instance`), could not be read completely
-(`declarations_incomplete`), or when the worker's action port, its schema or
-the scheduler's access refuses the action (`action_refused`). Before this
-process has read the declarations once, the occurrence is retried on the next
-tick.
+An occurrence fails with a reason, and a later recurrence tries again, when the
+declaration is missing (`declaration_missing`) or disabled
+(`declaration_disabled`), when the worker could not record the start
+(`start_not_recorded`), or when the worker's action port, its schema or the
+scheduler's access refuses the action (`action_refused`).
 
 ## Artifact output
 

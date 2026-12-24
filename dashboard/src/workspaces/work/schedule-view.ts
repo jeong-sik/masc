@@ -4,7 +4,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { ShellIcon } from '../../shell/icons'
 import {
-  dispatchOutcome, isTerminalSchedule, latestScheduleObservation, observedKeeperReaction, runStatus,
+  dispatchOutcome, holdLabel, isTerminalSchedule, latestScheduleObservation, observedKeeperReaction, runStatus,
   scheduleRepeatLabel, scheduleRunFailure, scheduleStatus, scheduleTime, scheduleTimeParts, turnOutcome,
   type ScheduleDetail, type ScheduleLabel, type ScheduleProjection, type ScheduleRow, type ScheduleRun,
 } from './schedule-observation'
@@ -79,14 +79,6 @@ function RunTimeline({ run }: { readonly run: ScheduleRun }) {
     `}
     ${observationReason && html`<p className="wk-notice wk-notice--warn">${observationReason}</p>`}
   `
-}
-
-function holdLabel(kind: string): string {
-  switch (kind) {
-    case 'waiting_until': return '예약 전달 시각 대기'
-    case 'previous_occurrence_unconsumed': return '이전 회차 처리 대기'
-    default: return kind
-  }
 }
 
 function queueStatusForRun(row: ScheduleRow, run: ScheduleRun): ScheduleRow['queueStatus'] {

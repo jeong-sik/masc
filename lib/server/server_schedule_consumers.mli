@@ -59,8 +59,8 @@ type dispatch_receipt = Schedule_dispatch_receipt.dispatch_receipt =
       ; schedule_instance_id : string
       ; schedule_id : string
       }
-      (** A [masc.lane_act] occurrence whose action receipt is durable. It
-          names the receipt; the receipt says whether the worker ran it. *)
+      (** A [masc.lane_act] occurrence whose action has started. It names the
+          receipt; the receipt says what came of the action. *)
   | Keeper_receipt_delivered of
       { keeper_name : string
       ; schedule_instance_id : string
@@ -85,6 +85,13 @@ val consumer : Schedule_runner.consumer
 
     The schedule core remains opaque; this adapter is the MASC server layer that
     interprets explicitly supported payload envelopes. *)
+
+val owed_lane_acts :
+  config:Workspace_utils.config -> (string list, string) result
+(** The request ids of the Lane acts the schedule ledger owes now: the current
+    occurrence of every due or running [masc.lane_act] row. A cancelled,
+    changed, expired or settled one is not among them. [Error] when the ledger
+    itself could not be read. *)
 
 val cancel_keeper_schedules :
   Workspace_utils.config ->

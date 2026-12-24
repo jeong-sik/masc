@@ -1962,6 +1962,14 @@ let make_bundle (type ctx)
             ~value:Schedule_supported_kinds.Keeper_wake_to_patchbay
         ]
   in
+  let schedule_hold_start_wait_enum =
+    Schema.enum "ScheduleHoldStartWait"
+      ~values:
+        [ Schema.enum_value "TARGET_UNREAD" ~value:Schedule_runner.Target_unread
+        ; Schema.enum_value "NO_WORKER" ~value:Schedule_runner.No_worker
+        ; Schema.enum_value "IN_QUEUE" ~value:Schedule_runner.In_queue
+        ]
+  in
   let schedule_dispatch_receipt_kind_enum =
     Schema.enum "ScheduleDispatchReceiptKind"
       ~values:
@@ -2194,6 +2202,20 @@ let make_bundle (type ctx)
             ~resolve:(fun _ ((_, fence_owner) : string * string) -> fence_owner)
         ]
   in
+  let schedule_hold_target_not_started_typ =
+    Schema.obj "ScheduleHoldTargetNotStarted"
+      ~fields:
+        [ Schema.field "target" ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ ((target, _) : string * Schedule_runner.start_wait) ->
+              target)
+        ; Schema.field "wait"
+            ~typ:(Schema.non_null schedule_hold_start_wait_enum)
+            ~args:Arg.[]
+            ~resolve:(fun _ ((_, wait) : string * Schedule_runner.start_wait) ->
+              wait)
+        ]
+  in
   let schedule_hold_reason_typ :
       (ctx, [ `ScheduleHoldReason ]) Schema.abstract_typ =
     Schema.union "ScheduleHoldReason"
@@ -2206,6 +2228,9 @@ let make_bundle (type ctx)
   in
   let hold_as_target_fenced =
     Schema.add_type schedule_hold_reason_typ schedule_hold_target_fenced_typ
+  in
+  let hold_as_target_not_started =
+    Schema.add_type schedule_hold_reason_typ schedule_hold_target_not_started_typ
   in
   let schedule_runner_hold_typ =
     Schema.obj "ScheduleRunnerHold"
@@ -2230,7 +2255,9 @@ let make_bundle (type ctx)
               | Schedule_runner.Previous_occurrence_unconsumed ->
                   hold_as_prev_unconsumed ()
               | Schedule_runner.Target_intake_fenced { target; fence_owner } ->
-                  hold_as_target_fenced (target, fence_owner))
+                  hold_as_target_fenced (target, fence_owner)
+              | Schedule_runner.Target_not_started { target; wait } ->
+                  hold_as_target_not_started (target, wait))
         ; Schema.field "observedAt" ~typ:(Schema.non_null Schema.float)
             ~args:Arg.[]
             ~resolve:(fun _ (h : Schedule_runner_status.held_occurrence) ->

@@ -15,6 +15,7 @@ import { isJsonRecord } from '../../lib/wire-decode'
 import { pushShellToast } from '../../shell/shell-state'
 import { scheduleCancelFailure } from '../work/schedule-cancel-failure'
 import {
+  holdLabel,
   isActiveScheduleStatus,
   runStatus,
   scheduleKey,
@@ -856,6 +857,7 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
                       </div>
                       <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)', display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
                         ${due !== null && html`<span className="mono">다음 실행: ${scheduleTime(due)}</span>`}
+                        ${row.hold && html`<span>${holdLabel(row.hold.kind)}</span>`}
                         ${lastRun !== null && html`
                           <span style=${{ color: TONE_COLOR[lastRun[1]] }}>최근 회차: ${lastRun[0]}</span>
                         `}

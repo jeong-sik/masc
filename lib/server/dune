@@ -26,6 +26,9 @@
   mcp_protocol
   masc.lane_addon_call_context
   masc.lane_addon_tool_result
+  ;; Server_schedule_consumers reads why a scheduled Lane act waits; dune does
+  ;; not re-export the type through the masc dep.
+  masc.lane_action_laws
   masc.machine_pad_layout
   masc.machine_controller_contract
   masc.machine_pad_laws

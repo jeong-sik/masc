@@ -192,6 +192,9 @@ const scheduledAutomationPageQuery = graphql`
               ... on ScheduleHoldTargetIntakeFenced {
                 target
               }
+              ... on ScheduleHoldTargetNotStarted {
+                wait
+              }
               ... on ScheduleHoldWaitingUntil {
                 untilIso
               }
@@ -333,6 +336,9 @@ const scheduledAutomationDetailQuery = graphql`
               }
               ... on ScheduleHoldTargetIntakeFenced {
                 target
+              }
+              ... on ScheduleHoldTargetNotStarted {
+                wait
               }
               ... on ScheduleHoldWaitingUntil {
                 untilIso
@@ -807,6 +813,17 @@ function mapRelayHoldKind(
       return 'previous_occurrence_unconsumed'
     case 'ScheduleHoldTargetIntakeFenced':
       return 'target_intake_fenced'
+    case 'ScheduleHoldTargetNotStarted':
+      switch (reason.wait) {
+        case 'TARGET_UNREAD': return 'target_unread'
+        case 'NO_WORKER': return 'no_worker'
+        case 'IN_QUEUE': return 'in_queue'
+        default: {
+          const unnamed: '%future added value' = reason.wait
+          void unnamed
+          return 'target_not_started'
+        }
+      }
     case 'ScheduleHoldWaitingUntil':
       return 'waiting_until'
     default: {

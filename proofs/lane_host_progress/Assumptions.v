@@ -19,3 +19,5 @@ Print Assumptions Composition.dispatch_guard.
 Print Assumptions Composition.interim_publications_leave_queued.
 Print Assumptions Composition.first_queued_dispatch.
 Print Assumptions Composition.retired_before_dequeue.
+Print Assumptions Composition.a_reading_worker_keeps_the_act_due.
+Print Assumptions Composition.this_worker_or_the_next_is_called.

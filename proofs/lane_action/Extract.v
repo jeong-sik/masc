@@ -16,4 +16,5 @@ Extraction "lane_action_laws.ml"
   state_of_package
   settled
   next
-  admission_of.
+  admission_of
+  due_act_of.

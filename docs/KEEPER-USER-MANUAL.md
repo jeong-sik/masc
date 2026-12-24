@@ -1697,6 +1697,10 @@ To investigate a delayed Job, ask GraphQL for the exact schedule,
 - `lastWake.keeperReactionEvidence` separates turn start, turn finish and queue ACK.
 - `runnerHold.reason.previousOccurrenceUnconsumed` means the previous wake is
   still unconsumed; later interval firings are held back rather than duplicated.
+- `runner_hold.reason.kind=target_not_started` means the Lane action of this schedule
+  had not started when the schedule runner last asked, which it does on every
+  tick; `wait` says what the action waited for
+  ([scheduled actions](guides/lane-world-actions.md#scheduled-actions)).
 
 A healthy heartbeat or runner does not prove that a particular input made
 progress. Follow that input through admission and its terminal receipt. Do not

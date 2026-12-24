@@ -417,11 +417,18 @@ let write_channel_binding { agent = actor_name; _ } { name; text; here } =
 let write_schedule { config; _ } { name = id; text; here = _ } =
   let store () =
     let* request = Settings_arrival.schedule_of_text ~id text |> refuse in
+    let passes_per_run =
+      Option.bind
+        (Schedule_payload_projection.kind request)
+        Schedule_payload_projection.classify_kind
+      |> Option.map Schedule_payload_projection.runner_passes_per_run
+    in
     match
       Schedule_service.create
         config
         ~now:(Unix.gettimeofday ())
         ~runner_tick_sec:(Env_config_runtime_services.ScheduleRunner.interval_sec_live ())
+        ?passes_per_run
         ~schedule_id:id
         ~requested_at:request.requested_at
         ?expires_at:request.expires_at
@@ -447,6 +454,7 @@ let write_schedule { config; _ } { name = id; text; here = _ } =
              | Schedule_store.Not_schedule_owner _
              | Schedule_store.Invalid_initial_status _
              | Schedule_store.Transition_refused _
+             | Schedule_store.Occurrence_may_have_begun _
              | Schedule_store.Changed_due_already_past _
              | Schedule_store.Interval_below_runner_tick _
              | Schedule_store.Expiry_before_reachable_due _

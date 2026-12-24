@@ -392,6 +392,12 @@ let page_hold_reason = function
       "previous_occurrence_unconsumed"
   | Scheduled_automation_page_graphql_t.ScheduleHoldTargetIntakeFenced _ ->
       "target_intake_fenced"
+  | Scheduled_automation_page_graphql_t.ScheduleHoldTargetNotStarted { wait } ->
+      (match wait with
+       | Scheduled_automation_page_graphql_t.Wait_target_unread ->
+           "target_unread"
+       | Scheduled_automation_page_graphql_t.Wait_no_worker -> "no_worker"
+       | Scheduled_automation_page_graphql_t.Wait_in_queue -> "in_queue")
 
 let decode_page_schedule_wake
     (w : Scheduled_automation_page_graphql_t.schedule_wake) =
@@ -615,6 +621,13 @@ let detail_hold_reason = function
       "previous_occurrence_unconsumed"
   | Scheduled_automation_detail_graphql_t.ScheduleHoldTargetIntakeFenced _ ->
       "target_intake_fenced"
+  | Scheduled_automation_detail_graphql_t.ScheduleHoldTargetNotStarted { wait }
+    ->
+      (match wait with
+       | Scheduled_automation_detail_graphql_t.Wait_target_unread ->
+           "target_unread"
+       | Scheduled_automation_detail_graphql_t.Wait_no_worker -> "no_worker"
+       | Scheduled_automation_detail_graphql_t.Wait_in_queue -> "in_queue")
 
 let decode_detail_schedule_wake ~prefix
     (w : Scheduled_automation_detail_graphql_t.schedule_wake) =

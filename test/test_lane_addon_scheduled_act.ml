@@ -1,7 +1,8 @@
 (** A [masc.lane_act] schedule (RFC operator-quiz §4.7) through the real
     schedule runner, the production consumer and a declared installation:
     TOML declaration, reconcile, action queue and receipts are real. Only the
-    worker is replaced, and its action can be held on a barrier. *)
+    worker is replaced, and its start and its action can each be held on a
+    barrier. *)
 open Alcotest
 open Masc
 module Runtime = Lane_addon_runtime
@@ -48,18 +49,21 @@ let declaration ?(enabled = true) ?(id = "quiz") ?(manifest = "../../package.tom
   Printf.sprintf "id=%S\nenabled=%b\nrun_id=\"quiz-world\"\nmanifest_path=%S\n[binding]\nsources=[]\n"
     id enabled manifest
 
-(* The worker: how many actions it ran, and a barrier its action waits on. *)
-type worker = { calls : string list ref; barrier : unit Eio.Promise.t option ref }
+(* The worker: the actions it was called with, the instance that observed last,
+   and the barriers its start and its action wait on. *)
+type worker = { calls : string list ref; observed : string option ref;
+                attach : unit Eio.Promise.t option ref; barrier : unit Eio.Promise.t option ref }
 
 let output : Lane_addon_types.output = { rows = []; coverage = [] }
 
 let backend worker : Runtime.For_testing.backend = {
   start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~package:_ ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
+    Option.iter Eio.Promise.await !(worker.attach);
     let connection : Runtime.For_testing.connection = {browser=None;
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
         resolved_image = (match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
           | Ok image -> Some image | Error detail -> Alcotest.fail detail);
-      observe = (fun ~binding:_ ~sources:_ -> Ok output);
+      observe = (fun ~binding:_ ~sources:_ -> worker.observed := Some instance_id; Ok output);
       exported_tools = (fun () -> []);
       call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ ->
         Error (Lane_addon_call_context.Transport_error "no exported tools"));
@@ -104,6 +108,13 @@ let live_instance config =
     | Some owner when String.equal owner.id "quiz" -> Some instance.instance_id
     | Some _ | None -> None) (Runtime.live_instances ~config)
 
+(* A worker observes first once its start is complete, and takes actions from
+   then on. *)
+let serving ~config worker =
+  match live_instance config, !(worker.observed) with
+  | Some live, Some observed -> String.equal live observed
+  | Some _, None | None, (Some _ | None) -> false
+
 let operator : Schedule_domain.actor = { id = "operator"; kind = Schedule_domain.Human_operator; display_name = None }
 
 let lane_act_payload ?(installation_id = "quiz") () =
@@ -111,11 +122,22 @@ let lane_act_payload ?(installation_id = "quiz") () =
       ; "body", obj [ "installation_id", str installation_id; "action", compose ] ]
 
 let create_schedule ?installation_id ?(recurrence = Schedule_domain.Interval { interval_sec = 60 })
-      ?(scheduled_by = operator) ~schedule_id config =
+      ?(scheduled_by = operator) ?expires_at ~schedule_id config =
   Schedule_service.create config ~now:100. ~runner_tick_sec:1. ~schedule_id ~requested_at:100.
-    ~requested_by:scheduled_by ~scheduled_by ~due_at:200.
+    ?expires_at ~requested_by:scheduled_by ~scheduled_by ~due_at:200.
     ~payload:(lane_act_payload ?installation_id ()) ~source:Schedule_domain.Operator_request ~recurrence ()
   |> Result.map_error Schedule_service.service_error_to_string |> unwrap
+
+let stored config schedule_id =
+  match Schedule_store.get_schedule config ~schedule_id with
+  | Some request -> request
+  | None -> failf "%s is missing" schedule_id
+
+let status config schedule_id = Schedule_domain.schedule_status_to_string (stored config schedule_id).status
+
+(* The request id of the act that the schedule's current occurrence names. *)
+let current_request config schedule_id =
+  Schedule_occurrence_id.to_string (Schedule_runner.occurrence_id (stored config schedule_id))
 
 let tick config ~now =
   Schedule_runner.tick ~pending_settlements:[] ~consumer:Consumers.consumer config ~now
@@ -128,6 +150,20 @@ let dispatch_of (result : Schedule_runner.tick_result) schedule_id =
           result.dispatches with
   | [ dispatch ] -> dispatch
   | dispatches -> failf "expected one dispatch of %s, got %d" schedule_id (List.length dispatches)
+
+(* What the occurrence of [schedule_id] waits for, when the tick held it. *)
+let wait_of (result : Schedule_runner.tick_result) schedule_id =
+  List.find_map (fun ({ signal; reason } : Schedule_runner.held) ->
+    if not (String.equal signal.schedule_id schedule_id) then None else
+    match reason with
+    | Schedule_runner.Target_not_started { target = _; wait } -> Some (Schedule_runner.start_wait_to_string wait)
+    | Schedule_runner.Waiting_until _ | Schedule_runner.Previous_occurrence_unconsumed
+    | Schedule_runner.Target_intake_fenced _ -> None) result.held
+
+let check_waits config ~now schedule_id wait =
+  check (option string) (Printf.sprintf "%s at %.0f" schedule_id now) (Some wait)
+    (wait_of (tick config ~now) schedule_id);
+  check string (schedule_id ^ " stays due") "due" (status config schedule_id)
 
 let handed_over (dispatch : Schedule_runner.dispatch_result) =
   match dispatch.status, Option.map Consumers.dispatch_receipt_of_detail dispatch.detail with
@@ -149,10 +185,32 @@ let receipt config ~instance_id ~request_id =
 
 let state config ~instance_id ~request_id = text "state" (receipt config ~instance_id ~request_id)
 
-(* A declared installation [quiz] with a live worker, and [reconcile] to apply
-   a rewritten declaration. [fail_writes] makes every receipt write fail, as a
-   process that dies before it writes would leave the receipt. *)
-let with_installation f =
+(* The occurrence due at [now] is handed to an idle worker, starts, and is
+   accepted by the next tick. *)
+let start_and_accept ~clock ~config ~worker ~now schedule_id =
+  let started = List.length !(worker.calls) in
+  check_waits config ~now schedule_id "in_queue";
+  await clock (fun () -> List.length !(worker.calls) = started + 1);
+  handed_over (dispatch_of (tick config ~now:(now +. 1.)) schedule_id)
+
+(* An operator changes the schedule through the tool and names no due time. *)
+let change config schedule_id =
+  let context : Tool_schedule.context =
+    { config; caller = Tool_schedule.Operator_caller operator.id
+    ; stamp_keeper_wake_result_delivery = (fun ~payload -> Ok payload)
+    ; admit_keeper_wake_creation = Keeper_schedule_creation_admission.run
+    ; withdraw_queued_keeper_wakes = Keeper_schedule_cancel_withdrawal.run
+    ; result_boundary = Tool_output.Sent_to_client } in
+  match Tool_schedule.dispatch context ~name:"masc_schedule_lane_act_update"
+          ~args:(obj [ "schedule_id", str schedule_id; "installation_id", str "quiz"; "action", compose ]) with
+  | Some result -> result
+  | None -> fail "the update tool is missing"
+
+(* A declared installation [quiz] whose worker takes actions. [declare] writes
+   a declaration and runs a configuration pass. [unread] runs before the first
+   pass. [refuse_write] names the receipt writes that fail: all of them, as
+   when a process dies before it writes, or those of one state. *)
+let with_installation ?(unread = fun (_ : Workspace.config) -> ()) f =
   let root = Filename.temp_dir "lane-scheduled-act-" "" |> Unix.realpath in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     let config_root = Filename.concat root ".masc/config" in
@@ -167,19 +225,21 @@ let with_installation f =
           Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
             ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
               Runtime.For_testing.reset ();
+              Runtime.register_owed_scheduled_acts Consumers.owed_lane_acts;
               let config = Workspace.default_config root in
               ignore (Workspace.init config ~agent_name:(Some "test"));
-              let worker = { calls = ref []; barrier = ref None } in
-              let fail_writes = ref false in
+              let worker = { calls = ref []; observed = ref None; attach = ref None; barrier = ref None } in
+              let refuse_write = ref (fun (_ : Yojson.Safe.t) -> false) in
               let writer ~store ~instance_id ~request_id json =
-                if !fail_writes then Error "the process died before this write"
+                if !refuse_write json then Error "the fixture refused this write"
                 else Lane_addon_store.save_action store ~instance_id ~request_id json in
               let reconcile () = ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap) in
               Runtime.For_testing.with_action_writer writer (fun () ->
               Runtime.For_testing.with_backend (backend worker) (fun () ->
+                unread config;
                 reconcile ();
-                await clock (fun () -> Option.is_some (live_instance config));
-                f ~clock ~config ~worker ~fail_writes
+                await clock (fun () -> serving ~config worker);
+                f ~clock ~config ~worker ~refuse_write
                   ~declare:(fun ?enabled ?id ?manifest name ->
                     write (Filename.concat directory name) (declaration ?enabled ?id ?manifest ());
                     reconcile ());
@@ -187,10 +247,11 @@ let with_installation f =
                   (Array.to_list (Sys.readdir directory));
                 reconcile ()))))))))
 
-let test_a_due_occurrence_hands_its_action_to_the_live_worker () =
-  with_installation (fun ~clock ~config ~worker ~fail_writes:_ ~declare:_ ->
-    let request = create_schedule ~schedule_id:"quiz-morning" config in
-    let instance_id, request_id = handed_over (dispatch_of (tick config ~now:201.) "quiz-morning") in
+let test_an_occurrence_succeeds_once_its_action_started () =
+  with_installation (fun ~clock ~config ~worker ~refuse_write:_ ~declare:_ ->
+    let request = create_schedule ~recurrence:Schedule_domain.One_shot ~schedule_id:"quiz-morning" config in
+    let instance_id, request_id = start_and_accept ~clock ~config ~worker ~now:201. "quiz-morning" in
+    check string "the schedule is done" "succeeded" (status config "quiz-morning");
     check (option string) "the live instance" (live_instance config) (Some instance_id);
     await clock (fun () -> state config ~instance_id ~request_id = "confirmed");
     check (list string) "the worker ran it once" [ request_id ] !(worker.calls);
@@ -198,89 +259,228 @@ let test_a_due_occurrence_hands_its_action_to_the_live_worker () =
       ("schedule:" ^ request.schedule_id ^ ":operator")
       (text "requester" (receipt config ~instance_id ~request_id)))
 
-let test_every_due_occurrence_dispatches_with_no_hold () =
-  with_installation (fun ~clock ~config ~worker ~fail_writes:_ ~declare:_ ->
+let test_an_occurrence_waits_behind_a_busy_worker () =
+  with_installation (fun ~clock ~config ~worker ~refuse_write:_ ~declare:_ ->
     let release, resolve = Eio.Promise.create () in
     worker.barrier := Some release;
     ignore (create_schedule ~schedule_id:"quiz-twice" config);
-    let instance_id, first = handed_over (dispatch_of (tick config ~now:201.) "quiz-twice") in
-    await clock (fun () -> !(worker.calls) = [ first ]);
-    let same_instance, second = handed_over (dispatch_of (tick config ~now:261.) "quiz-twice") in
-    check string "the same worker" instance_id same_instance;
-    check bool "its own receipt" true (first <> second);
-    check string "the second waits behind the first" "queued" (state config ~instance_id ~request_id:second);
+    let instance_id, first = start_and_accept ~clock ~config ~worker ~now:201. "quiz-twice" in
+    List.iter (fun now -> check_waits config ~now "quiz-twice" "in_queue") [ 261.; 276.; 321. ];
+    check (list string) "the worker still runs the first" [ first ] !(worker.calls);
     Eio.Promise.resolve resolve ();
-    await clock (fun () -> state config ~instance_id ~request_id:second = "confirmed");
-    check (list string) "both ran, in order" [ second; first ] !(worker.calls))
+    await clock (fun () -> List.length !(worker.calls) = 2);
+    let same_instance, second = handed_over (dispatch_of (tick config ~now:336.) "quiz-twice") in
+    check string "the same worker" instance_id same_instance;
+    check (list string) "each ran once, in order" [ second; first ] !(worker.calls))
 
-let test_a_worker_that_exits_ends_the_scheduled_receipts_it_held () =
-  with_installation (fun ~clock ~config ~worker ~fail_writes:_ ~declare ->
+let test_an_act_waits_for_the_worker_that_replaces_its_own () =
+  with_installation (fun ~clock ~config ~worker ~refuse_write ~declare ->
     let hold, _ = Eio.Promise.create () in
     worker.barrier := Some hold;
-    ignore (create_schedule ~schedule_id:"quiz-exit" config);
-    let instance_id, running = handed_over (dispatch_of (tick config ~now:201.) "quiz-exit") in
-    await clock (fun () -> !(worker.calls) = [ running ]);
-    let _, queued = handed_over (dispatch_of (tick config ~now:261.) "quiz-exit") in
+    ignore (create_schedule ~schedule_id:"quiz-replaced" config);
+    let old_instance, running = start_and_accept ~clock ~config ~worker ~now:201. "quiz-replaced" in
+    check_waits config ~now:261. "quiz-replaced" "in_queue";
+    let queued = current_request config "quiz-replaced" in
+    (* The process dies: no receipt says that its worker ended. *)
+    refuse_write := (fun _ -> true);
+    declare ~enabled:false "quiz.toml";
+    await clock (fun () -> Option.is_none (live_instance config));
+    refuse_write := (fun _ -> false);
+    worker.barrier := None;
+    let attach, attached = Eio.Promise.create () in
+    worker.attach := Some attach;
+    declare "quiz.toml";
+    check_waits config ~now:276. "quiz-replaced" "no_worker";
+    Eio.Promise.resolve attached ();
+    await clock (fun () -> serving ~config worker);
+    let instance_id, request_id = start_and_accept ~clock ~config ~worker ~now:291. "quiz-replaced" in
+    check bool "the new worker" true (instance_id <> old_instance);
+    check string "the act that waited" queued request_id;
+    check (list string) "each act ran once" [ queued; running ] !(worker.calls);
+    check string "its first receipt" "failed_before_effect" (state config ~instance_id:old_instance ~request_id:queued);
+    check string "the act the old worker ran" "outcome_unknown" (state config ~instance_id:old_instance ~request_id:running))
+
+(* The process dies after the start and before the schedule accepted it. *)
+let test_a_started_act_is_not_started_by_the_next_worker () =
+  with_installation (fun ~clock ~config ~worker ~refuse_write:_ ~declare ->
+    let hold, _ = Eio.Promise.create () in
+    worker.barrier := Some hold;
+    ignore (create_schedule ~recurrence:Schedule_domain.One_shot ~schedule_id:"quiz-lost" config);
+    check_waits config ~now:201. "quiz-lost" "in_queue";
+    await clock (fun () -> List.length !(worker.calls) = 1);
+    let old_instance = match live_instance config with Some id -> id | None -> fail "the worker is gone" in
+    let request_id = current_request config "quiz-lost" in
+    declare ~enabled:false "quiz.toml";
+    await clock (fun () -> Option.is_none (live_instance config));
+    worker.barrier := None;
+    declare "quiz.toml";
+    await clock (fun () -> serving ~config worker);
+    (* This pass finds the old instance superseded. *)
+    declare "quiz.toml";
+    check bool "its binding is gone" false
+      (Sys.file_exists (Filename.concat (Lane_addon_store.directory ~masc_dir:(Workspace.masc_dir config))
+        (Lane_addon_store.binding_path old_instance)));
+    check (pair string string) "accepted on the receipt of its start" (old_instance, request_id)
+      (handed_over (dispatch_of (tick config ~now:216.) "quiz-lost"));
+    check (list string) "started once" [ request_id ] !(worker.calls);
+    (* No schedule owes the act now, so its receipt goes as well. *)
+    declare "quiz.toml";
+    match Runtime.retained_action ~config ~instance_id:old_instance ~request_id with
+    | Ok Runtime.No_instance_record -> ()
+    | Ok (Runtime.Action_held _ | Runtime.No_action_held) -> fail "the receipt outlived its occurrence"
+    | Error detail -> fail detail)
+
+let test_an_act_taken_back_while_it_waits_is_not_started () =
+  with_installation (fun ~clock ~config ~worker ~refuse_write:_ ~declare:_ ->
+    let release, resolve = Eio.Promise.create () in
+    worker.barrier := Some release;
+    ignore (create_schedule ~schedule_id:"quiz-busy" config);
+    let instance_id, running = start_and_accept ~clock ~config ~worker ~now:201. "quiz-busy" in
+    let recurrence = Schedule_domain.One_shot in
+    ignore (create_schedule ~recurrence ~schedule_id:"quiz-cancelled" config);
+    ignore (create_schedule ~recurrence ~expires_at:210. ~schedule_id:"quiz-expired" config);
+    check_waits config ~now:203. "quiz-cancelled" "in_queue";
+    check_waits config ~now:204. "quiz-expired" "in_queue";
+    let waiting = List.map (current_request config) [ "quiz-cancelled"; "quiz-expired" ] in
+    ignore (Schedule_service.cancel config ~authority:Schedule_store.Operator_authority
+        ~schedule_id:"quiz-cancelled" ~cancelled_by:operator ~reason:"fixture"
+        ~withdraw_queued_wakes:(fun _ _ -> Ok ())
+      |> Result.map_error Schedule_service.service_error_to_string |> unwrap);
+    ignore (tick config ~now:216.);
+    check string "it did not start in time" "expired" (status config "quiz-expired");
+    Eio.Promise.resolve resolve ();
+    List.iter (fun request_id ->
+      await clock (fun () -> state config ~instance_id ~request_id = "failed_before_effect")) waiting;
+    check (list string) "the worker ran only the first" [ running ] !(worker.calls))
+
+let test_an_act_that_started_in_time_does_not_expire () =
+  with_installation (fun ~clock ~config ~worker ~refuse_write:_ ~declare:_ ->
+    ignore (create_schedule ~recurrence:Schedule_domain.One_shot ~expires_at:210. ~schedule_id:"quiz-late" config);
+    check_waits config ~now:201. "quiz-late" "in_queue";
+    await clock (fun () -> List.length !(worker.calls) = 1);
+    ignore (handed_over (dispatch_of (tick config ~now:216.) "quiz-late"));
+    check string "done" "succeeded" (status config "quiz-late"))
+
+(* The act started, and the schedule runner has not looked since. *)
+let test_a_change_after_the_start_does_not_start_the_act_again () =
+  with_installation (fun ~clock ~config ~worker ~refuse_write:_ ~declare:_ ->
+    ignore (create_schedule ~schedule_id:"quiz-changed" config);
+    check_waits config ~now:201. "quiz-changed" "in_queue";
+    await clock (fun () -> List.length !(worker.calls) = 1);
+    let request_id = current_request config "quiz-changed" in
+    check string "the change is refused" "transition_refused"
+      (text "error_kind" (Tool_result.data (change config "quiz-changed")));
+    check string "the start is accepted" request_id
+      (snd (handed_over (dispatch_of (tick config ~now:216.) "quiz-changed")));
+    check bool "the change is taken now" true (Tool_result.is_success (change config "quiz-changed"));
+    ignore (tick config ~now:217.);
+    check string "it is due at its next time" "scheduled" (status config "quiz-changed");
+    check (list string) "the act started once" [ request_id ] !(worker.calls))
+
+let test_a_change_while_the_act_waits_replaces_it () =
+  with_installation (fun ~clock ~config ~worker ~refuse_write:_ ~declare:_ ->
+    let release, resolve = Eio.Promise.create () in
+    worker.barrier := Some release;
+    ignore (create_schedule ~schedule_id:"quiz-busy" config);
+    let instance_id, running = start_and_accept ~clock ~config ~worker ~now:201. "quiz-busy" in
+    ignore (create_schedule ~recurrence:Schedule_domain.One_shot ~schedule_id:"quiz-changed" config);
+    check_waits config ~now:203. "quiz-changed" "in_queue";
+    let replaced = current_request config "quiz-changed" in
+    check bool "the change is taken" true (Tool_result.is_success (change config "quiz-changed"));
+    check_waits config ~now:204. "quiz-changed" "in_queue";
+    let changed = current_request config "quiz-changed" in
+    Eio.Promise.resolve resolve ();
+    await clock (fun () -> List.length !(worker.calls) = 2);
+    check string "the replaced act" "failed_before_effect" (state config ~instance_id ~request_id:replaced);
+    check (list string) "only the changed one started" [ changed; running ] !(worker.calls))
+
+(* A change, a cancel and an expiry hold the schedule ledger from their look at
+   the act to their write. *)
+let test_an_act_does_not_start_while_the_ledger_is_held () =
+  with_installation (fun ~clock ~config ~worker ~refuse_write:_ ~declare:_ ->
+    let release, resolve = Eio.Promise.create () in
+    worker.barrier := Some release;
+    ignore (create_schedule ~schedule_id:"quiz-busy" config);
+    let instance_id, running = start_and_accept ~clock ~config ~worker ~now:201. "quiz-busy" in
+    ignore (create_schedule ~recurrence:Schedule_domain.One_shot ~schedule_id:"quiz-next" config);
+    check_waits config ~now:203. "quiz-next" "in_queue";
+    let next = current_request config "quiz-next" in
+    Schedule_store.with_ledger_lock config (fun () ->
+      Eio.Promise.resolve resolve ();
+      await clock (fun () -> state config ~instance_id ~request_id:running = "confirmed");
+      (* The turn of the next act has come. *)
+      Eio.Time.sleep clock 0.1;
+      check string "it has not started" "queued" (state config ~instance_id ~request_id:next));
+    await clock (fun () -> List.length !(worker.calls) = 2);
+    check (list string) "it started when the ledger was free" [ next; running ] !(worker.calls))
+
+(* The receipt is in place, and its save reports a failure all the same. *)
+let test_a_hand_over_whose_save_failed_is_made_again () =
+  with_installation (fun ~clock ~config ~worker ~refuse_write:_ ~declare:_ ->
+    ignore (create_schedule ~recurrence:Schedule_domain.One_shot ~schedule_id:"quiz-unsynced" config);
+    let unsynced ~store ~instance_id ~request_id json =
+      Result.bind (Lane_addon_store.save_action store ~instance_id ~request_id json)
+        (fun () -> Error "the fixture could not sync the folder") in
+    ignore (Runtime.For_testing.with_action_writer unsynced (fun () -> tick config ~now:201.));
+    check string "it stays due" "due" (status config "quiz-unsynced");
+    ignore (start_and_accept ~clock ~config ~worker ~now:216. "quiz-unsynced");
+    check string "the schedule is done" "succeeded" (status config "quiz-unsynced"))
+
+let test_turning_the_installation_off_ends_the_act_that_waited () =
+  with_installation (fun ~clock ~config ~worker ~refuse_write:_ ~declare ->
+    let hold, _ = Eio.Promise.create () in
+    worker.barrier := Some hold;
+    ignore (create_schedule ~schedule_id:"quiz-off" config);
+    let instance_id, running = start_and_accept ~clock ~config ~worker ~now:201. "quiz-off" in
+    check_waits config ~now:261. "quiz-off" "in_queue";
+    let queued = current_request config "quiz-off" in
     declare ~enabled:false "quiz.toml";
     await clock (fun () -> Option.is_none (live_instance config));
     check string "the one it was running" "outcome_unknown" (state config ~instance_id ~request_id:running);
     check string "the one still queued" "failed_before_effect" (state config ~instance_id ~request_id:queued);
-    check string "a disabled declaration fails the next occurrence" "lane_act declaration_disabled"
-      (failure_of (dispatch_of (tick config ~now:321.) "quiz-exit"));
+    check string "the occurrence ends with the reason" "lane_act declaration_disabled"
+      (failure_of (dispatch_of (tick config ~now:276.) "quiz-off"));
     check (list string) "nothing was replayed" [ running ] !(worker.calls))
 
-let test_a_receipt_a_dead_process_left_ends_on_its_first_read () =
-  with_installation (fun ~clock ~config ~worker ~fail_writes ~declare ->
-    let hold, _ = Eio.Promise.create () in
-    worker.barrier := Some hold;
-    ignore (create_schedule ~schedule_id:"quiz-death" config);
-    let old_instance, running = handed_over (dispatch_of (tick config ~now:201.) "quiz-death") in
-    await clock (fun () -> !(worker.calls) = [ running ]);
-    let _, queued = handed_over (dispatch_of (tick config ~now:261.) "quiz-death") in
-    fail_writes := true;
-    declare ~enabled:false "quiz.toml";
-    await clock (fun () -> Option.is_none (live_instance config));
-    fail_writes := false;
-    declare ~enabled:true "quiz.toml";
-    await clock (fun () -> Option.is_some (live_instance config));
-    check bool "a new worker" true (live_instance config <> Some old_instance);
-    (* The occurrence the dead process accepted comes again. *)
-    match Runtime.scheduled_act ~config ~access:Lane_addon_sources.Operator_configuration
-            ~requester:"schedule:quiz-death:operator" ~declaration_id:"quiz" ~request_id:queued ~action:compose with
-    | Ok (receipt : Lane_addon_action.receipt) ->
-      check string "the same receipt" old_instance receipt.instance_id;
-      check bool "ended on that read" true (receipt.state = Lane_addon_action.Failed_before_effect);
-      check string "and written down" "failed_before_effect" (state config ~instance_id:old_instance ~request_id:queued);
-      check (list string) "never run on the new worker" [ running ] !(worker.calls)
-    | Error _ -> fail "the redelivered occurrence must return its receipt")
-
-let test_a_missing_declaration_or_absent_worker_fails_the_occurrence () =
-  with_installation (fun ~clock:_ ~config ~worker ~fail_writes:_ ~declare ->
+let test_an_act_that_cannot_start_ends_with_the_reason () =
+  with_installation (fun ~clock ~config ~worker ~refuse_write ~declare:_ ->
     ignore (create_schedule ~installation_id:"nobody" ~schedule_id:"quiz-missing" config);
     check string "no declaration" "lane_act declaration_missing"
       (failure_of (dispatch_of (tick config ~now:201.) "quiz-missing"));
-    write (Filename.concat (Env_config_core.base_path ()) ".masc/broken.toml")
-      (Str.global_replace (Str.regexp_string "quiz-package") "broken-package" manifest);
-    declare ~id:"broken" ~manifest:"../../broken.toml" "broken.toml";
-    ignore (create_schedule ~installation_id:"broken" ~schedule_id:"quiz-broken" config);
-    check string "no live worker" "lane_act no_live_instance"
-      (failure_of (dispatch_of (tick config ~now:201.) "quiz-broken"));
+    let instance_id = match live_instance config with Some id -> id | None -> fail "the worker is gone" in
+    refuse_write := (fun receipt -> String.equal (text "state" receipt) "running");
+    ignore (create_schedule ~schedule_id:"quiz-unwritten" config);
+    check_waits config ~now:203. "quiz-unwritten" "in_queue";
+    let request_id = current_request config "quiz-unwritten" in
+    await clock (fun () -> state config ~instance_id ~request_id = "failed_before_effect");
+    check string "its worker could not record the start" "lane_act start_not_recorded"
+      (failure_of (dispatch_of (tick config ~now:218.) "quiz-unwritten"));
     check (list string) "nothing ran" [] !(worker.calls))
 
-(* The runner sends an occurrence again when its acceptance did not commit.
-   Here every acceptance fails, so the consumer is asked twice. *)
-let test_a_redelivered_occurrence_returns_the_same_receipt () =
-  with_installation (fun ~clock ~config ~worker ~fail_writes:_ ~declare:_ ->
+let test_an_act_waits_while_nothing_can_take_it () =
+  with_installation
+    ~unread:(fun config ->
+      ignore (create_schedule ~schedule_id:"quiz-early" config);
+      check_waits config ~now:201. "quiz-early" "target_unread")
+    (fun ~clock ~config ~worker ~refuse_write:_ ~declare ->
+      ignore (start_and_accept ~clock ~config ~worker ~now:216. "quiz-early");
+      write (Filename.concat (Env_config_core.base_path ()) ".masc/broken.toml")
+        (Str.global_replace (Str.regexp_string "quiz-package") "broken-package" manifest);
+      declare ~id:"broken" ~manifest:"../../broken.toml" "broken.toml";
+      ignore (create_schedule ~installation_id:"broken" ~schedule_id:"quiz-broken" config);
+      check_waits config ~now:218. "quiz-broken" "no_worker")
+
+(* The runner asks the consumer again when an acceptance did not commit. *)
+let test_a_start_accepted_twice_names_one_receipt () =
+  with_installation (fun ~clock ~config ~worker ~refuse_write:_ ~declare:_ ->
     let request = create_schedule ~recurrence:Schedule_domain.One_shot ~schedule_id:"quiz-again" config in
-    let payload = lane_act_payload () in
-    let signal : Schedule_runner.wake_signal = {
-      occurrence_id = Schedule_occurrence_id.make ~schedule_instance_id:request.schedule_instance_id
-          ~schedule_id:request.schedule_id ~due_at:200. ~payload_digest:"fixture";
-      kind = Schedule_runner.Due_candidate; schedule_instance_id = request.schedule_instance_id;
-      schedule_id = request.schedule_id; emitted_at = 201.; due_at = 200.; payload_digest = "fixture"; payload } in
+    let signal = match (tick config ~now:201.).held with
+      | [ { signal; reason = _ } ] -> signal
+      | held -> failf "expected one held occurrence, got %d" (List.length held) in
+    await clock (fun () -> List.length !(worker.calls) = 1);
     let deliver () =
       let committed = ref None in
-      (match Consumers.consumer.dispatch config ~now:201. signal request ~commit_acceptance:(fun detail ->
+      (match Consumers.consumer.dispatch config ~now:216. signal request ~commit_acceptance:(fun detail ->
          committed := Some detail;
          Error (Schedule_runner.Retryable_dispatch_failure "the acceptance did not commit")) with
        | Error (Schedule_runner.Retryable_dispatch_failure _) -> ()
@@ -289,7 +489,6 @@ let test_a_redelivered_occurrence_returns_the_same_receipt () =
        | Ok _ -> fail "the fixture acceptance never commits");
       match !committed with Some detail -> detail | None -> fail "nothing was offered for acceptance" in
     let first = deliver () in
-    await clock (fun () -> List.length !(worker.calls) = 1);
     let second = deliver () in
     check bool "the same receipt" true (Yojson.Safe.equal first second);
     check int "run once" 1 (List.length !(worker.calls)))
@@ -298,38 +497,51 @@ let test_a_redelivered_occurrence_returns_the_same_receipt () =
    cancels the ones it scheduled. An operator's schedule stays, even under
    the same name. *)
 let test_removing_a_keeper_cancels_the_lane_actions_it_scheduled () =
-  with_installation (fun ~clock:_ ~config ~worker:_ ~fail_writes:_ ~declare:_ ->
+  with_installation (fun ~clock:_ ~config ~worker:_ ~refuse_write:_ ~declare:_ ->
     let keeper id : Schedule_domain.actor = { id; kind = Schedule_domain.Automated_actor; display_name = None } in
     ignore (create_schedule ~scheduled_by:(keeper "quiz-keeper") ~schedule_id:"by-keeper" config);
     ignore (create_schedule ~scheduled_by:(keeper "other-keeper") ~schedule_id:"by-other-keeper" config);
     ignore (create_schedule ~scheduled_by:{ operator with id = "quiz-keeper" } ~schedule_id:"by-operator" config);
     Consumers.cancel_keeper_schedules config ~keeper_name:"quiz-keeper"
     |> Result.map_error Schedule_store.store_error_to_string |> unwrap;
-    let cancelled schedule_id =
-      match Schedule_store.get_schedule config ~schedule_id with
-      | Some stored -> stored.status = Schedule_contract_values.Cancelled
-      | None -> failf "%s is missing" schedule_id in
-    check (list bool) "only the removed Keeper's" [ true; false; false ]
-      (List.map cancelled [ "by-keeper"; "by-other-keeper"; "by-operator" ]);
+    check (list string) "only the removed Keeper's" [ "cancelled"; "scheduled"; "scheduled" ]
+      (List.map (status config) [ "by-keeper"; "by-other-keeper"; "by-operator" ]);
     let result = tick config ~now:201. in
     check bool "the cancelled one never dispatches" true
       (List.for_all (fun (d : Schedule_runner.dispatch_result) -> d.schedule_id <> "by-keeper") result.dispatches);
-    ignore (handed_over (dispatch_of result "by-operator")))
+    check (list (option string)) "and is not handed over" [ None; Some "in_queue" ]
+      (List.map (wait_of result) [ "by-keeper"; "by-operator" ]))
 
 let () =
   run "Lane_addon_scheduled_act"
     [ ( "masc.lane_act",
-        [ test_case "a due occurrence hands its action to the live worker" `Quick
-            test_a_due_occurrence_hands_its_action_to_the_live_worker
-        ; test_case "every due occurrence dispatches, with no hold" `Quick
-            test_every_due_occurrence_dispatches_with_no_hold
-        ; test_case "a worker that exits ends the scheduled receipts it held" `Quick
-            test_a_worker_that_exits_ends_the_scheduled_receipts_it_held
-        ; test_case "a receipt a dead process left ends on its first read" `Quick
-            test_a_receipt_a_dead_process_left_ends_on_its_first_read
-        ; test_case "a missing declaration or an absent worker fails the occurrence" `Quick
-            test_a_missing_declaration_or_absent_worker_fails_the_occurrence
-        ; test_case "a redelivered occurrence returns the same receipt" `Quick
-            test_a_redelivered_occurrence_returns_the_same_receipt
+        [ test_case "an occurrence succeeds once its action started" `Quick
+            test_an_occurrence_succeeds_once_its_action_started
+        ; test_case "an occurrence waits behind a busy worker" `Quick
+            test_an_occurrence_waits_behind_a_busy_worker
+        ; test_case "an act waits for the worker that replaces its own" `Quick
+            test_an_act_waits_for_the_worker_that_replaces_its_own
+        ; test_case "a started act is not started by the next worker" `Quick
+            test_a_started_act_is_not_started_by_the_next_worker
+        ; test_case "an act taken back while it waits is not started" `Quick
+            test_an_act_taken_back_while_it_waits_is_not_started
+        ; test_case "an act that started in time does not expire" `Quick
+            test_an_act_that_started_in_time_does_not_expire
+        ; test_case "a change after the start does not start the act again" `Quick
+            test_a_change_after_the_start_does_not_start_the_act_again
+        ; test_case "a change while the act waits replaces it" `Quick
+            test_a_change_while_the_act_waits_replaces_it
+        ; test_case "an act does not start while the ledger is held" `Quick
+            test_an_act_does_not_start_while_the_ledger_is_held
+        ; test_case "a hand-over whose save failed is made again" `Quick
+            test_a_hand_over_whose_save_failed_is_made_again
+        ; test_case "turning the installation off ends the act that waited" `Quick
+            test_turning_the_installation_off_ends_the_act_that_waited
+        ; test_case "an act that cannot start ends with the reason" `Quick
+            test_an_act_that_cannot_start_ends_with_the_reason
+        ; test_case "an act waits while nothing can take it" `Quick
+            test_an_act_waits_while_nothing_can_take_it
+        ; test_case "a start accepted twice names one receipt" `Quick
+            test_a_start_accepted_twice_names_one_receipt
         ; test_case "removing a Keeper cancels the Lane actions it scheduled" `Quick
             test_removing_a_keeper_cancels_the_lane_actions_it_scheduled ] ) ]

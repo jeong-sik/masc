@@ -2332,29 +2332,29 @@ let test_a_call_gives_exactly_one_due_input () =
 ;;
 
 (* The schedule runner looks once per tick, so an interval shorter than the
-   tick would fire once per tick and the stored interval would misstate it
-   (#38176). The tool refuses it as a typed out-of-range argument that says
-   the smallest interval it takes, the tick, and what the call gave; an
-   interval equal to the tick is created. The tick is the one the production
-   runner sleeps on, read from the same value the tool reads. *)
-let test_create_refuses_an_interval_below_the_runner_tick () =
+   ticks of one run would fire less often than the stored interval says
+   (#38176). A Keeper wake runs in one tick. A Lane act takes two: it is handed
+   over in one and accepted in the next. The tool refuses a shorter interval as
+   a typed out-of-range argument that says the smallest interval it takes, the
+   tick, and what the call gave; the smallest one is created. The tick is the
+   one the production runner sleeps on, read from the same value the tool
+   reads. *)
+let check_smallest_interval action ~ticks_per_run args =
   with_config
   @@ fun config ->
   let runner_tick_sec = Env_config_runtime_services.ScheduleRunner.interval_sec_live () in
-  let minimum = int_of_float (Float.ceil runner_tick_sec) in
+  let minimum = int_of_float (Float.ceil (runner_tick_sec *. float_of_int ticks_per_run)) in
   let create interval_sec =
-    dispatch_exn config Tool_schemas_schedule.Create_request
-      (wake_args
-         ~extra:
-           [ "due_at_unix", `Float future_due_at
-           ; "recurrence_kind", `String "interval"
-           ; "recurrence_interval_sec", `Int interval_sec
-           ]
-         ())
+    dispatch_exn config action
+      (args
+         [ "due_at_unix", `Float future_due_at
+         ; "recurrence_kind", `String "interval"
+         ; "recurrence_interval_sec", `Int interval_sec
+         ])
   in
   let below = minimum - 1 in
   let refused = create below in
-  check_refusal "interval below the tick"
+  check_refusal "interval below the smallest one"
     Schedule_contract_values.Refusal_argument_out_of_range refused;
   let open Yojson.Safe.Util in
   let data = Tool_result.data refused in
@@ -2367,10 +2367,24 @@ let test_create_refuses_an_interval_below_the_runner_tick () =
   check int "the refused call is not stored" 0
     (List.length (Schedule_store.read_state config).schedules);
   let created = create minimum in
-  check bool "an interval equal to the tick is created" true
-    (Tool_result.is_success created);
+  check bool "the smallest interval is created" true (Tool_result.is_success created);
   check int "the created schedule is stored" 1
     (List.length (Schedule_store.read_state config).schedules)
+;;
+
+let test_create_refuses_an_interval_below_the_runner_tick () =
+  check_smallest_interval Tool_schemas_schedule.Create_request ~ticks_per_run:1
+    (fun extra -> wake_args ~extra ())
+;;
+
+let test_create_refuses_a_lane_act_interval_below_two_runner_ticks () =
+  check_smallest_interval Tool_schemas_schedule.Create_lane_act_request ~ticks_per_run:2
+    (fun extra ->
+       `Assoc
+         ([ "installation_id", `String "operator-quiz"
+          ; "action", `Assoc [ "kind", `String "compose" ]
+          ]
+          @ extra))
 ;;
 
 let test_create_and_update_refuse_expiry_before_reachable_due () =
@@ -3593,6 +3607,8 @@ let () =
             test_a_call_gives_exactly_one_due_input
         ; test_case "create refuses an interval below the runner tick" `Quick
             test_create_refuses_an_interval_below_the_runner_tick
+        ; test_case "create refuses a Lane act interval below two runner ticks" `Quick
+            test_create_refuses_a_lane_act_interval_below_two_runner_ticks
         ; test_case "create and update refuse expiry before reachable due" `Quick
             test_create_and_update_refuse_expiry_before_reachable_due
         ; test_case "due_in_sec counts from the dispatch clock" `Quick

@@ -162,7 +162,8 @@ type refusal_kind =
   | Refusal_queued_wake_withdrawal_failed
       (** The queue operation prevented schedule cancellation. *)
   | Refusal_transition_refused
-      (** The row is running or terminal; the result names its status. *)
+      (** The row is running or terminal, or it is due and its action may have
+          started; the result names its status. *)
   | Refusal_due_inputs_conflict
       (** More than one of due_at_unix, due_at_iso and due_in_sec. *)
   | Refusal_due_input_missing

@@ -76,6 +76,19 @@ let log_schedule_hold_started ({ signal; reason } : Schedule_runner.held) =
       signal.schedule_id
       target
       fence_owner
+  | Schedule_runner.Target_not_started { target; wait } ->
+    let line =
+      Printf.sprintf
+        "schedule_runner: occurrence=%s schedule_id=%s held: target=%s has not started it wait=%s"
+        (Schedule_occurrence_id.to_string signal.occurrence_id)
+        signal.schedule_id
+        target
+        (Schedule_runner.start_wait_to_string wait)
+    in
+    (match wait with
+     (* Every occurrence handed to a worker passes its queue. *)
+     | Schedule_runner.In_queue -> Log.Server.debug "%s" line
+     | Schedule_runner.Target_unread | Schedule_runner.No_worker -> Log.Server.info "%s" line)
 ;;
 
 let wake_enqueue_counts_of_dispatches dispatches =
@@ -452,6 +465,7 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
   Lane_addon_runtime.register_github_reader
     (Server_repository_pulls.lane_addon_github ~now:Time_compat.now
        ~http_post:Server_repository_pulls.default_http_post ~config);
+  Lane_addon_runtime.register_owed_scheduled_acts Server_schedule_consumers.owed_lane_acts;
   (* The engine owns the BasePath lease and switch. Register before
      recovering webhook deliveries. No journal for an unused workspace.
      A prior journal still needs recovery after its Keepers stop forking. *)

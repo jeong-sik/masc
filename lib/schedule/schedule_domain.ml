@@ -329,6 +329,7 @@ let validate_interval interval_sec =
 type interval_below_runner_tick =
   { interval_sec : int
   ; runner_tick_sec : float
+  ; minimum_interval_sec : float
   }
 
 (* The schedule runner looks for due schedules once per loop pass and fires a
@@ -336,17 +337,20 @@ type interval_below_runner_tick =
    missed). A pass is the tick's work followed by a sleep of the tick, so it
    lasts at least one tick. An interval shorter than the tick therefore fires
    once per pass, not once per interval, and the stored interval would say
-   something the runner never does. An interval at or above the tick is also
-   seen only at pass boundaries, so each firing can land up to one pass late.
-   Create and modify refuse an interval below the tick; the refusal names the
-   tick, so the caller can send an interval the runner can reach. *)
-let interval_fires_as_declared ~runner_tick_sec recurrence =
+   something the runner never does. A run that takes more than one pass keeps
+   its row due until the last of them, so its interval has to be as long as all
+   of them. An interval at or above that is also seen only at pass boundaries,
+   so each firing can land up to one pass late. Create and modify refuse a
+   shorter interval; the refusal names the tick and the shortest interval, so
+   the caller can send one that the runner can reach. *)
+let interval_fires_as_declared ~runner_tick_sec ?(passes_per_run = 1) recurrence =
   match recurrence with
   | One_shot | Daily _ | Cron _ -> Ok ()
   | Interval { interval_sec } ->
-    if Float.compare (float_of_int interval_sec) runner_tick_sec >= 0
+    let minimum_interval_sec = runner_tick_sec *. float_of_int passes_per_run in
+    if Float.compare (float_of_int interval_sec) minimum_interval_sec >= 0
     then Ok ()
-    else Error { interval_sec; runner_tick_sec }
+    else Error { interval_sec; runner_tick_sec; minimum_interval_sec }
 ;;
 
 type expiry_before_reachable_due =

@@ -2788,7 +2788,7 @@ status: reference
     해당 발화의 ACK를 시도하면 철회된 항목으로 처리하고 새 ACK 영수증을 만들지
     않는다. 취소 기록만으로 턴 실행이 없었다고 판단하지 않는다.
   - 보류(hold): due가 된 발화를 이번 tick에 보내지 않고 두는 것. 상태 값이 아니다 — 예약은
-    `Due`에 머물고 다음 tick에 다시 판정된다. 이유는 닫힌 둘(`Schedule_runner.hold_reason`)이고
+    `Due`에 머물고 다음 tick에 다시 판정된다. 이유는 닫힌 타입(`Schedule_runner.hold_reason`)이고
     wire `kind`로 적힌다. `previous_occurrence_unconsumed`는 대상 Keeper가 같은 예약의 이전
     발화를 아직 가져가지 않은 경우로, `Interval` 예약에만 생긴다. `target_intake_fenced`는
     종료 작업이 대상 Keeper의 입력 차단막(`Keeper_shutdown_intake_fence`)을 쥐고 있는 경우로,
@@ -2798,6 +2798,9 @@ status: reference
     작업이 끝나도 `Running` 예약은 취소할 수 없기 때문이다. 이 보류를 본 tick은 Keeper마다 한
     번, 차단막을 쥔 종료 작업에게 마무리를 이 프로세스에서 다시 돌려 달라고 청한다. 이
     프로세스에서 다시 돌릴 수 없으면 그 종료 단계를 처음 보류할 때만 로그에 남긴다(#38620).
+    `target_not_started`는 Lane 동작 예약에만 생긴다. 동작이 아직 시작하지 않은 경우로,
+    설치 이름(`target`)과 무엇을 기다리는지(`wait`: `target_unread`·`no_worker`·`in_queue`)를
+    함께 적는다. 각각이 언제 끝나는지는 `docs/guides/lane-world-actions.md`에 있다.
     `/health`, 대시보드 예약 행, TUI가 보류 이유를 보여 준다.
   - 노트는 `schedule_id`에 매이고 append-only다. terminal 전이 뒤에도 남는다 —
     상태가 아니라 이력이다.

@@ -3,7 +3,9 @@ domain = "work"
 description = """
 Hand an action to a declared Lane Add-on installation at a later time. At each \
 due time the installation's live worker receives the action with the \
-occurrence id as its request id, under your own access. Give exactly one of \
+occurrence id as its request id, under your own access. The occurrence stays \
+due until the action has started, so it waits for a busy worker or for the next \
+one. Give exactly one of \
 due_in_sec, due_at_iso or due_at_unix; a daily or cron recurrence may give \
 none and derive its first due time. A due time before the current second is \
 refused with error_kind due_already_past. You are recorded as the requester \
@@ -74,7 +76,8 @@ enum = ["one_shot", "interval", "daily", "cron"]
 name = "recurrence_interval_sec"
 type = "integer"
 description = """
-Required when recurrence_kind is interval; seconds between runs."""
+Required when recurrence_kind is interval; seconds between runs, at least two \
+ticks of the schedule runner."""
 
 [[params]]
 name = "recurrence_hour"

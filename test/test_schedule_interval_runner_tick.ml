@@ -143,10 +143,13 @@ let modify config ~text interval_sec =
 let expect_below_tick ~interval_sec:want = function
   | Error
       (Schedule_store.Interval_below_runner_tick
-        { schedule_id; below = { interval_sec; runner_tick_sec = tick } }) ->
+        { schedule_id
+        ; below = { interval_sec; runner_tick_sec = tick; minimum_interval_sec }
+        }) ->
     check string "names the schedule" "sched-interval-tick" schedule_id;
     check int "names the interval" want interval_sec;
-    check (float 0.0) "names the tick" runner_tick_sec tick
+    check (float 0.0) "names the tick" runner_tick_sec tick;
+    check (float 0.0) "names the shortest interval" runner_tick_sec minimum_interval_sec
   | Error err ->
     failf "expected Interval_below_runner_tick, got %s"
       (Schedule_store.store_error_to_string err)

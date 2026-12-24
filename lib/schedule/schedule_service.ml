@@ -71,6 +71,7 @@ let create
   config
   ~now
   ~runner_tick_sec
+  ?passes_per_run
   ?schedule_id:provided_schedule_id
   ?requested_at
   ?expires_at
@@ -93,7 +94,7 @@ let create
     make_request ~schedule_id ?requested_at ?expires_at ?written_in ~requested_by
       ~scheduled_by ~due_at ~payload ~source ?recurrence ()
   in
-  Schedule_store.insert_request config ~runner_tick_sec request |> map_store
+  Schedule_store.insert_request config ~runner_tick_sec ?passes_per_run request |> map_store
 ;;
 
 let update
@@ -101,8 +102,10 @@ let update
       ~authority
       ~now
       ~runner_tick_sec
+      ?passes_per_run
       ?timing_update
       ?expected_instance_id
+      ?may_have_begun
       ~schedule_id
       ?requested_at
       ?expires_at
@@ -119,8 +122,8 @@ let update
     make_request ~schedule_id ?requested_at ?expires_at ?written_in ~requested_by
       ~scheduled_by ~due_at ~payload ~source ?recurrence ()
   in
-  Schedule_store.update_request config ~authority ~now ~runner_tick_sec ?timing_update
-    ?expected_instance_id request
+  Schedule_store.update_request config ~authority ~now ~runner_tick_sec ?passes_per_run
+    ?timing_update ?expected_instance_id ?may_have_begun request
   |> map_store
 ;;
 

@@ -214,16 +214,19 @@ val validate_recurrence : recurrence -> (recurrence, string) result
 type interval_below_runner_tick =
   { interval_sec : int
   ; runner_tick_sec : float
+  ; minimum_interval_sec : float
   }
 
 val interval_fires_as_declared :
   runner_tick_sec:float ->
+  ?passes_per_run:int ->
   recurrence ->
   (unit, interval_below_runner_tick) result
 (** Whether the schedule runner, which looks once every [runner_tick_sec],
-    fires [recurrence] as often as it declares. Refuses an [Interval] shorter
-    than the tick. Create and modify ask it; [validate_recurrence] does not,
-    so loading accepts any positive interval. *)
+    fires [recurrence] as often as it declares. [passes_per_run] is how many of
+    its looks one run takes, 1 unless given. Refuses an [Interval] shorter than
+    that many ticks, which is [minimum_interval_sec]. Create and modify ask it;
+    [validate_recurrence] does not, so loading accepts any positive interval. *)
 
 type expiry_before_reachable_due =
   { due_at : float

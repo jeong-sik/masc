@@ -153,6 +153,7 @@ let accepting_consumer
                Work_accepted { detail; acceptance_commit })
             (commit_acceptance detail))
   ; defer_wake = (fun _config ~now:_ ~occurrence_id:_ _request -> None)
+  ; may_have_begun = (fun _config _request -> false)
   }
 ;;
 
@@ -386,6 +387,7 @@ let test_tick_prune_keeps_a_key_the_schedule_can_still_produce () =
                   Work_accepted { detail = accepted_detail; acceptance_commit })
                (commit_acceptance accepted_detail))
     ; defer_wake = (fun _config ~now:_ ~occurrence_id:_ _request -> None)
+    ; may_have_begun = (fun _config _request -> false)
     }
   in
   let retry_key = occurrence_key retry_request ~due_at:200.0 in
@@ -1046,6 +1048,7 @@ let test_tick_retries_same_occurrence_without_blocking_other_schedule () =
              incr healthy_calls;
              accept (`Assoc [ "healthy", `Bool true ])))
     ; defer_wake = (fun _config ~now:_ ~occurrence_id:_ _request -> None)
+    ; may_have_begun = (fun _config _request -> false)
     }
   in
   let first = tick_ok config ~now:201.0 ~consumer in
@@ -1352,6 +1355,7 @@ let test_tick_defers_held_wake_without_advancing () =
              (fun acceptance_commit -> Work_accepted { detail = `Assoc []; acceptance_commit })
              (commit_acceptance (`Assoc [])))
     ; defer_wake = (fun _config ~now:_ ~occurrence_id:_ _request -> Some Schedule_runner.Previous_occurrence_unconsumed)
+    ; may_have_begun = (fun _config _request -> false)
     }
   in
   let result = tick_ok config ~now:201.0 ~consumer in
@@ -1395,6 +1399,7 @@ let seed_pending_rejection ?clock ?after_decision config (request : schedule_req
   let consumer =
     { accepts = (fun _ -> Ok ())
     ; defer_wake = (fun _ ~now:_ ~occurrence_id:_ _ -> None)
+    ; may_have_begun = (fun _ _ -> false)
     ; dispatch = (fun _ ~now:_ _ (running : schedule_request) ~commit_acceptance:_ ->
         incr calls;
         check bool "production store persisted genuine Running before consumer decision" true
@@ -1426,6 +1431,7 @@ let test_pending_settlements_replay_only_original_store_decision () =
          | Schedule_store.Not_schedule_owner _
          | Schedule_store.Invalid_initial_status _
          | Schedule_store.Transition_refused _
+         | Schedule_store.Occurrence_may_have_begun _
          | Schedule_store.Changed_due_already_past _
          | Schedule_store.Interval_below_runner_tick _
          | Schedule_store.Expiry_before_reachable_due _
@@ -1485,6 +1491,7 @@ let test_new_pending_returns_before_a_later_candidate_exception () =
         if String.equal request.schedule_id later.schedule_id then (later_entered := true; raise Exit);
         Ok ())
     ; defer_wake = (fun _ ~now:_ ~occurrence_id:_ _ -> None)
+    ; may_have_begun = (fun _ _ -> false)
     ; dispatch = (fun _ ~now:_ _ (running : schedule_request) ~commit_acceptance:_ ->
         check bool "fresh attempt genuinely started" true ((pending_request config running).status = Running);
         Unix.mkdir staging 0o755;
@@ -1566,6 +1573,7 @@ let test_pending_read_error_does_not_block_unrelated_due_work () =
        | Schedule_store.Not_schedule_owner _
        | Schedule_store.Invalid_initial_status _
        | Schedule_store.Transition_refused _
+       | Schedule_store.Occurrence_may_have_begun _
        | Schedule_store.Changed_due_already_past _
        | Schedule_store.Interval_below_runner_tick _
        | Schedule_store.Expiry_before_reachable_due _

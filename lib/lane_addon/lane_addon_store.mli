@@ -169,12 +169,22 @@ val save_action : t -> instance_id:string -> request_id:string -> Yojson.Safe.t 
 (** Requires the configured root parent to exist as the workspace anchor.
     Publishes the root and action directories, syncing each parent even on
     retries after failed publication. Never opens ancestors above root.parent. *)
+val remove_action : t -> instance_id:string -> request_id:string -> (unit, string) result
+(** Removes one receipt as {!remove_binding} removes a binding. For a receipt
+    whose first save failed: the file can be there although the request was
+    never queued. *)
 val load_action : t -> instance_id:string -> request_id:string -> (Yojson.Safe.t option, string) result
 (** Missing receipts return [None]. Existing receipts are accepted only after
     strictly syncing the exact opened file and parent directory, verifying the
     bytes and both path identities again. A visible rename alone is not durable
     confirmation. Sync/read/identity failures return [Error] without replay or
     changing the result. Reads keep the existing full-receipt allocation policy. *)
+val actions_of_request : t -> request_id:string -> ((instance_folder * Yojson.Safe.t) list, string) result
+(** Blocking. Every receipt of one request, each with the folder it is in, read
+    as {!load_action} reads one. An act a schedule owes keeps its request id
+    with every worker it is given to, so it can have a receipt under more than
+    one instance. A listing or a receipt that cannot be read fails the whole
+    answer. *)
 val save_exact_request : t -> declaration_id:string -> request_id:string ->
   Yojson.Safe.t -> (unit, string) result
 val load_exact_request : t -> declaration_id:string -> request_id:string ->

@@ -31,58 +31,77 @@ let can_wake : Input.t -> bool = function
       false
 
 type reading = {
-  gone : String_set.t String_map.t;
-      (* For each Keeper whose queue was read, the event ids of the cable rows
-         its queue no longer holds. *)
+  delivered : Patchbay_passage.delivered_events list;
+      (* The rows each day file says cables added, newest file first. *)
+  held : String_set.t String_map.t;
+      (* For each Keeper a cable row names whose queue was read, the event ids
+         the queue holds. *)
   unread : String_set.t;
       (* The Keepers a cable row names whose queue was not read. *)
 }
 
+let nothing_read =
+  { delivered = []; held = String_map.empty; unread = String_set.empty }
+
+let keepers_of delivered =
+  List.fold_left
+    (fun keepers day ->
+      String_map.fold
+        (fun keeper (_ : String_set.t) -> String_set.add keeper)
+        day keepers)
+    String_set.empty delivered
+
 let read ~masc_root ~now ~queue =
-  match Patchbay_passage_store.delivered_rows ~masc_root ~now with
-  | Error detail -> Error detail
-  | Ok delivered ->
-      let rows =
-        Patchbay_passage.fold_delivered_rows delivered ~init:String_map.empty
-          ~f:(fun rows ~keeper ~event_id ->
-            String_map.update keeper
-              (fun ids ->
-                Some
-                  (String_set.add event_id
-                     (Option.value ids ~default:String_set.empty)))
-              rows)
-      in
-      Ok
-        (String_map.fold
-           (fun keeper ids reading ->
+  Patchbay_passage_store.delivered_events ~masc_root ~now
+  |> Result.map (fun delivered ->
+         String_set.fold
+           (fun keeper reading ->
              match queue keeper with
              | Ok held ->
                  {
                    reading with
-                   gone =
-                     String_map.add keeper
-                       (String_set.diff ids (String_set.of_list held))
-                       reading.gone;
+                   held =
+                     String_map.add keeper (String_set.of_list held) reading.held;
                  }
              | Error detail ->
                  Log.Keeper.warn
                    "patchbay_cable_line_watch: keeper queue not read keeper=%s: %s"
                    keeper detail;
                  { reading with unread = String_set.add keeper reading.unread })
-           rows
-           { gone = String_map.empty; unread = String_set.empty })
+           (keepers_of delivered)
+           { nothing_read with delivered })
 
 type t = { mutable baseline : reading option }
 
-let create () = { baseline = Some { gone = String_map.empty; unread = String_set.empty } }
+let create () = { baseline = Some nothing_read }
 
-let has_new_row baseline reading =
-  String_map.exists
-    (fun keeper ids ->
-      match String_map.find_opt keeper baseline with
-      | Some held -> not (String_set.subset ids held)
-      | None -> not (String_set.is_empty ids))
-    reading.gone
+(* Whether a cable added the row and the Keeper's queue, which was read, no
+   longer holds it. *)
+let is_gone reading ~keeper event_id =
+  (match String_map.find_opt keeper reading.held with
+  | Some held -> not (String_set.mem event_id held)
+  | None -> false)
+  && List.exists
+       (fun day ->
+         match String_map.find_opt keeper day with
+         | Some ids -> String_set.mem event_id ids
+         | None -> false)
+       reading.delivered
+
+(* A row that is gone and was not gone in [last] was in its Keeper's queue
+   then, or its line is in a day file that has grown since. A file that has
+   not grown gives the same object, so its rows are not compared. *)
+let has_new_row last reading =
+  let any_new =
+    String_map.exists (fun keeper ->
+        String_set.exists (fun event_id ->
+            is_gone reading ~keeper event_id
+            && not (is_gone last ~keeper event_id)))
+  in
+  any_new last.held
+  || List.exists
+       (fun day -> (not (List.memq day last.delivered)) && any_new day)
+       reading.delivered
 
 (* The patchbay draws the Keepers whose queue it could not read, so a change
    in them is news too. A queue read again after it was not read also draws
@@ -91,11 +110,11 @@ let is_news baseline reading =
   match baseline with
   | None -> true
   | Some last ->
-      has_new_row last.gone reading
-      || not (String_set.equal last.unread reading.unread)
+      (not (String_set.equal last.unread reading.unread))
+      || has_new_row last reading
 
-(* Judging compares every cable row the kept days hold, so it is pool work as
-   the reading is. *)
+(* Judging compares the rows of a day file that grew, a day's worth, so it is
+   pool work as the reading is. *)
 let judge baseline reading =
   Pool_work.submit
     (Pool_work.cpu ~name:__FUNCTION__ (fun () -> is_news baseline reading))

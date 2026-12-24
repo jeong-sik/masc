@@ -74,17 +74,23 @@ let take_row rows entry =
   | Ok line -> P.index_delivered_row rows line
   | Error _ -> rows
 
+let take_event events entry =
+  match line_of_entry entry with
+  | Ok line -> P.add_delivered_event events line
+  | Error _ -> events
+
 (* What the day files said, kept between reads, for one [masc_root]. *)
 type kept = {
   lines : reading Days.t;  (** Every day the record holds. *)
   rows : P.delivered_rows Days.t;  (** The days rows are waiting from. *)
-  delivered : P.delivered_rows Days.t;
+  events : P.delivered_events Days.t;
       (** Every day the record holds, apart from [rows]: [waiting] narrows
           [rows] to the days it is asked about. *)
 }
 
 let nothing_kept =
-  { lines = Days.empty; rows = Days.empty; delivered = Days.empty }
+  { lines = Days.empty; rows = Days.empty; events = Days.empty }
+
 let kept_by_root : kept String_map.t Atomic.t = Atomic.make String_map.empty
 
 let kept_of masc_root =
@@ -170,21 +176,19 @@ let read ~masc_root ~now =
         (Days.fold lines ~init:empty_reading ~f:(fun acc _day file ->
              merge_readings acc file)))
 
-let delivered_rows ~masc_root ~now =
+let delivered_events ~masc_root ~now =
   guarded (fun () ->
       let store = Dated_jsonl.open_store (location masc_root) in
       let refreshed =
         let* days = days_held store ~now in
-        Days.refresh store ~days ~init:P.no_delivered_rows ~f:take_row
-          (kept_of masc_root).delivered
+        Days.refresh store ~days ~init:P.no_delivered_events ~f:take_event
+          (kept_of masc_root).events
       in
       match refreshed with
       | Error error -> Error (read_error error)
-      | Ok delivered ->
-          keep masc_root (fun kept -> { kept with delivered });
-          Ok
-            (Days.fold delivered ~init:P.no_delivered_rows
-               ~f:(fun acc _day file -> P.merge_delivered_rows acc file)))
+      | Ok events ->
+          keep masc_root (fun kept -> { kept with events });
+          Ok (Days.fold events ~init:[] ~f:(fun older _day file -> file :: older)))
 
 type cable_lines = {
   newest : P.t list;

@@ -207,10 +207,15 @@ val index_delivered_row : delivered_rows -> t -> delivered_rows
 
 val merge_delivered_rows : delivered_rows -> delivered_rows -> delivered_rows
 
-val fold_delivered_rows :
-  delivered_rows -> init:'a -> f:('a -> keeper:string -> event_id:string -> 'a) -> 'a
-(** Every row the index holds, once, by the Keeper's name and the event id,
-    whatever cables added it. *)
+type delivered_events = Set.Make(String).t Map.Make(String).t
+(** The event ids of the rows [Delivered] lines added, by the Keeper each was
+    added to, whatever cables added them. *)
+
+val no_delivered_events : delivered_events
+
+val add_delivered_event : delivered_events -> t -> delivered_events
+(** Adds the row of a [Delivered] line to a Keeper. Every other line leaves
+    the events as they were. *)
 
 type queued_row = {
   keeper : string;  (** The Keeper whose queue holds the row. *)

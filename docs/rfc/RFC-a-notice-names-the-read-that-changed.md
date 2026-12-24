@@ -739,14 +739,14 @@ TUI:
   - 같은 사건이 같은 Keeper 에 다시 와도 새 `Delivered` 줄은 생기지 않는다. 대기열에 있거나 끝난 줄은 다시 만들지 않는다(`keeper_registry_event_queue.mli:339-344`). 라우팅은 그때 `Already_held` 줄을 적는다(`patchbay_runtime.ml:923-930`, `:786`).
   - 빠진 줄은 그 Keeper 의 대기열에 더는 없는 케이블 줄이다. 대기열은 GraphQL 과 같은 함수로 읽는다(`graphql_patchbay.ml:945-1000`).
   - 케이블 줄을 받은 Keeper(`Patchbay_passage.row_keepers`, `lib/patchbay/patchbay_passage.mli:159-160`)만 본다. 구성원인지는 묻지 않는다. `keeper:<name>` 케이블의 대상도 본다.
-    - 구현은 이 Keeper 들을 줄 색인의 열쇠에서 읽는다(`Patchbay_passage.fold_delivered_rows`). 둘 다 Keeper 가 받은 `Delivered` 줄에서 오므로 `row_keepers` 와 같은 모음이고, 기록을 두 번 읽지 않는다.
+    - 구현은 이 Keeper 들을 줄 색인의 열쇠에서 읽는다(`Patchbay_passage.delivered_events`). 둘 다 Keeper 가 받은 `Delivered` 줄에서 오므로 `row_keepers` 와 같은 모음이고, 기록을 두 번 읽지 않는다.
 - 이 값은 기록 전체의 `Delivered` 줄을 읽어야 나온다.
   - 지금 저장소가 프로세스에 두는 것은 두 칸이다(`patchbay_passage_store.ml:77-81`). `lines` 는 모든 날의 케이블별 줄 수와 시각이다. 줄 하나하나는 두지 않는다. `rows` 는 대기 줄이 들어온 날의 줄 색인뿐이다.
-  - 그래서 기록 전체의 줄 색인(`delivered_rows`, `patchbay_passage.mli:168-180`)을 쌓는 읽기를 저장소에 더한다. 색인은 `kept` 의 셋째 칸에 둔다.
+  - 그래서 기록 전체의 줄 색인을 날 파일마다 쌓는 읽기(`Patchbay_passage_store.delivered_events`)를 저장소에 더한다. 색인은 `kept` 의 셋째 칸에 둔다.
   - `rows` 를 같이 쓰지 않는다. `waiting` 은 부를 때마다 `rows` 를 요청한 날로 바꾼다(`patchbay_passage_store.ml:258-278`). 같이 쓰면 ① 을 읽을 때마다 다른 날이 버려진다. 그러면 감시는 그 뒤 계산마다 모든 날 파일을 처음부터 다시 읽는다.
   - 셋째 칸은 `Days.refresh` 와 줄을 푸는 함수(`patchbay_passage_store.ml:72-75`)를 그대로 쓴다. `lines` 의 꼴과 ① 의 줄 수 읽기는 바뀌지 않는다. 대신 늘어난 바이트를 `lines` 와 따로 한 번 더 읽는다.
-  - `delivered_rows` 는 추상 타입이라 줄을 꺼낼 수 없다. 색인을 접는 함수를 `patchbay_passage.mli` 에 더한다.
-- 계산마다 빠진 줄 모음과 대기열을 못 읽은 Keeper 모음을 만든다. 기준에 없던 줄이 있거나 못 읽은 Keeper 모음이 기준과 다르면 dataset `patchbay`(W)를 알린다. 어느 입력이 계산을 불렀는지는 가르지 않는다.
+  - 색인은 Keeper 마다 이벤트 id 만 둔다(`Patchbay_passage.delivered_events`). 어느 케이블이 넣었는지는 묻지 않는다.
+- 계산마다 케이블이 넣은 줄, Keeper 마다 대기열에 든 줄, 대기열을 못 읽은 Keeper 모음을 읽는다. 기준에 없던 빠진 줄은 기준 때 대기열에 있던 줄이거나 그 뒤 늘어난 날 파일의 줄이다. 그래서 늘지 않은 날 파일의 줄은 견주지 않는다. 기준에 없던 줄이 있거나 못 읽은 Keeper 모음이 기준과 다르면 dataset `patchbay`(W)를 알린다. 어느 입력이 계산을 불렀는지는 가르지 않는다.
   - 못 읽은 Keeper 도 알리는 까닭: ① 은 그 Keeper 를 `unreadQueues` 로 이름 대고 그 케이블의 대기 줄 수를 그리지 않는다(`graphql_patchbay.ml` 의 `lines_unread_queues`). 다시 읽히면 대기 줄 수를 다시 그린다.
   - 알림이 나가면 지금 모음을 기준으로 둔다. 새 줄이 없을 때도 지금 모음을 기준으로 둔다.
   - 지운 날 파일의 줄은 다음 계산이 기준에서 뺀다. 그 전까지 기준에 남은 줄은 「기준에 없던 줄이 있는가」의 답을 바꾸지 않는다.

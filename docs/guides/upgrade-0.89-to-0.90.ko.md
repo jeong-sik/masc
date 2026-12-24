@@ -187,7 +187,7 @@ grep -rnE \
   -e '(masc_keeper_event_bus_drain_total|background_poll|masc_keeper_clear|session_record_started)' \
   -e '(dashboardShell|dashboardTools|DashboardTools(Ready|Warming|Result)|runtimeDefaults|setupInventory)' \
   -e '/api/v1/dashboard/(shell|project-snapshot|execution|execution/publication|execution-trust|bootstrap|goals/candle|tasks/search-text|tasks/detail|tasks/deletions|tasks/deletions/retry|telemetry|telemetry/summary|tools|board|config|exact-lane-runs|gate|keeper-costs|nav-event|provider-usage-history|runtime-probe|scheduled-automation|standalone-lanes|tool-quality|workspace|workspace-memory-(context|inventory|ledger))([^a-zA-Z_-]|$)' \
-  -e '/api/v1/keepers/[^/]+/(metrics|board-attention/status|chat/history/initial-reply|file-changes|trajectory|transitions|lifecycle|eval|state-diagram)([^a-zA-Z/_-]|$)' \
+  -e '/api/v1/keepers/[^/]+/(metrics|board-attention/status|chat/history/initial-reply|file-changes|trajectory|transitions|lifecycle|eval|state-diagram|clear)([^a-zA-Z/_-]|$)' \
   -e 'MASC_KEEPER_MEMORY_OS_(RECALL|LIBRARIAN)' \
   -e '(execution_snapshot|operator_snapshot|operator_digest|project_snapshot|transport_health_snapshot|workspace_message_delivery_changed|x-masc-execution-publication-epoch)' \
   -e 'masc_(dashboard_execution_render_phase_seconds|dashboard_snapshot_latency_seconds|dashboard_metric_all_zeros|keeper_lifecycle_malformed_total|telemetry_unified_source_read_failures_total|tool_assignment_telemetry_failures_total|operator_snapshot_stale_served_total|telemetry_summary_cache_rescans_total|cache_(hits_total|misses_total|stuck_evictions_total|stuck_elapsed_seconds))' \
@@ -268,9 +268,11 @@ grep -rnE \
 
 - 지표 `masc_keeper_event_bus_drain_total`의 `site="background_poll"`은 `site="background"`가 됩니다.
   이 값으로 거른 그래프와 알림을 고칩니다 (#62639).
-- 도구 `masc_keeper_clear`의 답에서 `session_record_started`가 없어지고 `writers_kept`가 생깁니다.
-  이제 대화 속의 시스템 메시지도 함께 지웁니다. 남기려면 `preserve_system_prompt=true`를 적습니다.
-  시스템 프롬프트는 어느 쪽이든 남습니다 (#62431).
+- **Keeper의 대화를 지우는 호출이 이제 대화 속의 시스템 메시지도 함께 지웁니다.** 도구
+  `masc_keeper_clear`와 `POST /api/v1/keepers/<이름>/clear`가 같습니다. `preserve_system_prompt`를 적지
+  않고 부르던 스크립트는 오류 없이 더 많이 지웁니다. 전처럼 남기려면 `preserve_system_prompt`를 `true`로
+  적습니다. 0.89.0도 이 값을 받으니 지금 고쳐도 됩니다. 시스템 프롬프트는 어느 쪽이든 남습니다 (#62431).
+- 그 답에서 `session_record_started`가 없어지고 `writers_kept`가 생깁니다 (#62431).
 
 ### 1-2. 고칠 파일 찾기
 
@@ -1002,6 +1004,8 @@ for name in ("backlog.json", "backlog.json.last-good"):
     with open(path, encoding="utf-8", newline="") as f:
         text = f.read()
     record = json.loads(text)
+    if not isinstance(record, dict) or not record:
+        sys.exit("Task 기록의 모양이 아니라서 바꾸지 않았습니다: " + path)
     fields = ("pending_completion_rejections", "delivered_completion_rejections")
     absent = [field for field in fields if field not in record]
     if not absent:
@@ -1020,10 +1024,12 @@ PY
 ```
 
 오류가 나오면 그 파일은 바뀌지 않았습니다. 원인을 풀고 다시 실행합니다. 「링크라서」가 나오면 링크
-대신 그 자리에 실제 파일을 복사해 둡니다. [검사-2]도 링크를 거절합니다. 칸을 채운 기록에서는, Keeper가
-아직 읽지 않은 옛 반려 알림을 이미 답한 것으로 보고 버립니다.
+대신 그 자리에 실제 파일을 복사해 둡니다. [검사-2]도 링크를 거절합니다.
 
-통과하면 전체 배포 검사도 실행합니다. 작업 공간을 잠그므로 서버가 돌고 있으면
+칸을 채웠다면, 두 칸 어디에도 적히지 않은 옛 반려 알림은 이미 답한 것으로 보고 버립니다. 버렸다고
+알려 주지 않으니, 서버를 시작한 뒤 진행 중인 Task를 한 번 봅니다.
+
+[검사-1]이 통과하면 전체 배포 검사도 실행합니다. 작업 공간을 잠그므로 서버가 돌고 있으면
 거절합니다.
 
 ```sh

@@ -2194,6 +2194,26 @@ let test_contract_vocabularies_own_strings_and_errors () =
 let busy_worker_polls = 50
 let busy_worker_poll_interval_s = 0.01
 
+(* Jobs a pool worker took under [name]. Work run in place is not counted. *)
+let pool_jobs_named name =
+  let open Yojson.Safe.Util in
+  let json = Pool_wait.to_json () in
+  List.fold_left
+    (fun acc lane ->
+       match member lane json with
+       | `Null -> acc
+       | lane_json ->
+         List.fold_left
+           (fun acc entry ->
+              if String.equal name (to_string (member "name" entry))
+              then acc + to_int (member "count" entry)
+              else acc)
+           acc
+           (to_list (member "by_name" lane_json)))
+    0
+    [ "read"; "background" ]
+;;
+
 let test_a_mutation_encodes_the_ledger_once_on_the_pool () =
   Eio_main.run
   @@ fun env ->
@@ -2206,7 +2226,7 @@ let test_a_mutation_encodes_the_ledger_once_on_the_pool () =
   ignore (Workspace_core.init config ~agent_name:(Some "test"));
   (* A read that misses decodes on the pool too. Commit one schedule and read
      it back before the pool exists, so the insert below finds the ledger it
-     reads already decoded and the only job it submits is the encode. *)
+     reads already decoded and the jobs it submits are the write's own. *)
   ignore (insert_ok config (make_request ~schedule_id:"sched-seed" ()));
   ignore (read_state config);
   let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
@@ -2225,6 +2245,7 @@ let test_a_mutation_encodes_the_ledger_once_on_the_pool () =
       Eio.Promise.resolve occupied_u ();
       Eio.Promise.await release));
   Eio.Promise.await occupied;
+  let encodes_before = pool_jobs_named "Schedule_store.write_state" in
   let inserted = ref None in
   let clock = Eio.Stdenv.clock env in
   Eio.Fiber.both
@@ -2243,6 +2264,8 @@ let test_a_mutation_encodes_the_ledger_once_on_the_pool () =
    | Some (Ok _) -> ()
    | Some (Error err) -> fail (store_error_to_string err)
    | None -> fail "the insert never finished");
+  check int "the ledger was encoded in one pool job" 1
+    (pool_jobs_named "Schedule_store.write_state" - encodes_before);
   let primary = Workspace_core.read_text config (schedules_path config) in
   let mirror = Workspace_core.read_text config (schedules_recovery_path config) in
   check string "the mirror holds the primary's bytes" primary mirror;

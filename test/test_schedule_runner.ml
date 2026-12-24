@@ -206,6 +206,62 @@ let test_tick_without_a_new_signal_leaves_the_seen_keys_file_alone () =
     (In_channel.with_open_bin seen_path In_channel.input_all)
 ;;
 
+let busy_worker_polls = 50
+let busy_worker_poll_interval_s = 0.01
+
+(* The tick below finds the ledger and the seen-key file unchanged, so the only
+   work it has is judging the keys. It hands that to the pool: while the pool's
+   one worker is busy, the tick waits for it. *)
+let test_a_tick_judges_the_seen_keys_on_the_pool () =
+  Eio_main.run
+  @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let dir = temp_dir () in
+  Eio.Switch.run
+  @@ fun sw ->
+  Eio.Switch.on_release sw (fun () -> rm_rf dir);
+  let config = Workspace_core.default_config dir in
+  ignore (Workspace_core.init config ~agent_name:(Some "test"));
+  ignore (create_ok ~schedule_id:"quiet-1" config);
+  ignore (tick_ok config ~now:201.0);
+  ignore (tick_ok config ~now:202.0);
+  let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+  let previous_pool = Domain_pool_ref.get () in
+  Fun.protect
+    ~finally:(fun () ->
+      match previous_pool with
+      | None -> Domain_pool_ref.clear_for_tests ()
+      | Some previous -> Domain_pool_ref.set previous)
+  @@ fun () ->
+  Domain_pool_ref.set pool;
+  let occupied, occupied_u = Eio.Promise.create () in
+  let release, release_u = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      Eio.Promise.resolve occupied_u ();
+      Eio.Promise.await release));
+  Eio.Promise.await occupied;
+  let ticked = ref None in
+  let came_back_before_release = ref false in
+  let clock = Eio.Stdenv.clock env in
+  Eio.Fiber.both
+    (fun () -> ticked := Some (tick_ok config ~now:203.0))
+    (fun () ->
+      let rec wait polls =
+        if polls > 0 && Option.is_none !ticked
+        then (
+          Eio.Time.sleep clock busy_worker_poll_interval_s;
+          wait (polls - 1))
+      in
+      wait busy_worker_polls;
+      came_back_before_release := Option.is_some !ticked;
+      Eio.Promise.resolve release_u ());
+  check bool "the tick waits for the busy worker" false !came_back_before_release;
+  match !ticked with
+  | Some result -> check int "and emits nothing" 0 (List.length result.emitted)
+  | None -> fail "the tick never finished"
+;;
+
 let seen_keys_path config =
   Filename.concat (Filename.dirname (signals_dir config)) "signal_keys.json"
 ;;
@@ -1607,6 +1663,8 @@ let () =
             test_tick_emits_due_candidate_once
         ; test_case "a tick without a new signal leaves the seen-key file alone" `Quick
             test_tick_without_a_new_signal_leaves_the_seen_keys_file_alone
+        ; test_case "judges the seen keys on the pool" `Quick
+            test_a_tick_judges_the_seen_keys_on_the_pool
         ; test_case "prunes the key of a forgotten schedule" `Quick
             test_tick_prunes_the_key_of_a_forgotten_schedule
         ; test_case "prunes the key of an occurrence the schedule moved past" `Quick

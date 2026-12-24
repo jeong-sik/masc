@@ -634,12 +634,7 @@ let expand_job
     let slot_ids = runtime_ids (List.concat_map (job_calls ~providers) steps) in
     Ok (made, { job with steps = Own steps; slot_ids })
   | [], Some order -> Ok (made, follow ~providers job order)
-  | [], None when job.enabled ->
-    Error
-      (error
-         (place_path (Job job.owner))
-         "exact-output lane must list steps, unless [runtime].default names an order for it to \
-          follow")
+  (* A file whose default is no order of it. The load refuses it for that. *)
   | [], None -> Ok (made, job)
 ;;
 
@@ -703,16 +698,6 @@ let expand ~providers ~default ~jobs toml =
   let* orders = orders in
   let* jobs = jobs in
   let* seats = seats in
-  let* () =
-    if Option.is_some context_cap && not has_steps
-    then
-      Error
-        (error
-           (Ns.(path Runtime) max_context_key)
-           "caps the window of the steps of [runtime.orders], of internal jobs and of \
-            [runtime.media], and the file has none")
-    else Ok ()
-  in
   let expand_steps = expand_steps ~expand_step:(expand_step ~providers ~services) ~context_cap in
   let* made, declared =
     in_turn

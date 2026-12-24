@@ -584,7 +584,6 @@ let test_exact_lane_activity_preserves_configuration () =
   List.iter (fun (lane,body) -> match parse lane body with
     | Error _ -> () | Ok _ -> fail "invalid activity accepted")
     ["librarian_exact", "enabled=\"false\"\n" ^ steps_line [ small_step ];
-     "librarian_exact", "enabled=true\n";
      "board_attention_exact", "enabled=false\n" ^ steps_line [ small_step ];
      "hitl_auto_judge", "enabled=false\n" ^ steps_line [ small_step ]]
 ;;
@@ -736,9 +735,6 @@ let test_addon_exact_output_lane_tables_are_refused_where_wrong () =
     ; ( "an output name that is not one"
       , "[runtime.addon_exact_lanes.quiz.Author]\n" ^ steps_line [ small_step ]
       , "runtime.addon_exact_lanes.quiz.Author" )
-    ; ( "an enabled lane with nothing to call"
-      , "[runtime.addon_exact_lanes.quiz.author]\n"
-      , "runtime.addon_exact_lanes.quiz.author" )
     ; ( "a list of steps with none in it"
       , "[runtime.addon_exact_lanes.quiz.author]\n" ^ steps_line []
       , "runtime.addon_exact_lanes.quiz.author.steps" )
@@ -2091,6 +2087,28 @@ let with_temp_runtime_toml content f =
         | _ -> ())
        )
     (fun () -> f path)
+
+(* A job without steps follows the default order. Where the default names none,
+   that is what the file is refused for, and not the job. *)
+let test_a_job_that_follows_no_order_leaves_the_refusal_to_the_default () =
+  let refusal text =
+    with_temp_runtime_toml text @@ fun path ->
+    match Runtime.load_list ~config_path:path with
+    | Error refusal -> refusal
+    | Ok _ -> failf "loaded:\n%s" text
+  in
+  List.iter
+    (fun job ->
+       (match refusal (job_accounts ^ job) with
+        | Runtime_config_error.Default_runtime_absent -> ()
+        | _ -> failf "without a default, another refusal than for the default: %s" job);
+       match refusal ("[runtime]\ndefault = \"gone\"\n" ^ job_accounts ^ job) with
+       | Runtime_config_error.Order_not_declared _ -> ()
+       | _ -> failf "with a default that is no order, another refusal than for the default: %s" job)
+    [ "[runtime.exact_output_lanes.librarian_exact]\nenabled = true\n"
+    ; "[runtime.addon_exact_lanes.quiz.author]\n"
+    ]
+;;
 
 let test_http_admission_account_parses_and_stays_out_of_person_credentials () =
   with_config_save_model_catalog @@ fun () ->
@@ -5168,6 +5186,8 @@ let () =
             test_curator_models_belong_to_the_actual_installation;
           test_case "add-on exact-output lane tables are refused where wrong" `Quick
             test_addon_exact_output_lane_tables_are_refused_where_wrong;
+          test_case "a job that follows no order leaves the refusal to the default" `Quick
+            test_a_job_that_follows_no_order_leaves_the_refusal_to_the_default;
           test_case "kimi-for-coding declares the reasoning it returns" `Quick
             test_kimi_for_coding_declares_the_reasoning_it_returns;
           test_case

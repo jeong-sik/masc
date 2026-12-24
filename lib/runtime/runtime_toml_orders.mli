@@ -87,7 +87,8 @@ val expand :
     does every job of MASC missing from [jobs]
     ({!Runtime_schema.Follows_default}). One that has to state an output limit
     ({!Standalone_lane.states_output_limit}) stays missing. When [default] is
-    something else, a job that is on and names no model is refused. *)
+    something else, a job that names no model has no steps: such a file can be
+    read and corrected, and the load refuses it for its default. *)
 
 val nobody_answers : Runtime_service.t list -> string
 (** Why a place whose steps ask these services is refused when no account that

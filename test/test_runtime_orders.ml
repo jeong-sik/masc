@@ -494,9 +494,8 @@ let test_a_client's_name_is_the_client's () =
     (account ^ own_server ^ order [ own ])
 ;;
 
-let test_a_cap_needs_a_step () =
+let test_a_cap_holds_outside_the_orders () =
   let cap = "[runtime]\nmax-context = 100000\n" in
-  refused_at "a cap no step reads" ~path:"runtime.max-context" ~saying:"steps" (own_server ^ cap);
   List.iter
     (fun (label, steps) ->
        check
@@ -633,11 +632,9 @@ let test_a_job_that_names_no_model_follows_the_default_order () =
 ;;
 
 let test_only_an_order_is_followed () =
-  refused_at
-    "a job left without a model"
-    ~path:librarian
-    ~saying:"[runtime].default"
-    (own_server ^ order [ own ] ^ Printf.sprintf "[%s]\n" librarian);
+  let undecided = loaded (own_server ^ order [ own ] ^ Printf.sprintf "[%s]\n" librarian) in
+  check bool "without a default a job follows none" false
+    (Schema.follows_default (job undecided "librarian_exact"));
   let memory = "librarian_memory" in
   let config text = loaded (default_is_main ^ own_server ^ order [ own ] ^ text) in
   let is_there config =
@@ -742,7 +739,7 @@ let () =
         ; test_case "refusals name the step" `Quick test_refusals_name_the_step
         ; test_case "refusals name the table" `Quick test_refusals_name_the_table
         ; test_case "a client's name is the client's" `Quick test_a_client's_name_is_the_client's
-        ; test_case "a cap needs a step" `Quick test_a_cap_needs_a_step
+        ; test_case "a cap holds for a job and for a media seat" `Quick test_a_cap_holds_outside_the_orders
         ] )
     ; ( "jobs and media seats"
       , [ test_case "a job calls its steps in turn" `Quick test_a_job_calls_its_steps_in_turn

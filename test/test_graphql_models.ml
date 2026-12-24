@@ -1018,18 +1018,6 @@ steps = [{ service = "codex", model = "gpt-6.2-sol" }]
   | Error Server_runtime_alerts.Authorization_unreadable -> fail "the alerts could not be read"
 ;;
 
-(* A limit alone would not make it run. *)
-let test_a_job_with_no_order_to_follow_asks_for_a_model () =
-  with_settings ~text:(with_part {|default = "main"|} (Printf.sprintf "default = %S" own))
-  @@ fun ~config ~config_path:_ ->
-  let settings = settings config in
-  check (list json) "one that needs a limit, and one that does not"
-    [ `String "MODEL"; `String "MODEL" ]
-    (List.map
-       (fun name -> job_of settings name |> member "lacks")
-       [ "librarian_memory"; "librarian_exact" ])
-;;
-
 let test_the_jobs_of_masc_and_of_its_add_ons () =
   with_jobs
   @@ fun config ->
@@ -1120,7 +1108,8 @@ let test_a_file_changed_outside_says_so () =
   check json "while it runs the other one" (`Bool true) (member "running" after)
 ;;
 
-let test_a_server_that_waits_names_a_file_it_would_load () =
+(* The server refused its file and waits for another. *)
+let with_a_server_that_waits f =
   with_settings
   @@ fun ~config ~config_path ->
   let started = Runtime_startup_state.get () in
@@ -1129,6 +1118,12 @@ let test_a_server_that_waits_names_a_file_it_would_load () =
   Runtime.enter_setup_required
     ~reason:(Runtime_startup_state.Config_invalid { detail = "what was wrong at boot" })
     ();
+  f ~config ~config_path
+;;
+
+let test_a_server_that_waits_names_a_file_it_would_load () =
+  with_a_server_that_waits
+  @@ fun ~config ~config_path ->
   let shown text =
     write config_path text;
     settings config
@@ -1179,6 +1174,86 @@ let test_a_server_that_waits_names_a_file_it_would_load () =
     "the other one is on an order again, and nobody answers yet"
     [ `String "main"; `Bool false; `Bool false; `Null; `List []; `List [] ]
     (List.nth (given corrected) 1)
+;;
+
+(* A person took the order out of the shipped file, or wrote its name wrong. The
+   screen opens on the file all the same, and one save on it is enough. *)
+let test_one_save_repairs_the_default_of_the_shipped_file () =
+  let shipped =
+    match Embedded_config.read "runtime.toml" with
+    | Some text -> text
+    | None -> fail "this build embeds no runtime.toml"
+  in
+  let without_its_order =
+    match Astring.String.cut ~sep:"[runtime.orders.main]\n" shipped with
+    | None -> fail "the shipped file has no order called main"
+    | Some (before, order) ->
+      (match Astring.String.cut ~sep:"\n]\n" order with
+       | None -> fail "the steps of the shipped order do not end on a line of their own"
+       | Some (_, after) -> before ^ after)
+  in
+  let step : Runtime_schema.order_step =
+    { service = Runtime_service.of_name "claude-code"
+    ; model = "claude-opus-5-6"
+    ; effort = None
+    ; thinking = None
+    ; accounts = None
+    ; request = []
+    }
+  in
+  List.iter
+    (fun (label, text, names, refusal, changes) ->
+       with_a_server_that_waits
+       @@ fun ~config ~config_path ->
+       Fun.protect
+         ~finally:(fun () ->
+           ignore (Runtime_exact_output_registry.unpublish () : (unit, _) result))
+       @@ fun () ->
+       let names_of settings =
+         settings |> member "orders" |> to_list
+         |> List.map (fun order -> order |> member "name" |> to_string)
+       in
+       write config_path text;
+       let refused = settings config in
+       check (list string) (label ^ ": the orders there are") names (names_of refused);
+       check string (label ^ ": the default is what is wrong") refusal
+         (refused |> member "refusal" |> to_string);
+       (* A limit alone does not make a job run. *)
+       check (list json) (label ^ ": a job with a limit, and one without")
+         [ `String "MODEL"; `String "MODEL" ]
+         (List.map
+            (fun name -> job_of refused name |> member "lacks")
+            [ "librarian_memory"; "librarian_exact" ]);
+       (match
+          Runtime.edit_models
+            ~runtime_config_path:config_path
+            ~expected_source_revision:(revision text)
+            changes
+        with
+        | Ok (_ : Runtime.models_edit) -> ()
+        | Error (Runtime.Models_refused refusals) ->
+          failf "%s: the save was refused: %s" label
+            (String.concat "; " (List.map Runtime_models_wire.refusal_text refusals))
+        | Error (Models_edit_failed detail) -> failf "%s: the save failed: %s" label detail
+        | Error (Models_source_conflict _) -> failf "%s: the file on disk is another" label);
+       let repaired = settings config in
+       check json (label ^ ": nothing is wrong any longer") `Null (member "refusal" repaired);
+       check json (label ^ ": every Keeper has an order") (`String "main")
+         (member "defaultOrder" repaired);
+       check (list string) (label ^ ": and it is the only one") [ "main" ] (names_of repaired))
+    [ ( "no order"
+      , without_its_order
+      , []
+      , {|runtime.toml: [runtime].default: no order is called "main"; the file declares none|}
+      , [ Runtime_models_edit.Set_order { id = "main"; steps = [ step ]; max_context = None }
+        ; Runtime_models_edit.Set_default "main"
+        ] )
+    ; ( "a name written wrong"
+      , with_part ~text:shipped {|default = "main"|} {|default = "mian"|}
+      , [ "main" ]
+      , {|runtime.toml: [runtime].default: no order is called "mian"; the orders are main|}
+      , [ Runtime_models_edit.Set_default "main" ] )
+    ]
 ;;
 
 let test_only_the_operator_reads_it () =
@@ -1583,10 +1658,6 @@ let () =
         ; test_case "a job nobody of the default order can do" `Quick
             test_a_job_nobody_of_the_default_order_can_do
         ; test_case
-            "a job with no order to follow asks for a model"
-            `Quick
-            test_a_job_with_no_order_to_follow_asks_for_a_model
-        ; test_case
             "a review takes its accounts as listed"
             `Quick
             test_a_review_takes_its_accounts_as_listed
@@ -1603,6 +1674,10 @@ let () =
             "a server that waits names a file it would load"
             `Quick
             test_a_server_that_waits_names_a_file_it_would_load
+        ; test_case
+            "one save repairs the default of the shipped file"
+            `Quick
+            test_one_save_repairs_the_default_of_the_shipped_file
         ; test_case "only the operator reads it" `Quick test_only_the_operator_reads_it
         ] )
     ; ( "modelConnections"

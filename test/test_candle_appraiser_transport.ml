@@ -399,13 +399,12 @@ let test_domain_decode_rejects_incomplete_recipient_weights () =
   | Error (A.Invalid_response _) -> ()
   | Ok _ | Error (A.Transport_unavailable _ | A.Execution_rejected _) -> fail "partial weights escaped full Candle decoding"
 
-(* The Candle loop of 2026-11-09 (RFC-exact-lane-waits-for-a-stated-reset):
-   one Goal's appraisal went out 85 times in 86 minutes. The pulses never
-   submitted it again. Each one read the retained original, and the read woke
-   the Add-on host, which ran it again. Whether that run calls a provider is
-   the host's to decide (test_lane_addon_exact_runner: no wake before the
-   reset starts a call). This consumer's half: while the original is pending,
-   a pulse only reads it. *)
+(* The Candle loop of 2026-11-09: one Goal's appraisal went out 85 times in 86
+   minutes. The pulses never submitted it again. Each one read the retained
+   original, and the read woke the Add-on host, which ran it again. Whether that
+   run calls a provider is the host's to decide (test_lane_addon_exact_runner:
+   no wake before the reset starts a call). This consumer's half: while the
+   original is pending, a pulse only reads it. *)
 let test_pulses_only_read_a_pending_original () =
   with_workspace @@ fun base_path ->
   let registry = Runs.create () in

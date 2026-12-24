@@ -1,7 +1,6 @@
-(* RFC account-provider-speaks-as-a-catalog-row: two Anthropic accounts, each
-   its own [providers.<id>] with its own key, name the catalog row [claude]
-   with [catalog-provider]. The catalog answers for both; the accounts stay
-   apart in admission and quota. *)
+(* Two Anthropic accounts, each its own [providers.<id>] with its own key,
+   name the catalog row [claude] with [catalog-provider]. The catalog answers
+   for both; the accounts stay apart in admission and quota. *)
 
 open Alcotest
 open Masc

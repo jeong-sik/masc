@@ -129,8 +129,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           models = Models_store.empty;
           setup_inventory = Observed.unreported;
           runtime_metrics = Observed.unreported;
-          (* The operator's account usage is an admin read (RFC
-             operator-quota-under-accounts §4.2). *)
+          (* The operator's account usage is an admin read. *)
           usage_windows = Observed.unreported;
           skill_editor_sources = Observed.unreported;
           skill_editor_tools = Observed.unreported;

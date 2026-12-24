@@ -469,9 +469,8 @@ let test_runtime_inventory_reports_transport_kind () =
 ;;
 
 (* /api/v1/providers is a member read, so a provider row says which kind of
-   credential it has and never where it lives (RFC
-   operator-quota-under-accounts §4.2): the variable name and the key file
-   path are on the admin route only. *)
+   credential it has and never where it lives: the variable name and the key
+   file path are on the admin route only. *)
 let test_runtime_inventory_hides_where_credentials_live () =
   let env_key = "MASC_TEST_INVENTORY_HIDDEN_ENV_5E1C" in
   Masc_test_deps.with_process_env env_key (Some "fixture-inventory-key") @@ fun () ->
@@ -948,9 +947,9 @@ let test_runtime_assignment_writer_clears_assignment () =
       (Runtime.runtime_id_for_keeper "routingtest"))
 ;;
 
-(* RFC operator-keeper-runtime-over-mcp D2: the MCP tool checks the value
-   with the owner-scoped resolver, then writes through the same transaction
-   and commit as masc_keeper_up, reading the previous entry inside it. *)
+(* The MCP tool checks the value with the owner-scoped resolver, then writes
+   through the same transaction and commit as masc_keeper_up, reading the
+   previous entry inside it. *)
 module Assign = Keeper_runtime_assign
 
 let assignments_line path keeper =
@@ -1027,8 +1026,8 @@ let test_assign_tool_refuses_what_is_no_order_with_the_choices () =
     Alcotest.(check string) "runtime.toml untouched" before (Fs_compat.load_file path))
 ;;
 
-(* RFC operator-keeper-runtime-over-mcp D3: the tool leaves one
-   runtime_config_write row for every answer it gives, the refusals too. *)
+(* The tool leaves one runtime_config_write row for every answer it gives,
+   the refusals too. *)
 let test_assign_tool_answers_and_leaves_one_audit_row_per_answer () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);

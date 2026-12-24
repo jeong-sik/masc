@@ -3398,11 +3398,10 @@ let test_cli_walk_exhaustion_quarantines_the_last_cli_identity () =
        | _ -> fail "cli exhaustion did not quarantine under the last cli identity")
 ;;
 
-(* RFC-exact-lane-waits-for-a-stated-reset R5: a slot whose provider stated a
-   time is not called, and the entry settles as that slot, called and refused
-   for its account, would have left it -- quarantined as an execution failure.
-   Settling through an unbound entry would instead stop it as identity
-   unbound and withhold the owner's drain. *)
+(* A slot whose provider stated a time is not called, and the entry settles as
+   that slot, called and refused for its account, would have left it --
+   quarantined as an execution failure. Settling through an unbound entry would
+   instead stop it as identity unbound and withhold the owner's drain. *)
 
 let runtime_exn runtime_id =
   match Runtime.get_runtime_by_id runtime_id with

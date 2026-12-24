@@ -7,7 +7,7 @@ updated: 2026-11-12
 author: claude
 supersedes: []
 superseded_by: null
-related: ["0433", "0370", "0449", "provider-path-rest", "exact-lane-waits-for-a-stated-reset", "a-restarted-server-reads-the-stored-usage-reports"]
+related: ["0433", "0370", "0449", "provider-path-rest", "a-restarted-server-reads-the-stored-usage-reports"]
 ---
 
 # 다시 시작한 서버는 provider 가 말한 풀리는 시각을 잊지 않는다
@@ -40,7 +40,7 @@ RFC-a-restarted-server-reads-the-stored-usage-reports 는 사용량 창을 되�
 - `Runtime_quota_window` 는 scope 별로 `Until resets_at`(provider 가 말한 시각) 또는 `Observed`(시각 없는 거절·읽기, masc 가 정한 상한까지)를 메모리에 갖는다. 모듈 주석이 적는다: 「재시작은 표를 잊고, 다음 거절이 다시 가르친다.」
 - `note_exhausted` 를 부르는 곳은 여섯이다: 거절(`Runtime_candidate_standing.observe` 의 `Hard_quota { resets_at = Some _ }`), 사용량 보고(`rest_scope`), 사용량 읽기(`runtime_provider_usage_read.ml`), Muse 사용량(`runtime_muse_usage.ml` 두 곳), lane Add-on sampling.
 - `note_succeeded` 는 `Observed` 만 지운다. `Until` 은 성공 한 번으로 지워지지 않고 그 시각이 지나야 사라진다.
-- Keeper walk 에서 시각 없는 쉼은 순서 선호다. 그렇게 미뤄진 후보는 남은 후보가 없으면 부른다. provider 가 말한 시각(`Until`)은 Keeper walk 도 지킨다(RFC-provider-path-rest 6.1 K1·K3·K5). 부를 수 있는 다른 후보가 있으면 그 후보를 부르지 않고, 남은 후보가 모두 기다리면 방금 실패한 후보에서 끝나며, 모든 후보가 처음부터 기다리면 호출 없이 가장 이른 시각까지 쉰다(K3). exact lane 은 `Until` 인 후보를 그 시각 전에 부르지 않는다(RFC-exact-lane-waits-for-a-stated-reset).
+- Keeper walk 에서 시각 없는 쉼은 순서 선호다. 그렇게 미뤄진 후보는 남은 후보가 없으면 부른다. provider 가 말한 시각(`Until`)은 Keeper walk 도 지킨다(RFC-provider-path-rest 6.1 K1·K3·K5). 부를 수 있는 다른 후보가 있으면 그 후보를 부르지 않고, 남은 후보가 모두 기다리면 방금 실패한 후보에서 끝나며, 모든 후보가 처음부터 기다리면 호출 없이 가장 이른 시각까지 쉰다(K3). exact lane 은 `Until` 인 후보를 그 시각 전에 부르지 않는다(`Runtime_candidate_standing.order_exact`).
 
 ### 1.3 실측
 

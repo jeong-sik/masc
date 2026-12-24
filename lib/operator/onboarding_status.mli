@@ -86,7 +86,9 @@ val role : check_id -> role
     [keeper_persistence] Satisfied, and no [Required_to_open] check Invalid. It is a statement about readable
     history, never about a running Keeper, model or sandbox.
     [Verify_then_patchbay] is the same workspace with no Keeper history yet:
-    the journey checks the saved model, then opens the Patchbay.
+    the journey checks the saved model, then opens the Patchbay. No record
+    says the model was checked, because a record could not say that the model
+    works now: each opening checks again until a Keeper leaves history.
     [Refused_by_boot] is a workspace that holds an [Auth_config_refused]
     check, whatever else it holds. *)
 val opening : t -> opening

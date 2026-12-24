@@ -7,7 +7,7 @@ updated: 2026-11-13
 author: claude
 supersedes: []
 superseded_by: null
-related: ["exact-lane-waits-for-a-stated-reset", "exact-lane-walks-one-slot-list", "operator-quiz-lane", "host-cycle-runs-exact-requests-side-by-side"]
+related: ["exact-lane-walks-one-slot-list", "operator-quiz-lane", "host-cycle-runs-exact-requests-side-by-side"]
 ---
 
 # exact 요청은 기다리는 slot 이 있는 동안 자기 입력을 거절한 slot 을 다시 부르지 않고, 실행 증거는 요청 본문을 다시 담지 않는다
@@ -139,7 +139,7 @@ tinker 문장의 `max_tokens` 자리에는 283번이 1000000000, 11번이 4096 �
 - 다시 지나갈 수 있는 실패(`Transient`, `Auth_refused`, `Configuration_refused`)가 하나라도 있으면 `Call_refused` 다. 요청은 열린 채로 남는다.
 - 그런 실패가 없고 입력 거절이 있으면 `Call_ended (Input_refused …)` 다. 요청이 끝난다.
 
-기다리는 slot 은 부르지 않고 `Transient` 실패로 적는다(`:190-195`). RFC-exact-lane-waits-for-a-stated-reset R5 가 정한 동작이다. 그래서 부른 slot 이 모두 입력을 거절해도, 기다리는 slot 이 하나 있으면 요청은 열려 있다. 기다리는 slot 이 그 입력을 받을 수도 있으니 맞는 판단이다.
+기다리는 slot 은 부르지 않고 `Transient` 실패로 적는다(`:190-195`). 기다리는 slot 은 불렀다가 자기 계정 사정으로 거절된 slot 과 똑같이 다룬다. 그래서 부른 slot 이 모두 입력을 거절해도, 기다리는 slot 이 하나 있으면 요청은 열려 있다. 기다리는 slot 이 그 입력을 받을 수도 있으니 맞는 판단이다.
 
 기다리는 slot 이 하나라도 있으면 걷기는 입력 거절로 끝날 수 없다. 답을 받아 끝나거나 `Call_refused` 로 열려 있다. L1 은 이 성질 위에 선다.
 
@@ -593,7 +593,7 @@ L2a 는 L2b 의 아래 층이다. 혼자 병합돼도 동작은 같다(#51751). 
 
 | 대안 | 고르지 않은 이유 |
 |---|---|
-| 걷기의 끝을 바꿔, 부른 slot 이 모두 입력을 거절하면 기다리는 slot 이 있어도 요청을 닫는다 | 기다리는 slot 이 받을 수 있는 입력까지 버린다. RFC-exact-lane-waits-for-a-stated-reset R5 를 뒤집는다 |
+| 걷기의 끝을 바꿔, 부른 slot 이 모두 입력을 거절하면 기다리는 slot 이 있어도 요청을 닫는다 | 기다리는 slot 이 받을 수 있는 입력까지 버린다. 기다리는 slot 을 자기 계정 사정으로 거절된 slot 과 똑같이 다룬다는 규칙을 뒤집는다 |
 | 열린 요청을 시각 전에는 다시 실행하지 않도록 기록에 시각을 둔다 | 새 상태다. 기다림은 runner 가 부를 때마다 다시 판단하게 돼 있다. 재시작 뒤에는 표가 비니 저장한 시각이 틀릴 수 있다 |
 | 거절한 slot 을 메모리 표에 둔다 | 재시작하면 사라져 다시 부른다. 증거가 이미 디스크에 있다 |
 | 실행 횟수에 상한을 둔다 | 근거 없는 수다. 지나갈 수 있는 요청을 죽인다 |

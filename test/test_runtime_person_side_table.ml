@@ -469,8 +469,8 @@ let test_person_side_table () =
               (match Runtime.resolve_assignment_for_keeper ~keeper_name:"op-side-table" runtime_id_str with
                | `Missing -> true
                | `Lane _ -> false);
-            (* RFC operator-keeper-runtime-over-mcp D2: the MCP tool refuses a
-               person's runtime to an operator Keeper and does not offer it. *)
+            (* The MCP tool refuses a person's runtime to an operator Keeper
+               and does not offer it. *)
             let before_assign = In_channel.with_open_bin toml_path In_channel.input_all in
             (match
                Masc.Keeper_runtime_assign.assign
@@ -565,8 +565,8 @@ let test_person_side_table () =
               "http_read_of_runtime returns None for person runtime"
               true
               (Option.is_none (Runtime_provider_usage_read.http_read_of_runtime rt3));
-            (* RFC operator-quota-under-accounts §4.1: the operator's own scope
-               still records while the process serves several accounts. *)
+            (* The operator's own scope still records while the process serves
+               several accounts. *)
             let operator_scope =
               Runtime_quota_window.scope_of_claude_code_home (Some operator_home)
             in

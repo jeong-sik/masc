@@ -50,7 +50,7 @@ let test_provider_refusals () =
     ; Exact.Input_capacity, F.Input_refused F.Input_capacity ];
   (* A 402 that states a window holds its account's slots until then
      (Runtime_exact_lane_backpressure.note_cause); called, it reads the same
-     as a held slot (RFC-exact-lane-waits-for-a-stated-reset R5). *)
+     as a held slot. *)
   List.iter (fun (retry_after_s, expected) ->
       check failure "a payment refusal is transient only with a usable window" expected
         (F.execution

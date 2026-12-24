@@ -1132,9 +1132,8 @@ key = "VISION_SHARED_TEST_KEY"
         Alcotest.(check bool) "coarse 429 leaves shared account quota available" false
           (Runtime_quota_window.is_exhausted ~scope ~now:(Time_compat.now ()));
         Alcotest.(check bool) "coarse 429 affects only attempted candidate" false (vision_has_rate b);
-        (* The 429's Retry-After holds [a] until it ends
-           (RFC-exact-lane-waits-for-a-stated-reset): choosing it by id does
-           not call it. The typed quota cases below have to reach it, so the
+        (* The 429's Retry-After holds [a] until it ends: choosing it by id
+           does not call it. The typed quota cases below have to reach it, so the
            hold is cleared after that is checked. *)
         let must_not_call ~sw:_ ~net:_ ~clock:_ ~config:_ ~messages:_ ?tools:_ () =
           Alcotest.fail "a runtime held by its Retry-After was called" in
@@ -1227,9 +1226,9 @@ let test_vision_inflight_rate_stays_on_frozen_candidate () =
     Alcotest.(check bool) "old response records the actual old candidate" true (vision_has_rate a);
     Alcotest.(check bool) "old response does not mark replacement candidate" false (vision_has_rate replacement))
 
-(* RFC-exact-lane-waits-for-a-stated-reset: an image runtime whose provider
-   stated a reset is not called before it. When every one waits, the tool
-   names the earliest time instead of answering "no runtime". *)
+(* An image runtime whose provider stated a reset is not called before it. When
+   every one waits, the tool names the earliest time instead of answering
+   "no runtime". *)
 let test_vision_every_runtime_held_answers_held () =
   with_temp_runtime_toml vision_failover_runtime_toml (fun () ->
     with_temp_base (fun _ ->
@@ -1271,11 +1270,11 @@ let test_vision_every_runtime_held_answers_held () =
         Alcotest.(check string) "a hold is a dependency wait" "dependency_unavailable"
           (assoc_string "failure_class" json))))
 
-(* RFC-exact-lane-waits-for-a-stated-reset R5: a held runtime is not called by
-   any path. Chosen by id, or left alone after the turn's spent runtimes, it
-   answers the hold. A walk whose callable runtime fails ends on that runtime's
-   failure: the held runtime gave no verdict to stand in for it, and a hold
-   answered there would tell the reader to wait for days after one timeout. *)
+(* A held runtime is not called by any path. Chosen by id, or left alone after
+   the turn's spent runtimes, it answers the hold. A walk whose callable runtime
+   fails ends on that runtime's failure: the held runtime gave no verdict to
+   stand in for it, and a hold answered there would tell the reader to wait for
+   days after one timeout. *)
 let test_vision_held_runtime_is_not_called_by_any_path () =
   with_vision_standing (fun ~a ~b:_ ~run ->
     let a_reset = Unix.gettimeofday () +. 3600.0 in

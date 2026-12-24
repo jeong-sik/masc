@@ -47,7 +47,8 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_verification_evidence _
   | Cmd.Get_late_approval_attempts
   | Cmd.Get_artifact_checks
-  (* The operator's account usage (RFC operator-quota-under-accounts §4.2). *)
+  (* The operator's account usage: which accounts the fleet runs on, and how
+     much of them is used, is not shown to other members. *)
   | Cmd.Get_runtime_accounts
   | Cmd.Get_model_settings
   | Cmd.Get_model_connections

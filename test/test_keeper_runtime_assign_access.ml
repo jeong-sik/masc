@@ -1,10 +1,10 @@
-(* RFC operator-keeper-runtime-over-mcp D1: [masc_keeper_runtime_assign] is
-   gated by the Keeper judgment (Names_keeper, Operator_admin), not CanAdmin,
-   so the operator's own PAT reaches it over MCP and nothing reaches a
-   person's Keeper. Every case goes through [Mcp_server_eio.execute_tool_eio],
-   the same tools/call path a client takes: the tool door, the Keeper
-   judgment, the external route that hands the judged Keeper to the handler,
-   and the write. A refusal leaves runtime.toml as it was. *)
+(* [masc_keeper_runtime_assign] is gated by the Keeper judgment (Names_keeper,
+   Operator_admin), not CanAdmin, so the operator's own PAT reaches it over MCP
+   and nothing reaches a person's Keeper. Every case goes through
+   [Mcp_server_eio.execute_tool_eio], the same tools/call path a client takes:
+   the tool door, the Keeper judgment, the external route that hands the judged
+   Keeper to the handler, and the write. A refusal leaves runtime.toml as it
+   was. *)
 
 open Masc
 

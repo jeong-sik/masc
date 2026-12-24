@@ -38,8 +38,7 @@
     before publishing the outcome. Resolution sends nothing. A lane that is unconfigured, off, without
     slots, or a registry that is not published, is reported before any call.
     So is a lane with no slot to send this request to now and at least one
-    slot waiting for a time its provider stated ([every_slot_held],
-    RFC-exact-lane-waits-for-a-stated-reset).
+    slot waiting for a time its provider stated ([every_slot_held]).
 
     While a slot waits, an HTTP slot whose provider refused this request
     for its size is left out of the walk, as long as its id and target are

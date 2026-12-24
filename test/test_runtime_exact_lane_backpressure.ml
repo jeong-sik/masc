@@ -111,10 +111,9 @@ let note_rate_limit runtime_id ~retry_after =
 let declared = [ primary; secondary ]
 let demoted = [ secondary; primary ]
 
-(* RFC-exact-lane-waits-for-a-stated-reset R1: a Retry-After is a time the
-   provider stated, so the lane does not call the slot before it. Before this
-   rule the slot only went behind, and a lane whose sibling also refused
-   called it inside the provider's own Retry-After. *)
+(* A Retry-After is a time the provider stated, so the lane does not call the
+   slot before it. Before this rule the slot only went behind, and a lane whose
+   sibling also refused called it inside the provider's own Retry-After. *)
 let test_retry_after_holds_the_slot_until_its_time () =
   with_lane @@ fun resolved ->
   let fresh = order_at ~now:(Unix.gettimeofday ()) resolved in
@@ -132,7 +131,7 @@ let test_retry_after_holds_the_slot_until_its_time () =
   check (list string) "and no longer held" [] (held_ids at_time)
 
 (* A 429 with no Retry-After states no time: the floor is a rest MASC chose,
-   so the slot only goes behind for it (R2). *)
+   so the slot only goes behind for it. *)
 let test_unhinted_rate_limit_rests_the_floor_then_returns () =
   with_lane @@ fun resolved ->
   let floor = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_floor_sec in
@@ -162,7 +161,7 @@ let test_answer_clears_the_rest () =
   check (list string) "an answer clears the rest at once" declared (walked ordered);
   check (list string) "and holds nothing" [] (held_ids ordered)
 
-(* R4: a lane whose every slot waits for a stated time walks none of them,
+(* A lane whose every slot waits for a stated time walks none of them,
    and still names each one with its time, in declared order. *)
 let test_every_slot_held_walks_none () =
   with_lane @@ fun resolved ->
@@ -183,13 +182,13 @@ let runtime_scope id =
   | Some runtime -> Runtime_instance.quota_scope_of_runtime runtime
   | None -> fail ("missing runtime scope " ^ id)
 
-(* The loop the RFC measured (section 1.1): the lane's account had a stated
+(* The loop measured on 2026-11-09: the lane's account had a stated
    reset, and every run called it again. A stated reset now holds every slot
    on that account until the reset; an observation without a reset still
-   only moves them back (R2). Where a slot also has its own Retry-After, the
+   only moves them back. Where a slot also has its own Retry-After, the
    later time wins. A success on the account does not lift the reset: the
-   success can belong to a call admitted before the statement (a Muse turn
-   states its reset mid-turn, then answers). *)
+   success can belong to a call admitted before the statement (Claude Code
+   reports its windows mid-turn, then answers). *)
 let test_stated_account_reset_holds_every_slot_on_it () =
   with_lane @@ fun resolved ->
   with_quota_window @@ fun () ->

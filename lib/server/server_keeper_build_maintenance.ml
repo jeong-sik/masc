@@ -168,6 +168,9 @@ let run_passes ~clock ~first_delay_sec pass =
   in
   tick ()
 
+(* This loop starts on no server: every server publishes [Multi_account]
+   access ([Runtime_account_access.publish]) before its maintenance starts,
+   and [start] forks nothing under that access. *)
 let start ~sw ~clock ~config =
   if Runtime_account_access.is_multi_account ()
   then ()

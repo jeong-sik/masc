@@ -3,9 +3,8 @@ open Masc_tui_protocol
 
 let get_cmd epoch req = Cmd.Http_get { epoch; req }
 
-(* The operator's account usage is admin only (RFC
-   operator-quota-under-accounts §4.2): a notice re-reads it only for a
-   session that may read it. *)
+(* The operator's account usage is admin only: a notice re-reads it only for
+   a session that may read it. *)
 let admin_usage_cmds (m : Model.t) e reqs =
   List.filter_map
     (fun req ->
@@ -419,7 +418,7 @@ let reread_runtime_config (m : Model.t) =
 
 let reread_provider_usage (m : Model.t) =
   (* A recorded report moves the account windows; the runtime document holds
-     no windows (RFC operator-quota-under-accounts §4.2). *)
+     no windows. *)
   let runtime =
     {
       m.runtime with

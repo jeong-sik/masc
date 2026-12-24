@@ -1,7 +1,6 @@
 /**
- * The operator's provider accounts, which only an Admin reads (RFC
- * operator-quota-under-accounts §4.2). Three reads sit behind the same
- * permission:
+ * The operator's provider accounts, which only an Admin reads. Three reads
+ * sit behind the same permission:
  *
  * - `Query.runtimeAccounts` via Relay GraphQL: each account's usage windows,
  *   where its credential lives, and the runtimes that use it.

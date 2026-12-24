@@ -8,7 +8,7 @@ let runtime_transport_string = function
 (* Members read the runtime inventory and the probe rows, so they get the
    kind of credential and never where it lives: the variable name and the key
    file path are an admin read, [credentialSource] of
-   [Query.runtimeAccounts] (RFC operator-quota-under-accounts §4.2). *)
+   [Query.runtimeAccounts]. *)
 let runtime_auth_kind_of_credential = function
   | None -> "none"
   | Some (Runtime_schema.Env (_ : string)) -> "env"

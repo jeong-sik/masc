@@ -7,7 +7,7 @@ updated: 2026-12-08
 author: claude
 supersedes: []
 superseded_by: null
-related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-first-class-modules-across-bays", "curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside", "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line", "runtime-and-infra-screens-lead-with-counts-and-spend", "exact-lane-walks-one-slot-list", "exact-lane-waits-for-a-stated-reset", "exact-request-skips-a-slot-that-refused-its-input", "0517"]
+related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-first-class-modules-across-bays", "curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside", "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line", "runtime-and-infra-screens-lead-with-counts-and-spend", "exact-lane-walks-one-slot-list", "exact-request-skips-a-slot-that-refused-its-input", "0517"]
 ---
 
 # lane 호출은 값 계단을 보고 크기를 정하고, 쓴 돈을 남긴다
@@ -163,7 +163,7 @@ provider 는 크레딧 소진을 타입으로 주지 않는다. 메시지 문구
 - 증거가 있으면 큐레이터는 더 나누지 않고 그 slot 을 이번 패스에서 뺀다. 사실 하나를 따로 빼는 판단에서는 그 slot 의 거절을 세지 않는다.
 - 증거가 없으면 지금처럼 나눈다. 거절을 부르는 사실 둘은 지금처럼 따로 빠진다.
 - exact lane 은 서로 다른 run 에서 같은 관찰이 나오면 그 slot 을 쉬게 할 수 있다.
-  - 다만 provider 가 풀리는 시각을 말하지 않았다. RFC exact-lane-waits-for-a-stated-reset 의 「시각 없는 쉼」 규칙과 맞춰야 한다(Q3).
+  - 다만 provider 가 풀리는 시각을 말하지 않았다. 시각 없는 쉼은 순서만 뒤로 민다는 규칙(`Runtime_candidate_standing.order_exact`)과 맞춰야 한다(Q3).
 
 ### 4.5 돈의 한도 (P5)
 

@@ -5,8 +5,7 @@
     the lane walk: a candidate under backpressure
     is demoted behind its lane siblings, never excluded. A usable Retry-After
     is a time the provider stated, and a walk does not call the candidate
-    inside it: an Exact-output walk returns it as held
-    (RFC-exact-lane-waits-for-a-stated-reset), and a Keeper walk leaves it
+    inside it: an Exact-output walk returns it as held, and a Keeper walk leaves it
     uncalled while a sibling can be called (RFC-provider-path-rest 6.1). A server error,
     provider capacity refusal, network failure or timeout is held the same way until the candidate
     answers. A connection that did not open sent nothing and is not held
@@ -131,7 +130,7 @@ type answered =
 val candidate_backpressure : now:float -> candidate:candidate -> candidate_backpressure option
 (** The evidence the walks read, [None] when the cell holds none. A Keeper
     walk only orders on it; an Exact-output walk also holds a candidate inside
-    its usable Retry-After (RFC-exact-lane-waits-for-a-stated-reset).
+    its usable Retry-After.
     The latest active deadline takes precedence, with its original observation
     time and duration. A newer undated limit remains after that deadline.
     A passed wait still dates the last refusal, so an older undated refusal

@@ -2737,10 +2737,10 @@ let test_a_spent_lane_defers_and_the_next_drain_judges_the_candidate () =
     (List.length (ok "load partitions" (P.load ~base_path ~keeper_name:"alpha")))
 ;;
 
-(* RFC-exact-lane-waits-for-a-stated-reset R5: a lane whose every HTTP slot
-   waits for its provider ends as a resting walk with no attempt, because it
-   bound nothing. The running root still returns to Ready, the candidate stays
-   Pending, and the drain ends deferred instead of stopping the worker. *)
+(* A lane whose every HTTP slot waits for its provider ends as a resting walk
+   with no attempt, because it bound nothing. The running root still returns to
+   Ready, the candidate stays Pending, and the drain ends deferred instead of
+   stopping the worker. *)
 let test_a_held_lane_defers_without_binding () =
   with_temp_base "board-attention-worker-held-lane-defers" @@ fun base_path ->
   let persisted = record ~base_path (candidate ()) in

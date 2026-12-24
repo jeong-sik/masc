@@ -159,7 +159,7 @@ type vision_outcome =
           their provider stated; [until] is the earliest of those times. A
           runtime that was called and failed is reported by its own failure,
           not by this outcome: a held runtime gave no verdict to stand in
-          for it (RFC-exact-lane-waits-for-a-stated-reset R5). *)
+          for it. *)
   | Vo_timeout
   | Vo_invalid_structured_response of string
   | Vo_provider of { failure_class : Tool_result.tool_failure_class; detail : string }

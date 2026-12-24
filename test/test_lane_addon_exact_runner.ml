@@ -677,11 +677,11 @@ let attempt_labels ~store id =
         | _ -> "unlabelled")
       Yojson.Safe.Util.(json |> member "attempts" |> to_list)
 
-(* RFC-exact-lane-waits-for-a-stated-reset R4: when the provider stated a
-   reset for the account every slot runs on, the runner calls no slot and the
-   host retains a deferral without a Started attempt. Before the rule every
-   host event started a call the provider refused (85 on 2026-11-09). Both
-   official-client fixture runtimes share one Claude Code account. *)
+(* When the provider stated a reset for the account every slot runs on, the
+   runner calls no slot and the host retains a deferral without a Started
+   attempt. Before the rule every host event started a call the provider refused
+   (85 on 2026-11-09). Both official-client fixture runtimes share one Claude
+   Code account. *)
 let test_a_lane_whose_every_slot_waits_starts_nothing () =
   with_case (fun ~sw:_ ~net:_ ~clock:_ ~base_path ~store ->
     publish ~base_path ~cli_slots:[ F.cli_primary_runtime; F.cli_secondary_runtime ] [];
@@ -872,7 +872,7 @@ let test_no_wake_before_the_reset_starts_a_call () =
         [ "every_slot_held"; "every_slot_held"; "every_slot_held" ]
         (attempt_labels ~store "h3")))
 
-(* R5 when only some slots wait: a held slot ends the call as a slot that
+(* When only some slots wait, a held slot ends the call as a slot that
    refused for its account's rest would, minus the call. A walked slot's input
    refusal then cannot end the request, as when the held slot was called and
    answered 429 (test_a_slot_that_may_pass_keeps_the_request_open). The
@@ -1081,7 +1081,7 @@ let test_a_left_out_slot_is_an_exclusion_in_the_receipt () =
         check (list string) "each walk passes the held slot without a call" [ "held" ]
           (held_steps (attempt_receipt ~store ~attempt_ordinal "skip4"))) [ 1; 2 ]))
 
-(* R4 on a lane that declares HTTP slots only: a slot held by its own
+(* On a lane that declares HTTP slots only, a slot held by its own
    Retry-After is not called, and with no other slot the lane ends held. *)
 let test_an_http_lane_whose_every_slot_waits_starts_nothing () =
   with_case (fun ~sw ~net ~clock ~base_path ~store ->
@@ -1104,7 +1104,7 @@ let test_an_http_lane_whose_every_slot_waits_starts_nothing () =
       check (list string) "the host retains one deferral and no Started attempt"
         [ "every_slot_held" ] (attempt_labels ~store "h5")))
 
-(* R5 with a held CLI slot behind a walked HTTP slot: the CLI slot is visited
+(* With a held CLI slot behind a walked HTTP slot, the CLI slot is visited
    as Held and never started, and the receipt the host retains keeps that
    observation. Its reset is a whole second, which the store writes as an
    integer; reading the receipt back, and the next wake reading the record,

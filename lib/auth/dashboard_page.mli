@@ -1,5 +1,5 @@
-(* The dashboard page a [masc dashboard] link opens once it signs a browser in
-   (RFC setup-ends-at-the-patchbay-without-a-default-keeper §2.5). *)
+(* The dashboard page a [masc dashboard] link opens once it signs a browser
+   in. *)
 
 (** A closed set: a link names one of these, never an address, so the page of
     a link cannot be made to send a signed-in browser anywhere else. *)

@@ -1,6 +1,6 @@
 (** The operator's accounts as typed values: where each account's credential
     lives, the runtimes that use it, the usage windows its provider reported
-    and its standing (RFC operator-quota-under-accounts §4.2).
+    and its standing.
     [Query.runtimeAccounts] answers from {!load}.
 
     The usage table is process-local and is not persisted: an account that has

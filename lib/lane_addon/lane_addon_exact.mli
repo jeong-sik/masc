@@ -194,8 +194,7 @@ type lane_unavailable =
           slot is one whose provider refused this request for its size
           (RFC-exact-request-skips-a-slot-that-refused-its-input 3.2).
           [until] is the earliest stated time, Unix epoch seconds; the next
-          host event after it walks the lane again
-          (RFC-exact-lane-waits-for-a-stated-reset). *)
+          host event after it walks the lane again. *)
 
 (** A provider refusal of a sent call that may pass without changing the
     input. *)

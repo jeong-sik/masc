@@ -67,9 +67,8 @@ let execution ~historical_range_size ~named_input_capacity =
 
 let size_independent = execution ~historical_range_size:false ~named_input_capacity:false
 
-(* The account's rest refusal without the call (RFC-exact-lane-waits-for-a-
-   stated-reset R5): what an HTTP 429 gives, and with no native run nothing
-   is unsettled. *)
+(* The account's rest refusal without the call: what an HTTP 429 gives, and
+   with no native run nothing is unsettled. *)
 let held = size_independent
 let historical_size = execution ~historical_range_size:true ~named_input_capacity:false
 let input_size = execution ~historical_range_size:true ~named_input_capacity:true
@@ -271,8 +270,7 @@ type cli_cause =
   | Codex_measured_input_refused of measured_capacity
   | Native_failed of native_family
   | Held of { until : float }
-      (** Not dispatched: its provider stated a time not yet reached
-          (RFC-exact-lane-waits-for-a-stated-reset). *)
+      (** Not dispatched: its provider stated a time not yet reached. *)
 [@@deriving yojson]
 type cli_observation = { runtime_id : string; cause : cli_cause } [@@deriving yojson]
 
@@ -349,7 +347,7 @@ let cli_was_dispatched observation = match observation.cause with
 let of_cli_observation observation = match observation.cause with
   | Invalid_json_answer | Invalid_domain_answer -> invalid_output
   | Unknown_runtime | Not_official -> empty
-  (* The account's rest refusal without the call (R5): it says nothing about
+  (* The account's rest refusal without the call: it says nothing about
      size, so another slot's size refusal does not prove the input must be
      split, and with no native run there is nothing unsettled. *)
   | Held _ -> held

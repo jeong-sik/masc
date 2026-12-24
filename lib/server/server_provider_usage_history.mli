@@ -4,9 +4,8 @@
 
 val read_permission : Masc_domain.permission
 (** The permission the runtime documents that hold the operator's account
-    usage take. Admin only (RFC
-    operator-quota-under-accounts §4.2): the usage of the accounts the
-    operator fleet runs on is not shown to other members. *)
+    usage take. Admin only: the usage of the accounts the operator fleet
+    runs on is not shown to other members. *)
 
 val scope_id : Runtime_quota_window.scope -> string
 (** The opaque identity of a quota scope, as both this store and the

@@ -264,8 +264,9 @@ val catalog_provider_id : provider -> string
 (** The id every AGENT_CORE catalog lookup for this provider uses:
     [catalog_provider] when declared, otherwise [id]. Credentials, quota
     scope, runtime ids and rest cells keep [id], so two accounts of one
-    catalog row stay apart (RFC account-provider-speaks-as-a-catalog-row
-    §3.2). *)
+    catalog row stay apart. The row is the one the operator wrote, never one
+    guessed from the account's wire: [deepseek-anthropic] has the kind and
+    the request path of [claude] and answers with other models. *)
 
 val service_of_provider : provider -> Runtime_service.t
 (** The service an account answers for. *)

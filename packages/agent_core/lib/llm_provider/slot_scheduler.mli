@@ -31,6 +31,13 @@ type t
     weights, and zero concurrency cap on [Background] when higher-priority queues
     are empty.
 
+    A running call is not cut for a waiter of a higher class: cancelling it
+    here does not free the provider's own slot at once, so the next call can
+    be refused with a 429, and the output so far is lost. No permits are kept
+    back for the higher classes, and classes have no duration weights: both
+    need a number somebody has to pick, and a permit kept back out of
+    [max_slots = 1] would never admit [Background].
+
     @raise Invalid_argument if [max_slots < 1] or [limit < 1]. *)
 val create : max_slots:int -> priority_run_limit:int option -> t
 

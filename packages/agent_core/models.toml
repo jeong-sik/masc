@@ -2981,6 +2981,7 @@ default_model = "glm-image"
 # xAI Grok Imagine. The images API answers on the same origin as the xai
 # chat row, so an xai runtime derives this sibling. grok-imagine-image-2.0 is
 # the model the xAI docs recommend for images (docs.grok.com, 2026-12-21).
+# An account on api.grok.com is on another origin and derives no sibling.
 [[providers]]
 id = "xai-image"
 kind = "openai_compat"
@@ -2990,6 +2991,8 @@ auth = "api-key"
 capabilities_base = "openai_chat_extended"
 default_model = "grok-imagine-image-2.0"
 
+# An OpenAI account draws with this default_model, so it is the newest image
+# model OpenAI serves (operator decision, 2026-12-21).
 [[providers]]
 id = "openai-image"
 kind = "openai_compat"

@@ -10,6 +10,7 @@
 import { useEffect, useId, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { OAuthRegistrationChoice, useRegistrationChoice } from '../../components/common/oauth-client'
+import { formatTimestampKo } from '../../lib/format-time'
 import { DEFAULT_ACCOUNT, accountNameProblem } from '../../lib/oauth-account'
 import { mayHaveLoginApp, type OAuthProviderApp } from '../../lib/oauth-provider-apps'
 import type { KeeperAttachedAccount } from './types'
@@ -70,6 +71,8 @@ export interface IdentityAccountChipsProps {
     readonly busy: string | null
     readonly onRefresh: (account: string) => void
     readonly onDetach: (account: string) => void
+    /** Logs the account in again. Called inside the click, so its window is not blocked. */
+    readonly onLogin: (account: string) => void
   }
 }
 
@@ -84,12 +87,28 @@ export function IdentityAccountChips({ providerLabel, accounts, apps = [], appsP
   return html`
     <ul className="kp-identity-accounts" aria-label=${`${providerLabel} 계정`}>
       ${accounts.map(entry => html`
-        <li key=${entry.account} className="kp-identity-account" data-state=${entry.kind}>
+        <li key=${entry.account} className="kp-identity-account" data-state=${entry.loginEndedAt !== undefined ? 'ended' : entry.kind}>
           <span className="kp-identity-account-name">${entry.account}</span>
           <span className="kp-identity-account-note">
             ${entry.kind === 'held' ? `· 도구 ${entry.toolCount}개` : `· ⚠ ${entry.problem}`}
           </span>
+          ${entry.loginEndedAt !== undefined && html`
+            <span className="kp-identity-account-note" data-note="ended">
+              · ⚠ 다시 로그인 필요 · ${formatTimestampKo(entry.loginEndedAt)}부터
+            </span>
+          `}
           ${chipAppNote(apps, entry.account, appsProblem)}
+          ${actions && entry.loginEndedAt !== undefined && html`
+            <button
+              type="button"
+              className="btn-primary"
+              aria-disabled=${actions.busy !== null}
+              aria-label=${`${providerLabel} ${entry.account} 계정 다시 로그인`}
+              onClick=${() => { if (actions.busy === null) actions.onLogin(entry.account) }}
+            >
+              다시 로그인
+            </button>
+          `}
           ${actions && html`
             <button
               type="button"

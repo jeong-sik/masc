@@ -48,7 +48,7 @@ type oauth_providers_snapshot = {
 
 (** One account of a service a Keeper holds a catalog for. *)
 type oauth_attached_account =
-  | Account_held of { account : string; tool_count : int }
+  | Account_held of { account : string; tool_count : int; login_ended_at : float option }
   | Account_unreadable of { account : string; problem : string }
 
 (** A service's accounts, or why its account folders could not be listed: an
@@ -220,7 +220,8 @@ let decode_oauth_attached_account json =
   | Some problem -> Ok (Account_unreadable { account; problem })
   | None ->
       let* tool_count = required_nonnegative_int_field json "tool_count" in
-      Ok (Account_held { account; tool_count })
+      let* login_ended_at = optional_finite_float json "login_ended_at" in
+      Ok (Account_held { account; tool_count; login_ended_at })
 
 let decode_oauth_attached_provider json =
   let* provider = required_nonblank_string json "provider" in

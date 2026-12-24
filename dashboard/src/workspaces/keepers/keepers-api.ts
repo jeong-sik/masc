@@ -4363,18 +4363,21 @@ export interface KeeperAttachedToolsSnapshot {
   readonly callbackUrl: string | null
 }
 
+function unixSeconds(value: unknown): number | undefined {
+  return typeof value === 'number' && value > 0 && Number.isFinite(new Date(value * 1000).getTime()) ? value : undefined
+}
+
 function decodeKeeperAttachedAccounts(raw: unknown): readonly KeeperAttachedAccount[] {
   if (!Array.isArray(raw)) return []
   return raw.filter(isRecord).flatMap((entry): KeeperAttachedAccount[] => {
     const account = asStr(entry.account)
     if (!account) return []
     const problem = asStr(entry.problem)
-    if (problem) return [{ kind: 'unreadable', account, problem }]
+    const loginEndedAt = unixSeconds(entry.login_ended_at)
+    if (problem) return [{ kind: 'unreadable', account, problem, loginEndedAt }]
     return typeof entry.tool_count === 'number' && Number.isInteger(entry.tool_count) && entry.tool_count >= 0
-      ? [{ kind: 'held', account, toolCount: entry.tool_count,
-          discoveredAt: typeof entry.discovered_at === 'number' && entry.discovered_at > 0
-            && Number.isFinite(new Date(entry.discovered_at * 1000).getTime()) ? entry.discovered_at : undefined }]
-      : [{ kind: 'unreadable', account, problem: '도구 수를 읽지 못했습니다.' }]
+      ? [{ kind: 'held', account, toolCount: entry.tool_count, discoveredAt: unixSeconds(entry.discovered_at), loginEndedAt }]
+      : [{ kind: 'unreadable', account, problem: '도구 수를 읽지 못했습니다.', loginEndedAt }]
   })
 }
 

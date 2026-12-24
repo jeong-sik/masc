@@ -1600,6 +1600,10 @@ let force_refresh_once ~attachment ~token_post ~discover ~base_path ~keeper_name
     && Keeper_oauth_pending.attachment_current attachment
   in
   let* () = if current () then Ok () else Error (Renew_permanent superseded_operation) in
+  let login_ended message =
+    Keeper_oauth_pending.note_login_ended attachment ~at:now;
+    Renew_permanent message
+  in
   let* refresh_token =
     match
       Keeper_secret_projection.read_file_entry ~base_path ~keeper_name
@@ -1608,11 +1612,9 @@ let force_refresh_once ~attachment ~token_post ~discover ~base_path ~keeper_name
     with
     | Error message -> Error (Renew_permanent message)
     | Ok None ->
-      Error
-        (Renew_permanent
-           "this keeper has no refresh token; attach it to the provider again")
+      Error (login_ended "this keeper has no refresh token; attach it to the provider again")
     | Ok (Some value) when String.trim value <> "" -> Ok (String.trim value)
-    | Ok (Some _) -> Error (Renew_permanent "this keeper's refresh token file is empty")
+    | Ok (Some _) -> Error (login_ended "this keeper's refresh token file is empty")
   in
   let* discovered =
     match discover ~mcp_url:provider.Provider.mcp_url with
@@ -1635,7 +1637,9 @@ let force_refresh_once ~attachment ~token_post ~discover ~base_path ~keeper_name
      issuer or client is refused (SEP-2352). *)
   let* client_id, client_secret =
     let redeem_error error =
-      Renew_permanent (Keeper_oauth_client_store.redeem_error_to_string error)
+      let message = Keeper_oauth_client_store.redeem_error_to_string error in
+      if Keeper_oauth_client_store.needs_a_new_login error then login_ended message
+      else Renew_permanent message
     in
     match
       Keeper_oauth_client_store.load_binding_record
@@ -1669,6 +1673,8 @@ let force_refresh_once ~attachment ~token_post ~discover ~base_path ~keeper_name
     | Error (Keeper_oauth_flow.Provider_rejected { status; _ } as err)
       when status_may_answer_later status ->
       Error (Renew_transient (Keeper_oauth_flow.exchange_error_to_string err))
+    | Error err when Keeper_oauth_flow.is_invalid_grant err ->
+      Error (login_ended (Keeper_oauth_flow.exchange_error_to_string err))
     | Error
         (( Keeper_oauth_flow.Provider_rejected _
          | Keeper_oauth_flow.Malformed_response _

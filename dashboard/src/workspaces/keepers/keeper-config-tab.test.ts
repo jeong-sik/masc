@@ -481,6 +481,31 @@ describe('Keeper connections', () => {
     ])
   })
 
+  it('says which login ended and logs that account in again', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const accounts = [
+      { account: 'default', tool_count: 1, discovered_at: 1 },
+      { account: 'work', tool_count: 2, discovered_at: 1, login_ended_at: 1_798_110_180 },
+    ]
+    const { view, writes } = setupAccounts(() => [{ ...slack, attached: true, enabled: true, tools: ['a'], accounts }])
+    const chips = within(await view.findByRole('list', { name: 'Slack 계정' }))
+    const [first, ended] = chips.getAllByRole('listitem')
+    expect(first!.textContent).not.toContain('다시 로그인')
+    expect(ended!.textContent).toContain('다시 로그인 필요')
+    expect(view.getByText(/연결됨 · 계정 2개 · ⚠ 다시 로그인 필요/)).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: 'Slack work 계정 다시 로그인' }))
+    await waitFor(() => expect(writes.map(write => write.path)).toContain('/api/v1/keepers/alpha/oauth-login'))
+    expect(writes.find(write => write.path.endsWith('/oauth-login'))!.body).toMatchObject({ provider: 'slack', account: 'work' })
+    open.mockRestore()
+  })
+
+  it('offers the login again on a service with one account when its login ended', async () => {
+    const accounts = [{ account: 'default', tool_count: 1, discovered_at: 1, login_ended_at: 1_798_110_180 }]
+    const { view } = setupAccounts(() => [{ ...slack, attached: true, enabled: true, tools: ['a'], accounts }])
+    expect(await view.findByRole('button', { name: 'Slack 다시 로그인' })).toBeTruthy()
+    expect(view.getByText('연결됨 · 도구 1개 · ⚠ 다시 로그인 필요')).toBeTruthy()
+  })
+
   it('asks the service to revoke only when that is chosen, and says then what it may cut off', async () => {
     const row = { ...slack, attached: true, enabled: true, tools: ['a'], accounts: [{ account: 'default', tool_count: 1, discovered_at: 1 }] }
     const { view, writes } = setupAccounts(() => [{ ...row, login_kept_here: true }])

@@ -692,6 +692,14 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                    (List.filter_map
                       (fun account ->
                         let name = "account", `String (Keeper_oauth_account.to_string account) in
+                        let ended =
+                          match
+                            Keeper_oauth_pending.login_ended_at (pending_for_base_path base_path)
+                              ~keeper ~provider_id:provider.Provider.id ~account
+                          with
+                          | None -> []
+                          | Some at -> [ "login_ended_at", `Float at ]
+                        in
                         match
                           Keeper_identity_tools.load ~base_path ~keeper_name:keeper
                             ~provider_id:provider.Provider.id ~account
@@ -699,13 +707,14 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                         | Ok (Some catalog) ->
                           Some
                             (`Assoc
-                              [ name
-                              ; "tool_count", `Int (List.length catalog.Keeper_identity_tools.tools)
-                              ; "discovered_at", `Float catalog.Keeper_identity_tools.discovered_at
-                              ])
+                              ([ name
+                               ; "tool_count", `Int (List.length catalog.Keeper_identity_tools.tools)
+                               ; "discovered_at", `Float catalog.Keeper_identity_tools.discovered_at
+                               ]
+                               @ ended))
                         (* Detached between the listing and this read. *)
                         | Ok None -> None
-                        | Error problem -> Some (`Assoc [ name; "problem", `String problem ]))
+                        | Error problem -> Some (`Assoc ([ name; "problem", `String problem ] @ ended)))
                       accounts) )
              | Error problem -> "accounts_problem", `String problem
            in

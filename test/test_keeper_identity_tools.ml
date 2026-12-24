@@ -1718,6 +1718,77 @@ let test_concurrent_eio_renewals_coalesce_to_single_flight () =
             | None -> Alcotest.fail (label ^ " did not complete"))
           [ ("leader fiber", result_a); ("follower fiber", result_b) ]))
 
+(* When only a new login helps, the account says since when. Answered by the
+   service, or by masc when it has nothing left to present. *)
+let test_an_ended_login_is_marked_until_it_is_replaced () =
+  let base_path = temp_base () in
+  let provider = provider () in
+  let keeper_name = "attaching-fixture" in
+  let table = Keeper_oauth_pending.for_base_path base_path in
+  let ended_at () =
+    Keeper_oauth_pending.login_ended_at table ~keeper:keeper_name
+      ~provider_id:provider.Provider.id ~account:Keeper_oauth_account.default
+  in
+  let ended = Alcotest.option (Alcotest.float 0.) in
+  store_expiry ~base_path ~provider ~at:100.0;
+  (match
+     Projection.set_file_entry ~base_path ~keeper_name ~scope:Projection.Keeper_secret
+       ~container_path:provider.Provider.refresh_token_file ~value:"the-refresh-token"
+   with
+  | Ok () -> ()
+  | Error message -> Alcotest.failf "could not store a refresh token: %s" message);
+  bind_registered_client ~base_path ~provider ~client_id:"client-abc" ();
+  let discover ~mcp_url:_ =
+    Ok
+      { Keeper_oauth_discovery.resource = "https://mcp.example.com/v1/mcp"
+      ; issuer = "https://auth.example.com"
+      ; authorize_url = "https://auth.example.com/authorize"
+      ; token_url = "https://auth.example.com/oauth/token"
+      ; registration_url = None
+      ; revocation_endpoint = None
+      ; scopes_supported = []
+      ; token_endpoint_auth_methods_supported = []
+      ; iss_parameter_supported = false
+      ; supports_public_cimd = false
+      ; supports_pkce_s256 = true
+      }
+  in
+  let renew ~now answer =
+    match
+      Identity_tools.renew_if_needed ~attachment:(attachment ~base_path)
+        ~token_post:(fun ~url:_ ~headers:_ ~body:_ -> answer) ~discover ~base_path ~keeper_name
+        ~provider ~now ~access_token:"about-to-expire" ()
+    with
+    | Ok _ | Error (Identity_tools.Renew_permanent _ | Identity_tools.Renew_transient _) -> ()
+  in
+  let refused = Ok (400, {|{"error":"invalid_grant"}|}) in
+  renew ~now:1. (Error "connection refused");
+  renew ~now:2. (Ok (400, {|{"error":"invalid_request"}|}));
+  check ended "a network failure and another refusal do not say so" None (ended_at ());
+  let before = attachment ~base_path in
+  renew ~now:3. refused;
+  renew ~now:4. refused;
+  check ended "the first refusal of the token is the moment" (Some 3.) (ended_at ());
+  renew ~now:5. (Ok (200, {|{"access_token":"renewed","expires_in":60}|}));
+  check ended "a renewal that worked forgets it" None (ended_at ());
+  Keeper_oauth_pending.note_login_ended before ~at:6.;
+  check ended "a late refusal of the replaced token says nothing of the new one" None (ended_at ());
+  (match
+     Projection.delete_file_entry ~base_path ~keeper_name ~scope:Projection.Keeper_secret
+       ~container_path:provider.Provider.refresh_token_file
+   with
+  | Ok () -> ()
+  | Error message -> Alcotest.failf "could not delete the refresh token: %s" message);
+  renew ~now:7. refused;
+  check ended "with nothing to present, masc says so itself" (Some 7.) (ended_at ());
+  (match
+     Identity_tools.detach_local ~base_path ~keeper_name ~provider
+       ~account:Keeper_oauth_account.default
+   with
+  | Ok _ -> ()
+  | Error message -> Alcotest.failf "could not detach: %s" message);
+  check ended "a detach forgets it" None (ended_at ())
+
 let test_a_transient_renewal_failure_is_marked_transient () =
   (* A network blip while renewing must not be reported as permanent: the token
      may still be good, and reporting it as deterministic tells the model the
@@ -2520,6 +2591,8 @@ let () =
             test_renewal_cannot_restore_detached_credentials;
           Alcotest.test_case "no record of the login's client asks for a new login" `Quick
             test_a_renewal_with_no_record_of_its_client_asks_for_a_new_login;
+          Alcotest.test_case "an ended login is marked until it is replaced" `Quick
+            test_an_ended_login_is_marked_until_it_is_replaced;
           Alcotest.test_case "renewal fails closed when discovered issuer changes" `Quick
             test_renewal_refuses_when_discovered_issuer_changes;
           Alcotest.test_case "post-send 401 does not repeat" `Quick

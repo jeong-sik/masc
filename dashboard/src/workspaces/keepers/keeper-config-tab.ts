@@ -867,6 +867,16 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                               ${prov.enabled === false ? '켜기' : '끄기'}
                             </button>
                             ${!hasOtherAccounts(prov) && html`
+                              ${prov.accounts.some(entry => entry.loginEndedAt !== undefined) && html`
+                                <button
+                                  type="button"
+                                  className="btn-primary"
+                                  aria-label=${`${prov.provider_label} 다시 로그인`}
+                                  onClick=${() => startLogin(prov)}
+                                >
+                                  다시 로그인
+                                </button>
+                              `}
                               <button
                                 type="button"
                                 className="btn-ghost"
@@ -919,6 +929,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                               busy: accountBusy,
                               onRefresh: (account: string) => void refreshIdentity(prov, account),
                               onDetach: (account: string) => void detachIdentity(prov, account),
+                              onLogin: (account: string) => startLogin(prov, account),
                             }
                           : undefined}
                       />

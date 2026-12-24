@@ -178,9 +178,13 @@ let keeper_identity_lines ~width ~name (m : Model.t) : Detail_text.styled_line l
                en)
       | Identity_oauth_account { account; _ } -> (
           match account with
-          | Wire_keeper_oauth.Account_held { account; tool_count } ->
+          | Wire_keeper_oauth.Account_held { account; tool_count; login_ended_at = None } ->
               push ~tone
                 (Printf.sprintf "%s     └ %s · tools: %d" mark account tool_count)
+          | Wire_keeper_oauth.Account_held { account; login_ended_at = Some _; _ } ->
+              push
+                ~tone:(if is_sel then Detail_text.Line_selected else Detail_text.Line_warn)
+                (Printf.sprintf "%s     └ %s · ⚠ sign in again" mark account)
           | Wire_keeper_oauth.Account_unreadable { account; problem } ->
               push
                 ~tone:(if is_sel then Detail_text.Line_selected else Detail_text.Line_warn)
@@ -253,6 +257,10 @@ let keeper_identity_lines ~width ~name (m : Model.t) : Detail_text.styled_line l
                       push_problem
                         ~label:(Wire_keeper_oauth.account_scoped ~provider:p.provider ~account)
                         problem
+                  | Wire_keeper_oauth.Account_held { account; login_ended_at = Some _; _ } ->
+                      push_problem
+                        ~label:(Wire_keeper_oauth.account_scoped ~provider:p.provider ~account)
+                        "the service no longer takes this login; sign in again"
                   | Wire_keeper_oauth.Account_unreadable _
                   | Wire_keeper_oauth.Account_held _ ->
                       ())

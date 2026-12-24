@@ -55,6 +55,10 @@ type scope_state = {
   login : unit ref;
   credential_revision : credential_revision;
   catalog_revision : unit ref;
+  (* When a renewal first learned that only a new login brings this
+     credential back. Said of one credential, so whatever replaces the
+     credential forgets it. *)
+  login_ended_at : float option;
 }
 
 (* Start ordering and publication revisions belong to the same scope owner.
@@ -137,7 +141,8 @@ let state_for_scope (t : t) key =
   match List.assoc_opt key t.scopes with
   | Some state -> state
   | None ->
-      let state = {latest_start=0; epoch=ref (); login=ref (); credential_revision=fresh_revision (); catalog_revision=ref ()} in
+      let state = {latest_start=0; epoch=ref (); login=ref (); credential_revision=fresh_revision ();
+        catalog_revision=ref (); login_ended_at=None} in
       set_scope_state t key state;
       state
 
@@ -245,7 +250,7 @@ let publish_catalog publication ~write =
 
 let advance_credentials t key =
   let state = state_for_scope t key in
-  set_scope_state t key {state with credential_revision=fresh_revision (); catalog_revision=ref ()}
+  set_scope_state t key {state with credential_revision=fresh_revision (); catalog_revision=ref (); login_ended_at=None}
 
 let replace_login t key =
   let state = state_for_scope t key in
@@ -267,11 +272,28 @@ let publish_renewal attachment ~write =
           replace_login attachment.owner key;
           Printexc.raise_with_backtrace exn backtrace)
 
+(* A refusal that arrives after a new login speaks of the credential that
+   login replaced, so it is dropped. A later refusal of the same credential
+   keeps the first moment. *)
+let note_login_ended attachment ~at =
+  with_lock attachment.owner (fun () ->
+    let key = scope_key attachment.scope in
+    let state = state_for_scope attachment.owner key in
+    if attachment_current_locked attachment && Option.is_none state.login_ended_at then (
+      set_scope_state attachment.owner key {state with login_ended_at=Some at};
+      notify_changed attachment.owner ~keeper:attachment.scope.keeper))
+
+let login_ended_at t ~keeper ~provider_id ~account =
+  with_lock t (fun () ->
+    Option.bind (List.assoc_opt (keeper, provider_id, account) t.scopes)
+      (fun state -> state.login_ended_at))
+
 let retire_scope t ~keeper ~provider_id ~account ~local_delete =
   with_lock t (fun () ->
     t.admitted <- t.admitted + 1;
     set_scope_state t (keeper,provider_id,account)
-      {latest_start=t.admitted;epoch=ref ();login=ref ();credential_revision=fresh_revision ();catalog_revision=ref ()};
+      {latest_start=t.admitted;epoch=ref ();login=ref ();credential_revision=fresh_revision ();
+       catalog_revision=ref ();login_ended_at=None};
     t.entries <- List.map (fun (entry : entry) ->
       if entry.keeper=keeper && entry.provider_id=provider_id
          && Keeper_oauth_account.equal entry.account account then
@@ -298,6 +320,7 @@ let retire_keeper t ~keeper ~local_delete =
               ; login = ref ()
               ; credential_revision = fresh_revision ()
               ; catalog_revision = ref ()
+              ; login_ended_at = None
               })
           else key, state)
         t.scopes;

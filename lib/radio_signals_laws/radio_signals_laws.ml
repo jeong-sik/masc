@@ -482,8 +482,7 @@ let answered_by_speaking c =
 (** val due : bool -> bool -> bool -> signal -> bool **)
 
 let due on_air early queued s =
-  (&&)
-    ((&&) (waits s) ((||) on_air (negb (live_only s.sg_call.cl_kind))))
+  (&&) ((&&) (waits s) ((||) on_air (negb (live_only s.sg_call.cl_kind))))
     (match s.sg_call.cl_kind with
      | Studio_cue -> true
      | Script_review -> true
@@ -709,7 +708,8 @@ let wakes cue own back s =
     ((&&) ((&&) (never_left s) ((=) s.sg_attempts 0))
       (match back with
        | Some there -> there
-       | None -> own)) (moves_to_the_cue cue own back s)
+       | None -> own))
+    (moves_to_the_cue cue own back s)
 
 (** val cued : bool -> signal -> bool **)
 

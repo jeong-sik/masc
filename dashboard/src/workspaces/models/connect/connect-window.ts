@@ -43,7 +43,7 @@ function OpenWindow({ service, account }: Opening) {
         <span className="mdl-gap" />
         <button type="button" className="mdl-close" aria-label=${say('닫기', 'Close')} onClick=${closeConnect}><${ShellIcon} name="x" size=${14} /></button>
       </header>
-      <${Blocked} />
+      <${Blocked} onReadIn=${() => { void session.lookAgain() }} />
       <${ToOrders.Provider} value=${showOrder}><${ConnectPanel} session=${session} search=${search} /><//>
     <//>
   `

@@ -56,7 +56,7 @@ let proof account =
 let link (t : F.t) ~person ~account =
   match Authz_slack_link.link t.zone ~person ~draw:(fun () -> "link-" ^ String.lowercase_ascii account) (Slack_account.of_id_token (proof account)) with
   | Ok (_ : Authz_types.Slack_link_id.t) -> ()
-  | Error error -> failf "no link was written: %s" (Authz_slack_link.error_to_string error)
+  | Error error -> failf "no link was written: %s" (Authz_write.error_to_string error)
 ;;
 
 let commit (t : F.t) ~author ~kind body =
@@ -260,7 +260,7 @@ let grant ?(generation = "grant-") (t : F.t) ~author ~keeper subject =
       ~subject ~draw:(fun () -> generation ^ keeper)
   with
   | Ok (_ : Authz_types.Slack_guest_grant_id.t) -> ()
-  | Error error -> failf "no grant was written: %s" (Authz_slack_guest.error_to_string error)
+  | Error error -> failf "no grant was written: %s" (Authz_write.error_to_string error)
 ;;
 
 let person_subject account =
@@ -604,7 +604,7 @@ let an_unlink_while_the_message_waits_stops_the_turn () =
          (get (Authz_types.Slack_link_id.of_string "link-u0member1"))
      with
      | Ok () -> ()
-     | Error error -> failf "the unlink was refused: %s" (Authz_slack_link.error_to_string error));
+     | Error error -> failf "the unlink was refused: %s" (Authz_write.error_to_string error));
     check string "unlinked before it started" "refused" (turn_owner ~route person_keeper))
 ;;
 
@@ -624,7 +624,7 @@ let a_guest_s_message_is_a_guest_turn_of_the_owner_s_keeper () =
          (get (Authz_types.Slack_guest_grant_id.of_string ("grant-" ^ person_keeper)))
      with
      | Ok () -> ()
-     | Error error -> failf "the revoke was refused: %s" (Authz_slack_guest.error_to_string error));
+     | Error error -> failf "the revoke was refused: %s" (Authz_write.error_to_string error));
     check string "the grant revoked before the turn" "refused"
       (turn_owner ~route:initial person_keeper))
 ;;
@@ -649,7 +649,7 @@ let an_operator_keeper_s_turn_reads_its_writer () =
          (get (Authz_types.Slack_guest_grant_id.of_string ("grant-" ^ operator_keeper)))
      with
      | Ok () -> ()
-     | Error error -> failf "the revoke was refused: %s" (Authz_slack_guest.error_to_string error));
+     | Error error -> failf "the revoke was refused: %s" (Authz_write.error_to_string error));
     check string "the guest's grant revoked before the turn" "refused"
       (turn_owner ~route:initial operator_keeper))
 ;;
@@ -872,7 +872,7 @@ let a_guest_answer_is_bound_to_its_original_grant () =
     (match Authz_slack_guest.revoke t.zone ~author:t.admin_user_id
              (get (Authz_types.Slack_guest_grant_id.of_string ("grant-" ^ keeper))) with
      | Ok () -> ()
-     | Error error -> fail (Authz_slack_guest.error_to_string error));
+     | Error error -> fail (Authz_write.error_to_string error));
     check bool "revoked" false (post route A.may_post_guest_reply);
     check bool "no more stops" false (Option.is_some (stop guest));
     invite "next-";
@@ -1937,7 +1937,7 @@ let a_resume_works_for_the_turn_it_continues () =
          (get (Authz_types.Slack_link_id.of_string "link-u0admin1"))
      with
      | Ok () -> ()
-     | Error error -> failf "the unlink was refused: %s" (Authz_slack_link.error_to_string error));
+     | Error error -> failf "the unlink was refused: %s" (Authz_write.error_to_string error));
     check string "the Admin unlinked before the resume" "refused" (resume_admin ()))
 ;;
 

@@ -915,7 +915,7 @@ let test_the_machine_stream_is_passive () =
             ~expires_at_ms:(Some (fx.now_ms () + (60 * 60 * 1000)))
         with
         | Ok pat -> Masc_test_rbac_fixture.pat_headers pat
-        | Error err -> fail (Authz_pat.error_to_string err)
+        | Error err -> fail (Authz_write.error_to_string err)
       in
       let clock = Eio.Stdenv.clock env in
       Masc_test_deps.init_eio_clock env;
@@ -1071,7 +1071,7 @@ enabled = true
                                  (Authz_credential_token.Player_credential.id player_cred)
                              with
                              | Ok () -> ()
-                             | Error err -> fail (Authz_player_credential.error_to_string err));
+                             | Error err -> fail (Authz_write.error_to_string err));
                             Masc.Workspace_dataset_event.announce Masc.Workspace_dataset_event.Play_seats;
                             ignore (expect_event player_next "unavailable" : Yojson.Safe.t);
                             expect_eof player_finished;

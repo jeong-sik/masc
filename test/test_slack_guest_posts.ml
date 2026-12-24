@@ -76,7 +76,7 @@ let grant ?(id = "grant-guest") (fx : F.t) =
   Authz_slack_guest.grant fx.zone ~author:fx.admin_user_id
     ~engine_name:(get (Authz_types.Engine_name.of_string keeper_name))
     ~subject ~draw:(fun () -> id)
-  |> require Authz_slack_guest.error_to_string
+  |> require Authz_write.error_to_string
 ;;
 
 (* ---- the Keeper ---- *)
@@ -413,7 +413,7 @@ let approval ~clock ~late_approvals keeper conversation ~answer =
 
 let replace_guest keeper =
   Authz_slack_guest.revoke keeper.fx.zone ~author:keeper.fx.admin_user_id keeper.let_in
-  |> require Authz_slack_guest.error_to_string;
+  |> require Authz_write.error_to_string;
   ignore (grant ~id:"replacement-grant" keeper.fx);
   direct_message (writer keeper.fx guest)
 ;;
@@ -584,7 +584,7 @@ let stale_guest_posts_are_spent_without_sending () =
   let original keeper = direct_message keeper.guest in
   denied "revoked before delivery" (fun keeper ->
     Authz_slack_guest.revoke keeper.fx.zone ~author:keeper.fx.admin_user_id keeper.let_in
-    |> require Authz_slack_guest.error_to_string;
+    |> require Authz_write.error_to_string;
     original keeper);
   denied "same writer, another grant" replace_guest;
   denied "a wake cannot substitute its owner" (fun keeper -> direct_message keeper.owner);
@@ -683,7 +683,7 @@ let a_turn_woken_from_there_is_not_told_to_post () =
     check bool "a guest's conversation" false (told_to_post_there (direct_message keeper.guest));
     check bool "that of the person it answers" true (told_to_post_there (direct_message keeper.owner));
     Authz_slack_guest.revoke keeper.fx.zone ~author:keeper.fx.admin_user_id keeper.let_in
-    |> require Authz_slack_guest.error_to_string;
+    |> require Authz_write.error_to_string;
     check bool "a guest let out since" false (told_to_post_there (direct_message keeper.guest));
     check string "who is not written to either" refused (post keeper (direct_message keeper.guest)))
 ;;
@@ -748,7 +748,7 @@ let nobody_is_written_to_while_the_zone_cannot_be_read () =
       (fun () ->
         match link keeper.fx ~person:keeper.fx.player_user_id ~account:"U0PLAYER1" with
         | Ok (_ : Authz_types.Slack_link_id.t) -> fail "the read-only log took the link"
-        | Error (_ : Authz_slack_link.error) -> ());
+        | Error (_ : Authz_write.error) -> ());
     check string "the person it answered" refused (post keeper (direct_message keeper.owner));
     check bool "nor is a turn told to" false (told_to_post_there (direct_message keeper.owner)))
 ;;

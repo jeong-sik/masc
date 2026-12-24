@@ -359,6 +359,12 @@ let github_failure = function
   | Github_oauth.Token_refused { status = _; error = _ } -> Unauthorized
 ;;
 
+let not_written = function
+  | Authz_write.Id_not_drawn (_ : Authz_id.error) | Authz_write.Body_not_built (_ : Authz_body.error) ->
+    Internal_error
+  | Authz_write.Commit_failed (_ : Authz_zone.error) -> Unavailable
+;;
+
 let login_failure refusal =
   if Authz_login.is_conflict refusal
   then Conflict
@@ -370,10 +376,8 @@ let login_failure refusal =
     | Authz_login.Blocked (_ : Authz_types.User_id.t)
     | Authz_login.Invitation_unknown
     | Authz_login.Admission_refused (_ : Authz_principal_state.refusal) -> Forbidden
-    | Authz_login.Uncertain | Authz_login.Not_bootstrapped | Authz_login.Commit_failed (_ : Authz_zone.error) ->
-      Unavailable
-    | Authz_login.Id_not_drawn (_ : Authz_id.error) | Authz_login.Body_not_built (_ : Authz_body.error) ->
-      Internal_error)
+    | Authz_login.Uncertain | Authz_login.Not_bootstrapped -> Unavailable
+    | Authz_login.Not_written error -> not_written error)
 ;;
 
 (* The page of a refusal tells the person one sentence per status
@@ -451,11 +455,6 @@ let complete t login sealed ~state returned =
      | Error (Github_login_flow.Login_refused refusal) -> Error (login_refused ~provider:Github refusal))
 ;;
 
-let issue_failure = function
-  | Bs.Id_not_drawn (_ : Authz_id.error) | Bs.Body_not_built (_ : Authz_body.error) -> Internal_error
-  | Bs.Commit_failed (_ : Authz_zone.error) -> Unavailable
-;;
-
 (* The session that the start named is ended only while it still acts: one
    that was signed out, replaced or expired since the start needs no end, and
    the session record would refuse to end it again. The commit that issues
@@ -478,17 +477,17 @@ let callback t provider ~transaction_cookie ~query =
     let* cookie =
       match Bs.issue t.zone ~user_id ~draw:t.draw ~replaces with
       | Ok cookie -> Ok cookie
-      | Error (Bs.Commit_failed _) as first_err ->
+      | Error (Authz_write.Commit_failed _) as first_err ->
         (* If the replaced session concurrently ended or expired between
            [still_acting] and [Bs.issue], retry without [replaces] so a
            redeemed one-time invitation still receives its session cookie. *)
         (match replaces with
          | Some old_sid when Option.is_none (still_acting t ~now_ms:(ms_of (t.now ())) old_sid) ->
            Bs.issue t.zone ~user_id ~draw:t.draw ~replaces:None
-           |> Result.map_error issue_failure
-         | Some _ | None -> Result.map_error issue_failure first_err)
-      | Error (Bs.Id_not_drawn _ | Bs.Body_not_built _) as err ->
-        Result.map_error issue_failure err
+           |> Result.map_error not_written
+         | Some _ | None -> Result.map_error not_written first_err)
+      | Error (Authz_write.Id_not_drawn _ | Authz_write.Body_not_built _) as err ->
+        Result.map_error not_written err
     in
     Ok (return_to, cookie)
   in
@@ -536,7 +535,7 @@ let logout t request =
        (match Bs.sign_out t.zone ~user_id session_id with
         | Ok () ->
           { status = No_content_204; headers = [ no_store; set_cookie Q.clear_session_cookie ]; body = "" }
-        | Error error -> json_refused (issue_failure error) (Bs.error_to_string error)))
+        | Error error -> json_refused (not_written error) (Authz_write.error_to_string error)))
 ;;
 
 let acting_in t request =
@@ -728,15 +727,15 @@ let issue_local_session t ~state ~session_cookie ~admit =
        let issued =
          match Bs.issue t.zone ~user_id ~draw:t.draw ~replaces with
          | Ok cookie -> Ok cookie
-         | Error (Bs.Commit_failed _) as first_err ->
+         | Error (Authz_write.Commit_failed _) as first_err ->
            (match replaces with
             | Some old_sid when Option.is_none (still_acting t ~now_ms:(ms_of (t.now ())) old_sid) ->
               Bs.issue t.zone ~user_id ~draw:t.draw ~replaces:None
             | Some _ | None -> first_err)
-         | Error (Bs.Id_not_drawn _ | Bs.Body_not_built _) as err -> err
+         | Error (Authz_write.Id_not_drawn _ | Authz_write.Body_not_built _) as err -> err
        in
        (match issued with
-        | Error error -> json_refused (issue_failure error) (Bs.error_to_string error)
+        | Error error -> json_refused (not_written error) (Authz_write.error_to_string error)
         | Ok cookie ->
           let expires_at_ms =
             let sessions = (Authz_zone.snapshot t.zone).Authz_zone.state.Authz_state.sessions in

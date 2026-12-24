@@ -16,22 +16,10 @@
     (design 8.2).
 
     A link id is drawn here, and drawn again while the snapshot names it, at
-    most {!attempts} times.
+    most {!Authz_write.attempts} times.
 
     {!active_link} and {!owner} read who a Slack account acts as in a
     snapshot the zone could be trusted for. *)
-
-type error =
-  | Id_not_drawn of Authz_id.error  (** [draw] gave a value that is not an id. *)
-  | Body_not_built of Authz_body.error
-  | Commit_failed of Authz_zone.error
-      (** The zone says what it wrote. [Refused] is the reason of the state,
-          and nothing was written. *)
-
-val error_to_string : error -> string
-
-(** Three. *)
-val attempts : int
 
 (** [link zone ~person ~draw account] links [account] to [person], as the human principal [person], and gives the id
     of the link. [draw ()] gives the text of the id, which {!Authz_id} takes
@@ -47,7 +35,7 @@ val link
   -> person:Authz_types.User_id.t
   -> draw:(unit -> string)
   -> Slack_account.t
-  -> (Authz_types.Slack_link_id.t, error) result
+  -> (Authz_types.Slack_link_id.t, Authz_write.error) result
 
 (** For a sign-in callback, check the sealed session under the writer
     locks ({!Authz_zone.commit_if}). [Ok (Error reason)] means the guard
@@ -58,7 +46,7 @@ val link_if
   -> guard:(Authz_state.t -> at_ms:int -> (unit, 'reason) result)
   -> draw:(unit -> string)
   -> Slack_account.t
-  -> ((Authz_types.Slack_link_id.t, 'reason) result, error) result
+  -> ((Authz_types.Slack_link_id.t, 'reason) result, Authz_write.error) result
 
 (** Atomic first ownership of this Keeper by an account Slack vouched for:
     the one that signed in for this Keeper, or the one that sent this
@@ -74,7 +62,7 @@ val register_owner
   -> guard:(Authz_state.t -> at_ms:int -> (unit, 'reason) result)
   -> draw:(unit -> string)
   -> Slack_account.t
-  -> ((Authz_types.Slack_link_id.t, 'reason) result, error) result
+  -> ((Authz_types.Slack_link_id.t, 'reason) result, Authz_write.error) result
 
 (** [unlink zone ~person link_id] ends a live link of [person], as the human
     principal [person]. *)
@@ -82,7 +70,7 @@ val unlink
   :  Authz_zone.t
   -> person:Authz_types.User_id.t
   -> Authz_types.Slack_link_id.t
-  -> (unit, error) result
+  -> (unit, Authz_write.error) result
 
 (** Why a Slack account acts as nobody. [Not_linked] asks the person to link
     their account; the others refuse. *)

@@ -282,28 +282,9 @@ let state_refusal : S.refusal -> state_refusal = function
   | S.Purge _ -> No_request_leads_here
 ;;
 
-(* Why a record of a provider account did not go into the log. *)
-type not_recorded =
-  | Refused_by_state of S.refusal
-  | Not_built
-  | Store_did_not_take
-
-let not_recorded_of : Authz_provider_account.error -> not_recorded = function
-  | Authz_provider_account.Commit_failed (Authz_zone.Refused refusal) -> Refused_by_state refusal
-  | Authz_provider_account.Body_not_built (_ : Authz_body.error)
-  | Authz_provider_account.Commit_failed (Authz_zone.Record_not_built _ | Authz_zone.Log_holds_records _) ->
-    Not_built
-  | Authz_provider_account.Commit_failed
-      ( Authz_zone.Store_stopped _
-      | Authz_zone.Log_stopped _
-      | Authz_zone.Uncertain _
-      | Authz_zone.Store_holds_no_answer
-      | Authz_zone.Store_entry_refused _
-      | Authz_zone.Abort_not_confirmed _
-      | Authz_zone.Settlement_not_written _
-      | Authz_zone.Intent_not_written _
-      | Authz_zone.Record_not_appended _
-      | Authz_zone.Answer_not_written _ ) -> Store_did_not_take
+let cause_of : Authz_provider_account.error -> Authz_write.cause = function
+  | Authz_provider_account.Body_not_built (_ : Authz_body.error) -> Authz_write.Not_built
+  | Authz_provider_account.Commit_failed error -> Authz_write.zone_cause error
 ;;
 
 (* A [key_linked] record that a person wrote for themselves, with an id the
@@ -334,10 +315,10 @@ let registration_refusal refusal =
 let registration_error person : Registration.error -> R.answer = function
   | Registration.Id_not_usable -> not_recorded
   | Registration.Not_recorded error ->
-    (match not_recorded_of error with
-     | Refused_by_state refusal -> registration_refusal refusal
-     | Not_built -> unexpected
-     | Store_did_not_take -> not_taken person ~asked_again:not_recorded)
+    (match cause_of error with
+     | Authz_write.State_refused refusal -> registration_refusal refusal
+     | Authz_write.Not_built -> unexpected
+     | Authz_write.Zone_unavailable -> not_taken person ~asked_again:not_recorded)
   | Registration.Files_not_made ->
     refused
       R.Service_unavailable_503
@@ -474,15 +455,15 @@ let replacement_error person : Replacement.error -> R.answer = function
       "A call of this account is running. Try again when it ends."
   | Replacement.Files_not_reached -> files_not_reached
   | Replacement.Not_recorded error ->
-    (match not_recorded_of error with
-     | Refused_by_state refusal ->
+    (match cause_of error with
+     | Authz_write.State_refused refusal ->
        (match state_refusal refusal with
         | Person_not_writing -> replacement_refused
         | Log_not_writing -> replacement_not_recorded
         | Of_account refusal -> replacement_refusal refusal
         | No_request_leads_here -> replacement_unexpected)
-     | Not_built -> replacement_unexpected
-     | Store_did_not_take -> not_taken person ~asked_again:replacement_not_recorded)
+     | Authz_write.Not_built -> replacement_unexpected
+     | Authz_write.Zone_unavailable -> not_taken person ~asked_again:replacement_not_recorded)
   | Replacement.Key_not_stored ->
     refused
       R.Service_unavailable_503

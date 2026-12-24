@@ -920,7 +920,7 @@ let test_host_recheck host_switch ~before_first () =
                 ~self_effects:Effect.(Set.of_list [Read_state; Invoke_model; Use_tool])
                 ~draw:(fun () -> "grant-fixture-acp") with
         | Ok _ -> ()
-        | Error err -> fail (Authz_runtime.error_detail err)
+        | Error err -> fail (Authz_write.error_detail err)
       in
       if before_first then assign_person ();
       let on_memory_capacity_refusal ~refusal =

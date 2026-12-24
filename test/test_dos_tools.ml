@@ -1364,7 +1364,7 @@ let issue_invite (fx : Masc_test_rbac_fixture.t) ~name ~expires_at_ms =
       ~player_name ~expires_at_ms ~draw:(fun () -> String.make 64 'a')
   with
   | Ok (_ : Authz_credential_token.Player_credential.t) -> ()
-  | Error error -> fail (Authz_player_credential.error_to_string error)
+  | Error error -> fail (Authz_write.error_to_string error)
 ;;
 
 (* A holder that is not a Keeper is judged by the authorization log: an

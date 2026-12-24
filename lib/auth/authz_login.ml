@@ -4,7 +4,7 @@ open Authz_types
 open Authz_records
 module Principals = Authz_principal_state
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type outcome =
   | Signed_in of User_id.t
@@ -23,9 +23,7 @@ type refusal =
   | Invitation_unknown
   | Admission_refused of Principals.refusal
   | Not_bootstrapped
-  | Id_not_drawn of Authz_id.error
-  | Body_not_built of Authz_body.error
-  | Commit_failed of Authz_zone.error
+  | Not_written of Authz_write.error
 
 let refusal_to_string = function
   | Not_invited ->
@@ -39,9 +37,7 @@ let refusal_to_string = function
   | Invitation_unknown -> "no invitation has this token"
   | Admission_refused refusal -> Principals.refusal_to_string refusal
   | Not_bootstrapped -> "the installation has no workspace yet"
-  | Id_not_drawn error -> "a drawn id was refused: " ^ Authz_id.error_to_string error
-  | Body_not_built error -> "the admission body was not built: " ^ Authz_body.error_to_string error
-  | Commit_failed error -> Authz_zone.error_to_string error
+  | Not_written error -> Authz_write.error_to_string error
 ;;
 
 let admission_refusal_label = function
@@ -74,9 +70,9 @@ let refusal_label = function
   | Invitation_unknown -> "invitation_unknown"
   | Admission_refused refusal -> "admission_refused/" ^ admission_refusal_label refusal
   | Not_bootstrapped -> "not_bootstrapped"
-  | Id_not_drawn (_ : Authz_id.error) -> "id_not_drawn"
-  | Body_not_built (_ : Authz_body.error) -> "body_not_built"
-  | Commit_failed (_ : Authz_zone.error) -> "commit_failed"
+  | Not_written (Authz_write.Id_not_drawn (_ : Authz_id.error)) -> "id_not_drawn"
+  | Not_written (Authz_write.Body_not_built (_ : Authz_body.error)) -> "body_not_built"
+  | Not_written (Authz_write.Commit_failed (_ : Authz_zone.error)) -> "commit_failed"
 ;;
 
 let is_conflict = function
@@ -106,12 +102,8 @@ let is_conflict = function
   | Uncertain
   | Invitation_unknown
   | Not_bootstrapped
-  | Id_not_drawn _
-  | Body_not_built _
-  | Commit_failed _ -> false
+  | Not_written _ -> false
 ;;
-
-let attempts = 3
 
 let signed_in (state : Authz_state.t) user_id =
   match Authz_state.standing state user_id with
@@ -120,7 +112,11 @@ let signed_in (state : Authz_state.t) user_id =
   | Authz_state.Held -> Error (Blocked user_id)
 ;;
 
-let drawn of_string draw = Result.map_error (fun error -> Id_not_drawn error) (of_string (draw ()))
+let drawn of_string draw =
+  Result.map_error
+    (fun error -> Not_written (Authz_write.Id_not_drawn error))
+    (of_string (draw ()))
+;;
 
 (* One try: draw the ids, check the admission on [snapshot], then commit it.
    [`Again] is a refusal that a new draw or a new snapshot can lift. *)
@@ -155,8 +151,13 @@ let try_admission zone ~(snapshot : Authz_zone.snapshot) ~now_ms ~draw ~identity
        | Principals.Identity_bound _
        | Principals.Workspace_differs _) as refusal) -> Error (Admission_refused refusal)
   | Ok { Principals.role; _ } ->
-    let* body = Result.map_error (fun error -> Body_not_built error) (Authz_admission_event.to_body event) in
-    (match Authz_zone.commit zone { Authz_zone.author; kind = Authz_record.Kind.Admission; body } with
+    (match
+       Authz_write.commit
+         zone
+         ~author
+         ~kind:Authz_record.Kind.Admission
+         (Authz_admission_event.to_body event)
+     with
      | Ok committed ->
        Ok
          (`Done
@@ -167,25 +168,14 @@ let try_admission zone ~(snapshot : Authz_zone.snapshot) ~now_ms ~draw ~identity
                 }))
      | Error error ->
        let retryable =
-         match error with
-         | Authz_zone.Refused _ -> true
-         | Authz_zone.Store_stopped _
-         | Authz_zone.Log_stopped _
-         | Authz_zone.Uncertain _
-         | Authz_zone.Store_holds_no_answer
-         | Authz_zone.Log_holds_records _
-         | Authz_zone.Record_not_built _
-         | Authz_zone.Store_entry_refused _
-         | Authz_zone.Abort_not_confirmed _
-         | Authz_zone.Settlement_not_written _
-         | Authz_zone.Intent_not_written _
-         | Authz_zone.Record_not_appended _
-         | Authz_zone.Answer_not_written _ -> false
+         match Authz_write.cause error with
+         | Authz_write.State_refused (_ : Authz_state.refusal) -> true
+         | Authz_write.Not_built | Authz_write.Zone_unavailable -> false
        in
        let moved =
          Authz_record.next_seq (Authz_zone.snapshot zone).head <> Authz_record.next_seq snapshot.head
        in
-       if retryable && moved then Ok (`Again (Commit_failed error)) else Error (Commit_failed error))
+       if retryable && moved then Ok (`Again (Not_written error)) else Error (Not_written error))
 ;;
 
 (* The way in, read from each snapshot: the invitation whose token came with
@@ -218,7 +208,7 @@ let admission zone ~now_ms ~draw ~identity ~through_of =
           | `Done outcome -> Ok outcome
           | `Again last -> if left > 1 then go (left - 1) else Error last))
   in
-  go attempts
+  go Authz_write.attempts
 ;;
 
 let sign_in zone ~now_ms ~draw ~identity ~invite =

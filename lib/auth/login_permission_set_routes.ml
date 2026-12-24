@@ -200,23 +200,11 @@ let state_status = function
   | S.Purge _ -> R.Internal_error_500
 ;;
 
-let error_status = function
-  | Authz_permission_set.Commit_failed (Authz_zone.Refused refusal) -> state_status refusal
-  | Authz_permission_set.Id_not_drawn (_ : Authz_id.error)
-  | Authz_permission_set.Body_not_built (_ : Authz_body.error)
-  | Authz_permission_set.Commit_failed
-      (Authz_zone.Record_not_built _ | Authz_zone.Log_holds_records _) -> R.Internal_error_500
-  | Authz_permission_set.Commit_failed
-      ( Authz_zone.Store_stopped _
-      | Authz_zone.Log_stopped _
-      | Authz_zone.Uncertain _
-      | Authz_zone.Store_holds_no_answer
-      | Authz_zone.Store_entry_refused _
-      | Authz_zone.Abort_not_confirmed _
-      | Authz_zone.Settlement_not_written _
-      | Authz_zone.Intent_not_written _
-      | Authz_zone.Record_not_appended _
-      | Authz_zone.Answer_not_written _ ) -> R.Service_unavailable_503
+let error_status error =
+  match Authz_write.cause error with
+  | Authz_write.State_refused refusal -> state_status refusal
+  | Authz_write.Not_built -> R.Internal_error_500
+  | Authz_write.Zone_unavailable -> R.Service_unavailable_503
 ;;
 
 let failed error =
@@ -235,7 +223,7 @@ let failed error =
     | R.Too_many_requests_429
     | R.Bad_gateway_502
     | R.Service_unavailable_503
-    | R.Gateway_timeout_504 -> Authz_permission_set.error_to_string error
+    | R.Gateway_timeout_504 -> Authz_write.error_to_string error
   in
   refused status text
 ;;

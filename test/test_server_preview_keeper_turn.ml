@@ -352,7 +352,7 @@ let runtime_on ?effort zone ~name ~user_id ~account ~model =
        ~draw:(fun () -> "grant-" ^ name)
    with
    | Ok (_ : Grant_id.t) -> ()
-   | Error error -> Alcotest.fail (Authz_runtime.error_detail error));
+   | Error error -> Alcotest.fail (Authz_write.error_detail error));
   runtime_id
 ;;
 

@@ -206,7 +206,7 @@ let callback_failure error =
    | Flow.Zone_uncertain (_ : Authz_zone.uncertain)
    | Flow.Not_bound (_ : Flow.unbound)
    | Flow.Exchange_failed (_ : Oidc_slack_exchange.error)
-   | Flow.Link_refused (_ : Authz_slack_link.error) ->
+   | Flow.Link_refused (_ : Authz_write.error) ->
      Log.Auth.warn "slack link: the link was refused: %s" (Flow.callback_error_to_string error));
   Failure.of_callback_error error
 ;;
@@ -288,7 +288,7 @@ let unlink t request ~body =
              | Failure.Internal_error
              | Failure.Bad_gateway
              | Failure.Unavailable ) as failure ->
-             refused (Failure.status failure) (Authz_slack_link.error_to_string error))))
+             refused (Failure.status failure) (Authz_write.error_to_string error))))
 ;;
 
 (* ---- a one-time link code (RFC a-keeper-app-links-its-owners-slack-account, D2) ---- *)

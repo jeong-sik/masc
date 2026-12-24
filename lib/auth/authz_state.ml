@@ -96,6 +96,11 @@ let acts_as_admin state user_id =
   Authz_principal_state.is_admin state.principals user_id && not (person_held state user_id)
 ;;
 
+let grant_id_used state grant_id =
+  Authz_runtime_grant_state.mem state.runtime_grants grant_id
+  || Authz_runtime_state.mem_grant state.runtimes grant_id
+;;
+
 let provider_account_status state provider_account_id =
   Option.map
     (fun ({ owner; kind = _ } : Authz_provider_account_state.account) ->

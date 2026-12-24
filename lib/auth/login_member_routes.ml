@@ -159,19 +159,11 @@ let state_status = function
   | S.Purge _ -> R.Internal_error_500
 ;;
 
-let commit_error_status = function
-  | Authz_zone.Refused refusal -> state_status refusal
-  | Authz_zone.Record_not_built _ | Authz_zone.Log_holds_records _ -> R.Internal_error_500
-  | Authz_zone.Store_stopped _
-  | Authz_zone.Log_stopped _
-  | Authz_zone.Uncertain _
-  | Authz_zone.Store_holds_no_answer
-  | Authz_zone.Store_entry_refused _
-  | Authz_zone.Abort_not_confirmed _
-  | Authz_zone.Settlement_not_written _
-  | Authz_zone.Intent_not_written _
-  | Authz_zone.Record_not_appended _
-  | Authz_zone.Answer_not_written _ -> R.Service_unavailable_503
+let commit_error_status error =
+  match Authz_write.zone_cause error with
+  | Authz_write.State_refused refusal -> state_status refusal
+  | Authz_write.Not_built -> R.Internal_error_500
+  | Authz_write.Zone_unavailable -> R.Service_unavailable_503
 ;;
 
 let commit_failed error = refused (commit_error_status error) (Authz_zone.error_to_string error)

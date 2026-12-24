@@ -3,7 +3,8 @@
 open Authz_types
 open Authz_records
 
-let ( let* ) = Result.bind
+open Result.Syntax
+
 let secret_bytes = 32
 let secret_length = 2 * secret_bytes
 
@@ -48,65 +49,36 @@ let csrf_token (cookie : Cookie.t) =
 
 let csrf_matches cookie token = Eqaf.equal (csrf_token cookie) token
 
-type error =
-  | Id_not_drawn of Authz_id.error
-  | Body_not_built of Authz_body.error
-  | Commit_failed of Authz_zone.error
-
-let error_to_string = function
-  | Id_not_drawn error -> "a drawn session id was refused: " ^ Authz_id.error_to_string error
-  | Body_not_built error -> "the session body was not built: " ^ Authz_body.error_to_string error
-  | Commit_failed error -> Authz_zone.error_to_string error
+let write zone ~user_id event =
+  Authz_write.write
+    zone
+    ~author:(Author.person user_id)
+    ~kind:Authz_record.Kind.Session
+    (Authz_session_event.to_body event)
 ;;
 
-let attempts = 3
-
-let commit zone ~user_id event =
-  let* body = Result.map_error (fun error -> Body_not_built error) (Authz_session_event.to_body event) in
-  let draft =
-    { Authz_zone.author = Author.Authenticated (Principal.Human user_id)
-    ; kind = Authz_record.Kind.Session
-    ; body
-    }
-  in
-  Result.map_error (fun error -> Commit_failed error) (Authz_zone.commit zone draft)
-;;
-
-(* An id that the snapshot already names is drawn again. On the last attempt
-   it goes to the zone all the same, which refuses it as issued before. *)
+(* The state can refuse the record for one that landed between the snapshot
+   and the commit, so a refusal is tried again with a new id. *)
 let issue zone ~user_id ~draw ~replaces =
   let rec go left =
-    let* session_id = Result.map_error (fun error -> Id_not_drawn error) (Session_id.of_string (draw ())) in
-    let sessions = (Authz_zone.snapshot zone).state.sessions in
-    match Authz_session_state.find sessions session_id with
-    | Some (_ : Authz_session_state.session) when left > 1 -> go (left - 1)
-    | Some (_ : Authz_session_state.session) | None ->
-      let secret = Random_id.hex ~bytes:secret_bytes in
-      let secret_digest = Authz_session_event.Secret_digest.of_secret secret in
-      (match
-         commit zone ~user_id (Authz_session_event.Issued { session_id; user_id; secret_digest; replaces })
-       with
-       | Ok (_ : Authz_zone.committed) -> Ok { Cookie.session_id; secret }
-       | Error (Commit_failed (Authz_zone.Refused _)) when left > 1 -> go (left - 1)
-       | Error
-           ( Id_not_drawn _
-           | Body_not_built _
-           | Commit_failed
-               ( Authz_zone.Store_stopped _
-               | Authz_zone.Log_stopped _
-               | Authz_zone.Uncertain _
-               | Authz_zone.Store_holds_no_answer
-               | Authz_zone.Log_holds_records _
-               | Authz_zone.Record_not_built _
-               | Authz_zone.Refused _
-               | Authz_zone.Store_entry_refused _
-               | Authz_zone.Abort_not_confirmed _
-               | Authz_zone.Settlement_not_written _
-               | Authz_zone.Intent_not_written _
-               | Authz_zone.Record_not_appended _
-               | Authz_zone.Answer_not_written _ ) ) as err -> err)
+    let* session_id =
+      Authz_write.draw_id ~draw ~of_string:Session_id.of_string ~taken:(fun session_id ->
+        Option.is_some (Authz_session_state.find (Authz_zone.snapshot zone).state.sessions session_id))
+    in
+    let secret = Random_id.hex ~bytes:secret_bytes in
+    let secret_digest = Authz_session_event.Secret_digest.of_secret secret in
+    match
+      write zone ~user_id (Authz_session_event.Issued { session_id; user_id; secret_digest; replaces })
+    with
+    | Ok () -> Ok { Cookie.session_id; secret }
+    | Error error ->
+      (match Authz_write.cause error with
+       | Authz_write.State_refused (_ : Authz_state.refusal) when left > 1 -> go (left - 1)
+       | Authz_write.State_refused (_ : Authz_state.refusal)
+       | Authz_write.Not_built
+       | Authz_write.Zone_unavailable -> Error error)
   in
-  go attempts
+  go Authz_write.attempts
 ;;
 
 type signed_in =
@@ -167,7 +139,5 @@ let authenticate (trusted : Authz_zone.trusted) ~now_ms (cookie : Cookie.t) =
 ;;
 
 let sign_out zone ~user_id session_id =
-  Result.map
-    (fun (_ : Authz_zone.committed) -> ())
-    (commit zone ~user_id (Authz_session_event.Revoked { session_id }))
+  write zone ~user_id (Authz_session_event.Revoked { session_id })
 ;;

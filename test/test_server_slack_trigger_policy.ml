@@ -2829,7 +2829,7 @@ let with_control_fixture f =
            ~subject:(By_code { team_id; slack_user_id; owner_link })
            ~draw:(fun () -> "guest-control") with
    | Ok _ -> ()
-   | Error err -> fail (Authz_slack_guest.error_to_string err));
+   | Error err -> fail (Authz_write.error_to_string err));
   let previous = Env_config_slack.connector_state () in
   Fun.protect ~finally:(fun () ->
     Slack_apps.set_keeper_apps ~folder_problems:[] [];

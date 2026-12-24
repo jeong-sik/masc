@@ -572,7 +572,7 @@ let resume_initial_admission () =
             = Some Authz_keeper_state.Operator);
          let original_key = read_file (Authz_local_operator.key_path ~base_path) in
          must
-           Authz_browser_session.error_to_string
+           Authz_write.error_to_string
            (Authz_browser_session.sign_out
               zone
               ~user_id:(Plan.user_id p)
@@ -686,7 +686,7 @@ let local_operator_pat_persistence_and_mcp_scope_config () =
                ~expires_at_ms:None
            with
            | Ok pat -> pat
-           | Error err -> Alcotest.failf "mcp_pat_scope issue failed: %s" (Authz_pat.error_to_string err)
+           | Error err -> Alcotest.failf "mcp_pat_scope issue failed: %s" (Authz_write.error_to_string err)
          in
          let raw_pat = Authz_credential_token.Pat.to_string pat in
          Alcotest.(check bool) "issued PAT uses mpat_ prefix" true (String.starts_with ~prefix:"mpat_" raw_pat);

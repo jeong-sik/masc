@@ -5,42 +5,9 @@ module Standing = Wire_runtime_standing
 
 open Result.Syntax
 
-let standing_states =
-  [
-    (Standing.Blocked_account, "BLOCKED_ACCOUNT");
-    (Standing.Deferred, "DEFERRED");
-    (Standing.Blocked, "BLOCKED");
-    (Standing.Verified, "VERIFIED");
-    (Standing.Unverified, "UNVERIFIED");
-  ]
-
-let standing_causes =
-  [
-    (Standing.Cause_rate, "RATE");
-    (Standing.Cause_window, "WINDOW");
-    (Standing.Cause_payment, "PAYMENT");
-    (Standing.Cause_credential, "CREDENTIAL");
-    (Standing.Cause_provider, "PROVIDER");
-    (Standing.Cause_connection, "CONNECTION");
-    (Standing.Cause_request, "REQUEST");
-    (Standing.Cause_key_missing, "KEY_MISSING");
-    (Standing.Cause_program_missing, "PROGRAM_MISSING");
-  ]
-
-let until_authors =
-  [ (Standing.Until_by_provider, "PROVIDER"); (Standing.Until_by_masc, "MASC") ]
-
 let standing path (s : G.standing) =
-  let* state = closed standing_states (path ^ ".state") s.state in
-  let* cause = optional (closed standing_causes (path ^ ".cause")) s.cause in
-  let* until =
-    optional
-      (fun (u : G.standing_until) ->
-        let* by = closed until_authors (path ^ ".until.by") u.by in
-        Ok (u.at, by))
-      s.until
-  in
-  Ok { Standing.state; cause; until }
+  Standing.read path ~state:s.state ~cause:s.cause
+    ~until:(Option.map (fun (u : G.standing_until) -> (u.at, u.by)) s.until)
 
 let call path (c : G.call) : (call, string) result =
   let* standing = optional (standing (path ^ ".standing")) c.standing in

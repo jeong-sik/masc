@@ -106,9 +106,9 @@ let called_again ~(clock : Models_words.clock) = function
   | Some (time, (by : Standing.until_by)) when time > clock.now -> (
       let time = Models_words.at clock time in
       match by with
-      | Until_by_provider ->
+      | By_provider ->
           Say.make ~ko:(time.ko ^ "에 다시 사용 가능합니다") ~en:("Available again " ^ time.en)
-      | Until_by_masc ->
+      | By_masc ->
           Say.make ~ko:(time.ko ^ "까지 후순위로 호출합니다") ~en:("Deprioritized until " ^ time.en))
   | Some _ | None ->
       Say.make ~ko:"차례가 오면 다시 시도합니다" ~en:"Retried when its turn comes"
@@ -228,8 +228,8 @@ let turn (standing : Standing.t option) =
   | Some { state = Blocked_account; cause; _ } when not (is_rest cause) -> (In_vain, None)
   | Some { state = Deferred | Blocked_account; until; _ } -> (
       match until with
-      | Some (at, Until_by_provider) -> (At_its_time, Some at)
-      | Some (_, Until_by_masc) -> (After_the_others, None)
+      | Some (at, By_provider) -> (At_its_time, Some at)
+      | Some (_, By_masc) -> (After_the_others, None)
       | None -> (In_its_place, None))
 
 (* The account that is called soonest speaks for the others. *)
@@ -257,9 +257,9 @@ let called ~clock settings (step : step) =
               let again = called_again ~clock until in
               let ways =
                 match by with
-                | Until_by_provider ->
+                | By_provider ->
                     [ Say.make ~ko:("휴식 중, " ^ again.ko) ~en:("Resting. " ^ again.en); again ]
-                | Until_by_masc -> [ again ]
+                | By_masc -> [ again ]
               in
               (tone, ways)
           | Resting, None | (Ready | Needs_person | Off), _ ->

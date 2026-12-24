@@ -1,4 +1,10 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
 (** val app : 'a1 list -> 'a1 list -> 'a1 list **)
 
 let app x =
@@ -52,6 +58,15 @@ type ('answer, 'failure, 'name) state =
 let still_writing = function
 | Writing -> true
 | Asked -> false
+| Answered _ -> false
+| Failed _ -> false
+| Superseded _ -> false
+
+(** val waits_for_an_answer : ('a1, 'a2, 'a3) state -> bool **)
+
+let waits_for_an_answer = function
+| Writing -> false
+| Asked -> true
 | Answered _ -> false
 | Failed _ -> false
 | Superseded _ -> false
@@ -186,6 +201,17 @@ let in_order want_of quizzes =
   app (pick is_written want_of quizzes)
     (app (pick is_graded want_of quizzes) (pick is_answered want_of quizzes))
 
+(** val free_to_ask :
+    ('a4 -> ('a1, 'a2, 'a3) state) -> ('a4 -> 'a5 -> bool) -> 'a4 list -> 'a5
+    list -> 'a5 list **)
+
+let free_to_ask state_of asks quizzes items =
+  filter (fun one ->
+    negb
+      (existsb (fun this ->
+        (&&) (waits_for_an_answer (state_of this)) (asks this one)) quizzes))
+    items
+
 type read_kind =
 | A_page
 | A_file
@@ -211,6 +237,16 @@ let when_all_is_read records history =
      | [] -> Nothing_to_ask
      | _ :: _ -> Ask_for_questions)
   | _ :: _ -> Ask_for_questions
+
+type 'line once_read =
+| The_request of 'line * 'line list
+| The_reason of 'line
+
+(** val with_the_last_read : 'a1 -> 'a1 once_read -> 'a1 list **)
+
+let with_the_last_read read = function
+| The_request (first, more) -> first :: (app more (read :: []))
+| The_reason why -> read :: (why :: [])
 
 type scope =
 | All

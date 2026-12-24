@@ -2,8 +2,8 @@
    same steps: the log lines, ids and listing order it writes. The golden
    values come from running these steps through the Python worker at
    8b99be90f7c (addons/operator-quiz/quiz_flow.py with the FakeHost of
-   addons/tests/test_operator_quiz_flow.py); the logs of the two are byte
-   for byte the same, so each line is asserted whole. *)
+   addons/tests/test_operator_quiz_flow.py); the lines asserted here are
+   byte for byte the ones it wrote, so each is asserted whole. *)
 
 open Operator_quiz_fake_host
 module R = Q.Parts.Response

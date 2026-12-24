@@ -26,6 +26,15 @@ Definition still_writing {answer failure name : Type} (now : state answer failur
   | Asked | Answered _ | Failed _ | Superseded _ => false
   end.
 
+(** Whether an answer to its questions still counts. None does for a quiz that
+    failed: it never asked, or the host refused to show them, or their answer was
+    too large to read. *)
+Definition waits_for_an_answer {answer failure name : Type} (now : state answer failure name) : bool :=
+  match now with
+  | Asked => true
+  | Writing | Answered _ | Failed _ | Superseded _ => false
+  end.
+
 Definition when_posed {answer failure name : Type} (now : state answer failure name)
     : option (state answer failure name) :=
   match now with
@@ -128,6 +137,15 @@ Definition in_order {quiz request : Type} (want_of : quiz -> option (want reques
     : list (quiz * want request) :=
   pick is_written want_of quizzes ++ pick is_graded want_of quizzes ++ pick is_answered want_of quizzes.
 
+(** ---- What may be asked again ---- *)
+
+(** The items without those that a question on the screen is about. [asks]: the
+    quiz has a question about the item. The author is told of these items, and a
+    question may ask one of these again. *)
+Definition free_to_ask {answer failure name quiz item : Type} (state_of : quiz -> state answer failure name)
+    (asks : quiz -> item -> bool) (quizzes : list quiz) (items : list item) : list item :=
+  filter (fun one => negb (existsb (fun this => waits_for_an_answer (state_of this) && asks this one) quizzes)) items.
+
 (** ---- After reading ---- *)
 
 Inductive read_kind := A_page | A_file | A_piece.
@@ -147,6 +165,23 @@ Definition when_all_is_read {record item : Type} (records : list record) (histor
   match records, history with
   | [], [] => Nothing_to_ask
   | _ :: _, _ | [], _ :: _ => Ask_for_questions
+  end.
+
+(** What the log gets once nothing is left to read: the lines of a request for
+    questions, or the line that says why there will be none. *)
+Inductive once_read (line : Type) :=
+  | The_request (first : line) (more : list line)
+  | The_reason (why : line).
+Arguments The_request {line}. Arguments The_reason {line}.
+
+(** The one write that holds the last read as well. A write that is cut keeps
+    its first lines. The request comes before the read, so whatever is kept, the
+    author is asked. A reason comes after the read, because a quiz that ended
+    reads nothing more. *)
+Definition with_the_last_read {line : Type} (read : line) (next : once_read line) : list line :=
+  match next with
+  | The_request first more => first :: more ++ [read]
+  | The_reason why => [read; why]
   end.
 
 (** ---- A request for questions that is too large ---- *)
@@ -365,6 +400,28 @@ Proof.
   - intros [(why & ->) | (by_which & ->)]; reflexivity.
 Qed.
 
+(** An item is left out only while the host is asked for the answer to a question
+    about it. As soon as that answer is there, the item can be asked again. *)
+Theorem only_an_item_that_waits_is_left_out :
+  forall (answer failure name quiz item request : Type) (state_of : quiz -> state answer failure name)
+         (latest : quiz -> option request) (asks : quiz -> item -> bool) quizzes items one,
+    In one (free_to_ask state_of asks quizzes items) <->
+    In one items
+    /\ (forall this, In this quizzes -> asks this one = true -> wanted (state_of this) (latest this) <> Some The_answer).
+Proof.
+  intros answer failure name quiz item request state_of latest asks quizzes items one. unfold free_to_ask.
+  rewrite filter_In, negb_true_iff. split; intros (I & W); (split; [exact I|]).
+  - intros this Q A E.
+    assert (S : waits_for_an_answer (state_of this) = true)
+      by (destruct (state_of this); cbn in E |- *; try reflexivity; try destruct (latest this); discriminate E).
+    assert (T : existsb (fun other => waits_for_an_answer (state_of other) && asks other one) quizzes = true)
+      by (apply existsb_exists; exists this; split; [exact Q | rewrite S, A; reflexivity]).
+    rewrite T in W. discriminate W.
+  - destruct (existsb (fun this => waits_for_an_answer (state_of this) && asks this one) quizzes) eqn:T; [|reflexivity].
+    apply existsb_exists in T. destruct T as (this & Q & B). apply andb_true_iff in B. destruct B as (S & A).
+    exfalso. apply (W this Q A). destruct (state_of this); try discriminate S. reflexivity.
+Qed.
+
 Lemma picked :
   forall (quiz request : Type) (which : want request -> bool) (want_of : quiz -> option (want request)) quizzes one what,
     In (one, what) (pick which want_of quizzes) <->
@@ -472,7 +529,8 @@ Proof.
   destruct (owes one); cbn [andb length] in *; [specialize (IH H)|]; lia.
 Qed.
 
-(** A request the author refused is never sent again as it was. *)
+(** With the same items, a request the author refused is never sent again as it
+    was. *)
 Theorem a_refused_request_comes_back_smaller :
   forall (item record : Type) (owes : item -> bool) history how (records : list record) how' records',
     after_a_refusal owes history how records = Some (how', records') ->
@@ -485,34 +543,45 @@ Proof.
     cbn [told]; lia.
 Qed.
 
-Fixpoint refused_again {item record : Type} (owes : item -> bool) (history : list item) (times : nat)
+(** The author refuses one request after another. [histories]: the items as they
+    are at each refusal, because the operator can answer another quiz in
+    between. *)
+Fixpoint refused_again {item record : Type} (owes : item -> bool) (histories : list (list item))
     (how : scope) (records : list record) : option (scope * list record) :=
-  match times with
-  | 0 => Some (how, records)
-  | S fewer =>
-    match after_a_refusal owes history how records with
-    | Some (how', records') => refused_again owes history fewer how' records'
+  match histories with
+  | [] => Some (how, records)
+  | now :: later =>
+    match after_a_refusal owes now how records with
+    | Some (how', records') => refused_again owes later how' records'
     | None => None
     end
   end.
 
-(** An author that refuses everything is not asked for ever: the quiz ends, and
-    says so. *)
+(** An author that refuses everything is not asked for ever, whatever is answered
+    in between: the quiz ends, and says so. *)
 Theorem asking_the_author_ends :
-  forall (item record : Type) (owes : item -> bool) history how (records : list record),
-    refused_again owes history (S (length history + length records)) how records = None.
+  forall (item record : Type) (owes : item -> bool) histories how (records : list record),
+    2 + length records <= length histories -> refused_again owes histories how records = None.
 Proof.
-  intros item record owes history.
-  assert (Enough : forall times how (records : list record),
-    length (told owes how history) + length records < times -> refused_again owes history times how records = None).
-  { intros times. induction times as [|fewer IH]; intros how records B; [lia|]. cbn [refused_again].
-    destruct (after_a_refusal owes history how records) as [(how', records')|] eqn:R; [|reflexivity].
-    apply IH. apply a_refused_request_comes_back_smaller in R. lia. }
-  intros how records. apply Enough.
-  assert (T : length (told owes how history) <= length history)
-    by (destruct how; cbn [told]; [lia | apply filter_length_le]).
-  lia.
+  intros item record owes.
+  assert (Enough : forall histories how (records : list record),
+    (match how with All => 1 | Open_debt_only => 0 end) + length records < length histories ->
+    refused_again owes histories how records = None).
+  { intros histories. induction histories as [|now later IH]; intros how records B; [cbn [length] in B; lia|].
+    cbn [refused_again length] in *. unfold after_a_refusal.
+    destruct (smaller records) as [less|] eqn:S; [apply smaller_is_the_newer_part in S|];
+      destruct how; try destruct (forallb owes now); try reflexivity; apply IH; lia. }
+  intros histories how records B. apply Enough. destruct how; lia.
 Qed.
+
+(** An answer in between can make a request larger than the one before. Here the
+    author was told of one item, and by its refusal two more were missed. The
+    items are numbers, and those above 1 are owed. *)
+Example an_answer_can_make_the_next_request_larger :
+  let owes := Nat.ltb 1 in
+  after_a_refusal owes [1; 2; 3] All [tt] = Some (Open_debt_only, [tt])
+  /\ length (told owes All [1]) < length (told owes Open_debt_only [1; 2; 3]).
+Proof. split; [reflexivity | cbn; lia]. Qed.
 
 (** What is left out to make a request smaller is the oldest records and what
     the operator already knows. *)
@@ -543,14 +612,14 @@ Lemma taken_means :
   forall room index number taken one which written_one,
     place_of same look make room index number taken one = Take which written_one ->
     room = S (pred room) /\ existsb (same which) taken = false
-    /\ exists found, make number which found one = Readable written_one.
+    /\ exists found, look index one = Fits which found /\ make number which found one = Readable written_one.
 Proof.
   intros room index number taken one which written_one H. unfold place_of in H.
   destruct (look index one) as [why|its found]; [discriminate H|].
   destruct room as [|less]; [discriminate H|].
   destruct (existsb (same its) taken) eqn:T; [discriminate H|].
   destruct (make number its found one) as [why|made] eqn:M; [discriminate H|].
-  injection H as <- <-. split; [reflexivity|]. split; [exact T|]. exists found. exact M.
+  injection H as <- <-. split; [reflexivity|]. split; [exact T|]. exists found. split; [reflexivity | exact M].
 Qed.
 
 (** The quiz has at most as many questions as the operator asked for. *)
@@ -656,25 +725,30 @@ Proof.
       split; [right; exact O | exact L].
 Qed.
 
-(** The questions are numbered one after another, with none left out. *)
+(** The questions are numbered one after another, with none left out. Each is a
+    question of the author that passed the check, about the item that the check
+    named. *)
 Theorem questions_are_numbered_in_order :
   forall drafts room index number taken spot which written_one,
     nth_error (snd (choose same look make room index number taken drafts)) spot = Some (which, written_one) ->
-    exists one found, In one drafts /\ make (number + spot) which found one = Readable written_one.
+    exists at_ one found, nth_error drafts at_ = Some one
+      /\ look (index + at_) one = Fits which found
+      /\ make (number + spot) which found one = Readable written_one.
 Proof.
   intros drafts. induction drafts as [|one rest IH]; intros room index number taken spot which written_one H.
   - destruct spot; discriminate H.
   - cbn [choose] in H. destruct (place_of same look make room index number taken one) as [why|its made] eqn:P.
     + specialize (IH room (S index) number taken spot which written_one).
       destruct (choose same look make room (S index) number taken rest) as (refused, asked).
-      destruct (IH H) as (other & found & O & M). exists other, found. split; [right; exact O | exact M].
+      destruct (IH H) as (at_ & other & found & O & L & M). exists (S at_), other, found.
+      split; [exact O|]. rewrite Nat.add_succ_r. split; [exact L | exact M].
     + specialize (IH (pred room) (S index) (S number) (its :: taken)).
       destruct (choose same look make (pred room) (S index) (S number) (its :: taken) rest) as (refused, asked).
       cbn [snd] in *. destruct spot as [|spot]; cbn [nth_error] in H.
-      * injection H as <- <-. apply taken_means in P. destruct P as (_ & _ & found & M).
-        exists one, found. split; [left; reflexivity|]. rewrite Nat.add_0_r. exact M.
-      * destruct (IH spot which written_one H) as (other & found & O & M).
-        exists other, found. split; [right; exact O|]. rewrite Nat.add_succ_r. exact M.
+      * injection H as <- <-. apply taken_means in P. destruct P as (_ & _ & found & L & M).
+        exists 0, one, found. rewrite !Nat.add_0_r. split; [reflexivity|]. split; [exact L | exact M].
+      * destruct (IH spot which written_one H) as (at_ & other & found & O & L & M).
+        exists (S at_), other, found. split; [exact O|]. rewrite !Nat.add_succ_r. split; [exact L | exact M].
 Qed.
 
 End What_is_chosen.

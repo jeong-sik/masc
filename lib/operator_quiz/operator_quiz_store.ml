@@ -131,7 +131,14 @@ let cursor_reads store (session : Session.t) =
 let others (session : Session.t) sessions =
   List.filter (fun (other : Session.t) -> not (String.equal other.session_id session.session_id)) sessions
 
-let history session sessions = Grading.items (others session sessions)
+(* What the author is told of and what a question may ask again are this one
+   list, so an item whose question is still open is in neither. *)
+let history session sessions =
+  let others = others session sessions in
+  let* items = Grading.items others in
+  let asks (other : Session.t) (item : Grading.item) =
+    List.exists (fun (posed : Event.Posed.t) -> String.equal posed.item_id item.item_id) other.posed in
+  Ok (Quiz_course_laws.free_to_ask (fun (other : Session.t) -> other.state) asks others items)
 
 let rec before session_id = function
   | [] -> []
@@ -180,17 +187,20 @@ let request_author store (session : Session.t) ~history ~scope records =
     let* body = author_body store session ~history ~scope records in
     if store.fits body then
       let* key = keep store body store.requests in
-      Ok [ Event.Exact_requested { session_id = session.session_id; request_id; output = Exact_output.Author;
-                                   digest = key };
-           Event.Author_context_recorded { session_id = session.session_id; request_id; history_scope = scope } ]
+      Ok (Quiz_course_laws.The_request
+            (Event.Exact_requested { session_id = session.session_id; request_id; output = Exact_output.Author;
+                                     digest = key },
+             [ Event.Author_context_recorded { session_id = session.session_id; request_id;
+                                               history_scope = scope } ]))
     else
       match Quiz_course_laws.smaller records with
       | Some newer -> go newer
       | None ->
         (* With no record left to drop, the history alone is too large;
            halving an empty material would never end. *)
-        Ok [ Event.Session_failed { session_id = session.session_id;
-                                    reason = Failure.Author_request_exceeds_frame { request_id } } ] in
+        Ok (Quiz_course_laws.The_reason
+              (Event.Session_failed { session_id = session.session_id;
+                                      reason = Failure.Author_request_exceeds_frame { request_id } })) in
   go records
 
 let request_grade store session (posed : Event.Posed.t) response ~dispute =

@@ -39,6 +39,27 @@ let a_result_is_accepted_only_after_the_log_write state =
   Alcotest.(check bool) "taken" true (ok "deliver" (deliver quiz request (produced quiz request)));
   Alcotest.(check bool) "moved on" false (List.exists (Yojson.Safe.equal request) (listing quiz))
 
+(* The worker stops after the first line of the write that ends the reading.
+   The author is still asked. The log does not name the last page, so the next
+   quiz reads it again. *)
+let a_cut_write_after_the_last_read_still_asks_the_author state =
+  let quiz = quiz state in
+  let first = compose quiz in
+  let read_next () =
+    let request = one "listing" (listing quiz) in
+    Alcotest.(check bool) "accepted" true (ok "deliver" (deliver quiz request (produced quiz request))) in
+  read_next ();
+  let one_page = String.length (read_file (log_path quiz)) in
+  read_next ();
+  let whole = read_file (log_path quiz) in
+  write_file (log_path quiz) (String.sub whole 0 (String.index_from whole one_page '\n' + 1));
+  quiz.flow <- Flow.create ~state ~prompts ~fits:all_fit;
+  quiz.host.author <- answering [ (fun payload -> draft (material payload 2) "an open question") ];
+  run quiz.host quiz.flow;
+  check_string "asked" "asked" (state_of quiz first);
+  let second = compose ~action:"act-2" quiz in
+  check_string "the last page again" "000001" (after (first_of quiz second))
+
 let an_unreadable_log_refuses_a_compose state =
   let quiz = quiz state in
   ignore (compose quiz);
@@ -335,6 +356,8 @@ let () =
     "recovery", [
       case "a restart lists the same request" a_restart_lists_the_same_request_with_the_same_body;
       case "a result is accepted only after the log write" a_result_is_accepted_only_after_the_log_write;
+      case "a cut write after the last read still asks the author"
+        a_cut_write_after_the_last_read_still_asks_the_author;
       case "an unreadable log refuses a compose" an_unreadable_log_refuses_a_compose;
       case "a page without a field is read again" a_page_without_a_field_the_listing_reads_is_refused_and_read_again;
       case "a record without its body is refused" a_record_without_its_body_is_refused_and_the_session_goes_on;

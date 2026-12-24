@@ -10,12 +10,14 @@
 
     A session reads its grants one request at a time, from where the last
     asked session stopped. When everything is read, the session asks the
-    author output once; a refusal for size is answered with a smaller
-    request until nothing is left to drop. A written answer is graded by
-    the grade output; a final failure is asked again only at the next
-    compose. Only a summary of each read stays in memory: record bodies and
-    file contents are read again from disk when an author request is
-    written, newest first, and only as far as one request can hold. *)
+    author output once. That request is written before the last read, so a
+    write that is cut leaves a session that goes on. A refusal for size is
+    answered with a request that leaves something out, until nothing is left
+    to drop. A written answer is graded by the grade output; a final failure
+    is asked again only at the next compose. Only a summary of each read
+    stays in memory: record bodies and file contents are read again from disk
+    when an author request is written, newest first, and only as far as one
+    request can hold. *)
 
 type t
 

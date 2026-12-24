@@ -497,6 +497,40 @@ let a_session_with_no_new_record_still_asks_a_missed_item_again state =
   let texts sources = List.map (fun source -> Yojson.Safe.to_string (Addon_records.Source.to_json source)) sources in
   check_strings "sources" (texts missed.sources) (texts posed.sources)
 
+let told_items seen =
+  List.map (fun item -> str (get "item_id" item)) (items (get "items" (one "author requests" !seen)))
+
+(* The first quiz is on the screen without an answer. The author of the next
+   one is not told of its item, and a question that asks it again is dropped.
+   After the answer the item is told and asked again. *)
+let an_item_is_asked_again_only_after_its_answer state =
+  let quiz = quiz state in
+  let first = asked quiz [ first_quote ] in
+  let item_id = (one "posed" (session quiz first).posed).item_id in
+  quiz.host.board <- quiz.host.board @ [ post 4 "a lane holds one worker" ];
+  let again payload = draft ~reask:[ item_id ] (material payload 0) "a lane holds" in
+  let seen = seen_by quiz (answering [ again ]) in
+  let second = compose ~action:"act-2" quiz in
+  run quiz.host quiz.flow;
+  check_strings "not told" [] (told_items seen);
+  check_string "dropped" (failure_json "no_question_passed" []) (failure quiz second);
+  check_string "still open" "asked" (state_of quiz first);
+  answer quiz first [ R.Chose [ "b" ] ];
+  let seen = seen_by quiz (answering [ again ]) in
+  let third = compose ~action:"act-3" quiz in
+  run quiz.host quiz.flow;
+  check_strings "told" [ item_id ] (told_items seen);
+  check_string "asked again" item_id (one "posed" (session quiz third).posed).item_id
+
+let a_session_with_only_open_questions_has_nothing_to_ask state =
+  let quiz = quiz state in
+  ignore (asked quiz [ first_quote ]);
+  let seen = seen_by quiz (status "invalid_output") in
+  let second = compose ~action:"act-2" quiz in
+  run quiz.host quiz.flow;
+  check_string "failure" (failure_json "no_material" []) (failure quiz second);
+  check_int "author requests" 0 (List.length !seen)
+
 let () =
   let case name test = Alcotest.test_case name `Quick (with_dir test) in
   Alcotest.run "operator_quiz_flow" [
@@ -556,5 +590,8 @@ let () =
     "repetition", [
       case "a session with no new record asks a missed item again"
         a_session_with_no_new_record_still_asks_a_missed_item_again;
+      case "an item is asked again only after its answer" an_item_is_asked_again_only_after_its_answer;
+      case "a session with only open questions has nothing to ask"
+        a_session_with_only_open_questions_has_nothing_to_ask;
     ];
   ]

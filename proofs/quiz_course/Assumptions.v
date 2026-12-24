@@ -7,6 +7,7 @@ Print Assumptions an_ended_quiz_never_changes.
 Print Assumptions a_question_on_the_screen_stays.
 Print Assumptions a_new_quiz_replaces_only_an_unwritten_one.
 Print Assumptions only_an_ended_quiz_waits_for_nothing.
+Print Assumptions only_an_item_that_waits_is_left_out.
 Print Assumptions everything_wanted_is_asked_for.
 Print Assumptions nothing_waits_behind_an_open_question.
 Print Assumptions a_quiz_gives_up_only_with_nothing_to_ask.

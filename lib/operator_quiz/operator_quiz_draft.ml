@@ -107,7 +107,7 @@ let why_unfit = function
   | Laws.Key_names_one_twice -> "the key names a choice twice"
   | Laws.One_choice_with_more_keys -> "a single question has exactly one key"
   | Laws.Asks_again_what_is_not_there item_id ->
-    Printf.sprintf "reask_of names %s, which is not an item" item_id
+    Printf.sprintf "reask_of names %s, which is not an item that can be asked again" item_id
   | Laws.Blank_quote cited -> Printf.sprintf "the quote cited from %s is only whitespace" cited.pin
   | Laws.Not_in_the_record cited -> Printf.sprintf "the quote is not in %s" cited.pin
   | Laws.Never_read cited -> Printf.sprintf "%s is not a record this session read" cited.pin

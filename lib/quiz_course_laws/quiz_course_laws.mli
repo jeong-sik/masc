@@ -1,4 +1,6 @@
 
+val negb : bool -> bool
+
 val app : 'a1 list -> 'a1 list -> 'a1 list
 
 val pred : int -> int
@@ -17,6 +19,8 @@ type ('answer, 'failure, 'name) state =
 | Superseded of 'name
 
 val still_writing : ('a1, 'a2, 'a3) state -> bool
+
+val waits_for_an_answer : ('a1, 'a2, 'a3) state -> bool
 
 val when_posed : ('a1, 'a2, 'a3) state -> ('a1, 'a2, 'a3) state option
 
@@ -58,6 +62,10 @@ val pick :
 
 val in_order : ('a1 -> 'a2 want option) -> 'a1 list -> ('a1 * 'a2 want) list
 
+val free_to_ask :
+  ('a4 -> ('a1, 'a2, 'a3) state) -> ('a4 -> 'a5 -> bool) -> 'a4 list -> 'a5
+  list -> 'a5 list
+
 type read_kind =
 | A_page
 | A_file
@@ -70,6 +78,12 @@ type after_reading =
 | Nothing_to_ask
 
 val when_all_is_read : 'a1 list -> 'a2 list -> after_reading
+
+type 'line once_read =
+| The_request of 'line * 'line list
+| The_reason of 'line
+
+val with_the_last_read : 'a1 -> 'a1 once_read -> 'a1 list
 
 type scope =
 | All

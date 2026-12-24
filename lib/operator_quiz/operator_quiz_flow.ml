@@ -69,8 +69,9 @@ let deliver_read store sessions (session : Session.t) request result =
     | Read_result.Answer (Read_result.Refused { reason }) when Course.refusal_ends_it kind -> Some reason
     | Read_result.Answer (Read_result.Refused _ | Read_result.Page _ | Read_result.File _)
     | Read_result.Retained _ | Read_result.Piece _ -> None in
+  let read_last once_read = Store.append store (Course.with_the_last_read read once_read) in
   match refused with
-  | Some reason -> Store.append store [ read; failed session (Failure.Not_allowed { request_id; reason }) ]
+  | Some reason -> read_last (Course.The_reason (failed session (Failure.Not_allowed { request_id; reason })))
   | None ->
     let* events = Store.events store in
     let* folded = Session.fold (events @ [ read ]) in
@@ -83,21 +84,23 @@ let deliver_read store sessions (session : Session.t) request result =
     | None ->
       let* history = Store.history after sessions in
       let* records = Store.material store after ~history in
-      (match Course.when_all_is_read records history with
-       | Course.Nothing_to_ask -> Store.append store [ read; failed session Failure.No_material ]
-       | Course.Ask_for_questions ->
-         let* requested = Store.request_author store after ~history ~scope:History_scope.All records in
-         Store.append store (read :: requested))
+      let* once_read = match Course.when_all_is_read records history with
+        | Course.Nothing_to_ask -> Ok (Course.The_reason (failed session Failure.No_material))
+        | Course.Ask_for_questions -> Store.request_author store after ~history ~scope:History_scope.All records in
+      read_last once_read
 
-(* RFC §7: send only the open debt, then the newer half of the material,
-   each request smaller than the one before. *)
+(* RFC §7: send only the open debt, then the newer half of the material. The
+   history is read again each time, so an answer given since the refused
+   request can add an item. *)
 let reduce store sessions session ~request_id body refusal =
   let* payload = Bodies.author_payload body in
   let* history = Store.history session sessions in
   match Course.after_a_refusal Grading.open_debt history payload.history_scope payload.material with
   | Some (scope, records) ->
     let* requested = Store.request_author store session ~history ~scope records in
-    Store.append store requested
+    Store.append store (match requested with
+      | Course.The_request (first, more) -> first :: more
+      | Course.The_reason why -> [ why ])
   | None -> Store.append store [ failed session (Failure.Author_input_refused { request_id; refusal }) ]
 
 let deliver_drafts store sessions (session : Session.t) ~request_id body questions =

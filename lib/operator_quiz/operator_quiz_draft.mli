@@ -37,9 +37,9 @@ val check :
   known:(string -> Operator_quiz_grading.item option) ->
   (checked, string) result
 (** The checked sources and the item the draft asks again, or why it is
-    dropped, in the 0.6.x Python worker's words and order: repeated choice
-    ids, a blank text, the shape of its mode, a [reask_of] that names no
-    item in [known], and each source. A source is the record of [material] it
+    dropped, in the 0.6.x Python worker's order: repeated choice ids, a
+    blank text, the shape of its mode, a [reask_of] that names no item in
+    [known], and each source. A source is the record of [material] it
     names by kind, grant and pin, whose text or title holds the quote as it
     stands; or, for a question asked again, one of that item's earlier
     sources with the same kind, grant, pin and quote. *)

@@ -792,8 +792,10 @@ configuration and the selected team files, so keep a separate copy of your
 configuration before using it.
 
 The server/dashboard and the companion executables in the prefix are restored
-to their previous state when an install fails. The workspace's guest shim and
-configuration you explicitly reset are not part of this prefix transaction.
+to their previous state when an install fails. The workspace's guest shim is
+replaced only once the new server is committed, so a failed install leaves the
+old one in place. Configuration you explicitly reset is not part of this prefix
+transaction.
 
 Some releases change a state file's contract instead of converting the old
 file. The `Fresh state required` entries in `CHANGELOG.md` list those files.

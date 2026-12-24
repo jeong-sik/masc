@@ -128,7 +128,7 @@ curl() {
             script += '\nif [ "$TEST_LATER_FAILURE" = 1 ]; then exit 9; fi\n'
             # Execute the actual commit-to-refresh sequence. The fake binary
             # refuses package publication until this helper commits the bundle.
-            script += 'BUNDLE_HELPER=fixture\npython3() { touch "$BASE_PATH/bundle-committed"; }\n'
+            script += 'BUNDLE_HELPER=fixture\npython3() { touch "$BASE_PATH/bundle-committed"; }\npublish_guest_shim() { :; }\n'
             commit = 'python3 "$BUNDLE_HELPER" commit --prefix "$PREFIX"'
             script += commit + section(commit, '\nconfigure_shell_path') + '\n'
             self.assertLess(INSTALLER.index('# --- 4. seed minimum config'), INSTALLER.index(commit))

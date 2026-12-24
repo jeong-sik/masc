@@ -100,6 +100,7 @@ readonly MASC_INSTALL_CURL_RETRIES=3
 readonly MASC_SETUP_NO_ANSWER=3
 
 PARTIAL_FILES=()
+GUEST_SHIM_STAGED=""
 COMPANION_ARGS=()
 BUNDLE_HELPER=""
 BUNDLE_TRANSACTION_ACTIVE=0
@@ -907,7 +908,7 @@ guest_shim_asset() {
 }
 
 install_guest_shim() {
-  local asset dest_dir dest sidecar url tmp expected
+  local asset dest_dir dest sidecar url tmp
   asset="$(guest_shim_asset)"
   dest_dir="$BASE_PATH/.masc/microvm/shim"
   dest="$dest_dir/masc-exec-shim"
@@ -935,11 +936,24 @@ install_guest_shim() {
     || die "download failed (asset missing for $VERSION?): $asset"
   verify_checksum "$tmp" "$asset"
   chmod 755 "$tmp"
-  expected=""
+  GUEST_SHIM_STAGED="$tmp"
+  log "staged: $dest"
+}
+
+# A server refuses a shim that was not built from its own source. The staged
+# shim replaces the one in the workspace only after the new server is
+# committed, so an install that rolls back leaves the old server its old shim.
+publish_guest_shim() {
+  [ -n "$GUEST_SHIM_STAGED" ] || return 0
+  local asset dest sidecar expected=""
+  asset="$(guest_shim_asset)"
+  dest="$BASE_PATH/.masc/microvm/shim/masc-exec-shim"
+  sidecar="$dest.sha256"
   if [ "$CHECKSUMS_AVAILABLE" -eq 1 ]; then
     expected="$(expected_hash "$asset")"
   fi
-  mv "$tmp" "$dest"
+  mv "$GUEST_SHIM_STAGED" "$dest" \
+    || die "binary/dashboard committed; the guest exec shim could not be placed at $dest; run this installer again with --force"
   if [ -n "$expected" ]; then
     printf '%s  %s\n' "$expected" "$asset" > "$sidecar"
     log "installed: $dest (sha256 sidecar written)"
@@ -1200,6 +1214,7 @@ fi
 
 python3 "$BUNDLE_HELPER" commit --prefix "$PREFIX"
 BUNDLE_TRANSACTION_ACTIVE=0
+publish_guest_shim
 # --- committed builtin Skill refresh ----------------------------------------
 # A later package error must not restore an older executable underneath newer
 # instructions. The complete previous package remains in its own backup.

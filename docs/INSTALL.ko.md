@@ -725,7 +725,8 @@ Keeper 파일을 보존합니다. 필수 runtime 설정이 이미 있는 작업 
 덮어쓰므로 사용자 설정을 별도 보관한 다음 사용하세요.
 
 서버/대시보드와 prefix의 companion 실행 파일은 설치 실패 시 이전 상태로 복구합니다.
-workspace의 guest shim과 명시적으로 초기화한 설정은 이 prefix transaction에
+workspace의 guest shim은 새 서버 설치를 확정한 뒤에 바꾸므로, 설치가 실패하면
+이전 것이 그대로 남습니다. 명시적으로 초기화한 설정은 이 prefix transaction에
 포함되지 않습니다.
 
 일부 릴리스는 이전 상태 파일을 변환하는 대신 파일 계약을 바로 변경합니다.

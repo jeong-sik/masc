@@ -1,7 +1,8 @@
 (** Tells roster readers which Keepers' shown provider rest moved.
 
-    A roster row shows [runtime_path_rest]: whether the Keeper's walk is
-    serving or resting, on which runtime, and when a resting walk releases.
+    A roster row shows [runtime_path_rest]: whether the Keeper has a runtime
+    to walk, whether that walk is serving or resting, on which runtime, and
+    when a resting walk releases.
     It moves when one of the rest-record writers runs
     ({!Runtime_candidate_backpressure.install_rest_observer}) and when a dated rest ends, with no write.
 

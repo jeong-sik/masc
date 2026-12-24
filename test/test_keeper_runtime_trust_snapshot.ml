@@ -3295,7 +3295,7 @@ let test_model_observability_uses_runtime_trust_selected_model () =
   in
   let json =
     O.model_observability_json
-      ~current_runtime_id:"runtime-test"
+      ~current_runtime_id:(Some "runtime-test")
       ~runtime_blocker_class:None
       ~runtime_trust
       (Ok None)
@@ -3332,7 +3332,7 @@ let test_model_observability_uses_runtime_trust_execution_selected_model () =
   in
   let json =
     O.model_observability_json
-      ~current_runtime_id:"runtime-test"
+      ~current_runtime_id:(Some "runtime-test")
       ~runtime_blocker_class:None
       ~runtime_trust
       (Ok None)
@@ -3366,7 +3366,7 @@ let test_model_observability_missing_runtime_id_is_unscoped () =
   in
   let json =
     O.model_observability_json
-      ~current_runtime_id:"runtime-test"
+      ~current_runtime_id:(Some "runtime-test")
       ~runtime_blocker_class:None
       ~runtime_trust:(`Assoc [])
       (Ok (Some sample))
@@ -3396,7 +3396,7 @@ let test_model_observability_follows_recorded_turn () =
   let runtime_trust = `Assoc [ "selected_model", `String "receipt-model" ] in
   let status reading =
     O.model_observability_json
-      ~current_runtime_id:"runtime-test" ~runtime_blocker_class:None ~runtime_trust reading
+      ~current_runtime_id:(Some "runtime-test") ~runtime_blocker_class:None ~runtime_trust reading
   in
   let read () = status (O.latest_runtime_sample ~metrics_store:store) in
   let append turn_id runtime_id details attempts =

@@ -35,8 +35,8 @@ let fixed_now = 1_782_000_000.0
 
 let require_ok error = function Ok value -> value | Error value -> fail (error value)
 
-(* [keeper_row_json] resolves each row's default runtime id, which fails
-   closed without a runtime catalog. *)
+(* A row shows the runtime its Keeper runs on, so the golden bytes need a
+   loaded catalog. *)
 let runtime_toml =
   {|
 [runtime]
@@ -1089,6 +1089,43 @@ let test_keeper_node_reads_like_the_list () =
   check bool "a 129-byte name is null" true (data_member "node" too_long = `Null);
   check bool "a 129-byte name has no error" true (member "errors" too_long = `Null)
 
+(* --- No runtime loaded --------------------------------------------------- *)
+
+(* The server stays up when it cannot use runtime.toml, and its roster is where
+   the operator sees which Keepers wait. [alpha] is an operator Keeper, whose
+   route is then the default one, and [beta] is not. *)
+let test_rows_without_a_loaded_runtime () =
+  with_workspace @@ fun ~env:_ ~sw:_ ~config ~fx ~instance ~router ->
+  let runtime = Runtime_config_commit.For_testing.snapshot () in
+  let startup = Runtime_startup_state.get () in
+  Fun.protect
+    ~finally:(fun () ->
+      Runtime_config_commit.For_testing.restore runtime;
+      Runtime_startup_state.set startup)
+  @@ fun () ->
+  Runtime.enter_setup_required ~reason:Runtime_startup_state.Config_missing ();
+  let reply =
+    request ~router ~headers:(Masc_test_rbac_fixture.admin_headers fx)
+      "/api/v1/gate/keepers?detailed=false&fresh=true"
+  in
+  check int "REST status" 200 reply.status;
+  let items = assoc_list "items" (Yojson.Safe.from_string reply.body) in
+  let members =
+    graphql_json ~config ~fx ~instance ~caller:(Masc_test_deps.operator_caller ())
+      {|{ keepers(fresh: true) { members { observation { __typename
+        ... on KeeperRosterReady { name runtimeId runtimePathRest { status } } } } } }|}
+    |> data_member "keepers" |> observations
+  in
+  List.iter (fun name ->
+    let open Yojson.Safe.Util in
+    check string ("REST " ^ name) "not_loaded"
+      (row_named items name |> member "runtime_path_rest" |> member "status" |> to_string);
+    let row = row_named members name in
+    check bool ("GraphQL " ^ name ^ " has no runtime id") true (member "runtimeId" row = `Null);
+    check string ("GraphQL " ^ name) "NOT_LOADED"
+      (row |> member "runtimePathRest" |> member "status" |> to_string))
+    [ "alpha"; "beta" ]
+
 (* --- Callers ------------------------------------------------------------- *)
 
 let pat_caller ~trusted ~(fx : Masc_test_rbac_fixture.t) pat =
@@ -1584,6 +1621,9 @@ let () =
       [ test_case "a rest with an infinite release has no release time" `Quick
           test_infinite_release_time
       ; test_case "a pulse known since NaN is absent everywhere" `Quick test_non_finite_pulse ]
+    ; "no runtime loaded",
+      [ test_case "every Keeper is listed and says that none is loaded" `Quick
+          test_rows_without_a_loaded_runtime ]
     ; "keeper node",
       [ test_case "node gives every listed Keeper the list's values" `Quick
           test_keeper_node_reads_like_the_list

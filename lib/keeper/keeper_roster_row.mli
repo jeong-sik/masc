@@ -9,8 +9,9 @@
     counts by a positive window. *)
 
 (** [runtime_path_rest]: whether the Keeper's next dispatch waits on a
-    resting runtime path. [release_at] is [None] only when the walk's release
-    time was not a finite number; the JSON then leaves [release_at] out. *)
+    resting runtime path, or has no path at all. [release_at] is [None] only
+    when the walk's release time was not a finite number; the JSON then leaves
+    [release_at] out. *)
 type path_rest =
   | Path_serving of { runtime_id : string }
   | Path_resting of {
@@ -18,6 +19,7 @@ type path_rest =
       release_at : Finite_float.t option;
       release_basis : Keeper_walk_rest.release_basis;
     }
+  | Path_missing of Keeper_meta_contract.missing_runtime_route
 
 val path_rest_of_walk : Keeper_walk_rest.walk_rest -> path_rest
 
@@ -62,9 +64,9 @@ type ready = {
       (** The name the Keeper was listed under. [meta] names the same Keeper:
           metadata naming another is an [Unreadable] row. *)
   meta : Keeper_meta_contract.keeper_meta;
-  runtime_id : string;
+  runtime_id : string option;
       (** The runtime the row was read under, resolved once when it was
-          built. *)
+          built. [None] exactly when [path_rest] is [Path_missing]. *)
   group : string option;
   status : string;
   phase : string;

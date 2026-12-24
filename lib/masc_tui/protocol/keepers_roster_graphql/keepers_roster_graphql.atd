@@ -22,6 +22,8 @@ type keeper_attention_state = [
 type keeper_path_rest_status = [
   | Path_rest_serving <json name="SERVING">
   | Path_rest_resting <json name="RESTING">
+  | Path_rest_unassigned <json name="UNASSIGNED">
+  | Path_rest_not_loaded <json name="NOT_LOADED">
 ] <ocaml repr="classic">
 
 type keeper_context_provenance = [
@@ -51,7 +53,7 @@ type keeper_last_failure = {
 
 type keeper_path_rest = {
   path_rest_status <json name="status"> : keeper_path_rest_status;
-  path_rest_runtime_id <json name="runtimeId"> : string;
+  path_rest_runtime_id <json name="runtimeId"> : string nullable;
   release_at <json name="releaseAt"> : float nullable;
   release_basis <json name="releaseBasis"> : string nullable;
 }
@@ -131,7 +133,7 @@ type keeper_roster_ready = {
   recent_turns <json name="recentTurns"> : keeper_recent_turns nullable;
   keepalive_running <json name="keepaliveRunning"> : bool;
   activation_mode <json name="activationMode"> : string;
-  runtime_id <json name="runtimeId"> : string;
+  runtime_id <json name="runtimeId"> : string nullable;
   context : keeper_context_observation;
   ready_candle_balance_milli <json name="candleBalanceMilli"> : string nullable;
 }

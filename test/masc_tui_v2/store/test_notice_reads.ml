@@ -436,8 +436,7 @@ let receive (m : Model.t) reply =
   Update.step ~now:t0 m (Msg.Http_reply { epoch = m.epoch; reply })
 
 let runtime_of name (m : Model.t) =
-  Option.map (fun (k : Wire_keepers_roster.keeper_summary) -> k.runtime_id)
-    (Fleet_state.find_keeper ~name m.fleet)
+  Option.bind (Fleet_state.find_keeper ~name m.fleet) Wire_keepers_roster.keeper_runtime_id
 
 let roster_requests cmds = Cmd.flatten cmds |> List.filter_map (function
   | Cmd.Http_get { req = (Cmd.Get_keepers_roster | Cmd.Get_keeper_row _) as req; _ } ->

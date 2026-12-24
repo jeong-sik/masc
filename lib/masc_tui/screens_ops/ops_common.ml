@@ -457,14 +457,22 @@ let keeper_sandbox_label ~model name =
 
 let human_runtime_label ~(model : Model.t) (k : Wire_keepers_roster.keeper_summary) =
   let runtimes = Runtime_accounts_store.runtime_options model.runtime in
-  let raw =
+  let runtime_id = Wire_keepers_roster.keeper_runtime_id k in
+  let named =
     match k.model_id with
-    | Some m when not (String.equal (String.trim m) "") -> m
-    | Some _ | None -> k.runtime_id
+    | Some m when not (String.equal (String.trim m) "") -> Some m
+    | Some _ | None -> runtime_id
   in
-  let resolved = Runtime_names.human_runtime_slot_label ~runtimes raw in
-  let label = if String.equal (String.trim resolved) "" then raw else resolved in
-  match Runtime_accounts_store.runtime_account_email model.runtime k.runtime_id with
+  let label =
+    match named with
+    | Some raw ->
+        let resolved = Runtime_names.human_runtime_slot_label ~runtimes raw in
+        if String.equal (String.trim resolved) "" then raw else resolved
+    | None -> Say.resolve model.lang (Fleet_roster.runtime_say k.runtime)
+  in
+  match
+    Option.bind runtime_id (Runtime_accounts_store.runtime_account_email model.runtime)
+  with
   | Some email -> label ^ " · " ^ email
   | None -> label
 

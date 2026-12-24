@@ -306,6 +306,30 @@ let test_keepers_roster_and_named_row_live_roundtrip () =
     (expect_err "Player denied Query.keepers"
        (Wire_keepers_roster.decode_keepers_roster ~observed_at denied_json))
 
+let test_roster_while_no_runtime_is_loaded () =
+  with_workspace @@ fun ~base_path ~config ->
+  seed_declaration ~base_path "alpha";
+  ignore (seed_persisted_snapshot ~config "alpha");
+  let runtime = Runtime_config_commit.For_testing.snapshot () in
+  let startup = Runtime_startup_state.get () in
+  Fun.protect
+    ~finally:(fun () ->
+      Runtime_config_commit.For_testing.restore runtime;
+      Runtime_startup_state.set startup)
+  @@ fun () ->
+  Runtime.enter_setup_required ~reason:Runtime_startup_state.Config_missing ();
+  let roster =
+    ok_or_fail "decode_keepers_roster"
+      (Wire_keepers_roster.decode_keepers_roster
+         ~observed_at:(Masc_tui_core.Clock.Mono.of_ns 1_000_000_000L)
+         (exec_get_path ~config ~observer_instance_id:"obs-roster-test"
+            Wire_keepers_roster.dashboard_keepers_path))
+  in
+  Alcotest.(check bool) "alpha is listed, and no runtime is loaded" true
+    (match roster.keepers with
+     | [ { name = "alpha"; runtime = Wire_keepers_roster.Runtime_not_loaded; _ } ] -> true
+     | _ -> false)
+
 let test_query_url_budget_and_no_bare_id () =
   let full = Wire_keepers_roster.dashboard_keepers_path in
   let named =
@@ -322,6 +346,8 @@ let () =
     [ ( "keepers_roster_graphql"
       , [ Alcotest.test_case "live Query.keepers full & named row roundtrip + RBAC"
             `Quick test_keepers_roster_and_named_row_live_roundtrip
+        ; Alcotest.test_case "roster while no runtime is loaded" `Quick
+            test_roster_while_no_runtime_is_loaded
         ; Alcotest.test_case "GET URL budget and operation metadata"
             `Quick test_query_url_budget_and_no_bare_id
         ] )

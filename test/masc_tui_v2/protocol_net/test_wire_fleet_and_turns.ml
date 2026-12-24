@@ -451,7 +451,7 @@ let test_p1_7_wire_fleet_offline_vs_failing_ssot () =
       paused;
       keepalive_running;
       activation_mode = Wire_keepers_roster.Activation_autonomous;
-      runtime_id = "sonnet";
+      runtime = Wire_keepers_roster.Runs_on "sonnet";
       model_id = Some "claude-sonnet-4";
       current_task_id = None;
       context = Observed.unreported;

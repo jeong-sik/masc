@@ -333,7 +333,10 @@ let palette_entries_with_overflow (m : Model.t) :
                    section = Pal_sec_keepers;
                    badge = Glyph.to_utf8 g;
                    title = k.name;
-                   meta = Printf.sprintf "%s · %s" k.company k.runtime_id;
+                   meta =
+                     String.concat " · "
+                       (k.company
+                        :: Option.to_list (Wire_keepers_roster.keeper_runtime_id k));
                    tone = Some tone;
                    action = Pal_dive_keeper k.name;
                  })

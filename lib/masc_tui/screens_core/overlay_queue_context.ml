@@ -656,14 +656,15 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                  let cost_s =
                    Format_val.format_observed Format_val.Usd cost ~lang
                  in
+                 let runtime_s = Say.resolve lang (Fleet_roster.runtime_say k.runtime) in
                  put_body_line ~style:struct_st
                    (say
                       ~ko:
                         (Printf.sprintf "런타임: %s · 턴: %s · %s: %s"
-                           k.runtime_id turns_s cost_label cost_s)
+                           runtime_s turns_s cost_label cost_s)
                       ~en:
                         (Printf.sprintf "Runtime: %s · Turns: %s · %s: %s"
-                           k.runtime_id turns_s cost_label cost_s))
+                           runtime_s turns_s cost_label cost_s))
              | None -> ());
             if Option.is_some eff_row && Option.is_some turn_entry then
               draw_turn_composition ();

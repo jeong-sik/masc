@@ -160,14 +160,14 @@ function formatLastFailureTime(atUnix: number): { readonly label: string; readon
 function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
   const laneFailures = row.runtime_lane_failures ?? []
   const hasBlocker = row.runtime_blocker_summary != null
-  const hasPathRest = row.runtime_path_rest != null
+  const rest = row.runtime_path_rest?.status === 'resting' ? row.runtime_path_rest : null
   const hasIssue = row.directory_issue != null
   const hasLane = laneFailures.length > 0
   const hasLast = row.last_failure != null
   const action = keeperOperatorAction(row)
   const next = action?.kind === EFFECT_REVIEW ? EFFECT_REVIEW_STEP : row.next_action
   const hasAction = action !== null || next != null
-  const hasAny = hasBlocker || hasPathRest || hasIssue || hasLane || hasLast || hasAction
+  const hasAny = hasBlocker || rest !== null || hasIssue || hasLane || hasLast || hasAction
   const hasRawDiag =
     row.runtime_blocker_signature != null
     || laneFailures.some((f) =>
@@ -216,11 +216,11 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
                 ${next ? html`<span><strong>다음 단계</strong> ${next}</span>` : null}
               </div>
             `}
-            ${row.runtime_path_rest && html`
+            ${rest && html`
               <div className="pulse-keeper-error-row">
-                <strong>모델 휴식</strong>: ${row.runtime_path_rest.runtime_id ?? row.runtime_id ?? '미확인'}
-                ${row.runtime_path_rest.release_at ? ` · 해제 ${row.runtime_path_rest.release_at}` : ''}
-                ${row.runtime_path_rest.release_basis ? ` (${row.runtime_path_rest.release_basis})` : ''}
+                <strong>모델 휴식</strong>: ${rest.runtime_id ?? row.runtime_id ?? '미확인'}
+                ${rest.release_at ? ` · 해제 ${rest.release_at}` : ''}
+                ${rest.release_basis ? ` (${rest.release_basis})` : ''}
               </div>
             `}
             ${row.directory_issue && html`

@@ -372,13 +372,13 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
           match keeper_opt with
           | None -> None
           | Some k ->
-              let rid = String.trim k.runtime_id in
+              let rid = Wire_keepers_roster.keeper_runtime_id k in
               let mid =
                 Option.map String.trim k.model_id |> Option.value ~default:""
               in
               List.find_opt
                 (fun (r : Wire_runtime_resolved.runtime_option) ->
-                  ((not (String.equal rid "")) && String.equal r.id rid)
+                  Option.equal String.equal (Some r.id) rid
                   || ((not (String.equal mid ""))
                       && Option.equal String.equal r.model (Some mid)))
                 runtimes

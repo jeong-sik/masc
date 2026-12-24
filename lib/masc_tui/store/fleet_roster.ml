@@ -67,7 +67,8 @@ let filter_matched_keepers t =
       (fun (k : Wire_keepers_roster.keeper_summary) ->
         Text_util.contains_ci ~needle:q k.name
         || Text_util.contains_ci ~needle:q k.company
-        || Text_util.contains_ci ~needle:q k.runtime_id
+        || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q)
+             (Wire_keepers_roster.keeper_runtime_id k)
         ||
         match k.model_id with
         | Some m -> Text_util.contains_ci ~needle:q m
@@ -101,9 +102,17 @@ let group_key_of_keeper t (k : Wire_keepers_roster.keeper_summary) =
           let trimmed = String.trim s in
           if String.equal trimmed "" then "Other" else trimmed
       | None -> "Unreported")
-  | Fleet_state.Group_by_runtime ->
-      let rt = String.trim k.runtime_id in
-      if String.equal rt "" then "(unassigned)" else rt
+  | Fleet_state.Group_by_runtime -> (
+      match k.runtime with
+      | Wire_keepers_roster.Runs_on runtime_id -> runtime_id
+      | Wire_keepers_roster.Runtime_unassigned -> "(unassigned)"
+      | Wire_keepers_roster.Runtime_not_loaded -> "(not loaded)")
+
+let runtime_say = function
+  | Wire_keepers_roster.Runs_on runtime_id -> Say.literal runtime_id
+  | Wire_keepers_roster.Runtime_unassigned -> Say.make ~ko:"미배정" ~en:"unassigned"
+  | Wire_keepers_roster.Runtime_not_loaded ->
+      Say.make ~ko:"쓸 모델 설정 없음" ~en:"no usable model settings"
 
 let status_group_rank = function
   | "Failing" -> 0

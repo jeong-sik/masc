@@ -42,12 +42,13 @@ import {
   needsRosterAttention,
   observeRosterContextPct,
 } from './keeper-roster-view'
-import { KEEPER_RETRYING_LABEL, keeperOperatorAction } from '../../api/keeper-diagnostics'
+import { KEEPER_RETRYING_LABEL, keeperOperatorAction, NO_MODEL_SETTINGS } from '../../api/keeper-diagnostics'
 import { withObservedTurn, type FleetTurnPreviews } from './fleet-turn-previews'
 import { TURN_RUNNING_PHRASE, turnDoing, turnDoingBrief } from './turn-doing'
 import { otherCallsLabel } from './turn-open-work'
 import { callWords } from '../runtime/call-words'
 import { callNames } from '../runtime/model-names'
+import { ROUTE } from '../../routes/paths'
 import { KeeperAddonChips } from './keeper-addon-chips'
 import { assignedWords } from './keeper-model-words'
 import {
@@ -361,6 +362,11 @@ export function KeeperRoster(props: KeeperRosterProps) {
       </div>
 
       ${props.readNotice}
+      ${items.some((k) => k.runtime_path_rest?.status === 'not_loaded') && html`
+        <div className="kp-notice" data-tone="bad" role="status" data-testid="keeper-runtime-not-loaded">
+          ${NO_MODEL_SETTINGS}${!adminLocked && html` <a className="kp-models-link" href=${`#${ROUTE.models}`}>모델 화면에서 고치기</a>`}
+        </div>
+      `}
       ${identityFailure !== null && html`
         <div className="kp-notice kp-identity-unread" role="status" data-testid="keeper-identity-unread">
           <span>

@@ -12,7 +12,7 @@ import type { AttachmentRef } from '../../api/attachments'
 import type { KeeperEquipment, KeeperPortraitReading, PortraitSlot } from '../../lib/keeper-portrait'
 import type { KeeperChatDeliveryProvenance } from '../../keeper-delivery-provenance'
 import type { TelemetryFreshnessMetadata } from '../../api/dashboard-shared'
-import type { KeeperAttention, KeeperTerminalFailure } from '../../api/keeper-diagnostics'
+import type { KeeperAttention, KeeperPathRestStatus, KeeperTerminalFailure } from '../../api/keeper-diagnostics'
 
 export type RosterMode = 'companies' | 'attention' | 'wall24h'
 
@@ -131,7 +131,7 @@ export interface KeeperWaitingInventoryData {
 }
 
 export interface KeeperPathRest {
-  readonly status: 'serving' | 'resting'
+  readonly status: KeeperPathRestStatus
   readonly runtime_id: string | null
   readonly release_at: string | null
   readonly release_basis: string | null

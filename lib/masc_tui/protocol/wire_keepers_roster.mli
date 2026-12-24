@@ -56,6 +56,13 @@ type context_reading =
       estimated_ratio : float option;
     }
 
+(** What a Keeper runs on. [Runtime_not_loaded] is the server's own state: it
+    has loaded no runtime, so no Keeper runs. *)
+type keeper_runtime =
+  | Runs_on of string
+  | Runtime_unassigned
+  | Runtime_not_loaded
+
 type keeper_summary = {
   name : string;
   group : string option;
@@ -64,7 +71,7 @@ type keeper_summary = {
   paused : bool;
   keepalive_running : bool;
   activation_mode : activation_mode;
-  runtime_id : string;
+  runtime : keeper_runtime;
   model_id : string option;
   current_task_id : string option;
   context : context_reading Observed.t;
@@ -73,6 +80,8 @@ type keeper_summary = {
   last_turn_at_unix : float option;
   active_turn : Wire_keeper_turns.active_turn option;
 }
+
+val keeper_runtime_id : keeper_summary -> string option
 
 (** A roster row whose effective meta did not read: the server sends only the
     name and [effective_meta_error.message]. *)

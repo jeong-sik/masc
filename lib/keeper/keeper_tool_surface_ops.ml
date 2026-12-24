@@ -376,24 +376,28 @@ let read_runtime ~now config ~name (meta : keeper_meta) ~path_rest =
     | Some p -> Keeper_state_machine.phase_to_string p
     | None -> "offline"
   in
-  let path_rest = Keeper_roster_row.path_rest_of_walk (path_rest ()) in
+  let path_rest = path_rest () in
   Some { registry_entry
   ; lifecycle
   ; diagnostic
   ; short = { name; status; phase; health; paused = meta.paused; path_rest }
   }
 
-let listed_path_rest ~now ~runtime_id (meta : keeper_meta) () =
-  runtime_path_rest ~keeper_name:meta.name ~now runtime_id
+let listed_path_rest ~now ~route (meta : keeper_meta) () =
+  match route with
+  | Ok runtime_id ->
+    Keeper_roster_row.path_rest_of_walk
+      (runtime_path_rest ~keeper_name:meta.name ~now runtime_id)
+  | Error missing -> Keeper_roster_row.Path_missing missing
 
 let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
   : Keeper_roster_row.ready option =
   let open Option.Syntax in
-  let runtime_id = Keeper_meta_contract.runtime_id_of_meta meta in
+  let route = Keeper_meta_contract.runtime_route ~keeper_name:meta.name in
   let decision = Keeper_runtime_trust_turn.observe_decision ~config ~keeper_name:meta.name in
   let receipt = Keeper_execution_receipt.observe_latest config meta.name in
   let* { registry_entry; lifecycle; diagnostic; short } =
-    read_runtime ~now config ~name meta ~path_rest:(listed_path_rest ~now ~runtime_id meta)
+    read_runtime ~now config ~name meta ~path_rest:(listed_path_rest ~now ~route meta)
   in
   let ({ Keeper_status_bridge.registry_entry; blocker; keepalive_running; actions; _ } as reading) =
     Keeper_status_bridge.read_runtime ~decision ~receipt config meta ~registry_entry
@@ -483,7 +487,7 @@ let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
   Some ({ runtime_class
   ; name
   ; meta
-  ; runtime_id
+  ; runtime_id = Result.to_option route
   ; group = Option.join group
   ; status = short.status
   ; phase = short.phase
@@ -517,8 +521,8 @@ let keeper_short_list_row ~runtime_class config name : Keeper_roster_row.short_r
               ~runtime_class config name cause))
   | Effective_ready { meta; group = _ } ->
       let now = Time_compat.now () in
-      let runtime_id = Keeper_meta_contract.runtime_id_of_meta meta in
-      (match read_runtime ~now config ~name meta ~path_rest:(listed_path_rest ~now ~runtime_id meta) with
+      let route = Keeper_meta_contract.runtime_route ~keeper_name:meta.name in
+      (match read_runtime ~now config ~name meta ~path_rest:(listed_path_rest ~now ~route meta) with
        | Some reading -> Some (Short_ready reading.short)
        | None -> Some (Short_unreadable (changed_trace_row ~runtime_class config name)))
 
@@ -540,7 +544,10 @@ let keeper_delegate_row config name rest : Keeper_roster_row.short option =
   match read_effective config (Keeper_id.Keeper_name.to_string name) with
   | Effective_absent | Effective_unreadable _ -> None
   | Effective_ready { meta; group = _ } ->
-      (match read_runtime ~now:(Time_compat.now ()) config ~name meta ~path_rest:(fun () -> rest) with
+      (match
+         read_runtime ~now:(Time_compat.now ()) config ~name meta
+           ~path_rest:(fun () -> Keeper_roster_row.path_rest_of_walk rest)
+       with
        | Some { registry_entry = Some _; short; _ } -> Some short
        | Some { registry_entry = None; _ } | None -> None)
 

@@ -5,6 +5,7 @@ type path_rest =
       release_at : Finite_float.t option;
       release_basis : Keeper_walk_rest.release_basis;
     }
+  | Path_missing of Keeper_meta_contract.missing_runtime_route
 
 let path_rest_of_walk = function
   | Keeper_walk_rest.Walk_head_serving { runtime_id } -> Path_serving { runtime_id }
@@ -48,7 +49,7 @@ type ready = {
   runtime_class : string;
   name : Keeper_id.Keeper_name.t;
   meta : Keeper_meta_contract.keeper_meta;
-  runtime_id : string;
+  runtime_id : string option;
   group : string option;
   status : string;
   phase : string;
@@ -181,6 +182,15 @@ let path_rest_to_json = function
        ]
        @ release
        @ [ "release_basis", `String (Keeper_walk_rest.release_basis_to_wire release_basis) ])
+  | Path_missing missing ->
+    let status =
+      match missing with
+      | Keeper_meta_contract.Runtime_unassigned -> "unassigned"
+      | Keeper_meta_contract.Runtime_not_loaded -> "not_loaded"
+    in
+    (* Native clients require [runtime_id] to be a string, so a missing path
+       writes it empty. *)
+    `Assoc [ "status", `String status; "runtime_id", `String "" ]
 
 let walk_rest_to_json walk = path_rest_to_json (path_rest_of_walk walk)
 
@@ -250,7 +260,7 @@ let ready_fields (ready : ready) =
       | None -> `Null )
   ; "keepalive_running", `Bool ready.keepalive_running
   ; "activation_mode", Keeper_activation_mode.to_yojson meta.activation_mode
-  ; "runtime_id", `String ready.runtime_id
+  ; "runtime_id", Json_encode.string_opt ready.runtime_id
   ; "created_at", `String meta.created_at
   ; "updated_at", `String meta.updated_at
   ]

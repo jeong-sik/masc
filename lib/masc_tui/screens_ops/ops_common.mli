@@ -163,7 +163,8 @@ val human_runtime_label :
 (** Resolve a clean human runtime/model label via
     {!Runtime_names.human_runtime_slot_label}, stripping raw provider hashes,
     followed by the account email {!Runtime_accounts_store.runtime_account_email}
-    finds for the keeper's [runtime_id]. Without one, the label alone. *)
+    finds for the runtime the keeper runs on. Without one, the label alone.
+    A keeper that runs on none reads {!Fleet_roster.runtime_say}. *)
 
 val keeper_candle_milli : model:Model.t -> string -> int option
 (** Spendable balance as observed by the ledger or the fleet roster. *)

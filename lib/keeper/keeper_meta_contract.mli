@@ -239,6 +239,21 @@ val runtime_route_of_keeper_name : string -> string option
     single runtime. It is read when called, so a later reader can see a
     different route than the one an earlier turn used. *)
 
+type missing_runtime_route =
+  | Runtime_unassigned
+      (** The Keeper has no runtime of its own, and the default route serves
+          operator Keepers only. *)
+  | Runtime_not_loaded  (** This server has loaded no runtime for any Keeper. *)
+
+val runtime_route : keeper_name:string -> (string, missing_runtime_route) result
+(** {!runtime_route_of_keeper_name} for a reader that shows why there is none.
+    While nothing is loaded every Keeper is [Runtime_not_loaded], one with an
+    assignment included. *)
+
+val missing_runtime_route_to_string : missing_runtime_route -> string
+(** What to tell a reader. While nothing is loaded, the reason the server gave
+    when it started. *)
+
 (** {1 Outcome <-> string} *)
 
 val proactive_cycle_outcome_to_string :

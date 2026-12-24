@@ -188,7 +188,7 @@ let make_rich_model ~lang ~cols ~rows =
       paused = false;
       keepalive_running = true;
       activation_mode = Wire_keepers_roster.Activation_autonomous;
-      runtime_id = "claude-opus-1";
+      runtime = Wire_keepers_roster.Runs_on "claude-opus-1";
       model_id = Some "claude-opus-4";
       current_task_id = Some "task-3898";
       context = Observed.known ~observed_at:now_mono (measured_context 0.48);
@@ -203,7 +203,7 @@ let make_rich_model ~lang ~cols ~rows =
       name = "code-reviewer";
       group = Some "Code Review Family";
       company = "Code Review Family";
-      runtime_id = "glm-5-3";
+      runtime = Wire_keepers_roster.Runs_on "glm-5-3";
     }
   in
   let fleet = Fleet_roster.apply_keepers ~observed_at:now_mono [ keeper_a; keeper_b ] m0.fleet in
@@ -1990,7 +1990,7 @@ let test_p1_7_fleet_health_counts_ssot () =
       paused;
       keepalive_running;
       activation_mode = Wire_keepers_roster.Activation_autonomous;
-      runtime_id = "sonnet";
+      runtime = Wire_keepers_roster.Runs_on "sonnet";
       model_id = Some "claude-sonnet-4";
       current_task_id = None;
       context = Observed.unreported;
@@ -2058,7 +2058,7 @@ let test_p1_5_infra_sandboxes_404_fallback_honesty () =
       paused = false;
       keepalive_running = (health <> Wire_keepers_roster.Keeper_offline);
       activation_mode = Wire_keepers_roster.Activation_autonomous;
-      runtime_id = "sonnet";
+      runtime = Wire_keepers_roster.Runs_on "sonnet";
       model_id = None;
       current_task_id = None;
       context = Observed.unreported;
@@ -2106,7 +2106,7 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
           paused = false;
           keepalive_running = true;
           activation_mode = Wire_keepers_roster.Activation_autonomous;
-          runtime_id = "sonnet";
+          runtime = Wire_keepers_roster.Runs_on "sonnet";
           model_id = None;
           current_task_id = None;
           context = Observed.unreported;

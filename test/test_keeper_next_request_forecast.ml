@@ -990,7 +990,13 @@ let test_the_json_carries_the_walk_and_each_place () =
      |> member "release_basis" |> to_string);
   let refused =
     Keeper_next_request_forecast.to_json
-      { forecast with walk = Error Keeper_walk_order.Assignment_missing; candidates = [] }
+      { forecast with
+        walk =
+          Error
+            (Keeper_next_request_forecast.Assignment_refused
+               Keeper_walk_order.Assignment_missing)
+      ; candidates = []
+      }
   in
   Alcotest.(check string) "a refused walk says why"
     "the assignment names neither an order nor a person's runtime"

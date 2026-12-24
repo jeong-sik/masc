@@ -31,8 +31,17 @@
       [docker run token:v1];
     - an object, a list, and a value that starts with [%], or with [-] or [.]
       when it has no quote sign;
+    - a value in a word that can name another before it, as in
+      ['A=a\npassword: run'];
+    - a text in [$'x'] that has another escape than [\n], [\t], [\\] and those of
+      the quote signs: [\x3e] is a [>];
     - a name behind [<<] or behind a [$(] in double quotes, when only its quote
-      sign says that a text starts there.
+      sign says that a text starts there, or when its quote signs are not one on
+      each side.
+
+    The name of a header that is itself such a value stays, and what is behind its
+    colon goes: in [token: Authorization: Basic x], {!Secret_patterns.redact_text}
+    finds [Basic x] by that name, also when it is the next argument.
 
     What this does not find is still a secret in view: a value like the ones
     above, a value given to a flag of another name ([-p x]), and a value that
@@ -41,7 +50,9 @@
     takes no value ([dropdb --password production]) or that is a value itself
     ([exec -a --password run], [eval '>' --password run]), and the second name of
     an [alias a=b token=run]. Nor does it know a program that takes one argument
-    and runs the next ([flock password: run]). *)
+    and runs the next ([flock password: run]). Behind a [$(] in double quotes the
+    quotes are not known, so a redirect can be missed:
+    [sudo -p > "$(a) " "password": run]. *)
 
 val redact_command : string -> string
 (** Replace, with [[REDACTED]], the value after a secret flag

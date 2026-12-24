@@ -115,6 +115,11 @@ val sensitive_header_names : string list
 (** Lowercase names of the HTTP headers whose value {!redact_text} masks. A name
     that ends in another comes before it. *)
 
+val find_header_name : string -> (int * int) option
+(** Where the first of {!sensitive_header_names} with its colon starts in the text,
+    and where the value behind it starts. {!redact_text} masks that value up to the
+    line end. *)
+
 val bearer_token_re : Re.re
 (** [Bearer <token>], on the reading of {!with_ascii_words}. The token holds at
     least one digit, so [Bearer token] in a sentence is no match. Group 1 is the

@@ -627,18 +627,23 @@ let has_any_secret text = Re.execp any_secret_re (with_ascii_words text)
    name and colon stay; the value is replaced. *)
 let horizontal_space = Re.rep (Re.set " \t")
 
-let sensitive_header =
+let sensitive_header_name =
   Re.seq
-    [ Re.group
-        (Re.seq
-           [ Re.bow
-           ; Re.no_case (Re.alt (List.map Re.str sensitive_header_names))
-           ; horizontal_space
-           ; Re.char ':'
-           ; horizontal_space
-           ])
-    ; Re.rep1 (Re.compl [ Re.set "\r\n" ])
+    [ Re.bow
+    ; Re.no_case (Re.alt (List.map Re.str sensitive_header_names))
+    ; horizontal_space
+    ; Re.char ':'
+    ; horizontal_space
     ]
+
+let sensitive_header =
+  Re.seq [ Re.group sensitive_header_name; Re.rep1 (Re.compl [ Re.set "\r\n" ]) ]
+
+let sensitive_header_name_re = Re.compile sensitive_header_name
+
+let find_header_name text =
+  Re.exec_opt sensitive_header_name_re (with_ascii_words text)
+  |> Option.map (fun found -> Re.Group.offset found 0)
 
 let sensitive_header_re = Re.compile sensitive_header
 

@@ -237,7 +237,7 @@ let callout db ~channel ?host ?since () =
   let batch passed =
     rows db ~extra:since_the_answer
       "a.channel = ? AND a.callout_guest IS NOT NULL \
-       ORDER BY a.updated_at DESC, r.rowid DESC, a.turn_index DESC LIMIT ? OFFSET ?"
+       ORDER BY a.updated_at DESC, r.rowid DESC, a.turn_index DESC, a.rowid DESC LIMIT ? OFFSET ?"
       [ Db.text channel; Db.number callouts_at_a_time; Db.number passed ]
       (fun kept row ->
          let* co_next_turn = Column.flag_at row after_the_columns in

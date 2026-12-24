@@ -641,7 +641,7 @@ async function fetchPulseKeeperCosts(
 ): Promise<Result<readonly PulseKeeperCostRow[], ApiError>> {
   const res = await fetchRelayQuery<PulseDataKeeperCostsQuery>(
     pulseDataKeeperCostsQuery,
-    { windowMinutes: KEEPER_COSTS_MAX_WINDOW_MINUTES },
+    { windowMinutes: COSTS_WINDOW_MINUTES },
     { signal },
   )
   if (!res.ok) return res
@@ -1190,9 +1190,8 @@ async function fetchPulseWorldMemory(
   return mapRelayPulseWorldMemory(res.value.worldMemory)
 }
 
-// Authoritative server bound: lib/dashboard/dashboard_http_keeper_feeds.ml:91
-// enforces `keeper_costs_max_window_minutes = 1440` (>1440 returns HTTP 400).
-export const KEEPER_COSTS_MAX_WINDOW_MINUTES = 1440
+/** The cost line covers the last day. */
+const COSTS_WINDOW_MINUTES = 24 * 60
 
 export const PULSE_CACHE_KEYS = {
   shell: 'pulse:shell',

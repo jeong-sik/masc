@@ -1,23 +1,16 @@
-// Tool_result.recorded_call_outcome; only for records that carry a tool call's
-// disposition or wire outcome (the tool-call log).
+/** How one recorded tool call ended, as the server judged it. The words are
+ *  those of Tool_result.recorded_call_outcome_to_string. */
 export type RecordedToolOutcome = 'succeeded' | 'failed' | 'deferred' | 'unsettled' | 'malformed'
 
-export function recordedToolOutcome(row: Record<string, unknown>): RecordedToolOutcome {
-  if (Object.hasOwn(row, 'disposition')) {
-    switch (row.disposition) {
-      case 'completed': return 'succeeded'
-      case 'failed': return 'failed'
-      case 'deferred': return 'deferred'
-      default: return 'malformed'
-    }
+/** A row without a readable outcome counts as malformed, never as success. */
+export function readRecordedToolOutcome(raw: unknown): RecordedToolOutcome {
+  switch (raw) {
+    case 'succeeded':
+    case 'failed':
+    case 'deferred':
+    case 'unsettled':
+      return raw
+    default:
+      return 'malformed'
   }
-  if (Object.hasOwn(row, 'wire_outcome')) {
-    switch (row.wire_outcome) {
-      case 'ok': return 'succeeded'
-      case 'error': return 'failed'
-      case 'unknown': return 'unsettled'
-      default: return 'malformed'
-    }
-  }
-  return 'unsettled'
 }

@@ -10,7 +10,7 @@ function event(provider: string, ts: number): TimelineRow {
     connections: [{ providerId: provider, providerLabel: provider, state: { kind: 'on' } }],
   }, [{
     keeper: 'studio', ts, tool: provider + '_inspect', record_kind: 'tool_call',
-    duration_ms: 1, wire_outcome: 'ok', input: null, output: null,
+    duration_ms: 1, outcome: 'succeeded', input: null, output: null,
   }])[0]!
 }
 

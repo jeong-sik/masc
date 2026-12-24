@@ -22,7 +22,7 @@ function makeCall(i: number, ts: number): KeeperToolCallEntry {
     record_kind: 'tool_call',
     execution_id: `exec-${i}`,
     duration_ms: 15,
-    wire_outcome: 'ok',
+    outcome: 'succeeded',
     input: { number: i },
     output: { ok: true },
   }

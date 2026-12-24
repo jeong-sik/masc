@@ -1584,7 +1584,7 @@ type memory_health_row_view =
   ; mhr_added : int
   ; mhr_removed : int
   ; mhr_snapshot_present : bool
-  ; mhr_age_bins : int list option
+  ; mhr_age_bins : Keeper_memory_age_bins.t option
   ; mhr_facts_by_hour : Keeper_memory_journal_outcome.facts_at_hour list
   ; mhr_changes_since_start : changes_since_start_view
   ; mhr_writer_kind : string
@@ -1690,19 +1690,7 @@ let decode_health_alert json =
 let decode_age_bins json =
   match assoc_member "age_bins" json with
   | None | Some `Null -> Ok None
-  | Some (`List xs) ->
-      let* bins =
-        Masc_result_list.map
-          (function
-            | `Int n -> Ok n
-            | `Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `List _
-            | `Assoc _ ->
-                Error "expected int in age_bins")
-          xs
-      in
-      Ok (Some bins)
-  | Some (`Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _) ->
-      Error "expected list or null for age_bins"
+  | Some bins -> Result.map Option.some (Keeper_memory_age_bins.of_json bins)
 
 let decode_facts_at_hour json =
   let* recorded_at = req_float "recorded_at" json in
@@ -1834,9 +1822,7 @@ let compute_standalone_row ~config ~now ~keepers_dir ~writer keeper_id :
   in
   let age_bins =
     Option.map
-      (fun timestamps ->
-        let counts = Keeper_memory_age_bins.of_first_seen ~now timestamps in
-        List.map (Keeper_memory_age_bins.count counts) Keeper_memory_age_bins.bins)
+      (Keeper_memory_age_bins.of_first_seen ~now)
       h.first_seen
   in
   let writer_val = writer keeper_id in
@@ -3772,7 +3758,12 @@ let make_fields (type ctx)
         ; Schema.field "ageBins"
             ~typ:(Schema.list (Schema.non_null Schema.int))
             ~args:Arg.[]
-            ~resolve:(fun _ (r : memory_health_row_view) -> r.mhr_age_bins)
+            ~resolve:(fun _ (r : memory_health_row_view) ->
+              Option.map
+                (fun counts ->
+                  List.map (Keeper_memory_age_bins.count counts)
+                    Keeper_memory_age_bins.bins)
+                r.mhr_age_bins)
         ; Schema.field "factsByHour"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null facts_at_hour_typ)))
             ~args:Arg.[]

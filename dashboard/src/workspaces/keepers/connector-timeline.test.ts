@@ -10,7 +10,7 @@ const session = makeSignedInSession({ role: 'admin', accountId: 'a', email: null
 const github: IdentityConnection = { providerId: 'github', providerLabel: 'GitHub', state: { kind: 'on' } }
 const source: TimelineSource = { name: 'art', ownership: { kind: 'operator' }, connections: [github] }
 const call = (ts: number, extra: Partial<KeeperToolCallEntry> = {}): KeeperToolCallEntry => ({
-  ts, keeper: 'art', tool: 'github_search_issues', record_kind: 'tool_call', duration_ms: 20, wire_outcome: 'ok',
+  ts, keeper: 'art', tool: 'github_search_issues', record_kind: 'tool_call', duration_ms: 20, outcome: 'succeeded',
   input: null, output: null, ...extra,
 })
 
@@ -70,8 +70,8 @@ describe('Workspace connector activity', () => {
 
   it('combines one call per record in order, retaining ties, unknown timestamps and unsucceeded calls', () => {
     const rows = connectorCalls(source, [
-      call(0), call(4, { execution_id: 'same', disposition: 'failed' }), call(5),
-      call(4, { execution_id: 'other', disposition: 'deferred' }), call(Number.MAX_VALUE),
+      call(0), call(4, { execution_id: 'same', outcome: 'failed' }), call(5),
+      call(4, { execution_id: 'other', outcome: 'deferred' }), call(Number.MAX_VALUE),
     ]).sort(newestFirst)
     expect(rows.map(row => row.entry.ts)).toEqual([5, 4, 4, 0, Number.MAX_VALUE])
     expect(rows.map(row => row.outcome)).toEqual(['succeeded', 'failed', 'deferred', 'succeeded', 'succeeded'])
@@ -239,7 +239,7 @@ describe('Workspace connector activity', () => {
   it('treats completion as a call outcome and uses the call timestamp in the viewer’s local calendar', () => {
     const day = new Date(2026, 11, 12, 0, 0, 0).getTime() / 1000
     const rows = connectorCalls(source, [
-      call(day - 1), call(day, { disposition: 'completed', wire_outcome: 'error' }), call(day + 51),
+      call(day - 1), call(day, { outcome: 'succeeded' }), call(day + 51),
       call(new Date(2026, 11, 13).getTime() / 1000),
     ])
     expect(filterCalls(rows, { from: '2026-12-12', to: '2026-12-12', outcome: 'succeeded' })

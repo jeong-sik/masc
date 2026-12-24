@@ -945,11 +945,11 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                     >
                       <div className="kp-card-head">
                         <span className="kp-roster-name">${tc.tool}</span>
-                        <span className="kp-pill" data-tone=${recordedToolOutcomeTone(tc)}>
+                        <span className="kp-pill" data-tone=${recordedToolOutcomeTone(tc.outcome)}>
                           ${Math.round(tc.duration_ms)}ms
                         </span>
                       </div>
-                      <span className="kp-roster-sub">${tc.disposition ?? tc.wire_outcome}</span>
+                      <span className="kp-roster-sub">${tc.outcome}</span>
                     </button>
                   `)}
           </div>

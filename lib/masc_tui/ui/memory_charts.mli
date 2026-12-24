@@ -1,14 +1,10 @@
-(** Pure 24-bin logarithmic Fact Age Ladder and Fact-Count Evolution charts
-    painting directly onto {!Masc_tui_term.Cell_grid.t}.
+(** The fact age ladder and the fact count trend, painted directly onto
+    {!Masc_tui_term.Cell_grid.t}.
 
-    Bin geometry matches the server SSOT ([Keeper_memory_age_bins], 24 bins
-    spanning [<1h] to [>=30d]):
-    - Bin [0] is the newest bucket; bin [23] is the oldest ([>=30d]).
-    - Canonical boundary bins: [1] ([1h]), [9] ([1d]), [17] ([7d]), [23] ([30d]).
-    - Rendered left-to-right from oldest ([30d]) to newest ([1h]) so time flows
-      in the same direction as the Braille {!draw_facts_trend} time series.
-    - Three semantic color tiers: [<1d] ([Status_active]), [1-7d] ([text_primary]),
-      and [>7d] ([text_muted]). *)
+    The ladder runs from the oldest facts on the left to the newest on the
+    right, as the trend does. Its bins, ticks and colours come from
+    {!Keeper_memory_age_bins}: one colour for facts younger than a day, one
+    for facts younger than a week and one for the rest. *)
 
 module Rect = Masc_tui_core.Rect
 module Say = Masc_tui_core.Say
@@ -17,43 +13,34 @@ module Cell_grid = Masc_tui_term.Cell_grid
 module Color = Masc_tui_term.Color
 module Presenter = Masc_tui_term.Presenter
 
-type edge =
-  | Edge_hour
-  | Edge_day
-  | Edge_week
-  | Edge_month
-
-val edge_bin : edge -> int
-(** Exact server bin index: [1], [9], [17], [23]. *)
-
 type age_tier =
-  | Tier_within_day   (** Bins [0..8] ([< 1d]). *)
-  | Tier_within_week  (** Bins [9..16] ([1-7d]). *)
-  | Tier_past_week    (** Bins [17..23] ([> 7d]). *)
+  | Tier_within_day
+  | Tier_within_week
+  | Tier_past_week
 
 val equal_age_tier : age_tier -> age_tier -> bool
 
 type ladder_cell = {
   count : int;
   tier : age_tier;
-  newest_bin : int;
-  oldest_bin : int;
 }
 
-val merge_of_width : int -> int option
-(** Responsive cell merging:
-    - [width >= 24] -> [Some 1] (24 cells)
-    - [12 <= width < 24] -> [Some 2] (12 cells)
-    - [6 <= width < 12] -> [Some 4] (6 cells)
-    - [width < 6] -> [None] (skip ladder, show summary counts only). *)
+(** How many neighbouring bins one cell of the ladder adds up. *)
+type merge =
+  | Each_bin
+  | Pairs
+  | Fours
 
-val fold_bins : merge:int -> int array -> (ladder_cell list, string) result
-(** Fold a 24-element [age_bins] array into [24 / merge] cells ordered
-    oldest-left to newest-right. Each merged cell sums its constituent bins and
-    inherits the {!age_tier} of its newest bin. *)
+val merge_of_width : int -> merge option
+(** The least merging whose cells fit in the width, or [None] when even
+    {!Fours} does not fit and only the counts are shown. *)
 
-val tier_counts : int array -> (int * int * int, string) result
-(** Return [(within_day, within_week, past_week)] totals across the 24 bins. *)
+val fold_bins : merge:merge -> Keeper_memory_age_bins.t -> ladder_cell list
+(** The cells, oldest first. A cell adds up its bins and takes the
+    {!age_tier} of its newest one. *)
+
+val tier_counts : Keeper_memory_age_bins.t -> int * int * int
+(** The facts within a day, within a week and older. *)
 
 val level_glyph : unicode:bool -> count:int -> max_count:int -> string
 (** Map a bin count onto a single-cell vertical bar glyph (["·"] for [0],
@@ -62,9 +49,6 @@ val level_glyph : unicode:bool -> count:int -> max_count:int -> string
 val tick_header : width:int -> string
 (** Build an exact [width]-column tick header placing ["30d"], ["7d"], ["1d"],
     and ["1h"] at their merged column boundaries without overlap. *)
-
-val aggregate_fleet_age_bins : int array list -> int array option
-(** Element-wise sum of valid 24-bin arrays across the fleet ([None] when empty). *)
 
 val draw_age_ladder :
   Cell_grid.t ->
@@ -75,9 +59,9 @@ val draw_age_ladder :
   ?bg:Color.t ->
   ?title:string ->
   ?observed_derived:(int * int) ->
-  int array option ->
+  Keeper_memory_age_bins.t option ->
   int
-(** Paint the 24-bin Age Ladder (title/summary + tick header + colored bars +
+(** Paint the age ladder (title/summary + tick header + colored bars +
     tier counts / optional Observed/Derived split) into [rect] and return rows
     consumed. Renders a calm Tier-4 italic notice when [age_bins] is [None]. *)
 

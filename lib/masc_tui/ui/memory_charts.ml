@@ -10,25 +10,12 @@ module Color = Masc_tui_term.Color
 module Grapheme = Masc_tui_term.Grapheme
 module Presenter = Masc_tui_term.Presenter
 
-let bin_count = 24
+module Age = Keeper_memory_age_bins
 
-type edge =
-  | Edge_hour
-  | Edge_day
-  | Edge_week
-  | Edge_month
-
-let edge_bin = function
-  | Edge_hour -> 1
-  | Edge_day -> 9
-  | Edge_week -> 17
-  | Edge_month -> 23
-
-let edge_label = function
-  | Edge_hour -> "1h"
-  | Edge_day -> "1d"
-  | Edge_week -> "7d"
-  | Edge_month -> "30d"
+let edge_label edge =
+  match Age.edge_span edge with
+  | Age.Hours n -> Printf.sprintf "%dh" n
+  | Age.Days n -> Printf.sprintf "%dd" n
 
 type age_tier =
   | Tier_within_day
@@ -42,81 +29,54 @@ let age_tier_rank = function
 
 let equal_age_tier a b = Int.equal (age_tier_rank a) (age_tier_rank b)
 
+let is_younger_than edge bin = Age.index bin < Age.index (Age.edge_bin edge)
+
 let tier_of_bin bin =
-  if bin <= 8 then Tier_within_day
-  else if bin <= 16 then Tier_within_week
+  if is_younger_than Age.Day bin then Tier_within_day
+  else if is_younger_than Age.Week bin then Tier_within_week
   else Tier_past_week
 
 type ladder_cell = {
   count : int;
   tier : age_tier;
-  newest_bin : int;
-  oldest_bin : int;
 }
 
+type merge =
+  | Each_bin
+  | Pairs
+  | Fours
+
+let bins_per_cell = function Each_bin -> 1 | Pairs -> 2 | Fours -> 4
+let cell_count merge = Age.bin_count / bins_per_cell merge
+
 let merge_of_width width =
-  if width >= 24 then Some 1
-  else if width >= 12 then Some 2
-  else if width >= 6 then Some 4
-  else None
+  List.find_opt (fun merge -> width >= cell_count merge) [ Each_bin; Pairs; Fours ]
 
-let validate_bins bins =
-  if Array.length bins <> bin_count then
-    Error
-      (Printf.sprintf "expected %d age bins, got %d" bin_count
-         (Array.length bins))
-  else
-    let rec check i =
-      if i >= bin_count then Ok ()
-      else if bins.(i) < 0 then
-        Error (Printf.sprintf "age_bins.(%d) must be >= 0, got %d" i bins.(i))
-      else check (i + 1)
-    in
-    check 0
+let fold_bins ~merge counts =
+  let size = bins_per_cell merge in
+  (* Newest first, so the cell's first bin is its newest and consing leaves
+     the oldest cell on the left. *)
+  let rec cells acc = function
+    | [] -> acc
+    | newest :: _ as bins ->
+        let count =
+          List.fold_left
+            (fun sum bin -> sum + Age.count counts bin)
+            0 (List.take size bins)
+        in
+        cells ({ count; tier = tier_of_bin newest } :: acc) (List.drop size bins)
+  in
+  cells [] Age.bins
 
-let fold_bins ~merge bins =
-  match validate_bins bins with
-  | Error _ as err -> err
-  | Ok () -> (
-      match merge with
-      | 1 | 2 | 4 ->
-          let n_cells = bin_count / merge in
-          let cells =
-            List.init n_cells (fun cell_idx ->
-                (* Oldest on left (bin 23), newest on right (bin 0). *)
-                let oldest_bin = bin_count - 1 - (cell_idx * merge) in
-                let newest_bin = oldest_bin - merge + 1 in
-                let sum = ref 0 in
-                for b = newest_bin to oldest_bin do
-                  sum := !sum + bins.(b)
-                done;
-                {
-                  count = !sum;
-                  tier = tier_of_bin newest_bin;
-                  newest_bin;
-                  oldest_bin;
-                })
-          in
-          Ok cells
-      | other ->
-          Error
-            (Printf.sprintf "invalid merge factor %d (expected 1, 2, or 4)"
-               other))
-
-let tier_counts bins =
-  match validate_bins bins with
-  | Error _ as err -> err
-  | Ok () ->
-      let within_day = ref 0 in
-      let within_week = ref 0 in
-      let past_week = ref 0 in
-      for b = 0 to bin_count - 1 do
-        match tier_of_bin b with
-        | Tier_within_day -> within_day := !within_day + bins.(b)
-        | Tier_within_week -> within_week := !within_week + bins.(b)
-        | Tier_past_week -> past_week := !past_week + bins.(b)
-      done;
-      Ok (!within_day, !within_week, !past_week)
+let tier_counts counts =
+  let sum tier =
+    List.fold_left
+      (fun sum bin ->
+        if equal_age_tier tier (tier_of_bin bin) then sum + Age.count counts bin
+        else sum)
+      0 Age.bins
+  in
+  (sum Tier_within_day, sum Tier_within_week, sum Tier_past_week)
 
 let unicode_levels = [| "▁"; "▂"; "▃"; "▄"; "▅"; "▆"; "▇"; "█" |]
 let ascii_levels = [| "."; ":"; "-"; "="; "+"; "*"; "#"; "@" |]
@@ -140,10 +100,10 @@ let tick_header ~width =
     match merge_of_width width with
     | None -> Bytes.to_string buf
     | Some merge ->
-        let n_cells = bin_count / merge in
+        let n_cells = cell_count merge in
         let col_of_edge e =
-          let b = edge_bin e in
-          let cell_idx = (bin_count - 1 - b) / merge in
+          let from_oldest = Age.bin_count - 1 - Age.index (Age.edge_bin e) in
+          let cell_idx = from_oldest / bins_per_cell merge in
           Int.max 0 (Int.min (n_cells - 1) cell_idx)
         in
         (* Place labels right-to-left prioritizing newest/canonical markers,
@@ -173,27 +133,8 @@ let tick_header ~width =
             end
           end
         in
-        List.iter try_place [ Edge_hour; Edge_day; Edge_week; Edge_month ];
+        List.iter try_place Age.edges;
         Bytes.to_string buf
-
-let aggregate_fleet_age_bins bin_list =
-  let valid =
-    List.filter
-      (fun arr ->
-        match validate_bins arr with Ok () -> true | Error _ -> false)
-      bin_list
-  in
-  match valid with
-  | [] -> None
-  | rows ->
-      let acc = Array.make bin_count 0 in
-      List.iter
-        (fun arr ->
-          for i = 0 to bin_count - 1 do
-            acc.(i) <- acc.(i) + arr.(i)
-          done)
-        rows;
-      Some acc
 
 let style_of_age_tier ~bg ~(theme : Theme.t) = function
   | Tier_within_day -> Typography.status ~bg theme Theme.Status_active
@@ -220,7 +161,7 @@ let draw_age_ladder grid ~(rect : Rect.t) ~(theme : Theme.t)
       | Some s -> s
       | None ->
           Say.resolve lang
-            (Say.make ~ko:"기억 연령 분포 (24-bin)" ~en:"Fact Age Ladder (24-bin)")
+            (Say.make ~ko:"기억 연령 분포" ~en:"Fact Age Ladder")
     in
     match age_bins_opt with
     | None ->
@@ -243,137 +184,123 @@ let draw_age_ladder grid ~(rect : Rect.t) ~(theme : Theme.t)
           incr y
         end;
         !y - rect.y
-    | Some bins -> (
-        match tier_counts bins with
-        | Error _ ->
-            if !y < bottom then begin
-              ignore
-                (put_clipped ~clip:rect grid ~x:rect.x ~y:!y ~max_w:rect.w
-                   ~style:(Typography.whisper ~bg theme)
-                   (Say.resolve lang
-                      (Say.make ~ko:"연령 분포 형식 오류"
-                         ~en:"Invalid age distribution")));
-              incr y
-            end;
-            !y - rect.y
-        | Ok (within_day, within_week, past_week) ->
-            let total = within_day + within_week + past_week in
-            let header_right =
-              match observed_derived with
-              | Some (obs, drv) ->
-                  Printf.sprintf "%d (%s %d · %s %d)" total
-                    (Say.resolve lang (Say.make ~ko:"관측" ~en:"obs"))
-                    obs
-                    (Say.resolve lang (Say.make ~ko:"유도" ~en:"drv"))
-                    drv
-              | None ->
-                  Printf.sprintf "%d %s" total
-                    (Say.resolve lang (Say.make ~ko:"사실" ~en:"facts"))
+    | Some bins ->
+        let within_day, within_week, past_week = tier_counts bins in
+        let total = within_day + within_week + past_week in
+        let header_right =
+          match observed_derived with
+          | Some (obs, drv) ->
+              Printf.sprintf "%d (%s %d · %s %d)" total
+                (Say.resolve lang (Say.make ~ko:"관측" ~en:"obs"))
+                obs
+                (Say.resolve lang (Say.make ~ko:"유도" ~en:"drv"))
+                drv
+          | None ->
+              Printf.sprintf "%d %s" total
+                (Say.resolve lang (Say.make ~ko:"사실" ~en:"facts"))
+        in
+        if !y < bottom then begin
+          let rw = Grapheme.display_width header_right in
+          let left_w =
+            if rw + 2 < rect.w then rect.w - rw - 2 else rect.w
+          in
+          ignore
+            (put_clipped ~clip:rect grid ~x:rect.x ~y:!y ~max_w:left_w
+               ~style:(Typography.structure ~bg ~bold:true theme)
+               title_str);
+          if rw + 2 < rect.w then
+            ignore
+              (put_clipped ~clip:rect grid ~x:(Rect.right rect - rw) ~y:!y
+                 ~max_w:rw ~style:(Typography.whisper ~bg ~italic:false theme)
+                 header_right);
+          incr y
+        end;
+        let ladder_w = Int.min Age.bin_count rect.w in
+        (match merge_of_width ladder_w with
+        | Some merge ->
+            let cells = fold_bins ~merge bins in
+            let cell_count = List.length cells in
+            let max_c =
+              List.fold_left
+                (fun acc (c : ladder_cell) -> Int.max acc c.count)
+                0 cells
             in
-            if !y < bottom then begin
-              let rw = Grapheme.display_width header_right in
-              let left_w =
-                if rw + 2 < rect.w then rect.w - rw - 2 else rect.w
-              in
+            (* Tick header row when we have room for >= 3 rows *)
+            if !y + 1 < bottom then begin
+              let ticks = tick_header ~width:cell_count in
               ignore
-                (put_clipped ~clip:rect grid ~x:rect.x ~y:!y ~max_w:left_w
-                   ~style:(Typography.structure ~bg ~bold:true theme)
-                   title_str);
-              if rw + 2 < rect.w then
-                ignore
-                  (put_clipped ~clip:rect grid ~x:(Rect.right rect - rw) ~y:!y
-                     ~max_w:rw ~style:(Typography.whisper ~bg ~italic:false theme)
-                     header_right);
+                (put_clipped ~clip:rect grid ~x:rect.x ~y:!y
+                   ~max_w:cell_count
+                   ~style:(Typography.whisper ~bg ~italic:false theme)
+                   ticks);
               incr y
             end;
-            let ladder_w = Int.min 24 rect.w in
-            (match merge_of_width ladder_w with
-            | Some merge -> (
-                match fold_bins ~merge bins with
-                | Ok cells ->
-                    let cell_count = List.length cells in
-                    let max_c =
-                      List.fold_left
-                        (fun acc (c : ladder_cell) -> Int.max acc c.count)
-                        0 cells
-                    in
-                    (* Tick header row when we have room for >= 3 rows *)
-                    if !y + 1 < bottom then begin
-                      let ticks = tick_header ~width:cell_count in
-                      ignore
-                        (put_clipped ~clip:rect grid ~x:rect.x ~y:!y
-                           ~max_w:cell_count
-                           ~style:(Typography.whisper ~bg ~italic:false theme)
-                           ticks);
-                      incr y
-                    end;
-                    if !y < bottom then begin
-                      List.iteri
-                        (fun i (cell : ladder_cell) ->
-                          let g =
-                            level_glyph ~unicode ~count:cell.count
-                              ~max_count:max_c
-                          in
-                          let st =
-                            if cell.count <= 0 then
-                              Typography.whisper ~bg ~italic:false theme
-                            else style_of_age_tier ~bg ~theme cell.tier
-                          in
-                          ignore
-                            (Cell_grid.put_text ~clip:rect grid
-                               ~x:(rect.x + i) ~y:!y ~style:st g))
-                        cells;
-                      (* Inline tier counts to the right when space permits *)
-                      let summary =
-                        Printf.sprintf "  <1d:%d · 1-7d:%d · >7d:%d" within_day
-                          within_week past_week
-                      in
-                      let rem_w = rect.w - cell_count in
-                      if rem_w >= 14 then
-                        ignore
-                          (put_clipped ~clip:rect grid
-                             ~x:(rect.x + cell_count) ~y:!y ~max_w:rem_w
-                             ~style:(Typography.whisper ~bg ~italic:false theme)
-                             summary);
-                      incr y
-                    end;
-                    (* Dedicated summary row if inline summary didn't fit *)
-                    if rect.w - cell_count < 14 && !y < bottom then begin
-                      let cx = ref rect.x in
-                      let right_e = Rect.right rect in
-                      let put_seg st s =
-                        let adv =
-                          put_clipped ~clip:rect grid ~x:!cx ~y:!y
-                            ~max_w:(Int.max 0 (right_e - !cx))
-                            ~style:st s
-                        in
-                        cx := !cx + adv
-                      in
-                      let dot = Typography.whisper ~bg ~italic:false theme in
-                      put_seg (style_of_age_tier ~bg ~theme Tier_within_day)
-                        (Printf.sprintf "<1d:%d" within_day);
-                      put_seg dot " · ";
-                      put_seg (style_of_age_tier ~bg ~theme Tier_within_week)
-                        (Printf.sprintf "1-7d:%d" within_week);
-                      put_seg dot " · ";
-                      put_seg (style_of_age_tier ~bg ~theme Tier_past_week)
-                        (Printf.sprintf ">7d:%d" past_week);
-                      incr y
-                    end
-                | Error _ -> ())
-            | None ->
-                if !y < bottom then begin
-                  let s =
-                    Printf.sprintf "<1d:%d 1-7d:%d >7d:%d" within_day within_week
-                      past_week
+            if !y < bottom then begin
+              List.iteri
+                (fun i (cell : ladder_cell) ->
+                  let g =
+                    level_glyph ~unicode ~count:cell.count
+                      ~max_count:max_c
+                  in
+                  let st =
+                    if cell.count <= 0 then
+                      Typography.whisper ~bg ~italic:false theme
+                    else style_of_age_tier ~bg ~theme cell.tier
                   in
                   ignore
-                    (put_clipped ~clip:rect grid ~x:rect.x ~y:!y ~max_w:rect.w
-                       ~style:(Typography.whisper ~bg ~italic:false theme)
-                       s);
-                  incr y
-                end);
-            !y - rect.y)
+                    (Cell_grid.put_text ~clip:rect grid
+                       ~x:(rect.x + i) ~y:!y ~style:st g))
+                cells;
+              (* Inline tier counts to the right when space permits *)
+              let summary =
+                Printf.sprintf "  <1d:%d · 1-7d:%d · >7d:%d" within_day
+                  within_week past_week
+              in
+              let rem_w = rect.w - cell_count in
+              if rem_w >= 14 then
+                ignore
+                  (put_clipped ~clip:rect grid
+                     ~x:(rect.x + cell_count) ~y:!y ~max_w:rem_w
+                     ~style:(Typography.whisper ~bg ~italic:false theme)
+                     summary);
+              incr y
+            end;
+            (* Dedicated summary row if inline summary didn't fit *)
+            if rect.w - cell_count < 14 && !y < bottom then begin
+              let cx = ref rect.x in
+              let right_e = Rect.right rect in
+              let put_seg st s =
+                let adv =
+                  put_clipped ~clip:rect grid ~x:!cx ~y:!y
+                    ~max_w:(Int.max 0 (right_e - !cx))
+                    ~style:st s
+                in
+                cx := !cx + adv
+              in
+              let dot = Typography.whisper ~bg ~italic:false theme in
+              put_seg (style_of_age_tier ~bg ~theme Tier_within_day)
+                (Printf.sprintf "<1d:%d" within_day);
+              put_seg dot " · ";
+              put_seg (style_of_age_tier ~bg ~theme Tier_within_week)
+                (Printf.sprintf "1-7d:%d" within_week);
+              put_seg dot " · ";
+              put_seg (style_of_age_tier ~bg ~theme Tier_past_week)
+                (Printf.sprintf ">7d:%d" past_week);
+              incr y
+            end
+        | None ->
+            if !y < bottom then begin
+              let s =
+                Printf.sprintf "<1d:%d 1-7d:%d >7d:%d" within_day within_week
+                  past_week
+              in
+              ignore
+                (put_clipped ~clip:rect grid ~x:rect.x ~y:!y ~max_w:rect.w
+                   ~style:(Typography.whisper ~bg ~italic:false theme)
+                   s);
+              incr y
+            end);
+        !y - rect.y
 
 let choose_time_window points =
   match points with

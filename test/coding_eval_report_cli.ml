@@ -65,6 +65,11 @@ let () =
     (match Coding_eval_case.load_case ~dir with
      | Ok case -> print_endline (Yojson.Safe.to_string (Coding_eval_case.worker_request_json case))
      | Error reason -> prerr_endline ("coding eval worker request: " ^ reason); exit 1)
+  | [_; "docker-workspace"; base_path; keeper_name] ->
+    print_endline
+      (Filename.concat
+         base_path
+         (Filename.concat (Playground_paths.docker_bundle_root keeper_name) "workspace"))
   | [_; "memory-snapshot"; trace; timestamp] -> seed trace timestamp None
   | [_; "memory-snapshot"; trace; timestamp; previous] -> seed trace timestamp (Some previous)
   | _ -> report ()

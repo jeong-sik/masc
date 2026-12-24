@@ -28,7 +28,7 @@ type keeper_memory_health_row = {
   added : int;
   removed : int;
   snapshot_present : bool;
-  age_bins : int array option;
+  age_bins : Keeper_memory_age_bins.t option;
   facts_by_hour : (float * int) list;
   librarian_failures : int;
   vision_ingest_errors : int;

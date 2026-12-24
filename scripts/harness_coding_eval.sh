@@ -700,7 +700,7 @@ run_coding_episode() {
   fi
 
   local keeper_name="coding-eval-${run_id}"
-  workspace="${TARGET_DIR}/.masc/playground/docker/${keeper_name}/workspace"
+  workspace="$("${CLI_EXE}" docker-workspace "${TARGET_DIR}" "${keeper_name}")"
   local workspace_prepared=false
   # Effectful tools (Execute/Edit/Write) are operator-gated by default, and an
   # eval run has no operator: every call sat in elicitation until its ~180s

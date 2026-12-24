@@ -261,7 +261,7 @@ describe('Google Workspace reads', () => {
       keeper: 'jeongsik-docs',
       tool: 'googledrive_get_file_metadata',
       duration_ms: 42,
-      wire_outcome: 'ok',
+      outcome: 'succeeded',
       input: {},
       output: '',
     }

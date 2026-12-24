@@ -1911,7 +1911,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       keeper: 'code-reviewer-sister',
       tool: 'publish_artifact',
       duration_ms: 1,
-      wire_outcome: 'ok',
+      outcome: 'succeeded',
       input: null,
       output: source,
     }
@@ -1932,14 +1932,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       keeper: 'code-reviewer-sister',
       tool: 'masc_keeper_delegate_status',
       duration_ms: 12,
-      wire_outcome: 'ok',
+      outcome: 'succeeded',
       input: { operation_id: 'delegated-request' },
       output: { state: 'queued' },
     }
     const view = render(html`<${KeeperToolCallInspector} keeperName=${entry.keeper} ownership=${{ kind: 'operator' }} entry=${entry} />`)
     const labels = [...view.getByTestId('tool-call-inspector-meta').querySelectorAll('.kp-pill')]
       .map((label) => label.textContent?.trim())
-    expect(labels).toEqual(['masc_keeper_delegate_status', 'ok', '12ms'])
+    expect(labels).toEqual(['masc_keeper_delegate_status', 'succeeded', '12ms'])
   })
 
   it('preserves literal tool output and honors stored Markdown in history and live events', async () => {
@@ -4166,7 +4166,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         })
       }
       if (url.includes('/tool-calls')) {
-        return json({ keeper: 'code-reviewer-sister', count: 1, health: 'ok', entries: [{ ts: 100, record_kind: 'tool_call', keeper: 'code-reviewer-sister', tool: 'rg', duration_ms: 18, wire_outcome: 'ok', disposition: 'completed', input: {}, output: {} }] })
+        return json({ keeper: 'code-reviewer-sister', count: 1, health: 'ok', entries: [{ ts: 100, record_kind: 'tool_call', keeper: 'code-reviewer-sister', tool: 'rg', duration_ms: 18, outcome: 'succeeded', input: {}, output: {} }] })
       }
       if (url.includes('/tool-stats')) {
         return json({ keeper: 'code-reviewer-sister', window_hours: 24, total_entries: 1, tools: [{ name: 'rg', call_count: 1, success_count: 1, failure_count: 0, avg_duration_ms: 18, p95_duration_ms: 18 }] })
@@ -4555,7 +4555,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       })
       if (url.includes('/tool-calls')) return Response.json({
         health: 'coverage_gap', stale_reason: 'IO row was dropped', coverage_gaps: [{ stale_reason: 'IO row was dropped' }],
-        count: Number(withRows), entries: withRows ? [{ ts: 1, tool: 'retained-call', wire_outcome: 'ok' }] : [],
+        count: Number(withRows), entries: withRows ? [{ ts: 1, tool: 'retained-call', outcome: 'succeeded' }] : [],
       })
       return Response.json({}, { status: 404 })
     })
@@ -6191,10 +6191,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await mainPromise
 
     // 6. Tool outcome tone classification matches recordedToolOutcome SSOT
-    expect(recordedToolOutcomeTone({ wire_outcome: 'error' })).toBe('bad')
-    expect(recordedToolOutcomeTone({ wire_outcome: 'unknown' })).toBe('warn')
-    expect(recordedToolOutcomeTone({ disposition: 'deferred', wire_outcome: 'ok' })).toBe('warn')
-    expect(recordedToolOutcomeTone({ disposition: 'completed', wire_outcome: 'ok' })).toBe('ok')
+    expect(recordedToolOutcomeTone('failed')).toBe('bad')
+    expect(recordedToolOutcomeTone('unsettled')).toBe('warn')
+    expect(recordedToolOutcomeTone('deferred')).toBe('warn')
+    expect(recordedToolOutcomeTone('succeeded')).toBe('ok')
   })
 
   it('reconciles pre-acceptance main-turn transport drop against /chat/events and converges to Cut_recovered when server persisted it', async () => {

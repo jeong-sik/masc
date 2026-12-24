@@ -154,6 +154,8 @@ let test_old_edit_and_peer_identity () =
         (Yojson.Safe.to_string (original |> member key))
         (Yojson.Safe.to_string (entry |> member key)))
       [ "keeper"; "execution_id"; "input"; "output"; "file_change_evidence"; "artifact_refs" ];
+    Alcotest.(check string) "the server judges the outcome" "succeeded"
+      (entry |> member "outcome" |> to_string);
     let peer_status, peer = get state (target "peer" opaque) in
     Alcotest.(check int) "peer exact execution HTTP status" 200 peer_status;
     Alcotest.(check string) "peer row stays scoped" "peer output"

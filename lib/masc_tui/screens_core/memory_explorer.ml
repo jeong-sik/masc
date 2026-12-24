@@ -1747,7 +1747,7 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                          (retrieval_unavailable lang));
                     incr y
                 | Some _ | None -> ());
-                (* Fleet-aggregated 24-bin Age Ladder when fleet health is loaded *)
+                (* The age ladder of the whole fleet when its health is loaded *)
                 (match Observed.to_option k.keeper_memory_health with
                 | Some fleet when bottom - !y >= 10 ->
                     (match Memory_age_summary.fleet fleet.keepers with
@@ -1759,8 +1759,7 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                           Memory_charts.draw_age_ladder grid ~rect:ladder_r
                             ~theme ~caps:default_caps ~lang ~bg
                             ~title:
-                              (say lang ~ko:"함대 기억 연령 분포 (24-bin)"
-                                 ~en:"Fleet Fact Age Ladder (24-bin)")
+                              (say lang ~ko:"함대 기억 연령 분포" ~en:"Fleet Fact Age Ladder")
                             ~observed_derived (Some bins)
                         in
                         y := !y + used

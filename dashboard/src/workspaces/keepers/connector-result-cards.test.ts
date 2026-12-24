@@ -21,7 +21,7 @@ const search = {
 function inspect(tool: string, output: unknown, overrides: Partial<KeeperToolCallEntry> = {}) {
   const entry: KeeperToolCallEntry = {
     keeper: 'studio', ts: 1, record_kind: 'tool_call', tool, duration_ms: 20,
-    wire_outcome: 'ok', disposition: 'completed', input: {}, output, ...overrides,
+    outcome: 'succeeded', input: {}, output, ...overrides,
   }
   return render(html`<${KeeperToolCallInspector} keeperName="studio" ownership=${{ kind: 'operator' }} entry=${entry} />`)
 }
@@ -424,8 +424,8 @@ describe('Connected service results in tool details', () => {
       inspect(tool, [search, search].map(item => JSON.stringify(item)).join('\n')),
       inspect(tool, JSON.stringify(search) + '\n{"results":'),
       inspect(tool, search, { truncated_to: 100 }),
-      inspect(tool, search, { disposition: 'failed' }),
-      inspect(tool, search, { disposition: 'deferred' }),
+      inspect(tool, search, { outcome: 'failed' }),
+      inspect(tool, search, { outcome: 'deferred' }),
     ]) {
       expect(view.container.querySelector('.connector-results')).toBeNull()
       expect(view.container.querySelector('[data-testid="tool-call-inspector-output"]')).toBeTruthy()

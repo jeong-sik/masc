@@ -3,7 +3,7 @@ import type { TimelinePeriod } from './connector-call-window'
 import { accountNameProblem } from '../../lib/oauth-account'
 import type { TimelineDecision } from './connector-decision-model'
 import { canAccessAdmin, type AuthSession } from '../../core/auth'
-import { recordedToolOutcome, type RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
+import type { RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
 import { canAccessKeeperPrivateContent } from './keeper-access'
 import type { IdentityConnection } from './keeper-identity-connections'
 import { argumentScopes, callScopes, connectionAccountScope, receiptScopes, type ActivityScope } from './connector-timeline-scope'
@@ -277,14 +277,12 @@ export function connectorCalls(source: TimelineSource, entries: readonly KeeperT
     const { known, args, operation, unregistered } = toolProjection(connection.providerId, entry.tool, remote, entry.input)
     const time = new Date(entry.ts * 1000)
     const instant = entry.ts > 0 && Number.isFinite(time.getTime()) ? time : null
-    const outcome = recordedToolOutcome(entry.disposition === undefined
-      ? { wire_outcome: entry.wire_outcome } : { disposition: entry.disposition })
     const scopes = callScopes(connection.providerId, entry, args)
     rows.push({
       flow: 'tool',
       id: JSON.stringify([source.name, entry.execution_id, entry.tool, entry.ts, index]),
       entry, source, connection, operation, operationKey: known?.key ?? (entry.hasMcpView && entry.execution_id && unregistered
-        ? entry.tool : undefined), outcome, instant,
+        ? entry.tool : undefined), outcome: entry.outcome, instant,
       day: instant ? calendarDay(instant) : '',
       scopes, search: normalizeActivity([entry.keeper, entry.tool, connection.providerLabel, operation, known?.key, known?.method,
         ...scopes.map(s => s.label)].join(' ')),

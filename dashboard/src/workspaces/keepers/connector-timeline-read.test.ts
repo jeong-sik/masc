@@ -198,7 +198,7 @@ describe('Progressive connector reads', () => {
     })
     const wanted = connectorCalls(sources[1]!, [{
       ts: 1, keeper: 'audio', tool: 'slack_search_messages', record_kind: 'tool_call',
-      wire_outcome: 'ok', execution_id: 'same', input: null, output: null, duration_ms: 2,
+      outcome: 'succeeded', execution_id: 'same', input: null, output: null, duration_ms: 2,
     }])
     const old = reader.read('art', 'same', 16384, scope.signal)
     const audio = reader.read('audio', 'same', 16384, scope.signal)

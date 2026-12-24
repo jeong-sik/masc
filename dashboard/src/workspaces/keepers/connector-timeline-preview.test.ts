@@ -14,7 +14,7 @@ import { viewportWidth } from '../../shell/shell-state'
 function openRow(output: unknown, execution = 'first', tool = 'github_get_pr_info') {
   const entry = {
     record_kind: 'tool_call', keeper: 'demo', tool, ts: 1, duration_ms: 1,
-    wire_outcome: 'ok', input: null, output, execution_id: execution,
+    outcome: 'succeeded', input: null, output, execution_id: execution,
   }
   return render(html`<${KeeperToolCallInspector} entry=${entry} keeperName="demo"
     ownership=${{ kind: 'operator' }} timelineRead=${timelinePageReader(new AbortController().signal).read} />`)
@@ -72,7 +72,7 @@ describe('Timeline output provenance', () => {
       connections: [{ providerId: 'github', providerLabel: 'GitHub', state: { kind: 'on' } }] }
     const rows = connectorCalls(source, Array.from({ length: 6 }, (_, i) => ({
       ts: 10 - i, record_kind: 'tool_call', keeper: 'demo', tool: 'github_get_pr_info', execution_id: 'rev' + i,
-      duration_ms: 25, wire_outcome: 'ok', input: null, output: null,
+      duration_ms: 25, outcome: 'succeeded', input: null, output: null,
     })))
     const scope = new AbortController()
     const active = new Map<string, AbortSignal>()
@@ -219,7 +219,7 @@ describe('Timeline output provenance', () => {
     vi.stubGlobal('fetch', read)
     const entry = {
       record_kind: 'tool_call', keeper: 'demo', tool: 'github_get_pr_info', ts: 1, duration_ms: 1,
-      wire_outcome: 'ok', input: null, output: null, execution_id: 'first',
+      outcome: 'succeeded', input: null, output: null, execution_id: 'first',
     }
     const view = render(html`<${KeeperToolCallInspector} entry=${entry} keeperName="demo"
       ownership=${{ kind: 'person', ownerAccountId: 'acct-owner' }} />`)
@@ -271,7 +271,7 @@ describe('Timeline output provenance', () => {
     })
     const entry = {
       record_kind: 'tool_call', keeper: 'demo', tool: 'gmail_label_thread', ts: 1, duration_ms: 1,
-      wire_outcome: 'ok', input: { threadId: 'thread-7', labelIds: ['Label_5', 'INBOX'], auth: { token: 'tok-1234567890abcdef' } },
+      outcome: 'succeeded', input: { threadId: 'thread-7', labelIds: ['Label_5', 'INBOX'], auth: { token: 'tok-1234567890abcdef' } },
       output: '{}', execution_id: 'first',
     }
     const view = render(html`<${KeeperToolCallInspector} entry=${entry} keeperName="demo"
@@ -296,7 +296,7 @@ describe('Timeline output provenance', () => {
     })
     const entry = {
       record_kind: 'tool_call', keeper: 'demo', tool: 'studio_open_table', ts: 1, duration_ms: 1,
-      wire_outcome: 'ok', input: { table: 'orders' }, output: '{}', execution_id: 'first',
+      outcome: 'succeeded', input: { table: 'orders' }, output: '{}', execution_id: 'first',
     }
     const view = render(html`<${KeeperToolCallInspector} entry=${entry} keeperName="demo"
       ownership=${{ kind: 'operator' }} timelineRead=${timelinePageReader(new AbortController().signal).read} />`)

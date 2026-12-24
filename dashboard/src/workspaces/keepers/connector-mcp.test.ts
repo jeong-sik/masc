@@ -19,7 +19,7 @@ const lookup = (output: unknown) => connectorResult(tool, JSON.stringify(output)
 function inspect(output: unknown, fields: Partial<KeeperToolCallEntry> = {}) {
   const entry: KeeperToolCallEntry = {
     keeper: 'studio', ts: 1, record_kind: 'tool_call', tool, duration_ms: 20,
-    wire_outcome: 'ok', disposition: 'completed', input: { cloudId: site }, output, ...fields,
+    outcome: 'succeeded', input: { cloudId: site }, output, ...fields,
   }
   return render(html`<${KeeperToolCallInspector} keeperName="studio" ownership=${{ kind: 'operator' }} entry=${entry} />`)
 }
@@ -51,7 +51,7 @@ describe('Recorded MCP tool results', () => {
       [JSON.stringify(result), {}],
       [{ content: [{ ...block, annotations: { audience: ['assistant'] } }] }, {}],
       [result, { truncated_to: 12 }],
-      [result, { disposition: 'failed' }],
+      [result, { outcome: 'failed' }],
     ] as const) {
       const skipped = inspect(output, { ...call, ...fields })
       expect(skipped.queryByRole('button', { name: '나란히 보기' })).toBeNull()

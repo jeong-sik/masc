@@ -148,6 +148,15 @@ val submitted_evidence_item_fields :
 val submitted_evidence_item_to_yojson : submitted_evidence_item -> Yojson.Safe.t
 val submitted_evidence_item_of_yojson :
   Yojson.Safe.t -> (submitted_evidence_item, string) result
+
+val submitted_evidence_blob_of_yojson :
+  Yojson.Safe.t -> (Tool_output.artifact_ref option, string) result
+(** The blob an item names, for the scan that decides which blobs are still
+    referenced. [Error] is an [artifact_body] item that does not decode: it
+    names a blob, and which one is unknown. An item of any other kind names
+    none, so one that does not decode is [Ok None] too. A record an older build
+    wrote can hold such an item. *)
+
 val submitted_evidence_item_metadata_to_yojson :
   submitted_evidence_item -> Yojson.Safe.t
 

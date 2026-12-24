@@ -887,6 +887,24 @@ let submitted_evidence_item_of_yojson = function
          "submitted evidence snapshot item must be an object, got %s"
          (Json_util.excerpt value))
 
+let submitted_evidence_blob_of_yojson json =
+  match submitted_evidence_item_of_yojson json with
+  | Ok (Evidence_artifact_body { blob; _ }) -> Ok (Some blob)
+  | Ok
+      ( Evidence_collaboration _
+      | Evidence_check _
+      | Evidence_note _
+      | Evidence_artifact _
+      | Evidence_invalid_reference
+      | Evidence_artifact_unreadable _
+      | Evidence_artifact_binary _ ) -> Ok None
+  | Error detail ->
+    (match json with
+     | `Assoc fields when List.assoc_opt "kind" fields = Some (`String "artifact_body") ->
+       Error detail
+     | _ -> Ok None)
+;;
+
 let request_header_of_yojson = function
   | `Assoc fields ->
       let required_field key =

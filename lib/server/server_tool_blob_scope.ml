@@ -402,20 +402,6 @@ let scope =
          && List.assoc_opt "schema" fields
             = Some (`String Keeper_official_client_context_codec.schema))
   ; submitted_evidence_blob_of_yojson =
-      (fun json ->
-         (match Workspace_verification_store.submitted_evidence_item_of_yojson json with
-          | Ok item ->
-            (match item with
-             | Workspace_verification_store.Evidence_artifact_body { blob; _ } ->
-               Some blob
-             | Evidence_collaboration _
-             | Evidence_check _
-             | Evidence_note _
-             | Evidence_artifact _
-             | Evidence_invalid_reference
-             | Evidence_artifact_unreadable _
-             | Evidence_artifact_binary _ ->
-               None)
-          | Error _ -> None))
+      Workspace_verification_store.submitted_evidence_blob_of_yojson
   }
 ;;

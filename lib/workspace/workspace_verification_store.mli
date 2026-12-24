@@ -396,5 +396,7 @@ val submitted_evidence_item_fields :
 
 val submitted_evidence_item_to_yojson : submitted_evidence_item -> Yojson.Safe.t
 val submitted_evidence_item_of_yojson : Yojson.Safe.t -> (submitted_evidence_item, string) result
+val submitted_evidence_blob_of_yojson :
+  Yojson.Safe.t -> (Tool_output.artifact_ref option, string) result
 
 val submitted_evidence_item_metadata_to_yojson : submitted_evidence_item -> Yojson.Safe.t

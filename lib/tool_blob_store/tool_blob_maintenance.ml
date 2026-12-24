@@ -422,7 +422,7 @@ type reference_scan_context =
   ; record_kind_is_receipt : string -> bool
   ; official_envelope_recognizer : (string * Yojson.Safe.t) list -> bool
   ; submitted_evidence_blob_of_yojson :
-      Yojson.Safe.t -> Tool_output.artifact_ref option
+      Yojson.Safe.t -> (Tool_output.artifact_ref option, string) result
   }
 
 (* The default context recognizes no receipt kinds, no official envelopes,
@@ -435,7 +435,7 @@ let durable_context =
   ; official = Other_value
   ; record_kind_is_receipt = (fun _ -> false)
   ; official_envelope_recognizer = (fun _ -> false)
-  ; submitted_evidence_blob_of_yojson = (fun _ -> None)
+  ; submitted_evidence_blob_of_yojson = (fun _ -> Ok None)
   }
 ;;
 
@@ -959,10 +959,14 @@ let request_record_bodies ~submitted_evidence_blob_of_yojson json =
        (match List.assoc_opt "submitted_evidence" output with
         | None -> Ok []
         | Some (`List items) ->
-          Ok
-            (List.filter_map
-               (fun item -> submitted_evidence_blob_of_yojson item)
-               items)
+          let open Result.Syntax in
+          List.fold_left
+            (fun bodies item ->
+               let* bodies = bodies in
+               let* body = submitted_evidence_blob_of_yojson item in
+               Ok (Option.to_list body @ bodies))
+            (Ok [])
+            items
         | Some _ -> Error "submitted_evidence is not a list")
      | Some _ -> Error "output is not an object")
   | `List _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ ->
@@ -1174,7 +1178,7 @@ type scope =
   ; record_kind_is_receipt : string -> bool
   ; official_envelope_recognizer : (string * Yojson.Safe.t) list -> bool
   ; submitted_evidence_blob_of_yojson :
-      Yojson.Safe.t -> Tool_output.artifact_ref option
+      Yojson.Safe.t -> (Tool_output.artifact_ref option, string) result
   }
 
 (* Where blob references live, as data. Every durable consumer writes under

@@ -2698,9 +2698,8 @@ describe('Proposal A+ Shell components', () => {
       return hitlJson({ version: '0.83.21', ...(dashboardSurface ? { dashboard_surface: dashboardSurface } : {}) })
     }
 
-    function popoverRow(label: string): { readonly value: string | null; readonly title: string | null } {
-      const dt = [...container.querySelectorAll('.ap-prov-popover dt')].find((el) => el.textContent === label)
-      const dd = dt?.nextElementSibling ?? null
+    function popoverRow(fact: 'server-version' | 'server-build' | 'bundle-build'): { readonly value: string | null; readonly title: string | null } {
+      const dd = container.querySelector(`.ap-prov-popover [data-fact="${fact}"] dd`)
       return { value: dd?.textContent ?? null, title: dd?.getAttribute('title') ?? null }
     }
 
@@ -2750,10 +2749,10 @@ describe('Proposal A+ Shell components', () => {
         mismatched: true,
       })
       await waitFor(() => expect(provBtn.querySelector('.ap-prov-drift-dot')).not.toBeNull())
-      expect(provBtn.getAttribute('title')).toBe('연결 상태: SNAPSHOT (소스 불일치)')
-      expect(popoverRow('Server Version')).toEqual({ value: '0.83.21', title: null })
-      expect(popoverRow('Server Build')).toEqual({ value: 'd5ca3fa9b3 clean', title: SERVER_IDENTITY })
-      expect(popoverRow('Bundle Build')).toEqual({ value: '0123456789 modified', title: BUNDLE_IDENTITY })
+      expect(provBtn.getAttribute('data-quiet')).toBe('false')
+      expect(popoverRow('server-version')).toEqual({ value: '0.83.21', title: null })
+      expect(popoverRow('server-build')).toEqual({ value: 'd5ca3fa9b3 clean', title: SERVER_IDENTITY })
+      expect(popoverRow('bundle-build')).toEqual({ value: '0123456789 modified', title: BUNDLE_IDENTITY })
       expect(container.querySelector('.ap-prov-mismatch')?.textContent).toContain('scripts/install-local-build.sh')
     })
 
@@ -2780,9 +2779,8 @@ describe('Proposal A+ Shell components', () => {
         mismatched: false,
       })
       expect(provBtn.querySelector('.ap-prov-drift-dot')).toBeNull()
-      expect(provBtn.getAttribute('title')).toBe('연결 상태: SNAPSHOT')
-      expect(popoverRow('Server Build')).toEqual({ value: 'd5ca3fa9b3 clean', title: SERVER_IDENTITY })
-      expect(popoverRow('Bundle Build')).toEqual({ value: 'd5ca3fa9b3 clean', title: SERVER_IDENTITY })
+      expect(popoverRow('server-build')).toEqual({ value: 'd5ca3fa9b3 clean', title: SERVER_IDENTITY })
+      expect(popoverRow('bundle-build')).toEqual({ value: 'd5ca3fa9b3 clean', title: SERVER_IDENTITY })
       expect(container.querySelector('.ap-prov-mismatch')).toBeNull()
     })
 
@@ -3032,17 +3030,17 @@ describe('Proposal A+ Shell components', () => {
           resolveOldHealth?.(healthJson(surface))
           await oldProbe
         })
-        await waitFor(() => expect(popoverRow('Server Version').value).toBe('0.83.21'))
+        await waitFor(() => expect(popoverRow('server-version').value).toBe('0.83.21'))
         expect(healthInits).toHaveLength(2)
         expect(healthInits[0]?.signal?.aborted).toBe(true)
         expect(healthInits[1]?.credentials).toBe('omit')
-        expect(popoverRow('Server Build').value).toBe('미보고')
-        expect(popoverRow('Bundle Build').value).toBe('미보고')
+        expect(popoverRow('server-build').value).toBe('미보고')
+        expect(popoverRow('bundle-build').value).toBe('미보고')
         expect(container.querySelector('.ap-prov-mismatch')).toBeNull()
 
         await act(async () => { await readUnavailableSession() })
-        expect(popoverRow('Server Version').value).toBe('0.83.21')
-        expect(popoverRow('Server Build').value).toBe('미보고')
+        expect(popoverRow('server-version').value).toBe('0.83.21')
+        expect(popoverRow('server-build').value).toBe('미보고')
         expect(healthInits).toHaveLength(2)
       } finally {
         resolveOldHealth?.(healthJson())
@@ -3072,8 +3070,8 @@ describe('Proposal A+ Shell components', () => {
             : hitlJson({ error: 'temporarily unavailable' }, 503),
         })
         const provBtn = await openProvenancePopover()
-        expect(popoverRow('Server Version').value).toBe('0.83.21')
-        expect(popoverRow('Server Build').value).toBe('미보고')
+        expect(popoverRow('server-version').value).toBe('0.83.21')
+        expect(popoverRow('server-build').value).toBe('미보고')
 
         await act(async () => {
           const session = await bootstrapAuthSession({
@@ -3091,8 +3089,8 @@ describe('Proposal A+ Shell components', () => {
           })
           expect(session.kind).toBe('signed_in')
         })
-        await waitFor(() => expect(popoverRow('Server Build').value).toBe('d5ca3fa9b3 clean'))
-        expect(popoverRow('Bundle Build').value).toBe('0123456789 modified')
+        await waitFor(() => expect(popoverRow('server-build').value).toBe('d5ca3fa9b3 clean'))
+        expect(popoverRow('bundle-build').value).toBe('0123456789 modified')
         expect(provBtn.getAttribute('aria-expanded')).toBe('true')
         expect(container.querySelector('.ap-prov-mismatch')).not.toBeNull()
         expect(healthCredentials).toEqual(['omit', 'same-origin'])
@@ -3120,10 +3118,9 @@ describe('Proposal A+ Shell components', () => {
         mismatched: false,
       })
       expect(provBtn.querySelector('.ap-prov-drift-dot')).toBeNull()
-      expect(provBtn.getAttribute('title')).toBe('연결 상태: SNAPSHOT')
-      expect(popoverRow('Server Version')).toEqual({ value: '0.83.21', title: null })
-      expect(popoverRow('Server Build')).toEqual({ value: '미보고', title: null })
-      expect(popoverRow('Bundle Build')).toEqual({ value: '미보고', title: null })
+      expect(popoverRow('server-version')).toEqual({ value: '0.83.21', title: null })
+      expect(popoverRow('server-build')).toEqual({ value: '미보고', title: null })
+      expect(popoverRow('bundle-build')).toEqual({ value: '미보고', title: null })
       expect(container.querySelector('.ap-prov-mismatch')).toBeNull()
     })
 

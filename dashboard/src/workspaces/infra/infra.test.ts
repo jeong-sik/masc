@@ -1,6 +1,6 @@
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
-import { act, render } from '@testing-library/react'
+import { act, fireEvent, render } from '@testing-library/react'
 import { renderInShell } from '../../test-support/relay-shell'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -947,6 +947,22 @@ describe('workspaces/infra', () => {
     expect(notices()).toEqual(beforeSync)
   })
 
+  it('keeps the open form and what is typed in it when a refresh fails', async () => {
+    let fails = false
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (isReposGql(String(input))) return fails ? jsonResponse({ error: 'server restarting' }, 503) : gqlReposResponse([])
+      return isPullsGql(String(input)) ? gqlPullsResponse() : jsonResponse({})
+    }) as typeof fetch
+    const view = render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
+    const nameBox = () => container.querySelector<HTMLInputElement>('.rp-form input')
+    await vi.waitFor(() => expect(nameBox()).not.toBeNull())
+    fireEvent.input(nameBox()!, { target: { value: 'draft-name' } })
+    fails = true
+    fireEvent.click(view.getByRole('button', { name: /새로고침/ }))
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
+    expect(nameBox()?.value).toBe('draft-name')
+  })
+
   it('reports repository access failure instead of an empty registration list', async () => {
     globalThis.fetch = vi.fn(async () => jsonResponse({ error: 'repository access denied' }, 403)) as typeof fetch
     render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
@@ -1745,7 +1761,7 @@ describe('workspaces/infra', () => {
     render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
     const scanBtn = await vi.waitFor(() => {
       const btn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-        .find((b) => b.textContent?.trim() === '작업공간에서 찾아 등록')
+        .find((b) => b.textContent?.includes('찾아 등록'))
       expect(btn).toBeTruthy()
       return btn!
     })

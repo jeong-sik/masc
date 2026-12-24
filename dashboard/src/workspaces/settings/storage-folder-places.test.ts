@@ -115,7 +115,7 @@ describe('The places a shared folder can be connected in, and disconnecting one'
       return reply({ registerSharedStoragePreset: 'REGISTERED' })
     }
     const view = render(html`<${SharedStoragePanel} />`)
-    const quick = within(await view.findByRole('region', { name: '폴더 연결' }))
+    const quick = within(await view.findByTestId('storage-places'))
     expect(quick.getByText('iCloud Drive')).toBeTruthy()
     expect(quick.getByText('team@example.com')).toBeTruthy()
     expect(quick.getByText('로컬 공용 폴더')).toBeTruthy()
@@ -128,7 +128,7 @@ describe('The places a shared folder can be connected in, and disconnecting one'
       variables: { presetId: 'icloud', name: 'icloud', subfolder: null },
     }])
     expect(server.tokens).toEqual(['csrf-test-token'])
-    expect(quick.getByText('연결됨')).toBeTruthy()
+    expect(quick.getByRole('button', { name: /하위 폴더 연결$/ })).toBeTruthy()
     expect(view.getByRole('article', { name: 'icloud' })).toBeTruthy()
   })
 
@@ -275,20 +275,20 @@ describe('The places a shared folder can be connected in, and disconnecting one'
 
     const keeperView = render(html`<${SharedStoragePanel} keeper="composer" />`)
     await keeperView.findByText(localPreset.targetPath)
-    expect(keeperView.queryByRole('region', { name: '폴더 연결' })).toBeNull()
+    expect(keeperView.queryByTestId('storage-places')).toBeNull()
     expect(keeperView.queryByRole('button', { name: 'shared 연결 해제' })).toBeNull()
     keeperView.unmount()
 
     const addonView = render(html`<${SharedStoragePanel} addon=${{ installationId: 'review', workerRevision: 'w1' }} />`)
     await addonView.findByText(localPreset.targetPath)
-    expect(addonView.queryByRole('region', { name: '폴더 연결' })).toBeNull()
+    expect(addonView.queryByTestId('storage-places')).toBeNull()
     expect(addonView.queryByRole('button', { name: 'shared 연결 해제' })).toBeNull()
     addonView.unmount()
 
     authSession.value = makeSignedInSession({ contentAccess: 'shared_read_only' })
     const roView = render(html`<${SharedStoragePanel} />`)
     await roView.findByText(localPreset.targetPath)
-    expect(roView.queryByRole('region', { name: '폴더 연결' })).toBeNull()
+    expect(roView.queryByTestId('storage-places')).toBeNull()
     expect(roView.queryByRole('button', { name: 'shared 연결 해제' })).toBeNull()
     expect(await registerPresetFolder({ presetId: 'local', name: 'shared', expectedPath: localPreset.targetPath })).toBeNull()
     expect(await removeSharedFolder({ storage: 'shared', expectedRevision: 'rev-1' })).toBeNull()
@@ -337,7 +337,7 @@ describe('The places a shared folder can be connected in, and disconnecting one'
     }
     const view = render(html`<${SharedStoragePanel} />`)
     fireEvent.click(await view.findByRole('button', { name: 'Google Drive (team@example.com) 연결' }))
-    const places = within(view.getByRole('region', { name: '폴더 연결' }))
+    const places = within(view.getByTestId('storage-places'))
     expect((await places.findByRole('alert')).textContent?.trim()).not.toBe('')
     expect(places.queryByText('team@example.com')).toBeNull()
   })
@@ -345,13 +345,13 @@ describe('The places a shared folder can be connected in, and disconnecting one'
   it('names the desktop apps the server has not found, once its list is in', async () => {
     vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
     const waiting = render(html`<${SharedStoragePanel} />`)
-    expect(within(await waiting.findByRole('region', { name: '폴더 연결' })).queryByText(/데스크톱 앱/)).toBeNull()
+    expect(within(await waiting.findByTestId('storage-places')).queryByText(/데스크톱 앱/)).toBeNull()
     waiting.unmount()
     resourceCache.clearAll()
 
     setupHost([], [icloudPreset, gdrivePreset])
     const view = render(html`<${SharedStoragePanel} />`)
-    const places = within(await view.findByRole('region', { name: '폴더 연결' }))
+    const places = within(await view.findByTestId('storage-places'))
     expect(await places.findByText('Dropbox · OneDrive')).toBeTruthy()
     expect(places.getByText(/데스크톱 앱/).textContent).not.toContain('Linux')
   })
@@ -417,7 +417,7 @@ describe('The places a shared folder can be connected in, and disconnecting one'
       return reply({ registerSharedStoragePreset: 'REGISTERED' })
     }
     const view = render(html`<${SharedStoragePanel} />`)
-    const quick = within(await view.findByRole('region', { name: '폴더 연결' }))
+    const quick = within(await view.findByTestId('storage-places'))
     expect(quick.getByText('외장 드라이브')).toBeTruthy()
     expect(quick.getByText('Studio SSD')).toBeTruthy()
     expect(quick.getByText('XDG')).toBeTruthy()
@@ -427,7 +427,7 @@ describe('The places a shared folder can be connected in, and disconnecting one'
       op: 'register',
       variables: { presetId: externalPreset.presetId, name: 'external', subfolder: null },
     }])
-    expect(quick.getByText('연결됨')).toBeTruthy()
+    expect(quick.getByRole('button', { name: /하위 폴더 연결$/ })).toBeTruthy()
   })
 
   it.each([false, true])('checks an unverified external registration even when directoryExists is %s', async exists => {
@@ -447,13 +447,12 @@ describe('The places a shared folder can be connected in, and disconnecting one'
       return reply({ registerSharedStoragePreset: 'REGISTERED' })
     }
     const view = render(html`<${SharedStoragePanel} />`)
-    const quick = within(await view.findByRole('region', { name: '폴더 연결' }))
+    const quick = within(await view.findByTestId('storage-places'))
     fireEvent.click(quick.getByRole('button', { name: '외장 드라이브 (Studio SSD) 연결' }))
     const folder = within(await view.findByRole('article', { name: 'external' }))
     expect(folder.getByText('경로 확인 필요')).toBeTruthy()
     expect(folder.getByRole('button', { name: 'external 연결 해제' })).toBeTruthy()
     expect(quick.queryByRole('button', { name: /하위 폴더 연결$/ })).toBeNull()
-    expect(quick.queryByText('연결됨')).toBeNull()
     expect(quick.getByText('경로 확인 필요 · external')).toBeTruthy()
     expect(view.queryByText(/external 공유 폴더를 연결했습니다/)).toBeNull()
     expect((await view.findByRole('alert')).textContent).toContain('경로')
@@ -462,9 +461,8 @@ describe('The places a shared folder can be connected in, and disconnecting one'
     server.folders = [{ ...server.folders[0]!, directoryVerified: true }]
     server.presets = [{ ...server.presets[0]!, directoryExists: true }]
     fireEvent.click(view.getByRole('button', { name: '새로고침' }))
-    expect(await quick.findByText('연결됨')).toBeTruthy()
+    expect(await quick.findByRole('button', { name: /하위 폴더 연결$/ })).toBeTruthy()
     expect(view.queryByRole('alert')).toBeNull()
-    expect(quick.getByRole('button', { name: /하위 폴더 연결$/ })).toBeTruthy()
     expect(server.writes).toHaveLength(1)
   })
 })

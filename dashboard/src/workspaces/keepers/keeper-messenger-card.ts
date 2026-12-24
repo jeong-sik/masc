@@ -1,8 +1,9 @@
 /**
- * Keeper Config → 메신저 연결 카드.
+ * Keeper Config → 메신저 카드.
  *
  * Shows which chat connectors (Slack, Discord, Telegram, iMessage) route team
- * conversations directly to this Keeper, reusing the shared
+ * conversations directly to this Keeper. For an Admin the Keeper's own Slack
+ * bot stands here with its form in place of the Slack row. Reuses the shared
  * `KeeperChannelBindingsQuery` resource cache (`useKeeperChannelBindings`) so
  * no duplicate network request is issued when the Keepers workspace is open.
  */
@@ -29,6 +30,8 @@ import './keeper-config-sections.css'
 
 export interface KeeperMessengerCardProps {
   readonly keeperName: string
+  /** The Keeper's own Slack bot, for the person who may change it. It takes the place of the Slack row. */
+  readonly slackBot?: ReactElement | null
 }
 
 function describeChannelBinding(ch: KeeperChannel): string {
@@ -43,7 +46,7 @@ function describeChannelBinding(ch: KeeperChannel): string {
   return parts.length > 0 ? parts.join(' · ') : '채팅방 연결됨'
 }
 
-export function KeeperMessengerCard({ keeperName }: KeeperMessengerCardProps): ReactElement {
+export function KeeperMessengerCard({ keeperName, slackBot = null }: KeeperMessengerCardProps): ReactElement {
   const session = authSession.value
   const canRead = canAccessMemberWorkspace(session)
   const canAdmin = canAccessAdmin(session)
@@ -51,6 +54,7 @@ export function KeeperMessengerCard({ keeperName }: KeeperMessengerCardProps): R
 
   const read = readKeeperChannelBindings()
   const channels = channelsOf(read, keeperName)
+  const rows = slackBot === null ? channels : channels.filter((channel) => channel.ownApp !== true)
   const failure = channelBindingsFailure(read)
   const unreadConnectors = read.kind === 'value' ? read.data.unread : []
 
@@ -97,9 +101,9 @@ export function KeeperMessengerCard({ keeperName }: KeeperMessengerCardProps): R
   })()
 
   return html`
-    <section className="kp-card" aria-label="메신저 연결" data-testid="keeper-messenger-card">
+    <section className="kp-card" aria-label="메신저" data-testid="keeper-messenger-card">
       <div className="kp-card-head">
-        <h3>메신저 연결</h3>
+        <h3>메신저</h3>
         <div className="kp-pill-row">
           ${headerPill}
           ${canRead && html`<a className="btn-ghost btn-sm" href=${allConnectorsHref}>${openScreenLabel(ROUTE.settingsConnectors)} →</a>`}
@@ -129,6 +133,8 @@ export function KeeperMessengerCard({ keeperName }: KeeperMessengerCardProps): R
               </div>
             `}
 
+            ${slackBot}
+
             ${read.kind === 'loading' && html`
               <div className="kp-empty" role="status" data-testid="keeper-messenger-loading">
                 메신저 연결 확인 중…
@@ -141,9 +147,9 @@ export function KeeperMessengerCard({ keeperName }: KeeperMessengerCardProps): R
               </div>
             `}
 
-            ${read.kind === 'value' && channels.length > 0 && html`
+            ${rows.length > 0 && html`
               <div data-testid="keeper-messenger-list">
-                ${channels.map((ch) => {
+                ${rows.map((ch) => {
                   return html`
                     <div
                       key=${ch.connectorId}
@@ -180,11 +186,13 @@ export function KeeperMessengerCard({ keeperName }: KeeperMessengerCardProps): R
               </div>
             `}
 
-            ${read.kind === 'value' && channels.length === 0 && unreadConnectors.length === 0 && html`
+            ${read.kind === 'value' && rows.length === 0 && unreadConnectors.length === 0 && html`
               <p className="kp-roster-sub kp-wrap-text" data-testid="keeper-messenger-empty">
-                ${canAdmin
-                  ? '연결된 메신저가 없습니다. 메신저와 대화방은 외부 연결에서 잇습니다.'
-                  : '연결된 메신저가 없습니다. 메신저와 대화방은 관리자가 잇습니다.'}
+                ${slackBot !== null
+                  ? 'Discord · Telegram · iMessage 대화방은 외부 연결에서 잇습니다.'
+                  : canAdmin
+                    ? '연결된 메신저가 없습니다. 메신저와 대화방은 외부 연결에서 잇습니다.'
+                    : '연결된 메신저가 없습니다. 메신저와 대화방은 관리자가 잇습니다.'}
               </p>
             `}
           `}

@@ -1,7 +1,7 @@
 /**
  * A Keeper's Slack in the order it is set up: its own bot, then who may talk to it through that bot.
  *
- * The bot is Admin data, so only an Admin sees its card. The people belong to whoever may change the Keeper.
+ * The bot is Admin data, so only an Admin sees it. The people belong to whoever may change the Keeper.
  */
 
 import { authSession, canAccessAdmin } from '../../core/auth'
@@ -11,7 +11,14 @@ import { keeperSlackApp, useKeeperSlackConnector } from './keeper-slack-bot-read
 import { KeeperSlackBotSection } from './keeper-slack-bot-section'
 import { SlackGuestsCard } from './slack-guests-card'
 
-interface KeeperSlackCardsProps {
+function useKeeperSlackBot(keeperName: string): 'has-bot' | 'no-bot' | 'unknown' {
+  const read = useKeeperSlackConnector()
+  if (read.kind !== 'value') return 'unknown'
+  if (keeperSlackApp(read.data, keeperName) !== null) return 'has-bot'
+  return everySlackAppListed(read.data) ? 'no-bot' : 'unknown'
+}
+
+interface KeeperSlackBotProps {
   readonly keeperName: string
   /** The person may change who talks to the Keeper. */
   readonly canManagePeople: boolean
@@ -19,17 +26,29 @@ interface KeeperSlackCardsProps {
   readonly routeSection: string | undefined
 }
 
-export function KeeperSlackCards({ keeperName, canManagePeople, routeSection }: KeeperSlackCardsProps) {
-  const read = useKeeperSlackConnector()
-  const app = read.kind === 'value' ? keeperSlackApp(read.data, keeperName) : null
-  const noBot = read.kind === 'value' && everySlackAppListed(read.data) && app === null
+/** The Keeper's own bot, for an Admin. It draws no card of its own. */
+export function KeeperSlackBot({ keeperName, canManagePeople, routeSection }: KeeperSlackBotProps) {
+  const bot = useKeeperSlackBot(keeperName)
+  return html`
+    <div data-testid="keeper-slack-bot-card">
+      <${KeeperSlackBotSection} key=${keeperName} keeperName=${keeperName} routeSection=${routeSection} />
+      ${bot === 'has-bot' && !canManagePeople && html`<p className="kp-roster-sub">주인 등록과 초대는 이 Keeper의 소유자가 합니다.</p>`}
+    </div>
+  `
+}
+
+/** Who may talk to the Keeper in Slack, for the person who may change it. */
+export function KeeperSlackPeople({ keeperName }: { readonly keeperName: string }) {
+  const bot = useKeeperSlackBot(keeperName)
+  return html`<${SlackGuestsCard} key=${`slack-guests-${keeperName}`} keeperName=${keeperName} noBot=${bot === 'no-bot'} />`
+}
+
+/** Both, for a Keeper whose page has no messenger card to hold the bot. */
+export function KeeperSlackCards(props: KeeperSlackBotProps) {
   return html`
     ${canAccessAdmin(authSession.value) && html`
-      <section className="kp-card" aria-label="Slack 전용 봇" data-testid="keeper-slack-bot-card">
-        <${KeeperSlackBotSection} key=${keeperName} keeperName=${keeperName} routeSection=${routeSection} />
-        ${app !== null && !canManagePeople && html`<p className="kp-roster-sub">주인 등록과 초대는 이 Keeper의 소유자가 합니다.</p>`}
-      </section>
+      <section className="kp-card" aria-label="Slack 전용 봇"><${KeeperSlackBot} ...${props} /></section>
     `}
-    ${canManagePeople && html`<${SlackGuestsCard} key=${`slack-guests-${keeperName}`} keeperName=${keeperName} noBot=${noBot} />`}
+    ${props.canManagePeople && html`<${KeeperSlackPeople} keeperName=${props.keeperName} />`}
   `
 }

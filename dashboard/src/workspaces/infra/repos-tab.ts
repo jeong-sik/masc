@@ -286,6 +286,11 @@ export function ReposTab({ title, onInspect }: ReposTabProps) {
     }
   }
 
+  // The first repository is what the page is for, so its form stands open. A read that fails later leaves it, with
+  // what is typed in it, until a read lists a repository.
+  const [none, setNone] = useState(false)
+  const listsNone = reposObs.kind === 'value' ? repos.length === 0 : none
+  if (listsNone !== none) setNone(listsNone)
   const readKeys = [
     REPOS_KEY,
     PULLS_KEY,
@@ -313,16 +318,19 @@ export function ReposTab({ title, onInspect }: ReposTabProps) {
           <${RefreshButton} onRefresh=${refreshAll} />
           ${admin && html`
             <button type="button" className="btn-ghost" disabled=${scanning} onClick=${() => void handleScan()}>
-              ${scanning ? '찾는 중…' : '작업공간에서 찾아 등록'}
+              ${scanning ? '찾는 중…' : '작업공간에서 모두 찾아 등록'}
             </button>
-            <button type="button" className=${showAddForm ? 'btn-ghost' : 'btn-primary'} aria-expanded=${showAddForm} onClick=${() => setShowAddForm((v) => !v)}>
-              ${showAddForm ? '추가 취소' : '저장소 추가'}
-            </button>
+            ${!none && html`
+              <button type="button" className=${showAddForm ? 'btn-ghost' : 'btn-primary'} aria-expanded=${showAddForm} onClick=${() => setShowAddForm((v) => !v)}>
+                ${showAddForm ? '추가 취소' : '저장소 추가'}
+              </button>
+            `}
           `}
         </div>
       </header>
 
-      ${admin && showAddForm && html`<${RepoAddForm} onAdded=${(name: string) => void handleAdded(name)} />`}
+      ${reposObs.kind === 'value' && none && html`<div className="rp-empty">등록된 저장소가 없습니다.</div>`}
+      ${admin && (none || showAddForm) && html`<${RepoAddForm} onAdded=${(name: string) => void handleAdded(name)} />`}
 
       ${reposObs.kind === 'loading' && html`<${WaitLine} what="저장소 목록" />`}
       ${reposObs.kind === 'failed' && html`
@@ -330,9 +338,6 @@ export function ReposTab({ title, onInspect }: ReposTabProps) {
       `}
       ${(reposObs.kind === 'absent' || reposObs.kind === 'unreported') && html`
         <div className="rp-empty">서버가 저장소 목록을 보내지 않았습니다.</div>
-      `}
-      ${reposObs.kind === 'value' && repos.length === 0 && html`
-        <div className="rp-empty">등록된 저장소가 없습니다.</div>
       `}
 
       ${repos.length > 0 && html`

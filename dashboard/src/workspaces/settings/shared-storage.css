@@ -143,12 +143,6 @@
   font-size: var(--fs-12);
 }
 
-.storage-guide {
-  padding-top: var(--sp-3);
-  border-top: 1px solid var(--line-1);
-}
-
-.storage-guide summary { cursor: pointer; }
 .storage-guide p,
 .storage-example { margin-top: var(--sp-2); }
 
@@ -182,7 +176,7 @@
   margin-top: 0;
 }
 
-.storage-place > [role] {
+.storage-place > [role]:not(:empty) {
   margin-top: var(--sp-2);
 }
 

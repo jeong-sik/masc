@@ -1,4 +1,4 @@
-// Reusable Step 3 trigger policy editor paired side-by-side with live Slack/Discord previews.
+// The last step of a messenger, when it answers: a trigger policy editor paired side-by-side with live Slack/Discord previews.
 // Writes `<connector>.trigger_policy` via setRuntimeParam (immediate hot-apply + .masc/runtime_params.json persistence).
 
 import { useEffect, useId, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
@@ -222,7 +222,20 @@ export function ConnectorPolicyEditor({
       onSubmit=${(ev: SyntheticEvent) => void handleSave(ev)}
     >
       <div className="conn-block-title">
-        <h3>3. 언제 답하나</h3>
+        <h3>${connector === 'slack' ? '2' : '3'}. 언제 답하나</h3>
+        ${canAdmin && html`
+          <div className="conn-row-actions">
+            <span className="conn-muted">${connector === 'slack' ? '저장하면 모든 Slack 봇에 바로 적용됩니다.' : '저장하면 바로 적용됩니다.'}</span>
+            <button
+              type="submit"
+              className="btn-primary btn-sm"
+              data-testid="connector-policy-save-btn"
+              disabled=${saving || !isDirty || invalidDiscordId}
+            >
+              ${saving ? '저장 중…' : '저장'}
+            </button>
+          </div>
+        `}
       </div>
 
       ${invalidStoredUser && html`
@@ -299,20 +312,7 @@ export function ConnectorPolicyEditor({
         <div role="alert" className="ap-error" data-testid="connector-policy-error">${error}</div>
       `}
 
-      ${canAdmin
-        ? html`
-            <div className="conn-form-foot">
-              <button
-                type="submit"
-                className="btn-primary btn-sm"
-                data-testid="connector-policy-save-btn"
-                disabled=${saving || !isDirty || invalidDiscordId}
-              >
-                ${saving ? '저장 중…' : '저장'}
-              </button>
-            </div>
-          `
-        : html`<p className="conn-muted">관리자만 바꿀 수 있습니다.</p>`}
+      ${!canAdmin && html`<p className="conn-muted">관리자만 바꿀 수 있습니다.</p>`}
     </form>
   `
 }

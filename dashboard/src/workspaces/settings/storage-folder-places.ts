@@ -150,7 +150,7 @@ export function FolderPlaces({ presets, listed, verifiedNames, busy, blocked, co
             <div className="storage-place-name">
               <strong>${providerLabel(preset.provider)}</strong>
               ${preset.accountLabel && html`<span className="storage-permission">${preset.accountLabel}</span>`}
-              ${place.kind === 'connected' && html`<span className="storage-verified">연결됨</span>`}
+              ${place.kind === 'connected' && html`<span className="storage-verified">「${place.name}」로 연결됨</span>`}
               ${place.kind === 'unverified' && html`<span className="storage-warning">경로 확인 필요 · ${place.name}</span>`}
               ${place.kind === 'name-taken' && html`<span className="storage-note">${preset.defaultName} 이름은 다른 폴더가 씁니다</span>`}
               ${place.kind !== 'connected' && html`<code className="storage-path" dir="auto">${preset.targetPath}</code>`}

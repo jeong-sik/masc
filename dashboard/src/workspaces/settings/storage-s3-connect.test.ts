@@ -94,7 +94,7 @@ describe('S3 / Cloudflare R2 shared storage UI', () => {
       return reply({ registerSharedStorageS3: { outcome: 'CONNECTED', detail: null } })
     }
     const view = render(html`<${SharedStoragePanel} />`)
-    const section = within(await view.findByRole('region', { name: '폴더 연결' }))
+    const section = within(await view.findByTestId('storage-places'))
     fireEvent.click(section.getByRole('button', { name: '버킷 추가' }))
 
     const form = within(view.getByRole('form', { name: '버킷 정보' }))
@@ -180,7 +180,7 @@ describe('S3 / Cloudflare R2 shared storage UI', () => {
       return reply({ registerSharedStorageS3: { outcome: 'CONNECTED', detail: null } })
     }
     const view = render(html`<${SharedStoragePanel} />`)
-    const section = within(await view.findByRole('region', { name: '폴더 연결' }))
+    const section = within(await view.findByTestId('storage-places'))
     fireEvent.click(section.getByRole('button', { name: '버킷 추가' }))
     const form = within(view.getByRole('form', { name: '버킷 정보' }))
 
@@ -309,7 +309,7 @@ describe('S3 / Cloudflare R2 shared storage UI', () => {
     authSession.value = makeSignedInSession({ contentAccess: 'shared_read_only' })
     const roView = render(html`<${SharedStoragePanel} />`)
     await roView.findByText('s3://studio-assets/team')
-    expect(roView.queryByRole('region', { name: '폴더 연결' })).toBeNull()
+    expect(roView.queryByTestId('storage-places')).toBeNull()
     expect(roView.queryByRole('button', { name: 'r2-studio 연결 확인' })).toBeNull()
     expect(await registerS3Bucket({
       name: 'r2-studio',

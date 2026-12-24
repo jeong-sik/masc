@@ -437,7 +437,8 @@ export type ConnectorRoster = {
 // Binding targets may include a declaration or a shared Person Keeper.
 // The latter's owner alone can inspect its history and use its account.
 // Keep the scope identical to the timeline, even on the fallback path.
-export async function fetchConnectorRosterApi(signal: AbortSignal): Promise<ConnectorRoster> {
+// `null` when no Keeper list could be read, which is not an empty list.
+export async function fetchConnectorRosterApi(signal: AbortSignal): Promise<ConnectorRoster | null> {
   const page = await fetchKeeperRosterRowsGql({ signal, withOwnership: true })
   if (page.ok && !signal.aborted) {
     const names = mapRelayKeeperRosterNames(page.value.keepers)
@@ -452,9 +453,9 @@ export async function fetchConnectorRosterApi(signal: AbortSignal): Promise<Conn
       return { names: sorted, privateNames: sorted.filter(name => allowed.has(name)) }
     }
   }
-  if (signal.aborted) return { names: [], privateNames: [] }
+  if (signal.aborted) return null
   const configured = await fetchConfiguredKeeperGroups(signal)
-  const fallback = configured.ok ? configured.value.configuredKeeperNames : []
-  const names = [...new Set(fallback.map(name => name.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b))
+  if (!configured.ok) return null
+  const names = [...new Set(configured.value.configuredKeeperNames.map(name => name.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b))
   return { names, privateNames: [] }
 }

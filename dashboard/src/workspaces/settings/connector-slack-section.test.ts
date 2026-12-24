@@ -554,7 +554,8 @@ describe('SlackConnectorSection', () => {
     expect(view.getByTestId('slack-status-pill').textContent?.trim()).toBe('연결됨')
     expect(view.getByTestId('slack-sign-in-guide').textContent).toContain('/auth/slack/link/callback')
 
-    fireEvent.click(view.getByTestId('slack-copy-manifest-btn'))
+    fireEvent.click(view.getByTestId('slack-add-bot-open'))
+    fireEvent.click(view.container.querySelector('[data-action="copy-manifest"]')!)
     await waitFor(() => expect(mockCopyToClipboard).toHaveBeenCalledWith(SLACK_AGENT_MANIFEST_JSON))
 
     const parsed = JSON.parse(SLACK_AGENT_MANIFEST_JSON) as {
@@ -633,47 +634,86 @@ describe('SlackConnectorSection', () => {
     expect(toneOf(withApps([]))).toBeNull()
   })
 
-  it('leads from the app to a Keeper without a bot, and asks when it answers last', () => {
-    const base = sampleSlackRow()
-    const section = (row: GateConnectorRow, canAdmin = true) => html`
-      <${SlackConnectorSection}
-        row=${row}
-        canAdmin=${canAdmin}
-        keeperNames=${['sangsu', 'luna', 'new one']}
-        refreshNonce=${0}
-        onMutated=${vi.fn()}
-      />
-    `
-    const view = render(section(base))
-    expect(Array.from(view.container.querySelectorAll('h3')).map((h) => h.textContent)).toEqual([
-      '1. Slack 연결', '2. Keeper별 전용 봇 (2)', '3. 언제 답하나',
-    ])
+  const withoutBots = (base: GateConnectorRow): GateConnectorRow => (
+    { ...base, gateway: { ...base.gateway!, slackApps: { apps: [], stray_files: [], folder_error: null } } }
+  )
 
+  it('gives a Keeper its bot from the two tokens typed here, then leads to who owns it', async () => {
+    const posts: unknown[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') posts.push([String(input), JSON.parse(String(init.body))])
+      return jsonResponse({ ok: true })
+    }) as typeof fetch
+    const onMutated = vi.fn()
+    const view = render(html`
+      <${SlackConnectorSection} row=${sampleSlackRow()} canAdmin=${true} keeperNames=${['sangsu', 'luna', 'new one']}
+        refreshNonce=${0} onMutated=${onMutated} />
+    `)
+
+    fireEvent.click(view.getByTestId('slack-add-bot-open'))
     const picker = view.getByLabelText('봇을 붙일 Keeper') as HTMLSelectElement
+    expect(document.activeElement).toBe(picker)
+    // Only a Keeper without a bot can be given one.
     expect(Array.from(picker.options).map((o) => o.value)).toEqual(['', 'new one'])
-    expect(view.queryByTestId('slack-add-bot-link')).toBeNull()
+    fireEvent.change(view.getByTestId('keeper-slack-app-token'), { target: { value: 'xapp-1-a' } })
+    fireEvent.change(view.getByTestId('keeper-slack-bot-token'), { target: { value: 'xoxb-1-b' } })
+    const save = view.container.querySelector<HTMLButtonElement>('[data-action="save"]')!
+    expect(save.disabled).toBe(true)
     fireEvent.change(picker, { target: { value: 'new one' } })
-    expect(view.getByTestId('slack-add-bot-link').getAttribute('href')).toBe(`#${keeperSlackBotPath('new one')}`)
+    expect(save.disabled).toBe(false)
+    fireEvent.click(save)
+    // The answer is for this Keeper, so another cannot be picked under it.
+    expect(picker.disabled).toBe(true)
 
-    // The steps to make an app are open until some Keeper has one.
-    const guide = view.getByTestId('slack-setup-guide') as HTMLDetailsElement
-    expect(guide.open).toBe(false)
-    const none = { ...base, gateway: { ...base.gateway!, slackApps: { apps: [], stray_files: [], folder_error: null } } }
-    view.rerender(section(none))
-    expect(guide.open).toBe(true)
-    view.rerender(section(none, false))
-    expect(guide.open).toBe(false)
+    const added = await view.findByTestId('slack-bot-added')
+    expect(document.activeElement).toBe(added)
+    expect(posts).toEqual([[expect.stringContaining('/api/v1/gate/connector/slack/apps'),
+      { keeper_name: 'new one', app_token: 'xapp-1-a', bot_token: 'xoxb-1-b' }]])
+    expect(onMutated).toHaveBeenCalled()
+    expect(added.querySelector('a')?.getAttribute('href')).toBe(`#${keeperSlackBotPath('new one')}`)
     expect(view.queryByTestId('slack-add-bot')).toBeNull()
+  })
+
+  it.each([[['sangsu', 'luna']], [['sangsu']]])('keeps the reason of a refused first save when the bot is listed after it, for Keepers %j', async (keeperNames) => {
+    globalThis.fetch = vi.fn(async () => jsonResponse({ error: 'supervisor stopped' }, 503)) as typeof fetch
+    const listed = sampleSlackRow()
+    const apps = listed.gateway!.slackApps!
+    const withFirstBot = { ...listed, gateway: { ...listed.gateway!, slackApps: { ...apps, apps: apps.apps.filter((app) => app.keeper_name === 'sangsu') } } }
+    expect(withFirstBot.gateway.slackApps.apps).toHaveLength(1)
+    const section = (row: GateConnectorRow) => html`
+      <${SlackConnectorSection} row=${row} canAdmin=${true} keeperNames=${keeperNames} refreshNonce=${0} onMutated=${vi.fn()} />
+    `
+    const view = render(section(withoutBots(listed)))
+    fireEvent.change(view.getByLabelText('봇을 붙일 Keeper'), { target: { value: 'sangsu' } })
+    fireEvent.change(view.getByTestId('keeper-slack-app-token'), { target: { value: 'xapp-1-a' } })
+    fireEvent.change(view.getByTestId('keeper-slack-bot-token'), { target: { value: 'xoxb-' + '1-b' } })
+    fireEvent.click(view.container.querySelector('[data-action="save"]')!)
+    const reason = (await view.findByTestId('keeper-slack-bot-form-error')).textContent
+
+    view.rerender(section(withFirstBot))
+    expect(view.getByTestId('slack-dedicated-app-row')).toBeTruthy()
+    expect(view.getByTestId('keeper-slack-bot-form-error').textContent).toBe(reason)
+    // Now it has something to close to.
+    fireEvent.click(view.container.querySelector('[data-action="close-form"]')!)
+    expect(view.queryByTestId('slack-add-bot')).toBeNull()
+  })
+
+  it('keeps the form open while no Keeper has a bot, for an Admin and only when the server listed the bots', () => {
+    const none = withoutBots(sampleSlackRow())
+    const section = (row: GateConnectorRow, canAdmin = true) => html`
+      <${SlackConnectorSection} row=${row} canAdmin=${canAdmin} keeperNames=${['sangsu', 'luna']} refreshNonce=${0} onMutated=${vi.fn()} />
+    `
+    const view = render(section(none))
+    expect(view.getByTestId('slack-add-bot')).toBeTruthy()
+    // It has nothing to close to.
+    expect(view.container.querySelector('[data-action="close-form"]')).toBeNull()
 
     // The server lists no app while Slack is off or its folder is unreadable: that is not "no bot".
-    const off = { ...none, enabled: false, gateway: { ...none.gateway, enabled: false, config_state: { state: 'disabled' as const } } }
-    const unread = { ...none, gateway: { ...none.gateway, slackApps: { ...none.gateway.slackApps, folder_error: 'permission denied' } } }
-    for (const row of [off, unread]) {
-      view.rerender(section(row))
-      expect(guide.open).toBe(false)
+    const off = { ...none, enabled: false, gateway: { ...none.gateway!, enabled: false, config_state: { state: 'disabled' as const } } }
+    const unread = { ...none, gateway: { ...none.gateway!, slackApps: { ...none.gateway!.slackApps!, folder_error: 'permission denied' } } }
+    for (const shown of [section(none, false), section(off), section(unread)]) {
+      view.rerender(shown)
       expect(view.queryByTestId('slack-add-bot')).toBeNull()
-      expect(view.getByTestId('slack-step-keepers').textContent).not.toContain('봇이 있는 Keeper가 없습니다')
-      expect(view.getByTestId('slack-step-keepers').querySelector('h3')?.textContent).toBe('2. Keeper별 전용 봇')
     }
   })
 
@@ -853,7 +893,6 @@ describe('SlackConnectorSection', () => {
     expect(view.queryByTestId('slack-connector-error')).toBeNull()
     expect(view.queryByTestId('slack-disable-btn')).toBeNull()
     expect(view.queryByTestId('slack-mode-visual')).toBeNull()
-    expect(view.getByTestId('slack-mode-desc').textContent).toContain('별도 Slack 앱')
 
     // 1-click enable sends POST /api/v1/gate/connector/slack/enabled with { enabled: true }.
     const enableBtn = view.getByTestId('slack-enable-btn')

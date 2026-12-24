@@ -96,7 +96,7 @@ describe('KeeperMessengerCard', () => {
     ])
 
     const view = render(html`<${KeeperMessengerCard} keeperName="sangsu" />`)
-    const card = view.getByRole('region', { name: '메신저 연결' })
+    const card = view.getByTestId('keeper-messenger-card')
 
     await waitFor(() => {
       expect(within(card).getByText('연결됨 2/4').getAttribute('data-tone')).toBe('ok')
@@ -143,7 +143,7 @@ describe('KeeperMessengerCard', () => {
     ])
 
     const view = render(html`<${KeeperMessengerCard} keeperName="sangsu" />`)
-    const card = view.getByRole('region', { name: '메신저 연결' })
+    const card = view.getByTestId('keeper-messenger-card')
 
     await waitFor(() => {
       expect(within(card).getByText('확인 필요 · 등록 2').getAttribute('data-tone')).toBe('warn')
@@ -156,7 +156,7 @@ describe('KeeperMessengerCard', () => {
       connector('imessage', 'iMessage', 'OFFLINE', [{ kind: 'CHANNEL', keeperName: 'sangsu' }]),
     ])
     const offlineView = render(html`<${KeeperMessengerCard} keeperName="sangsu" />`)
-    const offlineCard = offlineView.getByRole('region', { name: '메신저 연결' })
+    const offlineCard = offlineView.getByTestId('keeper-messenger-card')
     await waitFor(() => {
       expect(within(offlineCard).getByText('오프라인 · 등록 1').getAttribute('data-tone')).toBeNull()
     })
@@ -170,7 +170,7 @@ describe('KeeperMessengerCard', () => {
     ])
 
     const view = render(html`<${KeeperMessengerCard} keeperName="sangsu" />`)
-    const card = view.getByRole('region', { name: '메신저 연결' })
+    const card = view.getByTestId('keeper-messenger-card')
 
     await waitFor(() => {
       expect(within(card).getByRole('group', { name: 'Slack' })).toBeTruthy()
@@ -202,7 +202,7 @@ describe('KeeperMessengerCard', () => {
     ])
 
     const view = render(html`<${KeeperMessengerCard} keeperName="sangsu" />`)
-    const card = view.getByRole('region', { name: '메신저 연결' })
+    const card = view.getByTestId('keeper-messenger-card')
 
     await waitFor(() => {
       expect(within(card).getByRole('group', { name: 'Discord' })).toBeTruthy()
@@ -228,7 +228,7 @@ describe('KeeperMessengerCard', () => {
     ])
 
     const view = render(html`<${KeeperMessengerCard} keeperName="sol" />`)
-    const card = view.getByRole('region', { name: '메신저 연결' })
+    const card = view.getByTestId('keeper-messenger-card')
 
     await waitFor(() => {
       expect(within(card).getByTestId('keeper-messenger-empty')).toBeTruthy()
@@ -248,7 +248,7 @@ describe('KeeperMessengerCard', () => {
     )
 
     const view = render(html`<${KeeperMessengerCard} keeperName="sangsu" />`)
-    const card = view.getByRole('region', { name: '메신저 연결' })
+    const card = view.getByTestId('keeper-messenger-card')
 
     await waitFor(() => {
       expect(within(card).getByTestId('keeper-messenger-notice').textContent)
@@ -281,7 +281,7 @@ describe('KeeperMessengerCard', () => {
     ])
 
     const view = render(html`<${KeeperMessengerCard} keeperName="sangsu" />`)
-    const card = view.getByRole('region', { name: '메신저 연결' })
+    const card = view.getByTestId('keeper-messenger-card')
 
     await waitFor(() => {
       expect(within(card).getByTestId('keeper-messenger-notice').textContent)
@@ -300,7 +300,7 @@ describe('KeeperMessengerCard', () => {
     expect(vi.mocked(fetchRelayQuery)).not.toHaveBeenCalled()
   })
 
-  it('renders KeeperMessengerCard beside OAuth 연결 in KeeperConfigTab with clear distinction', async () => {
+  it('holds the Slack bot in place of its row on the Keeper page, beside the services the Keeper uses', async () => {
     answerConnectors([
       slackConnector('CONNECTED', [{ keeperName: 'sangsu', phase: 'OPEN', connected: true }]),
     ])
@@ -343,11 +343,11 @@ describe('KeeperMessengerCard', () => {
     const connections = view.container.querySelector('.kp-grid-2.kp-config-connections')
     expect(connections).not.toBeNull()
 
-    const messengerCard = within(connections as HTMLElement).getByRole('region', { name: '메신저 연결' })
+    const messengerCard = within(connections as HTMLElement).getByTestId('keeper-messenger-card')
     const oauthCard = within(connections as HTMLElement).getByRole('region', { name: 'OAuth 연결 계정 및 도구' })
 
     await waitFor(() => {
-      expect(within(messengerCard).getByRole('group', { name: 'Slack' })).toBeTruthy()
+      expect(within(messengerCard).getByTestId('keeper-slack-bot-card')).toBeTruthy()
       expect(within(oauthCard).getByText('연결됨 1')).toBeTruthy()
     })
 
@@ -355,13 +355,10 @@ describe('KeeperMessengerCard', () => {
     expect(within(oauthCard).getByRole('heading', { name: 'OAuth 연결' })).toBeTruthy()
     expect(within(oauthCard).getByRole('link', { name: '도구 호출 기록' }).getAttribute('href'))
       .toBe('#/keepers?view=connectors&tools=sangsu')
-    expect(within(messengerCard).getByRole('link', { name: 'Slack 활동 보기' }).getAttribute('href'))
-      .toBe('#/keepers?view=connectors&service=slack&keeper=sangsu')
+    expect(within(messengerCard).queryByRole('group', { name: 'Slack' })).toBeNull()
     // The two sides say who calls this Keeper and what it uses, so the cards do not explain it again.
     const inbound = within(connections as HTMLElement).getByRole('region', { name: '이 Keeper를 부르는 곳' })
     const outbound = within(connections as HTMLElement).getByRole('region', { name: '이 Keeper가 쓰는 서비스' })
     expect(inbound.contains(messengerCard) && outbound.contains(oauthCard)).toBe(true)
-    expect(within(messengerCard).getByRole('link', { name: '관리 →' }).getAttribute('href'))
-      .toBe('#/settings/connectors?connector=slack&keeper=sangsu')
   })
 })

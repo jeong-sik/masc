@@ -30,6 +30,7 @@ import {
 import { RoutedScreen } from '../../test-support/routed-screen'
 import {
   fetchConnectorAuditApi,
+  fetchConnectorRosterApi,
   formatTriggerPolicy,
   isKnownTriggerPolicy,
   parseTriggerPolicy,
@@ -635,6 +636,11 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     await waitFor(() => {
       expect(requestedUrls.filter(isGateConnectorsRead).length).toBe(beforeRefresh + 1)
     })
+  })
+
+  it('tells a Keeper list that could not be read from one with no Keeper', async () => {
+    globalThis.fetch = vi.fn(async () => jsonResponse({ error: 'server restarting' }, 503)) as typeof fetch
+    expect(await fetchConnectorRosterApi(new AbortController().signal)).toBeNull()
   })
 
   it('shows "설정 오류" on Slack selector tile when config_state is invalid with no tokens or bindings', async () => {

@@ -13,7 +13,7 @@ import { RETAINED_VALUE_NOTE } from '../../core/resource-cache'
 import { apiMutate } from '../../core/transport'
 import { html } from '../../lib/html'
 import { readFailureMessage } from '../../lib/read-failure'
-import { KEEPER_SLACK_BOT_SECTION, settingsConnectorsPath } from '../../routes/paths'
+import { connectorTimelinePath, KEEPER_SLACK_BOT_SECTION, settingsConnectorsPath } from '../../routes/paths'
 import { pushShellToast } from '../../shell/shell-state'
 import { slackBotAppState, slackBotUnavailableReason } from './keeper-slack-bot-app-state'
 import { KeeperSlackBotForm, SLACK_APPS_PATH } from './keeper-slack-bot-form'
@@ -177,6 +177,9 @@ function SlackBotSectionBody({ keeperName, routeSection }: KeeperSlackBotSection
               onClick=${() => { setConfirmingRemove(true); setFeedback(null) }}>
               제거
             </button>
+            <a className="btn-ghost"
+              href=${`#${connectorTimelinePath({ kind: 'service', service: 'slack', keeper: keeperName })}`}
+              aria-label="Slack 활동 보기">활동 보기</a>
           `}
         </div>
       `}

@@ -187,7 +187,8 @@ function ScopedConnectorPanel({
       if (keepersReqRef.current !== controller || controller.signal.aborted) return
       keepersReqRef.current = null
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      setRoster({ ...next, revision: activityRevision })
+      // A read that failed takes nothing away: a form may be open on one of these Keepers.
+      if (next !== null) setRoster({ ...next, revision: activityRevision })
     })
 
     return () => {

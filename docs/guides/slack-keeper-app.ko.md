@@ -19,7 +19,7 @@ Slack 앱 하나가 Keeper 하나가 된다. 앱에 DM 을 보내거나 채널�
 
 ## 1. Keeper 의 Slack 앱 만들기
 
-1. 대시보드 설정 → 외부 연결(`#/settings/connectors`) → Slack 에서 「앱 설정 템플릿 복사」를 누른다.
+1. 대시보드 설정 → 외부 연결(`#/settings/connectors`) → Slack 에서 「앱 설정 템플릿 복사」를 누른다. 이미 봇이 있으면 「봇 붙이기」를 먼저 누른다.
 2. <https://api.slack.com/apps> 에서 Create New App → From a manifest 를 고른다.
 3. 워크스페이스를 고르고, 복사한 매니페스트를 붙여 넣는다.
 4. 이름을 바꾸려면 `display_information.name` 과 `features.bot_user.display_name` 을 고친다.
@@ -70,16 +70,18 @@ Socket Mode 를 켜기 때문에 이 앱이 이벤트를 받는 데는 공개 �
 
 Admin 만 할 수 있다.
 
-1. 대시보드에서 그 Keeper 의 설정 탭(`#/keepers/<keeper>/config?section=slack-bot`)을 연다.
-   「Slack 전용 봇」 카드에 칸이 있다.
-2. 「전용 봇 등록」을 누르고 두 토큰을 넣는다.
+1. 대시보드에서 설정 → 외부 연결 → Slack 을 연다. 봇이 이미 있으면 「봇 붙이기」를 누른다.
+2. Keeper 를 고르고 두 토큰을 넣는다.
 3. 저장하면 재시작 없이 붙는다.
+
+토큰 교체와 봇 제거는 그 Keeper 의 설정 → 외부 연결 · 시크릿 → 「Slack 전용 봇」
+(`#/keepers/<keeper>/config?section=slack-bot`)에서 한다. 여기서 봇을 처음 등록할 수도 있다.
 
 저장 전에 MASC는 Slack의 `auth.test`와 `bots.info`로 봇과 앱 ID를 확인한다.
 이미 다른 Keeper가 등록한 앱은 토큰을 다시 발급해도 저장되지 않는다. 다른 Keeper에는 새 앱을 만든다.
 Slack이 어느 한 토큰을 거절하거나 확인할 수 없으면 기존 설정이 유지된다.
 
-저장이 끝나면 해당 카드에서 연결 상태를 확인한다. 소켓의 `hello`가 같은 앱 ID를 알려줘야 응대가 시작된다.
+저장이 끝나면 같은 화면에서 연결 상태를 확인한다. 소켓의 `hello`가 같은 앱 ID를 알려줘야 응대가 시작된다.
 서로 다른 앱의 토큰을 짝지었다면 연결이 닫힌다. 같은 앱의 두 토큰을 다시 저장한다.
 
 이 칸은 `<base>/.masc/connectors/slack/apps/<keeper>.toml` 파일(권한 600)을 쓴다. 파일을 직접 써도 된다.

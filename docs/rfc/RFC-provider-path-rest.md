@@ -7,7 +7,7 @@ updated: 2026-12-24
 author: claude
 supersedes: []
 superseded_by: null
-related: ["0433", "0370", "exact-lane-waits-for-a-stated-reset", "a-restarted-server-keeps-the-resets-providers-stated"]
+related: ["0433", "0370", "a-restarted-server-keeps-the-resets-providers-stated"]
 ---
 
 # RFC: 사용량 제한은 그 경로만 쉬게 한다 (provider-path-rest)
@@ -373,7 +373,7 @@ Phase 2 는 walk 가 쉬는 후보를 건너뛰고, 모두 쉬면 호출 없이 
 terminal 로 끝내게 한다. RFC-0433 의 "새 fail-closed 경로를 만들지 않는다" 와 부딪히므로
 따로 설계한다.
 
-> 2026-11-10: exact lane 부분은 RFC-exact-lane-waits-for-a-stated-reset 이 정한다. provider 가
+> 2026-11-10: exact lane 부분은 구현됐다(`Runtime_candidate_standing.order_exact`). provider 가
 > 말한 시각 전에는 그 slot 을 부르지 않고, 모두 기다리면 호출 없이 typed 결과로 끝낸다.
 > 시각 없는 쉼은 순서만 바꾼다. Keeper turn walk 부분은 이 절에 남는다.
 >
@@ -400,7 +400,7 @@ terminal 로 끝내게 한다. RFC-0433 의 "새 fail-closed 경로를 만들지
 - Keeper 는 자기 턴이 실패한 뒤에만 그 시각을 기다린다. heartbeat 는 실패하거나 쉰 턴 뒤에만 대기를 정한다(`Keeper_heartbeat_loop.after_failure_of_cycle_outcome`). 턴이 쉼(`Turn_rested`)으로 끝나는 것도 그 턴의 호출이 거절된 뒤다(`Keeper_turn_driver.provider_rest_of_failure`).
 - 턴 안의 walk 는 표를 순서로만 읽는다(`Runtime_candidate_standing.order`). 쉬는 후보를 뒤로 밀 뿐이고, 앞에 부를 후보가 없으면 쉬는 후보를 부른다.
 - 그래서 다른 Keeper 의 거절이 적은 시각은 이 Keeper 의 첫 호출을 막지 못한다. 첫 호출이 실패한 뒤의 대기만 그 시각에 맞춘다.
-- exact lane 은 같은 표를 읽고 그 시각 전에는 부르지 않는다(RFC-exact-lane-waits-for-a-stated-reset R1). 판정 함수 `Runtime_candidate_standing.stated_until` 이 이미 있다.
+- exact lane 은 같은 표를 읽고 그 시각 전에는 부르지 않는다. 판정 함수 `Runtime_candidate_standing.stated_until` 이 이미 있다.
 
 #### 잰 것
 
@@ -428,7 +428,7 @@ terminal 로 끝내게 한다. RFC-0433 의 "새 fail-closed 경로를 만들지
 #### 규칙
 
 - **K1.** Keeper walk 는 후보를 부르기 직전에 `Runtime_candidate_standing.stated_until` 을 읽는다. 값이 있으면 그 후보를 부르지 않는다. exact lane 과 같은 함수이고 같은 표다. 읽는 자리는 `attempt_runtime_candidates` 에서 후보마다 한 번이다. walk 를 시작할 때 한 번만 읽지 않는다. 같은 walk 의 앞 후보가 거절되면서 뒤 후보의 scope 에 시각을 적을 수 있다.
-- **K2.** 건너뛴 후보는 「불러서 자기 계정 사정으로 거절된 후보」와 같게 다룬다. 호출만 없다(exact lane R5). walk 는 다음 후보로 간다. 실패 시도 표시(`note_failed_attempt`)는 남기지 않는다. 한도 거절도 지금 그 표시를 남기지 않는다.
+- **K2.** 건너뛴 후보는 「불러서 자기 계정 사정으로 거절된 후보」와 같게 다룬다. 호출만 없다(exact lane 과 같다). walk 는 다음 후보로 간다. 실패 시도 표시(`note_failed_attempt`)는 남기지 않는다. 한도 거절도 지금 그 표시를 남기지 않는다.
 - **K3.** walk 의 모든 후보를 건너뛰면 호출 없이 끝난다.
   - 결과는 typed 오류 하나다. 가장 이른 풀리는 시각과 그 시각의 후보를 싣는다. walk 는 이 오류를 lane 오류(`lane_terminal`)로 내고, 오류의 후보는 그 후보다.
   - 이 턴은 실패가 아니라 쉼(`Turn_rested`)으로 끝난다. `provider_rest_of_failure` 는 오류에 실린 시각과 후보로 쉼을 만든다. 이 함수는 오류를 직접 받지 않고 실패 경로(`~route`)만 받는다. 그래서 `Keeper_runtime_failure_route` 에 더하는 K3 갈래가 풀리는 시각(`release_at`)과 그 후보(`waiting_on`)를 싣는다. 채팅의 `retry_start` 도 같은 경로(`route_of_error`)에서 읽는다. assignment 의 새 walk 를 다시 읽지 않는다. 턴의 walk 가 assignment 의 walk 보다 좁을 수 있기 때문이다(미디어로 거른 walk, 이어가는 suffix). 머리를 다시 읽으면 넓은 walk 의 머리가 쉬지 않는다는 이유로 쉼이 사라지고, 같은 좁은 walk 가 다시 돈다.
@@ -447,7 +447,7 @@ terminal 로 끝내게 한다. RFC-0433 의 "새 fail-closed 경로를 만들지
   - `is_last`(`rest = []`)의 뜻은 바꾸지 않는다. 넓히면 진행을 저장한 뒤의 실패가 suffix 를 넘기지 못하고 끝난다.
   - 다시 시도가 허락되지 않은 실패는 K5 에 걸리지 않는다. checkpoint 단계에 닿으면 `same_run_retry_allowed` 가 false 다. 이 실패는 지금처럼 suffix 갈래로 가서, 아직 부르지 않은 후보에게 입력을 넘긴다(`on_deferred`). 넘겨받은 후보가 기다리고 있어도 넘긴다. 얼마나 기다릴지는 3.1 표와 `deferred_lane_rest` 가 정한다. 채팅 작업은 `retry_start` 로 suffix 머리의 시각까지 미뤄지고, 저장한 진행을 잃지 않는다.
 
-새 저장 상태는 없다. 표는 프로세스 메모리에 있고 재시작하면 잊는다(exact lane 3.5). 지우는 규칙도 그대로다. 시각이 지나면 읽을 때 지운다. 성공은 말한 리셋을 지우지 않는다(`Runtime_quota_window.note_succeeded`). K1 은 `attempt_runtime_candidates` 를 지나는 walk 모두에 걸린다. heartbeat 턴, 채팅 턴, `One_shot_walk` 가 같다.
+새 저장 상태는 없다. 표는 프로세스 메모리에 있고 재시작하면 잊는다(exact lane 과 같다). 지우는 규칙도 그대로다. 시각이 지나면 읽을 때 지운다. 성공은 말한 리셋을 지우지 않는다(`Runtime_quota_window.note_succeeded`). K1 은 `attempt_runtime_candidates` 를 지나는 walk 모두에 걸린다. heartbeat 턴, 채팅 턴, `One_shot_walk` 가 같다.
 
 scope 는 계정이 아니다. credential 참조, client home, 또는 provider 행이다(`Runtime_quota_window.scope_of_credential`, `scope_of_claude_code_home`). 두 runtime 행이 credential 하나를 나눠 쓰면 함께 기다린다. 같은 계정이라도 scope 가 다르면 따로 판정되고, 각 scope 가 한 번씩 거절된다. 지금과 같다.
 
@@ -475,10 +475,10 @@ scope 는 계정이 아니다. credential 참조, client home, 또는 provider �
 
 - 시각 없는 쉼을 배제로 바꾸지 않는다(K4).
 - 표를 저장하지 않는다.
-- 운영자가 한도를 일찍 올렸을 때 푸는 장치를 만들지 않는다. exact lane 3.5 와 같다.
+- 운영자가 한도를 일찍 올렸을 때 푸는 장치를 만들지 않는다. exact lane 과 같다.
 - 새 Gate, 새 저장 상태, 새 설정 값을 더하지 않는다.
 
-RFC-0433 과는 exact lane RFC 2절과 같은 이유로 부딪히지 않는다. RFC-0433 의 안전선은 시각 없는 표시가 배제로 바뀌는 것을 막는다. K1 은 provider 가 말한 시각만 읽고, 그 쉼은 그 시각에 끝난다.
+RFC-0433 과는 부딪히지 않는다. RFC-0433 의 안전선은 시각 없는 표시가 배제로 바뀌는 것을 막는다. K1 은 provider 가 말한 시각만 읽고, 그 쉼은 그 시각에 끝난다.
 
 #### 고치는 문장 (구현과 같이)
 
@@ -487,7 +487,6 @@ RFC-0433 과는 exact lane RFC 2절과 같은 이유로 부딪히지 않는다. 
 - RFC-0433 8절 앞의 2026-11-11 메모. 지금은 exact lane 만 적는다. Keeper walk 도 같은 범위라고 적는다.
 - RFC-a-restarted-server-keeps-the-resets-providers-stated 1.2 「Keeper walk 에서 이 표는 순서 선호다. 미뤄진 후보도 남은 후보가 없으면 부른다」와 3절 「Keeper 를 막기 … 순서 선호다」. 말한 시각은 Keeper walk 도 지킨다고 적는다. 3절 「재시작과 무관한 반복 거절 … 따로 조사할 일이다」에는 이 절의 측정을 잇는다.
 - `runtime_quota_window.mli` 모듈 설명 「For a Keeper walk it is an ordering preference, not an admission gate」. 시각 없는 쉼에만 맞는 말로 좁힌다.
-- RFC-exact-lane-waits-for-a-stated-reset 1.3 과 4절의 「Keeper turn walk」 줄.
 
 #### 구현 순서
 

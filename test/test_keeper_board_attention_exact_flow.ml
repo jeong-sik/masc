@@ -1039,11 +1039,11 @@ let test_mixed_cli_cancellation_propagates_once () =
 
 let board_policy_marker = "managed-board-policy-fixture"
 
-(* RFC-exact-lane-waits-for-a-stated-reset R5: an HTTP-only lane whose every
-   slot waits for a reset its provider stated prepares instead of failing
-   setup -- a setup error stops the Board worker -- dispatches nothing, and
-   ends as a walk whose every slot rested, which the worker defers. Before
-   the rule the flow called the slot and the provider refused it. *)
+(* An HTTP-only lane whose every slot waits for a reset its provider stated
+   prepares instead of failing setup -- a setup error stops the Board worker --
+   dispatches nothing, and ends as a walk whose every slot rested, which the
+   worker defers. Before the rule the flow called the slot and the provider
+   refused it. *)
 let test_a_held_http_lane_rests_without_dispatch () =
   Fixture.with_official_client_runtimes (fun () ->
   with_prompt_registry (fun () ->
@@ -1094,7 +1094,7 @@ let test_a_held_http_lane_rests_without_dispatch () =
         Alcotest.(check int) "the held slot is not called" 0 (Fixture.post_count server)))))
 ;;
 
-(* R5 on a lane that also declares a CLI slot: the walk passes the held HTTP
+(* On a lane that also declares a CLI slot the walk passes the held HTTP
    slot without a call and calls the CLI slot. The CLI slot failing setup is
    not its account's rest, so the walk does not end resting. *)
 let test_a_held_http_slot_keeps_the_http_order_of_a_mixed_lane () =

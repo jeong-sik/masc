@@ -169,10 +169,10 @@ let test_non_official_ids_are_refused_before_the_runner () =
     | Ok _ | Error _ -> fail "an HTTP binding must be refused as non-official")
 ;;
 
-(* RFC-exact-lane-waits-for-a-stated-reset R1, R4: a lane whose only CLI slot
-   waits for a reset its provider stated starts no client. Before the rule
-   the walk called that slot on every run until the reset (85 calls in 86
-   minutes on 2026-11-09). [unreachable_runner] fails the test if called. *)
+(* A lane whose only CLI slot waits for a reset its provider stated starts no
+   client. Before the rule the walk called that slot on every run until the
+   reset (85 calls in 86 minutes on 2026-11-09). [unreachable_runner] fails the
+   test if called. *)
 let test_a_held_only_slot_calls_no_runner () =
   with_runtime (fun () ->
     Eio_main.run @@ fun env ->
@@ -709,7 +709,7 @@ let test_provider_reset_and_success_before_json_validation () =
       (calls marker);
     (* A call already under way when the reset was stated still answers.
        [run] is that call: only the walk reads the standing. Its transport
-       success keeps the window the provider stated (R6). *)
+       success keeps the window the provider stated. *)
     (match Cli_oneshot.run ~base_dir:dir ~runtime_id:a1 ~system_prompt:"" ~requirement
              ~prompt:"Judge this." () with
      | Error (Cli_oneshot.Invalid_json_output _) -> ()
@@ -795,7 +795,7 @@ let candidate_state runtime =
 ;;
 
 (* A rate limit without a usable Retry-After states no time, so an exact walk
-   still calls the slot (RFC-exact-lane-waits-for-a-stated-reset R2); one
+   still calls the slot; one
    with a stated Retry-After would hold it and the answer under test would
    never arrive. *)
 let seed_candidate runtime =

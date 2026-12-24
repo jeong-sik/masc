@@ -13,8 +13,7 @@
     reads it. A slot resting on a rest MASC chose is demoted behind its
     siblings, never removed: a demoted slot still answers when the others
     cannot, and its answer clears the evidence. A slot whose provider stated
-    a time is held: the lane does not call it before that time
-    (RFC-exact-lane-waits-for-a-stated-reset). *)
+    a time is held: the lane does not call it before that time. *)
 
 open Agent_core.Exact_output
 

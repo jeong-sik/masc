@@ -7,7 +7,7 @@ updated: 2026-12-24
 author: claude
 supersedes: []
 superseded_by: null
-related: ["host-cycle-runs-exact-requests-side-by-side", "operator-quiz-lane", "exact-lane-waits-for-a-stated-reset", "server-carries-its-exact-worker-packages", "exact-lane-walks-one-slot-list"]
+related: ["host-cycle-runs-exact-requests-side-by-side", "operator-quiz-lane", "server-carries-its-exact-worker-packages", "exact-lane-walks-one-slot-list"]
 ---
 
 # Exact 요청은 자리만 기다린다

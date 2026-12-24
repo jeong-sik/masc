@@ -7,7 +7,7 @@ updated: 2026-12-23
 author: claude
 supersedes: []
 superseded_by: null
-related: ["exact-request-waits-only-for-a-seat", "one-slot-fault-judgment-for-every-walk", "exact-lane-waits-for-a-stated-reset", "keeper-reaction-and-queue", "curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside"]
+related: ["exact-request-waits-only-for-a-seat", "one-slot-fault-judgment-for-every-walk", "keeper-reaction-and-queue", "curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside"]
 ---
 
 # RFC: 판단에 실패한 Board 글은 운영자를 기다리지 않고 그 Keeper 에게 사실로 간다

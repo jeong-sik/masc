@@ -29,10 +29,10 @@ val invalid_output : t
 val input_capacity_refusal : t
 val held : t
 (** A slot not called because its provider stated a time it is not to be
-    called before (RFC-exact-lane-waits-for-a-stated-reset R5): the evidence
-    of its account's rest refusal without the call. It is size-independent and
-    says nothing about capacity, so another slot's size refusal does not prove
-    the input must be split; with no native run, nothing is unsettled. *)
+    called before: the evidence of its account's rest refusal without the
+    call. It is size-independent and says nothing about capacity, so another
+    slot's size refusal does not prove the input must be split; with no native
+    run, nothing is unsettled. *)
 
 val with_invalid_output : t -> t
 

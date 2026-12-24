@@ -7,7 +7,7 @@ updated: 2026-12-13
 author: claude
 supersedes: []
 superseded_by: null
-related: ["0433", "0370", "provider-path-rest", "exact-lane-waits-for-a-stated-reset"]
+related: ["0433", "0370", "provider-path-rest"]
 ---
 
 # 다시 시작한 서버는 저장된 마지막 사용량 보고를 읽는다
@@ -94,7 +94,7 @@ related: ["0433", "0370", "provider-path-rest", "exact-lane-waits-for-a-stated-r
 - R0 이 설치된 뒤 첫 재시작은 그 사이에 보고된 창만 되읽는다. 그 전의 행은 `role` 이 없다.
 
 - 시작할 때 날짜 파일을 최대 14일치 읽는다. 2026-11-11 하루 파일이 1.7 MB 였다. `read` 가 이미 같은 파일을 접어 두므로, 같은 접힌 결과를 쓰면 추가 읽기는 없다.
-- 재시작 전에 계정 주인이 한도를 올렸거나 credential 을 바꿨으면, 저장된 「찼다」가 틀릴 수 있다. R3 은 provider 가 말한 시각까지만 쉬게 하고, Keeper walk 는 쉬는 후보도 남은 후보가 없으면 부른다(`Runtime_quota_window`: ordering preference). exact lane 은 그 시각까지 기다린다(RFC-exact-lane-waits-for-a-stated-reset). 살아 있는 보고가 틀렸을 때와 같은 대가다.
+- 재시작 전에 계정 주인이 한도를 올렸거나 credential 을 바꿨으면, 저장된 「찼다」가 틀릴 수 있다. R3 은 provider 가 말한 시각까지만 쉬게 하고, Keeper walk 는 쉬는 후보도 남은 후보가 없으면 부른다(`Runtime_quota_window`: ordering preference). exact lane 은 그 시각까지 기다린다(`Runtime_candidate_standing.order_exact`). 살아 있는 보고가 틀렸을 때와 같은 대가다.
 - scope 는 credential 위치의 digest 다. 같은 위치에 다른 계정의 키를 넣으면 옛 계정의 보고가 새 계정에 올라간다. 지금도 14일 추이가 같은 방식으로 섞인다.
 
 ## 5. 저장소 주인이 정할 것

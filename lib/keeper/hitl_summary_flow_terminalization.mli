@@ -70,8 +70,7 @@ val handle_exhausted :
     quarantined with its failure; a slot that bound none settles the
     identity an earlier slot released. With no identity at all and every
     slot the walk passed resting, the earliest held slot binds one that
-    never dispatched and settles as the refusal it stands for
-    (RFC-exact-lane-waits-for-a-stated-reset R5). *)
+    never dispatched and settles as the refusal it stands for. *)
 
 val handle_stopped :
   queue_ops:exact_queue_ops ->

@@ -120,10 +120,12 @@ val order_exact :
   candidate_backpressure_of:('a -> Runtime_candidate_backpressure.candidate option) ->
   'a list -> 'a exact_order
 (** What an Exact-output lane, an official-client one-shot or a media call
-    walks at [now] (RFC-exact-lane-waits-for-a-stated-reset). A held
-    candidate is not removed: it is in [held], and a read at a [now] past its
-    time finds it in [walk] again. A candidate whose projections are missing
-    is never held. Failed-attempt marks are not read. [walk] is
+    walks at [now]. A held candidate is not removed: it is in [held], and a
+    read at a [now] past its time finds it in [walk] again. A caller treats a
+    held candidate as one that was called and refused for its account's rest,
+    without the call. Nothing wakes a walk when a held time passes: each
+    caller's own trigger walks again. A candidate whose projections are
+    missing is never held. Failed-attempt marks are not read. [walk] is
     [ready @ resting] of {!split_exact} at the same [now]. *)
 
 type 'a exact_split =

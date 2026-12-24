@@ -155,8 +155,7 @@ let acp_error_is_binding_rest : Runtime_acp_client.error -> bool = function
 ;;
 
 let refused_for_binding_rest = function
-  (* A held slot is the refusal its account would answer, without the call
-     (RFC-exact-lane-waits-for-a-stated-reset R5). *)
+  (* A held slot is the refusal its account would answer, without the call. *)
   | Held _ -> true
   | Execution_failed { cause = Fusion_official_client.Claude_failure error; runtime_id = _ }
   | Execution_failed

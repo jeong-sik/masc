@@ -112,8 +112,8 @@ let slot_failures = function
       ; detail = "its account " ^ provider_id ^ " published no seats" } ]
 
 (* A slot passed without a call leaves the request open, as a slot that
-   refused for its account's rest would (RFC-exact-lane-waits-for-a-stated-reset
-   R5, RFC-exact-lane-walks-one-slot-list 3.7): it may pass once its time
+   refused for its account's rest would
+   (RFC-exact-lane-walks-one-slot-list 3.7): it may pass once its time
    comes or its seat frees, so [ending] keeps the request open even if every
    called slot refuses the input. An exhausted walk passes only held slots so;
    a walk that stopped also passes the full ones ahead of the slot it stopped

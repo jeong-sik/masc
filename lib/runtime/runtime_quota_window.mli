@@ -22,10 +22,9 @@
     (K5), and a walk whose every candidate waits from its start ends without
     calling any provider (RFC-provider-path-rest 6.1, K3). An Exact-output
     lane does not call a candidate before a reset the provider stated; it
-    returns that candidate as held instead of dropping it
-    (RFC-exact-lane-waits-for-a-stated-reset). Sibling of {!Runtime_candidate_backpressure};
-    the table is shared across keepers on purpose because provider quota
-    windows are account-scoped.
+    returns that candidate as held instead of dropping it. Sibling of
+    {!Runtime_candidate_backpressure}; the table is shared across keepers on
+    purpose because provider quota windows are account-scoped.
 
     A window with a stated reset expires at that time. Every read is given
     the time it asks about and changes nothing, so a view may ask about a
@@ -113,7 +112,9 @@ val note_succeeded : scope:scope -> unit
 (** A call on [scope] got through, so an observation recorded by
     {!note_observed_exhausted} no longer holds and is dropped.  A stated
     window is left alone: one call succeeding inside it does not make the
-    provider's answer about a time untrue. *)
+    provider's answer about a time untrue. The success can belong to a call
+    sent before the time was stated: Claude Code and Codex report their
+    windows during a turn. *)
 
 val note_succeeded_at : answered_at:float -> scope:scope -> unit
 (** As {!note_succeeded}, preserving any observation newer than the answer.

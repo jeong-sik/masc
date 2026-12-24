@@ -1500,8 +1500,8 @@ status: reference
     소진율만으로는 기록하지 않고, 보고의 남은 여유로 그 쉼을 끝내지도 않는다. 여유는 화면이
     보이는 계정 막힘만 푼다(`Runtime_quota_window.note_read_room_left_at`).
     기록된 리셋을 Keeper turn walk는 그 시각까지 기다리는 쉼으로 읽는다(RFC-provider-path-rest §3.3).
-    exact lane의 호출도 그 시각까지 보류하자는 안은 Draft인
-    RFC-exact-lane-waits-for-a-stated-reset의 L1 구현안에 정의되어 있다.
+    exact lane도 그 시각 전에는 그 slot을 부르지 않는다
+    (`Runtime_candidate_standing.order_exact`).
   - **비영속·프로세스 로컬**: 프로세스 메모리에만 존재하며 저장소에 남지 않는다. 프로세스
     기동 후 통보가 한 번도 없었던 scope는 0이나 빈 창으로 꾸며내지 않고
     `Not_reported_since_start`로 명시한다.

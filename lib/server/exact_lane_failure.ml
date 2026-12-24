@@ -26,7 +26,7 @@ let ending_input_refusal failures =
 
 (* A quota or billing refusal that states when the account may be called
    again is transient: the slot waits for that time, and a slot held for it
-   ends as this call did (RFC-exact-lane-waits-for-a-stated-reset R5).
+   ends as this call did.
    Without a stated time the operator has to change the account. *)
 let account_refusal retry_after =
   match Keeper_runtime_failure_route.usable_retry_after retry_after with
@@ -189,7 +189,7 @@ let acp_refusal (refusal : Retry.signal_refusal option) =
 let cli_failure = function
   (* Not called before the time its provider stated. The same request may
      pass after it with nothing changed: the class the account's own rest
-     refusal has (RFC-exact-lane-waits-for-a-stated-reset R5). *)
+     refusal has. *)
   | Keeper_lane_cli_oneshot.Held _ -> Transient
   | Keeper_lane_cli_oneshot.Unknown_runtime _
   | Keeper_lane_cli_oneshot.Not_an_official_client _ -> Configuration_refused

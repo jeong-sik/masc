@@ -162,11 +162,11 @@ let test_native_context_receipt_flags () =
      claude false false,true;claude false true,false;
      claude true false,false;claude true true,false]
 
-(* RFC-exact-lane-waits-for-a-stated-reset: a held CLI slot is kept in a
-   receipt as its own cause. The store writes a whole second as an integer
-   (Lane_addon_action.canonical), and Claude Code states its resets in whole
-   seconds, so the reader takes that form back. The slot was not called, so it
-   reads as undispatched and carries the held evidence alone. *)
+(* A held CLI slot is kept in a receipt as its own cause. The store writes a
+   whole second as an integer (Lane_addon_action.canonical), and Claude Code
+   states its resets in whole seconds, so the reader takes that form back. The
+   slot was not called, so it reads as undispatched and carries the held
+   evidence alone. *)
 let test_held_cli_observation_round_trips () =
   let module Shared = Keeper_exact_walk_failure in
   let runtime_id = Fixture.cli_primary_runtime in

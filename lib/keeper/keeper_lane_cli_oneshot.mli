@@ -53,9 +53,8 @@ type failure =
       }
       (** Not called: the provider stated a time before which this runtime
           is not to be called -- its quota scope's stated reset, or the end of
-          its own usable Retry-After, whichever is later
-          (RFC-exact-lane-waits-for-a-stated-reset). [until] is that time in
-          Unix epoch seconds. *)
+          its own usable Retry-After, whichever is later. [until] is that
+          time in Unix epoch seconds. *)
 
 val failure_to_string : failure -> string
 

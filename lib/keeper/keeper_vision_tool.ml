@@ -827,8 +827,7 @@ let run_candidates_outcome
          the image cannot be read for days, and the reader stops asking while
          the callable runtime could answer now (2026-11-20/21, msx-retro-mania:
          four Kimi failures each came back as a hold until 11-23). The hold is
-         the outcome only when nothing was called
-         (RFC-exact-lane-waits-for-a-stated-reset R5). *)
+         the outcome only when nothing was called. *)
       (match last_error with
        | None ->
          (match held_until with

@@ -320,7 +320,7 @@ let handle_flow_error ~queue_ops (prepared : prepared_flow) = function
    answers, the entry settles as the last slot the walk called left it: under
    that slot's identity when it bound one, under the released identity of an
    earlier slot when it bound none, and under a held slot's identity when no
-   slot bound anything (RFC-exact-lane-waits-for-a-stated-reset R5). *)
+   slot bound anything. *)
 
 type walk_failure = (semantic_rejection, flow_callback_error) Exact_lane_slots.failure
 
@@ -383,7 +383,7 @@ let earliest_held passed =
 
 (* The last slot the walk called bound no identity of its own. A held slot
    stands in for it only when every slot the walk passed rested for its
-   account (R5); otherwise the walk ended on another failure, and that
+   account; otherwise the walk ended on another failure, and that
    failure settles the entry as it would alone. *)
 let settle_without_own_identity ~queue_ops prepared ~binding ~standing ~passed settle =
   match binding, standing with

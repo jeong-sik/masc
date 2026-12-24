@@ -514,32 +514,22 @@ export function TasksTab(props: TasksTabProps) {
 
   // With nothing chosen the detail shows the first row the list shows. A
   // chosen task is looked up among all tasks, so a link opens it even when
-  // the chip leaves it out of the list.
+  // the chip leaves it out of the list. It stays chosen when the list no longer
+  // holds it: the detail says where it is, and no other task takes its place.
   useEffect(() => {
-    setSelectedTaskId((prev) => {
-      // The task a link names stays selected when the list does not hold it:
-      // the detail says so, and no other task is selected in its place. A task
-      // being deleted leaves the list before its deletion answers, and stays
-      // selected until then.
-      if (prev && (!tasksCurrent || prev === props.entityId || prev === deletingTask?.id
-        || tasks.some((t) => t.id === prev))) return prev
-      return filteredTasks[0]?.id ?? null
-    })
-  }, [tasks, filteredTasks, tasksCurrent, props.entityId, deletingTask, epoch])
+    setSelectedTaskId((prev) => prev ?? filteredTasks[0]?.id ?? null)
+  }, [filteredTasks, props.entityId, epoch])
   const listedTask = useMemo(
     () => tasks.find((t) => t.id === selectedTaskId)
       ?? (selectedTaskId === null ? filteredTasks[0] ?? null
         : deletingTask?.id === selectedTaskId ? deletingTask : null),
     [tasks, filteredTasks, selectedTaskId, deletingTask],
   )
-  // The task a link names, once both sources of the list were read without it.
+  // The chosen task, once both sources of the list were read without it.
   // The list leaves out finished rows past its window and the archive pass
   // moves finished tasks out of the backlog, so the inspection read asks the
   // workspace where it holds this one.
-  const unlistedTaskId = planning !== null && execution !== null
-    && listedTask === null && selectedTaskId !== null && selectedTaskId === (props.entityId ?? null)
-    ? selectedTaskId
-    : null
+  const unlistedTaskId = planning !== null && execution !== null && listedTask === null ? selectedTaskId : null
   const inspectionObs = resourceCache.observe<TaskInspection>(taskInspectionKey(unlistedTaskId)).value
   useEffect(() => {
     if (unlistedTaskId === null || !canReadMember) return
@@ -588,7 +578,8 @@ export function TasksTab(props: TasksTabProps) {
     return () => {
       runsAbortRef.current?.abort()
     }
-  }, [selectedTaskKey, chip, epoch])
+    // By the chosen id: the task itself is missing for a moment when it leaves the list and is looked up.
+  }, [selectedTaskId, chip, epoch])
 
   useEffect(() => {
     if (!selectedTaskKey || !canReadTaskVerifications) return undefined

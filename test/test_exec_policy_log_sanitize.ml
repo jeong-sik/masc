@@ -29,6 +29,22 @@ let secret_flags_mask_the_next_word () =
   check_hidden "--client-secret" [ "deploy"; "--client-secret"; "abc123" ] "abc123"
 ;;
 
+let named_secret_flags_mask_the_next_word () =
+  let check name expected words =
+    Alcotest.(check string) name expected (Exec_policy_log_sanitize.sanitize_parts words)
+  in
+  List.iter
+    (fun flag ->
+       check flag ("tool " ^ flag ^ " [REDACTED] run1") [ "tool"; flag; "abc123"; "run1" ])
+    [ "--db-password"; "--access-token"; "--github-token"; "--DB-Password"; "--password" ];
+  List.iter
+    (fun flag -> check flag ("tool " ^ flag ^ " run1") [ "tool"; flag; "run1" ])
+    [ "--no-password"; "--ask-password"; "--password-file"; "--token-count" ];
+  check "a flag that stands where a value does"
+    "tool --with-token [REDACTED] [REDACTED] run1"
+    [ "tool"; "--with-token"; "--password"; "abc123"; "run1" ]
+;;
+
 let equals_form_secret_flags_redact () =
   (* The IR path hands [--secret=abc] over as one literal word, so the
      whole-word flag check never sees it: the assignment markers must. *)
@@ -43,6 +59,13 @@ let equals_form_secret_flags_redact () =
     "flag prefix kept, value masked"
     "deploy --secret=[REDACTED]"
     logged
+;;
+
+let a_script_word_is_read_as_a_command () =
+  Alcotest.(check string) "the script of a shell"
+    "bash -c tool --password [REDACTED] && run1"
+    (Exec_policy_log_sanitize.sanitize_parts
+       [ "bash"; "-c"; "tool --password abc123 && run1" ])
 ;;
 
 let innocent_words_pass_through () =
@@ -163,10 +186,14 @@ let () =
             lowercase_assignment_still_redacts
         ; Alcotest.test_case "secret flags mask the next word" `Quick
             secret_flags_mask_the_next_word
+        ; Alcotest.test_case "a flag named after a secret masks the next word" `Quick
+            named_secret_flags_mask_the_next_word
         ; Alcotest.test_case "equals-form secret flags redact" `Quick
             equals_form_secret_flags_redact
         ; Alcotest.test_case "AWS assignments redact through typed commands" `Quick
             aws_assignments_redact_through_typed_commands
+        ; Alcotest.test_case "a script word is read as a command" `Quick
+            a_script_word_is_read_as_a_command
         ; Alcotest.test_case "innocent words pass through" `Quick
             innocent_words_pass_through
         ; Alcotest.test_case "URL userinfo is redacted whole" `Quick

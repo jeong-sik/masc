@@ -812,7 +812,7 @@ let make_hooks
           | Ok _ -> None
           | Error _ ->
             Some
-              (Observability_redact.redact_json_value input
+              (Observability_redact.redact_input_json input
                |> Yojson.Safe.to_string
                |> one_line_preview_for_log)
         in
@@ -1043,7 +1043,7 @@ let make_hooks
            let trace_id = acc.Trajectory.trace_id in
            let safe_input, safe_output =
              Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ (fun () ->
-               ( Observability_redact.redact_json_value input
+               ( Observability_redact.redact_input_json input
                , Observability_redact.redact_preview ~max_len:4000 observed_output ))
            in
            let runtime_contract =

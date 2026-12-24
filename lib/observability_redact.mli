@@ -10,6 +10,11 @@ val redact_json_value : Yojson.Safe.t -> Yojson.Safe.t
     sensitive-key list is masked whole; member order is kept. Known credential
     patterns in other string values are masked too. *)
 
+val redact_input_json : Yojson.Safe.t -> Yojson.Safe.t
+(** {!redact_json_value}, and the secrets a command is given
+    ({!Command_secret_mask.redact_json}): the arguments of a call as a record of
+    it keeps them. *)
+
 val redact_preview : ?max_len:int -> string -> string
 (** Truncate to [max_len] (default 200) and strip known sensitive patterns.
     Result is safe for storage in proof/dashboard/metrics.

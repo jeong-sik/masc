@@ -54,6 +54,11 @@
     quotes are not known, so a redirect can be missed:
     [sudo -p > "$(a) " "password": run]. *)
 
+val is_secret_flag : string -> bool
+(** Whether the word after this one is a secret: [--password], [--db-password],
+    [--github-token]. Any case. Not [--password=x], which holds its value, nor
+    [--password-file], [--no-password], [--ask-password] and [--show-password]. *)
+
 val redact_command : string -> string
 (** Replace, with [[REDACTED]], the value after a secret flag
     ([--password x], [--password=x]) and after the name of a secret

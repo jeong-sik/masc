@@ -412,8 +412,10 @@ let test_worker_after_replacement () =
        && refused.failure_effect_disposition = Tool_result.Proven_pre_effect);
     let started, signal = Eio.Promise.create () in
     let release, finish = Eio.Promise.create () in
+    let with_command command = `Assoc [ "command", `String command; "timeout_sec", `Int 5 ] in
     let result =
-      defer meta (fun ~turn_sandbox_factory ->
+      Keeper_execute_background.defer ~made_in:None ~config ~meta
+        ~args:(with_command "tool --password fakepw1; run1") (fun ~turn_sandbox_factory ->
         Eio.Promise.resolve signal ();
         Eio.Promise.await release;
         run ~turn_sandbox_factory)
@@ -428,7 +430,12 @@ let test_worker_after_replacement () =
      | Found (Open run) ->
        check bool "worker recorded the original recipient" true
          (Option.exists (Keeper_execute_background.belongs_to meta)
-            (Keeper_execute_background.request run))
+            (Keeper_execute_background.request run));
+       check bool "the record masks the password the command is given" true
+         (match Keeper_execute_background.request run with
+          | Some request ->
+            Yojson.Safe.equal request.arguments (with_command "tool --password [REDACTED]; run1")
+          | None -> false)
      | Found (Closed _) | Absent | Unreadable _ | Rejected _ ->
        fail "missing accepted run");
     ignore (get (Keeper_meta_store.replace_snapshot config

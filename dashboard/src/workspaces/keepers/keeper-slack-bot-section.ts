@@ -162,7 +162,7 @@ function SlackBotSectionBody({ keeperName, routeSection }: KeeperSlackBotSection
       ${unavailable !== null && html`
         <p className="kp-roster-sub kp-wrap-text" data-testid="keeper-slack-bot-unavailable">
           ${unavailable}${' '}
-          <a href=${`#${settingsConnectorsPath({ connector: 'slack', keeper: keeperName })}`}>커넥터 설정에서 보기 →</a>
+          <a href=${`#${settingsConnectorsPath({ connector: 'slack', keeper: keeperName })}`}>Slack 연결 설정 열기 →</a>
         </p>
       `}
 

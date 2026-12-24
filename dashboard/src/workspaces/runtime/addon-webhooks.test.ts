@@ -504,7 +504,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     )
     const getsBeforeRefresh = calls.filter((c) => c === 'GET /api/v1/keepers/maker/webhooks').length
     await act(async () => {
-      fireEvent.click(view.getByRole('button', { name: /웹훅 자격 증명 새로고침/ }))
+      fireEvent.click(view.getByRole('button', { name: /웹훅 서명 키 새로고침/ }))
     })
     await vi.waitFor(() =>
       expect(calls.filter((c) => c === 'GET /api/v1/keepers/maker/webhooks').length).toBeGreaterThan(getsBeforeRefresh),
@@ -521,6 +521,17 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
       fireEvent.submit(view.getByTestId('keeper-webhook-form-webhook-maker:inbound'))
     })
     await vi.waitFor(() => expect(calls).toContain('POST /api/v1/keepers/maker/webhook-credentials'))
+  })
+
+  it.each([
+    [true, '키 소유 주체를 「특정 Keeper 전용」으로 고르면'],
+    [false, '관리자가 만들면 여기서 서명 키를 승인합니다.'],
+  ])('KeeperWebhooksCard says how a webhook gets here when it has none, wizard %s', async (canOpenWizard, words) => {
+    globalThis.fetch = vi.fn(async () => jsonResponse({ keeper: 'maker', complete: true, connections: [] })) as typeof fetch
+    const view = render(html`<${KeeperWebhooksCard} keeperName="maker" canManage=${true} canOpenWizard=${canOpenWizard} />`)
+    const empty = await view.findByTestId('keeper-webhooks-empty')
+    expect(empty.textContent).toContain(words)
+    expect(empty.querySelector('a')).toBeNull()
   })
 
   it.each([false, true])('KeeperWebhooksCard binds the key to the approved revision after 409, replacement %s', async replaced => {

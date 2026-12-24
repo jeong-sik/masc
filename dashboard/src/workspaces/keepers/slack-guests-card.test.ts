@@ -98,7 +98,7 @@ function watchChanges() {
   }
 }
 
-describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
+describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', () => {
   beforeEach(() => {
     resetAuthStateForTests()
     resetShellStateForTests()
@@ -171,6 +171,7 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     const { sent } = guestServer({ owner: { state: 'unregistered' } })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
     await waitFor(() => expect(button(view.container, 'register-owner')).toBeTruthy())
+    expect(view.getByRole('heading', { name: 'Slack에서 말 걸 수 있는 사람' })).toBeTruthy()
     expect(button(view.container, 'take-code')).toBeNull()
     fireEvent.click(button(view.container, 'register-owner')!)
     await waitFor(() => expect(sent.find(r => r.method === 'POST')).toMatchObject({
@@ -395,7 +396,7 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
       grants: [PERSON], code: () => jsonResp(issued), withdraw: () => new Response(null, { status: 204 }),
     })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
-    await view.findByText('Slack 손님 (1)')
+    await view.findByText('주인과 손님 1명에게 답합니다.')
     fireEvent.click(button(view.container, 'take-code')!)
     expect((await view.findByTestId('slack-guest-code')).textContent).toContain(issued.code)
     expect(view.getByTestId('slack-invitation').textContent).not.toContain(issued.code)
@@ -405,7 +406,7 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     expect(sent.filter(s => s.method === 'DELETE')).toHaveLength(0)
     fireEvent.click(button(view.container, 'confirm-withdraw')!)
     await waitFor(() => expect(shellToasts.value.some(t => t.message === '초대 코드를 폐기했습니다.')).toBe(true))
-    await view.findByText('Slack 손님 (1)')
+    await view.findByText('주인과 손님 1명에게 답합니다.')
     expect(view.queryByTestId('slack-invitation')).toBeNull()
     expect(view.queryByTestId('slack-guest-code')).toBeNull()
     expect(sent.filter(s => s.method === 'DELETE')).toEqual([{
@@ -473,7 +474,7 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
       withdraw: unauthorized,
     })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
-    await view.findByText('Slack 손님 (1)')
+    await view.findByText('주인과 손님 1명에게 답합니다.')
     fireEvent.click(button(view.container, 'take-code')!)
     await view.findByTestId('slack-guest-code')
     fireEvent.click(button(view.container, action)!)
@@ -500,7 +501,7 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     expect(view.queryByTestId('slack-guest-code')).toBeNull()
     fireEvent.click(button(view.container, 'withdraw')!)
     fireEvent.click(button(view.container, 'confirm-withdraw')!)
-    await view.findByText('Slack 손님 (1)')
+    await view.findByText('주인과 손님 1명에게 답합니다.')
     expect(view.queryByTestId('slack-invitation')).toBeNull()
     expect(view.getByTestId('slack-guest-banner').textContent).toContain('이미 사용')
     expect(shellToasts.value).toHaveLength(0)
@@ -777,7 +778,7 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
   it('revokes after a confirmation, by the grant id in the path', async () => {
     const { sent } = guestServer({ grants: [PERSON] })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
-    await waitFor(() => expect(view.getByText('Slack 손님 (1)')).toBeTruthy())
+    await waitFor(() => expect(view.getByText('주인과 손님 1명에게 답합니다.')).toBeTruthy())
     fireEvent.click(button(view.container, 'revoke')!)
     expect(view.getByTestId('slack-guest-revoke-confirm')).toBeTruthy()
     fireEvent.click(button(view.container, 'confirm-revoke')!)
@@ -791,7 +792,7 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
   it('reads again when the grant is already gone', async () => {
     const { sent } = guestServer({ grants: [PERSON], revoke: () => jsonResp({ error: 'no such grant' }, 404) })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
-    await waitFor(() => expect(view.getByText('Slack 손님 (1)')).toBeTruthy())
+    await waitFor(() => expect(view.getByText('주인과 손님 1명에게 답합니다.')).toBeTruthy())
     fireEvent.click(button(view.container, 'revoke')!)
     fireEvent.click(button(view.container, 'confirm-revoke')!)
     await waitFor(() => expect(view.getByTestId('slack-guest-banner').textContent).toBe('이 허락은 이미 없습니다. 목록을 다시 읽습니다.'))
@@ -799,7 +800,7 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
   })
 })
 
-describe('who sees the Slack 손님 card in Keeper Config', () => {
+describe('who sees the card of who a Keeper answers in Slack', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     resetAuthStateForTests()

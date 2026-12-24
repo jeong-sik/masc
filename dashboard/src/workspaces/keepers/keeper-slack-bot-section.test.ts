@@ -271,6 +271,9 @@ describe('KeeperSlackBotSection', () => {
     const view = render(html`<${KeeperSlackBotSection} keeperName="sol" />`)
 
     expect((await view.findByTestId('keeper-slack-bot-unavailable')).textContent).toContain('꺼져 있어')
+    // The messenger card around it has 「외부 연결 열기 →」 of its own.
+    expect(view.getByRole('link', { name: 'Slack 연결 설정 열기 →' }).getAttribute('href'))
+      .toBe('#/settings/connectors?connector=slack&keeper=sol')
     expect(action(view, 'open-form').disabled).toBe(true)
     view.unmount()
 

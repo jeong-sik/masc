@@ -28,7 +28,7 @@ export function slackOwnerRegistration(): ReactElement {
   return html`
     <li>
       <strong>개인 Keeper는 소유자</strong>가, <strong>운영 Keeper는 관리 권한이 있는 Admin</strong>이
-      ${' '}Keeper 설정 → 외부 연결 · 시크릿 → Slack 손님에서 주인을 인증합니다.
+      ${' '}Keeper 설정 → 외부 연결 · 시크릿 → 「Slack에서 말 걸 수 있는 사람」에서 주인을 인증합니다.
       ${' '}처음 등록한 주인은 앱을 바꿔도 유지됩니다.
     </li>
   `

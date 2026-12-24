@@ -359,8 +359,8 @@ let check_reviewer review reviewer =
 ;;
 
 (* The judge's answer holds only while the judge may still give it: a mode now
-   set to Manual, or an account that can no longer be read, leaves the call to
-   a person. *)
+   set to Manual, or rules that can no longer be read, leave the call to a
+   person. *)
 let check_judge review =
   (* Read before [still_asked] reads the accounts: this read waits, and the
      accounts must be current when the answer is given. *)

@@ -214,9 +214,7 @@ val unread_account :
   ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1 principal
   -> ('a1, 'a2) identity -> bool
 
-val needs_person :
-  ('a1 -> 'a1 -> bool) -> 'a3 rules_state -> ('a1, 'a2) record_state -> ('a2
-  -> 'a2 -> 'a1 account_fact) -> 'a1 principal -> bool
+val needs_person : 'a3 rules_state -> ('a1, 'a2) record_state -> bool
 
 val unread_account_asks :
   ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> 'a3 -> 'a3 rules_state ->

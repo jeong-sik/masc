@@ -337,23 +337,15 @@ Module GuestAction.
         (split; [reflexivity | apply Names; simpl; tauto]).
     Qed.
 
-    (** No question goes to the judge model in the guest's own turn, nor while
-        the account could not be read. In another turn it may, when the
-        operator's mode lets it. *)
+    (** No question goes to the judge model in the guest's own turn. In
+        another turn it may, when the operator's mode lets it. *)
     Theorem a_guest_is_left_to_a_person (now : @R.world P S Request Input Question)
         g pr :
-      In account (R.writers now) -> under_the_rule g ->
-      the_guests_turn g \/ R.accounts g team user = T.Not_read ->
-      R.asked p_eqb k_eqb keeper now g pr <> T.Asks_judge.
+      the_guests_turn g -> R.asked p_eqb k_eqb keeper now g pr <> T.Asks_judge.
     Proof.
-      intros Held Rule Where.
-      apply (R.the_judge_is_not_asked p_eqb k_eqb keeper account now g pr Held).
-      destruct Where as [[_ Own] | Unread].
-      - left. unfold R.judge_on. rewrite Own.
-        destruct (R.judge_mode g); reflexivity.
-      - right. unfold T.unread_account.
-        rewrite (another_wrote_it g Rule). cbn [account negb andb].
-        rewrite Unread. reflexivity.
+      intros [_ Own].
+      apply (R.the_judge_is_not_asked p_eqb k_eqb keeper now g pr).
+      unfold R.judge_on. rewrite Own. destruct (R.judge_mode g); reflexivity.
     Qed.
 
     Definition after_the_message (m : @R.move P S K Request Input Question) :
@@ -370,8 +362,7 @@ Module GuestAction.
         was approved, and once at most. The approval holds the guest's account,
         unless the person who linked the account put the question in a turn of
         their own ([own_question]). A person gave it if the Keeper called in
-        the guest's own turn, or while the account could not be read
-        ([a_guest_is_left_to_a_person]). *)
+        the guest's own turn ([a_guest_is_left_to_a_person]). *)
     Theorem runs_only_after_an_approval
       (before : @R.world P S Request Input Question) ms r x :
       let step := R.step p_eqb s_eqb k_eqb same_request same_input keeper in

@@ -241,10 +241,16 @@ let test_mode_chooses_who_answers () =
   check bool "Manual leaves a person" true (Outside.answerer (ask ()) = L.Asks_person);
   set_mode installation Keeper_gate_mode.Auto_judge;
   check bool "Auto Judge asks the judge" true (Outside.answerer (ask ()) = L.Asks_judge);
-  (* This Keeper has no Slack app, so the account's standing is not read. *)
+  (* This Keeper has no Slack app, so the account's standing is not read, and
+     an account without a workspace never can be. *)
   ok (Record.enter place [L.Slack_account (Some "T_ELSEWHERE", "U_ELSEWHERE")]);
-  check bool "an account that could not be read leaves a person" true
-    (Outside.answerer (ask ()) = L.Asks_person)
+  check bool "the judge answers for an account that could not be read" true
+    (Outside.answerer (ask ()) = L.Asks_judge);
+  ok (Record.enter place [L.Slack_account (None, "U_ELSEWHERE")]);
+  check bool "and for one without a workspace" true
+    (Outside.answerer (ask ()) = L.Asks_judge);
+  set_mode installation Keeper_gate_mode.Manual;
+  check bool "Manual still leaves a person" true (Outside.answerer (ask ()) = L.Asks_person)
 ;;
 
 (* A row that names neither unknown nor the account still asks: the account

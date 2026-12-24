@@ -390,9 +390,6 @@ let test_a_rest_expiring_inside_one_slot_still_retries () =
   with_rest_runtimes (fun () ->
     List.iter
       (fun (label, first_error) ->
-         (* When the second candidate is over: the moment the first one's rest
-            ends. Nothing sleeps, and the delay is asked for at this time. *)
-         let ended_at = ref None in
          let reviewer ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime ~candidate_kind:_ ~prompt:_
              ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
              ~attempt_continuation:_ ~on_runtime_attempt_error () =
@@ -409,9 +406,13 @@ let test_a_rest_expiring_inside_one_slot_still_retries () =
                let error =
                  if candidate = resting_slot then first_error
                  else (
-                   ended_at :=
-                     Runtime_quota_window.active_until ~scope:(resting_scope ())
-                       ~now:(Unix.gettimeofday ());
+                   (* The first candidate's rest ends while the second one
+                      owns the slot. What a read then says is what it says of
+                      an empty store, so no sleep is needed. *)
+                   Alcotest.(check bool) "the first refusal must record its rest" true
+                     (Runtime_quota_window.is_exhausted ~scope:(resting_scope ())
+                        ~now:(Unix.gettimeofday ()));
+                   Runtime_quota_window.reset_for_testing ();
                    Agent_core.Error.Config
                      (Agent_core.Error.InvalidConfig { field = runtime_id; detail = "unusable fallback" }))
                in
@@ -428,13 +429,8 @@ let test_a_rest_expiring_inside_one_slot_still_retries () =
           | CA.Execution_pending _ | CA.Execution_repair_required _
                | CA.Infrastructure_unavailable _ | CA.Commit_failed _ | CA.Raised _ ->
             Alcotest.fail "the exhausted slot is Not_reviewed");
-         let ended_at =
-           match !ended_at with
-           | Some ended_at -> ended_at
-           | None -> Alcotest.fail "the first refusal must record its rest"
-         in
          Alcotest.(check (float 0.)) "an expired rest retries on the normal pulse"
-           60. (CA.retry_delay_sec ~retry_interval_sec:60. ~now:ended_at cause);
+           60. (CA.retry_delay_sec ~retry_interval_sec:60. ~now:(Unix.gettimeofday ()) cause);
          Runtime_quota_window.reset_for_testing ())
       [ "hard quota reset expires inside the slot", claude_code_hard_quota ~retry_after:(Some rest_sec)
       ; "403 usage reset expires inside the slot", account_refused ])

@@ -1217,7 +1217,7 @@ let run_walk
           | Error _ -> ());
          (* The walk reports after recording the refusal's rest. Retain that
             classification here: another candidate in this slot can outlive
-            the stated reset and prune it before the slot answers. *)
+            the stated reset, and a read after the slot finds no rest. *)
          let retryable_runtimes, model_absent_runtimes =
            List.fold_left
              (fun (retryable, model_absent) (runtime_id, failure) ->

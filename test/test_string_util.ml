@@ -498,12 +498,12 @@ let test_bool_of_word () =
   List.iter
     (fun word ->
        check (option bool) (word ^ " is true") (Some true) (SU.bool_of_word word))
-    [ "1"; "true"; "yes"; "on" ];
+    [ "1"; "true"; "yes"; "y"; "on" ];
   List.iter
     (fun word ->
        check (option bool) (word ^ " is false") (Some false)
          (SU.bool_of_word word))
-    [ "0"; "false"; "no"; "off" ];
+    [ "0"; "false"; "no"; "n"; "off" ];
   check (option bool) "upper case" (Some true) (SU.bool_of_word "TRUE");
   check (option bool) "mixed case" (Some false) (SU.bool_of_word "oFf");
   check (option bool) "surrounding whitespace" (Some true)
@@ -514,7 +514,7 @@ let test_bool_of_word () =
     (fun word ->
        check (option bool) (word ^ " is not a boolean word") None
          (SU.bool_of_word word))
-    [ "y"; "n"; "t"; "f"; "2"; "-1"; "enabled"; "disabled"; "truee"; "ye s" ]
+    [ "t"; "f"; "2"; "-1"; "enabled"; "disabled"; "truee"; "ye s" ]
 
 let test_is_valid_utf8_basic () =
   check bool "ascii" true (String_util.is_valid_utf8 "abc");

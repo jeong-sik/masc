@@ -26,7 +26,7 @@ function renderTomlKeySegment(segment: string): string {
   return BARE_TOML_KEY.test(segment) ? segment : JSON.stringify(segment)
 }
 
-const unsupported = () => new Error('이 설정은 안전하게 부분 변경할 수 없습니다. 설정 → 고급에서 runtime.toml 원문을 확인하세요.')
+const unsupported = () => new Error('이 설정은 안전하게 부분 변경할 수 없습니다. 「설정 → 설정 파일」에서 원문을 확인하세요.')
 
 function table(value: unknown): value is TomlTable {
   return !!value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date)
@@ -253,7 +253,7 @@ export function writeRoles(text: string, id: string, allowed: readonly string[],
     seen.add(output)
     const original = readRoute(node, output, followsDefault)
     if (original?.order) throw unsupported()
-    if (original && !original.enabled) throw new Error('꺼 둔 역할은 설정 → 고급의 runtime.toml 원문에서 먼저 켜세요.')
+    if (original && !original.enabled) throw new Error('꺼 둔 역할은 「설정 → 설정 파일」에서 먼저 켜세요.')
     if (original && sameSlots(original.slots, slots)) continue
     if (original) {
       next = replaceSlots(next, id, output, slots)

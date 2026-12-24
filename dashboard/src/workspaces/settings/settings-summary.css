@@ -1,25 +1,70 @@
-/* The settings home: changed values, and when a saved value applies. */
-.set-summary {
+/* The settings home: a line for each page, and its changed values. */
+.set-home {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.set-summary-part {
+.set-home-page {
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
+  padding: var(--sp-1) 0;
+  border-bottom: 1px solid var(--line-1);
 }
 
-.set-summary-part h3 {
-  margin: 0;
+.set-home-page:last-child {
+  border-bottom: 0;
+}
+
+.set-home-page > .set-change-cards {
+  margin-inline-start: calc(11rem + var(--sp-2) + var(--sp-4));
+  margin-bottom: var(--sp-2);
+}
+
+.set-home-open {
+  display: grid;
+  grid-template-columns: 11rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--sp-4);
+  width: 100%;
+  padding: var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--fg-2);
+  font: inherit;
+  font-size: var(--fs-13);
+  text-align: left;
+  cursor: pointer;
+}
+
+.set-home-open strong {
+  color: var(--fg-1);
   font-size: var(--fs-14);
 }
 
-.set-summary-note {
-  margin: 0;
-  color: var(--fg-3);
-  font-size: var(--fs-12);
+.set-home-open:hover {
+  background: var(--bg-2);
+}
+
+.set-home-open:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) {
+  .set-home-open {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    min-height: var(--mobile-touch-target-min);
+  }
+
+  .set-home-page > .set-change-cards {
+    margin-inline-start: var(--sp-2);
+  }
 }
 
 /* The changed value's name opens it on its own page. */
@@ -42,41 +87,38 @@
   outline-offset: 2px;
 }
 
-.set-reload-legend {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
-}
-
-.set-reload-legend-item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-2);
-}
-
 /* A long value (a credential file path) stays on one line in the summary
    and gives way in its middle: the head ends in an ellipsis and the tail,
    where two paths usually differ, stays whole. A tail wider than the whole
    line (on a narrow phone) clips at its end rather than leave the card. The
    full text is its title and the field's own page. */
-.set-summary .set-change-value {
+.set-home .set-change-value {
   display: inline-flex;
   min-width: 0;
   max-width: 100%;
   white-space: nowrap;
 }
 
-.set-summary .set-change-head {
+/* Nothing is about to be replaced here: both values are said, not one struck out. */
+.set-home .set-change-before {
+  text-decoration: none;
+}
+
+.set-home .set-change-side {
+  flex: none;
+  padding-inline-end: var(--sp-1);
+  color: var(--fg-3);
+  font-family: var(--font-sans);
+  font-weight: 400;
+}
+
+.set-home .set-change-head {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.set-summary .set-change-tail {
+.set-home .set-change-tail {
   flex: none;
   max-width: 100%;
   overflow: hidden;
@@ -85,6 +127,6 @@
 
 /* The space the tail starts with is dropped at the edge of its box; one
    monospace cell stands in for it. */
-.set-summary .set-change-tail--spaced {
+.set-home .set-change-tail--spaced {
   padding-inline-start: 1ch;
 }

@@ -1,6 +1,6 @@
 /**
- * The settings edits Save has not written yet, kept per target (the
- * workspace's runtime.toml, or one Keeper's file) for the signed-in session.
+ * The edits of runtime.toml that Save has not written yet, kept for the
+ * signed-in session.
  *
  * The settings screen is unmounted whenever the screen changes, and its edits
  * lived only in that component, so a look at another screen dropped them
@@ -27,38 +27,39 @@ export interface InvalidNumberDraft {
 /** One field's unsaved edit: a change to send, or number text that does not read yet. */
 export type FieldDraft = ConfigPatchChange | InvalidNumberDraft
 
-/** A target's unsaved edits, by full key. */
-export type SettingsDrafts = Readonly<Record<string, FieldDraft>>
+export interface StagedEdit {
+  readonly draft: FieldDraft
+  /** The value the field had when the person started on it. The file can change while an edit waits. */
+  readonly from: unknown
+}
 
-const NO_DRAFTS: SettingsDrafts = Object.freeze({})
+/** The unsaved edits, by full key. */
+export type StagedEdits = Readonly<Record<string, StagedEdit>>
 
-// Only targets that hold an edit have an entry.
-const drafts = signal<ReadonlyMap<string, SettingsDrafts>>(new Map())
+const NO_EDITS: StagedEdits = Object.freeze({})
+
+const edits = signal<StagedEdits>(NO_EDITS)
 
 sessionEpoch.subscribe(() => {
-  drafts.value = new Map()
+  edits.value = NO_EDITS
 })
 
-/** The unsaved edits for `target`. Read during render, it draws again when they change. */
-export function settingsDrafts(target: string): SettingsDrafts {
-  return drafts.value.get(target) ?? NO_DRAFTS
+/** The unsaved edits. Read during render, it draws again when they change. */
+export function stagedEdits(): StagedEdits {
+  return edits.value
 }
 
-export function updateSettingsDrafts(target: string, update: (current: SettingsDrafts) => SettingsDrafts): void {
-  const current = drafts.peek()
-  const value = update(current.get(target) ?? NO_DRAFTS)
-  const next = new Map(current)
-  if (Object.keys(value).length === 0) next.delete(target)
-  else next.set(target, value)
-  drafts.value = next
+export function updateStagedEdits(update: (current: StagedEdits) => StagedEdits): void {
+  const next = update(edits.peek())
+  edits.value = Object.keys(next).length === 0 ? NO_EDITS : next
 }
 
-export function forgetSettingsDrafts(target: string): void {
-  updateSettingsDrafts(target, () => NO_DRAFTS)
+export function forgetStagedEdits(): void {
+  edits.value = NO_EDITS
 }
 
 export function warnOnUnsavedSettings(event: BeforeUnloadEvent): void {
-  if (drafts.peek().size === 0) return
+  if (edits.peek() === NO_EDITS) return
   event.preventDefault()
   event.returnValue = ''
 }

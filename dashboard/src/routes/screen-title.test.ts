@@ -12,15 +12,14 @@ import { ROUTE } from './paths'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
-/** Screens whose heading is not the menu name: a Keeper's list opens a Keeper, and the settings are on their way out. */
-const OTHERWISE_TITLED: ReadonlySet<string> = new Set([ROUTE.keepers, ROUTE.settings])
 
 const grouped = new Set(['observability', 'account'])
 const SCREENS = [
   // A workspace with no entry below it is a screen of its own.
   ...WORKSPACE_NAV.filter((nav) => !grouped.has(nav.id)).flatMap((nav) => (nav.subtabs.length > 0 ? nav.subtabs.map((entry) => entry.path) : [nav.defaultPath])),
   ...[...OBSERVABILITY_SUBROUTES, ...ACCOUNT_SUBROUTES].map((entry) => entry.path),
-].filter((path) => !OTHERWISE_TITLED.has(path))
+  // The Keeper list opens a Keeper, whose name is the heading.
+].filter((path) => path !== ROUTE.keepers)
 
 describe('screen titles', () => {
   beforeEach(() => {

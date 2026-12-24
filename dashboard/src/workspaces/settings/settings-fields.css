@@ -1,48 +1,177 @@
-/* Settings field groups and badges. A category page opens what differs
-   from the defaults and folds the rest behind a group head. */
-
-.set-field-groups {
+/* One settings page: its name, then a panel for each subject. */
+.set-page {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
+  gap: var(--sp-4);
   min-width: 0;
 }
 
-.set-field-group {
+.set-page-head {
   display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-  min-width: 0;
-}
-
-.set-field-group-head {
-  display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-1);
-  align-self: flex-start;
-  padding: var(--sp-1) var(--sp-2);
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: none;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-height: var(--btn-h, 32px);
+}
+
+.set-page-head h2 {
+  margin: 0;
   color: var(--fg-1);
-  font-size: var(--fs-13);
+  font-size: var(--fs-16);
   font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* The connections and folder panels size themselves to their column only when stretched. */
+.set-page > .set-card-b {
+  align-self: stretch;
+}
+
+.set-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.set-sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+/* Sections that start closed stand in one list. */
+.set-section.is-closing + .set-section.is-closing {
+  margin-top: calc(-1 * var(--sp-4) - 1px);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.set-section.is-closing:has(+ .set-section.is-closing) {
+  border-bottom-right-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.set-section {
+  min-width: 0;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+}
+
+.set-section > h3 {
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  color: var(--fg-1);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.set-section > h3:has(> .set-section-toggle) {
+  padding: 0;
+}
+
+.set-section-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  padding: var(--sp-3) var(--sp-4);
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
 }
 
-.set-field-group-head:hover {
-  background: var(--bg-3);
+.set-section-toggle:hover {
+  background: var(--bg-2);
 }
 
-.set-field-group-head:focus-visible {
+.set-section-toggle:focus-visible {
   outline: 2px solid var(--focus);
-  outline-offset: 1px;
+  outline-offset: -2px;
 }
 
-.set-field-group-count {
-  font-size: var(--fs-11);
-  font-weight: 400;
+.set-section-count {
   color: var(--fg-3);
+  font-size: var(--fs-12);
+  font-weight: 400;
+}
+
+/* One setting: words on the left, its control on the right. Long text takes the row under the words. */
+.set-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 20rem);
+  align-items: center;
+  gap: var(--sp-1) var(--sp-4);
+  padding: var(--sp-2) var(--sp-4);
+  border-top: 1px solid var(--line-1);
+  min-width: 0;
+}
+
+.set-row--wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.set-row.is-modified {
+  background: var(--brass-soft);
+}
+
+.set-field-words {
+  min-width: 0;
+}
+
+.set-field-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+}
+
+.set-field-key-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.set-field-readonly {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.set-field-readonly a {
+  color: var(--info-fg);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.set-field-picture {
+  grid-column: 1 / -1;
+}
+
+/* A number with no unit has no picture. */
+.set-field-picture:empty {
+  display: none;
+}
+
+@container (max-width: 34rem) {
+  .set-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.set-sections {
+  container-type: inline-size;
 }
 
 .set-pill--changed { background: var(--brass-soft); color: var(--brass-1); }
@@ -58,17 +187,51 @@
 /* A control under the save bar counts as out of view, so focus scrolls it
    above the bar (WCAG 2.2 SC 2.4.11). The bar sits in the main scroller; the
    room is the bar's height and a gap. A sticky drawer ends above it too. */
-.ap-main:has(.set-save-bar) {
+.ap-main:has(.set-save-dock:not(:empty)) {
   --set-save-bar-base-room: 4.5rem;
   --set-save-bar-room: var(--set-save-bar-base-room);
   scroll-padding-bottom: var(--set-save-bar-room);
 }
 
-/* The save bar stays at the bottom of the inspector while edits are unsaved. */
-.set-save-bar {
+/* The save bar and what came of a save stay at the bottom of the page, in view wherever it is scrolled. */
+.set-save-dock {
   position: sticky;
   bottom: 0;
   z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.set-save-dock:empty {
+  display: none;
+}
+
+.set-save-dock > .ap-error,
+.set-save-dock > .set-receipt {
+  background-color: var(--bg-2);
+}
+
+.set-dry-run {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  max-height: 50vh;
+  overflow-y: auto;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+  box-shadow: 0 -2px 8px color-mix(in oklch, var(--bg-0) 60%, transparent);
+}
+
+.set-dry-run h3 {
+  margin: 0;
+  font-weight: 600;
+  font-size: var(--fs-14);
+}
+
+.set-save-bar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -92,21 +255,24 @@
   gap: var(--sp-2);
 }
 
-/* A draft whose setting is gone waits on its own row under the bar until it
-   is dropped. The list scrolls past its height, so the room grows by that
-   height and one gap whatever the bar's first row does. */
-.ap-main:has(.set-save-bar-missing) {
-  --set-save-bar-missing-height: 3.5rem;
-  --set-save-bar-room: calc(var(--set-save-bar-base-room) + var(--sp-2) + var(--set-save-bar-missing-height));
+.ap-main:has(.set-dry-run) {
+  --set-save-bar-room: calc(var(--set-save-bar-base-room) + var(--sp-2) + 50vh);
 }
 
-.set-save-bar-missing {
+/* What to know about a waiting edit stands on its own row under the bar. The list scrolls past its height, so the room grows by that
+   height and one gap whatever the bar's first row does. */
+.ap-main:has(.set-save-bar-notices) {
+  --set-save-bar-notices-height: 3.5rem;
+  --set-save-bar-room: calc(var(--set-save-bar-base-room) + var(--sp-2) + var(--set-save-bar-notices-height));
+}
+
+.set-save-bar-notices {
   order: 1;
   display: flex;
   flex-basis: 100%;
   flex-direction: column;
   gap: var(--sp-1);
-  max-height: var(--set-save-bar-missing-height);
+  max-height: var(--set-save-bar-notices-height);
   overflow-y: auto;
   margin: 0;
   padding: 0;
@@ -115,15 +281,15 @@
   font-size: var(--fs-12);
 }
 
-.set-save-bar-missing li {
+.set-save-bar-notices li {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
 }
 
-/* A full key can be longer than the bar is wide; it breaks instead. */
-.set-save-bar-missing code,
-.set-save-bar-missing span {
+/* A long value breaks instead of widening the bar. */
+.set-save-bar-notices strong,
+.set-save-bar-notices span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -201,14 +367,13 @@
   font-size: var(--fs-12);
 }
 
-/* Separator above the explicit advanced category in the settings rail. */
+/* Sets the page that edits the file itself apart in the menu. */
 .set-nav-divider {
   height: 1px;
   margin: var(--sp-2) var(--sp-1);
   background: var(--line-1);
 }
 
-/* Inline title + subtle copy-key affordance (dot-paths stay hidden by default). */
 /* Desktop settings header keeps search and Export aligned on one row when
    space permits and wraps cleanly at medium widths (768–1100px). */
 :where(.ap-shell:not([data-mobile="true"])) .set-head-actions {
@@ -232,20 +397,11 @@
   white-space: nowrap;
 }
 
-.set-field-identity-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-1);
-  min-width: 0;
-}
-
 .set-copy-key-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  margin-inline-start: auto;
   padding: var(--sp-0);
   color: var(--fg-3);
   border-color: transparent;
@@ -278,7 +434,7 @@
   margin-inline-start: auto;
 }
 
-.set-summary .set-change-values {
+.set-home .set-change-values {
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
@@ -286,7 +442,7 @@
   box-sizing: border-box;
 }
 
-.set-summary .set-change-value {
+.set-home .set-change-value {
   box-sizing: border-box;
   flex: 0 1 auto;
   max-width: 100%;
@@ -305,75 +461,7 @@
   color: var(--fg-1);
 }
 
-/* Quiet disclosure for optional_unset slots (hides blank optional noise). */
-.set-optional-picker {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-  padding-top: var(--sp-2);
-  border-top: 1px dashed var(--line-1);
-  min-width: 0;
-}
-
-.set-optional-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1);
-  align-self: flex-start;
-  padding: var(--sp-1) var(--sp-2);
-  border: 1px dashed var(--line-2);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--fg-2);
-  font-size: var(--fs-12);
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.set-optional-toggle:hover {
-  color: var(--fg-1);
-  background: var(--bg-2);
-  border-color: var(--line-2);
-}
-
-.set-optional-toggle:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 0;
-}
-
-.set-optional-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-  min-width: 0;
-}
-
-.set-optional-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-2);
-}
-
-.set-optional-search {
-  flex: 1 1 12rem;
-  min-width: 0;
-}
-
-.set-optional-count {
-  font-size: var(--fs-11);
-  color: var(--fg-3);
-}
-
-.set-advanced-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
-  min-width: 0;
-}
-
 :where(:root:has(.ap-shell[data-mobile="true"])) .set-copy-key-btn,
-:where(:root:has(.ap-shell[data-mobile="true"])) .set-optional-toggle,
 :where(:root:has(.ap-shell[data-mobile="true"])) .set-key-path-toggle {
   min-height: var(--mobile-touch-target-min);
   min-width: var(--mobile-touch-target-min);

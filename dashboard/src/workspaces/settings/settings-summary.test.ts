@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
-import { SettingsSummary, splitForTail, ValueOnOneLine } from './settings-summary'
+import { SettingsHome, splitForTail, ValueOnOneLine } from './settings-summary'
 import { COPY_CONFIG_KEY_FAILURE_MESSAGE } from './use-copy-config-key'
 
 const TEAM_A = '/Users/operator/.config/masc/credentials/team-a.json'
@@ -55,30 +55,24 @@ describe('a changed value on one line', () => {
     }
   })
 
-  it('reads and copies as the whole value once, with its side for a screen reader', () => {
-    const view = render(html`<${ValueOnOneLine} text=${TEAM_A} className="set-change-before" spokenPrefix="기본값 " />`)
+  it('reads and copies as the whole value once, after its side', () => {
+    const view = render(html`<${ValueOnOneLine} side="기본값" text=${TEAM_A} className="set-change-before" />`)
     const value = view.container.querySelector('.set-change-before')!
     expect(value.textContent).toBe(`기본값 ${TEAM_A}`)
-    expect(value.querySelector('.sr-only')!.textContent).toBe('기본값 ')
     expect(value.getAttribute('title')).toBe(TEAM_A)
   })
 
   it('copies a value with a space near the cut exactly as written', () => {
     const written = `alpha, beta, gamma, delta ${'e'.repeat(15)}`
-    const view = render(html`<${ValueOnOneLine} text=${written} className="set-change-after" spokenPrefix="" />`)
-    expect(view.container.querySelector('.set-change-after')!.textContent).toBe(written)
+    const view = render(html`<${ValueOnOneLine} side="지금" text=${written} className="set-change-after" />`)
+    expect(view.container.querySelector('.set-change-after')!.textContent).toBe(`지금 ${written}`)
   })
 
-  it('adds no hidden prefix for the value now', () => {
-    const view = render(html`<${ValueOnOneLine} text="debug" className="set-change-after" spokenPrefix="" />`)
-    expect(view.container.querySelector('.set-change-after')!.textContent).toBe('debug')
-    expect(view.container.querySelector('.sr-only')).toBeNull()
-  })
-
-  it('hides dot-path keys on summary cards by default and reveals them when showKeyPath is true', () => {
-    const categories = [{
-      id: 'general',
-      label: '일반 · UI',
+  it('says what each page changes, and shows the keys of its changed values only when asked', () => {
+    const pages = [{
+      id: 'server',
+      title: '서버 · 네트워크',
+      about: '서버 주소를 정합니다.',
       fields: [{
         table: 'server',
         key: 'log_level',
@@ -99,24 +93,29 @@ describe('a changed value on one line', () => {
       }],
     }]
     const onOpen = vi.fn()
-    const hidden = render(html`<${SettingsSummary} categories=${categories} onOpenField=${onOpen} />`)
+    const onOpenPage = vi.fn()
+    const hidden = render(html`<${SettingsHome} pages=${pages} onOpenPage=${onOpenPage} onOpenField=${onOpen} />`)
     expect(hidden.container.querySelector('.set-change-key')).toBeNull()
     const openBtn = hidden.container.querySelector<HTMLButtonElement>('.set-summary-open')!
-    expect(openBtn.getAttribute('title')).toBe('일반 · UI · server.log_level')
-    expect(hidden.container.querySelector('.set-copy-key-btn')?.getAttribute('aria-label')).toBe('server.log_level 키 경로 복사')
+    expect(openBtn.getAttribute('title')).toBe('server.log_level')
+    expect(hidden.container.querySelector('.set-copy-key-btn')).toBeNull()
+    fireEvent.click(hidden.getByRole('button', { name: /서버 · 네트워크.*서버 주소를 정합니다/ }))
+    expect(onOpenPage).toHaveBeenCalledWith('server')
     fireEvent.click(openBtn)
-    expect(onOpen).toHaveBeenCalledWith('general', 'server.log_level')
+    expect(onOpen).toHaveBeenCalledWith('server', 'server.log_level')
 
-    const shown = render(html`<${SettingsSummary} categories=${categories} onOpenField=${onOpen} showKeyPath=${true} />`)
-    expect(shown.container.querySelector('.set-change-key')?.textContent).toBe('일반 · UI · server.log_level')
+    const shown = render(html`<${SettingsHome} pages=${pages} onOpenPage=${onOpenPage} onOpenField=${onOpen} showKeyPath=${true} />`)
+    expect(shown.container.querySelector('.set-change-key')?.textContent).toBe('server.log_level')
+    expect(shown.container.querySelector('.set-copy-key-btn')?.getAttribute('aria-label')).toBe('server.log_level 키 경로 복사')
 
     // A nested table is told apart by its own path, without the full key.
-    const poolView = render(html`<${SettingsSummary}
-      categories=${[{
+    const poolView = render(html`<${SettingsHome}
+      pages=${[{
         id: 'sandbox',
-        label: '샌드박스 · SSH',
+        title: '샌드박스',
+        about: '실행 환경의 크기를 정합니다.',
         fields: [{
-          ...categories[0]!.fields[0]!,
+          ...pages[0]!.fields[0]!,
           table: 'exec.ssh.pools.build',
           key: 'host',
           full_key: 'exec.ssh.pools.build.host',
@@ -127,16 +126,18 @@ describe('a changed value on one line', () => {
           shipped_value: 'build-1.example',
         }],
       }]}
+      onOpenPage=${onOpenPage}
       onOpenField=${onOpen}
     />`)
-    expect(poolView.container.querySelector('.set-change-category')?.textContent).toBe('샌드박스 · SSH · ssh · pools · build')
+    expect(poolView.container.querySelector('.set-change-category')?.textContent).toBe('ssh · pools · build')
     expect(poolView.container.querySelector('.set-change-key')).toBeNull()
   })
 
   it('shows failure toast without check icon when clipboard copy fails, and shows check icon on success', async () => {
-    const categories = [{
-      id: 'general',
-      label: '일반 · UI',
+    const pages = [{
+      id: 'server',
+      title: '서버 · 네트워크',
+      about: '서버 주소를 정합니다.',
       fields: [{
         table: 'server',
         key: 'log_level',
@@ -163,7 +164,7 @@ describe('a changed value on one line', () => {
       Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
       Object.defineProperty(document, 'execCommand', { value: vi.fn(() => false), configurable: true })
 
-      const view = render(html`<${SettingsSummary} categories=${categories} onOpenField=${vi.fn()} />`)
+      const view = render(html`<${SettingsHome} pages=${pages} onOpenPage=${vi.fn()} onOpenField=${vi.fn()} showKeyPath=${true} />`)
       const copyBtn = view.container.querySelector<HTMLButtonElement>('.set-copy-key-btn')!
       fireEvent.click(copyBtn)
       await waitFor(() => {

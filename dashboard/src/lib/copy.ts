@@ -175,16 +175,6 @@ export const NAV_ACCESS_COPY = Object.freeze({
   shortcutHelp: { ko: '단축키 도움말', en: 'Keyboard shortcuts help' },
 } as const satisfies Record<string, BilingualCopy>)
 
-export const SETTINGS_CATEGORY_COPY = Object.freeze({
-  general: { ko: '일반 · 화면 · 관측', en: 'General, UI & Monitoring' },
-  keepers: { ko: 'Keeper · 자율 실행', en: 'Keepers & Autonomy' },
-  sandbox: { ko: '샌드박스 · SSH', en: 'Sandbox & SSH' },
-  voice: { ko: '음성 · 미디어 · 연동', en: 'Voice, Media & Integrations' },
-  board_memory_candle: { ko: '보드 · 기억 · 검색', en: 'Board, Memory & Search' },
-} as const satisfies Record<string, BilingualCopy>)
-
-export type SettingsCategoryKey = keyof typeof SETTINGS_CATEGORY_COPY
-
 export const COMMON_COPY = Object.freeze({
   working: { ko: '작업 중', en: 'Working' },
   loading: { ko: '불러오는 중…', en: 'Loading…' },
@@ -206,8 +196,6 @@ export const COMMON_COPY = Object.freeze({
   recoverable: { ko: '복구 가능', en: 'Recoverable' },
   fatal: { ko: '치명적', en: 'Fatal' },
   errorOccurred: { ko: '오류가 발생했습니다.', en: 'An error occurred.' },
-  viewCards: { ko: '카드', en: 'Cards' },
-  viewTable: { ko: '테이블', en: 'Table' },
   previewDiff: { ko: '변경 미리보기', en: 'Preview Diff' },
   applyPatch: { ko: '패치 적용', en: 'Apply Patch' },
   readOnly: { ko: '읽기 전용', en: 'Read-only' },
@@ -345,10 +333,6 @@ export function tCommon(key: CommonCopyKey, lang?: UiLang): string {
 
 export function tWorkspace(key: WorkspaceCopyKey, lang?: UiLang): string {
   return resolveCopy(WORKSPACE_COPY[key], lang)
-}
-
-export function tSettingsCategory(key: SettingsCategoryKey, lang?: UiLang): string {
-  return resolveCopy(SETTINGS_CATEGORY_COPY[key], lang)
 }
 
 export function tDiffStatus(key: DiffStatusKey, lang?: UiLang): string {

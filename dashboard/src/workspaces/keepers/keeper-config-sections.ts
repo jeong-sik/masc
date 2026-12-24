@@ -237,8 +237,8 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, p
             <div id=${`${target}-help`}><${MarkdownContent} class="kp-config-description" text=${copy.description} /></div>
           `}
           ${key === 'keeper.board_interests' && html`
-            <a href=${`#${ROUTE.settings}?section=board`} target="_blank" rel="noopener">
-              ${resolveCopy({ ko: '보드 · 기억 공통 설정 ↗', en: 'Workspace board and memory settings ↗' })}
+            <a href=${`#${ROUTE.settings}?section=board-memory`} target="_blank" rel="noopener">
+              ${resolveCopy({ ko: '설정의 「게시판 · 기억」 ↗', en: 'Board & Memory in Settings ↗' })}
             </a>
           `}
           ${sourceNote && html`<div className="kp-config-source">${sourceNote}</div>`}

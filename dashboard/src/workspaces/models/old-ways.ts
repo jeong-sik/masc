@@ -22,8 +22,8 @@ export function OldWays() {
       </p>
       ${mayChange && html`
         <p>${say(
-          '화면에서 고치려면 새 순서를 만들고 Keeper를 그 순서로 옮기세요. 지금 쓰는 레인과 모델은 설정 → 고급에 있습니다.',
-          'To change a model on the screen, make a new order and move the Keepers to it. The lanes and models they use now are under Settings → Advanced.',
+          '화면에서 고치려면 새 순서를 만들고 Keeper를 그 순서로 옮기세요. 지금 쓰는 레인과 모델은 「설정 → 설정 파일」에 있습니다.',
+          'To change a model on the screen, make a new order and move the Keepers to it. The lanes and models they use now are under Settings → Settings file.',
         )} <a className="mdl-page" href=${`#${RUNTIME_TOML_PATH}`}>${say('runtime.toml 열기', 'Open runtime.toml')}</a></p>
       `}
     </div>

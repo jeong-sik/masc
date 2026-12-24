@@ -278,7 +278,7 @@ export function SlackConnectorSection({
                 `
               : html`
                   <p className="conn-muted" data-testid="slack-disabled-readonly-note">
-                    관리자가 이 화면 또는 Settings → 워크스페이스 설정에서 Slack 커넥터를 켤 수 있습니다.
+                    관리자가 이 화면에서 Slack 커넥터를 켤 수 있습니다.
                   </p>
                 `}
           </div>

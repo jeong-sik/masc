@@ -81,7 +81,7 @@ proofs/msx_play	MascMsxPlay	MsxPlayLaws.v	msx_play_laws	lib/msx_play_laws	7
 proofs/music_timeline	MascMusicTimeline	MusicTimelineLaws.v	music_timeline_laws	lib/music_timeline_laws	16
 proofs/music_notes	MascMusicNotes	MusicNotesLaws.v	music_notes_laws	lib/music_notes_laws	16
 proofs/music_stages	MascMusicStages	MusicStagesLaws.v	music_stages_laws	lib/music_stages_laws	8
-proofs/soundfont_reading	MascSoundfontReading	SoundfontReadingLaws.v	soundfont_reading_laws	lib/soundfont_reading_laws	9
+proofs/soundfont_reading	MascSoundfontReading	SoundfontReadingLaws.v	soundfont_reading_laws	lib/soundfont_reading_laws	11
 proofs/object_fields	MascObjectFields	ObjectFieldsLaws.v	object_fields_laws	lib/json_field	9
 proofs/signal_pulses	MascSignalPulses	SignalPulseLaws.v	signal_pulse_laws	lib/signal_pulse_laws	6
 proofs/signal_knocks	MascSignalKnocks	SignalKnockLaws.v	signal_knock_laws	lib/signal_knock_laws	5

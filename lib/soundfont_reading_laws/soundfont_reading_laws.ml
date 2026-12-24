@@ -2017,18 +2017,62 @@ let holds r k =
 let is_some r =
   N.leb (fst r) (snd r)
 
-(** val recording_of : int -> header -> zone -> zone -> recording list **)
+(** val shortest_turn : int **)
 
-let recording_of samples h inner outer =
-  let a = moved h.begins inner start_fine start_coarse in
-  let b = Z.min (moved h.ends inner end_fine end_coarse) (Z.of_N samples) in
-  let c = moved h.turns_from inner turn_from_fine turn_from_coarse in
-  let d = moved h.turns_at inner turn_at_fine turn_at_coarse in
+let shortest_turn =
+  ((fun p->2*p) 1)
+
+(** val named_place : int -> header -> int -> int -> int **)
+
+let named_place samples h place own =
+  if (||) (N.ltb place h.begins) (N.ltb samples place) then own else place
+
+(** val kept_inside : int -> header -> int -> int **)
+
+let kept_inside samples h place =
+  Z.max (Z.of_N h.begins) (Z.min place (Z.of_N (N.min h.ends samples)))
+
+(** val turns_of : int -> header -> zone -> turns **)
+
+let turns_of samples h inner =
+  let c =
+    kept_inside samples h
+      (moved (named_place samples h (N.min h.turns_from h.turns_at) h.begins)
+        inner turn_from_fine turn_from_coarse)
+  in
+  let d =
+    kept_inside samples h
+      (moved (named_place samples h (N.max h.turns_from h.turns_at) h.ends)
+        inner turn_at_fine turn_at_coarse)
+  in
+  let low = Z.min c d in
+  let high = Z.max c d in
   let way =
     match said turning inner.settings with
     | Some v -> N.modulo v ((fun p->2*p) ((fun p->2*p) 1))
     | None -> 0
   in
+  if Z.leb (Z.add low shortest_turn) high
+  then if N.eqb way 1
+       then Always ((Z.to_N low), (Z.to_N high))
+       else if N.eqb way ((fun p->1+2*p) 1)
+            then While_held ((Z.to_N low), (Z.to_N high))
+            else Never
+  else Never
+
+(** val first_of : int -> turns -> int **)
+
+let first_of place = function
+| Never -> place
+| Always (c, d) -> if N.leb d place then c else place
+| While_held (c, d) -> if N.leb d place then c else place
+
+(** val recording_of : int -> header -> zone -> zone -> recording list **)
+
+let recording_of samples h inner outer =
+  let a = moved h.begins inner start_fine start_coarse in
+  let b = Z.min (moved h.ends inner end_fine end_coarse) (Z.of_N samples) in
+  let part = turns_of samples h inner in
   let ks = both (range key_range inner) (range key_range outer) in
   let vs = both (range velocity_range inner) (range velocity_range outer) in
   let fixed = value inner.settings [] fixed_root in
@@ -2036,15 +2080,8 @@ let recording_of samples h inner outer =
        ((&&) ((&&) ((&&) (Z.leb 0 a) (Z.ltb a b)) (N.ltb 0 h.speed))
          (is_some ks))
        (is_some vs)
-  then { first = (Z.to_N a); last = (Z.to_N b); around =
-         (if (&&) ((&&) (Z.leb a c) (Z.ltb c d)) (Z.leb d (Z.of_N samples))
-          then if N.eqb way 1
-               then Always ((Z.to_N c), (Z.to_N d))
-               else if N.eqb way ((fun p->1+2*p) 1)
-                    then While_held ((Z.to_N c), (Z.to_N d))
-                    else Never
-          else Never);
-         rate = h.speed; root_key =
+  then { first = (first_of (Z.to_N a) part); last = (Z.to_N b); around =
+         part; rate = h.speed; root_key =
          (if Z.ltb fixed 0 then h.root else Z.to_N fixed); root_tuning =
          h.tuning; ending =
          (match said names_class inner.settings with

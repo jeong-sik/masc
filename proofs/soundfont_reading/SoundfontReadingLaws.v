@@ -542,29 +542,58 @@ Definition both (a b : N * N) : N * N :=
 Definition holds (r : N * N) (k : N) : bool := (fst r <=? k) && (k <=? snd r).
 Definition is_some (r : N * N) : bool := fst r <=? snd r.
 
-(** One zone of an instrument in one zone of a preset gives one recording. It
-    gives none if nothing is left of it, and it goes round only if the whole of
-    the part that turns is there. *)
+(** Nothing shorter goes round. *)
+Definition shortest_turn : Z := 2.
+
+(** A place in a header that is before the recording or behind all samples stands
+    for the recording's [own] begin or end. *)
+Definition named_place (samples : N) (h : header) (place own : N) : N :=
+  if (place <? begins h) || (samples <? place) then own else place.
+
+(** No zone moves the part that goes round out of the recording. *)
+Definition kept_inside (samples : N) (h : header) (place : Z) : Z :=
+  Z.max (Z.of_N (begins h)) (Z.min place (Z.of_N (N.min (ends h) samples))).
+
+(** The part that goes round. Fonts also name it wrongly, and this finds the part
+    that FluidSynth plays then. The lower of the two places always comes first. *)
+Definition turns_of (samples : N) (h : header) (inner : zone) : turns :=
+  let c := kept_inside samples h
+    (moved (named_place samples h (N.min (turns_from h) (turns_at h)) (begins h))
+      inner turn_from_fine turn_from_coarse) in
+  let d := kept_inside samples h
+    (moved (named_place samples h (N.max (turns_from h) (turns_at h)) (ends h))
+      inner turn_at_fine turn_at_coarse) in
+  let low := Z.min c d in
+  let high := Z.max c d in
+  let way :=
+    match said turning (settings inner) with Some v => v mod 4 | None => 0 end in
+  if (low + shortest_turn <=? high)%Z then
+    if way =? 1 then Always (Z.to_N low) (Z.to_N high)
+    else if way =? 3 then While_held (Z.to_N low) (Z.to_N high)
+    else Never
+  else Never.
+
+(** A recording that would begin behind the part that goes round begins with it. *)
+Definition first_of (place : N) (part : turns) : N :=
+  match part with
+  | Never => place
+  | Always c d | While_held c d => if d <=? place then c else place
+  end.
+
+(** One zone of an instrument in one zone of a preset gives one recording, or none
+    if nothing is left of it. *)
 Definition recording_of (samples : N) (h : header) (inner outer : zone)
     : list recording :=
   let a := moved (begins h) inner start_fine start_coarse in
   let b := Z.min (moved (ends h) inner end_fine end_coarse) (Z.of_N samples) in
-  let c := moved (turns_from h) inner turn_from_fine turn_from_coarse in
-  let d := moved (turns_at h) inner turn_at_fine turn_at_coarse in
-  let way :=
-    match said turning (settings inner) with Some v => v mod 4 | None => 0 end in
+  let part := turns_of samples h inner in
   let ks := both (range key_range inner) (range key_range outer) in
   let vs := both (range velocity_range inner) (range velocity_range outer) in
   let fixed := value (settings inner) [] fixed_root in
   if (0 <=? a)%Z && (a <? b)%Z && (0 <? speed h) && is_some ks && is_some vs then
-    [{| first := Z.to_N a;
+    [{| first := first_of (Z.to_N a) part;
         last := Z.to_N b;
-        around :=
-          if (a <=? c)%Z && (c <? d)%Z && (d <=? Z.of_N samples)%Z then
-            if way =? 1 then Always (Z.to_N c) (Z.to_N d)
-            else if way =? 3 then While_held (Z.to_N c) (Z.to_N d)
-            else Never
-          else Never;
+        around := part;
         rate := speed h;
         root_key := if (fixed <? 0)%Z then root h else Z.to_N fixed;
         root_tuning := tuning h;
@@ -646,12 +675,13 @@ Definition zone_by_zone (f : font) (p : preset) (key velocity : N) : list record
         else []
     end) (single (parts p)).
 
-(** The recording and the part of it that goes round are among [samples]. *)
+(** The recording and the part that goes round are among [samples]. That part can
+    begin before the recording, but the recording never begins behind it. *)
 Definition lies_inside (samples : N) (r : recording) : Prop :=
   first r < last r <= samples /\ 0 < rate r /\
   match around r with
   | Never => True
-  | Always a b | While_held a b => first r <= a /\ a < b <= samples
+  | Always a b | While_held a b => first r < b /\ a < b <= samples
   end.
 
 Definition has_zone (z : zones) (x : zone) : Prop :=
@@ -849,14 +879,83 @@ Qed.
 
 (** ---- What is promised ---- *)
 
+Lemma kept_inside_is : forall samples h p,
+  (Z.of_N (begins h) <= kept_inside samples h p)%Z /\
+  (kept_inside samples h p = Z.of_N (begins h) \/
+   (kept_inside samples h p <= Z.of_N (N.min (ends h) samples))%Z).
+Proof. intros samples h p. unfold kept_inside. lia. Qed.
+
+(** Whatever a font says, the part that goes round lies where the header has its
+    recording. *)
+Theorem what_goes_round_lies_in_its_recording : forall samples h inner a b,
+  turns_of samples h inner = Always a b \/ turns_of samples h inner = While_held a b ->
+  begins h <= a /\ a + 2 <= b /\ b <= ends h /\ b <= samples.
+Proof.
+  intros samples h inner a b. unfold turns_of, shortest_turn. cbv zeta.
+  pose proof (kept_inside_is samples h
+    (moved (named_place samples h (N.min (turns_from h) (turns_at h)) (begins h))
+      inner turn_from_fine turn_from_coarse)) as Hc.
+  pose proof (kept_inside_is samples h
+    (moved (named_place samples h (N.max (turns_from h) (turns_at h)) (ends h))
+      inner turn_at_fine turn_at_coarse)) as Hd.
+  revert Hc Hd.
+  generalize (kept_inside samples h
+    (moved (named_place samples h (N.min (turns_from h) (turns_at h)) (begins h))
+      inner turn_from_fine turn_from_coarse)) as c.
+  generalize (kept_inside samples h
+    (moved (named_place samples h (N.max (turns_from h) (turns_at h)) (ends h))
+      inner turn_at_fine turn_at_coarse)) as d.
+  intros d c Hc Hd.
+  destruct (Z.leb_spec (Z.min c d + 2) (Z.max c d)) as [Hlong | _];
+    [| intros [H | H]; discriminate].
+  destruct (_ =? 1); [| destruct (_ =? 3)].
+  - intros [H | H]; [| discriminate]. injection H as <- <-. lia.
+  - intros [H | H]; [discriminate |]. injection H as <- <-. lia.
+  - intros [H | H]; discriminate.
+Qed.
+
+(** A part that the header names rightly, and that no zone moves, stays as it is. *)
+Theorem a_part_named_rightly_stays : forall samples h inner,
+  begins h <= turns_from h -> turns_from h + 2 <= turns_at h ->
+  turns_at h <= ends h -> ends h <= samples ->
+  offset inner turn_from_fine = 0%Z -> offset inner turn_from_coarse = 0%Z ->
+  offset inner turn_at_fine = 0%Z -> offset inner turn_at_coarse = 0%Z ->
+  said turning (settings inner) = Some 1 ->
+  turns_of samples h inner = Always (turns_from h) (turns_at h).
+Proof.
+  intros samples h inner H1 H2 H3 H4 E1 E2 E3 E4 Eway.
+  assert (Hnamed : forall p own, begins h <= p -> p <= ends h ->
+    named_place samples h p own = p).
+  { intros p own Hp Hq. unfold named_place.
+    destruct (N.ltb_spec p (begins h)); [lia |].
+    destruct (N.ltb_spec samples p); [lia | reflexivity]. }
+  assert (Hkept : forall p, begins h <= p -> p <= ends h ->
+    kept_inside samples h (Z.of_N p) = Z.of_N p).
+  { intros p Hp Hq. unfold kept_inside. lia. }
+  assert (Hmoved : forall p fine coarse, offset inner fine = 0%Z ->
+    offset inner coarse = 0%Z -> moved p inner fine coarse = Z.of_N p).
+  { intros p fine coarse Hf Hc. unfold moved. rewrite Hf, Hc. lia. }
+  unfold turns_of, shortest_turn. cbv zeta. rewrite Eway.
+  replace (N.min (turns_from h) (turns_at h)) with (turns_from h) by lia.
+  replace (N.max (turns_from h) (turns_at h)) with (turns_at h) by lia.
+  rewrite (Hnamed (turns_from h)) by lia. rewrite (Hnamed (turns_at h)) by lia.
+  rewrite (Hmoved _ _ _ E1 E2), (Hmoved _ _ _ E3 E4).
+  rewrite (Hkept (turns_from h)) by lia. rewrite (Hkept (turns_at h)) by lia.
+  replace (Z.min (Z.of_N (turns_from h)) (Z.of_N (turns_at h)))
+    with (Z.of_N (turns_from h)) by lia.
+  replace (Z.max (Z.of_N (turns_from h)) (Z.of_N (turns_at h)))
+    with (Z.of_N (turns_at h)) by lia.
+  rewrite !N2Z.id.
+  destruct (Z.leb_spec (Z.of_N (turns_from h) + 2) (Z.of_N (turns_at h)));
+    [reflexivity | lia].
+Qed.
+
 Lemma recording_inside : forall samples h inner outer r,
   In r (recording_of samples h inner outer) -> lies_inside samples r.
 Proof.
   intros samples h inner outer r. unfold recording_of. cbv zeta.
   set (a := moved (begins h) inner start_fine start_coarse).
   set (b := moved (ends h) inner end_fine end_coarse).
-  set (c := moved (turns_from h) inner turn_from_fine turn_from_coarse).
-  set (d := moved (turns_at h) inner turn_at_fine turn_at_coarse).
   destruct (_ && _) eqn:E; [| intros []]. intros [<- | []].
   apply andb_prop in E. destruct E as [E _].
   apply andb_prop in E. destruct E as [E _].
@@ -864,13 +963,12 @@ Proof.
   apply andb_prop in E. destruct E as [Ha Hab].
   apply Z.leb_le in Ha. apply Z.ltb_lt in Hab. apply N.ltb_lt in Hspeed.
   unfold lies_inside. cbn [first last rate around].
-  split; [lia | split; [exact Hspeed |]].
-  destruct ((a <=? c)%Z && (c <? d)%Z && (d <=? Z.of_N samples)%Z) eqn:Eturn;
-    [| exact I].
-  apply andb_prop in Eturn. destruct Eturn as [Eturn Hd].
-  apply andb_prop in Eturn. destruct Eturn as [Hac Hcd].
-  apply Z.leb_le in Hac, Hd. apply Z.ltb_lt in Hcd.
-  destruct (_ =? 1); [lia |]. destruct (_ =? 3); [lia | exact I].
+  destruct (turns_of samples h inner) as [| c d | c d] eqn:Et; cbn [first_of].
+  - split; [lia | split; [exact Hspeed | exact I]].
+  - pose proof (what_goes_round_lies_in_its_recording _ _ _ _ _ (or_introl Et)).
+    destruct (N.leb_spec d (Z.to_N a)); lia.
+  - pose proof (what_goes_round_lies_in_its_recording _ _ _ _ _ (or_intror Et)).
+    destruct (N.leb_spec d (Z.to_N a)); lia.
 Qed.
 
 (** The numbers go up by one, so the number of a recording finds it. *)

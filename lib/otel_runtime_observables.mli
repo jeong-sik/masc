@@ -38,8 +38,10 @@ val start_store_writer :
   masc_root:string ->
   unit ->
   unit
-(** Perform one synchronous sample and start the periodic writer. The Dashboard
-    and the OTLP source read the same committed store observations. *)
+(** Start the periodic writer. It takes its first sample at once and does not
+    make the caller wait for the directory walks. A sample that raises is
+    logged, and the next one is taken at its usual time. The Dashboard and the
+    OTLP source read the same committed store observations. *)
 
 module For_testing : sig
   val samples : unit -> Otel_metrics.sample list

@@ -40,8 +40,8 @@ let metric_activity_cache_records = "masc_activity_cache_records"
 let metric_eio_loop_lag_seconds = "masc_eio_loop_lag_seconds"
 
 (* Runtime-observable store cells: written by the Otel_runtime_observables
-   store writer (30s cadence plus one synchronous bootstrap write,
-   masc#29023) and read back by GraphQL [Query.runtimeObservables].
+   store writer (once when it starts, then every 30s, masc#29023) and
+   read back by GraphQL [Query.runtimeObservables].
    Names lived as locals in otel_runtime_observables.ml while that module
    was the only site; the endpoint made them two-site constants. *)
 let metric_provider_diag_delivery_failures = "masc_provider_diag_delivery_failures_total"

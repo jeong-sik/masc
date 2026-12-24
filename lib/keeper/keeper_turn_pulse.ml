@@ -510,16 +510,24 @@ let seed_from_decision_log ?(now = Time_compat.now ()) ~config ~keeper_name () =
   match get ~base_path ~keeper_name with
   | Some _ -> ()
   | None ->
-    (match read_seed ~now ~config ~keeper_name with
-     | Some (known_since, samples) ->
-       seed ~base_path ~keeper_name (pulse_of_samples ~known_since samples)
-     | None -> ())
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      read_seed ~now ~config ~keeper_name
+      |> Option.map (fun (known_since, samples) -> pulse_of_samples ~known_since samples))
+    |> Option.iter (seed ~base_path ~keeper_name)
 ;;
+
+(* Reading and parsing one Keeper's logs keeps a pool domain busy. The Keepers
+   begin their first turns while this runs, and their work goes through the
+   same pool, so the seed leaves part of it free. *)
+let seed_max_fibers = 3
 
 let seed_all_from_decision_logs ?(now = Time_compat.now ()) ~config () =
   match Keeper_meta_store.keeper_names_result config with
   | Ok names ->
-    List.iter (fun keeper_name -> seed_from_decision_log ~now ~config ~keeper_name ()) names
+    Eio.Fiber.List.iter
+      ~max_fibers:seed_max_fibers
+      (fun keeper_name -> seed_from_decision_log ~now ~config ~keeper_name ())
+      names
   | Error _ -> ()
 ;;
 

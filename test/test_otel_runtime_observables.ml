@@ -229,6 +229,30 @@ let test_store_walk_matches_on_the_pool () =
       pooled)
 ;;
 
+(* The Discord and Slack gateways start after this call returns, so the call
+   must not last as long as the walk over the stores. *)
+let test_the_first_walk_does_not_hold_the_caller () =
+  with_temp_masc_root (fun masc_root ->
+    Obs.For_testing.reset_store_cache ();
+    Eio_main.run (fun env ->
+      let clock = Eio.Stdenv.clock env in
+      Eio.Switch.run (fun sw ->
+        Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+        Fun.protect
+          ~finally:Domain_pool_ref.clear_for_tests
+          (fun () ->
+            let walked () = List.length (snd (Obs.read ~names:[])) in
+            Obs.start_store_writer ~sw ~clock ~masc_root ();
+            check int "no walk is over when the call returns" 0 (walked ());
+            let rec await_first_walk () =
+              if walked () = 0
+              then (
+                Eio.Time.sleep clock 0.01;
+                await_first_walk ())
+            in
+            Eio.Time.with_timeout_exn clock 20.0 await_first_walk))))
+;;
+
 let test_fd_samples_present () =
   let samples = Obs.For_testing.samples () in
   check bool "active-operation gauge present" true
@@ -274,6 +298,8 @@ let () =
             test_store_observations_match_the_publication
         ; test_case "fd samples present" `Quick test_fd_samples_present
         ; test_case "store walk matches on the pool" `Quick test_store_walk_matches_on_the_pool
+        ; test_case "the first walk does not hold the caller" `Quick
+            test_the_first_walk_does_not_hold_the_caller
         ; test_case "store writer lands samples in cells (masc#29023)" `Quick
             test_store_writer_lands_samples_in_cells
         ] )

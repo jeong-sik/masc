@@ -397,16 +397,21 @@ let source_registered = Atomic.make false
 let store_writer_interval_s = 30.0
 
 let start_store_writer ~sw ~clock ~masc_root () =
-  ignore (write_samples_to_store ~masc_root () : int);
   if Atomic.compare_and_set source_registered false true
   then Otel_metrics.register_source store_metrics;
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec loop () =
+      (* An exception that left this fiber would fail the server's switch. *)
+      Cancel_safe.observe
+        ~on_exn:(fun exn ->
+          Log.Metrics.error "runtime observations were not sampled: %s"
+            (Printexc.to_string exn))
+        (fun () ->
+          (* Named per iteration so a tracer attached later still sees it. *)
+          Eio.Switch.run ~name:"otel-store-writer" (fun _ ->
+            (* fire-and-forget: the count only serves callers that log it *)
+            ignore (write_samples_to_store ~masc_root () : int)));
       Eio.Time.sleep clock store_writer_interval_s;
-      (* Named per iteration so a tracer attached later still sees it. *)
-      Eio.Switch.run ~name:"otel-store-writer" (fun _ ->
-        (* fire-and-forget: the count only serves callers that log it *)
-        ignore (write_samples_to_store ~masc_root () : int));
       loop ()
     in
     loop ())

@@ -228,13 +228,9 @@ function WaitedFor({ askedAt }: { readonly askedAt: number }) {
   return html`<span className="kp-waiting-age">${formatDuration(Math.max(0, nowSecondsSignal.value - askedAt))}째 대기</span>`
 }
 
-/** What the server writes in place of a secret (`lib/secret_patterns`). */
-const SERVER_MASK = '[REDACTED]'
-
-/** A sentence about the request: why a call is held, or what the Auto Judge wrote. The server redacts some
- *  secrets of the first and none of the second, so one that still holds a secret is hidden whole until the operator
- *  asks for it. */
-function Note({ text }: { readonly text: string }) {
+/** What the Auto Judge wrote. The server masks nothing in it, so a note that holds a secret is hidden whole until the
+ *  operator asks for it. */
+function JudgeNote({ text }: { readonly text: string }) {
   const [hidden, setHidden] = useState(() => proseHoldsSecret(text))
   return html`
     <div className="kp-approval-note">
@@ -408,13 +404,8 @@ export function KeeperChatApprovals(props: {
           const revision = revisionOf(row)
           const tool = row.kind === 'tool' ? row.item.tool || row.item.toolCallId : request?.tool ?? row.item.toolName
           const input = row.kind === 'tool' ? row.item.args : request?.input ?? null
-          // The server's mask can take more than the secret, and the text does not say how much is gone. Of the Gate
-          // requests only a call held over outside text, which has an effect, is masked: in any other the word is the
-          // Keeper's own.
-          const maskedByServer = (row.kind === 'tool' || request?.effect != null) && (input?.includes(SERVER_MASK) ?? false)
-          // The server makes the question of the tool name and the arguments, both drawn here. It is shortened before
-          // it is masked, so it can still name what the mask took.
-          const notes = row.kind === 'tool' ? [maskedByServer && row.item.question, row.item.because] : request?.judge ?? []
+          // Of the Gate requests the server masks only a call held over outside text, which has an effect.
+          const serverMasked = row.kind === 'tool' || request?.effect != null
           const unreadRow = row.kind === 'gate' && request?.phase !== row.item.phase
           const busy = sending.has(row.id)
           const hint = answers === row.id && !mobile
@@ -515,16 +506,16 @@ export function KeeperChatApprovals(props: {
                     </div>
                   `
                 : html`<div className="kp-block-status" role="status">${request ? '판정 결과를' : '요청 내용을'} 읽는 중…</div>`)}
-              ${notes.map((note, i) => note && html`<${Note} key=${`${i}:${note}`} text=${note} />`)}
+              ${row.kind === 'tool' && row.item.because && html`
+                <div className="kp-approval-note">${drawnText(row.item.because)}</div>
+              `}
+              ${request?.judge.map((note, i) => note && html`<${JudgeNote} key=${`${i}:${note}`} text=${note} />`)}
               ${request && request.sources.length > 0 && html`
                 <div className="kp-block-status">이 대화에서 읽은 글: ${request.sources.join(' · ')}</div>
               `}
-              ${maskedByServer && html`
-                <p className="kp-call-masked">${SERVER_MASK} 자리에는 민감값 말고 다른 내용도 있었을 수 있습니다.</p>
-              `}
               ${input && html`
                 <div className="kp-approval-request">
-                  <${ApprovalInputPreview} source=${input} label="요청 내용" testId="chat-approval-input"
+                  <${ApprovalInputPreview} source=${input} serverMasked=${serverMasked} label="요청 내용" testId="chat-approval-input"
                     formatMasked=${formatCallArguments} drawRaw=${drawnText} />
                 </div>
               `}

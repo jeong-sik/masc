@@ -1877,13 +1877,8 @@
   margin-inline-start: var(--sp-2);
 }
 
-.kp-call-none,
-.kp-call-masked {
+.kp-call-none {
   margin: 0;
-}
-
-.kp-call-masked {
-  color: var(--warn);
 }
 
 .kp-call-gap {

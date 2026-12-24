@@ -441,6 +441,19 @@ type group_candidates = {
   aliases : string list;
 }
 
+(* Whether the port the cable leaves rings for the event's fact. Whose jack
+   it is, is another question. *)
+let port_hears (cable : Patchbay_signal.cable)
+    (envelope : Patchbay_signal.trigger_envelope) =
+  Patchbay_signal.out_port_matches_fact cable.from_jack.port envelope.fact
+
+let some_port_hears ~patches envelope =
+  List.exists
+    (fun (patch : Patchbay_toml.patch_doc) ->
+      patch.enabled
+      && List.exists (fun cable -> port_hears cable envelope) patch.cables)
+    patches
+
 (* The walk an event came from. A walk's name holds only in the patch that
    declares it. *)
 let walk_of_source = function
@@ -463,8 +476,7 @@ let walk_end_cables ~(patch : Patchbay_toml.patch_doc)
           if
             Patchbay_first_class.equal_module_addr cable.from_jack.owner
               (Patchbay_first_class.Mod_walk walk)
-            && Patchbay_signal.out_port_matches_fact cable.from_jack.port
-                 envelope.fact
+            && port_hears cable envelope
           then Some cable.id
           else None)
         patch.cables
@@ -1179,8 +1191,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
   in
   let origin (cable : Patchbay_signal.cable) =
     let matches = Patchbay_first_class.equal_module_addr cable.from_jack.owner in
-    if not (takes_tick cable)
-       || not (Patchbay_signal.out_port_matches_fact cable.from_jack.port envelope.fact)
+    if not (takes_tick cable) || not (port_hears cable envelope)
     then Cable.Silent
     else
       Cable.hearing (List.exists matches heard_addrs) (fun () ->

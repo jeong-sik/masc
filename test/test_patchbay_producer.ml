@@ -352,6 +352,38 @@ let test_every_jack_a_producer_rings_is_produced () =
             rung)
     producers
 
+(* A routing pass reads no roster when [some_port_hears] answers [false], so a
+   cable it answers [false] for must not ring, whatever the event is. *)
+let test_a_cable_whose_port_does_not_hear_never_rings () =
+  List.iter
+    (fun producer ->
+      let envelope = P.envelope producer in
+      let event = S.trigger_fact_to_string envelope.fact in
+      let hears cables =
+        Patchbay_engine.some_port_hears
+          ~patches:[ { patch with cables } ]
+          envelope
+      in
+      let unheard =
+        List.filter (fun cabled -> not (hears [ cable cabled ])) cabled
+      in
+      Alcotest.(check bool) (event ^ ": some port does not hear it") false
+        (List.is_empty unheard);
+      let rung = rung_by producer in
+      Alcotest.(check (list string)) (event ^ ": no such cable rings") []
+        (List.filter_map
+           (fun (id, jack) ->
+             if List.mem_assoc id rung then Some (FC.out_jack_to_string jack)
+             else None)
+           unheard);
+      Alcotest.(check bool) (event ^ ": every cable together") true
+        (hears patch.cables);
+      Alcotest.(check bool) (event ^ ": a disabled patch does not hear") false
+        (Patchbay_engine.some_port_hears
+           ~patches:[ { patch with enabled = false } ]
+           envelope))
+    producers
+
 let test_every_produced_jack_is_rung_by_a_producer () =
   let rung = List.concat_map rung_by producers in
   List.iter
@@ -960,6 +992,8 @@ let () =
             test_every_jack_a_producer_rings_is_produced;
           Alcotest.test_case "every produced jack is rung by a producer" `Quick
             test_every_produced_jack_is_rung_by_a_producer;
+          Alcotest.test_case "a cable whose port does not hear never rings"
+            `Quick test_a_cable_whose_port_does_not_hear_never_rings;
           Alcotest.test_case "has_runtime_source matches producers and engine jacks"
             `Quick test_has_runtime_source_matches_producers_and_engine_jacks;
         ] );

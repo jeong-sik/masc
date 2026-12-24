@@ -415,6 +415,15 @@ val step_trigger :
     another patch may declare a walk of the same name. {!step_walk_end}
     routes it. *)
 
+val some_port_hears :
+  patches:Patchbay_toml.patch_doc list ->
+  Patchbay_signal.trigger_envelope ->
+  bool
+(** Whether a cable of an enabled patch leaves a port that rings for the
+    envelope's fact. [false] means {!step_trigger} and {!step_walk_end} have
+    no effect for these patches, whatever the rosters: a caller need not read
+    them. [true] promises nothing: the jack may be another module's. *)
+
 val walk_end_cables :
   patch:Patchbay_toml.patch_doc ->
   Patchbay_signal.trigger_envelope ->

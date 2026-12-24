@@ -84,17 +84,28 @@ export function shareKeeperLogin(params: {
     .then(res => res.ok ? { ok: true, value: decodeSharedLoginChange(res.value) } : res)
 }
 
+/** `stopped`: not every Keeper could be taken off, so the login is still there for the others and nothing was revoked. */
+export type SharedLoginDeletion =
+  | { readonly kind: 'deleted'; readonly revocation: LoginRevocation }
+  | { readonly kind: 'stopped'; readonly why: string; readonly stillUsedBy: readonly string[] }
+
+function decodeSharedLoginDeletion(raw: unknown): SharedLoginDeletion {
+  return isRecord(raw) && typeof raw.stopped === 'string'
+    ? { kind: 'stopped', why: raw.stopped, stillUsedBy: strings(raw.still_used_by) }
+    : { kind: 'deleted', revocation: readLoginRevocation(raw) }
+}
+
 /** Takes every Keeper off a shared login and deletes it; the service is asked to revoke it only with [revoke]. */
 export function deleteSharedLogin(
   provider: string,
   account: string,
   revoke: boolean,
-): Promise<Result<LoginRevocation, ApiError>> {
+): Promise<Result<SharedLoginDeletion, ApiError>> {
   return apiMutate<unknown>('POST', '/api/v1/keepers/oauth/logins/delete', {
     provider,
     ...accountFields(account),
     ...(revoke ? { revoke: true } : {}),
   })
     .then(markingIdentityChange)
-    .then(res => res.ok ? { ok: true, value: readLoginRevocation(res.value) } : res)
+    .then(res => res.ok ? { ok: true, value: decodeSharedLoginDeletion(res.value) } : res)
 }

@@ -156,7 +156,13 @@ export function SharedLogins(props: SharedLoginsProps): ReactElement | null {
     const res = await deleteSharedLogin(prov.provider, account, revoke)
     if (!res.ok) return `${loginName(prov, account)}: ${res.error.message}`
     setOpen(null)
-    const stillGood = revoke ? whyNotRevoked(res.value) : null
+    if (res.value.kind === 'stopped') {
+      const { stillUsedBy, why } = res.value
+      return `${loginName(prov, account)} 로그인을 다 지우지 못했습니다. ${stillUsedBy.length > 0
+        ? `${stillUsedBy.join(', ')}에서 아직 씁니다.`
+        : '쓰는 Keeper는 없습니다.'} 다시 지우면 이어서 합니다. (${why})`
+    }
+    const stillGood = revoke ? whyNotRevoked(res.value.revocation) : null
     if (stillGood !== null) {
       return `${loginName(prov, account)} 로그인은 지웠지만 서비스에서 폐기되지 않았습니다. 서비스의 계정 설정에서 끊으세요. (${stillGood})`
     }

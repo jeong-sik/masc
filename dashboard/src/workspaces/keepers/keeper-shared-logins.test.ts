@@ -200,6 +200,19 @@ describe('SharedLogins', () => {
     await waitFor(() => expect(onProblem).toHaveBeenCalledWith(expect.stringContaining('서비스에서 폐기되지 않았습니다')))
   })
 
+  it('says who still uses a login that could not be deleted whole', async () => {
+    serve({ keepers: ['alpha'], stopped: 'disk full', still_used_by: ['beta'], revocation: { kind: 'not_asked' } })
+    const { view, onProblem, onChanged } = show(gmail({ shared_logins: [known('default', ['alpha', 'beta'])] }))
+    fireEvent.click(view.getByRole('button', { name: 'Gmail 로그인 지우기' }))
+    fireEvent.click(view.getByRole('button', { name: '로그인 지우기' }))
+    await waitFor(() => expect(onProblem).toHaveBeenCalledWith(
+      'Gmail 로그인을 다 지우지 못했습니다. beta에서 아직 씁니다. 다시 지우면 이어서 합니다. (disk full)',
+    ))
+    // alpha was taken off, so the list is read again.
+    expect(onChanged).toHaveBeenCalled()
+    expect(shellToasts.value).toEqual([])
+  })
+
   it('leaves the form open and says why when the server refuses', async () => {
     serve({ error: 'nothing was changed' }, 400)
     const { view, onProblem } = show(gmail({ shared_logins: [known('default', ['alpha'])] }))

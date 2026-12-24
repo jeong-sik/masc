@@ -97,17 +97,38 @@ let suggested_by : next -> Wire_model_connections.suggestion option = function
   | Joins { suggested; _ } | Signs_in { suggested; _ }
   | Enters { into = New { suggested; _ }; _ } ->
       suggested
-  | Enters { into = Again _; _ } | Page _ | Not_here _ | Only_one _ | Already_here -> None
+  | Enters { into = Again _; _ }
+  | Page _ | Not_here _ | Only_one _ | Misdirected _ | Already_here ->
+      None
 
-(* The client is here, so it can only be the command of the account that is wrong. *)
-let misdirected (settings : Wire_models.t) = function
-  | Known (Listed { name; installed = Some true; _ }) ->
-      let is_it (service : service) =
-        String.equal service.name name
-        && List.exists Models_standing.has_no_program service.accounts
-      in
-      List.filter is_it settings.services |> List.map Models_standing.not_at_its_command
-  | Known (Listed { installed = Some false | None; _ } | Here _) | Own_server _ -> []
+let not_at_its_command settings
+    ({ label; connected; misdirected_accounts; _ } : Wire_model_connections.service) =
+  if connected > 1 then
+    let accounts = List.map (Models_words.account settings) misdirected_accounts in
+    Say.make
+      ~ko:
+        (Printf.sprintf
+           "설정 파일에서 %s 계정의 command가 가리키는 자리에 %s가 없습니다. command를 고치세요."
+           (Models_words.joined accounts) label)
+      ~en:
+        (Printf.sprintf
+           "%s is not where command of %s in the settings file points. Correct command." label
+           (String.concat ", " (List.map (Printf.sprintf "“%s”") accounts)))
+  else
+    Say.make
+      ~ko:
+        (Printf.sprintf
+           "설정 파일의 command가 가리키는 자리에 %s가 없습니다. command를 고치세요." label)
+      ~en:
+        (Printf.sprintf
+           "%s is not where command in the settings file points. Correct command." label)
+
+(* A client that is nowhere has to be installed first. *)
+let misdirected settings = function
+  | Known (Listed ({ installed = Some true; misdirected_accounts = _ :: _; _ } as service))
+    ->
+      [ not_at_its_command settings service ]
+  | Known (Listed _ | Here _) | Own_server _ -> []
 
 let about settings item (next : next) =
   let called () =
@@ -115,8 +136,7 @@ let about settings item (next : next) =
       (Option.map (will_be_called settings (suggested_by next)) (service_of item))
     @ same_login settings item
   in
-  let misdirected = misdirected settings item in
-  misdirected
+  misdirected settings item
   @
   match next with
   | Joins _ -> called ()
@@ -146,8 +166,8 @@ let about settings item (next : next) =
             (Printf.sprintf "%s is not on this computer. Install it, then press Tab to look again."
                label);
       ]
-  (* Nobody can sign in to it either. *)
-  | Only_one _ when misdirected <> [] -> []
+  (* That is all there is to say: nobody can sign in to it either. *)
+  | Misdirected _ -> []
   | Only_one _ ->
       [
         Say.make ~ko:"로그인은 하나만 둘 수 있습니다. 바꾸려면 그 계정에서 다시 로그인하세요."

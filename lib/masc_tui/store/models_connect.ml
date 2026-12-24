@@ -109,6 +109,7 @@ type next =
   | Signs_in of Models_entry.fresh
   | Not_here of { label : string; page : string option }
   | Only_one of string
+  | Misdirected of { service : Connections.service; account : string }
   | Already_here
 
 let way_in (source : Connections.source) : Wire_models_write.way_in =
@@ -155,10 +156,11 @@ let to_place (settings : Wire_models.t) connections known =
 let next settings connections from = function
   | Own_server _ -> Page (Own { from; address = ""; label = ""; key = ""; field = Address })
   | Known (Listed { installed = Some false; label; page; _ }) -> Not_here { label; page }
-  | Known (Listed { takes_another = false; way; name; _ }) -> (
-      match way with
-      | Open -> Already_here
-      | Login | Terminal _ | Key -> Only_one name)
+  | Known (Listed ({ takes_another = false; way; name; _ } as service)) -> (
+      match way, service.misdirected_accounts with
+      | Open, _ -> Already_here
+      | (Login | Terminal _ | Key), account :: _ -> Misdirected { service; account }
+      | (Login | Terminal _ | Key), [] -> Only_one name)
   | Known ((Here _ | Listed _) as known) -> (
       match to_place settings connections known with
       | Some model ->

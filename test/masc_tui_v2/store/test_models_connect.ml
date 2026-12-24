@@ -747,18 +747,25 @@ let test_a_program_that_is_not_here () =
   let home = account ~service:"claude-code" "claude-home" in
   let guide = "https://example.test/install" in
   (* As a client that keeps one login, and has it. *)
-  let on_the_computer installed : Wire_model_connections.t =
+  let on_the_computer misdirected_accounts installed : Wire_model_connections.t =
     let of_claude : Wire_model_connections.connectable -> Wire_model_connections.connectable =
       function
       | Service ({ name = "claude-code"; _ } as service) ->
           Service
-            { service with installed = Some installed; page = Some guide; takes_another = false }
+            { service with
+              installed = Some installed;
+              misdirected_accounts;
+              page = Some guide;
+              takes_another = false;
+            }
       | (Service _ | Own_server _) as other -> other
     in
     { Fixture.connections with
       connectable = List.map of_claude Fixture.connections.connectable }
   in
-  let found installed = told (Models_joining.connections (Ok (on_the_computer installed))) in
+  let found ?(misdirected = []) installed =
+    told (Models_joining.connections (Ok (on_the_computer misdirected installed)))
+  in
   let looks : Models_request.t list = [ Settings Read; Connections ] in
   let store, sent = press (letters "l") (Models_store.stand_on (Line home) (opened settings)) in
   Alcotest.check requests "nobody is signed in to it, and the window opens" looks sent;
@@ -771,13 +778,19 @@ let test_a_program_that_is_not_here () =
   let settings_now = Option.get (Observed.to_option after.settings) in
   Alcotest.(check int) "and nothing says any more that it is not there"
     (said Fixture.settings) (said settings_now);
-  let advice settings =
-    let store = found true (fst (press [ plain Tab ] window)) in
+  let led ?misdirected settings =
+    let store = found ?misdirected true (fst (press [ plain Tab ] window)) in
     let store = fst (press [ enter ] (fst (read settings store))) in
-    store.told
+    (store.place.row, store.told)
   in
-  Alcotest.(check bool) "nobody is told to sign in to a command that points nowhere" true
-    (Option.is_some (advice settings) && advice settings <> advice Fixture.settings)
+  Alcotest.(check bool) "settings from before it was there change nothing in the window" true
+    (led settings = led Fixture.settings);
+  let row, says = led ~misdirected:[ "claude-team-a" ] Fixture.settings in
+  Alcotest.(check bool) "of several accounts, the one whose command points nowhere is shown"
+    true
+    (row = Some (account ~service:"claude-code" "claude-team-a"));
+  Alcotest.(check bool) "and nobody is told to sign in to it" true
+    (Option.is_some says && says <> snd (led Fixture.settings))
 
 (* A client that keeps one login would sign the other account out. *)
 let test_a_client_with_one_login () =

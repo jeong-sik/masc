@@ -60,15 +60,6 @@ let not_here (service : service) =
     ~ko:(service.label ^ "가 이 컴퓨터에 없습니다")
     ~en:(service.label ^ " is not on this computer")
 
-let not_at_its_command (service : service) =
-  Say.make
-    ~ko:
-      (Printf.sprintf
-         "설정 파일의 command가 가리키는 자리에 %s가 없습니다. command를 고치세요." service.label)
-    ~en:
-      (Printf.sprintf "%s is not where command in the settings file points. Correct command."
-         service.label)
-
 let is_unsure (step : step option) ~runtime_id =
   let failed (call : call) =
     match call.standing with

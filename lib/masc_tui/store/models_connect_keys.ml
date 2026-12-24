@@ -63,23 +63,11 @@ let one_login =
       "It keeps only one login. To change who is signed in, press l on this account and sign \
        in again."
 
-let to_its_account (settings : Wire_models.t) name : act =
+let to_account row says : act =
  fun t ->
   let t = Models_store.close t in
-  let t =
-    Option.fold ~none:t
-      ~some:(fun row -> Models_store.stand_on (Line row) t)
-      (its_account settings name)
-  in
-  let has_no_program (service : service) =
-    String.equal service.name name
-    && List.exists Models_standing.has_no_program service.accounts
-  in
-  let says =
-    List.find_opt has_no_program settings.services
-    |> Option.fold ~none:one_login ~some:Models_standing.not_at_its_command
-  in
-  tell says t
+  tell says
+    (Option.fold ~none:t ~some:(fun row -> Models_store.stand_on (Line row) t) row)
 
 let install page : act =
  fun t ->
@@ -117,7 +105,13 @@ let go settings connections page (next : Models_connect.next) =
               ~ko:(Printf.sprintf "이 컴퓨터에 %s 프로그램이 없습니다. 먼저 설치하세요." label)
               ~en:(Printf.sprintf "%s is not on this computer. Install it first." label)))
   | Only_one service ->
-      enter ~ko:"그 계정으로 가기" ~en:"Go to its account" (to_its_account settings service)
+      enter ~ko:"그 계정으로 가기" ~en:"Go to its account"
+        (to_account (its_account settings service) one_login)
+  | Misdirected { service; account } ->
+      enter ~ko:"그 계정으로 가기" ~en:"Go to its account"
+        (to_account
+           (Some (Models_rows.Account { service = service.name; account }))
+           (Models_connect_words.not_at_its_command settings service))
   | Already_here ->
       enter ~ko:"연결" ~en:"Connect"
         (tell (Say.make ~ko:"이미 연결했습니다." ~en:"This is connected already."))

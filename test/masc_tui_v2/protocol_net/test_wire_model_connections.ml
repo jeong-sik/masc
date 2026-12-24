@@ -11,7 +11,8 @@ let json = Yojson.Safe.from_string
 let service ?(name = {|"glm-coding"|}) ?(command = "null") by =
   Printf.sprintf
     {|{ "service": %s, "label": "GLM Coding Plan", "billing": "SUBSCRIPTION", "by": "%s",
-        "command": %s, "installed": null, "page": "https://example.test/keys",
+        "command": %s, "installed": null, "misdirectedAccounts": [],
+        "page": "https://example.test/keys",
         "connected": 1, "takesAnother": true,
         "suggested": { "model": "glm-5.4", "effort": "high" }, "offers": [] }|}
     name by command

@@ -84,6 +84,8 @@ type next =
   | Only_one of string
       (** The client of this service keeps one login, and an account is on
           it. *)
+  | Misdirected of { service : Wire_model_connections.service; account : string }
+      (** The same, but the command of that account finds no program. *)
   | Already_here
 
 val next : Wire_models.t -> Wire_model_connections.t -> choosing -> item -> next

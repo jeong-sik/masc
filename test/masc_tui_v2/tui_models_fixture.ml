@@ -463,6 +463,7 @@ let connectable ?installed ?page ?suggested ?effort ?(offers = []) ~billing name
       billing;
       way;
       installed;
+      misdirected_accounts = [];
       page;
       connected = List.length (List.concat_map accounts services);
       takes_another = true;

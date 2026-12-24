@@ -2,8 +2,9 @@
 
     Pinned here: the id is on disk before {!Mcp_task_store.create} returns,
     a fresh read by id (what a reconnected client or restarted server does)
-    sees the same record, terminal statuses never move, a cancel wins over a
-    late executor result, and no status changes because time passed. *)
+    sees the same record, terminal statuses never move, a cancel request
+    neither ends a task nor hides its real result, and no status changes
+    because time passed. *)
 
 module S = Masc.Mcp_task_store
 
@@ -11,6 +12,7 @@ let check = Alcotest.check
 let string_ = Alcotest.string
 let bool_ = Alcotest.bool
 let yojson = Alcotest.testable Yojson.Safe.pp Yojson.Safe.equal
+let task_json record = `Assoc (S.task_fields record)
 
 let owner = { S.workspace = "fixture"; agent_name = "fixture-client" }
 let stranger = { S.workspace = "fixture"; agent_name = "someone-else" }
@@ -71,51 +73,35 @@ let test_a_fresh_read_by_id_sees_the_same_record () =
         ; "statusMessage", `String "round 2 of 3"
         ; "createdAt", `String t0
         ; "lastUpdatedAt", `String t1
-        ; "ttl", `Null
-        ; "pollInterval", `Int S.default_poll_interval_ms
+        ; "ttlMs", `Null
+        ; "pollIntervalMs", `Int S.default_poll_interval_ms
         ])
-    (S.to_task_json again);
-  check bool_ "listed for its owner" true
-    (List.exists
-       (fun (x : S.record) -> String.equal x.task_id r.task_id)
-       (ok_or_fail (S.list ~base_path ~owner)))
+    (task_json again)
 
-let test_status_walk_through_every_wire_name () =
+let test_a_finished_task_carries_its_outcome () =
   with_base @@ fun base_path ->
-  let walk final =
+  let finish ?status_message status =
     let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_verify" ~now:t0) in
-    let task_id = r.task_id in
-    let seen = ref [ S.status_wire_name r.status ] in
-    List.iter
-      (fun status ->
-         let r = ok_or_fail (S.transition ~base_path ~task_id ~now:t1 status) in
-         seen := S.status_wire_name r.status :: !seen;
-         check string_ "disk follows" (S.status_wire_name status)
-           (read_disk_status ~base_path task_id))
-      [ S.Input_required; S.Working; final ];
-    (task_id, List.rev !seen)
+    ignore
+      (ok_or_fail (S.transition ~base_path ~task_id:r.task_id ?status_message ~now:t1 status));
+    let expected_name = S.status_wire_name status in
+    check string_ "disk follows" expected_name (read_disk_status ~base_path r.task_id);
+    let json = task_json (ok_or_fail (S.get ~base_path ~owner r.task_id)) in
+    check yojson "wire status" (`String expected_name) (Yojson.Safe.Util.member "status" json);
+    json
   in
-  let completed_id, completed =
-    walk (S.Completed (`Assoc [ "content", `List [] ]))
-  in
-  check (Alcotest.list string_) "to completed"
-    [ "working"; "input_required"; "working"; "completed" ] completed;
-  (match S.result_view (ok_or_fail (S.get ~base_path ~owner completed_id)) with
-   | S.Result_ready json ->
-     check yojson "result verbatim" (`Assoc [ "content", `List [] ]) json
-   | S.Result_error _ | S.Result_cancelled | S.Result_pending _ ->
-     Alcotest.fail "completed task must expose its result");
-  let failed_id, failed =
-    walk (S.Failed { code = -32603; message = "reviewer crashed" })
-  in
-  check (Alcotest.list string_) "to failed"
-    [ "working"; "input_required"; "working"; "failed" ] failed;
-  match S.result_view (ok_or_fail (S.get ~base_path ~owner failed_id)) with
-  | S.Result_error { code; message } ->
-    check Alcotest.int "code" (-32603) code;
-    check string_ "message" "reviewer crashed" message
-  | S.Result_ready _ | S.Result_cancelled | S.Result_pending _ ->
-    Alcotest.fail "failed task must expose its error"
+  let field name json = Yojson.Safe.Util.member name json in
+  let result = `Assoc [ "content", `List [] ] in
+  let completed = finish (S.Completed result) in
+  check yojson "result verbatim" result (field "result" completed);
+  check yojson "no error beside a result" `Null (field "error" completed);
+  let failed = finish (S.Failed { code = -32603; message = "reviewer crashed" }) in
+  check yojson "error"
+    (`Assoc [ "code", `Int (-32603); "message", `String "reviewer crashed" ])
+    (field "error" failed);
+  check yojson "a failed task says why" (`String "reviewer crashed")
+    (field "statusMessage" failed);
+  check yojson "no result beside an error" `Null (field "result" failed)
 
 let test_a_terminal_status_never_moves () =
   with_base @@ fun base_path ->
@@ -129,38 +115,34 @@ let test_a_terminal_status_never_moves () =
        check string_ "refused" "already_terminal"
          (error_name (S.transition ~base_path ~task_id:r.task_id ~now:t2 status)))
     [ S.Working
-    ; S.Input_required
     ; S.Failed { code = 1; message = "late" }
-    ; S.Cancelled
     ; S.Completed (`String "second")
     ];
-  check string_ "disk unchanged" "completed" (read_disk_status ~base_path r.task_id);
   check string_ "cancel after finish" "already_terminal"
-    (error_name (S.cancel ~base_path ~owner ~task_id:r.task_id ~now:t2))
+    (error_name (S.request_cancel ~base_path ~owner ~task_id:r.task_id ~now:t2))
 
-let test_cancel_wins_over_a_late_executor_result () =
+let test_a_cancel_request_keeps_the_real_result () =
   with_base @@ fun base_path ->
   let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
-  let c = ok_or_fail (S.cancel ~base_path ~owner ~task_id:r.task_id ~now:t1) in
-  check string_ "cancelled" "cancelled" (S.status_wire_name c.status);
-  (* The work was not stopped; its result arrives later and is dropped. *)
-  check string_ "late result refused" "already_terminal"
-    (error_name
-       (S.transition ~base_path ~task_id:r.task_id ~now:t2 (S.Completed `Null)));
-  match S.result_view (ok_or_fail (S.get ~base_path ~owner r.task_id)) with
-  | S.Result_cancelled -> ()
-  | S.Result_ready _ | S.Result_error _ | S.Result_pending _ ->
-    Alcotest.fail "cancelled task must stay cancelled"
+  let asked = ok_or_fail (S.request_cancel ~base_path ~owner ~task_id:r.task_id ~now:t1) in
+  check string_ "the work goes on" "working" (S.status_wire_name asked.status);
+  check bool_ "and the task says why" true (Option.is_some asked.status_message);
+  let result = `Assoc [ "content", `List [ `String "deleted" ] ] in
+  let done_ =
+    ok_or_fail (S.transition ~base_path ~task_id:r.task_id ~now:t2 (S.Completed result))
+  in
+  check yojson "what really happened is recorded" result
+    (Yojson.Safe.Util.member "result" (task_json done_));
+  check bool_ "the note about the cancellation is gone" true
+    (Option.is_none done_.status_message)
 
 let test_another_caller_sees_not_found () =
   with_base @@ fun base_path ->
   let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
   check string_ "get" "not_found" (error_name (S.get ~base_path ~owner:stranger r.task_id));
   check string_ "cancel" "not_found"
-    (error_name (S.cancel ~base_path ~owner:stranger ~task_id:r.task_id ~now:t1));
+    (error_name (S.request_cancel ~base_path ~owner:stranger ~task_id:r.task_id ~now:t1));
   check string_ "still working" "working" (read_disk_status ~base_path r.task_id);
-  check Alcotest.int "stranger lists nothing" 0
-    (List.length (ok_or_fail (S.list ~base_path ~owner:stranger)));
   check string_ "never issued" "not_found"
     (error_name (S.get ~base_path ~owner ("mcptask-" ^ String.make 32 'a')))
 
@@ -170,7 +152,7 @@ let test_ids_are_checked_before_any_path_is_built () =
     (fun id ->
        check string_ id "invalid_task_id" (error_name (S.get ~base_path ~owner id));
        check string_ id "invalid_task_id"
-         (error_name (S.transition ~base_path ~task_id:id ~now:t0 S.Cancelled)))
+         (error_name (S.transition ~base_path ~task_id:id ~now:t0 S.Working)))
     [ ""
     ; "../../etc/passwd"
     ; "mcptask-" ^ String.make 32 'A'
@@ -183,23 +165,24 @@ let test_unreadable_records_are_errors_not_defaults () =
   with_base @@ fun base_path ->
   let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
   let path = record_file ~base_path r.task_id in
-  let rewrite_status status =
+  let rewrite name value =
     let json =
       match Yojson.Safe.from_file path with
       | `Assoc fields ->
         `Assoc
-          (List.map
-             (fun (k, v) -> if String.equal k "status" then (k, status) else (k, v))
-             fields)
+          (List.map (fun (k, v) -> if String.equal k name then (k, value) else (k, v)) fields)
       | other -> other
     in
     Yojson.Safe.to_file path json
   in
+  let rewrite_status = rewrite "status" in
   rewrite_status (`Assoc [ "kind", `String "paused" ]);
   check string_ "unknown kind" "corrupt_record" (error_name (S.get ~base_path ~owner r.task_id));
-  check string_ "list does not skip it" "corrupt_record" (error_name (S.list ~base_path ~owner));
   rewrite_status (`Assoc [ "kind", `String "failed"; "message", `String "x" ]);
   check string_ "failed without code" "corrupt_record"
+    (error_name (S.get ~base_path ~owner r.task_id));
+  rewrite "schema" (`String "masc.mcp_task.v1");
+  check string_ "an earlier record shape is a task nobody issued" "not_found"
     (error_name (S.get ~base_path ~owner r.task_id));
   let oc = open_out path in
   output_string oc "{not json";
@@ -212,11 +195,17 @@ let test_unreadable_records_are_errors_not_defaults () =
 module M = Masc.Mcp_task_methods
 
 let rpc_id = `Int 7
-let no_wait ~ms:_ = Alcotest.fail "this call must not wait"
-let call ?(wait = no_wait) ~base_path ?(as_ = owner) method_ params =
-  M.handle ~base_path ~owner:as_ ~now:(fun () -> t2) ~wait ~id:rpc_id method_ params
+let call ~base_path ?(as_ = owner) method_ params =
+  M.handle ~base_path ~owner:as_ ~now:(fun () -> t2) ~id:rpc_id method_ params
 
-let task_param task_id = Some (`Assoc [ "taskId", `String task_id ])
+let declared =
+  ( "_meta"
+  , `Assoc
+      [ ( Mcp_transport_protocol.client_capabilities_meta_key
+        , `Assoc [ "extensions", `Assoc [ M.extension_id, `Assoc [] ] ] )
+      ] )
+
+let task_param task_id = Some (`Assoc [ "taskId", `String task_id; declared ])
 let member = Yojson.Safe.Util.member
 
 let error_code json =
@@ -226,124 +215,113 @@ let error_code json =
 
 let test_method_names_are_exact () =
   check bool_ "get" true (M.method_of_string "tasks/get" = Some M.Get);
-  check bool_ "result" true (M.method_of_string "tasks/result" = Some M.Result);
+  check bool_ "update" true (M.method_of_string "tasks/update" = Some M.Update);
   check bool_ "cancel" true (M.method_of_string "tasks/cancel" = Some M.Cancel);
-  check bool_ "list" true (M.method_of_string "tasks/list" = Some M.List);
   List.iter
     (fun name -> check bool_ name true (M.method_of_string name = None))
-    [ "tasks/Get"; "tasks/get "; "tasks"; "tasks/getx"; "" ]
+    [ "tasks/Get"; "tasks/get "; "tasks"; "tasks/getx"; ""; "tasks/result"; "tasks/list" ]
+
+let result_fields json =
+  match member "result" json with
+  | `Assoc fields -> List.remove_assoc "_meta" fields
+  | _ -> Alcotest.fail "expected a result object"
 
 let test_get_answers_from_disk () =
   with_base @@ fun base_path ->
   let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
   let json = call ~base_path M.Get (task_param r.task_id) in
-  check yojson "result is the task" (S.to_task_json r) (member "result" json);
+  check yojson "result is the task"
+    (`Assoc (("resultType", `String "complete") :: S.task_fields r))
+    (`Assoc (result_fields json));
   check yojson "id echoed" rpc_id (member "id" json)
 
-let test_result_waits_without_a_deadline_until_terminal () =
-  with_base @@ fun base_path ->
-  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
-  let waits = ref [] in
-  let wait ~ms =
-    waits := ms :: !waits;
-    match List.length !waits with
-    | 1 ->
-      ignore (ok_or_fail (S.transition ~base_path ~task_id:r.task_id ~now:t1 S.Input_required))
-    | 2 ->
-      ignore (ok_or_fail (S.transition ~base_path ~task_id:r.task_id ~now:t1 S.Working))
-    | _ ->
-      ignore
-        (ok_or_fail
-           (S.transition ~base_path ~task_id:r.task_id ~now:t2
-              (S.Completed (`Assoc [ "content", `List [ `String "done" ] ]))))
-  in
-  let json = call ~wait ~base_path M.Result (task_param r.task_id) in
-  check (Alcotest.list Alcotest.int) "waited at pollInterval each time"
-    [ S.default_poll_interval_ms; S.default_poll_interval_ms; S.default_poll_interval_ms ]
-    !waits;
-  check yojson "result with related-task meta"
-    (`Assoc
-        [ ( "_meta"
-          , `Assoc
-              [ ( "io.modelcontextprotocol/related-task"
-                , `Assoc [ "taskId", `String r.task_id ] )
-              ] )
-        ; "content", `List [ `String "done" ]
-        ])
-    (member "result" json)
+let empty_acknowledgement = `Assoc [ "resultType", `String "complete" ]
 
-let test_result_of_failed_and_cancelled_tasks () =
+let test_update_and_cancel_only_acknowledge () =
   with_base @@ fun base_path ->
-  let failed = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_verify" ~now:t0) in
-  ignore
-    (ok_or_fail
-       (S.transition ~base_path ~task_id:failed.task_id ~now:t1
-          (S.Failed { code = -32004; message = "reviewer crashed" })));
-  check (Alcotest.option Alcotest.int) "failed passes its code" (Some (-32004))
-    (error_code (call ~base_path M.Result (task_param failed.task_id)));
-  let cancelled = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_verify" ~now:t0) in
-  let c = call ~base_path M.Cancel (task_param cancelled.task_id) in
-  check string_ "cancel returns the task" "cancelled"
-    (Yojson.Safe.Util.to_string (member "status" (member "result" c)));
-  check (Alcotest.option Alcotest.int) "cancelled has no result" (Some (-32602))
-    (error_code (call ~base_path M.Result (task_param cancelled.task_id)));
-  check (Alcotest.option Alcotest.int) "second cancel refused" (Some (-32602))
-    (error_code (call ~base_path M.Cancel (task_param cancelled.task_id)))
+  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_verify" ~now:t0) in
+  let acknowledges label method_ =
+    check yojson label empty_acknowledgement
+      (`Assoc (result_fields (call ~base_path method_ (task_param r.task_id))))
+  in
+  acknowledges "update of a working task" M.Update;
+  check yojson "update changed nothing" (task_json r)
+    (task_json (ok_or_fail (S.get ~base_path ~owner r.task_id)));
+  acknowledges "cancel of a working task" M.Cancel;
+  let asked = result_fields (call ~base_path M.Get (task_param r.task_id)) in
+  check (Alcotest.option yojson) "still working" (Some (`String "working"))
+    (List.assoc_opt "status" asked);
+  check bool_ "with a statusMessage" true (List.mem_assoc "statusMessage" asked);
+  let finished =
+    ok_or_fail
+      (S.transition ~base_path ~task_id:r.task_id ~now:t1 (S.Completed (`Assoc [])))
+  in
+  acknowledges "cancel of a finished task" M.Cancel;
+  acknowledges "update of a finished task" M.Update;
+  check yojson "the outcome stands" (task_json finished)
+    (task_json (ok_or_fail (S.get ~base_path ~owner r.task_id)))
+
+let test_the_extension_must_be_declared_on_the_request () =
+  with_base @@ fun base_path ->
+  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_verify" ~now:t0) in
+  let params meta = Some (`Assoc (("taskId", `String r.task_id) :: meta)) in
+  let capabilities value =
+    [ "_meta", `Assoc [ Mcp_transport_protocol.client_capabilities_meta_key, value ] ]
+  in
+  List.iter
+    (fun (label, method_, meta) ->
+       let json = call ~base_path method_ (params meta) in
+       check (Alcotest.option Alcotest.int) label (Some (-32021)) (error_code json);
+       check yojson (label ^ ": names what is missing")
+         (`Assoc
+             [ ( "requiredCapabilities"
+               , `Assoc
+                   [ ( "extensions"
+                     , `Assoc [ "io.modelcontextprotocol/tasks", `Assoc [] ] )
+                   ] )
+             ])
+         (member "data" (member "error" json)))
+    [ "get without _meta", M.Get, []
+    ; "update without _meta", M.Update, []
+    ; "cancel without _meta", M.Cancel, []
+    ; "no extensions", M.Get, capabilities (`Assoc [])
+    ; ( "another extension"
+      , M.Get
+      , capabilities (`Assoc [ "extensions", `Assoc [ "example/other", `Assoc [] ] ]) )
+    ; ( "declared as true"
+      , M.Get
+      , capabilities (`Assoc [ "extensions", `Assoc [ M.extension_id, `Bool true ] ]) )
+    ];
+  check yojson "the refused cancel changed nothing" (task_json r)
+    (task_json (ok_or_fail (S.get ~base_path ~owner r.task_id)))
 
 let test_bad_requests_are_invalid_params () =
   with_base @@ fun base_path ->
   let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
+  let never_issued = task_param ("mcptask-" ^ String.make 32 'b') in
   List.iter
     (fun (label, json) ->
        check (Alcotest.option Alcotest.int) label (Some (-32602)) (error_code json))
-    [ "no params", call ~base_path M.Get None
-    ; "taskId not a string", call ~base_path M.Get (Some (`Assoc [ "taskId", `Int 1 ]))
+    [ "no taskId", call ~base_path M.Get (Some (`Assoc [ declared ]))
+    ; ( "taskId not a string"
+      , call ~base_path M.Get (Some (`Assoc [ "taskId", `Int 1; declared ])) )
     ; "malformed id", call ~base_path M.Get (task_param "../x")
-    ; "never issued", call ~base_path M.Get (task_param ("mcptask-" ^ String.make 32 'b'))
+    ; "never issued", call ~base_path M.Get never_issued
+    ; "update of one never issued", call ~base_path M.Update never_issued
+    ; "cancel of one never issued", call ~base_path M.Cancel never_issued
     ; "someone else's", call ~base_path ~as_:stranger M.Get (task_param r.task_id)
+    ; "someone else's update", call ~base_path ~as_:stranger M.Update (task_param r.task_id)
     ; "someone else's cancel", call ~base_path ~as_:stranger M.Cancel (task_param r.task_id)
-    ; "list cursor", call ~base_path M.List (Some (`Assoc [ "cursor", `String "x" ]))
     ];
-  check string_ "stranger's cancel changed nothing" "working"
-    (read_disk_status ~base_path r.task_id)
-
-let test_list_shows_only_the_callers_tasks () =
-  with_base @@ fun base_path ->
-  let mine = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
-  let _theirs = ok_or_fail (S.create ~base_path ~owner:stranger ~tool_name:"masc_keeper_msg" ~now:t1) in
-  let json = call ~base_path M.List None in
-  check yojson "only mine" (`List [ S.to_task_json mine ])
-    (member "tasks" (member "result" json))
+  check yojson "stranger's cancel changed nothing" (task_json r)
+    (task_json (ok_or_fail (S.get ~base_path ~owner r.task_id)))
 
 
-(* --- task-augmented tools/call -------------------------------------------- *)
+(* --- a call that outlives its answer --------------------------------------- *)
 
 module R = Masc.Mcp_task_runner
 
-let request_name = function
-  | R.Not_requested -> "not_requested"
-  | R.Requested -> "requested"
-  | R.Invalid _ -> "invalid"
-
-let test_task_request_is_read_exactly () =
-  List.iter
-    (fun (label, params, expected) ->
-       check string_ label expected (request_name (R.task_request_of_params params)))
-    [ "no params", None, "not_requested"
-    ; "no task", Some (`Assoc [ "name", `String "masc_keeper_msg" ]), "not_requested"
-    ; "task object", Some (`Assoc [ "task", `Assoc [ "ttl", `Int 60000 ] ]), "requested"
-    ; "empty task object", Some (`Assoc [ "task", `Assoc [] ]), "requested"
-    ; "task true", Some (`Assoc [ "task", `Bool true ]), "invalid"
-    ; "task null", Some (`Assoc [ "task", `Null ]), "invalid"
-    ; ( "task twice"
-      , Some (`Assoc [ "task", `Assoc []; "task", `Assoc [] ])
-      , "invalid" )
-    ]
-
-let status_name status =
-  match status with
-  | S.Completed _ | S.Failed _ | S.Cancelled | S.Working | S.Input_required ->
-    S.status_wire_name status
+let status_name = S.status_wire_name
 
 let test_a_response_becomes_a_terminal_status () =
   let ok = `Assoc [ "jsonrpc", `String "2.0"; "id", `Int 1; "result", `Assoc [ "isError", `Bool true ] ] in
@@ -373,7 +351,7 @@ let test_a_response_becomes_a_terminal_status () =
     ]
 
 let started_task_id json =
-  Yojson.Safe.Util.(json |> member "result" |> member "task" |> member "taskId" |> to_string)
+  Yojson.Safe.Util.(json |> member "result" |> member "taskId" |> to_string)
 
 let test_start_answers_before_the_call_finishes () =
   with_base @@ fun base_path ->
@@ -396,8 +374,11 @@ let test_start_answers_before_the_call_finishes () =
   check Alcotest.int "returned before executing the call" 0 !calls;
   let task_id = started_task_id response in
   check string_ "answered while the call runs" "working" (read_disk_status ~base_path task_id);
-  check string_ "answer is the task" "working"
-    Yojson.Safe.Util.(response |> member "result" |> member "task" |> member "status" |> to_string);
+  check yojson "answer is the task"
+    (`Assoc
+        (("resultType", `String "task")
+         :: S.task_fields (ok_or_fail (S.get ~base_path ~owner task_id))))
+    (`Assoc (result_fields response));
   Eio.Promise.resolve set_release ();
   Eio.Promise.await settled;
   check Alcotest.int "ran once" 1 !calls;
@@ -416,12 +397,11 @@ let test_a_raising_call_is_recorded_as_failed () =
   Eio.Promise.await settled;
   let task_id = started_task_id response in
   check string_ "failed" "failed" (read_disk_status ~base_path task_id);
-  match S.result_view (ok_or_fail (S.get ~base_path ~owner task_id)) with
-  | S.Result_error { code; _ } -> check Alcotest.int "internal error" (-32603) code
-  | S.Result_ready _ | S.Result_cancelled | S.Result_pending _ ->
-    Alcotest.fail "a raising call must leave an error result"
+  match (ok_or_fail (S.get ~base_path ~owner task_id)).status with
+  | S.Failed { code; _ } -> check Alcotest.int "internal error" (-32603) code
+  | S.Completed _ | S.Working -> Alcotest.fail "a raising call must leave an error result"
 
-let test_a_cancel_during_the_call_stands () =
+let test_a_cancel_during_the_call_keeps_its_result () =
   with_base @@ fun base_path ->
   Eio.Switch.run @@ fun sw ->
   let release, set_release = Eio.Promise.create () in
@@ -434,10 +414,10 @@ let test_a_cancel_during_the_call_stands () =
         `Assoc [ "result", `Assoc [] ])
   in
   let task_id = started_task_id response in
-  ignore (ok_or_fail (S.cancel ~base_path ~owner ~task_id ~now:t1));
+  ignore (ok_or_fail (S.request_cancel ~base_path ~owner ~task_id ~now:t1));
   Eio.Promise.resolve set_release ();
   Eio.Promise.await settled;
-  check string_ "still cancelled" "cancelled" (read_disk_status ~base_path task_id)
+  check string_ "the call's own result" "completed" (read_disk_status ~base_path task_id)
 
 let test_worker_cancellation_is_recorded () =
   with_base @@ fun base_path ->
@@ -447,7 +427,7 @@ let test_worker_cancellation_is_recorded () =
       ~id:(`Int 9) (fun _task_sw -> raise (Eio.Cancel.Cancelled Exit))
   in
   let task_id = started_task_id response in
-  check string_ "worker cancellation is terminal" "cancelled"
+  check string_ "worker cancellation is terminal" "failed"
     (read_disk_status ~base_path task_id)
 
 let test_shutdown_before_worker_starts_is_recorded () =
@@ -466,7 +446,7 @@ let test_shutdown_before_worker_starts_is_recorded () =
    | exception Exit -> ());
   match !task_id with
   | Some task_id ->
-    check string_ "shutdown is terminal" "cancelled" (read_disk_status ~base_path task_id)
+    check string_ "shutdown is terminal" "failed" (read_disk_status ~base_path task_id)
   | None -> Alcotest.fail "expected a persisted task"
 
 let completion_fixture ~base_path ~task_id =
@@ -479,7 +459,7 @@ let completion_fixture ~base_path ~task_id =
   |> print_endline;
   print_endline (string_of_bool (Atomic.get lock_observed))
 
-let test_cancel_and_completion_share_a_process_lock env () =
+let test_two_writers_share_a_process_lock env () =
   with_base @@ fun base_path ->
   let record = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_verify" ~now:t0) in
   let task_id = record.task_id in
@@ -506,11 +486,13 @@ let test_cancel_and_completion_share_a_process_lock env () =
       in
       check bool_ "executor waits while another process holds the lock" true
         (Result.is_error early);
-      (* Model the cancellation writer already inside the transaction. *)
+      (* Model another writer that settles the task inside the transaction. *)
       (match Yojson.Safe.from_file path with
        | `Assoc fields ->
          let fields =
-           ("status", `Assoc [ "kind", `String "cancelled" ])
+           ( "status"
+           , `Assoc
+               [ "kind", `String "failed"; "code", `Int (-32603); "message", `String "first" ] )
            :: List.remove_assoc "status" fields
          in
          (match Fs_compat.save_file_atomic_strict path (Yojson.Safe.to_string (`Assoc fields)) with
@@ -525,11 +507,11 @@ let test_cancel_and_completion_share_a_process_lock env () =
     | Body_completed { release_error = Some error; _ } | Lock_not_acquired error ->
       Alcotest.fail (File_lock_eio.durable_lock_error_to_string error)
   in
-  check string_ "executor refuses to overwrite committed cancellation" "already_terminal"
+  check string_ "executor refuses to overwrite a committed outcome" "already_terminal"
     (Eio.Buf_read.line lines);
   check string_ "executor reached the process lock" "true" (Eio.Buf_read.line lines);
   Eio.Process.await_exn worker;
-  check string_ "persisted winner" "cancelled" (read_disk_status ~base_path task_id)
+  check string_ "persisted winner" "failed" (read_disk_status ~base_path task_id)
 
 let run_suite env =
   Alcotest.run "Mcp_task_store"
@@ -542,14 +524,14 @@ let run_suite env =
             test_unreadable_records_are_errors_not_defaults
         ] )
     ; ( "status"
-      , [ Alcotest.test_case "walk through every wire name" `Quick
-            test_status_walk_through_every_wire_name
+      , [ Alcotest.test_case "a finished task carries its outcome" `Quick
+            test_a_finished_task_carries_its_outcome
         ; Alcotest.test_case "a terminal status never moves" `Quick
             test_a_terminal_status_never_moves
-        ; Alcotest.test_case "cancel wins over a late executor result" `Quick
-            test_cancel_wins_over_a_late_executor_result
-        ; Alcotest.test_case "cancel and completion serialize across processes" `Quick
-            (test_cancel_and_completion_share_a_process_lock env)
+        ; Alcotest.test_case "a cancel request keeps the real result" `Quick
+            test_a_cancel_request_keeps_the_real_result
+        ; Alcotest.test_case "two writers serialize across processes" `Quick
+            (test_two_writers_share_a_process_lock env)
         ] )
     ; ( "access"
       , [ Alcotest.test_case "another caller sees not found" `Quick
@@ -560,18 +542,15 @@ let run_suite env =
     ; ( "methods"
       , [ Alcotest.test_case "method names are exact" `Quick test_method_names_are_exact
         ; Alcotest.test_case "tasks/get answers from disk" `Quick test_get_answers_from_disk
-        ; Alcotest.test_case "tasks/result waits without a deadline until terminal" `Quick
-            test_result_waits_without_a_deadline_until_terminal
-        ; Alcotest.test_case "tasks/result of failed and cancelled tasks" `Quick
-            test_result_of_failed_and_cancelled_tasks
+        ; Alcotest.test_case "tasks/update and tasks/cancel only acknowledge" `Quick
+            test_update_and_cancel_only_acknowledge
+        ; Alcotest.test_case "the extension must be declared on the request" `Quick
+            test_the_extension_must_be_declared_on_the_request
         ; Alcotest.test_case "bad requests are invalid params" `Quick
             test_bad_requests_are_invalid_params
-        ; Alcotest.test_case "tasks/list shows only the caller's tasks" `Quick
-            test_list_shows_only_the_callers_tasks
         ] )
     ; ( "runner"
-      , [ Alcotest.test_case "params.task is read exactly" `Quick test_task_request_is_read_exactly
-        ; Alcotest.test_case "worker cancellation is recorded" `Quick
+      , [ Alcotest.test_case "worker cancellation is recorded" `Quick
             test_worker_cancellation_is_recorded
         ; Alcotest.test_case "shutdown before worker starts is recorded" `Quick
             test_shutdown_before_worker_starts_is_recorded
@@ -581,8 +560,8 @@ let run_suite env =
             test_start_answers_before_the_call_finishes
         ; Alcotest.test_case "a raising call is recorded as failed" `Quick
             test_a_raising_call_is_recorded_as_failed
-        ; Alcotest.test_case "a cancel during the call stands" `Quick
-            test_a_cancel_during_the_call_stands
+        ; Alcotest.test_case "a cancel during the call keeps its result" `Quick
+            test_a_cancel_during_the_call_keeps_its_result
         ] )
     ]
 

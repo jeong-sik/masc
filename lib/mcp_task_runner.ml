@@ -1,25 +1,13 @@
 module S = Mcp_task_store
 
-type task_request =
-  | Not_requested
-  | Requested
-  | Invalid of string
-
-let task_request_of_params params =
-  match params with
-  | Some (`Assoc fields) ->
-    (match List.filter (fun (key, _) -> String.equal key "task") fields with
-     | [] -> Not_requested
-     | [ (_, `Assoc _) ] -> Requested
-     | [ (_, (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _)) ] ->
-       Invalid "params.task must be an object"
-     | _ :: _ :: _ -> Invalid "params.task appears more than once")
-  | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) | None ->
-    Not_requested
-
 let internal_failure message =
   S.Failed
     { code = Mcp_error_code.to_wire_code Mcp_error_code.Internal_error; message }
+
+(* What a task ends with when its call was interrupted before it answered. The
+   call may already have changed something, so this must not read as undone. *)
+let interrupted =
+  internal_failure "The server could not record a result. The work may have run."
 
 let status_of_response response =
   match response with
@@ -42,11 +30,7 @@ let status_of_response response =
 let record_outcome ~base_path ~task_id ~now status =
   match S.transition ~base_path ~task_id ~now:(now ()) status with
   | Ok _ -> ()
-  | Error (S.Already_terminal _) ->
-    (* Cancelled while it ran: the cancellation stands, the result drops. *)
-    ()
-  | Error
-      ((S.Invalid_task_id _ | S.Not_found _ | S.Storage_failed _ | S.Corrupt_record _) as e) ->
+  | Error e ->
     Log.Mcp.warn "MCP task %s outcome not recorded: %s" task_id
       (S.error_to_string e)
 
@@ -56,15 +40,9 @@ let start ?(on_settled = fun () -> ()) ~sw ~base_path ~owner ~tool_name ~now ~id
   | Error e ->
     (* Internal_error: the request was valid; the server could not persist
        the task, so it hands out no id and runs nothing. *)
-    `Assoc
-      [ "jsonrpc", `String "2.0"
-      ; "id", id
-      ; ( "error"
-        , `Assoc
-            [ "code", `Int (Mcp_error_code.to_wire_code Mcp_error_code.Internal_error)
-            ; "message", `String (S.error_to_string e)
-            ] )
-      ]
+    Mcp_transport_protocol.make_error ~id
+      (Mcp_error_code.to_wire_code Mcp_error_code.Internal_error)
+      (S.error_to_string e)
   | Ok record ->
     let task_id = record.task_id in
     let settle status =
@@ -73,7 +51,7 @@ let start ?(on_settled = fun () -> ()) ~sw ~base_path ~owner ~tool_name ~now ~id
     in
     (match Eio.Switch.get_error sw with
      | Some exn ->
-       settle S.Cancelled;
+       settle interrupted;
        raise exn
      | None ->
        Eio.Fiber.fork ~sw (fun () ->
@@ -84,7 +62,7 @@ let start ?(on_settled = fun () -> ()) ~sw ~base_path ~owner ~tool_name ~now ~id
          | response ->
            settle (status_of_response response);
            on_settled ()
-         | exception Eio.Cancel.Cancelled _ -> settle S.Cancelled
+         | exception Eio.Cancel.Cancelled _ -> settle interrupted
          | exception exn ->
            let status =
              internal_failure
@@ -92,8 +70,5 @@ let start ?(on_settled = fun () -> ()) ~sw ~base_path ~owner ~tool_name ~now ~id
            in
            settle status;
            on_settled ()));
-    `Assoc
-      [ "jsonrpc", `String "2.0"
-      ; "id", id
-      ; "result", `Assoc [ "task", S.to_task_json record ]
-      ]
+    Mcp_transport_protocol.make_response ~id
+      (`Assoc (("resultType", `String "task") :: S.task_fields record))

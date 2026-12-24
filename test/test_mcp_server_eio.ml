@@ -3775,18 +3775,33 @@ let test_handle_request_routes_task_methods_to_the_store () =
     | Ok task -> task
     | Error e -> Alcotest.fail (Masc.Mcp_task_store.error_to_string e)
   in
-  let get = rpc "tasks/get" (`Assoc [ ("taskId", `String task.task_id) ]) in
+  let params =
+    `Assoc
+      [ ("taskId", `String task.task_id);
+        ( "_meta",
+          `Assoc
+            [ (Mcp_transport_protocol.protocol_version_meta_key, `String "2026-07-28");
+              ( Mcp_transport_protocol.client_capabilities_meta_key,
+                `Assoc
+                  [ ("extensions", `Assoc [ (Masc.Mcp_task_methods.extension_id, `Assoc []) ]) ] ) ] ) ]
+  in
+  let get = rpc "tasks/get" params in
   Alcotest.(check string) "tasks/get reads the stored task" "working"
     Yojson.Safe.Util.(get |> member "result" |> member "status" |> to_string);
-  let listed = rpc "tasks/list" (`Assoc []) in
-  Alcotest.(check int) "tasks/list" 1
-    (List.length Yojson.Safe.Util.(listed |> member "result" |> member "tasks" |> to_list));
-  let cancelled = rpc "tasks/cancel" (`Assoc [ ("taskId", `String task.task_id) ]) in
-  Alcotest.(check string) "tasks/cancel" "cancelled"
-    Yojson.Safe.Util.(cancelled |> member "result" |> member "status" |> to_string);
-  let unknown = rpc "tasks/purge" (`Assoc []) in
-  Alcotest.(check int) "other tasks/ names stay unknown" (-32601)
-    Yojson.Safe.Util.(unknown |> member "error" |> member "code" |> to_int);
+  List.iter
+    (fun meth ->
+      Alcotest.(check string) (meth ^ " acknowledges") "complete"
+        Yojson.Safe.Util.(rpc meth params |> member "result" |> member "resultType" |> to_string))
+    [ "tasks/update"; "tasks/cancel" ];
+  let error_code response =
+    Yojson.Safe.Util.(response |> member "error" |> member "code" |> to_int)
+  in
+  Alcotest.(check int) "the extension was not declared" (-32021)
+    (error_code (rpc "tasks/get" (`Assoc [ ("taskId", `String task.task_id) ])));
+  List.iter
+    (fun meth ->
+      Alcotest.(check int) (meth ^ " is unknown") (-32601) (error_code (rpc meth params)))
+    [ "tasks/result"; "tasks/list"; "tasks/purge" ];
   cleanup_dir base_path
 
 let test_handle_request_routes_skill_methods_to_the_catalog () =
@@ -3817,34 +3832,58 @@ let test_handle_request_routes_skill_methods_to_the_catalog () =
     Yojson.Safe.Util.(other |> member "error" |> member "code" |> to_int);
   cleanup_dir base_path
 
-let test_handle_request_task_augmented_tools_call_branches () =
+let test_tools_call_ignores_params_task () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let clock = Eio.Stdenv.clock env in
   Eio.Switch.run @@ fun sw ->
   let base_path = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
   let state = Mcp_eio.For_testing.create_state ~base_path () in
   let call params =
-    let response =
-      Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state
-        (Yojson.Safe.to_string
-           (`Assoc
-             [ ("jsonrpc", `String "2.0"); ("id", `Int 42); ("method", `String "tools/call");
-               ("params", params) ]))
-    in
-    Yojson.Safe.Util.(response |> member "error" |> member "code" |> to_int_option)
+    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state
+      (Yojson.Safe.to_string
+         (`Assoc
+           [ ("jsonrpc", `String "2.0"); ("id", `Int 42); ("method", `String "tools/call");
+             ("params", `Assoc params) ]))
   in
-  Alcotest.(check (option int)) "task must be an object" (Some (-32602))
-    (call (`Assoc [ ("name", `String "masc_board_list"); ("task", `Bool true) ]));
-  Alcotest.(check (option int)) "a confirmation-gated tool refuses task mode" (Some (-32602))
-    (call (`Assoc [ ("name", `String "masc_board_delete"); ("task", `Assoc []) ]));
-  (* For_testing state carries no server switch, so a background call has
-     nowhere to live past this request: refused, and no task is recorded. *)
-  Alcotest.(check (option int)) "no server switch, no task" (Some (-32603))
-    (call (`Assoc [ ("name", `String "masc_board_list"); ("task", `Assoc []) ]));
-  Alcotest.(check bool) "nothing was persisted" false
-    (Sys.file_exists (Filename.concat (Filename.concat base_path ".masc") "mcp-tasks"));
-  cleanup_dir base_path
+  let open Yojson.Safe.Util in
+  let list_posts extra =
+    let response = call (("name", `String "masc_board_list") :: extra) in
+    Alcotest.(check bool) "no task is returned" true
+      (match member "result" response with
+       | `Assoc result ->
+           (not (List.mem_assoc "taskId" result)) && not (List.mem_assoc "task" result)
+       | `Null -> true
+       | _ -> false);
+    (response |> member "error" |> to_option (member "code"),
+     response |> member "result" |> to_option (member "isError"))
+  in
+  let plain = list_posts [] in
+  List.iter
+    (fun task ->
+      Alcotest.(check bool)
+        ("answers as without params.task: " ^ Yojson.Safe.to_string task) true
+        (list_posts [ ("task", task) ] = plain))
+    [ `Assoc []; `Bool true ];
+  (* A destructive call still asks first: params.task is no way around it. *)
+  let elicits =
+    `Assoc
+      [ Mcp_transport_protocol.protocol_version_meta_key, `String "2026-07-28"
+      ; ( Mcp_transport_protocol.client_capabilities_meta_key
+        , `Assoc [ ("elicitation", `Assoc [ ("form", `Assoc []) ]) ] ) ]
+  in
+  let asked =
+    call
+      [ ("name", `String "masc_board_delete");
+        ("arguments", `Assoc [ ("post_id", `String "p-none") ]);
+        ("task", `Assoc []); ("_meta", elicits) ]
+  in
+  Alcotest.(check (option string)) "a destructive call asks" (Some "input_required")
+    (asked |> member "result" |> to_option (fun result ->
+       result |> member "resultType" |> to_string));
+  Alcotest.(check bool) "no task was recorded" false
+    (Sys.file_exists (Filename.concat (Filename.concat base_path ".masc") "mcp-tasks"))
 
 let test_handle_request_resources_list_includes_tool_help () =
   with_list_page_size 10 @@ fun () ->
@@ -5172,7 +5211,7 @@ let eio_tests = [
   "handle resources/list includes tool-help", `Quick, test_handle_request_resources_list_includes_tool_help;
   "handle tasks/* routes to the task store", `Quick, test_handle_request_routes_task_methods_to_the_store;
   "handle skills/* routes to the skill catalog", `Quick, test_handle_request_routes_skill_methods_to_the_catalog;
-  "handle tools/call with params.task branches", `Quick, test_handle_request_task_augmented_tools_call_branches;
+  "tools/call ignores params.task", `Quick, test_tools_call_ignores_params_task;
   "handle resources/list includes wiki pages", `Quick,
     test_handle_request_resources_list_includes_wiki_pages;
   "handle resources/list rejects unknown field", `Quick,

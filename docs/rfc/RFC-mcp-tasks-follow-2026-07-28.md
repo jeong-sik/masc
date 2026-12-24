@@ -1,7 +1,7 @@
 ---
 rfc: "mcp-tasks-follow-2026-07-28"
 title: "MCP Tasks 를 2026-07-28 규격에 맞춘다"
-status: Draft
+status: Active
 created: 2026-12-23
 updated: 2026-12-24
 author: be-sleepers

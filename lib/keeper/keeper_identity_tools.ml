@@ -629,7 +629,9 @@ let stale_catalog_sign = function
      | Some (Mcp_error_code.Provider_timeout) | Some (Mcp_error_code.Tool_dispatch_failure)
      | Some (Mcp_error_code.Backpressure_shed) | Some (Mcp_error_code.Session_evicted)
      | Some (Mcp_error_code.Insufficient_scope)
-     | Some (Mcp_error_code.Header_mismatch) | Some (Mcp_error_code.Unsupported_protocol_version)
+     | Some (Mcp_error_code.Header_mismatch)
+     | Some (Mcp_error_code.Missing_required_client_capability)
+     | Some (Mcp_error_code.Unsupported_protocol_version)
      | Some (Mcp_error_code.Quiet _) -> None)
   | Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed -> Some Schema_refused_before_send
   | Mcp_client.Before_tool_call Mcp_client.Tool_not_in_catalog -> Some Tool_absent_before_send

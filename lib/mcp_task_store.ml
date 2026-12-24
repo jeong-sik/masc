@@ -5,21 +5,17 @@ type failure = {
 
 type status =
   | Working
-  | Input_required
   | Completed of Yojson.Safe.t
   | Failed of failure
-  | Cancelled
 
 let status_wire_name = function
   | Working -> "working"
-  | Input_required -> "input_required"
   | Completed _ -> "completed"
   | Failed _ -> "failed"
-  | Cancelled -> "cancelled"
 
 let is_terminal = function
-  | Working | Input_required -> false
-  | Completed _ | Failed _ | Cancelled -> true
+  | Working -> false
+  | Completed _ | Failed _ -> true
 
 type owner = {
   workspace : string;
@@ -58,7 +54,7 @@ let error_to_string = function
     Printf.sprintf "MCP task %s record is unreadable: %s" task_id reason
 
 let default_poll_interval_ms = 1000
-let schema = "masc.mcp_task.v1"
+let schema = "masc.mcp_task.v2"
 let id_prefix = "mcptask-"
 let id_hex_bytes = 16
 
@@ -88,12 +84,10 @@ let record_path ~base_path task_id =
 
 let status_to_json = function
   | Working -> `Assoc [ "kind", `String "working" ]
-  | Input_required -> `Assoc [ "kind", `String "input_required" ]
   | Completed result -> `Assoc [ "kind", `String "completed"; "result", result ]
   | Failed { code; message } ->
     `Assoc
       [ "kind", `String "failed"; "code", `Int code; "message", `String message ]
-  | Cancelled -> `Assoc [ "kind", `String "cancelled" ]
 
 let record_to_json r =
   `Assoc
@@ -127,8 +121,6 @@ let status_of_json ~corrupt json =
     let* kind = string_field ~corrupt fields "kind" in
     (match kind with
      | "working" -> Ok Working
-     | "input_required" -> Ok Input_required
-     | "cancelled" -> Ok Cancelled
      | "completed" ->
        (match field fields "result" with
         | Some result -> Ok (Completed result)
@@ -148,7 +140,9 @@ let record_of_json ~task_id json =
   | `Assoc fields ->
     let* stored_schema = string_field ~corrupt fields "schema" in
     if not (String.equal stored_schema schema) then
-      Error (corrupt (Printf.sprintf "unknown schema %S" stored_schema))
+      (* Another shape of this record is not carried over. Its id answers like
+         one that was never issued. *)
+      Error (Not_found task_id)
     else
       let* stored_id = string_field ~corrupt fields "task_id" in
       if not (String.equal stored_id task_id) then
@@ -271,38 +265,6 @@ let create ~base_path ~owner ~tool_name ~now =
 
 let get ~base_path ~owner task_id = read_owned ~base_path ~owner task_id
 
-let list ~base_path ~owner =
-  let dir = store_dir ~base_path in
-  match Sys.readdir dir with
-  | exception Sys_error _ when not (Sys.file_exists dir) -> Ok []
-  | exception Sys_error reason -> Error (Storage_failed reason)
-  | names ->
-    let ids =
-      Array.to_list names
-      |> List.filter_map (fun name ->
-        match Filename.chop_suffix_opt ~suffix:".json" name with
-        | None -> None
-        | Some id ->
-          (match validate_task_id id with
-           | Ok id -> Some id
-           | Error _ -> None))
-    in
-    let rec collect acc = function
-      | [] -> Ok acc
-      | id :: rest ->
-        let* r = read_record ~base_path id in
-        if owner_equal r.owner owner then collect (r :: acc) rest
-        else collect acc rest
-    in
-    let* records = collect [] ids in
-    Ok
-      (List.sort
-         (fun a b ->
-            match String.compare b.created_at a.created_at with
-            | 0 -> String.compare a.task_id b.task_id
-            | c -> c)
-         records)
-
 let update ~base_path ~task_id ~authorize ~now ?status_message status =
   let* task_id = validate_task_id task_id in
   with_store_lock ~base_path ~missing_task:task_id (fun () ->
@@ -317,31 +279,29 @@ let update ~base_path ~task_id ~authorize ~now ?status_message status =
 let transition ~base_path ~task_id ?status_message ~now status =
   update ~base_path ~task_id ~authorize:(fun _ -> Ok ()) ~now ?status_message status
 
-let cancel ~base_path ~owner ~task_id ~now =
+let cancel_requested_message =
+  "Cancellation received. The work is not stopped; its actual result will be recorded here."
+
+let request_cancel ~base_path ~owner ~task_id ~now =
   update ~base_path ~task_id ~authorize:(authorize_owner ~owner) ~now
-    ~status_message:"cancelled by the client" Cancelled
+    ~status_message:cancel_requested_message Working
 
-type result_view =
-  | Result_ready of Yojson.Safe.t
-  | Result_error of failure
-  | Result_cancelled
-  | Result_pending of status
-
-let result_view r =
-  match r.status with
-  | Completed result -> Result_ready result
-  | Failed failure -> Result_error failure
-  | Cancelled -> Result_cancelled
-  | (Working | Input_required) as status -> Result_pending status
-
-let to_task_json r =
-  `Assoc
-    ([ "taskId", `String r.task_id; "status", `String (status_wire_name r.status) ]
-     @ (match r.status_message with
-       | None -> []
-       | Some m -> [ "statusMessage", `String m ])
-     @ [ "createdAt", `String r.created_at
-       ; "lastUpdatedAt", `String r.updated_at
-       ; "ttl", `Null
-       ; "pollInterval", `Int r.poll_interval_ms
-       ])
+let task_fields r =
+  let status_message, outcome =
+    match r.status with
+    | Working -> r.status_message, []
+    | Completed result -> r.status_message, [ "result", result ]
+    | Failed { code; message } ->
+      ( Some (Option.value r.status_message ~default:message)
+      , [ "error", `Assoc [ "code", `Int code; "message", `String message ] ] )
+  in
+  [ "taskId", `String r.task_id; "status", `String (status_wire_name r.status) ]
+  @ (match status_message with
+     | None -> []
+     | Some m -> [ "statusMessage", `String m ])
+  @ [ "createdAt", `String r.created_at
+    ; "lastUpdatedAt", `String r.updated_at
+    ; "ttlMs", `Null
+    ; "pollIntervalMs", `Int r.poll_interval_ms
+    ]
+  @ outcome

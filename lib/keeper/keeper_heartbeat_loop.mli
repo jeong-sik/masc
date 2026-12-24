@@ -18,7 +18,7 @@ val collect_keepalive_board_events :
   ctx:'a context ->
   meta_current:keeper_meta ->
   proactive_warmup_elapsed:bool ->
-  Keeper_world_observation.pending_board_event list * keeper_meta
+  unit
 
 type heartbeat_event_intake = {
   pending_board_events : Keeper_world_observation.pending_board_event list;
@@ -389,7 +389,6 @@ val run_keepalive_unified_turn :
   ctx:'a context ->
   registry_entry:Keeper_registry.registry_entry ->
   meta_after_triage:keeper_meta ->
-  pending_board_events:Keeper_world_observation.pending_board_event list ->
   stop:bool Atomic.t ->
   proactive_warmup_elapsed:bool ->
   shared_context:Agent_core.Context.t ->

@@ -427,24 +427,21 @@ type board_signal_match = {
   matched_targets : string list;
 }
 
-(** Collect Board source changes after the Keeper registry cursor. A Keeper
-    without a cursor initializes at the current Board head; pending durable
-    queue entries are admitted separately. Posts, content edits and comments
-    use the same audience routing as live delivery. Directly addressed events
-    enter the durable queue before cursor advancement and are returned through
-    normal queue intake, not as unadmitted prompt observations.
-    Returns [(events, new_post_count, mention_count)].
-    Used by both the world observation builder and the deliberation triage
-    in keepalive to populate board-related triggers. *)
-val collect_board_events :
-  base_path:string ->
-  meta:Keeper_meta_contract.keeper_meta ->
-  pending_board_event list * int * int
+type board_scan =
+  { posts_after_cursor : int
+    (** Posts written, edited, commented on or voted on since the cursor. *)
+  ; mentions : int
+    (** Of the events addressed to the Keeper, those that name it. *)
+  }
 
-val collect_board_events_without_advancing_cursor :
-  base_path:string ->
-  meta:Keeper_meta_contract.keeper_meta ->
-  pending_board_event list * int * int
+(** Route the Board changes after the Keeper registry cursor and advance it. A
+    Keeper without a cursor starts at the current Board head. Posts, content
+    edits and comments use the same audience routing as live delivery: an
+    addressed event enters the durable queue before the cursor moves, a
+    discoverable one becomes an attention candidate. The turn meets both
+    through queue intake, so the scan returns only what it counted. *)
+val collect_board_events :
+  base_path:string -> meta:Keeper_meta_contract.keeper_meta -> board_scan
 
 (** Build the actionable observation for a direct scheduled keeper wake. *)
 val pending_board_event_of_scheduled_wake :
@@ -501,12 +498,11 @@ val pending_board_event_of_stimulus :
     board activity.
     All I/O errors are caught and produce safe defaults (0, empty, Normal).
 
-    @param pending_board_events Pre-collected board event summaries for this
-      heartbeat, if already fetched during triage
+    @param pending_board_events The events queue intake admitted to this turn
     @param config Workspace configuration for I/O operations
     @param meta Current keeper metadata *)
 val observe :
-  pending_board_events:pending_board_event list option ->
+  pending_board_events:pending_board_event list ->
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
   world_observation

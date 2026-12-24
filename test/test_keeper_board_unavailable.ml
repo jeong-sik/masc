@@ -231,7 +231,6 @@ let test_poison_durable_source_is_retired_during_intake () =
     Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
       ~ctx
       ~meta_after_triage:meta
-      ~pending_board_events:[]
   in
   check int "no empty source is offered to a provider turn" 0
     (Keeper_heartbeat_source_batch.count intake.source_batch);
@@ -306,7 +305,7 @@ let with_intake_sources ?(installation = fun ~base_path:_ ~keeper_name:_ run -> 
   in
   let intake () =
     Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-      ~ctx ~meta_after_triage:meta ~pending_board_events:[]
+      ~ctx ~meta_after_triage:meta
   in
   let pending () =
     match Keeper_registry_event_queue.pending_selections_result ~base_path meta.name with
@@ -775,8 +774,7 @@ let test_board_replay_routes_exact_replies () =
       match Keeper_event_queue_persistence.load_result ~base_path ~keeper_name:meta.name with
       | Ok queue -> Keeper_event_queue.to_list queue | Error detail -> fail detail in
     let before = snapshot () in
-    let events, _, _ = Keeper_world_observation.collect_board_events ~base_path ~meta in
-    check int "live replay uses durable queue, not ephemeral events" 0 (List.length events);
+    ignore (Keeper_world_observation.collect_board_events ~base_path ~meta);
     snapshot ()
     |> List.filter (fun source ->
          not (List.exists (Keeper_event_queue.stimulus_identity_equal source) before))
@@ -851,10 +849,7 @@ let test_missing_parent_comment_does_not_abort_later_comment_replay () =
   (match Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator ~post_id ~parent_id
            ~author:"external" ~content:"reply after expired-parent sibling" () with
    | Ok _ -> () | Error error -> fail (Board.show_board_error error));
-  let events, _, _ =
-    Keeper_world_observation.collect_board_events ~base_path ~meta:parent_author
-  in
-  check int "live replay uses durable queue" 0 (List.length events);
+  ignore (Keeper_world_observation.collect_board_events ~base_path ~meta:parent_author);
   let queued =
     match Keeper_event_queue_persistence.load_result ~base_path ~keeper_name:parent_author.name with
     | Ok queue -> Keeper_event_queue.to_list queue

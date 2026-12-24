@@ -2132,10 +2132,10 @@ let test_normal_discoverable_producer_batches_owner_cursor_catchup () =
               (match (admission_candidate config meta signal).status with
                | Candidate.Pending _ -> ()
                | _ -> Alcotest.fail "vendor was called before durable pending evidence");
-              let _, post_count, _ = Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta in
-              Alcotest.(check int) "owner independently acknowledges one new post" 1 post_count;
-              let _, repeated, _ = Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta in
-              Alcotest.(check int) "owner catchup is idempotent" 0 repeated) [first; second];
+              let caught_up = Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta in
+              Alcotest.(check int) "owner independently acknowledges one new post" 1 caught_up.posts_after_cursor;
+              let repeated = Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta in
+              Alcotest.(check int) "owner catchup is idempotent" 0 repeated.posts_after_cursor) [first; second];
             (match (admission_candidate config paused_initial signal).status with
              | Candidate.Pending _ -> () | _ -> Alcotest.fail "paused first cursor lost fallback");
             (match (admission_candidate config judged_meta signal).status with
@@ -2347,8 +2347,8 @@ let test_cancelled_normal_batch_retains_owner_recovery () =
            | _ -> Alcotest.fail "cancel did not return partition to ordinary recovery");
           Alcotest.(check bool) "cancel releases candidate admission" false
             (Keeper_board_attention_admission.blocked ~base_path:config.base_path ~candidate_id:candidate.candidate_id);
-          let _, caught_up, _ = Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta in
-          Alcotest.(check int) "owner cursor still catches up after cancellation" 1 caught_up;
+          let caught_up = Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta in
+          Alcotest.(check int) "owner cursor still catches up after cancellation" 1 caught_up.posts_after_cursor;
           let recovered = admission_candidate config meta signal in
           Alcotest.(check string) "catchup preserves durable identity" candidate.candidate_id recovered.candidate_id))))
 ;;

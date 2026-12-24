@@ -690,7 +690,7 @@ let with_unified_autonomous_cycle ?(last_turn_id = 0) ?(takes_up = takes_nothing
                       let waiting, hitl_resolutions = takes_up ~config ~meta in
                       let observation =
                         Keeper_world_observation.observe
-                          ~pending_board_events:(Some waiting)
+                          ~pending_board_events:waiting
                           ~config
                           ~meta
                       in

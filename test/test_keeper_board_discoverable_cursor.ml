@@ -195,14 +195,12 @@ let test_initialized_lane_uses_owner_cursor () =
   KKS.wakeup_relevant_keeper_for_board_signal ~config addressed;
   check int "producer candidate count" 0 (attention_count config meta.name);
   check int "direct queue count" 0 (queue_length config meta.name);
-  let events, post_count, mention_count =
-    Keeper_world_observation.collect_board_events
-      ~base_path:config.base_path
-      ~meta
+  let scan =
+    Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta
   in
-  check int "judgment-only replay events" 0 (List.length events);
-  check int "owner cursor post count" 1 post_count;
-  check int "owner cursor mention count" 0 mention_count;
+  check int "judgment-only replay queues nothing" 0 (queue_length config meta.name);
+  check int "owner cursor post count" 1 scan.posts_after_cursor;
+  check int "owner cursor mention count" 0 scan.mentions;
   check int "owner cursor candidate count" 1 (attention_count config meta.name)
 ;;
 
@@ -221,14 +219,11 @@ let test_zero_cursor_lane_keeps_producer_fallback () =
   in
   KKS.wakeup_relevant_keeper_for_board_signal ~config addressed;
   check int "fallback candidate count" 1 (attention_count config meta.name);
-  let events, post_count, mention_count =
-    Keeper_world_observation.collect_board_events
-      ~base_path:config.base_path
-      ~meta
+  let scan =
+    Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta
   in
-  check int "first cursor events" 0 (List.length events);
-  check int "first cursor post delta" 0 post_count;
-  check int "first cursor mention delta" 0 mention_count;
+  check int "first cursor post delta" 0 scan.posts_after_cursor;
+  check int "first cursor mention delta" 0 scan.mentions;
   check int "preserved fallback candidate" 1 (attention_count config meta.name)
 ;;
 
@@ -246,10 +241,7 @@ let test_no_interests_skips_producer_and_owner_judgment () =
     KKS.wakeup_relevant_keeper_for_board_signal ~config addressed;
     check int "producer does not judge without interests" 0
       (attention_count config meta.name);
-    let events, _, _ =
-      Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta
-    in
-    check int "owner does not deliver without interests" 0 (List.length events);
+    ignore (Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta);
     check int "owner does not judge without interests" 0
       (attention_count config meta.name);
     check int "no direct queue delivery" 0 (queue_length config meta.name)
@@ -367,9 +359,6 @@ let test_initialized_cursor_receives_each_discoverable_edit () =
   check int "second edit has its own candidate" 2 (attention_count config meta.name);
   ignore (edit "Second unaddressed revision");
   check int "identical edit creates no duplicate candidate" 2 (attention_count config meta.name);
-  ignore (Keeper_world_observation.collect_board_events_without_advancing_cursor
-    ~base_path:config.base_path ~meta);
-  check int "preview does not mint an edit candidate" 2 (attention_count config meta.name);
   ignore (Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta);
   check int "replayed edit converges to its live candidate" 2 (attention_count config meta.name);
   ignore (Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta);
@@ -445,12 +434,8 @@ let add_comment_by ~post_id ~author content =
 ;;
 
 let posts_met_by_cursor_read config meta =
-  let _, posts_after_cursor, _ =
-    Keeper_world_observation.collect_board_events
-      ~base_path:config.Workspace.base_path
-      ~meta
-  in
-  posts_after_cursor
+  (Keeper_world_observation.collect_board_events ~base_path:config.Workspace.base_path ~meta)
+    .posts_after_cursor
 ;;
 
 (* Settle every pending row as one completed turn, as the heartbeat loop does

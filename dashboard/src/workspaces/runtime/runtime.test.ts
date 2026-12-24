@@ -43,6 +43,7 @@ import {
   laneAddonsRelayData,
 } from '../../test-support/lane-addons-graphql'
 import { fetchLaneAddonsRelay } from './lane-addons-relay'
+import { LIVE_VALUES_TITLE } from './live-values-title'
 import { queriesSelecting } from '../../test-support/relay-query-fields'
 import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
@@ -1474,7 +1475,7 @@ describe('workspaces/runtime', () => {
     const observedCurrent = () => Array.from(container.querySelectorAll('dt')).find(
       (e) => e.textContent === '현재값',
     )?.nextElementSibling?.textContent
-    await act(() => button('실시간 파라미터').click())
+    await act(() => button(LIVE_VALUES_TITLE).click())
     await vi.waitFor(() => expect(observedCurrent()).toBe('mention_only'))
 
     await act(() => {
@@ -1485,10 +1486,10 @@ describe('workspaces/runtime', () => {
     await act(() => button('저장').click())
     await vi.waitFor(() => expect(posts).toEqual([{ url: `${path}/set`, body: { param_key: key, value: 'user_only:42' } }]))
     await act(() => button('runtime.toml').click())
-    await act(() => button('실시간 파라미터').click())
+    await act(() => button(LIVE_VALUES_TITLE).click())
     await act(() => render(null, { container }))
     await act(() => render(config(), { container }))
-    await act(() => button('실시간 파라미터').click())
+    await act(() => button(LIVE_VALUES_TITLE).click())
     expect(readPaths).toEqual([gqlReadPath])
     expect(observedCurrent()).toBeUndefined()
     finishWrite()

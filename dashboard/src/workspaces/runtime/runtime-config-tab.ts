@@ -16,6 +16,7 @@ import { authSession, canAccessAdmin, isEpochCurrent, sessionEpoch } from '../..
 import { announceRuntimeTomlWriteUncertain, runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 import { navigate } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
+import { LIVE_VALUES_TITLE } from './live-values-title'
 import { idleJobsNotice } from './runtime-info-format'
 import { RuntimeParamsPanel } from './runtime-params-panel'
 import { isUnsaved, runtimeTomlDraft, type RuntimeSource } from './runtime-toml-draft'
@@ -55,7 +56,7 @@ function RuntimeConfiguration({ section, epoch }: { readonly section: ConfigSect
       <${SegmentedControl}
         ariaLabel="고급 설정"
         value=${section}
-        options=${[{ value: 'toml', label: 'runtime.toml' }, { value: 'params', label: '실시간 파라미터' }]}
+        options=${[{ value: 'toml', label: 'runtime.toml' }, { value: 'params', label: LIVE_VALUES_TITLE }]}
         onChange=${(next: ConfigSection) => navigate(next === 'params' ? `${ROUTE.settings}?section=params` : RUNTIME_TOML_PATH)} />
     </div>
     ${opened.toml && html`
@@ -104,7 +105,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
       throw new Error('편집을 연 워크스페이스와 권한을 다시 확인하세요.')
     }
     if (expectedGeneration !== runtimeTomlSourceGeneration.peek()) {
-      throw new Error('설정이 그사이 바뀌었습니다. 최신 원문을 읽으세요.')
+      throw new Error('설정이 그사이 바뀌었습니다. 파일을 다시 읽으세요.')
     }
   }
 
@@ -169,7 +170,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
         if (!isEpochCurrent(epoch)) return
         const warnings = result.commit.warnings.map(warning => warning.detail)
         if (result.commit.durability === 'unconfirmed') {
-          report('error', ['서버가 변경을 반영했습니다. 디스크 기록을 확인하려면 최신 원문을 읽으세요.', result.commit.durability_detail, ...warnings])
+          report('error', ['서버가 변경을 반영했습니다. 디스크에 적혔는지 보려면 파일을 다시 읽으세요.', result.commit.durability_detail, ...warnings])
           return
         }
         const exactOutput = result.application.exact_output_registry
@@ -196,9 +197,9 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
         if (!isEpochCurrent(epoch)) return
         announceRuntimeTomlWriteUncertain()
         if (error instanceof RuntimeTomlRevisionConflict) {
-          report('error', ['다른 변경이 먼저 저장됐습니다. 최신 원문을 읽고 초안과 비교하세요.'])
+          report('error', ['다른 변경이 먼저 저장됐습니다. 파일을 다시 읽고 고치던 글과 비교하세요.'])
         } else {
-          report('error', ['저장 결과를 확인하지 못했습니다. 최신 원문을 읽어 반영 여부를 확인하세요.'])
+          report('error', ['저장됐는지 확인하지 못했습니다. 파일을 다시 읽어 확인하세요.'])
         }
       }
     })
@@ -213,22 +214,23 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
   return html`
     <section className="flex min-w-0 flex-col gap-2 px-4 py-4 sm:px-6" aria-labelledby="runtime-config-title">
       <h2 className="text-base font-semibold" id="runtime-config-title">runtime.toml 원문 편집</h2>
-      <p className="ap-muted">서버 설정 전체를 글로 고칩니다. 저장한 값은 대부분 서버를 다시 시작하면 적용됩니다. 계정과 모델, 순서는 모델 화면에서 고치세요.</p>
+      <p className="ap-muted">서버 설정 전체를 글로 고칩니다. 저장하면 일부는 바로, 나머지는 <code>masc restart</code> 뒤에 적용됩니다. 계정과 모델, 순서는 모델 화면에서 고치세요.</p>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="btn-ghost" disabled=${busy !== null} onClick=${() => void load()}>
-          최신 원문 읽기
+          파일 다시 읽기
         </button>
         ${base && html`<code className="min-w-0">${base.source_path}</code>`}
+        ${dirty && html`<span className="ap-muted">다시 읽어도 고치던 글은 남습니다.</span>`}
       </div>
       ${busy && html`<p role="status">${{ read: '원문 읽는 중…', preview: '변경 검증 중…', save: '설정 저장 중…' }[busy]}</p>`}
       ${feedback && html`<div role=${feedback.kind === 'error' ? 'alert' : 'status'}>${feedback.lines.map((line, index) => html`<p key=${index}>${line}</p>`)}</div>`}
-      ${base && !fresh && !incoming && html`<p role="status">최신 원문을 읽어 저장 기준을 다시 확인하세요.</p>`}
+      ${base && !fresh && !incoming && html`<p role="status">고치는 동안 설정이 바뀌었을 수 있습니다. 파일을 다시 읽으세요.</p>`}
       ${base && incoming && html`
         <section aria-label="원문 변경 비교">
-          <p>편집을 시작한 뒤 저장된 변경입니다. 초안에 반영한 뒤 최신 원문을 저장 기준으로 선택하세요.</p>
+          <p>고치는 동안 파일에 저장된 변경입니다. 아래 글에 옮겨 적은 뒤 누르세요. 누르고 저장하면 아래 글이 파일을 덮어씁니다.</p>
           <${UnifiedDiffView} diffText=${textDiff(base.source_text, incoming.source_text, incoming.source_path)} language=${languageTagOfPath(incoming.source_path) ?? undefined} />
           <button type="button" className="btn-ghost" disabled=${busy !== null || incoming.generation !== generation}
-            onClick=${() => adoptSource(incoming)}>최신 원문을 저장 기준으로 사용</button>
+            onClick=${() => adoptSource(incoming)}>옮겨 적었습니다</button>
         </section>
       `}
       ${base && html`

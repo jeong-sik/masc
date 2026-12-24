@@ -106,7 +106,7 @@ export function KeeperMessengerCard({ keeperName, slackBot = null }: KeeperMesse
         <h3>메신저</h3>
         <div className="kp-pill-row">
           ${headerPill}
-          ${canRead && html`<a className="btn-ghost btn-sm" href=${allConnectorsHref}>${openScreenLabel(ROUTE.settingsConnectors)} →</a>`}
+          ${canRead && html`<a className="btn-ghost btn-sm" href=${allConnectorsHref}>${canAdmin ? `${slackBot !== null ? 'Discord · Telegram · iMessage' : '메신저'} 잇기` : openScreenLabel(ROUTE.settingsConnectors)} →</a>`}
         </div>
       </div>
 
@@ -186,13 +186,11 @@ export function KeeperMessengerCard({ keeperName, slackBot = null }: KeeperMesse
               </div>
             `}
 
-            ${read.kind === 'value' && rows.length === 0 && unreadConnectors.length === 0 && html`
+            ${read.kind === 'value' && slackBot === null && rows.length === 0 && unreadConnectors.length === 0 && html`
               <p className="kp-roster-sub kp-wrap-text" data-testid="keeper-messenger-empty">
-                ${slackBot !== null
-                  ? 'Discord · Telegram · iMessage 대화방은 외부 연결에서 잇습니다.'
-                  : canAdmin
-                    ? '연결된 메신저가 없습니다. 메신저와 대화방은 외부 연결에서 잇습니다.'
-                    : '연결된 메신저가 없습니다. 메신저와 대화방은 관리자가 잇습니다.'}
+                ${canAdmin
+                  ? '연결된 메신저가 없습니다.'
+                  : '연결된 메신저가 없습니다. 메신저와 대화방은 관리자가 잇습니다.'}
               </p>
             `}
           `}

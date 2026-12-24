@@ -130,7 +130,7 @@ export function KeeperSlackBotForm({ keeperName, keeperPicker, replacing, onSave
           <button type="button" className="btn-ghost btn-sm" data-action="copy-manifest" onClick=${copyManifest}>
             ${COPY_LABEL[copyState]}
           </button>
-          ${' '}<code>api.slack.com/apps</code> → <strong>Create New App → From a manifest</strong>에 붙여넣으세요.
+          ${' '}<a href="https://api.slack.com/apps" target="_blank" rel="noreferrer">api.slack.com/apps</a> → <strong>Create New App → From a manifest</strong>에 붙여넣으세요.
         </li>
         <li>
           Socket Mode에서 <code>connections:write</code> 권한으로 앱 연결 토큰을 만들고, 워크스페이스에 설치해 봇 토큰을 받으세요.

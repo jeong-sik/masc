@@ -58,7 +58,7 @@ const keeperFields = new Map<string, FieldCopy>([
     label: '일하는 방식',
     description: '「직접 켤 때만」을 고르면 서버를 다시 켤 때 함께 켜지지 않습니다.',
   }],
-  ['keeper.instructions', { label: '개별 지시문', description: `공통 프롬프트에 추가됩니다. ${PROMPT_USED_FROM}` }],
+  ['keeper.instructions', { label: '개별 지시문', description: `공유 프롬프트 뒤에 붙습니다. ${PROMPT_USED_FROM}` }],
   ['keeper.mention_targets', { label: '멘션 이름', description: '보드에서 부를 이름을 쉼표로 구분하세요.' }],
   ['keeper.board_interests', {
     label: '보드 관심 주제',

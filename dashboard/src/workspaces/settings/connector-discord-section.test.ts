@@ -1058,7 +1058,6 @@ describe('SimpleConnectorSection', () => {
     expect(guideText).toContain('메시지')
     expect(guideText).toContain('self-chat')
     expect(guideText).toContain('source-chat')
-    expect(guideText).toContain('2. iMessage 설정')
 
     expect(view.queryByTestId('simple-bind-form')).toBeNull()
     expect(view.queryAllByTestId('simple-unbind-btn')).toHaveLength(0)

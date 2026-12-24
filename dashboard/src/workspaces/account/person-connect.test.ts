@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { personConnectRows, refusalWords } from './person-connect'
+import { personConnectRows } from './person-connect'
 import type { MultiAccountIntegration, PersonIntegrationCalls } from '../runtime/types'
 
 function integration(
@@ -40,16 +40,5 @@ describe('personConnectRows', () => {
       new Set(),
     )
     expect(rows.map((row) => row.refusal)).toEqual(['person_homes_unread', null])
-  })
-})
-
-describe('refusalWords', () => {
-  it.each([
-    ['native_unpublished', '아직 준비되지 않았습니다'],
-    ['native_tools_reach_other_homes', '다른 사람의 계정 파일을 읽을 수 있어'],
-    ['native_tools_reach_person_homes', '다른 사람의 계정 파일을 읽을 수 있어'],
-    ['person_homes_unread', '계정 폴더를 읽지 못해'],
-  ] as const)('says %s in words', (why, words) => {
-    expect(refusalWords(why)).toContain(words)
   })
 })

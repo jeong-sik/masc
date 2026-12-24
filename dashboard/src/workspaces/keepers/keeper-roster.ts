@@ -121,8 +121,8 @@ const ROSTER_ADDON_SLOTS = 1
 // A Keeper declared in config that has never started (#55725).
 const PREPARATION_WORDS: Readonly<Record<KeeperPreparationRequirement, string>> = {
   declaration_invalid: '선언 수정 필요',
-  runtime_check_required: '모델 연결 확인',
-  sandbox_check_required: '샌드박스 확인',
+  runtime_check_required: '모델 연결 확인 필요',
+  sandbox_check_required: '샌드박스 확인 필요',
 }
 
 function preparationWords(declaration: KeeperDeclaration): string {

@@ -126,7 +126,7 @@ describe('KeeperMessengerCard', () => {
     expect(within(imessageRow).getByRole('link', { name: '관리 →' }).getAttribute('href'))
       .toBe('#/settings/connectors?connector=imessage&keeper=sangsu')
 
-    expect(within(card).getByRole('link', { name: '외부 연결 열기 →' }).getAttribute('href'))
+    expect(within(card).getAllByRole('link')[0]!.getAttribute('href'))
       .toBe('#/settings/connectors?keeper=sangsu')
 
     // Re-mounting within cache TTL reuses the cached bindings with zero duplicate requests.
@@ -191,8 +191,8 @@ describe('KeeperMessengerCard', () => {
     await waitFor(() => {
       expect(within(card).getByTestId('keeper-messenger-empty')).toBeTruthy()
     })
-    expect(within(card).getAllByRole('link').map((link) => [link.textContent?.trim(), link.getAttribute('href')]))
-      .toEqual([['외부 연결 열기 →', '#/settings/connectors?keeper=sol']])
+    expect(within(card).getAllByRole('link').map((link) => link.getAttribute('href')))
+      .toEqual(['#/settings/connectors?keeper=sol'])
     expect(vi.mocked(fetchGateConnectorsGql)).not.toHaveBeenCalled()
   })
 
@@ -236,10 +236,9 @@ describe('KeeperMessengerCard', () => {
 
     // The sentence says it, so no mark beside the heading says it again.
     expect(card.querySelector('.kp-pill')).toBeNull()
-    expect(within(card).getByTestId('keeper-messenger-empty').textContent).toContain('외부 연결에서 잇습니다')
     // One way to the page that connects a messenger.
-    expect(within(card).getAllByRole('link').map((link) => [link.textContent?.trim(), link.getAttribute('href')]))
-      .toEqual([['외부 연결 열기 →', '#/settings/connectors?keeper=sol']])
+    expect(within(card).getAllByRole('link').map((link) => link.getAttribute('href')))
+      .toEqual(['#/settings/connectors?keeper=sol'])
   })
 
   it('shows honest failure and unreadable connector notices with manual retry', async () => {

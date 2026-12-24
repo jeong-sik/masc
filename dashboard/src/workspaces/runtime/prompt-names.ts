@@ -23,7 +23,7 @@ const GROUPS: readonly PromptGroupSpec[] = [
     title: { ko: '모든 Keeper가 받는 글', en: 'Every Keeper' },
     usedFrom: PROMPT_USED_FROM,
     prompts: [
-      ['keeper.worldview', '이 세계의 가치관', '무엇을 잘한 일로 치는지 적습니다. 처음에는 비어 있습니다.'],
+      ['keeper.worldview', '이 세계의 가치관', '무엇을 잘한 일로 치는지 <world> 안에 적습니다. 비워 두어도 됩니다.'],
       ['keeper', 'Keeper 공통 지침', '도구를 쓰는 방법과 일을 이어 가는 방법을 적습니다.'],
       ['keeper.identity', 'Keeper의 이름', '자기가 누구인지 알려 줍니다.'],
       ['keeper.workspace', '작업공간 안내', '작업 폴더와 경로를 쓰는 방법을 알려 줍니다.'],

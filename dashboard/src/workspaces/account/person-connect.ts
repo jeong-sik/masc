@@ -67,9 +67,9 @@ export function refusalWords(why: PersonIntegrationRefusal): string {
       return resolveCopy({ ko: '서버가 아직 준비되지 않았습니다. 잠시 뒤 새로고침하세요.', en: 'The server is not ready yet. Refresh in a moment.' })
     case 'native_tools_reach_other_homes':
     case 'native_tools_reach_person_homes':
-      return resolveCopy({ ko: '이 클라이언트의 내장 도구가 다른 사람의 계정 파일을 읽을 수 있어 개인 계정으로 쓸 수 없습니다.', en: 'It cannot be used with a personal account, because its built-in tools could read the account files of other people.' })
+      return resolveCopy({ ko: '개인 계정으로는 쓸 수 없습니다. 이 클라이언트의 내장 도구가 다른 사람의 계정 파일을 읽을 수 있습니다.', en: 'It cannot be used with a personal account, because its built-in tools could read the account files of other people.' })
     case 'person_homes_unread':
-      return resolveCopy({ ko: '서버가 계정 폴더를 읽지 못해 쓸 수 없습니다. 관리자에게 알려 주세요.', en: 'It cannot be used now, because the server could not read the account folders. Tell its administrator.' })
+      return resolveCopy({ ko: '지금은 쓸 수 없습니다. 서버가 계정 폴더를 읽지 못했으니 관리자에게 알려 주세요.', en: 'It cannot be used now, because the server could not read the account folders. Tell its administrator.' })
   }
 }
 
@@ -101,10 +101,12 @@ export function PersonConnectList({
               style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', padding: 'var(--sp-2)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', flexWrap: 'wrap' }}
             >
               <div>
-                <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${row.displayName}</div>
-                <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                  ${row.integrationId}${row.connected ? ` · ${resolveCopy({ ko: '연결됨', en: 'Connected' })}` : ''}
-                  ${row.unknownWays.length > 0 ? ` · ${resolveCopy({ ko: '모르는 연결 방식', en: 'Unknown way to connect' })}: ${row.unknownWays.join(', ')}` : ''}
+                <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }} title=${row.integrationId}>${row.displayName}</div>
+                <div className="ap-muted">
+                  ${[
+                    ...(row.connected ? [resolveCopy({ ko: '연결됨', en: 'Connected' })] : []),
+                    ...(row.unknownWays.length > 0 ? [`${resolveCopy({ ko: '모르는 연결 방식', en: 'Unknown way to connect' })}: ${row.unknownWays.join(', ')}`] : []),
+                  ].join(' · ')}
                 </div>
               </div>
               <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>

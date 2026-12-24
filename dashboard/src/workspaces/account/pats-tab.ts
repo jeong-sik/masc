@@ -139,7 +139,7 @@ export function PatsTab(): ReactElement {
           <div>
             <h2 className="ap-card-title">개인 액세스 토큰 발급</h2>
             <p className="ap-card-sub">
-              CLI·MCP 클라이언트용 bearer 자격 증명입니다. 비밀 값은 한 번만 표시하며 저장하지 않습니다.
+              터미널의 <code>masc</code>나 MCP 클라이언트가 이 계정으로 접속할 때 씁니다. 토큰은 만든 뒤 한 번만 보여 줍니다.
             </p>
           </div>
         </header>
@@ -152,7 +152,7 @@ export function PatsTab(): ReactElement {
               value=${preset}
               onChange=${(e: SyntheticEvent) => setPreset((e.currentTarget as HTMLSelectElement).value as PatUsePreset)}
             >
-              <option value="read_only">읽기 전용 (whoami 와 상태)</option>
+              <option value="read_only">읽기 전용 (내 계정과 서버 상태)</option>
               <option value="mcp">MCP 전체 (Keeper 턴, 도구, 자기 제공자 계정)</option>
             </select>
           </label>

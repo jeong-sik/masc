@@ -141,7 +141,8 @@ export function SettingsFieldRow({
     />
   `
   // The field kind alone picks the editor. A `text` value keeps its line breaks only in a `<textarea>`; an
-  // `<input>` drops them.
+  // `<input>` drops them. A `string` that was stored long also gets a `<textarea>`, to be read whole, and its line
+  // breaks become spaces.
   const editor = () => {
     switch (kind.type) {
       case 'boolean': {
@@ -203,6 +204,13 @@ export function SettingsFieldRow({
                 else if (isOwnValue(field)) onChange(field, null, true)
                 else onRevert(field.full_key)
               }} />
+          `
+        }
+        if (!field.secret && shownValue(field).length > LONG_TEXT) {
+          return html`
+            <textarea rows=${2} ...${control} disabled=${disabled} value=${display}
+              onInput=${(e: SyntheticEvent) => onChange(field, (e.target as HTMLTextAreaElement).value.replace(/\s*\n\s*/g, ' '))}
+              className="mono ap-textarea set-field-textarea" />
           `
         }
         return storedSize === null || unitId === undefined ? input(null) : html`

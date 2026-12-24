@@ -108,7 +108,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'board.flush_interval_sec': ['게시판을 파일에 쓰는 간격'],
   'board.flusher_inbox_capacity': ['게시판 저장을 기다리는 줄의 길이'],
 
-  // 음성 · 이미지
+  // 파일 · 이미지 · 음성
   'attachments.max_bytes': ['첨부 파일 하나의 최대 크기', '동영상은 따로 정합니다.'],
   'attachments.max_video_bytes': ['첨부 동영상 하나의 최대 크기'],
   'generated_media.max_bytes': ['Keeper가 만든 파일 하나의 최대 크기', '이미지나 소리 같은 파일입니다.'],

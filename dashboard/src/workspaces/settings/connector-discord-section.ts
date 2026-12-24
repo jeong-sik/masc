@@ -778,7 +778,7 @@ export function DiscordConnectorSection({
       <div className="conn-block" data-testid="discord-step-status">
         <div className="conn-block-title">
           <div className="kp-pill-row">
-            <h3>1. Discord 연결</h3>
+            <h3>Discord 연결</h3>
             ${showAvailability && html`<${ChannelConnectionPill} state=${row.status} />`}
             ${gatewayBadge && html`
               <span className="kp-pill" data-tone=${gatewayBadge.tone} data-testid="discord-gateway-pill">
@@ -1003,7 +1003,7 @@ export function DiscordConnectorSection({
       <!-- Step 2: Per-Channel / Per-Server Keeper Bindings -->
       <div className="conn-block" data-testid="discord-step-bindings">
         <div className="conn-block-title">
-          <h3>2. 채널 · 서버별 Keeper 연결</h3>
+          <h3>채널 · 서버별 Keeper 연결</h3>
           <div
             className="ap-seg"
             role="radiogroup"

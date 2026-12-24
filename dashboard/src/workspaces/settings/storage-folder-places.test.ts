@@ -118,7 +118,7 @@ describe('The places a shared folder can be connected in, and disconnecting one'
     const quick = within(await view.findByTestId('storage-places'))
     expect(quick.getByText('iCloud Drive')).toBeTruthy()
     expect(quick.getByText('team@example.com')).toBeTruthy()
-    expect(quick.getByText('로컬 공용 폴더')).toBeTruthy()
+    expect(quick.getByText('로컬 공유 폴더')).toBeTruthy()
 
     expect(quick.getByRole('button', { name: 'Google Drive (team@example.com) 연결' })).toBeTruthy()
     fireEvent.click(quick.getByRole('button', { name: 'iCloud Drive 연결' }))
@@ -136,8 +136,8 @@ describe('The places a shared folder can be connected in, and disconnecting one'
     const server = setupHost([], [icloudPreset, localPreset])
     server.registerReply = () => reply({ registerSharedStoragePreset: 'ALREADY_REGISTERED' })
     const view = render(html`<${SharedStoragePanel} />`)
-    fireEvent.click(await view.findByRole('button', { name: '로컬 공용 폴더 이름 정해서 연결' }))
-    const form = within(view.getByRole('form', { name: '로컬 공용 폴더 이름과 하위 폴더' }))
+    fireEvent.click(await view.findByRole('button', { name: '로컬 공유 폴더 이름 정해서 연결' }))
+    const form = within(view.getByRole('form', { name: '로컬 공유 폴더 이름과 하위 폴더' }))
     expect((form.getByRole('textbox', { name: '이름' }) as HTMLInputElement).value).toBe('shared')
     fireEvent.input(form.getByRole('textbox', { name: '이름' }), { target: { value: 'studio' } })
     fireEvent.input(form.getByRole('textbox', { name: '하위 폴더 (선택)' }), { target: { value: '작업실' } })
@@ -145,7 +145,7 @@ describe('The places a shared folder can be connected in, and disconnecting one'
 
     fireEvent.click(form.getByRole('button', { name: '폴더 연결' }))
     await view.findByText(/studio 이름은 이미 등록되어 있습니다/)
-    expect(view.getByRole('form', { name: '로컬 공용 폴더 이름과 하위 폴더' })).toBeTruthy()
+    expect(view.getByRole('form', { name: '로컬 공유 폴더 이름과 하위 폴더' })).toBeTruthy()
 
     server.registerReply = () => {
       server.folders = [{
@@ -162,7 +162,7 @@ describe('The places a shared folder can be connected in, and disconnecting one'
     }
     fireEvent.click(form.getByRole('button', { name: '폴더 연결' }))
     await view.findByText(/studio 공유 폴더를 연결했습니다/)
-    await waitFor(() => expect(view.queryByRole('form', { name: '로컬 공용 폴더 이름과 하위 폴더' })).toBeNull())
+    await waitFor(() => expect(view.queryByRole('form', { name: '로컬 공유 폴더 이름과 하위 폴더' })).toBeNull())
     expect(server.writes[1]).toEqual({
       op: 'register',
       variables: { presetId: 'local', name: 'studio', subfolder: '작업실' },
@@ -199,15 +199,15 @@ describe('The places a shared folder can be connected in, and disconnecting one'
       return reply({ registerSharedStoragePreset: 'REGISTERED' })
     }
     const view = render(html`<${SharedStoragePanel} />`)
-    fireEvent.click(await view.findByRole('button', { name: '로컬 공용 폴더 이름 정해서 연결' }))
-    const form = within(view.getByRole('form', { name: '로컬 공용 폴더 이름과 하위 폴더' }))
+    fireEvent.click(await view.findByRole('button', { name: '로컬 공유 폴더 이름 정해서 연결' }))
+    const form = within(view.getByRole('form', { name: '로컬 공유 폴더 이름과 하위 폴더' }))
     fireEvent.input(form.getByRole('textbox', { name: '이름' }), { target: { value: 'studio' } })
     fireEvent.input(form.getByRole('textbox', { name: '하위 폴더 (선택)' }), { target: { value: 'renders' } })
     fireEvent.click(form.getByRole('button', { name: '폴더 연결' }))
     await view.findByRole('article', { name: 'studio' })
     expect(view.queryByText(/studio 공유 폴더를 연결했습니다/)).toBeNull()
     expect((await view.findByRole('alert')).textContent).toMatch(/목록이 달라졌습니다/)
-    expect(view.getByRole('form', { name: '로컬 공용 폴더 이름과 하위 폴더' })).toBeTruthy()
+    expect(view.getByRole('form', { name: '로컬 공유 폴더 이름과 하위 폴더' })).toBeTruthy()
     expect(server.writes).toHaveLength(1)
   })
 
@@ -255,7 +255,7 @@ describe('The places a shared folder can be connected in, and disconnecting one'
     const server = setupHost([], [localPreset])
     server.registerReply = () => reply({ registerSharedStoragePreset: outcome })
     const view = render(html`<${SharedStoragePanel} />`)
-    fireEvent.click(await view.findByRole('button', { name: '로컬 공용 폴더 연결' }))
+    fireEvent.click(await view.findByRole('button', { name: '로컬 공유 폴더 연결' }))
     expect((await view.findByRole('alert')).textContent).toMatch(pattern)
     expect(server.writes).toHaveLength(1)
   })
@@ -366,8 +366,8 @@ describe('The places a shared folder can be connected in, and disconnecting one'
     fireEvent.click(await view.findByRole('button', { name: 'iCloud Drive 이름 정해서 연결' }))
     expect(view.queryByRole('button', { name: 'iCloud Drive 연결' })).toBeNull()
 
-    fireEvent.click(view.getByRole('button', { name: '로컬 공용 폴더 하위 폴더 연결' }))
-    const form = within(view.getByRole('form', { name: '로컬 공용 폴더 이름과 하위 폴더' }))
+    fireEvent.click(view.getByRole('button', { name: '로컬 공유 폴더 하위 폴더 연결' }))
+    const form = within(view.getByRole('form', { name: '로컬 공유 폴더 이름과 하위 폴더' }))
     fireEvent.input(form.getByRole('textbox', { name: '이름' }), { target: { value: 'studio' } })
     const connect = form.getByRole('button', { name: '폴더 연결' })
     expect(connect.hasAttribute('disabled')).toBe(true)

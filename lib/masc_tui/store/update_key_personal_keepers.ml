@@ -6,7 +6,7 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
   if
     Option.is_some m.nav.overlay
     || Option.is_some (Model.active_inspector m)
-    || Model.sidebar_has_focus m
+    || Sidebar_layout.sidebar_has_focus m
     || m.nav.filter_focused
     || Drafts.is_focused m.drafts
     || not (Nav.equal_workspace m.nav.workspace Nav.Keepers)
@@ -46,7 +46,7 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
       in
       let pk_max_scroll (m : Model.t) =
         let pane_w, pane_h =
-          match Model.pane_rects m with
+          match Pane_layout.pane_rects m with
           | _ :: r :: _ -> (r.Rect.w, r.Rect.h)
           | [ r ] -> (r.Rect.w, r.Rect.h)
           | [] -> (m.viewport.cols, m.viewport.rows)
@@ -121,7 +121,7 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
             in
             Some (next, cmds)
       in
-      let single_pane = Model.focusable_pane_count m = 1 in
+      let single_pane = Pane_layout.focusable_pane_count m = 1 in
       let conversation_keys_active = m.nav.pane_index >= 1 || single_pane in
       match norm.key with
       | Keymap.Input.Char "j" when Update_key_text.is_printable_key norm -> move_or_scroll 1

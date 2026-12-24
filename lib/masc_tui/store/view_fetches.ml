@@ -33,13 +33,13 @@ let read_memory_transcript (m : Model.t) =
         {m with knowledge}, []
 
 let refresh_memory_reading ~keeper ~(previous : Model.t) (m : Model.t) =
-  let captures model = Observed.to_option (Model.memory_prompt_captures ~keeper model) in
+  let captures model = Observed.to_option (Pane_focus.memory_prompt_captures ~keeper model) in
   let knowledge = Knowledge_memory_store.retain_memory_fact_selection ~keeper
       ~previous:previous.knowledge ~previous_captures:(captures previous) ~captures:(captures m) m.knowledge in
   let m = { m with knowledge } in
   match m.knowledge.memory_reading with
   | Some (Knowledge_state.Reading_ordinary_fact row)
-    when String.equal keeper row.keeper && Model.has_active_memory_reading m ->
+    when String.equal keeper row.keeper && Pane_layout.has_active_memory_reading m ->
     (match Knowledge_memory_store.memory_facts_for_keeper ~keeper m.knowledge with
      | None -> m, []
      | Some facts ->
@@ -52,7 +52,7 @@ let refresh_memory_reading ~keeper ~(previous : Model.t) (m : Model.t) =
       (match current with
        | None -> {m with knowledge = Knowledge_memory_store.close_memory_reading m.knowledge}, []
        | Some (revision, fact) ->
-           let captures = Observed.to_option (Model.memory_prompt_captures ~keeper m) in
+           let captures = Observed.to_option (Pane_focus.memory_prompt_captures ~keeper m) in
            let turns = Memory_turns.of_fact
              (Memory_turns.index ~keeper m.knowledge.memory_turn_window captures) fact in
            let previous = List.nth_opt row.turns row.turn_index in

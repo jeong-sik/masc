@@ -20,7 +20,7 @@
     Above the list sits one line with the TUI's and the server's build labels,
     when the model has either and the card has four rows or more to draw in;
     with six rows or more a rule follows it. When
-    {!Masc_tui_store.Model.build_commit_mismatch} holds, the line draws the
+    {!Masc_tui_store.Server_build_label.build_commit_mismatch} holds, the line draws the
     server's label as a warning and adds, as far as they fit, a warning mark
     and the words for it. *)
 

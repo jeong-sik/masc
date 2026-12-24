@@ -15,7 +15,7 @@ let work_detail_max_scroll (m : Model.t) =
             if zoomed then br
             else if br.w >= 96 then
               let ratio =
-                Model.effective_split_ratio_for_width ~total_w:br.w ~base:0.46 m
+                Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w ~base:0.46 m
               in
               match
                 Masc_tui_ui.Layout.split_h_bp bp br
@@ -39,7 +39,7 @@ let work_detail_max_scroll (m : Model.t) =
               | _ -> Rect.empty
           in
           let right_rect =
-            if (zoomed || not (Model.work_pipeline_has_linked_card m))
+            if (zoomed || not (Pane_layout.work_pipeline_has_linked_card m))
                && not (Rect.is_empty right_rect) then
               let notices = Work_store.verification_notice_rows
                 ~max_rows:(Int.min 3 (Int.max 1 (right_rect.h - 3))) m.work in
@@ -96,7 +96,7 @@ let work_detail_max_scroll (m : Model.t) =
               | None -> 0
             in
             if
-              (zoomed || not (Model.work_pipeline_has_linked_card m))
+              (zoomed || not (Pane_layout.work_pipeline_has_linked_card m))
               && (unlinked_n > 0 || unattrib_n > 0)
               && !y < body_bot
             then incr y;
@@ -195,7 +195,7 @@ let work_detail_max_scroll (m : Model.t) =
             if zoomed then sub_br
             else if sub_br.w >= 96 then
               let ratio =
-                Model.effective_split_ratio_for_width ~total_w:sub_br.w
+                Sidebar_layout.effective_split_ratio_for_width ~total_w:sub_br.w
                   ~base:0.56 m
               in
               match
@@ -251,7 +251,7 @@ let work_detail_max_scroll (m : Model.t) =
             let left_rect =
               if split_rect.w >= 96 then
                 let ratio =
-                  Model.effective_split_ratio_for_width ~total_w:split_rect.w
+                  Sidebar_layout.effective_split_ratio_for_width ~total_w:split_rect.w
                     ~base:0.56 m
                 in
                 match
@@ -279,7 +279,7 @@ let work_detail_max_scroll (m : Model.t) =
             if zoomed then br
             else if br.w >= 96 then
               let ratio =
-                Model.effective_split_ratio_for_width ~total_w:br.w ~base:0.42 m
+                Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w ~base:0.42 m
               in
               match
                 Masc_tui_ui.Layout.split_h_bp bp br
@@ -391,7 +391,7 @@ let work_detail_max_scroll (m : Model.t) =
         if zoomed then (Rect.empty, br)
         else
           let left_ratio =
-            Model.effective_split_ratio_for_width ~total_w:br.w ~base:0.48 m
+            Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w ~base:0.48 m
           in
           Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
             ~left_ratio ~top_ratio:0.48 bp br
@@ -422,7 +422,7 @@ let work_detail_max_scroll (m : Model.t) =
                 if zoomed then body_r
                 else if body_r.w >= 96 then
                   let ratio =
-                    Model.effective_split_ratio_for_width ~total_w:body_r.w
+                    Sidebar_layout.effective_split_ratio_for_width ~total_w:body_r.w
                       ~base:0.54 m
                   in
                   match
@@ -483,7 +483,7 @@ let work_detail_max_scroll (m : Model.t) =
           let detail_rect =
             if zoomed then br
             else if br.w >= 96 then
-              let ratio = Model.effective_split_ratio_for_width ~total_w:br.w ~base:0.60 m in
+              let ratio = Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w ~base:0.60 m in
               match Masc_tui_ui.Layout.split_h_bp bp br
                       [ Masc_tui_ui.Layout.Ratio ratio; Masc_tui_ui.Layout.Flex 1 ] with
               | [ _; r ] -> r
@@ -514,7 +514,7 @@ let work_detail_max_scroll (m : Model.t) =
           let left_r =
             if main_r.w >= 96 then
               let ratio =
-                Model.effective_split_ratio_for_width ~total_w:main_r.w
+                Sidebar_layout.effective_split_ratio_for_width ~total_w:main_r.w
                   ~base:0.56 m
               in
               match

@@ -4,7 +4,7 @@ open Update_action_reads
 
 let open_custom_inline_modal ~(kind : Nav.inline_action_kind) (m : Model.t)
     (fields : Model.modal_form_field list) =
-  let modal = { (Model.inline_modal_for kind) with fields } in
+  let modal = { (Modal_form.inline_modal_for kind) with fields } in
   let nav =
     {
       m.nav with
@@ -12,7 +12,7 @@ let open_custom_inline_modal ~(kind : Nav.inline_action_kind) (m : Model.t)
       return_overlay = None;
       filter_focused = false;
       sidebar_focused = false;
-      modal_edit_cursor = String.length (Model.modal_active_field_value modal);
+      modal_edit_cursor = String.length (Modal_form.modal_active_field_value modal);
     }
   in
   let drafts =
@@ -114,7 +114,7 @@ let open_memory_act_modal (m : Model.t) ~(keeper_default : string) =
 let open_wiki_edit_modal ~now (m : Model.t) ~(slug : string) =
   match Knowledge_documents_store.wiki_page_for ~slug m.knowledge with
   | Observed.Value { data = d; freshness = Observed.Fresh; _ } ->
-      (Model.open_wiki_edit_modal_for_detail d m, [])
+      (Wiki_edit_modal.open_wiki_edit_modal_for_detail d m, [])
   | Observed.Value { freshness = Observed.Stale; _ } | Observed.Loading _ | Observed.Absent
   | Observed.Unreported | Observed.Failed _ ->
       let m =
@@ -160,7 +160,7 @@ let open_task_transition_modal ~now (m : Model.t) (tk : Wire_tasks.task) =
   | Wire_tasks.InProgress _
   | Wire_tasks.AwaitingVerification _ ->
       let kind = Nav.Task_transition_form { task_id = tk.id } in
-      let modal0 = Model.inline_modal_for kind in
+      let modal0 = Modal_form.inline_modal_for kind in
       let def_act = default_task_transition_action tk in
       let fields =
         List.map
@@ -177,13 +177,13 @@ let open_task_transition_modal ~now (m : Model.t) (tk : Wire_tasks.task) =
           return_overlay = None;
           filter_focused = false;
           sidebar_focused = false;
-          modal_edit_cursor = String.length (Model.modal_active_field_value modal);
+          modal_edit_cursor = String.length (Modal_form.modal_active_field_value modal);
         }
       in
       let drafts = Drafts.set_focus false m.drafts in
       let config = Config_store.cancel_edit_field m.config in
       let ask_modal =
-        if Model.has_preserved_ask_return nav then m.ask_modal else None
+        if Pane_layout.has_preserved_ask_return nav then m.ask_modal else None
       in
       ( { m with nav; drafts; config; inline_modal = Some modal; ask_modal }
       , [] )
@@ -214,7 +214,7 @@ let open_task_link_goal_modal ~now (m : Model.t) (tk : Wire_tasks.task) =
 let open_goal_upsert_modal (m : Model.t) ?(goal : Wire_goals.goal option) () =
   let id_opt = Option.map (fun (g : Wire_goals.goal) -> g.id) goal in
   let kind = Nav.Goal_upsert_form id_opt in
-  let modal0 = Model.inline_modal_for kind in
+  let modal0 = Modal_form.inline_modal_for kind in
   let modal =
     match goal with
     | None -> modal0
@@ -240,13 +240,13 @@ let open_goal_upsert_modal (m : Model.t) ?(goal : Wire_goals.goal option) () =
       return_overlay = None;
       filter_focused = false;
       sidebar_focused = false;
-      modal_edit_cursor = String.length (Model.modal_active_field_value modal);
+      modal_edit_cursor = String.length (Modal_form.modal_active_field_value modal);
     }
   in
   let drafts = Drafts.set_focus false m.drafts in
   let config = Config_store.cancel_edit_field m.config in
   let ask_modal =
-    if Model.has_preserved_ask_return nav then m.ask_modal else None
+    if Pane_layout.has_preserved_ask_return nav then m.ask_modal else None
   in
   ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, [])
 
@@ -255,7 +255,7 @@ let open_board_comment_for_selected (m : Model.t) =
   | None -> (m, [])
   | Some p ->
       if
-        Model.is_board_detail_active m
+        Pane_focus.is_board_detail_active m
         && m.knowledge.thread_view = Knowledge_state.Thread_comments
       then
         match Knowledge_board_store.selected_thread_comment ~post_id:p.id m.knowledge with
@@ -270,7 +270,7 @@ let open_board_comment_for_selected (m : Model.t) =
 
 let open_keeper_lifecycle_modal (m : Model.t) ~keeper ~default_action =
   let kind = Nav.Keeper_lifecycle_form { keeper } in
-  let modal0 = Model.inline_modal_for kind in
+  let modal0 = Modal_form.inline_modal_for kind in
   let fields =
     List.map
       (fun (f : Model.modal_form_field) ->
@@ -287,19 +287,19 @@ let open_keeper_lifecycle_modal (m : Model.t) ~keeper ~default_action =
       return_overlay = None;
       filter_focused = false;
       sidebar_focused = false;
-      modal_edit_cursor = String.length (Model.modal_active_field_value modal);
+      modal_edit_cursor = String.length (Modal_form.modal_active_field_value modal);
     }
   in
   let drafts = Drafts.set_focus false m.drafts in
   let config = Config_store.cancel_edit_field m.config in
   let ask_modal =
-    if Model.has_preserved_ask_return nav then m.ask_modal else None
+    if Pane_layout.has_preserved_ask_return nav then m.ask_modal else None
   in
   ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, [])
 
 let open_addon_attach_modal ?manifest_path ?run_id (m : Model.t) =
   let kind = Nav.Addon_attach_form in
-  let modal0 = Model.inline_modal_for kind in
+  let modal0 = Modal_form.inline_modal_for kind in
   let manifest_path =
     match manifest_path with
     | Some _ -> manifest_path
@@ -326,13 +326,13 @@ let open_addon_attach_modal ?manifest_path ?run_id (m : Model.t) =
       return_overlay = None;
       filter_focused = false;
       sidebar_focused = false;
-      modal_edit_cursor = String.length (Model.modal_active_field_value modal);
+      modal_edit_cursor = String.length (Modal_form.modal_active_field_value modal);
     }
   in
   let drafts = Drafts.set_focus false m.drafts in
   let config = Config_store.cancel_edit_field m.config in
   let ask_modal =
-    if Model.has_preserved_ask_return nav then m.ask_modal else None
+    if Pane_layout.has_preserved_ask_return nav then m.ask_modal else None
   in
   ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, [])
 
@@ -363,7 +363,7 @@ let open_addon_ask_modal ~now (m : Model.t) =
           m
       , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_asks { include_resolved = false } } ] )
   | Some ask_row ->
-      let ask_modal = Model.ask_modal_for_lane_addon ask_row in
+      let ask_modal = Ask_modal_draft.ask_modal_for_lane_addon ask_row in
       let nav =
         {
           m.nav with
@@ -398,7 +398,7 @@ let open_connector_form_populated (m : Model.t) =
   let keeper_default =
     Option.value (Model.target_keeper m) ~default:""
   in
-  let modal0 = Model.inline_modal_for Nav.Connector_form in
+  let modal0 = Modal_form.inline_modal_for Nav.Connector_form in
   let fields =
     List.map
       (fun (f : Model.modal_form_field) ->
@@ -417,7 +417,7 @@ let open_connector_form_populated (m : Model.t) =
       return_overlay = None;
       filter_focused = false;
       sidebar_focused = false;
-      modal_edit_cursor = String.length (Model.modal_active_field_value modal);
+      modal_edit_cursor = String.length (Modal_form.modal_active_field_value modal);
     }
   in
   let drafts =

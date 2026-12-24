@@ -915,7 +915,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
         Layout.split_h_bp bp body_rect
           [
             Layout.Ratio
-              (Model.effective_split_ratio_for_width ~total_w:body_rect.w
+              (Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w
                  ~base:0.60 model);
             Layout.Flex 1;
           ]
@@ -926,7 +926,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
   in
   let tbl_inner =
     Card.draw ~cache grid ~rect:tbl_rect ~theme
-      (H.card_spec ~focused:(Model.pane_focused model 0)
+      (H.card_spec ~focused:(Pane_focus.pane_focused model 0)
          ~hotkey:
            (Say.resolve lang
               (Say.make ~ko:"[Enter/z] 확대 · [o] 키퍼 · [S] SSH 풀"
@@ -1018,9 +1018,9 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
       ignore
         (Table.draw grid ~rect:tbl_inner ~theme ~caps:H.default_caps ~lang
            ~col_gap ~scroll:inf.scroll_offset ?selected:(Option.map fst view.selected)
-           ~focused:(Model.pane_focused model 0) ~columns rows)
+           ~focused:(Pane_focus.pane_focused model 0) ~columns rows)
   end;
   if not (Rect.is_empty insp_rect) then
     Infra_sandbox_inspector_view.draw_sandbox_inspector ~scroll:inf.detail_scroll_offset ~grid ~cache
       ~rect:insp_rect ~theme ~bp ~lang ~model sel_entry (Infra_store.sandbox_observation inf)
-      ~focused:(Model.detail_pane_focused ~detail_index:1 model)
+      ~focused:(Pane_focus.detail_pane_focused ~detail_index:1 model)

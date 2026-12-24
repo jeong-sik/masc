@@ -12,7 +12,7 @@ let ack_matches_modal ~for_modal (modal : Model.inline_modal_state) =
   match for_modal, modal.kind with
   | None, _ -> false
   | Some (Nav.Harness_overrule acknowledged), Nav.Harness_overrule initial ->
-      let field_hash = String.trim (Model.modal_field_value ~key:"notes_hash" modal) in
+      let field_hash = String.trim (Modal_form.modal_field_value ~key:"notes_hash" modal) in
       let current = if String.equal field_hash "" then String.trim initial else field_hash in
       String.equal current acknowledged
   | Some (Nav.Addon_detach_confirm { instance_id = acknowledged; _ }),

@@ -37,7 +37,7 @@ let keeper_costs ~now
           runtime =
             Runtime_spend_store.apply_keeper_costs ~observed_at:now costs m.runtime;
         }
-        |> Model.sync_effective_scorecard ~now
+        |> Pulse_scorecard.sync_effective_scorecard ~now
       , [] )
   | Error err ->
       Update_reply_failure.read_err_reply ~now
@@ -75,7 +75,7 @@ let models_metrics ~now
           runtime =
             Runtime_spend_store.apply_models_metrics ~observed_at:now mm m.runtime;
         }
-        |> Model.sync_effective_scorecard ~now
+        |> Pulse_scorecard.sync_effective_scorecard ~now
       , [] )
   | Error err ->
       Update_reply_failure.read_err_reply ~now
@@ -95,7 +95,7 @@ let runtime_metrics ~now
           runtime =
             Runtime_spend_store.apply_runtime_metrics ~observed_at:now rm m.runtime;
         }
-        |> Model.sync_effective_scorecard ~now
+        |> Pulse_scorecard.sync_effective_scorecard ~now
       , [] )
   | Error err -> (
       match err with

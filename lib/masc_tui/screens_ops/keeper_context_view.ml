@@ -1264,12 +1264,12 @@ let draw_exact_input_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
             Model.is_zoomed_active model
           in
           let left_focused =
-            if is_zoomed then Model.pane_focused model 0
-            else Model.pane_focused model 1
+            if is_zoomed then Pane_focus.pane_focused model 0
+            else Pane_focus.pane_focused model 1
           in
           let right_focused =
-            if is_zoomed then Model.pane_focused model 1
-            else Model.pane_focused model 2
+            if is_zoomed then Pane_focus.pane_focused model 1
+            else Pane_focus.pane_focused model 2
           in
           ignore
             (Table.draw grid ~rect:left_r ~theme ~caps:Ops_common.default_caps
@@ -1492,8 +1492,8 @@ let draw_input_map_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
             model.nav.zoomed && Model.can_zoom_current_view model
           in
           let tbl_focused =
-            if is_zoomed then Model.pane_focused model 0
-            else Model.pane_focused model 1
+            if is_zoomed then Pane_focus.pane_focused model 0
+            else Pane_focus.pane_focused model 1
           in
           ignore
             (Table.draw grid ~rect:content ~theme ~caps:Ops_common.default_caps
@@ -1972,12 +1972,12 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
             Model.is_zoomed_active model
           in
           let left_focused =
-            if is_zoomed then Model.pane_focused model 0
-            else Model.pane_focused model 1
+            if is_zoomed then Pane_focus.pane_focused model 0
+            else Pane_focus.pane_focused model 1
           in
           let right_focused =
-            if is_zoomed then Model.pane_focused model 1
-            else Model.pane_focused model 2
+            if is_zoomed then Pane_focus.pane_focused model 1
+            else Pane_focus.pane_focused model 2
           in
           ignore
             (Table.draw grid ~rect:left_r ~theme ~caps:Ops_common.default_caps

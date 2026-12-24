@@ -2606,7 +2606,7 @@ let test_layer2_ops_cadence_outcomes_and_diagnostics () =
   in
   Alcotest.(check int) "benign pass/direct_message emits 0 banner rows" 0
     (List.length
-       (Model.keeper_diagnostic_banner ~name:"e-masc-the-leader" m_benign));
+       (Keeper_banner.keeper_diagnostic_banner ~name:"e-masc-the-leader" m_benign));
   (* Layer 3: Empty Work > Inbox renders live server gate_resolved_row 'approve' honestly *)
   let gate_snap : Wire_gate.gate_snapshot =
     {
@@ -3369,7 +3369,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
   let render_dive_chat (m : Model.t) =
     let geom = Chat_transcript.chat_viewport_geometry ~model:m in
     let banner_h =
-      Model.keeper_diagnostic_banner_height ~name:keeper
+      Keeper_banner.keeper_diagnostic_banner_height ~name:keeper
         ~avail_h:(geom.body_h + 4) m
     in
     let rect_h = geom.body_h + 3 + banner_h in

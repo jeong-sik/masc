@@ -40,14 +40,14 @@ let settle_resume ~keeper ~op ~req_seq (reply : Wire_keeper_lifecycle.keeper_lif
   match op with
   | Wire_keeper_lifecycle.Keeper_resume { operator_operation_id }
     when reply.ok || reply.committed ->
-      Model.clear_resume_op_id ~keeper ~operator_operation_id m
+      Resume_ops.clear_resume_op_id ~keeper ~operator_operation_id m
   | Wire_keeper_lifecycle.Keeper_boot
   | Wire_keeper_lifecycle.Keeper_shutdown
   | Wire_keeper_lifecycle.Keeper_wakeup
   | Wire_keeper_lifecycle.Keeper_pause
   | Wire_keeper_lifecycle.Keeper_reset
     when reply.ok ->
-      Model.clear_resume_op_ids_for_keeper ~keeper ~before_seq:req_seq m
+      Resume_ops.clear_resume_op_ids_for_keeper ~keeper ~before_seq:req_seq m
   | Wire_keeper_lifecycle.Keeper_resume _
   | Wire_keeper_lifecycle.Keeper_boot
   | Wire_keeper_lifecycle.Keeper_shutdown
@@ -224,7 +224,7 @@ let apply ~now ~keeper ~op ~req_seq ~modal_submission_id result (m : Model.t) =
   match result with
   | Error err -> failed ~now ~keeper ~op ~modal_submission_id err m
   | Ok reply ->
-      let pending_resume = Model.resume_op_id_for ~keeper m in
+      let pending_resume = Resume_ops.resume_op_id_for ~keeper m in
       let m = settle_resume ~keeper ~op ~req_seq reply m in
       let partial_resume =
         match op with

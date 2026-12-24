@@ -28,39 +28,39 @@ let check = Alcotest.(check bool)
 
 let test_state_machine () =
   let m = fresh () in
-  check "initial no selection" true (Model.equal_mouse_selection_state m.mouse_selection Model.No_selection);
-  let m1 = Model.begin_mouse_selection ~x:2 ~y:3 m in
+  check "initial no selection" true (Mouse_selection.equal_mouse_selection_state m.mouse_selection Model.No_selection);
+  let m1 = Mouse_selection.begin_mouse_selection ~x:2 ~y:3 m in
   check "begin is dragging" true
-    (Model.equal_mouse_selection_state m1.mouse_selection
+    (Mouse_selection.equal_mouse_selection_state m1.mouse_selection
        (Model.Dragging { anchor = { x = 2; y = 3 }; cursor = { x = 2; y = 3 } }));
-  check "single cell has no rect" true (Model.mouse_selection_rect m1 = None);
-  check "single cell not pending copy" false (Model.mouse_selection_is_pending_copy m1);
-  let m2 = Model.extend_mouse_selection ~x:5 ~y:4 m1 in
+  check "single cell has no rect" true (Mouse_selection.mouse_selection_rect m1 = None);
+  check "single cell not pending copy" false (Mouse_selection.mouse_selection_is_pending_copy m1);
+  let m2 = Mouse_selection.extend_mouse_selection ~x:5 ~y:4 m1 in
   check "extend keeps anchor" true
-    (Model.equal_mouse_selection_state m2.mouse_selection
+    (Mouse_selection.equal_mouse_selection_state m2.mouse_selection
        (Model.Dragging { anchor = { x = 2; y = 3 }; cursor = { x = 5; y = 4 } }));
-  (match Model.mouse_selection_rect m2 with
+  (match Mouse_selection.mouse_selection_rect m2 with
   | Some r ->
       check "rect x" true (Int.equal r.x 2);
       check "rect y" true (Int.equal r.y 3);
       check "rect w" true (Int.equal r.w 4);
       check "rect h" true (Int.equal r.h 2)
   | None -> Alcotest.fail "expected selection rect");
-  check "dragging not pending copy" false (Model.mouse_selection_is_pending_copy m2);
-  let m3 = Model.settle_mouse_selection m2 in
-  check "settle is pending copy" true (Model.mouse_selection_is_pending_copy m3);
-  let m4 = Model.mark_mouse_selection_copied m3 in
-  check "copied settles pending" false (Model.mouse_selection_is_pending_copy m4);
-  check "copied keeps rect" true (Model.mouse_selection_rect m4 <> None);
-  let m5 = Model.clear_mouse_selection m4 in
+  check "dragging not pending copy" false (Mouse_selection.mouse_selection_is_pending_copy m2);
+  let m3 = Mouse_selection.settle_mouse_selection m2 in
+  check "settle is pending copy" true (Mouse_selection.mouse_selection_is_pending_copy m3);
+  let m4 = Mouse_selection.mark_mouse_selection_copied m3 in
+  check "copied settles pending" false (Mouse_selection.mouse_selection_is_pending_copy m4);
+  check "copied keeps rect" true (Mouse_selection.mouse_selection_rect m4 <> None);
+  let m5 = Mouse_selection.clear_mouse_selection m4 in
   check "clear idempotent" true
-    (Model.equal_mouse_selection_state m5.mouse_selection Model.No_selection)
+    (Mouse_selection.equal_mouse_selection_state m5.mouse_selection Model.No_selection)
 
 let test_reversed_drag () =
   let m = fresh () in
-  let m1 = Model.begin_mouse_selection ~x:10 ~y:8 m in
-  let m2 = Model.extend_mouse_selection ~x:4 ~y:5 m1 in
-  (match Model.mouse_selection_rect m2 with
+  let m1 = Mouse_selection.begin_mouse_selection ~x:10 ~y:8 m in
+  let m2 = Mouse_selection.extend_mouse_selection ~x:4 ~y:5 m1 in
+  (match Mouse_selection.mouse_selection_rect m2 with
   | Some r ->
       check "reversed rect x" true (Int.equal r.x 4);
       check "reversed rect y" true (Int.equal r.y 5);
@@ -68,10 +68,10 @@ let test_reversed_drag () =
       check "reversed rect h" true (Int.equal r.h 4)
   | None -> Alcotest.fail "expected reversed rect");
   (* settle on a single cell collapses to no selection *)
-  let ms = Model.begin_mouse_selection ~x:1 ~y:1 m in
-  let ms = Model.settle_mouse_selection ms in
+  let ms = Mouse_selection.begin_mouse_selection ~x:1 ~y:1 m in
+  let ms = Mouse_selection.settle_mouse_selection ms in
   check "settle single cell is empty" true
-    (Model.equal_mouse_selection_state ms.mouse_selection Model.No_selection)
+    (Mouse_selection.equal_mouse_selection_state ms.mouse_selection Model.No_selection)
 
 let test_update_drag_flow () =
   let m = fresh () in
@@ -80,23 +80,23 @@ let test_update_drag_flow () =
   let m1 = press m 5 4 in
   check "press begins dragging" true
     (match m1.mouse_selection with Model.Dragging { anchor; cursor } ->
-         Model.equal_cell_pos anchor { x = 4; y = 3 }
-         && Model.equal_cell_pos cursor { x = 4; y = 3}
+         Mouse_selection.equal_cell_pos anchor { x = 4; y = 3 }
+         && Mouse_selection.equal_cell_pos cursor { x = 4; y = 3}
      | _ -> false);
   let m2 = drag m1 8 6 in
   check "drag extends" true
     (match m2.mouse_selection with Model.Dragging { cursor; _ } ->
-         Model.equal_cell_pos cursor { x = 7; y = 5 }
+         Mouse_selection.equal_cell_pos cursor { x = 7; y = 5 }
      | _ -> false);
   let m3 = release m2 8 6 in
   check "release settles" true
     (match m3.mouse_selection with Model.Settled { copied; _ } -> not copied | _ -> false);
-  check "settled pending copy" true (Model.mouse_selection_is_pending_copy m3);
+  check "settled pending copy" true (Mouse_selection.mouse_selection_is_pending_copy m3);
   (* A second click without movement collapses (navigation already on press). *)
   let m4 = press m 5 4 in
   let m5 = release m4 5 4 in
   check "click without drag clears" true
-    (Model.equal_mouse_selection_state m5.mouse_selection Model.No_selection)
+    (Mouse_selection.equal_mouse_selection_state m5.mouse_selection Model.No_selection)
 
 let test_release_after_nav_no_double_click () =
   (* Regression: pressing a view-switching cell (top rail [b] toggle) navigates
@@ -108,7 +108,7 @@ let test_release_after_nav_no_double_click () =
   check "release does not re-toggle sidebar" true
     (Option.equal Bool.equal after_press m2.nav.sidebar_open);
   check "release leaves no selection" true
-    (Model.equal_mouse_selection_state m2.mouse_selection Model.No_selection)
+    (Mouse_selection.equal_mouse_selection_state m2.mouse_selection Model.No_selection)
 
 let test_release_settles_at_release_cell () =
   (* P3: release extends to its own cell before settling when drag events are
@@ -119,8 +119,8 @@ let test_release_settles_at_release_cell () =
   check "release settles at release cell" true
     (match m2.mouse_selection with
     | Model.Settled { anchor; cursor; _ } ->
-        Model.equal_cell_pos anchor { x = 4; y = 3 }
-        && Model.equal_cell_pos cursor { x = 8; y = 6 }
+        Mouse_selection.equal_cell_pos anchor { x = 4; y = 3 }
+        && Mouse_selection.equal_cell_pos cursor { x = 8; y = 6 }
     | _ -> false)
 
 let test_key_wheel_clear () =
@@ -128,15 +128,15 @@ let test_key_wheel_clear () =
   let m1 = press m 5 4 in
   let m2 = drag m1 8 6 in
   let m3 = release m2 8 6 in
-  check "settled before key" true (Model.mouse_selection_is_pending_copy m3);
+  check "settled before key" true (Mouse_selection.mouse_selection_is_pending_copy m3);
   let m4 = key m3 Keymap.Input.Up in
   check "key clears selection" true
-    (Model.equal_mouse_selection_state m4.mouse_selection Model.No_selection);
+    (Mouse_selection.equal_mouse_selection_state m4.mouse_selection Model.No_selection);
   let n1 = press m 5 4 in
   let n2 = drag n1 8 6 in
   let n3 = wheel n2 8 6 in
   check "wheel clears selection" true
-    (Model.equal_mouse_selection_state n3.mouse_selection Model.No_selection)
+    (Mouse_selection.equal_mouse_selection_state n3.mouse_selection Model.No_selection)
 
 let sample_grid () =
   let grid = Cell_grid.create ~cols:10 ~rows:4 in

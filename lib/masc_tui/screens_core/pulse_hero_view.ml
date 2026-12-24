@@ -79,7 +79,7 @@ let format_observed_marker ~lang (obs : _ Observed.t) =
   | Observed.Value _ -> Glyph.to_utf8 Glyph.Missing_absent
 
 let candle_hero_display ~lang ~(theme : Theme.t) ~bg ~(model : Model.t)
-    ~(hero : Model.pulse_hero_metrics) =
+    ~(hero : Pulse_scorecard.pulse_hero_metrics) =
   let spark = Glyph.to_utf8 Glyph.Ai_spark in
   match hero.candle_circulating_milli with
   | Some raw ->
@@ -119,7 +119,7 @@ let verification_outcome_counts (scorecard : Wire_dashboard_shell.daily_scorecar
 
 let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) ~(groups : Keeper_companies.company_group list)
-    ~(hero : Model.pulse_hero_metrics) ~(sc : Wire_dashboard_shell.daily_scorecard) ~bp =
+    ~(hero : Pulse_scorecard.pulse_hero_metrics) ~(sc : Wire_dashboard_shell.daily_scorecard) ~bp =
   if Rect.is_empty rect then ()
   else
     let lang = model.lang in

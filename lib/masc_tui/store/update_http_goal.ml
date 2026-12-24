@@ -12,7 +12,7 @@ let goal_confirmation ~goal_id
   let modal_matches (modal : Model.inline_modal_state) =
     Nav.equal_inline_action_kind modal.kind Nav.Goal_confirmation_proof
     && String.equal
-         (String.trim (Model.modal_field_raw_value ~key:"confirm_goal_id" modal))
+         (String.trim (Modal_form.modal_field_raw_value ~key:"confirm_goal_id" modal))
          (String.trim goal_id)
   in
   match result with
@@ -30,7 +30,7 @@ let goal_confirmation ~goal_id
                 if
                   String.equal
                     (String.trim
-                       (Model.modal_field_raw_value ~key:field_key modal))
+                       (Modal_form.modal_field_raw_value ~key:field_key modal))
                     ""
                 then { f with value = String.trim v }
                 else f

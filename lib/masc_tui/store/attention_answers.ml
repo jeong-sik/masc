@@ -116,7 +116,7 @@ let submit_ask_modal ~now (m : Model.t) =
           (Rbac.deny_reason_say reason) m
       , [] )
   | Some (Rbac.Allowed, modal) -> (
-      match Model.ask_live_status m modal.ask.ask_id with
+      match Ask_modal_draft.ask_live_status m modal.ask.ask_id with
       | Model.Ask_live_closed ->
           ( Model.with_toast ~now ~level:Model.Toast_warning
               (Say.make ~ko:"이미 응답되었거나 철회된 질문입니다"
@@ -131,9 +131,9 @@ let submit_ask_modal ~now (m : Model.t) =
           , [] )
       | Model.Ask_live_open when modal.submitting -> (m, [])
       | Model.Ask_live_open -> (
-          match Model.ask_modal_build_answers modal with
+          match Ask_modal_draft.ask_modal_build_answers modal with
           | Error first_idx ->
-              let jumped = Model.ask_modal_select_question first_idx modal in
+              let jumped = Ask_modal_draft.ask_modal_select_question first_idx modal in
               let total = List.length modal.ask.questions in
               ( Model.with_toast ~now ~level:Model.Toast_warning
                   (Say.make
@@ -365,7 +365,7 @@ let teleport_blocked ~now (m : Model.t) =
            Model.Pulse_attention
     then Attention.current_filtered_item ~query:"" m.attention
     else
-      match Model.fast_approval_strip_item m with
+      match Fast_approval_strip.fast_approval_strip_item m with
       | Some _ as shown -> shown
       | None -> Attention.top_fast_path m.attention
   in

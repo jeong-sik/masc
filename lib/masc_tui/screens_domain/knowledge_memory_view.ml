@@ -816,16 +816,16 @@ let render_memory ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           draw_memory_subview_card ~grid ~cache ~rect ~theme ~bp ~lang ~k ~focused
   in
   if Model.is_zoomed_active model || diagram_open then
-    draw_right ~rect:body_rect ~focused:(Model.body_has_focus model)
+    draw_right ~rect:body_rect ~focused:(Pane_focus.body_has_focus model)
   else
     let left_rect, right_rect =
       let left_ratio =
-        Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.48
+        Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.48
           model
       in
       Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
         ~top_ratio:0.48 bp body_rect
     in
     draw_world_and_librarian ~grid ~cache ~rect:left_rect ~theme ~bp ~lang
-      ~auth_session:model.auth_session ~k ~focused:(Model.pane_focused model 0);
-    draw_right ~rect:right_rect ~focused:(Model.pane_focused model 1)
+      ~auth_session:model.auth_session ~k ~focused:(Pane_focus.pane_focused model 0);
+    draw_right ~rect:right_rect ~focused:(Pane_focus.pane_focused model 1)

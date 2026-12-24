@@ -30,7 +30,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                     now = model.freshness.last_wall_unix;
                     tz_offset_sec = model.tz_offset_sec;
                   };
-                is_focused = Model.pane_focused model 0;
+                is_focused = Pane_focus.pane_focused model 0;
               }
               model.runtime.models
         | Nav.Runtime_efficiency_spend ->
@@ -123,7 +123,7 @@ let render_inspector
     match target with
     | `Tool tool_name ->
         let entry_opt = Runtime_tools_store.tool_entry ~name:tool_name rt in
-        let top_h = Model.tool_inspector_top_height ~body_h:body.h in
+        let top_h = Sidebar_layout.tool_inspector_top_height ~body_h:body.h in
         let meta_rect, series_rect =
           match
             Layout.split_v_bp bp body [ Layout.Fixed top_h; Layout.Flex 1 ]
@@ -152,7 +152,7 @@ let render_inspector
         in
         let meta_inner =
           Card.draw ~cache grid ~rect:meta_rect ~theme
-            (H.card_spec ?badge ~focused:(Model.pane_focused model 0)
+            (H.card_spec ?badge ~focused:(Pane_focus.pane_focused model 0)
                ~hotkey:(Say.resolve lang tool_detail_hotkey)
                (Printf.sprintf "%s > %s"
                   (Say.resolve lang (Say.make ~ko:"도구 상세" ~en:"Tool Detail"))
@@ -170,12 +170,12 @@ let render_inspector
           let slot = Runtime_tools_store.tool_detail ~name:tool_name rt in
           match slot with
           | Observed.Value { data = summary; observed_at; _ } ->
-              Runtime_tool_series_view.draw ~table_focused:(Model.pane_focused model 1)
+              Runtime_tool_series_view.draw ~table_focused:(Pane_focus.pane_focused model 1)
                 ~grid ~cache ~rect:series_rect ~theme ~bp ~model ~observed_at ~summary
           | Observed.Unreported | Observed.Loading _ | Observed.Absent | Observed.Failed _ ->
               let inner =
                 Card.draw ~cache grid ~rect:series_rect ~theme
-                  (H.card_spec ~focused:(Model.pane_focused model 1)
+                  (H.card_spec ~focused:(Pane_focus.pane_focused model 1)
                      (Say.resolve lang
                         (Say.make ~ko:"도구별 시계열 추이"
                            ~en:"Per-Tool Time Series")))
@@ -186,7 +186,7 @@ let render_inspector
     | `Skill ref_s ->
         let inner =
           Card.draw ~cache grid ~rect:body ~theme
-            (H.card_spec ~focused:(Model.body_has_focus model) ~subtitle:ref_s
+            (H.card_spec ~focused:(Pane_focus.body_has_focus model) ~subtitle:ref_s
                ~hotkey:
                  (Say.resolve lang
                     (Say.make
@@ -230,7 +230,7 @@ let render_inspector
     | `Exact_run run_id ->
         let inner =
           Card.draw ~cache grid ~rect:body ~theme
-            (H.card_spec ~focused:(Model.body_has_focus model) ~subtitle:run_id
+            (H.card_spec ~focused:(Pane_focus.body_has_focus model) ~subtitle:run_id
                ~hotkey:
                  (Say.resolve lang
                     (Say.make

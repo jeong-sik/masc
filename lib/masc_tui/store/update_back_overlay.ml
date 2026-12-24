@@ -1,7 +1,7 @@
 open Masc_tui_core
 
 let preserved_ask (m : Model.t) =
-  if Model.has_preserved_ask_return m.nav then m.ask_modal else None
+  if Pane_layout.has_preserved_ask_return m.nav then m.ask_modal else None
 
 (* Returning to a Keeper view may change which configuration we need.
    Only request data when the target actually changed. *)
@@ -102,7 +102,7 @@ let inline_action kind (m : Model.t) =
 let ask_answer (m : Model.t) =
   match m.ask_modal with
   | Some modal when modal.editing_free_text ->
-      ({ m with ask_modal = Some (Model.ask_modal_set_editing_free_text false modal) }, [])
+      ({ m with ask_modal = Some (Ask_modal_draft.ask_modal_set_editing_free_text false modal) }, [])
   | Some _ | None ->
       ( { m with
           nav = { m.nav with overlay = None; filter_focused = false };

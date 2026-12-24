@@ -13,7 +13,7 @@ let columns_beside_a_line = 3
 
 (* No wider than the window, so that no line of the client is cut. *)
 let login_columns (m : Model.t) =
-  match Model.pane_rects m with
+  match Pane_layout.pane_rects m with
   | body :: _ -> body.w - columns_beside_a_line
   | [] -> m.viewport.cols
 
@@ -54,7 +54,7 @@ let act (models, requests) (m : Model.t) =
 (* {1 Reading} *)
 
 let read_when_shown (m : Model.t) =
-  if Model.models_in_front m && Rbac_policy.can_fetch_get m.auth_session Cmd.Get_model_settings
+  if Pane_focus.models_in_front m && Rbac_policy.can_fetch_get m.auth_session Cmd.Get_model_settings
   then (m, [ command m (Settings Read) ])
   else (m, [])
 
@@ -210,12 +210,12 @@ let lost (m : Model.t) =
 let lines_around_the_list = 4
 
 let page (m : Model.t) =
-  match Model.pane_rects m with
+  match Pane_layout.pane_rects m with
   | body :: _ -> Int.max 1 (body.h - lines_around_the_list)
   | [] -> 1
 
 let press event (m : Model.t) =
-  if not (Model.models_takes_keys m) then None
+  if not (Pane_focus.models_takes_keys m) then None
   else
     Option.map
       (fun done_ -> act done_ m)
@@ -231,10 +231,10 @@ let no_paste_now =
    there or nowhere: the message field would keep it and send it. *)
 let paste text (m : Model.t) =
   let is_for_another_field = Drafts.is_focused m.drafts || m.nav.filter_focused in
-  if is_for_another_field || not (Model.models_in_front m) then Not_here
+  if is_for_another_field || not (Pane_focus.models_in_front m) then Not_here
   else
     match Models_keys.paste text m.runtime.models with
     | Nothing_open -> Not_here
-    | Taken models when Model.models_takes_keys m -> Here (with_models models m)
+    | Taken models when Pane_focus.models_takes_keys m -> Here (with_models models m)
     | Taken _ | Not_taken ->
         Here (with_models (Models_store.tell no_paste_now m.runtime.models) m)

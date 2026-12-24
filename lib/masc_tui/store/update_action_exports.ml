@@ -38,7 +38,7 @@ let copy_selected ~now (m : Model.t) =
         match m.image_inspector with
         | Some _ -> `Other
         | None -> (
-            match Model.focused_artifact m with
+            match Pane_focus.focused_artifact m with
             | Some a -> `Artifact a
             | None -> `Other))
     | Some
@@ -242,7 +242,7 @@ let copy_selected ~now (m : Model.t) =
                     | None -> None
                     | Some p ->
                         if
-                          Model.is_board_detail_active m
+                          Pane_focus.is_board_detail_active m
                           && m.knowledge.thread_view
                              = Knowledge_state.Thread_comments
                         then
@@ -289,7 +289,7 @@ let copy_selected ~now (m : Model.t) =
                       (fun (r : Wire_infra.repository) -> r.url)
                       (Infra_store.selected_repository m.infra)
                 | Nav.Infra_code ->
-                    if Model.detail_pane_focused ~detail_index:1 m then
+                    if Pane_focus.detail_pane_focused ~detail_index:1 m then
                       match Infra_store.open_file_for_current m.infra with
                       | Some f -> Some f.content
                       | None ->
@@ -329,7 +329,7 @@ let copy_selected ~now (m : Model.t) =
                 match m.work.active_tab with
                 | Nav.Work_pipeline -> (
                     match m.nav.pane_index with
-                    | 1 when Model.work_pipeline_has_linked_card m ->
+                    | 1 when Pane_layout.work_pipeline_has_linked_card m ->
                         Option.map
                           (fun (v : Wire_verification.verification_request) ->
                             v.task_title)
@@ -530,7 +530,7 @@ let open_external ~now (m : Model.t) =
           };
       ] )
   in
-  match Model.personal_memory_focused m with
+  match Pane_focus.personal_memory_focused m with
   | Some view ->
       (match Personal_memory_store.selected view with
        | None -> m, []
@@ -560,7 +560,7 @@ let open_external ~now (m : Model.t) =
   | Some (Nav.System_gate Nav.Media_viewer) -> (
       match m.image_inspector with
       | Some st -> (
-          match Model.current_inspected_image st with
+          match Image_inspector_model.current_inspected_image st with
           | Some img ->
               let raw_name =
                 Option.value img.filename
@@ -588,7 +588,7 @@ let open_external ~now (m : Model.t) =
                 ] )
           | None -> (m, []))
       | None -> (
-          match Model.focused_artifact m with
+          match Pane_focus.focused_artifact m with
           | Some art -> export_and_open_artifact art
           | None -> (m, [])))
   | Some

@@ -293,7 +293,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
     }
   in
   if Rbac.can_admin session then next
-  else Model.disarm_keeper_stop next
+  else Armed_actions.disarm_keeper_stop next
 
 let clear_auth_gate_overlay = function
   | Some (Nav.System_gate Nav.Auth_gate) -> None

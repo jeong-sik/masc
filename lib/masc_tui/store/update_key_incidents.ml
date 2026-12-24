@@ -78,7 +78,7 @@ let dispatch_incidents_overlay_key ~now (m : Model.t)
               let m' = { m with infra } in
               let zoomed =
                 not
-                  (Model.detail_visible
+                  (Pane_layout.detail_visible
                      {
                        m' with
                        nav =

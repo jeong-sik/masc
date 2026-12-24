@@ -13,7 +13,7 @@ let equal a b =
   | Holding a, Holding b -> Clock.Mono.equal a.quiet_since b.quiet_since
   | Released, Holding _ | Holding _, Released -> false
 
-(* Same scale as [Model.quit_arm_window_s]: long enough to bridge a pause in the
+(* Same scale as [Armed_actions.quit_arm_window_s]: long enough to bridge a pause in the
    middle of a sentence, short enough that a deliberate hotkey after it works. *)
 let quiet_window_s = 2.5
 

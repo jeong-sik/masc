@@ -318,7 +318,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
       let left_rect, right_rect =
         if main_rect.w >= 96 then
           let ratio =
-            Model.effective_split_ratio_for_width ~total_w:main_rect.w
+            Sidebar_layout.effective_split_ratio_for_width ~total_w:main_rect.w
               ~base:0.56 model
           in
           match
@@ -372,7 +372,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                     tone = Some Theme.Status_ai;
                   }
             | None -> None);
-          focused = Model.pane_focused model 0;
+          focused = Pane_focus.pane_focused model 0;
         }
       in
       let b_inner = Card.draw ~cache grid ~rect:bal_rect ~theme bal_spec in
@@ -561,7 +561,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                      ~caps:Ops_common.default_caps ~lang:model.lang
                      ~scroll:model.work.scroll_offset
                      ~selected:model.work.selected_index
-                     ~focused:(Model.pane_focused model 0)
+                     ~focused:(Pane_focus.pane_focused model 0)
                      ~col_gap:(Layout.table_col_gap bp) ~columns:cols rows)
             end
       end;
@@ -576,11 +576,11 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             with
             subtitle = None;
             hotkey =
-              (if Model.pane_focused model 1 then
+              (if Pane_focus.pane_focused model 1 then
                  Some
                    (Ops_common.say model ~ko:"[↑↓] 스크롤" ~en:"[↑↓] Scroll")
                else None);
-            focused = Model.pane_focused model 1;
+            focused = Pane_focus.pane_focused model 1;
           }
         in
         let e_inner = Card.draw ~cache grid ~rect:ev_rect ~theme ev_spec in
@@ -667,7 +667,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                   (Table.draw grid ~rect:e_inner ~theme
                      ~caps:Ops_common.default_caps ~lang:model.lang
                      ~scroll:model.work.ledger_scroll_offset
-                     ~focused:(Model.pane_focused model 1)
+                     ~focused:(Pane_focus.pane_focused model 1)
                      ~col_gap:(Layout.table_col_gap bp) ~columns:cols rows)
       end;
       (* Right Peer Card: Daily / 7d Group & Top Keeper Leaderboard *)
@@ -697,8 +697,8 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           let content = Card.pad_inner ~pad_x r_inner in
           let y = ref content.y in
           let bot = Rect.bottom content in
-          (* 1. Authoritative 24h KPI strip via Model.effective_scorecard *)
-          let sc = Model.effective_scorecard model in
+          (* 1. Authoritative 24h KPI strip via Pulse_scorecard.effective_scorecard *)
+          let sc = Pulse_scorecard.effective_scorecard model in
           let fmt_i o =
             Format_val.format_observed Format_val.Count
               (Observed.map Float.of_int o)

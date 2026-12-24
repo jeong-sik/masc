@@ -1628,7 +1628,7 @@ let test_inspector_cached_decode_and_halfblock_max_px () =
       ~cols:120 ~rows:36 ()
   in
   let img = Wire_chat_history.retained_image_of_attachment sample_attachment in
-  let m1 = Model.open_image_inspector ~read:(Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0) ~images:[ img ] m0 in
+  let m1 = Image_inspector_model.open_image_inspector ~read:(Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0) ~images:[ img ] m0 in
   let m2, _ =
     Nav_open.open_overlay m1 (Nav.System_gate Nav.Media_viewer)
   in

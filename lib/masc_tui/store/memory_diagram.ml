@@ -569,7 +569,7 @@ let chrome_body_rect (m : Model.t) =
           in
           Composer.desired_height ~breakpoint:bp ~max_height:max_h comp_st
     in
-    let has_approval = Option.is_some (Model.fast_approval_strip_item m) in
+    let has_approval = Option.is_some (Fast_approval_strip.fast_approval_strip_item m) in
     let avail = Int.max 0 (rows - top_h - footer_h) in
     let comp_h = Int.min comp_h_raw (Int.max 0 (avail - 3)) in
     let approval_h =
@@ -590,11 +590,11 @@ let chrome_body_rect (m : Model.t) =
     in
     let body =
       if
-        Model.sidebar_docked sized_model
-        && full_body.w >= Model.sidebar_width + 20
+        Sidebar_layout.sidebar_docked sized_model
+        && full_body.w >= Sidebar_layout.sidebar_width + 20
       then
-        let sw = Model.sidebar_width in
-        let gap = Model.sidebar_gap in
+        let sw = Sidebar_layout.sidebar_width in
+        let gap = Sidebar_layout.sidebar_gap in
         Rect.make ~x:(full_body.x + sw + gap) ~y:full_body.y
           ~w:(Int.max 0 (full_body.w - sw - gap))
           ~h:full_body.h
@@ -609,7 +609,7 @@ let keeper_memory_content_of_tabs_body ~(model : Model.t) ~name ~bp ~embedded
   else
     let after_hero =
       let hero_h =
-        Model.keeper_hero_height ~embedded ~tab:Nav.Keeper_memory ~has_keeper
+        Keeper_banner.keeper_hero_height ~embedded ~tab:Nav.Keeper_memory ~has_keeper
           ~inner_h:inner.h
       in
       if hero_h > 0 then snd (Rect.split_v inner ~top_h:hero_h) else inner
@@ -619,7 +619,7 @@ let keeper_memory_content_of_tabs_body ~(model : Model.t) ~name ~bp ~embedded
       if Rect.is_empty content_rect then content_rect
       else
         let banner_h =
-          Model.keeper_diagnostic_banner_height ~name ~avail_h:content_rect.h
+          Keeper_banner.keeper_diagnostic_banner_height ~name ~avail_h:content_rect.h
             model
         in
         if banner_h <= 0 then content_rect

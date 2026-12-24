@@ -52,7 +52,7 @@ let render_world_pulse_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     let lang = model.lang in
     let threads = Knowledge_board_store.hottest_signal_threads model.knowledge in
     let pane_focused =
-      Model.body_has_focus model
+      Pane_focus.body_has_focus model
       && Model.equal_pulse_pane (Model.active_pulse_pane model) Model.Pulse_world
     in
     let title =

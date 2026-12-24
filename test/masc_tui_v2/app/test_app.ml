@@ -4326,7 +4326,7 @@ let test_app_ctrl_c_and_voice_tick_gate () =
   in
   let expected_stop_dl =
     Clock.Mono.to_ns
-      (Clock.Mono.after_s arm_at Model.keeper_stop_arm_window_s)
+      (Clock.Mono.after_s arm_at Armed_actions.keeper_stop_arm_window_s)
   in
   Alcotest.(check (option int64)) "armed [D] schedules exact +2.5s deadline"
     (Some expected_stop_dl)

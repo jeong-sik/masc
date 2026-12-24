@@ -475,11 +475,11 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
   if zoomed then
     draw_rich_artifact_pane ~grid ~cache ~rect:body_rect ~theme ~bp ~lang ~k
       ~scroll:k.detail_scroll_offset ~show_published_fallback:true
-      ~focused:(Model.body_has_focus model) sel_art
+      ~focused:(Pane_focus.body_has_focus model) sel_art
   else
     let left_rect, right_rect =
       let left_ratio =
-        Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.44
+        Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.44
           model
       in
       Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
@@ -487,7 +487,7 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
     in
     let left_inner =
       Card.draw ~cache grid ~rect:left_rect ~theme
-        (H.card_spec ~focused:(Model.pane_focused model 0)
+        (H.card_spec ~focused:(Pane_focus.pane_focused model 0)
            ~hotkey:
              (Say.resolve lang
                 (Say.make ~ko:"[c] 확인 · [P] 공유 · [M] 뷰어 · [Enter/z] 확대"
@@ -618,7 +618,7 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
             ignore
               (Table.draw grid ~rect:left_inner ~theme ~caps:H.default_caps ~lang
                  ~col_gap:(Layout.table_col_gap bp) ~scroll:k.scroll_offset
-                 ~selected:sel ~focused:(Model.pane_focused model 0) ~columns
+                 ~selected:sel ~focused:(Pane_focus.pane_focused model 0) ~columns
                  rows)
       | ( Observed.Loading _
         | Observed.Absent
@@ -629,4 +629,4 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
     end;
     draw_rich_artifact_pane ~grid ~cache ~rect:right_rect ~theme ~bp ~lang ~k
       ~scroll:k.detail_scroll_offset ~show_published_fallback:false
-      ~focused:(Model.pane_focused model 1) sel_art
+      ~focused:(Pane_focus.pane_focused model 1) sel_art

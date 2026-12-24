@@ -15,7 +15,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
       (Rect.empty, body_rect)
     else
       let left_ratio =
-        Model.effective_split_ratio_for_width ~total_w:body_rect.w
+        Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w
           ~base:0.52 model
       in
       Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
@@ -23,7 +23,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
   in
   let left_inner =
     Card.draw ~cache grid ~rect:left_rect ~theme
-      (H.card_spec ~focused:(Model.pane_focused model 0)
+      (H.card_spec ~focused:(Pane_focus.pane_focused model 0)
          ~hotkey:
            (Say.resolve lang
               (Say.make ~ko:"[j/k] 스크롤" ~en:"[j/k] Scroll"))
@@ -142,7 +142,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
   let right_inner =
     Card.draw ~cache grid ~rect:right_rect ~theme
       (H.card_spec ?subtitle:right_sub
-         ~focused:(Model.detail_pane_focused ~detail_index:1 model)
+         ~focused:(Pane_focus.detail_pane_focused ~detail_index:1 model)
          ~hotkey:
            (Say.resolve lang
               (Say.make ~ko:"[j/k] 스크롤" ~en:"[j/k] Scroll"))

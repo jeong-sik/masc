@@ -13,7 +13,7 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   let lang = model.lang in
   let modal_r =
     match gate, model.image_inspector with
-    | Nav.Media_viewer, Some _ -> Model.inspector_modal_rect ~outer:rect
+    | Nav.Media_viewer, Some _ -> Image_inspector_model.inspector_modal_rect ~outer:rect
     | Nav.Media_viewer, None
     | (Nav.Server_offline | Nav.Auth_gate | Nav.Micro_viewport), (Some _ | None)
       ->
@@ -370,7 +370,7 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             let pad_x = if inner.w >= 48 then 2 else 1 in
             let content = Card.pad_inner ~pad_x inner in
             if not (Rect.is_empty content) then begin
-              let img_opt = Model.current_inspected_image st in
+              let img_opt = Image_inspector_model.current_inspected_image st in
               let meta_line =
                 match img_opt with
                 | None ->
@@ -426,7 +426,7 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 Card.draw_hairline ~bg ~pad_x:0 grid
                   ~rect:(Rect.make ~x:content.x ~y:(content.y + 1) ~w:content.w ~h:1)
                   ~y:(content.y + 1) ~theme;
-              let canvas = Model.inspector_canvas_rect_of_modal modal_r in
+              let canvas = Image_inspector_model.inspector_canvas_rect_of_modal modal_r in
               if not (Rect.is_empty canvas) then
                 match st.fetched with
                 | Observed.Loading _ ->
@@ -458,7 +458,7 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     match decoded_rgba with
                     | Ok img ->
                         let vw =
-                          Model.inspector_viewport_window
+                          Image_inspector_model.inspector_viewport_window
                             ~img_px:(img.width, img.height) ~zoom:st.zoom
                             ~pan_x:st.pan_x ~pan_y:st.pan_y ~cols:canvas.w
                             ~rows:canvas.h
@@ -492,7 +492,7 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           Say.resolve lang
             (Say.make ~ko:"미디어 · 아티팩트 뷰어" ~en:"Media & Artifact Viewer")
         in
-        let sel_art = Model.focused_artifact model in
+        let sel_art = Pane_focus.focused_artifact model in
         let fmt_tok, ext_tok =
           match sel_art with
           | Some a -> (

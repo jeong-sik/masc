@@ -677,7 +677,7 @@ let edit_or_export_access (m : Model.t) : Rbac.route_access =
       | Nav.Work -> (
           match m.work.active_tab with
           | Nav.Work_pipeline ->
-              if m.nav.pane_index = 1 && Model.work_pipeline_verifs_visible m
+              if m.nav.pane_index = 1 && Pane_layout.work_pipeline_verifs_visible m
               then Rbac.Admin_only
               else Rbac.Workspace_write
           | Nav.Work_candle_scorecard
@@ -796,7 +796,7 @@ let context_primary_action_access (m : Model.t) : Rbac.route_access =
           | Nav.Knowledge_board | Nav.Knowledge_wiki | Nav.Knowledge_memory | Nav.Knowledge_studio ->
               Rbac.Workspace_write)
       | Nav.Keepers ->
-          if Option.is_some (Model.personal_memory_focused m)
+          if Option.is_some (Pane_focus.personal_memory_focused m)
           then Rbac.Admin_only
           else Rbac.Workspace_read
       | Nav.Work -> (
@@ -841,7 +841,7 @@ let entity_approve_access (m : Model.t) : Rbac.route_access =
       | Nav.Work
         when Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline
              && not
-                  (m.nav.pane_index = 1 && Model.work_pipeline_verifs_visible m)
+                  (m.nav.pane_index = 1 && Pane_layout.work_pipeline_verifs_visible m)
         ->
           Rbac.Workspace_write
       | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Runtime
@@ -862,7 +862,7 @@ let entity_reject_access (m : Model.t) : Rbac.route_access =
       | Nav.Work
         when Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline
              && not
-                  (m.nav.pane_index = 1 && Model.work_pipeline_verifs_visible m)
+                  (m.nav.pane_index = 1 && Pane_layout.work_pipeline_verifs_visible m)
         ->
           Rbac.Workspace_write
       | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Runtime
@@ -932,9 +932,9 @@ let unbind_connector_access (_m : Model.t) : Rbac.route_access =
   Rbac.Admin_only
 
 let delete_selected_access (m : Model.t) : Rbac.route_access =
-  if Option.is_some m.nav.overlay || Model.sidebar_has_focus m then
+  if Option.is_some m.nav.overlay || Sidebar_layout.sidebar_has_focus m then
     Rbac.Admin_only
-  else if Model.is_memory_explorer_surface m then Rbac.Workspace_read
+  else if Pane_focus.is_memory_explorer_surface m then Rbac.Workspace_read
   else if
     Option.is_none (Model.active_inspector m)
     && Nav.equal_workspace m.nav.workspace Nav.Keepers
@@ -970,12 +970,12 @@ let actionable_approval_item (m : Model.t) =
     match Attention.current_filtered_item ~query:"" m.attention with
     | Some e when not (Attention.is_in_flight ~id:e.id m.attention) -> Some e
     | Some _ | None -> None
-  else Model.fast_approval_strip_item m
+  else Fast_approval_strip.fast_approval_strip_item m
 
 let fast_approval_target m =
   let entry = actionable_approval_item m in
   let access =
-    Option.fold ~none:Rbac.Admin_only ~some:Model.fast_approval_entry_access entry
+    Option.fold ~none:Rbac.Admin_only ~some:Fast_approval_strip.fast_approval_entry_access entry
   in
   entry, access
 

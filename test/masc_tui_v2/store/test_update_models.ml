@@ -165,7 +165,7 @@ let test_from_a_keeper () =
     (List.nth_opt (listed m) 0);
   let m, _ = press Keymap.Input.Escape m in
   Alcotest.(check bool) "one Esc closes the list" true
-    (listed m = [] && Model.models_in_front m);
+    (listed m = [] && Pane_focus.models_in_front m);
   let m, _ = press Keymap.Input.Escape m in
   Alcotest.(check bool) "the next one goes back to the Keeper" true
     (Nav.equal_workspace m.nav.workspace Nav.Keepers)

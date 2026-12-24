@@ -248,7 +248,7 @@ let render_companies_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         (Say.make ~ko:"[4] 키퍼 · [Enter] 상세" ~en:"[4] Keepers · [Enter]")
     in
     let pane_focused =
-      Model.body_has_focus model
+      Pane_focus.body_has_focus model
       && Model.equal_pulse_pane (Model.active_pulse_pane model)
            Model.Pulse_companies
     in

@@ -271,7 +271,7 @@ let test_split_resize_across_all_6_workspaces_and_verification_json () =
     ]
   in
   let first_pane_w m =
-    match Model.pane_rects m with r :: _ -> r.w | [] -> 0
+    match Pane_layout.pane_rects m with r :: _ -> r.w | [] -> 0
   in
   List.iter
     (fun (label, m0) ->
@@ -284,7 +284,7 @@ let test_split_resize_across_all_6_workspaces_and_verification_json () =
         (m2.nav.split_ratio_delta > m0.nav.split_ratio_delta);
       let w2 = first_pane_w m2 in
       Alcotest.(check bool)
-        (label ^ ": '}' widens pane 0 in Model.pane_rects")
+        (label ^ ": '}' widens pane 0 in Pane_layout.pane_rects")
         true (w2 > w0);
       let m_narrow, _ = step m0 (char_key "{") in
       let m_narrow2, _ = step m_narrow (char_key "{") in
@@ -294,7 +294,7 @@ let test_split_resize_across_all_6_workspaces_and_verification_json () =
         (m_narrow2.nav.split_ratio_delta < m0.nav.split_ratio_delta);
       let w_narrow = first_pane_w m_narrow2 in
       Alcotest.(check bool)
-        (label ^ ": '{' narrows pane 0 in Model.pane_rects")
+        (label ^ ": '{' narrows pane 0 in Pane_layout.pane_rects")
         true (w_narrow < w0);
       let m_reset, _ = step m2 (char_key "=") in
       Alcotest.(check (float 1e-6))

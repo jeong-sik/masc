@@ -27,7 +27,7 @@ let infra_detail_max_scroll (m : Model.t) =
               if body_rect.w < 100 then Rect.empty
               else
                 let ratio =
-                  Model.effective_split_ratio_for_width ~total_w:body_rect.w
+                  Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w
                     ~base:0.60 m
                 in
                 match
@@ -81,7 +81,7 @@ let infra_detail_max_scroll (m : Model.t) =
                 if zoomed then (Rect.empty, br)
                 else
                   let left_ratio =
-                    Model.effective_split_ratio_for_width ~total_w:br.w
+                    Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w
                       ~base:0.42 m
                   in
                   Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
@@ -174,7 +174,7 @@ let infra_detail_max_scroll (m : Model.t) =
         if zoomed then (Rect.empty, body_rect)
         else
           let left_ratio =
-            Model.effective_split_ratio_for_width ~total_w:body_rect.w
+            Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w
               ~base:0.32 m
           in
           Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
@@ -201,7 +201,7 @@ let infra_detail_max_scroll (m : Model.t) =
             if zoomed then (Rect.empty, body_rect)
             else if m.infra.acting_rail_open && body_rect.w >= 104 then
               let left_r, mid_r =
-                Model.activity_logs_three_pane_ratios ~total_w:body_rect.w m
+                Sidebar_layout.activity_logs_three_pane_ratios ~total_w:body_rect.w m
               in
               match
                 Masc_tui_ui.Layout.split_h_bp bp body_rect
@@ -214,14 +214,14 @@ let infra_detail_max_scroll (m : Model.t) =
               | [ l; r; _ ] -> (l, r)
               | _ ->
                   let left_ratio =
-                    Model.effective_split_ratio_for_width ~total_w:body_rect.w
+                    Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w
                       ~base:0.62 m
                   in
                   Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
                     ~left_ratio ~top_ratio:0.56 bp body_rect
             else
               let left_ratio =
-                Model.effective_split_ratio_for_width ~total_w:body_rect.w
+                Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w
                   ~base:0.62 m
               in
               Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true

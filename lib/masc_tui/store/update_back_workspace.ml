@@ -66,7 +66,7 @@ let unpin_memory (m : Model.t) =
 let back_from_zoom (m : Model.t) =
   (* In a Keeper dive the comparison belongs to the zoomed detail. In
      Knowledge the comparison stays pinned when leaving zoom. *)
-  if Model.asks_to_restore_preset m then
+  if Pane_focus.asks_to_restore_preset m then
     ( { m with
         nav = { m.nav with pane_index = 0 };
         runtime = { m.runtime with preset_restore = None };
@@ -87,7 +87,7 @@ let back_from_zoom (m : Model.t) =
   else leave_pane m
 
 let has_raw_detail (m : Model.t) =
-  m.infra.show_raw_json && Model.detail_visible m
+  m.infra.show_raw_json && Pane_layout.detail_visible m
   && match m.nav.workspace with
      | Nav.Work ->
          Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline
@@ -110,11 +110,11 @@ let back_from_detail (m : Model.t) =
   if Option.is_some m.knowledge.pending_wiki_edit_slug then
     ({ m with knowledge = Knowledge_documents_store.clear_pending_wiki_edit m.knowledge }, [])
   else if
-    Model.is_artifact_doc_search_active m
+    Pane_focus.is_artifact_doc_search_active m
     && not (String.equal m.knowledge.artifact_search_query "")
   then
     ({ m with knowledge = Knowledge_documents_store.set_artifact_search "" m.knowledge }, [])
-  else if Model.is_board_detail_active m && m.knowledge.thread_view = Knowledge_state.Thread_comments
+  else if Pane_focus.is_board_detail_active m && m.knowledge.thread_view = Knowledge_state.Thread_comments
   then
     let knowledge =
       m.knowledge |> Knowledge_board_store.reset_thread_view |> Knowledge_board_store.clear_armed_vote
@@ -137,7 +137,7 @@ let back_from_inspector (m : Model.t) =
 let narrow_zoom (m : Model.t) =
   m.nav.zoomed
   && let unzoomed = { m with nav = { m.nav with zoomed = false } } in
-     not (Model.uses_keeper_split ~width:(Model.inner_body_width unzoomed) unzoomed)
+     not (Model.uses_keeper_split ~width:(Pane_layout.inner_body_width unzoomed) unzoomed)
 
 let chat_interrupt (m : Model.t) =
   if Option.is_some (Model.active_inspector m) || not (Model.is_in_keeper_chat m) then None
@@ -151,7 +151,7 @@ let chat_interrupt (m : Model.t) =
          | None -> None)
 
 let back_from_reading ~now (m : Model.t) =
-  if Option.is_some (Model.personal_memory_focused m) then
+  if Option.is_some (Pane_focus.personal_memory_focused m) then
     Update_action_steps.back_out_of_personal_memory m, []
   else if Option.is_some (Memory_diagram.active_diagram m) then
     ({ m with knowledge = Knowledge_memory_store.close_memory_diagram m.knowledge }, [])
@@ -185,11 +185,11 @@ let back ~now (m : Model.t) =
   else if m.nav.filter_focused then
     let cleared, cmds = Nav_filter.set_active_filter_query "" m in
     ({ cleared with nav = { cleared.nav with filter_focused = false } }, cmds)
-  else if Model.sidebar_has_focus m || Model.sidebar_drawer_open m then
+  else if Sidebar_layout.sidebar_has_focus m || Sidebar_layout.sidebar_drawer_open m then
     Nav_sidebar.exit_sidebar_focus m, []
   else if Drafts.is_focused m.drafts then back_from_composer m
-  else if Model.is_keeper_config_active m && Config_store.is_editing_field m.config then
+  else if Pane_focus.is_keeper_config_active m && Config_store.is_editing_field m.config then
     ({ m with config = Config_store.cancel_edit_field m.config }, [])
-  else if Model.is_keeper_config_active m && not (String.equal m.config.search_query "") then
+  else if Pane_focus.is_keeper_config_active m && not (String.equal m.config.search_query "") then
     ({ m with config = Config_store.set_search_query "" m.config }, [])
   else back_from_reading ~now m

@@ -92,7 +92,7 @@ let step_wiki_link ~now ~delta (m : Model.t) =
   | (Some _ | None), (Some _ | None) -> (m, [])
 
 let wiki_link_back_knowledge (m : Model.t) =
-  if not (Model.is_wiki_detail_active m) then None
+  if not (Pane_focus.is_wiki_detail_active m) then None
   else
     Option.bind (Knowledge_documents_store.selected_wiki_slug m.knowledge)
       (fun slug -> Knowledge_documents_store.wiki_link_back ~slug m.knowledge)

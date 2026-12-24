@@ -26,7 +26,7 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         (Rect.empty, rect)
       else if rect.w >= 96 then
         let ratio =
-          Model.effective_split_ratio_for_width ~total_w:rect.w ~base:0.60 model
+          Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.60 model
         in
         match
           Layout.split_h_bp bp rect [ Layout.Ratio ratio; Layout.Flex 1 ]
@@ -90,12 +90,12 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         badge = freshness_badge;
         subtitle;
         hotkey =
-          (if Model.pane_focused model 0 then
+          (if Pane_focus.pane_focused model 0 then
              Some
                (say ~ko:"[v] 보기 · [w] Keeper"
                   ~en:"[v] View · [w] Keeper")
            else None);
-        focused = Model.pane_focused model 0;
+        focused = Pane_focus.pane_focused model 0;
       }
     in
     let s_inner = Card.draw ~cache grid ~rect:sched_rect ~theme s_spec in
@@ -215,7 +215,7 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         ignore
           (Table.draw grid ~rect:s_inner ~theme ~caps:Ops_common.default_caps
              ~lang:model.lang ~scroll:model.work.schedules_scroll_offset
-             ?selected:sched_sel_opt ~focused:(Model.pane_focused model 0)
+             ?selected:sched_sel_opt ~focused:(Pane_focus.pane_focused model 0)
              ~col_gap:(Layout.table_col_gap bp) ~columns:cols rows)
     end;
     if not (Rect.is_empty detail_rect) then begin
@@ -250,7 +250,7 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           hotkey = Some
             (if Model.is_zoomed_active model then say ~ko:"[Esc] 일정 목록" ~en:"[Esc] Schedules"
              else say ~ko:"[Enter] 회차 원장 · [n] 새 일정" ~en:"[Enter] Run ledger · [n] New");
-          focused = Model.pane_focused model 1;
+          focused = Pane_focus.pane_focused model 1;
         }
       in
       let d_inner = Card.draw ~cache grid ~rect:detail_rect ~theme d_spec in

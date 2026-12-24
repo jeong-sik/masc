@@ -403,7 +403,7 @@ let render_config_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
         Ops_common.say model ~ko:" · [d] Diff" ~en:" · [d] Diff"
       else ""
     in
-    let config_focused = Model.is_keeper_config_active model in
+    let config_focused = Pane_focus.is_keeper_config_active model in
     let hdr_str =
       if config_focused then
         Printf.sprintf "%s %s %s %s %d %s%s"
@@ -505,7 +505,7 @@ let render_config_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
         (Form.draw grid ~rect:form_rect ~theme ~lang:model.lang ~pad_x
            ~section_header ~show_row_badges:false ~show_help_footer:false
            ~focused:
-             (Model.is_keeper_config_active model && Model.body_has_focus model)
+             (Pane_focus.is_keeper_config_active model && Pane_focus.body_has_focus model)
            form_st);
     match server_diff_opt with
     | Some resp when diff_h >= 2 ->

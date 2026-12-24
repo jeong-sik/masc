@@ -1526,7 +1526,7 @@ let render_keeper_memory ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                     ~now_unix ~bg ~keeper ~k ~focused
               | Knowledge_state.View_facts ->
                   render_facts_view ~grid ~rect:list_rect ~theme ~lang ~now_unix
-                    ~bg ~keeper ~k ~capture_state:(Model.memory_prompt_captures ~keeper model) ~focused
+                    ~bg ~keeper ~k ~capture_state:(Pane_focus.memory_prompt_captures ~keeper model) ~focused
               | Knowledge_state.View_diff ->
                   render_keeper_diff_view ~grid ~rect:list_rect ~theme ~lang
                     ~now_unix ~bg ~keeper ~k ~focused ~diff_scroll

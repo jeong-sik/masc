@@ -1699,7 +1699,7 @@ let apply_sse_event ~now (m : Model.t) = function
           runtime =
             Runtime_spend_store.apply_models_metrics ~observed_at:now snap m.runtime;
         }
-        |> Model.sync_effective_scorecard ~now
+        |> Pulse_scorecard.sync_effective_scorecard ~now
       , [] )
   | Msg.Sse_tool_series summary ->
       let runtime =

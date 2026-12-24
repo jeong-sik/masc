@@ -892,7 +892,7 @@ MASC TUI v2.6 enforces a strict connection budget in
 `lib/masc_tui/store/subscriptions.ml` and `lib/masc_tui/store/update.ml`, and
 reflects the **actual** data mode of the active view in the top bar and footer:
 
-- **Honest Per-View SSOT Mode (`Model.active_view_ssot_mode`)**:
+- **Honest Per-View SSOT Mode (`View_freshness.active_view_ssot_mode`)**:
   - **`● LIVE SSE`** — active view is directly fed by a live SSE stream (`1 Pulse`, `4 Keepers` fleet/chat, `5 Runtime → Efficiency & Spend`, `5 Runtime → Tools & Usage`, `6 Infra → Activity & Logs`), showing stream count or `↻ RECON` / `⚠ STALE` honestly on degradation.
   - **`◐ SYNCED · <age>`** — snapshot view whose datasets are invalidated and refreshed by `observer/stream` events (e.g., `2 Work`, `3 Knowledge → Board / Wiki / Artifacts / Memory`, `5 Runtime → Models / Internal job runs / Connectors / Addons & Browser`, `6 Infra → Sandboxes`).
   - **`○ SNAPSHOT <age> · r`** — pure on-demand snapshot view with no active SSE or observer invalidation for that surface (e.g., `6 Infra → Repos & Changes`, `Artifact Dive`, `Wiki Dive`); press `r` to refresh. Mixed-mode views (`Tools & Usage`, `Connectors`, `Addons & Browser`) also show per-pane `LIVE SSE` / `SYNCED` / `SNAPSHOT` badges.

@@ -14,7 +14,7 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         (Rect.empty, rect)
       else
         let left_ratio =
-          Model.effective_split_ratio_for_width ~total_w:rect.w ~base:0.48 model
+          Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.48 model
         in
         Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
           ~top_ratio:0.48 bp rect
@@ -74,12 +74,12 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         with
         badge = status_badge;
         hotkey =
-          (if Model.pane_focused model 0 then
+          (if Pane_focus.pane_focused model 0 then
              Some
                (Ops_common.say model ~ko:"[y] 승인 · [n] 반려"
                   ~en:"[y] Approve · [n] Reject")
            else None);
-        focused = Model.pane_focused model 0;
+        focused = Pane_focus.pane_focused model 0;
       }
     in
     let l_inner = Card.draw ~cache grid ~rect:left_rect ~theme left_spec in
@@ -160,7 +160,7 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                ~lang:model.lang ~col_gap:(Layout.table_col_gap bp)
                ~scroll:model.work.harness_scroll_offset
                ?selected:model.work.harness_selected_index
-               ~focused:(Model.pane_focused model 0) ~columns rows)
+               ~focused:(Pane_focus.pane_focused model 0) ~columns rows)
       | Some hh, [] ->
           let empty_msg =
             match hh.recent_verdicts, hh.unreadable_verdicts_count with
@@ -200,10 +200,10 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
              Some
                (Ops_common.say model ~ko:"[y] 승인 · [n] 반려 · [z/Esc]"
                   ~en:"[y] Approve · [n] Reject · [z/Esc]")
-           else if Model.detail_pane_focused ~detail_index:1 model then
+           else if Pane_focus.detail_pane_focused ~detail_index:1 model then
              Some (Ops_common.say model ~ko:"[z] 확대" ~en:"[z] Zoom")
            else None);
-        focused = Model.detail_pane_focused ~detail_index:1 model;
+        focused = Pane_focus.detail_pane_focused ~detail_index:1 model;
       }
     in
     let r_inner = Card.draw ~cache grid ~rect:right_rect ~theme right_spec in

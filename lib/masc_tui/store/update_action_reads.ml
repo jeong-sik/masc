@@ -329,7 +329,7 @@ let next_code_scope (m : Model.t) : Wire_infra.workspace_scope =
 let active_artifact_target (m : Model.t) =
   match m.nav.overlay with
   | Some (Nav.System_gate Nav.Media_viewer) ->
-      Model.focused_artifact m
+      Pane_focus.focused_artifact m
   | Some
       ( Nav.Palette
       | Nav.Settings _
@@ -403,7 +403,7 @@ let flow_pager_keeper m =
   | None -> None
 
 let board_work_keeper (m : Model.t) =
-  if Model.sidebar_has_focus m then None else active_keeper_for_tab Nav.Keeper_work_sandbox m
+  if Sidebar_layout.sidebar_has_focus m then None else active_keeper_for_tab Nav.Keeper_work_sandbox m
 
 let active_wardrobe_target (m : Model.t) =
   if Rbac.is_allowed m.auth_session Rbac.Workspace_read then

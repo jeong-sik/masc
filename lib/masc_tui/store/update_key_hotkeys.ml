@@ -15,7 +15,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
   let printable_char =
     if Update_key_text.is_printable_key norm then Update_key_text.key_char_opt norm.key else None
   in
-  if Model.sidebar_has_focus m then (m, [])
+  if Sidebar_layout.sidebar_has_focus m then (m, [])
   else if is_ctrl_e then
     Update_actions.execute_action ~now m Keymap.Open_external_editor
   else
@@ -308,7 +308,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
    would end the key there and the [R] of the Runtime skills and lanes, in
    [dispatch_contextual_hotkey], would never run. *)
 let dispatch_keymap_on_screen (m : Model.t) norm =
-  match Keymap.dispatch ~scope_chain:(Model.focus_scope_chain m) norm with
+  match Keymap.dispatch ~scope_chain:(Pane_focus.focus_scope_chain m) norm with
   | Some act
     when Keymap.equal_action act Keymap.Draft_wardrobe_request
          && Option.is_none (Update_action_reads.active_wardrobe_target m) ->

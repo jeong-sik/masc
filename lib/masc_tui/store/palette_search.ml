@@ -111,7 +111,7 @@ let open_palette (m : Model.t) mode =
   let drafts = m.drafts |> Drafts.set_focus false |> Nav_sidebar.clear_btw_if_leaving m in
   let config = Config_store.cancel_edit_field m.config in
   let ask_modal =
-    if Model.has_preserved_ask_return nav then m.ask_modal else None
+    if Pane_layout.has_preserved_ask_return nav then m.ask_modal else None
   in
   let next =
     { m with nav; drafts; config; palette; inline_modal = None; ask_modal }

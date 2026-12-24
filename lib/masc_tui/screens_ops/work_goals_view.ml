@@ -94,7 +94,7 @@ let render_linked_tasks_card ?precomputed_linked ?precomputed_verifs grid
           }
     in
     let all_filtered_verifs = Work_store.filtered_verifications model.work in
-    let verif_focused = Model.pane_focused model 1 in
+    let verif_focused = Pane_focus.pane_focused model 1 in
     let card_title =
       match verif_focused, model.work.verification_view with
       | true, `Pending -> Ops_common.say model ~ko:"검증 대기열" ~en:"Awaiting Verifications"
@@ -505,7 +505,7 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
     let left_rect, right_rect =
       if rect.w >= 96 then
         let ratio =
-          Model.effective_split_ratio_for_width ~total_w:rect.w ~base:0.46 model
+          Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.46 model
         in
         match
           Layout.split_h_bp bp rect [ Layout.Ratio ratio; Layout.Flex 1 ]
@@ -610,7 +610,7 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
        reclaiming the entire bottom-left space for Linked Tasks & Verifications! *)
     let goals_rect, linked_card_rect =
       if
-        Model.work_pipeline_has_linked_card model
+        Pane_layout.work_pipeline_has_linked_card model
         && rect.w >= 96 && left_rect.h >= 14
       then
         let want_h =
@@ -675,7 +675,7 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             (Ops_common.say model
                ~ko:"[Space] 단계 필터 · [S] 정렬 · [/] 검색 · [n] 새 목표"
                ~en:"[Space] Filter · [S] Sort · [/] Search · [n] New");
-        focused = Model.pane_focused model 0;
+        focused = Pane_focus.pane_focused model 0;
       }
     in
     let l_inner = Card.draw ~cache grid ~rect:goals_rect ~theme left_spec in
@@ -781,7 +781,7 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           (Table.draw_virtual grid ~rect:l_inner ~theme
              ~caps:Ops_common.default_caps ~lang:model.lang
              ~scroll:model.work.scroll_offset ?selected:sel_goal_idx
-             ~focused:(Model.pane_focused model 0)
+             ~focused:(Pane_focus.pane_focused model 0)
              ~col_gap:(Layout.table_col_gap bp) ~columns:cols
              ~total_rows:n_goals row_at)
     end;
@@ -812,7 +812,7 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                       ~en:"Selected Goal Detail"))
               with
               focused =
-                Model.detail_pane_focused
+                Pane_focus.detail_pane_focused
                   ~detail_index:(if Rect.is_empty linked_card_rect then 1 else 2)
                   model;
             }
@@ -850,7 +850,7 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                      Ops_common.say model ~ko:"[Enter/z] 확대 · [Space] JSON · [→/Tab] 스크롤"
                        ~en:"[Enter/z] Zoom · [Space] JSON · [→/Tab] Scroll");
               focused =
-                Model.detail_pane_focused
+                Pane_focus.detail_pane_focused
                   ~detail_index:(if Rect.is_empty linked_card_rect then 1 else 2)
                   model;
             }

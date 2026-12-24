@@ -241,7 +241,7 @@ let check_one_resume label cmds =
 let test_the_fixture_resumes_a_keeper_when_the_operator_closes_the_field () =
   let typing = typing_in_the_filter (keepers_screen ()) in
   Alcotest.(check bool) "the filter takes typed keys" true
-    (Model.is_typing_text typing);
+    (Pane_focus.is_typing_text typing);
   let closed, _ = press typing escape in
   Alcotest.(check bool) "Esc closed the filter" false
     closed.nav.filter_focused;
@@ -254,9 +254,9 @@ let test_a_letter_after_the_system_closed_the_field_sends_no_request () =
   let typing = typing_in_the_filter (keepers_screen ()) in
   let closed = closed_by_the_system typing in
   Alcotest.(check bool) "no field takes keys" false
-    (Model.is_text_capture_active closed);
+    (Pane_focus.is_text_capture_active closed);
   Alcotest.(check bool) "[W] would work here" true
-    (Model.is_keeper_lifecycle_surface closed);
+    (Pane_focus.is_keeper_lifecycle_surface closed);
   let after_w, cmds = press closed (char_key ~shift:true "W") in
   Alcotest.(check int) "[W] sent nothing" 0 (List.length (Cmd.flatten cmds));
   Alcotest.(check bool) "the hold is kept for the next key" true
@@ -329,11 +329,11 @@ let server_offline (m : Model.t) =
 let test_a_form_waiting_for_its_reply_takes_no_typed_key () =
   let editing = open_modal () in
   Alcotest.(check bool) "an open form takes typed keys" true
-    (Model.is_typing_text editing);
+    (Pane_focus.is_typing_text editing);
   Alcotest.(check bool) "a submitted form does not" false
-    (Model.is_typing_text (submitted editing));
+    (Pane_focus.is_typing_text (submitted editing));
   Alcotest.(check bool) "a form with no modal behind it does not" false
-    (Model.is_typing_text { editing with inline_modal = None })
+    (Pane_focus.is_typing_text { editing with inline_modal = None })
 
 let test_closing_a_submitted_form_holds_nothing () =
   let closed = server_offline (submitted (open_modal ())) in

@@ -59,13 +59,13 @@ let discord_reply ~(request : Wire_discord_reply.request) ~(workspace : Wire_com
                    owner = workspace && Wire_discord_reply.equal_target target shown)
                  (Discord_reply_store.target_of_form modal.kind) ->
                let fields =
-                 Discord_reply_draft.discord_reply_fields attempt (Model.inline_modal_for modal.kind)
+                 Discord_reply_draft.discord_reply_fields attempt (Modal_form.inline_modal_for modal.kind)
                in
                (* The fields are rebuilt, so the focus goes back to the text. *)
                let modal =
                  { modal with fields; active_field = 0; submitting = false }
                in
-               let modal_edit_cursor = String.length (Model.modal_active_field_value modal) in
+               let modal_edit_cursor = String.length (Modal_form.modal_active_field_value modal) in
                (* A reply refused at its first send gets its files back
                   with its text. *)
                let discord_replies =

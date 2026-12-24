@@ -234,7 +234,7 @@ let skill ~now ~modal_submission_id ~action ~reference result (m : Model.t) =
     owns_form ~modal_submission_id:(Some modal_submission_id) kind m
     && match action, m.inline_modal with
        | `Create, Some modal ->
-           String.equal reference (String.trim (Model.modal_field_value ~key:"package_id" modal))
+           String.equal reference (String.trim (Modal_form.modal_field_value ~key:"package_id" modal))
        | `Save, _ | `Delete, _ -> true
        | `Create, None -> false
   in

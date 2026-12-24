@@ -13,28 +13,28 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
     match m.quit_armed_at with
     | Some armed_at ->
         let elapsed = Clock.Mono.seconds_since now ~since:armed_at in
-        elapsed >= 0.0 && elapsed <= Model.quit_arm_window_s
+        elapsed >= 0.0 && elapsed <= Armed_actions.quit_arm_window_s
     | None -> false
   in
   let is_keeper_stop_key =
-    Model.is_keeper_lifecycle_surface m
-    && (not (Model.is_memory_diff_pin_surface m))
+    Pane_focus.is_keeper_lifecycle_surface m
+    && (not (Pane_focus.is_memory_diff_pin_surface m))
     &&
     match
       Keymap.dispatch
-        ~scope_chain:(Keymap.Screen_context :: Model.focus_scope_chain m)
+        ~scope_chain:(Keymap.Screen_context :: Pane_focus.focus_scope_chain m)
         norm
     with
     | Some act -> Keymap.equal_action act Keymap.Keeper_stop_armed
     | None -> false
   in
   let keeper_stop_arm_active =
-    Model.is_keeper_lifecycle_surface m
+    Pane_focus.is_keeper_lifecycle_surface m
     &&
     match m.keeper_stop_armed with
     | Some (_, armed_at) ->
         let elapsed = Clock.Mono.seconds_since now ~since:armed_at in
-        elapsed >= 0.0 && elapsed < Model.keeper_stop_arm_window_s
+        elapsed >= 0.0 && elapsed < Armed_actions.keeper_stop_arm_window_s
     | None -> false
   in
   let replayed_norm = Keymap.replay_ime_event norm in
@@ -54,7 +54,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
   let on_pk_delete_surface =
     Option.is_none m.nav.overlay
     && Option.is_none (Model.active_inspector m)
-    && (not (Model.sidebar_has_focus m))
+    && (not (Sidebar_layout.sidebar_has_focus m))
     && (not (Drafts.is_focused m.drafts))
     && (not m.nav.filter_focused)
     && Nav.equal_workspace m.nav.workspace Nav.Keepers
@@ -71,12 +71,12 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
   in
   let m =
     if Option.is_some m.quit_armed_at && not is_quit_key then
-      Model.disarm_quit m
+      Armed_actions.disarm_quit m
     else m
   in
   let m =
     if Option.is_some m.keeper_stop_armed && not is_keeper_stop_key then
-      Model.disarm_keeper_stop m
+      Armed_actions.disarm_keeper_stop m
     else m
   in
   let m =
@@ -326,7 +326,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                   | Keymap.Input.Page_down
                   | Keymap.Input.Function _ -> (
                       match
-                        Keymap.dispatch ~scope_chain:(Model.focus_scope_chain m)
+                        Keymap.dispatch ~scope_chain:(Pane_focus.focus_scope_chain m)
                           norm
                       with
                       | Some act -> Update_actions.execute_action ~now m act
@@ -449,13 +449,13 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       Option.map
                         (fun next ->
                           let inline_modal =
-                            Some (Model.modal_update_active_field (fun _ -> next) modal)
+                            Some (Modal_form.modal_update_active_field (fun _ -> next) modal)
                           in
                           ({ m with inline_modal }, []))
                         (cycle_in choices (String.trim value))
                     in
                     let target_ids connector_id =
-                      Model.connector_form_names_scope modal
+                      Modal_form.connector_form_names_scope modal
                       |> Option.fold ~none:[] ~some:(fun scope ->
                              Runtime_connectors_store.connector_target_names ~connector_id ~scope m.runtime
                              |> List.map (fun (name : Wire_runtime.connector_name_mapping) -> name.id))
@@ -475,7 +475,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         in
                         Option.map
                           (fun connector ->
-                            let next = Model.modal_update_active_field (fun _ -> connector) modal in
+                            let next = Modal_form.modal_update_active_field (fun _ -> connector) modal in
                             let previous_ids = target_ids (String.trim value) in
                             let suggested =
                               match target_ids connector with
@@ -495,18 +495,18 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                           (cycle_in ids (String.trim value))
                     | Nav.Connector_form, Some { key = "kind"; value; _ } ->
                         let current =
-                          match Model.connector_form_names_scope modal with
+                          match Modal_form.connector_form_names_scope modal with
                           | Some Wire_runtime.Channel_names -> "channel"
                           | Some Wire_runtime.Server_names -> "server"
                           | Some Wire_runtime.Person_names | None -> value
                         in
                         let choices =
-                          if Model.connector_form_allows_server modal then [ "channel"; "server" ]
+                          if Modal_form.connector_form_allows_server modal then [ "channel"; "server" ]
                           else [ "channel" ]
                         in
                         set_from_choices choices current
                     | Nav.Connector_form, Some { key = "channel"; value; _ } ->
-                        let choices = target_ids (Model.modal_field_value ~key:"connector" modal) in
+                        let choices = target_ids (Modal_form.modal_field_value ~key:"connector" modal) in
                         if is_picker_id choices value then set_from_choices choices value
                         else None
                     | Nav.Task_transition_form _, Some { key = "task_action"; value; _ } -> (
@@ -517,7 +517,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         with
                         | Some next_act ->
                             let next_modal =
-                              Model.modal_update_active_field
+                              Modal_form.modal_update_active_field
                                 (fun _ -> next_act)
                                 modal
                             in
@@ -535,7 +535,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         with
                         | Some next_mk ->
                             let next_modal =
-                              Model.modal_update_active_field
+                              Modal_form.modal_update_active_field
                                 (fun _ -> next_mk)
                                 modal
                             in
@@ -549,7 +549,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         with
                         | Some next_op ->
                             let next_modal =
-                              Model.modal_update_active_field
+                              Modal_form.modal_update_active_field
                                 (fun _ -> next_op)
                                 modal
                             in
@@ -560,7 +560,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         match cycle_in action_names (String.trim value) with
                         | Some next_act ->
                             let next_modal =
-                              Model.modal_update_active_field
+                              Modal_form.modal_update_active_field
                                 (fun _ -> next_act)
                                 modal
                             in
@@ -575,7 +575,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                             with
                             | Some next_delivery ->
                                 let next_modal =
-                                  Model.modal_update_active_field
+                                  Modal_form.modal_update_active_field
                                     (fun _ -> next_delivery)
                                     modal
                                 in
@@ -622,7 +622,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         match cycle_in runtimes (String.trim value) with
                         | Some next_rt ->
                             let next_modal =
-                              Model.modal_update_active_field
+                              Modal_form.modal_update_active_field
                                 (fun _ -> next_rt)
                                 modal
                             in
@@ -685,7 +685,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                     let cursor =
                       match m_out.Model.inline_modal with
                       | Some mdl ->
-                          String.length (Model.modal_active_field_value mdl)
+                          String.length (Modal_form.modal_active_field_value mdl)
                       | None -> 0
                     in
                     ( { m_out with nav = { m_out.nav with modal_edit_cursor = cursor } }
@@ -695,7 +695,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                   let insert_newline () =
                     match List.nth_opt modal.fields modal.active_field with
                     | Some field
-                      when editable && Model.modal_field_multiline field ->
+                      when editable && Modal_form.modal_field_multiline field ->
                         edit_field (Insert "\n")
                     | Some _ | None -> (m, [])
                   in
@@ -739,19 +739,19 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                           in
                           let source_id =
                             String.trim
-                              (Model.modal_field_value ~key:"source_id" modal)
+                              (Modal_form.modal_field_value ~key:"source_id" modal)
                           in
                           let package_id =
                             String.trim
-                              (Model.modal_field_value ~key:"package_id" modal)
+                              (Modal_form.modal_field_value ~key:"package_id" modal)
                           in
                           let kind_raw =
                             String.lowercase_ascii
                               (String.trim
-                                 (Model.modal_field_value ~key:"kind" modal))
+                                 (Modal_form.modal_field_value ~key:"kind" modal))
                           in
                           let source_text =
-                            Model.modal_field_raw_value ~key:"source_text" modal
+                            Modal_form.modal_field_raw_value ~key:"source_text" modal
                           in
                           let kind_res =
                             match kind_raw with
@@ -826,9 +826,9 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       Discord_reply_draft.remove_from_discord_reply ~now m modal
                   | Keymap.Input.Tab when editable ->
                       let delta = if norm.mods.shift then -1 else 1 in
-                      let next_modal = Model.modal_cycle_field ~delta modal in
+                      let next_modal = Modal_form.modal_cycle_field ~delta modal in
                       let modal_edit_cursor =
-                        String.length (Model.modal_active_field_value next_modal)
+                        String.length (Modal_form.modal_active_field_value next_modal)
                       in
                       ( {
                           m with
@@ -901,7 +901,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       | None -> (
                           match
                             Keymap.dispatch
-                              ~scope_chain:(Model.focus_scope_chain m) norm
+                              ~scope_chain:(Pane_focus.focus_scope_chain m) norm
                           with
                           | Some act -> Update_actions.execute_action ~now m act
                           | None -> (m, [])))))
@@ -933,7 +933,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                   | Keymap.Input.Insert
                   | Keymap.Input.Function _ -> (
                       match
-                        Keymap.dispatch ~scope_chain:(Model.focus_scope_chain m)
+                        Keymap.dispatch ~scope_chain:(Pane_focus.focus_scope_chain m)
                           norm
                       with
                       | Some act when Update_key_settings.settings_edit_allows_global_action act ->
@@ -949,7 +949,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
               | Some res -> res
               | None -> (
                   match
-                    Keymap.dispatch ~scope_chain:(Model.focus_scope_chain m)
+                    Keymap.dispatch ~scope_chain:(Pane_focus.focus_scope_chain m)
                       norm
                   with
                   | Some act -> Update_key_settings.guard_settings_dirty_leave ~now m act
@@ -959,7 +959,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
               | Some res -> res
               | None -> (
                   match
-                    Keymap.dispatch ~scope_chain:(Model.focus_scope_chain m)
+                    Keymap.dispatch ~scope_chain:(Pane_focus.focus_scope_chain m)
                       norm
                   with
                   | Some act -> Update_actions.execute_action ~now m act
@@ -982,7 +982,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
               | Some res -> res
               | None -> (
                   match
-                    Keymap.dispatch ~scope_chain:(Model.focus_scope_chain m)
+                    Keymap.dispatch ~scope_chain:(Pane_focus.focus_scope_chain m)
                       norm
                   with
                   | Some act -> Update_actions.execute_action ~now m act
@@ -992,7 +992,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
               | Some res -> res
               | None -> (
                   match
-                    Keymap.dispatch ~scope_chain:(Model.focus_scope_chain m)
+                    Keymap.dispatch ~scope_chain:(Pane_focus.focus_scope_chain m)
                       norm
                   with
                   | Some act -> Update_actions.execute_action ~now m act
@@ -1002,7 +1002,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
               | Some res -> res
               | None -> (
                   match
-                    Keymap.dispatch ~scope_chain:(Model.focus_scope_chain m)
+                    Keymap.dispatch ~scope_chain:(Pane_focus.focus_scope_chain m)
                       norm
                   with
                   | Some act -> Update_actions.execute_action ~now m act
@@ -1012,7 +1012,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
               | Some res -> res
               | None -> (
                   match
-                    Keymap.dispatch ~scope_chain:(Model.focus_scope_chain m)
+                    Keymap.dispatch ~scope_chain:(Pane_focus.focus_scope_chain m)
                       norm
                   with
                   | Some act -> Update_actions.execute_action ~now m act
@@ -1022,7 +1022,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
               | Some res -> res
               | None -> (
                   match
-                    Keymap.dispatch ~scope_chain:(Model.focus_scope_chain m)
+                    Keymap.dispatch ~scope_chain:(Pane_focus.focus_scope_chain m)
                       norm
                   with
                   | Some act -> Update_actions.execute_action ~now m act
@@ -1093,13 +1093,13 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
               | Some res -> res
               | None ->
                   let pre_dispatch =
-                    if Model.sidebar_has_focus m then None
-                    else if Model.personal_memory_confirming m then
+                    if Sidebar_layout.sidebar_has_focus m then None
+                    else if Pane_focus.personal_memory_confirming m then
                       Some (Update_key_personal_memory.dispatch_personal_memory_reason_key ~now m norm)
-                    else if Model.models_takes_keys m then
+                    else if Pane_focus.models_takes_keys m then
                       Update_models.press norm m
                     else if
-                      Model.is_keeper_config_active m
+                      Pane_focus.is_keeper_config_active m
                       && not (Drafts.is_focused m.drafts)
                     then Update_key_keeper_config.dispatch_keeper_config_key ~now m norm
                     else if
@@ -1161,9 +1161,9 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                           match Model.active_inspector m, replayed.key with
                           | None, Keymap.Input.Char "J"
                             when Update_key_text.is_printable_key replayed
-                                 && Model.is_work_goal_zoomed m
+                                 && Pane_layout.is_work_goal_zoomed m
                                  && Option.is_none
-                                      (Model.fast_approval_strip_item m) -> (
+                                      (Fast_approval_strip.fast_approval_strip_item m) -> (
                               match Work_store.selected_goal m.work with
                               | Some g
                                 when Work_scroll_limits.goal_dive_measure_max_scroll
@@ -1176,7 +1176,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                               | Some _ | None -> None)
                           | None, Keymap.Input.Char "K"
                             when Update_key_text.is_printable_key replayed
-                                 && Model.is_work_goal_zoomed m -> (
+                                 && Pane_layout.is_work_goal_zoomed m -> (
                               match Work_store.selected_goal m.work with
                               | Some g
                                 when Work_scroll_limits.goal_dive_measure_max_scroll
@@ -1190,7 +1190,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                           | None, Keymap.Input.Down
                             when replayed.mods.shift && (not replayed.mods.ctrl)
                                  && (not replayed.mods.alt)
-                                 && Model.is_work_goal_zoomed m -> (
+                                 && Pane_layout.is_work_goal_zoomed m -> (
                               match Work_store.selected_goal m.work with
                               | Some g ->
                                   Some
@@ -1201,7 +1201,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                           | None, Keymap.Input.Up
                             when replayed.mods.shift && (not replayed.mods.ctrl)
                                  && (not replayed.mods.alt)
-                                 && Model.is_work_goal_zoomed m -> (
+                                 && Pane_layout.is_work_goal_zoomed m -> (
                               match Work_store.selected_goal m.work with
                               | Some g ->
                                   Some
@@ -1216,10 +1216,10 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                  && Nav.equal_knowledge_tab
                                       m.knowledge.active_tab
                                       Nav.Knowledge_artifacts
-                                 && Option.is_some (Model.focused_artifact m) ->
+                                 && Option.is_some (Pane_focus.focused_artifact m) ->
                               Some
                                 (Nav_open.open_overlay
-                                   (Model.close_image_inspector m)
+                                   (Image_inspector_model.close_image_inspector m)
                                    (Nav.System_gate Nav.Media_viewer))
                           | None, Keymap.Input.Char "M"
                             when Update_key_text.is_printable_key replayed
@@ -1246,7 +1246,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                     , [] )
                               | _ ->
                                   let m1 =
-                                    Model.open_image_inspector
+                                    Image_inspector_model.open_image_inspector
                                       ~read:(Cmd.read_of_inspector_image ~epoch:m.epoch ~now)
                                       ~images:imgs m
                                   in
@@ -1257,7 +1257,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                   let fetch_cmds =
                                     match
                                       Option.bind m2.image_inspector
-                                        Model.current_inspected_image
+                                        Image_inspector_model.current_inspected_image
                                     with
                                     | Some img ->
                                         [
@@ -1310,7 +1310,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                     , [] )
                               | _ ->
                                   let m1 =
-                                    Model.open_image_inspector
+                                    Image_inspector_model.open_image_inspector
                                       ~read:(Cmd.read_of_inspector_image ~epoch:m.epoch ~now)
                                       ~images:board_imgs m
                                   in
@@ -1321,7 +1321,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                   let fetch_cmds =
                                     match
                                       Option.bind m2.image_inspector
-                                        Model.current_inspected_image
+                                        Image_inspector_model.current_inspected_image
                                     with
                                     | Some img ->
                                         [
@@ -1337,7 +1337,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                   Some (m2, nav_cmds @ fetch_cmds))
                           | (Some _ | None), Keymap.Input.Char "D"
                             when Update_key_text.is_printable_key replayed
-                                 && Model.is_memory_diff_pin_surface m ->
+                                 && Pane_focus.is_memory_diff_pin_surface m ->
                               Some (Memory_diagram_open.pin_memory_diff_range m)
                           | ( ( Some _
                               | None )
@@ -1373,7 +1373,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         if
                           Drafts.is_focused m.drafts
                           || m.nav.filter_focused
-                          || Model.sidebar_has_focus m
+                          || Sidebar_layout.sidebar_has_focus m
                           || Option.is_some m.nav.overlay
                         then None
                         else
@@ -1460,7 +1460,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                 Some Keymap.Toggle_memory_scope
                             | Some "Y"
                               when Option.is_none
-                                     (Model.fast_approval_strip_item m)
+                                     (Fast_approval_strip.fast_approval_strip_item m)
                                    && Option.is_none (Model.active_inspector m)
                                    && Nav.equal_workspace m.nav.workspace
                                         Nav.Knowledge
@@ -1469,7 +1469,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                         Nav.Knowledge_artifacts ->
                                 Some Keymap.Copy_public_url
                             | Some "N"
-                              when Model.is_artifact_dive_search_active m ->
+                              when Pane_focus.is_artifact_dive_search_active m ->
                                 Some Keymap.Search_prev_match
                             | Some "p"
                               when Option.is_none (Model.active_inspector m)
@@ -1521,10 +1521,10 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                    && Nav.equal_runtime_tab m.runtime.active_tab
                                         Nav.Runtime_addons_browser ->
                                 Some Keymap.Refresh_browser_tabs
-                            | Some "W" when Model.is_keeper_lifecycle_surface m
+                            | Some "W" when Pane_focus.is_keeper_lifecycle_surface m
                               ->
                                 Some Keymap.Keeper_wake_or_online
-                            | Some "D" when Model.is_keeper_lifecycle_surface m
+                            | Some "D" when Pane_focus.is_keeper_lifecycle_surface m
                               ->
                                 Some Keymap.Keeper_stop_armed
                             | Some _ | None -> None
@@ -1625,7 +1625,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                     in
                     match Update_key_hotkeys.dispatch_keymap_on_screen m norm with
                     | Some act ->
-                        if Model.sidebar_has_focus m then
+                        if Sidebar_layout.sidebar_has_focus m then
                           match sidebar_action_gate act with
                           | `Allow -> Update_actions.execute_action ~now m act
                           | `Move_right -> Update_nav_move.apply_move m Keymap.Right

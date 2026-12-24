@@ -64,7 +64,7 @@ let draw ~(model : Model.t) ~cache
   in
   let right_inner =
     Card.draw ~cache grid ~rect:right_rect ~theme
-      (H.card_spec ~focused:(Model.pane_focused model 1)
+      (H.card_spec ~focused:(Pane_focus.pane_focused model 1)
          ~subtitle:right_focus_tag
          ~badge:
            (H.make_badge ~glyph:Glyph.Live_idle ~tone:Theme.Status_historical
@@ -202,7 +202,7 @@ let draw ~(model : Model.t) ~cache
            Text_util.clamp_index (List.length clients) rt.browser_client_selected_index
          in
          let clients_focused =
-           Model.pane_focused model 1
+           Pane_focus.pane_focused model 1
            && match rt.browser_right_focus with `Clients -> true | `Tabs -> false
          in
          ignore
@@ -389,7 +389,7 @@ let draw ~(model : Model.t) ~cache
                     Text_util.clamp_index (List.length tabs) rt.browser_tab_selected_index
                   in
                   let tabs_focused =
-                    Model.pane_focused model 1
+                    Pane_focus.pane_focused model 1
                     && match rt.browser_right_focus with
                        | `Tabs -> true
                        | `Clients -> false

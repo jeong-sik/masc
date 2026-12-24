@@ -402,8 +402,8 @@ let lane_addon_declaration ~now ~source_path
            what is being typed. *)
         if
           Option.is_some m.nav.overlay
-          || Model.personal_memory_confirming m
-          || Model.models_types_text m
+          || Pane_focus.personal_memory_confirming m
+          || Pane_focus.models_types_text m
         then ({ m with runtime }, [])
         else
           let modal_kind =
@@ -414,7 +414,7 @@ let lane_addon_declaration ~now ~source_path
                 expected_source_revision = Some doc.source_revision;
               }
           in
-          let base_modal = Model.inline_modal_for modal_kind in
+          let base_modal = Modal_form.inline_modal_for modal_kind in
           let fields =
             List.map
               (fun (f : Model.modal_form_field) ->

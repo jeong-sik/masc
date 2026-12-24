@@ -30,7 +30,7 @@ let apply_operator_note_read ~now ~keeper ~modal_prefill_id ~requested_at result
   let finish_prefill ~text ~error (m : Model.t) =
     match m.inline_modal with
     | Some modal when owns_prefill ->
-        let modal = Model.modal_update_active_field (fun _ -> text) modal in
+        let modal = Modal_form.modal_update_active_field (fun _ -> text) modal in
         { m with
           nav = { m.nav with modal_edit_cursor = String.length text };
           inline_modal = Some { modal with error } }

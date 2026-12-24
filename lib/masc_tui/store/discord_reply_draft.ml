@@ -108,7 +108,7 @@ let remove_from_discord_reply ~now (m : Model.t)
           m.discord_replies
       with
       | Some (discord_replies, body) ->
-          let fresh = Model.inline_modal_for modal.kind in
+          let fresh = Modal_form.inline_modal_for modal.kind in
           let modal =
             match body with
             | None -> fresh
@@ -118,7 +118,7 @@ let remove_from_discord_reply ~now (m : Model.t)
                 }
           in
           let modal_edit_cursor =
-            String.length (Model.modal_active_field_value modal)
+            String.length (Modal_form.modal_active_field_value modal)
           in
           ( { m with
               discord_replies

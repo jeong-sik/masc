@@ -98,7 +98,7 @@ let compute_layout ~(model : Model.t) ~cols ~rows =
           let max_h = Int.max 2 (Int.min 6 (rows / 4)) in
           Composer.desired_height ~breakpoint ~max_height:max_h comp_state
     in
-    let has_approval = Option.is_some (Model.fast_approval_strip_item model) in
+    let has_approval = Option.is_some (Fast_approval_strip.fast_approval_strip_item model) in
     let avail_after_top_footer = Int.max 0 (rows - top_h - footer.h) in
     let comp_h = Int.min comp_h (Int.max 0 (avail_after_top_footer - 3)) in
     let approval_h =
@@ -131,9 +131,9 @@ let compute_layout ~(model : Model.t) ~cols ~rows =
       Layout.inset_body breakpoint (Rect.make ~x:0 ~y:top_h ~w:cols ~h:body_h)
     in
     let sidebar, sidebar_is_drawer, body =
-      let sw = Model.effective_sidebar_width sized_model in
-      if Model.sidebar_docked sized_model && full_body.w >= sw + 20 then
-        let gap = Model.sidebar_gap in
+      let sw = Sidebar_layout.effective_sidebar_width sized_model in
+      if Sidebar_layout.sidebar_docked sized_model && full_body.w >= sw + 20 then
+        let gap = Sidebar_layout.sidebar_gap in
         let sb_rect =
           Rect.make ~x:full_body.x ~y:full_body.y ~w:sw ~h:full_body.h
         in
@@ -143,7 +143,7 @@ let compute_layout ~(model : Model.t) ~cols ~rows =
             ~h:full_body.h
         in
         (Some sb_rect, false, b_rect)
-      else if Model.sidebar_drawer_open sized_model && full_body.w >= 20 then
+      else if Sidebar_layout.sidebar_drawer_open sized_model && full_body.w >= 20 then
         let dw = Int.min (sw + 2) (Int.max 18 (cols - 4)) in
         let dx = Layout.outer_margin breakpoint in
         let sb_rect = Rect.make ~x:dx ~y:top_h ~w:dw ~h:body_h in
@@ -244,11 +244,11 @@ let render_top_rail grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
     (* Left side: 1-cell side margin + clickable [b] Menu toggle + Brand (Wide/Std) + 6 Workspace Tabs *)
     let x = ref (rect.x + 1) in
     if not is_micro then begin
-      let sb_focused = model.terminal_focused && Model.sidebar_has_focus model in
+      let sb_focused = model.terminal_focused && Sidebar_layout.sidebar_has_focus model in
       let menu_st =
         if sb_focused then
           Typography.accent ~bg:pill_bg ~bold:true theme
-        else if Model.sidebar_visible model then
+        else if Sidebar_layout.sidebar_visible model then
           Typography.accent ~bg theme
         else Typography.structure ~bg theme
       in
@@ -256,7 +256,7 @@ let render_top_rail grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
         if sb_focused then
           Glyph.to_utf8 Glyph.Focus_caret ^ "b"
         else if
-          Nav.equal_focus_scope (Model.active_focus_scope model)
+          Nav.equal_focus_scope (Pane_focus.active_focus_scope model)
             Nav.Ask_choice_focused
         then "[^B]"
         else "[b]"
@@ -727,8 +727,8 @@ let compact_infra_tab_label ~(lang : Say.lang) ~compact tab =
     | Nav.Infra_activity_logs -> Say.resolve lang (Say.make ~ko:"활동·로그" ~en:"Logs")
 
 let active_filter_text (m : Model.t) =
-  if Model.is_keeper_config_active m then m.config.search_query
-  else if Model.is_artifact_doc_search_active m then
+  if Pane_focus.is_keeper_config_active m then m.config.search_query
+  else if Pane_focus.is_artifact_doc_search_active m then
     m.knowledge.artifact_search_query
   else
     match m.nav.workspace with
@@ -760,7 +760,7 @@ let render_sub_tab_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
       model.nav.filter_focused || not (String.equal filter_q "")
     in
     let keeper_focus_context =
-      (not (Model.is_keeper_config_active model))
+      (not (Pane_focus.is_keeper_config_active model))
       && Option.is_none model.nav.overlay
       && Option.is_none (Model.active_inspector model)
       && Nav.equal_workspace model.nav.workspace Nav.Keepers
@@ -771,7 +771,7 @@ let render_sub_tab_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
       keeper_focus_context
       && not filter_active
       && not (Drafts.is_focused model.drafts)
-      && not (Model.sidebar_has_focus model)
+      && not (Sidebar_layout.sidebar_has_focus model)
     in
     let right_text, right_style =
       if model.nav.filter_focused then
@@ -799,7 +799,7 @@ let render_sub_tab_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
       else if Model.is_zoomed_active model then
         let txt =
           if compact then "[z/Esc]"
-          else if Model.is_keeper_config_active model then
+          else if Pane_focus.is_keeper_config_active model then
             Say.resolve lang
               (Say.make ~ko:"[z/Esc] 확대 해제  [←→] 값"
                  ~en:"[z/Esc] Unzoom  [←→] Cycle")
@@ -822,7 +822,7 @@ let render_sub_tab_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
       then
         let txt =
           if compact then "[Tab]"
-          else if Model.is_keeper_config_active model then
+          else if Pane_focus.is_keeper_config_active model then
             Say.resolve lang
               (Say.make ~ko:"[Tab] 목록  [←→] 값"
                  ~en:"[Tab] Fleet  [←→] Cycle")
@@ -832,7 +832,7 @@ let render_sub_tab_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
                  ~en:"[←→] Panes")
         in
         (txt, whisper_style)
-      else if Model.is_keeper_config_active model then
+      else if Pane_focus.is_keeper_config_active model then
         let txt =
           if compact then ""
           else
@@ -1135,7 +1135,7 @@ let render_sub_tab_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
 
 let render_approval_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) =
-  match Model.fast_approval_strip_item model with
+  match Fast_approval_strip.fast_approval_strip_item model with
   | None -> ()
   | Some entry ->
       if Rect.is_empty rect then ()
@@ -1156,7 +1156,7 @@ let render_approval_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
           ~y:rect.y ~h:1 ~theme;
         let lang = model.lang in
         let deny_key =
-          if Model.is_artifact_dive_search_active model then "[Alt+N]"
+          if Pane_focus.is_artifact_dive_search_active model then "[Alt+N]"
           else "[N]"
         in
         let full_allow, full_deny, full_dive =
@@ -1363,7 +1363,7 @@ let footer_right_status_hint ~(model : Model.t) =
     | Some Nav.Ask_answer -> (
         match model.ask_modal with
         | Some md -> (
-            let live = Model.ask_live_status model md.ask.ask_id in
+            let live = Ask_modal_draft.ask_live_status model md.ask.ask_id in
             match live with
             | Model.Ask_live_closed ->
                 Say.resolve lang
@@ -1429,25 +1429,25 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
       let caret = Glyph.to_utf8 Glyph.Focus_caret in
       let focus_txt =
         if compact then
-          let n_panes = Model.focusable_pane_count model in
+          let n_panes = Pane_layout.focusable_pane_count model in
           if
             Option.is_none model.nav.overlay
             && (not model.nav.filter_focused)
             && (not (Drafts.is_focused model.drafts))
-            && (not (Model.sidebar_has_focus model))
+            && (not (Sidebar_layout.sidebar_has_focus model))
             && n_panes > 1
           then
             let idx = Int.min n_panes (Int.max 1 (model.nav.pane_index + 1)) in
             Printf.sprintf "%s%d/%d" caret idx n_panes
           else
             let focus_raw =
-              Say.resolve model.lang (Model.active_focus_label model)
+              Say.resolve model.lang (Pane_focus.active_focus_label model)
             in
             Printf.sprintf "%s%s" caret
               (Grapheme.truncate_to_width ~max_width:10 focus_raw)
         else
           let focus_raw =
-            Say.resolve model.lang (Model.active_focus_label model)
+            Say.resolve model.lang (Pane_focus.active_focus_label model)
           in
           " " ^ caret ^ " "
           ^ Grapheme.truncate_to_width ~max_width:24 focus_raw ^ " "
@@ -1497,7 +1497,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
       end;
     let hints_right_limit = Int.max !x (right_edge - right_hint_reserve) in
     let remaining_w = Int.max 0 (hints_right_limit - !x) in
-    let scope_chain = Model.focus_scope_chain model in
+    let scope_chain = Pane_focus.focus_scope_chain model in
     let max_pairs = if compact || Option.is_none model.nav.overlay then 6 else 14 in
     let pair_gap = if compact && rect.w < 84 then 1 else 2 in
     let candidates =
@@ -1623,7 +1623,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
             | Nav.Help
             | Nav.System_gate (Nav.Micro_viewport | Nav.Media_viewer) )
         | None )
-        when Model.sidebar_has_focus model ->
+        when Sidebar_layout.sidebar_has_focus model ->
         [
           mk "↑↓" "화면 이동" "Navigate" (Keymap.Move Keymap.Down);
           mk "Enter" "본문 진입" "Open" Keymap.Confirm_selected;
@@ -1633,7 +1633,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
         ]
       (* What is open over the Models list takes every key and names its own. *)
       | None
-        when Model.models_takes_keys model
+        when Pane_focus.models_takes_keys model
              && Option.is_some model.runtime.models.panel ->
           []
       | Some
@@ -1652,7 +1652,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
         in
         let body_focus_panes =
           match model.nav.overlay with
-          | None -> Model.focusable_pane_count model
+          | None -> Pane_layout.focusable_pane_count model
           | Some _ -> 1
         in
         let show_tab_hint =
@@ -1680,8 +1680,8 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                           false)
               | None -> false)
           | None ->
-              (body_focus_panes > 1 || Model.sidebar_visible model)
-              && not (Model.models_takes_keys model)
+              (body_focus_panes > 1 || Sidebar_layout.sidebar_visible model)
+              && not (Pane_focus.models_takes_keys model)
         in
         let show_overlay_confirm_hint =
           match model.nav.overlay with
@@ -1695,8 +1695,8 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
               match model.ask_modal with
               | Some md ->
                   (not md.submitting)
-                  && Model.equal_ask_live_status
-                       (Model.ask_live_status model md.ask.ask_id)
+                  && Ask_modal_draft.equal_ask_live_status
+                       (Ask_modal_draft.ask_live_status model md.ask.ask_id)
                        Model.Ask_live_open
               | None -> false)
           | Some
@@ -1709,13 +1709,13 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
         in
         let slash_routes_to_cmd =
           Option.is_none model.nav.overlay
-          && (not (Model.is_keeper_config_active model))
+          && (not (Pane_focus.is_keeper_config_active model))
           &&
           match Model.active_inspector model with
           | Some _ -> true
           | None ->
               Nav.equal_workspace model.nav.workspace Nav.Pulse
-              || Model.models_in_front model
+              || Pane_focus.models_in_front model
               || Model.is_in_keeper_chat model
               || (Nav.equal_workspace model.nav.workspace Nav.Keepers
                   && Model.is_zoomed_active model)
@@ -1729,7 +1729,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
           | Some (Nav.Account | Nav.Inline_action _ | Nav.Help | Nav.Incidents | Nav.System_gate _) ->
               None
           | None ->
-              if body_focus_panes <= 1 && Model.sidebar_visible model
+              if body_focus_panes <= 1 && Sidebar_layout.sidebar_visible model
               then Some ("메뉴", "Menu")
               else None
         in
@@ -1743,7 +1743,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
         in
         let approval_strip_shown =
           Option.is_none model.nav.overlay
-          && Option.is_some (Model.fast_approval_strip_item model)
+          && Option.is_some (Fast_approval_strip.fast_approval_strip_item model)
         in
         let show_sub_tab_hint =
           match model.nav.overlay with
@@ -1777,10 +1777,10 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
           || Option.is_some (Model.active_inspector model)
           || Drafts.is_focused model.drafts
           || model.nav.filter_focused
-          || Model.sidebar_has_focus model
-          || Model.sidebar_drawer_open model
+          || Sidebar_layout.sidebar_has_focus model
+          || Sidebar_layout.sidebar_drawer_open model
           || Model.is_zoomed_active model
-          || (Model.is_board_detail_active model
+          || (Pane_focus.is_board_detail_active model
               &&
               match model.knowledge.thread_view with
               | Knowledge_state.Thread_comments -> true
@@ -1795,7 +1795,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                            Nav.Keeper_memory)))
           || (model.infra.show_raw_json
               && Option.is_none (Model.active_inspector model)
-              && Model.detail_visible model
+              && Pane_layout.detail_visible model
               && ((Nav.equal_workspace model.nav.workspace Nav.Work
                    && (Nav.equal_work_tab model.work.active_tab Nav.Work_pipeline
                        || Nav.equal_work_tab model.work.active_tab Nav.Work_tasks))
@@ -1805,10 +1805,10 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
           || model.nav.workspace_return_stack <> []
           || not (String.equal (String.trim (active_filter_text model)) "")
           || Option.is_some (Memory_diagram.active_diagram model)
-          || Model.has_active_memory_reading model
+          || Pane_layout.has_active_memory_reading model
           || Option.is_some model.knowledge.armed_vote
           || Option.is_some model.keeper_stop_armed
-          || Model.asks_to_restore_preset model
+          || Pane_focus.asks_to_restore_preset model
           || Option.is_some model.personal_keepers.delete_armed_conv_id
           || Option.is_some model.quit_armed_at
           || Option.is_some model.knowledge.pending_wiki_edit_slug
@@ -1823,8 +1823,8 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
               && Nav.equal_runtime_tab model.runtime.active_tab
                    Nav.Runtime_addons_browser
               && model.runtime.addon_catalog_mode)
-          || Model.is_keeper_config_active model
-          || Option.is_some (Model.personal_memory_focused model)
+          || Pane_focus.is_keeper_config_active model
+          || Option.is_some (Pane_focus.personal_memory_focused model)
           || (Nav.equal_workspace model.nav.workspace Nav.Work
               && Nav.equal_work_tab model.work.active_tab Nav.Work_tasks
               && not
@@ -2037,7 +2037,7 @@ let render_too_small_guard grid ~(rect : Rect.t) ~(theme : Theme.t)
   in
   let line2, line2_st =
     if Option.is_some model.quit_armed_at then
-      (Say.resolve lang Model.quit_arm_toast_message, attn_st)
+      (Say.resolve lang Armed_actions.quit_arm_toast_message, attn_st)
     else if
       Drafts.has_non_empty_draft model.drafts
       || Drafts.other_keepers_draft_count model.drafts > 0
@@ -2257,7 +2257,7 @@ let cached_sidebar_rows_of_list visual_rows =
   Array.of_list
     (List.map
        (function
-         | Model.Sidebar_section sec ->
+         | Sidebar_layout.Sidebar_section sec ->
              let lbl = Nav.menu_section_label sec in
              let sc_opt = Nav.menu_section_shortcut sec in
              let sc_w =
@@ -2274,7 +2274,7 @@ let cached_sidebar_rows_of_list visual_rows =
                  sc_opt;
                  sc_w;
                }
-         | Model.Sidebar_item { index; item } ->
+         | Sidebar_layout.Sidebar_item { index; item } ->
              let sc_w =
                match item.shortcut with
                | None -> 0
@@ -2284,14 +2284,14 @@ let cached_sidebar_rows_of_list visual_rows =
        visual_rows)
 
 let cached_sidebar_rows_arr =
-  cached_sidebar_rows_of_list Model.sidebar_visual_rows
+  cached_sidebar_rows_of_list Sidebar_layout.sidebar_visual_rows
 
 let render_sidebar grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) ~elevated =
   if Rect.is_empty rect then ()
   else
     let lang = model.lang in
-    let logical_focused = Model.sidebar_has_focus model in
+    let logical_focused = Sidebar_layout.sidebar_has_focus model in
     let focused = model.terminal_focused && logical_focused in
     let title = Say.resolve lang (Say.make ~ko:"메뉴" ~en:"Menu") in
     let hotkey =
@@ -2311,7 +2311,7 @@ let render_sidebar grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     else
       let bg_rgb = if elevated then theme.surface_2 else theme.surface_1 in
       let bg = Color.of_rgb bg_rgb in
-      let active_target = Model.active_menu_target model in
+      let active_target = Sidebar_layout.active_menu_target model in
       let effective_cursor =
         if logical_focused then model.nav.sidebar_cursor
         else Nav.menu_item_index active_target
@@ -2322,18 +2322,18 @@ let render_sidebar grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       in
       let vis_rows_list, rows =
         match model.nav.collapsed_sidebar_sections with
-        | [] -> (Model.sidebar_visual_rows, cached_sidebar_rows_arr)
+        | [] -> (Sidebar_layout.sidebar_visual_rows, cached_sidebar_rows_arr)
         | collapsed ->
-            let vr = Model.sidebar_visual_rows_for ~collapsed in
+            let vr = Sidebar_layout.sidebar_visual_rows_for ~collapsed in
             (vr, cached_sidebar_rows_of_list vr)
       in
       let total = Array.length rows in
       let start =
-        Model.sidebar_viewport_start_for ~rows:vis_rows_list ~inner_h:inner.h
+        Sidebar_layout.sidebar_viewport_start_for ~rows:vis_rows_list ~inner_h:inner.h
           ~scroll:model.nav.sidebar_scroll ~cursor:effective_cursor
       in
       let data_rows =
-        Model.sidebar_visible_data_rows_for ~rows:vis_rows_list ~inner_h:inner.h
+        Sidebar_layout.sidebar_visible_data_rows_for ~rows:vis_rows_list ~inner_h:inner.h
           ~start
       in
       let attn_n = Attention.count model.attention in
@@ -2350,7 +2350,7 @@ let render_sidebar grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           let row_r = Rect.make ~x:inner.x ~y:py ~w:inner.w ~h:1 in
           match Array.unsafe_get rows row_idx with
           | Cached_section { sec; item_count; ko_upper; en_upper; sc_opt; sc_w } ->
-              let is_collapsed = Model.is_sidebar_section_collapsed sec model in
+              let is_collapsed = Sidebar_layout.is_sidebar_section_collapsed sec model in
               let is_collapsed_cursor =
                 is_collapsed
                 && Option.equal Nav.equal_menu_section cursor_section (Some sec)
@@ -2530,7 +2530,7 @@ let render_sidebar grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
              ~x:(Rect.right inner - 1) ~y:inner.y
              ~style:(Typography.whisper ~bg ~italic:false theme)
              "▲");
-      if Model.sidebar_has_below_overflow_for ~rows:vis_rows_list ~inner_h:inner.h ~start then begin
+      if Sidebar_layout.sidebar_has_below_overflow_for ~rows:vis_rows_list ~inner_h:inner.h ~start then begin
         let hidden_n =
           let count = ref 0 in
           for idx = start + data_rows to total - 1 do
@@ -2541,7 +2541,7 @@ let render_sidebar grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           Int.max 1 !count
         in
         let hidden_secs =
-          Model.sidebar_hidden_below_sections_for ~rows:vis_rows_list ~inner_h:inner.h ~start
+          Sidebar_layout.sidebar_hidden_below_sections_for ~rows:vis_rows_list ~inner_h:inner.h ~start
           |> List.map (fun sec -> Say.resolve lang (Nav.menu_section_label sec))
         in
         let sec_hint =
@@ -2673,7 +2673,7 @@ let render_frame ~(model : Model.t) ~cache ~render_body ~render_overlay grid =
     else ();
     render_footer grid ~rect:layout.footer ~theme ~model
       ~breakpoint:layout.breakpoint ~composer_folded:layout.composer_folded;
-    (match Model.mouse_selection_rect model with
+    (match Mouse_selection.mouse_selection_rect model with
     | Some rect ->
         Selection.paint grid ~rect
           ~fg:(Color.of_rgb theme.selection_fg)

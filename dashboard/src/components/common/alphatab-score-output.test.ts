@@ -99,8 +99,8 @@ function player(bytes: Uint8Array) {
 
 describe('WebAudioSynthOutput', () => {
   beforeEach(() => {
+    vi.stubGlobal('AudioContext', Speakers)
     vi.stubGlobal('window', {
-      AudioContext: Speakers,
       setInterval: (pump: () => void) => { Speakers.opened.pump = pump; return 1 },
       clearInterval: () => { Speakers.opened.pump = () => {} },
     })

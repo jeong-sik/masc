@@ -28,13 +28,7 @@
  */
 
 import { html } from '../../lib/html'
-import {
-  useEffect,
-  useRef,
-  useState,
-  type MouseEvent as ReactMouseEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
-} from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { BoardTypedMedia } from '../../api/board'
 import { buildAttachmentAuthHeaders } from '../../api/attachments'
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
@@ -42,74 +36,10 @@ import { parseYoutubeUrl } from '../../lib/keeper-media'
 import { MusicOpenButton } from '../common/music-open'
 import { MidiScorePlayer } from '../common/alphatab-score'
 import { YoutubeEmbedCard } from './attachment-cards'
+import { AudioWaveform, WAVEFORM_MAX_FILE_BYTES, decodeAudioWaveformPeaks } from './audio-waveform'
 import { formatAttachmentBytes } from './validation'
-import { formatAudioTime } from './audio-waveform'
 
-// Decoding draws the whole file into PCM memory, so stored audio above this
-// budget keeps the plain player. URL audio is never fetched by us, and MIDI
-// is a score with no waveform, so both stay as they are.
-export const WAVEFORM_MAX_FILE_BYTES = 20 * 1024 * 1024
-// PCM memory and the peak walk grow with the listening time, not with the
-// compressed bytes (a 20 MB MP3 is about twenty minutes, hundreds of MB of
-// PCM), so a decoded file also has a time budget.
-export const WAVEFORM_MAX_SECONDS = 15 * 60
-export const WAVEFORM_BAR_COUNT = 96
-
-/** Loudest absolute sample per bar, clamped to 0..1. NaN samples stay silent. */
-export function waveformPeaks(channels: readonly Float32Array[], barCount: number): number[] {
-  const peaks = new Array<number>(barCount).fill(0)
-  for (const data of channels) {
-    if (data.length === 0) continue
-    const step = data.length / barCount
-    for (let bar = 0; bar < barCount; bar++) {
-      const start = Math.floor(bar * step)
-      const end = Math.min(data.length, Math.max(start + 1, Math.floor((bar + 1) * step)))
-      let peak = 0
-      for (let i = start; i < end; i++) {
-        const sample = Math.abs(data[i] ?? 0)
-        // `NaN > peak` is false, so NaN samples leave the bar as it is.
-        if (sample > peak) peak = sample
-      }
-      if (peak > (peaks[bar] ?? 0)) peaks[bar] = peak
-    }
-  }
-  return peaks.map((peak) => (!Number.isFinite(peak)
-    ? peak > 0 ? 1 : 0
-    : Math.min(1, Math.max(0, peak))))
-}
-
-function resolveDecodeContextCtor(): (new (numberOfChannels: number, length: number, sampleRate: number) => OfflineAudioContext) | null {
-  if (typeof window === 'undefined') return null
-  const w = window as unknown as {
-    OfflineAudioContext?: new (numberOfChannels: number, length: number, sampleRate: number) => OfflineAudioContext
-    webkitOfflineAudioContext?: new (numberOfChannels: number, length: number, sampleRate: number) => OfflineAudioContext
-  }
-  return w.OfflineAudioContext ?? w.webkitOfflineAudioContext ?? null
-}
-
-// Never rejects: every step that can throw is inside the `try`, so a caller
-// may chain `.then` alone without leaving an unhandled rejection behind.
-async function decodeWaveformPeaks(buffer: ArrayBuffer): Promise<number[] | null> {
-  const Ctor = resolveDecodeContextCtor()
-  if (!Ctor) return null
-  try {
-    // An offline context needs no user gesture; decoding resamples into it and
-    // the context itself is discarded right after.
-    const context = new Ctor(1, 1, 44100)
-    const audio = await context.decodeAudioData(buffer)
-    // The PCM is already in memory by now; this spares the main thread the
-    // walk over every sample.
-    if (!(audio.duration <= WAVEFORM_MAX_SECONDS)) return null
-    const channels: Float32Array[] = []
-    for (let channel = 0; channel < audio.numberOfChannels; channel++) {
-      channels.push(audio.getChannelData(channel))
-    }
-    return waveformPeaks(channels, WAVEFORM_BAR_COUNT)
-  } catch {
-    // A file the browser cannot decode keeps the plain player, quietly.
-    return null
-  }
-}
+export const BOARD_WAVEFORM_BAR_COUNT = 96
 
 async function fetchMediaBytes(source: BoardTypedMedia['source'], signal: AbortSignal): Promise<ArrayBuffer> {
   // The workspace token goes only to this server, never to an external URL.
@@ -212,31 +142,6 @@ function BoardTypedMediaCard({
     })
   }
 
-  function seekToRatio(ratio: number) {
-    const audio = audioRef.current
-    const duration = playback?.duration ?? 0
-    if (!audio || !Number.isFinite(ratio) || !(duration > 0)) return
-    audio.currentTime = Math.min(1, Math.max(0, ratio)) * duration
-  }
-
-  function onWaveClick(event: ReactMouseEvent) {
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-    seekToRatio(rect.width > 0 ? (event.clientX - rect.left) / rect.width : Number.NaN)
-  }
-
-  function onWaveKeyDown(event: ReactKeyboardEvent) {
-    const audio = audioRef.current
-    const duration = playback?.duration ?? 0
-    if (!audio || !(duration > 0)) return
-    const jump = event.key === 'Home' ? 0 : event.key === 'End' ? duration : null
-    const delta = event.key === 'ArrowLeft' ? -5 : event.key === 'ArrowRight' ? 5 : null
-    if (jump === null && delta === null) return
-    event.preventDefault()
-    const current = Number.isFinite(audio.currentTime) ? audio.currentTime : 0
-    const target = jump !== null ? jump : current + (delta ?? 0)
-    audio.currentTime = Math.min(duration, Math.max(0, target))
-  }
-
   async function load() {
     // Whatever an earlier load still has in flight belongs to that load; a
     // late decode must not draw bars over this one's result or error.
@@ -258,7 +163,7 @@ function BoardTypedMediaCard({
         if (kind === 'audio' && source.kind === 'artifact' && source.bytes <= WAVEFORM_MAX_FILE_BYTES) {
           // `decodeAudioData` is not cancellable: aborting the load only
           // drops the draw below, the decode itself still runs to completion.
-          void decodeWaveformPeaks(buffer).then((peaks) => {
+          void decodeAudioWaveformPeaks(buffer, BOARD_WAVEFORM_BAR_COUNT).then((peaks) => {
             if (!controller.signal.aborted && peaks) setWave({ peaks })
           })
         }
@@ -276,10 +181,6 @@ function BoardTypedMediaCard({
   }
 
   const size = source.kind === 'artifact' ? formatAttachmentBytes(source.bytes) : null
-  const waveProgress = playback && playback.duration > 0 ? playback.current / playback.duration : 0
-  // Without a duration there is nowhere to seek to. A slider that cannot move
-  // lies to a screen reader, so until the duration arrives the bars are a picture.
-  const seekable = playback !== null && playback.duration > 0
 
   return html`
     <div className="att-card att-audio-card" data-testid=${`board-typed-${kind}`}>
@@ -341,30 +242,13 @@ function BoardTypedMediaCard({
         />
       `}
       ${wave && html`
-        <div
-          className=${seekable ? 'att-wave' : 'att-wave is-inert'}
-          role=${seekable ? 'slider' : 'img'}
-          tabIndex=${seekable ? 0 : undefined}
-          aria-label=${seekable ? '재생 파형' : '재생 파형 (길이를 알 수 없어 파형으로 이동할 수 없음)'}
-          aria-valuemin=${seekable ? 0 : undefined}
-          aria-valuemax=${seekable ? (playback?.duration ?? 0) : undefined}
-          aria-valuenow=${seekable ? (playback?.current ?? 0) : undefined}
-          aria-valuetext=${seekable && playback
-            ? `${formatAudioTime(playback.current)} / ${formatAudioTime(playback.duration)}`
-            : undefined}
-          data-testid="board-typed-waveform"
-          onClick=${seekable ? onWaveClick : undefined}
-          onKeyDown=${seekable ? onWaveKeyDown : undefined}
-        >
-          ${wave.peaks.map((peak, index) => html`<span
-            key=${index}
-            className=${(index + 0.5) / wave.peaks.length <= waveProgress ? 'att-wave-bar is-played' : 'att-wave-bar'}
-            style=${{ height: `${Math.max(8, Math.round(peak * 100))}%` }}
-          />`)}
-        </div>
-        ${playback && playback.duration > 0 && html`
-          <div className="att-wave-time mono">${formatAudioTime(playback.current)} / ${formatAudioTime(playback.duration)}</div>
-        `}
+        <${AudioWaveform}
+          audioRef=${audioRef}
+          peaks=${wave.peaks}
+          currentTime=${playback?.current ?? 0}
+          duration=${playback?.duration ?? 0}
+          testId="board-typed-waveform"
+        />
       `}
       ${playable && bytes && html`<${MidiScorePlayer} bytes=${bytes} title=${label} />`}
     </div>

@@ -3,7 +3,8 @@
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BoardTypedMediaList, WAVEFORM_BAR_COUNT, WAVEFORM_MAX_FILE_BYTES, WAVEFORM_MAX_SECONDS, waveformPeaks } from '../../components/attachments/board-typed-media'
+import { WAVEFORM_MAX_FILE_BYTES, WAVEFORM_MAX_SECONDS } from '../../components/attachments/audio-waveform'
+import { BOARD_WAVEFORM_BAR_COUNT, BoardTypedMediaList } from '../../components/attachments/board-typed-media'
 import { authSession } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { decodeBoardPost } from './types'
@@ -49,9 +50,6 @@ function installOfflineAudioContext(decodeAudioData: () => Promise<unknown>, thr
     }
   }
   vi.stubGlobal('OfflineAudioContext', FakeOfflineAudioContext)
-  // The component resolves the constructor off `window`; stubGlobal covers
-  // the global binding, this pins the window property both ways.
-  ;(window as unknown as { OfflineAudioContext?: unknown }).OfflineAudioContext = FakeOfflineAudioContext
 }
 
 function stubOfflineAudioContext(channels: Float32Array[] | { reject: Error }, duration?: number) {
@@ -111,7 +109,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
-  delete (window as unknown as { OfflineAudioContext?: unknown }).OfflineAudioContext
 })
 
 describe('Board typed audio and MIDI attachments', () => {
@@ -350,14 +347,14 @@ describe('Board stored audio waveform', () => {
 
     const wave = await waitFor(() => {
       const el = view.getByTestId('board-typed-waveform')
-      expect(el.children).toHaveLength(WAVEFORM_BAR_COUNT)
+      expect(el.children).toHaveLength(BOARD_WAVEFORM_BAR_COUNT)
       return el
     })
     expect(decodeAudioData).toHaveBeenCalledTimes(1)
     const heights = Array.from(wave.children)
       .map((bar) => Number((bar as HTMLElement).style.height.replace('%', '')))
-    expect(Math.max(...heights.slice(0, WAVEFORM_BAR_COUNT / 2))).toBe(8)
-    expect(Math.max(...heights.slice(WAVEFORM_BAR_COUNT / 2))).toBe(50)
+    expect(Math.max(...heights.slice(0, BOARD_WAVEFORM_BAR_COUNT / 2))).toBe(8)
+    expect(Math.max(...heights.slice(BOARD_WAVEFORM_BAR_COUNT / 2))).toBe(50)
 
     // A URL entry is never fetched by us, so it stays without a waveform.
     const urlPost = decodeBoardPost(rawPost([{ kind: 'audio', url: 'https://example.com/a.mp3' }]))
@@ -388,7 +385,7 @@ describe('Board stored audio waveform', () => {
     clock.currentTime = 6
     fireEvent(audio, new Event('timeupdate'))
     await waitFor(() => expect(view.getByText('0:06 / 0:12')).toBeTruthy())
-    expect(wave.querySelectorAll('.att-wave-bar.is-played')).toHaveLength(WAVEFORM_BAR_COUNT / 2)
+    expect(wave.querySelectorAll('.att-wave-bar.is-played')).toHaveLength(BOARD_WAVEFORM_BAR_COUNT / 2)
   })
 
   it('seeks with arrow and Home/End keys on the waveform', async () => {
@@ -558,29 +555,5 @@ describe('Board stored audio waveform', () => {
     })
     expect(view.queryByTestId('board-typed-waveform')).toBeNull()
     expect(decodeAudioData).not.toHaveBeenCalled()
-  })
-})
-
-describe('waveformPeaks', () => {
-  it('buckets samples per bar, skips NaN and clamps', () => {
-    const data = new Float32Array(100)
-    data[50] = 0.25
-    data[51] = Number.NaN
-    data[99] = 2
-    const peaks = waveformPeaks([data], 10)
-    expect(peaks).toHaveLength(10)
-    expect(Math.max(...peaks.slice(0, 5))).toBe(0)
-    expect(peaks[5]).toBeCloseTo(0.25)
-    expect(peaks[9]).toBe(1)
-  })
-
-  it('takes the loudest channel', () => {
-    const peaks = waveformPeaks([new Float32Array(10).fill(0.1), new Float32Array(10).fill(0.9)], 4)
-    expect(peaks.map((peak) => Number(peak.toFixed(4)))).toEqual([0.9, 0.9, 0.9, 0.9])
-  })
-
-  it('returns flat silence for empty input', () => {
-    expect(waveformPeaks([], 8)).toEqual(new Array(8).fill(0))
-    expect(waveformPeaks([new Float32Array(0)], 8)).toEqual(new Array(8).fill(0))
   })
 })

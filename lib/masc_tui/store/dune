@@ -5,6 +5,15 @@
  (wrapped true)
  (private_modules
   rocq_inspector
+  nav_scroll
+  runtime_table_rows
+  keeper_context_scroll_limits
+  update_nav_move_overlay
+  update_nav_move_keepers
+  update_nav_move_work
+  update_nav_move_knowledge
+  update_nav_move_runtime
+  update_nav_move_infra
   update_action_focus
   update_back_overlay
   update_back_workspace

@@ -181,7 +181,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
                     in
                     let entry_delta =
                       let ad = abs delta in
-                      if ad <= 1 || ad >= 100_000 then delta
+                      if ad <= 1 || ad >= Store_scroll.past_the_end then delta
                       else
                         let step = max 1 (ad / 3) in
                         if delta < 0 then -step else step

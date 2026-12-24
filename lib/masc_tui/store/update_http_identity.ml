@@ -16,7 +16,7 @@ let oauth_providers ~now
       (* The provider list names rows on every Keeper's tab: the one on
          screen keeps its selection; another settles when its tab reads. *)
       ( (match Model.selected_keeper_name next with
-        | Some name -> Update_nav_move.settle_identity_selection ~before:m next ~name
+        | Some name -> Update_nav_move_keepers.settle_identity_selection ~before:m next ~name
         | None -> next)
       , [] )
   | Error err ->
@@ -49,7 +49,7 @@ let oauth_attached_tools ~now ~keeper
               ~keeper snap m.keeper_context;
         }
       in
-      (Update_nav_move.settle_identity_selection ~before:m next ~name:keeper, [])
+      (Update_nav_move_keepers.settle_identity_selection ~before:m next ~name:keeper, [])
   | Error err -> (
       match err with
       | Msg.Http_error { status = 401 | 403; _ } ->

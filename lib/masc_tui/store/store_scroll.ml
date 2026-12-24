@@ -1,5 +1,7 @@
 let default_viewport_rows = 15
 
+let past_the_end = 100_000
+
 let adjust_scroll ?(viewport_rows = default_viewport_rows) ~scroll selected =
   let vr = max 1 viewport_rows in
   let scroll = max 0 scroll in

@@ -365,7 +365,6 @@ shard_target_list() {
 # Each round drops the reported name and asks again; a clean round ends it.
 drop_undefined_targets() {
   local candidates="$1" max_rounds="${2:-32}" round=1 rejected name kept
-  dropped_names=""
   while [ "$round" -le "$max_rounds" ]; do
     rejected="$(opam exec -- dune rules --root "$repo_root" $candidates 2>&1 >/dev/null \
       | grep -oE 'Alias "[^"]+"' | sed -n '1p' | sed 's/^Alias "//; s/"$//' || true)"
@@ -376,7 +375,6 @@ drop_undefined_targets() {
       return 0
     fi
     echo "[test-suite] dune does not define the alias ${rejected}; dropping that target" >&2
-    dropped_names="$dropped_names $rejected"
     kept=""
     for candidate in $candidates; do
       case "$candidate" in
@@ -397,10 +395,10 @@ drop_undefined_targets() {
 # "the filter never ran", which is the difference a reviewer has to see.
 report_target_filter() {
   local total="$1" kept_count="$2" dropped="$3"
-  if [ "$dropped" -eq 0 ]; then
+  if [ -z "$dropped" ]; then
     echo "[test-suite] target list: ${total} candidate(s), ${kept_count} kept, 0 dropped (dune accepted every candidate)"
   else
-    echo "[test-suite] target list: ${total} candidate(s), ${kept_count} kept, ${dropped} dropped:${dropped_names:-}"
+    echo "[test-suite] target list: ${total} candidate(s), ${kept_count} kept, $(( total - kept_count )) dropped: ${dropped}"
   fi
 }
 
@@ -490,7 +488,8 @@ if [ "$shard_count" -gt 1 ]; then
   done
   all_aliases="$(drop_undefined_targets "$candidate_words")"
   kept_total="$(printf '%s\n' "$all_aliases" | grep -c . || true)"
-  report_target_filter "$candidate_total" "$kept_total" "$(printf '%s\n' "${dropped_names:-}" | wc -w | tr -d ' ')"
+  dropped_targets="$(printf '%s\n' $candidate_words | grep -vxF -f <(printf '%s\n' "$all_aliases") | tr '\n' ' ')"
+  report_target_filter "$candidate_total" "$kept_total" "$dropped_targets"
   if [ -z "$all_aliases" ]; then
     echo "[test-suite] FAIL - no suite target found to shard"
     exit 2

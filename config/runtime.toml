@@ -708,7 +708,9 @@ board_attention = true
 # 41% of the overturns; at or above it the LLM overturned 2.3%.
 board_attention_confidence_floor = 0.3
 # Each of these sends content to the vendor that turning on the Board gate did
-# not choose, so each is its own opt-in.
+# not choose, so each is its own opt-in. skill_applicability sends the Skill a
+# Keeper reads with the conversation of its turn and the input of the tool calls
+# it already made, with secret values masked.
 context_review = false
 skill_applicability = false
 workspace_memory_selection_enabled = false

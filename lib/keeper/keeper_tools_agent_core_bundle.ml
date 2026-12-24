@@ -241,6 +241,20 @@ let receipt_wait_on_completed
   | Keeper_tool_descriptor.Tool_music_render -> None
 ;;
 
+(* The snapshot holds the conversation of the turn and the input of each call
+   it already made. It leaves this host masked, as the copy an approval judge
+   reads is ({!Keeper_gate_cable}), and without the Keeper's own reasoning. *)
+let turn_sent_outside ~(config : Workspace.config) ~keeper_name snapshot =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    let secrets =
+      Keeper_secret_redaction.snapshot ~base_path:config.base_path ~keeper_name
+    in
+    let turn, (_ : int) = Hitl_summary_request.drop_thinking_blocks snapshot in
+    Keeper_tool_approval_policy.redact_input
+      ~redact_text:(Keeper_secret_redaction.redact_approval_text secrets)
+      turn)
+;;
+
 let make_tool_bundle_for_capability_surface
       ~(config : Workspace.config)
       ~(meta : Keeper_meta_contract.keeper_meta)
@@ -738,6 +752,23 @@ let make_tool_bundle_for_capability_surface
           Keeper_instruction_skill.make_instruction_skill_tool
             ~config
             ~keeper_name:meta.name
+            ~assess_applicability:(fun ~reference ~body ->
+              let context =
+                Option.map
+                  (fun capture () ->
+                     turn_sent_outside
+                       ~config
+                       ~keeper_name:meta.name
+                       (capture ()).Keeper_gate.snapshot)
+                  gate_context_provider
+              in
+              Typesafeai_skill_applicability.assess
+                ?clock
+                ~keeper_id:meta.name
+                ~context
+                ~reference
+                ~body
+                ())
             ~available_list
             ~instruction_skills:skills
             ~skill_row_for_name:

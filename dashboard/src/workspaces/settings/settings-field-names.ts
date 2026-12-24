@@ -113,7 +113,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'typesafeai.board_attention': ['새 글을 볼 Keeper 고르기', '새 게시글과 댓글의 내용, Keeper의 관심사를 보내 서로 관련 있는지 묻습니다. 끄면 모델이 고릅니다.', '지금은 TypeSafe AI를 쓰지 못해 모델이 고릅니다.'],
   'typesafeai.board_attention_confidence_floor': ['고른 답을 그대로 쓰는 최소 확신', '0부터 1까지입니다. 이보다 자신 없는 답은 모델이 다시 판단합니다. 올릴수록 모델을 더 자주 부릅니다.'],
   'typesafeai.context_review': ['하던 일 메모가 처음 부탁과 맞는지 묻기', '받은 부탁과 하던 일 메모를 TypeSafe AI로 보냅니다.', '지금은 TypeSafe AI를 쓰지 못해 묻지 않습니다.'],
-  'typesafeai.skill_applicability': ['Skill이 지금 일에 맞는지 묻기', 'Skill과 지금 하는 일의 내용을 TypeSafe AI로 보냅니다.', '지금은 TypeSafe AI를 쓰지 못해 묻지 않습니다.'],
+  'typesafeai.skill_applicability': ['Skill이 지금 일에 맞는지 묻기', 'Keeper가 읽은 Skill과 함께 그 턴의 대화, 앞서 부른 도구의 입력을 TypeSafe AI로 보냅니다. 비밀값은 가립니다.', '지금은 TypeSafe AI를 쓰지 못해 묻지 않습니다.'],
   'typesafeai.workspace_memory_selection_enabled': ['지금 일에 맞는 공유 기억 고르기', '지금 하는 일과 공유 기억의 내용을 TypeSafe AI로 보냅니다.', '지금은 TypeSafe AI를 쓰지 못해 고르지 않습니다.'],
   'typesafeai.excluded_keepers': ['TypeSafe AI로 보내지 않을 Keeper', '한 줄에 이름 하나를 적습니다. 이 Keeper의 일과 기억은 보내지 않습니다. 게시판에 쓴 글은 보냅니다.'],
   'board.flush_interval_sec': ['게시판을 파일에 쓰는 간격'],

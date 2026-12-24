@@ -29,7 +29,12 @@ open Masc
 
 module Policy = Keeper_tool_approval_policy
 
-let with_publication_recovery_registry ?(install_eio_context = false) ~registry_root f =
+let with_publication_recovery_registry
+      ?(install_eio_context = false)
+      ?(http_pool = false)
+      ~registry_root
+      f
+  =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let use_registry () =
@@ -38,6 +43,11 @@ let with_publication_recovery_registry ?(install_eio_context = false) ~registry_
       ~fs:(Eio.Stdenv.fs env)
       ~registry_root
       (fun registry -> f registry (Eio.Stdenv.net env) sw)
+  in
+  let use_registry =
+    if http_pool
+    then fun () -> Masc_http_client.with_scoped_pool ~sw ~env use_registry
+    else use_registry
   in
   if install_eio_context then
     Eio_context.with_test_env ~sw ~net:env#net ~clock:env#clock
@@ -283,7 +293,10 @@ audience = "api.atlassian.com"
     .Keeper_identity_tools.offered
 ;;
 
+(* [turn_context] is what the turn's gate context opens with. A bundle built
+   with it also has the clock and the HTTP pool a turn has. *)
 let with_bundle_tools
+      ?turn_context
       ?(agent_core = false)
       ?(deferred_compositions = false)
       ?skills_lines
@@ -335,7 +348,8 @@ let with_bundle_tools
        let ctx_snapshot =
          Keeper_context_runtime.create ~eio:false ~system_prompt:"test"
        in
-       with_publication_recovery_registry ~install_eio_context ~registry_root:dir
+       with_publication_recovery_registry ~install_eio_context
+         ~http_pool:(Option.is_some turn_context) ~registry_root:dir
        @@ fun publication_recovery_registry net sw ->
        Option.iter (fun _ ->
          (* Load receipts read the current Task from the same Owner projection
@@ -378,6 +392,13 @@ let with_bundle_tools
            ~meta
            ~publication_recovery
            ~ctx_snapshot
+           ?clock:(Option.bind turn_context (fun _ -> Eio_context.get_clock_opt ()))
+           ?gate_context:
+             (Option.map
+                (fun initial ->
+                   Keeper_gate_causal_context.create
+                     ~origin:Keeper_approval_origin.unavailable ~turn_id:(Some 1) ~initial)
+                turn_context)
            ~capability_surface
            ?identity_surface:
              (if with_identity_surface then Some
@@ -1195,6 +1216,73 @@ let test_the_bundle_reads_a_skill_outside_the_selection_by_name () =
            (contains ~needle:"no Skill of the catalog is named" absent))
 ;;
 
+(* The unit tests of the applicability question build the tool with the question
+   already in it. This one reads through [make_tool_bundle_for_capability_surface],
+   so a bundle that stops passing the question fails here. *)
+let test_the_bundle_asks_once_whether_a_read_skill_applies () =
+  let current_work = "inspect the current task" in
+  let secret = "synthetic-turn-secret" in
+  let turn_context =
+    `Assoc [ "user_message", `String current_work; "password", `String secret ]
+  in
+  with_bundle_tools ~turn_context ~install_eio_context:true
+    ~check_bundle:(fun _config bundle net sw ->
+      let clock =
+        match Eio_context.get_clock () with
+        | Ok clock -> clock
+        | Error detail -> fail detail
+      in
+      let server =
+        Exact_output_fixture.start_server ~sw ~net ~clock
+          (Exact_output_fixture.Reply
+             {|{"model":"fixture-jev","answers":{"applicability":{"type":"choice","choice":"not_applicable","confidence":1,"probabilities":{"applicable":0,"not_applicable":1,"insufficient_context":0}}}}|})
+      in
+      let shipped = Masc_test_deps.shipped_typesafeai () in
+      let destination = fst shipped.Runtime_schema.destinations in
+      let policy =
+        { shipped with destinations = { destination with endpoint = server.base_url }, [] }
+      in
+      let tool =
+        match
+          List.find_opt
+            (fun (tool : Agent_core.Tool.t) ->
+               String.equal tool.schema.name Keeper_instruction_skill.skill_tool_name)
+            bundle.Keeper_tools_agent_core.tools
+        with
+        | Some tool -> tool
+        | None -> fail "the instruction skill put no tool on the surface"
+      in
+      let read ~skill_applicability =
+        Masc_test_deps.with_typesafeai_policy { policy with skill_applicability } (fun () ->
+          run_tool tool (`Assoc [ "identity", `Assoc [ "name", `String "gate-instruction" ] ]))
+      in
+      let body = "distinctive gate-instruction body" in
+      Masc_test_deps.with_process_env destination.api_key_env (Some "synthetic-skill-key")
+      @@ fun () ->
+      check bool "with the setting off the body is served" true
+        (contains ~needle:body (read ~skill_applicability:false));
+      check int "and nobody is asked" 0 (Exact_output_fixture.post_count server);
+      let served = read ~skill_applicability:true in
+      check bool "the answer reaches the Keeper" true (contains ~needle:"not_applicable" served);
+      check bool "and does not withhold the body" true (contains ~needle:body served);
+      match Atomic.get server.requests with
+      | [ request ] ->
+        let state = Yojson.Safe.(from_string request |> Util.member "state") in
+        check string "the one request carries the Skill that was read"
+          (Yojson.Safe.to_string (Skill_reference.to_yojson (instruction_reference ())))
+          Yojson.Safe.(Util.(state |> member "skill" |> member "reference") |> to_string);
+        check string "and the current work" current_work
+          Yojson.Safe.Util.(
+            state
+            |> member "turn_context"
+            |> member "initial"
+            |> member "user_message"
+            |> to_string);
+        check bool "but no secret of the turn" false (contains ~needle:secret request)
+      | requests -> failf "one read asked %d times" (List.length requests))
+    (fun _ _ _ _ _ _ -> ())
+;;
+
 let test_every_bundle_tool_is_classifiable () =
   with_bundle (fun () names ->
     let identity_tool_index =
@@ -1357,6 +1445,8 @@ let () =
             test_the_skill_tool_lists_rows_as_the_workspace_chose
         ; test_case "the bundle reads a Skill outside the selection by name" `Quick
             test_the_bundle_reads_a_skill_outside_the_selection_by_name
+        ; test_case "the bundle asks once whether a read Skill applies" `Quick
+            test_the_bundle_asks_once_whether_a_read_skill_applies
         ] )
     ; ( "the approval policy"
       , [ test_case "can classify every tool in it" `Quick

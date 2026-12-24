@@ -33,6 +33,11 @@ type t =
       ; outcome : outcome
       }
 
+let not_asked ~keeper_id ~reason unavailable =
+  Log.Keeper.warn ~keeper_name:keeper_id "skill_applicability not asked: %s" reason;
+  unavailable
+;;
+
 let assess ?clock ~keeper_id ~context ~reference ~body () =
   match Typesafeai_config.skill_applicability_destinations ~keeper_id with
   | Error reason -> Skipped reason
@@ -52,11 +57,11 @@ let assess ?clock ~keeper_id ~context ~reference ~body () =
       Ok (choices, Types.choice_of_set choices ~instructions)
     in
     (match context with
-     | None -> Context_unavailable
+     | None -> not_asked ~keeper_id ~reason:"the turn has no context" Context_unavailable
      | Some context ->
       match question (), clock with
-      | Error reason, _ -> Question_unavailable reason
-      | Ok _, None -> Clock_unavailable
+      | Error reason, _ -> not_asked ~keeper_id ~reason (Question_unavailable reason)
+      | Ok _, None -> not_asked ~keeper_id ~reason:"the turn has no clock" Clock_unavailable
       | Ok (choices, question), Some clock ->
        let requested_models =
          List.map (fun (destination : Client.destination) -> destination.model) (first :: rest)
@@ -64,7 +69,7 @@ let assess ?clock ~keeper_id ~context ~reference ~body () =
        let body_sha256 = Agent_core_sha256.hex body in
        let state = `Assoc
          [ "keeper", `String keeper_id
-         ; "turn_context", context
+         ; "turn_context", context ()
          ; "skill", `Assoc
              [ "reference", Skill_reference.to_yojson reference
              ; "body", `String body
@@ -97,9 +102,11 @@ let assess ?clock ~keeper_id ~context ~reference ~body () =
             | Error reason -> Invalid_answer (evaluated, reason))
        in
        (match outcome with
-        | Failed _ -> observe [ "status", `String "failed" ]
-        | Invalid_answer (evaluated, _) -> observe
-            [ "status", `String "invalid_answer"; "model", `String evaluated.response.model
+        | Failed failure -> observe
+            [ "status", `String "failed"; "reason", `String (Client.failure_summary failure) ]
+        | Invalid_answer (evaluated, reason) -> observe
+            [ "status", `String "invalid_answer"; "reason", `String reason
+            ; "model", `String evaluated.response.model
             ; "request_body_sha256", `String evaluated.request_body_sha256 ]
         | Judged (evaluated, judgment) -> observe
             [ "status", `String "judged"; "model", `String evaluated.response.model
@@ -160,7 +167,7 @@ let model_advice = function
   | Evaluated { outcome; _ } ->
     let key, variables = match outcome with
       | Failed failure ->
-        Prompt_names.skill_applicability_unavailable, ["reason", Client.failure_to_string failure]
+        Prompt_names.skill_applicability_unavailable, ["reason", Client.failure_summary failure]
       | Invalid_answer (_, reason) ->
         Prompt_names.skill_applicability_unavailable, ["reason", reason]
       | Judged (_, judgment) ->

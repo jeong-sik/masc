@@ -88,6 +88,10 @@ val attempts : failure -> attempt list
 val failure_to_string : failure -> string
 (** One attempt renders as its refusal; several render as the list of them. *)
 
+val failure_summary : failure -> string
+(** {!failure_to_string} without what the server sent back, for a reader who
+    needs a short line. {!failure_to_yojson} keeps the whole answer. *)
+
 val failure_to_yojson : failure -> Yojson.Safe.t
 
 type refusal_class =

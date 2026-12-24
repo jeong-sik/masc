@@ -351,6 +351,7 @@
   dated_jsonl
   masc_http_client
   masc_keeper_identity
+  masc.login_sharing_laws
   masc_mcp_client
   masc_log
   masc_secret_patterns

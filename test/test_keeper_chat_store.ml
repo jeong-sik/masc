@@ -1810,6 +1810,43 @@ let test_load_page_small_window_keeps_the_tool_rows_of_a_turn () =
       Alcotest.(check int) "every tool row of the turn is on the page" tools
         (List.length tool_rows))
 
+let window_pool_jobs () =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    String.ends_with ~suffix:"Keeper_chat_store_history_window.load_page"
+      (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+
+(* The window is read by one pool job, a paged one too, and it is the window a
+   read without a pool returns. *)
+let test_load_page_reads_as_one_pool_job () =
+  let base_dir = temp_base_path "keeper-chat-store-page-pool" in
+  Fun.protect
+    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    (fun () ->
+      let keeper_name = "keeper-page-pool" in
+      write_numbered_lane
+        ~path:(chat_path ~base_dir ~keeper_name)
+        ~total:300 ~pad_bytes:0;
+      let numbers (page : K.page) = List.map content_no page.K.messages, page.K.has_more in
+      let newest () = numbers (K.load_page ~base_dir ~keeper_name ()) in
+      let older () = numbers (K.load_page ~base_dir ~keeper_name ~before:250.0 ()) in
+      let newest_in_place = newest () and older_in_place = older () in
+      Eio_main.run @@ fun env ->
+      Eio.Switch.run @@ fun sw ->
+      Domain_pool_ref.set
+        (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+      Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+      let window = Alcotest.(pair (list int) bool) in
+      let before = window_pool_jobs () in
+      Alcotest.check window "the newest window" newest_in_place (newest ());
+      Alcotest.(check int) "one pool job" 1 (window_pool_jobs () - before);
+      Alcotest.check window "an older window" older_in_place (older ());
+      Alcotest.(check int) "one more pool job" 2 (window_pool_jobs () - before))
+
 let test_load_page_walks_backward_small_file () =
   let base_dir = temp_base_path "keeper-chat-store-page-small" in
   Fun.protect
@@ -5053,6 +5090,8 @@ let () =
         [
           Alcotest.test_case "load_page walks backward (small file)" `Quick
             test_load_page_walks_backward_small_file;
+          Alcotest.test_case "load_page reads as one pool job" `Quick
+            test_load_page_reads_as_one_pool_job;
           Alcotest.test_case "load_page max_total scales the window" `Quick
             test_load_page_max_total_scales_the_window_and_walks_the_same_history;
           Alcotest.test_case "load_page small window keeps a turn's tool rows"

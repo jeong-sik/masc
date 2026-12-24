@@ -188,27 +188,29 @@ let load_page ~base_dir ~keeper_name ?before ?(max_total = max_total_lines) () :
   if not (Sys.file_exists path) then { messages = []; has_more = false }
   else
   try
-    let size = Option.value (Fs_compat.file_size path) ~default:0 in
-    let upto, keep =
-      match before with
-      | None -> (size, fun (_ : chat_message) -> true)
-      | Some b ->
-          (find_cut ~path ~size ~before:b, fun (m : chat_message) -> m.ts < b)
-    in
-    let from = if upto > tail_read_bytes then upto - tail_read_bytes else 0 in
-    let push, finish = history_window ~window_history ~window_secondary in
-    List.iter
-      (fun line ->
-        let trimmed = String.trim line in
-        if trimmed <> "" then
-          match parse_line ~file_path:path trimmed with
-          | Some msg when keep msg -> push msg
-          | Some _ | None -> ())
-      (slice_lines ~path ~from ~upto);
-    let messages, evicted = finish () in
     let redaction = redaction_for ~base_dir ~keeper_name in
-    { messages = List.map (redact_message redaction) messages
-    ; has_more = from > 0 || evicted }
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      let redaction = Keeper_secret_redaction.copy_for_current_domain redaction in
+      let size = Option.value (Fs_compat.file_size path) ~default:0 in
+      let upto, keep =
+        match before with
+        | None -> (size, fun (_ : chat_message) -> true)
+        | Some b ->
+            (find_cut ~path ~size ~before:b, fun (m : chat_message) -> m.ts < b)
+      in
+      let from = if upto > tail_read_bytes then upto - tail_read_bytes else 0 in
+      let push, finish = history_window ~window_history ~window_secondary in
+      List.iter
+        (fun line ->
+          let trimmed = String.trim line in
+          if trimmed <> "" then
+            match parse_line ~file_path:path trimmed with
+            | Some msg when keep msg -> push msg
+            | Some _ | None -> ())
+        (slice_lines ~path ~from ~upto);
+      let messages, evicted = finish () in
+      { messages = List.map (redact_message redaction) messages
+      ; has_more = from > 0 || evicted })
   with
   | Sys_error detail ->
       report_persistence_read_drop

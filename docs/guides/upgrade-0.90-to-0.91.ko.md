@@ -120,7 +120,8 @@ PY
 
 `driver` 줄이 나오지 않거나 「괜찮습니다」가 나오면 이 절은 끝입니다. 둘 다 아니면 **서버를 멈추고 백업한
 뒤에** 설정 폴더를 작업 공간 밖으로 옮깁니다. `NEWCONF`에는 서버를 켜는 사용자가 가진, 작업 공간 밖의
-폴더를 적습니다. 링크를 거치는 경로는 쓰지 못합니다.
+폴더를 적습니다. 그 경로에 링크가 있어도 되지만, `masc/official-clients`와 그 아래에는 링크를 두지
+않습니다. 있으면 Keeper가 시작하지 않습니다.
 
 ```sh
 NEWCONF=/path/outside/workspace/config
@@ -156,6 +157,7 @@ mkdir -p "$NEWCONF" && test ! -e "$NEWCONF/masc" && cp -Rp "$OLDCONF/masc" "$NEW
 | `masc-0.89.0-backup` | `masc-0.90.0-backup` |
 | `.masc-0.90.0` | `.masc-0.91.0` |
 | `v0.89.0` | `v0.90.0` |
+| 다시 설치한 뒤 나와야 하는 `0.89.0` | `0.90.0` |
 
 백업한 뒤에 한 일은 되돌린 작업 공간에 없습니다. `XDG_CONFIG_HOME`을 바꿨다면 서버를 켜기 전에 옛 값으로
 되돌립니다. 백업에 든 로그인은 백업한 때의 것입니다. 그 뒤에 갱신되거나 끝난 로그인은 다시 합니다.
@@ -173,7 +175,7 @@ mkdir -p "$NEWCONF" && test ! -e "$NEWCONF/masc" && cp -Rp "$OLDCONF/masc" "$NEW
   ```
 
 - **채팅 요청:** 승인을 기다리며 멈추는 중에 취소되거나 실패한 요청이 있으면, 0.90.0은 그 Keeper의 채팅
-  기록을 열지 못합니다 (#62682). 서버를 멈추고 0.90.0의 도구로
+  기록을 열지 못합니다 (#62682). 이 기록은 요청이 끝난 뒤에도 남습니다. 서버를 멈추고 0.90.0의 도구로
   `masc-deployment-preflight-helper validate-stores --base-path "$BASE"`를 실행하면
   `keeper chat operations`에서 거절합니다. 백업이 없으면
   [저장 상태 거절 해결](DURABLE-STORE-HARD-CUT.md)대로 그 Keeper의 기록을 새로 만듭니다.

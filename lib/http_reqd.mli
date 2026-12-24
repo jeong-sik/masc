@@ -286,10 +286,15 @@ val report_exn : t -> exn -> unit
 (** The late-response failure shapes of both libraries (#13059). *)
 module Late_response : sig
   val classify_write_failure : exn -> string option
-  (** [Some msg] for httpun's [Failure "httpun.Reqd.respond_with_string:
-      invalid state …"] and [Failure "cannot write to closed writer"], and
-      for h2's [Failure "h2.Reqd.respond_with_*: response already …"] and
-      [Failure "h2.Reqd.request_body: Stream already closed"]; [None] for
-      every other exception, [Eio.Cancel.Cancelled] included, which a caller
-      re-raises before classifying. *)
+  (** [Some msg] for the [Failure "… invalid state …"] httpun and h2 raise from
+      [respond_with_string] and [respond_with_streaming], for httpun's
+      [Failure "cannot write to closed writer"], and for h2's [Failure "…
+      response already …"] from the same two functions and [Failure
+      "h2.Reqd.request_body: Stream already closed"]; [None] for every other
+      exception, [Eio.Cancel.Cancelled] included, which a caller re-raises
+      before classifying. *)
 end
+
+val log_rejected_write : exn -> unit
+(** Logs a response write that raised: at debug for the shapes
+    {!Late_response} knows, at warn with a backtrace for anything else. *)

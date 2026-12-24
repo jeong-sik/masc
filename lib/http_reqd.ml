@@ -187,14 +187,24 @@ let upgrade = function
 [@@@warning "-52"]
 
 module Late_response = struct
+  (* The request is already answered: by the library's error handler, or, in h2,
+     by a response that has started. *)
+  let already_answered =
+    [ "httpun.Reqd.respond_with_string: invalid state"
+    ; "httpun.Reqd.respond_with_streaming: invalid state"
+    ; "h2.Reqd.respond_with_string: invalid state"
+    ; "h2.Reqd.respond_with_streaming: invalid state"
+    ; "h2.Reqd.respond_with_*: response already"
+    ; "h2.Reqd.respond_with_streaming: response already"
+    ]
+  ;;
+
   let classify_write_failure = function
     | Failure msg
-      when String.starts_with msg ~prefix:"httpun.Reqd.respond_with_string: invalid state" ->
+      when List.exists (fun prefix -> String.starts_with msg ~prefix) already_answered ->
       Some msg
     | Failure msg when String.equal msg "cannot write to closed writer" ->
       Some "cannot write to closed writer"
-    | Failure msg when String.starts_with msg ~prefix:"h2.Reqd.respond_with_*: response already" ->
-      Some msg
     | Failure msg when String.equal msg "h2.Reqd.request_body: Stream already closed" ->
       Some msg
     | _ -> None

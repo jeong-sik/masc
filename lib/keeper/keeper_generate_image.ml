@@ -121,7 +121,6 @@ let sibling_provider_config
   ; response_format = Llm_provider.Types.Off
   }
 
-let max_error_body_chars = 512
 let max_remote_redirects = 5
 
 let strip_ipv6_brackets s =
@@ -299,55 +298,6 @@ let extracted_images_of_api_response (resp : Agent_core.Types.api_response)
   if images = []
   then Error "provider completed without returning any image"
   else Ok images
-
-let sanitize_error_snippet raw =
-  let len = String.length raw in
-  let buf = Buffer.create (min len max_error_body_chars) in
-  let rec loop idx prev_space =
-    if idx >= len
-    then false
-    else if Buffer.length buf >= max_error_body_chars
-    then true
-    else (
-      let c = raw.[idx] in
-      let code = Char.code c in
-      if code < 32 || code = 127 || Char.equal c ' '
-      then (
-        if (not prev_space) && Buffer.length buf > 0 then Buffer.add_char buf ' ';
-        loop (idx + 1) true)
-      else (
-        Buffer.add_char buf c;
-        loop (idx + 1) false))
-  in
-  let truncated = loop 0 false in
-  let text = String.trim (Buffer.contents buf) in
-  if truncated && text <> "" then text ^ "..." else text
-
-let format_http_error (err : Llm_provider.Http_client.http_error) =
-  match err with
-  | Llm_provider.Http_client.HttpError { code; body; _ } ->
-    (match body with
-     | Llm_provider.Http_client.Not_received_in_window ->
-       Printf.sprintf "HTTP %d (response body not received)" code
-     | Llm_provider.Http_client.Received_not_json _ ->
-       Printf.sprintf "HTTP %d: %s" code (Llm_provider.Http_client.refusal_body_text body)
-     | Llm_provider.Http_client.Received raw ->
-       let snippet = sanitize_error_snippet raw in
-       if String.equal snippet ""
-       then Printf.sprintf "HTTP %d" code
-       else Printf.sprintf "HTTP %d: %s" code snippet)
-  | Llm_provider.Http_client.NetworkError { message; _ } ->
-    "network error: " ^ sanitize_error_snippet message
-  | Llm_provider.Http_client.Connect_failed { message; _ } ->
-    "connection failed: " ^ sanitize_error_snippet message
-  | Llm_provider.Http_client.TimeoutError { message; _ } ->
-    "timeout: " ^ sanitize_error_snippet message
-  | Llm_provider.Http_client.AcceptRejected { reason } ->
-    "request rejected: " ^ sanitize_error_snippet reason
-  | Llm_provider.Http_client.ProviderTerminal { message; _ } ->
-    "provider terminal: " ^ sanitize_error_snippet message
-  | Llm_provider.Http_client.ProviderFailure { message; _ } ->
-    "provider failure: " ^ sanitize_error_snippet message
 
 type target_failure_kind =
   | Pre_dispatch_failover
@@ -548,7 +498,7 @@ let run_single_target
         |> Result.map_error (function
           | Keeper_provider_subcall.Preparation_refused refusal -> refusal
           | Keeper_provider_subcall.Before_transport error ->
-            map_target_error (pre_dispatch_error (format_http_error error))
+            map_target_error (pre_dispatch_error (Provider_http_error.to_message error))
           | Keeper_provider_subcall.Call_failed error -> http_error error)
     in
     match extracted_images_of_api_response resp with
@@ -816,7 +766,7 @@ let handle_with_outcome_for_owner
                    ~in_turn_preparation:Before_provider_admission
                    ~map_target_error:Fun.id
                    ~map_http_error:(fun _ err ->
-                     { kind = classify_http_error err; detail = format_http_error err })
+                     { kind = classify_http_error err; detail = Provider_http_error.to_message err })
                    ~read_request:(fun () -> Ok req)
                    target
                with

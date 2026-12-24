@@ -231,14 +231,12 @@ let read_client_turns ~base_path ~keeper_name =
     client_turns_path ~base_path ~keeper_name
     |> Result.map_error (fun detail -> Ledger_unreadable detail)
   in
-  (* A line for every turn an official client ever answered: thousands, decoded
-     off the fiber that asked. *)
   let of_rows = function
     | Fs_compat.Private_jsonl_rows.Rows_missing ->
       Ok { answered = Turn_ref_set.empty; in_order = [] }
     | Fs_compat.Private_jsonl_rows.Rows_present
         { rows; rows_end = (_ : int); end_offset = (_ : int) } ->
-      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () -> client_turns_of_rows rows)
+      client_turns_of_rows rows
   in
   let settled cleanup_failure =
     Log.Keeper.warn
@@ -718,6 +716,11 @@ let bridge_turns ~trace_id ~session_dir = function
          turns)
 ;;
 
+(* Each question a turn's start asks here is one pool job. The ledger has a line
+   for every turn an official client ever answered, and the turn log and the
+   history are read back over every pending turn. Sending only the decoding away
+   left the caller's domain to split, join and group those rows, and to hand
+   over and wait once for each chunk of them. *)
 let uncheckpointed_official_turns
       ~base_path
       ~keeper_name
@@ -725,6 +728,8 @@ let uncheckpointed_official_turns
       ~session_dir
       ~existing_messages
   =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__
+  @@ fun () ->
   let* remaining, (_ : Keeper_turn_log.mark option) =
     unbridged_turns ~base_path ~keeper_name ~trace_id ~existing_messages
   in
@@ -807,6 +812,8 @@ let uncheckpointed_official_turns_after
       ~head_closed_messages
       ~tail_messages
   =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__
+  @@ fun () ->
   let* remaining, last_mark =
     unbridged_turns ~base_path ~keeper_name ~trace_id ~existing_messages:tail_messages
   in
@@ -877,6 +884,8 @@ let intervening_context_for_official_resume
       ~runtime_id
       ~session_id
   =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__
+  @@ fun () ->
   let* { answered; in_order } = read_client_turns ~base_path ~keeper_name in
   match last_settled_turn ~client_kind ~runtime_id ~session_id in_order with
   | None -> Ok None

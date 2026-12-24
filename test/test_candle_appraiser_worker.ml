@@ -64,14 +64,17 @@ let refuses label reply = Alcotest.(check bool) label true (refused reply)
 
 let judgment grade =
   `Assoc [ "status", `String "answered"; "output", `Assoc [ "grade", `String grade ]; "slot", `String "slot-1" ]
-let same label expected actual = check label (Yojson.Safe.to_string expected) (Yojson.Safe.to_string actual)
+let written value = Yojson.Safe.to_string (Yojson.Safe.sort value)
+let same label expected actual = check label (written expected) (written actual)
 
 let judged_once folder =
   let asked = request "one" in
   let worker = start folder in
   check "nobody asked yet" "absent" (state (read worker "one"));
   check "it waits" "pending" (state (submit worker asked));
+  let before = Yojson.Safe.to_string (body (list_after worker None)) in
   let worker = start folder in
+  check "a start does not change what the host is sent" before (Yojson.Safe.to_string (body (list_after worker None)));
   same "after a start the host sees the prompt, the stage and the schema alone"
     (`List [ `Assoc [ "kind", `String "exact_output"; "request_id", `String "one"; "output", `String "grade";
                       "messages", `List [ `Assoc [ "role", `String "user"; "text", `String "How hard was this goal?" ] ];

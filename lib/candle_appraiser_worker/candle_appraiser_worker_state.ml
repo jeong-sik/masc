@@ -25,7 +25,6 @@ let create ?fsync ~state ~max_reply_bytes ~now () =
    it, so the server reads it as it reads any other. *)
 let too_large = `Assoc [ "status", `String "input_refused"; "kind", `String "request_body_refused" ]
 
-let same_judgment one other = Yojson.Safe.equal (Yojson.Safe.sort one) (Yojson.Safe.sort other)
 let told id judgment = Lane_worker_reply.bytes (Reply.finished id judgment)
 
 let why_not worker = function
@@ -43,7 +42,7 @@ let call worker id asked =
     | Known kept -> Laws.Sees (Ids.find_opt id kept)
     | Lost _ -> Laws.Unsure in
   let refuse why = Error (why_not worker why) in
-  match Laws.first_step (fun (request : Request.t) -> request.mark) String.equal same_judgment seen asked with
+  match Laws.first_step (fun (request : Request.t) -> request.mark) String.equal Yojson.Safe.equal seen asked with
   | Laws.Say what -> Ok what
   | Laws.Refuse why -> refuse why
   | Laws.Write what ->
@@ -95,7 +94,7 @@ let exported worker arguments =
 let delivered worker arguments =
   let* given = Request.fields "lane_host_result arguments" [ "request_id"; "result" ] arguments in
   let* id = Request.text given "request_id" in
-  let* judgment = match member given "result" with
+  let* judgment = match Yojson.Safe.sort (member given "result") with
     | `Assoc result as judgment -> Result.map (fun (_ : string) -> judgment) (Request.text result "status")
     | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> Error "result must be an object" in
   let* (_ : string) = Request.kept_text (`Assoc [ "result", judgment ]) in

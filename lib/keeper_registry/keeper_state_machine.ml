@@ -95,11 +95,3 @@ let apply_event ~current_phase ~conditions ~event ~now =
 (* JSON wire encoders extracted to [Keeper_state_machine_json]
    (godfile decomp). No reverse alias - wrapped-library cycle blocks
    it (PR #16880 pattern). External callers reference the sibling. *)
-
-(* ── Mermaid State Diagram ────────────────────────────── *)
-
-(** Maps a phase to the capitalized state ID used in the Mermaid diagram. *)
-(* Mermaid rendering extracted to [Keeper_state_machine_mermaid]
-   (godfile decomp).  No reverse alias here: wrapped-library sibling
-   would create an import cycle (the Keeper_state_machine_rendering
-   attempt of 2026-05 hit it). Callers must use the sibling directly. *)

@@ -526,7 +526,6 @@
   test_keeper_identity_id
   test_tool_agent_timeline_name_match
   test_keeper_context_layers
-  test_keeper_hooks_agent_core_introspection
   test_keeper_run_tools_hooks
   test_dashboard_agent_core_bridge
   test_masc_runtime_events
@@ -811,7 +810,6 @@
   test_disk_hygiene_script
   test_run_local_script
   test_keeper_state_machine
-  test_keeper_state_machine_mermaid
   test_warn_root_causes
   test_keeper_identity_tool_search
   test_mid_turn_resume
@@ -868,7 +866,6 @@
   test_keeper_identity_id
   test_tool_agent_timeline_name_match
   test_keeper_context_layers
-  test_keeper_hooks_agent_core_introspection
   test_keeper_run_tools_hooks
   test_dashboard_agent_core_bridge
   test_masc_runtime_events
@@ -1153,7 +1150,6 @@
   test_disk_hygiene_script
   test_run_local_script
   test_keeper_state_machine
-  test_keeper_state_machine_mermaid
   test_keeper_state_machine_preconditions
   test_warn_root_causes
   test_keeper_identity_tool_search

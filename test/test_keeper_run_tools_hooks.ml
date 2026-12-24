@@ -1259,6 +1259,38 @@ let test_after_turn_uses_only_observed_details () =
   check_turn 4 (Some 7) (Some 7)
 ;;
 
+(* The before_turn hook runs once per agent-core turn, ahead of that turn's
+   provider request, so the preview shows the wait instead of the tool the
+   previous turn ran. *)
+let test_before_turn_shows_the_provider_wait () =
+  with_temp_base_path @@ fun base_path ->
+  Eio_main.run @@ fun _env ->
+  let keeper_name = "before-turn-keeper" in
+  let writer =
+    Masc.Keeper_turn_preview.reset ~base_path ~execution_scope:None ~turn_ref:None ~keeper_name
+      ~now:1. ~redaction:Masc.Keeper_secret_redaction.empty
+  in
+  Masc.Keeper_turn_preview.note_tool_started ~writer:(Some writer) ~now:2. ~tool_use_id:None
+    ~tool_name:"Execute" ~cohort:None ~reach:None;
+  let hooks = Masc.Keeper_hooks_agent_core.make_hooks
+      ~config:(Masc.Workspace.default_config base_path)
+      ~meta_ref:(ref (make_meta keeper_name))
+      ~turn_ctx_cell:(Masc.Keeper_tool_call_log.create_turn_ctx_cell ())
+      ~trace_id:"before-turn-trace" ~keeper_turn_id:1 ~preview:writer () in
+  (match hooks.Agent_core.Hooks.before_turn with
+   | Some hook ->
+     ignore (hook (Agent_core.Hooks.BeforeTurn { turn = 2; messages = [] })
+             : Agent_core.Hooks.hook_decision)
+   | None -> fail "before_turn hook missing");
+  match Masc.Keeper_turn_preview.current ~keeper_name with
+  | Some preview ->
+    check bool "the turn waits on the provider" true
+      (preview.activity = Masc.Keeper_turn_preview.Awaiting_response);
+    check (option string) "the tool stays the last observed tool" (Some "Execute")
+      preview.last_tool
+  | None -> fail "no preview for a keeper that was reset"
+;;
+
 (* The TUI files a turn's frames under the keeper turn its observation
    names. The hooks already hold that id, so the observation carries it and
    no consumer recomputes it from [total_turns]. *)
@@ -2645,7 +2677,9 @@ let () =
       , [ test_case "production hook retains roots until durable commit" `Quick
             test_retained_observation_commits_through_production_hook ] )
     ; ( "turn observation"
-      , [ test_case "the turn observation names its keeper turn" `Quick
+      , [ test_case "before_turn shows the provider wait" `Quick
+            test_before_turn_shows_the_provider_wait
+        ; test_case "the turn observation names its keeper turn" `Quick
             test_the_turn_observation_names_its_keeper_turn
         ; test_case "after turn uses only measured usage details" `Quick
             test_after_turn_uses_only_observed_details

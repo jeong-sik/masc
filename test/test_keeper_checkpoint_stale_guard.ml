@@ -79,7 +79,7 @@ let make_checkpoint ~session_id ~turn_count ~marker =
 (* A reference names the head's content digest. *)
 let content_digest_of_head bytes =
   match Agent_core.Checkpoint_objects.head_of_string bytes with
-  | Ok head -> (Agent_core.Checkpoint_objects.head_content_digest head :> string)
+  | Ok head -> Agent_core_sha256.to_hex (Agent_core.Checkpoint_objects.head_content_digest head)
   | Error error -> fail (Agent_core.Checkpoint_objects.load_error_to_string error)
 
 (* What the head and its objects hold, read back through the store. *)
@@ -2939,7 +2939,7 @@ let most_bytes_an_exact_snapshot_onto_a_proof_may_allocate_per_document_byte = 0
 
 let full_content_digest (cp : Agent_core.Checkpoint.t) =
   match Agent_core.Checkpoint_objects.content_digest (Agent_core.Checkpoint_objects.create_memo ()) cp with
-  | Ok digest -> (digest :> string)
+  | Ok digest -> Agent_core_sha256.to_hex digest
   | Error error -> failf "full digest: %s" (Agent_core.Error.to_string error)
 ;;
 

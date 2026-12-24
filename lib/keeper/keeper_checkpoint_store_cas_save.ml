@@ -45,7 +45,7 @@ let canonical_source_locked
           Keeper_checkpoint_ref.of_persisted
             ~trace_id
             ~turn_count:head.header.turn_count
-            ~sha256:(Objects.head_content_digest head :> string)
+            ~sha256:(Agent_core_sha256.to_hex (Objects.head_content_digest head))
         with
         | Error error -> Error (Ref_identity_invalid (Ref_create_failed error))
         | Ok reference ->
@@ -341,7 +341,7 @@ let ref_of_head trace_id (head : Objects.head) =
   Keeper_checkpoint_ref.of_persisted
     ~trace_id
     ~turn_count:head.header.turn_count
-    ~sha256:(Objects.head_content_digest head :> string)
+    ~sha256:(Agent_core_sha256.to_hex (Objects.head_content_digest head))
   |> Result.map_error (fun error -> Ref_create_failed error)
 ;;
 

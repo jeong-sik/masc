@@ -146,7 +146,7 @@ let gate_binding ~(preparation : gate_preparation) ~approval_ids ~obligations ~r
          and its header's session and turn must be the reference's. *)
       let* head = Agent_core.Checkpoint_objects.head_of_string canonical_checkpoint_bytes
         |> Result.map_error (fun _ -> "invalid canonical Gate preparation checkpoint") in
-      let content = (Agent_core.Checkpoint_objects.head_content_digest head :> string) in
+      let content = Agent_core_sha256.to_hex (Agent_core.Checkpoint_objects.head_content_digest head) in
       let* () = if String.equal content reference.sha256 then Ok () else Error "Gate preparation bytes changed" in
       let header = head.header in
       if header.session_id = Keeper_id.Trace_id.to_string reference.trace_id

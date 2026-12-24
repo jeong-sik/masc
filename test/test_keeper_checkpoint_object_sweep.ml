@@ -161,7 +161,7 @@ let hold_in_gate_preparation root ~keeper_name ~session_id (plan : O.plan) =
     let reference =
       Keeper_checkpoint_ref.of_persisted
         ~trace_id:(Keeper_id.Trace_id.of_string session_id |> string_ok)
-        ~turn_count:plan.head.header.turn_count ~sha256:(plan.content :> string)
+        ~turn_count:plan.head.header.turn_count ~sha256:(Agent_core_sha256.to_hex plan.content)
       |> Result.map_error Checkpoint.checkpoint_ref_create_error_to_string
       |> string_ok
     in
@@ -310,7 +310,7 @@ let test_every_root_keeps_what_it_reaches () = with_root (fun root ->
   let accepted = save_turns ~root ~session_id:main ~marker:"accepted" 2 in
   write
     (List.fold_left Filename.concat (session_dir root main)
-       [ Checkpoint.retained_dirname; (accepted.content :> string) ^ ".json" ])
+       [ Checkpoint.retained_dirname; Agent_core_sha256.to_hex accepted.content ^ ".json" ])
     accepted.head_bytes;
   let gate = save_turns ~root ~session_id:gated ~marker:"gate" 2 in
   hold_in_gate_preparation root ~keeper_name:"gate-keeper" ~session_id:gated gate;

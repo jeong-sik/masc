@@ -23,7 +23,7 @@ let chain_step chain digest = sha256_hex (chain ^ digest)
 let content_tag = "masc.rfc-0476.content.v1\n"
 
 let content_digest_of ~header_bytes ~chain =
-  sha256_hex (String.concat "" [ content_tag; header_bytes; "\n"; chain ])
+  Agent_core_sha256.digest_string (String.concat "" [ content_tag; header_bytes; "\n"; chain ])
 ;;
 
 (* ── Head ───────────────────────────────────────────────── *)
@@ -440,7 +440,7 @@ let whole = { base_messages = 0; base_chain = chain_start }
 (* The proof's messages are the head's from [proof_base] on: the caller
    holds a tail of the history, or the whole of it from [whole]. *)
 type proof =
-  { proof_content : digest
+  { proof_content : Agent_core_sha256.t
   ; proof_chain : chain  (** over every message the proven head holds *)
   ; proof_encoding : proof_encoding
   ; decoded_encoding : decoded_encoding
@@ -476,7 +476,7 @@ type plan =
   { objects : (digest * string) list
   ; head_bytes : string
   ; head : head
-  ; content : digest
+  ; content : Agent_core_sha256.t
   ; written : proof
   }
 
@@ -1779,8 +1779,9 @@ let confirm_proof proof (cp : Checkpoint_types.t) =
     | Some (_ : Types.message list), Encoded_by_this_build -> Some proof
     | Some newer, Stored_bytes ->
       (match digest_after_proven proof newer cp with
-       | Ok onto when String.equal onto full -> Some { proof with proof_encoding = Encoded_by_this_build }
-       | Ok (_ : digest) | Error (_ : Error.t) -> None)
+       | Ok onto when Agent_core_sha256.equal onto full ->
+         Some { proof with proof_encoding = Encoded_by_this_build }
+       | Ok (_ : Agent_core_sha256.t) | Error (_ : Error.t) -> None)
   in
   Ok (full, confirmed)
 ;;
@@ -1791,7 +1792,7 @@ let with_encoding_of ~confirmed proof =
   match confirmed.proof_encoding, proof.proof_encoding with
   | Encoded_by_this_build, Stored_bytes
     when confirmed.decoded_encoding = Same_as_held
-         && String.equal confirmed.proof_content proof.proof_content
+         && Agent_core_sha256.equal confirmed.proof_content proof.proof_content
          && confirmed.proof_base.base_messages <= proof.proof_base.base_messages ->
     { proof with proof_encoding = Encoded_by_this_build; decoded_encoding = Same_as_held }
   | (Encoded_by_this_build | Stored_bytes), (Encoded_by_this_build | Stored_bytes) -> proof
@@ -1859,7 +1860,7 @@ let plan_onto ~read_object ~onto ?(absent = []) proof boundary (cp : Checkpoint_
   let history = onto.history in
   let count = message_count history in
   if count <> proof_message_count proof
-     || not (String.equal (head_content_digest onto) proof.proof_content)
+     || not (Agent_core_sha256.equal (head_content_digest onto) proof.proof_content)
   then refused Onto_not_proven
   else if not (List.is_empty absent)
   then refused Onto_objects_absent

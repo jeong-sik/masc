@@ -22,7 +22,7 @@ type persist_error =
   | Persist_unencodable of Agent_core.Error.t
   | Persist_content_mismatch of
       { reference : Keeper_checkpoint_ref.t
-      ; content : string
+      ; content : Agent_core_sha256.t
       }
   | Persist_objects_failed of Keeper_checkpoint_object_store.write_error
   | Persist_canonical_unavailable of Keeper_checkpoint_store_ref_errors.checkpoint_ref_load_error

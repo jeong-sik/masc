@@ -223,7 +223,7 @@ def require_server_reviews(repo):
 def disable_reservation(repo, current):
     if current['state'] == 'open' and current.get('auto_merge') is not None:
         subprocess.run(['gh', 'pr', 'merge', str(current['number']), '--repo', repo,
-                        '--disable-auto'], check=True)
+                        '--disable-auto'], check=True, timeout=GH_TIMEOUT_SECONDS)
 
 
 def workflow_files(repo, number):
@@ -353,17 +353,27 @@ def auto_merge_default(repo, number, arm=True, expected_stack=None):
                    f'submission skipped for #{number}; no merge request '
                    f'was made ({FREEZE_LABEL} on the scope top admits a '
                    f'P0/P1 repair)')
-    attempt = None
+    refusal = None
     if current.get('auto_merge') is None:
         emit({'status': 'enabling_auto_merge', 'pr': selected, 'head': head})
-        attempt = subprocess.run(['gh', 'pr', 'merge', str(selected), '--repo', repo,
-                                  '--auto', '--squash', '--match-head-commit', head],
-                                 capture_output=True, text=True, check=False)
-    return confirm_reservation(repo, current, attempt)
+        try:
+            attempt = subprocess.run(['gh', 'pr', 'merge', str(selected), '--repo', repo,
+                                      '--auto', '--squash', '--match-head-commit', head],
+                                     capture_output=True, text=True, check=False,
+                                     timeout=GH_TIMEOUT_SECONDS)
+            if attempt.returncode:
+                refusal = attempt.stderr.strip() or 'gh could not enable auto-merge'
+        except subprocess.TimeoutExpired as error:
+            refusal = str(error)
+    return confirm_reservation(repo, current, refusal)
 
 
-def confirm_reservation(repo, current, attempt):
-    """A matching head does not prevent a new layer during arming."""
+def confirm_reservation(repo, current, refusal):
+    """A matching head does not prevent a new layer during arming.
+
+    `refusal` says why the arming failed or got no answer in time, or is None.
+    GitHub can hold the reservation all the same, so the pull request decides.
+    """
     selected = current['number']
     after = pull(repo, selected)
     if not after['merged'] and after.get('auto_merge') is not None:
@@ -384,9 +394,7 @@ def confirm_reservation(repo, current, attempt):
     if after['merged'] is True:
         return {'status': 'merged', 'pr': selected, 'merge_commit_sha': after['merge_commit_sha']}
     if after.get('auto_merge') is None:
-        if attempt is not None and attempt.returncode:
-            raise ValueError(attempt.stderr.strip() or 'gh could not enable auto-merge')
-        raise ValueError('GitHub has not confirmed auto-merge is enabled')
+        raise ValueError(refusal or 'GitHub has not confirmed auto-merge is enabled')
     return {'status': 'auto_merge_enabled', 'pr': selected, 'head': after['head']['sha'],
             'auto_merge': after['auto_merge']}
 
@@ -663,9 +671,12 @@ def hand_off(repo, outcome):
                '-f', f'receipt={json.dumps(receipt, separators=(",", ":"))}']
     for attempt in range(2):
         try:
-            subprocess.run(command, check=True, capture_output=True, text=True)
+            subprocess.run(command, check=True, capture_output=True, text=True,
+                           timeout=GH_TIMEOUT_SECONDS)
             break
-        except (subprocess.CalledProcessError, OSError) as error:
+        except (OSError, subprocess.SubprocessError) as error:
+            # A dispatch that got no answer may have started its run. A second
+            # run follows the same receipt and never submits a merge.
             if attempt == 0:
                 time.sleep(HAND_OFF_RETRY_SECONDS)
                 continue
@@ -712,18 +723,28 @@ def resume(repo, receipt, dispatch=True):
 def submit(repo, selected, head, scope):
     endpoint = f'repos/{repo}/pulls/{selected}'
     if scope['stack'] is None:
-        subprocess.run(['gh', 'pr', 'merge', str(selected), '--repo', repo,
-                        '--squash', '--match-head-commit', head], check=True)
+        unanswered = ''
+        try:
+            subprocess.run(['gh', 'pr', 'merge', str(selected), '--repo', repo,
+                            '--squash', '--match-head-commit', head],
+                           check=True, timeout=GH_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired as error:
+            # GitHub can have merged it all the same. Read it back, never send it again.
+            unanswered = f': {error}'
         current = pull(repo, selected)
         if current['merged'] is not True:
-            raise ValueError('GitHub has not confirmed the pull request merged')
+            raise ValueError(f'GitHub has not confirmed the pull request merged{unanswered}')
         return {'status': 'merged', 'merge_commit_sha': current['merge_commit_sha']}
-    operation = subprocess.run(
-        ['gh', 'api', '--method', 'PUT', f'{endpoint}/merge-async',
-         '-f', 'merge_method=squash', '-f', f'sha={head}', '-F', 'bypass_rules=false'],
-        capture_output=True, text=True, check=False)
     try:
-        response = json.loads(operation.stdout)
+        operation = subprocess.run(
+            ['gh', 'api', '--method', 'PUT', f'{endpoint}/merge-async',
+             '-f', 'merge_method=squash', '-f', f'sha={head}', '-F', 'bypass_rules=false'],
+            capture_output=True, text=True, check=False, timeout=GH_TIMEOUT_SECONDS)
+        exit_code, stdout, stderr = operation.returncode, operation.stdout, operation.stderr
+    except subprocess.TimeoutExpired as error:
+        exit_code, stdout, stderr = None, '', str(error)
+    try:
+        response = json.loads(stdout)
         uuid = response.get('details', {}).get('uuid')
     except (ValueError, AttributeError):
         response, uuid = None, None
@@ -736,22 +757,22 @@ def submit(repo, selected, head, scope):
             states = member_states(repo, scope)
         except (ValueError, KeyError, TypeError, OSError) as error:
             return {'status': 'submission_unknown', 'request': request, 'error': str(error),
-                    'exit_code': operation.returncode}
+                    'exit_code': exit_code, 'stderr': stderr.strip()[:500]}
         status = 'merged' if all_landed(states) else 'submission_unknown'
         return {'status': status, 'request': request, 'member_states': states,
-                'exit_code': operation.returncode, 'stderr': operation.stderr.strip()[:500],
+                'exit_code': exit_code, 'stderr': stderr.strip()[:500],
                 'response': response}
     # HTTP 409 returns the existing pending request. Observe that receipt;
     # never cancel or blindly resubmit an operation whose effect is unknown.
-    if operation.returncode and not (response.get('status') == 'pending' and uuid):
+    if exit_code and not (response.get('status') == 'pending' and uuid):
         raise ValueError(f'GitHub refused the merge: {response}')
     result_endpoint = f'{endpoint}/merge-async/{uuid}'
-    receipt = {'status': 'submitted' if operation.returncode == 0 else 'existing_request',
+    receipt = {'status': 'submitted' if exit_code == 0 else 'existing_request',
                'request': response, 'uuid': uuid, 'pr': selected, 'head': head,
                'members': [member['number'] for member in scope['scope']],
                'since': time.time(), 'result_endpoint': result_endpoint}
     emit(receipt)  # Preserve the external effect before any fallible readback.
-    if operation.returncode:
+    if exit_code:
         # HTTP 409: an earlier run owns this request and follows it, and its
         # hand-off chain carries the receipt until a terminal answer. A second
         # chain would poll the same members for nothing, and every event that
@@ -946,7 +967,7 @@ def freeze_skip_comment(repo, number):
     try:
         posted = subprocess.run(['gh', 'api', f'repos/{repo}/issues/{number}/comments',
                                  '-f', f'body={body}'], check=False,
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, timeout=GH_TIMEOUT_SECONDS)
     except (OSError, subprocess.SubprocessError) as error:
         print(f'approval-auto-merge: could not leave the freeze skip comment '
               f'on #{number}: {type(error).__name__}: {error}', file=sys.stderr)
@@ -1123,26 +1144,31 @@ def main():
                   'retry_at': retry_at, 'delay_seconds': round(delay, 1),
                   'attempt': quota_retries + 1})
             time.sleep(delay)
-            dispatched = subprocess.run(['gh', 'workflow', 'run', 'approval-merge-sweep.yml',
-                                         '--repo', repo, '--ref', 'main',
-                                         '-f', f'pr={number}',
-                                         '-f', f'quota_retry={quota_retries + 1}'],
-                                        capture_output=True, text=True, check=False)
-            if dispatched.returncode == 0:
+            try:
+                dispatched = subprocess.run(['gh', 'workflow', 'run', 'approval-merge-sweep.yml',
+                                             '--repo', repo, '--ref', 'main',
+                                             '-f', f'pr={number}',
+                                             '-f', f'quota_retry={quota_retries + 1}'],
+                                            capture_output=True, text=True, check=False,
+                                            timeout=GH_TIMEOUT_SECONDS)
+                refusal = dispatched.stderr.strip() if dispatched.returncode else None
+            except (OSError, subprocess.SubprocessError) as failure:
+                refusal = str(failure)
+            if refusal is None:
                 print(f'approval-auto-merge: quota window opened - dispatched a fresh run '
                       f'for pull request {number} '
                       f'(attempt {quota_retries + 1} of {MAX_QUOTA_RETRIES})',
                       file=sys.stderr)
                 return 0
             print(f'approval-auto-merge: quota re-dispatch failed '
-                  f'({dispatched.stderr.strip()[:300]})', file=sys.stderr)
+                  f'({refusal[:300]})', file=sys.stderr)
         elif (not args.hand_off_now and not args.dry_run and
               quota_retries >= MAX_QUOTA_RETRIES):
             emit({'status': 'quota_retries_exhausted', 'pr': number,
                   'attempts': quota_retries,
                   'reason': f'max {MAX_QUOTA_RETRIES} quota re-dispatches'})
         return QUOTA_EXIT
-    except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as error:
+    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as error:
         print(f'approval-auto-merge: cannot establish or submit merge: {error}', file=sys.stderr)
         return 1
     finally:

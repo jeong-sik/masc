@@ -300,6 +300,8 @@ val record_client_document_refused :
     then registers, which still signs in. *)
 
 type revocation =
+  | Revoke_not_asked
+      (** the operator did not ask, so nothing was sent *)
   | Revoke_not_published
       (** the provider publishes no revocation endpoint, or there was no token
           of ours to revoke (a GitHub CLI provider's credential belongs to

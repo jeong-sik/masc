@@ -105,9 +105,28 @@ let test_sha256_rejects_ranges () =
 
 let test_sha256_hex_round_trip () =
   let digest = Agent_core_sha256.digest_string "abc" in
-  match Agent_core_sha256.consistent_of_hex_opt (Agent_core_sha256.to_hex digest) with
-  | Some parsed -> Alcotest.(check bool) "parsed equals" true (Agent_core_sha256.equal parsed digest)
-  | None -> Alcotest.fail "hex did not parse"
+  match Agent_core_sha256.of_hex (Agent_core_sha256.to_hex digest) with
+  | Ok parsed -> Alcotest.(check bool) "parsed equals" true (Agent_core_sha256.equal parsed digest)
+  | Error error -> Alcotest.fail (Agent_core_sha256.hex_error_to_string error)
+
+(* The previous reader took capitals and skipped blanks, so one digest had many
+   spellings and a stored one could differ from the text it was compared with. *)
+let test_sha256_hex_has_one_spelling () =
+  let hex = Agent_core_sha256.(to_hex (digest_string "abc")) in
+  let refuses name expected text =
+    match Agent_core_sha256.of_hex text with
+    | Ok _ -> Alcotest.failf "%s: accepted" name
+    | Error error -> Alcotest.(check bool) name true (error = expected)
+  in
+  let character index found = Agent_core_sha256.Hex_character { index; found } in
+  let at index char = String.mapi (fun i c -> if i = index then char else c) hex in
+  refuses "capitals" (character 0 'B') (String.uppercase_ascii hex);
+  refuses "a letter past f" (character 63 'g') (at 63 'g');
+  refuses "a blank for a digit" (character 1 ' ') (at 1 ' ');
+  refuses "a blank between digits" (Agent_core_sha256.Hex_length 65)
+    (String.sub hex 0 2 ^ " " ^ String.sub hex 2 62);
+  refuses "half a digest" (Agent_core_sha256.Hex_length 32) (String.sub hex 0 32);
+  refuses "nothing" (Agent_core_sha256.Hex_length 0) ""
 
 let md5_hex s = Agent_core_md5.(to_hex (feed_string empty s))
 
@@ -131,6 +150,7 @@ let () =
           Alcotest.test_case "binary bundle ranges" `Quick test_sha256_bundle_ranges;
           Alcotest.test_case "concurrent ranges" `Quick test_sha256_domains;
           Alcotest.test_case "invalid ranges" `Quick test_sha256_rejects_ranges;
-          Alcotest.test_case "hex round trip" `Quick test_sha256_hex_round_trip ] );
+          Alcotest.test_case "hex round trip" `Quick test_sha256_hex_round_trip;
+          Alcotest.test_case "hex has one spelling" `Quick test_sha256_hex_has_one_spelling ] );
       ("md5", [ Alcotest.test_case "test vectors" `Quick test_md5_vectors ]);
       ("sha1", [ Alcotest.test_case "test vectors" `Quick test_sha1_vectors ]) ]

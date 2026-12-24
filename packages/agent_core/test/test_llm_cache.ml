@@ -124,8 +124,8 @@ let test_cache_binds_the_full_credential_to_the_request () =
   let base = make_config () in
   let key config = Cache.request_fingerprint ~config ~messages:[ user_msg "hello" ] () in
   let credential = Llm_provider.Secret.of_string "cache-identity-fixture" in
-  match Agent_core_sha256.consistent_of_hex_opt (key base), Llm_provider.Secret.identity credential with
-  | Some request, Some identity ->
+  match Agent_core_sha256.of_hex (key base), Llm_provider.Secret.identity credential with
+  | Ok request, Some identity ->
     let expected = Llm_provider.Secret.scope_response_cache_digest identity request in
     Alcotest.(check string) "request fingerprint binds the full credential"
       (Agent_core_sha256.to_hex expected) (key { base with api_key = credential })
@@ -231,9 +231,10 @@ let test_fingerprint_multiple_messages () =
 let test_fingerprint_hex_format () =
   let config = make_config () in
   let k = Cache.request_fingerprint ~config ~messages:[ user_msg "x" ] () in
-  match Agent_core_sha256.consistent_of_hex_opt k with
-  | Some digest -> Alcotest.(check string) "canonical SHA-256 key" k (Agent_core_sha256.to_hex digest)
-  | None -> Alcotest.fail "expected a SHA-256 cache key"
+  match Agent_core_sha256.of_hex k with
+  | Ok (_ : Agent_core_sha256.t) -> ()
+  | Error error ->
+    Alcotest.failf "the cache key is no SHA-256: %s" (Agent_core_sha256.hex_error_to_string error)
 ;;
 
 let test_fingerprint_message_roles () =

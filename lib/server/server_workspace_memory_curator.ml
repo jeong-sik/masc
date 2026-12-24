@@ -204,24 +204,21 @@ let commit_two_phase_log_dynamic ~base_path ~author ~expected_changes ~apply_and
     Result.map fst (apply_and_entries ())
   else
     let log_path = Log_store.log_path ~base_path in
-    let batch_id = Random_id.uuid_v7 () in
     let now_iso = iso8601_now () in
-    let header : Log_store.batch_header =
-      { batch_id
-      ; author
-      ; started_at = now_iso
-      ; expected_changes
-      }
-    in
-    let* base_seq =
-      Log_store.prepare_batch ~path:log_path ~header
+    let* (prepared : Log_store.prepared) =
+      Log_store.prepare_batch
+        ~path:log_path
+        ~author
+        ~started_at:now_iso
+        ~expected_changes
       |> Result.map_error Log_store.error_to_string
     in
+    let batch_id = prepared.header.batch_id in
     let try_abort reason =
       match
         Log_store.abort_prepared_batch
           ~path:log_path
-          ~batch_id
+          prepared
           ~aborted_at:(iso8601_now ())
           ~reason
       with
@@ -238,7 +235,7 @@ let commit_two_phase_log_dynamic ~base_path ~author ~expected_changes ~apply_and
       let changes =
         List.mapi
           (fun idx (fact_id, summary, payload) : Log_store.change_entry ->
-             { seq = base_seq + 1 + idx
+             { seq = prepared.after_seq + 1 + idx
              ; batch_id
              ; fact_id
              ; summary
@@ -250,7 +247,7 @@ let commit_two_phase_log_dynamic ~base_path ~author ~expected_changes ~apply_and
       (match
          Log_store.commit_prepared_batch
            ~path:log_path
-           ~batch_id
+           prepared
            ~changes
            ~committed_at:(iso8601_now ())
        with
@@ -1311,30 +1308,33 @@ module Status = struct
   ;;
 end
 
+(* The replay decodes every line the log holds, so it goes through {!compute}.
+   The abort writes, so it stays in {!io}; it replays the log again under its
+   lock. *)
 let recover_startup_log ~base_path =
   let log_path = Log_store.log_path ~base_path in
-  if Sys.file_exists log_path then
-    match Log_store.recover_file ~path:log_path with
-    | Error err ->
-      Log.Server.warn
-        "workspace curator startup log recovery read %s: %s"
-        log_path
-        (Log_store.error_to_string err)
-    | Ok report when report.incomplete_batches = [] -> ()
-    | Ok report ->
-      (match
+  match compute (fun () -> Log_store.recover_file ~path:log_path) with
+  | Error err ->
+    Log.Server.warn
+      "workspace curator startup log recovery read %s: %s"
+      log_path
+      (Log_store.error_to_string err)
+  | Ok report when report.incomplete_batches = [] -> ()
+  | Ok report ->
+    (match
+       io (fun () ->
          Log_store.abort_incomplete_batches
            ~path:log_path
            ~aborted_at:(iso8601_now ())
            ~reason:"aborted incomplete batch on curator startup recovery"
-           report
-       with
-       | Ok _ -> ()
-       | Error err ->
-         Log.Server.warn
-           "workspace curator startup log abort %s: %s"
-           log_path
-           (Log_store.error_to_string err))
+           report)
+     with
+     | Ok _ -> ()
+     | Error err ->
+       Log.Server.warn
+         "workspace curator startup log abort %s: %s"
+         log_path
+         (Log_store.error_to_string err))
 ;;
 
 let start ~sw ~config =
@@ -1404,7 +1404,7 @@ let start ~sw ~config =
       (* Only the admitted owner can classify a prepared batch as abandoned.
          Run recovery in the owner's switch. Cancellation of the starter
          must not strand a registered owner between admission and fork. *)
-      io (fun () -> recover_startup_log ~base_path);
+      recover_startup_log ~base_path;
       let rec drain () =
         let next =
           Stdlib.Mutex.protect owner.mutex (fun () ->

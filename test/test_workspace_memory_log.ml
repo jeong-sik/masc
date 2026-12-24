@@ -12,9 +12,22 @@ let with_temp_dir prefix f =
     ~finally:(fun () -> try Fs_compat.remove_tree dir with _ -> ())
     (fun () -> f dir)
 
+(* The log names each batch itself, so the changes take the name it gives. *)
 let append_batch ~path ~(header : Log.batch_header) ~changes ~committed_at =
-  Result.bind (Log.prepare_batch ~path ~header) (fun (_ : Log.seq) ->
-    Log.commit_prepared_batch ~path ~batch_id:header.batch_id ~changes ~committed_at)
+  Result.bind
+    (Log.prepare_batch
+       ~path
+       ~author:header.author
+       ~started_at:header.started_at
+       ~expected_changes:header.expected_changes)
+    (fun (prepared : Log.prepared) ->
+       let changes =
+         List.map
+           (fun (change : Log.change_entry) ->
+              { change with batch_id = prepared.header.batch_id })
+           changes
+       in
+       Log.commit_prepared_batch ~path prepared ~changes ~committed_at)
 
 let make_change ~seq ~batch_id ~fact_id ~summary : Log.change_entry =
   { seq
@@ -327,16 +340,21 @@ let test_free_text_line_breaks_read_back () =
      | Ok seq -> Alcotest.fail (Printf.sprintf "expected final_seq 1, got %d" seq)
      | Error err -> Alcotest.fail (Log.error_to_string err));
     let reason = "every slot refused\r\nthe tick asks again" in
-    let aborted : Log.batch_header =
-      { header with batch_id = "b-aborted"; expected_changes = 0 }
+    let aborted =
+      match
+        Log.prepare_batch
+          ~path
+          ~author:"curator"
+          ~started_at:"2026-12-07T03:00:00Z"
+          ~expected_changes:0
+      with
+      | Ok prepared -> prepared
+      | Error err -> Alcotest.fail (Log.error_to_string err)
     in
-    (match Log.prepare_batch ~path ~header:aborted with
-     | Ok _ -> ()
-     | Error err -> Alcotest.fail (Log.error_to_string err));
     (match
        Log.abort_prepared_batch
          ~path
-         ~batch_id:"b-aborted"
+         aborted
          ~aborted_at:"2026-12-07T03:00:02Z"
          ~reason
      with
@@ -362,7 +380,7 @@ let test_free_text_line_breaks_read_back () =
         (List.map (fun (c : Log.change_entry) -> c.summary) report.committed_changes);
       Alcotest.(check (list string))
         "the aborted batch reads back"
-        [ "b-aborted" ]
+        [ aborted.header.batch_id ]
         report.aborted_batches)
 
 let test_a_record_the_reader_refuses_is_not_written () =
@@ -374,6 +392,89 @@ let test_a_record_the_reader_refuses_is_not_written () =
      | Ok () -> Alcotest.fail "a blank summary was written"
      | Error err -> Alcotest.fail (Log.error_to_string err));
     Alcotest.(check bool) "nothing reached the file" false (Sys.file_exists path))
+
+let get = function
+  | Ok value -> value
+  | Error err -> Alcotest.fail (Log.error_to_string err)
+
+let prepare ~path =
+  Log.prepare_batch
+    ~path
+    ~author:"curator"
+    ~started_at:"2026-12-24T09:00:00Z"
+    ~expected_changes:1
+
+let commit ~path ~seq (prepared : Log.prepared) =
+  Log.commit_prepared_batch
+    ~path
+    prepared
+    ~changes:
+      [ make_change ~seq ~batch_id:prepared.header.batch_id ~fact_id:"f1" ~summary:"s1" ]
+    ~committed_at:"2026-12-24T09:00:01Z"
+
+(* A new batch needs the last commit, not the log before it: a damaged line there
+   is for [recover_file] to report. A damaged line after the last commit may be a
+   later commit, so it stops the batch. *)
+let test_a_new_batch_reads_back_to_the_last_commit () =
+  with_temp_dir "wm-log-tail" (fun dir ->
+    let path = Filename.concat dir "log.jsonl" in
+    Test_file_fixture.append_bytes path "not a record\n";
+    List.iter
+      (fun record -> get (Log.append_record ~path record))
+      [ Log.Prepared
+          { batch_id = "b1"
+          ; author = "curator"
+          ; started_at = "2026-12-24T08:00:00Z"
+          ; expected_changes = 1
+          }
+      ; Log.Change (make_change ~seq:7 ~batch_id:"b1" ~fact_id:"f0" ~summary:"s0")
+      ; Log.Committed
+          { batch_id = "b1"; committed_at = "2026-12-24T08:00:01Z"; final_seq = 7 }
+      ; Log.Aborted
+          { batch_id = "b2"; aborted_at = "2026-12-24T08:00:02Z"; reason = "stopped" }
+      ];
+    let prepared = get (prepare ~path) in
+    Alcotest.(check int) "numbered after the last commit" 7 prepared.after_seq;
+    Alcotest.(check int) "the batch commits" 8 (get (commit ~path ~seq:8 prepared));
+    Alcotest.(check int) "the next one follows it" 8 (get (prepare ~path)).after_seq;
+    Test_file_fixture.append_bytes path "not a record\n";
+    match prepare ~path with
+    | Error (Log.Malformed_json _) -> ()
+    | Error err -> Alcotest.fail (Log.error_to_string err)
+    | Ok (_ : Log.prepared) -> Alcotest.fail "a possible later commit was passed over")
+
+(* What [prepare_batch] read holds only while nobody writes to the log. *)
+let test_a_commit_in_between_is_noticed () =
+  with_temp_dir "wm-log-between" (fun dir ->
+    let path = Filename.concat dir "log.jsonl" in
+    let first = get (prepare ~path) in
+    let second = get (prepare ~path) in
+    (* A writer that stopped half way through a line. *)
+    Test_file_fixture.append_bytes path "{\"kind\":\"cha";
+    Alcotest.(check int) "the second batch commits" 1 (get (commit ~path ~seq:1 second));
+    (match commit ~path ~seq:1 first with
+     | Error (Log.Invalid_batch _) -> ()
+     | Error err -> Alcotest.fail (Log.error_to_string err)
+     | Ok (_ : Log.seq) -> Alcotest.fail "two commits took the same number");
+    get
+      (Log.abort_prepared_batch
+         ~path
+         first
+         ~aborted_at:"2026-12-24T09:00:02Z"
+         ~reason:"another batch came first");
+    let report = get (Log.recover_file ~path) in
+    Alcotest.(check (list string))
+      "only the second batch is visible"
+      [ second.header.batch_id ]
+      (List.map (fun (c : Log.change_entry) -> c.batch_id) report.committed_changes);
+    Alcotest.(check (list string))
+      "the first batch is aborted"
+      [ first.header.batch_id ]
+      report.aborted_batches;
+    Alcotest.(check int)
+      "no batch is left in flight"
+      0
+      (List.length report.incomplete_batches))
 
 let () =
   Alcotest.run
@@ -399,5 +500,13 @@ let () =
             "a record the reader refuses is not written"
             `Quick
             test_a_record_the_reader_refuses_is_not_written
+        ; Alcotest.test_case
+            "a new batch reads back to the last commit"
+            `Quick
+            test_a_new_batch_reads_back_to_the_last_commit
+        ; Alcotest.test_case
+            "a commit in between is noticed"
+            `Quick
+            test_a_commit_in_between_is_noticed
         ] )
     ]

@@ -38,6 +38,12 @@ type recovery_report = {
   last_committed_seq : seq;
 }
 
+type prepared = {
+  header : batch_header;
+  after_seq : seq;
+  log_end : int;
+}
+
 open Result.Syntax
 
 let error_to_string = function
@@ -289,9 +295,8 @@ let batch_matches_commit
     | [] -> final_seq = last_committed_seq
     | last :: _ -> last.seq = final_seq
 
-let add_unique_batch_id (id : batch_id) (acc : batch_id list) =
-  if List.exists (String.equal id) acc then acc else id :: acc
-
+(* The map says whether an id is new to [order_rev] or [aborted_rev], so neither
+   list is searched for it. *)
 let recover (records : log_record list) : recovery_report =
   let batches, prepared_order_rev, committed_groups_rev, aborted_rev, last_seq =
     List.fold_left
@@ -301,7 +306,7 @@ let recover (records : log_record list) : recovery_report =
            (match String_map.find_opt header.batch_id batches with
             | Some (Batch_committed _ | Batch_aborted _) ->
               batches, order_rev, committed_rev, aborted_rev, last_seq
-            | Some (In_flight _) | None ->
+            | (Some (In_flight _) | None) as known ->
               let batches =
                 String_map.add
                   header.batch_id
@@ -309,7 +314,7 @@ let recover (records : log_record list) : recovery_report =
                   batches
               in
               let order_rev =
-                add_unique_batch_id header.batch_id order_rev
+                if Option.is_none known then header.batch_id :: order_rev else order_rev
               in
               batches, order_rev, committed_rev, aborted_rev, last_seq)
          | Change entry ->
@@ -353,14 +358,13 @@ let recover (records : log_record list) : recovery_report =
               batches, order_rev, committed_rev, aborted_rev, last_seq)
          | Aborted { batch_id; aborted_at = _; reason = _ } ->
            (match String_map.find_opt batch_id batches with
-            | Some (Batch_committed _) ->
+            | Some (Batch_committed _ | Batch_aborted _) ->
               batches, order_rev, committed_rev, aborted_rev, last_seq
-            | Some (In_flight _ | Batch_aborted _) | None ->
+            | Some (In_flight _) | None ->
               let batches =
                 String_map.add batch_id (Batch_aborted { batch_id }) batches
               in
-              let aborted_rev = add_unique_batch_id batch_id aborted_rev in
-              batches, order_rev, committed_rev, aborted_rev, last_seq))
+              batches, order_rev, committed_rev, batch_id :: aborted_rev, last_seq))
       (String_map.empty, [], [], [], 0)
       records
   in
@@ -406,80 +410,28 @@ let with_log_lock ~path f =
   | Error lock_err ->
     Error (Io_error (File_lock_eio.durable_lock_error_to_string lock_err))
 
-let rec fsync_fd fd =
-  try Unix.fsync fd with
-  | Unix.Unix_error (Unix.EINTR, _, _) -> fsync_fd fd
-;;
-
-let close_fd_quiet fd =
-  try Unix.close fd with
-  | Unix.Unix_error _ -> ()
-;;
-
-let fsync_parent_dir dir =
-  let fd = Unix.openfile dir [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
-  Fun.protect
-    ~finally:(fun () -> close_fd_quiet fd)
-    (fun () -> fsync_fd fd)
-;;
-
-let write_all_fd fd payload =
-  let total = String.length payload in
-  let rec loop offset =
-    if offset < total then
-      match Unix.single_write_substring fd payload offset (total - offset) with
-      | 0 ->
-        raise (Unix.Unix_error (Unix.EIO, "write", "workspace memory WAL wrote zero bytes"))
-      | n -> loop (offset + n)
-      | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop offset
-  in
-  loop 0
-;;
-
-let append_durable_unlocked ~path payload =
-  Fs_compat.Systhread_host.run ~label:"workspace_memory_log_append" (fun () ->
-    let fd =
-      Unix.openfile
-        path
-        [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_APPEND; Unix.O_CLOEXEC ]
-        0o600
-    in
-    Fun.protect
-      ~finally:(fun () -> close_fd_quiet fd)
-      (fun () ->
-        write_all_fd fd payload;
-        fsync_fd fd);
-    fsync_parent_dir (Filename.dirname path))
-;;
-
-let truncate_incomplete_tail_unlocked ~path =
-  match Fs_compat.load_file_opt path with
-  | None -> ()
-  | Some content ->
-    let len = String.length content in
-    if len > 0 && not (Char.equal content.[len - 1] '\n') then
-      let clean_len =
-        match String.rindex_opt content '\n' with
-        | Some idx -> idx + 1
-        | None -> 0
-      in
-      Fs_compat.Systhread_host.run ~label:"workspace_memory_log_truncate" (fun () ->
-        Unix.truncate path clean_len;
-        let fd = Unix.openfile path [ Unix.O_RDWR; Unix.O_CLOEXEC ] 0 in
-        Fun.protect
-          ~finally:(fun () -> close_fd_quiet fd)
-          (fun () -> fsync_fd fd))
+(* Appends after the last complete line and gives the log's new length. Bytes a
+   crash left after that line are cut first; a failed write is taken back. *)
+let append_unlocked ~path payload =
+  io (fun () ->
+    match
+      Fs_compat.append_private_jsonl_durable_locked_with_end_offset_result path payload
+    with
+    | Fs_compat.Private_file_succeeded log_end
+    | Fs_compat.Private_file_succeeded_with_cleanup_failure { value = log_end; _ } ->
+      Ok log_end
+    | Fs_compat.Private_file_failed error
+    | Fs_compat.Private_file_failed_with_cleanup_failure { error; _ } ->
+      Error (Io_error (Fs_compat.private_jsonl_append_error_to_string error)))
 
 let append_record_unlocked ~path record =
   let* payload = payload_of_records [ record ] in
-  io (fun () ->
-    Fs_compat.mkdir_p (Filename.dirname path);
-    truncate_incomplete_tail_unlocked ~path;
-    append_durable_unlocked ~path payload;
-    Ok ())
+  append_unlocked ~path payload
 
 let append_record ~path record =
-  with_log_lock ~path (fun () -> append_record_unlocked ~path record)
+  with_log_lock ~path (fun () ->
+    let* (_ : int) = append_record_unlocked ~path record in
+    Ok ())
 
 let load_log_unlocked ~path =
   io (fun () ->
@@ -515,12 +467,6 @@ let load_log ~path =
   if not (Sys.file_exists path)
   then Ok []
   else with_log_lock ~path (fun () -> load_log_unlocked ~path)
-
-let batch_id_in_record batch_id = function
-  | Prepared h -> String.equal h.batch_id batch_id
-  | Change e -> String.equal e.batch_id batch_id
-  | Committed { batch_id = id; _ } | Aborted { batch_id = id; _ } ->
-    String.equal id batch_id
 
 let validate_batch
     ~after_seq
@@ -578,82 +524,125 @@ let abort_incomplete_batches ~path ~aborted_at ~reason (_stale_report : recovery
         let record =
           Aborted { batch_id = header.batch_id; aborted_at; reason }
         in
-        let* () = append_record_unlocked ~path record in
-        let next_aborted =
-          add_unique_batch_id header.batch_id acc_aborted
-        in
-        append_all next_aborted rest
+        let* (_ : int) = append_record_unlocked ~path record in
+        append_all (header.batch_id :: acc_aborted) rest
     in
     append_all (List.rev report.aborted_batches) report.incomplete_batches)
 
-let prepare_batch ~path ~(header : batch_header) =
-  with_log_lock ~path (fun () ->
-    if String.equal (String.trim header.batch_id) "" then
-      Error (Invalid_batch "batch_id must be non-blank")
-    else if header.expected_changes < 0 then
-      Error (Invalid_batch "expected_changes must be non-negative")
-    else
-      let* existing_records = load_log_unlocked ~path in
-      if List.exists (batch_id_in_record header.batch_id) existing_records then
-        Error
-          (Invalid_batch
-             (Printf.sprintf "batch_id %s already exists in log" header.batch_id))
-      else
-        let existing_report = recover existing_records in
-        let* () = append_record_unlocked ~path (Prepared header) in
-        Ok existing_report.last_committed_seq)
+let window ~path ~from ~previous_row_wanted =
+  match
+    Fs_compat.read_private_jsonl_window_locked_result path ~from ~max_rows:1 ~previous_row_wanted
+  with
+  | Fs_compat.Private_file_succeeded window
+  | Fs_compat.Private_file_succeeded_with_cleanup_failure { value = window; _ } -> Ok window
+  | Fs_compat.Private_file_failed error
+  | Fs_compat.Private_file_failed_with_cleanup_failure { error; _ } ->
+    Error (Io_error (Fs_compat.Private_jsonl_rows.error_to_string error))
 
-let commit_prepared_batch ~path ~batch_id ~changes ~committed_at =
-  with_log_lock ~path (fun () ->
-    let* existing_records = load_log_unlocked ~path in
-    let existing_report = recover existing_records in
-    match
-      List.find_opt
-        (fun (h : batch_header) -> String.equal h.batch_id batch_id)
-        existing_report.incomplete_batches
-    with
-    | None ->
-      Error
-        (Invalid_batch
-           (Printf.sprintf
-              "batch_id %s is not an incomplete prepared batch"
-              batch_id))
-    | Some header ->
-      let* final_seq =
-        validate_batch
-          ~after_seq:existing_report.last_committed_seq
-          ~header
-          ~changes
-      in
-      let records =
-        List.map (fun entry -> Change entry) changes
-        @ [ Committed { batch_id; committed_at; final_seq } ]
-      in
-      let* payload = payload_of_records records in
-      io (fun () ->
-        Fs_compat.mkdir_p (Filename.dirname path);
-        truncate_incomplete_tail_unlocked ~path;
-        append_durable_unlocked ~path payload;
-        Ok final_seq))
+(* [None] for a line that commits nothing. A blank line is not a record. *)
+let commit_of_line line =
+  if String.equal (String.trim line) "" then None
+  else
+    match record_of_json_line line with
+    | Ok (Committed { final_seq; _ }) -> Some (Ok final_seq)
+    | Ok (Prepared _ | Change _ | Aborted _) -> None
+    | Error error -> Some (Error error)
 
-let abort_prepared_batch ~path ~batch_id ~aborted_at ~reason =
-  with_log_lock ~path (fun () ->
-    let* existing_records = load_log_unlocked ~path in
-    let existing_report = recover existing_records in
+(* Two reads: where the lines end, then back from there to the last [Committed]
+   record or to a line that does not decode. The record's writer had checked
+   [final_seq] against the commits before it, so those are not read again. *)
+let last_committed_seq_unlocked ~path =
+  let* log = window ~path ~from:0 ~previous_row_wanted:No_previous_row in
+  match log with
+  | Fs_compat.Private_jsonl_window.Window_missing -> Ok 0
+  | Window_present { rows_end; _ } ->
+    let* tail =
+      window
+        ~path
+        ~from:rows_end
+        ~previous_row_wanted:
+          (Nearest_accepted (fun line -> Option.is_some (commit_of_line line)))
+    in
+    (match tail with
+     | Window_present { rows_end = now; previous_row; _ } when Int.equal now rows_end ->
+       (match Option.bind previous_row (fun ((_ : int), line) -> commit_of_line line) with
+        | Some final_seq -> final_seq
+        | None -> Ok 0)
+     | Window_present _ | Window_missing ->
+       Error (Io_error "the log changed while its last commit was read"))
+
+let prepare_batch ~path ~author ~started_at ~expected_changes =
+  if expected_changes < 0 then
+    Error (Invalid_batch "expected_changes must be non-negative")
+  else
+    with_log_lock ~path (fun () ->
+      let* after_seq = last_committed_seq_unlocked ~path in
+      let header : batch_header =
+        { batch_id = Random_id.uuid_v7 (); author; started_at; expected_changes }
+      in
+      let* log_end = append_record_unlocked ~path (Prepared header) in
+      Ok { header; after_seq; log_end })
+
+type standing =
+  | In_flight_after of seq
+  | Already_aborted
+  | Not_in_flight
+
+(* Every writer appends under the log lock, so a log as long as [prepare_batch]
+   left it still ends with this batch's [Prepared] record. At any other length
+   somebody wrote since, and the whole log says what became of the batch. *)
+let standing_unlocked ~path (prepared : prepared) =
+  match Fs_compat.file_size path with
+  | Some length when Int.equal length prepared.log_end ->
+    Ok (In_flight_after prepared.after_seq)
+  | Some _ | None ->
+    let* records = load_log_unlocked ~path in
+    let report = recover records in
+    let batch_id = prepared.header.batch_id in
     if
       List.exists
         (fun (h : batch_header) -> String.equal h.batch_id batch_id)
-        existing_report.incomplete_batches
-    then
-      append_record_unlocked ~path (Aborted { batch_id; aborted_at; reason })
-    else if List.exists (String.equal batch_id) existing_report.aborted_batches then
+        report.incomplete_batches
+    then Ok (In_flight_after report.last_committed_seq)
+    else if List.exists (String.equal batch_id) report.aborted_batches then
+      Ok Already_aborted
+    else Ok Not_in_flight
+
+let not_in_flight (header : batch_header) =
+  Error
+    (Invalid_batch
+       (Printf.sprintf "batch_id %s is not an incomplete prepared batch" header.batch_id))
+
+let commit_prepared_batch ~path (prepared : prepared) ~changes ~committed_at =
+  let header = prepared.header in
+  with_log_lock ~path (fun () ->
+    let* standing = standing_unlocked ~path prepared in
+    match standing with
+    | Already_aborted | Not_in_flight -> not_in_flight header
+    | In_flight_after after_seq ->
+      let* final_seq = validate_batch ~after_seq ~header ~changes in
+      let records =
+        List.map (fun entry -> Change entry) changes
+        @ [ Committed { batch_id = header.batch_id; committed_at; final_seq } ]
+      in
+      let* payload = payload_of_records records in
+      let* (_ : int) = append_unlocked ~path payload in
+      Ok final_seq)
+
+let abort_prepared_batch ~path (prepared : prepared) ~aborted_at ~reason =
+  let header = prepared.header in
+  with_log_lock ~path (fun () ->
+    let* standing = standing_unlocked ~path prepared in
+    match standing with
+    | In_flight_after _ ->
+      let* (_ : int) =
+        append_record_unlocked
+          ~path
+          (Aborted { batch_id = header.batch_id; aborted_at; reason })
+      in
       Ok ()
-    else
-      Error
-        (Invalid_batch
-           (Printf.sprintf
-              "batch_id %s is not an incomplete prepared batch"
-              batch_id)))
+    | Already_aborted -> Ok ()
+    | Not_in_flight -> not_in_flight header)
 
 let recover_file ~path =
   let* records = load_log ~path in

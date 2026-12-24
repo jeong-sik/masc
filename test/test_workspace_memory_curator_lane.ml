@@ -1149,18 +1149,19 @@ let test_starter_cancelled () =
     publish_lane base_path [ server.base_url ];
     commit_facts ~base_path ~keeper_id:"writer" [ "Queued during startup" ];
     let path = Log_store.log_path ~base_path in
-    let header : Log_store.batch_header =
-      { batch_id = "interrupted"; author = "curator"
-      ; started_at = "2026-10-14T09:00:00Z"; expected_changes = 1 }
-    in
     let unwrap x = get (Result.map_error Log_store.error_to_string x) in
-    ignore (unwrap (Log_store.prepare_batch ~path ~header));
+    let interrupted =
+      unwrap
+        (Log_store.prepare_batch ~path ~author:"curator"
+           ~started_at:"2026-10-14T09:00:00Z" ~expected_changes:1)
+    in
     (* The caller can disappear while path resolution is off-domain. Even
        if admission has already happened, the switch still owns a drain. *)
     Eio.Fiber.first (fun () -> Curator.start ~sw ~config) (fun () -> ());
     run_scene ~sw ~clock ~base_path ~config (fun () ->
       check (list string) "the admitted owner recovered the log"
-        [ header.batch_id ] (unwrap (Log_store.recover_file ~path)).aborted_batches;
+        [ interrupted.header.batch_id ]
+        (unwrap (Log_store.recover_file ~path)).aborted_batches;
       check int "only one drain" 1 (List.length (asked ()));
       check int "queued classification finished" 1 (claim_count base_path)))
 ;;
@@ -1172,16 +1173,16 @@ let test_second_start_leaves_live_batch () =
     commit_facts ~base_path ~keeper_id:"writer" [ "Existing" ];
     run_scene ~sw ~clock ~base_path ~config (fun () ->
       let path = Log_store.log_path ~base_path in
-      let header : Log_store.batch_header =
-        { batch_id = "owner-preparing"; author = "curator"
-        ; started_at = "2026-10-14T09:00:00Z"; expected_changes = 1 }
-      in
       let unwrap x = get (Result.map_error Log_store.error_to_string x) in
-      ignore (unwrap (Log_store.prepare_batch ~path ~header));
+      let live =
+        unwrap
+          (Log_store.prepare_batch ~path ~author:"curator"
+             ~started_at:"2026-10-14T09:00:00Z" ~expected_changes:1)
+      in
       Curator.start ~sw ~config;
       let report = unwrap (Log_store.recover_file ~path) in
       check (list string) "the second start performs no recovery"
-        [ header.batch_id ]
+        [ live.header.batch_id ]
         (List.map (fun (h : Log_store.batch_header) -> h.batch_id) report.incomplete_batches)))
 ;;
 

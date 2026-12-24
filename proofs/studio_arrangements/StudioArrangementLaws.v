@@ -249,6 +249,9 @@ Definition true_to (said : heard) (before after : bool) : Prop :=
   | No_answer => before = true -> after = true
   end.
 
+(** Two things are taken for granted. What the other program says is [true_to]
+    the song. And [A_worker_saves] is one step: from the look at its claim until
+    the answer is kept, a worker lets no other worker write the records. *)
 Inductive happens (w : world) : world -> Prop :=
   | A_phrase_comes_in who what now :
       hand_in who (Some (selected, now_is w)) what = Keep_once_checked now ->

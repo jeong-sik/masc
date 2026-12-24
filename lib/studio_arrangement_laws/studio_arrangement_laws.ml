@@ -119,8 +119,8 @@ let inside range notes =
       ((<=) ((+) (fst note) (snd note)) (snd range))) notes
 
 (** val keeper_reads :
-    ('a4 -> 'a4 -> bool) -> ('a1 -> 'a4) -> 'a4 -> ('a1 * ('a2, 'a3)
-    progress) option -> ('a2, 'a3) step **)
+    ('a4 -> 'a4 -> bool) -> ('a1 -> 'a4) -> 'a4 -> ('a1 * ('a2, 'a3) progress)
+    option -> ('a2, 'a3) step **)
 
 let keeper_reads same_name asked_of who = function
 | Some p ->

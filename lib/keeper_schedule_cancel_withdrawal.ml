@@ -67,9 +67,8 @@ let run config (request : Schedule_domain.schedule_request)
     List.fold_left
       (fun result keeper_name ->
          let* () = result in
-         Keeper_registry_event_queue.cancel_scheduled_wakes_result
-           ~base_path keeper_name ~applied_at:(Time_compat.now ())
-           ~schedule_ids:[schedule_id]
+         Keeper_registry_event_queue.withdraw_scheduled_rows_result
+           ~of_schedule ~base_path keeper_name ~applied_at:(Time_compat.now ())
            ~reason:(Printf.sprintf "schedule %s cancelled by %s: %s"
                       schedule_id cancellation.cancelled_by.id cancellation.reason)
          |> Result.map (fun _ -> ())

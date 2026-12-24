@@ -158,6 +158,17 @@ val cancel_scheduled_wakes_result :
     was given is cancelled too, and that turn's terminal answers
     [Turn_selection_withdrawn]. *)
 
+val withdraw_scheduled_rows_result :
+  of_schedule:(Keeper_event_queue.stimulus -> bool) ->
+  base_path:string ->
+  string ->
+  applied_at:float ->
+  reason:string ->
+  (int, string) result
+(** {!cancel_scheduled_wakes_result} for a caller that has read already which
+    rows its schedules left ({!Keeper_schedule_row.left_by}) and withdraws
+    them from several Keepers. *)
+
 val transfer_pending_accepted_result :
   ?intake_token:Keeper_shutdown_intake_fence.intake_token ->
   base_path:string ->

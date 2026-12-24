@@ -653,10 +653,13 @@ provider-stated windows have separate contracts. Weak interning shares
 the scope across active rows and in-flight attempts. Lifetime and clock
 capture are tested at the OCaml boundary.
 
-`QuotaRead.read_independent` proves that inserting an expiry read anywhere
-in a publication history preserves the last evidence used to decide future
-writes. The quota table stops displaying an expired window. Weak keys keep
-its ordering evidence available to in-flight attempts on the same scope.
+`QuotaRead.read` is what a reader of the quota table is shown at one time.
+It is no event of a publication history: an expired window is no longer
+shown, and stays in the table as the evidence that decides the next write.
+`stored_read_mutant` shows why. If a read were kept, a question about a
+later time would end a rest that still holds, and the same reset would not
+bring it back. Weak keys keep the evidence of a settled payment available
+to in-flight attempts on the same scope.
 `declared_reset` and `measured_reset` admit a new refusal at the exact end
 of the previous wait. `settled_probe` retires only the captured payment
 or credential refusal. An independent refusal at its exact time survives.

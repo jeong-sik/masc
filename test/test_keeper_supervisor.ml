@@ -1039,6 +1039,75 @@ let test_reconcile_supervise_exception_continues () =
   check (float 0.001) "reconcile failure metric increments" (before +. 1.)
     (Masc.Otel_metric_store.metric_total metric)
 
+(* Pool jobs whose name ends with [suffix]: [Pool_wait] records a job when a
+   worker takes it, so work run in place is not counted. *)
+let pool_jobs_named suffix =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job -> String.ends_with ~suffix (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+
+(* What every Keeper's settings say is read by one pool job, and the Keepers
+   judged and started after it are the ones a pass without a pool starts. *)
+let test_reconcile_reads_its_candidates_on_the_pool () =
+  with_config_dir @@ fun ~base_dir config_dir ->
+  Eio_main.run @@ fun env ->
+  ensure_test_runtime ();
+  ensure_fs env;
+  Eio.Switch.run @@ fun sw ->
+  let running = "a-running"
+  and paused = "b-paused"
+  and without_meta = "c-without-meta"
+  and idle = "d-idle" in
+  List.iter
+    (fun name -> write_empty_keeper_toml config_dir ~name)
+    [ running; paused; without_meta; idle ];
+  Eio.Switch.on_release sw (fun () ->
+      Reg.For_testing.clear ();
+      KR.reset_test_state base_dir);
+  let config = Masc.Workspace.default_config base_dir in
+  let _init_msg = Masc.Workspace.init config ~agent_name:(Some supervisor_agent_name) in
+  Masc_test_deps.with_server_root_switch ~sw @@ fun () ->
+  let ctx = keeper_runtime_context env sw config in
+  List.iter
+    (fun meta ->
+       match Keeper_meta_store.replace_snapshot config meta with
+       | Ok () -> ()
+       | Error err -> fail err)
+    [ make_meta running; { (make_meta paused) with paused = true }; make_meta idle ];
+  let entry = Reg.For_testing.register ~base_path:config.base_path running (make_meta running) in
+  check bool "the first Keeper is in the registry as running" true
+    (match entry.phase with
+     | KSM.Running -> true
+     | KSM.Offline | KSM.Paused | KSM.Draining | KSM.Stopped | KSM.Crashed
+     | KSM.Restarting -> false);
+  let started () =
+    let judged = ref [] and supervised = ref [] in
+    KSR.reconcile_keepalive_keepers
+      ~publish_lifecycle:(fun ~event:_ _name _detail () -> ())
+      ~supervise_keepalive:(fun ~proactive_warmup_sec:_ _ctx meta ->
+        supervised := meta.Keeper_meta_contract.name :: !supervised)
+      ~load_or_materialize_keeper_meta:(fun _ctx requested ->
+        judged := requested :: !judged;
+        Ok (Some (make_meta requested)))
+      ctx;
+    List.rev !judged, List.rev !supervised
+  in
+  let expected = [ without_meta; idle ], [ without_meta; idle ] in
+  let names = pair (list string) (list string) in
+  check names "without a pool" expected (started ());
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  let reads () =
+    pool_jobs_named "Keeper_supervisor_reconcile_keepalive.read_candidates"
+  in
+  let before = reads () in
+  check names "with a pool" expected (started ());
+  check int "one pool job reads them all" (before + 1) (reads ())
+
 (* Regression guard for #26323 ("[P0] Keeper bootstrap rejects persisted
    crashed phase with crashed -> running invalid transition"): a keeper whose
    registry entry is already [Crashed] when the real [supervise_keepalive]
@@ -2829,6 +2898,8 @@ let () =
         test_reconcile_materialize_failure_continues_with_metric;
       test_case "reconcile supervise exception is isolated" `Quick
         test_reconcile_supervise_exception_continues;
+      test_case "reconcile reads its candidates on the pool" `Quick
+        test_reconcile_reads_its_candidates_on_the_pool;
       test_case "recoverable sweep-owned entries are not relaunched" `Quick
         test_supervise_keepalive_retains_sweep_owned_entries;
       test_case "recoverable launch requires same Offline generation" `Quick

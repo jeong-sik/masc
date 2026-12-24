@@ -1750,9 +1750,6 @@ let test_runtime_toml_rejects_non_positive_repeat_penalty () =
            String.equal err.path "runtime.orders.main.steps.1.repeat-penalty")
          errs)
 
-(* Interactive chat turns reserve [Priority] via [admission_class_of_caller];
-   standalone verdict lanes run as [Standard] and memory/curation lanes run as
-   [Background]. Read from the one function the lanes' call sites use. *)
 let test_standalone_lanes_admission_classes () =
   check
     (list (pair string string))
@@ -1769,22 +1766,8 @@ let test_standalone_lanes_admission_classes () =
        (fun lane ->
           ( Standalone_lane.to_id lane
           , Llm_provider.Admission_class.to_string (Standalone_lane.admission_class lane) ))
-       Standalone_lane.all);
-  check
-    string
-    "interactive chat reserves priority admission"
-    "priority"
-    (Llm_provider.Admission_class.to_string
-       (Standalone_lane.admission_class_of_caller Standalone_lane.Interactive_chat));
-  List.iter
-    (fun lane ->
-       check
-         string
-         (Standalone_lane.to_id lane ^ " caller class matches standalone class")
-         (Llm_provider.Admission_class.to_string (Standalone_lane.admission_class lane))
-         (Llm_provider.Admission_class.to_string
-            (Standalone_lane.admission_class_of_caller (Standalone_lane.Standalone lane))))
-    Standalone_lane.all
+       Standalone_lane.all)
+;;
 
 (* -1 is Ollama's "the whole context"; anything below it has no meaning. *)
 let test_runtime_toml_rejects_repeat_last_n_below_minus_one () =

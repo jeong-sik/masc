@@ -1,0 +1,30 @@
+(** Requests over HTTP. A redirect is followed as {!Signal_follow_laws} says. *)
+
+type url = private { uri : Uri.t; secure : bool; host : string; port : int }
+
+val url : string -> (url, string) result
+(** An [http] or [https] URL with a host, without a user name, a password or a
+    fragment. *)
+
+val shown : url -> string
+(** Without its query, which may hold a secret. *)
+
+type t
+
+val create : Eio_unix.Stdenv.base -> t
+(** Reads the certificates that this computer trusts. *)
+
+val connect : t -> sw:Eio.Switch.t -> url -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t
+(** To the host of the URL, over TLS when it is an [https] one. *)
+
+type answer = { status : int; headers : Http.Header.t; body : Eio.Flow.source_ty Eio.Resource.t }
+
+(** Both raise when the connection fails or the answer is not HTTP. *)
+
+val post : t -> url -> headers:(string * string) list -> string -> int
+(** The status of the answer. A redirect is an answer like any other. *)
+
+val get : t -> url -> headers:(string * string) list -> own:(string * string) list -> (answer -> 'a) -> 'a
+(** Hands over the first answer that does not send the request on. The headers
+    [own] go to the origin of the URL alone. The connection closes when the
+    function returns. *)

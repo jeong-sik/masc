@@ -45,7 +45,8 @@ type 'about left = {
           (the limit of {!passes}). The others come after it. *)
   unanswered : letter option;
       (** The first of [waiting], when masc may have taken it without saying so.
-          Sent {!Again}, it is the same signal to masc. *)
+          Sent {!Again}, it is the same signal to masc, and it stays here until
+          masc says that it has it or that this signal will not do. *)
 }
 
 val offers : t -> ('about * content) list -> 'about left

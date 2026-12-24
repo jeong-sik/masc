@@ -71,10 +71,25 @@ let write t (kind, fields) =
 
 type answer = Took of int | Refused of string | Silent of string
 
+(* What masc says of a letter. When it goes [again], masc may have it already,
+   and most refusals do not tell. *)
+let answer ~again status =
+  let said = Printf.sprintf "masc answered %d" status in
+  if status >= 200 && status < 300 then Took status
+  else if not again then Refused said
+  else match status with
+    (* masc has a letter with this id. *)
+    | 409 -> Took status
+    (* This letter will not do, now or later: what it says, how long it is, or
+       its time, which Linear has in the body. *)
+    | 400 | 401 | 413 -> Refused said
+    (* No letter will do now, such as while masc starts. *)
+    | _ -> Silent said
+
 (* masc takes a letter that it has already as one more copy of it, if its body
    is the same. Linear writes the time into the body, the others at most into
    what they sign (Signal_sender). *)
-let post t { id; payload; written } =
+let post t ~again { id; payload; written } =
   let now =
     if Secret.protocol t.route.secret = Protocol.Linear_v1 then written
     else Option.value (Time.of_seconds (clock_reads t)) ~default:written in
@@ -82,13 +97,12 @@ let post t { id; payload; written } =
   match Trouble.attempt (fun () ->
       Eio.Time.with_timeout_exn (Eio.Stdenv.clock t.env) longest_post (fun () ->
           Web.post t.web t.route.url ~headers:request.Sender.headers request.Sender.body)) with
-  | Ok status when status >= 200 && status < 300 -> Took status
-  | Ok status -> Refused (Printf.sprintf "masc answered %d" status)
+  | Ok status -> answer ~again status
   | Error why -> Silent why
 
 let send t signal =
   let sent = let* letter = write t signal in
-    match post t letter with
+    match post t ~again:false letter with
     | Took status -> Ok status
     | Refused why | Silent why -> Error why in
   match sent with
@@ -140,7 +154,7 @@ let offers t =
          | Error why -> trouble why; go (about :: refused) rest
          | Ok letter ->
            if not (admit t) then stop sent_before
-           else match post t letter with
+           else match post t ~again:(Option.is_some sent_before) letter with
              | Took status -> say t "delivered (%d)" status; go refused rest
              | Refused why -> trouble why; go (about :: refused) rest
              | Silent why -> trouble why; stop (Some letter)) in

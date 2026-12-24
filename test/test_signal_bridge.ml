@@ -342,23 +342,24 @@ let test_a_lost_answer env () =
             check_json "the same letter" once again
           | letters -> Alcotest.failf "%d letters" (List.length letters)))
 
-(* masc took that a file is there, but the bridge did not hear so, and at the
-   next look the file is gone. masc still hears each change, and each once. *)
+(* masc took that a file is there, but the bridge did not hear so. Then the file
+   is gone, and masc takes nothing while it starts again. It still hears each
+   change, and each once. *)
 let test_a_lost_answer_about_what_goes env () =
   Eio.Switch.run (fun sw ->
       let folder = Filename.temp_dir "signal-bridge" "" in
       let make name = Out_channel.with_open_bin (Filename.concat folder name) ignore in
       let is_lost letter = member "path" (member "payload" letter) = `String "lost" in
-      let hangs_up = ref true and letters = ref [] in
+      let letters = ref [] in
       let came, port = masc ~sw env ~answer:(fun letter ->
           if is_lost letter then letters := letter :: !letters;
-          if is_lost letter && !hangs_up then begin
-            hangs_up := false;
+          match !letters with
+          | [ _ ] when is_lost letter ->
             Sys.remove (Filename.concat folder "lost");
             make "other";
             None
-          end
-          else Some "202 Accepted") in
+          | [ _; _ ] when is_lost letter -> Some "503 Service Unavailable"
+          | _ -> Some "202 Accepted") in
       let files = ref 0 in
       running env [ route port "fs_watch" folder ] (fun () ->
           let another () = incr files; make (Printf.sprintf "a%d" !files) in
@@ -368,8 +369,9 @@ let test_a_lost_answer_about_what_goes env () =
           make "lost";
           let (_ : Yojson.Safe.t) = hears came "path" (`String "lost") in
           match List.rev !letters with
-          | [ once; again; gone; back ] ->
-            check_json "the same letter" once again;
+          | [ once; while_it_starts; again; gone; back ] ->
+            check_json "the same letter" once while_it_starts;
+            check_json "the same letter once more" once again;
             check_json "each change" (json {|["created","deleted","created"]|})
               (`List (List.map (fun letter -> member "event" (member "payload" letter)) [ once; gone; back ]));
             Alcotest.(check bool) "another letter when it is back" true

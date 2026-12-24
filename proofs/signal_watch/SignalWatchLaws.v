@@ -352,7 +352,8 @@ End Settling.
 (** A look, [None] when it failed, whose news come first, and of which things
     masc took them. A signal that masc did not answer is sent again before
     anything else is told, and when masc takes it, that is a round about the
-    look that it came from. *)
+    look that it came from. When masc says that this signal will not do, nothing
+    is taken. Any other answer changes nothing: the signal is sent again. *)
 Record round := Round { seen : option look; turn : option key; took : key -> bool }.
 
 (** What the bridge keeps after the rounds. *)

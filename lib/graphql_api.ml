@@ -1704,18 +1704,6 @@ let execution =
     ; keeper_efficiency_query_field
     ; keeper_costs_query_field
     ; keeper_gateway_spend_query_field
-    ; Schema.io_field "runtimeProbe"
-        ~typ:(Schema.non_null Graphql_runtime_metrics.runtime_probe_typ)
-        ~args:Arg.[ Arg.arg "force" ~typ:Arg.bool ]
-        ~resolve:(fun info () force ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"runtimeProbe"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              Ok
-                (live.Graphql_request_context.sources.runtime_probe
-                   ~force:(Option.value force ~default:false)))
     ; tool_series_query_field
     ; Graphql_mounted_fields.models_metrics_query_field
     ; tasks_query_field

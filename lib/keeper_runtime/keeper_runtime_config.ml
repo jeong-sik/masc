@@ -213,6 +213,11 @@ let keys_other_readers_own =
   "slack.poll_enabled" :: "slack.poll_interval_sec" :: connector_keys
 ;;
 
+(* Tables under [providers.<account>] that earlier versions wrote by themselves
+   when an account was connected, and that nothing reads any more. The reader of
+   the accounts passes over them. *)
+let retired_account_tables = [ "healthcheck" ]
+
 (* Settings of an earlier version that nothing reads any more. A file that
    still holds one is accepted with a warning, so the server starts after an
    upgrade. A setting that moved to another key does not belong here: ignoring
@@ -239,7 +244,15 @@ let what_a_retired_key_says =
       (gone
        ^ ". The model that picks what a Keeper remembers is a step of \
           [runtime.exact_output_lanes.librarian_memory]")
-  | _ -> None
+  | key ->
+    (match String.split_on_char '.' key with
+     | "providers" :: account :: table :: _ when List.mem table retired_account_tables ->
+       Some
+         (Printf.sprintf
+            "no longer used; [providers.%s.%s] can be deleted"
+            account
+            table)
+     | _ -> None)
 ;;
 
 let is_owned_key key =

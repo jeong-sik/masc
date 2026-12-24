@@ -647,10 +647,6 @@ let read_keeper_costs ~config ~window_minutes =
     (fun window_minutes ->
       Dashboard_http_keeper_feeds.keeper_costs ~config ~window_minutes)
 
-(* The probe [Query.runtimeProbe] reads. *)
-let read_runtime_probe ~force =
-  Server_dashboard_http_runtime_info.dashboard_runtime_probe_view ~force ()
-
 (* The series [Query.toolSeries] reads. *)
 let read_tool_series ~config ~since_hours ~width ?utc_offset_min ?tool_name () =
   Server_tool_series_read.tool_series_view ~config ~since_hours ~width
@@ -704,7 +700,6 @@ let with_graphql_caller state reqd f =
          runs. *)
       let sources : Graphql_request_context.sources =
         { keeper_costs = read_keeper_costs ~config
-        ; runtime_probe = read_runtime_probe
         ; tool_series = read_tool_series ~config
         ; models_metrics = read_models_metrics ~config
         ; reads_keeper =

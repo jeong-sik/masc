@@ -66,7 +66,6 @@ let runpod_provider =
   ; transport = Http "https://example-runpod.proxy.runpod.net/v1"
   ; credentials = Some (Inline "rp-test-token")
   ; capabilities = None
-  ; healthcheck = None
   ; headers = None
   ; connect_timeout_s = None
   ; exact_body_timeout_s = None
@@ -1866,333 +1865,6 @@ let test_runtime_of_binding_preserves_failure_reason () =
       "provider \"runpod_mtp\" is disabled by runtime.toml"
       (Runtime_config_error.string_of_drop_reason reason)
 
-let with_dashboard_probe_http_get hook f =
-  Server_dashboard_http_runtime_info.set_dashboard_runtime_provider_http_get_for_tests
-    hook;
-  Fun.protect
-    ~finally:(fun () ->
-      Server_dashboard_http_runtime_info.clear_dashboard_runtime_provider_http_get_for_tests ())
-    f
-
-let first_provider_probe (probe : Runtime_probe_view.probe) =
-  match probe.providers with
-  | provider :: _ -> provider
-  | [] -> fail "expected at least one provider probe"
-
-let answered (row : Runtime_probe_view.provider) =
-  Runtime_probe_view.provider_reachable row = Some true
-
-(* The marshalled bytes hold every string the probe carries, whatever field it
-   is in, so a text absent here is in no field a reader could serve. *)
-let probe_mentions (probe : Runtime_probe_view.probe) text =
-  String_util.contains_substring (Marshal.to_string probe []) text
-
-let dashboard_probe_missing_auth_calls = ref 0
-
-let assert_dashboard_runtime_probe_reachable runtime =
-  let probe =
-    with_dashboard_probe_http_get
-      (fun ~url ~headers ~timeout_sec:_ ->
-         check string "models probe URL"
-           "https://example-runpod.proxy.runpod.net/v1/models"
-           url;
-         check bool "auth header present" true
-           (Option.is_some (normalized_header_value "authorization" headers));
-         check bool "auth header is bearer" true
-           (match normalized_header_value "authorization" headers with
-            | Some value -> String.starts_with ~prefix:"Bearer " value
-            | None -> false);
-         Ok
-           ( 200
-           , [ "content-type", "application/json" ]
-           , {|{"data":[{"id":"qwen"}]}|} ))
-      (fun () ->
-         Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
-           ~default_id:"runpod_mtp.qwen" [ runtime ])
-  in
-  let row = first_provider_probe probe in
-  check bool "the provider answered" true (row.status = Runtime_probe_view.Reachable);
-  check (option int) "http status" (Some 200) row.http_status;
-  check (option int) "model count" (Some 1) row.model_count;
-  check bool "the probe names the model it read" true (probe_mentions probe "qwen");
-  check bool "the probe redacts the inline token" false (probe_mentions probe "rp-test-token")
-
-let assert_dashboard_runtime_probe_missing_auth ~env_key runtime =
-  dashboard_probe_missing_auth_calls := 0;
-  Server_dashboard_http_runtime_info.set_dashboard_runtime_provider_http_get_for_tests
-    (fun ~url:_ ~headers:_ ~timeout_sec:_ ->
-       incr dashboard_probe_missing_auth_calls;
-       Ok (200, [], {|{"data":[]}|}));
-  let probe =
-    Fun.protect
-      ~finally:(fun () ->
-        Server_dashboard_http_runtime_info.clear_dashboard_runtime_provider_http_get_for_tests ())
-      (fun () ->
-         Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
-           ~default_id:"runpod_mtp.qwen" [ runtime ])
-  in
-  let row = first_provider_probe probe in
-  check int "missing auth does not execute HTTP" 0
-    !dashboard_probe_missing_auth_calls;
-  check bool "the credential is what is missing" true
-    (row.status = Runtime_probe_view.Missing_auth);
-  check string "credential kind" "env" row.auth_kind;
-  check bool "the probe redacts the missing environment credential's name" false
-    (probe_mentions probe env_key);
-  check bool "provider not reachable" false (answered row);
-  check bool "probe not ok" false probe.probe_ok
-
-let assert_dashboard_runtime_probe_redacts_url_credentials () =
-  let provider =
-    { runpod_provider with
-      transport =
-        Runtime_schema.Http
-          "https://user:secret@example-runpod.proxy.runpod.net/v1?token=secret#frag"
-    }
-  in
-  let runtime = runtime_or_fail ~provider () in
-  let probe =
-    with_dashboard_probe_http_get
-      (fun ~url:_ ~headers:_ ~timeout_sec:_ -> Ok (200, [], {|{"data":[]}|}))
-      (fun () ->
-         Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
-           ~default_id:"runpod_mtp.qwen" [ runtime ])
-  in
-  check bool "the probe redacts URL secrets" false (probe_mentions probe "secret");
-  check (option string) "redacted endpoint URL"
-    (Some "https://example-runpod.proxy.runpod.net/v1")
-    (first_provider_probe probe).endpoint_url
-
-let test_dashboard_runtime_probe_reachability_contracts () =
-  let runtime = runtime_or_fail () in
-  assert_dashboard_runtime_probe_reachable runtime;
-  assert_dashboard_runtime_probe_redacts_url_credentials ();
-  let env_key = "MASC_TEST_RUNTIME_PROBE_TOKEN_MISSING_6F4C1D7A" in
-  Unix.putenv env_key "";
-  let provider =
-    { runpod_provider with credentials = Some (Runtime_schema.Env env_key) }
-  in
-  let runtime = runtime_or_fail ~provider () in
-  assert_dashboard_runtime_probe_missing_auth ~env_key runtime
-
-let healthcheck_or_fail = function
-  | Ok healthcheck -> healthcheck
-  | Error message -> Alcotest.fail message
-
-let test_dashboard_runtime_probe_uses_declared_healthcheck () =
-  List.iter
-    (fun (endpoint, healthcheck, expected_url) ->
-      let provider =
-        { runpod_provider with
-          transport = Runtime_schema.Http endpoint
-        ; request_path = Some "/v1/responses"
-        ; healthcheck = Some (healthcheck_or_fail healthcheck)
-        }
-      in
-      let runtime = runtime_or_fail ~provider () in
-      let probe =
-        with_dashboard_probe_http_get
-          (fun ~url ~headers ~timeout_sec:_ ->
-             check string "probe uses the declared healthcheck" expected_url url;
-             check (option string) "uses the selected HTTP credential"
-               (Some "Bearer rp-test-token")
-               (normalized_header_value "authorization" headers);
-             Ok (200, [], {|{"data":[{"id":"gpt"}]}|}))
-          (fun () ->
-             Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
-               [ runtime ])
-      in
-      let row = first_provider_probe probe in
-      check bool "metadata GET reached the provider" true (answered row);
-      check (option int) "reads the model list" (Some 1) row.model_count)
-    [ ( "https://api.openai.com"
-      , Runtime_schema.healthcheck_path "/v1/models"
-      , "https://api.openai.com/v1/models" )
-    ; ( "https://example.invalid/gateway/v1/?scope=read"
-      , Runtime_schema.healthcheck_path "/models"
-      , "https://example.invalid/gateway/v1/models?scope=read" )
-      (* A Runpod Serverless endpoint would start a worker to list its models;
-         its status URL on another host does not. *)
-    ; ( "https://abc123.api.runpod.ai/v1"
-      , Runtime_schema.healthcheck_url "https://api.runpod.ai/v2/abc123/health"
-      , "https://api.runpod.ai/v2/abc123/health" )
-    ]
-
-(* The probe used to send every credential as a Bearer token. A Gemini runtime
-   the keepers were using fine therefore answered auth_failed on the health
-   surface, because the Generative Language API reads the key from
-   x-goog-api-key. The header now comes from the same per-kind table the
-   transport uses. *)
-let test_dashboard_runtime_probe_auth_header_follows_provider_kind () =
-  let provider =
-    { runpod_provider with
-      id = "runpod_mtp"
-    ; display_name = "Gemini"
-    ; protocol = "gemini-http"
-    ; api_format = Runtime_schema.Gemini_api
-    ; request_path = None
-    ; wire_kind = None
-    ; catalog_provider = None
-    ; transport = Runtime_schema.Http "https://generativelanguage.googleapis.com/v1beta"
-    ; credentials = Some (Runtime_schema.Inline "gm-test-key")
-    }
-  in
-  let runtime = runtime_or_fail ~provider () in
-  let probe =
-    with_dashboard_probe_http_get
-      (fun ~url ~headers ~timeout_sec:_ ->
-         check bool "models probe URL" true
-           (String.ends_with ~suffix:"/v1beta/models" url);
-         check (option string) "gemini key rides x-goog-api-key" (Some "gm-test-key")
-           (normalized_header_value "x-goog-api-key" headers);
-         check (option string) "no bearer token for a gemini key" None
-           (normalized_header_value "authorization" headers);
-         Ok (200, [ "content-type", "application/json" ], {|{"models":[{"name":"m"}]}|}))
-      (fun () ->
-         Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
-           ~default_id:"runpod_mtp.qwen" [ runtime ])
-  in
-  let row = first_provider_probe probe in
-  check bool "the provider answered" true (row.status = Runtime_probe_view.Reachable);
-  check (option int) "model count" (Some 1) row.model_count
-
-let test_dashboard_runtime_probe_uses_messages_model_list () =
-  let fixture = kimi_runtime_config_or_fail () in
-  let provider = List.hd fixture.providers in
-  let binding = List.hd fixture.bindings in
-  List.iter
-    (fun (endpoint, expected_query) ->
-      let provider = { provider with transport = Runtime_schema.Http endpoint } in
-      let cfg = { fixture with providers = [ provider ] } in
-      let runtime =
-        match Runtime_instance.of_binding cfg binding with
-        | Ok runtime -> runtime
-        | Error reason ->
-          failf "expected a Messages runtime: %s"
-            (Runtime_config_error.string_of_drop_reason reason)
-      in
-      let probe =
-        with_dashboard_probe_http_get
-          (fun ~url ~headers ~timeout_sec:_ ->
-            let uri = Uri.of_string url in
-            check string "provider prefix and Messages version"
-              "https://example.invalid/kimi/v1/models"
-              (Uri.with_uri ~query:None uri |> Uri.to_string);
-            check (option string) "preserve endpoint query" expected_query
-              (Uri.get_query_param uri "scope");
-            check (option string) "Messages credential header" (Some "test-kimi-key")
-              (normalized_header_value "x-api-key" headers);
-            check (option string) "Messages API version"
-              (Some Llm_provider.Api_common.api_version)
-              (normalized_header_value "anthropic-version" headers);
-            Ok (200, [], {|{"data":[{"id":"kimi-for-coding"}]}|}))
-          (fun () ->
-            Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
-              ~default_id:"kimi.kimi-for-coding" [ runtime ])
-      in
-      check bool "the model list answered" true (answered (first_provider_probe probe)))
-    [ "https://example.invalid/kimi", None
-    ; "https://example.invalid/kimi/v1/", None
-    ; "https://example.invalid/kimi/v1//", None
-    ; "https://example.invalid/kimi/v1/models", None
-    ; "https://example.invalid/kimi/?scope=read/", Some "read/"
-    ]
-
-(* Vertex authenticates with Application Default Credentials the probe cannot
-   mint. It used to fall into the only unprobed arm, which answered
-   invalid_execution_transport with the codex-app-server message; a correctly
-   configured Vertex runtime showed as a broken transport. *)
-let test_dashboard_runtime_probe_vertex_is_a_stated_skip () =
-  let base_url =
-    match
-      Llm_provider.Vertex_endpoint.base_url
-        ~project:"proj"
-        ~location:(Llm_provider.Vertex_endpoint.Regional "us-central1")
-    with
-    | Ok url -> url
-    | Error detail -> failf "vertex base url: %s" detail
-  in
-  let provider =
-    { runpod_provider with
-      display_name = "Vertex"
-    ; protocol = "vertex-gemini"
-    ; api_format = Runtime_schema.Vertex_gemini_api
-    ; request_path = None
-    ; wire_kind = None
-    ; catalog_provider = None
-    ; transport = Runtime_schema.Http base_url
-    ; credentials = None
-    }
-  in
-  let runtime = runtime_or_fail ~provider () in
-  let calls = ref 0 in
-  let probe =
-    with_dashboard_probe_http_get
-      (fun ~url:_ ~headers:_ ~timeout_sec:_ ->
-         incr calls;
-         Ok (200, [], "{}"))
-      (fun () ->
-         Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
-           ~default_id:"runpod_mtp.qwen" [ runtime ])
-  in
-  let row = first_provider_probe probe in
-  check int "no HTTP request is made without a credential to send" 0 !calls;
-  check bool "the skip is stated" true
-    (row.status = Runtime_probe_view.Skipped_native_auth);
-  check (option bool) "reachable is unknown, not false" None
-    (Runtime_probe_view.provider_reachable row);
-  check bool "the error names the credential, not codex-app-server" true
-    (Option.fold ~none:false
-       ~some:(fun error ->
-         String_util.contains_substring error "Application Default Credentials")
-       row.error)
-
-let test_dashboard_runtime_probe_groups_models_by_provider () =
-  let second_model =
-    { qwen_model with Runtime_schema.id = "qwen-2"; api_name = "qwen-2" }
-  in
-  let second_binding =
-    { runpod_binding with
-      Runtime_schema.model_id = second_model.id
-    ; spec = second_model
-    }
-  in
-  let config =
-    { Runtime_schema.providers = [ runpod_provider ]
-    ; bindings = [ runpod_binding; second_binding ]
-    ; default_runtime_id = Some "runpod_mtp.qwen"
-    ; keeper_assignments = []
-    ; media = Runtime_schema.empty_media_overrides
-    ; lane_decls = []; orders = Runtime_schema.no_orders
-    ; exact_output_lane_decls = []
-    ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; spare_lane_id = None; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
-    ; egress_allowlists = []
-    ; lsp_servers = []
-    }
-  in
-  let runtime binding =
-    match Runtime_instance.of_binding config binding with
-    | Ok runtime -> runtime
-    | Error reason ->
-      failf "expected grouped runtime to materialize: %s" (Runtime_config_error.string_of_drop_reason reason)
-  in
-  let calls = ref 0 in
-  let probe =
-    with_dashboard_probe_http_get
-      (fun ~url:_ ~headers:_ ~timeout_sec:_ ->
-         incr calls;
-         Ok (200, [ "content-type", "application/json" ], {|{"data":[]}|}))
-      (fun () ->
-         Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
-           ~default_id:"runpod_mtp.qwen"
-           [ runtime runpod_binding; runtime second_binding ])
-  in
-  check int "one provider metadata request" 1 !calls;
-  check (list string) "runtime rows preserved"
-    [ "runpod_mtp.qwen"; "runpod_mtp.qwen-2" ]
-    (List.map (fun (row : Runtime_probe_view.provider) -> row.runtime_id) probe.providers);
-  check int "reachable runtime projections" 2 probe.summary.reachable
-
 (* #52969: a capture that never saw a provider request classifies the failure
    as undispatched, so no execution capture can be claimed for it. *)
 let test_runtime_agent_failure_without_attempt_is_undispatched () =
@@ -3923,7 +3595,7 @@ let test_dispatch_auth_alias_snapshot () =
         let config = agent_core_provider_config_or_fail original in
         check (option string) "materialized request uses the selected alias"
           (Some "Bearer original-reference-value")
-          (normalized_header_value "authorization" (Llm_provider.Provider_config.auth_headers_for_config config));
+          (normalized_header_value "authorization" (Result.get_ok (Llm_provider.Provider_config.resolve_auth_headers config)));
         let expected_scope = Runtime_quota_window.scope_of_credential ~provider_id:"dispatch-snapshot"
           (Some (Runtime_schema.Env "OLLAMA_API_KEY")) in
         Unix.putenv "OLLAMA_CLOUD_API_KEY" "replacement-reference-value";
@@ -3948,7 +3620,7 @@ let test_dispatch_auth_fresh_alias_selection () =
         let fresh = snapshot_auth_runtime ~credential:"OLLAMA_CLOUD_API_KEY" () in
         let headers runtime =
           agent_core_provider_config_or_fail runtime
-          |> Llm_provider.Provider_config.auth_headers_for_config in
+          |> Llm_provider.Provider_config.resolve_auth_headers |> Result.get_ok in
         check (option string) "existing request keeps the original secret"
           (Some "Bearer original-reference-value")
           (normalized_header_value "authorization" (headers original));
@@ -3983,7 +3655,7 @@ let test_dispatch_auth_selected_file_is_not_reopened () =
       Unix.unlink path;
       check (option string) "selected request retains the original file value"
         (Some "Bearer fixture-selected-file-key")
-        (normalized_header_value "authorization" (Llm_provider.Provider_config.auth_headers_for_config config));
+        (normalized_header_value "authorization" (Result.get_ok (Llm_provider.Provider_config.resolve_auth_headers config)));
       let empty = {config with Llm_provider.Provider_config.api_key=Llm_provider.Secret.empty} in
       (match Runtime_instance.validate_dispatch_credential ~provider_config:empty runtime with
        | Error (Runtime_instance.Declared_credential_unavailable {provider_id;carrier=Agent_core.Error.FileCredential}) ->
@@ -3997,135 +3669,6 @@ let test_dispatch_auth_selected_file_is_not_reopened () =
           ~credential:provider.credentials in
       check bool "a fresh selection finds no key in the removed credential file" true
         (Option.is_some (Runtime_credential_selection.unread fresh.admission)))
-
-let check_selected_dashboard_probe ?declared_auth_kind ?hidden ?credential_required ?auth_present
-    ~authorization runtime =
-  let calls = ref 0 in
-  let probe = with_dashboard_probe_http_get
-    (fun ~url:_ ~headers ~timeout_sec:_ ->
-      incr calls;
-      check bool "probe uses the retained runtime's selected credential" true
-        (Option.equal String.equal authorization
-          (normalized_header_value "authorization" headers));
-      Ok (200, ["content-type","application/json"], {|{"data":[]}|}))
-    (fun () ->
-      Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
-        [runtime]) in
-  check int "one selected-account metadata request" 1 !calls;
-  let row = first_provider_probe probe in
-  check bool "selected runtime probe reaches the provider" true (answered row);
-  Option.iter (fun expected -> check string "auth kind names the declared kind"
-    expected row.auth_kind) declared_auth_kind;
-  (* A member reads the probe rows: where the credential lives is an admin
-     read. *)
-  Option.iter (fun name ->
-    check bool "the probe never says where the credential lives" false
-      (probe_mentions probe name)) hidden;
-  Option.iter (fun expected -> check bool "probe projects its selected requirement"
-    expected row.credential_required) credential_required;
-  Option.iter (fun expected -> check bool "auth presence describes selected request headers"
-    expected row.auth_present) auth_present
-
-let test_dashboard_probe_keeps_selected_env ~replacement () =
-  let env_key = "MASC_TEST_SELECTED_PROBE_KEY_D8A3" in
-  with_env env_key "fixture-original-probe-key" (fun () ->
-    let provider = {runpod_provider with credentials=Some (Runtime_schema.Env env_key)} in
-    let original = runtime_or_fail ~provider () in
-    Unix.putenv env_key replacement;
-    check_selected_dashboard_probe
-      ~authorization:(Some "Bearer fixture-original-probe-key") original;
-    if replacement <> "" then
-      check_selected_dashboard_probe ~authorization:(Some ("Bearer " ^ replacement))
-        (runtime_or_fail ~provider ()))
-
-let test_dashboard_probe_uses_selected_alias () =
-  with_env "OLLAMA_CLOUD_API_KEY" "" (fun () ->
-    with_env "OLLAMA_API_KEY" "fixture-fallback-probe-key" (fun () ->
-      let provider = {runpod_provider with credentials=Some (Runtime_schema.Env "OLLAMA_CLOUD_API_KEY")} in
-      check_selected_dashboard_probe ~declared_auth_kind:"env"
-        ~hidden:"OLLAMA_CLOUD_API_KEY"
-        ~authorization:(Some "Bearer fixture-fallback-probe-key")
-        (runtime_or_fail ~provider ())))
-
-let test_dashboard_probe_does_not_reopen_selected_file () =
-  let path = Filename.temp_file "runtime-selected-probe-" ".key" |> Unix.realpath in
-  Fun.protect ~finally:(fun () -> if Sys.file_exists path then Unix.unlink path)
-    (fun () ->
-      Unix.chmod path 0o600;
-      Out_channel.with_open_bin path (fun out -> output_string out "fixture-selected-probe-file-key");
-      let provider = {runpod_provider with credentials=Some (Runtime_schema.File path)} in
-      let original = runtime_or_fail ~provider () in
-      Unix.unlink path;
-      check_selected_dashboard_probe
-        ~authorization:(Some "Bearer fixture-selected-probe-file-key") original;
-      let fresh = Runtime_adapter.materialize_credentials ~provider_id:provider.id
-          ~credential:provider.credentials in
-      check bool "a fresh selection finds no key in the deleted file" true
-        (Option.is_some (Runtime_credential_selection.unread fresh.admission)))
-
-let test_dashboard_probe_respects_selected_requirement () =
-  with_snapshot_auth_catalog Snapshot_api_key (fun () ->
-    let runtime = snapshot_auth_runtime () in
-    let calls = ref 0 in
-    let probe = with_dashboard_probe_http_get
-      (fun ~url:_ ~headers:_ ~timeout_sec:_ -> incr calls; Ok (200, [], {|{"data":[]}|}))
-      (fun () -> Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
-        [runtime]) in
-    check int "missing selected credential refuses before HTTP" 0 !calls;
-    let row = first_provider_probe probe in
-    check bool "probe reports selected missing authentication" true
-      (row.status = Runtime_probe_view.Missing_auth);
-    check bool "requirement comes from selected admission" true row.credential_required)
-
-let test_dashboard_probe_refuses_missing_selection () =
-  let runtime = runtime_or_fail () in
-  let config = agent_core_provider_config_or_fail runtime in
-  check bool "negative control retains a nonempty selected key" false
-    (Llm_provider.Secret.is_empty config.api_key);
-  let calls = ref 0 in
-  let probe = with_dashboard_probe_http_get
-    (fun ~url:_ ~headers:_ ~timeout_sec:_ -> incr calls; Ok (200, [], {|{"data":[]}|}))
-    (fun () -> Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
-      [{runtime with credential_admission=None}]) in
-  check int "missing authority refuses before sending even a nonempty key" 0 !calls;
-  check bool "missing authority cannot report a reachable account" true
-    ((first_provider_probe probe).status = Runtime_probe_view.Missing_auth)
-
-let test_dashboard_probe_uses_selected_header_fields () =
-  let provider = {runpod_provider with protocol="gemini-http";
-    api_format=Runtime_schema.Gemini_api;headers=Some ["X-Declared", "declaration"]} in
-  let runtime = runtime_or_fail ~provider () in
-  let config = agent_core_provider_config_or_fail runtime in
-  let config = {config with Llm_provider.Provider_config.auth_scheme=Bearer_token;
-    headers=["X-Selected", "selected-context"]} in
-  let runtime = {runtime with
-    execution=Runtime_execution.Agent_core (Runtime_account_access.seal_api config)} in
-  let calls = ref 0 in
-  let probe = with_dashboard_probe_http_get
-    (fun ~url:_ ~headers ~timeout_sec:_ ->
-      incr calls;
-      check bool "selected scheme overrides the codec's default auth header" true
-        (Option.equal String.equal (Some "Bearer rp-test-token")
-          (normalized_header_value "authorization" headers));
-      check bool "selected bearer scheme does not also emit Gemini's API-key header" true
-        (Option.is_none (normalized_header_value "x-goog-api-key" headers));
-      check bool "selected non-auth headers reach the metadata request" true
-        (Option.equal String.equal (Some "selected-context")
-          (normalized_header_value "x-selected" headers));
-      check bool "old declaration headers do not replace the selected fields" true
-        (Option.is_none (normalized_header_value "x-declared" headers));
-      Ok (200, [], {|{"data":[]}|}))
-    (fun () -> Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
-      [runtime]) in
-  check int "selected header fields produce one request" 1 !calls;
-  check bool "selected static auth scheme reaches the provider" true
-    (answered (first_provider_probe probe))
-
-let test_dashboard_probe_preserves_unrequired_selection ~auth () =
-  with_snapshot_auth_catalog auth (fun () ->
-    check_selected_dashboard_probe ~declared_auth_kind:"none"
-      ~credential_required:false ~auth_present:false ~authorization:None
-      (snapshot_auth_runtime ()))
 
 let responses_toml ?(model_id = "gpt-5.5") ?(provider_extra = "") ?(step_extra = "")
     ?(request_path = Some "/responses") () =
@@ -4514,26 +4057,7 @@ steps = [{ service = "openai", model = "gpt-5.5" }]
 
 let () =
   run "runtime_provider_auth_headers"
-    [ ( "selected dashboard probe"
-      , [ test_case "retained Env probe survives a changed value" `Quick
-            (test_dashboard_probe_keeps_selected_env ~replacement:"fixture-replacement-probe-key")
-        ; test_case "retained Env probe survives a cleared value" `Quick
-            (test_dashboard_probe_keeps_selected_env ~replacement:"")
-        ; test_case "probe uses the selected fallback alias" `Quick
-            test_dashboard_probe_uses_selected_alias
-        ; test_case "probe does not reopen a selected File" `Quick
-            test_dashboard_probe_does_not_reopen_selected_file
-        ; test_case "probe respects the selected credential requirement" `Quick
-            test_dashboard_probe_respects_selected_requirement
-        ; test_case "probe refuses missing selection despite a nonempty key" `Quick
-            test_dashboard_probe_refuses_missing_selection
-        ; test_case "probe uses selected static auth scheme and non-auth headers" `Quick
-            test_dashboard_probe_uses_selected_header_fields
-        ; test_case "probe preserves selected keyless admission" `Quick
-            (test_dashboard_probe_preserves_unrequired_selection ~auth:Snapshot_no_auth)
-        ; test_case "probe preserves selected unknown-provider admission" `Quick
-            (test_dashboard_probe_preserves_unrequired_selection ~auth:Snapshot_unknown) ] )
-    ; ( "selected dispatch credential"
+    [ ( "selected dispatch credential"
       , [ test_case "keyless selection survives a later keyed declaration" `Quick
             (test_dispatch_auth_catalog_snapshot ~before:Snapshot_no_auth ~after:Snapshot_api_key)
         ; test_case "keyed selection survives a later keyless declaration" `Quick
@@ -4806,30 +4330,6 @@ let () =
             "resumed agent observes exact pre-dispatch serialization"
             `Quick
             test_runtime_agent_resume_observes_pre_dispatch_serialization
-        ; test_case
-            "dashboard runtime provider reachability contracts"
-            `Quick
-            test_dashboard_runtime_probe_reachability_contracts
-        ; test_case
-            "runtime probe uses the declared provider healthcheck"
-            `Quick
-            test_dashboard_runtime_probe_uses_declared_healthcheck
-        ; test_case
-            "dashboard runtime probe groups models by provider"
-            `Quick
-            test_dashboard_runtime_probe_groups_models_by_provider
-        ; test_case
-            "dashboard runtime probe auth header follows the provider kind"
-            `Quick
-            test_dashboard_runtime_probe_auth_header_follows_provider_kind
-        ; test_case
-            "dashboard uses the Messages model list path"
-            `Quick
-            test_dashboard_runtime_probe_uses_messages_model_list
-        ; test_case
-            "dashboard runtime probe reports Vertex as a stated skip"
-            `Quick
-            test_dashboard_runtime_probe_vertex_is_a_stated_skip
         ; test_case
             "clock fail-fast raises when idle set without clock (Agent Core contract)"
             `Quick

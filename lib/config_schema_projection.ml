@@ -680,8 +680,6 @@ let human_leaf_label_en ~table ~key : string =
   | "credentials", ("key" | "api-key" | "api_key" | "env") -> "API Key / Env"
   | "credentials", ("token-path" | "token_path") -> "Token Path"
   | "headers", _ -> "Header (" ^ strip_toml_quotes key ^ ")"
-  | "healthcheck", "path" -> "Healthcheck Path"
-  | "healthcheck", "url" -> "Healthcheck URL"
   | "usage-read", "url" -> "Usage Poll URL"
   | "usage-read", ("kind" | "type") -> "Usage Format"
   | "capabilities", "tools" -> "Tool Calling"

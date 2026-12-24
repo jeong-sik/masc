@@ -152,7 +152,6 @@ const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
   // Every runtime config commit, from any writer. The raw `runtime_config`
   // dataset comes only from the candle config routes.
   runtime_config_changed: ['runtime_config'],
-  runtime_probe: ['runtime_probe', 'runtime'],
   // The dataset an observation commit announces is plural; the Add-ons cache
   // entries listen on `lane_addon`.
   lane_addons: ['lane_addon'],

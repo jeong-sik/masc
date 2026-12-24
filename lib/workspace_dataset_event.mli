@@ -100,10 +100,6 @@ type dataset =
       (** What [Query.keeperCosts] answers for its longest window: a Keeper
           metrics row other than a heartbeat was written, or a kept row or day
           file left the window. *)
-  | Runtime_probe
-      (** The server's runtime probe, which [Query.runtimeProbe] answers,
-          landed: a probe a forced read asked for, or a periodic one whose
-          findings differ from the last probe. *)
   | Runtime_metrics
       (** What [Query.runtimeMetrics] answers: a Keeper decision row or a cost
           ledger row was written, or a kept row or cost day file left its

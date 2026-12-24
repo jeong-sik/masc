@@ -577,21 +577,6 @@ starts calling such an account is refused, and so is the deployment of a file th
 calls one. An account that no order, assignment, default, media seat, job or Fusion
 seat names stops neither. It is logged and listed with `called` as `false`.
 
-### `[providers.<account>.healthcheck]`
-
-One of `path` or `url`; both, or any other key, are refused. The Dashboard and
-installer reachability probes send a GET there with the account's credentials.
-Startup does not use it for admission.
-
-- `path` starts with `/` and follows the configured HTTP endpoint path. For
-  example, an endpoint of `https://api.openai.com` with
-  `healthcheck.path = "/v1/models"` probes `https://api.openai.com/v1/models`.
-- `url` is an absolute `https://` URL on any host with no whitespace, probed
-  as written. Use it when the endpoint's own surface costs money to answer.
-  A Runpod Serverless endpoint starts a worker for `GET /v1/models`, while
-  `url = "https://api.runpod.ai/v2/<endpoint-id>/health"` reports its workers
-  without starting one. The probe sends the account's key to this host.
-
 ### `[providers.<account>.headers]`
 
 Fixed non-auth HTTP headers for each request (e.g. OpenRouter's `HTTP-Referer`),
@@ -1079,9 +1064,6 @@ finds no file writes the one MASC ships with and starts on that.
 | credentials on `codex-app-server` or `vertex-gemini`; `env`/`inline` credentials on `claude-code` or `acp` | the client or Google's default credentials own the login (§2) |
 | missing or unknown `driver` on `acp`; ACP-exclusive keys (`driver`, `args`, `strip-env`, `skills-dirs`, `mode`, `contributor-mode`) on another protocol | ACP options belong exclusively to `protocol = "acp"` |
 | `account-home` outside `claude-code`/`codex-app-server` | the key belongs only to Claude Code and Codex |
-| `healthcheck.path` not starting with `/` | must be absolute |
-| `healthcheck.url` that is not an absolute `https://` URL, or holds whitespace | the probe sends the account's key, and the installer hands curl the string as written |
-| `healthcheck` with both `path` and `url`, or another key | one probe target, and a misspelled key must not fall back to the model list |
 | `usage-read` on an official client, without credentials, or with a `url` on another host than `endpoint` | the read sends the account's key |
 | `max-concurrent`, `max-tokens`, `max-context` or `num-ctx` ≤ 0 | meaningless values are rejected, not downgraded |
 | `max-context` under 100000 on a `claude-code` account | the client takes no less |

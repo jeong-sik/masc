@@ -592,7 +592,7 @@ let context_window (config : t) =
 ;;
 
 (** Compute auth headers from a provider kind and secret. This is the core
-    implementation shared by {!auth_headers_for_config} and
+    implementation shared by {!resolve_auth_headers} and
     {!auth_headers_for_kind_and_key}; it avoids constructing a dummy
     [Provider_config.t] when only kind and key are available. *)
 let auth_headers_for_kind_and_secret ~(kind : provider_kind) ~(api_key : Secret.t)
@@ -609,8 +609,7 @@ let auth_headers_for_kind_and_secret ~(kind : provider_kind) ~(api_key : Secret.
 ;;
 
 (** Place one secret according to the scheme: [Provider_default] uses the
-    kind's own header, [Bearer_token] always uses [Authorization]. Shared by
-    {!auth_headers_for_config} and {!auth_headers_for}. *)
+    kind's own header, [Bearer_token] always uses [Authorization]. *)
 let auth_headers_for_scheme ~(kind : provider_kind) ~(auth_scheme : auth_scheme)
   (secret : Secret.t) : (string * string) list
   =
@@ -621,18 +620,8 @@ let auth_headers_for_scheme ~(kind : provider_kind) ~(auth_scheme : auth_scheme)
     else [ "Authorization", "Bearer " ^ Secret.header_value secret ]
 ;;
 
-(** Return only the auth-specific headers for a config.
-    Callers merge this into [config.headers] at HTTP request time so that
-    [Provider_config.t.headers] never carries sensitive tokens like API keys.
-    Gemini keys are sent in the [x-goog-api-key] header and are never placed
-    in the URL query string. *)
-let auth_headers_for_config (config : t) : (string * string) list =
-  auth_headers_for_scheme ~kind:config.kind ~auth_scheme:config.auth_scheme config.api_key
-;;
-
-(** Same as {!auth_headers_for_config} but takes the provider kind and raw key
-    as separate arguments, so a caller does not need to construct a full
-    [Provider_config.t] just to compute auth headers. *)
+(** The auth-specific headers of a provider kind and a raw key, for a caller
+    that has no [Provider_config.t]. *)
 let auth_headers_for_kind_and_key ~(kind : provider_kind) ~(api_key : string)
   : (string * string) list
   =

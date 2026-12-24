@@ -74,7 +74,7 @@ let test_native_completion_outcome ?(public = false) ~via_transport () =
           | Completion_outcome.Serialized actual ->
             check int "actual peer body length" (String.length body) actual.body_bytes;
             check string "actual peer body digest"
-              (Agent_core_sha256.hex body) actual.body_sha256;
+              (Agent_core_sha256.hex body) (Agent_core_sha256.to_hex actual.body_sha256);
             check (option int) "caller intent retained" (Some 200)
               (Types.output_token_receipt_requested actual.output_token_receipt);
             check (option int) "actual wire decision retained"
@@ -141,11 +141,11 @@ let test_request_digest_is_computed_once_for_observation_and_provenance () =
         | Completion_outcome.Serialized sealed ->
           let label = Printf.sprintf "stream=%b admitted=%b" stream admitted in
           check string (label ^ ": the digest is of the bytes the peer received")
-            (Agent_core_sha256.hex sent) sealed.body_sha256;
+            (Agent_core_sha256.hex sent) (Agent_core_sha256.to_hex sealed.body_sha256);
           check int (label ^ ": the observation counts the bytes the peer received")
             (String.length sent) observed.body_bytes;
-          check bool (label ^ ": observation and provenance hold one digest value") true
-            (observed.body_sha256 == sealed.body_sha256))
+          check string (label ^ ": observation and provenance name one digest")
+            (Agent_core_sha256.to_hex sealed.body_sha256) observed.body_sha256)
         [false; true])
       [false; true];
     Eio.Switch.fail sw Exit
@@ -344,7 +344,8 @@ let test_http_transport_sends_the_admitted_body () =
         let check_admitted_bytes_observed_under capture_id =
           check string "peer received the admitted bytes" admitted_request.body sent;
           check string "the observation carries the admitted digest"
-            admitted_request.body_sha256 observed.Request_wire_observer.body_sha256;
+            (Agent_core_sha256.to_hex admitted_request.body_sha256)
+            observed.Request_wire_observer.body_sha256;
           check int "the observation carries the admitted byte count"
             (String.length admitted_request.body) observed.body_bytes;
           check (option string) "the observation carries the sending request's capture_id"
@@ -358,7 +359,8 @@ let test_http_transport_sends_the_admitted_body () =
           check bool "the earlier bytes are not sent for a replaced request" false
             (String.equal admitted_request.body sent);
           check bool "a replaced request is observed as its own serialization" false
-            (String.equal admitted_request.body_sha256 observed.body_sha256))
+            (String.equal (Agent_core_sha256.to_hex admitted_request.body_sha256)
+               observed.body_sha256))
         [ Forwards_request; Rebinds_capture_id; Replaces_messages ])
       [false; true];
     Eio.Switch.fail sw Exit
@@ -388,7 +390,7 @@ let test_prepared_work_timeout_retains_serialization () =
        let body = match !captured with Some body -> body
          | None -> fail "deadline moved before peer received the request" in
        check string "interruption preserves known peer body"
-         (Agent_core_sha256.hex body) request.body_sha256
+         (Agent_core_sha256.hex body) (Agent_core_sha256.to_hex request.body_sha256)
      | Completion_outcome.Not_serialized
      | Completion_outcome.External_unobserved | Completion_outcome.Interrupted_unobserved ->
        fail "work timeout discarded known prepared serialization");

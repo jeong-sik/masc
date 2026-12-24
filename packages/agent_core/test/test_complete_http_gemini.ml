@@ -354,9 +354,10 @@ let test_gemini_explicit_cache_lifecycle_and_tool_use_prompt_tokens () =
               | Completion_outcome.Serialized sealed, [ observed ] ->
                 check string (label ^ ": fallback provenance matches implicit retry body")
                   (Agent_core_sha256.hex fallback_raw)
-                  sealed.body_sha256;
+                  (Agent_core_sha256.to_hex sealed.body_sha256);
                 check bool (label ^ ": fallback wire observation matches final provenance") true
-                  (String.equal observed.body_sha256 sealed.body_sha256)
+                  (String.equal observed.body_sha256
+                     (Agent_core_sha256.to_hex sealed.body_sha256))
               | _ -> fail (label ^ ": expected single serialized provenance and observation"));
              let fallback_body = Yojson.Safe.from_string fallback_raw in
              check bool (label ^ ": fallback omits cachedContent") true

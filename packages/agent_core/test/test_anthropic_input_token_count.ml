@@ -2863,7 +2863,7 @@ let test_the_one_provider_attempt_records_the_request_sent () =
   function
   | Completion_outcome.Serialized request ->
     check string "the attempt records the request it sent"
-      (Agent_core_sha256.hex body) request.body_sha256
+      (Agent_core_sha256.hex body) (Agent_core_sha256.to_hex request.body_sha256)
   | (Completion_outcome.Not_serialized | External_unobserved
     | Interrupted_unobserved) as provenance ->
     failf "unexpected request evidence %a" Completion_outcome.pp_request_provenance provenance

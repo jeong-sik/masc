@@ -37,9 +37,9 @@ let rules =
                | _ -> false
              in
              Bool.equal streams stream
-             && String.equal
+             && Agent_core_sha256.equal
                   serialized.body_sha256
-                  (Agent_core_sha256.hex serialized.body)
+                  (Agent_core_sha256.digest_string serialized.body)
              && (serialization_observation ~capture_id:None ~config ~stream serialized)
                 = Request_wire_observer.observation
                     ~capture_id:None

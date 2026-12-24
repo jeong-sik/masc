@@ -15,7 +15,14 @@ let failure_suffix = "\n" ^ failure_warning
 let warn text = text ^ failure_suffix
 
 let structured_prefix = "structuredContent: "
-let reference_prefix = "MCP resource reference: "
+
+(* The line that describes a resource block of an answer starts with where
+   the block came from and goes on with its description. An attached
+   service's answer is MCP's, and [reference_prefix] is what the view reads a
+   resource line by. A producer that carries bytes under the same shape names
+   itself instead, and its line is not read by that prefix. *)
+let resource_reference_prefix source = source ^ " resource reference: "
+let reference_prefix = resource_reference_prefix "MCP"
 let mime = "application/vnd.masc.mcp-view+json"
 let mask_only t = t.mask_only
 let has_shared_output t =

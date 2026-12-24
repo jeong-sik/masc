@@ -10,7 +10,13 @@ type param_in = Path | Query
 
 type param = { name : string; in_ : param_in; required : bool; description : string }
 
-type read = { name : string; description : string; path : string; params : param list }
+type read = {
+  name : string;
+  description : string;
+  path : string;
+  params : param list;
+  fields : string list option;
+}
 
 type t = {
   base_url : string;
@@ -248,9 +254,34 @@ let param ~at ~names entries =
   in
   Ok { name; in_; required; description }
 
+(* The names of the members of an answer that are kept, [None] when absent.
+   An empty list would keep nothing of any answer, so it is refused. *)
+let answer_fields ~at entries =
+  let key = "fields" in
+  let field = under at key in
+  match shape_of entries key with
+  | None -> Ok None
+  | Some (S_array []) -> wrong_type ~field "an array with at least one name"
+  | Some (S_array items) ->
+    let rec collect acc index = function
+      | [] -> Ok (List.rev acc)
+      | entry :: rest ->
+        (match classify entry with
+         | S_string name when String.equal (String.trim name) "" ->
+           Error (Empty_field (item field index))
+         | S_string name -> collect (name :: acc) (index + 1) rest
+         | S_bool _ | S_array _ | S_table _ | S_other ->
+           wrong_type ~field:(item field index) "a string")
+    in
+    let* names = collect [] 0 items in
+    (match first_duplicate names with
+     | Some index -> wrong_type ~field:(item field index) "distinct from the other fields"
+     | None -> Ok (Some names))
+  | Some (S_string _ | S_bool _ | S_table _ | S_other) -> wrong_type ~field "an array of strings"
+
 (* One [[rest.reads]] table. *)
 let read ~at entries =
-  let* () = only_fields ~at ~known:[ "name"; "description"; "path"; "params" ] entries in
+  let* () = only_fields ~at ~known:[ "name"; "description"; "path"; "params"; "fields" ] entries in
   let* name = admitted ~at entries "name" is_name name_rule in
   let* description = string_field ~at entries "description" in
   let* path =
@@ -272,6 +303,7 @@ let read ~at entries =
       wrong_type ~field:(under at "params") "an array of tables"
   in
   let* params = read_all ~at:(under at "params") items (param ~names) in
+  let* fields = answer_fields ~at entries in
   (* Each path parameter is a {name} of the path and no query parameter is,
      and the names are distinct. So a {name} that has a parameter has
      exactly one path parameter. *)
@@ -284,19 +316,20 @@ let read ~at entries =
      | Some index ->
        let field = under (item (under at "params") index) "name" in
        wrong_type ~field "distinct from the other parameters"
-     | None -> Ok { name; description; path; params })
+     | None -> Ok { name; description; path; params; fields })
 
 (* Three values leave the declaration for a header line or a command line. Each
    is checked here, where the operator sees the file, and not at the first call. *)
 
-(* An HTTP field name is a token (RFC 9110): ASCII letters, digits and this
-   punctuation. No space, colon or control character has a place in it. *)
-let header_name_punctuation = "!#$%&'*+-.^_`|~"
+(* A token (RFC 9110) is ASCII letters, digits and this punctuation. An HTTP
+   field name is a token, and so are the type and the subtype of a media
+   type. No space, colon or control character has a place in one. *)
+let token_punctuation = "!#$%&'*+-.^_`|~"
 
 let is_header_name value =
   String.length value >= 1
   && String.for_all
-       (fun c -> Char.Ascii.is_alphanum c || String.exists (Char.equal c) header_name_punctuation)
+       (fun c -> Char.Ascii.is_alphanum c || String.exists (Char.equal c) token_punctuation)
        value
 
 (* The name of an entry of the Keeper's secrets, which also becomes

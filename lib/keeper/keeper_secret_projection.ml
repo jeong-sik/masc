@@ -1120,6 +1120,16 @@ let env_entries_named ~base_path ~keeper_name ~names =
   env_entries ~only:names ~base_path ~keeper_name ()
 ;;
 
+(* The Keeper named base has no scope of its own: its directory is the shared
+   one, which every Keeper reads. *)
+let env_entry_in_scope ~base_path ~keeper_name ~scope name =
+  if String.equal (keeper_secret_dir keeper_name) shared_scope_dirname && scope = Keeper_secret
+  then Ok None
+  else
+    load_env_root ~only:[ name ] (secret_root_info_for_scope ~base_path ~keeper_name scope)
+    |> Result.map (List.assoc_opt name)
+;;
+
 let docker_args_for_keeper ~base_path ~keeper_name ~container_name () =
   match load_secret_roots ~base_path ~keeper_name with
   | Error _ as err -> err

@@ -409,6 +409,28 @@ let test_a_parameter_is_refused () =
           () )
     ]
 
+(* The fields of the answer that are kept. A list that would keep nothing, or
+   that holds what is no name, is refused where the operator sees the file. *)
+let test_the_fields_of_the_answer_are_names () =
+  let with_fields line = declaration ~reads:[ (read @ line, [ param ]) ] () in
+  let fields line =
+    match (rest_of (with_fields line)).Keeper_rest_surface.reads with
+    | [ one ] -> one.Keeper_rest_surface.fields
+    | _ -> Alcotest.fail "one read is declared"
+  in
+  let names = Alcotest.(option (list string)) in
+  check names "no list keeps the whole answer" None (fields []);
+  check names "the names in their order" (Some [ "name"; "lastModified" ])
+    (fields [ {|fields = ["name", "lastModified"]|} ]);
+  List.iter
+    (fun (message, line) -> refuses (message, with_fields [ line ]))
+    [ ("rest.reads[0].fields must be an array with at least one name", {|fields = []|})
+    ; ("rest.reads[0].fields must be an array of strings", {|fields = "name"|})
+    ; ("rest.reads[0].fields[1] must be a string", {|fields = ["name", 1]|})
+    ; ("rest.reads[0].fields[1] must not be empty", {|fields = ["name", " "]|})
+    ; ("rest.reads[0].fields[1] must be distinct from the other fields", {|fields = ["name", "name"]|})
+    ]
+
 let () =
   Alcotest.run "keeper_rest_surface"
     [ ( "declaration"
@@ -429,6 +451,8 @@ let () =
             test_the_declaration_s_own_reason_comes_first
         ; Alcotest.test_case "a read is refused" `Quick test_a_read_is_refused
         ; Alcotest.test_case "a parameter is refused" `Quick test_a_parameter_is_refused
+        ; Alcotest.test_case "the fields of the answer are names" `Quick
+            test_the_fields_of_the_answer_are_names
         ; Alcotest.test_case "the header, the prefix and the key's name are checked" `Quick
             test_the_header_the_prefix_and_the_key_name_are_checked
         ] )

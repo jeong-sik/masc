@@ -85,6 +85,21 @@ val read_refs_at_start :
     calls it before Keepers start. A scope whose [refs.toml] does not load is
     returned in the list and not read. *)
 
+val env_entry_in_scope :
+  base_path:string ->
+  keeper_name:string ->
+  scope:secret_scope ->
+  string ->
+  (string option, string) result
+(** [env_entry_in_scope ~base_path ~keeper_name ~scope name] is the entry one
+    scope holds under [name], and [Ok None] when it holds none. The other
+    scope is not opened, so what is wrong there neither refuses this entry
+    nor shows in the error. {!env_entries_named} overlays both: the Keeper's
+    own entry, else the shared one. A caller that treats a shared value
+    differently from the Keeper's own asks each scope here. A reference under
+    another name is neither looked up nor refused. The Keeper named [base]
+    has no {!Keeper_secret} entry: its directory is the shared one. *)
+
 val docker_args_for_keeper :
   base_path:string ->
   keeper_name:string ->

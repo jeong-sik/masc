@@ -251,6 +251,67 @@ let test_keeper_secret_overrides_base_secret_entries () =
     projection.cleanup ()
 ;;
 
+(* One scope's entry is read without the other scope. Asked the Keeper's own
+   scope first and the shared one next, the two give the value the overlay
+   lists. *)
+let test_one_scope_s_entry_is_read_without_the_other_scope () =
+  let keeper = "entry-keeper" in
+  let base = temp_dir () in
+  let broken_shared = temp_dir () in
+  let broken_keeper = temp_dir () in
+  Fun.protect
+    ~finally:(fun () -> List.iter cleanup_dir [ base; broken_shared; broken_keeper ])
+    @@ fun () ->
+  let module Projection = Keeper_secret_projection in
+  let result = Alcotest.(result (option string) string) in
+  let own ~base_path name =
+    Projection.env_entry_in_scope ~base_path ~keeper_name:keeper ~scope:Projection.Keeper_secret name
+  in
+  let shared ~base_path name =
+    Projection.env_entry_in_scope ~base_path ~keeper_name:keeper ~scope:Projection.Shared_secret name
+  in
+  let shared_env base = Filename.concat (base_secret_root_default ~base) "env" in
+  let keeper_env base = Filename.concat (secret_root_default ~base ~keeper_name:keeper) "env" in
+  write_file (Filename.concat (shared_env base) "BOTH_SCOPES") "ghs_shared_both\n";
+  write_file (Filename.concat (keeper_env base) "BOTH_SCOPES") "ghs_keeper_both\n";
+  write_file (Filename.concat (shared_env base) "SHARED_ONLY") "ghs_shared_only\n";
+  write_file (Filename.concat (keeper_env base) "KEEPER_ONLY") "ghs_keeper_only\n";
+  let check = Alcotest.check in
+  check result "the Keeper's own entry" (Ok (Some "ghs_keeper_both")) (own ~base_path:base "BOTH_SCOPES");
+  check result "the shared entry of the same name" (Ok (Some "ghs_shared_both"))
+    (shared ~base_path:base "BOTH_SCOPES");
+  check result "a shared entry is not the Keeper's own" (Ok None) (own ~base_path:base "SHARED_ONLY");
+  check result "nor the other way round" (Ok None) (shared ~base_path:base "KEEPER_ONLY");
+  (match Projection.env_entries_for_keeper ~base_path:base ~keeper_name:keeper with
+   | Error problem -> Alcotest.fail problem
+   | Ok listed ->
+     List.iter
+       (fun name ->
+          let entry =
+            match own ~base_path:base name with
+            | Ok None -> shared ~base_path:base name
+            | (Ok (Some _) | Error _) as entry -> entry
+          in
+          check result (name ^ ": the value the commands receive") (Ok (List.assoc_opt name listed)) entry)
+       [ "BOTH_SCOPES"; "SHARED_ONLY"; "KEEPER_ONLY"; "NEITHER" ]);
+  (* The directory of the Keeper named base is the shared one, so nothing in
+     it is that Keeper's alone. *)
+  check result "the Keeper named base has no entry of its own" (Ok None)
+    (Projection.env_entry_in_scope ~base_path:base ~keeper_name:Projection.shared_scope_dirname
+       ~scope:Projection.Keeper_secret "SHARED_ONLY");
+  (* [env] must be a directory of one file per name. *)
+  write_file (Filename.concat (keeper_env broken_shared) "KEEPER_ONLY") "ghs_keeper_only\n";
+  write_file (shared_env broken_shared) "NOT_A_DIRECTORY=1\n";
+  check result "a shared store that does not read leaves the Keeper's own entry"
+    (Ok (Some "ghs_keeper_only")) (own ~base_path:broken_shared "KEEPER_ONLY");
+  check Alcotest.bool "and is an error where it is asked" true
+    (Result.is_error (shared ~base_path:broken_shared "KEEPER_ONLY"));
+  write_file (Filename.concat (shared_env broken_keeper) "SHARED_ONLY") "ghs_shared_only\n";
+  write_file (keeper_env broken_keeper) "NOT_A_DIRECTORY=1\n";
+  check Alcotest.bool "the Keeper's store that does not read is an error, not a missing entry" true
+    (Result.is_error (own ~base_path:broken_keeper "SHARED_ONLY"))
+;;
+
 let test_strip_one_final_newline () =
   List.iter
     (fun (input, expected) ->
@@ -934,6 +995,8 @@ let () =
             test_base_secret_env_and_files_project_to_keeper_docker_args
         ; Alcotest.test_case "keeper secret overrides base secret entries" `Quick
             test_keeper_secret_overrides_base_secret_entries
+        ; Alcotest.test_case "one scope's entry is read without the other scope" `Quick
+            test_one_scope_s_entry_is_read_without_the_other_scope
         ; Alcotest.test_case "one final newline is stripped" `Quick
             test_strip_one_final_newline
         ; Alcotest.test_case "local env missing secret dir is scrubbed" `Quick

@@ -55,6 +55,11 @@ type read = private {
           parameter is a [{name}] in it. *)
   params : param list;
       (** In declaration order. *)
+  fields : string list option;
+      (** The members of the service's JSON answer that are kept, by name and
+          at every depth ({!Keeper_rest_answer.outcome_of}). One or more
+          names, each once and none blank. [None] when the declaration names
+          none: the whole answer is kept. *)
 }
 
 type t = private {
@@ -82,6 +87,11 @@ type t = private {
   reads : read list;
       (** In declaration order, one or more. *)
 }
+
+val token_punctuation : string
+(** The punctuation a token of RFC 9110 holds beside letters and digits. An
+    HTTP field name is made of them, and so are the type and the subtype of
+    a media type. *)
 
 val parse : Otoml.t -> (t, error) result
 (** [parse table] reads the value a declaration has under [rest]. A value

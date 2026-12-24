@@ -43,10 +43,17 @@ holds four kinds of alert.
   that is refused joins `runtime_ids` and one that recovers leaves it, with no
   notice of its own.
 
-A spent limit raises no alert when the service states no end for it: it opens
-again by itself. A turn whose every step failed, the steps of the spare order
-included, raises none of its own: a network failure, a rate limit or a timeout
-passes, and an account that refused has the alert above.
+A spent limit raises no `account_needs_person` when the service states no end
+for it: it opens again by itself.
+
+A turn whose every step failed, the steps of the spare order included, raises
+no alert of its own. A network failure, a rate limit or a timeout passes by
+itself. Two refusals do not, and a Keeper's turn that meets them does not add
+them to this list:
+
+- The service refuses the account with HTTP 403, for example because its plan
+  has ended.
+- The service does not have the model any more (HTTP 404).
 
 The server computes the list from what it holds in memory and does not store
 it. After a restart, refusals and rests learned before are unknown until the

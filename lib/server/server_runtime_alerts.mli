@@ -5,8 +5,9 @@
     it carries no provider text.
 
     A turn whose every candidate failed, the spare ones included, raises no
-    alert of its own: a network failure, a rate limit or a timeout passes, and
-    an account that refused is here by itself. *)
+    alert of its own. A network failure, a rate limit or a timeout passes. An
+    account refused with a 403 and a model the provider no longer has (404) do
+    not, and a Keeper's turn that meets them leaves nothing here. *)
 
 (** Why a configured account needs a person. *)
 type account_cause =

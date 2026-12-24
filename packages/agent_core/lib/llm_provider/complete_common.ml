@@ -1024,7 +1024,7 @@ let serialization_observation
   }
 ;;
 
-let%test "the final request carries the digest of the bytes it sends" =
+let%test "the final request and its observation carry one digest of the bytes sent" =
   List.for_all
     (fun stream ->
        let config =
@@ -1048,6 +1048,17 @@ let%test "the final request carries the digest of the bytes it sends" =
            | `Assoc fields -> List.mem_assoc "stream_options" fields
            | _ -> false
          in
+         (* Only this file can put the digest of other bytes in the record. An
+            observation that hashed the body again (#51560) would name the
+            digest of the body instead. *)
+         let other = Agent_core_sha256.digest_string "other bytes" in
+         let observed =
+           serialization_observation
+             ~capture_id:None
+             ~config
+             ~stream
+             { serialized with body_sha256 = other }
+         in
          Bool.equal streams stream
          && Agent_core_sha256.equal
               serialized.body_sha256
@@ -1059,7 +1070,10 @@ let%test "the final request carries the digest of the bytes it sends" =
                 ~model:config.model_id
                 ~http_codec:(Provider_http_codec.fingerprint_tag serialized.http_codec)
                 ~stream
-                ~body:serialized.body)
+                ~body:serialized.body
+         && String.equal
+              observed.Request_wire_observer.body_sha256
+              (Agent_core_sha256.to_hex other))
     [ false; true ]
 ;;
 

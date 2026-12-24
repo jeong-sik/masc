@@ -25,6 +25,27 @@ let seal_request (request : Complete_common.serialized_http_request) =
   }
 ;;
 
+(* [==] holds for the digest that the request carries. It does not hold for an
+   equal one, taken by hashing the body again (#51560). *)
+let%test "the provenance carries the digest of the serialized request" =
+  let config =
+    Provider_config.make
+      ~kind:Provider_config.OpenAI_compat
+      ~model_id:"model"
+      ~base_url:"https://example.invalid"
+      ()
+  in
+  match
+    Complete_common.serialize_final_http_request_unadmitted
+      ~stream:false
+      ~config
+      ~messages:[ Types.user_msg "hello" ]
+      ~tools:[]
+  with
+  | Error _ -> false
+  | Ok request -> (seal_request request).body_sha256 == request.body_sha256
+;;
+
 let after_serialization ~request result =
   { result; request_provenance = Serialized (seal_request request) }
 ;;

@@ -1014,7 +1014,7 @@ let test_settings_transfer_routes () =
   uncached "an error is uncached" failed
 ;;
 
-(* The immutable executable and browser assets are a single installation.
+(* The page and the commands come with the server.
    Public ES module requests carry no bearer header; private documents and
    commands require Admin under unified Multi_account RBAC. *)
 let test_music_studio_routes () =
@@ -1042,38 +1042,47 @@ let test_music_studio_routes () =
     check bool "capabilities are uncached" true (List.mem ("cache-control", "no-store") response.headers);
     Yojson.Safe.from_string response.body in
   let open Yojson.Safe.Util in
-  check bool "uninstalled" false (caps () |> member "installed" |> to_bool);
+  check bool "no Node program, no Studio" false (caps () |> member "installed" |> to_bool);
   (* A request that changes something with a session cookie carries the
      session's CSRF token; without it the request is refused before the route. *)
   let admin_post = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
-  check int "missing companion refuses command" 503
+  check int "a command is refused" 503
     (dispatch ~method_:"POST" ~headers:admin_post router command).status;
-  let revision = String.make 64 'a' in
-  let dir = Filename.concat base_path revision in
-  let web = Filename.concat dir "studio-web" in
-  Unix.mkdir dir 0o700; Unix.mkdir web 0o700;
-  let write path data = Out_channel.with_open_bin path (fun ch -> output_string ch data) in
-  let executable path = write path ""; Unix.chmod path 0o700 in
-  let viewer = Filename.concat dir "viewer.mjs" in
-  executable viewer; Unix.symlink viewer (Filename.concat bin "masc-alphatex");
-  executable (Filename.concat bin "node");
-  write (Filename.concat dir "studio-command.mjs") "";
-  List.iter (fun name -> write (Filename.concat web name) name) [ "studio.mjs"; "piano-roll.mjs"; "studio.css" ];
+  let node = Filename.concat bin "node" in
+  Out_channel.with_open_bin node ignore;
+  Unix.chmod node 0o700;
+  (* A test build may carry no Studio: dune does not make it. *)
+  let has_studio = List.exists (fun (file : Lane_addon_carried.file) ->
+    String.equal file.path "studio/studio-command.mjs")
+    (Lane_addon_carried.package_files Lane_addon_carried.Music_studio) in
   let available = caps () in
-  check bool "complete bundle installed" true (available |> member "installed" |> to_bool);
-  check string "module revision" revision (available |> member "revision" |> to_string);
-  check int "companion alone grants no Lane" 0 (List.length (available |> member "lanes" |> to_list));
+  check bool "what the build carries decides" has_studio (available |> member "installed" |> to_bool);
+  check int "Studio alone grants no Lane" 0 (List.length (available |> member "lanes" |> to_list));
   check string "capability identifies its actual workspace" (Unix.realpath (Filename.concat base_path ".masc"))
     (available |> member "workspace" |> member "masc_root" |> to_string);
-  let asset rev name = dispatch router ("/api/v1/music/assets/" ^ rev ^ "/" ^ name) in
-  let css = asset revision "studio.css" in
-  check int "public immutable asset" 200 css.status;
-  check string "serves only bundled bytes" "studio.css" css.body;
-  check int "optional CPR reader absent in older add-on" 404 (asset revision "cubase-project.mjs").status;
-  write (Filename.concat web "cubase-project.mjs") "reader";
-  check string "serves the versioned CPR reader" "reader" (asset revision "cubase-project.mjs").body;
-  check int "old module import cannot mix revisions" 404 (asset (String.make 64 'b') "studio.css").status;
-  check int "private command module has no asset route" 404 (asset revision "studio-command.mjs").status
+  let page = dispatch router
+      ("/api/v1/music/assets/" ^ Server_routes_http_routes_music.For_testing.revision ^ "/studio.css") in
+  check int "the page is public where there is one" (if has_studio then 200 else 404) page.status
+;;
+
+(* What the package has to hold, and what the browser gets of it. *)
+let test_music_studio_package () =
+  let module Music = Server_routes_http_routes_music.For_testing in
+  let file path : Lane_addon_carried.file = { path; contents = "bytes of " ^ path } in
+  let whole = List.map file
+      ["lane.toml"; "studio/part-1.mjs"; "studio/studio-command.mjs"; "studio/studio.css"; "studio/studio.mjs"] in
+  let without name = List.filter (fun (file : Lane_addon_carried.file) -> not (String.equal file.path name)) whole in
+  let node = Some "/bin/node" in
+  check bool "the page, the program and Node" true (Music.studio ~files:whole ~node = Ok "/bin/node");
+  check bool "no Node" true (Music.studio ~files:whole ~node:None = Error Music.Node);
+  List.iter (fun name ->
+    check bool (name ^ " is missing") true (Music.studio ~files:(without name) ~node = Error Music.Studio))
+    ["studio/studio-command.mjs"; "studio/studio.css"; "studio/studio.mjs"];
+  let asked revision name = Music.asked_page_file ~files:whole (revision ^ "/" ^ name) |> Option.map snd in
+  check (option string) "the page" (Some "bytes of studio/studio.css") (asked Music.revision "studio.css");
+  check (option string) "a page of another build" None (asked (String.make 64 '0') "studio.css");
+  List.iter (fun name -> check (option string) (name ^ " is not for the browser") None (asked Music.revision name))
+    ["studio-command.mjs"; "part-1.mjs"; "../lane.toml"; ""]
 ;;
 
 (* The page's player gets an instrument of the SoundFont that the workspace
@@ -1133,60 +1142,6 @@ let test_music_instrument_route () =
     (Http_server_eio.Response.etag_of_body (get "0" "0").body) (fst (read None));
   List.iter (fun (bank, program) -> refused "no such instrument" 404 "missing" (get bank program))
     [ "129", "0"; "0", "128"; "-1", "0"; "00", "0"; "0x1", "0"; "", "0"; "0", "0/1" ]
-;;
-
-(* The capability tells the companion on PATH from the one this build was
-   made from, and says so when it cannot read which one it is (#57537). *)
-let test_music_companion_revision () =
-  with_authentication @@ fun ~base_path ~fx ~clock:_ ->
-  let admin = Masc_test_rbac_fixture.admin_headers fx in
-  let bin = Filename.concat base_path "bin" in
-  Unix.mkdir bin 0o700;
-  let previous = Sys.getenv_opt "PATH" in
-  Fun.protect ~finally:(fun () ->
-    match previous with None -> Unix.unsetenv "PATH" | Some path -> Unix.putenv "PATH" path)
-  @@ fun () ->
-  Unix.putenv "PATH" bin;
-  let router = Server_routes_http_routes_music.add_routes (Router.create ()) in
-  let open Yojson.Safe.Util in
-  let state () =
-    let response = dispatch ~headers:admin router "/api/v1/music/capabilities" in
-    check int "capability" 200 response.status;
-    Yojson.Safe.from_string response.body |> member "companion_revision" in
-  let field name json = json |> member name |> to_string in
-  let expected = Server_routes_http_routes_music.For_testing.expected_companion_revision in
-  check bool "the build carries a revision" true
-    (String.length expected = 64
-     && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) expected);
-  let write path data = Out_channel.with_open_bin path (fun ch -> output_string ch data) in
-  let link = Filename.concat bin "masc-alphatex" in
-  let install name =
-    let dir = Filename.concat base_path name in
-    Unix.mkdir dir 0o700;
-    let viewer = Filename.concat dir "viewer.mjs" in
-    write viewer ""; Unix.chmod viewer 0o700;
-    (try Unix.unlink link with Unix.Unix_error (Unix.ENOENT, _, _) -> ());
-    Unix.symlink viewer link in
-  let unknown = state () in
-  check string "nothing on PATH" "unknown" (field "state" unknown);
-  check string "nothing on PATH reason" "not_on_path" (field "reason" unknown);
-  check string "unknown keeps the build's revision" expected (field "expected" unknown);
-  install expected;
-  check string "same revision" "matches" (field "state" (state ()));
-  check string "same revision named" expected (field "revision" (state ()));
-  let other = String.make 64 (if expected.[0] = 'a' then 'b' else 'a') in
-  install other;
-  let differs = state () in
-  check string "another revision" "differs" (field "state" differs);
-  check string "differs expects the build's" expected (field "expected" differs);
-  check string "differs names the installed one" other (field "actual" differs);
-  install "unversioned";
-  let unread = state () in
-  check string "bundle without a revision" "unknown" (field "state" unread);
-  check string "bundle without a revision reason" "not_revisioned" (field "reason" unread);
-  check string "names the bundle it read" (Unix.realpath (Filename.concat base_path "unversioned"))
-    (field "detail" unread);
-  check bool "an unknown revision is not filled in" true (member "actual" unread = `Null)
 ;;
 
 let test_music_lane_selection () =
@@ -1589,12 +1544,10 @@ let () =
         ; test_case "numeric memprof query and identity refusals" `Quick test_memprof_query_identity_refusals
         ; test_case "memprof drain loop reopens an unread stack" `Quick
             test_memprof_drain_loop_reopens_an_unread_stack
-        ; test_case "music routes protect songs and serve versioned assets" `Quick
-            test_music_studio_routes
+        ; test_case "music routes protect songs" `Quick test_music_studio_routes
+        ; test_case "music opens the Studio of its package" `Quick test_music_studio_package
         ; test_case "music gives an instrument of the workspace's SoundFont" `Quick test_music_instrument_route
-        ; test_case "music admits the canonical ready Lane and companion revision" `Quick test_music_lane_selection
-        ; test_case "music capability compares the companion with the build's revision" `Quick
-            test_music_companion_revision
+        ; test_case "music admits the canonical ready Lane" `Quick test_music_lane_selection
         ; test_case "the settings file needs Admin and keeps documents whole" `Quick
             test_settings_transfer_routes
         ] )

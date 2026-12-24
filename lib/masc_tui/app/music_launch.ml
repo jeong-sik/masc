@@ -33,7 +33,7 @@ let lane_executable ~base_path ~executable ~selected
     String.equal id incarnation
     && Option.fold ~none:true ~some:(String.equal id) selected in
   match cap.revision with
-  | None -> Error "Install the Music Studio companion on the MASC server"
+  | None -> Error "The MASC server cannot open Music Studio: its build has none, or it finds no Node.js"
   | Some _ when not (List.exists admitted cap.lanes) ->
       Error "Music Studio Lane is unavailable. Check Runtime → Addons & Browser"
   | Some revision ->
@@ -46,7 +46,7 @@ let lane_executable ~base_path ~executable ~selected
            if String.equal (Filename.basename path) "viewer.mjs"
               && String.equal (Filename.basename (Filename.dirname path)) revision
            then Ok path
-           else Error "The local Music Studio companion differs from the server revision"
+           else Error "The local music programs are not of the server's revision; run scripts/install-alphatex.sh of its source"
        with Unix.Unix_error (err, fn, _) -> Error (fn ^ ": " ^ Unix.error_message err))
 
 let args ~base_path launch =

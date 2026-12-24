@@ -37,6 +37,15 @@ excludes. The exceptions are the exact versions named in that script's
 `NO_UPSTREAM_NOTICE`, whose upstream source has no such file; `packages.json`
 lists them with that reason and no file.
 
+## Music Studio
+
+masc carries the page and the programs of Music Studio in its `music-studio`
+package. They hold code of alphaTab 1.8.4 (MPL-2.0,
+[source](https://github.com/CoderLine/alphaTab/tree/v1.8.4)) and of npm packages
+under the MIT and ISC licences. `scripts/build-music-studio.sh` writes the name,
+version, licence and notice of each package that is in them to
+`studio/LICENSES.txt`, and every install puts that file in the package folder.
+
 ## alphaTex terminal companion
 
 `scripts/install-alphatex.sh` installs locked npm packages with their notices:

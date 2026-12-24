@@ -16,7 +16,19 @@ module For_testing : sig
       [executable] is the digest of the program that cuts it out. Raises where
       the file cannot be read. *)
 
-  val expected_companion_revision : string
-  (** The Music companion revision this build was made from:
-      [scripts/install-alphatex.sh --revision] at build time. *)
+  (** What keeps this masc from opening Studio: the build carries none, or
+      there is no Node program on [PATH]. *)
+  type missing = Studio | Node
+
+  val studio : files:Lane_addon_carried.file list -> node:string option -> (string, missing) result
+  (** The Node program for the commands, when the package has the page and the
+      program. *)
+
+  val asked_page_file : files:Lane_addon_carried.file list -> string -> (string * string) option
+  (** The content type and bytes for ["<revision>/<name>"]. *)
+
+  val revision : string
+  (** The revision that the page is asked for by, and that the terminal expects
+      of its music programs: [scripts/install-alphatex.sh --revision] at build
+      time. *)
 end

@@ -121,7 +121,7 @@ import { canWriteWorkspaceContent } from '../../core/auth'
 import { workshopEndpoint } from './addon-workshop-request'
 import { carriesReviewConsent, costNote, isReviewScope, submissionNote, workshopOffer } from './addon-workshop-model'
 import { AddonInstallationLogs } from './addon-installation-logs'
-import { isActiveMusicLane, musicCapability, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
+import { isActiveMusicLane, missingForMusic, musicCapability, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
 import { MachineSpectator, machineStreamSources, type MachineStreamSource } from './machine-spectator'
 import { PlayInvitesPanel } from './play-invites-panel'
 import { PlayRoomPanel } from './play-room-panel'
@@ -794,7 +794,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const musicDiagnostic = (() => {
     if (!selectedLiveMusicStudio || selectedActiveMusicLane || !selectedInstance || !musicCap) return null
     if (musicCap.state === 'absent') {
-      return '서버 PATH에 masc-alphatex 동반 프로그램이 없어 Music Studio를 열 수 없습니다. scripts/install-alphatex.sh 를 실행한 뒤 다시 확인하세요.'
+      return missingForMusic(musicCap.missing)
     }
     if (musicCap.state === 'inactive') {
       const songs = `${musicCap.workspace?.masc_root ?? '<workspace>/.masc'}/music/projects`

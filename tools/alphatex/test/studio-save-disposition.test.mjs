@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { newProject } from '../sequencer-project.mjs'
 import { studioCommand } from '../studio-command.mjs'
 
-const cli = fileURLToPath(new URL('../studio-command.mjs', import.meta.url))
+const cli = fileURLToPath(new URL('../studio-command-cli.mjs', import.meta.url))
 function request(root, command, inject) {
   const args = []
   if (inject) {

@@ -1,5 +1,6 @@
 module Http = Http_server_eio
 module Lane = Lane_addon_runtime
+module Carried = Lane_addon_carried
 
 let package_id = "music-studio"
 
@@ -7,7 +8,7 @@ let project_root masc_root = Filename.concat (Filename.concat masc_root Common.t
 
 (* The worker of this build, with the songs that the page changes, too. *)
 let holds_these_songs ~masc_root ~package_source ~command =
-  package_source = Lane_addon_config.Carried Lane_addon_carried.Music_studio
+  package_source = Lane_addon_config.Carried Carried.Music_studio
   && match command with
      | [_; _; "--project-root"; projects] -> projects = project_root masc_root
      | _ -> false
@@ -48,57 +49,42 @@ let workspace_paths (config : Workspace.config) = Systhread_host.run ~label:__FU
   Server_base_path_diagnostics.served_paths ~cwd:(Config_dir_resolver.current_working_dir ())
     ~effective_base_path:config.base_path ~effective_masc_root:(Workspace.masc_dir config))
 
-(* Installing Music publishes a single symlink to an immutable runtime.
-   Resolve it once per request so an upgrade cannot mix the executable and assets. *)
-let assets = [
+(* What the browser loads, and what Node runs for each command.
+   scripts/build-music-studio.sh makes them before the build, and the
+   music-studio package carries them. A build without them has no Studio. *)
+let page = [
   "studio.mjs", "text/javascript";
-  "piano-roll.mjs", "text/javascript";
   "studio.css", "text/css";
 ]
+let program = "studio/studio-command.mjs"
 
-let studio_file dir = Filename.concat dir "studio-command.mjs"
-let asset_file dir name = Filename.concat (Filename.concat dir "studio-web") name
+let carried files path =
+  List.find_map (fun (file : Carried.file) ->
+    if String.equal file.path path then Some file.contents else None) files
 
-(* The installed companion against the one this build was made from
-   (#57537). Studio runs either way: the state reports which music code it
-   runs, and blocks nothing. *)
-type companion_revision =
-  | Matches of string
-  | Differs of { expected : string; actual : string }
-  | Unknown of { expected : string; reason : Music_companion.unread }
+let page_file files name =
+  Option.bind (List.assoc_opt name page) (fun content_type ->
+    carried files ("studio/" ^ name) |> Option.map (fun bytes -> content_type, bytes))
 
-let companion_revision ~expected = function
-  | Error reason -> Unknown { expected; reason }
-  | Ok dir ->
-      let actual = Filename.basename dir in
-      if String.equal actual expected then Matches actual else Differs { expected; actual }
+type missing = Studio | Node
 
-let companion_revision_json = function
-  | Matches revision -> `Assoc ["state", `String "matches"; "revision", `String revision]
-  | Differs { expected; actual } ->
-      `Assoc ["state", `String "differs"; "expected", `String expected; "actual", `String actual]
-  | Unknown { expected; reason } ->
-      let reason = match reason with
-        | Music_companion.Not_on_path -> ["reason", `String "not_on_path"]
-        | Music_companion.Unresolved error -> ["reason", `String "unresolved"; "detail", `String error]
-        | Music_companion.Not_revisioned dir -> ["reason", `String "not_revisioned"; "detail", `String dir] in
-      `Assoc (("state", `String "unknown") :: ("expected", `String expected) :: reason)
+(* The Node program that runs the commands. *)
+let studio ~files ~node =
+  if Option.is_some (carried files program)
+     && List.for_all (fun (name, _) -> Option.is_some (page_file files name)) page
+  then Option.to_result ~none:Node node
+  else Error Studio
 
-let serves_studio dir =
-  try Sys.is_regular_file (studio_file dir)
-      && List.for_all (fun (name, _) -> Sys.is_regular_file (asset_file dir name)) assets
-  with Sys_error _ -> false
+let files () = Carried.package_files Carried.Music_studio
 
-(* The served files and the revision reported come from one resolution. *)
-let resolve () =
-  Systhread_host.run ~label:__FUNCTION__ (fun () ->
-    let bundle = Music_companion.bundle () in
-    let installation = match bundle, Music_companion.node () with
-      | Ok dir, Some node when serves_studio dir -> Some (node, dir)
-      | Ok _, _ | Error _, _ -> None in
-    installation, bundle)
+let installation () =
+  let node = Systhread_host.run ~label:__FUNCTION__ (fun () -> Executable_path.absolute_on_path "node") in
+  studio ~files:(files ()) ~node
 
-let installation () = fst (resolve ())
+(* Reading the declaration of the running Lane checked this folder. *)
+let program_path (config : Workspace.config) =
+  Carried.folder ~packages:(Config_dir_resolver.packages_dir ~base_path:config.base_path) Carried.Music_studio
+  |> Result.map (fun folder -> Filename.concat folder program)
 
 let headers = ["cache-control", "no-store"; "x-content-type-options", "nosniff"]
 
@@ -125,7 +111,7 @@ let command_input ~config body =
 let command state _actor request reqd =
   let config = Mcp_server.workspace_config state in
   match installation (), state.Mcp_server.proc_mgr with
-  | Some (node, dir), Some mgr ->
+  | Ok node, Some mgr ->
       let _, masc_root = workspace_paths config in
       let root = project_root masc_root in
       Http.Request.read_body_async reqd (fun body ->
@@ -134,50 +120,49 @@ let command state _actor request reqd =
         | Ok _ when Option.is_none (active_lane ~config ~masc_root) ->
             fail request reqd `Service_unavailable "lane_inactive" "The workspace Music Studio Lane is not running"
         | Ok input ->
+            match program_path config with
+            | Error detail -> fail request reqd `Service_unavailable "unavailable" detail
+            | Ok program ->
               let stdin = Eio.Flow.string_source input in
               let env = Env_keeper_scrub.filter_environment (Unix.environment ()) in
               match Eio.Process.parse_out mgr Eio.Buf_read.take_all ~stdin ~env
-                      [node; studio_file dir; "--project-root"; root] with
+                      [node; program; "--project-root"; root] with
               | exception (Eio.Io _ | Unix.Unix_error _) ->
-                  fail request reqd `Service_unavailable "unavailable" "Music companion could not finish the request"
+                  fail request reqd `Service_unavailable "unavailable" "Music Studio could not finish the request"
               | reply ->
                   (* The add-on returns its typed command result. JSON-level failures
                      retain the recovery code used by both TUI and browser editors. *)
                   Http.Response.bytes ~headers ~content_type:"application/json" reply reqd)
-  | _ -> fail request reqd `Service_unavailable "unavailable" "Music add-on is unavailable"
+  | (Ok _ | Error _), _ -> fail request reqd `Service_unavailable "unavailable" "Music add-on is unavailable"
 
 let capabilities state _actor request reqd =
   let config = Mcp_server.workspace_config state in
   let base_path, masc_root = workspace_paths config in
-  let installation, bundle = resolve () in
-  let fields, lane = match installation with
-    | None -> ["installed", `Bool false], None
-    | Some (_, dir) ->
-        let revision = Filename.basename dir in
-        ["installed", `Bool true; "revision", `String revision], active_lane ~config ~masc_root in
+  let fields, lane = match installation () with
+    | Error missing ->
+        let missing = match missing with Studio -> "studio" | Node -> "node" in
+        ["installed", `Bool false; "missing", `String missing], None
+    | Ok (_ : string) ->
+        ["installed", `Bool true; "revision", `String Music_companion_expected.revision],
+        active_lane ~config ~masc_root in
   let lanes = Option.to_list lane |> List.map (fun (instance : Lane.inventory_instance) ->
     `Assoc ["instance_id", `String instance.instance_id; "incarnation", `String instance.incarnation]) in
-  let companion = companion_revision ~expected:Music_companion_expected.revision bundle in
   json request reqd (`Assoc (("protocol", `Int 1) :: ("lanes", `List lanes)
-    :: ("workspace", `Assoc ["base_path", `String base_path; "masc_root", `String masc_root])
-    :: ("companion_revision", companion_revision_json companion) :: fields))
+    :: ("workspace", `Assoc ["base_path", `String base_path; "masc_root", `String masc_root]) :: fields))
+
+(* "<revision>/<name>". A page of another build asks for its own revision. *)
+let asked_page_file ~files tail = match String.split_on_char '/' tail with
+  | [revision; name] when String.equal revision Music_companion_expected.revision -> page_file files name
+  | _ -> None
+
+let assets_prefix = "/api/v1/music/assets/"
 
 let asset _state request reqd =
-  let prefix = "/api/v1/music/assets/" in
   let path = Http.Request.path request in
-  let tail = String.sub path (String.length prefix) (String.length path - String.length prefix) in
-  let missing () = fail request reqd `Not_found "missing" "Music asset is unavailable" in
-  match String.split_on_char '/' tail, installation () with
-  | [revision; name], Some (_, dir) when String.equal revision (Filename.basename dir) ->
-      (match List.assoc_opt name (("cubase-project.mjs", "text/javascript") :: assets) with
-       | None -> missing ()
-       | Some content_type ->
-           match Systhread_host.run ~label:__FUNCTION__ (fun () ->
-             try Some (In_channel.with_open_bin (asset_file dir name) In_channel.input_all)
-             with Sys_error _ -> None) with
-           | Some bytes -> Http.Response.bytes ~headers ~content_type bytes reqd
-           | None -> missing ())
-  | _ -> missing ()
+  let start = String.length assets_prefix in
+  match asked_page_file ~files:(files ()) (String.sub path start (String.length path - start)) with
+  | Some (content_type, bytes) -> Http.Response.bytes ~headers ~content_type bytes reqd
+  | None -> fail request reqd `Not_found "missing" "Music asset is unavailable"
 
 (* ---- Instruments ---- *)
 
@@ -265,12 +250,15 @@ let add_routes router =
   router
   |> Server_route.get operator "/api/v1/music/capabilities" capabilities
   |> Server_route.post operator "/api/v1/music/command" command
-  |> Server_route.prefix_get Server_route.Ready_read_anyone "/api/v1/music/assets/" asset
+  |> Server_route.prefix_get Server_route.Ready_read_anyone assets_prefix asset
   |> Server_route.prefix_get operator instruments_prefix instrument
 
 module For_testing = struct
   let holds_these_songs = holds_these_songs
   let active_lane = select_active_lane
   let read_instrument = read_instrument
-  let expected_companion_revision = Music_companion_expected.revision
+  type nonrec missing = missing = Studio | Node
+  let studio = studio
+  let asked_page_file = asked_page_file
+  let revision = Music_companion_expected.revision
 end

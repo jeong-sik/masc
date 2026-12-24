@@ -1,5 +1,5 @@
-(** The program that has the songs: [studio-action.mjs] of the installed music
-    programs. It runs beside the worker and answers one question at a time, a
+(** The program that has the songs: [studio-action.mjs] of the music-studio
+    package. It runs beside the worker and answers one question at a time, a
     line of JSON for a line of JSON. *)
 
 (** A program that runs. An [Error] says why the line did not go through. *)
@@ -16,13 +16,16 @@ val create : find:(unit -> ('place, string) result) -> start:('place -> (program
     the first question, and again after it broke off or when it is found
     somewhere else. *)
 
-val file : string
-(** The program's name in the folder of the music programs. *)
+type place = { node : string; program : string }
+
+val in_package : string -> (place, string) result
+(** The program in this package folder with the Node that is on [PATH].
+    [Error] says what is missing. *)
 
 val start :
   sw:Eio.Switch.t -> Eio_unix.Stdenv.base -> songs:string -> max_reply_bytes:int ->
-  Music_companion.place -> (program, string) result
-(** Runs the installed program on the songs in this folder. *)
+  place -> (program, string) result
+(** Runs the program on the songs in this folder. *)
 
 val ask : t -> (string * Yojson.Safe.t) list -> Music_studio_reply.heard
 (** The question starts with its [kind]. *)

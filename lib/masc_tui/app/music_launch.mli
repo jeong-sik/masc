@@ -24,7 +24,7 @@ val lane_executable :
   base_path:string -> executable:string -> selected:string option ->
   Masc_tui_protocol.Wire_music.capabilities -> (string, string) result
 (** Resolve the immutable local executable only if the server admitted a live
-    incarnation in this exact workspace and reported the same installed revision.
+    incarnation in this exact workspace and was built from the same revision.
     With [selected = None] the caller requested the workspace Lane via [/music]. *)
 
 val args : base_path:string -> launch -> string list

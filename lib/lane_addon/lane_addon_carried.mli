@@ -31,8 +31,9 @@ type file = { path : string; contents : string }
 val package_files : id -> file list
 (** The carried package in path order. The DOS and MSX packages carry
     [lane.host.toml] and the [.md] files under [skills]. The webhook, camera,
-    signal-triggers, vst-phrase and music-studio packages carry their
-    [lane.toml] alone; the candle-appraiser, operator-quiz and trpg-table
+    signal-triggers and vst-phrase packages carry their [lane.toml] alone, and
+    the music-studio package also the files of [studio] when the build had
+    them ([scripts/build-music-studio.sh]); the candle-appraiser, operator-quiz and trpg-table
     packages carry their [lane.toml] and the exact-output schemas under
     [schemas], which the manifest names, and the trpg-table package its Skill
     under [skills]. *)

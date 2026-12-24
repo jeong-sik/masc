@@ -10,8 +10,8 @@ while [ "$#" -gt 0 ]; do
     --prefix) [ "$#" -ge 2 ] || exit 2; prefix=$2; shift 2 ;;
     --python) [ "$#" -ge 2 ] || exit 2; python=$2; shift 2 ;;
     # Print this checkout's revision and install nothing. masc builds the
-    # same value in (lib/server/dune) to tell an installed bundle of another
-    # revision apart (#57537).
+    # same value in (lib/server/dune), and the terminal opens a song only
+    # with the music programs of the server's revision.
     --revision) print_revision=yes; shift ;;
     *) printf '%s\n' 'usage: scripts/install-alphatex.sh [--prefix /path/to/bin] [--python python3] [--revision]' >&2; exit 2 ;;
   esac
@@ -20,7 +20,7 @@ done
 # native/ except the test-* harnesses that alphatex-native.yml runs. A
 # hand-kept list leaves a new module behind, as install-pele.sh did with
 # chart.mjs (#55344, #55516).
-runtime_files='package.json pnpm-lock.yaml pnpm-workspace.yaml native/Info.plist studio-web/studio.css'
+runtime_files='package.json pnpm-lock.yaml pnpm-workspace.yaml native/Info.plist'
 # The files are taken in byte order, whatever the locale, so the build and
 # every install list them alike. The case patterns open with a parenthesis:
 # bash 3.2, the sh of macOS, otherwise ends the command substitution at the
@@ -35,6 +35,9 @@ runtime_files="$runtime_files$(LC_ALL=C; export LC_ALL
   done)"
 # The VST host is part of this runtime, so its source and lock enter the revision.
 vst_files='../vst/host.py ../vst/requirements.lock'
+# masc carries the Studio page and its commands (addons/music-studio), made from
+# the modules above and these two files. One revision names both.
+page_files='studio-web/studio.css ../../dashboard/src/lib/sse-wire.mjs'
 # The revision names the installed bundle: the SHA-256 of each file's name, a
 # NUL, its bytes and a NUL, in the order above. It needs no Node.js, so a
 # build computes it with this script too.
@@ -46,10 +49,10 @@ sha256_hex() {
 }
 revision=$(
   cd "$repo_root/tools/alphatex"
-  for name in $runtime_files $vst_files ../../dashboard/src/lib/sse-wire.mjs; do
+  for name in $runtime_files $vst_files $page_files; do
     [ -f "$name" ] || { printf '%s\n' "tools/alphatex/$name is missing" >&2; exit 1; }
   done
-  for name in $runtime_files $vst_files ../../dashboard/src/lib/sse-wire.mjs; do
+  for name in $runtime_files $vst_files $page_files; do
     printf '%s\000' "$name"
     cat -- "$name"
     printf '\000'
@@ -73,11 +76,9 @@ if [ ! -f "$support_dir/.installed" ]; then
   mkdir -p "$support_dir"
   mkdir -p "$support_dir/native" "$support_dir/studio-web"
   for file in $runtime_files; do
-    [ "$file" != studio-web/studio.mjs ] || continue # published atomically by the bundler below
     install -m 644 "$repo_root/tools/alphatex/$file" "$support_dir/$file"
   done
   pnpm --dir "$support_dir" install --prod --frozen-lockfile
-  node "$support_dir/bundle-studio.mjs" "$repo_root/tools/alphatex/studio-web/studio.mjs"
   # Load the copied music entry points as well as the native score backend.
   # A renderer-only probe cannot detect a missing music module in this bundle.
   node --input-type=module -e '

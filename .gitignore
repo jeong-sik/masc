@@ -90,6 +90,11 @@ dashboard/bun.lockb
 dashboard/dist/
 assets/dashboard/
 
+# What scripts/build-music-studio.sh makes and installs
+tools/alphatex/node_modules/
+addons/music-studio/studio/
+addons/music-studio/.studio-*/
+
 *.jar
 
 # Local Claude session scratch

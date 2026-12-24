@@ -1186,7 +1186,16 @@ class LocalBuildInstall(unittest.TestCase):
             preflight_helper(build)
             # A dry run prints the Dune command and runs nothing, so the real
             # script is checked for taking these arguments without a switch.
-            result = subprocess.run(["bash", str(SCRIPT), "--build-dir", str(build), "--prefix", str(root / "prefix"),
+            # The install also builds with pnpm and cargo. This checkout has
+            # nothing for them, so they change no file of the real one.
+            checkout = root / "checkout"
+            for name in ("install-local-build.sh", "dune-local.sh", "check-runtime-deployment-preflight.sh",
+                         "lib/install-dashboard-beside-binary.sh"):
+                copy = checkout / "scripts" / name
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(REPO / "scripts" / name, copy)
+            result = subprocess.run(["bash", str(checkout / "scripts/install-local-build.sh"),
+                                     "--build-dir", str(build), "--prefix", str(root / "prefix"),
                                      "--base-path", str(workspace(root))],
                                     env=dict(os.environ, MASC_DUNE_DRY_RUN="1"),
                                     check=True, capture_output=True, text=True)

@@ -375,10 +375,11 @@ let the_editors_learn_how_recording_ended songs =
 let with_program ?(node = Fun.const "/bin/sh") script run songs =
   let bundle = Filename.concat (Filename.dirname songs) "programs" in
   Unix.mkdir bundle 0o700;
-  Out_channel.with_open_text (Filename.concat bundle Companion.file) (fun out -> output_string out script);
+  let program = Filename.concat bundle "studio-action.mjs" in
+  Out_channel.with_open_text program (fun out -> output_string out script);
   Eio_main.run (fun env ->
       Eio.Switch.run (fun sw ->
-          let place = { Music_companion.node = node bundle; bundle } in
+          let place = { Companion.node = node bundle; program } in
           let companion = Companion.create ~find:(fun () -> Ok place)
               ~start:(Companion.start ~sw env ~songs ~max_reply_bytes:200) in
           run (State.create ~songs ~max_reply_bytes:65536 ~now:(fun () -> 0.) ~companion);

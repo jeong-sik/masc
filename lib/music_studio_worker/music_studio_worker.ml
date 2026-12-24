@@ -24,7 +24,9 @@ let run { songs; manifest } env =
   let max_reply_bytes = manifest.max_reply_bytes in
   let clock = Eio.Stdenv.clock env in
   Eio.Switch.run (fun sw ->
-      let companion = Companion.create ~find:(fun () -> Music_companion.holding Companion.file)
+      (* The host starts the worker in its package folder. *)
+      let package = Sys.getcwd () in
+      let companion = Companion.create ~find:(fun () -> Companion.in_package package)
           ~start:(Companion.start ~sw env ~songs ~max_reply_bytes) in
       let worker = State.create ~songs ~max_reply_bytes ~now:(fun () -> Eio.Time.now clock) ~companion in
       Server.run ~name:"masc-music-studio" ~version:manifest.revision ~max_reply_bytes ~tools:Tools.all

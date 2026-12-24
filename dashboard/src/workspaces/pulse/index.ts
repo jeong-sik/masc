@@ -627,6 +627,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                 title: item.title,
                 subtitle: item.keeper ?? undefined,
                 kind: item.kind,
+                itemId: item.id,
                 data: item.raw,
                 render: () => renderPulseKeeperErrorDetail(item.raw),
               })
@@ -635,6 +636,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                 title: item.title,
                 subtitle: item.keeper ?? undefined,
                 kind: item.kind,
+                itemId: item.id,
                 data: item.raw,
               })
             }

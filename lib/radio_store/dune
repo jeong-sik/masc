@@ -22,6 +22,7 @@
   masc.radio_catalog_laws
   masc.radio_recording
   masc.radio_schedule_laws
+  masc.radio_shifts_laws
   masc.radio_station
   masc.result_list
   masc.sqlite_file

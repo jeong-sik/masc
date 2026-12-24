@@ -35,5 +35,8 @@ val change : writing -> string -> Addon_database.value list -> (int, string) res
 
 (** {1 Single values by name} *)
 
+val fresh_id : writing -> (string, string) result
+(** 64 random hexadecimal digits. *)
+
 val meta : t -> string -> (string option, string) result
 val set_meta : writing -> string -> string -> (unit, string) result

@@ -55,6 +55,7 @@ NOT_SONGS = ("not a link", "https://youtu.be/", "http://youtu.be/dQw4w9WgXcQ", "
              "https://music.apple.com/kr/album/x/123", "https://music.apple.com/kr/song/x/012",
              "https://music.apple.com/kr/song/9?i=1&i=2", "https://user@soundcloud.com/user-a/track_1")
 STATES = ("queued", "playing", "aired")
+WORDS = ("alpha", "bravo", "charlie", "delta", "echo", "foxtrot")
 
 type Request = records.Request
 
@@ -309,6 +310,24 @@ class CatalogInOcaml(unittest.TestCase):
         self.assertGreater(min(done.values()), 20, done)
         self.assertGreater(refused, FOLDERS)
         self.assertGreater(found, FOLDERS * 8)
+
+    def test_a_song_that_lacks_a_word_comes_last(self) -> None:
+        for count in (5, 6):
+            whole, other_order, lacks_one = (WORDS[:count], tuple(reversed(WORDS[:count])), WORDS[:count - 1])
+            songs = tuple(zip(VIDEOS[:3], (whole, other_order, lacks_one), strict=True))
+            # Among songs that fit alike the newest comes first, and the one that lacks a word is the newest.
+            requests: list[Request] = [
+                ["add song", {"track": video, "source": "youtube", "artist": "A", "title": " ".join(title),
+                              "seconds": 180, "channel": None, "tags": [], "isrc": None, "album": None,
+                              "release_year": None, "local_path": None}, None, float(at)]
+                for at, (video, title) in enumerate(songs, 1)]
+            requests.append(["search", None, " ".join(whole)])
+            store = RadioStore(self.folder / f"python-words-{count}")
+            expected = [answer(store, request) for request in requests]
+            store.close()
+            with self.subTest(words=count):
+                self.assertEqual(expected[-1], {"ok": list(VIDEOS[:3])})
+                self.assertEqual(records.ask(self.folder / f"ocaml-words-{count}", requests)[-1], expected[-1])
 
 
 if __name__ == "__main__":

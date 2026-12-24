@@ -4,10 +4,10 @@
  (libraries alcotest otoml sqlite3 unix masc.addon_database masc.radio_schedule_laws masc.radio_station
   masc.radio_store))
 
-;; addons/tests/test_radio_store_in_ocaml.py and test_radio_catalog_in_ocaml.py
-;; run this beside the Python station.
+;; addons/tests/test_radio_store_in_ocaml.py, test_radio_catalog_in_ocaml.py and
+;; test_radio_shifts_in_ocaml.py run this beside the Python station.
 (executable
  (name radio_store_driver)
- (modules radio_store_driver)
+ (modules radio_store_driver radio_shift_requests)
  (libraries otoml yojson masc.addon_database masc.addon_records masc.radio_catalog_laws masc.radio_recording
-  masc.radio_station masc.radio_store masc.result_list))
+  masc.radio_shifts_laws masc.radio_station masc.radio_store masc.result_list))

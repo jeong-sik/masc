@@ -52,7 +52,9 @@ package = "camera"
 arguments = ["--port", "19500"]
 ```
 
-값을 바꾸려고 패키지를 복사하지 않는다. 복사한 패키지는 masc를 새로 깔아도 옛 워커로 돈다.
+서버가 가진 패키지의 `lane.toml`을 `manifest_path`로 적은 선언은 거절한다. 복사한 폴더는 masc를 새로 깔아도
+옛 워커로 돌기 때문이다. 서버는 `id`가 같은 패키지를 사본으로 본다. 고친 사본을 쓰려면 그 `lane.toml`의 `id`를 바꾼다.
+DOS·MSX의 컨테이너 패키지는 서버가 가진 패키지가 아니어서 그대로 `manifest_path`로 적는다.
 합친 명령은 manifest의 `command`와 같은 규칙을 지킨다. 빈 문자열은 거절하고, `{state_dir}`는 전체에 하나뿐이다.
 어떤 인자를 받는지는 워커가 정한다. 같은 옵션을 두 번 받는 방법도 워커마다 다르다.
 값이 바뀌면 revision이 바뀌어 워커를 새로 띄운다. 비밀값은 적지 않고 그 값을 담은 파일의 경로를 적는다.
@@ -118,10 +120,9 @@ arguments = ["--port", "19500"]
 - 다른 `host_process` 선언처럼 운영자 설정의 선언에서만 뜬다. Keeper가 저장한 선언은
   「host_process execution requires operator configuration」으로 거절한다.
 - 이 확인들은 `package` 선언에만 있다. `manifest_path` 선언은 worker를 `PATH`에서 찾는다.
-  같은 폴더라도 `manifest_path`를 `package`로 바꾸면 revision이 바뀌어 worker를 새로 띄운다.
 
-`package` 키를 모르는 서버 빌드는 그 선언을 거절한다. 그런 서버로 되돌릴 때는 선언의 `package`를
-`manifest_path`로 먼저 바꾼다.
+`package` 키를 모르는 서버 빌드는 그 선언을 거절한다. 그런 서버로 되돌릴 때는 masc를 멈춘 뒤 선언의 `package`를
+`manifest_path`로 바꾸고 옛 서버를 띄운다.
 
 `manifest_path`와 `binding.sources`의 `snapshot_file.path`는 선언 파일이 있는 디렉터리를 기준으로
 해석한다. 그 밖의 package-specific binding 문자열을 파일 경로로 추측하거나 확장하지 않는다.

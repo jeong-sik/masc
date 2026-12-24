@@ -79,11 +79,9 @@ first one ([installing with TOML](../../docs/guides/lane-addon-toml.md#서버가
 ## Moving an installation from the container
 
 Earlier servers ran this package in a container. The state of a container cannot
-move to a host process, so the installation gets another id and starts empty. A
-declaration with `package` has to move together with the server. One whose
-`manifest_path` leads to a copy of the package keeps its own image and can move
-later. One that leads into a source checkout changes with the checkout, and the
-server then asks for `operator_authority`.
+move to a host process, so the installation gets another id and starts empty. It
+has to move together with the server: the server refuses a declaration whose
+`manifest_path` leads to a copy of this package.
 
 1. Wait until no payout is open: in the Candle ledger, a `paid`, `unattributed` or
    `payout_failed` row follows the last `payout_owed` row of every goal. That the old

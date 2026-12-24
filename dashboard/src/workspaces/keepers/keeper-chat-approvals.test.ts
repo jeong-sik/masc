@@ -435,9 +435,13 @@ describe('approvals in the Keeper chat', () => {
 
   // The server masks the value alone, so what runs behind it is in the text it sends.
   const shownHeaders = 'curl -H Cookie:[REDACTED] https://h.test; ./run.sh'
-  const nestedHeader = 'ssh h "curl -H \\"Authorization: Basic [REDACTED]\\" u; ./run.sh"'
 
-  it.each([shownHeaders, nestedHeader])('draws what runs behind a header the server has masked: %s', (command) => {
+  it.each([
+    shownHeaders,
+    'ssh h "curl -H \\"Authorization: Basic [REDACTED]\\" u; ./run.sh"',
+    'grep -r "Bearer abcdef123" src; make deploy',
+    'grep -- "-----BEGIN PRIVATE KEY-----" k.pem; ./run.sh',
+  ])('draws a command as the server has masked it: %s', (command) => {
     pendingApprovals.value = [tool('ap-1', 100, { args: JSON.stringify({ command }) })]
     const { card } = open()
     expect(card('ap-1')!.querySelector('dd')!.textContent).toBe(command)
@@ -462,11 +466,12 @@ describe('approvals in the Keeper chat', () => {
     expect(button(card('ap-1'), /민감값 표시/)).toBeTruthy()
   })
 
-  it('hides a reason of a held call that holds a secret the server left', () => {
-    pendingApprovals.value = [tool('ap-1', 100, { because: 'Sources: AUTH="Bearer abcdef123456"' })]
+  it('draws arguments that are no JSON, and the reason, as the server has masked them', () => {
+    const because = 'Sources: password=[REDACTED] and Bearer tokens-page'
+    pendingApprovals.value = [tool('ap-1', 100, { args: '{"command":"make deploy', because })]
     const { card } = open()
-    expect(card('ap-1')!.textContent).not.toContain('abcdef123456')
-    expect(card('ap-1')!.textContent).toContain('민감값이 있어')
+    expect(card('ap-1')!.querySelector('pre')!.textContent).toBe('{"command":"make deploy')
+    expect(card('ap-1')!.textContent).toContain(because)
   })
 
   it('writes the code of an unseen character in the original that 민감값 표시 opens', () => {

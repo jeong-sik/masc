@@ -292,7 +292,8 @@ jq . "$BASE/.masc/runtime_params.json"
 - 환경 변수 `MASC_KEEPER_HEARTBEAT_INTERVAL_SEC`가 있으면 이제 환경 변수가 이깁니다. 0.90.0에서는
   저장한 값이 이겼습니다.
 
-왼쪽 이름의 값을 오른쪽 표와 키에 적습니다.
+왼쪽 이름의 값을 오른쪽 표와 키에 적습니다. `[turn]`처럼 그 표가 `runtime.toml`에 이미 있으면 새로 만들지
+말고 그 안에 키를 적습니다. 같은 표나 키가 두 번 있으면 파일 전체를 읽지 못합니다.
 
 | `runtime_params.json` | `runtime.toml` |
 |---|---|

@@ -1646,6 +1646,36 @@ let test_unsupported_image_media_type_is_rejected ?(media_type="image/tiff") ?(b
     | Error other -> fail (Runtime_codex_error.error_to_string other))
 ;;
 
+(* A call that comes back names its tool, so two tools of one name could not
+   be told apart. *)
+let test_two_dynamic_tools_of_one_name_are_refused () =
+  Eio_main.run (fun env ->
+    let tool name =
+      { (dispatch_tool
+           ~execution_mode:(fun _ -> Agent_core.Tool_contract.Serial)
+           ~call_effect:Agent_core.Tool.(Always Effect_possible)
+           (fun ~call_id:_ _ -> tool_response "unused"))
+        with name
+      }
+    in
+    let validate names =
+      Runtime_codex_app_server.validate_turn
+        ~dynamic_tools:(List.map tool names)
+        ~thread:(Runtime_codex_config.Persistent Runtime_codex_config.Start)
+        ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
+        { (Runtime_codex_config.default_config ()) with cli_path = "/bin/true" }
+        ~prompt:"x"
+        ~images:[]
+    in
+    (match validate [ "read"; "write"; "search" ] with
+     | Ok () -> ()
+     | Error error -> fail (Runtime_codex_error.error_to_string error));
+    match validate [ "read"; "write"; "read" ] with
+    | Error (Runtime_codex_error.Invalid_config _) -> ()
+    | Error other -> fail (Runtime_codex_error.error_to_string other)
+    | Ok () -> fail "two tools of one name were admitted")
+;;
+
 let test_chatgpt_subscription_turn () =
   with_fixture
     [ init_result; account_chatgpt; thread_result; turn_result; item_completed; turn_completed ]
@@ -9586,6 +9616,10 @@ let () =
         ; test_case "late content delta is rejected" `Quick test_codex_content_delta_after_completion_is_rejected
         ] )
     ; ( "native action", [ test_case "exact provider identity" `Quick test_native_action_observer_keeps_exact_provider_identity ] )
+    ; ( "tool names"
+      , [ test_case "two tools of one name are refused" `Quick
+            test_two_dynamic_tools_of_one_name_are_refused
+        ] )
     ; ( "images"
       , [ test_case "image reaches the turn input" `Quick
             test_image_reaches_the_turn_input

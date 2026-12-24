@@ -508,17 +508,20 @@ let validate_config config ~cwd ~thread ~prompt =
 ;;
 
 let validate_dynamic_tools tools =
-  let rec loop seen = function
+  let seen = Hashtbl.create (List.length tools) in
+  let rec loop = function
     | [] -> Ok ()
     | (tool : Runtime_codex_turn.dynamic_tool) :: rest ->
       let name = String.trim tool.Runtime_codex_turn.name in
       if name = ""
       then Error (Runtime_codex_error.Invalid_config "dynamic tool name must not be empty")
-      else if List.mem name seen
+      else if Hashtbl.mem seen name
       then Error (Runtime_codex_error.Invalid_config (Printf.sprintf "duplicate dynamic tool name %S" name))
-      else loop (name :: seen) rest
+      else (
+        Hashtbl.add seen name ();
+        loop rest)
   in
-  loop [] tools
+  loop tools
 ;;
 
 let validate_turn_input ~dynamic_tools ~thread ~cwd config ~prompt ~images =

@@ -543,14 +543,6 @@
   flex-wrap: wrap;
 }
 
-.conn-model-chevron {
-  display: inline-block;
-}
-
-.conn-model-practice[open] .conn-model-chevron {
-  transform: rotate(180deg);
-}
-
 .conn-model-practice .chat-preview-bar {
   flex-wrap: wrap;
 }

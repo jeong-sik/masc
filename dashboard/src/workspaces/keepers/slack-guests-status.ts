@@ -29,7 +29,7 @@ function shutPath(path: SlackGuestPath | null): string | null {
     case 'unreadable': {
       const files = path.files.map(file => `${file.patch}(${refusedReasonLabel(file.reason)})`).join(', ')
       return files === ''
-        ? '패치를 읽지 못했습니다. 잠시 뒤에 새로 읽기를 누르세요.'
+        ? '패치를 읽지 못했습니다. 잠시 뒤에 새로고침을 누르세요.'
         : `서버가 읽지 못한 패치가 있습니다: ${files}. 패치베이의 「설정 오류」를 보고 고치세요. 고칠 때까지 손님 말과 새 초대가 막힙니다.`
     }
   }
@@ -48,7 +48,7 @@ export function slackGuestStatus(guests: SlackGuests): SlackGuestStatus {
     case 'workspace_changed':
       return { tone: 'warn', now: nobody, next: `주인을 등록한 워크스페이스(${owner.teamId})에 설치한 앱을 연결하세요. 기존 초대와 손님은 취소할 수 있습니다.` }
     case 'disconnected':
-      return { tone: 'warn', now: nobody, next: 'Slack 앱 연결을 확인할 수 없습니다. 앱을 다시 연결하고 새로 읽기를 누르세요. 기존 초대와 손님은 취소할 수 있습니다.' }
+      return { tone: 'warn', now: nobody, next: 'Slack 앱 연결을 확인할 수 없습니다. 앱을 다시 연결하고 새로고침을 누르세요. 기존 초대와 손님은 취소할 수 있습니다.' }
     case 'another':
       return { tone: 'ok', now: '다른 사람이 Slack 주인으로 등록되어 있습니다. 그 주인과 초대한 손님에게만 답합니다.', next: null }
     case 'active': {

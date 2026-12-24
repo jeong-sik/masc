@@ -346,7 +346,6 @@ export function TaskHistorySection(props: { readonly taskId: string }) {
     >
       <summary className="ap-disclosure-trigger">
         <span>변경 이력${answered && queryRef != null && html`<${TaskHistoryCount} queryRef=${queryRef} />`}</span>
-        <span aria-hidden="true">▸</span>
       </summary>
       <div className="ap-disclosure-body">
         <div className="wk-section-head">

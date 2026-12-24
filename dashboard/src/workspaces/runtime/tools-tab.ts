@@ -1163,7 +1163,6 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             <details className="ap-disclosure" data-testid="tools-catalog-secondary-details">
               <summary className="ap-disclosure-trigger">
                 <span>카탈로그 분류 요약 (총 ${decodedCatalog.rows.length}개 · ${catalogFamilies.length}개 분류)</span>
-                <span aria-hidden="true">▸</span>
               </summary>
               <div className="ap-disclosure-body" style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
                 ${catalogFamilies.map(([fam, count]) => html`

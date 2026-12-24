@@ -272,7 +272,6 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
         >
           <summary className="ap-disclosure-trigger">
             <span>샌드박스 터미널</span>
-            <span aria-hidden="true">${isTerminalOpen ? '▾' : '▸'}</span>
           </summary>
           <div className="ap-disclosure-body">
             <${KeeperSandboxTerminal}
@@ -451,7 +450,6 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
             >
               <summary className="ap-disclosure-trigger">
                 <span>도구 호출 내역</span>
-                <span aria-hidden="true">${isToolCallsOpen ? '▾' : '▸'}</span>
               </summary>
               <div className="ap-disclosure-body">
                 <${KeeperLocalToolCalls} keeperName=${keeperName} ownership=${ownership} onInspect=${props.onInspect} />

@@ -235,7 +235,7 @@ describe('CandleTab UX & keyboard navigation', () => {
     expect(container.textContent).toContain('반감기 감쇠 정책')
     expect(container.textContent).toContain('Keeper Candle 리더보드 (3)')
     expect(container.textContent).toContain('미귀속 · 백로그 격리 진단 및 보류 해제')
-    expect(container.textContent).toContain('보류 1 · 미귀속 1 ▸')
+    expect(container.textContent).toContain('보류 1 · 미귀속 1')
 
     const policyBadge = container.querySelector('[aria-label="반감기 감쇠 정책"] .wk-badge')
     expect(policyBadge?.textContent?.trim()).toBe('활성 · 고정 가격')

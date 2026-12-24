@@ -21,6 +21,7 @@ import {
   useState,
   type SyntheticEvent,
 } from 'react'
+import { RefreshButton } from '../../components/primitives/refresh-button'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
 import './account-ux.css'
@@ -325,7 +326,7 @@ export function PermissionSetsTab(): ReactElement {
               새 묶음 만들기
             </button>
           `}
-          <button type="button" className="btn-ghost" onClick=${() => { void reload() }}>새로 읽기</button>
+          <${RefreshButton} onRefresh=${reload} />
         </div>
       </header>
 

@@ -1785,7 +1785,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
                       <span className="kn-chips">
                         ${item.authorKeeper && html`<${KeeperBadge} id=${item.authorKeeper} />`}
                         ${item.seq !== null && html`<span className="mono kn-sub-id">#${item.seq}</span>`}
-                        <span className="mono kn-sub-id">Before/After ▸</span>
+                        <span className="mono kn-sub-id">Before/After</span>
                       </span>
                     </summary>
                     <div className="ap-disclosure-body mg-diff-card">

@@ -946,7 +946,6 @@ export function HostStorageCard(props: HostStorageCardProps) {
                     : effectiveHeader.summary}
                 </span>
               </span>
-              <span aria-hidden="true">${storesExpanded ? '▾' : '▸'}</span>
             </button>
             <button
               type="button"
@@ -1000,7 +999,6 @@ export function HostStorageCard(props: HostStorageCardProps) {
             onClick=${() => setRawOpen((v) => !v)}
           >
             <span>디스크 원본 데이터</span>
-            <span aria-hidden="true">${rawOpen ? '▾' : '▸'}</span>
           </button>
           ${rawOpen && html`
             <div className="ap-disclosure-body" data-testid="sandbox-host-storage-body">

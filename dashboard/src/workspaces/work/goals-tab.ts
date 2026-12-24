@@ -1416,7 +1416,6 @@ export function GoalsTab(props: GoalsTabProps) {
                 <span>
                   ${proofHeading} · ${proof.state === 'proven' ? '증명됨' : '반증됨'} (${proof.actor})
                 </span>
-                <span aria-hidden="true">▸</span>
               </summary>
               <div className="ap-disclosure-body">
                 <div className="wk-section-head">

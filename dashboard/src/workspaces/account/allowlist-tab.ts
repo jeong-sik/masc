@@ -12,6 +12,7 @@ import {
   useState,
   type SyntheticEvent,
 } from 'react'
+import { RefreshButton } from '../../components/primitives/refresh-button'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
 import { ShortId } from '../../components/common/short-id'
@@ -180,7 +181,7 @@ export function AllowlistTab(): ReactElement {
       <section className="ap-card">
         <header className="ap-card-head">
           <h2 className="ap-card-title">허용 목록 (${entries.length})</h2>
-          <button type="button" className="btn-ghost" onClick=${() => { void reload() }}>새로 읽기</button>
+          <${RefreshButton} onRefresh=${reload} />
         </header>
 
         ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}

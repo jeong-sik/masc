@@ -7,7 +7,6 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { isEpochCurrent, sessionEpoch } from '../../core'
 import { html } from '../../lib/html'
-import { ShellIcon } from '../../shell/icons'
 import { formatUnixTs } from '../infra/types'
 import {
   fetchKeeperForksFleetRelay,
@@ -166,13 +165,12 @@ export function KeeperForksFleetStrip() {
   const id = useId()
   const [isOpen, setIsOpen] = useState(false)
   return html`
-    <section className="ap-disclosure kp-forks" data-testid="keeper-forks-fleet-strip" aria-label="Fork·Walk 현황">
+    <section className="ap-disclosure" data-testid="keeper-forks-fleet-strip" aria-label="Fork·Walk 현황">
       <button
         type="button" className="ap-disclosure-trigger" aria-expanded=${isOpen ? 'true' : 'false'} aria-controls=${id}
         onClick=${() => setIsOpen(!isOpen)}
       >
         Fork·Walk 현황
-        <${ShellIcon} name="chevron" />
       </button>
       <div id=${id} hidden=${!isOpen}>
         ${isOpen && html`<div className="ap-disclosure-body"><${ForksFleet} /></div>`}

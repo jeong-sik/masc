@@ -144,7 +144,6 @@ export function SlackConnectorSection({
         <details className="ap-disclosure" data-testid="slack-setup-guide" open=${canAdmin && everyAppListed && keeperApps.length === 0}>
           <summary className="ap-disclosure-trigger">
             <span>Slack 앱 연결과 주인 인증</span>
-            <span className="conn-muted" aria-hidden="true">▾</span>
           </summary>
           <div className="ap-disclosure-body">
             <ol className="conn-step-list">

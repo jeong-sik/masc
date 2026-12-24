@@ -152,7 +152,6 @@ function renderSetupGuide(
         <details className="ap-disclosure" data-testid="simple-setup-guide" open=${unset}>
           <summary className="ap-disclosure-trigger">
             <span>Telegram 봇 만들기와 대화방 연결</span>
-            <span className="conn-muted" aria-hidden="true">▾</span>
           </summary>
           <div className="ap-disclosure-body">
             <ol className="conn-step-list">
@@ -175,7 +174,6 @@ function renderSetupGuide(
         <details className="ap-disclosure" data-testid="simple-setup-guide" open=${unset}>
           <summary className="ap-disclosure-trigger">
             <span>Mac에서 권한 허용하기</span>
-            <span className="conn-muted" aria-hidden="true">▾</span>
           </summary>
           <div className="ap-disclosure-body">
             <ol className="conn-step-list">
@@ -217,7 +215,6 @@ function renderSetupGuide(
         <details className="ap-disclosure" data-testid="simple-setup-guide">
           <summary className="ap-disclosure-trigger">
             <span>${displayName} 연결 안내</span>
-            <span className="conn-muted" aria-hidden="true">▾</span>
           </summary>
           <div className="ap-disclosure-body">
             <ol className="conn-step-list">
@@ -1125,7 +1122,7 @@ export function SimpleConnectorSection({
                   <details className="ap-disclosure" data-testid="imessage-advanced-paths">
                     <summary className="ap-disclosure-trigger">
                       <span>고급 경로 설정</span>
-                      <span className="conn-muted" aria-hidden="true">선택 항목 ▾</span>
+                      <span className="conn-muted">선택 항목</span>
                     </summary>
                     <div className="ap-disclosure-body conn-kv-stack">
                       <p className="conn-muted">

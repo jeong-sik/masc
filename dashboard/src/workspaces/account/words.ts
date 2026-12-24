@@ -226,7 +226,6 @@ export const SLACK_LINK_WORDS = Object.freeze({
   lead: '내 Slack 계정을 연결합니다. 주인 인증은 해당 Keeper의 설정에서 진행하세요.',
   connect: 'Slack 연결',
   connecting: 'Slack으로 가는 중…',
-  reload: '새로 읽기',
   loading: '연결된 Slack 계정을 불러오는 중…',
   empty: '연결된 Slack 계정이 없습니다.',
   notConfigured: '이 서버에는 Slack 연결이 설정되어 있지 않습니다. 이미 연결된 계정은 끊을 수 있습니다.',
@@ -244,7 +243,7 @@ export const SLACK_LINK_WORDS = Object.freeze({
   takeCode: '연결 코드 받기',
   takeAnotherCode: '새 코드 받기',
   takingCode: '코드를 받는 중…',
-  codeUntil: (time: string) => `${time}까지 한 번 쓸 수 있습니다. 보낸 뒤 새로 읽기를 누르면 목록에 나옵니다.`,
+  codeUntil: (time: string) => `${time}까지 한 번 쓸 수 있습니다. 보낸 뒤 새로고침을 누르면 목록에 나옵니다.`,
   codeWarning: '이 코드를 남에게 주지 마세요. 보낸 사람의 Slack 계정이 내 계정에 연결됩니다. Keeper 사용 권한은 별도입니다.',
 })
 

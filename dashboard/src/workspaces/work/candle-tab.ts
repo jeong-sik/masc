@@ -596,7 +596,7 @@ export function CandleTab(props: WorkspaceViewProps) {
           <summary className="ap-disclosure-trigger">
             <span>미귀속 · 백로그 격리 진단 및 보류 해제</span>
             <span className="wk-sub-id tnum">
-              보류 ${ledger.diagnostics.heldWindowsCount} · 미귀속 ${ledger.diagnostics.unattributedCount} ▸
+              보류 ${ledger.diagnostics.heldWindowsCount} · 미귀속 ${ledger.diagnostics.unattributedCount}
             </span>
           </summary>
           <div className="ap-disclosure-body">

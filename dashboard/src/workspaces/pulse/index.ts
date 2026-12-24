@@ -870,7 +870,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                       })
                                     }}
                                   >
-                                    추이 ${openSparklines.has(group.group) ? '▾' : '▸'}
+                                    추이 ${openSparklines.has(group.group) ? '▴' : '▾'}
                                   </button>
                                 </div>
                               </div>
@@ -1266,7 +1266,6 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
               >
                 <summary className="ap-disclosure-trigger">
                   <span>Candle · 조회 실패</span>
-                  <span aria-hidden="true">▸</span>
                 </summary>
                 <div className="ap-disclosure-body">
                   <div className="pulse-card-head">

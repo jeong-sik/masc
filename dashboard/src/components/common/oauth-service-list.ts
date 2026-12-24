@@ -4,7 +4,6 @@ import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { IdentityMark } from './identity-mark'
 import { RemoteMcpSetup } from './remote-mcp-setup'
-import { ShellIcon } from '../../shell/icons'
 
 interface Service {
   readonly provider: string
@@ -130,7 +129,6 @@ export function OAuthServiceList<T extends Service>({ providers, preferredProvid
           }}
         >
           미연결 서비스 (${available.length})
-          <${ShellIcon} name="chevron" />
         </button>
         <div id=${id} hidden=${!expanded} onKeyDown=${onKeyDown}>
           ${expanded && html`

@@ -13,6 +13,8 @@ module Auth_gate = Masc.Auth_gate
 module Board = Masc.Board
 module Board_dispatch = Masc.Board_dispatch
 module Board_access = Masc_board_handlers.Board_access
+module Memory = Masc.Keeper_memory_os_types
+module Memory_store = Masc.Keeper_memory_os_current
 
 let temp_dir () =
   let dir = Filename.temp_file "test_graphql_board_" "" in
@@ -113,10 +115,10 @@ let with_board_workspace f =
       f ~base_path ~config)
 
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
-    ?board_reader ?reads_attachment query =
+    ?board_reader ?reads_attachment ?reads_keeper query =
   let response =
     Graphql_api.handle_query ~config ~caller ?board_reader ?reads_attachment
-      ~query ()
+      ?reads_keeper ~query ()
   in
   (match response.status with
    | `OK -> ()
@@ -162,7 +164,7 @@ let test_field_permissions_and_uppercase_enums () =
              && String.equal field field_name
              && gate = Graphql_api.Holds Masc_domain.CanReadState)
            Graphql_api.field_permissions))
-    [ "boardSubBoards"; "boardPost"; "boardPosts" ];
+    [ "boardSubBoards"; "boardPost"; "boardPosts"; "boardPostMemories" ];
   let expected_enums =
     [ ("BoardSubBoardAccess", [ "OPEN"; "MEMBERS_ONLY"; "OWNER_ONLY" ])
     ; ("BoardVisibility", [ "PUBLIC"; "UNLISTED"; "INTERNAL"; "DIRECT" ])
@@ -258,6 +260,7 @@ let test_authorization_denials_and_missing_reader () =
     [ ("boardSubBoards", "{ boardSubBoards { __typename } }")
     ; ("boardPost", {|{ boardPost(id: "p-missing") { __typename } }|})
     ; ("boardPosts", "{ boardPosts { count } }")
+    ; ("boardPostMemories", "{ boardPostMemories { unreadableKeepers } }")
     ]
   in
   List.iter
@@ -1277,6 +1280,107 @@ let test_board_post_chain_matches_the_list_for_the_reader () =
         (chain_position single))
     [ (first, (Some first, 0)); (last, (None, 0)) ]
 
+let write_memory ~base_path ~keeper text =
+  let path =
+    Memory_store.path_for_keepers_dir
+      ~keepers_dir:(Masc.Keeper_memory_writers.binding ~base_path).keepers_dir
+      ~keeper_id:keeper
+  in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun out -> output_string out text)
+
+(* What one Keeper remembers: each claim with the post it was read from, or
+   with no post when it came from the Keeper's own turns. *)
+let remember ~base_path ~keeper claims =
+  let facts =
+    List.map
+      (fun (claim, post_id) ->
+        let fact =
+          Memory.observed ~claim ~category:Memory.Fact ~now:100.0
+            ~origin:{ kind = Memory.Authored; trace_id = "trace" }
+        in
+        match post_id with
+        | None -> fact
+        | Some post_id -> (
+            match Memory.board_ref_of_ids ~post_id ~comment_id:None with
+            | Ok post -> { fact with basis = Memory.Observed (Memory.Board post) }
+            | Error error -> Alcotest.fail (Memory.wire_error_to_string error)))
+      claims
+  in
+  let snapshot : Memory_store.t =
+    { revision = 1
+    ; updated_at = 200.0
+    ; source = { kind = Memory_store.Librarian; trace_id = "trace" }
+    ; facts
+    ; change = { added = facts; removed = []; retained = 0; invalidated = [] }
+    }
+  in
+  write_memory ~base_path ~keeper
+    (Yojson.Safe.to_string (Memory_store.to_json snapshot))
+
+let test_memories_of_one_post_are_put_together () =
+  with_board_workspace @@ fun ~base_path ~config ->
+  let shared = create_post ~author:"alice" ~title:"Release plan" "v2 on Friday" in
+  let alone = create_post ~author:"alice" ~title:"Lunch" "noodles" in
+  let direct =
+    create_post ~author:"alice" ~visibility:Board.Direct ~title:"Private"
+      "for @bob only"
+  in
+  remember ~base_path ~keeper:"alice"
+    [ ("the release is on Friday", Some shared)
+    ; ("alice wrote the plan", Some shared)
+    ; ("bob was told in private", Some direct)
+    ; ("the build is slow", None)
+    ];
+  remember ~base_path ~keeper:"bob"
+    [ ("v2 ships this week", Some shared)
+    ; ("alice asked me to wait", Some direct)
+    ; ("the build is slow", None)
+    ];
+  remember ~base_path ~keeper:"carol"
+    [ ("noodles today", Some alone); ("noodles again", Some alone) ];
+  write_memory ~base_path ~keeper:"dave" "{not a snapshot";
+  let read ?(board_reader = Board_access.Operator) reads_keeper =
+    let response =
+      exec_ok ~config ~board_reader ~reads_keeper
+        "{ boardPostMemories { unreadableKeepers groups { postId title memories \
+         { keeper claim } } } }"
+    in
+    Alcotest.(check (list string)) "no error" [] (error_messages response);
+    let open Yojson.Safe.Util in
+    let answer = response |> member "data" |> member "boardPostMemories" in
+    let text field json = json |> member field |> to_string in
+    ( answer |> member "groups" |> to_list
+      |> List.map (fun group ->
+             ( text "postId" group
+             , group |> member "memories" |> to_list
+               |> List.map (fun m -> (text "keeper" m, text "claim" m)) ))
+      |> List.sort compare
+    , answer |> member "unreadableKeepers" |> to_list |> List.map to_string )
+  in
+  let about_release =
+    ( shared
+    , [ ("alice", "the release is on Friday")
+      ; ("alice", "alice wrote the plan")
+      ; ("bob", "v2 ships this week")
+      ] )
+  in
+  let about_private =
+    ( direct
+    , [ ("alice", "bob was told in private"); ("bob", "alice asked me to wait") ] )
+  in
+  let answer = Alcotest.(pair (list (pair string (list (pair string string)))) (list string)) in
+  Alcotest.check answer
+    "a post two Keepers remember is a group, a post one Keeper remembers is not"
+    (List.sort compare [ about_release; about_private ], [ "dave" ])
+    (read (fun _ -> true));
+  Alcotest.check answer "a reader who cannot see the Direct post gets no group of it"
+    ([ about_release ], [ "dave" ])
+    (read ~board_reader:(member_reader "charlie") (fun _ -> true));
+  Alcotest.check answer "a Keeper the caller may not read adds nothing and is not named"
+    ([], [])
+    (read (fun keeper -> keeper = "alice" || keeper = "carol"))
+
 let () =
   Alcotest.run "graphql_board"
     [ ( "schema_and_auth"
@@ -1306,5 +1410,7 @@ let () =
             test_sub_board_node_is_the_listed_sub_board
         ; Alcotest.test_case "an Attachment Node is the post's attachment" `Quick
             test_attachment_node_is_the_posts_attachment
+        ; Alcotest.test_case "memories of one post are put together" `Quick
+            test_memories_of_one_post_are_put_together
         ] )
     ]

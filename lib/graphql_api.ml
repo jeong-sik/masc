@@ -211,6 +211,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "wikiPages", Holds Masc_domain.CanReadState)
   ; ("Query", "wikiSearch", Holds Masc_domain.CanReadState)
   ; ("Query", "worldMemory", Holds Masc_domain.CanReadState)
+  ; ("Query", "boardPostMemories", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperAsks", Holds Masc_domain.CanReadState)
   ; ("Query", "scheduledAutomation", Holds Masc_domain.CanReadState)
   ; ("Query", "publishedArtifacts", Holds Masc_domain.CanReadState)
@@ -15383,6 +15384,23 @@ let authorize_board ctx ~field =
 
 let board_bundle = Graphql_board.make_bundle ~authorize:authorize_board
 
+(* A row shows one Keeper's memory next to the post it was read from, so the
+   caller needs both rights: to read that Keeper and to read that post. *)
+let board_post_memories_field =
+  Graphql_board_post_memories.make_field ~read:(fun ctx ->
+    let field = "boardPostMemories" in
+    match authorize_entry ctx ~parent:"Query" ~field, authorize_board ctx ~field with
+    | Error msg, _ | _, Error msg -> Error msg
+    | Ok live, Ok { Graphql_board.base_path; reader; actor = _ } ->
+        (match live.reads_keeper with
+         | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
+         | Some reads_keeper ->
+             (* Decodes the memory snapshot of every Keeper the caller may read. *)
+             Domain_pool_ref.submit_cpu_or_inline
+               ~name:"Graphql_api.board_post_memories" (fun () ->
+                 Graphql_board_post_memories.read ~base_path ~reads_keeper ~reader)
+             |> Result.map_error Gql_field_error.failed))
+
 let make_board_node_entry node_type ~load typ =
   {
     typ;
@@ -17347,6 +17365,7 @@ let execution =
     @ wiki_bundle.query_fields
     @ [
       world_memory_and_skills_fields.world_memory_field
+    ; board_post_memories_field
     ]
     @ patchbay_query_fields
     @ [ keeper_identity_connections_field

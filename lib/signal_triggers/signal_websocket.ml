@@ -180,6 +180,7 @@ type step =
 let protocol_error = 1002
 let invalid_payload = 1007
 let message_too_big = 1009
+let not_now = 1013
 
 let status_of = function
   | Text_not_utf8 | Bad_close Close_reason_not_utf8 -> invalid_payload
@@ -191,6 +192,8 @@ let close_with status =
   let body = Bytes.create close_code_length in
   Bytes.set_uint16_be body 0 status;
   write Close (Bytes.to_string body)
+
+let try_again_later = close_with not_now
 
 let fail session cause = (session, Violation { cause; close = close_with (status_of cause) })
 

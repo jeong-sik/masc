@@ -16,6 +16,14 @@ module Nat =
  struct
  end
 
+(** val forallb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let forallb f =
+  let rec forallb0 = function
+  | [] -> true
+  | a :: l0 -> (&&) (f a) (forallb0 l0)
+  in forallb0
+
 type 'name origin = { secure : bool; host : 'name; port : int }
 
 type reach =
@@ -76,3 +84,28 @@ let follow same_name now next =
                     next.origin_of));
                 hops = rest })
     now.hops
+
+type 'text call = { asks_rightly : bool; from_a_page : bool; said : 'text list }
+
+type entry =
+| Comes_in
+| Other_method
+| Web_page
+| Unknown_caller
+
+(** val enter : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 call -> entry **)
+
+let enter same_text token one =
+  if negb one.asks_rightly
+  then Other_method
+  else if one.from_a_page
+       then Web_page
+       else (match token with
+             | Some token0 ->
+               (match one.said with
+                | [] -> Unknown_caller
+                | first :: rest ->
+                  if forallb (same_text token0) (first :: rest)
+                  then Comes_in
+                  else Unknown_caller)
+             | None -> Comes_in)

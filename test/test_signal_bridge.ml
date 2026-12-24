@@ -5,6 +5,7 @@
 module B = Signal_bridge
 module Buf_read = Eio.Buf_read
 module Mqtt = Signal_triggers.Mqtt
+module Websocket = Signal_triggers.Websocket
 
 let json text = Yojson.Safe.from_string text
 let member name = function `Assoc fields -> Option.value (List.assoc_opt name fields) ~default:`Null | _ -> `Null
@@ -40,16 +41,20 @@ let head reader = match B.Doors.read_head reader with
 
 let field name (head : B.Doors.head) = List.assoc_opt name head.fields
 
-(* A server that stands for masc: the signals that came, and its port. *)
-let masc ~sw ?(status = "202 Accepted") env =
+(* A server that stands for masc: the signals that came, and its port. It hangs
+   up on a letter that it has no answer for. *)
+let masc ~sw ?(answer = fun _ -> Some "202 Accepted") env =
   let came = Eio.Stream.create 1000 in
   let port = serve ~sw env (fun flow reader ->
       let head = head reader in
       let body = Buf_read.take (int_of_string (Option.get (field "content-length" head))) reader in
       Alcotest.(check bool) "it is signed" true (Option.is_some (field "x-masc-signature" head));
-      Eio.Stream.add came (member "payload" (json body));
-      Eio.Flow.copy_string
-        (Printf.sprintf "HTTP/1.1 %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" status) flow) in
+      let letter = json body in
+      let answer = answer letter in
+      Eio.Stream.add came (member "payload" letter);
+      Option.iter (fun status ->
+          Eio.Flow.copy_string
+            (Printf.sprintf "HTTP/1.1 %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" status) flow) answer) in
   came, port
 
 (* -- One bridge. -- *)
@@ -116,7 +121,7 @@ let test_ports env () =
 let test_call env () =
   Eio.Switch.run (fun sw ->
       let came, port = masc ~sw env in
-      let _, broken = masc ~sw ~status:"500 Internal Server Error" env in
+      let _, broken = masc ~sw ~answer:(fun _ -> Some "500 Internal Server Error") env in
       let web = B.Web.create env in
       let door = free_port env and other = free_port env in
       let post port headers body =
@@ -141,6 +146,28 @@ let test_call env () =
           check_json "the body" (json {|{"a":1}|}) (member "data" signal);
           check_json "the path" (`String "/call") (member "path" signal);
           Alcotest.(check int) "masc refused" 502 (post other known {|{"a":1}|})))
+
+(* Whoever sent a message that masc did not take is told to try again later. *)
+let test_a_message_that_masc_refuses env () =
+  Eio.Switch.run (fun sw ->
+      let _, port = masc ~sw ~answer:(fun _ -> Some "500 Internal Server Error") env in
+      let door = free_port env in
+      let frame = Result.get_ok (Websocket.encode ?mask:(Websocket.mask "mask") Websocket.Text "hello") in
+      let call () = Eio.Switch.run (fun sw ->
+          let flow = Eio.Net.connect ~sw (Eio.Stdenv.net env) (`Tcp (Eio.Net.Ipaddr.V4.loopback, door)) in
+          Eio.Flow.copy_string
+            (Printf.sprintf "GET / HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+                             Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+                             Authorization: Bearer %s\r\n\r\n" door token) flow;
+          let reader = Buf_read.of_flow ~max_size:65_536 flow in
+          while Buf_read.line reader <> "" do () done;
+          Eio.Flow.copy_string frame flow;
+          Buf_read.take_all reader) in
+      let rec said () = match call () with
+        | said -> said
+        | exception Eio.Io _ -> Eio.Time.sleep (clock env) 0.05; said () in
+      running env [ route port "websocket" (Printf.sprintf "127.0.0.1:%d" door) ~more:with_token ] (fun () ->
+          Alcotest.(check string) "a close frame with 1013" "\x88\x02\x03\xf5" (said ())))
 
 (* -- Streams. -- *)
 
@@ -247,15 +274,129 @@ let test_git env () =
           Alcotest.(check bool) "it names both" true
             (member "head" signal <> member "previous_head" signal && member "head" signal <> `Null)))
 
-(* A change that masc did not take would be hidden by the next look. *)
-let test_a_refused_change_ends_the_bridge env () =
+let head_of folder =
+  let input = Unix.open_process_in (Printf.sprintf "git -C %s rev-parse HEAD" (Filename.quote folder)) in
+  let said = input_line input in
+  Alcotest.(check bool) "git rev-parse" true (Unix.close_process_in input = Unix.WEXITED 0);
+  `String said
+
+(* The first signal from here on that has this in the field. *)
+let rec until came field expected signal =
+  if member field signal = expected then signal else until came field expected (Eio.Stream.take came)
+
+let hears came field expected = until came field expected (Eio.Stream.take came)
+
+(* Two commits come while masc refuses. Then it hears once where things stand,
+   against the head that it knows. *)
+let test_masc_catches_up env () =
   Eio.Switch.run (fun sw ->
-      let _, port = masc ~sw ~status:"500 Internal Server Error" env in
+      let refuses = ref false and taken = ref 0 in
+      let came, port = masc ~sw env ~answer:(fun _ ->
+          if !refuses then Some "500 Internal Server Error" else begin incr taken; Some "202 Accepted" end) in
       let folder = repository () in
-      let rec commits () = commit folder (); Eio.Time.sleep (clock env) 0.3; commits () in
-      Alcotest.(check int) "the exit status" 1
-        (Eio.Time.with_timeout_exn (clock env) longest_test (fun () ->
-             Eio.Fiber.first (fun () -> hub env [ route port "git_watch" folder ~more:often ]) commits)))
+      running env [ route port "git_watch" folder ~more:often ] (fun () ->
+          let first = ring env came "git_watch" (commit folder) in
+          let known = head_of folder in
+          let (_ : Yojson.Safe.t) = until came "head" known first in
+          refuses := true;
+          commit folder ();
+          let (_ : Yojson.Safe.t) = hears came "head" (head_of folder) in
+          commit folder ();
+          let last = head_of folder in
+          check_json "while it refuses" known (member "previous_head" (hears came "head" last));
+          taken := 0;
+          refuses := false;
+          while !taken = 0 do Eio.Time.sleep (clock env) 0.02 done;
+          Eio.Time.sleep (clock env) 0.5;
+          Alcotest.(check int) "it takes it once" 1 !taken;
+          let rec all () = match Eio.Stream.take_nonblocking came with
+            | None -> ()
+            | Some signal ->
+              check_json "from what it knows" (`List [ known; last ])
+                (`List [ member "previous_head" signal; member "head" signal ]);
+              all () in
+          all ()))
+
+(* masc took the signal, but the bridge did not hear so. The next one is the
+   same letter, by which masc knows that it has it. *)
+let test_a_lost_answer env () =
+  Eio.Switch.run (fun sw ->
+      let hangs_up = ref false and letters = ref [] in
+      let came, port = masc ~sw env ~answer:(fun letter ->
+          letters := letter :: !letters;
+          if !hangs_up then begin hangs_up := false; None end else Some "202 Accepted") in
+      let folder = repository () in
+      running env [ route port "git_watch" folder ~more:often ] (fun () ->
+          let first = ring env came "git_watch" (commit folder) in
+          let (_ : Yojson.Safe.t) = until came "head" (head_of folder) first in
+          letters := [];
+          hangs_up := true;
+          commit folder ();
+          let head = head_of folder in
+          let (_ : Yojson.Safe.t) = hears came "head" head in
+          let (_ : Yojson.Safe.t) = hears came "head" head in
+          Eio.Time.sleep (clock env) 0.5;
+          match !letters with
+          | [ again; once ] ->
+            Alcotest.(check bool) "it has an id" true (member "delivery_id" once <> `Null);
+            check_json "the same letter" once again
+          | letters -> Alcotest.failf "%d letters" (List.length letters)))
+
+(* masc took that a file is there, but the bridge did not hear so. Then the file
+   is gone, and masc takes nothing while it starts again. It still hears each
+   change, and each once. *)
+let test_a_lost_answer_about_what_goes env () =
+  Eio.Switch.run (fun sw ->
+      let folder = Filename.temp_dir "signal-bridge" "" in
+      let make name = Out_channel.with_open_bin (Filename.concat folder name) ignore in
+      let is_lost letter = member "path" (member "payload" letter) = `String "lost" in
+      let letters = ref [] in
+      let came, port = masc ~sw env ~answer:(fun letter ->
+          if is_lost letter then letters := letter :: !letters;
+          match !letters with
+          | [ _ ] when is_lost letter ->
+            Sys.remove (Filename.concat folder "lost");
+            make "other";
+            None
+          | [ _; _ ] when is_lost letter -> Some "503 Service Unavailable"
+          | _ -> Some "202 Accepted") in
+      let files = ref 0 in
+      running env [ route port "fs_watch" folder ] (fun () ->
+          let another () = incr files; make (Printf.sprintf "a%d" !files) in
+          let (_ : Yojson.Safe.t) = ring env came "fs_watch" another in
+          make "lost";
+          let (_ : Yojson.Safe.t) = hears came "path" (`String "other") in
+          make "lost";
+          let (_ : Yojson.Safe.t) = hears came "path" (`String "lost") in
+          match List.rev !letters with
+          | [ once; while_it_starts; again; gone; back ] ->
+            check_json "the same letter" once while_it_starts;
+            check_json "the same letter once more" once again;
+            check_json "each change" (json {|["created","deleted","created"]|})
+              (`List (List.map (fun letter -> member "event" (member "payload" letter)) [ once; gone; back ]));
+            Alcotest.(check bool) "another letter when it is back" true
+              (member "delivery_id" once <> member "delivery_id" back)
+          | letters -> Alcotest.failf "%d letters" (List.length letters)))
+
+(* More signals are refused in each look than pass in a second. The one after
+   them still comes. *)
+let test_refused_signals_hold_nobody env () =
+  Eio.Switch.run (fun sw ->
+      let is_refused letter = match member "path" (member "payload" letter) with
+        | `String path -> String.starts_with ~prefix:"refused" path
+        | _ -> false in
+      let came, port = masc ~sw env ~answer:(fun letter ->
+          Some (if is_refused letter then "500 Internal Server Error" else "202 Accepted")) in
+      let folder = Filename.temp_dir "signal-bridge" "" in
+      let make name = Out_channel.with_open_bin (Filename.concat folder name) ignore in
+      let files = ref 0 in
+      running env [ route port "fs_watch" folder ] (fun () ->
+          let another () = incr files; make (Printf.sprintf "a%d" !files) in
+          let (_ : Yojson.Safe.t) = ring env came "fs_watch" another in
+          for number = 1 to 60 do make (Printf.sprintf "refused-%02d" number) done;
+          make "the last";
+          let last = hears came "path" (`String "the last") in
+          check_json "the one after them" (`String "created") (member "event" last)))
 
 (* A pipe that nobody writes to waits in open, as a serial line does until its
    other side is there. *)
@@ -341,9 +482,13 @@ let () =
         [ "configuration", [ case "routes" test_configuration;
                              case "an open door stays on this computer" (test_an_open_door_stays_here env) ];
           "signals", [ case "ports and sockets" (test_ports env); case "a call" (test_call env);
+                       case "a message that masc refuses" (test_a_message_that_masc_refuses env);
                        case "MQTT comes back" (test_mqtt env); case "events and a redirect" (test_sse env) ];
           "watching", [ case "a page" (test_http env); case "a commit" (test_git env);
                         case "no repository" (test_no_repository env);
                         case "a silent device" (test_a_silent_device_does_not_hold_the_bridge env);
-                        case "a refused change" (test_a_refused_change_ends_the_bridge env) ];
+                        case "what masc missed" (test_masc_catches_up env);
+                        case "a lost answer" (test_a_lost_answer env);
+                        case "a lost answer about what goes" (test_a_lost_answer_about_what_goes env);
+                        case "refused signals" (test_refused_signals_hold_nobody env) ];
           "readings", [ case "what programs tell" test_readings ] ])

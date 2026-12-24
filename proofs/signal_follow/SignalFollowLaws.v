@@ -1,7 +1,9 @@
-(** Where the signal bridge follows an answer that sends it to another
-    address (add-on OCaml RFC #60623, layer 6). The operator writes one address
-    and may give a token for it. The server that answers there chooses the
-    next one.
+(** Where the signal bridge takes a token and from whom it asks for one (add-on
+    OCaml RFC #60623, layer 6).
+
+    [follow]: the operator writes one address and may give a token for it. The
+    server that answers there chooses the next one. [enter]: a caller comes to
+    a door of the bridge.
 
     [chain] is every request of one attempt, for the proofs. *)
 
@@ -162,3 +164,63 @@ Proof.
 Qed.
 
 End Follow.
+
+Section Enter.
+
+(** The comparison that the caller gives may take the same time for every
+    token. *)
+Variable text : Type.
+Variable same_text : text -> text -> bool.
+Hypothesis same_text_iff : forall one other, same_text one other = true <-> one = other.
+
+(** [asks_rightly]: with the method of the door. [from_a_page]: a browser calls
+    for a web page. [said]: every token in the call. *)
+Record call := Call { asks_rightly : bool; from_a_page : bool; said : list text }.
+
+Inductive entry := Comes_in | Other_method | Web_page | Unknown_caller.
+
+(** [token] is [None] for a door that the operator left open to this computer. *)
+Definition enter (token : option text) (one : call) : entry :=
+  if negb (asks_rightly one) then Other_method
+  else if from_a_page one then Web_page
+  else
+    match token with
+    | None => Comes_in
+    | Some token =>
+      match said one with
+      | [] => Unknown_caller
+      | first :: rest => if forallb (same_text token) (first :: rest) then Comes_in else Unknown_caller
+      end
+    end.
+
+(** Who comes in: a caller that asks rightly, not for a web page, and that says
+    the token, if the door has one, and nothing else in its place. *)
+Theorem who_comes_in token one :
+  enter token one = Comes_in <->
+  asks_rightly one = true /\ from_a_page one = false /\
+  match token with
+  | None => True
+  | Some token => said one <> [] /\ Forall (fun word => word = token) (said one)
+  end.
+Proof.
+  unfold enter. destruct (asks_rightly one); cbn [negb];
+    [|split; [discriminate|intros [H _]; discriminate H]].
+  destruct (from_a_page one); [split; [discriminate|intros [_ [H _]]; discriminate H]|].
+  destruct token as [token|]; [|split; intros _; [repeat split|reflexivity]].
+  destruct (said one) as [|first rest].
+  - split; [discriminate|]. intros [_ [_ [H _]]]. exfalso. apply H. reflexivity.
+  - assert (E : forallb (same_text token) (first :: rest) = true <->
+                Forall (fun word => word = token) (first :: rest)).
+    { split; intros A.
+      - apply Forall_forall. intros word M. symmetry. apply same_text_iff.
+        exact (proj1 (forallb_forall _ _) A word M).
+      - apply forallb_forall. intros word M. apply same_text_iff. symmetry.
+        exact (proj1 (Forall_forall _ _) A word M). }
+    destruct (forallb (same_text token) (first :: rest)) eqn:F.
+    + split; [intros _|intros _; reflexivity].
+      split; [reflexivity|]. split; [reflexivity|]. split; [discriminate|].
+      apply (proj1 E). congruence.
+    + split; [discriminate|]. intros [_ [_ [_ H]]]. pose proof (proj2 E H) as G. congruence.
+Qed.
+
+End Enter.

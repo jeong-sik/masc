@@ -3,8 +3,9 @@
     repository, an address on the web (add-on OCaml RFC #60623, layer 6).
 
     A look is a list of named things, each with what was seen of it, in
-    ascending order of their names. [watch_run] puts the looks of a whole run
-    together, for the proofs. *)
+    ascending order of their names. What the bridge keeps is not its last look
+    but what masc was told and took, so that what masc missed is told again.
+    [heard] puts a whole run together, for the proofs. *)
 
 From Stdlib Require Import Arith Bool Lia List Setoid Sorted.
 Import ListNotations.
@@ -42,14 +43,29 @@ Fixpoint changes (last now : look) : list news :=
     end
   in against now.
 
-(** The first look tells nothing, and one that failed is as if it had not been
-    made. *)
-Definition watch (last now : option look) : option look * list news :=
-  match now, last with
-  | None, _ => (last, [])
-  | Some now, None => (Some now, [])
-  | Some now, Some last => (Some now, changes last now)
+(** What there is to tell when masc knows [told]. The first look tells nothing,
+    and one that failed is as if it had not been made. *)
+Definition to_tell (told now : option look) : list news :=
+  match told with
+  | None => []
+  | Some told => match now with None => [] | Some now => changes told now end
   end.
+
+Definition named (one : news) : key :=
+  match one with Appeared k _ => k | Gone k _ => k | Changed k _ _ => k end.
+
+Definition before (from : option key) (k : key) : bool :=
+  match from with
+  | None => false
+  | Some from => match compare k from with Lt => true | Eq | Gt => false end
+  end.
+
+(** The news from this name on, and then those before it: a look goes on where
+    the one before it had to stop, so what masc refuses again and again does
+    not keep the rest waiting. *)
+Definition in_turn (from : option key) (l : list news) : list news :=
+  filter (fun one => negb (before from (named one))) l ++
+  filter (fun one => before from (named one)) l.
 
 (* -- What there is to tell of one thing between two looks. -- *)
 
@@ -70,8 +86,7 @@ Definition difference (what : key) (last now : option value) : list news :=
   | Some v, Some v' => if same_value v v' then [] else [Changed what v v']
   end.
 
-Definition about (wanted : key) (told : news) : bool :=
-  same_key wanted match told with Appeared k _ => k | Gone k _ => k | Changed k _ _ => k end.
+Definition about (wanted : key) (one : news) : bool := same_key wanted (named one).
 
 Definition below (one other : key * value) : Prop := compare (fst one) (fst other) = Lt.
 Definition ascending (l : look) : Prop := StronglySorted below l.
@@ -105,6 +120,9 @@ Proof.
   unfold same_key. rewrite <- (compare_eq one other).
   destruct (compare one other); split; intros E; congruence.
 Qed.
+
+Lemma same_key_refl one : same_key one one = true.
+Proof. apply same_key_iff. reflexivity. Qed.
 
 Lemma find_below wanted l :
   Forall (fun one => compare wanted (fst one) = Lt) l -> find wanted l = None.
@@ -174,50 +192,305 @@ Proof.
         rewrite I, Nn, (lower_is_absent _ _ _ _ C B). reflexivity.
 Qed.
 
-(* -- A whole run. [None] is a look that failed. -- *)
+(* -- What masc knows after a look. -- *)
 
-Fixpoint watch_run (last : option look) (looks : list (option look)) : list news :=
-  match looks with
-  | [] => []
-  | now :: rest => snd (watch last now) ++ watch_run (fst (watch last now)) rest
+Section Settling.
+
+(** Of which things masc took the news. *)
+Variable takes : key -> bool.
+
+Fixpoint settled (told now : look) : look :=
+  let fix against (now : look) : look :=
+    match told, now with
+    | [], [] => []
+    | [], (k, v) :: rest => if takes k then (k, v) :: against rest else against rest
+    | (k, v) :: rest, [] => if takes k then settled rest [] else (k, v) :: settled rest []
+    | (k, v) :: told', (k', v') :: now' =>
+      match compare k k' with
+      | Lt => if takes k then settled told' now else (k, v) :: settled told' now
+      | Gt => if takes k' then (k', v') :: against now' else against now'
+      | Eq => (k, if takes k then v' else v) :: settled told' now'
+      end
+    end
+  in against now.
+
+Definition settle (told now : option look) : option look :=
+  match now with
+  | None => told
+  | Some now => match told with None => Some now | Some told => Some (settled told now) end
   end.
 
-Fixpoint good (looks : list (option look)) : list look :=
-  match looks with
-  | [] => []
-  | None :: rest => good rest
-  | Some now :: rest => now :: good rest
-  end.
+Lemma settled_new k v rest :
+  settled [] ((k, v) :: rest) = if takes k then (k, v) :: settled [] rest else settled [] rest.
+Proof. reflexivity. Qed.
 
-(** The differences between each good look and the good one before it. *)
-Fixpoint steps (wanted : key) (last : look) (looks : list look) : list news :=
-  match looks with
-  | [] => []
-  | now :: rest => difference wanted (find wanted last) (find wanted now) ++ steps wanted now rest
-  end.
+Lemma settled_gone k v rest :
+  settled ((k, v) :: rest) [] = if takes k then settled rest [] else (k, v) :: settled rest [].
+Proof. reflexivity. Qed.
 
-Lemma run_from wanted looks : forall last, ascending last -> Forall ascending (good looks) ->
-  filter (about wanted) (watch_run (Some last) looks) = steps wanted last (good looks).
+Lemma settled_both k v told k' v' now :
+  settled ((k, v) :: told) ((k', v') :: now) =
+  match compare k k' with
+  | Lt => if takes k then settled told ((k', v') :: now) else (k, v) :: settled told ((k', v') :: now)
+  | Gt => if takes k' then (k', v') :: settled ((k, v) :: told) now else settled ((k, v) :: told) now
+  | Eq => (k, if takes k then v' else v) :: settled told now
+  end.
+Proof. reflexivity. Qed.
+
+Lemma settled_finds wanted : forall told now, ascending told -> ascending now ->
+  find wanted (settled told now) = if takes wanted then find wanted now else find wanted told.
 Proof.
-  induction looks as [|[now|] rest IH]; intros last L F; cbn [watch_run watch good fst snd steps].
-  - reflexivity.
-  - cbn [good] in F. pose proof (Forall_inv F) as N.
-    rewrite filter_app, (each_difference_is_told_once wanted last now L N).
-    rewrite (IH now N (Forall_inv_tail F)). reflexivity.
-  - exact (IH last L F).
+  induction told as [|[k v] told IHt]; intros now.
+  - induction now as [|[k' v'] now IHn]; intros T A; [destruct (takes wanted); reflexivity|].
+    pose proof (IHn T (proj1 (StronglySorted_inv A))) as I.
+    rewrite settled_new, (find_head wanted k' v' now).
+    destruct (same_key wanted k') eqn:E.
+    + apply same_key_iff in E. subst k'. destruct (takes wanted) eqn:W.
+      * cbn beta iota. rewrite (find_head wanted wanted v'), same_key_refl. reflexivity.
+      * exact I.
+    + destruct (takes k'); cbn beta iota; [rewrite (find_head wanted k' v'), E|]; exact I.
+  - induction now as [|[k' v'] now IHn]; intros T A;
+      pose proof (proj1 (StronglySorted_inv T)) as T'.
+    + pose proof (IHt [] T' A) as I.
+      rewrite settled_gone, (find_head wanted k v told).
+      destruct (same_key wanted k) eqn:E.
+      * apply same_key_iff in E. subst k. destruct (takes wanted) eqn:W.
+        -- exact I.
+        -- cbn beta iota. rewrite (find_head wanted wanted v), same_key_refl. reflexivity.
+      * destruct (takes k); cbn beta iota; [|rewrite (find_head wanted k v), E]; exact I.
+    + pose proof (proj1 (StronglySorted_inv A)) as A'.
+      rewrite settled_both. destruct (compare k k') eqn:C.
+      * apply compare_eq in C. subst k'. pose proof (IHt now T' A') as I.
+        rewrite !find_head. destruct (same_key wanted k) eqn:E; [|exact I].
+        apply same_key_iff in E. subst k. destruct (takes wanted); reflexivity.
+      * pose proof (IHt ((k', v') :: now) T' A) as I.
+        rewrite (find_head wanted k v told). destruct (same_key wanted k) eqn:E.
+        -- apply same_key_iff in E. subst k. destruct (takes wanted) eqn:W.
+           ++ exact I.
+           ++ cbn beta iota. rewrite (find_head wanted wanted v), same_key_refl. reflexivity.
+        -- destruct (takes k); cbn beta iota; [|rewrite (find_head wanted k v), E]; exact I.
+      * pose proof (IHn T A') as I.
+        rewrite (find_head wanted k' v' now). destruct (same_key wanted k') eqn:E.
+        -- apply same_key_iff in E. subst k'. destruct (takes wanted) eqn:W.
+           ++ cbn beta iota. rewrite (find_head wanted wanted v'), same_key_refl. reflexivity.
+           ++ exact I.
+        -- destruct (takes k'); cbn beta iota; [rewrite (find_head wanted k' v'), E|]; exact I.
 Qed.
 
-(** From the first good look on, of each thing exactly the differences between
-    a good look and the one before it are told, in their order. *)
-Theorem a_run_tells_the_differences_of_its_good_looks wanted looks :
-  Forall ascending (good looks) ->
-  filter (about wanted) (watch_run None looks) =
-  match good looks with [] => [] | first :: rest => steps wanted first rest end.
+Lemma settled_above low : forall told now,
+  Forall (fun one => compare low (fst one) = Lt) told ->
+  Forall (fun one => compare low (fst one) = Lt) now ->
+  Forall (fun one => compare low (fst one) = Lt) (settled told now).
 Proof.
-  induction looks as [|[now|] rest IH]; intros F; cbn [watch_run watch good fst snd app].
-  - reflexivity.
-  - cbn [good] in F. exact (run_from wanted rest now (Forall_inv F) (Forall_inv_tail F)).
-  - exact (IH F).
+  induction told as [|[k v] told IHt]; intros now.
+  - induction now as [|[k' v'] now IHn]; intros T A; [exact T|].
+    pose proof (IHn T (Forall_inv_tail A)) as I. rewrite settled_new.
+    destruct (takes k'); [constructor; [exact (Forall_inv A)|]|]; exact I.
+  - induction now as [|[k' v'] now IHn]; intros T A.
+    + pose proof (IHt [] (Forall_inv_tail T) A) as I. rewrite settled_gone.
+      destruct (takes k); [|constructor; [exact (Forall_inv T)|]]; exact I.
+    + rewrite settled_both. destruct (compare k k').
+      * constructor; [exact (Forall_inv T)|].
+        exact (IHt now (Forall_inv_tail T) (Forall_inv_tail A)).
+      * pose proof (IHt ((k', v') :: now) (Forall_inv_tail T) A) as I.
+        destruct (takes k); [|constructor; [exact (Forall_inv T)|]]; exact I.
+      * pose proof (IHn T (Forall_inv_tail A)) as I.
+        destruct (takes k'); [constructor; [exact (Forall_inv A)|]|]; exact I.
+Qed.
+
+Lemma settled_ascends : forall told now, ascending told -> ascending now -> ascending (settled told now).
+Proof.
+  induction told as [|[k v] told IHt]; intros now.
+  - induction now as [|[k' v'] now IHn]; intros T A; [exact T|].
+    destruct (StronglySorted_inv A) as [A' F]. pose proof (IHn T A') as I. rewrite settled_new.
+    destruct (takes k'); [|exact I]. apply SSorted_cons; [exact I|].
+    refine (settled_above k' [] now _ F). constructor.
+  - induction now as [|[k' v'] now IHn]; intros T A; destruct (StronglySorted_inv T) as [T' G].
+    + pose proof (IHt [] T' A) as I. rewrite settled_gone.
+      destruct (takes k); [exact I|]. apply SSorted_cons; [exact I|].
+      refine (settled_above k told [] G _). constructor.
+    + destruct (StronglySorted_inv A) as [A' F]. rewrite settled_both. destruct (compare k k') eqn:C.
+      * apply compare_eq in C. subst k'. apply SSorted_cons; [exact (IHt now T' A')|].
+        exact (settled_above k told now G F).
+      * pose proof (IHt ((k', v') :: now) T' A) as I.
+        destruct (takes k); [exact I|]. apply SSorted_cons; [exact I|].
+        refine (settled_above k told ((k', v') :: now) G _). constructor; [exact C|].
+        eapply Forall_impl; [|exact F]. intros one H. exact (compare_trans k k' (fst one) C H).
+      * apply compare_flip in C. pose proof (IHn T A') as I.
+        destruct (takes k'); [|exact I]. apply SSorted_cons; [exact I|].
+        refine (settled_above k' ((k, v) :: told) now _ F). constructor; [exact C|].
+        eapply Forall_impl; [|exact G]. intros one H. exact (compare_trans k' k (fst one) C H).
+Qed.
+
+(** What masc took is not told again, and what it did not take is told against
+    what it knows. *)
+Theorem the_next_look_tells_the_rest wanted told now later :
+  ascending told -> ascending now -> ascending later ->
+  filter (about wanted) (changes (settled told now) later) =
+  difference wanted (if takes wanted then find wanted now else find wanted told) (find wanted later).
+Proof.
+  intros T A L.
+  rewrite (each_difference_is_told_once wanted _ later (settled_ascends told now T A) L).
+  rewrite (settled_finds wanted told now T A). reflexivity.
+Qed.
+
+(** A signal that masc did not answer still says what there is to tell of its
+    things from that look, once the other news of the look are settled. So the
+    bridge can send the same one again before it tells more. *)
+Theorem an_unanswered_signal_says_the_same wanted told now :
+  ascending told -> ascending now -> takes wanted = false ->
+  filter (about wanted) (changes (settled told now) now) = filter (about wanted) (changes told now).
+Proof.
+  intros T A N. rewrite (the_next_look_tells_the_rest wanted told now now T A A), N.
+  symmetry. exact (each_difference_is_told_once wanted told now T A).
+Qed.
+
+End Settling.
+
+(* -- A whole run. -- *)
+
+(** A look, [None] when it failed, whose news come first, and of which things
+    masc took them. A signal that masc did not answer is sent again before
+    anything else is told, and when masc takes it, that is a round about the
+    look that it came from. When masc says that this signal will not do, nothing
+    is taken. Any other answer changes nothing: the signal is sent again. *)
+Record round := Round { seen : option look; turn : option key; took : key -> bool }.
+
+(** What the bridge keeps after the rounds. *)
+Fixpoint kept (told : option look) (rounds : list round) : option look :=
+  match rounds with
+  | [] => told
+  | one :: rest => kept (settle (took one) told (seen one)) rest
+  end.
+
+(** The news that masc took. *)
+Fixpoint heard (told : option look) (rounds : list round) : list news :=
+  match rounds with
+  | [] => []
+  | one :: rest =>
+    filter (fun news => took one (named news)) (in_turn (turn one) (to_tell told (seen one))) ++
+    heard (settle (took one) told (seen one)) rest
+  end.
+
+(** What masc knows of one thing when it hears news. *)
+Definition learns (wanted : key) (known : option value) (one : news) : option value :=
+  if about wanted one then
+    match one with Appeared _ now => Some now | Gone _ _ => None | Changed _ _ now => Some now end
+  else known.
+
+Definition agrees (one other : option value) : Prop :=
+  match one, other with
+  | None, None => True
+  | Some v, Some v' => same_value v v' = true
+  | None, Some _ | Some _, None => False
+  end.
+
+Hypothesis same_refl : forall v, same_value v v = true.
+Hypothesis same_trans : forall one two three,
+  same_value one two = true -> same_value two three = true -> same_value one three = true.
+
+Lemma only_its_news wanted l : forall known,
+  fold_left (learns wanted) l known = fold_left (learns wanted) (filter (about wanted) l) known.
+Proof.
+  induction l as [|one rest IH]; intros known; [reflexivity|].
+  rewrite told_head. destruct (about wanted one) eqn:E; cbn [fold_left].
+  - apply IH.
+  - assert (S : learns wanted known one = known) by (unfold learns; rewrite E; reflexivity).
+    rewrite S. apply IH.
+Qed.
+
+Lemma taken_news_of wanted (takes : key -> bool) l :
+  filter (about wanted) (filter (fun one => takes (named one)) l) =
+  if takes wanted then filter (about wanted) l else [].
+Proof.
+  induction l as [|one rest IH]; [destruct (takes wanted); reflexivity|].
+  rewrite (told_head wanted one rest). cbn [filter].
+  destruct (about wanted one) eqn:E.
+  - pose proof E as N. unfold about in N. apply same_key_iff in N. rewrite <- N.
+    destruct (takes wanted) eqn:W; cbn beta iota.
+    + rewrite told_head, E, IH, ?W. reflexivity.
+    + rewrite IH, ?W. reflexivity.
+  - destruct (takes (named one)); cbn beta iota; [rewrite told_head, E|]; exact IH.
+Qed.
+
+(** Whoever comes first, of each thing the same news are told in the same
+    order. *)
+Theorem a_turn_changes_no_news wanted from l :
+  filter (about wanted) (in_turn from l) = filter (about wanted) l.
+Proof.
+  unfold in_turn. rewrite filter_app.
+  pose proof (taken_news_of wanted (fun k => negb (before from k)) l) as A.
+  pose proof (taken_news_of wanted (before from) l) as B.
+  cbn beta in A, B. rewrite A, B.
+  destruct (before from wanted); cbn [negb app]; [reflexivity|]. apply app_nil_r.
+Qed.
+
+Lemma a_difference_is_learned wanted known last now :
+  agrees known last -> agrees (fold_left (learns wanted) (difference wanted last now) known) now.
+Proof.
+  intros K. destruct last as [v|], now as [v'|]; cbn [difference].
+  - destruct (same_value v v') eqn:V.
+    + cbn [fold_left]. destruct known as [u|]; [exact (same_trans u v v' K V)|exact (False_ind _ K)].
+    + cbn [fold_left]. unfold learns, about. cbn [named]. rewrite same_key_refl. exact (same_refl v').
+  - cbn [fold_left]. unfold learns, about. cbn [named]. rewrite same_key_refl. exact I.
+  - cbn [fold_left]. unfold learns, about. cbn [named]. rewrite same_key_refl. exact (same_refl v').
+  - exact K.
+Qed.
+
+Lemma nothing_in_turn from : in_turn from [] = [].
+Proof. reflexivity. Qed.
+
+Definition in_order (one : round) : Prop :=
+  match seen one with None => True | Some now => ascending now end.
+
+(** Whatever masc took and missed, it knows what the bridge keeps. [known] is
+    what masc knows of the thing at the start. The bridge does not tell its
+    first look, so there this is what was seen then. *)
+Theorem masc_knows_what_the_bridge_keeps wanted : forall rounds told known,
+  ascending told -> Forall in_order rounds -> agrees known (find wanted told) ->
+  exists last, kept (Some told) rounds = Some last /\ ascending last /\
+    agrees (fold_left (learns wanted) (heard (Some told) rounds) known) (find wanted last).
+Proof.
+  induction rounds as [|[[now|] from takes] rest IH]; intros told known T F K.
+  - exists told. split; [reflexivity|]. split; [exact T|exact K].
+  - pose proof (Forall_inv F) as A. unfold in_order in A. cbn [seen] in A.
+    cbn [kept heard seen turn took to_tell settle].
+    rewrite fold_left_app.
+    apply (IH (settled takes told now)).
+    + exact (settled_ascends takes told now T A).
+    + exact (Forall_inv_tail F).
+    + rewrite only_its_news, (taken_news_of wanted takes), (settled_finds takes wanted told now T A).
+      destruct (takes wanted); [|exact K]. cbn beta iota.
+      rewrite a_turn_changes_no_news, (each_difference_is_told_once wanted told now T A).
+      apply a_difference_is_learned. exact K.
+  - cbn [kept heard seen turn took to_tell settle]. rewrite nothing_in_turn. cbn [filter app].
+    exact (IH told known T (Forall_inv_tail F) K).
+Qed.
+
+(** Once masc takes all the news of a look, it knows what was seen, whatever it
+    missed before. *)
+Theorem masc_catches_up wanted rounds told now from (takes : key -> bool) known :
+  ascending told -> Forall in_order rounds -> ascending now ->
+  agrees known (find wanted told) ->
+  Forall (fun one => takes (named one) = true) (to_tell (kept (Some told) rounds) (Some now)) ->
+  agrees (fold_left (learns wanted)
+            (heard (kept (Some told) rounds) [Round (Some now) from takes])
+            (fold_left (learns wanted) (heard (Some told) rounds) known))
+         (find wanted now).
+Proof.
+  intros T F A K All.
+  destruct (masc_knows_what_the_bridge_keeps wanted rounds told known T F K) as [last [E [L G]]].
+  rewrite E in All |- *. cbn [heard seen turn took to_tell] in All |- *. rewrite app_nil_r.
+  rewrite (only_its_news wanted (filter (fun one => takes (named one)) (in_turn from (changes last now)))).
+  rewrite (taken_news_of wanted takes), a_turn_changes_no_news, (each_difference_is_told_once wanted last now L A).
+  pose proof (a_difference_is_learned wanted _ _ (find wanted now) G) as D.
+  destruct (takes wanted) eqn:W; [exact D|]. revert D.
+  destruct (difference wanted (find wanted last) (find wanted now)) as [|one more] eqn:N; intros D; [exact D|].
+  exfalso. rewrite <- (each_difference_is_told_once wanted last now L A) in N.
+  assert (M : In one (filter (about wanted) (changes last now))) by (rewrite N; left; reflexivity).
+  apply filter_In in M. destruct M as [M B]. unfold about in B. apply same_key_iff in B.
+  rewrite Forall_forall in All. specialize (All one M). cbn beta in All.
+  rewrite <- B, W in All. discriminate All.
 Qed.
 
 End Watch.
@@ -227,56 +500,46 @@ End Watch.
 (** [charge] is in percent, when the computer told it. *)
 Record battery := Battery { plugged_in : bool; charge : option nat }.
 
-(** Low at or under [low]; well again from [well] on, or on the mains. [warned]
-    is [None] before the first look, which only finds out where things stand. *)
-Definition battery_step (low well : nat) (warned : option bool) (now : battery) : bool * option bool :=
+(** Low at or under [low], and then until it is well again: from [well] on, or
+    on the mains. [was] is what the look before found, [false] at the start.
+    The bridge tells of a low battery as of any other thing that is there or
+    not, so once until it is well again. *)
+Definition battery_low (low well : nat) (was : bool) (now : battery) : bool :=
   let is_low := match charge now with None => false | Some percent => percent <=? low end in
   let is_well := plugged_in now ||
     match charge now with None => false | Some percent => well <=? percent end in
-  match warned with
-  | None => (false, Some (negb is_well && is_low))
-  | Some warned =>
-    if is_well then (false, Some false)
-    else if is_low then (negb warned, Some true)
-    else (false, Some warned)
-  end.
-
-Fixpoint battery_run (low well : nat) (warned : option bool) (looks : list battery) : list bool :=
-  match looks with
-  | [] => []
-  | now :: rest =>
-    fst (battery_step low well warned now) :: battery_run low well (snd (battery_step low well warned now)) rest
-  end.
+  negb is_well && (is_low || was).
 
 Definition well_again (well : nat) (now : battery) : Prop :=
   plugged_in now = true \/ exists percent, charge now = Some percent /\ well <= percent.
 
-(** After a warning there is no other one until the battery was well again. *)
-Theorem no_second_warning_without_a_recovery low well looks :
-  Forall (fun now => ~ well_again well now) looks ->
-  Forall (fun rings => rings = false) (battery_run low well (Some true) looks).
+Lemma charged (test : nat -> bool) now :
+  match charge now with None => false | Some percent => test percent end = true <->
+  exists percent, charge now = Some percent /\ test percent = true.
 Proof.
-  induction looks as [|now rest IH]; intros F; [constructor|].
-  pose proof (Forall_inv F) as N. cbn beta in N. specialize (IH (Forall_inv_tail F)).
-  assert (W : plugged_in now ||
-    match charge now with None => false | Some percent => well <=? percent end = false).
-  { apply orb_false_iff. split.
-    - destruct (plugged_in now) eqn:P; [|reflexivity]. exfalso. apply N. left. exact P.
-    - destruct (charge now) as [percent|] eqn:C; [|reflexivity].
-      apply Nat.leb_gt. destruct (Nat.lt_ge_cases percent well) as [L|G]; [exact L|].
-      exfalso. apply N. right. exists percent. split; [exact C|exact G]. }
-  cbn [battery_run]. unfold battery_step at 1 2. rewrite W.
-  destruct (match charge now with None => false | Some percent => percent <=? low end);
-    cbn [fst snd negb]; constructor; try reflexivity; exact IH.
+  destruct (charge now) as [seen|]; split.
+  - intros H. exists seen. split; [reflexivity|exact H].
+  - intros [percent [E H]]. injection E as E. subst percent. exact H.
+  - intros H. discriminate H.
+  - intros [percent [E _]]. discriminate E.
 Qed.
 
-(** A battery that was not low and runs low is told. *)
-Theorem a_battery_that_runs_low_is_told low well now percent :
-  low < well -> plugged_in now = false -> charge now = Some percent -> percent <= low ->
-  battery_step low well (Some false) now = (true, Some true).
+Theorem when_a_battery_is_low low well was now :
+  battery_low low well was now = true <->
+  ~ well_again well now /\
+  (was = true \/ exists percent, charge now = Some percent /\ percent <= low).
 Proof.
-  intros B P C L. unfold battery_step. rewrite P, C.
-  assert (W : (well <=? percent) = false) by (apply Nat.leb_gt; lia).
-  assert (Z : (percent <=? low) = true) by (apply Nat.leb_le; exact L).
-  rewrite W, Z. reflexivity.
+  unfold battery_low, well_again. cbv zeta.
+  pose proof (charged (fun percent => percent <=? low) now) as L.
+  pose proof (charged (fun percent => well <=? percent) now) as W. cbn beta in L, W.
+  rewrite andb_true_iff, orb_true_iff, negb_true_iff, <- not_true_iff_false, orb_true_iff, L, W.
+  split; intros [N K]; split.
+  - intros [P|[percent [C G]]]; apply N; [left; exact P|].
+    right. exists percent. split; [exact C|]. apply Nat.leb_le. exact G.
+  - destruct K as [[percent [C G]]|K]; [|left; exact K].
+    right. exists percent. split; [exact C|]. apply Nat.leb_le. exact G.
+  - intros [P|[percent [C G]]]; apply N; [left; exact P|].
+    right. exists percent. split; [exact C|]. apply Nat.leb_le. exact G.
+  - destruct K as [K|[percent [C G]]]; [right; exact K|].
+    left. exists percent. split; [exact C|]. apply Nat.leb_le. exact G.
 Qed.

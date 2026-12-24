@@ -20,7 +20,7 @@ let datagrams t reach (address : Address.t) ~longest read =
         (match Eio.Net.recv socket space with
          | `Udp from, length ->
            (match read ~peer:(Address.peer from) (Cstruct.to_string space ~len:length) with
-            | Some signal -> if Delivery.admit t then Delivery.tell t signal
+            | Some signal -> Delivery.pass t signal
             | None -> ())
          | `Unix _, _ -> ());
         next () in
@@ -85,7 +85,7 @@ let line_client t kind ~from ~browsers flow =
     else if !told = most_lines || (browsers && !told = 0 && is_browser text) then false
     else begin
       incr told;
-      if Delivery.admit t then Delivery.tell t (kind, from :: Lines.said text);
+      Delivery.pass t (kind, from :: Lines.said text);
       true
     end in
   if Lines.read (clock t) flow ~within:silence (fun bytes ->
@@ -147,7 +147,7 @@ let knocks t reach ~host tracker =
     let peer = Address.ip_to_string ip in
     let next, finished = Knock.record !tracker ~peer ~port ~now:(Delivery.now t) in
     tracker := next;
-    if finished && Delivery.admit t then Delivery.tell t (Knock.signal Knock.Tcp ~peer next) in
+    if finished then Delivery.pass t (Knock.signal Knock.Tcp ~peer next) in
   let ports = List.sort_uniq Int.compare (Knock.sequence !tracker) in
   Eio.Switch.run (fun sw ->
       let sockets = Address.first (ips t reach { host; port = 0 }) (fun ip ->

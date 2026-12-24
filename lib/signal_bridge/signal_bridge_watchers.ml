@@ -25,14 +25,38 @@ let looking t look =
     | Ok seen -> trouble None; Some seen
     | Error why -> trouble (Some why); None
 
-let watch t ~every ~compare ~same look tell =
+(* [say] turns the news into signals, each with the things that it is about.
+   What masc does not take is told again after the next look, against what masc
+   knows by then. *)
+let watch t ~every ~compare ~same look say =
   let look = looking t look in
-  let last = ref None in
+  let offer = Delivery.offers t in
+  let told = ref None and turn = ref None and unanswered = ref None in
+  let settle takes seen = told := Laws.settle (order compare) takes !told seen in
+  (* masc may have taken this one without saying so. Until that is known, there
+     is no telling what else it has to hear. *)
+  let clear_up (about, letter, seen) =
+    let { Delivery.refused; waiting; unanswered = _ } = offer [ about, Delivery.Again letter ] in
+    if List.is_empty waiting then begin
+      unanswered := None;
+      if List.is_empty refused then settle (fun key -> List.mem key about) seen
+    end in
+  let tell now =
+    let news = Laws.in_turn (order compare) !turn (Laws.to_tell (order compare) same !told now) in
+    let { Delivery.refused; waiting; unanswered = letter } =
+      offer (List.map (fun (about, signal) -> about, Delivery.New signal) (say news)) in
+    (match waiting with
+     | (first :: _ as about) :: _ ->
+       turn := Some first;
+       unanswered := Option.map (fun letter -> about, letter, now) letter
+     | [] :: _ | [] -> ());
+    let missed = Hashtbl.create 8 in
+    List.iter (List.iter (fun key -> Hashtbl.replace missed key ())) (refused @ waiting);
+    settle (fun key -> not (Hashtbl.mem missed key)) now in
   each t ~every (fun () ->
       let now = Option.map (List.sort_uniq (fun (one, _) (other, _) -> compare one other)) (look ()) in
-      let seen, news = Laws.watch (order compare) same !last now in
-      last := seen;
-      tell news)
+      Option.iter clear_up !unanswered;
+      if Option.is_none !unanswered then tell now)
 
 let text_or_null = function Some text -> `String text | None -> `Null
 let number_or_null = function Some number -> `Int number | None -> `Null
@@ -49,14 +73,14 @@ let devices t kind part look =
   let is_wanted (device : Readings.device) =
     let holds = Readings.holding part in
     holds device.name || holds device.id in
-  let tell name (device : Readings.device) =
-    Delivery.tell t (kind, [ "event", `String name; "device", `Assoc device.about ]) in
+  let signal name (device : Readings.device) =
+    Some ([ device.id ], (kind, [ "event", `String name; "device", `Assoc device.about ])) in
   watch t ~every:devices_every ~compare:String.compare ~same:(fun _ _ -> true)
     (fun () -> List.map (fun (device : Readings.device) -> device.id, device) (List.filter is_wanted (look ())))
-    (List.iter (function
-         | Laws.Appeared (_, device) -> tell "connected" device
-         | Laws.Gone (_, device) -> tell "disconnected" device
-         | Laws.Changed (_, _, _) -> ()))
+    (List.filter_map (function
+         | Laws.Appeared (_, device) -> signal "connected" device
+         | Laws.Gone (_, device) -> signal "disconnected" device
+         | Laws.Changed (_, _, _) -> None))
 
 let bluetooth t part =
   devices t Kind.Bluetooth part (fun () ->
@@ -85,15 +109,14 @@ let files t folder =
   let look () = List.filter_map (file folder) (Array.to_list (Sys.readdir folder)) in
   (* A folder that is not there from the start is a mistake in the route. *)
   let _ : (string * (float * int)) list = look () in
-  let tell name path size =
-    Delivery.tell t (Kind.Fs_watch, [ "directory", `String folder; "event", `String name;
-                                      "path", `String path ] @ size) in
+  let signal name path size =
+    [ path ], (Kind.Fs_watch, [ "directory", `String folder; "event", `String name; "path", `String path ] @ size) in
   watch t ~every:files_every ~compare:String.compare look
     ~same:(fun (time, size) (time', size') -> Float.equal time time' && Int.equal size size')
-    (List.iter (function
-         | Laws.Appeared (path, (_, size)) -> tell "created" path [ "size", `Int size ]
-         | Laws.Changed (path, _, (_, size)) -> tell "modified" path [ "size", `Int size ]
-         | Laws.Gone (path, _) -> tell "deleted" path []))
+    (List.map (function
+         | Laws.Appeared (path, (_, size)) -> signal "created" path [ "size", `Int size ]
+         | Laws.Changed (path, _, (_, size)) -> signal "modified" path [ "size", `Int size ]
+         | Laws.Gone (path, _) -> signal "deleted" path []))
 
 (* -- The network. -- *)
 
@@ -101,12 +124,13 @@ let presence_every = 5.
 let answers_within = 2.
 
 (* One thing that is there or not. *)
-let watch_one t ~every ~same look tell =
+let watch_one t ~every ~same look signal =
+  let about before now = Option.map (fun signal -> [ () ], signal) (signal before now) in
   watch t ~every ~compare:Unit.compare ~same (fun () -> List.map (fun seen -> (), seen) (Option.to_list (look ())))
-    (List.iter (function
-         | Laws.Appeared ((), now) -> tell None (Some now)
-         | Laws.Gone ((), before) -> tell (Some before) None
-         | Laws.Changed ((), before, now) -> tell (Some before) (Some now)))
+    (List.filter_map (function
+         | Laws.Appeared ((), now) -> about None (Some now)
+         | Laws.Gone ((), before) -> about (Some before) None
+         | Laws.Changed ((), before, now) -> about (Some before) (Some now)))
 
 let answers t (address : Address.t) () =
   let net = Eio.Stdenv.net (Delivery.env t) in
@@ -135,16 +159,16 @@ let wifi t () =
       [ [ "env"; "LC_ALL=C"; "nmcli"; "-t"; "-f"; "active,ssid"; "dev"; "wifi" ], Readings.wifi_of_nmcli ]
 
 let presence t address =
-  let tell fields = Delivery.tell t (Kind.Net_presence, fields) in
+  let signal fields = Some (Kind.Net_presence, fields) in
   let network () = watch_one t ~every:presence_every ~same:String.equal (wifi t) (fun before now ->
-      tell [ "event", `String "ssid_changed"; "previous_ssid", text_or_null before; "ssid", text_or_null now ]) in
+      signal [ "event", `String "ssid_changed"; "previous_ssid", text_or_null before; "ssid", text_or_null now ]) in
   match address with
   | None -> network ()
   | Some address ->
     Eio.Fiber.both network (fun () ->
         watch_one t ~every:presence_every ~same:Unit.equal (answers t address) (fun _ now ->
-            tell [ "event", `String (if Option.is_some now then "online" else "offline");
-                   "target", `String (Address.to_string address) ]))
+            signal [ "event", `String (if Option.is_some now then "online" else "offline");
+                     "target", `String (Address.to_string address) ]))
 
 (* -- Git. -- *)
 
@@ -171,23 +195,29 @@ let git t folder ~every =
   let repo = Filename.basename (Unix.realpath folder) in
   watch t ~every ~compare:Stdlib.compare ~same:String.equal (fun () -> current := look (); !current) (fun news ->
       let now part = text_or_null (List.assoc_opt part !current) in
-      let tell name fields = Delivery.must t (event Kind.Git_watch name (fields @ [ "repo", `String repo ])) in
+      let signal about name fields = about, event Kind.Git_watch name (fields @ [ "repo", `String repo ]) in
       let changed part before = match part with
-        | Branch -> tell "branch_changed" [ "previous_branch", before; "branch", now Branch; "head", now Head ]
-        | Head -> tell "commit_changed" [ "previous_head", before; "head", now Head; "branch", now Branch ]
-        | Tag _ -> () in
-      let added, removed = List.fold_left (fun (added, removed) -> function
-          | Laws.Appeared (Tag tag, _) -> tag :: added, removed
-          | Laws.Gone (Tag tag, _) -> added, tag :: removed
-          | Laws.Appeared ((Branch | Head as part), _) -> changed part `Null; added, removed
-          | Laws.Gone (part, before) | Laws.Changed (part, before, _) ->
-            changed part (`String before);
-            added, removed) ([], []) news in
-      if not (List.is_empty added && List.is_empty removed) then
-        let some tags = `List (List.map (fun tag -> `String tag) (List.take most_tags (List.rev tags))) in
-        tell "tags_changed"
-          [ "added", some added; "removed", some removed; "added_count", `Int (List.length added);
-            "removed_count", `Int (List.length removed); "branch", now Branch; "head", now Head ])
+        | Branch ->
+          [ signal [ Branch ] "branch_changed" [ "previous_branch", before; "branch", now Branch; "head", now Head ] ]
+        | Head ->
+          [ signal [ Head ] "commit_changed" [ "previous_head", before; "head", now Head; "branch", now Branch ] ]
+        | Tag _ -> [] in
+      let added = List.filter_map (function
+          | Laws.Appeared (Tag tag, _) -> Some tag
+          | Laws.Appeared ((Branch | Head), _) | Laws.Gone (_, _) | Laws.Changed (_, _, _) -> None) news in
+      let removed = List.filter_map (function
+          | Laws.Gone (Tag tag, _) -> Some tag
+          | Laws.Gone ((Branch | Head), _) | Laws.Appeared (_, _) | Laws.Changed (_, _, _) -> None) news in
+      let some tags = `List (List.map (fun tag -> `String tag) (List.take most_tags tags)) in
+      List.concat_map (function
+          | Laws.Appeared (part, _) -> changed part `Null
+          | Laws.Gone (part, before) | Laws.Changed (part, before, _) -> changed part (`String before)) news
+      @ match added @ removed with
+      | [] -> []
+      | tags ->
+        [ signal (List.map (fun tag -> Tag tag) tags) "tags_changed"
+            [ "added", some added; "removed", some removed; "added_count", `Int (List.length added);
+              "removed_count", `Int (List.length removed); "branch", now Branch; "head", now Head ] ])
 
 (* -- A page. -- *)
 
@@ -228,7 +258,7 @@ let same_page one other =
 let http t url ~token ~every =
   let own = Option.to_list (Option.map (fun token -> "Authorization", "Bearer " ^ token) token) in
   let shown = "url", `String (Web.shown url) in
-  let tell name fields = Delivery.must t (event Kind.Http_poll name (shown :: fields)) in
+  let signal name fields = Some (event Kind.Http_poll name (shown :: fields)) in
   let trouble = Delivery.troubles t in
   let look () =
     let page = page t url own () in
@@ -238,15 +268,15 @@ let http t url ~token ~every =
       match before, now with
       | Some { body = Some before; status = before_status; ok = _; error = _ },
         Some { body = Some body; status; ok = _; error = _ } when Option.equal Int.equal before_status status ->
-        tell "content_changed"
+        signal "content_changed"
           [ "status", number_or_null status; "previous_sha256", `String before.sha256;
             "body_sha256", `String body.sha256; "body_bytes", `Int body.bytes;
             "etag", text_or_null body.etag; "content_type", text_or_null body.kind ]
       | Some before, Some now ->
-        tell "status_changed"
+        signal "status_changed"
           [ "previous_status", number_or_null before.status; "status", number_or_null now.status; "ok", `Bool now.ok;
             "error", text_or_null now.error ]
-      | None, _ | _, None -> ())
+      | None, _ | _, None -> None)
 
 (* -- Programs. -- *)
 
@@ -267,17 +297,16 @@ let processes t name ~every =
           | Laws.Appeared (pid, name) -> (pid, name) :: started, ended
           | Laws.Gone (pid, name) -> started, (pid, name) :: ended
           | Laws.Changed (_, _, _) -> started, ended) news ([], []) in
-      let tell event_name some more =
-        if not (List.is_empty some) then
-          Delivery.must t (event Kind.Process_watch event_name
-                             ([ "target", `String name;
-                                "pids", `List (List.map (fun (pid, _) -> `Int pid) (List.take most_pids some));
-                                "commands", `List (List.map (fun name -> `String name)
-                                                     (List.take most_names (List.sort_uniq String.compare
-                                                                              (List.map snd some))));
-                                "active_count", `Int !running ] @ more)) in
-      tell "process_started" started [];
-      tell "process_exited" ended [ "all_exited", `Bool (!running = 0) ])
+      let signal event_name some more = match some with
+        | [] -> []
+        | _ :: _ ->
+          let pids = List.map fst some in
+          let names = List.sort_uniq String.compare (List.map snd some) in
+          [ pids, event Kind.Process_watch event_name
+              ([ "target", `String name; "pids", `List (List.map (fun pid -> `Int pid) (List.take most_pids pids));
+                 "commands", `List (List.map (fun name -> `String name) (List.take most_names names));
+                 "active_count", `Int !running ] @ more) ] in
+      signal "process_started" started [] @ signal "process_exited" ended [ "all_exited", `Bool (!running = 0) ])
 
 (* -- Power. -- *)
 
@@ -302,23 +331,21 @@ let power_now t () =
 
 let source mains = `String (if mains then "ac" else "battery")
 
+type power_part = Mains | Low
+
 let power t ~low ~every =
-  let look = looking t (power_now t) in
-  let last = ref None in
-  let warned = ref None in
-  each t ~every (fun () -> match look () with
-      | None -> ()
-      | Some (mains, (seen : Readings.power)) ->
-        let tell name fields =
-          Delivery.must t (event Kind.Power_battery name
-                             (fields @ [ "source", source mains; "percent", number_or_null seen.percent;
-                                         "charging_status", text_or_null seen.charging ])) in
-        let now, news = Laws.watch (order Unit.compare) Bool.equal !last (Some [ (), mains ]) in
-        let is_low, warned' =
-          Laws.battery_step low (low + recovery) !warned { Laws.plugged_in = mains; charge = seen.percent } in
-        last := now;
-        warned := warned';
-        List.iter (function
-            | Laws.Changed ((), before, _) -> tell "power_source_changed" [ "previous_source", source before ]
-            | Laws.Appeared ((), _) | Laws.Gone ((), _) -> ()) news;
-        if is_low then tell "battery_low" [ "threshold", `Int low ])
+  let is_low = ref false in
+  let look () =
+    let mains, (seen : Readings.power) = power_now t () in
+    is_low := Laws.battery_low low (low + recovery) !is_low { Laws.plugged_in = mains; charge = seen.percent };
+    (Mains, (mains, seen)) :: (if !is_low then [ Low, (mains, seen) ] else []) in
+  let signal about name fields (mains, (seen : Readings.power)) =
+    Some ([ about ], event Kind.Power_battery name
+            (fields @ [ "source", source mains; "percent", number_or_null seen.percent;
+                        "charging_status", text_or_null seen.charging ])) in
+  watch t ~every ~compare:Stdlib.compare ~same:(fun (mains, _) (mains', _) -> Bool.equal mains mains') look
+    (List.filter_map (function
+         | Laws.Changed (Mains, (before, _), now) ->
+           signal Mains "power_source_changed" [ "previous_source", source before ] now
+         | Laws.Appeared (Low, now) -> signal Low "battery_low" [ "threshold", `Int low ] now
+         | Laws.Changed (Low, _, _) | Laws.Appeared (Mains, _) | Laws.Gone ((Mains | Low), _) -> None))

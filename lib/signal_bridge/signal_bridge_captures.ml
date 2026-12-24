@@ -77,8 +77,8 @@ let serial t { Source.device; baud } =
       let space = Bytes.create chunk in
       let tell (line : Lines.line) =
         let text = Lines.clean line.text in
-        if not (line.cut || String.equal text "") && Delivery.admit t then
-          Delivery.tell t (Kind.Serial_uart,
+        if not (line.cut || String.equal text "") then
+          Delivery.pass t (Kind.Serial_uart,
                            [ "device", `String device; "baudrate", `Int baud ] @ Lines.said text) in
       let rec next () = match read_device input space with
         | 0 -> failwith "the device was unplugged"

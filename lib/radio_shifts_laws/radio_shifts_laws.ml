@@ -136,7 +136,8 @@ let clash a b =
   (&&)
     ((&&)
       ((&&) ((&&) (holds a.sh_status) (holds b.sh_status))
-        ((=) a.sh_host b.sh_host)) (negb ((=) a.sh_channel b.sh_channel)))
+        ((=) a.sh_host b.sh_host))
+      (negb ((=) a.sh_channel b.sh_channel)))
     (meets a b)
 
 (** val elsewhere : shift list -> shift -> shift option **)
@@ -207,7 +208,8 @@ let with_status to0 note s =
     sh_status = to0; sh_note =
     (match note with
      | Some n -> n
-     | None -> s.sh_note); sh_roster = s.sh_roster }
+     | None -> s.sh_note);
+    sh_roster = s.sh_roster }
 
 (** val moved :
     shift list -> string option -> status -> string option -> shift -> moving **)

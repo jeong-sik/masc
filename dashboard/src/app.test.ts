@@ -528,6 +528,33 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     expect(form.isConnected).toBe(true)
   }, 60_000)
 
+  it('starts the data viewer of the drawer anew for another item of the same title', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ ok: true }))
+    await act(async () => {
+      render(h(App, {}), { container })
+    })
+    // Two held calls of one Keeper for the same tool.
+    const preview = (itemId: string, secret: string) => act(async () => {
+      openInspectDrawer({
+        title: '도구 승인 요청 · run_command', subtitle: 'reviewer', kind: 'approval', itemId,
+        data: { approvalId: itemId, args: { access_token: secret } },
+      })
+    })
+    const drawer = () => document.querySelector('.qpeek')?.textContent ?? ''
+    const search = () => document.querySelector<HTMLInputElement>('[data-testid="spv-search-input"]')
+
+    await preview('call-a', 'first-value')
+    await waitFor(() => expect(search()).not.toBeNull(), { timeout: 15_000 })
+    fireEvent.click(document.querySelector('[data-testid="spv-redact-toggle"]')!)
+    fireEvent.input(search()!, { target: { value: 'token' } })
+    expect(drawer()).toContain('first-value')
+
+    await preview('call-b', 'second-value')
+    expect(drawer()).toContain('call-b')
+    expect(drawer()).not.toContain('second-value')
+    expect(search()!.value).toBe('')
+  })
+
   it('reloads the document when a workspace chunk fails to load', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ ready: true }))
     const load = vi.spyOn(WORKSPACE_LOADERS.account, 'load').mockRejectedValueOnce(new Error('Chunk unavailable'))

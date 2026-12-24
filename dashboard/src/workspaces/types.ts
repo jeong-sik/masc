@@ -23,6 +23,8 @@ export interface WorkspaceInspectPayload {
   title: string
   subtitle?: string
   kind: string
+  /** Names the item where others may have the same title and subtitle: the drawer starts anew for each item. */
+  itemId?: string
   data?: unknown
   render?: () => ReactNode
 }

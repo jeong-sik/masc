@@ -220,7 +220,7 @@ export function WorkspaceChatImage({
   const height = attachment?.height ?? naturalDims?.height ?? null
   const dimsLabel = width && height ? `${width}×${height}` : null
   const mimeLabel = attachment?.mime_type ?? current?.contentType ?? null
-  const sizeLabel = attachment && attachment.bytes > 0 ? formatAttachmentBytes(attachment.bytes) : null
+  const sizeLabel = attachment ? formatAttachmentBytes(attachment.bytes) : null
   const originLabel = formatAttachmentOrigin(attachment?.origin)
   const metaParts = [dimsLabel, mimeLabel, sizeLabel, originLabel].filter((p): p is string => Boolean(p))
 

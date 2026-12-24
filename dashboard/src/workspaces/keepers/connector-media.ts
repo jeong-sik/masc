@@ -107,7 +107,7 @@ function attachment(raw: unknown, browser: boolean, music: boolean) {
     || (row.sha256 !== undefined && row.sha256 !== id.slice(4))
     || (row.artifact !== undefined && row.artifact !== id.slice(4) && row.artifact !== id)) return null
   const ref = decodeAttachmentRef({ ...row, url })
-  if (!ref || ref.bytes <= 0) return null
+  if (!ref || ref.bytes === null) return null
   if (music) {
     const mime = ref.mime_type.toLowerCase()
     if (row.output === 'midi' && mime === 'audio/midi') return { ...ref, filename: 'score.mid' }

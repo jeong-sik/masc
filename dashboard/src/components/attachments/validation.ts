@@ -317,7 +317,9 @@ export function validateAttachmentFile(
   return null
 }
 
-export function formatAttachmentBytes(bytes: number): string {
+/** `null` when the size is not known. */
+export function formatAttachmentBytes(bytes: number | null): string | null {
+  if (bytes === null) return null
   if (!Number.isFinite(bytes) || bytes < 0) return '0 B'
   if (bytes < 1024) return `${Math.round(bytes)} B`
   const kib = bytes / 1024

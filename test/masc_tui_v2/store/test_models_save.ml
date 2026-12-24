@@ -241,6 +241,8 @@ type event =
   | Changed_nothing  (** They were like that already. *)
   | Declined
   | No_answer
+  | Not_there  (** The settings are read, and what got no answer is not in them. *)
+  | Send_again  (** The person sends what stopped once more. *)
   | Put_away  (** The person closes what stopped. *)
 
 (* What the server is sent, one after another. What takes a save back is known by the
@@ -249,10 +251,15 @@ let goes_out events =
   let settings = Fixture.settings in
   let back number : Yojson.Safe.t = `Assoc [ ("change", `Int number) ] in
   let step (store, sent, number) event =
+    let left number =
+      if number = 0 then settings
+      else { settings with revision = Printf.sprintf "s%d" number }
+    in
     let answered number undo =
-      let revision = Printf.sprintf "s%d" number in
-      let store, _ = Models_store.answered (saved ~undo:(`List undo) revision) store in
-      (read ~from:store { settings with revision }, number)
+      let settings = left number in
+      let answer = saved ~undo:(`List undo) settings.revision in
+      let store, _ = Models_store.answered answer store in
+      (read ~from:store settings, number)
     in
     let (store, requests), number =
       match event with
@@ -266,6 +273,8 @@ let goes_out events =
       | No_answer ->
           let reason = Say.literal "timed out" in
           (Models_store.answered (Error { reason; may_be_saved = true }) store, number)
+      | Not_there -> (read ~from:store (left number), number)
+      | Send_again -> (Models_store.go_on store, number)
       | Put_away -> (Models_store.let_go store, number)
     in
     let said : Models_save.request -> string option = function
@@ -319,6 +328,14 @@ let test_what_goes_out_in_which_order () =
       ( "nor when no answer came and the person put it away",
         [ Cap 1; Saved; Cap 2; No_answer; Undo_key; Put_away ],
         [ "1"; "2" ],
+        true );
+      ( "nor when it turns out not to be there and another is chosen",
+        [ Cap 1; Saved; Cap 2; No_answer; Undo_key; Not_there; Cap 3; Saved; Undo_key ],
+        [ "1"; "2"; "3"; back 2 ],
+        true );
+      ( "nor when it is sent once more",
+        [ Cap 1; Saved; Cap 2; No_answer; Undo_key; Not_there; Send_again; Saved ],
+        [ "1"; "2"; "2" ],
         true );
       ( "after a refusal it is what waited that goes back",
         [ Cap 1; Saved; Cap 2; Cap 3; Declined; Undo_key; Undo_key; Saved; Saved ],

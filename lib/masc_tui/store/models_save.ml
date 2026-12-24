@@ -159,7 +159,8 @@ let read (settings : Wire_models.t) t =
   | Stopped { action; why = Unknown { reason; sent; since = _ } } ->
       let looked since =
         let why = Unknown { reason; sent; since } in
-        stays { t with progress = Stopped { action; why } }
+        let waiting = without_take_back t.waiting in
+        stays { t with progress = Stopped { action; why }; waiting }
       in
       if String.equal settings.revision sent.on then looked As_before
       else if have_it settings sent then has_landed action (found sent t)

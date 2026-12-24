@@ -362,6 +362,7 @@ val keeper_world_fleet_messages_row : string
 
 val keeper_world_event_rows_scheduled_wake_title : string
 val keeper_world_event_rows_external_attention_title : string
+val keeper_world_event_rows_owner_mention_title : string
 val keeper_world_event_rows_ask_title : string
 val keeper_world_event_rows_ask_skipped : string
 val keeper_world_event_rows_delegate_reply_lookup : string

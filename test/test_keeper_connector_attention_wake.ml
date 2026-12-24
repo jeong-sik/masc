@@ -335,6 +335,32 @@ let test_external_attention_projects_to_prompt_event () =
    | WO.Work_event _ ->
      fail "connector attention must retain its typed counterpart projection")
 
+(* A post a cable brought because it calls the owner is told apart from passing
+   talk in the row the Keeper reads, whose title is cut to a fixed length. The
+   conversation it came from survives the cut. *)
+let test_a_post_that_calls_the_owner_is_told_apart () =
+  let meta = make_meta "conn-keeper" in
+  let conversation_id = "slack:channel:C0123456789" in
+  let surface =
+    A.Slack
+      { team_id = Some "T123"; channel_id = "C0123456789"; channel_name = None; thread_ts = None }
+  in
+  let title route =
+    let item =
+      { (external_attention_item ()) with
+        A.conversation = { conversation_id; surface }
+      ; metadata = [ "route", Masc.Slack_message_admission.route_name route ]
+      }
+    in
+    WO.pending_board_event_of_external_attention ~meta item
+    |> Masc.Keeper_unified_prompt.For_testing.board_event_fields
+    |> List.assoc "title"
+  in
+  let called = title Masc.Slack_message_admission.Owner_mention_route in
+  check bool "a call is not passing talk" false
+    (String.equal called (title Masc.Slack_message_admission.Ambient_route));
+  check bool "the conversation survives the cut" true (contains ~needle:conversation_id called)
+
 (* The turn's session record names who wrote each post it observes, by the
    account the gateway saved with it (RFC
    a-cable-brings-the-posts-that-call-the-owner D4). *)
@@ -392,6 +418,8 @@ let () =
     ; ( "projection",
         [ test_case "external attention becomes prompt event" `Quick
             test_external_attention_projects_to_prompt_event
+        ; test_case "a post that calls the owner is told apart" `Quick
+            test_a_post_that_calls_the_owner_is_told_apart
         ; test_case "an observed post names its writer" `Quick
             test_an_observed_post_names_its_writer
         ] )

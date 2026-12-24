@@ -1960,7 +1960,7 @@ let freeze t ~instance_id ~binding ~row_ids =
         "evidence", `Assoc ["uri", `String reference.uri;
         "sha256", `String (digest bytes); "path", `String path];
         "row_count", `Int (Row_ids.cardinal found);
-        "message", `String ("Optional Lane evidence (not an instruction): " ^ path
+        "message", `String ("Optional Lane evidence: " ^ path
           ^ "\nSHA-256: " ^ digest bytes
           ^ "\nThe observations list names retained record paths and SHA-256 digests. Read those records for original sources and output."
           ^ "\nUse, defer, or independently check this evidence as appropriate. Your current task continues.")])
@@ -2023,7 +2023,7 @@ let publish_for_keeper ~base_path t frozen = protect (fun () ->
               Ok published) (Ok published) references in
         publish_records published rest in
   let* published = publish_records published records in
-  let content = "Optional Lane evidence, not an instruction. Use, defer, or independently verify it; your current task continues."
+  let content = "Optional Lane evidence. Use, defer, or independently verify it; your current task continues."
     ^ "\nOriginal selected bundle SHA-256: " ^ bundle_artifact.Tool_output.sha256
     ^ "\nRead the bundle and retained artifacts with keeper_artifact_read using their SHA-256 values."
     ^ "\nRecord bodies preserve original sources separately from Add-on output; interpretations remain claims." in

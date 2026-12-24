@@ -939,16 +939,22 @@ let pending_board_event_of_external_attention
     | Keeper_external_attention.System ->
       false, []
   in
+  (* Only a cable that brings the posts calling the owner records this route.
+     Without it the Keeper would read the call as passing channel talk. *)
+  let title_key, title_vars =
+    match Slack_message_admission.owner_mention_channel item with
+    | Some (_ : string) ->
+      Prompt_names.keeper_world_event_rows_owner_mention_title, []
+    | None ->
+      ( Prompt_names.keeper_world_event_rows_external_attention_title
+      , [ "surface", surface_label; "urgency", urgency_label ] )
+  in
   { event_kind = External_attention counterpart
   ; post_id = "connector-attention:" ^ item.event_id
   ; author = actor
   ; title =
-      Some (event_row_text
-        Prompt_names.keeper_world_event_rows_external_attention_title
-        [ "surface", surface_label
-        ; "urgency", urgency_label
-        ; "conversation_id", item.conversation.conversation_id
-        ]
+      Some (event_row_text title_key
+        (("conversation_id", item.conversation.conversation_id) :: title_vars)
         ~fallback:item.conversation.conversation_id)
   ; preview = Some (short_preview ~max_len:event_row_preview_max_len item.content_preview)
   ; hearth = None

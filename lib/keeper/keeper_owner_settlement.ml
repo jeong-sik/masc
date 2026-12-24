@@ -234,7 +234,7 @@ let finish_chat_child (a : Actor.t) execution ~ended =
     refused
 ;;
 
-let finish_child (a : Actor.t) completion =
+let finish_child (a : Actor.t) completion ~answer =
   let result =
     match completion with
     | Keeper_owner_command.Operation_child_finished { execution; ended } ->
@@ -252,9 +252,9 @@ let finish_child (a : Actor.t) completion =
   a.cancels_after_child <- [];
   List.iter (fun finish -> finish ()) cancels;
   Handle.publish_turn_in_flight a.owner None;
+  answer result;
   let waiters = List.rev a.stopping_waiters @ List.rev a.shutdown_idle_waiters in
   a.stopping_waiters <- [];
   a.shutdown_idle_waiters <- [];
-  List.iter (fun waiter -> Eio.Promise.resolve waiter result) waiters;
-  result
+  List.iter (fun waiter -> Eio.Promise.resolve waiter result) waiters
 ;;
